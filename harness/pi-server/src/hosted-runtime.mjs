@@ -5,7 +5,7 @@ import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { buildStockPiArgs, stockPiSupportEnv } from '../../rubato-pi/src/launch.mjs';
 import { createSessionLink } from './session-link.mjs';
-import { COMPANION_ROLE } from '../../companion/companion.mjs';
+import { COMPANION_ROLE, applyGeminiRhythmDefaults } from '../../companion/companion.mjs';
 import { clearCompanionEnv, companionEnv, companionModelSelection, validModelSelection } from '../../companion/registry.mjs';
 import { COMPANION_AGY_PROVIDER, COMPANION_MODEL_ENTRY, createCompanionAgyProvider, resolveCompanionAgy } from './companion-agy.mjs';
 import { SCHEDULED_AGY_ENTRY, SCHEDULED_ACCOUNT_ERROR, scheduledAgy } from './scheduled-agy.mjs';
@@ -269,6 +269,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                 const result = await configureSessionModel(runtime, metadata, selection, scope.env);
                 if (JSON.stringify(selection) !== JSON.stringify(previousSelection))
                   runtime.session.sessionManager.appendCustomEntry(COMPANION_MODEL_ENTRY, selection);
+                applyGeminiRhythmDefaults(previousSelection, selection, scope.env);
                 return transport.output({ id: command.id, type: 'response', command: command.type, success: true, data: result });
               } catch (error) {
                 return transport.output({ id: command.id, type: 'response', command: command.type, success: false, error: error.message });

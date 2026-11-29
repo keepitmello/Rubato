@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { writeSettings } from '../companion.mjs';
+import { applyGeminiRhythmDefaults, isGeminiModelSelection, readSettings, writeSettings } from '../companion.mjs';
 import { startControlTower } from '../control-tower.mjs';
 import { ManageError, UNNAMED_TITLE, changeOnboarding, createCompanion } from '../manage.mjs';
 import { companionEnv, companionModelSelection, listCompanions, registerCompanion, retitleCompanion, validModelSelection } from '../registry.mjs';
@@ -128,4 +128,41 @@ test('the control tower finds the choice before it opens the first conversation,
   assert.deepEqual(seen, [HYDROGEN], 'readable from its own environment when the conversation is made');
   // The engine's create takes no model yet: the tower opens the conversation exactly as for any companion.
   assert.deepEqual(created, [{ cwd: chosen.home, title: UNNAMED_TITLE, titleLocked: true, companion: true, companionId: chosen.id }]);
+});
+
+test('Gemini companions default heartbeat and greetings off at creation and when switching from a non-Gemini model', (t) => {
+  const { env } = machine(t);
+  assert.equal(isGeminiModelSelection(HYDROGEN), true);
+  assert.equal(isGeminiModelSelection({ instanceId: 'rubato-pi', model: 'google-vertex/gemini-4-argon' }), true);
+  assert.equal(isGeminiModelSelection({ instanceId: 'rubato-pi', model: 'anthropic/claude-opus-5-5' }), false);
+  assert.equal(isGeminiModelSelection(null), false);
+
+  const geminiAgy = createCompanion({ env, defaultsDir, id: 'companion-00000006', modelSelection: HYDROGEN });
+  assert.equal(readSettings(geminiAgy.env).heartbeat.enabled, false);
+  assert.equal(readSettings(geminiAgy.env).greetings.enabled, false);
+
+  const geminiVertex = createCompanion({ env, defaultsDir, id: 'companion-00000007',
+    modelSelection: { instanceId: 'rubato-pi', model: 'google-vertex/gemini-4-argon' } });
+  assert.equal(readSettings(geminiVertex.env).heartbeat.enabled, false);
+  assert.equal(readSettings(geminiVertex.env).greetings.enabled, false);
+
+  const claude = createCompanion({ env, defaultsDir, id: 'companion-00000008',
+    modelSelection: { instanceId: 'rubato-pi', model: 'anthropic/claude-opus-5-5' } });
+  assert.equal(readSettings(claude.env).heartbeat.enabled, true);
+  assert.equal(readSettings(claude.env).greetings.enabled, true);
+
+  // Moving from a non-Gemini model to Gemini turns heartbeat and greetings off.
+  assert.equal(applyGeminiRhythmDefaults({ instanceId: 'rubato-pi', model: 'anthropic/claude-opus-5-5' }, HYDROGEN, claude.env), true);
+  assert.equal(readSettings(claude.env).heartbeat.enabled, false);
+  assert.equal(readSettings(claude.env).greetings.enabled, false);
+
+  // Moving between two Gemini models preserves a manual opt-in.
+  writeSettings({ heartbeat: { enabled: true } }, claude.env);
+  assert.equal(applyGeminiRhythmDefaults(HYDROGEN, { instanceId: 'antigravity', model: 'gemini-4-neon-medium' }, claude.env), false);
+  assert.equal(readSettings(claude.env).heartbeat.enabled, true);
+  assert.equal(readSettings(claude.env).greetings.enabled, false);
+
+  // Moving away from Gemini leaves settings untouched.
+  assert.equal(applyGeminiRhythmDefaults(HYDROGEN, { instanceId: 'rubato-pi', model: 'anthropic/claude-opus-5-5' }, claude.env), false);
+  assert.equal(readSettings(claude.env).heartbeat.enabled, true);
 });
