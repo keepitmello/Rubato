@@ -17,6 +17,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { chooseFromAlbum, takePhoto, type PickResult } from "./avatarPicture";
 import { CompanionAvatar } from "./CompanionAvatar";
+import { hasCompanionMascot, setCompanionMascot, useCompanionMascot } from "./companionAvatarDisplay";
 import { useCompanion } from "./companionsStore";
 import { copy, phoneLocale } from "./copy";
 import { callsUserLine, sinceLine, withName } from "./profileLines";
@@ -35,8 +36,10 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
   const route = useRoute<RouteProp<Record<string, CompanionProfileParams>>>();
   const navigation = useNavigation();
   const { companionId, environmentId } = route.params;
+  const showMascot = useCompanionMascot(companionId);
   const { companion } = useCompanion(companionId, environmentId);
   const [viewing, setViewing] = useState(false);
+  const [showPictureOptions, setShowPictureOptions] = useState(false);
   const [modelPage, setModelPage] = useState<readonly string[] | null>(null);
   const [applied, setApplied] = useState<{ threadId: ThreadId; selection: CompanionModelSelection } | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -96,6 +99,16 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
       Alert.alert(copy.pictureFailed, error instanceof Error ? error.message : String(error)),
     );
   const options: Array<{ readonly label: string; readonly onPress: () => void }> = [
+    ...(hasCompanionMascot(companionId) ? [{
+      label: showMascot ? copy.useProfilePicture : copy.useMascot,
+      onPress: () => {
+        try {
+          setCompanionMascot(companionId, !showMascot);
+        } catch (error) {
+          Alert.alert(copy.pictureFailed, error instanceof Error ? error.message : String(error));
+        }
+      },
+    }] : []),
     { label: copy.takePhoto, onPress: () => run(takePhoto) },
     { label: copy.chooseFromAlbum, onPress: () => run(chooseFromAlbum) },
     ...(companion?.threadId
@@ -126,10 +139,7 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
       );
       return;
     }
-    Alert.alert(copy.changePicture, undefined, [
-      ...options.map((option) => ({ text: option.label, onPress: option.onPress })),
-      { text: copy.cancel, style: "cancel" as const },
-    ]);
+    setShowPictureOptions(true);
   };
 
   const since = companion?.since ? sinceLine(companion.since, phoneLocale()) : null;
@@ -171,7 +181,7 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
   return (
     <ScrollView className="flex-1 bg-screen" contentContainerClassName="items-center px-6 pb-6 pt-10">
       <Pressable accessibilityRole="button" accessibilityLabel={copy.changePicture} onPress={openOptions} className="active:opacity-80">
-        <CompanionAvatar art={companion?.art ?? null} title={named ? title : "?"} size={AVATAR} />
+        <CompanionAvatar companionId={companionId} art={companion?.art ?? null} title={named ? title : "?"} size={AVATAR} />
         <View
           className="absolute items-center justify-center rounded-full border-[3px] border-screen bg-primary"
           style={{ right: -2, bottom: -2, width: 38, height: 38 }}
@@ -179,6 +189,26 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
           <SymbolView name="camera" size={16} tintColorClassName="accent-primary-foreground" />
         </View>
       </Pressable>
+      {showPictureOptions ? (
+        <Modal transparent animationType="slide" onRequestClose={() => setShowPictureOptions(false)}>
+          <View className="flex-1 justify-end bg-black/40">
+            <Pressable accessibilityRole="button" accessibilityLabel={copy.cancel}
+              className="flex-1" onPress={() => setShowPictureOptions(false)} />
+            <View className="rounded-t-2xl bg-grouped-card px-6 pb-8 pt-4">
+              <Text accessibilityRole="header" className="pb-2 font-t3-bold text-foreground">{copy.changePicture}</Text>
+              {options.map(({ label, onPress }) => (
+                <Pressable key={label} accessibilityRole="button" className="min-h-11 justify-center"
+                  onPress={() => { setShowPictureOptions(false); onPress(); }}>
+                  <Text className="text-primary">{label}</Text>
+                </Pressable>
+              ))}
+              <Pressable accessibilityRole="button" className="min-h-11 justify-center" onPress={() => setShowPictureOptions(false)}>
+                <Text className="text-foreground">{copy.cancel}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
       <Text numberOfLines={1} className="mt-4 font-t3-bold text-[24px] text-foreground">
         {title}
       </Text>

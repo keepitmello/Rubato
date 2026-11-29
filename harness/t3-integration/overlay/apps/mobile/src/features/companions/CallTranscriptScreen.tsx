@@ -92,7 +92,7 @@ function CallTranscript({ companionId, callId, environmentId }: CompanionCallPar
                 className={theirs ? "flex-row items-end gap-2 self-start" : "flex-row items-end gap-2 self-end"}
                 style={{ maxWidth: "88%" }}
               >
-                {theirs ? <CompanionAvatar art={art} title={title} size={26} /> : null}
+                {theirs ? <CompanionAvatar companionId={companion?.id} art={art} title={title} size={26} /> : null}
                 <View className={theirs ? "flex-shrink rounded-[18px] bg-grouped-card px-3.5 py-2.5" : "flex-shrink rounded-[18px] bg-user-bubble px-3.5 py-2.5"}>
                   <Text selectable className={theirs ? "text-foreground" : "text-user-bubble-foreground"} style={body}>
                     {line.text}

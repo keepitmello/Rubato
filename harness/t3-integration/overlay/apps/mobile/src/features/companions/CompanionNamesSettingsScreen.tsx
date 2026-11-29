@@ -60,7 +60,7 @@ function NameRow(props: { readonly companion: CompanionEntry; readonly separated
   const fallback = DEFAULT_COMPANION_NAMES[companion.id] ?? macName;
   return (
     <View className={props.separated ? "flex-row items-center gap-3 border-t border-border px-4 py-3" : "flex-row items-center gap-3 px-4 py-3"}>
-      <CompanionAvatar art={companion.art} title={companion.title} size={40} />
+      <CompanionAvatar companionId={companion.id} art={companion.art} title={companion.title} size={40} />
       <View className="min-w-0 flex-1">
         <TextInput
           accessibilityLabel={`${macName} ${copy.nameLabel}`}
