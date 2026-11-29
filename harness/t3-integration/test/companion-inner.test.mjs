@@ -222,3 +222,41 @@ test('a tool reads as the kind of work it does; an old call left without a resul
   assert.equal(liveWork([call('bash'), { kind: 'thinking', at: 2 }, call('read', 3)]), null);
   assert.equal(liveWork([{ kind: 'text', at: 1 }]), null);
 });
+
+test('createSessionReader merges live sidecar thoughts and running tools and drops them when removed', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rubato-inner-live-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, '2026-11-29_segno.jsonl');
+  writeFileSync(file, `${JSON.stringify({ id: 'u1', parentId: null, type: 'message', timestamp: 1000, message: { role: 'user', content: 'hi', timestamp: 1000 } })}\n`);
+  const reader = createSessionReader(file);
+  const before = await reader.snapshot();
+  assert.deepEqual(before.items, []);
+
+  const liveFile = `${file}.live.json`;
+  writeFileSync(liveFile, JSON.stringify({
+    updatedAt: Date.now(),
+    entries: [{
+      type: 'message',
+      timestamp: 2000,
+      message: {
+        role: 'assistant',
+        timestamp: 2000,
+        content: [
+          { type: 'thinking', thinking: 'searching memory' },
+          { type: 'toolCall', id: 'agy-1', name: 'msearch', arguments: { query: 'hello' } },
+        ],
+      },
+    }],
+  }));
+  const mid = await reader.snapshot();
+  assert.notEqual(mid.revision, before.revision);
+  assert.equal(mid.items.length, 2);
+  assert.equal(mid.items[0].kind, 'thinking');
+  assert.equal(mid.items[1].kind, 'tool');
+  assert.equal(liveWork(mid.items), 'search');
+
+  rmSync(liveFile);
+  const after = await reader.snapshot();
+  assert.notEqual(after.revision, mid.revision);
+  assert.deepEqual(after.items, []);
+});

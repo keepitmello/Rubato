@@ -18,7 +18,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createInnerReader } from './inner.mjs';
+import { createInnerReader, sessionFile } from './inner.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const companionFile = path.resolve(here, '..', '..', '..', 'companion', 'companion.mjs');
@@ -55,6 +55,38 @@ export function createCompanionService(options = {}) {
   let loaded;
   const profiles = new Map();
   let tgProbe;
+  const modelCache = new Map();
+  async function readActiveModelSelection(sessionId, fallback = null) {
+    if (!sessionId) return fallback;
+    try {
+      const file = await sessionFile(sessionId, env);
+      if (!file) return fallback;
+      const info = await stat(file);
+      const cached = modelCache.get(sessionId);
+      if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.value ?? fallback;
+      const raw = await readFile(file, 'utf8');
+      let found = null;
+      const marker = '"rubato.companion-model"';
+      let pos = raw.lastIndexOf(marker);
+      while (pos >= 0) {
+        const start = raw.lastIndexOf('\n', pos) + 1;
+        const end = raw.indexOf('\n', pos);
+        try {
+          const entry = JSON.parse(raw.slice(start, end < 0 ? raw.length : end));
+          if (entry?.type === 'custom' && entry.customType === 'rubato.companion-model'
+              && typeof entry.data?.instanceId === 'string' && typeof entry.data?.model === 'string') {
+            found = { instanceId: entry.data.instanceId, model: entry.data.model };
+            break;
+          }
+        } catch {}
+        pos = start > 0 ? raw.lastIndexOf(marker, start - 1) : -1;
+      }
+      modelCache.set(sessionId, { mtimeMs: info.mtimeMs, size: info.size, value: found });
+      return found ?? fallback;
+    } catch {
+      return fallback;
+    }
+  }
   // The work between the room's bubbles, read from the companion's session file (inner.mjs).
   const inner = options.inner ?? createInnerReader({ env });
   function botCreation(tg, now = Date.now) {
@@ -172,6 +204,7 @@ export function createCompanionService(options = {}) {
             iconVersion: about.iconVersion,
             telegram: profile.telegram === true, madeInApp: profile.madeInApp === true,
             modelSelection: profile.modelSelection ?? null,
+            activeModelSelection: await own.handle('active-model', { fallback: profile.modelSelection ?? null }).then((r) => r.activeModelSelection, () => profile.modelSelection ?? null),
             conversations: Array.isArray(rows) ? companionConversations(rows, profile.id) : null,
           };
         })) };
@@ -188,8 +221,12 @@ export function createCompanionService(options = {}) {
     if ((action.startsWith('telegram-') || action === 'voice-key') && !telegramOn(messenger))
       throw new CompanionRequestError(404, 'telegram-off', 'Telegram is off in Rubato for now.');
     switch (action) {
-      case 'status':
-        return status(companion);
+      case 'status': {
+        const base = status(companion);
+        return { ...base, activeModelSelection: await readActiveModelSelection(base.sessionId) };
+      }
+      case 'active-model':
+        return { activeModelSelection: await readActiveModelSelection(companion.readState(env).sessionId ?? null, input?.fallback ?? null) };
       case 'save-settings':
         if (!input.patch || typeof input.patch !== 'object') throw new CompanionRequestError(400, 'invalid', 'patch is missing.');
         invalid(() => companion.writeSettings(input.patch, env));
