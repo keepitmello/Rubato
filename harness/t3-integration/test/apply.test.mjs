@@ -6,7 +6,13 @@ import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {applyIntegration,installedIntact} from '../apply.mjs';
+import {applyIntegration,installedIntact,integrationEdits,integrationOverlays} from '../apply.mjs';
+
+test('every edited upstream file is registered for installation verification', async()=>{
+  const pin=JSON.parse(await readFile(new URL('../upstream.json',import.meta.url),'utf8'));
+  assert.deepEqual(Object.keys(integrationEdits).filter((relative)=>!(relative in pin.targets)),[]);
+  assert.deepEqual(Object.keys(pin.targets).filter((relative)=>!(relative in integrationEdits)&&!integrationOverlays.includes(relative)),[]);
+});
 
 test('overlay is guarded, idempotent, reversible and rejects dirty upstream before writes', {skip:!process.env.T3_SOURCE}, async(t)=>{
   const source=process.env.T3_SOURCE;

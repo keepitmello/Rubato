@@ -199,8 +199,12 @@ if [ "$PREPARE_ONLY" = 1 ]; then
   [ -f "$INSTALL_GUI" ] || exit 0
   PREPARE_LOG="${RUBATO_GUI_PREPARE_LOG:-$HOME/.rubato-pi/logs/rubato-gui-prepare.log}"
   mkdir -p "$(dirname "$PREPARE_LOG")" 2>/dev/null || true
-  bash "$INSTALL_GUI" --prepare >"$PREPARE_LOG" 2>&1
-  exit 0
+  prepare_status=0
+  bash "$INSTALL_GUI" --prepare >"$PREPARE_LOG" 2>&1 || prepare_status=$?
+  case "$prepare_status" in
+    0|10|11) exit 0 ;;
+    *) exit 1 ;;
+  esac
 fi
 
 if ! app_running; then
@@ -296,7 +300,7 @@ quit_app() {
 #   PREPARE_STATUS 0   번들이 이미 맞다 → 끈 뒤에 맞출 것이 없다
 #                  10  새 번들을 옆에 만들어 뒀다 → 끈 뒤에 바꿔 끼운다
 #                  11  의존성이 바뀌었다 → 끈 뒤에 받고 빌드한다
-#                  그 밖  준비하지 못했다 → 끈 뒤에 예전처럼 맞춰 본다
+#                  그 밖  준비하지 못했다 → 앱을 보존하고 실패한다
 PREPARE_STATUS=1
 if [ "${GUI_ALREADY_CLOSED-}" != 1 ]; then
   if [ -f "$INSTALL_GUI" ]; then
@@ -307,7 +311,10 @@ if [ "${GUI_ALREADY_CLOSED-}" != 1 ]; then
     progress_stop
     case "$PREPARE_STATUS" in
       0|10|11) : ;;
-      *) ui_note "앱을 켜 둔 채로는 번들을 준비하지 못했어요. 끈 뒤에 다시 맞춥니다 — 기록: $INSTALL_LOG" ;;
+      *)
+        ui_fail "새 번들을 준비하지 못해 앱은 닫지 않습니다. ACP 작업도 그대로 둡니다 — 기록: $INSTALL_LOG"
+        tail -n 12 "$INSTALL_LOG" 2>/dev/null >&2
+        exit 1 ;;
     esac
   else
     PREPARE_STATUS=0
