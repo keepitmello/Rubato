@@ -74,10 +74,20 @@ function connect(child, { onUpdate, isActive }) {
         // Unknown/native AGY tools are never authorized by Rubato's companion runtime.
         if (msg.method === 'session/request_permission') {
           const call = msg.params?.toolCall;
-          const nativeMcp = isActive() && msg.params?.sessionId === sessionId &&
-            (call?.name?.startsWith('mcp_rubato_session_') || call?.rawInput?.ServerName === 'rubato_session');
+          const isRubatoMcp = Boolean(
+            call?.rawInput?.ServerName === 'rubato_session' ||
+            call?._meta?.mcp?.serverName === 'rubato_session' ||
+            call?._meta?.serverName === 'rubato_session' ||
+            [call?.name, call?.title].some(label =>
+              typeof label === 'string' && (label.startsWith('mcp_rubato_session_') || /\brubato_session\b/.test(label)),
+            ),
+          );
+          const nativeMcp = isActive() && msg.params?.sessionId === sessionId && isRubatoMcp;
           // The MCP executor performs the companion session's actual permission check.
-          const option = nativeMcp && msg.params.options?.find(o => (o.optionKind ?? o.kind) === 'allow_once');
+          const option = nativeMcp && msg.params.options?.find(o => {
+            const kind = o.optionKind ?? o.kind;
+            return kind === 'allow_once' || kind === 'allow_always';
+          });
           send({ id: msg.id, result: { outcome: option ? { outcome: 'selected', optionId: option.optionId }
             : { outcome: 'cancelled' } } });
         } else send({ id: msg.id, error: { code: -32601, message: 'Client method not provided' } });
