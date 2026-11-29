@@ -29,6 +29,7 @@ export const ANTHROPIC_PICKER_IDS = Object.freeze([
 // 변형은 그대로 두고, 피커에만 base 를 올린다.
 export const CODEX_PICKER_IDS = Object.freeze([
   "gpt-6.2-sol",
+  "gpt-6.1-sol",
   "gpt-6-luna",
   "gpt-6.2-astra",
   "gpt-6-astra",
