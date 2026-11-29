@@ -63,6 +63,7 @@ import { floatingMenuEdits, floatingMenuOverlays } from './floating-menu-edits.m
 import { settingsLayoutEdits, settingsLayoutOverlays } from './settings-layout-edits.mjs';
 import { i18nEdits, i18nOverlays } from './i18n-edits.mjs';
 import { companionEdits, companionOverlays } from './companion-edits.mjs';
+import { engineRouteModelEdits, engineRouteModelOverlays } from './engine-route-model-edits.mjs';
 import { scrollToEndEdits } from './scroll-to-end-edits.mjs';
 import { timelineRailEdits, timelineRailOverlays } from './timeline-rail-edits.mjs';
 import { mobileEdits, mobileOverlays } from './mobile/index.mjs';
@@ -1066,6 +1067,11 @@ for (const [relative, changes] of Object.entries(settingsLayoutEdits)) {
 // Segno, the always-on companion; after the Settings layout, whose Settings lines it anchors on (companion-edits.mjs).
 overlays.push(...companionOverlays);
 for (const [relative, changes] of Object.entries(companionEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// A thread on an engine-hosted Antigravity route shows that route in the composer (engine-route-model-edits.mjs).
+overlays.push(...engineRouteModelOverlays);
+for (const [relative, changes] of Object.entries(engineRouteModelEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // "Scroll to end" shows under a held new turn too (scroll-to-end-edits.mjs).

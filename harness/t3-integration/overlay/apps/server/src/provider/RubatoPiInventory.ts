@@ -19,8 +19,13 @@
  * `engineRunText`; T3 opens the thread's stream for it as for any turn, and the stream adopts the
  * engine's run instead of prompting (bridge rpc-connection.mjs ENGINE_RUN_TEXT). Segno's own
  * conversation is a chat log and is left out (companion-thread.mjs).
+ *
+ * A session the engine runs on an Antigravity route (a Neon lead Segno opened, a scheduled run)
+ * stays on the Rubato provider, so its turns continue that session, and its thread carries the
+ * route the engine runs as its model and the route's effort (bridge engine-route.mjs); the composer
+ * names both. A thread imported before it carried them gets them once (engineThreadModelSelection).
  */
-import { CommandId, MessageId, OrchestrationMessageContext, ProjectId, ThreadId, type ModelSelection, type ProviderInstanceId } from "@t3tools/contracts";
+import { CommandId, MessageId, ModelSelection, OrchestrationMessageContext, ProjectId, ThreadId, type ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -71,6 +76,25 @@ export const projectTitleOf = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean
 /** A stored session with no messages yet: the engine's list counts them (pi-server session-metadata.mjs). */
 export const emptySession = (entry: Pick<PiSummary, "status" | "messageCount" | "companionLead">) =>
   entry.messageCount === 0 && entry.companionLead !== true && !engineRunning(entry);
+
+const ROUTE_EFFORT_OPTION = "thought_level";
+type RouteSelection = { readonly model: string; readonly options: ReadonlyArray<{ readonly id: string; readonly value: string }> };
+
+/**
+ * The selection a thread of a routed session should carry, or null when it carries it already or
+ * belongs to another provider instance now.
+ */
+export const engineThreadModelSelection = (
+  instanceId: string,
+  stored: { readonly instanceId: string; readonly model: string; readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }> } | null | undefined,
+  route: RouteSelection,
+): ModelSelection | null => {
+  if (!stored || stored.instanceId !== instanceId) return null;
+  const effort = (options: ReadonlyArray<{ readonly id: string; readonly value: unknown }> | undefined) =>
+    options?.find((option) => option.id === ROUTE_EFFORT_OPTION)?.value;
+  if (stored.model === route.model && effort(stored.options) === effort(route.options)) return null;
+  return { instanceId: instanceId as ProviderInstanceId, model: route.model, ...(route.options.length ? { options: [...route.options] } : {}) };
+};
 
 /** A removed project stays removed. Use the existing projectless thread home instead. */
 export const companionLeadLocation = Effect.fn("RubatoPiInventory.companionLeadLocation")(function* (
@@ -137,14 +161,16 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
     const preferred = snapshot.models.find((model) => model.isDefault) ?? snapshot.models[0];
     // A running session's thread starts on the model it runs on: the turn that shows its run then
     // selects nothing new, even before the session has replied once.
-    const running = engineRunning(entry) ? yield* Effect.promise(() => bridge.runningModel(entry.sessionId)) : null;
-    const engineModel = running ?? lastModel ?? preferred?.slug;
+    const route = bridge.engineModelSelection?.(entry) ?? null;
+    const running = route === null && engineRunning(entry) ? yield* Effect.promise(() => bridge.runningModel(entry.sessionId)) : null;
+    const engineModel = route?.model ?? running ?? lastModel ?? preferred?.slug;
     // A companion's visible thread stays on the native adapter. ACP is an
     // engine choice and its private provider slug is not a T3 catalog entry.
     const model = entry.companion === true && engineModel?.startsWith("rubato-companion-acp-")
       ? "default" : engineModel;
     if (!model) return;
-    const modelSelection: ModelSelection = { instanceId: instance.instanceId as ProviderInstanceId, model };
+    const modelSelection: ModelSelection = { instanceId: instance.instanceId as ProviderInstanceId, model,
+      ...(route?.options.length ? { options: [...route.options] } : {}) };
     const messages = bridge.importedMessages(entry.sessionId, saved.messages, threadId, { companion: entry.companion === true }).flatMap((message): PiSessionThreadInput["messages"] => {
       if (message.text.trim() === "") return [];
       // A message another conversation sent keeps its sender context (bridge sessionMessageFrom).
@@ -160,6 +186,27 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
       createdAt: DateTime.formatIso(DateTime.makeUnsafe(entry.createdAt)), messages, settled: !engineRunning(entry) });
     settledSessions.add(entry.sessionId);
   }).pipe(Effect.catch((cause) => Effect.logWarning("Rubato session projection skipped", { sessionId: entry.sessionId, cause })));
+
+  // A routed session's thread imported before it carried its route and effort gets them, once per
+  // server life; the engine refuses any other model for it anyway (pi-server hosted-runtime).
+  const routedSessions = new Set<string>();
+  const syncEngineRoute = (instance: ProviderInstance, entry: PiSummary) => Effect.gen(function* () {
+    if (routedSessions.has(entry.sessionId) || Option.isNone(orchestrator)) return;
+    const route = rubatoBridgeFor(instance)?.engineModelSelection?.(entry) ?? null;
+    if (route === null) { routedSessions.add(entry.sessionId); return; }
+    const threadId = (yield* threadOfPiSession(entry.sessionId)) ?? importedPiThreadId(instance.instanceId, entry.serverId, entry.sessionId);
+    const rows = yield* sql.value<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} AND deleted_at IS NULL LIMIT 1
+    `;
+    // Not imported yet: the import writes the route itself.
+    if (rows.length === 0) return;
+    const payload = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ modelSelection: Schema.optional(ModelSelection) })))(rows[0]!.payload_json);
+    if (Option.isNone(payload)) return;
+    const next = engineThreadModelSelection(instance.instanceId, payload.value.modelSelection, route);
+    if (next !== null) yield* orchestrator.value.dispatch({ type: "thread.model-selection.set",
+      commandId: CommandId.make(`rubato-engine-route:${yield* uuid}`), threadId: ThreadId.make(threadId), modelSelection: next });
+    routedSessions.add(entry.sessionId);
+  }).pipe(Effect.catch((cause) => Effect.logWarning("Rubato route selection not applied", { sessionId: entry.sessionId, cause })));
 
   // A thread the person has not deleted or archived: only such a one shows a running session.
   const openThread = (threadId: string) => sql.value<{ readonly thread_id: string }>`
@@ -198,6 +245,7 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
     const inventory = yield* tryBridge("inventory", () => bridge.inventory());
     for (const entry of inventory) if (entry.companionLead === true) companionLeads.add(entry.sessionId);
     for (const entry of inventory) yield* importSession(instance, entry);
+    for (const entry of inventory) if (entry.agyModel) yield* syncEngineRoute(instance, entry);
     for (const entry of inventory) if (engineRunning(entry)) yield* showEngineRun(instance, entry);
     // After the imports, so a session made a moment ago already has the thread a request names.
     yield* tryBridge("thread requests", () => bridge.applyThreadRequests?.() ?? Promise.resolve()).pipe(

@@ -1092,6 +1092,38 @@ test('a model Pi cannot serve fast gets no Fast command either way', async (t) =
   assert.deepEqual(calls.filter((command) => command.type === 'prompt'), []);
 });
 
+// A lead Segno opened on Neon runs on the engine's Antigravity route, at the effort it was created
+// with. The thread carries that effort as `thought_level` so the composer shows it; sending it back
+// must not ask Pi for a thinking level its route model does not have, nor move the model.
+test('a thread on an engine-hosted Antigravity route sends its own route and effort without changing either', async (t) => {
+  const { root, bridge } = await setup(t);
+  await bridge.startSession({ threadId:'route-thread', runtimeMode:'full-access', cwd:root });
+  const context = bridge.sessions.get('route-thread');
+  context.session.model = 'agy/main/gemini-4-neon';
+  const calls = [];
+  const original = context.client.command.bind(context.client);
+  context.client.command = async (command) => { calls.push(command); return original(command); };
+  await bridge.selectModel(context, { model:'agy/main/gemini-4-neon', options:[{ id:'thought_level', value:'medium' }] });
+  assert.deepEqual(calls.map((command) => command.type).filter((type) => type !== 'get_service_tier'), []);
+  assert.equal(context.session.model, 'agy/main/gemini-4-neon');
+  // Elsewhere the option stays unknown, as before.
+  context.session.model = 'anthropic/claude-opus-5-5';
+  await assert.rejects(bridge.selectModel(context, { model:'anthropic/claude-opus-5-5', options:[{ id:'thought_level', value:'medium' }] }),
+    /Unsupported Pi option: thought_level/);
+});
+
+test('a session list row on an Antigravity route becomes the thread selection its engine runs', () => {
+  const bridge = Object.create(RubatoPiBridge.prototype);
+  assert.deepEqual(bridge.engineModelSelection({ agyModel:'agy/main/gemini-4-neon', agyThinking:'medium' }),
+    { model:'agy/main/gemini-4-neon', options:[{ id:'thought_level', value:'medium' }] });
+  // The short form runs on the default account's route, which the engine names "default".
+  assert.deepEqual(bridge.engineModelSelection({ agyModel:'agy/gemini-4-neon' }), { model:'agy/default/gemini-4-neon', options:[] });
+  assert.deepEqual(bridge.engineModelSelection({ agyModel:'rubato-agy-profile/agy-sub/gemini-4-neon', agyThinking:'high' }),
+    { model:'rubato-agy-profile/agy-sub/gemini-4-neon', options:[{ id:'thought_level', value:'high' }] });
+  assert.equal(bridge.engineModelSelection({}), null);
+  assert.equal(bridge.engineModelSelection({ agyModel:'agy/main/not-a-gemini' }), null);
+});
+
 test('native compact issues the compact RPC and reports compacted to T3', async (t) => {
   const { root, events, bridge } = await setup(t);
   await bridge.startSession({ threadId:'cmp-thread', runtimeMode:'full-access', cwd:root });

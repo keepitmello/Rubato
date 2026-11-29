@@ -6,6 +6,7 @@ import { SIDE_CHAT_ENTRY } from '../../pi-runtime/features/session-link/side-cha
 import { SESSION_MESSAGE_TYPE } from '../../pi-runtime/features/session-link/message.mjs';
 import { SYSTEM_PROMPT_REPLACEMENT_ENTRY } from '../../pi-runtime/features/session-prompt/patches.mjs';
 import { COMPANION_ENTRY } from '../../companion/companion.mjs';
+import { SCHEDULED_AGY_ENTRY } from './scheduled-agy.mjs';
 
 /** Bytes kept from the file's start and from just before the resume point (see `readSessionMetadataFrom`). */
 const EDGE = 256;
@@ -13,7 +14,7 @@ const NEWLINE = 0x0a;
 
 const emptyFold = () => ({ header: undefined, name: undefined, firstMessage: '', messageCount: 0, lastActivityTime: undefined,
   sideChatOf: undefined, systemPrompt: undefined, companion: false, companionId: undefined,
-  companionLead: false, invalid: false });
+  companionLead: false, agyModel: undefined, agyThinking: undefined, invalid: false });
 
 /** The pinned Pi SessionInfo semantics, without retaining allMessagesText, one line at a time.
  * Keep the differential test against SessionManager.listAll when updating Pi.
@@ -40,6 +41,12 @@ function foldLine(fold, line) {
     if (entry.type === 'custom' && entry.customType === COMPANION_ENTRY) {
       fold.companion = true;
       fold.companionId = entry.data?.id ?? 'segno';
+    }
+    // Not Pi's: the session runs on an Antigravity route (scheduled-agy.mjs) whatever Pi model it
+    // names, at the effort it was created with. The app shows that route, not a Pi model.
+    if (entry.type === 'custom' && entry.customType === SCHEDULED_AGY_ENTRY && typeof entry.data?.model === 'string') {
+      fold.agyModel = entry.data.model;
+      fold.agyThinking = typeof entry.data.thinking === 'string' ? entry.data.thinking : undefined;
     }
     // The persisted opening handoff distinguishes a lead from a conversation the companion
     // only messaged later. This also works for leads created before the app showed them.
@@ -78,7 +85,8 @@ function metadataOf(fold, file, stats) {
     messageCount: fold.messageCount,
     ...(fold.sideChatOf ? { sideChatOf: fold.sideChatOf } : {}), ...(fold.systemPrompt ? { systemPrompt: fold.systemPrompt } : {}),
     ...(fold.companion ? { companion: true, companionId: fold.companionId }
-      : fold.companionLead ? { companionLead: true } : {}) };
+      : fold.companionLead ? { companionLead: true } : {}),
+    ...(fold.agyModel ? { agyModel: fold.agyModel, ...(fold.agyThinking ? { agyThinking: fold.agyThinking } : {}) } : {}) };
 }
 
 /** Whether the bytes a progress was taken over are still where they were. */
