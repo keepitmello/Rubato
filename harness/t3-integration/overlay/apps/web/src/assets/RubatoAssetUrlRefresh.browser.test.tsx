@@ -5,14 +5,14 @@ import { Option } from "effect";
 import { render, stubGlobal } from "../../test/render";
 
 const state = vi.hoisted(() => ({ baseUrl: "http://localhost:3773", calls: 0 }));
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+vi.mock("~/state/session", async (original) => ({
+  ...(await original<object>()),
   usePreparedConnection: () => Option.some({ httpBaseUrl: state.baseUrl }),
 }));
-vi.mock(import("~/state/filesystem"), async (original) => ({ ...(await original()), useFilesystemReadAccess: () => null }));
-vi.mock(import("~/state/assets"), async (original) => ({ ...(await original()), assetEnvironment: { createUrl: vi.fn() } }));
+vi.mock("~/state/filesystem", async (original) => ({ ...(await original<object>()), useFilesystemReadAccess: () => null }));
+vi.mock("~/state/assets", async (original) => ({ ...(await original<object>()), assetEnvironment: { createUrl: vi.fn() } }));
 // The real query runner returns a new closure each render too.
-vi.mock(import("~/state/use-atom-query-runner"), () => ({
+vi.mock("~/state/use-atom-query-runner", () => ({
   useAtomQueryRunner: () => async () => {
     state.calls++;
     return { _tag: "Success", value: { relativeUrl: "/assets/document" } };
