@@ -17,6 +17,33 @@ function world() {
   return { state, notices, follower, tick: (ms) => { at += ms; } };
 }
 
+test('external handoffs retain each parent run across restart and retry notices without dropping them', async (t) => {
+  const w = world();
+  let saved = {};
+  const store = { load: () => saved, save: records => { saved = structuredClone(records); } };
+  const first = w.follower({ store });
+  first.follow('child', 'parent-a', { key: 'handoff-a', messageId: 'm1', originRunId: 'r1' });
+  first.follow('child', 'parent-b', { key: 'handoff-b', messageId: 'm2', originRunId: 'r2' });
+  await first.close();
+  let fail = true;
+  const events = [];
+  const restarted = w.follower({ store, followsOn: () => false, noticeTries: Infinity,
+    notify: async (parent, child, text, completed, event) => {
+      if (fail) throw Error('app queue unavailable');
+      events.push({ parent, child, ...event });
+    } });
+  t.after(() => restarted.close());
+  w.state.set('child', { status: 'idle', handoff: 'before', final: { entryId: 'f1', text: 'done' } });
+  for (let i = 0; i < NOTICE_TRIES + 1; i++) await restarted.poll();
+  assert.deepEqual(restarted.following(), ['child', 'child']);
+  fail = false;
+  await restarted.poll();
+  await restarted.poll();
+  assert.deepEqual(events.map(e => [e.parent, e.child, e.originRunId, e.messageId, e.outcome, e.final]),
+    [['parent-a', 'child', 'r1', 'm1', 'completed', 'f1'], ['parent-b', 'child', 'r2', 'm2', 'completed', 'f1']]);
+  assert.deepEqual(restarted.following(), []);
+});
+
 test('a finished turn is told once with its answer; once its runtime unloads idle the conversation is no longer followed', async (t) => {
   const w = world();
   const f = w.follower();
