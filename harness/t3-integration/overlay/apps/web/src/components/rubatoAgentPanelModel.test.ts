@@ -115,7 +115,7 @@ describe("Agents panel rows from the server's session state", () => {
         title: "Wave 2-A: Writers & Review API",
         role: null,
         model: "gemini-4-neon",
-        effort: "medium",
+        modelSelection: { instanceId: "agy-rubato-lead", model: "gemini-4-neon", options: [{ id: "thought_level", value: "medium" }] },
         status: "running",
         activationCount: 1,
         progress: "Running tests",

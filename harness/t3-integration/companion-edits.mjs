@@ -306,7 +306,7 @@ export const companionEdits = {
         + '    shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen;\n'
         + '  const rightPanelControlsAtRoot = rightPanelPresent && !shouldUsePlanSidebarSheet;\n',
       '  const rightPanelPresent = rightPanelPresence.present;\n'
-        + '  const rubatoCompanionOverlay = isCompanionThread(activeThread?.id);\n'
+        + '  const rubatoCompanionOverlay = isCompanionThread(activeThread?.id ?? "");\n'
         + '  const rightPanelControlsInPanel =\n'
         + '    shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen && !rubatoCompanionOverlay;\n'
         + '  const rightPanelControlsAtRoot =\n'

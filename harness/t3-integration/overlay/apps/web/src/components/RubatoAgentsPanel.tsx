@@ -22,7 +22,7 @@ import {
   type SubagentBoard,
   type SubagentBoardTask,
 } from "./rubatoAgentPanelModel";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   Bot,
   Check,
@@ -701,7 +701,7 @@ export function RubatoAgentsPanel({
     (agentId: string) => {
       const match = findPanelAgent(model, agentId);
       if (match?.agent.childThreadId && onOpenThread) {
-        onOpenThread(match.agent.childThreadId);
+        onOpenThread(ThreadId.make(match.agent.childThreadId));
         return;
       }
       setOpened(agentId);

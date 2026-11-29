@@ -1253,7 +1253,7 @@ function AntigravityAcpDetail({
                 const existing = entries.find(([id]) => id === isolatedId)?.[1];
                 if (existing) {
                   await persistInstance({
-                    operation: "update",
+                    operation: "upsert",
                     instanceId: ProviderInstanceId.make(isolatedId),
                     instance: { ...existing, displayName: normalized },
                   });

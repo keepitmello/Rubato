@@ -342,16 +342,25 @@ export function rubatoAgentsFromProjectedSubagents(
   subagents: ReadonlyArray<OrchestrationV2Subagent> | null | undefined,
 ): RubatoSubagent[] {
   if (!subagents || subagents.length === 0) return [];
+  // A projected subagent carries its effort in its model selection; the runtime row drops it.
+  const efforts = new Map(subagents.map((subagent) => [subagent.id as string, selectionEffort(subagent.modelSelection)]));
   return projectedSubagentsToRuntime(subagents).map((agent): RubatoSubagent => ({
     ...agent,
     label: agent.title,
-    modelLabel: formatSubagentModelLabel(agent.model, agent.effort),
+    modelLabel: formatSubagentModelLabel(agent.model, agent.effort ?? efforts.get(agent.id) ?? null),
     memberName: null,
     board: null,
     awaiting: [],
     assignment: null,
     usage: agent.usage,
   }));
+}
+
+const EFFORT_OPTIONS = ["reasoningEffort", "thought_level", "thinking", "effort"];
+
+function selectionEffort(selection: OrchestrationV2Subagent["modelSelection"]): string | null {
+  const value = selection?.options?.find((option) => EFFORT_OPTIONS.includes(option.id))?.value;
+  return typeof value === "string" && value.trim() ? value : null;
 }
 
 /**

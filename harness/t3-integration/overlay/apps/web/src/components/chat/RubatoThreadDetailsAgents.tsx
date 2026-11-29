@@ -13,7 +13,7 @@
  * agent's conversation there; a team row and the arrow open the surface itself.
  */
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { ArrowUpRightIcon, UsersIcon } from "lucide-react";
 import { Fragment, useCallback } from "react";
 
@@ -262,7 +262,7 @@ export function RubatoThreadDetailsAgents({
   const openAgentRow = useCallback(
     (agent: RubatoSubagent) => {
       if (agent.childThreadId && onOpenThread) {
-        onOpenThread(agent.childThreadId);
+        onOpenThread(ThreadId.make(agent.childThreadId));
         return;
       }
       openAgents(agent.id);
