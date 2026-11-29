@@ -1,11 +1,39 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { handleMcpRequest, runStdioServer } from '../agy-mcp-server.mjs';
 import { createAgyToolUi } from '../agy-native-tools.mjs';
 import { fileURLToPath } from 'node:url';
+
+test('the ACP bridge adds only the locally installed exploration server to session opens', { timeout: 10_000 }, async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'rubato-agy-fast-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = path.join(home, '.rubato', 'local', 'agy-fast');
+  await mkdir(dir, { recursive: true });
+  const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
+  const existing = { name: 'other', command: 'other', args: [], env: [] };
+  for (const installed of [false, true]) {
+    if (installed) await writeFile(path.join(dir, 'node-path'), process.execPath);
+    const peer = spawn(process.execPath, [bridge, process.execPath, '-e', 'process.stdin.pipe(process.stdout)'],
+      { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] });
+    t.after(() => peer.kill());
+    const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
+    for (const method of ['session/new', 'session/load', 'session/resume', 'session/fork', 'session/prompt']) {
+      peer.stdin.write(JSON.stringify({ id: 1, method, params: { mcpServers: [existing] } }) + '\n');
+      const { params } = JSON.parse((await reader.next()).value);
+      assert.deepEqual(params.mcpServers, installed && method !== 'session/prompt' ? [existing, {
+        name: 'agy_fast', command: process.execPath,
+        args: [path.join(dir, 'mcp-server.mjs'), '--tools=batch_search,quick_outline,read_slices'], env: [],
+      }] : [existing]);
+    }
+    peer.stdin.end();
+  }
+});
 
 test('actual stdio round-trip resumes only the matching, explicitly accepted form', async () => {
   const input = new PassThrough(), output = new PassThrough();
