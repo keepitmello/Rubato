@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -44,7 +44,7 @@ export async function resolveCompanionAgy(selection, env = process.env) {
   return { home, profile, isolated, command: config.binaryPath, model: selection.model };
 }
 
-function connect(child, { onUpdate, isActive }) {
+function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion' }) {
   let sequence = 0;
   const pending = new Map();
   let closed;
@@ -61,6 +61,8 @@ function connect(child, { onUpdate, isActive }) {
   child.stdin.on('error', stop);
   child.stderr.resume();
   const lines = createInterface({ input: child.stdout });
+  const mcpPrefix = `mcp_${mcpName}_`;
+  const mcpWord = new RegExp(`\\b${mcpName}\\b`);
   lines.on('line', line => {
     try {
       const msg = JSON.parse(line);
@@ -76,11 +78,11 @@ function connect(child, { onUpdate, isActive }) {
           const call = msg.params?.toolCall;
           const rawServer = call?.rawInput?.ServerName ?? call?.rawInput?.serverName ?? call?.rawInput?.server_name;
           const isRubatoMcp = Boolean(
-            rawServer === 'rubato_session' ||
-            call?._meta?.mcp?.serverName === 'rubato_session' ||
-            call?._meta?.serverName === 'rubato_session' ||
+            rawServer === mcpName ||
+            call?._meta?.mcp?.serverName === mcpName ||
+            call?._meta?.serverName === mcpName ||
             [call?.name, call?.title].some(label =>
-              typeof label === 'string' && (label.startsWith('mcp_rubato_session_') || /\brubato_session\b/.test(label)),
+              typeof label === 'string' && (label.startsWith(mcpPrefix) || mcpWord.test(label)),
             ),
           );
           const nativeMcp = isActive() && msg.params?.sessionId === sessionId && isRubatoMcp;
@@ -159,15 +161,28 @@ export function acpModelSelection(session, requested, scheduled) {
 /** One native session per live Rubato room, not per model response. */
 export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, mcp, signal, sessionId, spawnProcess = spawn }) {
   signal?.throwIfAborted();
-  const name = `rubato-companion-${digest([Boolean(scheduled), systemPrompt])}`;
-  const folder = path.join(account.profile, 'config', 'agents');
+  const mcpName = mcp?.name || (scheduled ? 'rubato_session' : 'rubato_companion');
+  const name = `rubato-companion-${digest([Boolean(scheduled), mcpName, systemPrompt])}`;
+  // Isolate companions from the profile's global mcp_config.json (which carries coding-thread
+  // rubato-tools) while sharing antigravity-acp auth and session storage via symlink.
+  const geminiDir = !scheduled ? path.join(account.profile, 'companion-gemini') : account.profile;
+  const folder = path.join(geminiDir, 'config', 'agents');
   const agentFile = path.join(folder, `${name}.md`);
   await mkdir(folder, { recursive: true, mode: 0o700 });
+  if (!scheduled) {
+    await writeFile(path.join(geminiDir, 'config', 'mcp_config.json'), '{"mcpServers":{}}\n', { mode: 0o600 });
+    const acpTarget = path.join(account.profile, 'antigravity-acp');
+    const acpLink = path.join(geminiDir, 'antigravity-acp');
+    const targetExists = await lstat(acpTarget).then(() => true, () => false);
+    if (targetExists && !(await lstat(acpLink).then(() => true, () => false))) {
+      await symlink(acpTarget, acpLink).catch(error => { if (error.code !== 'EEXIST') throw error; });
+    }
+  }
   const agentText = [
     '---', `name: ${name}`, 'description: Rubato companion', 'mainAgent: true', 'subagent: false',
-    'excludeDefaultComponents: true', 'mcpServers: [rubato_session]', 'tools: []', 'commandExecutionPolicy: sandbox', '---', '',
-    scheduled ? 'Use the Rubato tools on the session-scoped MCP server `rubato_session`.' :
-    'Rubato tools for this conversation are on the session-scoped MCP server `rubato_session`. ' +
+    'excludeDefaultComponents: true', `mcpServers: [${mcpName}]`, 'tools: []', 'commandExecutionPolicy: sandbox', '---', '',
+    scheduled ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`.` :
+    `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
       'Use its `reply` tool to deliver user-visible messages. Other MCP servers are not part of this companion’s toolset.',
     '', systemPrompt, '',
   ].join('\n');
@@ -190,12 +205,14 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
       env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
     }
     const profileArgs = account.isolated
-      ? ['--gemini-dir', account.profile, '--app-data-dir', 'antigravity-acp']
-      : !scheduled ? ['--gemini-dir', account.profile] : [];
-    const args = ['acp', '--sandbox', ...profileArgs, '--agent', name];
+      ? ['--gemini-dir', geminiDir, '--app-data-dir', 'antigravity-acp']
+      : !scheduled ? ['--gemini-dir', geminiDir] : [];
+    const customArgs = !scheduled ? ['--include-default-customizations=false'] : [];
+    const args = ['acp', '--sandbox', ...customArgs, ...profileArgs, '--agent', name];
     connection = connect(spawnProcess(account.command, args, { env, cwd, stdio: 'pipe' }), {
       isActive: () => Boolean(active) && !active.signal?.aborted,
       onUpdate: update => active?.onUpdate(update),
+      mcpName,
     });
     const initialized = await connection.request('initialize', { protocolVersion: 1, clientCapabilities: {},
       clientInfo: { name: scheduled ? 't3-code' : 'rubato-companion', version: '1.0.0' } });
@@ -469,7 +486,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
             }, alwaysLoad: scheduled
               ? ['tool_search']
               : ['reply', 'tool_search', 'read', 'edit', 'write', 'bash', 'session_create', 'session_send', 'session_list', 'companion_commit', 'companion_settings'] });
-          const mcp = { name: 'rubato_session', command: process.execPath,
+          const mcp = { name: scheduled ? 'rubato_session' : 'rubato_companion', command: process.execPath,
             args: [fileURLToPath(new URL('./agy-stdio-proxy.mjs', import.meta.url))],
             env: [{ name: 'RUBATO_SESSION_MCP_URL', value: endpoint.url },
               { name: 'RUBATO_SESSION_MCP_BEARER', value: endpoint.headers[0].value }] };

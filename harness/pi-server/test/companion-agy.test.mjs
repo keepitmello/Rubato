@@ -146,15 +146,17 @@ for await (const l of createInterface({ input: process.stdin })) {
 }
 `);
   const profile = path.join(cwd, 'profile');
+  const companionGemini = path.join(profile, 'companion-gemini');
   const updates = [];
   const { spawn } = await import('node:child_process');
   const account = { home: cwd, profile, command: '/official/agy', model: HYDROGEN };
   const options = { account, cwd, systemPrompt: 'fixture', prompt: [{ type: 'text', text: 'Hi' }],
-    mcp: { name: 'rubato_session' }, onUpdate: update => updates.push(update.content.text),
+    mcp: { name: 'rubato_companion' }, onUpdate: update => updates.push(update.content.text),
     spawnProcess(command, args, options) {
       assert.equal(command, account.command);
       assert.ok(args.includes('--sandbox'));
-      assert.ok(args.includes(profile));
+      assert.ok(args.includes('--include-default-customizations=false'));
+      assert.ok(args.includes(companionGemini));
       return spawn(process.execPath, [peer], options);
     },
   };
@@ -166,7 +168,8 @@ for await (const l of createInterface({ input: process.stdin })) {
   assert.deepEqual(trace.map(({ method }) => method),
     ['initialize', 'session/new', 'session/set_config_option', 'session/prompt']);
   assert.equal(trace[2].params.value, HYDROGEN);
-  const agents = await readdir(path.join(profile, 'config', 'agents'));
+  assert.equal(await readFile(path.join(companionGemini, 'config', 'mcp_config.json'), 'utf8'), '{"mcpServers":{}}\n');
+  const agents = await readdir(path.join(companionGemini, 'config', 'agents'));
   assert.equal(agents.length, 1, 'the stable agent remains available for resume');
   const live = await openCompanionAgy({ ...options, sessionId: 'companion' });
   try {
@@ -176,7 +179,7 @@ for await (const l of createInterface({ input: process.stdin })) {
   const continued = (await readFile(record, 'utf8')).trim().split('\n').map(JSON.parse).slice(trace.length);
   assert.deepEqual(continued.map(({ method }) => method),
     ['initialize', 'session/resume', 'session/set_config_option', 'session/prompt', 'session/prompt']);
-  assert.deepEqual(await readdir(path.join(profile, 'config', 'agents')), agents);
+  assert.deepEqual(await readdir(path.join(companionGemini, 'config', 'agents')), agents);
   for (const flag of ['NO_RESUME', 'FAIL_RESUME']) {
     await assert.rejects(openCompanionAgy({ ...options, sessionId: 'companion',
       spawnProcess: (_command, _args, settings) =>
@@ -213,7 +216,7 @@ for await (const l of createInterface({ input: process.stdin })) {
   let captured;
   const conn = await openCompanionAgy({
     account: { home: cwd, profile, isolated: true, command: '/official/agy', model: 'gemini-4-neon-high' },
-    cwd, systemPrompt: 'iso', mcp: { name: 'rubato_session' },
+    cwd, systemPrompt: 'iso', mcp: { name: 'rubato_companion' },
     spawnProcess(_command, args, opts) {
       captured = { args, env: opts.env };
       return spawn(process.execPath, [peer], opts);
@@ -359,7 +362,7 @@ test('agent_thought_chunk emits thinking blocks and writes/cleans live progress 
   await assert.rejects(readFile(`${sessionFile}.live.json`, 'utf8'), { code: 'ENOENT' });
 });
 
-test('session/request_permission allows rubato_session MCP tools identified by title and cancels native AGY tools', async t => {
+test('session/request_permission allows rubato_companion MCP tools identified by title and cancels native AGY tools', async t => {
   const cwd = await mkdtemp(path.join(tmpdir(), 'rb-agy-perm-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const peer = path.join(cwd, 'peer.mjs');
@@ -380,7 +383,7 @@ for await (const l of createInterface({ input: process.stdin })) {
     promptId = msg.id;
     out({ jsonrpc: '2.0', id: 101, method: 'session/request_permission', params: {
       sessionId: 'perm',
-      toolCall: { toolCallId: 'tc-1', title: 'mcp_rubato_session_edit', kind: 'edit' },
+      toolCall: { toolCallId: 'tc-1', title: 'mcp_rubato_companion_edit', kind: 'edit' },
       options: [{ optionId: 'opt-allow', kind: 'allow_once' }, { optionId: 'opt-reject', kind: 'reject_once' }],
     } });
     out({ jsonrpc: '2.0', id: 102, method: 'session/request_permission', params: {
@@ -403,7 +406,7 @@ for await (const l of createInterface({ input: process.stdin })) {
   const { spawn } = await import('node:child_process');
   const conn = await openCompanionAgy({
     account: { home: cwd, profile: path.join(cwd, 'profile'), command: '/official/agy', model: 'gemini-4-neon' },
-    cwd, systemPrompt: 'perm', mcp: { name: 'rubato_session' },
+    cwd, systemPrompt: 'perm', mcp: { name: 'rubato_companion' },
     spawnProcess: (_cmd, _args, opts) => spawn(process.execPath, [peer], opts),
   });
   try {
