@@ -1,21 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { formatModelSlugName } from "@t3tools/shared/model";
 import { useGT } from "gt-react-native";
 import { useMemo, useRef } from "react";
-import { FlatList, Modal, Pressable, StyleSheet, View } from "react-native";
+import type { ReactElement } from "react";
+import { FlatList, Pressable, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useThreadListActions } from "../home/useThreadListActions";
-import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { resolveThreadListV2Status } from "../threads/threadListV2";
 import { roomLeadEndStatus, roomWorkThreads } from "./roomLeadsModel";
 import { BUBBLE_PADDING_X, BUBBLE_RADIUS, ROOM_SIDE } from "./roomLayout";
@@ -26,27 +26,30 @@ function priority(thread: EnvironmentThreadShell): number {
   return status === "working" || thread.blockedOnThreadWait ? 1 : 2;
 }
 
-export function RoomLeadsSheet(props: {
-  environmentId: EnvironmentId; sessions: ReadonlySet<string>; close: () => void;
+function isUnderWay(thread: EnvironmentThreadShell) {
+  return priority(thread) < 2 || thread.runtime?.status === "starting";
+}
+
+export function RoomWorkList(props: {
+  environmentId: EnvironmentId; sessions: ReadonlySet<string>;
+  header: ReactElement; onOpen: (threadId: string) => void;
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const theme = useUniwindTheme();
-  const selectDetail = useSelectWorkspaceDetail();
   const { settleThread } = useThreadListActions();
   const shells = useAtomValue(steadyNavigationThreadShellsAtom);
-  const rows = useMemo(() => roomWorkThreads(shells, props.environmentId, props.sessions, priority),
+  const rows = useMemo(() => roomWorkThreads(shells, props.environmentId, props.sessions, (thread) => isUnderWay(thread) ? Math.min(1, priority(thread)) : 2),
     [shells, props.environmentId, props.sessions]);
   const openedSwipe = useRef<SwipeableMethods | null>(null);
 
   return (
-    <Modal animationType="slide" presentationStyle="pageSheet" allowSwipeDismissal onRequestClose={props.close}>
-      <GestureHandlerRootView className="flex-1 bg-screen">
-        <SheetHeader title={gt("Work")} onClose={props.close} presentation="inline" />
+      <GestureHandlerRootView className="flex-1 bg-screen" collapsable={false}>
         <FlatList
           data={rows}
           keyExtractor={(thread) => thread.id}
           initialNumToRender={10}
+          ListHeaderComponent={props.header}
           contentContainerStyle={{ paddingHorizontal: ROOM_SIDE, paddingTop: 8, paddingBottom: Math.max(20, insets.bottom) }}
           ListEmptyComponent={
             <View className="items-center px-6 py-12">
@@ -57,25 +60,31 @@ export function RoomLeadsSheet(props: {
               <Text className="mt-1 text-center text-sm text-foreground-muted">{gt("Past work stays in your chat.")}</Text>
             </View>
           }
-          renderItem={({ item, index }) => (
+          renderItem={({ item, index }) => {
+            const active = isUnderWay(item);
+            const previous = rows[index - 1];
+            const next = rows[index + 1];
+            const first = !previous || isUnderWay(previous) !== active;
+            const last = !next || isUnderWay(next) !== active;
+            return <>
+            {first ? <Text accessibilityRole="header" className="mb-1 mt-2 text-sm font-semibold text-foreground-muted">
+              {active ? gt("In progress") : gt("Recent")}
+            </Text> : null}
             <WorkRow
               thread={item}
-              first={index === 0} last={index === rows.length - 1}
+              first={first} last={last}
               onSwipeOpen={(swipe) => {
                 if (openedSwipe.current !== swipe) openedSwipe.current?.close();
                 openedSwipe.current = swipe;
               }}
               onSettle={() => void settleThread(item)}
-              onOpen={() => {
-                props.close();
-                selectDetail({ name: "Thread", params: { environmentId: props.environmentId, threadId: item.id } });
-              }}
+              onOpen={() => props.onOpen(item.id)}
             />
-          )}
+            </>;
+          }}
         />
         <ThreadUndoNotice visible />
       </GestureHandlerRootView>
-    </Modal>
   );
 }
 
@@ -98,7 +107,7 @@ function WorkRow(props: {
     thread.runtime?.status === "starting" ? gt("Starting…") : status === "working" ? gt("Working") :
     thread.blockedOnThreadWait ? gt("Waiting") :
     status === "failed" || status === "limited" || ended === "failed" ? gt("Failed") :
-    ended === "stopped" ? gt("Stopped") : gt("Idle work");
+    ended === "stopped" ? gt("Stopped") : ended === "completed" ? gt("Completed") : gt("Idle work");
   const accent = priority(thread) < 2;
   const ink = accent ? theme["--color-primary"] : theme["--color-foreground-muted"];
   const actionLabel = gt("Settle");
@@ -132,6 +141,7 @@ function WorkRow(props: {
           </View>
           <View className="flex-1 gap-0.5">
             <Text numberOfLines={2} className="font-semibold text-foreground">{thread.title}</Text>
+            <Text numberOfLines={1} className="text-xs text-foreground-muted">{formatModelSlugName(thread.modelSelection.model)}</Text>
             <Text className="text-sm" style={{ color: ink }}>{label}</Text>
           </View>
           <SymbolView name="chevron.right" size={12} tintColorClassName="text-foreground-muted" />
