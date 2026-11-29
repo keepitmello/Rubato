@@ -96,16 +96,21 @@ function laneOf(row: RubatoUsageRow, rows: ReadonlyArray<RubatoUsageRow>): strin
 }
 
 /** `rubato auth usage --json` → the source's accounts. Rows this build cannot draw are dropped. */
-export function rubatoUsageAccounts(answer: unknown): ReadonlyArray<UsageLimitSourceAccount> {
+export function rubatoUsageAccounts(
+  answer: unknown,
+  accountNames?: Readonly<Record<string, string>>,
+): ReadonlyArray<UsageLimitSourceAccount> {
   const rows = (answer as { readonly accounts?: unknown })?.accounts;
   if (!Array.isArray(rows)) return [];
   return rows.flatMap((row: RubatoUsageRow) => {
     if (typeof row?.provider !== "string" || typeof row.account !== "string") return [];
     const provider = PROVIDERS[row.provider];
     if (!provider) return [];
+    const customName = accountNames?.[`${row.provider}:${row.account}`]?.trim();
     const decoded = decodeAccount({
       id: rubatoAccountId(row.provider, row.account, laneOf(row, rows)),
       driver: ProviderDriverKind.make(provider.driver),
+      ...(customName ? { displayName: customName } : {}),
       ...(typeof row.email === "string" && row.email.trim() ? { email: row.email } : {}),
       ...(typeof row.plan === "string" && row.plan.trim() ? { plan: row.plan } : {}),
       usageLimits: row.usageLimits,
@@ -161,6 +166,9 @@ export const readRubatoUsageSource = Effect.fn("readRubatoUsageSource")(function
   }
   return {
     ...base,
-    accounts: keepLastGoodReads(rubatoUsageAccounts(answer.success).filter(showAccount), before),
+    accounts: keepLastGoodReads(
+      rubatoUsageAccounts(answer.success, settings?.rubatoAccountNames).filter(showAccount),
+      before,
+    ),
   };
 });

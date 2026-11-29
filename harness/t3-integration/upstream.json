@@ -142,6 +142,7 @@
     "apps/web/src/components/chat/MessagesTimeline.tsx": "1ac484d6030d3a19ae1c41e5e7a88049ac6bfad5e434015153fb14fd8c8629b6",
     "apps/web/src/components/chat/ModelListRow.tsx": "e33629c23730879a71701de22d0512eea698a7b69f8ca4733a038a34161908fd",
     "apps/web/src/components/chat/ModelPickerContent.tsx": "b12c197702a7a1494605870e466391b864ffac0d02fdbb3698d8822e85af4639",
+    "apps/web/src/components/chat/ModelPickerSidebar.tsx": "e48b75916a2a5563836561dcecd682f4fb9204ce1aca220c6bb6e1903795244f",
     "apps/web/src/components/chat/PanelLayoutControls.tsx": "988f8a267fa534f8360675f0b5313eff8da3692d8a706f2fbc206cbe51a670f1",
     "apps/web/src/components/chat/ProviderInstanceIcon.tsx": "b343fb01627d1c906e7497f826887ff2b1b640fde2e3b2ff8259eaf583baa1bc",
     "apps/web/src/components/chat/ProviderModelPicker.tsx": "a126ffd867a56dd0f2db9d5020e2a5971d1b62df5c600c279090915b04f93c8a",
