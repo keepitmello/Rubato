@@ -1,16 +1,23 @@
 import { Image } from "expo-image";
-import { View } from "react-native";
+import { useColorScheme, View } from "react-native";
+import { SvgXml } from "react-native-svg";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { hasCompanionMascot, useCompanionMascot } from "./companionAvatarDisplay";
+import { mascotSvg } from "./mascotSvg";
 
-/** A companion's face in a circle: its art cropped to the middle, or its initial. */
+/** A companion's face in a circle: the selected mascot, its picture, or its initial. */
 export function CompanionAvatar(props: {
+  readonly companionId?: string | undefined;
   readonly art: string | null;
   readonly title: string;
   readonly size: number;
   readonly ring?: boolean;
 }) {
   const { size } = props;
+  const side = props.ring ? size - 6 : size;
+  const showMascot = useCompanionMascot(props.companionId);
+  const dark = useColorScheme() === "dark";
   return (
     <View
       className={props.ring ? "items-center justify-center rounded-full bg-screen" : "items-center justify-center rounded-full"}
@@ -22,17 +29,22 @@ export function CompanionAvatar(props: {
           : {}),
       }}
     >
-      {props.art ? (
+      {showMascot && hasCompanionMascot(props.companionId) ? (
+        <View className="items-center justify-center rounded-full bg-grouped-card" style={{ width: side, height: side }}>
+          <SvgXml xml={mascotSvg[props.companionId]} width={side * 0.8} height={side * 0.8}
+            color={dark ? "#f4f4f5" : "#27272a"} accessible={false} />
+        </View>
+      ) : props.art ? (
         <Image
           source={{ uri: props.art }}
           contentFit="cover"
-          style={{ width: props.ring ? size - 6 : size, height: props.ring ? size - 6 : size, borderRadius: size }}
+          style={{ width: side, height: side, borderRadius: size }}
           accessibilityIgnoresInvertColors
         />
       ) : (
         <View
           className="items-center justify-center rounded-full bg-grouped-card"
-          style={{ width: props.ring ? size - 6 : size, height: props.ring ? size - 6 : size }}
+          style={{ width: side, height: side }}
         >
           <Text className="font-t3-bold text-foreground" style={{ fontSize: size * 0.4 }}>
             {[...props.title][0]?.toUpperCase() ?? "·"}

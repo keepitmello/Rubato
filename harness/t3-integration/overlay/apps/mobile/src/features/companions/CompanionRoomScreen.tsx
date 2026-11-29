@@ -44,7 +44,7 @@ import { useAppActive } from "../../lib/appState";
 import { startRoomPoll } from "./roomPoll";
 import { useRoomLaunches } from "./roomLaunches";
 import { RoomLaunchCard } from "./RoomLaunchCard";
-import { RoomLeadsSheet } from "./RoomLeadsSheet";
+import { openSessionActivity } from "./sessionActivityNavigation";
 import { useGT } from "gt-react-native";
 import type { ComposerEditorHandle, ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useComposerDraft } from "../../state/use-composer-drafts";
@@ -186,7 +186,7 @@ function RoomHeader(props: {
     <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, top: 0, height: top + HEADER_DEPTH + props.below + 24 }}>
       <TopEdge height={top + HEADER_DEPTH + props.below} />
       <View pointerEvents="box-none" accessibilityRole="header" accessibilityLabel={props.title} style={{ position: "absolute", left: 0, right: 0, top: top - 1.5, alignItems: "center" }}>
-        <CompanionAvatar art={props.companion?.art ?? null} title={named ? props.title : "?"} size={HEADER_AVATAR} />
+        <CompanionAvatar companionId={props.companion?.id} art={props.companion?.art ?? null} title={named ? props.title : "?"} size={HEADER_AVATAR} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${props.title}, ${copy.profile}`}
@@ -670,8 +670,6 @@ function RoomBody(props: {
   readonly threadId: ThreadId;
   /** What stands under the header besides it (a first conversation's chips). */
   readonly topInset: number;
-  readonly showWork: boolean;
-  readonly onCloseWork: () => void;
 }) {
   const gt = useGT();
   const [historyPages, setHistoryPages] = useState(1);
@@ -762,9 +760,9 @@ function RoomBody(props: {
   );
   const after = useMemo(() => roomLaunchAfter(messages, historyPages, history.hasMoreHistory),
     [messages, historyPages, history.hasMoreHistory]);
-  const { launches, ids: workSessions } = useRoomLaunches(
+  const { launches } = useRoomLaunches(
     props.environmentId, props.companionId, props.threadId,
-    visible && (messages.length > 0 || detailStatus === "live"), composer.activeThreadBusy, after, props.showWork);
+    visible && (messages.length > 0 || detailStatus === "live"), composer.activeThreadBusy, after, false);
   const allItems = useMemo(() => {
     const shown = after === undefined ? messages : messages.filter((message) => Date.parse(message.createdAt) > after);
     return roomItems(shown, after === undefined ? calls : calls.filter((call) => call.createdAt > after),
@@ -958,13 +956,6 @@ function RoomBody(props: {
         placeholder={placeholder}
       />
       {modals}
-      {props.showWork ? (
-        <RoomLeadsSheet
-          environmentId={props.environmentId}
-          sessions={workSessions}
-          close={props.onCloseWork}
-        />
-      ) : null}
     </>
   );
 }
@@ -994,7 +985,6 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
   const navigation = useNavigation();
   const { companionId, environmentId, threadId } = route.params;
   const { companion, loaded } = useCompanion(companionId, environmentId);
-  const [showLeads, setShowLeads] = useState(false);
   // A room opened by name (a call, a link) learns its Mac and thread once the list knows them.
   useEffect(() => {
     if (!companion?.threadId) return;
@@ -1042,8 +1032,6 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
           environmentId={environmentId as EnvironmentId}
           threadId={threadId as ThreadId}
           topInset={topInset}
-          showWork={showLeads}
-          onCloseWork={() => setShowLeads(false)}
         />
       ) : onboarding ? (
         // A new companion: the Mac is opening its first conversation, which takes a few seconds.
@@ -1074,7 +1062,9 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
         <Toolbar.Button
           accessibilityLabel={gt("Work")}
           icon="tray"
-          onPress={() => setShowLeads(true)}
+          onPress={() => {
+            if (environmentId && threadId) navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }));
+          }}
           disabled={!environmentId || !threadId}
         />
       </Toolbar>

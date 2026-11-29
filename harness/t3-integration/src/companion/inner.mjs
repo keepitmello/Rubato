@@ -61,11 +61,13 @@ export function launchResult(text) {
       const parsed = JSON.parse(body.slice(json + 1));
       if (typeof parsed?.sessionId === 'string' && parsed.sessionId)
         return { sessionId: parsed.sessionId, title: typeof parsed.title === 'string' ? parsed.title : null,
-          model: typeof parsed.model === 'string' ? parsed.model : null };
+          model: typeof parsed.model === 'string' ? parsed.model : null,
+          ...(typeof parsed.thinking === 'string' && parsed.thinking ? { effort: parsed.thinking } : {}) };
     } catch { /* cut short: the line below still names it */ }
   }
   const head = /^(?:Created|Forked into) "([^]*?)" \(([^()\s]+)\)/.exec(body);
-  return head ? { sessionId: head[2], title: head[1], model: null } : null;
+  const effort = / It runs on [^\n]+ at (minimal|low|medium|high|xhigh|max|off) effort\./i.exec(body)?.[1];
+  return head ? { sessionId: head[2], title: head[1], model: null, ...(effort ? { effort: effort.toLowerCase() } : {}) } : null;
 }
 
 /** A companion_commit result (companion-home index.mjs; segno_commit in older transcripts): `Committed <sha>: <files>`, or nothing changed. */
@@ -108,6 +110,7 @@ function entryItems(entry) {
         if (LAUNCH_TOOLS[tool.name]) Object.defineProperty(tool, 'launch', { enumerable: false, writable: true,
           value: { tool: LAUNCH_TOOLS[tool.name], title: typeof args.title === 'string' ? args.title : null,
             model: typeof args.model === 'string' ? args.model : null, sessionId: null,
+            ...(typeof args.effort === 'string' && args.effort ? { effort: args.effort } : {}),
             // A fork without a first message waits for the person; anything else starts working.
             startsWork: tool.name === 'session_create' || typeof args.text === 'string' } });
         if (COMMIT_TOOLS.has(tool.name)) Object.defineProperty(tool, 'commit', { enumerable: false, writable: true,
