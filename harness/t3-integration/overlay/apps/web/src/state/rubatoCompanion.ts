@@ -3,7 +3,7 @@
 // checkout's harness/companion; the T3 server answers for them at /rubato/companion
 // (apps/server/src/RubatoCompanion.ts).
 import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
 import { companionCreateBody, type CompanionModelSelection } from "@t3tools/shared/rubatoCompanionModelChoice";
 import * as Option from "effect/Option";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
@@ -82,6 +82,8 @@ export interface CompanionStatus {
   readonly telegram?: boolean;
   /** Made from the app's list rather than by hand. */
   readonly madeInApp?: boolean;
+  /** The active companion model selection persisted on the current session (e.g. AGY account + model). */
+  readonly activeModelSelection?: CompanionModelSelection | null;
 }
 
 export interface CompanionOnboarding {
@@ -672,6 +674,39 @@ export async function applyCompanionModel(
     { threadId, modelSelection },
     "companion models",
   );
+  void refreshNow(environmentId);
+}
+
+const AGY_EFFORT_SUFFIX = /^(gemini-.+)-(low|medium|high|xhigh|max)$/;
+
+/** Converts a persisted `{ instanceId, model }` companion selection into a T3 composer ModelSelection. */
+export function companionModelSelectionForUi(
+  raw: CompanionModelSelection | null | undefined,
+): ModelSelection | null {
+  if (!raw?.instanceId || !raw?.model) return null;
+  const effortMatch = AGY_EFFORT_SUFFIX.exec(raw.model);
+  if (effortMatch) {
+    return {
+      instanceId: raw.instanceId as ProviderInstanceId,
+      model: effortMatch[1]!,
+      options: [{ id: "thought_level", value: effortMatch[2]! }],
+    };
+  }
+  return { instanceId: raw.instanceId as ProviderInstanceId, model: raw.model };
+}
+
+/** The active model selection of a companion room's session, for the desktop composer picker. */
+export function useCompanionActiveModelSelection(
+  threadId: string | null | undefined,
+): ModelSelection | null {
+  const snapshot = useSyncExternalStore(subscribe, () => view, () => view);
+  return useMemo(() => {
+    if (!threadId) return null;
+    const match = snapshot.companions.find(
+      (item) => item.threadId === threadId || item.conversationThreadIds?.includes(threadId),
+    );
+    return companionModelSelectionForUi(match?.activeModelSelection);
+  }, [snapshot, threadId]);
 }
 
 /**

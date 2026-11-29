@@ -7,7 +7,7 @@
 // The file is a tree: a rewind appends a branch, and the entries it left stay in the file. Only
 // the branch that ends at the file's last entry counts. The file only grows, so each read parses
 // what was appended since the last one.
-import { open, readdir, stat } from 'node:fs/promises';
+import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -141,46 +141,67 @@ export function createSessionReader(file) {
   let version = 0;
   let identity = '';
   let stamp = '';
+  let liveStamp = '';
+  let liveRows = [];
+  const liveFile = `${file}.live.json`;
+  const LIVE_MAX_AGE_MS = 20 * 60_000;
   let cachedItems = null;
   let refreshing;
   async function refresh() {
     const info = await stat(file);
     const nextIdentity = `${info.dev}:${info.ino}:${info.birthtimeMs}`;
     const nextStamp = `${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
-    if (nextIdentity === identity && nextStamp === stamp) return;
-    // A replacement, truncate, or same-size rewrite is not an append.
-    if (nextIdentity !== identity || info.size <= size) {
-      entries.clear(); offset = 0; rest = Buffer.alloc(0); lastId = null;
-    }
-    const handle = await open(file, 'r');
-    try {
-      const buffer = Buffer.allocUnsafe(Math.min(512 * 1024, info.size - offset));
-      while (offset < info.size) {
-        const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, info.size - offset), offset);
-        if (bytesRead === 0) break;
-        offset += bytesRead;
-        const chunk = buffer.subarray(0, bytesRead);
-        const bytes = rest.length ? Buffer.concat([rest, chunk]) : chunk;
-        const end = bytes.lastIndexOf(0x0a);
-        // Copy just the partial line; never pin the whole read buffer between polls.
-        rest = Buffer.from(bytes.subarray(end + 1));
-        if (end < 0) continue;
-        const lines = bytes.subarray(0, end).toString('utf8').split('\n');
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          let entry;
-          try { entry = JSON.parse(line); } catch { continue; }
-          if (typeof entry?.id !== 'string') continue;
-          entries.set(entry.id, { parentId: entry.parentId ?? null, items: entryItems(entry) });
-          lastId = entry.id;
-        }
+    if (nextIdentity !== identity || nextStamp !== stamp) {
+      // A replacement, truncate, or same-size rewrite is not an append.
+      if (nextIdentity !== identity || info.size <= size) {
+        entries.clear(); offset = 0; rest = Buffer.alloc(0); lastId = null;
       }
-      size = info.size;
-      identity = nextIdentity;
-      stamp = nextStamp;
+      const handle = await open(file, 'r');
+      try {
+        const buffer = Buffer.allocUnsafe(Math.min(512 * 1024, info.size - offset));
+        while (offset < info.size) {
+          const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, info.size - offset), offset);
+          if (bytesRead === 0) break;
+          offset += bytesRead;
+          const chunk = buffer.subarray(0, bytesRead);
+          const bytes = rest.length ? Buffer.concat([rest, chunk]) : chunk;
+          const end = bytes.lastIndexOf(0x0a);
+          // Copy just the partial line; never pin the whole read buffer between polls.
+          rest = Buffer.from(bytes.subarray(end + 1));
+          if (end < 0) continue;
+          const lines = bytes.subarray(0, end).toString('utf8').split('\n');
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            let entry;
+            try { entry = JSON.parse(line); } catch { continue; }
+            if (typeof entry?.id !== 'string') continue;
+            entries.set(entry.id, { parentId: entry.parentId ?? null, items: entryItems(entry) });
+            lastId = entry.id;
+          }
+        }
+        size = info.size;
+        identity = nextIdentity;
+        stamp = nextStamp;
+        version += 1;
+        cachedItems = null;
+      } finally { await handle.close(); }
+    }
+    const liveInfo = await stat(liveFile).catch(() => null);
+    const nextLiveStamp = liveInfo ? `${liveInfo.size}:${liveInfo.mtimeMs}:${liveInfo.ctimeMs}` : '';
+    if (nextLiveStamp !== liveStamp) {
+      liveStamp = nextLiveStamp;
+      liveRows = [];
+      if (liveInfo) {
+        try {
+          const parsed = JSON.parse(await readFile(liveFile, 'utf8'));
+          if (Array.isArray(parsed?.entries) && (!parsed.updatedAt || Date.now() - Number(parsed.updatedAt) < LIVE_MAX_AGE_MS)) {
+            liveRows = parsed.entries.flatMap(entryItems);
+          }
+        } catch {}
+      }
       version += 1;
       cachedItems = null;
-    } finally { await handle.close(); }
+    }
   }
   const ready = () => refreshing ??= refresh().finally(() => { refreshing = undefined; });
   function items() {
@@ -188,6 +209,7 @@ export function createSessionReader(file) {
     const branch = [];
     const seen = new Set();
     const results = new Map();
+    const committedTools = new Set();
     for (let id = lastId; id !== null && entries.has(id) && !seen.has(id); id = entries.get(id).parentId) {
       seen.add(id);
       // Walk backwards so a result can only be joined to a call earlier on this branch.
@@ -198,6 +220,7 @@ export function createSessionReader(file) {
           if (!results.has(item.id)) results.set(item.id, item);
           continue;
         }
+        if (item.kind === 'tool' && item.id) committedTools.add(item.id);
         const result = item.kind === 'tool' ? results.get(item.id) : undefined;
         if (!result) { branch.push(item); continue; }
         results.delete(item.id);
@@ -211,7 +234,32 @@ export function createSessionReader(file) {
         branch.push(tool);
       }
     }
-    return cachedItems = branch.reverse();
+    const merged = branch.reverse();
+    if (liveRows.length) {
+      const liveResults = new Map();
+      const liveItems = [];
+      for (let i = liveRows.length - 1; i >= 0; i--) {
+        const item = liveRows[i];
+        if (item.kind === 'tool-result') {
+          if (!liveResults.has(item.id)) liveResults.set(item.id, item);
+          continue;
+        }
+        if (item.kind === 'tool' && item.id && committedTools.has(item.id)) continue;
+        const result = item.kind === 'tool' ? liveResults.get(item.id) : undefined;
+        if (!result) { liveItems.push(item); continue; }
+        liveResults.delete(item.id);
+        const tool = { ...item, output: result.output, done: result.at, ...(result.isError ? { isError: true } : {}) };
+        if (item.launch) Object.defineProperty(tool, 'launch', {
+          value: { ...item.launch, ...(result.isError ? {} : result.launch) },
+        });
+        if (item.commit) Object.defineProperty(tool, 'commit', {
+          value: { ...item.commit, sha: result.isError ? null : result.sha },
+        });
+        liveItems.push(tool);
+      }
+      merged.push(...liveItems.reverse());
+    }
+    return cachedItems = merged;
   }
   return {
     async items() {

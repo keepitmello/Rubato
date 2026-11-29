@@ -50,8 +50,9 @@ const usable = (provider: ProviderSnapshot) =>
 const subProviderOf = (model: ProviderSnapshot["models"][number]) =>
   model.subProvider?.trim() || (model.slug.includes("/") ? model.slug.slice(0, model.slug.indexOf("/")) : "");
 
+const baseGemini = (model: string) => model.replace(/-(low|medium|high|xhigh|max)$/, "");
 const same = (a: CompanionModelSelection | null, b: CompanionModelSelection) =>
-  a !== null && a.instanceId === b.instanceId && a.model === b.model;
+  a !== null && a.instanceId === b.instanceId && (a.model === b.model || baseGemini(a.model) === baseGemini(b.model));
 
 /** The models of the engine that owns the thread, one group per sub-provider in catalog order. */
 function rubatoGroups(input: RoomModelMenuInput): ReadonlyArray<{

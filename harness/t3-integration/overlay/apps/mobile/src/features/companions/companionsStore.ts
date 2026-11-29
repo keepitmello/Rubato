@@ -43,6 +43,7 @@ interface CompanionStatus {
   /** Null while a new companion has no name yet. */
   readonly title: string | null;
   readonly sessionId: string | null;
+  readonly activeModelSelection?: CompanionModelSelection | null;
   readonly profile?: { readonly callsUser?: string | null; readonly since?: string | null } | null;
   /** The picture's version (file time); a change means fetch `avatar` again. */
   readonly avatarVersion?: number | null;
@@ -163,6 +164,7 @@ async function loadEnvironment(environmentId: EnvironmentId): Promise<CompanionE
         callable: callable.find((entry) => entry.id === item.id) ?? null,
         calls: item.calls === true,
         callEffort: item.settings?.call?.effort ?? "medium",
+        activeModelSelection: item.activeModelSelection ?? null,
       };
     }),
   );

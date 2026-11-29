@@ -18,7 +18,7 @@ function load({ armed = () => true } = {}) {
     on(name, handler) { handlers.set(name, handler); },
   });
   const tool = tools.get(COMPACT_CONTEXT_TOOL);
-  const call = (model) => tool.execute("call-1", {}, undefined, undefined, { model });
+  const call = (model, params = {}) => tool.execute("call-1", params, undefined, undefined, { model });
   const send = (payload) => handlers.get("before_provider_request")({ type: "before_provider_request", payload }) ?? payload;
   return { tool, call, send };
 }
@@ -77,4 +77,16 @@ test("only the companion gets compact_context", () => {
   for (const env of [{}, { RUBATO_PI_ROLE: "lead" }, { RUBATO_PI_ROLE: "owner" }]) {
     assert.ok(!names(env).includes(COMPACT_NOW_FACTORY_NAME), JSON.stringify(env));
   }
+});
+
+test("companion AGY model arms ACP native compaction with keep instructions once", async () => {
+  const segno = load({ armed: () => false });
+  const agyModel = { api: "rubato-companion-acp", provider: "rubato-companion-acp-segno", id: "gemini-4-neon-high" };
+  const answer = await segno.call(agyModel, { keep: "hold pending task" });
+  assert.equal(answer.details.compacting, true);
+  assert.match(answer.content[0].text, /Antigravity/);
+  const first = segno.send({ model: agyModel.id, transport: "acp" });
+  assert.deepEqual(first.rubatoAgyCompact, { keep: "hold pending task" });
+  const second = segno.send({ model: agyModel.id, transport: "acp" });
+  assert.equal(second.rubatoAgyCompact, undefined);
 });

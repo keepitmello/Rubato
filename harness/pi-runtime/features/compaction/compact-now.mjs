@@ -13,6 +13,7 @@ export const COMPACT_CONTEXT_TOOL = "compact_context";
 export const COMPACT_NOW_FACTORY_NAME = "rubato-compact-now";
 
 const text = (value) => ({ type: "text", text: value });
+const isCompanionAgyModel = (model) => model?.api === "rubato-companion-acp";
 
 // The cache warmer replays the last request unchanged and stops after prefill; a compaction there
 // would be thrown away with its answer. The warmer runs each refresh inside this scope
@@ -42,21 +43,27 @@ export function createCompactNowExtension({ armed = anthropicServerCompactionArm
       } },
       async execute(_id, params, _signal, _onUpdate, ctx) {
         const model = ctx?.model;
-        if (!supportsAnthropicServerCompaction(model) || !armed()) {
+        const agy = isCompanionAgyModel(model);
+        if (!agy && (!supportsAnthropicServerCompaction(model) || !armed())) {
           pending = false;
           const name = model?.id ?? "this model";
           return { content: [text(`${name} has no server compaction here, so nothing was compacted. For a smaller context, call new_context.`)],
             details: { compacting: false } };
         }
-        pending = { keep: typeof params?.keep === "string" ? params.keep.trim().slice(0, 600) : "" };
-        return { content: [text("The next request compacts this conversation on the server. Finish the turn with a short line; the summary carries the rest.")],
+        pending = { keep: typeof params?.keep === "string" ? params.keep.trim().slice(0, 600) : "", agy };
+        return { content: [text(agy
+          ? "The next request compacts this conversation in Antigravity. Finish the turn with a short line; the summary carries the rest."
+          : "The next request compacts this conversation on the server. Finish the turn with a short line; the summary carries the rest.")],
           details: { compacting: true } };
       },
     });
     pi.on("before_provider_request", (event) => {
       if (!pending || isCacheWarm()) return undefined;
-      const { keep } = pending;
+      const { keep, agy } = pending;
       pending = false;
+      if (agy && event.payload?.transport === "acp") {
+        return { ...event.payload, rubatoAgyCompact: { keep } };
+      }
       return compactNowPayload(event.payload, { keep }) ?? undefined;
     });
   };

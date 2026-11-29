@@ -404,7 +404,7 @@ export function requestedReviewText(defaultsDir) {
 }
 
 /** The context the companion carries before sleep is worth it. */
-export const SLEEP_CONTEXT_TOKENS = 500_000;
+export const SLEEP_CONTEXT_TOKENS = 400_000;
 /** How often the control tower asks the engine how long the companion's context is. */
 const SLEEP_CHECK_MS = 10 * 60_000;
 

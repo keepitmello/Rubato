@@ -189,3 +189,169 @@ for await (const l of createInterface({ input: process.stdin })) {
   assert.equal(finalTrace.filter(row => row.method === 'session/prompt').length, 3);
   assert.throws(() => acpModelSelection({ models: { availableModels: [] } }, HYDROGEN), /does not offer/);
 });
+
+test('isolated companion accounts enforce file token storage and antigravity-acp app-data-dir', async t => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-companion-iso-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const peer = path.join(cwd, 'peer.mjs');
+  await writeFile(peer, `
+import { createInterface } from 'node:readline';
+const out = data => console.log(JSON.stringify(data));
+for await (const l of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(l);
+  let result = {};
+  if (method === 'initialize') result = { agentCapabilities: {} };
+  if (method === 'session/new') result = { sessionId: 'iso', configOptions: [
+    { category: 'model', id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }] },
+    { category: 'thought_level', id: 'thought_level', currentValue: 'high', options: [{ value: 'high' }] },
+  ] };
+  out({ jsonrpc: '2.0', id, result });
+}
+`);
+  const profile = path.join(cwd, 'profile');
+  const { spawn } = await import('node:child_process');
+  let captured;
+  const conn = await openCompanionAgy({
+    account: { home: cwd, profile, isolated: true, command: '/official/agy', model: 'gemini-4-neon-high' },
+    cwd, systemPrompt: 'iso', mcp: { name: 'rubato_session' },
+    spawnProcess(_command, args, opts) {
+      captured = { args, env: opts.env };
+      return spawn(process.execPath, [peer], opts);
+    },
+  });
+  conn.close();
+  assert.equal(captured.env.AGY_ACP_FORCE_FILE_STORAGE, '1');
+  assert.equal(captured.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
+  assert.ok(captured.args.includes('--app-data-dir'));
+  assert.equal(captured.args[captured.args.indexOf('--app-data-dir') + 1], 'antigravity-acp');
+});
+
+test('usage_update reports tokens, rubatoAgyCompact runs /compact and emits compaction marker, new-window resets native session', async () => {
+  const prompts = [];
+  let openedCount = 0;
+  let currentUsage = { used: 412_000, size: 1_048_576 };
+  const entries = [
+    { id: 'u1', type: 'message', message: { role: 'user', content: 'first' } },
+  ];
+  const sessionManager = {
+    getSessionId: () => 'segno-test',
+    getBranch: () => entries,
+    getEntries: () => entries,
+    appendCustomEntry: (customType, data) => {
+      entries.push({ id: `c${entries.length}`, type: 'custom', customType, data });
+    },
+  };
+  const route = createCompanionAgyProvider({
+    companionId: 'segno',
+    account: { model: 'gemini-4-neon-high' },
+    sessionManager,
+    createAssistantMessageEventStream: () => {
+      let done;
+      const promise = new Promise(r => { done = r; });
+      return { push() {}, end(out) { done(out); }, result: promise };
+    },
+    getCurrentSystemPrompt: () => 'Test',
+    markResolved: () => {},
+    open: async ({ sessionId }) => {
+      const sid = sessionId ?? `native-${++openedCount}`;
+      return {
+        sessionId: sid,
+        get closed() { return false; },
+        get usage() { return currentUsage; },
+        close() {},
+        async prompt({ prompt, onUpdate }) {
+          prompts.push({ sid, text: prompt.map(p => p.text).join('\n') });
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+        },
+      };
+    },
+  });
+  const runTurn = async (text, onPayload) => {
+    const stream = route.config.streamSimple(route.config.models[0], {
+      messages: [{ role: 'user', content: text }],
+    }, {
+      providerExecCwd: '/tmp',
+      providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+      providerOpenSessionMcp: async () => ({ url: 'http://localhost/x', headers: [{ value: 'x' }], close() {} }),
+      onPayload,
+    });
+    return await stream.result;
+  };
+  const out1 = await runTurn('first', p => ({ ...p, rubatoAgyCompact: { keep: 'keep task A' } }));
+  assert.equal(out1.usage.input, 412_000);
+  assert.equal(out1.usage.totalTokens, 412_000);
+  assert.equal(prompts[0].text, '/compact keep task A');
+  assert.ok(out1.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction' && b.raw?.type === 'compaction'));
+
+  // new-window compaction must open a fresh AGY native session
+  entries.push({ id: 'nw1', type: 'compaction', details: { source: 'new-window' } });
+  entries.push({ id: 'u2', type: 'message', message: { role: 'user', content: 'wake' } });
+  currentUsage = { used: 3500, size: 1_048_576 };
+  const out2 = await runTurn('wake');
+  assert.equal(openedCount, 2);
+  assert.equal(out2.usage.totalTokens, 3500);
+  route.close();
+});
+
+test('agent_thought_chunk emits thinking blocks and writes/cleans live progress sidecar mid-turn', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'rb-agy-live-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const sessionFile = path.join(dir, 'segno.jsonl');
+  await writeFile(sessionFile, '');
+  let observedLive = null;
+  const events = [];
+  const entries = [{ id: 'u1', type: 'message', message: { role: 'user', content: 'hi' } }];
+  let executeTool;
+  const route = createCompanionAgyProvider({
+    companionId: 'segno',
+    account: { model: 'gemini-4-neon-high' },
+    sessionManager: {
+      getSessionId: () => 'segno-live',
+      getSessionFile: () => sessionFile,
+      getBranch: () => entries,
+      getEntries: () => entries,
+      appendCustomEntry: (customType, data) => entries.push({ id: `c${entries.length}`, type: 'custom', customType, data }),
+    },
+    createAssistantMessageEventStream: () => {
+      let done;
+      const promise = new Promise(r => { done = r; });
+      return { push(ev) { events.push(ev); }, end(out) { done(out); }, result: promise };
+    },
+    getCurrentSystemPrompt: () => 'Test',
+    markResolved: () => {},
+    open: async () => ({
+      sessionId: 'native-live',
+      get closed() { return false; },
+      close() {},
+      async prompt({ onUpdate }) {
+        onUpdate({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'checking memory' } });
+        await executeTool('msearch', { query: 'test' });
+        onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } });
+      },
+    }),
+  });
+  const stream = route.config.streamSimple(route.config.models[0], {
+    messages: [{ role: 'user', content: 'hi' }],
+  }, {
+    providerExecCwd: dir,
+    providerExecuteTool: async () => {
+      // Allow immediate live sidecar write to complete and inspect it mid-tool
+      await new Promise(r => setTimeout(r, 30));
+      observedLive = JSON.parse(await readFile(`${sessionFile}.live.json`, 'utf8'));
+      return { content: [{ type: 'text', text: 'found 2 notes' }] };
+    },
+    providerOpenSessionMcp: async options => {
+      executeTool = options.executeTool;
+      return { url: 'http://localhost/x', headers: [{ value: 'x' }], close() {} };
+    },
+  });
+  const out = await stream.result;
+  route.close();
+  assert.ok(events.some(e => e.type === 'thinking_start'));
+  assert.ok(events.some(e => e.type === 'thinking_delta' && e.delta === 'checking memory'));
+  assert.ok(events.some(e => e.type === 'thinking_end'));
+  assert.ok(out.content.some(b => b.type === 'thinking' && b.thinking === 'checking memory'));
+  assert.ok(observedLive?.entries?.[0]?.message?.content?.some(b => b.type === 'thinking'));
+  assert.ok(observedLive?.entries?.[0]?.message?.content?.some(b => b.type === 'toolCall' && b.name === 'msearch'));
+  await assert.rejects(readFile(`${sessionFile}.live.json`, 'utf8'), { code: 'ENOENT' });
+});
