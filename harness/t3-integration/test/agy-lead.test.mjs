@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  AGY_SKILLS, GENERATED_MARK, LEAD_AGENT, LEAD_INSTANCE_ID, MCP_SERVER_NAME, RUBATO_ONLY,
+  AGY_SKILLS, GENERATED_MARK, LEAD_AGENT, LEAD_INSTANCE_ID, LEAD_PIECES, MCP_SERVER_NAME,
   agyHome, findAgy, installLeadAgent, installLeadMcp, installLeadSkills, leadInstance, renderLeadAgent,
 } from '../agy-lead.mjs';
 
@@ -34,13 +34,35 @@ test('the lead agent comes from the canonical lead prompt and inherits the insta
   assert.match(frontmatter, /^inheritMcp: true$/m);
   assert.match(frontmatter, /^mcpServers:\n  - name: rubato-tools$/m);
   assert.ok(text.includes(GENERATED_MARK));
-  assert.doesNotMatch(text, RUBATO_ONLY);
   const prompts = fileURLToPath(new URL('../../prompts/', import.meta.url));
-  const lead = readFileSync(path.join(prompts, 'core-lead.pi.md'), 'utf8');
-  assert.ok(text.includes(lead.split('\n\n')[1].trim()), 'carries the canonical lead role');
+  for (const piece of LEAD_PIECES) {
+    for (const paragraph of readFileSync(path.join(prompts, piece), 'utf8').split(/\n{2,}/)) {
+      assert.ok(text.includes(paragraph.trim()), `drops a ${piece} paragraph: ${paragraph.slice(0, 60)}`);
+    }
+  }
   assert.ok(text.includes('I run inside the official agy CLI.'));
   const voice = readFileSync(path.join(prompts, 'voice.md'), 'utf8').trim();
   assert.ok(text.trimEnd().endsWith(voice), 'the voice stays last, as in the canonical build');
+});
+
+test('the agy lead follows the canonical lead build order', () => {
+  const build = readFileSync(fileURLToPath(new URL('../../prompts/build.sh', import.meta.url)), 'utf8');
+  const parts = build.match(/^\s*parts=\((.+)\)$/m)[1]
+    .replace('"core-$role.pi.md"', 'core-lead.pi.md')
+    .replace('${delivery[@]+"${delivery[@]}"}', 'delivery.pi.md')
+    .split(/\s+/);
+  assert.deepEqual([...LEAD_PIECES], parts);
+});
+
+test('the agy lead names the Rubato route for browser, delegation and computer use', async () => {
+  const text = await renderLeadAgent();
+  const here = text.slice(text.indexOf('# Here'));
+  for (const name of ['`browser_agent`', '`Agent`', '`macos-computer-use`', '`t3-code`', '`tool_search`']) {
+    assert.ok(here.includes(name), `the agy paragraph names ${name}`);
+  }
+  for (const skill of ['dispatching', 'model-guide', 'agent-taskforce', 'visual-delivery', 'macos-computer-use']) {
+    assert.ok(AGY_SKILLS.includes(skill), `${skill} is linked into agy`);
+  }
 });
 
 test('the agent file is ours only while it carries the generated mark', async (t) => {
