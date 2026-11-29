@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { acpModelSelection, createCompanionAgyProvider, HYDROGEN, resolveCompanionAgy, openCompanionAgy } from '../src/companion-agy.mjs';
 import { scheduledAgy } from '../src/scheduled-agy.mjs';
@@ -229,6 +231,59 @@ for await (const l of createInterface({ input: process.stdin })) {
   assert.equal(captured.args[captured.args.indexOf('--app-data-dir') + 1], 'antigravity-acp');
 });
 
+test('both room types load an MCP-only agent without global tools or customizations', async t => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-agy-agent-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const peer = path.join(cwd, 'peer.mjs');
+  await writeFile(peer, `
+import { createInterface } from 'node:readline';
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line);
+  const result = method === 'session/new' ? { sessionId: 'fixture', configOptions: [
+    { id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }] },
+  ] } : {};
+  console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+}
+`);
+  const { spawn } = await import('node:child_process');
+  for (const scheduled of [undefined, scheduledAgy('agy/main/gemini-4-neon')]) {
+    const home = path.join(cwd, scheduled ? 'ordinary' : 'companion');
+    const profile = path.join(home, '.gemini');
+    await mkdir(path.join(profile, 'antigravity-acp'), { recursive: true });
+    // Account-wide MCP configuration must never leak into the scoped room.
+    await mkdir(path.join(profile, 'config'), { recursive: true });
+    await writeFile(path.join(profile, 'config', 'mcp_config.json'), '{"mcpServers":{"foreign":{}}}');
+    let args;
+    const conn = await openCompanionAgy({
+      account: { home, profile, command: '/official/agy', model: 'gemini-4-neon' },
+      scheduled, cwd, systemPrompt: 'Fixture', mcp: { name: scheduled ? 'rubato_session' : 'rubato_companion' },
+      spawnProcess(_cmd, argv, opts) { args = argv; return spawn(process.execPath, [peer], opts); },
+    });
+    conn.close();
+    assert.ok(args.includes('--include-default-customizations=false'));
+    const scoped = args[args.indexOf('--gemini-dir') + 1];
+    assert.notEqual(scoped, profile);
+    assert.equal(await readFile(path.join(scoped, 'config/mcp_config.json'), 'utf8'), '{"mcpServers":{}}\n');
+    const agent = args[args.indexOf('--agent') + 1];
+    const text = await readFile(path.join(scoped, 'config/agents', `${agent}.md`), 'utf8');
+    assert.match(text, /\ninheritMcp: true\n/);
+    assert.match(text, /\ntools: \[\]\n/);
+    assert.match(text, new RegExp(`\\nmcpServers:\\n  - name: ${scheduled ? 'rubato_session' : 'rubato_companion'}\\n`));
+    assert.doesNotMatch(text, /\nmcpServers: \[/, 'AGY silently skips agents with a string list instead of server objects');
+    // Real loader, no authentication or model invocation. Opt in on machines with AGY installed.
+    if (process.env.RUBATO_TEST_AGY) {
+      const loaderHome = path.join(home, 'loader');
+      const folder = path.join(loaderHome, '.gemini/config/agents');
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, `${agent}.md`), text);
+      const { stdout } = await promisify(execFile)(process.env.RUBATO_TEST_AGY, ['agents'], {
+        env: { HOME: loaderHome, PATH: process.env.PATH },
+      });
+      assert.ok(stdout.split(/\r?\n/).includes(agent), 'the official loader must discover the generated agent');
+    }
+  }
+});
+
 test('usage_update reports tokens, rubatoAgyCompact runs /compact and emits compaction marker, new-window resets native session', async () => {
   const prompts = [];
   let openedCount = 0;
@@ -374,6 +429,7 @@ import { writeFileSync } from 'node:fs';
 const out = data => console.log(JSON.stringify(data));
 const results = [];
 let promptId;
+let promptCount = 0;
 for await (const l of createInterface({ input: process.stdin })) {
   const msg = JSON.parse(l);
   if (msg.method === 'initialize') out({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } });
@@ -381,6 +437,14 @@ for await (const l of createInterface({ input: process.stdin })) {
     { category: 'model', id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }] },
   ] } });
   else if (msg.method === 'session/prompt') {
+    if (++promptCount === 2) {
+      writeFileSync(${JSON.stringify(resultsFile + '.recovery')}, JSON.stringify(msg.params.prompt));
+      out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'perm', update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'recovered' },
+      } } });
+      out({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      continue;
+    }
     promptId = msg.id;
     out({ jsonrpc: '2.0', id: 101, method: 'session/request_permission', params: {
       sessionId: 'perm',
@@ -416,6 +480,10 @@ for await (const l of createInterface({ input: process.stdin })) {
   const perms = JSON.parse(await readFile(resultsFile, 'utf8'));
   assert.deepEqual(perms.find(p => p.id === 101)?.outcome, { outcome: 'selected', optionId: 'opt-allow' });
   assert.deepEqual(perms.find(p => p.id === 102)?.outcome, { outcome: 'cancelled' });
+  const recovery = JSON.parse(await readFile(resultsFile + '.recovery', 'utf8'));
+  assert.match(recovery[0].text, /rubato_companion/);
+  assert.match(recovery[0].text, /already completed/);
+  assert.doesNotMatch(recovery[0].text, /edit soul\.md/, 'continue, never replay the original work');
 });
 
 test('short agy aliases resolve main, sub, sub2, and default from settings displayName/tag', async t => {
@@ -446,4 +514,65 @@ test('short agy aliases resolve main, sub, sub2, and default from settings displ
   assert.equal(sub2Res.isolated, false);
   assert.equal(sub2Res.profile, path.join(home, '.gemini'));
   await assert.rejects(resolveCompanionAgy(scheduledAgy('agy/missing/gemini-4-neon'), env), /Unknown Antigravity account alias/);
+});
+
+test('native-tool recovery is bounded, never authorizes the call, and does not retry user cancellation or another session', async t => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-agy-denial-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const peer = path.join(cwd, 'peer.mjs');
+  await writeFile(peer, `
+import { createInterface } from 'node:readline';
+const out = data => console.log(JSON.stringify(data));
+let promptId;
+for await (const line of createInterface({ input: process.stdin })) {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') out({ id: msg.id, result: {} });
+  if (msg.method === 'session/new') out({ id: msg.id, result: {
+    sessionId: 'own', configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }],
+  } });
+  if (msg.method === 'session/prompt') {
+    promptId = msg.id;
+    out({ method: 'session/update', params: { sessionId: 'own', update: {
+      sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'progress' },
+    } } });
+    out({ id: 999, method: 'session/request_permission', params: {
+      sessionId: process.env.WRONG_SESSION ? 'other' : 'own',
+      toolCall: { name: 'run_command' }, options: [{ kind: 'allow_once', optionId: 'allow' }],
+    } });
+  }
+  if (msg.id === 999) {
+    if (msg.result.outcome.outcome !== 'cancelled') process.exit(2);
+    out({ id: promptId, result: { stopReason: 'end_turn' } });
+  }
+}
+`);
+  const { spawn } = await import('node:child_process');
+  for (const mode of ['repeat', 'abort', 'wrong-session']) {
+    const controller = new AbortController();
+    const updates = [];
+    let prompts = 0;
+    const conn = await openCompanionAgy({
+      account: { home: cwd, profile: path.join(cwd, 'profile'), command: '/official/agy', model: 'gemini-4-neon' },
+      cwd, systemPrompt: 'fixture', mcp: { name: 'rubato_companion' },
+      spawnProcess(_cmd, _args, opts) {
+        const child = spawn(process.execPath, [peer], { ...opts,
+          env: { ...opts.env, ...(mode === 'wrong-session' ? { WRONG_SESSION: '1' } : {}) } });
+        const write = child.stdin.write.bind(child.stdin);
+        child.stdin.write = (chunk, ...rest) => {
+          if (JSON.parse(String(chunk)).method === 'session/prompt') prompts++;
+          return write(chunk, ...rest);
+        };
+        return child;
+      },
+    });
+    const run = () => conn.prompt({ prompt: [{ type: 'text', text: 'read only' }], signal: controller.signal,
+      onUpdate(update) { updates.push(update); if (mode === 'abort') controller.abort(); } });
+    try {
+      if (mode === 'abort') await assert.rejects(run(), { name: 'AbortError' });
+      else await run();
+      assert.equal(prompts, mode === 'repeat' ? 2 : 1);
+      if (mode === 'repeat') assert.ok(updates.some(update =>
+        update.sessionUpdate === 'agent_message_chunk' && update.content.text.includes('대화 기록은 유지')));
+    } finally { conn.close(); }
+  }
 });
