@@ -165,6 +165,12 @@ describe("rubatoAccountPrefs picker order and account names", () => {
       redeem: { environmentId: envId, input: { instanceId: "antigravity-sub" as ProviderInstanceId } },
     });
 
+    const claudeAccount = makeAccount({
+      key: `${envId}:rubato:Claude · Sub`,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude · Sub",
+    });
+
     const settingsByEnv = new Map([
       [
         envId,
@@ -185,12 +191,13 @@ describe("rubatoAccountPrefs picker order and account names", () => {
           rubatoAccountNames: {
             [AGY_CLI_ACCOUNT_KEY]: "sub",
             "antigravity-sub": "sub2",
+            [`${envId}:rubato:Claude · Sub`]: "클로드 서브",
           },
         },
       ],
     ]);
 
-    const renamed = applyAccountNamesToLimits([cliAccount, subAccount], settingsByEnv);
-    expect(renamed.map((account) => account.displayName)).toEqual(["sub", "sub2"]);
+    const renamed = applyAccountNamesToLimits([cliAccount, subAccount, claudeAccount], settingsByEnv);
+    expect(renamed.map((account) => account.displayName)).toEqual(["sub", "sub2", "클로드 서브"]);
   });
 });
