@@ -6,9 +6,11 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { CheckIcon, CopyIcon, ExternalLinkIcon, PinIcon, PinOffIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import { CheckIcon, CopyIcon, ExternalLinkIcon, PencilIcon, PinIcon, PinOffIcon, PlusIcon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react";
 import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { normalizeAccountName, rubatoAuthAccountNameKey } from "@t3tools/shared/rubatoAccountPrefs";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import {
@@ -488,6 +490,122 @@ function ProviderDetail({
   );
 }
 
+const noAccountNameSettingsAtom = Atom.make<{ readonly rubatoAccountNames?: Readonly<Record<string, string>> } | null>(null);
+
+function useRubatoAccountNames(environmentId: EnvironmentId) {
+  const settings = useAtomValue(
+    environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noAccountNameSettingsAtom,
+  );
+  const update = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "account name update",
+    reportFailure: true,
+  });
+  const names = settings?.rubatoAccountNames;
+  const saveName = useCallback(
+    async (key: string, rawName: string): Promise<string | null> => {
+      if (!environmentId) return null;
+      const normalized = normalizeAccountName(rawName);
+      await update({
+        environmentId,
+        patch: { rubatoAccountNames: { [key]: normalized } },
+      });
+      return normalized;
+    },
+    [environmentId, update],
+  );
+  return { names, saveName };
+}
+
+function EditableAccountName({
+  name,
+  fallback,
+  disabled,
+  onSave,
+}: {
+  readonly name: string;
+  readonly fallback: string;
+  readonly disabled?: boolean;
+  readonly onSave: (rawName: string) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(name);
+  const [saving, setSaving] = useState(false);
+
+  const open = () => {
+    setDraft(name);
+    setEditing(true);
+  };
+
+  const commit = async () => {
+    setSaving(true);
+    try {
+      await onSave(draft);
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!editing) {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <span>{name}</span>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          disabled={disabled}
+          onClick={open}
+          aria-label={`Rename ${name}`}
+          title={`Rename ${name}`}
+          className="size-5 text-muted-foreground hover:text-foreground"
+        >
+          <PencilIcon className="size-3" />
+        </Button>
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1">
+      <Input
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        placeholder={fallback}
+        disabled={saving}
+        autoFocus
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            void commit();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            setEditing(false);
+          }
+        }}
+        className="h-6 w-36 px-2 text-xs"
+      />
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        disabled={saving}
+        onClick={() => void commit()}
+        aria-label="Save name"
+      >
+        <CheckIcon className="size-3.5" />
+      </Button>
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        disabled={saving}
+        onClick={() => setEditing(false)}
+        aria-label="Cancel rename"
+      >
+        <XIcon className="size-3.5" />
+      </Button>
+    </span>
+  );
+}
+
 function AccountRow({
   environmentId,
   provider,
@@ -500,8 +618,12 @@ function AccountRow({
   onChanged: () => void;
 }) {
   const [busy, setBusy] = useState<"check" | "pin" | "remove" | null>(null);
+  const { names, saveName } = useRubatoAccountNames(environmentId);
   const state = STATE_VIEW[account.state];
   const label = rubatoAccountLabel(account.modelSuffix);
+  const nameKey = rubatoAuthAccountNameKey(provider.id, account.name);
+  const defaultTitle = label ?? account.name;
+  const displayTitle = names?.[nameKey]?.trim() || defaultTitle;
 
   const run = async (kind: "check" | "pin" | "remove", work: () => Promise<void>) => {
     setBusy(kind);
@@ -552,7 +674,15 @@ function AccountRow({
     <SettingsRow
       title={
         <span className="inline-flex flex-wrap items-center gap-2">
-          {label ?? account.name}
+          <EditableAccountName
+            name={displayTitle}
+            fallback={defaultTitle}
+            disabled={busy !== null}
+            onSave={async (rawName) => {
+              await saveName(nameKey, rawName);
+              onChanged();
+            }}
+          />
           {account.modelSuffix ? <Badge variant="outline">[{account.modelSuffix.slice(1)}]</Badge> : null}
           {account.type ? <Badge variant="outline">{TYPE_LABEL[account.type] ?? account.type}</Badge> : null}
           {account.pinned ? <Badge variant="info">Pinned</Badge> : null}
@@ -897,6 +1027,7 @@ function AntigravityAcpDetail({
   onChanged: () => void;
 }) {
   const persistInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
+  const { names: accountNames, saveName } = useRubatoAccountNames(environmentId);
   const detectedBinary = agyBinaryPathOf(entries);
   const [label, setLabel] = useState("");
   const [binaryPath, setBinaryPath] = useState("");
@@ -1114,13 +1245,33 @@ function AntigravityAcpDetail({
               (agent) => !account.prompts.some((prompt) => prompt.agent === agent),
             );
             const live = isolatedId ? liveById.get(isolatedId as ProviderInstanceId) : undefined;
-            const name = account.name ?? "agy CLI login";
+            const defaultName = account.name ?? "agy CLI login";
+            const name = accountNames?.[account.key]?.trim() || defaultName;
+            const renameAgyAccount = async (rawName: string) => {
+              const normalized = await saveName(account.key, rawName);
+              if (isolatedId && normalized) {
+                const existing = entries.find(([id]) => id === isolatedId)?.[1];
+                if (existing) {
+                  await persistInstance({
+                    operation: "update",
+                    instanceId: ProviderInstanceId.make(isolatedId),
+                    instance: { ...existing, displayName: normalized },
+                  });
+                }
+              }
+              onChanged();
+            };
             return (
               <SettingsGroup key={account.key}>
                 <SettingsRow
                   title={
                     <span className="flex flex-wrap items-center gap-2">
-                      <span>{name}</span>
+                      <EditableAccountName
+                        name={name}
+                        fallback={defaultName}
+                        disabled={busyId === isolatedId}
+                        onSave={renameAgyAccount}
+                      />
                       <Badge variant="outline">{account.isolated ? "Google OAuth" : "agy CLI"}</Badge>
                       <Badge variant={STATE_VIEW[view.badge].badge}>{view.text}</Badge>
                     </span>

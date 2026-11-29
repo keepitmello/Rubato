@@ -199,6 +199,7 @@ type PickerInstances = Readonly<Record<string, (AgyInstanceInput & { readonly dr
 export function agyPickerAccounts(
   instances: PickerInstances | undefined,
   shownIds: ReadonlyArray<string>,
+  accountNames?: Readonly<Record<string, string>>,
 ): ReadonlyArray<AgyPickerAccount> {
   const entries = shownIds.flatMap((id) => {
     const instance = instances?.[id];
@@ -215,10 +216,11 @@ export function agyPickerAccounts(
       .sort((left, right) => Number(right.lead) - Number(left.lead))
       .map(({ instanceId, label }) => ({ instanceId, label }));
     if (agents.length === 0) return [];
+    const customName = accountNames?.[account.key]?.trim();
     return [
       {
         railId: agents[0]!.instanceId,
-        label: account.isolated ? (account.name ?? "Antigravity") : "Antigravity",
+        label: customName || (account.isolated ? (account.name ?? "Antigravity") : "Antigravity"),
         agents,
       },
     ];

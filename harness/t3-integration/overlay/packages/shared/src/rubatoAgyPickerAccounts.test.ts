@@ -57,4 +57,13 @@ describe("agyPickerAccounts", () => {
     ]);
     expect(agyPickerAccounts(undefined, ["agy-helena"])).toEqual([]);
   });
+
+  it("applies custom account names to both CLI and isolated logins", () => {
+    const accounts = agyPickerAccounts(
+      instances,
+      ["agy-rubato-lead", "agy-rubato-lead-sub"],
+      { "agy-cli": "sub", "agy-rubato-lead-sub": "sub2" },
+    );
+    expect(accounts.map((account) => account.label)).toEqual(["sub", "sub2"]);
+  });
 });

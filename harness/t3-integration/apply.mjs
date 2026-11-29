@@ -67,6 +67,7 @@ import { scrollToEndEdits } from './scroll-to-end-edits.mjs';
 import { timelineRailEdits, timelineRailOverlays } from './timeline-rail-edits.mjs';
 import { mobileEdits, mobileOverlays } from './mobile/index.mjs';
 import { threadFoldersEdits, threadFoldersOverlays } from './thread-folders-edits.mjs';
+import { accountPrefsEdits, accountPrefsOverlays } from './account-prefs-edits.mjs';
 import { tailscaleEdits, tailscaleOverlays } from './tailscale-edits.mjs';
 import { localAgyEdits, localAgyOverlays } from './local-agy-edits.mjs';
 import { acpPerfEdits, acpPerfOverlays } from './acp-perf-edits.mjs';
@@ -1096,6 +1097,10 @@ for (const [relative, changes] of Object.entries(mobileEdits)) {
 // sidebar-blocks-edits add to the sidebar (thread-folders-edits.mjs).
 overlays.push(...threadFoldersOverlays);
 for (const [relative, changes] of Object.entries(threadFoldersEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+overlays.push(...accountPrefsOverlays);
+for (const [relative, changes] of Object.entries(accountPrefsEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // Idle threads go to the archive on their own (thread-auto-archive-edits.mjs).

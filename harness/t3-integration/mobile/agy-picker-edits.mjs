@@ -34,6 +34,8 @@ export const mobileAgyPickerEdits = {
         '  const agyLogins = agyLoginGroups({',
         '    groups: providerGroups,',
         '    instances: settings?.providerInstances,',
+        '    accountNames: settings?.rubatoAccountNames,',
+        '    pickerOrder: settings?.rubatoPickerOrder,',
         '    picked: agyPicked,',
         '    displayedInstanceId: (pendingModel?.selection ?? props.selectedModel)?.instanceId,',
         '    narrowed: searchQuery.trim().length > 0 || providerFilter === FAVORITES_PROVIDER_FILTER,',
