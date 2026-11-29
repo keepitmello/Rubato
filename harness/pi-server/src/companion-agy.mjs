@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { agentHeader } from '../../t3-integration/overlay/apps/server/src/provider/agyPrompt.mjs';
+import { SCHEDULED_AGY_EFFORTS } from './scheduled-agy.mjs';
 
 export const COMPANION_AGY_PROVIDER = 'rubato-companion-acp';
 export const HYDROGEN = 'gemini-4-hydrogen-medium';
@@ -16,6 +17,9 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 // MCP tools. Including this contract in identities retires fallback sessions.
 const MCP_AGENT_CONFIG = { nativeTools: false, scopedMcp: true };
 const GEMINI = /^gemini-\d[\w.-]*$/;
+// A model id that carries its effort (`gemini-4-neon-high`, how older Antigravity catalogs list it):
+// any effort a route can be created at, so a suffixed request means the same as that effort asked separately.
+const EFFORT_SUFFIX = new RegExp(`^(gemini-.+)-(${SCHEDULED_AGY_EFFORTS.join('|')})$`);
 const envKeys = new Set(['PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'USERPROFILE',
   'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'COMSPEC', 'PATHEXT']);
 
@@ -184,7 +188,7 @@ export function acpModelSelection(session, requested, scheduled) {
   const current = config?.currentValue ?? session.models?.currentModelId;
   const options = config?.options?.flatMap(option => option.options ?? [option]).map(o => o.value) ??
     session.models?.availableModels?.map(o => o.modelId) ?? [];
-  const effortSuffix = /^(gemini-.+)-(low|medium|high|xhigh|max)$/.exec(requested);
+  const effortSuffix = EFFORT_SUFFIX.exec(requested);
   const base = effortSuffix?.[1] ?? requested;
   if (scheduled) {
     // Some catalogs encode effort in the model id; others expose a thought_level

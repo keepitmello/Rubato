@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { acpModelSelection, createCompanionAgyProvider, HYDROGEN, resolveCompanionAgy, openCompanionAgy } from '../src/companion-agy.mjs';
-import { scheduledAgy } from '../src/scheduled-agy.mjs';
+import { SCHEDULED_AGY_EFFORTS, scheduledAgy } from '../src/scheduled-agy.mjs';
 
 test('Hydrogen base plus Medium stays Medium on the ACP config-option surface', () => {
   const config = { id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-hydrogen' }] };
@@ -193,6 +193,72 @@ for await (const l of createInterface({ input: process.stdin })) {
     'a resume failure must not silently create a new session or replay the input');
   assert.equal(finalTrace.filter(row => row.method === 'session/prompt').length, 3);
   assert.throws(() => acpModelSelection({ models: { availableModels: [] } }, HYDROGEN), /does not offer/);
+});
+
+// Every effort a route can be created at, on both catalog shapes Antigravity has used: effort encoded in
+// the model id (`gemini-4-neon-high`, runtime 1.3) and a separate `thought_level` option (runtime 1.4).
+// Asked as the session's effort or as a suffixed model, scheduled or as a companion, the ACP peer gets
+// exactly that model and effort, never a substitute; an effort the account does not offer is refused.
+test('every route effort reaches a real ACP peer on both catalog shapes, and an unoffered one is refused', async t => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-acp-effort-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const peer = path.join(cwd, 'peer.mjs');
+  const record = path.join(cwd, 'trace.jsonl');
+  await writeFile(peer, `
+import { createInterface } from 'node:readline';
+import { appendFileSync } from 'node:fs';
+const out = data => console.log(JSON.stringify(data));
+const base = 'gemini-4-neon';
+const efforts = JSON.parse(process.env.EFFORTS);
+const encoded = process.env.SHAPE === 'encoded';
+const model = { category: 'model', id: 'model', currentValue: 'gemini-4-argon',
+  options: [{ value: 'gemini-4-argon' }, ...(encoded ? efforts.map(e => ({ value: base + '-' + e })) : [{ value: base }])] };
+const thought = { category: 'thought_level', id: 'thought_level', currentValue: 'high', options: efforts.map(value => ({ value })) };
+const config = () => encoded ? [model] : [model, thought];
+for await (const l of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(l);
+  appendFileSync(${JSON.stringify(record)}, JSON.stringify({ method, params }) + '\\n');
+  let result = {};
+  if (method === 'session/new') result = { sessionId: 'route', configOptions: config() };
+  if (method === 'session/set_config_option') {
+    (params.configId === 'model' ? model : thought).currentValue = params.value;
+    result = { configOptions: config() };
+  }
+  out({ jsonrpc: '2.0', id, result });
+}
+`);
+  const { spawn } = await import('node:child_process');
+  const open = async ({ shape, efforts = SCHEDULED_AGY_EFFORTS, model, scheduled }) => {
+    await writeFile(record, '');
+    const session = await openCompanionAgy({ account: { home: cwd, profile: path.join(cwd, 'profile'), command: '/official/agy', model },
+      scheduled, cwd, systemPrompt: 'fixture', mcp: { name: scheduled ? 'rubato_session' : 'rubato_companion' },
+      spawnProcess: (_command, _args, options) => spawn(process.execPath, [peer],
+        { ...options, env: { ...options.env, SHAPE: shape, EFFORTS: JSON.stringify(efforts) } }) });
+    session.close();
+    return (await readFile(record, 'utf8')).trim().split('\n').map(JSON.parse)
+      .filter(row => row.method === 'session/set_config_option').map(row => [row.params.configId, row.params.value]);
+  };
+  for (const effort of SCHEDULED_AGY_EFFORTS) {
+    for (const shape of ['encoded', 'config']) {
+      const wanted = shape === 'encoded' ? [['model', `gemini-4-neon-${effort}`]]
+        : [['model', 'gemini-4-neon'], ...(effort === 'high' ? [] : [['thought_level', effort]])];
+      const requests = [
+        { model: 'gemini-4-neon', scheduled: { thinking: effort } },
+        { model: `gemini-4-neon-${effort}`, scheduled: { thinking: null } },
+        { model: `gemini-4-neon-${effort}`, scheduled: { thinking: effort } },
+        { model: `gemini-4-neon-${effort}` },
+      ];
+      for (const request of requests)
+        assert.deepEqual(await open({ shape, ...request }), wanted, `${shape} ${JSON.stringify(request)}`);
+      // The account offers every other effort, not this one: a visible refusal, no other effort sent.
+      const others = SCHEDULED_AGY_EFFORTS.filter(value => value !== effort);
+      for (const request of requests)
+        await assert.rejects(open({ shape, efforts: others, ...request }), /does not offer/, `${shape} ${effort} ${JSON.stringify(request)}`);
+    }
+    // A suffix that contradicts the session's effort is refused, not resolved either way.
+    const other = SCHEDULED_AGY_EFFORTS.find(value => value !== effort);
+    assert.throws(() => acpModelSelection({ configOptions: [] }, `gemini-4-neon-${effort}`, { thinking: other }), /conflicts/);
+  }
 });
 
 test('isolated companion accounts enforce file token storage and antigravity-acp app-data-dir', async t => {
