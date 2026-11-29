@@ -262,7 +262,7 @@ export function createAgyNative({ dir, logDir, pid, toAgent, toClient, prefix,
   let sequence = 0, server;
   const ownRequests = new Map(), quiet = new Map(), clientRequests = new Map();
   const open = new Set(), sessionParams = new Map(), sessionSettings = new Map();
-  const nativeCompact = new Set(), activeCompactions = new Map();
+  const nativeCompact = new Set(), advertisedSessions = new Set(), activeCompactions = new Map();
 
   const languageServerReady = async () => {
     if (server) return server;
@@ -471,6 +471,7 @@ export function createAgyNative({ dir, logDir, pid, toAgent, toClient, prefix,
         if (quiet.has(sessionId)) return null;
         const update = wire.params.update;
         if (update?.sessionUpdate === 'available_commands_update' && Array.isArray(update.availableCommands)) {
+          advertisedSessions.add(sessionId);
           if (hasCompactCommand(update.availableCommands)) {
             nativeCompact.add(sessionId);
             return wire;
@@ -507,10 +508,28 @@ export function createAgyNative({ dir, logDir, pid, toAgent, toClient, prefix,
           _meta: { ...capabilities._meta, rubato: { ...capabilities._meta?.rubato, nativeRewind: true } } } } };
       }
       const opened = method === 'session/new' ? wire.result?.sessionId : params?.sessionId;
-      if (method === 'session/close') { open.delete(params?.sessionId); nativeCompact.delete(params?.sessionId); return wire; }
+      if (method === 'session/close') {
+        open.delete(params?.sessionId);
+        nativeCompact.delete(params?.sessionId);
+        advertisedSessions.delete(params?.sessionId);
+        return wire;
+      }
       if (method === 'session/prompt') { await saveBatches(params?.sessionId); return wire; }
       if (typeof opened === 'string') {
         open.add(opened);
+        // agy sends available_commands_update a few ms after session/resume returns; advertise
+        // compact ahead of the response so an immediate /compact after restart is not rejected.
+        if (!advertisedSessions.has(opened)) {
+          advertisedSessions.add(opened);
+          toClient({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: opened,
+              update: { sessionUpdate: 'available_commands_update', availableCommands: [COMPACT_COMMAND] },
+            },
+          });
+        }
         // A session opened before the bridge kept batches gets them now; the GUI reads them later.
         languageServerReady().then(() => saveBatches(opened), () => {});
         sessionParams.set(opened, { cwd: params?.cwd, mcpServers: params?.mcpServers ?? [],
