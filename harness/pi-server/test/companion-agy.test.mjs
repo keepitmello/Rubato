@@ -341,6 +341,9 @@ test('agent_thought_chunk emits thinking blocks and writes/cleans live progress 
       return { content: [{ type: 'text', text: 'found 2 notes' }] };
     },
     providerOpenSessionMcp: async options => {
+      assert.ok(options.alwaysLoad.includes('edit'));
+      assert.ok(options.alwaysLoad.includes('write'));
+      assert.ok(options.alwaysLoad.includes('session_create'));
       executeTool = options.executeTool;
       return { url: 'http://localhost/x', headers: [{ value: 'x' }], close() {} };
     },
