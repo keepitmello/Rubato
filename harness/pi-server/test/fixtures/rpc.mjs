@@ -23,9 +23,13 @@ let goalResumeError = null;
 const goalCalls = [];
 // What `set_model` can pick and the efforts each allows; an unsupported effort drops to the nearest lower one.
 const MODELS = { 'fixture/local': ['off'], 'fixture/deep': ['off', 'minimal', 'low', 'medium', 'high'] };
+// An engine-hosted Antigravity route (`<route provider>/<account>/<gemini>`, hosted-runtime registers it
+// with no reasoning): its effort is the route's, never a Pi thinking level.
+const ROUTE = /^(?:agy|rubato-agy-(?:cli|profile))\/[\w.:-]+\/gemini-/;
+const levelsOf = (name) => MODELS[name] ?? (ROUTE.test(name) ? ['off'] : undefined);
 let model = 'fixture/local';
 let thinkingLevel = 'off';
-const clamp = (level) => { const allowed = MODELS[model]; const order = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const clamp = (level) => { const allowed = levelsOf(model); const order = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   return order.slice(0, order.indexOf(level) + 1).findLast((item) => allowed.includes(item)) ?? 'off'; };
 // What the session-link extension would have received: a steer while running, a new turn when idle.
 const deliveries = [];
@@ -48,11 +52,11 @@ lines.on('line', (line) => {
   let data = null;
   switch (command.type) {
     case 'get_state': data = { sessionId: manager.getSessionId(), sessionFile: manager.getSessionFile(), isStreaming: running, isCompacting: false, pendingMessageCount: 0,
-      model: { provider: model.split('/')[0], id: model.split('/')[1] }, thinkingLevel }; break;
+      model: { provider: model.split('/')[0], id: model.slice(model.indexOf('/') + 1) }, thinkingLevel }; break;
     case 'get_session_stats': data = { sessionId: manager.getSessionId(), sessionFile: manager.getSessionFile(),
       contextUsage: { tokens: null, contextWindow: 1_000_000, percent: null } }; break;
     case 'set_model':
-      if (!MODELS[`${command.provider}/${command.modelId}`]) { emit({ id: command.id, type: 'response', command: command.type, success: false, error: `Model not found: ${command.provider}/${command.modelId}` }); return; }
+      if (!levelsOf(`${command.provider}/${command.modelId}`)) { emit({ id: command.id, type: 'response', command: command.type, success: false, error: `Model not found: ${command.provider}/${command.modelId}` }); return; }
       model = `${command.provider}/${command.modelId}`; thinkingLevel = clamp(thinkingLevel); break;
     case 'set_thinking_level': thinkingLevel = clamp(command.level); break;
     case 'get_messages':

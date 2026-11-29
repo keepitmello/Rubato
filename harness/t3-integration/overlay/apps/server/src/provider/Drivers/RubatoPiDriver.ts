@@ -336,7 +336,7 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
       openConnection: (input) => openRubatoConnection(bridge, { threadId: input.threadId, cwd: input.cwd }),
       injectHistory: (input) => Effect.sync(() => alreadyNative(bridge, input)),
       // The picker's reasoning effort and Fast (bridge rpc-connection.mjs applySelection).
-      selectionRecord: (selection) => (selection.options?.length ? { type: "rubato_selection", options: selection.options } : null),
+      selectionRecord: (selection) => (selection.options?.length ? { type: "rubato_selection", model: selection.model, options: selection.options } : null),
       // Restarting Rubato closes every connection: idle threads just stop, a cut-off reply says so.
       transportClosedMessage: "Rubato restarted or disconnected while writing this reply, so it was cut off. Send your message again to continue.",
       // The connection is the thread's own engine session: a registration that lost its native

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { RubatoRpcConnection } from '../src/rpc-connection.mjs';
 import { RESTART_NOTICE, runOpener } from '../src/events.mjs';
+import { SCHEDULED_AGY_EFFORTS } from '../../pi-server/src/scheduled-agy.mjs';
 
 /** An engine attachment: commands answer from `answers`, state goes to the subscriber. */
 function fakeClient(answers = {}) {
@@ -407,6 +408,34 @@ test('the picker\'s reasoning effort and Fast reach Pi; an unchanged choice send
   client.commands.length = 0;
   await conn.request({ type: 'rubato_selection', options: [{ id: 'reasoningEffort', value: 'high' }] });
   assert.deepEqual(sent(), []);
+});
+
+// 2026-11-30 05:51: a Neon lead Segno opened (engine-hosted Antigravity route) carries the route's
+// effort as `thought_level`; the adapter's `rubato_selection` failed every turn with
+// "Unsupported Pi option: thought_level". The route keeps its effort; Pi gets no thinking change.
+test('a thread on an engine-hosted Antigravity route sends its route effort without failing or touching Pi', async () => {
+  const route = { get_state: { model: { provider: 'agy', id: 'sub/gemini-4-neon' }, thinkingLevel: 'off' },
+    set_thinking_level: new Error('a route has no Pi thinking level') };
+  const sent = (client) => client.commands.filter((command) => !['get_state', 'get_service_tier', 'get_cache_warming'].includes(command.type));
+  for (const effort of SCHEDULED_AGY_EFFORTS) {
+    const options = [{ id: 'thought_level', value: effort }];
+    // The record names the model the adapter just selected.
+    const named = await attached(route);
+    named.conn.send({ type: 'rubato_selection', model: 'agy/sub/gemini-4-neon', options });
+    await until(() => named.records.some((record) => record.command === 'rubato_selection'));
+    assert.deepEqual(named.records.filter((record) => record.command === 'rubato_selection'),
+      [{ type: 'response', command: 'rubato_selection', success: true, data: {} }], effort);
+    assert.deepEqual(sent(named.client), [], effort);
+    // A record without the model reads it from the session.
+    const unnamed = await attached(route);
+    assert.deepEqual(await unnamed.conn.request({ type: 'rubato_selection', options }), {}, effort);
+    assert.deepEqual(sent(unnamed.client), [], effort);
+  }
+  const options = [{ id: 'thought_level', value: 'medium' }];
+  // Any other model still refuses the option, as before.
+  const plain = await attached({ get_state: { model: { provider: 'anthropic', id: 'claude-opus-5-5' } } });
+  await assert.rejects(plain.conn.request({ type: 'rubato_selection', model: 'anthropic/claude-opus-5-5', options }),
+    /Unsupported Pi option: thought_level/);
 });
 
 test('compact is Rubato\'s own /compact when the engine has it, upstream compact otherwise', async () => {

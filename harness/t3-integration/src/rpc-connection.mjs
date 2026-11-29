@@ -1,6 +1,7 @@
 import { SessionClient } from '../../pi-server/src/client.mjs';
 import { controlCommandFor, rewriteSkillMentions } from './commands.mjs';
 import { applySelectionOptions, serviceTierPrompts } from './model-catalog-order.mjs';
+import { ROUTE_EFFORT_OPTION, piSelectionOptions } from './engine-route.mjs';
 import { messageFingerprint } from '../../pi-runtime/features/conversation-rewind/rewind.mjs';
 import { cacheFrom, cacheMoved } from './session-state.mjs';
 import { RESTART_NOTICE, T3_RESTART_CONTINUE_TEXT, sessionMessageFrom, textOf } from './events.mjs';
@@ -814,9 +815,19 @@ export class RubatoRpcConnection {
    * The picker's options upstream Pi has no field for (model-catalog-order.mjs optionDescriptorsFor).
    * T3 sends the Fast toggle on every turn, so the toggle is the answer; Pi remembers fast per
    * model, so compare against what Pi will send rather than the last value (serviceTierPrompts).
+   * `model` is the one the adapter just selected; a session on an engine-hosted Antigravity route
+   * keeps the route's effort (engine-route.mjs), so that option never becomes a Pi thinking level.
    */
-  async applySelection(options) {
-    const { thinking, tier } = applySelectionOptions(Array.isArray(options) ? options : []);
+  async applySelection(options, model) {
+    let picked = Array.isArray(options) ? options : [];
+    if (picked.some((option) => option?.id === ROUTE_EFFORT_OPTION)) {
+      if (typeof model !== 'string') {
+        const state = await this.client.command({ type: 'get_state' });
+        model = state?.model?.provider && state?.model?.id ? `${state.model.provider}/${state.model.id}` : undefined;
+      }
+      picked = piSelectionOptions(model, picked);
+    }
+    const { thinking, tier } = applySelectionOptions(picked);
     if (thinking !== undefined && thinking !== this.thinkingLevel) {
       await this.client.command({ type: 'set_thinking_level', level: thinking });
       this.thinkingLevel = thinking;
@@ -869,7 +880,7 @@ export class RubatoRpcConnection {
         return this.abort(record);
       case 'rubato_selection':
         if (!this.sessionId) await this.openThreadSession();
-        return this.applySelection(record.options);
+        return this.applySelection(record.options, record.model);
       case 'fork': {
         // Upstream rolls back with Pi's fork. On the engine a fork re-keys the runtime every
         // attachment shares, so the session other windows hold would move to the copy. The
