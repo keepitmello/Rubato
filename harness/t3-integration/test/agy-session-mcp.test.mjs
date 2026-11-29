@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { handleMcpRequest } from '../agy-mcp-server.mjs';
 import { isSessionRecordTool } from '../agy-native-tools.mjs';
 import { createSessionMcpTools, listSessionMcpTools, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
+import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from '../../pi-runtime/features/tool-search/tool.mjs';
 
 const schema = { type: 'object', properties: { value: { type: 'string' } } };
 const tool = name => ({ name, description: `Native ${name}`, parameters: schema });
@@ -30,11 +31,29 @@ test('MCP serves the bound session only, including authority changes after tools
 
 test('both roles expose lazy native tools, not the other role or hidden tools', () => {
   const definition = (name, exposure = 'direct') => ({ ...tool(name), exposure });
-  const make = (callable, tools) => ({ getCallableToolNames: () => callable, getAllTools: () => tools });
+  const make = (callable, tools) => ({ getCallableToolNames: () => callable, getAllTools: () => tools,
+    getToolDefinition: name => tools.find(tool => tool.name === name) });
   const lead = make(['read'], [definition('read'), definition('team_create', 'search'), definition('private', 'hidden')]);
   const companion = make(['reply'], [definition('reply'), definition('companion_settings', 'search'), definition('private', 'hidden')]);
   assert.deepEqual(listSessionMcpTools(lead).map(tool => tool.name), ['read', 'team_create']);
   assert.deepEqual(listSessionMcpTools(companion).map(tool => tool.name), ['reply', 'companion_settings']);
+});
+
+test('MCP-owned search tools are callable before discovery without exposing hidden or activation-blocked tools', () => {
+  const definitions = [
+    { ...tool('external_searchable'), exposure: 'direct', mcpExposure: 'search' },
+    { ...tool('external_hidden'), exposure: 'hidden', mcpExposure: 'search' },
+    { ...tool('external_blocked'), exposure: 'direct', mcpExposure: 'search', allowLazyActivation: false },
+    { ...tool('extension_blocked'), exposure: 'search', allowLazyActivation: false },
+    { ...tool('inactive_direct'), exposure: 'direct' },
+  ];
+  const session = {
+    getCallableToolNames: () => [],
+    // getAllTools intentionally has no mcpExposure: that belongs to the MCP definition.
+    getAllTools: () => definitions.map(({ mcpExposure, ...info }) => info),
+    getToolDefinition: name => definitions.find(tool => tool.name === name),
+  };
+  assert.deepEqual(listSessionMcpTools(session).map(({ name }) => name), ['external_searchable']);
 });
 
 test('ordinary and companion MCP inventories have a stable order without freezing authority', async () => {
@@ -49,6 +68,100 @@ test('ordinary and companion MCP inventories have a stable order without freezin
     assert.equal((await tools.call(names[0])).isError, true);
     assert.equal(tools.list().some(item => item.name === names[0]), false);
   }
+});
+
+test('MCP search returns the selected tools with complete call schemas, not the whole catalog', async () => {
+  const definitions = ['selected_read', 'selected_write', 'selected_status', 'other_search', 'unrelated'].map(tool);
+  definitions[0].description = 'Read selected lines. '.repeat(12);
+  definitions[0].parameters = {
+    type: 'object',
+    required: ['path', 'ranges'],
+    properties: {
+      path: { type: 'string' },
+      ranges: { type: 'array', items: { type: 'object', required: ['start'],
+        properties: { start: { type: 'integer' }, end: { type: 'integer' } } } },
+    },
+  };
+  const matches = definitions.slice(0, -1).map(definition => ({
+    name: definition.name,
+    doc: { ...definition, registrationId: `private:${definition.name}` },
+  }));
+  let activated;
+  const search = createToolSearchTool({
+    search: () => matches,
+    activate: found => activated = found.map(({ name }) => name),
+  });
+  const calls = [];
+  const tools = createSessionMcpTools({
+    listTools: () => [search, ...definitions],
+    alwaysLoad: [TOOL_SEARCH_TOOL_NAME],
+    executeTool: async (name, args, options) => {
+      calls.push({ name, args, options });
+      if (name === TOOL_SEARCH_TOOL_NAME) return search.execute('search', args);
+      return { content: [{ type: 'text', text: 'done' }] };
+    },
+  });
+  const before = tools.list();
+  assert.match(before.find(({ name }) => name === TOOL_SEARCH_TOOL_NAME).description, /input schemas/);
+  assert.deepEqual(before.filter(item => item._meta?.['antigravity/alwaysLoad']).map(item => item.name),
+    [TOOL_SEARCH_TOOL_NAME]);
+  const found = await tools.call(TOOL_SEARCH_TOOL_NAME, { query: 'selected work' });
+  const payload = JSON.parse(found.content[0].text);
+  assert.deepEqual(payload.tools.map(({ name }) => name), activated);
+  assert.deepEqual(payload.tools[0], {
+    name: definitions[0].name, description: definitions[0].description, inputSchema: definitions[0].parameters,
+  });
+  assert.match(payload.instructions, /directly/);
+  assert.doesNotMatch(found.content[0].text, /other_search|unrelated|private:|marker|not active/);
+  assert.deepEqual(tools.list(), before, 'search does not add schemas to the always-loaded prefix');
+  const args = { path: '/work/file.ts', ranges: [{ start: 2, end: 4 }] };
+  await tools.call(payload.tools[0].name, args);
+  assert.deepEqual(calls.map(({ name }) => name), [TOOL_SEARCH_TOOL_NAME, payload.tools[0].name]);
+  assert.deepEqual(calls[1].args, args);
+  assert.equal(calls[1].options.activateInactiveTool, true);
+});
+
+test('MCP search only describes tools still callable after discovery, and rechecks before execution', async () => {
+  let allowed = [tool(TOOL_SEARCH_TOOL_NAME), tool('kept'), tool('removed')];
+  const calls = [];
+  const tools = createSessionMcpTools({
+    listTools: () => allowed,
+    executeTool: async (name) => {
+      calls.push(name);
+      allowed = allowed.filter(item => item.name !== 'removed');
+      return { content: [{ type: 'text', text: 'Activated removed and kept' }],
+        details: { activated: ['removed', 'kept', 'hidden'] } };
+    },
+  });
+  const found = await tools.call(TOOL_SEARCH_TOOL_NAME, { query: 'work' });
+  const payload = JSON.parse(found.content[0].text);
+  assert.deepEqual(payload.tools, [{ name: 'kept', description: 'Native kept', inputSchema: schema }]);
+  assert.doesNotMatch(found.content[0].text, /removed|hidden/);
+  allowed = allowed.filter(item => item.name !== 'kept');
+  assert.equal((await tools.call('kept')).isError, true);
+  assert.deepEqual(calls, [TOOL_SEARCH_TOOL_NAME]);
+});
+
+test('MCP search reports no callable matches without claiming client-side activation', async () => {
+  const search = createToolSearchTool({ search: () => [], activate: () => [] });
+  const tools = createSessionMcpTools({
+    listTools: () => [search],
+    executeTool: (_name, args) => search.execute('search', args),
+  });
+  const found = JSON.parse((await tools.call(TOOL_SEARCH_TOOL_NAME, { query: 'missing' })).content[0].text);
+  assert.deepEqual(found.tools, []);
+  assert.match(found.instructions, /No callable tools matched/);
+});
+
+test('MCP search preserves execution errors instead of turning stale matches into success', async () => {
+  const denied = { isError: true, content: [{ type: 'text', text: 'Approval denied' }],
+    details: { activated: ['reply'] } };
+  const tools = createSessionMcpTools({
+    listTools: () => [tool(TOOL_SEARCH_TOOL_NAME), tool('reply')],
+    executeTool: async () => denied,
+  });
+  assert.deepEqual(await tools.call(TOOL_SEARCH_TOOL_NAME, { query: 'reply' }),
+    { isError: true, content: denied.content });
 });
 
 test('MCP returns native rejection and does not run tools after turn cancellation', async () => {

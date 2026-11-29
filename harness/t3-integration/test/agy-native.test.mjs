@@ -158,7 +158,7 @@ test('a closed session opens without replay, lands its cut and closes before the
 });
 
 test('session/fork copies through the kept turn and resumes the copy under the client request', async (t) => {
-  const { native, toAgentLog, calls } = await harness(t);
+  const { dir, native, toAgentLog, calls } = await harness(t);
   const fork = { jsonrpc: '2.0', id: 7, method: 'session/fork', params: { sessionId: 's1', cwd: '/w', mcpServers: [],
     _meta: { rubato: { keepThroughTime: '2026-11-24T11:00:05.000Z' } } } };
   const sent = await native.fromClient(fork);
@@ -167,6 +167,8 @@ test('session/fork copies through the kept turn and resumes the copy under the c
   assert.deepEqual(sent, { jsonrpc: '2.0', id: 7, method: 'session/resume', params: { sessionId: 'forked-1', cwd: '/w', mcpServers: [] } });
   // The copy is open once agy answers, and a fork without a kept turn copies all of it.
   await native.fromAgent({ jsonrpc: '2.0', id: 7, result: { sessionId: 'forked-1' } });
+  // Session-open saves batches asynchronously; finish that write before removing the fixture.
+  await t.waitFor(async () => await batchEnd(dir, 'forked-1', 'a') === 'b');
   await native.fromClient({ jsonrpc: '2.0', id: 8, method: 'session/fork', params: { sessionId: 'forked-1', cwd: '/w' } });
   assert.deepEqual(calls.at(-1), ['fork', 'forked-1', steps.length - 1]);
 });
