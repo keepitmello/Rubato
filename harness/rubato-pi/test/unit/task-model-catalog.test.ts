@@ -9,6 +9,8 @@ import { CODEX_PICKER_IDS } from "../../src/picker-catalog.mjs"
 
 const ASTRA_6 = CODEX_PICKER_IDS.find((id: string) => /^gpt-\d+-astra$/.test(id))
 const ASTRA_6_SLUG = `openai-codex/${ASTRA_6}`
+const SOL_61 = CODEX_PICKER_IDS.find((id: string) => id.endsWith("6.1-sol"))
+const SOL_61_SLUG = `openai-codex/${SOL_61}`
 const SOL = PRODUCT_MODEL_ORDER["openai-codex"][0]
 const FABLE = PRODUCT_MODEL_ORDER.anthropic[0]
 const FABLE_SUB_SLUG = `anthropic/${FABLE}-sub`
@@ -17,6 +19,7 @@ describe("picker and task model catalog parity", () => {
   const live = [
     { provider: "openai-codex", id: SOL, model: "sol" },
     { provider: "openai-codex", id: `${SOL}-sub`, model: "sol-sub" },
+    { provider: "openai-codex", id: SOL_61, model: "sol-6.1" },
     { provider: "openai-codex", id: ASTRA_6, model: "astra-6" },
     { provider: "anthropic", id: FABLE, model: "fable" },
     { provider: "anthropic", id: `${FABLE}-sub`, model: "fable-sub" },
@@ -41,9 +44,10 @@ describe("picker and task model catalog parity", () => {
     expect(cli).toContain(FABLE_SUB_SLUG)
     expect(cli).toContain(`openai-codex/${SOL}-sub`)
     expect(cli).toContain(ASTRA_6_SLUG)
+    expect(cli).toContain(SOL_61_SLUG)
   })
 
-  test("Astra 6 is resolved as its own subagent model", () => {
+  test.each([ASTRA_6_SLUG, SOL_61_SLUG])("%s is resolved as its own subagent model", (slug) => {
     const planner = createTaskChildPlanner({}, () => ({
       getAvailable: () => live,
       find: (provider: string, id: string) => live.find((model) => model.provider === provider && model.id === id),
@@ -52,9 +56,9 @@ describe("picker and task model catalog parity", () => {
       prompt: "Reply OK.",
       parent_session_id: "parent-1",
       depth: 0,
-      model: ASTRA_6_SLUG,
+      model: slug,
     })
-    expect(admitted.kind === "resolved" && admitted.plan.model).toBe(ASTRA_6_SLUG)
+    expect(admitted.kind === "resolved" && admitted.plan.model).toBe(slug)
   })
 
   test("#given a Fast-only cursor row #when planned as an agent #then the picker identity is admitted", () => {
