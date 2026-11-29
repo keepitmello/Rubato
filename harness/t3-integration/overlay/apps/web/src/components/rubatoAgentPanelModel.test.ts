@@ -1,7 +1,13 @@
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { RubatoSessionState } from "../state/rubatoSessionState";
-import { deriveAgentPanelModel, rubatoAgentsFromSessionState } from "./rubatoAgentPanelModel";
+import {
+  deriveAgentPanelModel,
+  mergeRubatoAgents,
+  rubatoAgentsFromProjectedSubagents,
+  rubatoAgentsFromSessionState,
+} from "./rubatoAgentPanelModel";
 
 const AT = "2026-10-16T10:00:00.000Z";
 const LATER = "2026-10-16T10:05:00.000Z";
@@ -95,5 +101,76 @@ describe("Agents panel rows from the server's session state", () => {
 
   it("has no rows when the engine knows no agents", () => {
     expect(deriveAgentPanelModel({ agents: rubatoAgentsFromSessionState({ speedIndex: null, cache: null, agents: [], teams: [] }) }).hasAgents).toBe(false);
+  });
+
+  it("folds T3 delegated child subagents into the panel model and dedupes against session rows", () => {
+    const started = DateTime.makeUnsafe(AT);
+    const projected = rubatoAgentsFromProjectedSubagents([
+      {
+        id: "del-1" as never,
+        kind: "subagent",
+        origin: "t3",
+        driver: "antigravity",
+        providerInstanceId: "agy-rubato-lead" as never,
+        title: "Wave 2-A: Writers & Review API",
+        role: null,
+        model: "gemini-4-neon",
+        effort: "medium",
+        status: "running",
+        activationCount: 1,
+        progress: "Running tests",
+        result: null,
+        error: null,
+        childThreadId: "child-thread-1" as never,
+        parentAgentId: null,
+        agentIndex: null,
+        phaseIndex: null,
+        phaseTitle: null,
+        workflowName: null,
+        phases: [],
+        startedAt: started,
+        completedAt: null,
+        updatedAt: started,
+      } as never,
+      {
+        id: "st_solo" as never,
+        kind: "subagent",
+        origin: "t3",
+        driver: "claudeAgent",
+        providerInstanceId: "rubato" as never,
+        title: "Duplicate should lose to session row",
+        role: null,
+        model: "claude-opus-4-20250514",
+        effort: null,
+        status: "running",
+        activationCount: 1,
+        progress: null,
+        result: null,
+        error: null,
+        childThreadId: "child-dup" as never,
+        parentAgentId: null,
+        agentIndex: null,
+        phaseIndex: null,
+        phaseTitle: null,
+        workflowName: null,
+        phases: [],
+        startedAt: started,
+        completedAt: null,
+        updatedAt: started,
+      } as never,
+    ]);
+    const merged = mergeRubatoAgents(rubatoAgentsFromSessionState(state), projected);
+    const combined = deriveAgentPanelModel({ agents: merged });
+    const delegated = combined.directAgents.find((agent) => agent.id === "del-1");
+    expect(delegated).toMatchObject({
+      title: "Wave 2-A: Writers & Review API",
+      label: "Wave 2-A: Writers & Review API",
+      modelLabel: "gemini-4-neon · medium",
+      status: "running",
+      childThreadId: "child-thread-1",
+    });
+    // The richer session row wins on duplicate id.
+    expect(combined.directAgents.find((agent) => agent.id === "st_solo")?.label).toBe("Review the port");
+    expect(combined.liveCount).toBe(2);
   });
 });

@@ -249,14 +249,26 @@ export function RubatoThreadDetailsAgents({
   environmentId,
   threadId,
   separated,
+  onOpenThread,
 }: {
   model: AgentPanelModel;
   environmentId: EnvironmentId;
   threadId: ThreadId;
   separated: boolean;
+  onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
   const openAgents = useOpenAgents(environmentId, threadId);
   const openSurface = useCallback(() => openAgents(null), [openAgents]);
+  const openAgentRow = useCallback(
+    (agent: RubatoSubagent) => {
+      if (agent.childThreadId && onOpenThread) {
+        onOpenThread(agent.childThreadId);
+        return;
+      }
+      openAgents(agent.id);
+    },
+    [onOpenThread, openAgents],
+  );
   const summary = summarizeThreadDetailsAgents(model);
   const workingCount = summary.agents.length + summary.moreAgentCount;
   const underWay = model.directAgents.filter((agent) => isUnderWay(agent));
@@ -302,7 +314,7 @@ export function RubatoThreadDetailsAgents({
         >
           <div className="flex flex-col">
             {summary.agents.map((agent) => (
-              <AgentRow key={agent.id} agent={agent} onOpen={() => openAgents(agent.id)} />
+              <AgentRow key={agent.id} agent={agent} onOpen={() => openAgentRow(agent)} />
             ))}
             {agentOverflow.length > 0 ? <OverflowRow parts={agentOverflow} onOpen={openSurface} /> : null}
           </div>
