@@ -3,12 +3,30 @@ import { createServer } from 'node:http';
 
 // The external model cannot see the bound Rubato session's tool activation.
 // Discovery must carry the selected call schemas, not promise a new client tool set.
-function toolDefinition(tool) {
+const CALL_TOOL_NAME = 'call_tool';
+const CALL_TOOL_DEFINITION = Object.freeze({
+  name: CALL_TOOL_NAME,
+  description: 'Call a deferred Rubato tool discovered via tool_search (or any tool in this session not directly declared). '
+    + 'Pass the tool\'s bare name (for example "session_delete" or "memory") and its arguments object.',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name'],
+    properties: {
+      name: { type: 'string', minLength: 1, description: 'Bare tool name returned by tool_search.' },
+      arguments: { type: 'object', description: 'Tool arguments object matching the tool\'s inputSchema.' },
+    },
+  },
+});
+
+function toolDefinition(tool, { deferredInvoker = false } = {}) {
   return {
     name: tool.name,
     description: tool.name === 'tool_search'
       ? 'Search tools by capability and return matching names, descriptions and input schemas. '
-        + 'Call a returned tool directly through this MCP server; no separate activation is needed. '
+        + (deferredInvoker
+          ? 'Call a returned tool directly if it is declared on this MCP server, or via call_tool({ name, arguments }) for deferred tools; no separate activation is needed. '
+          : 'Call a returned tool directly through this MCP server; no separate activation is needed. ')
         + 'If you already know a tool and its inputs, call it without searching.'
       : tool.description,
     inputSchema: tool.parameters,
@@ -25,9 +43,15 @@ export function listSessionMcpTools(session) {
       (tool.exposure === 'search' || session.getToolDefinition(tool.name)?.mcpExposure === 'search'))));
 }
 
+/** Only this session's directly callable tools (excludes deferred search-only tools). */
+export function listDirectSessionMcpTools(session) {
+  const callable = new Set(session.getCallableToolNames());
+  return session.getAllTools().filter(tool => tool.exposure !== 'hidden' && callable.has(tool.name));
+}
+
 // MCP-facing view of one live native session. The host supplies both capabilities;
 // a client cannot select the session, its cwd, or a different tool executor.
-export function createSessionMcpTools({ listTools, executeTool, signal, alwaysLoad = [] }) {
+export function createSessionMcpTools({ listTools, listDirectTools, executeTool, signal, alwaysLoad = [], deferredInvoker = false }) {
   if (typeof listTools !== 'function' || typeof executeTool !== 'function') {
     throw new TypeError('Session MCP needs a bound tool inventory and executor');
   }
@@ -39,52 +63,78 @@ export function createSessionMcpTools({ listTools, executeTool, signal, alwaysLo
       // tool prefix. Authority is still re-evaluated on every call.
       .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   }
+  async function call(name, args = {}, options = {}) {
+    const signals = [signal, options.signal].filter(Boolean);
+    const activeSignal = signals.length === 2 ? AbortSignal.any(signals) : signals[0];
+    activeSignal?.throwIfAborted();
+    if (deferredInvoker && name === CALL_TOOL_NAME) {
+      if (!args || typeof args !== 'object' || Array.isArray(args)) return denied('Tool arguments must be an object');
+      const target = typeof args.name === 'string' ? args.name.trim() : '';
+      if (!target || target === CALL_TOOL_NAME) return denied('call_tool requires a valid target tool name');
+      const targetArgs = args.arguments === undefined ? {} : args.arguments;
+      return call(target, targetArgs, options);
+    }
+    // Check current authority at execution time, not just during discovery.
+    if (!visibleTools().some(tool => tool.name === name)) return denied('Tool not available in this session');
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return denied('Tool arguments must be an object');
+    try {
+      const result = await executeTool(name, args, { signal: activeSignal, activateInactiveTool: true });
+      activeSignal?.throwIfAborted();
+      if (name === 'tool_search' && !result.isError && Array.isArray(result.details?.activated)) {
+        // Use the search owner's bounded selection, plus any already-active visible tools whose
+        // exact name was queried (tool_search only activates deferred tools, so without this a
+        // model querying "session_create" or "edit" could mistake an active tool for missing).
+        const available = new Map(visibleTools().map(tool => [tool.name, tool]));
+        const queryTokens = String(args?.query ?? '').toLowerCase().split(/[^a-z0-9_.-]+/).filter(Boolean);
+        const directMatches = queryTokens.filter(token => available.has(token) && token !== 'tool_search');
+        const tools = [...new Set([...directMatches, ...result.details.activated])]
+          .map(toolName => available.get(toolName)).filter(Boolean).map(t => toolDefinition(t, { deferredInvoker }));
+        return { content: [{ type: 'text', text: JSON.stringify({
+          instructions: tools.length
+            ? (deferredInvoker
+              ? 'Call a returned tool directly if it is declared on this MCP server, or call it via call_tool({ name, arguments }) using its bare name and inputSchema. No further search or activation is needed.'
+              : 'Call these tools directly through this MCP server using their names and inputSchema. No further search or activation is needed.')
+            : 'No callable tools matched. Try a different query.',
+          tools,
+        }) }] };
+      }
+      return {
+        content: result.content.map(item => {
+          if (item.type === 'image') return { type: 'image', data: item.data, mimeType: item.mimeType };
+          if (item.type === 'text') return { type: 'text', text: item.text };
+          return { type: 'text', text: '[Unsupported tool result content]' };
+        }),
+        ...(result.isError ? { isError: true } : {}),
+      };
+    } catch (error) {
+      activeSignal?.throwIfAborted();
+      return denied(error instanceof Error ? error.message : 'Tool execution failed');
+    }
+  }
   return {
     list() {
-      return visibleTools().map(tool => ({
-        ...toolDefinition(tool),
-        ...(alwaysLoad.includes(tool.name) ? { _meta: { 'antigravity/alwaysLoad': true } } : {}),
-      }));
-    },
-    async call(name, args = {}, options = {}) {
-      const signals = [signal, options.signal].filter(Boolean);
-      const activeSignal = signals.length === 2 ? AbortSignal.any(signals) : signals[0];
-      activeSignal?.throwIfAborted();
-      // Check current authority at execution time, not just during discovery.
-      if (!visibleTools().some(tool => tool.name === name)) return denied('Tool not available in this session');
-      if (!args || typeof args !== 'object' || Array.isArray(args)) return denied('Tool arguments must be an object');
-      try {
-        const result = await executeTool(name, args, { signal: activeSignal, activateInactiveTool: true });
-        activeSignal?.throwIfAborted();
-        if (name === 'tool_search' && !result.isError && Array.isArray(result.details?.activated)) {
-          // Use the search owner's bounded selection, plus any already-active visible tools whose
-          // exact name was queried (tool_search only activates deferred tools, so without this a
-          // model querying "session_create" or "edit" could mistake an active tool for missing).
-          const available = new Map(visibleTools().map(tool => [tool.name, tool]));
-          const queryTokens = String(args?.query ?? '').toLowerCase().split(/[^a-z0-9_.-]+/).filter(Boolean);
-          const directMatches = queryTokens.filter(token => available.has(token) && token !== 'tool_search');
-          const tools = [...new Set([...directMatches, ...result.details.activated])]
-            .map(toolName => available.get(toolName)).filter(Boolean).map(toolDefinition);
-          return { content: [{ type: 'text', text: JSON.stringify({
-            instructions: tools.length
-              ? 'Call these tools directly through this MCP server using their names and inputSchema. No further search or activation is needed.'
-              : 'No callable tools matched. Try a different query.',
-            tools,
-          }) }] };
-        }
-        return {
-          content: result.content.map(item => {
-            if (item.type === 'image') return { type: 'image', data: item.data, mimeType: item.mimeType };
-            if (item.type === 'text') return { type: 'text', text: item.text };
-            return { type: 'text', text: '[Unsupported tool result content]' };
-          }),
-          ...(result.isError ? { isError: true } : {}),
-        };
-      } catch (error) {
-        activeSignal?.throwIfAborted();
-        return denied(error instanceof Error ? error.message : 'Tool execution failed');
+      const visible = visibleTools();
+      if (!deferredInvoker) {
+        return visible.map(tool => ({
+          ...toolDefinition(tool),
+          ...(alwaysLoad.includes(tool.name) ? { _meta: { 'antigravity/alwaysLoad': true } } : {}),
+        }));
       }
+      const directNames = typeof listDirectTools === 'function'
+        ? new Set(listDirectTools().map(tool => tool.name))
+        : null;
+      const listed = visible
+        .filter(tool => !directNames || directNames.has(tool.name) || alwaysLoad.includes(tool.name))
+        .map(tool => ({
+          ...toolDefinition(tool, { deferredInvoker: true }),
+          ...(alwaysLoad.includes(tool.name) ? { _meta: { 'antigravity/alwaysLoad': true } } : {}),
+        }));
+      if (!listed.some(tool => tool.name === CALL_TOOL_NAME)) {
+        listed.push({ ...CALL_TOOL_DEFINITION, _meta: { 'antigravity/alwaysLoad': true } });
+      }
+      return listed;
     },
+    call,
   };
 }
 
@@ -108,10 +158,10 @@ export async function handleSessionMcpRequest({ id, method, params } = {}, tools
  * The credential exists only in the launch-time MCP config. No caller-controlled name,
  * cwd, or session ID selects authority.
  */
-export async function openSessionMcpEndpoint({ listTools, executeTool, signal, alwaysLoad }) {
+export async function openSessionMcpEndpoint({ listTools, listDirectTools, executeTool, signal, alwaysLoad, deferredInvoker }) {
   signal?.throwIfAborted();
   const active = new AbortController();
-  const tools = createSessionMcpTools({ listTools, executeTool, signal: active.signal, alwaysLoad });
+  const tools = createSessionMcpTools({ listTools, listDirectTools, executeTool, signal: active.signal, alwaysLoad, deferredInvoker });
   const token = `Bearer ${randomBytes(32).toString('base64url')}`;
   const expected = Buffer.from(token);
   const server = createServer(async (request, response) => {
