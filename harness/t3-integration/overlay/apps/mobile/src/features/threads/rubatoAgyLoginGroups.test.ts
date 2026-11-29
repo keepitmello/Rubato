@@ -93,4 +93,21 @@ describe("agyLoginGroups", () => {
     ]);
     expect(result.choices.size).toBe(0);
   });
+
+  it("follows custom picker order and custom account names", () => {
+    const result = agyLoginGroups({
+      groups,
+      instances,
+      accountNames: { "agy-cli": "sub", "agy-rubato-lead-sub": "main" },
+      pickerOrder: ["agy-rubato-lead-sub", "rubato", "agy-rubato-lead"],
+      picked: new Map(),
+      displayedInstanceId: "rubato",
+      narrowed: false,
+    });
+    expect(view(result)).toEqual([
+      ["agy-rubato-lead-sub", "main", "agy-rubato-lead-sub:gemini-4-neon"],
+      ["rubato", "Rubato", "rubato:gemini-4-neon"],
+      ["agy-rubato-lead", "sub", "agy-rubato-lead:gemini-4-neon"],
+    ]);
+  });
 });
