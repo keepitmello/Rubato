@@ -98,13 +98,36 @@ function itemFor(pending, message, threadId, telegramTexts) {
 /** The live filter: `accept(event)` answers the item to append when a reply or say has its result. */
 export function createSaidEcho({ threadId }) {
   const pending = new Map();
+  const echoed = new Set();
   const telegramTexts = new Set();
+  const finish = (message) => {
+    if (echoed.has(message?.toolCallId)) return undefined;
+    const item = itemFor(pending, message, threadId, telegramTexts);
+    if (item) echoed.add(message.toolCallId);
+    return item;
+  };
   return {
     accept(event) {
+      // ACP executes tools while its assistant turn is still open. Its message_end
+      // pair is buffered until all the later work finishes; the live tool receipt
+      // is already enough to deliver these words. The deferred pair keeps the same id.
+      if (event?.type === 'tool_execution_start' && TOOLS.has(event.toolName)) {
+        if (!echoed.has(event.toolCallId))
+          pending.set(event.toolCallId, { name: event.toolName, args: event.args ?? {} });
+        return undefined;
+      }
+      if (event?.type === 'tool_execution_end') {
+        return finish({ role: 'toolResult', toolCallId: event.toolCallId, toolName: event.toolName,
+          content: event.result?.content, details: event.result?.details,
+          isError: event.isError === true || event.result?.isError === true, timestamp: Date.now() });
+      }
       if (event?.type !== 'message_end') return undefined;
       if (event.message?.role === 'user' || event.message?.details?.kind === 'channel') telegramTexts.clear();
-      if (event.message?.role === 'assistant') { for (const [id, call] of callsIn(event.message)) pending.set(id, call); return undefined; }
-      return itemFor(pending, event.message, threadId, telegramTexts);
+      if (event.message?.role === 'assistant') {
+        for (const [id, call] of callsIn(event.message)) if (!echoed.has(id)) pending.set(id, call);
+        return undefined;
+      }
+      return finish(event.message);
     },
   };
 }
