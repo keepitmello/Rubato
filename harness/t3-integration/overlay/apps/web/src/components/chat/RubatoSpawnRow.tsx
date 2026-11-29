@@ -1,19 +1,24 @@
 /**
- * The chat's line for a Rubato spawn. On T3's V2 orchestrator an Agent, task or team_create
- * call arrives as a plain tool row; this draws it as the agent (or taskforce) it started,
- * from the roster the Agents panel reads (state/rubatoSessionState.ts), with the panel's row
- * grammar: the task first, then what it is doing or how it ended, then
- * role · model · Speed · turn (RubatoAgentsPanel agentTaskLabel, agentMetaParts).
+ * The chat's card for a Rubato spawn. On T3's V2 orchestrator an Agent, task or team_create
+ * call arrives as a plain tool row; this draws it in the same card grammar as T3's delegated
+ * subagent card (V2LifecycleRow SubagentTimelineLink) — avatar with status dot, title,
+ * activity/result summary, status, elapsed time, and chevron — joined on the call id the
+ * roster records (state/rubatoSessionState.ts). Clicking opens that agent in the Agents surface.
  */
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { OrchestrationV2TurnItem, ScopedThreadRef } from "@t3tools/contracts";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { BotIcon, ChevronRightIcon, UsersIcon } from "lucide-react";
 import { type KeyboardEvent, type SyntheticEvent, useMemo, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { setOpenedInPanel } from "../../rubatoPanelViews";
 import { type RubatoSessionState, usePublishedRubatoSessionState } from "../../state/rubatoSessionState";
 import { agentMetaParts, agentTaskLabel, teamCountsLabel } from "../RubatoAgentsPanel";
 import { type RubatoSubagent, rubatoAgentsFromSessionState } from "../rubatoAgentPanelModel";
+import { AgentElapsed } from "../rubatoAgentStatus";
 
 const SPAWN_TOOLS = new Set(["Agent", "task", "team_create"]);
 
@@ -22,10 +27,21 @@ const STATUS_WORD: Record<RubatoSubagent["status"], string> = {
   running: "Working",
   waiting: "Working",
   idle: "Idle",
-  completed: "Done",
+  completed: "Completed",
   failed: "Failed",
   cancelled: "Stopped",
   interrupted: "Stopped",
+};
+
+const STATUS_DOT_CLASS: Record<RubatoSubagent["status"], string> = {
+  pending: "bg-info",
+  running: "bg-info",
+  waiting: "bg-info",
+  idle: "bg-muted-foreground/50",
+  completed: "bg-success",
+  failed: "bg-destructive",
+  cancelled: "bg-muted-foreground/60",
+  interrupted: "bg-muted-foreground/60",
 };
 
 export type RubatoSpawn =
@@ -63,10 +79,17 @@ export function useRubatoSpawn(threadKey: string, item: OrchestrationV2TurnItem 
 
 const stop = (event: SyntheticEvent) => event.stopPropagation();
 
-export function RubatoSpawnRow({ spawn }: { spawn: RubatoSpawn }) {
+export function RubatoSpawnRow({
+  spawn,
+  threadRef,
+}: {
+  spawn: RubatoSpawn;
+  threadRef?: ScopedThreadRef | null;
+}) {
   const [open, setOpen] = useState(false);
   const agent = spawn.kind === "agent" ? spawn.agent : spawn.team;
   const live = isActiveSubagentStatus(agent.status);
+  const failed = agent.status === "failed";
   const activity =
     spawn.kind === "team"
       ? teamCountsLabel(spawn.members, true)
@@ -75,55 +98,106 @@ export function RubatoSpawnRow({ spawn }: { spawn: RubatoSpawn }) {
         : (agent.error ?? agent.result ?? agent.progress ?? null);
   const durationMs =
     agent.startedAt && agent.completedAt ? Date.parse(agent.completedAt) - Date.parse(agent.startedAt) : null;
-  const statusLabel =
-    !live && durationMs !== null && durationMs >= 0
-      ? agent.status === "completed"
-        ? formatDuration(durationMs)
-        : `${STATUS_WORD[agent.status]} · ${formatDuration(durationMs)}`
-      : STATUS_WORD[agent.status];
+  const statusWord = STATUS_WORD[agent.status];
   const task = spawn.kind === "team" ? `Taskforce · ${agent.title}` : agentTaskLabel(agent);
   const metaLine = spawn.kind === "agent" ? agentMetaParts(agent).join(" · ") : "";
   const body = activity?.trim() ?? "";
   const firstLine = body.split("\n").find((line) => line.trim().length > 0) ?? null;
-  const canExpand = body.length > 0 && body !== firstLine;
-  const toggle = () => setOpen((value) => !value);
+  const canOpenPanel = threadRef !== undefined && threadRef !== null;
+  const canExpand = !canOpenPanel && body.length > 0 && body !== firstLine;
+  const interactive = canOpenPanel || canExpand;
+
+  const activate = () => {
+    if (canOpenPanel) {
+      setOpenedInPanel("agents", scopedThreadKey(threadRef), spawn.kind === "agent" ? agent.id : null);
+      useRightPanelStore.getState().open(threadRef, "agents");
+      return;
+    }
+    if (canExpand) setOpen((value) => !value);
+  };
+
+  const Icon = spawn.kind === "team" ? UsersIcon : BotIcon;
 
   return (
-    <div
-      role={canExpand ? "button" : undefined}
-      tabIndex={canExpand ? 0 : undefined}
-      aria-label={canExpand ? `${task}, ${statusLabel}` : undefined}
-      aria-expanded={canExpand ? open : undefined}
-      onClick={canExpand ? toggle : undefined}
-      onKeyDown={
-        canExpand
-          ? (event: KeyboardEvent) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                toggle();
+    <div className="flex flex-col">
+      <div
+        role={interactive ? "button" : undefined}
+        tabIndex={interactive ? 0 : undefined}
+        aria-label={interactive ? `Open ${task}` : undefined}
+        aria-description={statusWord}
+        aria-expanded={canExpand ? open : undefined}
+        onClick={interactive ? activate : undefined}
+        onKeyDown={
+          interactive
+            ? (event: KeyboardEvent) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  activate();
+                }
               }
-            }
-          : undefined
-      }
-      data-rubato-spawn-row={spawn.kind}
-      className={cn(
-        "flex flex-col rounded-md px-1 py-0.5 transition-colors",
-        canExpand &&
-          "cursor-pointer hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-      )}
-    >
-      <div className="flex select-none items-center gap-1.5">
-        <p className="flex min-w-0 flex-1 items-baseline gap-1.5 text-sm leading-relaxed">
-          <span className={cn("min-w-0 truncate", agent.status === "failed" ? "text-tool-error-icon/40" : "text-foreground/80")}>
-            {task}
+            : undefined
+        }
+        data-rubato-spawn-row={spawn.kind}
+        className={cn(
+          "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors",
+          interactive &&
+            "cursor-pointer hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        )}
+      >
+        <span
+          aria-hidden
+          className="relative inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted ring-2 ring-background"
+        >
+          <Icon className="size-3.5 text-muted-foreground" />
+          <span
+            className={cn(
+              "absolute -right-px -bottom-px size-2 rounded-full ring-2 ring-background",
+              STATUS_DOT_CLASS[agent.status],
+            )}
+          />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-2">
+            <span className="min-w-0 truncate text-xs font-medium text-foreground">{task}</span>
+            {metaLine ? (
+              <span className="min-w-0 truncate font-mono text-[.7rem] text-muted-foreground/70">
+                {metaLine}
+              </span>
+            ) : null}
           </span>
-        </p>
-        <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">{statusLabel}</span>
+          <span
+            className={cn(
+              "block truncate text-2xs leading-relaxed",
+              failed ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {firstLine ?? statusWord}
+          </span>
+        </span>
+        {firstLine !== null ? (
+          <span
+            className={cn(
+              "shrink-0 text-xs",
+              failed ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {statusWord}
+          </span>
+        ) : null}
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+          {!live && durationMs !== null && durationMs >= 0 ? (
+            formatDuration(durationMs)
+          ) : agent.startedAt ? (
+            <AgentElapsed agent={agent} />
+          ) : null}
+        </span>
+        {canOpenPanel ? (
+          <ChevronRightIcon
+            aria-hidden
+            className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/subagent:text-foreground"
+          />
+        ) : null}
       </div>
-      {!open && firstLine ? <p className="truncate text-xs text-muted-foreground">{firstLine}</p> : null}
-      {metaLine ? (
-        <p className="truncate font-mono text-[.7rem] tabular-nums text-muted-foreground/70">{metaLine}</p>
-      ) : null}
       {open ? (
         <div className="mt-1 cursor-default rounded-md bg-muted/40 px-3 py-2" onClick={stop} onPointerDown={stop}>
           <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">{body}</pre>

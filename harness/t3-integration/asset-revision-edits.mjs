@@ -11,6 +11,7 @@
 //   older messages too.
 export const assetRevisionOverlays = [
   'apps/server/src/assets/RubatoAssetRevision.test.ts',
+  'apps/web/src/assets/RubatoAssetUrlRefresh.browser.test.tsx',
 ];
 
 const lines = (...parts) => parts.join('\n');
@@ -61,7 +62,28 @@ export const assetRevisionEdits = {
   'apps/web/src/assets/assetUrls.ts': [
     [
       'import { AsyncResult } from "effect/reactivity";\n',
-      'import { useEffect, useEffectEvent } from "react";\n',
+      'import { useCallback, useEffect, useEffectEvent } from "react";\nimport { useStableCallback } from "~/hooks/useStableCallback";\n',
+    ],
+    [
+      '  const refresh = useAtomQueryRunner(assetEnvironment.createUrl, {\n    reportFailure: false,\n    refresh: true,\n  });\n  return async () => {\n',
+      lines(
+        '  const refresh = useStableCallback(useAtomQueryRunner(assetEnvironment.createUrl, {',
+        '    reportFailure: false,',
+        '    refresh: true,',
+        '  }));',
+        '  // Preview effects depend on this callback. Equivalent resource objects must not',
+        '  // restart URL authorization, clear the document, and render in a request loop.',
+        '  const resourceJson = JSON.stringify(resource);',
+        '  return useCallback(async () => {',
+        '    const resource = JSON.parse(resourceJson) as AssetResource | null;',
+        '',
+      ),
+      'replace',
+    ],
+    [
+      '    return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);\n  };\n',
+      '    return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);\n  }, [environmentId, httpBaseUrl, resourceJson, refresh]);\n',
+      'replace',
     ],
     [
       '  if (blocked !== null) return blocked;\n  return {\n',

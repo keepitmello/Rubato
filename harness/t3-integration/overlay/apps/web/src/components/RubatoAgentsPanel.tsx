@@ -677,12 +677,15 @@ export function RubatoAgentsPanel({
   environmentId,
   threadId,
   cwd,
+  onOpenThread,
 }: {
   model: AgentPanelModel;
   environmentId?: EnvironmentId | null;
   threadId?: ThreadId | null;
   /** The thread's session directory; its children's conversations are read under it. */
   cwd?: string | null;
+  /** Opens a T3 delegated child thread (e.g. from an agy acp session) directly. */
+  onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
   // Per thread, for the app session: a thread switch or a hidden panel comes back to the agent
   // that was open; closing the Agents tab returns to the list (rubatoPanelViews.ts).
@@ -694,7 +697,17 @@ export function RubatoAgentsPanel({
     },
     [threadKey],
   );
-  const openAgent = useCallback((agentId: string) => setOpened(agentId), [setOpened]);
+  const openAgent = useCallback(
+    (agentId: string) => {
+      const match = findPanelAgent(model, agentId);
+      if (match?.agent.childThreadId && onOpenThread) {
+        onOpenThread(match.agent.childThreadId);
+        return;
+      }
+      setOpened(agentId);
+    },
+    [model, onOpenThread, setOpened],
+  );
   const found = openedId ? findPanelAgent(model, openedId) : null;
   if (found) {
     const { agent, inTeam } = found;
