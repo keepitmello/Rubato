@@ -106,6 +106,16 @@ test("a send carries its transcript step through the engine and receiver, not in
   assert.doesNotMatch(buildEnvelope(received), /step-id/);
 });
 
+test("an automatically followed send tells the model to finish, without a conflicting wait instruction", async () => {
+  const next = "Completion wakes this thread automatically. Do not wait or poll.";
+  const { link } = fakeLink({ send: { background: true, next, cursor: "before",
+    to: { sessionId: "child", title: "Child", status: "running" } } });
+  const result = await execute(install(link), "session_send", { sessionId: "child", text: "Check this" });
+  assert.match(result.content[0].text, /Completion wakes this thread automatically/);
+  assert.doesNotMatch(result.content[0].text, /use session_wait|afterCursor/);
+  assert.equal(result.details.background, true);
+});
+
 test("a lead that already sent its whole report gets the verbatim finish rule at the point of delivery, not on a peer send", async () => {
   for (const companion of [true, false]) {
     const { link } = fakeLink({ send: { to: { sessionId: "recipient", companion } } });

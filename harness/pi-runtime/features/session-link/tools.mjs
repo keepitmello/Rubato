@@ -133,7 +133,8 @@ const DELIVERY_TEXT = Object.freeze({
   steered: "It joins the running turn at its next step. ",
   queued: "It waits until the current run ends. ",
 });
-const SEND_ANSWER = "When you asked for an answer, use session_wait for it " +
+const SEND_ANSWER = "If the result says completion wakes this thread automatically, end your turn when other work is done; do not wait or poll. " +
+  "Otherwise, when you asked for an answer, use session_wait for it " +
   "instead of polling with session_read or sending follow-ups: " +
   "pass the cursor this tool returns as that target's afterCursor, so a reply written before you wait still counts and an earlier answer does not. ";
 const COLD_SEND = "A conversation whose prompt cache is cold and whose context is above 100000 tokens is refused (cold_context) and nothing is sent: " +
@@ -348,7 +349,8 @@ function sessionTools(getLink, { companion }) {
         const finish = !companion && to.companion === true
           ? "If this is your whole report and nothing changes, use the exact text you just sent as your final answer, without a recap or a delivery confirmation. " +
             "If there is a new result, question, approval request or failure, report it. " : "";
-        const next = companion ? "If you asked for an answer, it will arrive here as a message."
+        const next = typeof result.next === "string" ? result.next
+          : companion ? "If you asked for an answer, it will arrive here as a message."
           : typeof result.cursor === "string" && result.cursor
           ? `If you asked for an answer, use session_wait with afterCursor ${JSON.stringify(result.cursor)} for it.`
           : "If you asked for an answer, use session_wait for it.";

@@ -1932,3 +1932,18 @@ test("what a companion asked the app to do with a thread goes to the app's own c
   assert.deepEqual(await service.host.threadRequests.pending(), []);
   assert.equal(applied.filter(([sessionId]) => sessionId === 'shown').length, 2, 'an applied request is not sent again');
 });
+
+test('a completion notice survives an unavailable app and retries the same event until acknowledged', async (t) => {
+  const { service, bridge } = await setup(t);
+  await service.host.threadRequests.add({ id: 'completion', sessionId: 'child', action: 'notify',
+    threadId: 'parent', runId: 'origin', text: 'Finished', outcome: 'completed' });
+  const applied = [];
+  bridge.sessionThread = async (_, request) => { applied.push(request); return false; };
+  for (let pass = 0; pass <= THREAD_REQUEST_PASSES; pass++) await bridge.applyThreadRequests();
+  assert.equal((await service.host.threadRequests.pending()).length, 1);
+  bridge.sessionThread = async (_, request) => { applied.push(request); return true; };
+  await bridge.applyThreadRequests();
+  await bridge.applyThreadRequests();
+  assert.equal(new Set(applied.map(item => item.id)).size, 1);
+  assert.deepEqual(await service.host.threadRequests.pending(), []);
+});

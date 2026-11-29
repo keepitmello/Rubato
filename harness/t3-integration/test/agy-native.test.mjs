@@ -69,7 +69,9 @@ async function harness(t, { conversation = steps, onAgentRequest } = {}) {
   await mkdir(logDir, { recursive: true });
   await writeFile(path.join(logDir, 'acp-server-20261124_110000-4242.log'),
     'Language server listening on random port at 7777 for HTTP\n');
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  // Session-open refreshes batch files asynchronously; let an in-flight rename finish
+  // before removing the fixture's parent directory.
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
   const toAgentLog = [], toClientLog = [], calls = [], hidden = [];
   let stored = [...conversation];
   let native;

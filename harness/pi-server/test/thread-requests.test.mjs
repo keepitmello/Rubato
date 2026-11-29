@@ -23,3 +23,31 @@ test('thread requests wait across an engine restart until the app settles them; 
   await assert.rejects(store.add({ sessionId: 'c', action: 'rename', title: ' ' }), TypeError);
   await assert.rejects(store.settle('all'), TypeError);
 });
+
+test('background notices retain their origin and distinct events, and replay the same event once', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-thread-notices-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const file = path.join(root, 'requests.json');
+  const store = createThreadRequests({ file });
+  const notice = { id: 'event-1', sessionId: 'child', action: 'notify', threadId: 'parent', runId: 'run',
+    text: 'Finished', outcome: 'completed' };
+  await store.add(notice);
+  await store.add(notice);
+  await store.add({ ...notice, id: 'event-2', outcome: 'needs-attention' });
+  const restarted = createThreadRequests({ file });
+  assert.deepEqual((await restarted.pending()).map(({ at, ...item }) => item),
+    [notice, { ...notice, id: 'event-2', outcome: 'needs-attention' }]);
+  await assert.rejects(store.add({ ...notice, runId: '' }), /origin/);
+  await restarted.settle(['event-1']);
+  assert.deepEqual((await restarted.pending()).map(item => item.id), ['event-2']);
+});
+
+test('a failed durable write rejects delivery and can be retried', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-thread-write-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const store = createThreadRequests({ file: root });
+  await assert.rejects(store.add({ id: 'event', sessionId: 'child', action: 'notify',
+    threadId: 'parent', runId: 'run', text: 'Finished', outcome: 'completed' }));
+  await assert.rejects(store.add({ id: 'event', sessionId: 'child', action: 'notify',
+    threadId: 'parent', runId: 'run', text: 'Finished', outcome: 'completed' }));
+});

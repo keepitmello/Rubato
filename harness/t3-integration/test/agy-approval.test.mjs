@@ -7,8 +7,48 @@ import { PassThrough } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { handleMcpRequest, runStdioServer } from '../agy-mcp-server.mjs';
-import { createAgyToolUi } from '../agy-native-tools.mjs';
+import { createAgyToolUi, readAgyOrigin } from '../agy-native-tools.mjs';
 import { fileURLToPath } from 'node:url';
+
+test('only the active ACP prompt supplies a private background origin; it never reaches agy', { timeout: 10_000 }, async t => {
+  const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
+  const fixture = `console.log(JSON.stringify({url:process.env.RUBATO_AGY_APPROVAL_URL,token:process.env.RUBATO_AGY_APPROVAL_TOKEN}));
+    process.stdin.pipe(process.stdout);`;
+  const peer = spawn(process.execPath, [bridge, process.execPath, '-e', fixture],
+    { env: { ...process.env, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => peer.kill());
+  const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
+  const next = async () => JSON.parse((await reader.next()).value);
+  const { url, token } = await next();
+  const env = { RUBATO_AGY_APPROVAL_URL: url, RUBATO_AGY_APPROVAL_TOKEN: token };
+  const endpoint = new URL('/origin', url);
+  assert.equal((await fetch(endpoint, { headers: { authorization: 'wrong' } })).status, 403);
+  await assert.rejects(readAgyOrigin(env), /active|409/);
+  const origin = { threadId: 'parent', runId: 'run-1' };
+  peer.stdin.write(JSON.stringify({ id: 1, method: 'session/prompt', params: {
+    sessionId: 'native', prompt: [], _meta: { other: true, rubato: { backgroundOrigin: origin, keep: 'yes' } },
+  } }) + '\n');
+  const forwarded = await next();
+  assert.deepEqual(forwarded.params._meta, { other: true, rubato: { keep: 'yes' } });
+  assert.deepEqual(await readAgyOrigin(env), origin);
+  peer.stdin.write(JSON.stringify({ method: 'session/cancel', params: { sessionId: 'native' } }) + '\n');
+  await next();
+  await assert.rejects(readAgyOrigin(env), /active|409/);
+  const prompt = id => peer.stdin.write(JSON.stringify({ id, method: 'session/prompt',
+    params: { sessionId: 'native', prompt: [], _meta: { rubato: { backgroundOrigin: origin } } } }) + '\n');
+  prompt(2);
+  await next();
+  prompt(3);
+  await next();
+  await assert.rejects(readAgyOrigin(env), /active|409/, 'overlapping prompts never guess the parent');
+  peer.stdin.write(JSON.stringify({ id: 2, result: { stopReason: 'end_turn' } }) + '\n');
+  await next();
+  assert.deepEqual(await readAgyOrigin(env), origin);
+  peer.stdin.write(JSON.stringify({ id: 3, result: { stopReason: 'end_turn' } }) + '\n');
+  await next();
+  await assert.rejects(readAgyOrigin(env), /active|409/, 'a finished prompt cannot bind later work');
+  assert.equal(await readAgyOrigin({}), null, 'standalone clients do not promise an app wake');
+});
 
 test('the ACP bridge adds only the locally installed exploration server to session opens', { timeout: 10_000 }, async t => {
   const home = await mkdtemp(path.join(tmpdir(), 'rubato-agy-fast-'));

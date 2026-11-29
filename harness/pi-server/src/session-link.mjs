@@ -7,6 +7,7 @@ import { readQuotaLine as defaultReadQuotaLine } from '../../companion/quota.mjs
 import { companionEnv } from '../../companion/registry.mjs';
 import { SessionClient } from './client.mjs';
 import { createFollower } from './companion-follow.mjs';
+import { externalNotice } from './external-follow.mjs';
 import { scheduledAgy } from './scheduled-agy.mjs';
 import { readSessionMetadata } from './session-metadata.mjs';
 import { AWAITED_WAKES_REQUEST, GOAL_PENDING_REQUEST, GOAL_RESUME_REQUEST, GOAL_START_REQUEST, PENDING_WORK_REQUEST, UI_METHODS } from './contracts.mjs';
@@ -634,14 +635,15 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
   }
   /** The companion's handoffs are followed while they can still go on (companion-follow.mjs). */
   const fromCompanion = (id) => row(id)?.companion === true;
-  function createCompanionFollower({ store, onError }) {
+  function createCompanionFollower({ store, onError, external = false }) {
     const seen = new Map();
     const listeners = new Map();
     const asked = new Map();
     const orders = new Map();
     return createFollower({ store, onError, pollMs: followPollMs, awaiting: awaitedWork,
+      ...(external ? { noticeTries: Infinity, strictStore: true } : {}),
       // Another companion answers once; its later turns are not work handed to it (companion-follow.mjs).
-      followsOn: (id) => !fromCompanion(id),
+      followsOn: (id) => !external && !fromCompanion(id),
       inspect: async (id, record) => {
         const described = await describe(id);
         const current = await snapshot(id, seen, listeners, asked, true);
@@ -649,7 +651,8 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         const goal = await goalOf(id);
         return { ...current, title: described.title, cwd: described.cwd, ...(handoff ? { handoff } : {}), ...(goal ? { goal } : {}) };
       },
-      notify: async (companionId, targetId, text, completed) => {
+      notify: async (companionId, targetId, text, completed, event) => {
+        if (external) return need().host.threadRequests.add(externalNotice(companionId, targetId, text, event));
         const lead = completed && !fromCompanion(targetId);
         if (lead && completed.handoffAck) return;
         const about = await describe(targetId);
@@ -658,6 +661,18 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         return deliver(companionId, data);
       },
     });
+  }
+
+  function followExternal(targetId, options) {
+    const origin = externalLead.getStore()?.origin;
+    if (!origin) return {};
+    try {
+      need().externalFollower.follow(targetId, origin.threadId, { ...options, originRunId: origin.runId,
+        key: JSON.stringify([origin.threadId, origin.runId, targetId]) });
+    } catch (error) {
+      throw fail('delivery_failed', `Work was sent to ${targetId}, but its completion notice could not be saved: ${error.message}`);
+    }
+    return { background: true, next: 'Completion, failure or a question wakes this thread automatically. Do not wait or poll. Continue other work; end your turn when none remains.' };
   }
 
   const api = {
@@ -870,9 +885,10 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       try { answer = await deliver(to, mode === 'steer' ? { ...data, mode } : data, resumeGoal); }
       catch (error) { release(); throw error; }
       if (fromCompanion(from)) need().followerFor(from).follow(to, from, { final: before.final?.entryId ?? null, busy, messageId: id });
+      const background = followExternal(to, { final: before.final?.entryId ?? null, busy, messageId: id });
       const target = await describe(to);
       // What the target's handler said, never more: an older runtime answers without these.
-      return { messageId: id, cursor, to: { sessionId: to, title: target.title, status: target.status,
+      return { ...background, messageId: id, cursor, to: { sessionId: to, title: target.title, status: target.status,
         ...(fromCompanion(to) ? { companion: true } : {}) },
         duplicate: typeof answer?.duplicate === 'boolean' ? answer.duplicate : null,
         state: answer?.state === 'queued' || answer?.state === 'written' ? answer.state : null,
@@ -942,9 +958,10 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       try { await deliver(created.sessionId, first, start); }
       catch (error) { throw fail(error.code ?? 'delivery_failed', `Created conversation ${created.sessionId}, but its first message was not delivered: ${error.message}`); }
       if (fromCompanion(from)) need().followerFor(from).follow(created.sessionId, from);
+      const background = followExternal(created.sessionId, { messageId: first.messageId });
       const described = await describe(created.sessionId);
       const quota = fromCompanion(from) ? await readQuota().catch(() => '') : '';
-      return { sessionId: created.sessionId, title: described.title, cwd: described.cwd, status: described.status, ...selected,
+      return { ...background, sessionId: created.sessionId, title: described.title, cwd: described.cwd, status: described.status, ...selected,
         ...(quota ? { quota } : {}) };
     },
     /** `from` is optional and additive: the first message's sender defaults to the forked conversation. */
@@ -961,14 +978,17 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       files.set(metadata.id, metadata.file);
       // Publish it now rather than at the next directory poll.
       await withClient((client) => client.list()).catch(() => {});
+      let background = {};
       if (text !== undefined) {
-        try { await deliver(metadata.id, envelope({ messageId: randomUUID(), kind: 'message', from: origin, text })); }
+        const first = envelope({ messageId: randomUUID(), kind: 'message', from: origin, text });
+        try { await deliver(metadata.id, first); }
         catch (error) {
           release();
           throw fail(error.code ?? 'delivery_failed', `Forked conversation ${metadata.id}, but its first message was not delivered: ${error.message}`);
         }
+        background = followExternal(metadata.id, { messageId: first.messageId });
       }
-      return { sessionId: metadata.id, title: metadata.title, cwd: metadata.cwd, copiedMessages };
+      return { ...background, sessionId: metadata.id, title: metadata.title, cwd: metadata.cwd, copiedMessages };
     },
     /**
      * One conversation's cache warmer, the switch the app's context ring has: `enabled` turns it
@@ -1091,12 +1111,14 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     /** The local engine supplies this ordinary identity; MCP arguments never provide it. */
     async fromExternalLead(actor, name, args) {
       if (!ORDINARY_SESSION_LINK_METHODS.includes(name)) throw fail('not_companion', 'Tool is unavailable to an ordinary conversation');
-      const { from: _from, role: _role, ...input } = args ?? {};
-      return externalLead.run(actor, () => facade[name]({ ...input,
-        ...(['create', 'send'].includes(name) || (name === 'fork' && input.text !== undefined) ? { from: actor.sessionId } : {}) }));
+      const { from: _from, role: _role, origin: _origin, ...input } = args ?? {};
+      const startsWork = ['create', 'send'].includes(name) || (name === 'fork' && input.text !== undefined);
+      const result = await externalLead.run(actor, () => facade[name]({ ...input, ...(startsWork ? { from: actor.sessionId } : {}) }));
+      return startsWork && !actor.origin ? { ...result, background: false,
+        next: 'This client has no app thread bound for automatic completion notices. Use session_wait if the result is needed here.' } : result;
     },
     /** `followStore` keeps the companion's followed handoffs across restarts (harness/companion followingStore). */
-    bind({ host, sessionsDir, socketPath, serverId, onError = () => {}, followStore, followStores, followStoreFor }) {
+    bind({ host, sessionsDir, socketPath, serverId, onError = () => {}, followStore, followStores, followStoreFor, externalFollowStore }) {
       if (bound) throw new Error('session link is already bound');
       if (!host?.directory || typeof host.getSessionWorker !== 'function') throw new TypeError('session link requires a session host');
       if (!path.isAbsolute(sessionsDir ?? '') || !socketPath || !serverId) throw new TypeError('session link requires sessionsDir, socketPath and serverId');
@@ -1105,6 +1127,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         cwds: () => rows().map((item) => item.cwd).filter(Boolean), titleOf: (id) => row(id)?.title, locate });
       bound = { host, sessionsDir, socketPath, serverId, onError, inspector };
       bound.follower = createCompanionFollower({ store: followStore, onError });
+      bound.externalFollower = createCompanionFollower({ store: externalFollowStore, onError, external: true });
       bound.followers = new Map(Object.entries(followStores ?? {}).map(([id, store]) =>
         [id, createCompanionFollower({ store, onError })]));
       bound.followerFor = (sessionId) => {
@@ -1164,6 +1187,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     /** Unbinds: waits return, later calls refuse, and a restarted engine may bind again. */
     close() {
       void bound?.follower.close();
+      void bound?.externalFollower.close();
       for (const follower of bound?.followers?.values() ?? []) void follower.close();
       bound = undefined; for (const waiter of waiters) waiter.stop?.();
     },

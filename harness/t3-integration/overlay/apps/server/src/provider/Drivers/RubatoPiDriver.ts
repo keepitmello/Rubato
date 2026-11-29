@@ -79,12 +79,20 @@ export interface PiSessionMessage {
   readonly ownRun?: boolean;
 }
 /** What another conversation asked the app to do with a session's thread (engine thread-requests.mjs). */
-export interface PiThreadRequest {
+export type PiThreadRequest = {
   readonly id: string;
   readonly sessionId: string;
   readonly action: "archive" | "delete" | "rename";
   readonly title?: string;
-}
+} | {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly action: "notify";
+  readonly threadId: string;
+  readonly runId: string;
+  readonly text: string;
+  readonly outcome: string;
+};
 /** A rewind that lands after a finished tool step: its row's call id, its turn, and when it finished. */
 export interface RubatoRevertStep {
   readonly turnId: string;

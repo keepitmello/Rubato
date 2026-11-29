@@ -106,19 +106,27 @@ export function judge(record, current, at) {
  *   `paused` true holds every notice (the companion is turned off) until it reads false again.
  * @param {(id: string) => boolean} [options.followsOn]
  *   whether a conversation's later ends are told after its handed work ended; false lets it go once told.
+ * @param {number} [options.noticeTries] Infinity when a durable app queue must eventually take the report.
+ * @param {boolean} [options.strictStore] Refuse a new automatic handoff if its follow record cannot be saved.
  */
-export function createFollower({ inspect, notify, awaiting = async () => 0, store, followsOn = () => true, onError = () => {}, pollMs = 2000, now = Date.now }) {
+export function createFollower({ inspect, notify, awaiting = async () => 0, store, followsOn = () => true, onError = () => {},
+  noticeTries = NOTICE_TRIES, strictStore = false, pollMs = 2000, now = Date.now }) {
   const records = new Map(Object.entries(safe(() => store?.load(), onError) ?? {}).filter(([, record]) => valid(record)));
   let timer;
   let polling;
   let closed = false;
-  const save = () => { if (store) safe(() => store.save(Object.fromEntries(records)), onError); };
+  const save = () => {
+    if (!store) return;
+    if (strictStore) store.save(Object.fromEntries(records));
+    else safe(() => store.save(Object.fromEntries(records)), onError);
+  };
 
   async function check(id, record) {
+    const targetId = record.targetId ?? id;
     // Saved as ended before it was let go (an older engine): nothing of this handoff is left to tell.
-    if (record.ended && !followsOn(id)) { records.delete(id); return true; }
+    if (record.ended && !followsOn(targetId)) { records.delete(id); return true; }
     let current;
-    try { current = await inspect(id, record); }
+    try { current = await inspect(targetId, record); }
     catch (error) {
       if (error?.code === 'unknown_session') { records.delete(id); return true; }
       throw error;
@@ -144,7 +152,7 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
     }
     let outcome = judge(record, current, at);
     if (outcome === 'completed') {
-      const left = await awaiting(id);
+      const left = await awaiting(targetId);
       if (left > 0) {
         // Ended on a wait: the turn that wait wakes carries the result.
         const changed = record.holding !== true || record.emptySince !== undefined;
@@ -172,10 +180,12 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
     }
     // A companion turned off is not woken: the notice waits, and goes once it is on again.
     if (store?.paused && safe(() => store.paused(), onError) === true) return false;
-    try { await notify(record.companionId, id, noticeText(outcome, current), outcome === 'completed' ? current : undefined); }
+    try { await notify(record.companionId, targetId, noticeText(outcome, current), outcome === 'completed' ? current : undefined,
+      { originRunId: record.originRunId, messageId: record.messageId, outcome, final: current.final?.entryId ?? null,
+        ui: current.ui }); }
     catch (error) {
       record.failures = (record.failures ?? 0) + 1;
-      if (record.failures >= NOTICE_TRIES) records.delete(id);
+      if (record.failures >= noticeTries) records.delete(id);
       onError(error);
       return true;
     }
@@ -185,7 +195,7 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
       record.base.ui = [...new Set([...record.base.ui, ...current.ui])];
       record.asked = true;
     } else {
-      if (outcome === 'lost' || outcome === 'lost-waiting' || current.status === 'error' || !followsOn(id)) records.delete(id);
+      if (outcome === 'lost' || outcome === 'lost-waiting' || current.status === 'error' || !followsOn(targetId)) records.delete(id);
       else {
         // Told once: only a final written after this one is a new end. Its later turns are no
         // handoff of their own, so neither the handed message nor a busy turn's skip applies.
@@ -203,7 +213,7 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
         delete record.emptySince;
       }
       // What the companion's space lists as recently finished (harness/companion panel.json).
-      if (store?.finished) safe(() => store.finished({ sessionId: id, outcome: outcome === 'lost-waiting' ? 'lost' : outcome, at: now(),
+      if (store?.finished) safe(() => store.finished({ sessionId: targetId, outcome: outcome === 'lost-waiting' ? 'lost' : outcome, at: now(),
         ...(current.title ? { title: current.title } : {}), ...(current.cwd ? { cwd: current.cwd } : {}) }), onError);
     }
     return true;
@@ -223,7 +233,7 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
     clearTimeout(timer);
     timer = undefined;
     if (closed || !records.size) return;
-    timer = setTimeout(() => { polling = poll().finally(() => { polling = undefined; }); }, pollMs);
+    timer = setTimeout(() => { polling = poll().catch(onError).finally(() => { polling = undefined; schedule(); }); }, pollMs);
     timer.unref?.();
   }
 
@@ -235,19 +245,23 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
      * mid-turn then: that turn's end is not the end of the work just handed over. `messageId` names
      * the message that handed the work over; the inspector then says whether the newest final was
      * written after it (`current.handoff === 'before'`).
+     * External leads use `key` for independent parent/run handoffs to the same target;
+     * `originRunId` goes back with each notice, outside the other conversation's text.
      */
-    follow(targetId, companionId, { final = null, busy = false, messageId } = {}) {
+    follow(targetId, companionId, { final = null, busy = false, messageId, originRunId, key = targetId } = {}) {
       if (closed) return;
-      const previous = records.get(targetId);
+      const previous = records.get(key);
       // A lead followed on after its last end gets new work: that work starts now.
       const since = previous && !previous.ended ? previous.since : now();
-      records.set(targetId, { companionId, base: { final: previous?.base.final ?? final, waiting: false, ui: previous?.base.ui ?? [] },
+      records.set(key, { companionId, ...(key !== targetId ? { targetId } : {}), ...(originRunId ? { originRunId } : {}),
+        base: { final: previous?.base.final ?? final, waiting: false, ui: previous?.base.ui ?? [] },
         ...(messageId ? { messageId } : { skip: busy ? 1 : 0 }), started: busy, since });
       save();
       if (!polling) schedule();
     },
     /** Every conversation still followed; `ended` true for those whose handed turn already ended. */
-    following({ ended } = {}) { return [...records].filter(([, record]) => ended === undefined || Boolean(record.ended) === ended).map(([id]) => id); },
+    following({ ended } = {}) { return [...records].filter(([, record]) => ended === undefined || Boolean(record.ended) === ended)
+      .map(([id, record]) => record.targetId ?? id); },
     /** Checks every followed conversation now (tests, and a caller that knows something changed). */
     poll: () => polling ??= poll().finally(() => { polling = undefined; }),
     async close() { closed = true; clearTimeout(timer); await polling; },

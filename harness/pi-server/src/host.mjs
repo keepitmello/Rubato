@@ -17,6 +17,7 @@ import { RpcWorker } from './rpc-worker.mjs';
 import { SLOW_OPEN_MS, labelRequests, withOperation } from './perf-log.mjs';
 import { wire, measure, EVENT_BUDGET, EVENTS_BUDGET, FRAME_BUDGET } from './wire.mjs';
 import { createThreadRequests } from './thread-requests.mjs';
+import { validExternalOrigin } from './external-follow.mjs';
 
 const sameFields = (left, right) => {
   const keys = Object.keys(left);
@@ -479,12 +480,19 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
           [Directory, { state: directory, list: async () => (await refresh()).sessions,
             transcript: async (id, options) => wire(await files.transcript(id, options ?? {})), catalogue: async (cwd) => wire(await catalogue(cwd)) }],
           [Management, {
-            externalLeadTool: async (cwd, name, args) => {
+            externalLeadTool: async (cwd, name, args, origin) => {
               if (!sessionLink) throw invalid('Native session links are unavailable');
               if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw invalid('Workspace must be absolute');
               if (!externalLead) externalLead = { sessionId: randomUUID(), title: 'Antigravity', cwd };
               if (externalLead.cwd !== cwd) throw invalid('This tool connection already belongs to another workspace');
-              try { return wire(await sessionLink.fromExternalLead(externalLead, name, args)); }
+              if (origin != null) {
+                if (!validExternalOrigin(origin)) throw invalid('Invalid external origin');
+                if (externalLead.threadId && externalLead.threadId !== origin.threadId)
+                  throw invalid('This tool connection already belongs to another thread');
+                externalLead.threadId = origin.threadId;
+              }
+              try { return wire(await sessionLink.fromExternalLead({ ...externalLead,
+                origin: origin == null ? null : { threadId: origin.threadId, runId: origin.runId } }, name, args)); }
               catch (error) { throw invalid(error.message); }
             },
             create: async (options) => {

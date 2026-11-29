@@ -27,14 +27,14 @@ async function setup(t, { now, startDelayMs = 0, readQuota = async () => '' } = 
   const sessionsDir = path.join(root, 'sessions');
   const socketPath = path.join(root, 'pi.sock');
   const errors = [];
-  const service = await startSessionServer({ socketPath, sessionsDir, idleMs: 5000, pollMs: 50,
+  const link = createSessionLink({ pollMs: 20, followPollMs: 20, now, readQuota });
+  const service = await startSessionServer({ socketPath, sessionsDir, idleMs: 5000, pollMs: 50, sessionLink: link,
     workerFactory: (metadata) => {
       const worker = new RpcWorker(metadata, { cliPath: fixture });
       // A slow load, to hold an attach in flight deliberately.
       if (startDelayMs) { const start = worker.start.bind(worker); worker.start = async () => { await delay(startDelayMs); return start(); }; }
       return worker;
     }, onError: (error) => errors.push(error) });
-  const link = createSessionLink({ pollMs: 20, followPollMs: 20, now, readQuota });
   link.bind({ host: service.host, sessionsDir, socketPath, serverId: service.serverId });
   const clients = [];
   t.after(async () => {
@@ -302,6 +302,47 @@ test('create makes a conversation in the folder and delivers its first message a
   assert.ok(env.row(created.sessionId), 'published without waiting for a directory poll');
   await assert.rejects(env.api.create({ from: a.id, cwd: env.root, text: 'start here' }), { code: 'duplicate' });
   await assert.rejects(env.api.create({ from: a.id, cwd: 'relative', text: 'x' }), { code: 'invalid' });
+});
+
+test('an external lead gets one automatic report for create, send and fork, bound outside model arguments', async (t) => {
+  const env = await setup(t);
+  const client = await env.client();
+  const origin = { threadId: 'app-parent', runId: 'app-run' };
+  const call = (name, args, from = origin) => client.externalLeadTool(env.root, name, args, 10_000, from);
+  const created = await call('create', { cwd: env.root, text: 'instant first', from: 'forged',
+    origin: { threadId: 'wrong-parent', runId: 'wrong-run' } });
+  assert.equal(created.background, true);
+  assert.match(created.next, /Do not wait or poll/);
+  await until(async () => (await env.host.threadRequests.pending()).length === 1);
+  let requests = await env.host.threadRequests.pending();
+  assert.equal(requests[0].threadId, origin.threadId);
+  assert.equal(requests[0].runId, origin.runId);
+  assert.equal(requests[0].sessionId, created.sessionId);
+  assert.match(requests[0].text, /reply: instant first/);
+  await delay(80);
+  assert.equal((await env.host.threadRequests.pending()).length, 1);
+  await env.host.threadRequests.settle(requests.map(item => item.id));
+  const nextOrigin = { ...origin, runId: 'next-run' };
+  assert.equal((await call('send', { to: created.sessionId, text: 'instant next' }, nextOrigin)).background, true);
+  await until(async () => (await env.host.threadRequests.pending()).length === 1);
+  requests = await env.host.threadRequests.pending();
+  assert.equal(requests[0].runId, nextOrigin.runId);
+  assert.match(requests[0].text, /reply: instant next/);
+  await env.host.threadRequests.settle(requests.map(item => item.id));
+  const forked = await call('fork', { sessionId: created.sessionId, text: 'instant fork' });
+  assert.equal(forked.background, true);
+  await until(async () => (await env.host.threadRequests.pending()).length === 1);
+  assert.equal((await env.host.threadRequests.pending())[0].sessionId, forked.sessionId);
+  await assert.rejects(call('send', { to: created.sessionId, text: 'wrong' },
+    { threadId: 'another-parent', runId: 'run' }), /another thread/);
+  await assert.rejects(call('send', { to: created.sessionId, text: 'bad origin' },
+    { threadId: origin.threadId, runId: '' }), /Invalid external origin/);
+  await env.host.threadRequests.settle((await env.host.threadRequests.pending()).map(item => item.id));
+  const unbound = await call('create', { cwd: env.root, text: 'instant unbound',
+    origin: { threadId: origin.threadId, runId: 'forged' } }, null);
+  assert.equal(unbound.background, false);
+  await delay(100);
+  assert.deepEqual(await env.host.threadRequests.pending(), [], 'model arguments do not install a wake');
 });
 
 test('create selects the model and effort before the first message, and reports what took effect', async (t) => {

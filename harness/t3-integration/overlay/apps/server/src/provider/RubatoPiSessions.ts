@@ -22,6 +22,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 import { AgentAwarenessRelay } from "../relay/AgentAwarenessRelay.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { backgroundNoticeCommand } from "./RubatoBackgroundNotice.ts";
 import { RubatoThreadImportError, RubatoThreadImporter, importFailure, isRubatoRun, nextTurnItemOrdinal, saidRunId,
   sessionMessageRun, type SessionMessage } from "./RubatoThreadImporter.ts";
 import { rubatoBridgeFor, type PiBridge, type PiSessionMessage, type PiThreadRequest } from "./Drivers/RubatoPiDriver.ts";
@@ -199,6 +201,7 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
   const registry = yield* Effect.serviceOption(ProviderInstanceRegistry);
   const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const orchestrator = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
+  const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
   if (Option.isNone(registry) || Option.isNone(sql)) return;
   // The session's own name becomes the thread's title (rpc-connection.mjs mirrorTitle).
   const retitle = Effect.fn("RubatoPiSessions.retitle")(function* (threadId: string, title: string) {
@@ -212,6 +215,14 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
   // rename, Archive or Delete of the thread showing `sessionId`. False when no thread shows it yet.
   const sessionThread = Effect.fn("RubatoPiSessions.sessionThread")(function* (sessionId: string, request: PiThreadRequest) {
     if (Option.isNone(orchestrator)) return false;
+    if (request.action === "notify") {
+      if (Option.isNone(threads)) return false;
+      const shell = yield* orchestrator.value.getThreadShell(ThreadId.make(request.threadId));
+      // An app thread is created before its first prompt. Missing here means it is gone.
+      if (shell === null || shell.deletedAt !== null || shell.archivedAt !== null) return true;
+      yield* threads.value.dispatch(backgroundNoticeCommand(request));
+      return true;
+    }
     const threadId = yield* threadOfPiSession(sessionId).pipe(Effect.provideService(SqlClient.SqlClient, sql.value));
     if (threadId === null) return false;
     const shell = yield* orchestrator.value.getThreadShell(threadId);

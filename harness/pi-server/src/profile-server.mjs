@@ -10,6 +10,7 @@ import { drainForRestart, resumeAfterRestart, resumeFilePath } from './drain.mjs
 import { ensureSessionDefaults, sessionDefaultsLookCurrent } from '../../rubato-pi/src/session-defaults.mjs';
 import { REGISTRY_POLL_MS, newCompanionServices, residentServices, startResidentServices } from './resident-services.mjs';
 import { followingStore } from '../../companion/companion.mjs';
+import { externalFollowStore } from './external-follow.mjs';
 import { companionEnv, companionServiceName, listCompanions } from '../../companion/registry.mjs';
 export { readDescriptor } from './descriptor.mjs';
 
@@ -73,6 +74,7 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
     });
     hosted?.bindHost(service.host);
     hosted?.sessionLink.bind({ host: service.host, sessionsDir, socketPath, serverId: service.serverId, onError,
+      externalFollowStore: externalFollowStore(path.join(serverDir, 'external-follow.json')),
       ...(resident ? { followStores: Object.fromEntries(listCompanions().map((profile) =>
         [profile.id, followingStore(companionEnv(profile.id))])),
         // A companion registered while the engine runs keeps its followed work across restarts too.

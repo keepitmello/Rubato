@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { readDescriptor } from '../pi-server/src/descriptor.mjs';
 import { SessionClient } from '../pi-server/src/client.mjs';
 import { ORDINARY_SESSION_LINK_METHODS } from '../pi-server/src/session-link.mjs';
+import { validExternalOrigin } from '../pi-server/src/external-follow.mjs';
 import { clearCompanionEnv } from '../companion/registry.mjs';
 import { stockPiSupportEnv } from '../rubato-pi/src/launch.mjs';
 import { createSessionMcpTools, listSessionMcpTools } from '../pi-runtime/features/provider-execution/session-mcp.mjs';
@@ -14,6 +15,19 @@ import { createSessionMcpTools, listSessionMcpTools } from '../pi-runtime/featur
 // its own conversation record.
 export const isSessionRecordTool = name => /^(history_|notes_)/.test(name) ||
   name === 'new_context' || name === 'get_context_remaining';
+
+/** The ACP bridge supplies the active app run. Tool arguments cannot choose the wake destination. */
+export async function readAgyOrigin(env) {
+  if (!env.RUBATO_AGY_APPROVAL_URL) return null;
+  const response = await fetch(new URL('/origin', env.RUBATO_AGY_APPROVAL_URL), {
+    headers: { authorization: env.RUBATO_AGY_APPROVAL_TOKEN ?? '' }, signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error(`No active AGY origin (${response.status}); work was not submitted`);
+  const origin = await response.json();
+  if (origin === null) return null;
+  if (!validExternalOrigin(origin)) throw new Error('The AGY bridge returned an invalid background origin');
+  return { threadId: origin.threadId, runId: origin.runId };
+}
 
 /** The official AGY MCP process owns one ordinary Rubato workspace session.
  * No model is run by this session. Tools resolve through its live registry and policies.
@@ -68,7 +82,9 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       signal?.throwIfAborted();
       linkClient ??= new SessionClient(descriptor);
       if (!linkClient.client.connected) await linkClient.connect();
-      return linkClient.externalLeadTool(workspace, name, wireArgs);
+      const startsWork = name === 'create' || name === 'send' || (name === 'fork' && wireArgs.text !== undefined);
+      const origin = startsWork ? await readAgyOrigin(env) : null;
+      return linkClient.externalLeadTool(workspace, name, wireArgs, 135000, origin);
     }])) : undefined;
   const { extensionFactories } = createRubatoExtensionFactories({
     cwd: workspace, agentDir, settingsManager, modelRuntime, env: toolEnv, sessionLink,

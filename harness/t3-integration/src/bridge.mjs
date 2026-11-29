@@ -754,7 +754,9 @@ export class RubatoPiBridge {
       try { applied = await this.sessionThread(request.sessionId, request); }
       catch (error) { this.onError(error); }
       const passes = (this.threadRequestPasses.get(request.id) ?? 0) + 1;
-      if (applied === true || passes >= THREAD_REQUEST_PASSES) { settled.push(request.id); this.threadRequestPasses.delete(request.id); }
+      if (applied === true || (request.action !== 'notify' && passes >= THREAD_REQUEST_PASSES)) {
+        settled.push(request.id); this.threadRequestPasses.delete(request.id);
+      }
       else this.threadRequestPasses.set(request.id, passes);
     }
     if (settled.length) await this.viaInventory((client) => client.settleThreadRequests(settled)).catch(this.onError);
