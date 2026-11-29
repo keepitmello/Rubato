@@ -56,3 +56,6 @@ yarn.lock
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Packaged copies of installed skills are local transfer artifacts, not source.
+/harness/skills/*.zip
