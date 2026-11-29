@@ -108,7 +108,9 @@ case "${1-}" in
     ENGINE_DONE=0
     HUB_DONE=0
     GUI_DONE=0
-    trap 'progress_stop' EXIT INT TERM
+    trap 'progress_stop' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     printf '\n'
 
     # 0. 데스크톱 번들 준비를 엔진 빌드와 같이 돌린다. 앱이 바뀌었으면 웹 빌드가
@@ -147,6 +149,26 @@ case "${1-}" in
           RESTART_FAIL=1
         fi
       fi
+    fi
+
+    if [ "$RESTART_FAIL" != 0 ]; then
+      ui_fail "빌드에 실패해 재시작하지 않습니다. 실행 중인 엔진과 앱은 그대로 둡니다."
+      exit 1
+    fi
+    # Both builds must be ready before stopping anything. A failed overlay
+    # cannot be repaired by shutting down the engine or its desktop frontend.
+    if [ -n "$EARLY_PREPARE_PID" ]; then
+      progress_start "데스크톱 번들 준비가 끝나기를 기다리는 중"
+      PREPARE_RC=0
+      wait "$EARLY_PREPARE_PID" 2>/dev/null || PREPARE_RC=$?
+      progress_stop
+      EARLY_PREPARE_PID=''
+      case "$PREPARE_RC" in
+        0|2) : ;;
+        *)
+          ui_fail "데스크톱 번들 준비에 실패해 재시작하지 않습니다. 엔진과 앱은 그대로 둡니다 — 기록: $HOME/.rubato-pi/logs/rubato-gui-prepare.log"
+          exit 1 ;;
+      esac
     fi
 
     # 2. 프로필 엔진. SIGTERM 만 쓴다 — kill -9 는 프로필 락을 15초 동안 stale 로
@@ -194,6 +216,12 @@ case "${1-}" in
         fi
       done
     fi
+    # An engine failure (including an interrupted helper) is not permission to
+    # close the desktop and its independent ACP sessions over a half restart.
+    if [ "$RESTART_FAIL" != 0 ]; then
+      ui_fail "재시작을 중단합니다. remote hub과 데스크톱 앱은 건드리지 않습니다."
+      exit 1
+    fi
 
     # 3. remote hub. 이 기기에 깔려 있을 때만. 허브는 프로필 엔진이 띄우는 자식이고
     # (pi-server/src/hub-supervisor.mjs), 엔진이 읽는 허브 설정 파일이 설치 표시다.
@@ -226,11 +254,6 @@ case "${1-}" in
     # the two verbs cannot drift apart. Its exit code says which happened:
     # 0 did something, 1 tried and failed, 2 no app on this machine.
     if [ -f "$RESTART_GUI" ]; then
-      if [ -n "$EARLY_PREPARE_PID" ]; then
-        progress_start "데스크톱 번들 준비가 끝나기를 기다리는 중"
-        wait "$EARLY_PREPARE_PID" 2>/dev/null || true
-        progress_stop
-      fi
       # `set -e` is on: capture the status instead of letting a non-zero exit
       # end the run before the summary line.
       GUI_STATUS=0
@@ -247,7 +270,7 @@ case "${1-}" in
     # 사람이 해야 할 일은 하나뿐이고, 마지막에 한 번만 말한다. 단계마다 붙이면
     # 같은 말이 세 번 나오고, 정작 무엇을 하라는 것인지는 안 남는다.
     if [ "$ENGINE_DONE" = 1 ]; then
-      printf '\n  대화는 그대로 있고, 진행 중이던 일은 새 엔진에서 이어져요. 터미널에 열어 둔 창은 연결이 끊겼으니 %srubato%s 를 다시 실행해 붙으세요.\n' \
+      printf '\n  Rubato 엔진의 대화는 새 엔진에서 이어져요 (데스크톱에 직접 붙은 ACP 작업은 별도입니다). 터미널에 열어 둔 창은 %srubato%s 를 다시 실행해 붙으세요.\n' \
         "$PROGRESS_DIM" "$PROGRESS_RST"
     fi
     if [ "$BUILD_DONE" = 0 ] && [ "$ENGINE_DONE" = 0 ] && [ "$HUB_DONE" = 0 ] && [ "$GUI_DONE" = 0 ] && [ "$RESTART_FAIL" = 0 ]; then

@@ -133,6 +133,7 @@
     "apps/web/src/components/ThreadCommandSubtitle.tsx": "d5fe349fb3f7262442b73f3439eea995088988271b04f9075cc56031dd82beb3",
     "apps/web/src/components/ThreadNotificationCoordinator.tsx": "21b4eb1bc6f0bf148856853d09fcf7266bf708623cca71cdc937f1df09cced7b",
     "apps/web/src/components/ThreadRouteView.tsx": "624142ff371e421820c0778141ccf18d3af3e70129995b651b8643c7725084a6",
+    "apps/web/src/components/chat/useApplyThreadModelPick.ts": "2e73244e7509c7e2654c2cfc460ea53f35a67d2f84e7ed3e57ee46d3b5a619f2",
     "apps/web/src/components/chat/ChatComposer.tsx": "bd273b96cf8fb1ccaf074b389b4f92b0ef1547571bd8667dc6cb3747fc781631",
     "apps/web/src/components/chat/ChatHeader.tsx": "97e6cb266df5ade2fbc496904c0f4e646bd9020f18da3675313123f6ad19d321",
     "apps/web/src/components/chat/ChatRightPanel.tsx": "f149a30f1ab8aa193cfbfd995971198410f6adb0c250d97d4fbaefad900a2513",

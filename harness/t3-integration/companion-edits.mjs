@@ -133,6 +133,10 @@ export const companionEdits = {
   // works on its own between messages (applyCompanionModel, user item bceb5547). v0.1.11 keeps the
   // picker's handler in useComposerSelection.ts.
   'apps/web/src/components/chat/useComposerSelection.ts': [
+    ['    if (\n      !supportsProviderSwitchingViaHandoff &&\n      lockedProvider !== null &&\n      resolvedDriverKind !== null &&\n',
+      '    if (\n      !isCompanionThread(activeThread.id) &&\n      !supportsProviderSwitchingViaHandoff &&\n      lockedProvider !== null &&\n      resolvedDriverKind !== null &&\n', 'replace'],
+    ['    if (\n      !supportsProviderSwitchingViaHandoff &&\n      lockedProvider !== null &&\n      activeRuntime?.providerInstanceId\n',
+      '    if (\n      !isCompanionThread(activeThread.id) &&\n      !supportsProviderSwitchingViaHandoff &&\n      lockedProvider !== null &&\n      activeRuntime?.providerInstanceId\n', 'replace'],
     ['    const modelChangeBlockReason = getStartedThreadModelChangeBlockReason({\n',
       [
         '    if (activeThread && isCompanionThread(activeThread.id)) {',
@@ -150,6 +154,36 @@ export const companionEdits = {
       ].join('\n'), 'replace'],
     ['import { toastManager } from "../ui/toast";\n',
       'import { applyCompanionModel, isCompanionThread } from "../../state/rubatoCompanion";\n'],
+  ],
+  // Effort / option picks in a companion room (e.g. Neon High -> Medium) apply immediately to the
+  // companion session rather than skipping because the thread stays owned by the native Rubato bridge.
+  'apps/web/src/components/chat/useApplyThreadModelPick.ts': [
+    ['import { stackedThreadToast, toastManager } from "../ui/toast";\n',
+      'import { applyCompanionModel, isCompanionThread } from "../../state/rubatoCompanion";\n'],
+    ['    if (pick.instanceId !== thread.modelSelection.instanceId) return;\n',
+      [
+        '    if (isCompanionThread(target.threadId)) {',
+        '      try {',
+        '        await applyCompanionModel(target.environmentId, target.threadId, pick);',
+        '        useComposerDraftStore.getState().releaseModelSelection(target, pick);',
+        '      } catch (error) {',
+        '        toastManager.add(',
+        '          stackedThreadToast({',
+        '            type: "error",',
+        '            title: m(msg("Could not apply model selection")),',
+        '            description: m(',
+        '              msg("This model pick was not saved. {detail}", {',
+        '                detail: thrownErrorMessage(error, m) ?? m(msg("Try again.")),',
+        '              }),',
+        '            ),',
+        '          }),',
+        '        );',
+        '      }',
+        '      return;',
+        '    }',
+        '    if (pick.instanceId !== thread.modelSelection.instanceId) return;',
+        '',
+      ].join('\n'), 'replace'],
   ],
   // The room's "Rewind from here" and its edit: a companion's thread holds no checkpoints, so the
   // message names where the rewind lands (RubatoCompanionRewind.ts, user 4c412ab9). The message

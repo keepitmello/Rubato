@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,7 +56,7 @@ function executable(path, source) {
 //              match a naive `Rubato.app` pattern. Relaunch must still run.
 function restartHarness(t, { engineToken = "restarted", engineExit = 0, hubPresent = true, hubExit = 0,
   guiMode = "absent", guiRelaunchExit = 0, guiRelaunchSleep = 0,
-  installGui = false, installGuiExit = 0, engineBuild = "fresh" } = {}) {
+  installGui = false, installGuiExit = 0, engineBuild = "fresh", engineSleep = 0 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "rubato-restart-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const scripts = join(root, "harness", "scripts");
@@ -91,7 +93,7 @@ function restartHarness(t, { engineToken = "restarted", engineExit = 0, hubPrese
       `    if [ "$2" = "--check" ]; then exit ${checkExit}; fi\n` +
       `    printf 'owner=%s\\n' "\${RUBATO_PROFILE_RESTART_OWNER-}" >> '${ownerLog}'\n` +
       `    exit ${buildExit} ;;\n` +
-      `  *restart-profile-engine.mjs) printf 'ENGINE-STDERR-MARKER\\n' >&2; printf '%s\\n' '${engineToken}'; exit ${engineExit} ;;\n` +
+      `  *restart-profile-engine.mjs) sleep ${engineSleep}; printf 'ENGINE-STDERR-MARKER\\n' >&2; printf '%s\\n' '${engineToken}'; exit ${engineExit} ;;\n` +
       `  *rubato-hub-restart.mjs) printf '{"ok":true}\\n'; exit ${hubExit} ;;\n` +
       "esac\n" +
       "exit 0\n",
@@ -172,6 +174,9 @@ function restartHarness(t, { engineToken = "restarted", engineExit = 0, hubPrese
   mkdirSync(env.HOME, { recursive: true });
   return {
     root,
+    start() {
+      return spawn(launcher, ["restart"], { cwd: root, env, stdio: "ignore" });
+    },
     run(args, extraEnv = {}, drop = []) {
       const runEnv = { ...env, ...extraEnv };
       for (const name of drop) delete runEnv[name];
@@ -239,14 +244,33 @@ test("restart keeps going to the hub when the engine reports dead, still exit 0"
 
 for (const token of ["no-pid", "timeout 1234"]) {
   test(`engine ${token.split(" ")[0]} failure exits nonzero and names the old engine as still running`, (t) => {
-    const harness = restartHarness(t, { engineToken: token, engineExit: 1, hubPresent: true, hubExit: 0 });
+    const harness = restartHarness(t, { engineToken: token, engineExit: 1, hubPresent: true, hubExit: 0, guiMode: "running" });
     const result = harness.run(["restart"]);
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /옛 코드가 그대로입니다/);
     assert.doesNotMatch(result.stderr, /다음 세션이 새 엔진을 띄웁니다/);
     assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /새 엔진이 (자동으로|스스로)/);
-    // The hub is independent: it is still attempted after an engine failure.
-    assert.match(harness.calls(), /rubato-hub-restart\.mjs/);
+    assert.doesNotMatch(harness.calls(), /rubato-hub-restart\.mjs/);
+    assert.equal(harness.quitCalls(), "");
+    assert.equal(harness.relaunched(), undefined);
+  });
+}
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  test(`${signal} during engine restart never continues into desktop shutdown`, async (t) => {
+    const harness = restartHarness(t, { guiMode: "running", engineSleep: 0.5 });
+    const child = harness.start();
+    const closed = once(child, "close");
+    t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill(); });
+    const deadline = Date.now() + 5000;
+    while (!harness.calls().includes("restart-profile-engine.mjs") && Date.now() < deadline) await delay(10);
+    assert.match(harness.calls(), /restart-profile-engine\.mjs/);
+    child.kill(signal);
+    const [code] = await closed;
+    assert.equal(code, signal === "SIGINT" ? 130 : 143);
+    assert.doesNotMatch(harness.calls(), /rubato-hub-restart\.mjs/);
+    assert.equal(harness.quitCalls(), "");
+    assert.equal(harness.relaunched(), undefined);
   });
 }
 
@@ -304,10 +328,13 @@ test("restart skips the engine build when the install already matches this sourc
 });
 
 test("a failed engine build exits nonzero and says the old code is still there", (t) => {
-  const harness = restartHarness(t, { engineBuild: "fail", hubPresent: true });
+  const harness = restartHarness(t, { engineBuild: "fail", hubPresent: true, guiMode: "running" });
   const result = harness.run(["restart"]);
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /엔진을 다시 만들지 못했습니다\. 옛 코드가 그대로입니다/);
+  assert.doesNotMatch(harness.calls(), /restart-profile-engine\.mjs|rubato-hub-restart\.mjs/);
+  assert.equal(harness.quitCalls(), "");
+  assert.equal(harness.relaunched(), undefined);
 });
 
 // `restart` never reaches the network: pulling is what `rubato update` is for.
@@ -448,18 +475,20 @@ test("restart prepares the desktop bundle alongside the engine build", (t) => {
   assert.equal(result.status, 0, result.stderr);
   const order = harness.calls();
   assert.equal(order.match(/INSTALL-GUI --prepare/g)?.length, 2, order);
+  assert.ok(order.indexOf("INSTALL-GUI --prepare") < order.indexOf("restart-profile-engine.mjs"), order);
   assert.ok(order.lastIndexOf("INSTALL-GUI --prepare") < order.indexOf("INSTALL-GUI --apply"), order);
   assert.match(launcherText, /sh "\$RESTART_GUI" --prepare-only >\/dev\/null 2>&1 &/);
   assert.match(launcherText, /wait "\$EARLY_PREPARE_PID"/);
 });
 
-test("restart reports a failed rebuild but still brings the app back", (t) => {
+test("restart reports a failed prepare without closing the app", (t) => {
   const harness = restartHarness(t, { guiMode: "running", installGui: true, installGuiExit: 1 });
   const result = harness.run(["restart"]);
   assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stderr, /옛 번들 그대로 다시 켭니다/);
-  // Leaving the user with no app would be worse than an old bundle.
-  assert.equal(harness.relaunched(), "relaunched");
+  assert.match(result.stderr, /번들 준비에 실패해 재시작하지 않습니다/);
+  assert.doesNotMatch(harness.calls(), /restart-profile-engine\.mjs|rubato-hub-restart\.mjs/);
+  assert.equal(harness.quitCalls(), "");
+  assert.equal(harness.relaunched(), undefined);
 });
 
 test("restart brings a stopped app's bundle up to the pin without launching it", (t) => {

@@ -420,16 +420,29 @@ test('a bundle staged with the app open is swapped in after the app quits', (t) 
   assert.equal(h.calls(), 'INSTALL-GUI --prepare\n-e tell application "Rubato" to quit\nINSTALL-GUI --apply (prepared)\nSSH-SERVERS\nSTART-GUI\n');
 });
 
-// Changed dependencies cannot be installed under an open app, and a failed
-// prepare is retried the old way: quit, then the full install.
-test('changed dependencies or a failed prepare fall back to building with the app closed', (t) => {
-  for (const prepareStatus of [11, 1]) {
-    const h = harness(t, { hostOs: 'Darwin', app: true, running: true, prepareStatus, codeCurrent: true });
-    const result = h.run();
-    assert.equal(result.status, 0, result.stderr + result.stdout);
-    const install = prepareStatus === 11 ? 'INSTALL-GUI --apply (prepared)' : 'INSTALL-GUI --apply';
-    assert.equal(h.calls(), `INSTALL-GUI --prepare\n-e tell application "Rubato" to quit\n${install}\nSSH-SERVERS\nSTART-GUI\n`, `prepare ${prepareStatus}`);
-  }
+test('changed dependencies are installed only after the app closes', (t) => {
+  const h = harness(t, { hostOs: 'Darwin', app: true, running: true, prepareStatus: 11 });
+  const result = h.run();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(h.calls(), 'INSTALL-GUI --prepare\n-e tell application "Rubato" to quit\nINSTALL-GUI --apply (prepared)\nSSH-SERVERS\nSTART-GUI\n');
+});
+
+test('a failed prepare leaves the running app and its ACP work untouched', (t) => {
+  const h = harness(t, { hostOs: 'Darwin', app: true, running: true, prepareStatus: 1 });
+  const result = h.run();
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  assert.match(result.stderr, /앱은 닫지 않습니다/);
+  assert.equal(h.calls(), 'INSTALL-GUI --prepare\n');
+  assert.equal(h.relaunched(), undefined);
+  assert.equal(existsSync(join(h.home, '.rubato-pi', 'gui-update', 'app.lock')), false);
+});
+
+test('--prepare-only reports failed preparation instead of hiding it', (t) => {
+  const h = harness(t, { hostOs: 'Darwin', app: true, running: true, prepareStatus: 1 });
+  const result = spawnSync('sh', [restartGui, '--prepare-only'], { cwd: h.home, encoding: 'utf8', env: h.env });
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  assert.equal(h.calls(), 'INSTALL-GUI --prepare\n');
+  assert.equal(h.relaunched(), undefined);
 });
 
 // `rubato restart` runs this while the engine builds, so the web build does not
