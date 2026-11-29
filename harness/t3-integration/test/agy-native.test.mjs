@@ -355,3 +355,35 @@ test('a failed compaction step reports an error to the client', async (t) => {
   const reply = await waitForClientReply(toClientLog, 13);
   assert.match(reply.error.message, /compact.*Quota reached/);
 });
+
+test('session/resume advertises compact ahead of the resume result when agy sends commands late', async (t) => {
+  const { native, toClientLog } = await harness(t);
+  const resume = { jsonrpc: '2.0', id: 14, method: 'session/resume', params: { sessionId: 's-late', cwd: '/w', mcpServers: [] } };
+  assert.equal(await native.fromClient(resume), resume);
+  const answer = await native.fromAgent({ jsonrpc: '2.0', id: 14, result: {} });
+  assert.equal(answer.id, 14);
+  assert.deepEqual(toClientLog, [{
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: {
+      sessionId: 's-late',
+      update: {
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [{
+          name: 'compact',
+          description: 'Compact the conversation now (summarize history to free up the context window).',
+        }],
+      },
+    },
+  }]);
+  // A full command list arriving a few ms later still gets compact appended.
+  const late = await native.fromAgent({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: {
+      sessionId: 's-late',
+      update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'plan', description: 'Plan' }] },
+    },
+  });
+  assert.deepEqual(late.params.update.availableCommands.map((c) => c.name), ['plan', 'compact']);
+});
