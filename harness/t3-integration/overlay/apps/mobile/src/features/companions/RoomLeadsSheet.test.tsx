@@ -4,7 +4,6 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { formatModelSlugName } from "@t3tools/shared/model";
 import { RoomWorkList } from "./RoomLeadsSheet";
 
 const state = vi.hoisted(() => ({
@@ -41,22 +40,22 @@ it("opens, settles and removes real work instead of showing historical launches 
   const environmentId = "mac" as EnvironmentId;
   const row = {
     id: "import:pi:mac:current", environmentId, title: "Current task", runtime: { status: "idle" }, latestRun: null,
-    modelSelection: { model: "test-model" },
+    modelSelection: { model: "openai-codex/gpt-6.2-sol" },
     archivedAt: null, deletedAt: null, settledOverride: null, updatedAt: "2026-11-23T10:00:00Z",
   } as EnvironmentThreadShell;
   const launches = ["current", "historic"].map((sessionId) => ({
-    id: sessionId, title: sessionId, sessionId, at: 0, done: 1, error: null,
+    id: sessionId, title: sessionId, sessionId, at: 0, done: 1, error: null, effort: "high",
   }));
   const host = document.createElement("div");
   const root = createRoot(host);
   const render = () => root.render(<RoomWorkList environmentId={environmentId}
-    sessions={new Set(launches.map(({ sessionId }) => sessionId))} header={<h1>Context</h1>} onOpen={state.open} />);
+    sessions={new Set(launches.map(({ sessionId }) => sessionId))} launches={launches} header={<h1>Context</h1>} onOpen={state.open} />);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   try {
     state.shells = [row];
     await act(async () => render());
     expect(host.querySelector("h1")?.textContent).toBe("Context");
-    expect(host.textContent).toContain(formatModelSlugName(row.modelSelection.model));
+    expect(host.textContent).toContain("6.2 sol high");
     expect(host.textContent).not.toMatch(/historic|Starting/);
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Current task, Idle work"]')!.click());
     expect(state.open).toHaveBeenCalledWith(row.id);

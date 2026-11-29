@@ -79,6 +79,7 @@ export type RoomItem =
   | { readonly kind: "proposal"; readonly id: string; readonly at: number; readonly proposal: Proposal };
 
 export interface RoomLaunch {
+  readonly effort?: string | null;
   readonly id: string;
   readonly at: number;
   readonly title: string | null;
