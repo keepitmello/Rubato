@@ -64,6 +64,11 @@ export const mobileCompanionOverlays = [
   `${companions}/RoomLaunchCard.tsx`,
   `${companions}/RoomLeadsSheet.tsx`,
   `${companions}/RoomLeadsSheet.test.tsx`,
+  `${companions}/SessionActivityScreen.tsx`,
+  `${companions}/AgentConversationScreen.tsx`,
+  `${companions}/sessionActivity.ts`,
+  `${companions}/sessionActivityNavigation.ts`,
+  `${companions}/sessionActivityNavigation.test.ts`,
   `${companions}/roomLeadsModel.ts`,
   `${companions}/roomLeadsModel.test.ts`,
   `${companions}/roomPoll.ts`,
@@ -110,6 +115,50 @@ export const mobileCompanionOverlays = [
 const exported = (declaration) => [declaration, `export ${declaration}`, 'replace'];
 
 export const mobileCompanionEdits = {
+  'apps/mobile/src/Stack.tsx': [
+    ['import { isDraftThreadRoute } from "./features/threads/thread-route-state";\n',
+      'import { SessionActivityScreen } from "./features/companions/SessionActivityScreen";\nimport { AgentConversationScreen } from "./features/companions/AgentConversationScreen";\n'],
+    ['    ThreadTerminal: createNativeStackScreen({\n',
+      '    RubatoSessionActivity: createNativeStackScreen({\n      screen: SessionActivityScreen,\n      options: sheetRoute({ detent: 0.5, maxDetent: 0.95, header: "none" }),\n    }),\n    RubatoAgentConversation: createNativeStackScreen({\n      screen: AgentConversationScreen,\n      options: pageRoute(),\n    }),\n'],
+  ],
+  'apps/mobile/src/components/ui/AppBar.types.ts': [
+    ['export interface AppBarAction {\n  readonly accessibilityLabel: string;\n',
+      'export interface AppBarAction {\n  readonly accessibilityLabel: string;\n  readonly label?: string;\n', 'replace'],
+  ],
+  'apps/mobile/src/components/ui/AppBar.tsx': [
+    ['                icon={iosIcon(action.icon)}\n',
+      '                icon={action.label === undefined ? iosIcon(action.icon) : undefined}\n', 'replace'],
+  ],
+  'apps/mobile/src/features/threads/ThreadRouteScreen.tsx': [
+    ['                hasThreadCwd={selectedThreadCwd !== null}\n',
+      '                {...(selectedThreadCwd ? { cwd: selectedThreadCwd } : {})}\n'],
+  ],
+  'apps/mobile/src/features/threads/ThreadHeader.tsx': [
+    ['import { useGT, useMessages } from "gt-react-native";\n',
+      'import { useNavigation } from "@react-navigation/native";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\n'],
+    ['  readonly hasThreadCwd: boolean;\n',
+      '  readonly cwd?: string;\n'],
+    ['  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);\n',
+      `  const navigation = useNavigation();
+  const { environmentId, threadId } = props.gitControls;
+  const showActivity = !props.draft && Boolean(environmentId && threadId);
+  const activity = useSessionActivity(showActivity ? environmentId : undefined, showActivity ? threadId : undefined);
+  const count = activity?.agents?.filter(agentInProgress).length ?? 0;
+  const label = phoneLocale().startsWith("ko") ? "활동" : "Activity";
+  if (showActivity) actions.push({
+    label: count > 0 ? \`\${label} \${count}\` : label,
+    accessibilityLabel: count > 0 ? \`\${label}, \${count}\` : label,
+    icon: "ellipsis",
+    separateBackground: false,
+    onPress: () => navigation.dispatch(openSessionActivity({ environmentId, threadId, ...(props.cwd ? { cwd: props.cwd } : {}) })),
+  });
+  // Git remains one tap into the tools menu, without a second always-visible Git button.
+  const tools = terminalMenu && gitMenu && showActivity
+    ? { ...terminalMenu, items: [...terminalMenu.items, { id: "rubato-git", title: gitMenu.title, items: gitMenu.items }] }
+    : terminalMenu;
+  const menus = [tools === terminalMenu ? gitMenu : null, tools].filter((menu): menu is AppBarMenu => menu !== null);
+`, 'replace'],
+  ],
   'packages/client-runtime/package.json': [
     ['    "./state/environmentHttpAuth": {\n',
       '    "./state/rubatoEnvironmentHttp": {\n      "types": "./src/state/rubatoEnvironmentHttp.ts",\n      "default": "./src/state/rubatoEnvironmentHttp.ts"\n    },\n'],

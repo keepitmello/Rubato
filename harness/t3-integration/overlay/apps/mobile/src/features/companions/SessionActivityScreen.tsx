@@ -1,0 +1,104 @@
+import { useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
+import { deriveLatestContextWindowSnapshot, latestProviderTurnTokenUsage } from "@t3tools/client-runtime/state/context-window";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { ScrollView, View, Pressable } from "react-native";
+
+import { AppText as Text } from "../../components/ui/AppText";
+import { SheetHeader } from "../../components/ui/SheetHeader";
+import { useEnvironmentThread } from "../../state/threads";
+import { startOpeningDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { RoomWorkList } from "./RoomLeadsSheet";
+import { phoneLocale } from "./copy";
+import { useRoomLaunches } from "./roomLaunches";
+import { agentInProgress, agentReport, useSessionActivity, type SessionAgent } from "./sessionActivity";
+import { openActivityConversation, type SessionActivityParams } from "./sessionActivityNavigation";
+
+const l = (ko: string, en: string) => phoneLocale().startsWith("ko") ? ko : en;
+const stateText: Record<SessionAgent["status"], readonly [string, string]> = {
+  running: ["작업 중", "Working"], waiting: ["대기 중", "Waiting"], idle: ["멈춰 있음", "Idle"],
+  completed: ["완료", "Completed"], failed: ["실패", "Failed"], stopped: ["중단", "Stopped"],
+};
+
+function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
+  const projection = Option.getOrNull(useEnvironmentThread(environmentId as EnvironmentId, threadId as ThreadId).data);
+  const provider = projection?.providerThreads.find(({ id }) => id === projection.thread.activeProviderThreadId);
+  const usage = deriveLatestContextWindowSnapshot(
+    projection?.visibleTurnItems ?? [], latestProviderTurnTokenUsage(projection?.providerTurns ?? [], projection, provider), provider,
+  );
+  const percent = usage?.maxTokens && usage.usedTokens !== null ? Math.round(usage.usedTokens / usage.maxTokens * 100) : null;
+  const tokens = (value: number) => value.toLocaleString(phoneLocale());
+  return (
+    <View className="mb-4 gap-2 rounded-2xl bg-grouped-card p-4">
+      <View className="flex-row justify-between gap-2">
+        <Text className="font-semibold text-foreground">{l("컨텍스트", "Context")}{percent !== null ? ` ${percent}%` : ""}</Text>
+        <Text className="text-foreground-muted">{usage?.usedTokens != null
+          ? `${tokens(usage.usedTokens)}${usage.maxTokens ? ` / ${tokens(usage.maxTokens)}` : ""} ${l("토큰", "tokens")}`
+          : l("사용량 정보 없음", "No usage reported")}</Text>
+      </View>
+      {percent !== null ? <View className="h-1 overflow-hidden rounded-full bg-border">
+        <View className="h-full rounded-full bg-primary" style={{ width: `${Math.max(0, Math.min(100, percent))}%` }} />
+      </View> : null}
+    </View>
+  );
+}
+
+function CompanionWork({ params }: { params: SessionActivityParams & { companionId: string } }) {
+  const navigation = useNavigation();
+  const { ids } = useRoomLaunches(params.environmentId as EnvironmentId, params.companionId, params.threadId, true, true, undefined, true);
+  return <RoomWorkList environmentId={params.environmentId as EnvironmentId} sessions={ids}
+    header={<ContextSummary {...params} />}
+    onOpen={(threadId) => {
+      const detail = { name: "Thread" as const, params: { environmentId: params.environmentId, threadId } };
+      startOpeningDetail(detail);
+      navigation.dispatch(openActivityConversation(detail));
+    }} />;
+}
+
+function AgentWork({ params }: { params: SessionActivityParams }) {
+  const snapshot = useSessionActivity(params.environmentId, params.threadId);
+  const navigation = useNavigation();
+  const newest = [...(snapshot?.agents ?? [])].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+  const groups = [
+    { title: l("지금 작업 중", "In progress"), agents: newest.filter(agentInProgress) },
+    { title: l("최근 내역", "Recent"), agents: newest.filter((agent) => !agentInProgress(agent)) },
+  ];
+  return (
+    <ScrollView contentContainerClassName="px-4 pb-8 pt-2" contentInsetAdjustmentBehavior="automatic">
+      <ContextSummary {...params} />
+      {snapshot?.failed || !newest.length ? <Text className="py-3 text-foreground-muted">
+        {snapshot?.failed ? l("세션 활동을 불러오지 못했어.", "Could not load session activity.")
+          : snapshot === null ? l("불러오는 중…", "Loading…") : l("이 대화에서 실행한 에이전트가 없어.", "No agents in this conversation.")}
+      </Text> : null}
+      {groups.map(({ title, agents }) => agents.length ? <View key={title} className="mb-4">
+        <Text accessibilityRole="header" className="mb-1 text-sm font-semibold text-foreground-muted">{title}</Text>
+        {agents.map((agent) => {
+          const name = agent.label || agent.title || agent.memberName || l("에이전트", "Agent");
+          const model = agent.modelLabel || [agent.model, agent.effort].filter(Boolean).join(" · ");
+          const report = agentReport(agent);
+          return <Pressable key={agent.taskId} accessibilityRole="button"
+            onPress={() => navigation.dispatch(openActivityConversation({
+              name: "RubatoAgentConversation",
+              params: { ...params, taskId: agent.taskId, title: name, model, live: agentInProgress(agent) },
+            }))} className="min-h-14 gap-1 border-b border-border py-2.5 active:opacity-70">
+            <View className="flex-row items-center gap-2">
+              <Text numberOfLines={1} className="flex-1 font-semibold text-foreground">{name}</Text>
+              <Text className="text-xs text-foreground-muted">{l(...stateText[agent.status])}　›</Text>
+            </View>
+            {model ? <Text className="text-sm text-primary">{model}</Text> : null}
+            {report ? <Text numberOfLines={2} className="text-sm text-foreground-muted">{report}</Text> : null}
+          </Pressable>;
+        })}
+      </View> : null)}
+    </ScrollView>
+  );
+}
+
+export function SessionActivityScreen(_props: StaticScreenProps<SessionActivityParams>) {
+  const { params } = useRoute<RouteProp<Record<string, SessionActivityParams>>>();
+  const navigation = useNavigation();
+  return <View collapsable={false} className="flex-1 bg-screen">
+    <SheetHeader title={l("세션 활동", "Session activity")} presentation="inline" onClose={() => navigation.goBack()} />
+    {params.companionId ? <CompanionWork params={{ ...params, companionId: params.companionId }} /> : <AgentWork params={params} />}
+  </View>;
+}
