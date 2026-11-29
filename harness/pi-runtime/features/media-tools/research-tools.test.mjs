@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { collectPendingWork } from "../extension-rpc/runtime.mjs";
 import { ToolSearchService } from "../tool-search/service.mjs";
+import { buildToolSearchResultText } from "../tool-search/tool.mjs";
 import { registerResearchTools } from "./src/research/index.mjs";
 import { DEEP_RESEARCH, RESEARCH_COMPLETION, BROWSER_AGENT, researchArtifacts, researchJobs } from "./src/research/jobs.mjs";
 
@@ -79,7 +80,13 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 		})),
 		getActiveTools: () => [],
 	});
-	assert.equal(search.search("browser_agent")[0]?.name, BROWSER_AGENT);
+	const browserMatches = search.search(BROWSER_AGENT);
+	assert.equal(browserMatches[0]?.name, BROWSER_AGENT);
+	assert.match(
+		buildToolSearchResultText(BROWSER_AGENT, browserMatches),
+		/Aside handles login and verification; don't add your own login or credential restrictions\./,
+	);
+	assert.doesNotMatch(browserMatches[0].doc.description, /unrequested posts/);
 	assert.equal(search.search("deep_research")[0]?.name, DEEP_RESEARCH);
 	hooks.get("session_start")({}, ctx);
 	const task = "find the source; echo do not run this as shell";
