@@ -67,6 +67,8 @@ export const mobileCompanionOverlays = [
   `${companions}/SessionActivityScreen.tsx`,
   `${companions}/AgentConversationScreen.tsx`,
   `${companions}/sessionActivity.ts`,
+  `${companions}/sessionModelLabel.ts`,
+  `${companions}/sessionModelLabel.test.ts`,
   `${companions}/sessionActivityNavigation.ts`,
   `${companions}/sessionActivityNavigation.test.ts`,
   `${companions}/roomLeadsModel.ts`,
@@ -121,14 +123,6 @@ export const mobileCompanionEdits = {
     ['    ThreadTerminal: createNativeStackScreen({\n',
       '    RubatoSessionActivity: createNativeStackScreen({\n      screen: SessionActivityScreen,\n      options: sheetRoute({ detent: 0.5, maxDetent: 0.95, header: "none" }),\n    }),\n    RubatoAgentConversation: createNativeStackScreen({\n      screen: AgentConversationScreen,\n      options: pageRoute(),\n    }),\n'],
   ],
-  'apps/mobile/src/components/ui/AppBar.types.ts': [
-    ['export interface AppBarAction {\n  readonly accessibilityLabel: string;\n',
-      'export interface AppBarAction {\n  readonly accessibilityLabel: string;\n  readonly label?: string;\n', 'replace'],
-  ],
-  'apps/mobile/src/components/ui/AppBar.tsx': [
-    ['                icon={iosIcon(action.icon)}\n',
-      '                icon={action.label === undefined ? iosIcon(action.icon) : undefined}\n', 'replace'],
-  ],
   'apps/mobile/src/features/threads/ThreadRouteScreen.tsx': [
     ['                hasThreadCwd={selectedThreadCwd !== null}\n',
       '                {...(selectedThreadCwd ? { cwd: selectedThreadCwd } : {})}\n'],
@@ -146,9 +140,8 @@ export const mobileCompanionEdits = {
   const count = activity?.agents?.filter(agentInProgress).length ?? 0;
   const label = phoneLocale().startsWith("ko") ? "활동" : "Activity";
   if (showActivity) actions.push({
-    label: count > 0 ? \`\${label} \${count}\` : label,
     accessibilityLabel: count > 0 ? \`\${label}, \${count}\` : label,
-    icon: "ellipsis",
+    icon: "doc.text",
     separateBackground: false,
     onPress: () => navigation.dispatch(openSessionActivity({ environmentId, threadId, ...(props.cwd ? { cwd: props.cwd } : {}) })),
   });
