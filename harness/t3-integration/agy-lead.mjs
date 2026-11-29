@@ -2,8 +2,8 @@
 //
 //   에이전트 — ~/.gemini/config/agents/rubato-lead.md. 리드 시스템 프롬프트 정본
 //              (harness/prompts 조각)에서 매번 만든다. 손으로 따로 들고 있는 사본은
-//              정본과 갈라지기 때문이다. agy 에 없는 Rubato 도구(팀·서브에이전트·
-//              스킬·기억·이미지)를 말하는 문단은 빼고, agy 안에서 일한다는 문단을 넣는다.
+//              정본과 갈라지기 때문이다. rubato-tools MCP 가 리드 도구 전부를 내주므로
+//              정본 문단은 하나도 빼지 않고, agy 안에서 일한다는 문단 하나만 넣는다.
 //   인스턴스 — T3 의 "Antigravity". local-agy-edits.mjs 가 rubato-lead 에이전트로 공식 agy 를 띄운다.
 //
 // 사람 것은 건드리지 않는다. 표식 줄이 없는 에이전트 파일은 사용자가 쓴 것이라 그대로
@@ -22,12 +22,14 @@ const PROMPTS = fileURLToPath(new URL('../prompts/', import.meta.url));
 const SKILLS = fileURLToPath(new URL('../skills/', import.meta.url));
 const MCP_SERVER = fileURLToPath(new URL('./agy-mcp-server.mjs', import.meta.url));
 
-/** Rubato skills that work inside official `agy` (excluding Rubato-only team/subagent orchestration). */
+/** Rubato skills linked into official `agy`, including the ones the lead prompt names. */
 export const AGY_SKILLS = Object.freeze([
+  'agent-taskforce',
   'aside',
   'browser-cli',
   'claude-prompting-lab',
   'deep-dive',
+  'dispatching',
   'find-skills',
   'frontend-ux-router',
   'humanize-korean',
@@ -37,35 +39,40 @@ export const AGY_SKILLS = Object.freeze([
   'macos-computer-use',
   'memory-discipline',
   'metaframe',
+  'model-guide',
   'outpost',
   'product-framing',
   'product-reframing',
   'supabase-postgres-best-practices',
   'vercel-react-best-practices',
+  'visual-delivery',
   'work-intent',
   'wrapping-sessions',
 ]);
 
 const FRONTMATTER = agentHeader(LEAD_AGENT, '루바토 리드 — 방향을 같이 잡고, 맡긴 작업을 확인까지 마무리하는 메인 에이전트');
 
-// agy 안에서 일한다는 것. 리드 프롬프트 정본에서 유일하게 갈라지는 문장이다.
+// agy 안에서 일한다는 것. 리드 프롬프트 정본에서 유일하게 갈라지는 문단이다.
+// T3 는 agy 대화에만 자기 MCP(t3-code)를 붙인다(Rubato 엔진 대화는 받지 않는다). 그 도구는
+// 바로 보이고 Rubato 도구는 검색 뒤에 있어서, 이름으로 길을 안 짚어 주면 제미나이가
+// 미리보기 브라우저·T3 위임·손으로 짠 접근성 스크립트로 간다(2026-11-29 실측).
 const AGY_ENVIRONMENT = [
   '# Here',
-  "I run inside the official agy CLI. The `rubato-tools` MCP server exposes this workspace's ordinary Rubato tool registry, including tools discovered on demand. Use that server for Rubato work and the linked Rubato skills. I edit only within what the user handed me and respect both AGY's approval prompts and Rubato's tool policy.",
+  "I run inside the official agy CLI. The Rubato tools named above are on the `rubato-tools` MCP server: I find them with its `tool_search` and call a tool I already know by name directly. The app may also attach its own `t3-code` tools. When a Rubato tool or skill covers the work, I use the Rubato one: `browser_agent` for browser tasks, `Agent` or a team for delegation, and the `macos-computer-use` skill (Cua Driver) for native macOS app screens rather than my own AppleScript or accessibility scripts. Computer use is a skill, so `tool_search` will not find it. I open the app's preview browser only when the user asks for it. I edit only within what the user handed me and respect both AGY's approval prompts and Rubato's tool policy.",
   'Keep replies short and plain: answer the question directly, describe behavior in everyday words instead of internal symbol names (functions, variables, config keys) unless the user asks or needs to edit them, and stop once the point is clear instead of explaining every detail up front.',
 ].join('\n\n');
 
-// 정본 build.sh 의 리드 순서에서 브리프 교환(서브에이전트 계약)을 뺐다. 말투가 마지막인
+// 정본 build.sh 의 리드 순서 그대로, 역할 조각 뒤에 agy 문단을 끼운다. 말투가 마지막인
 // 이유도 build.sh 와 같다.
-const PIECES = ['preamble.pi.md', 'base.pi.md', 'core-lead.pi.md', AGY_ENVIRONMENT, 'calm.pi.md', 'voice.md'];
-export const RUBATO_ONLY = /Skill\(|`Agent`|team_create|AgentPause|tool_search|image_create|Mermaid|verifier/;
+export const LEAD_PIECES = Object.freeze(['preamble.pi.md', 'base.pi.md', 'brief-exchange.pi.md',
+  'core-lead.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
+const PIECES = [...LEAD_PIECES.slice(0, 4), AGY_ENVIRONMENT, ...LEAD_PIECES.slice(4)];
 
 export async function renderLeadAgent(promptsDir = PROMPTS) {
   const sections = [];
   for (const piece of PIECES) {
     const text = piece.endsWith('.md') ? await readFile(path.join(promptsDir, piece), 'utf8') : piece;
-    sections.push(text.split(/\n{2,}/).map((paragraph) => paragraph.trim())
-      .filter((paragraph) => paragraph && !RUBATO_ONLY.test(paragraph)).join('\n\n'));
+    sections.push(text.trim());
   }
   return `${FRONTMATTER}\n\n${GENERATED_MARK}\n\n${sections.join('\n\n')}\n`;
 }
