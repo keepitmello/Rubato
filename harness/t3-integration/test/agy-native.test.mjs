@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  agyLogDirectory, batchEnd, clearCut, createAgyNative, keptThrough, languageServerPort, readCut, toolBatches,
-  writeBatches, writeCut,
+  agyLogDirectory, batchEnd, clearCut, createAgyNative, isBareCompactPrompt, keptThrough, languageServerPort,
+  readCut, toolBatches, writeBatches, writeCut,
 } from '../agy-native.mjs';
 
 // agy's own step shapes (GetCascadeTrajectorySteps, agy 1.5.16), trimmed to what is read.
@@ -63,7 +63,7 @@ test('a cut waits per session, a later one replaces it, and batches answer the G
 });
 
 /** A bridge wired to a scripted agy: it answers the bridge's own requests and records them. */
-async function harness(t, { conversation = steps, onAgentRequest } = {}) {
+async function harness(t, { conversation = steps, onAgentRequest, onCompact, onCancel } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'agy-native-'));
   const logDir = path.join(dir, 'log');
   await mkdir(logDir, { recursive: true });
@@ -81,9 +81,19 @@ async function harness(t, { conversation = steps, onAgentRequest } = {}) {
       steps: async () => stored,
       revert: async (id, index) => { calls.push(['revert', id, index]); stored = stored.slice(0, index + 1); },
       fork: async (id, index) => { calls.push(['fork', id, index]); return 'forked-1'; },
+      compact: async (id, cfg) => {
+        calls.push(['compact', id, cfg]);
+        if (onCompact) await onCompact({ id, cfg, push: (...items) => stored.push(...items) });
+        else stored.push(
+          { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+          { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_DONE' },
+        );
+      },
+      cancel: async (id) => { calls.push(['cancel', id]); await onCancel?.(id); },
     };
   };
   native = createAgyNative({ dir, logDir, pid: 4242, prefix: 'p-', languageServer, languageServerWaitMs: 200,
+    compactPollMs: 5, compactTimeoutMs: 500,
     toClient: (value) => toClientLog.push(value),
     toAgent: (value) => {
       toAgentLog.push(value);
@@ -258,4 +268,90 @@ test('a cut folder that cannot be listed fails instead of passing as none', asyn
     await chmod(folder, 0o700);
   }
   assert.match(toClientLog.at(-1).error.message, /could not be read/);
+});
+
+const waitForClientReply = async (log, id, timeoutMs = 500) => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = log.find((msg) => msg?.id === id);
+    if (found) return found;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`No client reply for id ${id}`);
+};
+
+test('isBareCompactPrompt matches only exact /compact with no attachments', () => {
+  assert.equal(isBareCompactPrompt({ prompt: [{ type: 'text', text: '/compact' }] }), true);
+  assert.equal(isBareCompactPrompt({ prompt: [{ type: 'text', text: '  /compact \n' }] }), true);
+  assert.equal(isBareCompactPrompt({ prompt: [{ type: 'text', text: '/compact keep auth' }] }), false);
+  assert.equal(isBareCompactPrompt({ prompt: [{ type: 'text', text: '/compact' }, { type: 'image', data: '' }] }), false);
+  assert.equal(isBareCompactPrompt({ prompt: [{ type: 'text', text: 'hello' }] }), false);
+});
+
+test('custom agent sessions advertise compact and run it through the language server', async (t) => {
+  const userConfig = { plannerConfig: { model: 'gemini-4-neon-high' } };
+  const conversation = [{ ...user(1), userInput: { userConfig } }, planner(2)];
+  const { native, toClientLog, calls } = await harness(t, { conversation });
+  const update = await native.fromAgent({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: {
+      sessionId: 's1',
+      update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'plan', description: 'Plan' }] },
+    },
+  });
+  assert.deepEqual(update.params.update.availableCommands.map((c) => c.name), ['plan', 'compact']);
+
+  const prompt = { jsonrpc: '2.0', id: 10, method: 'session/prompt', params: { sessionId: 's1', prompt: [{ type: 'text', text: '/compact' }] } };
+  assert.equal(await native.fromClient(prompt), null);
+  const reply = await waitForClientReply(toClientLog, 10);
+  assert.deepEqual(reply, { jsonrpc: '2.0', id: 10, result: { stopReason: 'end_turn' } });
+  assert.deepEqual(calls, [['compact', 's1', userConfig]]);
+});
+
+test('sessions where agy already advertises compact keep the list and forward /compact directly', async (t) => {
+  const { native, calls } = await harness(t);
+  const incoming = {
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: {
+      sessionId: 's1',
+      update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact', description: 'Native' }] },
+    },
+  };
+  assert.equal(await native.fromAgent(incoming), incoming);
+  const prompt = { jsonrpc: '2.0', id: 11, method: 'session/prompt', params: { sessionId: 's1', prompt: [{ type: 'text', text: '/compact' }] } };
+  assert.equal(await native.fromClient(prompt), prompt);
+  assert.deepEqual(calls, []);
+});
+
+test('session/cancel cancels an in-flight language-server compaction', async (t) => {
+  const { native, toClientLog, calls } = await harness(t, {
+    onCompact: ({ push }) => {
+      push({ type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_RUNNING' });
+    },
+  });
+  const prompt = { jsonrpc: '2.0', id: 12, method: 'session/prompt', params: { sessionId: 's1', prompt: [{ type: 'text', text: '/compact' }] } };
+  assert.equal(await native.fromClient(prompt), null);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(await native.fromClient({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 's1' } }), null);
+  const reply = await waitForClientReply(toClientLog, 12);
+  assert.deepEqual(reply, { jsonrpc: '2.0', id: 12, result: { stopReason: 'cancelled' } });
+  assert.equal(calls.some(([name, id]) => name === 'cancel' && id === 's1'), true);
+});
+
+test('a failed compaction step reports an error to the client', async (t) => {
+  const { native, toClientLog } = await harness(t, {
+    onCompact: ({ push }) => {
+      push(
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_ERROR', metadata: { error: { userErrorMessage: 'Quota reached' } } },
+      );
+    },
+  });
+  const prompt = { jsonrpc: '2.0', id: 13, method: 'session/prompt', params: { sessionId: 's1', prompt: [{ type: 'text', text: '/compact' }] } };
+  assert.equal(await native.fromClient(prompt), null);
+  const reply = await waitForClientReply(toClientLog, 13);
+  assert.match(reply.error.message, /compact.*Quota reached/);
 });

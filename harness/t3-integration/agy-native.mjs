@@ -144,10 +144,54 @@ export function languageServerClient(port, { fetchImpl = fetch, timeoutMs = 15_0
       if (typeof answer.newCascadeId !== 'string') throw new Error('agy did not name the forked conversation.');
       return answer.newCascadeId;
     },
+    compact: (cascadeId, cascadeConfig) =>
+      call('SendUserCascadeMessage', {
+        cascadeId,
+        items: [
+          { item: { slashCommand: { info: { name: 'compact', type: 'SLASH_COMMAND_TYPE_SYSTEM' } } } },
+          { text: '' },
+        ],
+        ...(cascadeConfig ? { cascadeConfig } : {}),
+      }),
+    cancel: (cascadeId) => call('CancelCascadeInvocation', { cascadeId }),
   };
 }
 
 const PLANNER = 'CORTEX_STEP_TYPE_PLANNER_RESPONSE';
+const USER_INPUT = 'CORTEX_STEP_TYPE_USER_INPUT';
+const CHECKPOINT = 'CORTEX_STEP_TYPE_CHECKPOINT';
+const ERROR_MESSAGE = 'CORTEX_STEP_TYPE_ERROR_MESSAGE';
+const STEP_DONE = 'CORTEX_STEP_STATUS_DONE';
+const STEP_ERROR = 'CORTEX_STEP_STATUS_ERROR';
+const STEP_CANCELED = new Set(['CORTEX_STEP_STATUS_CANCELED', 'CORTEX_STEP_STATUS_CANCELLED']);
+const COMPACT_COMMAND = Object.freeze({
+  name: 'compact',
+  description: 'Compact the conversation now (summarize history to free up the context window).',
+});
+
+const hasCompactCommand = (commands) =>
+  Array.isArray(commands) && commands.some((command) => typeof command?.name === 'string' && command.name.trim().toLowerCase() === 'compact');
+
+/** True when a `session/prompt` sends bare `/compact` with no attachments. */
+export function isBareCompactPrompt(params) {
+  const blocks = params?.prompt;
+  return Array.isArray(blocks) && blocks.length === 1 && blocks[0]?.type === 'text' &&
+    typeof blocks[0]?.text === 'string' && blocks[0].text.trim() === '/compact';
+}
+
+const lastUserConfig = (steps) => {
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    if (steps[i]?.type === USER_INPUT && steps[i]?.userInput?.userConfig) return steps[i].userInput.userConfig;
+  }
+  return undefined;
+};
+
+const stepErrorMessage = (step) =>
+  step?.errorMessage?.error?.userErrorMessage ||
+  step?.errorMessage?.error?.shortError ||
+  step?.metadata?.error?.userErrorMessage ||
+  step?.metadata?.error?.shortError ||
+  'Antigravity failed to compact the conversation.';
 const toolCallOf = (step) => (step?.type !== PLANNER ? step?.metadata?.toolCall?.id : undefined);
 
 /** Each tool call → the last tool call its model response made with it, by agy's own steps. */
@@ -213,10 +257,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * The bridge's own requests to agy, and the updates they cause, never reach the client.
  */
 export function createAgyNative({ dir, logDir, pid, toAgent, toClient, prefix,
-  languageServer = languageServerClient, languageServerWaitMs = 15_000 }) {
+  languageServer = languageServerClient, languageServerWaitMs = 15_000,
+  compactPollMs = 250, compactTimeoutMs = 180_000 }) {
   let sequence = 0, server;
   const ownRequests = new Map(), quiet = new Map(), clientRequests = new Map();
   const open = new Set(), sessionParams = new Map(), sessionSettings = new Map();
+  const nativeCompact = new Set(), activeCompactions = new Map();
 
   const languageServerReady = async () => {
     if (server) return server;
@@ -305,22 +351,107 @@ export function createAgyNative({ dir, logDir, pid, toAgent, toClient, prefix,
     } catch {}
   };
 
-  const fail = (wire, error) => {
+  let closed = false;
+
+  const fail = (wire, error, action = 'rewind or fork') => {
     toClient({ jsonrpc: '2.0', id: wire.id, error: { code: -32603,
-      message: `Rubato could not rewind or fork the Antigravity conversation: ${error?.message ?? error}` } });
+      message: `Rubato could not ${action} the Antigravity conversation: ${error?.message ?? error}` } });
     return null;
+  };
+
+  /**
+   * Custom `--agent` sessions omit `/compact` from agy's slash command handler and send it as chat.
+   * Run agy's own system `/compact` through its language server and wait for the checkpoint step.
+   */
+  const startCompact = (wire, sessionId) => {
+    let cancelled = false, wake;
+    const wait = (ms) => new Promise((resolve) => {
+      const timer = setTimeout(() => { wake = undefined; resolve(); }, ms);
+      wake = () => { clearTimeout(timer); wake = undefined; resolve(); };
+    });
+    const entry = {
+      cancel: () => {
+        if (cancelled) return;
+        cancelled = true;
+        wake?.();
+        server?.cancel?.(sessionId)?.catch?.(() => {});
+      },
+      done: null,
+    };
+    entry.done = (async () => {
+      try {
+        const ls = await languageServerReady();
+        const before = await ls.steps(sessionId);
+        if (cancelled) {
+          if (!closed) toClient({ jsonrpc: '2.0', id: wire.id, result: { stopReason: 'cancelled' } });
+          return;
+        }
+        if (!before.length) {
+          if (!closed) toClient({ jsonrpc: '2.0', id: wire.id, result: { stopReason: 'end_turn' } });
+          return;
+        }
+        const beforeCount = before.length;
+        await ls.compact(sessionId, lastUserConfig(before));
+        const deadline = Date.now() + compactTimeoutMs;
+        for (;;) {
+          if (cancelled) {
+            if (!closed) toClient({ jsonrpc: '2.0', id: wire.id, result: { stopReason: 'cancelled' } });
+            return;
+          }
+          const steps = await ls.steps(sessionId);
+          const tail = steps.slice(beforeCount);
+          const checkpoint = tail.findLast((step) => step?.type === CHECKPOINT);
+          if (checkpoint?.status === STEP_DONE) {
+            await saveBatches(sessionId);
+            if (!closed) toClient({ jsonrpc: '2.0', id: wire.id, result: { stopReason: 'end_turn' } });
+            return;
+          }
+          if (checkpoint && STEP_CANCELED.has(checkpoint.status)) {
+            if (!closed) toClient({ jsonrpc: '2.0', id: wire.id, result: { stopReason: 'cancelled' } });
+            return;
+          }
+          if (checkpoint?.status === STEP_ERROR) throw new Error(stepErrorMessage(checkpoint));
+          const errorStep = !checkpoint ? tail.findLast((step) => step?.type === ERROR_MESSAGE && step?.status === STEP_DONE) : undefined;
+          if (errorStep) throw new Error(stepErrorMessage(errorStep));
+          if (Date.now() > deadline) throw new Error('Timed out waiting for Antigravity compaction to finish.');
+          await wait(compactPollMs);
+        }
+      } catch (error) {
+        if (closed) return;
+        if (cancelled) toClient({ jsonrpc: '2.0', id: wire.id, result: { stopReason: 'cancelled' } });
+        else fail(wire, error, 'compact');
+      } finally {
+        if (activeCompactions.get(sessionId) === entry) activeCompactions.delete(sessionId);
+      }
+    })();
+    activeCompactions.set(sessionId, entry);
   };
 
   return {
     async fromClient(wire) {
       const method = wire?.method;
+      const sessionId = wire?.params?.sessionId;
+      if (method === 'session/cancel' && typeof sessionId === 'string') {
+        const running = activeCompactions.get(sessionId);
+        if (running) {
+          running.cancel();
+          return null;
+        }
+      }
       if (!method || wire.id === undefined) return wire;
-      const sessionId = wire.params?.sessionId;
+      if (typeof sessionId === 'string' && activeCompactions.has(sessionId)) {
+        await activeCompactions.get(sessionId).done;
+      }
       try {
         if (method === 'session/fork') return await fork(wire);
         if ((method === 'session/load' || method === 'session/resume' || method === 'session/prompt') &&
             typeof sessionId === 'string') await landCut(sessionId, wire);
       } catch (error) { return fail(wire, error); }
+      if (method === 'session/prompt' && typeof sessionId === 'string' &&
+          !nativeCompact.has(sessionId) && isBareCompactPrompt(wire.params)) {
+        startCompact(wire, sessionId);
+        return null;
+      }
       if (['initialize', 'session/new', 'session/load', 'session/resume', 'session/prompt', 'session/close'].includes(method) ||
           SETTINGS.has(method))
         clientRequests.set(wire.id, { method, params: wire.params });
@@ -338,8 +469,23 @@ export function createAgyNative({ dir, logDir, pid, toAgent, toClient, prefix,
       const sessionId = wire?.params?.sessionId;
       if (wire?.method === 'session/update' && typeof sessionId === 'string') {
         if (quiet.has(sessionId)) return null;
+        const update = wire.params.update;
+        if (update?.sessionUpdate === 'available_commands_update' && Array.isArray(update.availableCommands)) {
+          if (hasCompactCommand(update.availableCommands)) {
+            nativeCompact.add(sessionId);
+            return wire;
+          }
+          nativeCompact.delete(sessionId);
+          return {
+            ...wire,
+            params: {
+              ...wire.params,
+              update: { ...update, availableCommands: [...update.availableCommands, COMPACT_COMMAND] },
+            },
+          };
+        }
         // The GUI may end the turn on this update, so the batches it reads must already be there.
-        if (wire.params.update?.sessionUpdate === 'usage_update') await saveBatches(sessionId);
+        if (update?.sessionUpdate === 'usage_update') await saveBatches(sessionId);
         return wire;
       }
       if (wire?.id === undefined || wire.method || !clientRequests.has(wire.id)) return wire;
@@ -361,7 +507,7 @@ export function createAgyNative({ dir, logDir, pid, toAgent, toClient, prefix,
           _meta: { ...capabilities._meta, rubato: { ...capabilities._meta?.rubato, nativeRewind: true } } } } };
       }
       const opened = method === 'session/new' ? wire.result?.sessionId : params?.sessionId;
-      if (method === 'session/close') { open.delete(params?.sessionId); return wire; }
+      if (method === 'session/close') { open.delete(params?.sessionId); nativeCompact.delete(params?.sessionId); return wire; }
       if (method === 'session/prompt') { await saveBatches(params?.sessionId); return wire; }
       if (typeof opened === 'string') {
         open.add(opened);
@@ -373,6 +519,9 @@ export function createAgyNative({ dir, logDir, pid, toAgent, toClient, prefix,
       return wire;
     },
     close() {
+      closed = true;
+      for (const running of activeCompactions.values()) running.cancel();
+      activeCompactions.clear();
       for (const own of ownRequests.values()) own.reject(new Error('agy stopped.'));
       ownRequests.clear();
     },
