@@ -6,7 +6,7 @@
 // Everything reads the theme's own colors; the space is see-through to the window material where
 // the app has one (RubatoSegnoSpace.css), and the chat, the composer and the panel stay opaque.
 import { useNavigate } from "@tanstack/react-router";
-import { CheckIcon, CircleAlertIcon, ClockIcon, MessageSquareIcon, NotebookTextIcon, PlayIcon, SquareIcon, UnplugIcon, XIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, ClockIcon, ImageIcon, ImageOffIcon, MessageSquareIcon, NotebookTextIcon, PlayIcon, SquareIcon, UnplugIcon, XIcon } from "lucide-react";
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { cn } from "../../lib/utils";
@@ -14,6 +14,7 @@ import {
   rubatoCompanion,
   useReadyEnvironmentId,
   useRubatoCompanion,
+  useUiText,
   type SegnoFinished,
   type SegnoHeldMessage,
   type SegnoLead,
@@ -27,6 +28,28 @@ import "./RubatoSegnoSpace.css";
 
 /** How often the panel looks again; the engine rewrites it within seconds of a change. */
 const PANEL_POLL_MS = 3_000;
+const ILLUSTRATION_KEY = "rubato:companion-room-illustration";
+
+/** Keep the large room art separate from the companion's profile picture and records. */
+export function useRoomIllustration() {
+  const [visible, setVisible] = useState(() => {
+    try {
+      return window.localStorage.getItem(ILLUSTRATION_KEY) !== "hidden";
+    } catch {
+      return true;
+    }
+  });
+  const toggle = () => {
+    const next = !visible;
+    setVisible(next);
+    try {
+      window.localStorage.setItem(ILLUSTRATION_KEY, next ? "visible" : "hidden");
+    } catch {
+      // The control still works in this room without local storage.
+    }
+  };
+  return [visible, toggle] as const;
+}
 
 const EMPTY: SegnoPanel = { leads: [], finished: [], held: [] };
 /** The last panel the server gave, so coming back to the space starts from it, not from nothing. */
@@ -387,12 +410,17 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
   const now = useNow();
   const state = known ? stageStateOf(panel, new Date(now)) : null;
   const art = useSegnoArt(environmentId, state, companionId);
+  const [illustrationVisible, toggleIllustration] = useRoomIllustration();
+  const illustrationLabel = useUiText("Room illustration");
+  const hideIllustrationLabel = useUiText("Hide room illustration");
+  const showIllustrationLabel = useUiText("Show room illustration");
   const space = useRef<HTMLDivElement>(null);
   const [aspect, setAspect] = useState(DEFAULT_ASPECT);
-  // A companion without pictures leaves the chat its ordinary width.
-  const stage = useStage(space, art.size > 0 ? aspect : 0);
+  // With the art hidden or absent, the task panel still fits wherever there is room.
+  const showIllustration = illustrationVisible && art.size > 0;
+  const stage = useStage(space, showIllustration ? aspect : 0);
   const stageWidth = stage.width;
-  const layout = art.size > 0 ? stage.layout : null;
+  const layout = showIllustration ? stage.layout : null;
   const compact = stageWidth > 0 && stageWidth < STAGE_FULL_PX;
   const [panelOpen, setPanelOpen] = useSegnoPanelOpen();
   const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
@@ -432,7 +460,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
               </div>
             </div>
           ) : null}
-          <div className="pointer-events-auto relative z-10 ms-auto min-h-0 w-full max-w-[30rem] shrink-0">
+          <div className="pointer-events-auto relative z-10 ms-auto mt-10 min-h-0 w-full max-w-[30rem] shrink-0">
             {compact ? (
               <CompactTaskPanel
                 environmentId={environmentId}
@@ -449,21 +477,35 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
           </div>
         </aside>
       ) : null}
-      {panelOpen ? null : (
-        <button
+      <div className="absolute top-[3.4rem] right-3 z-20 flex gap-1.5">
+        <Button
           type="button"
-          aria-label={`${identity.title}'s records`}
-          title={`${identity.title}'s records`}
-          data-rubato-segno-panel-open=""
-          onClick={() => setPanelOpen(true)}
-          className={cn(
-            "absolute top-[3.4rem] right-3 z-20 flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-muted-foreground shadow-xs [&_svg]:size-4",
-            "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          )}
+          size="icon"
+          variant="outline"
+          className="size-8 bg-card text-muted-foreground shadow-xs"
+          aria-label={illustrationLabel}
+          aria-pressed={illustrationVisible}
+          title={illustrationVisible ? hideIllustrationLabel : showIllustrationLabel}
+          onClick={toggleIllustration}
         >
-          <NotebookTextIcon />
-        </button>
-      )}
+          {illustrationVisible ? <ImageIcon aria-hidden="true" /> : <ImageOffIcon aria-hidden="true" />}
+        </Button>
+        {panelOpen ? null : (
+          <button
+            type="button"
+            aria-label={`${identity.title}'s records`}
+            title={`${identity.title}'s records`}
+            data-rubato-segno-panel-open=""
+            onClick={() => setPanelOpen(true)}
+            className={cn(
+              "flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-muted-foreground shadow-xs [&_svg]:size-4",
+              "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+          >
+            <NotebookTextIcon />
+          </button>
+        )}
+      </div>
     </div>
     {panelOpen ? (
       <RubatoSegnoPanel

@@ -186,7 +186,7 @@ function RoomHeader(props: {
     <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, top: 0, height: top + HEADER_DEPTH + props.below + 24 }}>
       <TopEdge height={top + HEADER_DEPTH + props.below} />
       <View pointerEvents="box-none" accessibilityRole="header" accessibilityLabel={props.title} style={{ position: "absolute", left: 0, right: 0, top: top - 1.5, alignItems: "center" }}>
-        <CompanionAvatar art={props.companion?.art ?? null} title={named ? props.title : "?"} size={HEADER_AVATAR} />
+        <CompanionAvatar companionId={props.companion?.id} art={props.companion?.art ?? null} title={named ? props.title : "?"} size={HEADER_AVATAR} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${props.title}, ${copy.profile}`}
