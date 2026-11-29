@@ -268,6 +268,12 @@ describe("a thread of a session on an engine-hosted Antigravity route (RubatoPiI
     expect(engineThreadModelSelection("rubato", { instanceId: "rubato", model: "agy/sub/gemini-4-neon" }, route))
       .toEqual({ instanceId: "rubato", model: "agy/sub/gemini-4-neon", options: [{ id: "thought_level", value: "medium" }] });
   });
+  it("gets the route's own effort when it shows another one, never keeping the stale one", () => {
+    for (const [stored, engine] of [["medium", "high"], ["max", "low"], ["off", "xhigh"], ["minimal", "off"]] as const) {
+      expect(engineThreadModelSelection("rubato", { instanceId: "rubato", model: route.model, options: [{ id: "thought_level", value: stored }] },
+        { model: route.model, options: [{ id: "thought_level", value: engine }] })?.options).toEqual([{ id: "thought_level", value: engine }]);
+    }
+  });
   it("gets the route back when it shows another model", () => {
     expect(engineThreadModelSelection("rubato", { instanceId: "rubato", model: "anthropic/claude-opus-5-5",
       options: [{ id: "reasoningEffort", value: "high" }] }, route)?.model).toBe("agy/sub/gemini-4-neon");

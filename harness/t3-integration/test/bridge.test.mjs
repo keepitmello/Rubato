@@ -14,6 +14,7 @@ import { CATALOGUE_REUSE_MS, companionCut, companionEntry, handleCacheWarmingReq
 import { errorDetail, EventProjection, sessionMessageId } from '../src/events.mjs';
 import {t3Modules} from './t3-source.mjs';
 import { CODEX_ULTRAFAST_MODEL_IDS } from '../../../packages/model-core/src/product-model-catalog.mjs';
+import { SCHEDULED_AGY_EFFORTS, scheduledAgy } from '../../pi-server/src/scheduled-agy.mjs';
 import { SESSION_MESSAGE_TYPE } from '../../pi-runtime/features/session-link/message.mjs';
 const fixture = fileURLToPath(new URL('../../pi-server/test/fixtures/rpc.mjs', import.meta.url));
 const until = async (predicate) => { for (let i=0;i<500;i++) { if (await predicate()) return; await delay(10); } throw new Error('Condition did not settle'); };
@@ -1103,19 +1104,105 @@ test('a thread on an engine-hosted Antigravity route sends its own route and eff
   const calls = [];
   const original = context.client.command.bind(context.client);
   context.client.command = async (command) => { calls.push(command); return original(command); };
-  await bridge.selectModel(context, { model:'agy/main/gemini-4-neon', options:[{ id:'thought_level', value:'medium' }] });
-  assert.deepEqual(calls.map((command) => command.type).filter((type) => type !== 'get_service_tier'), []);
-  assert.equal(context.session.model, 'agy/main/gemini-4-neon');
+  for (const effort of SCHEDULED_AGY_EFFORTS) {
+    await bridge.selectModel(context, { model:'agy/main/gemini-4-neon', options:[{ id:'thought_level', value:effort }] });
+    assert.deepEqual(calls.map((command) => command.type).filter((type) => type !== 'get_service_tier'), [], effort);
+    assert.equal(context.session.model, 'agy/main/gemini-4-neon');
+  }
   // Elsewhere the option stays unknown, as before.
   context.session.model = 'anthropic/claude-opus-5-5';
   await assert.rejects(bridge.selectModel(context, { model:'anthropic/claude-opus-5-5', options:[{ id:'thought_level', value:'medium' }] }),
     /Unsupported Pi option: thought_level/);
 });
 
+// The production path of a V2 turn: the Pi adapter opens the bridge's connection (openRpc), selects the
+// model, then sends the picker's options as `rubato_selection` (pi-adapter-edits.mjs selectionRecord).
+// On 2026-11-30 05:51 that record failed every turn of an imported Neon lead with "Unsupported Pi
+// option: thought_level". Here it crosses the real engine socket to a real worker.
+test('a route thread\'s selection crosses the engine to its worker without failing or changing the effort', async (t) => {
+  const { root, bridge, external } = await setup(t);
+  const created = await external.create({ cwd: root, title: 'Neon lead' });
+  const records = [];
+  const connection = await bridge.openRpc({ threadId: 'route-thread', cwd: root, onRecord: (record) => records.push(record) });
+  const ask = async (record) => {
+    connection.send(record);
+    await until(() => records.some((item) => item.type === 'response' && item.command === record.type && !item.seen));
+    const reply = records.find((item) => item.type === 'response' && item.command === record.type && !item.seen);
+    reply.seen = true;
+    return reply;
+  };
+  assert.equal((await ask({ type: 'switch_session', sessionPath: created.sessionId })).success, true);
+  assert.equal((await ask({ type: 'set_model', provider: 'agy', modelId: 'sub/gemini-4-neon' })).success, true);
+  // Every effort a route can run at; a record that names its model, and one from an adapter that does not.
+  for (const effort of SCHEDULED_AGY_EFFORTS) {
+    for (const named of [true, false]) {
+      const selection = await ask({ type: 'rubato_selection', ...(named ? { model: 'agy/sub/gemini-4-neon' } : {}),
+        options: [{ id: 'thought_level', value: effort }] });
+      assert.deepEqual({ success: selection.success, error: selection.error }, { success: true, error: undefined }, `${effort} ${named}`);
+      const state = (await ask({ type: 'get_state' })).data;
+      assert.deepEqual([state.model, state.thinkingLevel, state.sessionFile], [{ provider: 'agy', id: 'sub/gemini-4-neon' }, 'off', created.sessionId], `${effort} ${named}`);
+    }
+  }
+  await connection.close();
+});
+
+// Every account form the engine accepts for a route (scheduled-agy.mjs), across Gemini model shapes and every
+// effort a route can be created at: the session the engine lists becomes the thread's selection
+// (inventory), and that selection crosses the engine to the worker on the adapter's path without
+// failing or changing the model, the session or Pi's thinking. Fixture engine: no real Antigravity runs.
+test('every route form, Gemini model shape and effort crosses the engine from its listed session', async (t) => {
+  const { root, bridge, external } = await setup(t);
+  const forms = (model) => [`agy/${model}`, `agy/sub/${model}`, `rubato-agy-cli/agy-rubato-lead/${model}`,
+    `rubato-agy-profile/agy-rubato-lead-sub2/${model}`];
+  const models = ['gemini-4-argon', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4.1-neon', 'gemini-10-neon'];
+  const efforts = [...SCHEDULED_AGY_EFFORTS, null];
+  const records = [];
+  const connection = await bridge.openRpc({ threadId: 'route-matrix', cwd: root, onRecord: (record) => records.push(record) });
+  t.after(() => connection.close());
+  let seen = 0;
+  const ask = async (record) => {
+    connection.send(record);
+    await until(() => records.slice(seen).some((item) => item.type === 'response' && item.command === record.type));
+    const reply = records.slice(seen).find((item) => item.type === 'response' && item.command === record.type);
+    seen = records.length;
+    return reply;
+  };
+  const made = [];
+  for (const model of models) for (const agyModel of forms(model)) for (const thinking of efforts)
+    made.push({ model, agyModel, thinking, created: await external.create({ cwd: root, agy: { model: agyModel, thinking } }) });
+  const listed = await bridge.inventory();
+  let crossed = 0;
+  for (const { model, agyModel, thinking, created } of made) {
+    const row = listed.find((item) => item.sessionId === created.sessionId);
+    assert.deepEqual([row.agyModel, row.agyThinking], [agyModel, thinking ?? undefined]);
+    const selection = bridge.engineModelSelection(row);
+    const route = scheduledAgy(agyModel, thinking);
+    assert.deepEqual(selection, { model: `${route.provider}/${route.instanceId}/${model}`,
+      options: thinking ? [{ id: 'thought_level', value: thinking }] : [] }, `${agyModel} ${thinking}`);
+    // A worker per route (form and model); every effort's selection crosses to it, named and legacy.
+    if (thinking !== efforts[0]) continue;
+    assert.equal((await ask({ type: 'switch_session', sessionPath: created.sessionId })).success, true);
+    const split = selection.model.indexOf('/');
+    assert.equal((await ask({ type: 'set_model', provider: selection.model.slice(0, split), modelId: selection.model.slice(split + 1) })).success, true);
+    for (const effort of SCHEDULED_AGY_EFFORTS) for (const named of [true, false]) {
+      const reply = await ask({ type: 'rubato_selection', ...(named ? { model: selection.model } : {}),
+        options: [{ id: 'thought_level', value: effort }] });
+      assert.deepEqual([reply.success, reply.error], [true, undefined], `${agyModel} ${effort} named=${named}`);
+      const state = (await ask({ type: 'get_state' })).data;
+      assert.deepEqual([`${state.model.provider}/${state.model.id}`, state.thinkingLevel, state.sessionFile],
+        [selection.model, 'off', created.sessionId], `${agyModel} ${effort} named=${named}`);
+      crossed++;
+    }
+  }
+  assert.deepEqual([made.length, crossed], [models.length * 4 * efforts.length, models.length * 4 * SCHEDULED_AGY_EFFORTS.length * 2]);
+});
+
 test('a session list row on an Antigravity route becomes the thread selection its engine runs', () => {
   const bridge = Object.create(RubatoPiBridge.prototype);
-  assert.deepEqual(bridge.engineModelSelection({ agyModel:'agy/main/gemini-4-neon', agyThinking:'medium' }),
-    { model:'agy/main/gemini-4-neon', options:[{ id:'thought_level', value:'medium' }] });
+  for (const effort of SCHEDULED_AGY_EFFORTS) {
+    assert.deepEqual(bridge.engineModelSelection({ agyModel:'agy/main/gemini-4-neon', agyThinking:effort }),
+      { model:'agy/main/gemini-4-neon', options:[{ id:'thought_level', value:effort }] }, effort);
+  }
   // The short form runs on the default account's route, which the engine names "default".
   assert.deepEqual(bridge.engineModelSelection({ agyModel:'agy/gemini-4-neon' }), { model:'agy/default/gemini-4-neon', options:[] });
   assert.deepEqual(bridge.engineModelSelection({ agyModel:'rubato-agy-profile/agy-sub/gemini-4-neon', agyThinking:'high' }),

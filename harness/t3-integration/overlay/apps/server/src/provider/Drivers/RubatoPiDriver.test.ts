@@ -54,7 +54,7 @@ export function createBridge() {
     },
   };
 }`;
-const records = () => (globalThis as unknown as { rubatoDriverTestRecords: Array<{ type: string; options?: unknown }> })
+const records = () => (globalThis as unknown as { rubatoDriverTestRecords: Array<{ type: string; model?: unknown; options?: unknown }> })
   .rubatoDriverTestRecords;
 
 const layer = Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer,
@@ -69,7 +69,7 @@ const instanceFor = () => Effect.gen(function* () {
   return { instance, folder };
 });
 
-const startTurn = (options: ReadonlyArray<{ id: string; value: string | boolean }> | undefined) => Effect.gen(function* () {
+const startTurn = (options: ReadonlyArray<{ id: string; value: string | boolean }> | undefined, model = "stub/model") => Effect.gen(function* () {
   const folder = mkdtempSync(join(tmpdir(), "rubato-driver-"));
   const bridgeModule = join(folder, "bridge.mjs");
   writeFileSync(bridgeModule, BRIDGE);
@@ -77,7 +77,7 @@ const startTurn = (options: ReadonlyArray<{ id: string; value: string | boolean 
   const threadId = ThreadId.make("driver-test-thread");
   const instance = yield* RubatoPiDriver.create({ instanceId, enabled: true, environment: [], displayName: "Rubato",
     config: { bridgeModule, descriptorPath: join(folder, "descriptor.json"), catalogueCwd: folder } });
-  const selection = { instanceId, model: "stub/model", ...(options ? { options } : {}) };
+  const selection = { instanceId, model, ...(options ? { options } : {}) };
   const runtimePolicy = { runtimeMode: "full-access", interactionMode: "default", cwd: folder } as const;
   const runtime = yield* instance.orchestrationAdapter!.openSession({
     providerSessionId: ProviderSessionId.make("driver-test-runtime"), threadId, modelSelection: selection, runtimePolicy });
@@ -103,6 +103,16 @@ it.effect("the picker's reasoning effort and Fast reach the bridge after the mod
   assert.isTrue(selection > types.indexOf("set_model"), JSON.stringify(types));
   assert.isTrue(selection < types.indexOf("prompt"), JSON.stringify(types));
   assert.deepStrictEqual(sent[selection]!.options, options);
+}).pipe(Effect.scoped, Effect.provide(layer)));
+
+// A thread on an engine-hosted Antigravity route carries the route's effort as `thought_level`. The
+// record names the model it goes with, so the bridge's connection keeps that effort on the route
+// instead of failing the turn (rpc-connection.mjs applySelection; 2026-11-30 "Unsupported Pi option").
+it.effect("a route thread's effort reaches the bridge with the route model it belongs to", () => Effect.gen(function* () {
+  const options = [{ id: "thought_level", value: "medium" }];
+  const sent = yield* startTurn(options, "agy/sub/gemini-4-neon");
+  const selection = sent.find((record) => record.type === "rubato_selection");
+  assert.deepStrictEqual(selection, { type: "rubato_selection", model: "agy/sub/gemini-4-neon", options });
 }).pipe(Effect.scoped, Effect.provide(layer)));
 
 it.effect("a selection without options sends no extra record", () => Effect.gen(function* () {
