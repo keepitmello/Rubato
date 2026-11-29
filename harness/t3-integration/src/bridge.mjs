@@ -6,6 +6,7 @@ import { SAID_KIND, companionThreadItems, saidEchoes } from './said-echo.mjs';
 import { pushService } from './push/service.mjs';
 import { backfillItem, companionSince, missingItems, shownSince } from './backfill.mjs';
 import { applySelectionOptions, catalogForPicker, serviceTierPrompts } from './model-catalog-order.mjs';
+import { engineRouteSelection, piSelectionOptions } from './engine-route.mjs';
 import { controlCommandFor, rewriteSkillMentions, surfaceFromPiCommands } from './commands.mjs';
 import { recordLoadedCode } from './code-fingerprint.mjs';
 import { RubatoRpcConnection, ENGINE_RUN_TEXT, STEP_CONTINUE_TEXT, activeBranch, queuedMessagesInOrder, replyBefore, stepBatch } from './rpc-connection.mjs';
@@ -627,6 +628,8 @@ export class RubatoPiBridge {
     const model = state?.model;
     return typeof model?.provider === 'string' && typeof model?.id === 'string' ? `${model.provider}/${model.id}` : null;
   }
+  /** The thread selection of a session list row on an engine-hosted Antigravity route, or null (engine-route.mjs). */
+  engineModelSelection(entry) { return engineRouteSelection(entry); }
   // A new Pi session holding `sessionId`'s completed history (a running turn stays behind),
   // named `title`. The inventory shows it as a thread like any session started elsewhere.
   // `side` makes it a side chat (pi-runtime session-link/side-chat.mjs). `at`, the Pi
@@ -1215,7 +1218,7 @@ export class RubatoPiBridge {
       context.fastMode = undefined;
       context.projection.configureUsage({ maxTokens: applied?.contextWindow });
     }
-    const { thinking, tier } = applySelectionOptions(selection.options);
+    const { thinking, tier } = applySelectionOptions(piSelectionOptions(selection.model, selection.options));
     if (thinking !== undefined && thinking !== context.thinkingLevel) {
       const { levels } = await context.client.command({ type: 'get_available_thinking_levels' });
       if (!levels.includes(thinking)) throw new Error('Thinking level is not supported by this model');
