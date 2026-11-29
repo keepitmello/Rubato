@@ -9,7 +9,7 @@ import { collectPendingWork } from "../extension-rpc/runtime.mjs";
 import { ToolSearchService } from "../tool-search/service.mjs";
 import { buildToolSearchResultText } from "../tool-search/tool.mjs";
 import { registerResearchTools } from "./src/research/index.mjs";
-import { DEEP_RESEARCH, RESEARCH_COMPLETION, BROWSER_AGENT, researchArtifacts, researchJobs } from "./src/research/jobs.mjs";
+import { DEEP_RESEARCH, GEMINI_TASK, GEMINI_TASK_RUNNER, RESEARCH_COMPLETION, BROWSER_AGENT, researchArtifacts, researchJobs } from "./src/research/jobs.mjs";
 
 const asideId = "OKVEKoXp6OTEmbpS";
 const outpostId = "outpost-fixture-request";
@@ -71,7 +71,7 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 			entries.push({ type: "custom_message", ...message });
 		},
 	}, jobHarness());
-	assert.deepEqual([...tools.keys()], [BROWSER_AGENT, DEEP_RESEARCH]);
+	assert.deepEqual([...tools.keys()], [BROWSER_AGENT, DEEP_RESEARCH, GEMINI_TASK]);
 	assert.ok([...tools.values()].every((tool) => tool.exposure === "search"));
 	const search = new ToolSearchService();
 	search.bindRuntime({
@@ -312,4 +312,58 @@ test("the browser tool tells models how to name the subscription model route", (
 	const tool = tools.get(BROWSER_AGENT);
 	assert.match(tool.description, /`aside` skill/);
 	assert.match(JSON.stringify(tool.parameters.properties.model), /openai-codex\//);
+});
+
+test("gemini_task runs the one-shot runner with model and workspace and returns the answer", async (t) => {
+	const { calls, tools, ctx, cwd } = inlineTools(t);
+	const pending = tools.get(GEMINI_TASK).execute(
+		"call-gt-1",
+		{ prompt: "Summarize the diff", model: "carbon", workspace: "sub", title: "Diff Review" },
+		undefined,
+		undefined,
+		ctx,
+	);
+	await until(() => calls.length === 1);
+	assert.equal(calls[0].command, process.execPath);
+	assert.equal(calls[0].args[0], GEMINI_TASK_RUNNER);
+	assert.ok(calls[0].args.includes("--model=carbon"));
+	assert.ok(calls[0].args.includes(`--workspace=${join(cwd, "sub")}`));
+	assert.ok(calls[0].args.includes("--title=Diff Review"));
+	put(calls[0].out, {
+		ok: true,
+		pairId: "rt_carbon_abc123",
+		taskId: "20261130-070000-111111",
+		model: "carbon",
+		status: "sent",
+		answer: "All checks look clean.",
+	});
+	calls[0].finish(0);
+	const result = await pending;
+	assert.equal(result.isError, undefined);
+	assert.match(result.content[0].text, /gemini_task completed \(pair: rt_carbon_abc123, task: 20261130-070000-111111, model: carbon\)/);
+	assert.match(result.content[0].text, /All checks look clean\./);
+});
+
+test("gemini_task reports needs_attention as an actionable error without hanging", async (t) => {
+	const { calls, tools, ctx } = inlineTools(t);
+	const pending = tools.get(GEMINI_TASK).execute(
+		"call-gt-2",
+		{ prompt: "Edit files", pair: "existing_pair" },
+		undefined,
+		undefined,
+		ctx,
+	);
+	await until(() => calls.length === 1);
+	assert.ok(calls[0].args.includes("--pair=existing_pair"));
+	put(calls[0].out, {
+		ok: false,
+		pairId: "existing_pair",
+		taskId: "20261130-070001-222222",
+		status: "needs_attention",
+		error: "gemini_task paused for manual confirmation in Gemini.app (pair: existing_pair, task: 20261130-070001-222222).",
+	});
+	calls[0].finish(1);
+	const result = await pending;
+	assert.equal(result.isError, true);
+	assert.match(result.content[0].text, /needs_attention|manual confirmation/);
 });
