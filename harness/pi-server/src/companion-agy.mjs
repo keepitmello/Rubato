@@ -524,7 +524,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
               turn.signal.throwIfAborted();
               return turn.executeTool(name, args, { ...toolOptions,
                 signal: toolOptions?.signal ? AbortSignal.any([turn.signal, toolOptions.signal]) : turn.signal });
-            }, alwaysLoad: scheduled
+            }, deferredInvoker: !scheduled, alwaysLoad: scheduled
               ? ['tool_search']
               : ['reply', 'tool_search', 'read', 'edit', 'write', 'bash', 'session_create', 'session_send', 'session_list', 'companion_commit', 'companion_settings'] });
           const mcp = { name: scheduled ? 'rubato_session' : 'rubato_companion', command: process.execPath,

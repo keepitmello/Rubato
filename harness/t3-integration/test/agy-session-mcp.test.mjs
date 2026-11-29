@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { handleMcpRequest } from '../agy-mcp-server.mjs';
 import { isSessionRecordTool } from '../agy-native-tools.mjs';
-import { createSessionMcpTools, listSessionMcpTools, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
+import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from '../../pi-runtime/features/tool-search/tool.mjs';
 
 const schema = { type: 'object', properties: { value: { type: 'string' } } };
@@ -208,4 +208,53 @@ test('the in-memory bridge session hides tools that need a saved transcript', ()
     assert.equal(isSessionRecordTool(name), true, name);
   }
   for (const name of ['read', 'bash', 'session_list', 'memory_search', 'todo']) assert.equal(isSessionRecordTool(name), false, name);
+});
+
+test('deferredInvoker keeps tools/list to direct tools plus call_tool and routes deferred calls with authority checks', async () => {
+  const direct = [tool('reply'), tool('session_create'), tool(TOOL_SEARCH_TOOL_NAME)];
+  const deferred = [tool('session_delete'), tool('memory')];
+  const all = [...direct, ...deferred];
+  const session = {
+    getCallableToolNames: () => direct.map(t => t.name),
+    getAllTools: () => [
+      ...direct.map(t => ({ ...t, exposure: 'direct' })),
+      ...deferred.map(t => ({ ...t, exposure: 'search' })),
+      { ...tool('secret_hidden'), exposure: 'hidden' },
+    ],
+    getToolDefinition: name => all.find(t => t.name === name),
+  };
+  assert.deepEqual(listDirectSessionMcpTools(session).map(t => t.name), ['reply', 'session_create', TOOL_SEARCH_TOOL_NAME]);
+  const calls = [];
+  const mcp = createSessionMcpTools({
+    listTools: () => listSessionMcpTools(session),
+    listDirectTools: () => listDirectSessionMcpTools(session),
+    alwaysLoad: ['reply', 'session_create', TOOL_SEARCH_TOOL_NAME],
+    deferredInvoker: true,
+    executeTool: async (name, args, options) => {
+      calls.push({ name, args, options });
+      if (name === TOOL_SEARCH_TOOL_NAME) {
+        return { content: [{ type: 'text', text: 'Activated session_delete' }], details: { activated: ['session_delete'] } };
+      }
+      return { content: [{ type: 'text', text: `ran:${name}:${args.value ?? ''}` }] };
+    },
+  });
+  const listedNames = mcp.list().map(t => t.name);
+  assert.deepEqual(listedNames, ['reply', 'session_create', TOOL_SEARCH_TOOL_NAME, 'call_tool']);
+  assert.match(mcp.list().find(t => t.name === TOOL_SEARCH_TOOL_NAME).description, /call_tool/);
+
+  const searchRes = await mcp.call(TOOL_SEARCH_TOOL_NAME, { query: 'session_delete' });
+  const payload = JSON.parse(searchRes.content[0].text);
+  assert.match(payload.instructions, /call_tool/);
+  assert.deepEqual(payload.tools.map(t => t.name), ['session_delete']);
+
+  const ok = await mcp.call('call_tool', { name: 'session_delete', arguments: { value: 'abc' } });
+  assert.equal(ok.isError, undefined);
+  assert.equal(ok.content[0].text, 'ran:session_delete:abc');
+  assert.equal(calls.at(-1).name, 'session_delete');
+  assert.equal(calls.at(-1).options.activateInactiveTool, true);
+
+  const deniedHidden = await mcp.call('call_tool', { name: 'secret_hidden', arguments: {} });
+  assert.equal(deniedHidden.isError, true);
+  const deniedSelf = await mcp.call('call_tool', { name: 'call_tool', arguments: {} });
+  assert.equal(deniedSelf.isError, true);
 });
