@@ -39,7 +39,7 @@ function CompanionRow(props: { readonly companion: CompanionEntry; readonly acti
       onPress={props.onOpen}
       className="flex-row items-center gap-3.5 px-5 py-3 active:bg-grouped-card"
     >
-      <CompanionAvatar art={companion.art} title={companion.macTitle === null ? "?" : companion.title} size={56} />
+      <CompanionAvatar companionId={companion.id} art={companion.art} title={companion.macTitle === null ? "?" : companion.title} size={56} />
       <View className="min-w-0 flex-1">
         <View className="flex-row items-baseline justify-between gap-2">
           <Text numberOfLines={1} className="flex-shrink font-t3-bold text-[17px] text-foreground">
