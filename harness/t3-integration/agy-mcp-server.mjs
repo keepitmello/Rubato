@@ -2,7 +2,8 @@
 // Standalone stdio MCP server exposing Rubato's user-facing tools to official `agy`.
 // Zero third-party dependencies so `agy` can launch it with plain Node from any checkout.
 //
-// Tools:
+// By default it serves the lead's whole Rubato tool registry (agy-native-tools.mjs) with only
+// `tool_search` always loaded. `--legacy-four-tools` serves just the fixed list below:
 //   - memory_search : search Rubato project/user memory via `msearch`
 //   - webfetch      : fetch a URL as markdown, text, or HTML
 //   - browser_agent : run a browser/research task through Aside (`aside exec`)
