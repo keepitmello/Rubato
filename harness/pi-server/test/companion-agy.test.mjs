@@ -355,3 +355,58 @@ test('agent_thought_chunk emits thinking blocks and writes/cleans live progress 
   assert.ok(observedLive?.entries?.[0]?.message?.content?.some(b => b.type === 'toolCall' && b.name === 'msearch'));
   await assert.rejects(readFile(`${sessionFile}.live.json`, 'utf8'), { code: 'ENOENT' });
 });
+
+test('session/request_permission allows rubato_session MCP tools identified by title and cancels native AGY tools', async t => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-agy-perm-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const peer = path.join(cwd, 'peer.mjs');
+  const resultsFile = path.join(cwd, 'perms.json');
+  await writeFile(peer, `
+import { createInterface } from 'node:readline';
+import { writeFileSync } from 'node:fs';
+const out = data => console.log(JSON.stringify(data));
+const results = [];
+let promptId;
+for await (const l of createInterface({ input: process.stdin })) {
+  const msg = JSON.parse(l);
+  if (msg.method === 'initialize') out({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } });
+  else if (msg.method === 'session/new') out({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'perm', configOptions: [
+    { category: 'model', id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }] },
+  ] } });
+  else if (msg.method === 'session/prompt') {
+    promptId = msg.id;
+    out({ jsonrpc: '2.0', id: 101, method: 'session/request_permission', params: {
+      sessionId: 'perm',
+      toolCall: { toolCallId: 'tc-1', title: 'mcp_rubato_session_edit', kind: 'edit' },
+      options: [{ optionId: 'opt-allow', kind: 'allow_once' }, { optionId: 'opt-reject', kind: 'reject_once' }],
+    } });
+    out({ jsonrpc: '2.0', id: 102, method: 'session/request_permission', params: {
+      sessionId: 'perm',
+      toolCall: { toolCallId: 'tc-2', title: 'write_to_file', kind: 'edit' },
+      options: [{ optionId: 'opt-allow', kind: 'allow_once' }],
+    } });
+  } else if (msg.id === 101 || msg.id === 102) {
+    results.push({ id: msg.id, outcome: msg.result?.outcome });
+    if (results.length === 2) {
+      writeFileSync(${JSON.stringify(resultsFile)}, JSON.stringify(results));
+      out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'perm', update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' },
+      } } });
+      out({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'end_turn' } });
+    }
+  }
+}
+`);
+  const { spawn } = await import('node:child_process');
+  const conn = await openCompanionAgy({
+    account: { home: cwd, profile: path.join(cwd, 'profile'), command: '/official/agy', model: 'gemini-4-neon' },
+    cwd, systemPrompt: 'perm', mcp: { name: 'rubato_session' },
+    spawnProcess: (_cmd, _args, opts) => spawn(process.execPath, [peer], opts),
+  });
+  try {
+    await conn.prompt({ prompt: [{ type: 'text', text: 'edit soul.md' }], onUpdate: () => {} });
+  } finally { conn.close(); }
+  const perms = JSON.parse(await readFile(resultsFile, 'utf8'));
+  assert.deepEqual(perms.find(p => p.id === 101)?.outcome, { outcome: 'selected', optionId: 'opt-allow' });
+  assert.deepEqual(perms.find(p => p.id === 102)?.outcome, { outcome: 'cancelled' });
+});
