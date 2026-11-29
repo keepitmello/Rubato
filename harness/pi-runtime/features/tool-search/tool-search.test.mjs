@@ -6,10 +6,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after } from "node:test";
 
 import { mcpFeature } from "../mcp/feature.mjs";
+import { createSessionMcpTools, listSessionMcpTools } from "../provider-execution/session-mcp.mjs";
 import { toolExecutionFeature } from "../tool-execution/index.mjs";
 import { resolvePiRuntime } from "../../resolve-runtime.mjs";
 import { stagePiRuntime } from "../../stage-runtime.mjs";
 import { toolSearchFeature } from "./feature.mjs";
+import { TOOL_SEARCH_TOOL_NAME } from "./tool.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
 const runtimeRoot = resolve(featureDir, "../..");
@@ -81,7 +83,10 @@ test("actual staged Pi discovers inactive MCP tools, invokes one in the same tur
   await loader.reload();
   const sessionManager = sdk.SessionManager.inMemory(cwd);
   const { session } = await sdk.createAgentSession({ cwd, agentDir, resourceLoader: loader, sessionManager });
-  t.after(() => session.dispose());
+  t.after(async () => {
+    try { await session.extensionRunner.emit({ type: "session_shutdown", reason: "exit" }); }
+    finally { session.dispose(); }
+  });
   const errors = [];
   await session.bindExtensions({ onError: (error) => errors.push(error) });
 
@@ -98,6 +103,27 @@ test("actual staged Pi discovers inactive MCP tools, invokes one in the same tur
   assert.ok(!session.getActiveToolNames().includes(echoName));
   assert.equal(session.getAllTools().find(({ name }) => name === echoName)?.allowLazyActivation, true);
   assert.equal(searchService.getCatalog().filter(({ name }) => name === echoName).length, 1);
+
+  // The external AGY model receives schemas in the search result: activation in
+  // this session alone cannot change the external model's callable tool prefix.
+  const external = createSessionMcpTools({
+    listTools: () => listSessionMcpTools(session),
+    executeTool: (name, args, options) => session.executeTool(name, args, options),
+    alwaysLoad: [TOOL_SEARCH_TOOL_NAME],
+  });
+  const externalBefore = external.list();
+  const discovery = JSON.parse((await external.call(TOOL_SEARCH_TOOL_NAME, {
+    query: "echo value", source: "mcp",
+  })).content[0].text);
+  const echoDefinition = discovery.tools.find(({ name }) => name === echoName);
+  assert.deepEqual(echoDefinition.inputSchema, session.getAllTools().find(({ name }) => name === echoName).parameters);
+  assert.deepEqual(external.list(), externalBefore, "search does not expand the external tool prefix");
+  assert.equal((await external.call(echoDefinition.name, { value: "external-search" })).content[0].text,
+    "echo:external-search");
+  // A known tool is callable without a second search, including after local activation was cleared.
+  session.setActiveToolsByName([TOOL_SEARCH_TOOL_NAME]);
+  assert.equal((await external.call(echoName, { value: "external-known" })).content[0].text, "echo:external-known");
+  session.setActiveToolsByName([TOOL_SEARCH_TOOL_NAME]);
 
   const search = await session.executeTool("tool_search", { query: "echo value", source: "mcp" });
   assert.deepEqual(search.details.activated, [echoName]);
