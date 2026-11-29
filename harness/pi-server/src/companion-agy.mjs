@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -49,6 +49,7 @@ function connect(child, { onUpdate, isActive }) {
   const pending = new Map();
   let closed;
   let sessionId;
+  let usage;
   const send = data => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...data })}\n`);
   const stop = error => {
     closed ??= error;
@@ -63,8 +64,13 @@ function connect(child, { onUpdate, isActive }) {
   lines.on('line', line => {
     try {
       const msg = JSON.parse(line);
-      if (msg.method === 'session/update' && msg.params?.sessionId === sessionId && isActive()) onUpdate(msg.params.update);
-      else if (msg.method && Object.hasOwn(msg, 'id')) {
+      if (msg.method === 'session/update' && msg.params?.sessionId === sessionId) {
+        const update = msg.params.update;
+        if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used)) {
+          usage = { used: update.used, ...(Number.isFinite(update.size) ? { size: update.size } : {}) };
+        }
+        if (isActive()) onUpdate(update);
+      } else if (msg.method && Object.hasOwn(msg, 'id')) {
         // Unknown/native AGY tools are never authorized by Rubato's companion runtime.
         if (msg.method === 'session/request_permission') {
           const call = msg.params?.toolCall;
@@ -85,6 +91,7 @@ function connect(child, { onUpdate, isActive }) {
   });
   return {
     get closed() { return Boolean(closed); },
+    get usage() { return usage; },
     bind(id) { sessionId = id; },
     async request(method, params, timeoutMs = 30_000) {
       if (closed) throw closed;
@@ -164,10 +171,13 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
     signal?.throwIfAborted();
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => envKeys.has(key.toUpperCase())));
     env.HOME = account.home;
-    if (account.isolated) env.AGY_ACP_FORCE_FILE_STORAGE = '1';
-    if (scheduled && account.isolated) env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
-    const profileArgs = !scheduled ? ['--gemini-dir', account.profile] :
-      account.isolated ? ['--gemini-dir', account.profile, '--app-data-dir', 'antigravity-acp'] : [];
+    if (account.isolated) {
+      env.AGY_ACP_FORCE_FILE_STORAGE = '1';
+      env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
+    }
+    const profileArgs = account.isolated
+      ? ['--gemini-dir', account.profile, '--app-data-dir', 'antigravity-acp']
+      : !scheduled ? ['--gemini-dir', account.profile] : [];
     const args = ['acp', '--sandbox', ...profileArgs, '--agent', name];
     connection = connect(spawnProcess(account.command, args, { env, cwd, stdio: 'pipe' }), {
       isActive: () => Boolean(active) && !active.signal?.aborted,
@@ -215,6 +225,7 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
     return {
       sessionId,
       get closed() { return connection.closed; },
+      get usage() { return connection.usage; },
       close: () => connection.close(),
       async prompt({ prompt, signal, onUpdate }) {
         if (active) throw new Error('Antigravity already has an active companion turn');
@@ -311,7 +322,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
       // Local transport marker; authentication happens in the selected official CLI profile.
       apiKey: 'rubato-local-acp',
       models: [{ id: scheduled ? `${scheduled.instanceId}/${scheduled.model}` : account.model, name: account.model, input: ['text', 'image'], reasoning: false,
-        contextWindow: 128_000, maxTokens: 8192, cost }],
+        contextWindow: 1_048_576, maxTokens: 8192, cost }],
       streamSimple(model, context, options = {}) {
         const stream = createAssistantMessageEventStream();
         const output = { role: 'assistant', provider, api, model: model.id, content: [], timestamp: Date.now(),
@@ -333,13 +344,14 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
           if (sessionManager && options.providerExecLineageId && options.providerExecLineageId() !== owner)
             throw new Error('The Antigravity provider belongs to another Rubato conversation');
           const branch = sessionManager?.getBranch();
-          // Explicit edits or an intervening model switch change the native
-          // conversation. Compaction alone does not: AGY keeps its own history.
+          // Explicit edits, a new window (new_context), or an intervening model switch
+          // change the native conversation. Routine local compaction alone does not.
           const edit = branch?.findLast(entry => entry.type === 'context_edit')?.id;
+          const windowBoundary = branch?.findLast(entry => entry.type === 'compaction' && entry.details?.source === 'new-window')?.id;
           // Runtime startup re-registers its model. Only a person's explicit
           // selection is a conversation change, not that registration event.
           const choice = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_MODEL_ENTRY)?.id;
-          const key = digest([owner, selected, scheduled, options.providerExecCwd, systemPrompt, edit, choice]);
+          const key = digest([owner, selected, scheduled, options.providerExecCwd, systemPrompt, edit, windowBoundary, choice]);
           const checkpoint = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_AGY_SESSION_ENTRY);
           let state = sessionManager ? checkpoint?.data : saved;
           if (state && sessionManager) {
@@ -365,12 +377,52 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
           }
           if (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed) closeConnection();
           const prompt = transcriptPrompt(context.messages, state?.submitted ? newUserCount : undefined);
-          await options.onPayload?.({ model: model.id, transport: 'acp' }, model);
+          const payload = (await options.onPayload?.({ model: model.id, transport: 'acp' }, model)) ?? {};
+          const liveFile = typeof sessionManager?.getSessionFile === 'function' && sessionManager.getSessionFile()
+            ? `${sessionManager.getSessionFile()}.live.json`
+            : null;
+          const liveToolResults = [];
+          let liveTimer;
+          let liveWrite = Promise.resolve();
+          const flushLive = (immediate = false) => {
+            if (!liveFile) return;
+            const writeNow = () => {
+              const snapshot = {
+                updatedAt: Date.now(),
+                entries: [
+                  { type: 'message', timestamp: output.timestamp, message: { role: 'assistant', timestamp: output.timestamp, content: output.content } },
+                  ...liveToolResults,
+                ],
+              };
+              const tmp = `${liveFile}.${randomUUID()}.tmp`;
+              liveWrite = liveWrite.then(() =>
+                writeFile(tmp, JSON.stringify(snapshot), { mode: 0o600 })
+                  .then(() => rename(tmp, liveFile))
+                  .catch(() => unlink(tmp).catch(() => {})),
+              );
+            };
+            if (immediate) {
+              clearTimeout(liveTimer);
+              liveTimer = undefined;
+              writeNow();
+            } else if (!liveTimer) {
+              liveTimer = setTimeout(() => { liveTimer = undefined; writeNow(); }, 350);
+              liveTimer.unref?.();
+            }
+          };
+          const clearLive = async () => {
+            clearTimeout(liveTimer);
+            liveTimer = undefined;
+            if (!liveFile) return;
+            await liveWrite;
+            await unlink(liveFile).catch(() => {});
+          };
           const executeTool = async (toolName, args, toolOptions) => {
             const toolCallId = `agy-${randomUUID()}`;
             const call = { type: 'toolCall', id: toolCallId, name: toolName, arguments: args };
             markResolved(call);
             output.content.push(call);
+            flushLive(true);
             await options.onProviderToolExecutionStart?.({ type: 'tool_execution_start', toolCallId, toolName, args });
             let result;
             try {
@@ -381,8 +433,11 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
               return result;
             } finally {
               const isError = result?.isError === true;
-              await options.onToolResult?.({ role: 'toolResult', toolCallId, toolName, content: result.content,
-                details: result.details, isError, timestamp: Date.now() });
+              const toolResult = { role: 'toolResult', toolCallId, toolName, content: result.content,
+                details: result.details, isError, timestamp: Date.now() };
+              liveToolResults.push({ type: 'message', timestamp: toolResult.timestamp, message: toolResult });
+              flushLive(true);
+              await options.onToolResult?.(toolResult);
               await options.onProviderToolExecutionEnd?.({ type: 'tool_execution_end', toolCallId, toolName, result, isError });
             }
           };
@@ -404,7 +459,20 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
               { name: 'RUBATO_SESSION_MCP_BEARER', value: endpoint.headers[0].value }] };
           try {
             stream.push({ type: 'start', partial: output });
-            let index;
+            let textIndex;
+            let thinkingIndex;
+            const closeText = () => {
+              if (textIndex !== undefined) {
+                stream.push({ type: 'text_end', contentIndex: textIndex, content: output.content[textIndex].text, partial: output });
+                textIndex = undefined;
+              }
+            };
+            const closeThinking = () => {
+              if (thinkingIndex !== undefined) {
+                stream.push({ type: 'thinking_end', contentIndex: thinkingIndex, content: output.content[thinkingIndex].thinking, partial: output });
+                thinkingIndex = undefined;
+              }
+            };
             if (!connection) {
               connection = await open({ account: selected, scheduled, cwd: options.providerExecCwd, systemPrompt,
                 mcp, signal, sessionId: state?.sessionId });
@@ -415,17 +483,49 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
             // cause this same input to be submitted again on reconnect.
             save({ ...state, submitted: input, phase: 'pending' });
             currentTurn = { executeTool, signal };
+            if (payload?.rubatoAgyCompact) {
+              const keep = typeof payload.rubatoAgyCompact.keep === 'string' ? payload.rubatoAgyCompact.keep.trim() : '';
+              await connection.prompt({
+                prompt: [{ type: 'text', text: keep ? `/compact ${keep}` : '/compact' }],
+                signal,
+                onUpdate: () => {},
+              });
+              output.content.push({
+                type: 'providerNative',
+                subtype: 'compaction',
+                raw: { type: 'compaction', content: keep || 'Antigravity native compaction' },
+              });
+            }
             await connection.prompt({ prompt, signal, onUpdate(update) {
-              if (update.sessionUpdate !== 'agent_message_chunk' || update.content?.type !== 'text') return;
-              if (index === undefined) {
-                index = output.content.length;
-                output.content.push({ type: 'text', text: '' });
-                stream.push({ type: 'text_start', contentIndex: index, partial: output });
+              if (update.content?.type !== 'text') return;
+              if (update.sessionUpdate === 'agent_thought_chunk') {
+                closeText();
+                if (thinkingIndex === undefined) {
+                  thinkingIndex = output.content.length;
+                  output.content.push({ type: 'thinking', thinking: '' });
+                  stream.push({ type: 'thinking_start', contentIndex: thinkingIndex, partial: output });
+                }
+                output.content[thinkingIndex].thinking += update.content.text;
+                stream.push({ type: 'thinking_delta', contentIndex: thinkingIndex, delta: update.content.text, partial: output });
+                flushLive(false);
+                return;
               }
-              output.content[index].text += update.content.text;
-              stream.push({ type: 'text_delta', contentIndex: index, delta: update.content.text, partial: output });
+              if (update.sessionUpdate !== 'agent_message_chunk') return;
+              closeThinking();
+              if (textIndex === undefined) {
+                textIndex = output.content.length;
+                output.content.push({ type: 'text', text: '' });
+                stream.push({ type: 'text_start', contentIndex: textIndex, partial: output });
+              }
+              output.content[textIndex].text += update.content.text;
+              stream.push({ type: 'text_delta', contentIndex: textIndex, delta: update.content.text, partial: output });
             } });
-            if (index !== undefined) stream.push({ type: 'text_end', contentIndex: index, content: output.content[index].text, partial: output });
+            closeThinking();
+            closeText();
+            if (Number.isFinite(connection.usage?.used)) {
+              const used = connection.usage.used;
+              output.usage = { ...cost, input: used, totalTokens: used, cost: { ...cost, total: 0 } };
+            }
             if (!output.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()))) {
               throw new Error('Antigravity ended the turn without a response or a Rubato tool call.');
             }
@@ -433,7 +533,10 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
           } catch (error) {
             closeConnection();
             throw error;
-          } finally { currentTurn = undefined; }
+          } finally {
+            currentTurn = undefined;
+            await clearLive();
+          }
           finishTurn();
           stream.push({ type: 'done', reason: 'stop', message: output });
           stream.end(output);

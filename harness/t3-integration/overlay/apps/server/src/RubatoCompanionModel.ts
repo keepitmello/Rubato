@@ -43,8 +43,21 @@ export const rubatoCompanionModelRouteLayer = Layer.unwrap(Effect.gen(function* 
     const bridge = nativeBridge ?? (yield* rubatoBridge());
     if (bridge === null) return yield* refused("unavailable", "The Rubato provider is not running.");
     // The engine first: it refuses any conversation that is not a companion's, and then the thread keeps its pick.
+    const effortOption = modelSelection.options?.find(
+      (option) =>
+        (option.id === "thought_level" || option.id === "reasoningEffort") &&
+        typeof option.value === "string",
+    );
+    const agyEffort = typeof effortOption?.value === "string" ? effortOption.value.trim() : "";
+    const targetModel =
+      nativeBridge === null &&
+      agyEffort &&
+      /^(low|medium|high|xhigh|max)$/.test(agyEffort) &&
+      !/-(low|medium|high|xhigh|max)$/.test(modelSelection.model)
+        ? `${modelSelection.model}-${agyEffort}`
+        : modelSelection.model;
     yield* Effect.tryPromise({
-      try: () => bridge.setCompanionModel({ threadId, sessionId: session.sessionId, model: modelSelection.model,
+      try: () => bridge.setCompanionModel({ threadId, sessionId: session.sessionId, model: targetModel,
         instanceId: modelSelection.instanceId }),
       catch: (cause) => refused("engine-refused", describe(cause)),
     });

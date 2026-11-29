@@ -4,6 +4,7 @@
 // and each companion's thread lookup had all answered. The kept copy opens both at once; the Mac's
 // answer replaces it when it comes (companionsStore.ts). No native module here, so tests read it.
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { CompanionModelSelection } from "@t3tools/shared/rubatoCompanionModelChoice";
 
 import type { CallableCompanion } from "./callStore";
 import { decodeOnboarding, type Onboarding } from "./onboardingModel";
@@ -37,6 +38,8 @@ export interface CompanionEntry {
   /** Whether it takes voice calls, and how much it thinks on one. */
   readonly calls: boolean;
   readonly callEffort: CallEffort;
+  /** The active model selection persisted on the companion's session, when set. */
+  readonly activeModelSelection?: CompanionModelSelection | null;
 }
 
 export const COMPANIONS_CACHE_KEY = "rubato.companions.v1";

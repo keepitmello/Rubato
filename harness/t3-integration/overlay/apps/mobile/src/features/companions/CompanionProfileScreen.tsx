@@ -68,7 +68,7 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
     providers: config.providers,
     instances: config.settings.providerInstances,
     owner: thread.modelSelection.instanceId,
-    applied: applied?.threadId === ref.threadId ? applied.selection : null,
+    applied: applied?.threadId === ref.threadId ? applied.selection : (companion?.activeModelSelection ?? null),
     busy: switching,
     labels: { menu: copy.changeModel, rubato: copy.modelRubato, gemini: account => withName(copy.modelGemini, account), defaultModel: copy.modelDefault },
     onPick: selection => void selectModel(selection),
