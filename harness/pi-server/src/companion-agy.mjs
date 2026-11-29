@@ -74,8 +74,9 @@ function connect(child, { onUpdate, isActive }) {
         // Unknown/native AGY tools are never authorized by Rubato's companion runtime.
         if (msg.method === 'session/request_permission') {
           const call = msg.params?.toolCall;
+          const rawServer = call?.rawInput?.ServerName ?? call?.rawInput?.serverName ?? call?.rawInput?.server_name;
           const isRubatoMcp = Boolean(
-            call?.rawInput?.ServerName === 'rubato_session' ||
+            rawServer === 'rubato_session' ||
             call?._meta?.mcp?.serverName === 'rubato_session' ||
             call?._meta?.serverName === 'rubato_session' ||
             [call?.name, call?.title].some(label =>
@@ -88,6 +89,9 @@ function connect(child, { onUpdate, isActive }) {
             const kind = o.optionKind ?? o.kind;
             return kind === 'allow_once' || kind === 'allow_always';
           });
+          if (!option) {
+            console.error(`companion-agy: denied permission for toolCall name=${JSON.stringify(call?.name ?? null)} title=${JSON.stringify(call?.title ?? null)} server=${JSON.stringify(rawServer ?? null)}`);
+          }
           send({ id: msg.id, result: { outcome: option ? { outcome: 'selected', optionId: option.optionId }
             : { outcome: 'cancelled' } } });
         } else send({ id: msg.id, error: { code: -32601, message: 'Client method not provided' } });
@@ -462,7 +466,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
               turn.signal.throwIfAborted();
               return turn.executeTool(name, args, { ...toolOptions,
                 signal: toolOptions?.signal ? AbortSignal.any([turn.signal, toolOptions.signal]) : turn.signal });
-            }, alwaysLoad: scheduled ? ['tool_search'] : ['reply', 'tool_search'] });
+            }, alwaysLoad: scheduled
+              ? ['tool_search']
+              : ['reply', 'tool_search', 'read', 'edit', 'write', 'bash', 'session_create', 'session_send', 'session_list', 'companion_commit', 'companion_settings'] });
           const mcp = { name: 'rubato_session', command: process.execPath,
             args: [fileURLToPath(new URL('./agy-stdio-proxy.mjs', import.meta.url))],
             env: [{ name: 'RUBATO_SESSION_MCP_URL', value: endpoint.url },
