@@ -64,12 +64,14 @@ async function forCommand() {
     const proxy = spawn(mcp.command, mcp.args, { env: Object.fromEntries(mcp.env.map(e => [e.name, e.value])) });
     proxy.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\\n' +
       JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call',
-        params: { name: 'reply', arguments: { text: 'Observed ' + model } } }) + '\\n');
+        params: { name: 'reply', arguments: { text: 'Observed ' + model } } }) + '\\n' +
+      JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call',
+        params: { name: 'tool_search', arguments: { query: 'inbox_list user_schedule image_create' } } }) + '\\n');
     let answer = '';
     for await (const chunk of proxy.stdout) answer += chunk;
-    const [inventory, reply] = answer.trim().split('\\n').filter(Boolean).map(JSON.parse);
+    const [inventory, reply, discovered] = answer.trim().split('\\n').filter(Boolean).map(JSON.parse);
     appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ model, text: params.prompt.map(part => part.text).filter(Boolean).join('\\n'),
-      tools: inventory?.result?.tools?.map(tool => tool.name), reply: reply?.result }) + '\\n');
+      tools: inventory?.result?.tools?.map(tool => tool.name), reply: reply?.result, discovered: discovered?.result }) + '\\n');
     result = { stopReason: 'end_turn' };
   }
   out({ jsonrpc: '2.0', id, result });
@@ -107,8 +109,12 @@ async function forCommand() {
     let observed = await waitForTurn(1);
     assert.match(observed.text, /First message in the room\./);
     assert.equal(observed.model, HYDROGEN);
-    for (const name of ['reply', 'companion_settings', 'inbox_list', 'user_schedule', 'image_create']) {
+    for (const name of ['reply', 'companion_settings', 'tool_search', 'call_tool']) {
       assert.ok(observed.tools.includes(name), `Missing native companion tool: ${name}`);
+    }
+    const discovered = JSON.parse(observed.discovered.content[0].text).tools;
+    for (const name of ['inbox_list', 'user_schedule', 'image_create']) {
+      assert.ok(discovered.some(tool => tool.name === name), `Missing deferred companion tool: ${name}`);
     }
     assert.equal(observed.reply?.isError, undefined, JSON.stringify(observed.reply));
     assert.match(observed.reply?.content?.[0]?.text ?? '', /sent to the user/i);
