@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events"
+import assert from "node:assert/strict"
 import type { ChildProcess } from "node:child_process"
 import { describe, expect, test } from "bun:test"
 
@@ -36,6 +37,7 @@ describe("createRpcChildHandle turn facts", () => {
       }
     })
 
+    assert.ok(handle.readTurnFacts, "RPC handles expose turn facts")
     await expect(handle.readTurnFacts()).resolves.toEqual({
       streaming: false,
       lastAssistantText: "Report two.",
@@ -53,6 +55,7 @@ describe("createRpcChildHandle turn facts", () => {
           ? { type: "response", command: "extension_request", success: false, error: "Unknown command" }
           : new Error("closed"),
     )
+    assert.ok(handle.readTurnFacts, "RPC handles expose turn facts")
     await expect(handle.readTurnFacts()).resolves.toEqual({ streaming: true })
     await handle.dispose()
   })
