@@ -121,6 +121,8 @@ test('a span names the conversations the companion started or forked and the rec
 test('a launch result names its conversation even when the JSON is cut short', () => {
   assert.deepEqual(launchResult('Created "a (b)" (S9) in /w; it is running.\n{"sessionId": "S9", "ti'), { sessionId: 'S9', title: 'a (b)', model: null });
   assert.equal(launchResult('something else'), null);
+  assert.equal(launchResult('Created "a" (S9) in /w; it is running.\n{"sessionId":"S9","thinking":"medium"}').effort, 'medium');
+  assert.equal(launchResult('Created "a" (S9) in /w; it is running. It runs on gemini-4-neon at high effort.').effort, 'high');
   assert.equal(commitResult('Nothing changed; nothing committed.'), null);
 });
 

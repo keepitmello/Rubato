@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { formatModelSlugName } from "@t3tools/shared/model";
 import { useGT } from "gt-react-native";
 import { useMemo, useRef } from "react";
 import type { ReactElement } from "react";
@@ -19,6 +18,8 @@ import { useThreadListActions } from "../home/useThreadListActions";
 import { resolveThreadListV2Status } from "../threads/threadListV2";
 import { roomLeadEndStatus, roomWorkThreads } from "./roomLeadsModel";
 import { BUBBLE_PADDING_X, BUBBLE_RADIUS, ROOM_SIDE } from "./roomLayout";
+import type { RoomLaunch } from "./roomModel";
+import { sessionSelectionLabel } from "./sessionModelLabel";
 
 function priority(thread: EnvironmentThreadShell): number {
   const status = resolveThreadListV2Status(thread);
@@ -32,6 +33,7 @@ function isUnderWay(thread: EnvironmentThreadShell) {
 
 export function RoomWorkList(props: {
   environmentId: EnvironmentId; sessions: ReadonlySet<string>;
+  launches?: readonly RoomLaunch[];
   header: ReactElement; onOpen: (threadId: string) => void;
 }) {
   const gt = useGT();
@@ -42,6 +44,8 @@ export function RoomWorkList(props: {
   const rows = useMemo(() => roomWorkThreads(shells, props.environmentId, props.sessions, (thread) => isUnderWay(thread) ? Math.min(1, priority(thread)) : 2),
     [shells, props.environmentId, props.sessions]);
   const openedSwipe = useRef<SwipeableMethods | null>(null);
+  const launchEffort = useMemo(() => new Map(props.launches?.flatMap(({ sessionId, effort, error }) =>
+    sessionId && effort && !error ? [[sessionId, effort] as const] : [])), [props.launches]);
 
   return (
       <GestureHandlerRootView className="flex-1 bg-screen" collapsable={false}>
@@ -72,6 +76,7 @@ export function RoomWorkList(props: {
             </Text> : null}
             <WorkRow
               thread={item}
+              model={sessionSelectionLabel(item.modelSelection, launchEffort.get(item.id.slice(item.id.lastIndexOf(":") + 1)))}
               first={first} last={last}
               onSwipeOpen={(swipe) => {
                 if (openedSwipe.current !== swipe) openedSwipe.current?.close();
@@ -90,6 +95,7 @@ export function RoomWorkList(props: {
 
 function WorkRow(props: {
   readonly thread: EnvironmentThreadShell;
+  readonly model: string;
   readonly first: boolean;
   readonly last: boolean;
   readonly onOpen: () => void;
@@ -141,7 +147,7 @@ function WorkRow(props: {
           </View>
           <View className="flex-1 gap-0.5">
             <Text numberOfLines={2} className="font-semibold text-foreground">{thread.title}</Text>
-            <Text numberOfLines={1} className="text-xs text-foreground-muted">{formatModelSlugName(thread.modelSelection.model)}</Text>
+            <Text numberOfLines={1} className="text-xs text-foreground-muted">{props.model}</Text>
             <Text className="text-sm" style={{ color: ink }}>{label}</Text>
           </View>
           <SymbolView name="chevron.right" size={12} tintColorClassName="text-foreground-muted" />

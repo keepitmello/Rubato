@@ -13,6 +13,7 @@ import { phoneLocale } from "./copy";
 import { useRoomLaunches } from "./roomLaunches";
 import { agentInProgress, agentReport, useSessionActivity, type SessionAgent } from "./sessionActivity";
 import { openActivityConversation, type SessionActivityParams } from "./sessionActivityNavigation";
+import { sessionModelLabel } from "./sessionModelLabel";
 
 const l = (ko: string, en: string) => phoneLocale().startsWith("ko") ? ko : en;
 const stateText: Record<SessionAgent["status"], readonly [string, string]> = {
@@ -45,8 +46,9 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
 
 function CompanionWork({ params }: { params: SessionActivityParams & { companionId: string } }) {
   const navigation = useNavigation();
-  const { ids } = useRoomLaunches(params.environmentId as EnvironmentId, params.companionId, params.threadId, true, true, undefined, true);
+  const { ids, launches } = useRoomLaunches(params.environmentId as EnvironmentId, params.companionId, params.threadId, true, true, undefined, true);
   return <RoomWorkList environmentId={params.environmentId as EnvironmentId} sessions={ids}
+    launches={launches}
     header={<ContextSummary {...params} />}
     onOpen={(threadId) => {
       const detail = { name: "Thread" as const, params: { environmentId: params.environmentId, threadId } };
@@ -74,7 +76,7 @@ function AgentWork({ params }: { params: SessionActivityParams }) {
         <Text accessibilityRole="header" className="mb-1 text-sm font-semibold text-foreground-muted">{title}</Text>
         {agents.map((agent) => {
           const name = agent.label || agent.title || agent.memberName || l("에이전트", "Agent");
-          const model = agent.modelLabel || [agent.model, agent.effort].filter(Boolean).join(" · ");
+          const model = sessionModelLabel(agent.model || agent.modelLabel, agent.effort);
           const report = agentReport(agent);
           return <Pressable key={agent.taskId} accessibilityRole="button"
             onPress={() => navigation.dispatch(openActivityConversation({
