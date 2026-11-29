@@ -210,8 +210,10 @@ test('an update and a restart do not run at once', async (t) => {
 test('a timed-out updater is terminated and releases its lock', async (t) => {
   const h = await fixture(t);
   const pidFile = path.join(h.root, 'updater.pid');
-  const result = await runUpdate({ ...h.options, updateTimeoutMs: 200,
-    args: ['-e', `require('node:fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid)); setInterval(()=>{},1000);`] });
+  // Exercise process-group termination, not whether another Node VM starts
+  // before this short deadline while the rest of the suite loads the machine.
+  const result = await runUpdate({ ...h.options, command: '/bin/sh', updateTimeoutMs: 200,
+    args: ['-c', `printf '%s' "$$" > ${JSON.stringify(pidFile)}; while :; do sleep 1; done`] });
   assert.equal(result.status, 'failed');
   assert.match(result.message, /took too long/);
   const pid = Number(await readFile(pidFile, 'utf8'));
@@ -473,11 +475,11 @@ test('menu check: a prompt already on screen answers it; closing it does not re-
 });
 
 // An updater script that reopens an "app" running `appCode` with the job's environment.
-async function launcherScript(h, appCode) {
+async function launcherScript(h, appCode, { waitForLaunching = false } = {}) {
   const script = path.join(h.root, `launch-${randomUUID()}.mjs`);
   await writeFile(script, `
     import {spawn} from 'node:child_process';
-    import {writeFileSync} from 'node:fs';
+    import {existsSync,writeFileSync} from 'node:fs';
     const app=spawn(process.execPath,['-e',${JSON.stringify(`
       const fs=require('node:fs'),path=require('node:path');
       const token=process.env.RUBATO_GUI_UPDATE_TOKEN;
@@ -486,6 +488,14 @@ async function launcherScript(h, appCode) {
     `)}],{detached:true,stdio:'ignore',env:process.env});
     writeFileSync(${JSON.stringify(path.join(h.root, 'app.pid'))},String(app.pid));
     app.unref();
+    ${waitForLaunching ? `
+    // Establish the startup state this test measures before the updater exits.
+    const launching=${JSON.stringify(path.join(h.directory, `launching-${h.options.token}.json`))};
+    const by=Date.now()+10000;
+    while(!existsSync(launching)){
+      if(app.exitCode!==null || Date.now()>=by) throw new Error('Fixture app never announced startup');
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }` : ''}
   `);
   return script;
 }
@@ -497,7 +507,7 @@ test('a reopened app still starting its backend is waited for past the ready lim
     fs.writeFileSync(path.join(dir,'launching-'+token+'.json'),JSON.stringify({token,pid:process.pid}));
     setTimeout(()=>fs.writeFileSync(path.join(dir,'ready-'+token+'.json'),JSON.stringify({token,pid:process.pid})),1500);
     setInterval(()=>{},1000);
-  `);
+  `, { waitForLaunching: true });
   const result = await runUpdate({ ...h.options, kind: 'restart', args: [script], readyTimeoutMs: 300, launchTimeoutMs: 20_000 });
   assert.equal(result.status, 'succeeded');
   assert.equal(await readJson(path.join(h.directory, `launching-${h.options.token}.json`)), null);
@@ -508,7 +518,7 @@ test('a reopened app that quits while starting fails at once, not at the long li
   const script = await launcherScript(h, `
     fs.writeFileSync(path.join(dir,'launching-'+token+'.json'),JSON.stringify({token,pid:process.pid}));
     setTimeout(()=>process.exit(1),300);
-  `);
+  `, { waitForLaunching: true });
   const started = Date.now();
   const result = await runUpdate({ ...h.options, kind: 'restart', args: [script], readyTimeoutMs: 100, launchTimeoutMs: 60_000 });
   assert.equal(result.status, 'failed');
