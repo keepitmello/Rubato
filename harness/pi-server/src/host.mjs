@@ -361,9 +361,18 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
     directory.change(BACKGROUND_CONTEXT, (draft) => { editSessionList(draft.sessions, previous, sessions); draft.revision += 1; });
   };
   // `touchedAt` tells a presentation how long a stored session's prompt cache can still live.
-  const refresh = () => refreshing ??= (async () => { metrics.lists++;
+  const refresh = ({ incremental = false } = {}) => refreshing ??= (async () => {
+    if (incremental) {
+      const polled = await files.poll();
+      if (!polled.changed) return directory.value;
+      metrics.lists++;
+      records = wireDirectory(polled.records.map((item) => ({ ...item, touchedAt: files.touchedAt(item.file) ?? null })));
+      publish(); return directory.value;
+    }
+    metrics.lists++;
     records = wireDirectory((await files.list()).map((item) => ({ ...item, touchedAt: files.touchedAt(item.file) ?? null })));
-    publish(); return directory.value; })()
+    publish(); return directory.value;
+  })()
     .finally(() => { refreshing = undefined; });
   const catalogue = (cwd) => {
     if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw invalid('Catalogue cwd must be absolute');
@@ -562,7 +571,8 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
     async start() {
       await refresh();
       if (pollMs > 0) {
-        this.poller = setInterval(() => { if (!stopped) void withOperation({ op: 'directory scan' }, () => refresh()).catch(onError); }, pollMs);
+        await files.startWatch();
+        this.poller = setInterval(() => { if (!stopped) void withOperation({ op: 'directory scan' }, () => refresh({ incremental: true })).catch(onError); }, pollMs);
         this.poller.unref?.();
       }
     },

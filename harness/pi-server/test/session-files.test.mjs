@@ -185,3 +185,50 @@ test("a conversation's artifacts folder is not searched for conversations; an ol
   const files = (await new SessionFiles(root).list()).map((session) => session.file).sort();
   assert.deepEqual(files, [top.file, other.file].sort(), 'artifacts skipped, the per-cwd folder listed');
 });
+
+test('watched poll skips idle scans, ignores artifacts writes, and incrementally picks up jsonl create/delete', async (t) => {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const root = await mkdtemp(join(tmpdir(), 'rubato-session-watch-'));
+  const store = new SessionFiles(root, { fullScanIntervalMs: 60_000 });
+  t.after(async () => { await store.close(); await rm(root, { recursive: true, force: true }); });
+  const initial = await store.create({ cwd: tmpdir(), title: 'Initial' });
+  const watching = await store.startWatch();
+  if (!watching) return; // platform without recursive fs.watch
+  // Let macOS FSEvents drain the mkdtemp / initial.file creation events from before startWatch.
+  await new Promise((r) => setTimeout(r, 150));
+  await store.list();
+
+  // Idle poll reports unchanged without rescanning.
+  const idle = await store.poll();
+  assert.equal(idle.changed, false);
+  assert.deepEqual(idle.records.map((r) => r.id), [initial.id]);
+
+  // Writing inside an artifacts folder does not mark the store dirty.
+  const artifacts = initial.file.replace(/\.jsonl$/, '-artifacts');
+  await mkdir(artifacts, { recursive: true });
+  await writeFile(join(artifacts, 'output.txt'), 'tool output');
+  await new Promise((r) => setTimeout(r, 150));
+  const afterArtifacts = await store.poll();
+  assert.equal(afterArtifacts.changed, false);
+
+  // Creating a new jsonl externally is picked up via incremental poll.
+  const added = await new SessionFiles(root).create({ cwd: tmpdir(), title: 'Added externally' });
+  let polled;
+  for (let i = 0; i < 20; i++) {
+    polled = await store.poll();
+    if (polled.changed && polled.records.some((r) => r.id === added.id)) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(polled.changed, true);
+  assert.ok(polled.records.some((r) => r.id === added.id), 'new session detected by watched poll');
+
+  // Deleting it is also reflected.
+  await rm(added.file);
+  for (let i = 0; i < 20; i++) {
+    polled = await store.poll();
+    if (polled.changed && !polled.records.some((r) => r.id === added.id)) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(polled.changed, true);
+  assert.deepEqual(polled.records.map((r) => r.id), [initial.id]);
+});

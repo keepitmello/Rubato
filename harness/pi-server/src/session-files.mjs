@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { SCHEDULED_AGY_ENTRY, scheduledAgy } from './scheduled-agy.mjs';
+import { watch } from 'node:fs';
 import { link, mkdir, open, readdir, realpath, rename, rm, stat, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { SessionNotFoundError, SessionAmbiguousError } from '@earendil-works/pi-server';
@@ -184,11 +185,64 @@ export class SessionFiles {
   #saveTimer;
   #saving = Promise.resolve();
   #closed = false;
-  constructor(root, { indexPath, saveIntervalMs = 30000, onError = () => {} } = {}) {
+  #canonicalRoot;
+  #watcher;
+  #watching = false;
+  #dirtyFiles = new Set();
+  #needsFullScan = true;
+  #lastFullScanAt = 0;
+  #fullScanIntervalMs;
+  #rootMtimeNs = null;
+  #rootFiles = new Set();
+  #recordsByFile = new Map();
+  #lastRecords;
+  constructor(root, { indexPath, saveIntervalMs = 30000, fullScanIntervalMs = 60000, onError = () => {} } = {}) {
     if (!path.isAbsolute(root)) throw new TypeError('sessionsDir must be absolute');
     if (indexPath !== undefined && !path.isAbsolute(indexPath)) throw new TypeError('indexPath must be absolute');
     this.root = path.resolve(root);
+    this.#fullScanIntervalMs = fullScanIntervalMs;
     this.#index = indexPath ? { path: indexPath, saveIntervalMs, onError } : undefined;
+  }
+  #stopWatch() {
+    this.#watching = false;
+    if (!this.#watcher) return;
+    try { this.#watcher.close(); } catch { /* closing */ }
+    this.#watcher = undefined;
+  }
+  /**
+   * Watches the sessions root so background polling (`poll()`) only stats files that changed,
+   * rather than re-reading every folder and statting thousands of untouched JSONL files every 2 s.
+   * Falls back to full scans on platforms or filesystems where recursive watch is unavailable.
+   */
+  async startWatch() {
+    if (this.#closed || this.#watcher) return this.#watching;
+    try {
+      await mkdir(this.root, { recursive: true, mode: 0o700 });
+      const canonicalRoot = await realpath(this.root);
+      this.#canonicalRoot = canonicalRoot;
+      const watcher = watch(canonicalRoot, { recursive: true }, (_eventType, filename) => {
+        if (!filename || typeof filename !== 'string') { this.#needsFullScan = true; return; }
+        const first = filename.split(path.sep)[0];
+        if (first && first.endsWith(ARTIFACTS_SUFFIX)) return;
+        if (filename.endsWith('.jsonl')) {
+          const depth = filename.split(path.sep).length;
+          if (depth <= 2) {
+            this.#dirtyFiles.add(path.join(canonicalRoot, filename));
+            if (this.#dirtyFiles.size > 200) this.#needsFullScan = true;
+          }
+          return;
+        }
+        if (filename.endsWith('.tmp')) return;
+        this.#needsFullScan = true;
+      });
+      watcher.on('error', () => { this.#stopWatch(); this.#needsFullScan = true; });
+      watcher.unref?.();
+      this.#watcher = watcher;
+      this.#watching = true;
+    } catch {
+      this.#stopWatch();
+    }
+    return this.#watching;
   }
   #remember(file, entry) { this.#cache.set(file, entry); this.#dirty = true; }
   #forget(file) { this.#progress.delete(file); if (this.#cache.delete(file)) this.#dirty = true; }
@@ -248,12 +302,68 @@ export class SessionFiles {
   /** Saves the index one last time; later scans no longer schedule saves. */
   async close() {
     this.#closed = true;
+    this.#stopWatch();
     await this.flush();
   }
   async list() {
     const records = await (this.#refreshing ??= this.#scan().finally(() => { this.#refreshing = undefined; }));
     // Callers must not mutate cached metadata or a concurrent caller's result.
     return records.map((record) => ({ ...record }));
+  }
+  /**
+   * Background poll used by the host timer. When `startWatch()` is active and no files changed
+   * since the last scan, returns `{ changed: false }` with zero filesystem calls. When specific
+   * `.jsonl` files changed, stats only those files. Falls back to a full scan on structural
+   * changes or after `fullScanIntervalMs`.
+   */
+  async poll() {
+    if (this.#refreshing) {
+      const records = await this.#refreshing;
+      return { changed: true, records: records.map((record) => ({ ...record })) };
+    }
+    const canIncremental = this.#watching && this.#lastRecords !== undefined && !this.#needsFullScan
+      && (Date.now() - this.#lastFullScanAt) < this.#fullScanIntervalMs;
+    if (!canIncremental) {
+      const records = await this.list();
+      return { changed: true, records };
+    }
+    // Single stat on the root dir catches hardlink unlinks / creations even if macOS FSEvents drops them.
+    if (this.#canonicalRoot) {
+      const rootInfo = await stat(this.#canonicalRoot, { bigint: true }).catch(() => undefined);
+      if (!rootInfo) {
+        const records = await this.list();
+        return { changed: true, records };
+      }
+      if (rootInfo.mtimeNs !== this.#rootMtimeNs) {
+        this.#rootMtimeNs = rootInfo.mtimeNs;
+        const entries = await readdir(this.#canonicalRoot, { withFileTypes: true }).catch(() => undefined);
+        if (!entries) {
+          const records = await this.list();
+          return { changed: true, records };
+        }
+        const currentRootFiles = new Set();
+        for (const entry of entries) {
+          if (entry.name.endsWith('.jsonl')) {
+            const full = path.join(this.#canonicalRoot, entry.name);
+            currentRootFiles.add(full);
+            if (!this.#rootFiles.has(full)) this.#dirtyFiles.add(full);
+          }
+        }
+        for (const prev of this.#rootFiles) {
+          if (!currentRootFiles.has(prev)) this.#dirtyFiles.add(prev);
+        }
+        this.#rootFiles = currentRootFiles;
+      }
+    }
+    if (this.#dirtyFiles.size === 0) {
+      return { changed: false, records: this.#lastRecords.map((record) => ({ ...record })) };
+    }
+    let changed = false;
+    const records = await (this.#refreshing ??= this.#incrementalScan().then((res) => {
+      changed = res.changed;
+      return res.records;
+    }).finally(() => { this.#refreshing = undefined; }));
+    return { changed, records: records.map((record) => ({ ...record })) };
   }
   /**
    * When the file was last written, as the latest scan saw it (epoch ms). Pi's listing has
@@ -293,6 +403,32 @@ export class SessionFiles {
       return null; // Same per-file error isolation as Pi discovery; retry next scan.
     }
   }
+  async #incrementalScan() {
+    const dirty = [...this.#dirtyFiles];
+    this.#dirtyFiles.clear();
+    const canonicalRoot = this.#canonicalRoot ?? await realpath(this.root);
+    await (this.#indexLoad ??= this.#loadIndex(canonicalRoot));
+    let changed = false;
+    await mapFiles(dirty, async (file) => {
+      const prevKey = this.#cache.get(file)?.key;
+      const hadRecord = this.#recordsByFile.has(file);
+      const metadata = await this.#read(file, canonicalRoot, undefined, false);
+      if (metadata) {
+        const nextKey = this.#cache.get(metadata.file)?.key;
+        if (!hadRecord || prevKey !== nextKey) changed = true;
+        this.#recordsByFile.set(metadata.file, metadata);
+      } else if (hadRecord) {
+        changed = true;
+        this.#recordsByFile.delete(file);
+        this.#touched.delete(file);
+      }
+    });
+    if (!changed) return { changed: false, records: this.#lastRecords };
+    this.#scheduleSave();
+    const sorted = [...this.#recordsByFile.values()].sort(newestFirst);
+    this.#lastRecords = sorted;
+    return { changed: true, records: sorted };
+  }
   async #scan() {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     const entries = await readdir(this.root, { withFileTypes: true });
@@ -302,16 +438,24 @@ export class SessionFiles {
     const names = new Set(entries.map((entry) => entry.name));
     const artifacts = (name) => name.endsWith(ARTIFACTS_SUFFIX) && names.has(`${name.slice(0, -ARTIFACTS_SUFFIX.length)}.jsonl`);
     const canonicalRoot = await realpath(this.root);
-    // Folders by real path: the root's own, and its subfolders (a Dirent directory is not a link).
-    const folders = [canonicalRoot, ...entries
-      .filter((entry) => entry.isDirectory() && !artifacts(entry.name)).map((entry) => path.join(canonicalRoot, entry.name))];
+    this.#canonicalRoot = canonicalRoot;
+    this.#rootMtimeNs = (await stat(canonicalRoot, { bigint: true }).catch(() => undefined))?.mtimeNs ?? null;
+    const rootGroup = entries.filter((entry) => entry.name.endsWith('.jsonl'))
+      .sort((x, y) => y.name.localeCompare(x.name))
+      .map((entry) => ({ file: path.join(canonicalRoot, entry.name), canonical: entry.isFile() }));
+    this.#rootFiles = new Set(rootGroup.map((item) => item.file));
+    // Folders by real path: only subfolders (root entries were already read above).
+    const subfolders = entries
+      .filter((entry) => entry.isDirectory() && !artifacts(entry.name))
+      .map((entry) => path.join(canonicalRoot, entry.name));
     await (this.#indexLoad ??= this.#loadIndex(canonicalRoot));
-    const groups = await mapFiles(folders, async (dir) => {
+    const subGroups = await mapFiles(subfolders, async (dir) => {
       try { return (await readdir(dir, { withFileTypes: true })).filter((entry) => entry.name.endsWith('.jsonl'))
         // Pi 1.0 lists each folder newest-name-first before its stable date sort, which decides ties.
         .sort((x, y) => y.name.localeCompare(x.name)).map((entry) => ({ file: path.join(dir, entry.name), canonical: entry.isFile() })); }
       catch { return []; }
     });
+    const groups = [rootGroup, ...subGroups];
     const present = new Set();
     const loaded = await mapFiles(groups.flat(), ({ file, canonical }) => this.#read(file, canonicalRoot, present, canonical));
     // Preserve Pi's per-folder sort followed by the aggregate sort, including
@@ -326,7 +470,13 @@ export class SessionFiles {
     for (const file of [...this.#progress.keys()]) if (!present.has(file)) this.#progress.delete(file);
     for (const file of [...this.#touched.keys()]) if (!present.has(file)) this.#touched.delete(file);
     this.#scheduleSave();
-    return result.sort(newestFirst);
+    const sorted = result.sort(newestFirst);
+    this.#recordsByFile = new Map(sorted.map((item) => [item.file, item]));
+    this.#lastRecords = sorted;
+    this.#dirtyFiles.clear();
+    this.#needsFullScan = false;
+    this.#lastFullScanAt = Date.now();
+    return sorted;
   }
   async resolve(id) {
     if (typeof id !== 'string' || !id) throw new SessionNotFoundError();
