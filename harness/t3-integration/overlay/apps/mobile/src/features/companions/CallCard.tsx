@@ -98,7 +98,7 @@ export function CallCard(props: {
           {preview.map((line, index) => (
             <View key={`${line.at}:${index}`} className="flex-row items-center gap-2">
               {line.who === "companion" ? (
-                <CompanionAvatar art={props.art} title={props.title} size={18} />
+                <CompanionAvatar companionId={call.companion} art={props.art} title={props.title} size={18} />
               ) : (
                 <MeDot size={18} />
               )}

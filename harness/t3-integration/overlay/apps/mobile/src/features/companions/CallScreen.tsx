@@ -113,7 +113,7 @@ export function CallPill(props: { readonly current: CurrentCall; readonly compan
             className="flex-row items-center gap-2 active:opacity-70"
             style={{ height: 44, paddingLeft: 6, paddingRight: 14 }}
           >
-            <CompanionAvatar art={art} title={title} size={32} />
+            <CompanionAvatar companionId={props.companion?.id} art={art} title={title} size={32} />
             <SymbolView name={{ ios: "phone.fill" as never, android: "smartphone" }} size={13} tintColor={ANSWER_GREEN} />
             <Text className="text-[15px]" style={{ color: ANSWER_GREEN, fontVariant: ["tabular-nums"] }}>
               {time}
@@ -164,7 +164,7 @@ export function CallScreen(props: { readonly current: CurrentCall; readonly comp
         </GlassSurface>
       </View>
       <View className="flex-1 items-center px-8" style={{ paddingTop: insets.top + 56, paddingBottom: insets.bottom + 32 }}>
-        <CompanionAvatar art={art} title={title} size={120} />
+        <CompanionAvatar companionId={props.companion?.id} art={art} title={title} size={120} />
         <Text className="mt-5 font-t3-bold text-[30px]" style={{ color: "#FFFFFF" }}>
           {title}
         </Text>
@@ -212,7 +212,7 @@ export function RingScreen(props: { readonly call: CallRecord; readonly companio
     <Modal visible animationType="fade" presentationStyle="overFullScreen" transparent statusBarTranslucent onRequestClose={() => void callActions.decline()}>
       <CallBackdrop art={art} />
       <View className="flex-1 items-center px-8" style={{ paddingTop: insets.top + 72, paddingBottom: insets.bottom + 44 }}>
-        <CompanionAvatar art={art} title={title} size={120} />
+        <CompanionAvatar companionId={props.companion?.id} art={art} title={title} size={120} />
         <Text className="mt-5 font-t3-bold text-[30px]" style={{ color: "#FFFFFF" }}>
           {title}
         </Text>
