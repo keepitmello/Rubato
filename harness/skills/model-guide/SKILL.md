@@ -59,7 +59,7 @@ account that cannot be read is not proof of room.
 | Role | Claude | Codex | Google (Neon) |
 |---|---|---|---|
 | Owner (high-tier) | Opus 5.5 | Astra 6 | Neon High |
-| Subagent / light single-lead | Sonnet 5.5 | Sol 6.2 | Neon Medium |
+| Subagent / light single-lead | Sonnet 5.5 | Sol 6.1 | Neon Medium |
 | Reviewer | Opus 5.5 | Astra 6 | Neon High |
 
 Astra 6 is `openai-codex/gpt-6-astra`, always at `effort: "xhigh"`.
@@ -87,10 +87,11 @@ and Opus 5.5 [sub]; spread work across them by the same usage reading.
 
 ### Exact Neon routes
 
-For `session_create` (including leads started by Roo or Segno), use:
+For `session_create` (including leads started by Roo or Segno — always use `session_create`, never `rubato-spawn.mjs`, so the lead stays attached to the companion and can use Antigravity routes), use:
 
-- Main account: `rubato-agy-cli/agy-rubato-lead/gemini-4-neon`.
-- Sub account: `rubato-agy-profile/agy-rubato-lead-sub/gemini-4-neon`.
+- Default CLI account (`Antigravity`): `rubato-agy-cli/agy-rubato-lead/gemini-4-neon`.
+- Isolated `main` account: `rubato-agy-profile/agy-rubato-lead-sub2/gemini-4-neon`.
+- Isolated `[sub]` account: `rubato-agy-profile/agy-rubato-lead-sub/gemini-4-neon`.
 
 For a single `Agent` subagent, use `agy/gemini-4-neon`. This route uses the local
 CLI login; it does not select the isolated sub account.
