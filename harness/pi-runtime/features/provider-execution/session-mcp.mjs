@@ -1,11 +1,28 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 
+// The external model cannot see the bound Rubato session's tool activation.
+// Discovery must carry the selected call schemas, not promise a new client tool set.
+function toolDefinition(tool) {
+  return {
+    name: tool.name,
+    description: tool.name === 'tool_search'
+      ? 'Search tools by capability and return matching names, descriptions and input schemas. '
+        + 'Call a returned tool directly through this MCP server; no separate activation is needed. '
+        + 'If you already know a tool and its inputs, call it without searching.'
+      : tool.description,
+    inputSchema: tool.parameters,
+    ...(tool.annotations ? { annotations: tool.annotations } : {}),
+  };
+}
+
 /** Include Rubato's lazily discoverable tools, not just this turn's loaded tools. */
 export function listSessionMcpTools(session) {
   const callable = new Set(session.getCallableToolNames());
   return session.getAllTools().filter(tool => tool.exposure !== 'hidden' &&
-    (callable.has(tool.name) || tool.exposure === 'search'));
+    (callable.has(tool.name) || (tool.allowLazyActivation !== false &&
+      // MCP owns its search catalog separately from extension search exposure.
+      (tool.exposure === 'search' || session.getToolDefinition(tool.name)?.mcpExposure === 'search'))));
 }
 
 // MCP-facing view of one live native session. The host supplies both capabilities;
@@ -25,10 +42,7 @@ export function createSessionMcpTools({ listTools, executeTool, signal, alwaysLo
   return {
     list() {
       return visibleTools().map(tool => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.parameters,
-        ...(tool.annotations ? { annotations: tool.annotations } : {}),
+        ...toolDefinition(tool),
         ...(alwaysLoad.includes(tool.name) ? { _meta: { 'antigravity/alwaysLoad': true } } : {}),
       }));
     },
@@ -42,6 +56,19 @@ export function createSessionMcpTools({ listTools, executeTool, signal, alwaysLo
       try {
         const result = await executeTool(name, args, { signal: activeSignal, activateInactiveTool: true });
         activeSignal?.throwIfAborted();
+        if (name === 'tool_search' && !result.isError && Array.isArray(result.details?.activated)) {
+          // Use the search owner's bounded selection, then recheck this endpoint's authority.
+          // Do not expose history markers or all the tools that were activated by earlier searches.
+          const available = new Map(visibleTools().map(tool => [tool.name, tool]));
+          const tools = [...new Set(result.details.activated)]
+            .map(name => available.get(name)).filter(Boolean).map(toolDefinition);
+          return { content: [{ type: 'text', text: JSON.stringify({
+            instructions: tools.length
+              ? 'Call these tools directly through this MCP server using their names and inputSchema. No further search or activation is needed.'
+              : 'No callable tools matched. Try a different query.',
+            tools,
+          }) }] };
+        }
         return {
           content: result.content.map(item => {
             if (item.type === 'image') return { type: 'image', data: item.data, mimeType: item.mimeType };
