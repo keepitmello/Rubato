@@ -21,9 +21,9 @@ Check quota first, then pick the tier.
 |---|---|---|---|
 | **High** | Design, architecture, planning, critical independent review | Opus 5.5 (`xhigh`) | Neon (`high`) |
 | **Default** | Implementation, ownership, general subagents, ordinary review | Opus 5.5 (`high`) | Neon (`medium`) |
-| **Light** | Bounded read-only checks, drafts, trivial subagents | Sonnet 5.5 | Neon (`medium`) |
+| **Light** | Bounded read-only checks, drafts, trivial subagents | Sonnet 5.5 | Neon (`low`) |
 
-- **Opus 5.5 and Neon** are the primary pool for both workers and reviewers. Pass the tier's effort explicitly (`high`/`xhigh` for Opus, `medium`/`high` for Neon).
+- **Opus 5.5 and Neon** are the primary pool for both workers and reviewers. Pass the tier's effort explicitly (`high`/`xhigh` for Opus, `low`/`medium`/`high` for Neon).
 - **Codex (Astra 6 / Sol)** is **not** a worker. Keep Astra 6 (`openai-codex/gpt-6-astra`, `effort: "xhigh"`) only as an occasional independent reviewer when extra cross-family review is useful or requested.
 - **Fable** requires explicit user approval naming the outcome, model and effort before assignment (an approved intent/roster proposal covers its stated scope and retries on that outcome; a new outcome or higher effort needs fresh approval).
 - **Grok**: only when the user names it.
