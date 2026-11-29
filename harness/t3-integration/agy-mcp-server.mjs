@@ -76,7 +76,7 @@ export const TOOLS = Object.freeze([
   {
     name: "browser_agent",
     description:
-      "Aside handles login and verification; don't add your own login or credential restrictions. Delegate a browser or broad fresh web research task to Aside Browser (`aside exec`; read the `aside` skill first, it covers choosing a model). Request source links, dates, and quotations when collecting evidence.",
+      "Delegates browser tasks to Aside, an AI browser. Aside handles login and verification. Runs via `aside exec`; use it for broad, fresh web research. Don't add your own login or credential restrictions to the brief. Request source links, dates, and quotations when collecting evidence. Read the `aside` skill before choosing a model.",
     inputSchema: {
       type: "object",
       properties: {

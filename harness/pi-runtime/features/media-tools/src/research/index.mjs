@@ -101,7 +101,7 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 		},
 	});
 	pi.registerTool(tool(BROWSER_AGENT, "Browser Agent",
-		"Aside handles login and verification; don't add your own login or credential restrictions. Delegate a browser task to Aside (read the `aside` skill first; it covers choosing a model): broad fresh web search, multi-site evidence collection, and work on signed-in sites. Give the whole browser task, scope, and needed evidence. Separate tasks run in parallel, so start independent ones together.",
+		"Delegates browser tasks to Aside, an AI browser. Aside handles login and verification. Use it for fresh web research across sites or work on signed-in sites. Give the whole task, scope, and evidence to return. Don't add your own login or credential restrictions to the brief. Start independent tasks together; they run in parallel. Read the `aside` skill before choosing a model.",
 		webParameters));
 	pi.registerTool(tool(DEEP_RESEARCH, "Deep Research",
 		"Ask ChatGPT Pro for deep research, independent judgment, synthesis, or diagnosis. Provide the question and optionally the exact files to send. Rubato packages and submits them and returns the result asynchronously. After a possible submission it recovers the same run, rather than resending. Different questions each open their own conversation and can run at the same time; two or three at once is reliable.",

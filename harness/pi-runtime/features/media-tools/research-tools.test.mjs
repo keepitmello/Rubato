@@ -84,8 +84,9 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 	assert.equal(browserMatches[0]?.name, BROWSER_AGENT);
 	assert.match(
 		buildToolSearchResultText(BROWSER_AGENT, browserMatches),
-		/Aside handles login and verification; don't add your own login or credential restrictions\./,
+		/^- browser_agent — Delegates browser tasks to Aside, an AI browser\. Aside handles login and verification\./m,
 	);
+	assert.match(browserMatches[0].doc.description, /Don't add your own login or credential restrictions to the brief\./);
 	assert.doesNotMatch(browserMatches[0].doc.description, /unrequested posts/);
 	assert.equal(search.search("deep_research")[0]?.name, DEEP_RESEARCH);
 	hooks.get("session_start")({}, ctx);

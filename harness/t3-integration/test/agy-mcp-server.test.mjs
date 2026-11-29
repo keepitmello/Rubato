@@ -27,10 +27,9 @@ test("MCP initialize, ping, and tools/list expose the four Rubato tools", async 
     list.result.tools.map((tool) => tool.name),
     ["memory_search", "webfetch", "browser_agent", "deep_research"],
   );
-  assert.match(
-    list.result.tools.find(({ name }) => name === "browser_agent").description,
-    /Aside handles login and verification; don't add your own login or credential restrictions\./,
-  );
+  const browserDescription = list.result.tools.find(({ name }) => name === "browser_agent").description;
+  assert.match(browserDescription, /^Delegates browser tasks to Aside, an AI browser\. Aside handles login and verification\./);
+  assert.match(browserDescription, /Don't add your own login or credential restrictions to the brief\./);
   assert.equal(TOOLS.length, 4);
 });
 
