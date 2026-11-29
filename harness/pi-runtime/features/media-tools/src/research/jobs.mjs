@@ -7,10 +7,13 @@ import {
 import { copyFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 export const BROWSER_AGENT = "browser_agent";
 export const DEEP_RESEARCH = "deep_research";
+export const GEMINI_TASK = "gemini_task";
+export const GEMINI_TASK_RUNNER = fileURLToPath(new URL("../../../../../scripts/gemini-task-run.mjs", import.meta.url));
 // Jobs saved before the rename still finish and report under the current name.
 const RENAMED = { web_agent: BROWSER_AGENT };
 export const RESEARCH_COMPLETION = "rubato:research-completion";
@@ -83,6 +86,25 @@ export async function prepareResearch(name, params, cwd, run) {
 			recovery: { target },
 		};
 	}
+	if (name === GEMINI_TASK) {
+		const prompt = (params.prompt ?? "").trim();
+		if (!prompt) throw new Error("A Gemini Task prompt is required.");
+		const promptFile = join(run, "prompt.md");
+		writeFileSync(promptFile, prompt, { mode: 0o600 });
+		const workspace = params.workspace ? resolve(cwd, params.workspace) : "";
+		return {
+			command: process.execPath,
+			args: [
+				GEMINI_TASK_RUNNER,
+				"--prompt-file", promptFile,
+				...opt("model", params.model),
+				...opt("workspace", workspace),
+				...opt("pair", params.pair),
+				...opt("title", params.title),
+			],
+			recovery: { pair: params.pair, model: params.model },
+		};
+	}
 	const question = params.question.trim();
 	if (!question) throw new Error("A research question is required.");
 	const attachments = (params.attachments ?? []).map((path) => file(cwd, path));
@@ -147,6 +169,26 @@ function asideId(stderrPath) {
 	return lines.match(/^\s*(?:aside\s+)?session(?:\s+id)?\s*[:= ]\s*([\w-]{8,80})\s*$/im)?.[1];
 }
 
+function geminiTaskResult(path, acceptAnswer = () => true) {
+	const result = json(path);
+	if (result?.ok === true && typeof result.answer === "string" && acceptAnswer()) {
+		return {
+			ok: true,
+			answer: result.answer,
+			pairId: result.pairId,
+			taskId: result.taskId,
+			model: result.model,
+		};
+	}
+	return {
+		ok: false,
+		pairId: result?.pairId,
+		taskId: result?.taskId,
+		status: result?.status,
+		error: result?.error,
+	};
+}
+
 function outpostResult(job) {
 	const receipt = join(job.run, "result.json");
 	const result = json(receipt);
@@ -199,6 +241,28 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			}
 			return { ...result, ok: false, diagnostic: stderr(job),
 				error: ended?.error ?? result.status ?? "Outpost left no verified receipt. Nothing was resent." };
+		}
+		if (job.name === GEMINI_TASK) {
+			const result = geminiTaskResult(stdout(job), () => ended?.code === 0 || !ended);
+			if (result.ok) {
+				const response = at(job, "response.md");
+				writeFileSync(response, result.answer, { mode: 0o600 });
+				return {
+					ok: true,
+					response,
+					pairId: result.pairId ?? job.pair,
+					taskId: result.taskId,
+					model: result.model ?? job.model,
+				};
+			}
+			return {
+				ok: false,
+				pairId: result.pairId ?? job.pair,
+				taskId: result.taskId,
+				status: result.status,
+				diagnostic: stderr(job),
+				error: result.error ?? ended?.error ?? "Gemini Task did not return a final answer.",
+			};
 		}
 		const result = asideResult(stdout(job), () => ended?.code === 0 || !ended);
 		if (result.ok) {
@@ -278,7 +342,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					const job = json(join(root, id, "job.json"));
 					if (job && RENAMED[job.name]) job.name = RENAMED[job.name];
 					if (job?.id === id && job.dir === join(root, id)
-						&& (job.name === BROWSER_AGENT || job.name === DEEP_RESEARCH)) jobs.set(id, job);
+						&& (job.name === BROWSER_AGENT || job.name === DEEP_RESEARCH || job.name === GEMINI_TASK)) jobs.set(id, job);
 				}
 			}
 			watch();
