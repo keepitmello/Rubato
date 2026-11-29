@@ -81,7 +81,7 @@ export function useRubatoUsageAccountPrefs() {
       const patchValue = normalized === 1 ? null : normalized;
       void update({
         environmentId: targetEnv,
-        patch: { rubatoUsageWeights: { [key]: patchValue } },
+        input: { patch: { rubatoUsageWeights: { [key]: patchValue } } },
       });
     },
     [defaultEnvironmentId, update],
@@ -144,10 +144,7 @@ export function UsageWeightControl({
           );
         })}
         <input
-          type="number"
-          min={0.1}
-          max={1000}
-          step="any"
+          type="text"
           inputMode="decimal"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}

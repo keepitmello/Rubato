@@ -53,7 +53,7 @@ export function useRubatoPickerOrder(environmentId: EnvironmentId | null) {
   const saveOrder = useCallback(
     (nextOrder: ReadonlyArray<string>) => {
       if (!environmentId) return;
-      void update({ environmentId, patch: { rubatoPickerOrder: [...nextOrder] } });
+      void update({ environmentId, input: { patch: { rubatoPickerOrder: [...nextOrder] } } });
     },
     [environmentId, update],
   );

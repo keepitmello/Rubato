@@ -507,7 +507,7 @@ function useRubatoAccountNames(environmentId: EnvironmentId) {
       const normalized = normalizeAccountName(rawName);
       await update({
         environmentId,
-        patch: { rubatoAccountNames: { [key]: normalized } },
+        input: { patch: { rubatoAccountNames: { [key]: normalized } } },
       });
       return normalized;
     },
