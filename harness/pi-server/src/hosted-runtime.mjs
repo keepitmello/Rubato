@@ -7,10 +7,11 @@ import { buildStockPiArgs, stockPiSupportEnv } from '../../rubato-pi/src/launch.
 import { createSessionLink } from './session-link.mjs';
 import { COMPANION_ROLE } from '../../companion/companion.mjs';
 import { clearCompanionEnv, companionEnv, companionModelSelection, validModelSelection } from '../../companion/registry.mjs';
-import { COMPANION_AGY_PROVIDER, createCompanionAgyProvider, resolveCompanionAgy } from './companion-agy.mjs';
+import { COMPANION_AGY_PROVIDER, COMPANION_MODEL_ENTRY, createCompanionAgyProvider, resolveCompanionAgy } from './companion-agy.mjs';
 import { SCHEDULED_AGY_ENTRY, SCHEDULED_ACCOUNT_ERROR, scheduledAgy } from './scheduled-agy.mjs';
 
-const COMPANION_MODEL_ENTRY = 'rubato.companion-model';
+const AGY_ROUTE = Symbol('rubato.hosted.agy-route');
+const AGY_DISPOSE = Symbol('rubato.hosted.agy-dispose');
 
 // One engine process is a profile boundary. Do not let a second caller repin
 // process-level configuration while an existing profile has live runtimes.
@@ -83,15 +84,24 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
       // Only account lookup failures warrant telling the scheduler to blame the selection.
       throw new RemoteServiceError('service_invalid_value', `${SCHEDULED_ACCOUNT_ERROR} ${selection.instanceId}: ${error.message}`);
     });
-    let provider, modelId;
+    let provider, modelId, nextRoute;
     if (account) {
+      const selectionKey = JSON.stringify([account, scheduled]);
+      const current = runtime.session.model;
+      if (runtime[AGY_ROUTE]?.selectionKey === selectionKey && current?.provider === runtime[AGY_ROUTE].provider &&
+          current?.id === (scheduled ? `${scheduled.instanceId}/${selection.model}` : selection.model)) {
+        return { provider: current.provider, id: current.id, contextWindow: current.contextWindow, selection };
+      }
       const [{ createAssistantMessageEventStream }, { getCurrentSystemPrompt }, { kCursorExecResolved }] = await Promise.all([
         load(ai + 'index.js'), load(ai + 'utils/transcript.js'), load(ai + 'utils/block-symbols.js'),
       ]);
       const route = createCompanionAgyProvider({ companionId: metadata.companionId ?? 'segno',
         account, scheduled, resolveAccount: scheduled && (() => resolveCompanionAgy(selection, env)), createAssistantMessageEventStream, getCurrentSystemPrompt,
+        sessionManager: runtime.session.sessionManager,
         markResolved(block) { block[kCursorExecResolved] = true; },
       });
+      route.selectionKey = selectionKey;
+      nextRoute = route;
       provider = route.provider;
       modelId = scheduled ? `${scheduled.instanceId}/${selection.model}` : selection.model;
       modelRuntime.registerProvider(provider, route.config);
@@ -103,9 +113,25 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
       if (provider.startsWith(COMPANION_AGY_PROVIDER)) throw new Error('Select the Antigravity account, not its internal route');
     }
     const model = modelRuntime.getModel(provider, modelId);
-    if (!model) throw new Error(`Companion model is unavailable: ${selection.model}`);
-    if (runtime.session.model?.provider !== provider || runtime.session.model?.id !== modelId) {
-      await runtime.session.setModel(model);
+    try {
+      if (!model) throw new Error(`Companion model is unavailable: ${selection.model}`);
+      if (runtime.session.model?.provider !== provider || runtime.session.model?.id !== modelId) {
+        await runtime.session.setModel(model);
+      }
+    } catch (error) {
+      nextRoute?.close();
+      throw error;
+    }
+    runtime[AGY_ROUTE]?.close();
+    runtime[AGY_ROUTE] = nextRoute;
+    if (nextRoute && !runtime[AGY_DISPOSE]) {
+      const dispose = runtime.dispose;
+      runtime.dispose = (...args) => {
+        runtime[AGY_ROUTE]?.close();
+        runtime[AGY_ROUTE] = undefined;
+        return dispose.apply(runtime, args);
+      };
+      runtime[AGY_DISPOSE] = true;
     }
     return { provider, id: modelId, contextWindow: model.contextWindow, selection };
   }
@@ -236,8 +262,13 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                 if (!metadata.companion) throw new Error('Only a companion room can set its own companion model');
                 if (runtime.session.isStreaming) throw new Error('Wait for the companion to finish before changing its model');
                 const selection = validModelSelection(command.modelSelection);
+                const previous = runtime.session.sessionManager.getBranch().findLast(entry =>
+                  entry.type === 'custom' && entry.customType === COMPANION_MODEL_ENTRY);
+                const previousSelection = previous ? validModelSelection(previous.data)
+                  : companionModelSelection(metadata.companionId, scope.env);
                 const result = await configureSessionModel(runtime, metadata, selection, scope.env);
-                runtime.session.sessionManager.appendCustomEntry(COMPANION_MODEL_ENTRY, selection);
+                if (JSON.stringify(selection) !== JSON.stringify(previousSelection))
+                  runtime.session.sessionManager.appendCustomEntry(COMPANION_MODEL_ENTRY, selection);
                 return transport.output({ id: command.id, type: 'response', command: command.type, success: true, data: result });
               } catch (error) {
                 return transport.output({ id: command.id, type: 'response', command: command.type, success: false, error: error.message });

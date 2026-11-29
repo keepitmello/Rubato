@@ -107,6 +107,21 @@ test('initialize advertises session/fork and native rewind to the client', async
   assert.deepEqual(answer.result.agentCapabilities._meta, { antigravity: { tier: true }, rubato: { nativeRewind: true } });
 });
 
+test('ordinary follow-up turns keep the open native session and forward only their new input', async t => {
+  const { native, toAgentLog } = await harness(t);
+  const opened = { jsonrpc: '2.0', id: 1, method: 'session/new', params: { cwd: '/project', mcpServers: [] } };
+  assert.equal(await native.fromClient(opened), opened);
+  await native.fromAgent({ jsonrpc: '2.0', id: 1, result: { sessionId: 's1' } });
+  for (const [index, text] of ['First', 'Second', 'Third'].entries()) {
+    const request = { jsonrpc: '2.0', id: index + 2, method: 'session/prompt',
+      params: { sessionId: 's1', prompt: [{ type: 'text', text }] } };
+    assert.equal(await native.fromClient(request), request);
+    await native.fromAgent({ jsonrpc: '2.0', id: request.id, result: { stopReason: 'end_turn' } });
+  }
+  assert.deepEqual(toAgentLog, [], 'the bridge sends no hidden close, resume, new or replay request');
+  native.close();
+});
+
 test('an open session lands its cut before the next prompt and keeps the client settings', async (t) => {
   const { dir, native, toAgentLog, calls, hidden, stored } = await harness(t);
   const load = { jsonrpc: '2.0', id: 2, method: 'session/load', params: { sessionId: 's1', cwd: '/w', mcpServers: [{ name: 'rubato' }] } };
