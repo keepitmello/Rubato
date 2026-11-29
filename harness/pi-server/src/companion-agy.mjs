@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 export const COMPANION_AGY_PROVIDER = 'rubato-companion-acp';
 export const HYDROGEN = 'gemini-4-hydrogen-medium';
+export const COMPANION_AGY_SESSION_ENTRY = 'rubato.companion-agy-session';
+export const COMPANION_MODEL_ENTRY = 'rubato.companion-model';
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const GEMINI = /^gemini-\d[\w.-]*$/;
 const envKeys = new Set(['PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'USERPROFILE',
   'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'COMSPEC', 'PATHEXT']);
@@ -41,7 +44,7 @@ export async function resolveCompanionAgy(selection, env = process.env) {
   return { home, profile, isolated, command: config.binaryPath, model: selection.model };
 }
 
-function connect(child, { signal, onUpdate }) {
+function connect(child, { onUpdate, isActive }) {
   let sequence = 0;
   const pending = new Map();
   let closed;
@@ -60,12 +63,12 @@ function connect(child, { signal, onUpdate }) {
   lines.on('line', line => {
     try {
       const msg = JSON.parse(line);
-      if (msg.method === 'session/update' && msg.params?.sessionId === sessionId) onUpdate(msg.params.update);
+      if (msg.method === 'session/update' && msg.params?.sessionId === sessionId && isActive()) onUpdate(msg.params.update);
       else if (msg.method && Object.hasOwn(msg, 'id')) {
         // Unknown/native AGY tools are never authorized by Rubato's companion runtime.
         if (msg.method === 'session/request_permission') {
           const call = msg.params?.toolCall;
-          const nativeMcp = msg.params?.sessionId === sessionId &&
+          const nativeMcp = isActive() && msg.params?.sessionId === sessionId &&
             (call?.name?.startsWith('mcp_rubato_session_') || call?.rawInput?.ServerName === 'rubato_session');
           // The MCP executor performs the companion session's actual permission check.
           const option = nativeMcp && msg.params.options?.find(o => (o.optionKind ?? o.kind) === 'allow_once');
@@ -80,15 +83,10 @@ function connect(child, { signal, onUpdate }) {
       }
     } catch (error) { stop(error); }
   });
-  const onAbort = () => {
-    stop(signal.reason);
-    child.kill();
-  };
-  signal?.addEventListener('abort', onAbort, { once: true });
   return {
+    get closed() { return Boolean(closed); },
     bind(id) { sessionId = id; },
     async request(method, params, timeoutMs = 30_000) {
-      signal?.throwIfAborted();
       if (closed) throw closed;
       const id = ++sequence;
       const timer = setTimeout(() => stop(new Error(`Antigravity did not answer ${method}`)), timeoutMs);
@@ -100,7 +98,7 @@ function connect(child, { signal, onUpdate }) {
       } finally { clearTimeout(timer); }
     },
     close() {
-      signal?.removeEventListener('abort', onAbort);
+      stop(new Error('Antigravity ACP connection closed'));
       lines.close();
       child.kill();
       const timer = setTimeout(() => {
@@ -137,21 +135,31 @@ export function acpModelSelection(session, requested, scheduled) {
   return { model, current, config, effort };
 }
 
-export async function runCompanionAgy({ account, scheduled, cwd, systemPrompt, prompt, mcp, signal, onUpdate, spawnProcess = spawn }) {
+/** One native session per live Rubato room, not per model response. */
+export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, mcp, signal, sessionId, spawnProcess = spawn }) {
   signal?.throwIfAborted();
-  const name = `rubato-companion-${randomUUID()}`;
+  const name = `rubato-companion-${digest([Boolean(scheduled), systemPrompt])}`;
   const folder = path.join(account.profile, 'config', 'agents');
   const agentFile = path.join(folder, `${name}.md`);
   await mkdir(folder, { recursive: true, mode: 0o700 });
-  await writeFile(agentFile, [
+  const agentText = [
     '---', `name: ${name}`, 'description: Rubato companion', 'mainAgent: true', 'subagent: false',
     'excludeDefaultComponents: true', 'mcpServers: [rubato_session]', 'tools: []', 'commandExecutionPolicy: sandbox', '---', '',
     scheduled ? 'Use the Rubato tools on the session-scoped MCP server `rubato_session`.' :
     'Rubato tools for this conversation are on the session-scoped MCP server `rubato_session`. ' +
       'Use its `reply` tool to deliver user-visible messages. Other MCP servers are not part of this companion’s toolset.',
     '', systemPrompt, '',
-  ].join('\n'), { mode: 0o600, flag: 'wx' });
+  ].join('\n');
+  // Content-addressed agents survive reconnects. Never overwrite a person's file,
+  // or delete an agent another live room with the same prompt is still using.
+  await writeFile(agentFile, agentText, { mode: 0o600, flag: 'wx' }).catch(async error => {
+    if (error.code !== 'EEXIST') throw error;
+    if (await readFile(agentFile, 'utf8') !== agentText) throw new Error('The companion AGY agent file has changed');
+  });
   let connection;
+  let active;
+  const abort = () => connection?.close();
+  signal?.addEventListener('abort', abort, { once: true });
   try {
     signal?.throwIfAborted();
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => envKeys.has(key.toUpperCase())));
@@ -161,21 +169,36 @@ export async function runCompanionAgy({ account, scheduled, cwd, systemPrompt, p
     const profileArgs = !scheduled ? ['--gemini-dir', account.profile] :
       account.isolated ? ['--gemini-dir', account.profile, '--app-data-dir', 'antigravity-acp'] : [];
     const args = ['acp', '--sandbox', ...profileArgs, '--agent', name];
-    connection = connect(spawnProcess(account.command, args, { env, cwd, stdio: 'pipe' }), { signal, onUpdate });
-    await connection.request('initialize', { protocolVersion: 1, clientCapabilities: {},
+    connection = connect(spawnProcess(account.command, args, { env, cwd, stdio: 'pipe' }), {
+      isActive: () => Boolean(active) && !active.signal?.aborted,
+      onUpdate: update => active?.onUpdate(update),
+    });
+    const initialized = await connection.request('initialize', { protocolVersion: 1, clientCapabilities: {},
       clientInfo: { name: scheduled ? 't3-code' : 'rubato-companion', version: '1.0.0' } });
-    const session = await connection.request('session/new', { cwd, mcpServers: [mcp] });
-    if (!session?.sessionId) throw new Error('Antigravity did not open a conversation');
-    connection.bind(session.sessionId);
+    let session;
+    if (sessionId) {
+      const capabilities = initialized.agentCapabilities;
+      const method = capabilities?.sessionCapabilities?.resume != null ? 'session/resume'
+        : capabilities?.loadSession === true ? 'session/load' : null;
+      if (!method) throw new Error('Antigravity cannot resume the saved companion session');
+      // Replayed updates during load are not a new reply. Tools stay unavailable
+      // until the actual prompt, and a failed resume never silently starts over.
+      session = await connection.request(method, { sessionId, cwd, mcpServers: [mcp] });
+    } else {
+      session = await connection.request('session/new', { cwd, mcpServers: [mcp] });
+      sessionId = session?.sessionId;
+    }
+    if (!sessionId) throw new Error('Antigravity did not open a conversation');
+    connection.bind(sessionId);
     const { model, current, config, effort } = acpModelSelection(session, account.model, scheduled);
     let configOptions = session.configOptions;
     if (model !== current) {
       if (config) {
-        const result = await connection.request('session/set_config_option', { sessionId: session.sessionId, configId: config.id, value: model });
+        const result = await connection.request('session/set_config_option', { sessionId, configId: config.id, value: model });
         if (result.configOptions?.find(c => c.id === config.id)?.currentValue !== model)
           throw new Error('Antigravity did not accept the selected Gemini model');
         configOptions = result.configOptions;
-      } else await connection.request('session/set_model', { sessionId: session.sessionId, modelId: model });
+      } else await connection.request('session/set_model', { sessionId, modelId: model });
     }
     if (effort) {
       const thinking = configOptions?.find(option => option.id === 'thought_level' || option.category === 'thought_level');
@@ -183,20 +206,49 @@ export async function runCompanionAgy({ account, scheduled, cwd, systemPrompt, p
         throw new Error(`Antigravity does not offer ${effort} thinking for ${model}`);
       if (thinking.currentValue !== effort) {
         const result = await connection.request('session/set_config_option',
-          { sessionId: session.sessionId, configId: thinking.id, value: effort });
+          { sessionId, configId: thinking.id, value: effort });
         if (result.configOptions?.find(option => option.id === thinking.id)?.currentValue !== effort)
           throw new Error(`Antigravity did not accept ${effort} thinking for ${model}`);
       }
     }
-    const result = await connection.request('session/prompt', { sessionId: session.sessionId, prompt }, 15 * 60_000);
-    if (result.stopReason !== 'end_turn') throw new Error(`Antigravity stopped: ${result.stopReason}`);
-  } finally {
+    signal?.throwIfAborted();
+    return {
+      sessionId,
+      get closed() { return connection.closed; },
+      close: () => connection.close(),
+      async prompt({ prompt, signal, onUpdate }) {
+        if (active) throw new Error('Antigravity already has an active companion turn');
+        signal?.throwIfAborted();
+        active = { signal, onUpdate };
+        signal?.addEventListener('abort', abort, { once: true });
+        try {
+          const result = await connection.request('session/prompt', { sessionId, prompt }, 15 * 60_000);
+          signal?.throwIfAborted();
+          if (result.stopReason !== 'end_turn') throw new Error(`Antigravity stopped: ${result.stopReason}`);
+        } catch (error) {
+          connection.close();
+          throw error;
+        } finally {
+          active = undefined;
+          signal?.removeEventListener('abort', abort);
+        }
+      },
+    };
+  } catch (error) {
     connection?.close();
-    await rm(agentFile, { force: true });
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', abort);
   }
 }
 
-function transcriptPrompt(messages) {
+function transcriptPrompt(messages, newUserCount) {
+  if (newUserCount !== undefined) {
+    const users = messages.filter(message => message.role === 'user').slice(-newUserCount);
+    if (!newUserCount || users.length !== newUserCount) throw new Error('No new companion input for Antigravity');
+    return users.flatMap(message => typeof message.content === 'string' ? [{ type: 'text', text: message.content }]
+      : message.content.filter(item => item.type === 'text' || item.type === 'image'));
+  }
   const turns = messages.filter(message => message.role === 'user' || message.role === 'assistant' || message.role === 'toolResult');
   const current = turns.findLastIndex(message => message.role === 'user');
   const blocks = [];
@@ -207,8 +259,8 @@ function transcriptPrompt(messages) {
       item.type === 'text' ? [item.text] : item.type === 'toolCall' && item.name === 'reply'
         ? [`[Reply] ${item.arguments?.text ?? ''}`] : []).join('\n'),
   })).filter(message => message.text);
-  // The conversation file remains authoritative; bound private history that is
-  // replayed on ACP restart rather than sending an unbounded local archive.
+  // Bootstrap only when there is no compatible native session (first use or a
+  // deliberate conversation change). A normal restart resumes native history.
   if (history.length) {
     const recent = [];
     let chars = 0;
@@ -230,12 +282,30 @@ function transcriptPrompt(messages) {
 }
 
 export function createCompanionAgyProvider({ account, companionId, scheduled, resolveAccount, createAssistantMessageEventStream, getCurrentSystemPrompt,
-  run = runCompanionAgy, markResolved }) {
+  sessionManager, open = openCompanionAgy, markResolved }) {
   const provider = scheduled?.provider ?? `${COMPANION_AGY_PROVIDER}-${companionId}`;
   const api = scheduled ? `rubato-scheduled-acp-${scheduled.instanceId}` : COMPANION_AGY_PROVIDER;
   const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  let connection, endpoint, currentTurn, saved, liveKey, disposed = false, busy = false;
+  const lifetime = new AbortController();
+  const closeConnection = () => {
+    connection?.close(); connection = undefined; liveKey = undefined;
+    // A replaced process must lose its capability, even if an old stdio MCP
+    // child lingers. Ordinary successful turns keep both connection and token.
+    endpoint?.close(); endpoint = undefined;
+  };
+  const save = state => {
+    saved = state;
+    sessionManager?.appendCustomEntry(COMPANION_AGY_SESSION_ENTRY, state);
+  };
   return {
     provider,
+    close() {
+      disposed = true;
+      lifetime.abort();
+      currentTurn = undefined;
+      closeConnection();
+    },
     config: {
       name: 'Antigravity ACP', api, baseUrl: 'http://127.0.0.1',
       // Local transport marker; authentication happens in the selected official CLI profile.
@@ -246,12 +316,55 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
         const stream = createAssistantMessageEventStream();
         const output = { role: 'assistant', provider, api, model: model.id, content: [], timestamp: Date.now(),
           stopReason: 'stop', usage: { ...cost, totalTokens: 0, cost: { ...cost, total: 0 } } };
+        let ownsTurn = false;
+        const finishTurn = () => {
+          if (ownsTurn) { currentTurn = undefined; busy = false; ownsTurn = false; }
+        };
         void (async () => {
+          if (disposed) throw new Error('The companion AGY provider is closed');
+          if (busy) throw new Error('Antigravity already has an active companion turn');
+          busy = ownsTurn = true;
           if (!options.providerOpenSessionMcp || !options.providerExecuteTool) {
             throw new Error('Antigravity requires the companion’s own tool runtime');
           }
           const systemPrompt = getCurrentSystemPrompt(context.messages);
-          const prompt = transcriptPrompt(context.messages);
+          const selected = resolveAccount ? await resolveAccount() : account;
+          const owner = sessionManager?.getSessionId() ?? options.providerExecLineageId?.() ?? companionId;
+          if (sessionManager && options.providerExecLineageId && options.providerExecLineageId() !== owner)
+            throw new Error('The Antigravity provider belongs to another Rubato conversation');
+          const branch = sessionManager?.getBranch();
+          // Explicit edits or an intervening model switch change the native
+          // conversation. Compaction alone does not: AGY keeps its own history.
+          const edit = branch?.findLast(entry => entry.type === 'context_edit')?.id;
+          // Runtime startup re-registers its model. Only a person's explicit
+          // selection is a conversation change, not that registration event.
+          const choice = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_MODEL_ENTRY)?.id;
+          const key = digest([owner, selected, scheduled, options.providerExecCwd, systemPrompt, edit, choice]);
+          const checkpoint = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_AGY_SESSION_ENTRY);
+          let state = sessionManager ? checkpoint?.data : saved;
+          if (state && sessionManager) {
+            const latest = sessionManager.getEntries().findLast(entry => entry.type === 'custom' &&
+              entry.customType === COMPANION_AGY_SESSION_ENTRY && entry.data?.sessionId === state.sessionId);
+            // A copied fork or a rewind must not attach to a native session that
+            // has advanced on another branch, even if its prompt is unchanged.
+            if (checkpoint.id !== latest?.id || state.owner !== owner) state = undefined;
+          }
+          if (state?.key !== key) state = undefined;
+          // Scheduled wakes and messenger notices are custom_message entries;
+          // the runtime projects them as user-role input just like typed text.
+          const userEntries = branch?.filter(entry => entry.type === 'custom_message' ||
+            (entry.type === 'message' && (entry.message.role === 'user' || entry.message.role === 'custom' ||
+              (entry.message.role === 'bashExecution' && !entry.message.excludeFromContext))));
+          const input = userEntries?.at(-1)?.id ?? digest(context.messages.filter(message => message.role === 'user'));
+          if (state?.submitted === input) throw new Error('This companion input was already sent to Antigravity; send a new message instead of replaying it');
+          let newUserCount = 1;
+          if (state?.submitted && userEntries) {
+            const anchor = userEntries.findIndex(entry => entry.id === state.submitted);
+            if (anchor < 0) state = undefined;
+            else newUserCount = userEntries.length - anchor - 1;
+          }
+          if (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed) closeConnection();
+          const prompt = transcriptPrompt(context.messages, state?.submitted ? newUserCount : undefined);
           await options.onPayload?.({ model: model.id, transport: 'acp' }, model);
           const executeTool = async (toolName, args, toolOptions) => {
             const toolCallId = `agy-${randomUUID()}`;
@@ -273,8 +386,18 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
               await options.onProviderToolExecutionEnd?.({ type: 'tool_execution_end', toolCallId, toolName, result, isError });
             }
           };
-          const endpoint = await options.providerOpenSessionMcp({ signal: options.signal, executeTool,
-            alwaysLoad: scheduled ? ['tool_search'] : ['reply', 'tool_search'] });
+          const signal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal;
+          signal.throwIfAborted();
+          // The endpoint and MCP declaration live with the room. Its executor
+          // changes with the turn; idle and cancelled calls never gain authority.
+          endpoint ??= await options.providerOpenSessionMcp({ signal: lifetime.signal,
+            executeTool: (name, args, toolOptions) => {
+              const turn = currentTurn;
+              if (!turn) throw new Error('No active companion turn');
+              turn.signal.throwIfAborted();
+              return turn.executeTool(name, args, { ...toolOptions,
+                signal: toolOptions?.signal ? AbortSignal.any([turn.signal, toolOptions.signal]) : turn.signal });
+            }, alwaysLoad: scheduled ? ['tool_search'] : ['reply', 'tool_search'] });
           const mcp = { name: 'rubato_session', command: process.execPath,
             args: [fileURLToPath(new URL('./agy-stdio-proxy.mjs', import.meta.url))],
             env: [{ name: 'RUBATO_SESSION_MCP_URL', value: endpoint.url },
@@ -282,7 +405,17 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
           try {
             stream.push({ type: 'start', partial: output });
             let index;
-            await run({ account: resolveAccount ? await resolveAccount() : account, scheduled, cwd: options.providerExecCwd, systemPrompt, prompt, mcp, signal: options.signal, onUpdate(update) {
+            if (!connection) {
+              connection = await open({ account: selected, scheduled, cwd: options.providerExecCwd, systemPrompt,
+                mcp, signal, sessionId: state?.sessionId });
+              liveKey = key;
+              state = { ...state, owner, key, sessionId: connection.sessionId };
+            }
+            // Persist before dispatch: a crash after a side effect must not
+            // cause this same input to be submitted again on reconnect.
+            save({ ...state, submitted: input, phase: 'pending' });
+            currentTurn = { executeTool, signal };
+            await connection.prompt({ prompt, signal, onUpdate(update) {
               if (update.sessionUpdate !== 'agent_message_chunk' || update.content?.type !== 'text') return;
               if (index === undefined) {
                 index = output.content.length;
@@ -296,10 +429,16 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
             if (!output.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()))) {
               throw new Error('Antigravity ended the turn without a response or a Rubato tool call.');
             }
-          } finally { endpoint.close(); }
+            save({ ...saved, phase: 'ready' });
+          } catch (error) {
+            closeConnection();
+            throw error;
+          } finally { currentTurn = undefined; }
+          finishTurn();
           stream.push({ type: 'done', reason: 'stop', message: output });
           stream.end(output);
         })().catch(error => {
+          finishTurn();
           output.stopReason = options.signal?.aborted ? 'aborted' : 'error';
           output.errorMessage = error.message;
           stream.push({ type: 'error', reason: output.stopReason, error: output });

@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { acpModelSelection, createCompanionAgyProvider, HYDROGEN, resolveCompanionAgy, runCompanionAgy } from '../src/companion-agy.mjs';
+import { acpModelSelection, createCompanionAgyProvider, HYDROGEN, resolveCompanionAgy, openCompanionAgy } from '../src/companion-agy.mjs';
 import { scheduledAgy } from '../src/scheduled-agy.mjs';
 
 test('Hydrogen base plus Medium stays Medium on the ACP config-option surface', () => {
@@ -80,12 +80,12 @@ test('an empty ACP completion is a visible failure, but text and tool-only repli
       }),
       getCurrentSystemPrompt: () => 'Test',
       markResolved: () => {},
-      run: async ({ onUpdate }) => {
+      open: async () => ({ sessionId: 'test', close() {}, prompt: async ({ onUpdate }) => {
         if (mode === 'text' || mode === 'whitespace') onUpdate({
           sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: mode === 'text' ? 'Connected' : '  ' },
         });
         if (mode === 'tool') await executeTool('reply', { text: 'Connected' });
-      },
+      } }),
     });
     route.config.streamSimple(route.config.models[0], {
       messages: [{ role: 'user', content: 'Check the connection' }],
@@ -98,6 +98,9 @@ test('an empty ACP completion is a visible failure, but text and tool-only repli
       },
     });
     const output = await result;
+    assert.equal(closed, mode === 'empty' || mode === 'whitespace',
+      'only a successful live session keeps its MCP endpoint');
+    route.close();
     assert.equal(closed, true);
     if (mode === 'empty' || mode === 'whitespace') {
       assert.equal(output.stopReason, 'error');
@@ -123,7 +126,13 @@ for await (const l of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(l);
   appendFileSync(${JSON.stringify(record)}, JSON.stringify({ method, params }) + '\\n');
   let result = {};
-  if (method === 'session/new') result = { sessionId: 'companion', configOptions: [
+  if (method === 'initialize') result = process.env.NO_RESUME ? {} :
+    { agentCapabilities: { sessionCapabilities: { resume: {} } } };
+  if (method === 'session/resume' && process.env.FAIL_RESUME) {
+    out({ jsonrpc: '2.0', id, error: { code: -32603, message: 'Saved session is unavailable' } });
+    continue;
+  }
+  if (method === 'session/new' || method === 'session/resume') result = { sessionId: 'companion', configOptions: [
     { category: 'model', id: 'model', currentValue: 'gemini-4-neon', options: [{ value: ${JSON.stringify(HYDROGEN)} }] },
   ] };
   if (method === 'session/set_config_option') result = { configOptions: [{ id: 'model', currentValue: params.value }] };
@@ -140,7 +149,7 @@ for await (const l of createInterface({ input: process.stdin })) {
   const updates = [];
   const { spawn } = await import('node:child_process');
   const account = { home: cwd, profile, command: '/official/agy', model: HYDROGEN };
-  await runCompanionAgy({ account, cwd, systemPrompt: 'fixture', prompt: [{ type: 'text', text: 'Hi' }],
+  const options = { account, cwd, systemPrompt: 'fixture', prompt: [{ type: 'text', text: 'Hi' }],
     mcp: { name: 'rubato_session' }, onUpdate: update => updates.push(update.content.text),
     spawnProcess(command, args, options) {
       assert.equal(command, account.command);
@@ -148,12 +157,35 @@ for await (const l of createInterface({ input: process.stdin })) {
       assert.ok(args.includes(profile));
       return spawn(process.execPath, [peer], options);
     },
-  });
+  };
+  const first = await openCompanionAgy(options);
+  try { await first.prompt(options); }
+  finally { first.close(); }
   assert.deepEqual(updates, ['connected']);
   const trace = (await readFile(record, 'utf8')).trim().split('\n').map(JSON.parse);
   assert.deepEqual(trace.map(({ method }) => method),
     ['initialize', 'session/new', 'session/set_config_option', 'session/prompt']);
   assert.equal(trace[2].params.value, HYDROGEN);
-  assert.deepEqual(await readdir(path.join(profile, 'config', 'agents')), []);
+  const agents = await readdir(path.join(profile, 'config', 'agents'));
+  assert.equal(agents.length, 1, 'the stable agent remains available for resume');
+  const live = await openCompanionAgy({ ...options, sessionId: 'companion' });
+  try {
+    await live.prompt(options);
+    await live.prompt({ ...options, prompt: [{ type: 'text', text: 'Next' }] });
+  } finally { live.close(); }
+  const continued = (await readFile(record, 'utf8')).trim().split('\n').map(JSON.parse).slice(trace.length);
+  assert.deepEqual(continued.map(({ method }) => method),
+    ['initialize', 'session/resume', 'session/set_config_option', 'session/prompt', 'session/prompt']);
+  assert.deepEqual(await readdir(path.join(profile, 'config', 'agents')), agents);
+  for (const flag of ['NO_RESUME', 'FAIL_RESUME']) {
+    await assert.rejects(openCompanionAgy({ ...options, sessionId: 'companion',
+      spawnProcess: (_command, _args, settings) =>
+        spawn(process.execPath, [peer], { ...settings, env: { ...settings.env, [flag]: '1' } }),
+    }), flag === 'NO_RESUME' ? /cannot resume/ : /Saved session is unavailable/);
+  }
+  const finalTrace = (await readFile(record, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(finalTrace.filter(row => row.method === 'session/new').length, 1,
+    'a resume failure must not silently create a new session or replay the input');
+  assert.equal(finalTrace.filter(row => row.method === 'session/prompt').length, 3);
   assert.throws(() => acpModelSelection({ models: { availableModels: [] } }, HYDROGEN), /does not offer/);
 });

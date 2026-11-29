@@ -17,7 +17,10 @@ export function createSessionMcpTools({ listTools, executeTool, signal, alwaysLo
   const denied = text => ({ isError: true, content: [{ type: 'text', text }] });
   function visibleTools() {
     return listTools().filter(tool => /^[A-Za-z0-9_.-]{1,128}$/.test(tool.name) &&
-      tool.parameters?.type === 'object');
+      tool.parameters?.type === 'object')
+      // Discovery/activation must not reorder an otherwise identical model
+      // tool prefix. Authority is still re-evaluated on every call.
+      .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   }
   return {
     list() {
@@ -70,8 +73,10 @@ export async function handleSessionMcpRequest({ id, method, params } = {}, tools
 }
 
 /**
- * Private streamable HTTP endpoint for a single provider turn. The credential exists only in
- * the launch-time MCP config. No caller-controlled name, cwd, or session ID selects authority.
+ * Private streamable HTTP endpoint bound to one native session. Its owner closes it
+ * at the end of a turn or a retained connection, according to that provider's lifecycle.
+ * The credential exists only in the launch-time MCP config. No caller-controlled name,
+ * cwd, or session ID selects authority.
  */
 export async function openSessionMcpEndpoint({ listTools, executeTool, signal, alwaysLoad }) {
   signal?.throwIfAborted();
