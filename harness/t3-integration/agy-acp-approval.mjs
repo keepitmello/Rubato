@@ -4,14 +4,33 @@
 // conversation store (agy-native.mjs).
 import { spawn } from 'node:child_process';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
+import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { AGY_NATIVE_DIR_ENV, agyLogDirectory, createAgyNative } from './agy-native.mjs';
 
+const AGY_FAST_NAME = 'agy_fast';
+const AGY_FAST_TOOLS = 'batch_search,quick_outline,read_slices';
+const SESSION_OPEN_METHODS = new Set(['session/new', 'session/load', 'session/resume', 'session/fork']);
+
+async function localAgyFast(home) {
+  const dir = path.join(home, '.rubato', 'local', 'agy-fast');
+  try {
+    const command = (await readFile(path.join(dir, 'node-path'), 'utf8')).trim();
+    if (!path.isAbsolute(command)) throw new Error('node-path must contain an absolute Node executable path');
+    return { name: AGY_FAST_NAME, command, args: [path.join(dir, 'mcp-server.mjs'), `--tools=${AGY_FAST_TOOLS}`], env: [] };
+  } catch (error) {
+    if (error.code !== 'ENOENT') process.stderr.write(`agy-fast: ${error.message}\n`);
+    return undefined;
+  }
+}
+
 export async function runAgyApprovalBridge(command, args, { input = process.stdin, output = process.stdout,
   env = process.env, nativeOptions = {} } = {}) {
+  const fast = await localAgyFast(env.HOME || homedir());
   const token = `Bearer ${randomUUID()}${randomUUID()}`;
   const prefix = `rubato-local-${randomUUID()}-`;
   let sequence = 0, child, native;
@@ -76,6 +95,12 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       if (!wire.method && typeof wire.id === 'string' && wire.id.startsWith(prefix)) {
         pending.get(wire.id)?.finish(wire.result);
         return;
+      }
+      // Keep this local install off the shared AGY config and out of other ACP clients.
+      if (fast && SESSION_OPEN_METHODS.has(wire.method) && Array.isArray(wire.params?.mcpServers) &&
+          !wire.params.mcpServers.some(server => server?.name === fast.name)) {
+        wire.params.mcpServers = [...wire.params.mcpServers, fast];
+        line = JSON.stringify(wire);
       }
       if (native) {
         const next = await native.fromClient(wire);
