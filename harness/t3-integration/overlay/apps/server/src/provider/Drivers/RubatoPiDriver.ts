@@ -53,6 +53,9 @@ export interface PiSummary {
   readonly companionLead?: boolean;
   /** Messages the session holds; absent from an engine that does not count them. */
   readonly messageCount?: number;
+  /** The Antigravity route the engine runs the session on (`agy/main/gemini-4-neon`) and its effort. */
+  readonly agyModel?: string;
+  readonly agyThinking?: string;
 }
 /** A prompt file a new conversation can open with (bridge session-prompts.mjs). */
 export interface PiSessionPromptEntry {
@@ -175,6 +178,8 @@ export interface PiBridge {
   transcript(id: string): Promise<{messages: ReadonlyArray<unknown>}>;
   /** The model a running session runs on now ("provider/model-id"), or null. */
   runningModel(sessionId: string): Promise<string | null>;
+  /** The thread selection of a session on an engine-hosted Antigravity route, or null (bridge engine-route.mjs). */
+  engineModelSelection?(entry: PiSummary): { model: string; options: ReadonlyArray<{ id: string; value: string }> } | null;
   /** A new session from `id`'s completed history, named `title` (pi-server Management fork). */
   forkSession(id: string, title: string, options?: {side?: boolean; at?: string}): Promise<PiSummary | undefined>;
   /** Deletes a side chat's session (pi-server Management discard); refuses any other. */

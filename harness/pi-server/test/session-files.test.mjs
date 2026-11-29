@@ -87,6 +87,24 @@ test('a session created as the companion carries its marker in the list, and a f
   await assert.rejects(store.create({ cwd: tmpdir(), companion: 'yes' }), /companion must be a boolean/);
 });
 
+test('a session created on an Antigravity route lists that route and its effort, which a plain one does not', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'rubato-session-files-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new SessionFiles(root);
+  const routed = await store.create({ cwd: tmpdir(), title: 'Neon lead', agy: { model: 'agy/main/gemini-4-neon', thinking: 'medium' } });
+  assert.equal(routed.agyModel, 'agy/main/gemini-4-neon');
+  assert.equal(routed.agyThinking, 'medium');
+  const listed = (await new SessionFiles(root).list()).find((item) => item.id === routed.id);
+  assert.equal(listed.agyModel, 'agy/main/gemini-4-neon', 'a fresh directory view reads it again');
+  assert.equal(listed.agyThinking, 'medium');
+  const unset = await store.create({ cwd: tmpdir(), agy: { model: 'rubato-agy-cli/agy-main/gemini-4-neon' } });
+  assert.equal(unset.agyModel, 'rubato-agy-cli/agy-main/gemini-4-neon');
+  assert.equal(unset.agyThinking, undefined, 'no effort was chosen, so none is reported');
+  const plain = await store.create({ cwd: tmpdir(), title: 'Lead' });
+  assert.equal(plain.agyModel, undefined);
+  assert.equal(plain.agyThinking, undefined);
+});
+
 test('a scan running while sessions are created never lists one without the marks it was created with', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'rubato-session-files-'));
   t.after(() => rm(root, { recursive: true, force: true }));

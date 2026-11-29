@@ -17,7 +17,7 @@ import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStor
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { RubatoThreadImporter, SAID_RUN_PREFIX, isRubatoRun, isSaidRun, layer as importerLayer, saidRunId, sessionMessageRecords,
   sessionMessageRun } from "./RubatoThreadImporter.ts";
-import { companionLeadLocation, emptySession, engineRunning } from "./RubatoPiInventory.ts";
+import { companionLeadLocation, emptySession, engineRunning, engineThreadModelSelection } from "./RubatoPiInventory.ts";
 import { gapsFromProviderEvents } from "./RubatoPiSessions.ts";
 
 const context = { version: 1 as const, records: [{
@@ -259,5 +259,22 @@ describe("a lead opened by a companion", () => {
   it("treats the opening handoff as history even before Pi counts a normal message", () => {
     expect(emptySession({ status: "stored", messageCount: 0, companionLead: true })).toBe(false);
     expect(emptySession({ status: "stored", messageCount: 0 })).toBe(true);
+  });
+});
+
+describe("a thread of a session on an engine-hosted Antigravity route (RubatoPiInventory.ts)", () => {
+  const route = { model: "agy/sub/gemini-4-neon", options: [{ id: "thought_level", value: "medium" }] };
+  it("gets the route's effort when it was imported without one", () => {
+    expect(engineThreadModelSelection("rubato", { instanceId: "rubato", model: "agy/sub/gemini-4-neon" }, route))
+      .toEqual({ instanceId: "rubato", model: "agy/sub/gemini-4-neon", options: [{ id: "thought_level", value: "medium" }] });
+  });
+  it("gets the route back when it shows another model", () => {
+    expect(engineThreadModelSelection("rubato", { instanceId: "rubato", model: "anthropic/claude-opus-5-5",
+      options: [{ id: "reasoningEffort", value: "high" }] }, route)?.model).toBe("agy/sub/gemini-4-neon");
+  });
+  it("is left alone when it carries the route already, or belongs to another instance", () => {
+    expect(engineThreadModelSelection("rubato", { instanceId: "rubato", model: route.model, options: route.options }, route)).toBeNull();
+    expect(engineThreadModelSelection("rubato", { instanceId: "agy-main", model: "gemini-4-neon" }, route)).toBeNull();
+    expect(engineThreadModelSelection("rubato", null, route)).toBeNull();
   });
 });
