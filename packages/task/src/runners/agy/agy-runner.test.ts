@@ -15,7 +15,7 @@ afterEach(() => {
   }
 })
 
-function makeFakeAgy(options: { delayPromptMs?: number } = {}) {
+function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
   const home = path.join(root, "home")
@@ -33,8 +33,8 @@ import readline from "node:readline";
 
 const args = process.argv.slice(2);
 if (args[0] === "agents") {
-  process.stdout.write("Available agents:\\nrubato-lead\\n");
-  process.exit(0);
+  process.stdout.write(${JSON.stringify(options.agents ?? "Available agents:\nrubato-lead\n")});
+  process.exit(${options.failAgentList ? 1 : 0});
 }
 
 writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({
@@ -48,6 +48,8 @@ const rl = readline.createInterface({ input: process.stdin });
 let pendingPerm = null;
 let pendingPromptId = null;
 let promptCount = 0;
+let selectedModel = "gemini-4-neon";
+let selectedThought = "high";
 
 rl.on("line", (line) => {
   if (!line.trim()) return;
@@ -92,8 +94,22 @@ rl.on("line", (line) => {
       },
     });
   } else if (msg.method === "session/set_config_option") {
-    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    if (!${options.rejectSelection ?? false}) {
+      if (msg.params.configId === "model") selectedModel = msg.params.value;
+      if (msg.params.configId === "thought") selectedThought = msg.params.value;
+    }
+    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [
+      { id: "model", currentValue: selectedModel },
+      { id: "thought", category: "thought_level", currentValue: selectedThought },
+    ] } });
   } else if (msg.method === "session/prompt") {
+    if (${options.quota ?? false}) {
+      send({ method: "session/update", params: { sessionId: "sess-1", update: {
+        sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠ Individual quota reached. Resets in 82h." },
+      } } });
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
     promptCount += 1;
     const text = msg.params.prompt[0].text;
     pendingPromptId = msg.id;
@@ -186,6 +202,41 @@ function makeSpec(cwd: string, overrides: Partial<ManagedStartSpec> = {}): Manag
 }
 
 describe("createAgyManagedRunner", () => {
+  test("an AGY quota notice is not reported as completed work", async () => {
+    const fake = makeFakeAgy({ quota: true })
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH }, findBinary: () => fake.binPath,
+    })
+    const handle = await runner.start(makeSpec(fake.cwd))
+    try {
+      const outcome = await handle.waitForOutcome()
+      expect(outcome.status).toBe("error")
+      expect("failure" in outcome && outcome.failure?.message).toContain("Individual quota reached")
+    } finally { await handle.dispose() }
+  })
+
+  test("rejects an unaccepted model or effort instead of running the default", async () => {
+    for (const overrides of [{ model: "agy/gemini-4-hydrogen" }, { variant: "medium" }]) {
+      const fake = makeFakeAgy({ rejectSelection: true })
+      const runner = createAgyManagedRunner({
+        env: { HOME: fake.home, PATH: process.env.PATH }, findBinary: () => fake.binPath,
+      })
+      await expect(runner.start(makeSpec(fake.cwd, overrides))).rejects.toThrow(/did not accept/)
+      expect(fake.readLogs().some((entry) => entry.method === "session/prompt")).toBe(false)
+    }
+  })
+
+  test("never silently starts the default agent when Rubato's agent is missing or unreadable", async () => {
+    for (const options of [{ agents: "other-agent\n" }, { failAgentList: true }]) {
+      const fake = makeFakeAgy(options)
+      const runner = createAgyManagedRunner({
+        env: { HOME: fake.home, PATH: process.env.PATH }, findBinary: () => fake.binPath,
+      })
+      await expect(runner.start(makeSpec(fake.cwd))).rejects.toThrow(/Rubato.*agent|Rubato agent/)
+      expect(() => fake.readEnv()).toThrow()
+    }
+  })
+
   test("drives agy acp with t3-code clientInfo, minimal env, permission auto-allow, tool events, and followUp", async () => {
     const fake = makeFakeAgy()
     const runner = createAgyManagedRunner({

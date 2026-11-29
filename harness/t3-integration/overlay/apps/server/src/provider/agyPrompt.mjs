@@ -5,12 +5,13 @@ import path from "node:path";
 export const GENERATED_MARK =
   "<!-- Rubato 설치기가 harness/prompts 의 리드 프롬프트로 만든다. 고친 내용을 지키려면 이 줄을 지워라. -->";
 
-export function agentHeader(name, description, generated = false) {
+export function agentHeader(name, description, generated = false, { mcpServers = ["rubato-tools"] } = {}) {
   return [
     "---", ...(generated ? [`# ${GENERATED_MARK}`] : []),
     `name: ${name}`, `description: ${description}`, "mainAgent: true", "subagent: false",
-    "excludeDefaultComponents: true", "inheritMcp: true", "tools:",
-    ...["read_file", "write_file", "edit_file", "run_command", "invoke_subagent", "manage_subagents"].map(t => `  - ${t}`),
+    "excludeDefaultComponents: true", "inheritMcp: true",
+    "mcpServers:", ...mcpServers.map(server => `  - name: ${server}`),
+    "tools: []",
     "commandExecutionPolicy: sandbox", "---",
   ].join("\n");
 }

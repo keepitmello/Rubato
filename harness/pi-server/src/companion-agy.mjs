@@ -5,12 +5,16 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { agentHeader } from '../../t3-integration/overlay/apps/server/src/provider/agyPrompt.mjs';
 
 export const COMPANION_AGY_PROVIDER = 'rubato-companion-acp';
 export const HYDROGEN = 'gemini-4-hydrogen-medium';
 export const COMPANION_AGY_SESSION_ENTRY = 'rubato.companion-agy-session';
 export const COMPANION_MODEL_ENTRY = 'rubato.companion-model';
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// Use the ordinary ACP lead's supported header, but expose only scoped Rubato
+// MCP tools. Including this contract in identities retires fallback sessions.
+const MCP_AGENT_CONFIG = { nativeTools: false, scopedMcp: true };
 const GEMINI = /^gemini-\d[\w.-]*$/;
 const envKeys = new Set(['PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'USERPROFILE',
   'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'COMSPEC', 'PATHEXT']);
@@ -85,7 +89,7 @@ export async function resolveCompanionAgy(selection, env = process.env) {
   return { home, profile, isolated, command: config.binaryPath, model: selection.model };
 }
 
-function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion' }) {
+function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUnavailableTool }) {
   let sequence = 0;
   const pending = new Map();
   let closed;
@@ -134,6 +138,8 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion' }) {
           });
           if (!option) {
             console.error(`companion-agy: denied permission for toolCall name=${JSON.stringify(call?.name ?? null)} title=${JSON.stringify(call?.title ?? null)} server=${JSON.stringify(rawServer ?? null)}`);
+            if (isActive() && msg.params?.sessionId === sessionId && !isRubatoMcp)
+              onUnavailableTool(call?.name ?? call?.title ?? 'unknown');
           }
           send({ id: msg.id, result: { outcome: option ? { outcome: 'selected', optionId: option.optionId }
             : { outcome: 'cancelled' } } });
@@ -203,14 +209,14 @@ export function acpModelSelection(session, requested, scheduled) {
 export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, mcp, signal, sessionId, spawnProcess = spawn }) {
   signal?.throwIfAborted();
   const mcpName = mcp?.name || (scheduled ? 'rubato_session' : 'rubato_companion');
-  const name = `rubato-companion-${digest([Boolean(scheduled), mcpName, systemPrompt])}`;
-  // Isolate companions from the profile's global mcp_config.json (which carries coding-thread
-  // rubato-tools) while sharing antigravity-acp auth and session storage via symlink.
-  const geminiDir = !scheduled ? path.join(account.profile, 'companion-gemini') : account.profile;
+  const name = `rubato-companion-${digest([MCP_AGENT_CONFIG, Boolean(scheduled), mcpName, systemPrompt])}`;
+  // Both room types inherit only their scoped MCP, never account-wide rubato-tools
+  // or native tools. Keep the official account's auth and session storage.
+  const geminiDir = path.join(account.profile, 'companion-gemini');
   const folder = path.join(geminiDir, 'config', 'agents');
   const agentFile = path.join(folder, `${name}.md`);
   await mkdir(folder, { recursive: true, mode: 0o700 });
-  if (!scheduled) {
+  {
     await writeFile(path.join(geminiDir, 'config', 'mcp_config.json'), '{"mcpServers":{}}\n', { mode: 0o600 });
     const acpTarget = path.join(account.profile, 'antigravity-acp');
     const acpLink = path.join(geminiDir, 'antigravity-acp');
@@ -220,8 +226,7 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
     }
   }
   const agentText = [
-    '---', `name: ${name}`, 'description: Rubato companion', 'mainAgent: true', 'subagent: false',
-    'excludeDefaultComponents: true', `mcpServers: [${mcpName}]`, 'tools: []', 'commandExecutionPolicy: sandbox', '---', '',
+    agentHeader(name, scheduled ? 'Rubato lead' : 'Rubato companion', false, { mcpServers: [mcpName] }), '',
     scheduled ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`.` :
     `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
       'Use its `reply` tool to deliver user-visible messages. Other MCP servers are not part of this companion’s toolset.',
@@ -245,14 +250,13 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
       env.AGY_ACP_FORCE_FILE_STORAGE = '1';
       env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
     }
-    const profileArgs = account.isolated
-      ? ['--gemini-dir', geminiDir, '--app-data-dir', 'antigravity-acp']
-      : !scheduled ? ['--gemini-dir', geminiDir] : [];
-    const customArgs = !scheduled ? ['--include-default-customizations=false'] : [];
+    const profileArgs = ['--gemini-dir', geminiDir, ...(account.isolated ? ['--app-data-dir', 'antigravity-acp'] : [])];
+    const customArgs = ['--include-default-customizations=false'];
     const args = ['acp', '--sandbox', ...customArgs, ...profileArgs, '--agent', name];
     connection = connect(spawnProcess(account.command, args, { env, cwd, stdio: 'pipe' }), {
       isActive: () => Boolean(active) && !active.signal?.aborted,
       onUpdate: update => active?.onUpdate(update),
+      onUnavailableTool: name => active?.unavailableTools.push(name),
       mcpName,
     });
     const initialized = await connection.request('initialize', { protocolVersion: 1, clientCapabilities: {},
@@ -302,14 +306,31 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
       async prompt({ prompt, signal, onUpdate }) {
         if (active) throw new Error('Antigravity already has an active companion turn');
         signal?.throwIfAborted();
-        active = { signal, onUpdate };
+        active = { signal, onUpdate, unavailableTools: [] };
         signal?.addEventListener('abort', abort, { once: true });
         try {
-          const result = await connection.request('session/prompt', { sessionId, prompt }, 15 * 60_000);
+          let result = await connection.request('session/prompt', { sessionId, prompt }, 15 * 60_000);
           signal?.throwIfAborted();
+          // Rejecting a native tool cancels AGY's entire turn. Continue once on
+          // the same history, never replaying actions with possible side effects.
+          if (active.unavailableTools.length) {
+            active.unavailableTools = [];
+            result = await connection.request('session/prompt', { sessionId, prompt: [{ type: 'text', text:
+              `The previous tool was unavailable in this Rubato conversation and was not executed. ` +
+              `Continue using only the tools on the session-scoped MCP server \`${mcpName}\`; ` +
+              'discover tools with its tool_search if needed. Do not repeat already completed actions. ' +
+              'If you cannot continue with those tools, explain the blocker to the user.' }] }, 15 * 60_000);
+            signal?.throwIfAborted();
+            if (active.unavailableTools.length) {
+              onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text',
+                text: '\nAntigravity가 이 대화에서 사용할 수 없는 도구를 다시 요청해서 작업을 멈췄어. 해당 호출은 실행하지 않았고, 대화 기록은 유지했어.' } });
+              return;
+            }
+          }
           if (result.stopReason !== 'end_turn') throw new Error(`Antigravity stopped: ${result.stopReason}`);
         } catch (error) {
           connection.close();
+          signal?.throwIfAborted();
           throw error;
         } finally {
           active = undefined;
@@ -423,7 +444,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
           // Runtime startup re-registers its model. Only a person's explicit
           // selection is a conversation change, not that registration event.
           const choice = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_MODEL_ENTRY)?.id;
-          const key = digest([owner, selected, scheduled, options.providerExecCwd, systemPrompt, edit, windowBoundary, choice]);
+          const key = digest([MCP_AGENT_CONFIG, owner, selected, scheduled, options.providerExecCwd, systemPrompt, edit, windowBoundary, choice]);
           const checkpoint = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_AGY_SESSION_ENTRY);
           let state = sessionManager ? checkpoint?.data : saved;
           if (state && sessionManager) {

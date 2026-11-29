@@ -28,11 +28,11 @@ const agentFile = (home, name = LEAD_AGENT) => path.join(home, '.gemini', 'confi
 test('the lead agent comes from the canonical lead prompt and inherits the installed MCP registry', async () => {
   const text = await renderLeadAgent();
   assert.match(text, new RegExp(`^---\\nname: ${LEAD_AGENT}\\n[\\s\\S]*?mainAgent: true\\n[\\s\\S]*?\\n---\\n\\n`));
-  assert.ok(text.includes('  - invoke_subagent\n'));
-  assert.ok(text.includes('  - manage_subagents\n'));
+  assert.ok(text.includes('tools: []\n'));
+  assert.ok(!text.includes('  - read_file\n'));
   const frontmatter = text.split('---\n')[1];
   assert.match(frontmatter, /^inheritMcp: true$/m);
-  assert.doesNotMatch(frontmatter, /^mcpServers:/m);
+  assert.match(frontmatter, /^mcpServers:\n  - name: rubato-tools$/m);
   assert.ok(text.includes(GENERATED_MARK));
   assert.doesNotMatch(text, RUBATO_ONLY);
   const prompts = fileURLToPath(new URL('../../prompts/', import.meta.url));

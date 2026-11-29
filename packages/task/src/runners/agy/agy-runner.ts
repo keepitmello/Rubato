@@ -94,7 +94,10 @@ async function resolveAgentArg(
   cwd: string,
   env: Record<string, string>,
 ): Promise<readonly string[]> {
-  if (!preferredAgent) return []
+  if (!preferredAgent) {
+    throw new RunnerError({ kind: "session-create-failed", message: "A Rubato AGY agent must be selected; refusing to use the Antigravity default agent." })
+  }
+  let listing: string
   try {
     const { stdout } = await execFileAsync(binary, ["agents"], {
       cwd,
@@ -102,10 +105,17 @@ async function resolveAgentArg(
       timeout: 8_000,
       encoding: "utf8",
     })
-    return hasListedAgent(stdout, preferredAgent) ? ["--agent", preferredAgent] : []
-  } catch {
-    return []
+    listing = stdout
+  } catch (error) {
+    throw new RunnerError({ kind: "session-create-failed",
+      message: `Could not verify the Rubato AGY agent ${preferredAgent}; refusing to use the Antigravity default agent.`,
+      cause: error })
   }
+  if (!hasListedAgent(listing, preferredAgent)) {
+    throw new RunnerError({ kind: "session-create-failed",
+      message: `AGY cannot load the Rubato agent ${preferredAgent}. Repair its agent configuration before starting this Agent call.` })
+  }
+  return ["--agent", preferredAgent]
 }
 
 class AgyAcpChildHandle implements ManagedChildHandle {
@@ -340,6 +350,11 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         if (stopReason === "cancelled") return { status: "cancelled" }
         const finalText = this.#turnText.trim() || extractTextContent(isRecord(result) ? result.output : undefined).trim()
         if (finalText.length > 0) this.#lastText = finalText
+        // The official CLI can surface exhausted subscription quota as an
+        // ordinary text chunk followed by end_turn. That is not completed work.
+        if (/^⚠\s*Individual quota reached\./.test(finalText)) {
+          return { status: "error", failure: { kind: "child-turn-failed", message: finalText } }
+        }
         this.#emit({
           type: "message_end",
           message: { role: "assistant", content: [{ type: "text", text: finalText }], stopReason: stopReason ?? "end_turn" },
@@ -504,27 +519,41 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         }
         handle.sessionId = sessionResult.sessionId
 
-        const configOptions = sessionResult.configOptions
+        let configOptions = sessionResult.configOptions
         if (spec.model !== undefined) {
           const slug = agyModelSlug(spec.model)
           const modelOption = findConfigOption(configOptions, (opt) => opt.id === "model")
-          if (modelOption !== undefined) {
-            await handle.request(
+          if (modelOption === undefined) {
+            throw new Error(`AGY does not expose a model selector for ${slug}; refusing to run a different model.`)
+          }
+          {
+            const selected = await handle.request(
               "session/set_config_option",
               { sessionId: handle.sessionId, configId: "model", value: slug },
               RPC_TIMEOUT_MS,
             )
+            configOptions = isRecord(selected) ? selected.configOptions : undefined
+            if (findConfigOption(configOptions, (opt) => opt.id === "model")?.currentValue !== slug) {
+              throw new Error(`AGY did not accept the requested model ${slug}.`)
+            }
           }
         }
         if (spec.variant !== undefined && spec.variant.trim().length > 0) {
           const thoughtOption = findConfigOption(configOptions, (opt) => opt.category === "thought_level")
           const configId = typeof thoughtOption?.id === "string" ? thoughtOption.id : undefined
-          if (configId !== undefined) {
-            await handle.request(
+          if (configId === undefined) {
+            throw new Error(`AGY does not expose a thinking selector for ${spec.variant.trim()}.`)
+          }
+          {
+            const selected = await handle.request(
               "session/set_config_option",
               { sessionId: handle.sessionId, configId, value: spec.variant.trim() },
               RPC_TIMEOUT_MS,
             )
+            if (!isRecord(selected) ||
+                findConfigOption(selected.configOptions, (opt) => opt.id === configId)?.currentValue !== spec.variant.trim()) {
+              throw new Error(`AGY did not accept the requested thinking level ${spec.variant.trim()}.`)
+            }
           }
         }
 
