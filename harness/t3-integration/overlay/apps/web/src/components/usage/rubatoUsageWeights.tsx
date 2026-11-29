@@ -8,14 +8,17 @@ import {
   applyAccountNamesToLimits,
   applyUsageWeights,
   formatUsageWeight,
+  normalizeAccountName,
   normalizeUsageWeight,
   poolColumnGridTemplate,
+  resolveAccountNameKey,
   resolveUsageWeight,
   USAGE_WEIGHT_PRESETS,
   usageWeightKey,
   type AccountNameSettingsSlice,
 } from "@t3tools/shared/rubatoAccountPrefs";
 import type { LimitAccount, LimitPool } from "@t3tools/shared/usageLimits";
+import { CheckIcon, PencilIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -25,7 +28,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 export function useRubatoUsageAccountPrefs() {
   const configs = useAtomValue(environmentServerConfigsAtom);
   const update = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "usage weight update",
+    label: "usage account preferences update",
     reportFailure: true,
   });
 
@@ -68,14 +71,19 @@ export function useRubatoUsageAccountPrefs() {
     [weights],
   );
 
+  const targetEnvOf = useCallback(
+    (account: LimitAccount) =>
+      account.redeem?.environmentId ??
+      account.environments[0]?.environmentId ??
+      defaultEnvironmentId,
+    [defaultEnvironmentId],
+  );
+
   const setWeight = useCallback(
     (account: LimitAccount, rawWeight: number) => {
       const normalized = normalizeUsageWeight(rawWeight);
       if (normalized === null) return;
-      const targetEnv =
-        account.redeem?.environmentId ??
-        account.environments[0]?.environmentId ??
-        defaultEnvironmentId;
+      const targetEnv = targetEnvOf(account);
       if (!targetEnv) return;
       const key = usageWeightKey(account);
       const patchValue = normalized === 1 ? null : normalized;
@@ -84,10 +92,106 @@ export function useRubatoUsageAccountPrefs() {
         input: { patch: { rubatoUsageWeights: { [key]: patchValue } } },
       });
     },
-    [defaultEnvironmentId, update],
+    [targetEnvOf, update],
   );
 
-  return { weights, applyAccounts, applyPools, gridTemplate, weightOf, setWeight };
+  const setAccountName = useCallback(
+    (account: LimitAccount, rawName: string) => {
+      const targetEnv = targetEnvOf(account);
+      if (!targetEnv) return;
+      const nameKey = resolveAccountNameKey(account, settingsByEnv);
+      const normalized = normalizeAccountName(rawName);
+      void update({
+        environmentId: targetEnv,
+        input: { patch: { rubatoAccountNames: { [nameKey]: normalized } } },
+      });
+    },
+    [settingsByEnv, targetEnvOf, update],
+  );
+
+  return { weights, applyAccounts, applyPools, gridTemplate, weightOf, setWeight, setAccountName };
+}
+
+export function UsageAccountNameControl({
+  account,
+  fallback,
+  onRename,
+}: {
+  readonly account: LimitAccount;
+  readonly fallback: string;
+  readonly onRename: (account: LimitAccount, rawName: string) => void;
+}) {
+  const current = account.displayName ?? fallback;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(current);
+
+  useEffect(() => {
+    setDraft(current);
+    setEditing(false);
+  }, [account.key, current]);
+
+  const commit = () => {
+    onRename(account, draft);
+    setEditing(false);
+  };
+
+  if (!editing) {
+    return (
+      <span className="inline-flex min-w-0 flex-1 items-center gap-1">
+        <span className="truncate">{current}</span>
+        <button
+          type="button"
+          onClick={() => {
+            setDraft(current);
+            setEditing(true);
+          }}
+          aria-label={`Rename ${current}`}
+          title={`Rename ${current}`}
+          className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <PencilIcon className="size-3" />
+        </button>
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex min-w-0 flex-1 items-center gap-1">
+      <input
+        type="text"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        placeholder={fallback}
+        autoFocus
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commit();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            setEditing(false);
+          }
+        }}
+        className="h-6 min-w-0 flex-1 rounded-md border border-border/70 bg-background px-2 text-xs font-normal text-foreground outline-none focus-visible:border-ring"
+      />
+      <button
+        type="button"
+        onClick={commit}
+        aria-label="Save name"
+        className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      >
+        <CheckIcon className="size-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => setEditing(false)}
+        aria-label="Cancel rename"
+        className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      >
+        <XIcon className="size-3.5" />
+      </button>
+    </span>
+  );
 }
 
 export function UsageWeightControl({

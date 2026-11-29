@@ -227,33 +227,45 @@ export interface AccountNameSettingsSlice {
   readonly rubatoAccountNames?: Readonly<Record<string, string>>;
 }
 
+/** Resolve the ServerSettings `rubatoAccountNames` key for a usage limit account. */
+export function resolveAccountNameKey(
+  account: Pick<LimitAccount, "driver" | "key" | "redeem">,
+  settingsByEnv: ReadonlyMap<string, AccountNameSettingsSlice | null | undefined>,
+): string {
+  const redeemInput = account.redeem?.input;
+  if (account.driver === "antigravity" && redeemInput && "instanceId" in redeemInput) {
+    const envId = String(account.redeem!.environmentId);
+    const settings = settingsByEnv.get(envId);
+    const instanceId = String(redeemInput.instanceId);
+    const instance = settings?.providerInstances?.[instanceId];
+    return instance && !isIsolatedAgy(instance.environment)
+      ? AGY_CLI_ACCOUNT_KEY
+      : agyLoginOwner(instanceId, instance?.environment);
+  }
+  return account.key;
+}
+
 /**
  * Apply user-edited account names from server settings onto collected usage limit accounts, so
- * renaming an Antigravity CLI login or isolated login updates usage bars immediately on desktop and phone.
+ * renaming an Antigravity CLI login, isolated login, or Rubato account updates usage bars immediately
+ * on desktop and phone.
  */
 export function applyAccountNamesToLimits(
   accounts: readonly LimitAccount[],
   settingsByEnv: ReadonlyMap<string, AccountNameSettingsSlice | null | undefined>,
 ): readonly LimitAccount[] {
-  return accounts.map((account) => {
-    const redeemInput = account.redeem?.input;
-    if (account.driver === "antigravity" && redeemInput && "instanceId" in redeemInput) {
-      const envId = String(account.redeem!.environmentId);
-      const settings = settingsByEnv.get(envId);
-      const names = settings?.rubatoAccountNames;
-      if (names) {
-        const instanceId = String(redeemInput.instanceId);
-        const instance = settings?.providerInstances?.[instanceId];
-        const nameKey =
-          instance && !isIsolatedAgy(instance.environment)
-            ? AGY_CLI_ACCOUNT_KEY
-            : agyLoginOwner(instanceId, instance?.environment);
-        const custom = names[nameKey]?.trim();
-        if (custom) {
-          return { ...account, displayName: custom };
-        }
-      }
+  const mergedNames: Record<string, string> = {};
+  for (const settings of settingsByEnv.values()) {
+    const names = settings?.rubatoAccountNames;
+    if (!names) continue;
+    for (const [key, value] of Object.entries(names)) {
+      const trimmed = value.trim();
+      if (trimmed) mergedNames[key] = trimmed;
     }
-    return account;
+  }
+  return accounts.map((account) => {
+    const key = resolveAccountNameKey(account, settingsByEnv);
+    const custom = mergedNames[key] ?? mergedNames[account.key];
+    return custom ? { ...account, displayName: custom } : account;
   });
 }
