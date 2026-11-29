@@ -7,8 +7,8 @@
 // It never renews or writes a credential. Sessions renew tokens while they use them, and
 // Codex and Anthropic rotate the refresh token on renewal, so a second writer here could
 // strand an account. An account whose token has lapsed reports `probeFailed` until a
-// session uses it again. The local agy CLI's Google login is read the same way: its token
-// is used as it is, and a lapsed one waits for agy's next run.
+// session uses it again. Antigravity profile logins (or the default local agy login)
+// are read the same way: a lapsed token waits for agy's next run.
 //
 // Anthropic setup-token accounts cannot call the usage endpoint (their token lacks the
 // scope, and the endpoint rate-limits them for an hour). Their windows come from the last
@@ -252,6 +252,8 @@ async function readGrok({ slot, fetchImpl }) {
 // ── Antigravity ─────────────────────────────────────────────────────────────
 
 const ANTIGRAVITY_ENDPOINTS = ["https://daily-cloudcode-pa.googleapis.com", "https://cloudcode-pa.googleapis.com"];
+const AGY_PROVIDER = "google-antigravity";
+const AGY_ROW = { provider: AGY_PROVIDER, providerLabel: "Antigravity (agy)", account: "agy", source: "agy" };
 
 function quotaWindow(id, label, quota, kind = "other", windowDurationMins) {
   const remaining = Number(quota?.remainingFraction);
@@ -348,22 +350,38 @@ async function antigravityWindows({ access, fetchImpl }) {
   return windows;
 }
 
-/**
- * Gemini quota as the local agy CLI spends it: subagents on `agy/*` run through agy's own
- * Google login (Keychain `gemini`/`antigravity`), not through a Rubato account.
- * `readAgyLogin` resolves `{ access, expiry? }`, or undefined when agy is not signed in.
- */
-async function readLocalAgy({ readAgyLogin, fetchImpl, now }) {
-  const row = { provider: "google-antigravity", providerLabel: "Antigravity (agy)", account: "agy", source: "agy" };
+function agyUnavailable(row, checkedAt, message) {
+  return { ...row, usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed", message } } };
+}
+
+/** Each registered profile supplies its own login. Without profiles, use agy's default login. */
+async function readAgyUsage({ readAgyProfiles, readAgyLogin, fetchImpl, now }) {
   const checkedAt = new Date(now()).toISOString();
-  const unavailable = (message) => ({ ...row, usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed", message } } });
+  let profiles;
+  try {
+    profiles = await readAgyProfiles();
+  } catch {
+    // A JSON parse error can quote settings values.
+    return [agyUnavailable(AGY_ROW, checkedAt, "Could not read Antigravity profiles from T3 settings.")];
+  }
+  // The default Keychain can contain the same Google account as one of the
+  // registered profiles. It isn't another profile or a fallback for one.
+  if (!profiles.length) profiles = [{ account: AGY_ROW.account, readLogin: readAgyLogin }];
+  return Promise.all(profiles.map(({ account, accountLabel, readLogin }) => readLocalAgy({
+    row: { ...AGY_ROW, account, ...(accountLabel ? { accountLabel } : {}) },
+    readLogin, fetchImpl, now, checkedAt,
+  })));
+}
+
+async function readLocalAgy({ row, readLogin, fetchImpl, now, checkedAt }) {
+  const unavailable = (message) => agyUnavailable(row, checkedAt, message);
   let login;
   try {
-    login = await readAgyLogin();
+    login = await readLogin();
   } catch (error) {
     return unavailable(`agy's login could not be read (${error instanceof Error ? error.message : String(error)}).`);
   }
-  if (!login?.access) return undefined;
+  if (!login?.access) return row.accountLabel ? unavailable("No saved login for this agy profile. Sign in with Google.") : undefined;
   const expires = login.expiry ? Date.parse(login.expiry) : Number.NaN;
   if (Number.isFinite(expires) && expires <= now() + 60_000) {
     return unavailable("agy's token has lapsed. It renews the next time agy runs.");
@@ -402,7 +420,8 @@ export const USAGE_READERS = Object.freeze({
  * @param {(credential: object | undefined, name: string) => object | undefined} input.slotOf
  * @param {object} input.observed  `readObservedUsage(...)`
  * @param {string} [input.geminiRequestsPath]  where the engine counts Gemini API requests
- * @param {() => Promise<{ access: string, expiry?: string } | undefined>} [input.readAgyLogin]  the local agy CLI's login
+ * @param {() => Promise<readonly { account: string, accountLabel: string, readLogin: () => Promise<{ access: string, expiry?: string } | undefined> }[]>} [input.readAgyProfiles]  registered logins, one per T3 profile owner
+ * @param {() => Promise<{ access: string, expiry?: string } | undefined>} [input.readAgyLogin]  the unprofiled agy CLI's login
  */
 export async function collectUsage({
   providers,
@@ -413,6 +432,7 @@ export async function collectUsage({
   geminiRequestsPath,
   fetchImpl = globalThis.fetch,
   now = Date.now,
+  readAgyProfiles = async () => [],
   readAgyLogin = async () => undefined,
 }) {
   const jobs = [];
@@ -458,16 +478,16 @@ export async function collectUsage({
       })());
     }
   }
-  jobs.push(readLocalAgy({ readAgyLogin, fetchImpl, now }));
   // Within a provider, the main account first, then sub and sub2, as the model picker names them.
-  const rows = (await Promise.all(jobs)).filter(Boolean);
+  const [otherRows, agyRows] = await Promise.all([Promise.all(jobs), readAgyUsage({ readAgyProfiles, readAgyLogin, fetchImpl, now })]);
+  const rows = [...otherRows, ...agyRows].filter(Boolean);
   const order = new Map(providers.map((provider, index) => [provider.id, index]));
   const rank = (provider) => order.get(provider) ?? providers.length;
   return {
     accounts: rows
       .map((row, index) => ({ row, index }))
       .sort((left, right) => (rank(left.row.provider) - rank(right.row.provider))
-        || (laneOrder(left.row.modelSuffix) - laneOrder(right.row.modelSuffix))
+        || (laneOrder(left.row) - laneOrder(right.row))
         || (left.index - right.index))
       .map(({ row }) => row),
   };
@@ -478,8 +498,10 @@ function lane(account) {
   return typeof account.modelSuffix === "string" ? { modelSuffix: account.modelSuffix } : {};
 }
 
-function laneOrder(modelSuffix) {
-  const at = ["", "-sub", "-sub2"].indexOf(modelSuffix);
+function laneOrder(row) {
+  const at = row.provider === AGY_PROVIDER
+    ? ["main", "sub", "sub2"].indexOf(row.accountLabel)
+    : ["", "-sub", "-sub2"].indexOf(row.modelSuffix);
   return at === -1 ? 3 : at;
 }
 
@@ -494,6 +516,10 @@ function localStamp(iso, timeZone) {
 }
 
 const leftOf = (window) => Math.max(0, Math.round(100 - window.usedPercent));
+function agyLeft(window) {
+  const rounded = leftOf(window);
+  return rounded === 0 && window.usedPercent < 100 ? "<1%" : `${rounded}%`;
+}
 
 /**
  * `rubato auth usage`: one line per account saying how much is left, for a person or a lead
@@ -503,6 +529,7 @@ export function formatUsageText({ accounts }, { timeZone } = {}) {
   const laneName = (suffix) => (suffix === "" ? "main" : suffix.replace(/^-/, ""));
   const nameOf = (row) => {
     const label = row.providerLabel ?? row.provider;
+    if (row.accountLabel) return `${label} ${row.accountLabel}`;
     const lanes = accounts.filter((other) => other.provider === row.provider);
     if (typeof row.modelSuffix === "string" && lanes.length > 1) return `${label} ${laneName(row.modelSuffix)}`;
     return lanes.length > 1 ? `${label} ${row.account}` : label;
@@ -510,8 +537,12 @@ export function formatUsageText({ accounts }, { timeZone } = {}) {
   const lines = accounts.map((row) => {
     const limits = row.usageLimits ?? {};
     const windows = [...(limits.windows ?? [])].sort((left, right) => (right.kind === "weekly") - (left.kind === "weekly"));
-    const parts = windows.map((window) =>
-      `${/^\w+$/.test(window.label) ? window.label.toLowerCase() : window.label} ${leftOf(window)}% left${window.resetsAt ? ` (resets ${localStamp(window.resetsAt, timeZone)})` : ""}`);
+    const parts = windows.map((window) => {
+      const label = /^\w+$/.test(window.label) ? window.label.toLowerCase() : window.label;
+      const left = row.provider === AGY_PROVIDER ? agyLeft(window) : `${leftOf(window)}%`;
+      const reset = window.resetsAt ? ` (resets ${localStamp(window.resetsAt, timeZone)})` : "";
+      return `${label} ${left} left${reset}`;
+    });
     if (limits.unavailable) parts.push(`unreadable: ${limits.unavailable.message}`);
     let line = `${nameOf(row)}: ${parts.join(", ") || "no limits reported"}`;
     if (Array.isArray(row.resetCredits) && row.resetCredits.length > 0) {
@@ -522,6 +553,8 @@ export function formatUsageText({ accounts }, { timeZone } = {}) {
   });
   const weekly = new Map();
   for (const row of accounts) {
+    // agy has separate weekly buckets and per-account tiers, not one comparable weekly bar.
+    if (row.provider === AGY_PROVIDER) continue;
     const window = row.usageLimits?.windows?.find((entry) => entry.kind === "weekly");
     if (!window) continue;
     const label = row.providerLabel ?? row.provider;
@@ -567,15 +600,15 @@ export function formatUsageOneLine({ accounts = [] } = {}, { timeZone } = {}) {
     parts.push(piece);
   }
 
-  const agyRows = accounts.filter((row) => row.provider === "antigravity" && Array.isArray(row.usageLimits?.windows) && row.usageLimits.windows.length > 0);
+  const agyRows = accounts.filter((row) => row.provider === AGY_PROVIDER && Array.isArray(row.usageLimits?.windows) && row.usageLimits.windows.length > 0);
   for (const row of agyRows) {
-    const geminiWindows = row.usageLimits.windows.filter((w) => /gemini/i.test(w.label ?? ""));
+    const geminiWindows = row.usageLimits.windows.filter((w) => w.label?.startsWith("Gemini · "));
     const weekly = geminiWindows.find((w) => w.kind === "weekly");
-    const session = geminiWindows.find((w) => w.kind !== "weekly");
+    const session = geminiWindows.find((w) => w.kind === "session");
     const bits = [];
-    if (weekly) bits.push(`wk ${leftOf(weekly)}%${stamp(weekly.resetsAt)}`);
-    if (session) bits.push(`5h ${leftOf(session)}%`);
-    if (bits.length > 0) parts.push(`Neon ${bits.join(" · ")}`);
+    if (weekly) bits.push(`wk ${agyLeft(weekly)}${stamp(weekly.resetsAt)}`);
+    if (session) bits.push(`5h ${agyLeft(session)}`);
+    if (bits.length > 0) parts.push(`Neon ${row.accountLabel ? `${row.accountLabel} ` : ""}${bits.join(" · ")}`);
   }
 
   return parts.join(" | ");
