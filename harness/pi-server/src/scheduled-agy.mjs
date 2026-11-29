@@ -2,12 +2,27 @@
 export const SCHEDULED_AGY_ENTRY = 'rubato.scheduled-agy';
 export const SCHEDULED_ACCOUNT_ERROR = 'Could not open scheduled Antigravity account';
 
+const GEMINI_SLUG = /^gemini-(?:[4-9]|[1-9]\d+)(?:[.-][\w.-]+)?$/;
+const THINKING = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'off']);
+
 export function scheduledAgy(model, thinking) {
-  if (!/^rubato-agy-(cli|profile)\//.test(model ?? '')) return null;
+  if (typeof model !== 'string') return null;
+  if (thinking != null && !THINKING.has(thinking)) {
+    throw new Error(`Invalid scheduled Antigravity selection: ${model}`);
+  }
+  if (/^agy\//.test(model)) {
+    const parts = model.split('/');
+    if (parts.length === 2 && GEMINI_SLUG.test(parts[1])) {
+      return { provider: 'agy', instanceId: 'default', alias: 'default', model: parts[1], thinking: thinking ?? null };
+    }
+    if (parts.length === 3 && /^[\w.:-]+$/.test(parts[1]) && GEMINI_SLUG.test(parts[2])) {
+      return { provider: 'agy', instanceId: parts[1], alias: parts[1], model: parts[2], thinking: thinking ?? null };
+    }
+    throw new Error(`Invalid scheduled Antigravity selection: ${model}`);
+  }
+  if (!/^rubato-agy-(cli|profile)\//.test(model)) return null;
   const [provider, instanceId, slug, ...extra] = model.split('/');
-  if (extra.length || !/^[\w.:-]+$/.test(instanceId) ||
-      !/^gemini-(?:[4-9]|[1-9]\d+)(?:[.-][\w.-]+)?$/.test(slug ?? '') ||
-      (thinking != null && !['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'off'].includes(thinking)))
+  if (extra.length || !/^[\w.:-]+$/.test(instanceId) || !GEMINI_SLUG.test(slug ?? ''))
     throw new Error(`Invalid scheduled Antigravity selection: ${model}`);
   return { provider, instanceId, model: slug, isolated: provider.endsWith('-profile'), thinking: thinking ?? null };
 }
