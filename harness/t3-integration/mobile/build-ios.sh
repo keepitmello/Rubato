@@ -118,11 +118,8 @@ if [ "$(cat "$stamp" 2>/dev/null || true)" != "$want" ]; then
 fi
 
 cd apps/mobile
-# The app icon must be square and opaque: the inner tile of the desktop icon, flattened.
-mkdir -p assets/rubato
-sips -c 720 720 "$source_dir/assets/Rubato.png" --out "$work/tile.png" >/dev/null
-sips -z 1024 1024 -s format jpeg "$work/tile.png" --out "$work/tile.jpg" >/dev/null
-sips -s format png "$work/tile.jpg" --out assets/rubato/icon.png >/dev/null
+source "$HERE/generate-icon.sh"
+generate_mobile_icon "$source_dir" "$work"
 # The desktop overlay replaces T3's theme palettes; the phone's style sheets follow them.
 corepack pnpm run generate >/dev/null
 # Over-the-air updates (update-ios.sh) reach a build only when both carry the same runtime version,
