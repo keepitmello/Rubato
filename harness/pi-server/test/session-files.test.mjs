@@ -100,6 +100,13 @@ test('a session created on an Antigravity route lists that route and its effort,
   const unset = await store.create({ cwd: tmpdir(), agy: { model: 'rubato-agy-cli/agy-main/gemini-4-neon' } });
   assert.equal(unset.agyModel, 'rubato-agy-cli/agy-main/gemini-4-neon');
   assert.equal(unset.agyThinking, undefined, 'no effort was chosen, so none is reported');
+  // Every effort a route can be created at is listed as created, none reset or lowered.
+  const { SCHEDULED_AGY_EFFORTS } = await import('../src/scheduled-agy.mjs');
+  for (const effort of SCHEDULED_AGY_EFFORTS) {
+    const made = await store.create({ cwd: tmpdir(), agy: { model: 'agy/sub/gemini-4-neon', thinking: effort } });
+    const row = (await new SessionFiles(root).list()).find((item) => item.id === made.id);
+    assert.deepEqual([row.agyModel, row.agyThinking], ['agy/sub/gemini-4-neon', effort], effort);
+  }
   const plain = await store.create({ cwd: tmpdir(), title: 'Lead' });
   assert.equal(plain.agyModel, undefined);
   assert.equal(plain.agyThinking, undefined);

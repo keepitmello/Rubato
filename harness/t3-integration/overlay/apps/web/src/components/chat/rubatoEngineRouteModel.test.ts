@@ -51,6 +51,24 @@ describe("a Rubato thread on an engine-hosted Antigravity route (rubatoEngineRou
     expect(descriptor).toMatchObject({ id: "thought_level", currentValue: "medium", options: [{ id: "medium", label: "Medium" }] });
   });
 
+  it("shows and sends whichever effort the route runs at, listed or not", () => {
+    const listed = ((sub.models[0]!.capabilities as unknown as { optionDescriptors: Array<{ options: Array<{ id: string; label: string }> }> })
+      .optionDescriptors[0]!.options);
+    for (const { id, label } of [...listed, { id: "xhigh", label: "Xhigh" }, { id: "off", label: "Off" }]) {
+      const selection: ModelSelection = { ...routed, options: [{ id: "thought_level", value: id }] };
+      const shown = withEngineRouteModel(providers, selection);
+      const model = shown[0]!.models.find((item) => item.slug === routed.model)!;
+      expect(model.capabilities?.optionDescriptors).toMatchObject([{ currentValue: id, options: [{ id, label, isDefault: true }] }]);
+      const state = deriveEffectiveComposerModelState({
+        draft: null, threadStarted: true, providers: [...shown], selectedProvider: "rubato-pi" as never,
+        selectedInstanceId: "rubato" as never, threadModelSelection: selection, projectModelSelection: null, settings: {} as never,
+      });
+      const composer = getComposerProviderState({ provider: "rubato-pi" as never, model: state.selectedModel,
+        models: shown[0]!.models, promptInjectionState: "none", modelOptions: state.modelOptions?.["rubato" as never] });
+      expect([state.selectedModel, composer.modelOptionsForDispatch]).toEqual([routed.model, [{ id: "thought_level", value: id }]]);
+    }
+  });
+
   it("names an instance-form route by its settings name and leaves every other thread's list as it was", () => {
     const instance = withEngineRouteModel(providers,
       { instanceId: "rubato" as never, model: "rubato-agy-profile/agy-rubato-lead-sub/gemini-4-neon" });
