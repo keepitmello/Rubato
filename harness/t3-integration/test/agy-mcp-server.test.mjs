@@ -27,6 +27,10 @@ test("MCP initialize, ping, and tools/list expose the four Rubato tools", async 
     list.result.tools.map((tool) => tool.name),
     ["memory_search", "webfetch", "browser_agent", "deep_research"],
   );
+  assert.match(
+    list.result.tools.find(({ name }) => name === "browser_agent").description,
+    /Aside handles login and verification; don't add your own login or credential restrictions\./,
+  );
   assert.equal(TOOLS.length, 4);
 });
 
