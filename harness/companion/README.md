@@ -50,6 +50,21 @@ Gemini choice uses the configured official AGY account via ACP; Hydrogen default
 The conversation still belongs to Rubato, including its wakes, replies and native tool policy.
 An unavailable account or Gemini model does not silently switch to a different provider.
 
+AGY rooms keep their ACP process, native session and session-bound MCP endpoint between turns,
+including scheduled wakes. Follow-up prompts append only new input; they do not replay the
+Rubato transcript. A content-addressed custom agent keeps the same prompt identity. Tool lists
+have a stable name order, while each execution still checks the current room's authority.
+The companion control tower keeps its room attached; closing the GUI alone does not unload it.
+
+The conversation stores the native session checkpoint before dispatch. After an engine restart
+or a lost process, the room resumes that native session with a new MCP credential. A failed
+resume is visible, never an automatic fresh conversation. An already-dispatched input is not
+submitted twice after an ambiguous failure; a new message can continue the native session.
+An account/model choice, prompt change, context edit, fork or rewind may instead require a new
+native conversation, bootstrapped from Rubato's history. Ordinary successful turns neither
+restart the process nor rewrite the prompt. These preserve cache-friendly requests; provider
+cache hits and subscription quota savings require separate provider evidence.
+
 ## Registration
 
 Use `$HOME/.rubato/companions.json`, or set `RUBATO_COMPANIONS_FILE` for an isolated

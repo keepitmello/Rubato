@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { COMPANION_AGY_SESSION_ENTRY, COMPANION_MODEL_ENTRY, createCompanionAgyProvider, HYDROGEN } from '../src/companion-agy.mjs';
+
+// Mirrors the session manager's branch/checkpoint ownership without a model call.
+function manager() {
+  let id = 'room', entries = [], branch = [], sequence = 0;
+  const append = entry => {
+    entry = { ...entry, id: `entry-${++sequence}` };
+    entries.push(entry); branch.push(entry);
+    return entry.id;
+  };
+  return {
+    getSessionId: () => id, getEntries: () => entries, getBranch: () => branch,
+    appendCustomEntry: (customType, data) => append({ type: 'custom', customType, data }),
+    user: text => append({ type: 'message', message: { role: 'user', content: text } }),
+    wake: text => append({ type: 'custom_message', customType: 'rubato-session-message', content: text }),
+    edit: () => append({ type: 'context_edit', targetId: branch[0]?.id, replacement: { content: 'Edited' } }),
+    registerModel: () => append({ type: 'model_change', provider: 'test', modelId: 'test' }),
+    fork() { id = 'fork'; },
+    rewind(length) { branch = branch.slice(0, length); },
+  };
+}
+
+function fixture(t, options = {}) {
+  const sessionManager = options.sessionManager ?? manager();
+  const account = options.account ?? { home: '/tmp', profile: '/tmp/test-agy', model: HYDROGEN };
+  const opened = [], prompts = [], calls = [], connections = [];
+  let endpoint, endpointCount = 0, endpointClosed = false, system = 'Stable system', fail = false;
+  let duringPrompt;
+  const route = createCompanionAgyProvider({
+    sessionManager, account, companionId: 'test', markResolved() {},
+    getCurrentSystemPrompt: () => system,
+    createAssistantMessageEventStream: () => {
+      let end;
+      const result = new Promise(resolve => { end = resolve; });
+      return { push() {}, end, result };
+    },
+    open: async input => {
+      opened.push(input);
+      const connection = {
+        sessionId: input.sessionId ?? `native-${opened.length}`,
+        closed: false,
+        close() { this.closed = true; },
+        async prompt(input) {
+          prompts.push(input.prompt);
+          await duringPrompt?.(input);
+          if (fail) throw new Error('Transport lost after dispatch');
+          await endpoint.executeTool('reply', { text: 'Delivered' }, {});
+          input.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } });
+        },
+      };
+      connections.push(connection);
+      return connection;
+    },
+  });
+  t.after(() => route.close());
+  const stream = async (messages, signal) => {
+    const stream = route.config.streamSimple(route.config.models[0], { messages }, {
+      signal, providerExecCwd: '/tmp',
+      providerExecuteTool: async (name, args, options) => {
+        options.signal?.throwIfAborted();
+        calls.push({ name, args, signal: options.signal });
+        return { content: [{ type: 'text', text: 'Sent' }] };
+      },
+      providerOpenSessionMcp: async input => {
+        endpoint = input; endpointCount++;
+        return { url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer fixture' }],
+          close() { endpointClosed = true; } };
+      },
+    });
+    const output = await stream.result;
+    await new Promise(resolve => setImmediate(resolve));
+    return output;
+  };
+  return {
+    route, sessionManager, account, opened, prompts, calls, connections, stream,
+    get endpoint() { return endpoint; }, get endpointCount() { return endpointCount; },
+    get endpointClosed() { return endpointClosed; },
+    set system(value) { system = value; }, set fail(value) { fail = value; },
+    set duringPrompt(value) { duringPrompt = value; },
+    messages: () => sessionManager.getBranch().flatMap(entry => entry.type === 'message' ? [entry.message]
+      : entry.type === 'custom_message' ? [{ role: 'user', content: entry.content }] : []),
+    async turn(text) {
+      sessionManager.user(text);
+      return stream(this.messages());
+    },
+  };
+}
+
+test('ordinary companion turns and wakes keep one connection and one MCP, sending only new input', async t => {
+  const f = fixture(t);
+  assert.equal((await f.turn('First')).stopReason, 'stop');
+  const firstCheckpoint = f.sessionManager.getBranch().length;
+  assert.equal((await f.turn('Second')).stopReason, 'stop');
+  f.sessionManager.wake('Scheduled wake');
+  assert.equal((await f.stream(f.messages())).stopReason, 'stop');
+  assert.equal(f.opened.length, 1);
+  assert.equal(f.endpointCount, 1);
+  assert.deepEqual(f.prompts, ['First', 'Second', 'Scheduled wake'].map(text => [{ type: 'text', text }]));
+  assert.equal(f.calls.length, 3);
+  assert.throws(() => f.endpoint.executeTool('reply', {}, {}), /No active/);
+  assert.equal(f.endpointClosed, false);
+  f.route.close();
+  assert.equal(f.endpointClosed, true);
+  // A true engine restart resumes the saved native session, not the transcript.
+  const restarted = fixture(t, { sessionManager: f.sessionManager });
+  await restarted.turn('After restart');
+  assert.equal(restarted.opened[0].sessionId, 'native-1');
+  assert.deepEqual(restarted.prompts[0], [{ type: 'text', text: 'After restart' }]);
+  restarted.sessionManager.rewind(firstCheckpoint);
+  await restarted.turn('Different branch');
+  assert.equal(restarted.opened.at(-1).sessionId, undefined, 'a rewind cannot reuse an advanced native session');
+});
+
+test('fork, account, model, context edits and system-prompt changes cannot attach to the old native session', async t => {
+  for (const change of ['fork', 'account', 'model', 'prompt', 'edit', 'choice']) {
+    const f = fixture(t);
+    await f.turn('First');
+    if (change === 'fork') f.sessionManager.fork();
+    if (change === 'account') f.account.profile = '/tmp/other-account';
+    if (change === 'model') f.account.model = 'gemini-4-neon';
+    if (change === 'prompt') f.system = 'Changed instructions';
+    if (change === 'edit') f.sessionManager.edit();
+    if (change === 'choice') f.sessionManager.appendCustomEntry(COMPANION_MODEL_ENTRY, { instanceId: 'another', model: HYDROGEN });
+    await f.turn('Next');
+    assert.equal(f.opened.length, 2, change);
+    assert.equal(f.opened[1].sessionId, undefined, change);
+    assert.match(f.prompts[1][0].text, /Rubato conversation history/, change);
+  }
+});
+
+test('an ambiguous failed turn is never replayed; the next distinct input resumes without duplicate actions', async t => {
+  const f = fixture(t);
+  await f.turn('First');
+  f.fail = true;
+  assert.equal((await f.turn('Do something')).stopReason, 'error');
+  assert.equal(f.prompts.length, 2);
+  const pending = f.sessionManager.getEntries().filter(entry => entry.customType === COMPANION_AGY_SESSION_ENTRY).at(-1);
+  assert.equal(pending.data.phase, 'pending');
+  const retry = await f.stream(f.messages());
+  assert.match(retry.errorMessage, /already sent/);
+  assert.equal(f.prompts.length, 2);
+  f.fail = false;
+  await f.turn('Tell me what happened');
+  assert.equal(f.opened.at(-1).sessionId, 'native-1');
+  assert.deepEqual(f.prompts.at(-1), [{ type: 'text', text: 'Tell me what happened' }]);
+});
+
+test('turn cancellation revokes tool authority without authorizing idle calls', async t => {
+  const f = fixture(t);
+  const abort = new AbortController();
+  f.duringPrompt = async () => {
+    abort.abort();
+    assert.throws(() => f.endpoint.executeTool('reply', {}, {}), { name: 'AbortError' });
+  };
+  f.sessionManager.user('Cancel this');
+  const output = await f.stream(f.messages(), abort.signal);
+  assert.equal(output.stopReason, 'aborted');
+  assert.equal(f.calls.length, 0);
+  assert.throws(() => f.endpoint.executeTool('reply', {}, {}), /No active/);
+});
+
+test('multiple new user messages are appended once and survive local context compaction', async t => {
+  const f = fixture(t);
+  await f.turn('Old');
+  f.sessionManager.user('One');
+  f.sessionManager.user('Two');
+  await f.stream([{ role: 'user', content: 'One' }, { role: 'user', content: 'Two' }]);
+  assert.equal(f.opened.length, 1);
+  assert.deepEqual(f.prompts.at(-1), [{ type: 'text', text: 'One' }, { type: 'text', text: 'Two' }]);
+});
+
+test('an idle process exit resumes the native session and replaces its old tool credential', async t => {
+  const f = fixture(t);
+  await f.turn('First');
+  f.connections[0].close();
+  f.sessionManager.registerModel(); // Registration during startup is not a user model change.
+  await f.turn('After idle exit');
+  assert.equal(f.opened.length, 2);
+  assert.equal(f.opened[1].sessionId, f.connections[0].sessionId);
+  assert.equal(f.endpointCount, 2);
+  assert.equal(f.endpointClosed, true);
+  assert.deepEqual(f.prompts[1], [{ type: 'text', text: 'After idle exit' }]);
+});
+
+test('a concurrent request cannot clear the active turn executor', async t => {
+  const f = fixture(t);
+  let enter, release;
+  const entered = new Promise(resolve => { enter = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  f.duringPrompt = async () => { enter(); await held; };
+  const first = f.turn('First');
+  await entered;
+  assert.match((await f.stream(f.messages())).errorMessage, /already has an active/);
+  release();
+  assert.equal((await first).stopReason, 'stop');
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.opened.length, 1);
+});

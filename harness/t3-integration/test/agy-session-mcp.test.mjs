@@ -37,6 +37,20 @@ test('both roles expose lazy native tools, not the other role or hidden tools', 
   assert.deepEqual(listSessionMcpTools(companion).map(tool => tool.name), ['reply', 'companion_settings']);
 });
 
+test('ordinary and companion MCP inventories have a stable order without freezing authority', async () => {
+  for (const names of [['read', 'team_create', 'tool_search'], ['reply', 'companion_settings', 'inbox_list']]) {
+    let inventory = names.map(tool);
+    const tools = createSessionMcpTools({ listTools: () => inventory,
+      executeTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }) });
+    const first = tools.list();
+    inventory = inventory.toReversed();
+    assert.deepEqual(tools.list(), first);
+    inventory = inventory.filter(item => item.name !== names[0]);
+    assert.equal((await tools.call(names[0])).isError, true);
+    assert.equal(tools.list().some(item => item.name === names[0]), false);
+  }
+});
+
 test('MCP returns native rejection and does not run tools after turn cancellation', async () => {
   const abort = new AbortController();
   let count = 0;

@@ -13,7 +13,7 @@ const liveBinary = process.env.RUBATO_TEST_AGY_BINARY;
 const defaultsDir = path.resolve(import.meta.dirname, '../../prompts/companion');
 const otherModel = 'gemini-4-neon';
 
-test('the hosted companion room starts on Hydrogen, executes reply, and resumes its explicit model on restart',
+test('the hosted companion keeps its ACP connection across turns and wakes, resumes after restart, and preserves explicit model changes',
   { skip: !candidate, timeout: 45_000 }, async t => {
     const root = await mkdtemp('/tmp/rbagy-');
     const env = {
@@ -35,6 +35,7 @@ test('the hosted companion room starts on Hydrogen, executes reply, and resumes 
     });
     const executable = path.join(root, 'fixture-agy');
     const trace = path.join(root, 'trace.jsonl');
+    const protocol = path.join(root, 'protocol.jsonl');
     await writeFile(executable, `#!${process.execPath}
 const { createInterface } = require('node:readline');
 const { appendFileSync } = require('node:fs');
@@ -47,8 +48,10 @@ forCommand();
 async function forCommand() {
  for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line);
+  appendFileSync(${JSON.stringify(protocol)}, JSON.stringify({ pid: process.pid, method, params, agent: process.argv.at(-1) }) + '\\n');
   let result = {};
-  if (method === 'session/new') {
+  if (method === 'initialize') result = { agentCapabilities: { sessionCapabilities: { resume: {} } } };
+  if (method === 'session/new' || method === 'session/resume') {
     mcp = params.mcpServers[0];
     result = { sessionId, configOptions: [{ id: 'model', category: 'model', currentValue: model,
       options: [{ value: ${JSON.stringify(HYDROGEN)} }, { value: ${JSON.stringify(otherModel)} }] }] };
@@ -109,15 +112,40 @@ async function forCommand() {
     }
     assert.equal(observed.reply?.isError, undefined, JSON.stringify(observed.reply));
     assert.match(observed.reply?.content?.[0]?.text ?? '', /sent to the user/i);
+    await client.command({ type: 'set_companion_model', modelSelection: { instanceId, model: HYDROGEN } });
+    await client.command({ type: 'prompt', message: 'Second message only.' });
+    observed = await waitForTurn(2);
+    assert.match(observed.text, /^Second message only\./);
+    assert.doesNotMatch(observed.text, /First message|Rubato conversation history/);
+    const runtime = await loadHostedRuntime({ runtimeRoot: candidate, agentDir });
+    await runtime.sessionLink.wake({ to: sessionId, what: 'schedule', text: 'Wake without reconnecting.' });
+    observed = await waitForTurn(3);
+    assert.match(observed.text, /Wake without reconnecting/);
+    assert.doesNotMatch(observed.text, /First message|Second message|Rubato conversation history/);
+    let wire = (await readFile(protocol, 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(new Set(wire.map(row => row.pid)).size, 1, 'normal turns and wakes retain the same process');
+    assert.equal(wire.filter(row => row.method === 'session/new').length, 1);
+    assert.equal(wire.filter(row => row.method === 'session/resume').length, 0);
+    await client.close(); await engine.close();
+    await start();
+    await client.attach(sessionId);
+    await client.command({ type: 'prompt', message: 'After engine restart only.' });
+    observed = await waitForTurn(4);
+    assert.match(observed.text, /^After engine restart only\./);
+    assert.doesNotMatch(observed.text, /First message|Second message|Rubato conversation history/);
+    wire = (await readFile(protocol, 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(new Set(wire.map(row => row.pid)).size, 2);
+    assert.equal(wire.filter(row => row.method === 'session/new').length, 1);
+    assert.equal(wire.filter(row => row.method === 'session/resume').length, 1);
+    assert.equal(new Set(wire.map(row => row.agent)).size, 1, 'the custom agent identity survives restart');
     const selected = await client.command({ type: 'set_companion_model', modelSelection: { instanceId, model: otherModel } });
     assert.equal(selected.id, otherModel);
     await client.close(); await engine.close();
     await start();
     await client.attach(sessionId);
     assert.equal((await client.command({ type: 'get_state' })).model.id, otherModel);
-    const runtime = await loadHostedRuntime({ runtimeRoot: candidate, agentDir });
     await runtime.sessionLink.wake({ to: sessionId, what: 'schedule', text: 'Scheduled message in the same room.' });
-    observed = await waitForTurn(2);
+    observed = await waitForTurn(5);
     assert.equal(observed.model, otherModel);
     assert.match(observed.text, /Scheduled message in the same room\./);
   });
