@@ -42,13 +42,20 @@ describe("Rubato spawn rows in the conversation", () => {
     expect(spawnCallId(tool("read", "call-read"))).toBeNull();
   });
 
-  it("draws an Agent call as its agent, in the panel's row grammar", () => {
+  it("draws an Agent call as a subagent card with avatar, summary, meta, and open affordance", () => {
     const spawn = rubatoSpawnFor(state, "call-agent")!;
-    const html = renderToStaticMarkup(<RubatoSpawnRow spawn={spawn} />);
+    const html = renderToStaticMarkup(
+      <RubatoSpawnRow
+        spawn={spawn}
+        threadRef={{ environmentId: "env-1" as never, threadId: "t-1" as never }}
+      />,
+    );
     expect(html).toContain("Review the port");
     expect(html).toContain("Reading apply.mjs");
     expect(html).toContain("Verifier · Opus 5.5 · High · Speed 140 · turn 3");
     expect(html).toContain("Working");
+    expect(html).toContain('aria-label="Open Review the port"');
+    expect(html).toContain("bg-info");
   });
 
   it("draws team_create as its taskforce with member counts", () => {

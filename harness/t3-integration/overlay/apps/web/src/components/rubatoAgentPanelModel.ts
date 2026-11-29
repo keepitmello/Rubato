@@ -11,10 +11,12 @@
 import {
   isActiveSubagentStatus,
   isTerminalSubagentStatus,
+  projectedSubagentsToRuntime,
   type RuntimeSubagent,
   type RuntimeSubagentStatus,
   type SubagentUsage,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts";
 
 import type { RubatoSessionAgent, RubatoSessionState } from "../state/rubatoSessionState";
 
@@ -329,6 +331,41 @@ export function rubatoAgentsFromSessionState(state: RubatoSessionState): RubatoS
     };
   });
   return [...teams, ...agents];
+}
+
+/**
+ * Converts T3 orchestration projected subagents (such as `delegate_task` child threads
+ * spawned from an `agy acp` session) into Rubato's panel row shape so they appear inside
+ * the same Agents surface and thread-details section as Pi subagents.
+ */
+export function rubatoAgentsFromProjectedSubagents(
+  subagents: ReadonlyArray<OrchestrationV2Subagent> | null | undefined,
+): RubatoSubagent[] {
+  if (!subagents || subagents.length === 0) return [];
+  return projectedSubagentsToRuntime(subagents).map((agent): RubatoSubagent => ({
+    ...agent,
+    label: agent.title,
+    modelLabel: formatSubagentModelLabel(agent.model, agent.effort),
+    memberName: null,
+    board: null,
+    awaiting: [],
+    assignment: null,
+    usage: agent.usage,
+  }));
+}
+
+/**
+ * Merges Rubato session-state agents with T3 projected subagents, preferring the richer
+ * session-state row when both carry the same id.
+ */
+export function mergeRubatoAgents(
+  sessionAgents: ReadonlyArray<RubatoSubagent>,
+  projectedAgents: ReadonlyArray<RubatoSubagent>,
+): RubatoSubagent[] {
+  if (projectedAgents.length === 0) return [...sessionAgents];
+  if (sessionAgents.length === 0) return [...projectedAgents];
+  const seen = new Set(sessionAgents.map((agent) => agent.id));
+  return [...sessionAgents, ...projectedAgents.filter((agent) => !seen.has(agent.id))];
 }
 
 /**

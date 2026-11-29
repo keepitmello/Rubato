@@ -193,7 +193,7 @@ export const agentsSurfaceEdits = {
     ['import { WorkLogDetails, WorkLogRow } from "./WorkLog";\n',
       'import { RubatoSpawnRow, useRubatoSpawn } from "./RubatoSpawnRow";\n'],
     ['export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {\n  const ctx = use(TimelineRowCtx);\n  const item = props.workEntry.projectedItem?.item;\n',
-      'export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {\n  const ctx = use(TimelineRowCtx);\n  const item = props.workEntry.projectedItem?.item;\n  // Rubato: a spawn call is drawn as the agent it started (RubatoSpawnRow.tsx).\n  const rubatoSpawn = useRubatoSpawn(ctx.routeThreadKey, item);\n  if (rubatoSpawn) return <RubatoSpawnRow spawn={rubatoSpawn} />;\n',
+      'export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {\n  const ctx = use(TimelineRowCtx);\n  const item = props.workEntry.projectedItem?.item;\n  // Rubato: a spawn call is drawn as the agent it started (RubatoSpawnRow.tsx).\n  const rubatoSpawn = useRubatoSpawn(ctx.routeThreadKey, item);\n  if (rubatoSpawn) return <RubatoSpawnRow spawn={rubatoSpawn} threadRef={ctx.threadRef} />;\n',
       'replace'],
   ],
   'apps/web/src/components/ChatView.tsx': [
@@ -202,6 +202,8 @@ export const agentsSurfaceEdits = {
       'import {',
       '  deriveAgentPanelModel,',
       '  formatSpeedLabel,',
+      '  mergeRubatoAgents,',
+      '  rubatoAgentsFromProjectedSubagents,',
       '  rubatoAgentsFromSessionState,',
       '} from "./rubatoAgentPanelModel";',
       'import { useRubatoSessionState } from "../state/rubatoSessionState";',
@@ -215,7 +217,10 @@ export const agentsSurfaceEdits = {
       '  // Rubato: the Agents surface and the Speed label (agents-surface-edits.mjs).',
       '  const rubatoSessionState = useRubatoSessionState(isServerThread ? activeThreadRef : null);',
       '  const agentPanelModel = deriveAgentPanelModel({',
-      '    agents: rubatoAgentsFromSessionState(rubatoSessionState),',
+      '    agents: mergeRubatoAgents(',
+      '      rubatoAgentsFromSessionState(rubatoSessionState),',
+      '      rubatoAgentsFromProjectedSubagents(serverProjection?.subagents),',
+      '    ),',
       '  });',
       '  const sessionSpeedLabel =',
       '    rubatoSessionState.speedIndex === null ? null : formatSpeedLabel(rubatoSessionState.speedIndex);',
@@ -232,6 +237,7 @@ export const agentsSurfaceEdits = {
     ['      sideChatParentPanel={sideChatParentPanel}\n', lines(
       '      agentPanelModel={agentPanelModel}',
       '      cwd={gitCwd}',
+      '      onOpenThread={onOpenRelatedThreadStable}',
       '')],
     // The Speed label sits in the composer's footer (apply.mjs's ChatComposer edits); the
     // context ring with the prompt cache beside it (cache-edits.mjs).
@@ -241,6 +247,7 @@ export const agentsSurfaceEdits = {
       panelProps('          ') + '          onAddSideChat=', 'replace'],
   ],
   'apps/web/src/components/chat/RightPanelSurfaceContent.tsx': [
+    ['  ScopedThreadRef,\n', '  ScopedThreadRef,\n  ThreadId,\n', 'replace'],
     ['import SideChatPane from "./SideChatPane";\n', lines(
       'import { RubatoAgentsPanel } from "../RubatoAgentsPanel";',
       'import type { AgentPanelModel } from "../rubatoAgentPanelModel";',
@@ -250,6 +257,8 @@ export const agentsSurfaceEdits = {
       '  readonly agentPanelModel: AgentPanelModel;',
       '  /** The thread\'s session directory; an agent\'s conversation is read under it. */',
       '  readonly cwd: string | null;',
+      '  /** Opens a T3 delegated child thread directly when clicked in RubatoAgentsPanel. */',
+      '  readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;',
       '  readonly sideChatParentPanel: SideChatParentPanel;',
       ''), 'replace'],
     [lines(
@@ -265,6 +274,7 @@ export const agentsSurfaceEdits = {
       '          environmentId={props.environmentId}',
       '          threadId={threadRef.threadId}',
       '          cwd={props.cwd}',
+      '          onOpenThread={props.onOpenThread}',
       '        />',
       '      );',
       '    case "device":',

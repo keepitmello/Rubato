@@ -19,9 +19,31 @@ export const localAgyOverlays = [
   'apps/server/src/provider/RubatoAgyLogin.ts',
   'apps/server/src/provider/RubatoAgyLogin.test.ts',
   'apps/server/src/provider/Drivers/RubatoLocalAgyDriver.test.ts',
+  'apps/server/src/preview/RubatoPortScannerFilter.ts',
+  'apps/server/src/preview/RubatoPortScannerFilter.test.ts',
 ];
 
 export const localAgyEdits = {
+  // agy acp runs behind Rubato's approval wrapper (agy-acp-approval.mjs), so agy is a grandchild
+  // of the T3 server rather than a direct child (`ppid === serverPid`). Hide internal agy / bridge
+  // listening ports from the thread's Servers list while keeping user-started dev servers visible.
+  'apps/server/src/preview/PortScanner.ts': [
+    [
+      'import * as ProcessRunner from "../processRunner.ts";\n',
+      'import * as ProcessRunner from "../processRunner.ts";\nimport { isInternalAgentProcess } from "./RubatoPortScannerFilter.ts";\n',
+      'replace',
+    ],
+    [
+      '      value ? { threadId: ThreadId.make(value), isAgentCli: Number(match[2]) === serverPid } : null,\n',
+      '      value\n        ? {\n            threadId: ThreadId.make(value),\n            isAgentCli: Number(match[2]) === serverPid || isInternalAgentProcess(match[3]!),\n          }\n        : null,\n',
+      'replace',
+    ],
+    [
+      '      const parent = yield* fileSystem.readFileString(`/proc/${pid}/stat`).pipe(\n        Effect.map(parseProcStatParent),\n        Effect.orElseSucceed(() => null),\n      );\n      return [pid, { threadId, isAgentCli: parent === process.pid }] as const;\n',
+      '      const parent = yield* fileSystem.readFileString(`/proc/${pid}/stat`).pipe(\n        Effect.map(parseProcStatParent),\n        Effect.orElseSucceed(() => null),\n      );\n      const cmdline = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(\n        Effect.orElseSucceed(() => ""),\n      );\n      return [pid, { threadId, isAgentCli: parent === process.pid || isInternalAgentProcess(cmdline) }] as const;\n',
+      'replace',
+    ],
+  ],
   // agy 1.5.16 keeps a Google sign-in in one OS keyring entry for every profile, and ignores both
   // switches T3 sets to avoid it (AGY_ACP_FORCE_FILE_STORAGE, a fake SSH_CONNECTION): a second
   // account's sign-in replaced the first one's. AGY_CLI_FORCE_FILE_TOKEN_STORAGE keeps it in the
