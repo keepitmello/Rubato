@@ -55,6 +55,8 @@ if [ "$(cat "$stamp" 2>/dev/null || true)" != "$want" ]; then
   printf '%s\n' "$want" > "$stamp"
 fi
 cd apps/mobile
+source "$HERE/generate-icon.sh"
+generate_mobile_icon "$source_dir" "$work"
 corepack pnpm run generate >/dev/null
 message="${1:-$(git -C "$INTEGRATION" log -1 --format=%s | cut -c1-120)}"
 npx -y eas-cli@27 update --branch production --environment production --platform ios --message "$message" --non-interactive
