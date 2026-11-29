@@ -370,7 +370,7 @@ describe("buildRpcSpawn spawn strategy", () => {
   test("#given member extension env w2mem #when building #then identity config and task id reach the child without overriding isolation", () => {
     // given
     const memberEnv = {
-      SENPI_TASK_MEMBER: "11111111-1111-4111-8111-111111111111::alice",
+      RUBATO_TASK_MEMBER: "11111111-1111-4111-8111-111111111111::alice",
       RUBATO_TASK_MEMBER_TASK_ID: "st_00000001",
       RUBATO_TASK_TEAM_CONFIG: '{"members":["alice"]}',
       SENPI_CODING_AGENT_SESSION_DIR: "/untrusted/override",
