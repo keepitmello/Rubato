@@ -11,6 +11,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { AGY_NATIVE_DIR_ENV, agyLogDirectory, createAgyNative } from './agy-native.mjs';
+import { validExternalOrigin } from '../pi-server/src/external-follow.mjs';
 
 const AGY_FAST_NAME = 'agy_fast';
 const AGY_FAST_TOOLS = 'batch_search,quick_outline,read_slices';
@@ -34,15 +35,22 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
   const token = `Bearer ${randomUUID()}${randomUUID()}`;
   const prefix = `rubato-local-${randomUUID()}-`;
   let sequence = 0, child, native;
-  const pending = new Map(), turnIds = new Map();
+  const pending = new Map(), turnIds = new Map(), origins = new Map();
   const write = (stream, value) => stream.write(`${JSON.stringify(value)}\n`);
   const server = createServer(async (req, res) => {
     const auth = req.headers.authorization ?? '';
     const reject = (status) => { res.writeHead(status); res.end(); };
     const candidate = Buffer.from(auth);
     const expected = Buffer.from(token);
-    if (req.url !== '/form' || req.method !== 'POST' || req.headers.origin ||
+    if (req.headers.origin ||
         candidate.length !== expected.length || !timingSafeEqual(candidate, expected)) return reject(403);
+    if (req.url === '/origin' && req.method === 'GET') {
+      if (turnIds.size !== 1) return reject(409);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(origins.get(turnIds.keys().next().value) ?? null));
+      return;
+    }
+    if (req.url !== '/form' || req.method !== 'POST') return reject(403);
     if (turnIds.size !== 1) return reject(409);
     const [turnId, sessionId] = turnIds.entries().next().value;
     try {
@@ -87,6 +95,7 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     const agentLines = createInterface({ input: child.stdout });
     const cancel = (turnId) => {
       turnIds.delete(turnId);
+      origins.delete(turnId);
       for (const request of pending.values()) if (request.turnId === turnId) request.finish();
     };
     const forward = async (line) => {
@@ -109,6 +118,15 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       }
       if (wire.method === 'session/prompt' && typeof wire.params?.sessionId === 'string') {
         turnIds.set(wire.id, wire.params.sessionId);
+        const meta = wire.params._meta?.rubato;
+        const origin = meta?.backgroundOrigin;
+        if (validExternalOrigin(origin)) origins.set(wire.id, { threadId: origin.threadId, runId: origin.runId });
+        if (meta && Object.hasOwn(meta, 'backgroundOrigin')) {
+          delete meta.backgroundOrigin;
+          if (!Object.keys(meta).length) delete wire.params._meta.rubato;
+          if (!Object.keys(wire.params._meta).length) delete wire.params._meta;
+          line = JSON.stringify(wire);
+        }
       } else if (wire.method === 'session/cancel') {
         for (const [id, sid] of turnIds) if (sid === wire.params?.sessionId) cancel(id);
       }
