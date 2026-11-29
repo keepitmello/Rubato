@@ -57,11 +57,14 @@ export function createSessionMcpTools({ listTools, executeTool, signal, alwaysLo
         const result = await executeTool(name, args, { signal: activeSignal, activateInactiveTool: true });
         activeSignal?.throwIfAborted();
         if (name === 'tool_search' && !result.isError && Array.isArray(result.details?.activated)) {
-          // Use the search owner's bounded selection, then recheck this endpoint's authority.
-          // Do not expose history markers or all the tools that were activated by earlier searches.
+          // Use the search owner's bounded selection, plus any already-active visible tools whose
+          // exact name was queried (tool_search only activates deferred tools, so without this a
+          // model querying "session_create" or "edit" could mistake an active tool for missing).
           const available = new Map(visibleTools().map(tool => [tool.name, tool]));
-          const tools = [...new Set(result.details.activated)]
-            .map(name => available.get(name)).filter(Boolean).map(toolDefinition);
+          const queryTokens = String(args?.query ?? '').toLowerCase().split(/[^a-z0-9_.-]+/).filter(Boolean);
+          const directMatches = queryTokens.filter(token => available.has(token) && token !== 'tool_search');
+          const tools = [...new Set([...directMatches, ...result.details.activated])]
+            .map(toolName => available.get(toolName)).filter(Boolean).map(toolDefinition);
           return { content: [{ type: 'text', text: JSON.stringify({
             instructions: tools.length
               ? 'Call these tools directly through this MCP server using their names and inputSchema. No further search or activation is needed.'
