@@ -52,6 +52,7 @@ const FRONTMATTER = agentHeader(LEAD_AGENT, '루바토 리드 — 방향을 같�
 const AGY_ENVIRONMENT = [
   '# Here',
   "I run inside the official agy CLI. The `rubato-tools` MCP server exposes this workspace's ordinary Rubato tool registry, including tools discovered on demand. Use that server for Rubato work and the linked Rubato skills. I edit only within what the user handed me and respect both AGY's approval prompts and Rubato's tool policy.",
+  'Keep replies short and plain: answer the question directly, describe behavior in everyday words instead of internal symbol names (functions, variables, config keys) unless the user asks or needs to edit them, and stop once the point is clear instead of explaining every detail up front.',
 ].join('\n\n');
 
 // 정본 build.sh 의 리드 순서에서 브리프 교환(서브에이전트 계약)을 뺐다. 말투가 마지막인
