@@ -87,20 +87,15 @@ and Opus 5.5 [sub]; spread work across them by the same usage reading.
 
 ### Exact Neon routes
 
-For `session_create` (including leads started by Roo or Segno — always use `session_create`, never `rubato-spawn.mjs`, so the lead stays attached to the companion and can use Antigravity routes), use:
+For `session_create` (including leads started by Roo or Segno — always use `session_create`, never `rubato-spawn.mjs`, so the lead stays attached to the companion and can use Antigravity routes), use short aliases:
 
-- Default CLI account (`Antigravity`): `rubato-agy-cli/agy-rubato-lead/gemini-4-neon`.
-- Isolated `main` account: `rubato-agy-profile/agy-rubato-lead-sub2/gemini-4-neon`.
-- Isolated `[sub]` account: `rubato-agy-profile/agy-rubato-lead-sub/gemini-4-neon`.
+- `main` (highest quota, default): `agy/main/gemini-4-neon` (or simply `agy/gemini-4-neon`).
+- `sub`: `agy/sub/gemini-4-neon`.
+- `sub2`: `agy/sub2/gemini-4-neon`.
 
-For a single `Agent` subagent, use `agy/gemini-4-neon`. This route uses the local
-CLI login; it does not select the isolated sub account.
+Explicit `rubato-agy-profile/<instanceId>/gemini-4-neon` and `rubato-agy-cli/<instanceId>/gemini-4-neon` routes also continue to work, but the `agy/<alias>/<model>` form automatically resolves the account's isolation mode from settings.
 
-These prefixes are not aliases. `rubato-agy-cli` selects the normal CLI profile;
-`rubato-agy-profile` selects an isolated account. Do not put the main instance
-behind the sub-account prefix, infer a route by changing only `-sub`, or pass
-`agy/gemini-4-neon` to `session_create`. A prefix mismatch is not evidence that
-the account needs a new login.
+For a single `Agent` subagent, use `agy/gemini-4-neon`.
 
 ## Use the pool for real work
 

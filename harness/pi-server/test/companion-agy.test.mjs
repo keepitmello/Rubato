@@ -416,3 +416,33 @@ for await (const l of createInterface({ input: process.stdin })) {
   assert.deepEqual(perms.find(p => p.id === 101)?.outcome, { outcome: 'selected', optionId: 'opt-allow' });
   assert.deepEqual(perms.find(p => p.id === 102)?.outcome, { outcome: 'cancelled' });
 });
+
+test('short agy aliases resolve main, sub, sub2, and default from settings displayName/tag', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'rb-agy-alias-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const state = path.join(home, 'state');
+  await mkdir(state);
+  const base = {
+    driver: 'antigravity', enabled: true, config: { binaryPath: '/official/agy', authMethod: 'oauth-personal' },
+    environment: [{ name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' }],
+  };
+  await writeFile(path.join(state, 'settings.json'), JSON.stringify({
+    providerInstances: {
+      'agy-rubato-lead': { ...base, displayName: 'Antigravity [sub2]' },
+      'agy-rubato-lead-sub': { ...base, displayName: 'Antigravity [sub]', environment: [...base.environment, { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' }] },
+      'agy-rubato-lead-sub2': { ...base, displayName: 'main', environment: [...base.environment, { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' }] },
+    },
+  }));
+  const env = { HOME: home, RUBATO_T3_STATE_DIR: state };
+  const mainRes = await resolveCompanionAgy(scheduledAgy('agy/main/gemini-4-neon', 'medium'), env);
+  const defRes = await resolveCompanionAgy(scheduledAgy('agy/gemini-4-neon', 'high'), env);
+  const subRes = await resolveCompanionAgy(scheduledAgy('agy/sub/gemini-4-neon', 'medium'), env);
+  const sub2Res = await resolveCompanionAgy(scheduledAgy('agy/sub2/gemini-4-neon', 'medium'), env);
+  assert.equal(mainRes.isolated, true);
+  assert.equal(defRes.profile, mainRes.profile, 'bare agy/<model> defaults to displayName main');
+  assert.equal(subRes.isolated, true);
+  assert.notEqual(subRes.profile, mainRes.profile);
+  assert.equal(sub2Res.isolated, false);
+  assert.equal(sub2Res.profile, path.join(home, '.gemini'));
+  await assert.rejects(resolveCompanionAgy(scheduledAgy('agy/missing/gemini-4-neon'), env), /Unknown Antigravity account alias/);
+});

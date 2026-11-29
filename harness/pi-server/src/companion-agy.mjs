@@ -15,13 +15,54 @@ const GEMINI = /^gemini-\d[\w.-]*$/;
 const envKeys = new Set(['PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'USERPROFILE',
   'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'COMSPEC', 'PATHEXT']);
 
+function resolveAgyInstanceEntry(instances, selection) {
+  if (!selection.alias) {
+    return { resolvedId: selection.instanceId, instance: instances?.[selection.instanceId] };
+  }
+  const eligible = Object.entries(instances ?? {}).filter(([, inst]) => {
+    const flags = new Map(inst?.environment?.map(({ name, value }) => [name, value]));
+    return inst?.enabled && inst.driver === 'antigravity' && flags.get('RUBATO_LOCAL_AGY_AGENT') === 'rubato-lead' &&
+      !flags.get('RUBATO_LOCAL_AGY_LOGIN') && path.isAbsolute(inst.config?.binaryPath ?? '') &&
+      (!inst.config?.authMethod || inst.config.authMethod === 'oauth-personal');
+  });
+  const wanted = selection.alias.toLowerCase();
+  const bracketTag = (inst) => {
+    const m = /\[([^\]]+)\]\s*$/.exec(String(inst?.displayName ?? '').trim());
+    return m ? m[1].trim().toLowerCase() : '';
+  };
+  const pickOne = (matches, label) => {
+    if (matches.length === 1) return { resolvedId: matches[0][0], instance: matches[0][1] };
+    if (matches.length > 1) throw new Error(`Antigravity account alias "${label}" is ambiguous (${matches.map(([id]) => id).join(', ')})`);
+    return null;
+  };
+  if (wanted === 'default') {
+    const mainMatch = pickOne(eligible.filter(([, inst]) => String(inst.displayName ?? '').trim().toLowerCase() === 'main'), 'default');
+    if (mainMatch) return mainMatch;
+    const cliMatch = pickOne(eligible.filter(([, inst]) => {
+      const flags = new Map(inst?.environment?.map(({ name, value }) => [name, value]));
+      return !/^(1|true)$/i.test(flags.get('RUBATO_LOCAL_AGY_ISOLATED') ?? '');
+    }), 'default');
+    if (cliMatch) return cliMatch;
+    if (eligible.length === 1) return { resolvedId: eligible[0][0], instance: eligible[0][1] };
+    throw new Error('Could not resolve default Antigravity account; specify an alias such as agy/main/<model>.');
+  }
+  const byDisplay = pickOne(eligible.filter(([, inst]) => String(inst.displayName ?? '').trim().toLowerCase() === wanted), selection.alias);
+  if (byDisplay) return byDisplay;
+  const byTag = pickOne(eligible.filter(([, inst]) => bracketTag(inst) === wanted), selection.alias);
+  if (byTag) return byTag;
+  const byId = eligible.find(([id]) => id.toLowerCase() === wanted);
+  if (byId) return { resolvedId: byId[0], instance: byId[1] };
+  const names = eligible.map(([id, inst]) => bracketTag(inst) || String(inst.displayName ?? '').trim() || id);
+  throw new Error(`Unknown Antigravity account alias "${selection.alias}". Available: ${names.join(', ') || 'none'}`);
+}
+
 export async function resolveCompanionAgy(selection, env = process.env) {
   if (!selection || selection.model.includes('/')) return null;
   if (!GEMINI.test(selection.model)) throw new Error('Choose a Gemini model from Antigravity.');
   const home = env.HOME || homedir();
   const state = env.RUBATO_T3_STATE_DIR || path.join(env.RUBATO_T3_HOME || env.T3CODE_HOME || path.join(home, '.rubato', 't3-home'), 'userdata');
   const settings = JSON.parse(await readFile(path.join(state, 'settings.json'), 'utf8'));
-  const instance = settings.providerInstances?.[selection.instanceId];
+  const { resolvedId, instance } = resolveAgyInstanceEntry(settings.providerInstances, selection);
   const config = instance?.config;
   const flags = new Map(instance?.environment?.map(({ name, value }) => [name, value]));
   if (!instance?.enabled || instance.driver !== 'antigravity' || !flags.get('RUBATO_LOCAL_AGY_AGENT') ||
@@ -32,15 +73,15 @@ export async function resolveCompanionAgy(selection, env = process.env) {
   const isolated = /^(1|true)$/i.test(flags.get('RUBATO_LOCAL_AGY_ISOLATED') ?? '');
   if (selection.isolated !== undefined && isolated !== selection.isolated) {
     const provider = isolated ? 'rubato-agy-profile' : 'rubato-agy-cli';
-    throw new Error(`The Antigravity route prefix does not match account ${selection.instanceId}. ` +
-      `Use ${provider}/${selection.instanceId}/${selection.model}.`);
+    throw new Error(`The Antigravity route prefix does not match account ${resolvedId}. ` +
+      `Use ${provider}/${resolvedId}/${selection.model}.`);
   }
   if (selection.isolated !== undefined && isolated &&
-      (flags.get('RUBATO_LOCAL_AGY_LOGIN') || selection.instanceId) !== selection.instanceId) {
+      (flags.get('RUBATO_LOCAL_AGY_LOGIN') || resolvedId) !== resolvedId) {
     throw new Error('The selected Antigravity instance no longer holds the scheduled login.');
   }
   const profile = isolated ? path.join(state, 'providers', 'antigravity',
-    createHash('sha256').update(selection.instanceId).digest('hex')) : path.join(home, '.gemini');
+    createHash('sha256').update(resolvedId).digest('hex')) : path.join(home, '.gemini');
   return { home, profile, isolated, command: config.binaryPath, model: selection.model };
 }
 

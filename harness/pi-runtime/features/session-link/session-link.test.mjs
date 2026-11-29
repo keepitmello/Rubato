@@ -309,10 +309,10 @@ test("session_create picks the model by full or bare id and passes the effort; a
   result = await execute(pi, "session_create", { text: "neon sub", model: "rubato-agy-profile/agy-rubato-lead-sub/gemini-4-neon", effort: "medium" }, withModels);
   assert.equal(calls.at(-1).args.model, "rubato-agy-profile/agy-rubato-lead-sub/gemini-4-neon");
 
-  const beforeAgentRoute = calls.length;
-  await assert.rejects(execute(pi, "session_create", { text: "wrong surface", model: "agy/gemini-4-neon" }, withModels),
-    /Agent.*session_create.*rubato-agy-cli\/.*rubato-agy-profile\//);
-  assert.equal(calls.length, beforeAgentRoute);
+  result = await execute(pi, "session_create", { text: "neon short", model: "agy/gemini-4-neon", effort: "high" }, withModels);
+  assert.equal(calls.at(-1).args.model, "agy/gemini-4-neon");
+  result = await execute(pi, "session_create", { text: "neon main", model: "agy/main/gemini-4-neon", effort: "medium" }, withModels);
+  assert.equal(calls.at(-1).args.model, "agy/main/gemini-4-neon");
 });
 
 test("session_create prints Quota line when the engine returns a quota summary", async () => {
