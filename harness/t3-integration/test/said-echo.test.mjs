@@ -34,6 +34,65 @@ test('live: one item per call, when its result says it went through', () => {
   assert.equal(echo.accept({ type: 'message_end', message: result('r1', REPLY_TOOL, 2) }), undefined, 'once');
 });
 
+test('provider-executed replies arrive before the assistant turn ends, without replaying at turn end', () => {
+  for (const name of [REPLY_TOOL, SAY_TOOL]) {
+    const echo = createSaidEcho({ threadId: 't1' });
+    const args = { text: '먼저 대답하고 계속 작업할게', files: ['/out/plan.html'] };
+    const receipt = result('early', name, 2);
+    const startedAt = Date.now();
+    assert.equal(echo.accept({ type: 'tool_execution_start', toolCallId: 'early', toolName: name, args }), undefined);
+    const item = echo.accept({ type: 'tool_execution_end', toolCallId: 'early', toolName: name,
+      result: receipt, isError: false });
+    assert.ok(item, 'the receipt reaches the room while the provider is still working');
+    assert.equal(item.id, sessionMessageId('t1', 'said:early'));
+    assert.match(item.text, /^먼저 대답하고 계속 작업할게\n\n\[plan.html\]/);
+    assert.ok(Date.parse(item.createdAt) >= startedAt);
+    const callingMessage = { ...calling('early', name, args.text, 1),
+      content: [{ type: 'toolCall', id: 'early', name, arguments: args }] };
+    assert.equal(echo.accept({ type: 'message_end', message: callingMessage }), undefined);
+    assert.equal(echo.accept({ type: 'message_end', message: receipt }), undefined, 'no second message or push at turn end');
+    assert.equal(echo.accept({ type: 'tool_execution_end', toolCallId: 'early', toolName: name,
+      result: receipt, isError: false }), undefined);
+    assert.equal([...saidEchoes([callingMessage, receipt], 't1').values()][0].id, item.id, 'history uses the live id');
+  }
+});
+
+test('live execution receipts keep failed replies and unconfirmed Telegram sends out of the room', () => {
+  const echo = createSaidEcho({ threadId: 't1' });
+  for (const [id, name, receipt, isError] of [
+    ['failed', REPLY_TOOL, { content: [], isError: true }, true],
+    ['held', 'telegram_send', { content: [], details: { state: 'held', target: 'user' } }, false],
+    ['other', 'telegram_send', { content: [], details: { state: 'sent', target: { chatId: '-123' } } }, false],
+    ['bash', 'bash', { content: [{ type: 'text', text: 'not a reply' }] }, false],
+  ]) {
+    echo.accept({ type: 'tool_execution_start', toolCallId: id, toolName: name, args: { text: 'do not show' } });
+    assert.equal(echo.accept({ type: 'tool_execution_end', toolCallId: id, toolName: name, result: receipt, isError }), undefined);
+  }
+});
+
+test('a provider reply is appended and pushed while the companion turn is still running, exactly once', async () => {
+  const written = [], pushed = [];
+  const conn = new RubatoRpcConnection({ claimed: new Set(), pendingPrompts: new Map(), skillNames: new Set(),
+    appendSessionMessage: async (_threadId, item) => { written.push(item); },
+    push: { companionSaid: async (item) => { pushed.push(item); } },
+    viaInventory: async () => undefined },
+  { threadId: 't1', cwd: '/w', onRecord: () => {}, onClosed: () => {} });
+  conn.companion = true;
+  conn.asked = true;
+  conn.companionStream.accept({ type: 'agent_start' });
+  conn.saidMessage({ type: 'tool_execution_start', toolCallId: 'early', toolName: REPLY_TOOL, args: { text: '바로 할게' } });
+  conn.saidMessage({ type: 'tool_execution_end', toolCallId: 'early', toolName: REPLY_TOOL,
+    result: result('early', REPLY_TOOL, 2), isError: false });
+  assert.equal(conn.turnReplied, true);
+  assert.deepEqual(written.map(item => item.text), ['바로 할게']);
+  assert.deepEqual(pushed.map(item => item.text), ['바로 할게']);
+  conn.saidMessage({ type: 'message_end', message: calling('early', REPLY_TOOL, '바로 할게', 1) });
+  conn.saidMessage({ type: 'message_end', message: result('early', REPLY_TOOL, 2) });
+  conn.backfillSaidEchoes([calling('early', REPLY_TOOL, '바로 할게', 1), result('early', REPLY_TOOL, 2)]);
+  assert.equal(written.length, 1);
+  assert.equal(pushed.length, 1);
+});
+
 test('Telegram inputs appear as the person in both companions, never a third party or a machine wake', () => {
   const message = { role: 'custom', customType: 'rubato-session-message', timestamp: 5,
     details: { kind: 'channel', messageId: 'telegram:1:2', text: 'from Telegram', from: { channel: 'telegram', isUser: true } } };
