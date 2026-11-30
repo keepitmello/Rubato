@@ -93,7 +93,7 @@ test('an icon: an uploaded SVG stays a vector the person chose; a drawn one foll
   assert.equal(listProposals({ env: own }).filter((item) => item.status === 'open').length, 0);
 });
 
-test('the control tower asks once per picture, and only when the icon is unset or drawn from another one', (t) => {
+test('the control tower asks once, only while there is a picture and no icon; a new picture keeps the icon', (t) => {
   const { own, segno } = machine(t);
   assert.equal(askLineIcon(own), false, 'no picture of its own: nothing to draw from');
   setPicture(`data:image/png;base64,${PNG.toString('base64')}`, { env: own });
@@ -104,7 +104,7 @@ test('the control tower asks once per picture, and only when the icon is unset o
   writeState({ iconAskedFor: 'older' }, own);
   assert.equal(askLineIcon(own), false, 'already drawn from this picture');
   utimesSync(pictureFile(own), new Date(), new Date(Date.now() + 5000));
-  assert.equal(askLineIcon(own), true, 'a new picture redraws a drawn icon');
+  assert.equal(askLineIcon(own), false, 'a new picture never changes an icon that exists');
   setPicture(svgUrl(ICON), { env: own, slot: 'icon' });
   utimesSync(pictureFile(own), new Date(), new Date(Date.now() + 9000));
   assert.equal(askLineIcon(own), false, 'never over the icon the person chose');

@@ -404,23 +404,22 @@ export function requestedReviewText(defaultsDir) {
 
 /**
  * Whether the companion should draw its sidebar line icon now, recording the ask: it has a picture of
- * its own, and its icon is unset or was drawn from another picture. An icon the person chose is never
- * redrawn, and Segno keeps the icon Rubato ships whatever its picture (it draws one only when asked).
- * Each picture is asked for once, so a draw that fails (no ChatGPT login) does not come back every
- * tick; the person asks again from Settings.
+ * its own and no icon yet. A new picture never changes an icon that exists ("모바일에서 프사 바꿔도
+ * 안바껴야함", decisions/why-a-companion-icon-is-not-its-photo.md); the person asks for a new one from
+ * Settings. Segno keeps the icon Rubato ships. Each picture is asked for once, so a draw that fails
+ * (no ChatGPT login) does not come back every tick.
  */
 export function askLineIcon(env = process.env) {
   if ((env.RUBATO_COMPANION_ID || DEFAULT_COMPANION_ID) === DEFAULT_COMPANION_ID) return false;
   const source = iconSourceKey(env);
   if (!source || readState(env).iconAskedFor === source) return false;
-  const icon = iconState(env);
-  if (icon.kind === 'chosen' || (icon.kind === 'drawn' && icon.source === source)) return false;
+  if (iconState(env).kind !== 'none') return false;
   writeState({ iconAskedFor: source }, env);
   return true;
 }
 
 /** The wake that has a companion draw its sidebar icon from the picture it has now. */
-export const LINE_ICON_TEXT = 'Your picture is new, so your sidebar icon is drawn again from it: call companion_settings with ' +
+export const LINE_ICON_TEXT = 'You have a picture but no sidebar icon yet, so draw one from it: call companion_settings with ' +
   'action "icon" now. It is quiet housekeeping; tell the user only if it fails.';
 
 /** The context the companion carries before sleep is worth it. */
