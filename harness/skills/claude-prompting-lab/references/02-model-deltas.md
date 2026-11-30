@@ -2,6 +2,16 @@
 
 Apply the common core first. Add only the delta for the actual target model. Verify the current official docs when the model or API surface has changed since the source snapshot.
 
+## Models released after this file was written
+
+The sections below cover Fable 5, Mythos 5, Opus 5 and Sonnet 5. For later models, read the official guide:
+
+- Fable 5.2 and Mythos 5.2: [Prompting Claude Fable 5.2](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2)
+- Fable 5.1 and Mythos 5.1: [Prompting Claude Fable 5.1](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-1)
+- Opus 5.5: [Prompting Claude Opus 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5)
+- Sonnet 5.5: [Prompting Claude Sonnet 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5)
+- Haiku 5.5: [Prompting Claude Haiku 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-haiku-5-5)
+
 ## Fable 5 and Mythos 5
 
 Use for the hardest, longest, most ambiguous, and most autonomous work. Mythos 5 shares the same underlying capability and prompting patterns but has different access and safeguards.
