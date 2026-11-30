@@ -101,6 +101,8 @@ rubato-soul  # 역할별 프롬프트 없이 SOUL.md만 사용
 rubato dispatch <name> [별칭] < brief.md
              # 비대화 워커. 브리프는 stdin, 끝나면 최종 답만 stdout.
              # PATH의 `dispatch`도 같은 명령이다. 별칭·모델은 `dispatch --help`.
+gemini-task [--model carbon|neon|hydrogen] -- "작업"
+             # 제미나이 앱 Task 모드에 한 건 맡기고 답을 stdout 으로. 설명은 `gemini-task --help`.
 rubato aside-cursor --install  # Aside Cursor 면. 설명은 aside-cursor.md
 ```
 

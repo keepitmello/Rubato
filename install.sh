@@ -325,6 +325,8 @@ MSEARCH_LINK="$HOME/.local/bin/msearch"
 MSEARCH_SRC="$HARNESS/msearch/msearch"
 DISPATCH_LINK="$HOME/.local/bin/dispatch"
 DISPATCH_SRC="$HARNESS/scripts/rubato-dispatch.sh"
+GEMINI_TASK_LINK="$HOME/.local/bin/gemini-task"
+GEMINI_TASK_SRC="$HARNESS/scripts/gemini-task.sh"
 OUTPOST_LINK="$HOME/.local/bin/outpost"
 OUTPOST_SRC="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}/outpost/scripts/outpost"
 [ -f "$OUTPOST_SRC" ] || OUTPOST_SRC="$HARNESS/skills/outpost/scripts/outpost"
@@ -333,11 +335,12 @@ RUBATO_SRC="$HARNESS/scripts/rubato-pi.sh"
 if [ "$APPLY" -eq 0 ]; then
   plan "$MSEARCH_LINK -> $MSEARCH_SRC 심링크를 만든다"
   plan "$DISPATCH_LINK -> $DISPATCH_SRC 심링크를 만든다"
+  plan "$GEMINI_TASK_LINK -> $GEMINI_TASK_SRC 심링크를 만든다"
   plan "$OUTPOST_LINK -> $OUTPOST_SRC 심링크를 만든다"
   plan "$RUBATO_LINK 가 sh 로 $RUBATO_SRC 를 부르게 한다"
 else
   mkdir -p "$HOME/.local/bin"
-  chmod +x "$RUBATO_SRC" "$HARNESS/scripts/rubato-soul.sh" "$DISPATCH_SRC" 2>/dev/null || true
+  chmod +x "$RUBATO_SRC" "$HARNESS/scripts/rubato-soul.sh" "$DISPATCH_SRC" "$GEMINI_TASK_SRC" 2>/dev/null || true
   RUBATO_WRAP=$(printf '#!/bin/sh\nexec /bin/sh "%s" "$@"\n' "$RUBATO_SRC")
   if [ -f "$RUBATO_LINK" ] && [ "$(cat "$RUBATO_LINK")" = "$RUBATO_WRAP" ]; then
     ok "rubato PATH 래퍼 이미 맞다"
@@ -375,6 +378,12 @@ else
   else
     ln -sf "$DISPATCH_SRC" "$DISPATCH_LINK"
     ok "dispatch 를 PATH 에 놓았다 ($DISPATCH_LINK)"
+  fi
+  if [ "$(readlink "$GEMINI_TASK_LINK" 2>/dev/null)" = "$GEMINI_TASK_SRC" ]; then
+    ok "gemini-task 심링크 이미 맞다"
+  else
+    ln -sf "$GEMINI_TASK_SRC" "$GEMINI_TASK_LINK"
+    ok "gemini-task 를 PATH 에 놓았다 ($GEMINI_TASK_LINK)"
   fi
   if [ -f "$OUTPOST_SRC" ]; then
     chmod +x "$OUTPOST_SRC" 2>/dev/null || true
