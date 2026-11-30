@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 export const BROWSER_AGENT = "browser_agent";
 export const DEEP_RESEARCH = "deep_research";
 export const GEMINI_TASK = "gemini_task";
-export const GEMINI_TASK_RUNNER = fileURLToPath(new URL("../../../../../scripts/gemini-task-run.mjs", import.meta.url));
+export const GEMINI_TASK_RUNNER = fileURLToPath(new URL("./gemini-task-run.mjs", import.meta.url));
 // Jobs saved before the rename still finish and report under the current name.
 const RENAMED = { web_agent: BROWSER_AGENT };
 export const RESEARCH_COMPLETION = "rubato:research-completion";

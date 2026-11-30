@@ -31,3 +31,7 @@ Note: macOS and web Gemini Tasks do not expose a manual Low/Medium/High thinking
 
 - The tool returns `(pair: <pairId>, task: <taskId>, model: <model>)`. Pass `pair` on follow-up calls to keep conversation context.
 - If a run pauses with `needs_attention`, Gemini.app is waiting for a one-time confirmation in the desktop window. Approve it in Gemini.app or switch to a smaller non-iCloud folder.
+
+## From a terminal
+
+`gemini-task [--model carbon|neon|hydrogen] [--workspace DIR] [--pair ID] -- "brief"` runs the same one-shot (brief via `--prompt-file` or stdin too). It prints the answer and puts `pair/task/model` on stderr; `--json` prints the full result.
