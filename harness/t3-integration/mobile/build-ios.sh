@@ -119,10 +119,10 @@ fi
 
 cd apps/mobile
 source "$HERE/generate-icon.sh"
-generate_mobile_icon "$source_dir" "$work"
+place_mobile_icons "$source_dir"
 # The desktop overlay replaces T3's theme palettes; the phone's style sheets follow them.
 corepack pnpm run generate >/dev/null
-# Over-the-air updates (update-ios.sh) reach a build only when both carry the same runtime version,
+# Over-the-air updates (update-mobile.sh) reach a build only when both carry the same runtime version,
 # the fingerprint of this tree before prebuild. Left to Xcode, it is taken after prebuild and also
 # hashes ios/ with this build's number, so no update would ever match; pin it to the update's value.
 rm -rf ios

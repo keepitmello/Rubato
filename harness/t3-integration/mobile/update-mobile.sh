@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Sends the Rubato iPhone app's JavaScript over the air (EAS Update), in a minute or two instead of a
-# TestFlight build. Phones running a build whose native side matches (expo-updates' fingerprint
-# runtime version) pick it up on their next launch, or when the app comes back after two minutes
-# (T3's update check, features/updates/app-updates.ts), and ask before restarting into it. A change to native code
-# (Swift, a new native package, app.config) changes the fingerprint: such an update reaches no
-# phone, and build-ios.sh --testflight is the way.
+# Sends the Rubato phone app's JavaScript over the air (EAS Update), in a minute or two instead of a
+# new build. Phones running a build whose native side matches (its runtime version) pick it up on
+# their next launch, or when the app comes back after two minutes (T3's update check,
+# features/updates/app-updates.ts), and ask before restarting into it. A change to native code
+# (Swift, Kotlin, a new native package, app.config) changes the runtime version: such an update reaches
+# no phone, and a new build is the way (build-ios.sh --testflight, build-android.sh --apk).
 #
-#   update-ios.sh ["message"]     the integration as committed, onto the production channel
+#   update-mobile.sh [--platform ios|android|all] ["message"]
+#                                 the integration as committed, onto the production channel (default all)
+#
+# Each platform is sent on its own: the Android one with RUBATO_ANDROID=1 and the runtime version
+# build-android.sh gives its APKs (android-runtime.mjs), the iPhone one without either, so its
+# fingerprint stays what TestFlight builds carry.
 #
 # Signs in with EXPO_TOKEN (an Expo access token). Uses the same tree as build-ios.sh
 # ($RUBATO_T3_MOBILE, default ~/.rubato/t3-mobile); nothing native is generated.
@@ -17,6 +22,9 @@ INTEGRATION="$(dirname "$HERE")"
 T3_SOURCE="${RUBATO_T3_SOURCE:-$HOME/.rubato/t3-source}"
 T3_MOBILE="${RUBATO_T3_MOBILE:-$HOME/.rubato/t3-mobile}"
 : "${EXPO_TOKEN:?set EXPO_TOKEN to an Expo access token}"
+platform=all
+if [ "${1:-}" = --platform ]; then platform="${2:-}"; shift 2; fi
+case "$platform" in ios|android|all) ;; *) printf 'usage: update-mobile.sh [--platform ios|android|all] ["message"]\n' >&2; exit 2 ;; esac
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 EXPO_NO_GIT_STATUS=1 APP_VARIANT=production LANG=en_US.UTF-8
 
 pin="$(node -p "require('$INTEGRATION/upstream.json').upstreamCommit")"
@@ -56,7 +64,18 @@ if [ "$(cat "$stamp" 2>/dev/null || true)" != "$want" ]; then
 fi
 cd apps/mobile
 source "$HERE/generate-icon.sh"
-generate_mobile_icon "$source_dir" "$work"
+place_mobile_icons "$source_dir"
 corepack pnpm run generate >/dev/null
 message="${1:-$(git -C "$INTEGRATION" log -1 --format=%s | cut -c1-120)}"
-npx -y eas-cli@27 update --branch production --environment production --platform ios --message "$message" --non-interactive
+publish() { npx -y eas-cli@27 update --branch production --environment production --platform "$1" --message "$message" --non-interactive; }
+if [ "$platform" != android ]; then
+  (unset RUBATO_ANDROID RUBATO_ANDROID_RUNTIME; publish ios)
+fi
+if [ "$platform" != ios ]; then
+  export RUBATO_ANDROID=1
+  unset RUBATO_ANDROID_RUNTIME
+  runtime="$(corepack pnpm exec expo-updates fingerprint:generate --platform android 2>/dev/null | node "$HERE/android-runtime.mjs")"
+  [ -n "$runtime" ] || { printf 'Could not work out the Android runtime version (expo-updates fingerprint).\n' >&2; exit 1; }
+  printf 'Android runtime %s\n' "$runtime"
+  RUBATO_ANDROID_RUNTIME="$runtime" publish android
+fi

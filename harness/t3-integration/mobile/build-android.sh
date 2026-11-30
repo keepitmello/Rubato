@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # Builds the Rubato Android app from the pinned T3 apps/mobile plus this overlay.
 #
-#   build-android.sh --apk     release APK (signed with the debug key), installed on the
-#                              running emulator or connected device when adb sees one
+#   build-android.sh --apk     release APK, signed with Rubato's key and installed on the running
+#                              emulator or connected device when adb sees one
 #
 # Runs on macOS and on Windows (Git Bash). It builds in its own tree ($RUBATO_T3_MOBILE, default
 # ~/.rubato/t3-mobile): a git worktree of the desktop's T3 checkout at the pin, shared with
 # build-ios.sh. The desktop's ~/.rubato/t3-source is never touched.
 # Needs JAVA_HOME (JDK 17) and ANDROID_HOME (platform 37, build-tools 37, NDK 27.1, CMake 3.22).
 # RUBATO_ANDROID_ABIS picks the native ABIs (default: the host's emulator ABI only).
+#
+# Beside the APK, Rubato.json says what it is: versionCode (minutes since 1970, newer every build),
+# runtime (which over-the-air updates it takes, android-runtime.mjs) and sha256. The desktop offers the
+# APK to paired phones by that file. The signing key lives in ~/.rubato/signing/android
+# (RUBATO_ANDROID_SIGNING); the first build makes it, and every machine that builds copies that folder.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -16,6 +21,7 @@ INTEGRATION="$(dirname "$HERE")"
 T3_SOURCE="${RUBATO_T3_SOURCE:-$HOME/.rubato/t3-source}"
 T3_MOBILE="${RUBATO_T3_MOBILE:-$HOME/.rubato/t3-mobile}"
 out="$HOME/.rubato/t3-mobile-build"
+keys="${RUBATO_ANDROID_SIGNING:-$HOME/.rubato/signing/android}"
 MODE="${1:-}"
 case "$MODE" in --apk) ;; *) printf 'usage: build-android.sh --apk\n' >&2; exit 2 ;; esac
 # RUBATO_ANDROID gives the app Rubato's id and icons (shell-edits.mjs keeps them out of every other build).
@@ -36,6 +42,17 @@ np() { if [ "$windows" = 1 ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 pnpm_run() { if command -v corepack >/dev/null 2>&1; then corepack pnpm "$@"; else pnpm "$@"; fi; }
 sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1; }
 
+# Rubato's signing key, made once. Losing it means every phone reinstalls the app to take a new build.
+if [ ! -f "$keys/keystore.properties" ]; then
+  mkdir -p "$keys"; chmod 700 "$keys"
+  pass="$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('hex'))")"
+  "$JAVA_HOME/bin/keytool" -genkeypair -noprompt -keystore "$(np "$keys/rubato-release.jks")" -storetype PKCS12 \
+    -alias rubato -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Rubato" -storepass "$pass" -keypass "$pass" >/dev/null
+  printf 'storeFile=rubato-release.jks\nstorePassword=%s\nkeyAlias=rubato\nkeyPassword=%s\n' "$pass" "$pass" > "$keys/keystore.properties"
+  chmod 600 "$keys/keystore.properties" "$keys/rubato-release.jks"
+  printf 'Made the Android signing key in %s. Keep it, and copy the folder to every machine that builds the app.\n' "$keys" >&2
+fi
+
 pin="$(node -p "require('$(np "$INTEGRATION/upstream.json")').upstreamCommit")"
 if [ ! -d "$T3_MOBILE/.git" ] && [ ! -f "$T3_MOBILE/.git" ]; then
   git -C "$T3_SOURCE" worktree add --detach "$T3_MOBILE" "$pin"
@@ -44,8 +61,11 @@ fi
 # The integration as committed (see build-ios.sh); RUBATO_MOBILE_WORKTREE=1 builds the working tree.
 work="$(cd "$(mktemp -d)" && pwd -P)"
 # Gradle's build folders run to several GB; only the APK and the log are kept.
+# Gradle also builds each local module inside it (modules/*/android/build, .cxx); left there, the next
+# build's runtime version hashes them and no longer matches a clean tree's (update-mobile.sh).
 cleanup() {
-  rm -rf "$work" "$T3_MOBILE/apps/mobile/android"
+  rm -rf "$work" "$T3_MOBILE/apps/mobile/android" "$T3_MOBILE"/apps/mobile/modules/*/android/build \
+    "$T3_MOBILE"/apps/mobile/modules/*/android/.cxx
 }
 trap cleanup EXIT
 source_dir="$INTEGRATION"
@@ -78,8 +98,15 @@ fi
 
 cd apps/mobile
 source "$HERE/generate-icon.sh"
-generate_mobile_icon "$source_dir" "$work"
+place_mobile_icons "$source_dir"
 pnpm_run run generate >/dev/null
+# The runtime version comes from the tree before it carries one (app.config.ts reads it from the env),
+# with no build left in a module from an earlier build.
+rm -rf modules/*/android/build modules/*/android/.cxx
+unset RUBATO_ANDROID_RUNTIME
+runtime="$(pnpm_run exec expo-updates fingerprint:generate --platform android 2>/dev/null | node "$(np "$HERE/android-runtime.mjs")")"
+[ -n "$runtime" ] || { printf 'Could not work out the Android runtime version (expo-updates fingerprint).\n' >&2; exit 1; }
+export RUBATO_ANDROID_RUNTIME="$runtime"
 rm -rf android
 pnpm_run exec expo prebuild --clean --platform android --no-install >/dev/null
 # R8 shrinks the release build. LiveKit's WebRTC (companion calls, deps-edits.mjs) reaches its JNI
@@ -88,6 +115,9 @@ pnpm_run exec expo prebuild --clean --platform android --no-install >/dev/null
 # keep over-the-air updates from reaching the iPhone builds already installed.
 printf '%s\n' '-keep class livekit.org.webrtc.** { *; }' '-keep class livekit.org.jni_zero.** { *; }' \
   '-dontwarn livekit.org.jni_zero.**' >> android/app/proguard-rules.pro
+printf '\napply from: "%s"\n' "$(np "$HERE/rubato-android.gradle")" >> android/settings.gradle
+version_code="$(( $(date +%s) / 60 ))"
+gradle_extra+=(-PrubatoVersionCode="$version_code" -PrubatoSigning="$(np "$keys/keystore.properties")")
 if [ "$windows" = 1 ]; then
   # CMake 3.22 (the Android default) loops "build.ninja still dirty after 100 tries" on Windows when
   # sources sit behind pnpm's junctions; 3.31 does not. cmake.dir makes every module use it.
@@ -96,7 +126,7 @@ if [ "$windows" = 1 ]; then
   printf 'cmake.dir=%s\n' "$(cygpath -m "$cmake_dir" | sed 's/:/\\:/')" >> android/local.properties
   # A module that pins its own CMake version ignores cmake.dir; windows-cmake.gradle overrides the pin.
   printf '\napply from: "%s"\n' "$(cygpath -m "$HERE/windows-cmake.gradle")" >> android/settings.gradle
-  gradle_extra=(-PrubatoCmakeVersion="$(basename "$cmake_dir")")
+  gradle_extra+=(-PrubatoCmakeVersion="$(basename "$cmake_dir")")
 fi
 
 mkdir -p "$out"
@@ -106,6 +136,11 @@ gradlew=./gradlew; [ "$windows" = 1 ] && gradlew=./gradlew.bat
   || { grep -E 'FAILURE|error:|What went wrong|\* What|e: ' "$out/android.log" | tail -30; exit 1; }
 apk="$out/Rubato.apk"
 cp android/app/build/outputs/apk/release/app-release.apk "$apk"
+APK="$(np "$apk")" CODE="$version_code" RUNTIME="$runtime" SHA="$(sha256 "$apk")" node -e '
+  const fs = require("fs");
+  fs.writeFileSync(process.argv[1], JSON.stringify({ versionCode: Number(process.env.CODE), runtime: process.env.RUNTIME,
+    sha256: process.env.SHA, size: fs.statSync(process.env.APK).size, builtAt: new Date().toISOString() }, null, 2) + "\n");
+' "$(np "$out/Rubato.json")"
 package="$(sed -n 's/^ *applicationId *[ =]*["'\'']\([^"'\'']*\)["'\''].*/\1/p' android/app/build.gradle | head -1)"
 adb="$ANDROID_HOME/platform-tools/adb"
 if "$adb" get-state >/dev/null 2>&1; then

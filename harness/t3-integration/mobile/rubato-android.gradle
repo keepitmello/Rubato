@@ -1,0 +1,28 @@
+// Applied from settings.gradle by build-android.sh on every machine: the release build's version code
+// (newer for every build, so the app can tell an update from what it runs) and Rubato's own signing
+// key in place of the debug key prebuild leaves on the release build. An installed app takes an update
+// only when both are signed with the same key, so a Mac and a Windows build share one
+// (~/.rubato/signing/android, made on the first build). finalizeDsl is AGP's hook for the last DSL
+// change before variants are made, after the module's own build.gradle.
+def props = gradle.startParameter.projectProperties
+def rubatoVersionCode = props['rubatoVersionCode']
+def rubatoSigning = props['rubatoSigning']
+
+gradle.beforeProject { p ->
+  p.pluginManager.withPlugin('com.android.application') {
+    p.extensions.getByName('androidComponents').finalizeDsl { android ->
+      if (rubatoVersionCode) android.defaultConfig.versionCode = rubatoVersionCode as Integer
+      if (rubatoSigning) {
+        def file = new File(rubatoSigning)
+        def keys = new Properties()
+        file.withInputStream { keys.load(it) }
+        def config = android.signingConfigs.maybeCreate('rubato')
+        config.storeFile = new File(file.parentFile, keys.getProperty('storeFile'))
+        config.storePassword = keys.getProperty('storePassword')
+        config.keyAlias = keys.getProperty('keyAlias')
+        config.keyPassword = keys.getProperty('keyPassword')
+        android.buildTypes.getByName('release').signingConfig = config
+      }
+    }
+  }
+}

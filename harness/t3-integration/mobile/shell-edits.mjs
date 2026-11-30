@@ -12,8 +12,8 @@
 //   Stack.tsx                  CompanionRoom route (companions/:companionId)
 //   ProviderIcon.tsx           rubato-pi models: vendor glyph (rubatoModelGlyph.ts)
 //
-// The app icon and splash are PNGs, which overlays (text only) cannot carry: build-ios.sh and
-// build-android.sh write apps/mobile/assets/rubato/ from assets/Rubato.png before prebuild.
+// The app icon and splash are PNGs, which overlays (text only) cannot carry: the build and update
+// scripts copy assets/mobile/ into apps/mobile/assets/rubato/ before prebuild (generate-icon.sh).
 
 export const shellOverlays = [
   'apps/mobile/src/i18n/rubatoKorean.test.ts',
@@ -45,6 +45,10 @@ export const shellOverlays = [
   'apps/mobile/src/features/rubato-shell/usageTabPlacement.test.ts',
   'apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/rubato_companions.xml',
   'apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/rubato_threads.xml',
+  'apps/mobile/modules/t3-native-controls/android/src/main/java/expo/modules/t3nativecontrols/RubatoApkInstallerModule.kt',
+  'apps/mobile/src/features/rubato-shell/androidUpdate.ts',
+  'apps/mobile/src/features/rubato-shell/androidUpdate.test.ts',
+  'apps/mobile/src/features/rubato-shell/RubatoAndroidUpdateHost.tsx',
 ];
 
 const RUBATO_ICON = './assets/rubato/icon.png';
@@ -63,6 +67,9 @@ export const shellEdits = {
     // every build, it would keep updates from the iPhone builds already installed.
     ['const androidAdaptiveForeground = "./assets/android-icon-foreground.png";',
       'const RUBATO_ANDROID = process.env.RUBATO_ANDROID === "1";\n'
+      + '// Rubato: the Android app\'s runtime version, the same from a Mac and a Windows build\n'
+      + '// (mobile/android-runtime.mjs); Expo\'s own fingerprint differs between the two.\n'
+      + 'const RUBATO_ANDROID_RUNTIME = RUBATO_ANDROID ? process.env.RUBATO_ANDROID_RUNTIME?.trim() || undefined : undefined;\n'
       + '// Rubato: the icon shrunk into the middle two thirds, where Android\'s icon and splash masks cut\n'
       + '// (generate-icon.sh). It is opaque, so no variant\'s adaptive background shows through.\n'
       + `const RUBATO_ANDROID_ICON = "${RUBATO_ANDROID_ICON}";\n`
@@ -71,7 +78,8 @@ export const shellEdits = {
       + '  : "./assets/android-icon-foreground.png";', 'replace'],
     ['    icon: variant.assets.appIcon,\n    package: variant.androidPackage,',
       '    icon: RUBATO_ANDROID ? RUBATO_ICON : variant.assets.appIcon,\n'
-      + '    package: RUBATO_ANDROID ? variant.iosBundleIdentifier : variant.androidPackage,', 'replace'],
+      + '    package: RUBATO_ANDROID ? variant.iosBundleIdentifier : variant.androidPackage,\n'
+      + '    ...(RUBATO_ANDROID_RUNTIME ? { runtimeVersion: RUBATO_ANDROID_RUNTIME } : {}),', 'replace'],
     // T3's one-colour mark is the themed icon; without one, Android draws Rubato's icon there too.
     ['      monochromeImage: variant.assets.androidMonochromeIcon,\n',
       '      ...(RUBATO_ANDROID ? {} : { monochromeImage: variant.assets.androidMonochromeIcon }),\n', 'replace'],
@@ -97,9 +105,9 @@ export const shellEdits = {
     ['  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.3.0",', '  version: "1.0.0",', 'replace'],
     ['  icon: variant.assets.appIcon,\n  userInterfaceStyle', '  icon: RUBATO_ICON,\n  userInterfaceStyle', 'replace'],
     // T3's Expo project serves T3's JavaScript; a Rubato binary loads only Rubato's (EAS Update,
-    // mobile/update-ios.sh), from the production channel.
+    // mobile/update-mobile.sh), from the production channel.
     ['  updates: {\n    enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",\n    url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",\n    checkAutomatically: "ON_LOAD",\n    fallbackToCacheTimeout: 0,\n  },',
-      '  updates: {\n    // Rubato\'s own Expo project (keepitmello1/rubato): JavaScript sent with mobile/update-ios.sh.\n    url: "https://u.expo.dev/a877f54c-97e5-47f0-83a2-2fc36b7c0694",\n    checkAutomatically: "ON_LOAD",\n    fallbackToCacheTimeout: 0,\n    requestHeaders: { "expo-channel-name": "production" },\n  },', 'replace'],
+      '  updates: {\n    // Rubato\'s own Expo project (keepitmello1/rubato): JavaScript sent with mobile/update-mobile.sh.\n    url: "https://u.expo.dev/a877f54c-97e5-47f0-83a2-2fc36b7c0694",\n    checkAutomatically: "ON_LOAD",\n    fallbackToCacheTimeout: 0,\n    requestHeaders: { "expo-channel-name": "production" },\n  },', 'replace'],
     ['    icon: variant.assets.iosIcon,', '    icon: RUBATO_ICON,', 'replace'],
     // Companion messages as Communication Notifications, and the App Group the app shares with
     // its notification service extension (targets/notification-service) and CallKit.
@@ -258,6 +266,16 @@ export const shellEdits = {
       '    "companions" -> "Companions"\n    "threads" -> "Threads"\n', 'replace'],
     ['      "threads" -> R.drawable.t3_chats\n',
       '      "companions" -> R.drawable.rubato_companions\n      "threads" -> R.drawable.rubato_threads\n', 'replace'],
+  ],
+  // A new Android build from the paired desktop opens Android's installer (RubatoApkInstallerModule.kt,
+  // features/rubato-shell/androidUpdate.ts). Android-only: the iPhone's fingerprint reads the module's ios/ alone.
+  'apps/mobile/modules/t3-native-controls/expo-module.config.json': [
+    ['      "expo.modules.t3nativecontrols.T3SecretInputModule"\n',
+      '      "expo.modules.t3nativecontrols.T3SecretInputModule",\n      "expo.modules.t3nativecontrols.RubatoApkInstallerModule"\n', 'replace'],
+  ],
+  'apps/mobile/modules/t3-native-controls/android/src/main/AndroidManifest.xml': [
+    ['<manifest xmlns:android="http://schemas.android.com/apk/res/android" />',
+      '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n</manifest>', 'replace'],
   ],
   // Android's workspace draws each tab's pane itself; without this, Companions fell through to Pull requests.
   'apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.android.tsx': [
@@ -427,7 +445,7 @@ export const shellEdits = {
     ["import { DEFAULT_HOSTED_APP_URL } from \"@t3tools/shared/connectAuth\";\nimport { afterEach, expect, it, vi } from \"vite-plus/test\";\n\nimport appleAppSiteAssociation from \"../web/public/.well-known/apple-app-site-association.json\";\nimport assetLinks from \"../web/public/.well-known/assetlinks.json\";\n",
       "// Rubato: the app claims no T3 link domain, so T3's hosted-app files are not read here.\nimport { afterEach, expect, it, vi } from \"vite-plus/test\";\n", 'replace'],
     ["it.each([\n  [undefined, \"com.t3tools.t3code\"],\n  [\"development\", \"com.t3tools.t3code.dev\"],\n  [\"preview\", \"com.t3tools.t3code.preview\"],\n  [\"production\", \"com.t3tools.t3code\"],\n])(\"keeps the iOS and Android identifiers for APP_VARIANT=%j\", async (value, identifier) => {\n  const config = await loadConfig(value);\n  expect(config.ios?.bundleIdentifier).toBe(identifier);\n  expect(config.android?.package).toBe(identifier);\n  // Copied thread links open this app only while app.t3.codes lists it.\n  const host = new URL(DEFAULT_HOSTED_APP_URL).host;\n  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);\n  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(\n    `${config.ios?.appleTeamId}.${identifier}`,\n  );\n  expect(config.android?.intentFilters?.[0]?.data).toEqual([\n    { scheme: \"https\", host, pathPrefix: \"/threads/\" },\n  ]);\n  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);\n});",
-      "it.each([\n  [undefined, \"com.keepitmello.rubato\"],\n  [\"development\", \"com.keepitmello.rubato.dev\"],\n  [\"preview\", \"com.keepitmello.rubato.preview\"],\n  [\"production\", \"com.keepitmello.rubato\"],\n])(\"builds Rubato's app for APP_VARIANT=%j\", async (value, identifier) => {\n  const config = await loadConfig(value);\n  expect(config.ios?.bundleIdentifier).toBe(identifier);\n  expect(config.ios?.appleTeamId).toBe(\"5WGZKZGPQS\");\n  // T3's hosted app and Clerk domains are T3's team's; Rubato's app claims none of them.\n  expect(config.ios?.associatedDomains ?? []).toEqual([]);\n});\n\n// Rubato: the Android app takes Rubato's id and icons in build-android.sh's builds only; every other\n// build resolves the android section as T3 does, which keeps the iPhone's update fingerprint.\nit(\"gives build-android.sh's build Rubato's Android id and icons\", async () => {\n  vi.stubEnv(\"RUBATO_ANDROID\", \"1\");\n  const config = await loadConfig(\"production\");\n  expect(config.android?.package).toBe(\"com.keepitmello.rubato\");\n  expect(config.android?.icon).toBe(\"./assets/rubato/icon.png\");\n  expect(config.android?.adaptiveIcon?.foregroundImage).toBe(\"./assets/rubato/android-icon.png\");\n  expect(config.android?.adaptiveIcon?.monochromeImage).toBeUndefined();\n});\n\nit(\"leaves the Android section as T3 resolves it otherwise\", async () => {\n  const config = await loadConfig(\"production\");\n  expect(config.android?.package).toBe(\"com.t3tools.t3code\");\n  expect(config.android?.adaptiveIcon?.foregroundImage).toBe(\"./assets/android-icon-foreground.png\");\n  expect(config.android?.adaptiveIcon?.monochromeImage).toBe(\"./assets/android-icon-mark.png\");\n});", 'replace'],
+      "it.each([\n  [undefined, \"com.keepitmello.rubato\"],\n  [\"development\", \"com.keepitmello.rubato.dev\"],\n  [\"preview\", \"com.keepitmello.rubato.preview\"],\n  [\"production\", \"com.keepitmello.rubato\"],\n])(\"builds Rubato's app for APP_VARIANT=%j\", async (value, identifier) => {\n  const config = await loadConfig(value);\n  expect(config.ios?.bundleIdentifier).toBe(identifier);\n  expect(config.ios?.appleTeamId).toBe(\"5WGZKZGPQS\");\n  // T3's hosted app and Clerk domains are T3's team's; Rubato's app claims none of them.\n  expect(config.ios?.associatedDomains ?? []).toEqual([]);\n});\n\n// Rubato: the Android app takes Rubato's id and icons in build-android.sh's builds only; every other\n// build resolves the android section as T3 does, which keeps the iPhone's update fingerprint.\nit(\"gives build-android.sh's build Rubato's Android id and icons\", async () => {\n  vi.stubEnv(\"RUBATO_ANDROID\", \"1\");\n  const config = await loadConfig(\"production\");\n  expect(config.android?.package).toBe(\"com.keepitmello.rubato\");\n  expect(config.android?.icon).toBe(\"./assets/rubato/icon.png\");\n  expect(config.android?.adaptiveIcon?.foregroundImage).toBe(\"./assets/rubato/android-icon.png\");\n  expect(config.android?.adaptiveIcon?.monochromeImage).toBeUndefined();\n  expect(config.android?.runtimeVersion).toBeUndefined();\n  vi.stubEnv(\"RUBATO_ANDROID_RUNTIME\", \"b7fd3d01\");\n  expect((await loadConfig(\"production\")).android?.runtimeVersion).toBe(\"b7fd3d01\");\n});\n\nit(\"leaves the Android section as T3 resolves it otherwise\", async () => {\n  vi.stubEnv(\"RUBATO_ANDROID_RUNTIME\", \"b7fd3d01\");\n  const config = await loadConfig(\"production\");\n  expect(config.android?.runtimeVersion).toBeUndefined();\n  expect(config.android?.package).toBe(\"com.t3tools.t3code\");\n  expect(config.android?.adaptiveIcon?.foregroundImage).toBe(\"./assets/android-icon-foreground.png\");\n  expect(config.android?.adaptiveIcon?.monochromeImage).toBe(\"./assets/android-icon-mark.png\");\n});", 'replace'],
   ],
   // Korean: T3's catalog with Rubato's wording wherever Rubato's dictionary has the same English, the
   // same overlay the desktop loads (packages/shared rubatoWording.ts, i18n-edits.mjs), so the phone
@@ -440,11 +458,11 @@ export const shellEdits = {
   ],
   'apps/mobile/src/App.tsx': [
     ["import { ThreadArrangementHost } from \"./features/threads/ThreadArrangementSheet\";\n",
-      "import { ThreadArrangementHost } from \"./features/threads/ThreadArrangementSheet\";\nimport { RubatoCallHost } from \"./features/rubato-shell/companionSurface\";\nimport { RubatoPushHost } from \"./features/rubato-push\";\n", 'replace'],
+      "import { ThreadArrangementHost } from \"./features/threads/ThreadArrangementSheet\";\nimport { RubatoCallHost } from \"./features/rubato-shell/companionSurface\";\nimport { RubatoPushHost } from \"./features/rubato-push\";\nimport { RubatoAndroidUpdateHost } from \"./features/rubato-shell/RubatoAndroidUpdateHost\";\n", 'replace'],
     // The call on screen and the ring of an open app, over every route; push tokens kept in line
     // with the relay and every paired Mac (features/rubato-push).
     ["                <ThreadArrangementHost />\n",
-      "                <ThreadArrangementHost />\n                <RubatoCallHost />\n                <RubatoPushHost />\n", 'replace'],
+      "                <ThreadArrangementHost />\n                <RubatoCallHost />\n                <RubatoPushHost />\n                <RubatoAndroidUpdateHost />\n", 'replace'],
     // The Live Activity's rows link with upstream's scheme (widgets/AgentActivity.tsx); a tap reaches
     // this app all the same, and opens that thread.
     ["    \"t3code://\",\n    \"t3code-dev://\",\n    \"t3code-preview://\",\n",
@@ -456,7 +474,7 @@ export const shellEdits = {
     ["<path d=\"M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z\" fill=\"black\"/>",
       '<path d="M30 87C37 81 42 66 46 52C50 38 55 26 66 23C76 20.5 83 27 82 36C81 45 73 50 65 49C60 48.4 58.5 45 60.5 42.5" stroke="black" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/>', 'replace'],
   ],
-  // An update published with mobile/update-ios.sh is looked for again when the app comes back after
+  // An update published with mobile/update-mobile.sh is looked for again when the app comes back after
   // two minutes, not fifteen: the check is one small request, and it only asks when there is one.
   'apps/mobile/src/features/updates/app-updates.ts': [
     ["const FOREGROUND_APP_UPDATE_RECHECK_AFTER_MS = 15 * 60 * 1000;",

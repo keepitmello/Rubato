@@ -132,7 +132,7 @@ test('--upload without an archive is a usage error', (t) => {
 
 // The script is documented and called as ./build-ios.sh, not through bash.
 test('the build scripts stay executable', () => {
-  for (const script of ['build-ios.sh', 'update-ios.sh']) {
+  for (const script of ['build-ios.sh', 'update-mobile.sh']) {
     const mode = statSync(fileURLToPath(new URL(`../mobile/${script}`, import.meta.url))).mode;
     assert.ok(mode & 0o100, `${script} is executable`);
   }
