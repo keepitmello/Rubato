@@ -604,7 +604,8 @@ fi
 # 불러 그 단계를 지나지 않으니, 이미 설치한 사람도 여기서 받는다. 떠 있으면 바로 지나가고
 # (redis-service.sh --check), 없거나 죽었으면 깔고 고쳐서 launchd 에 건다.
 MSEARCH_REDIS="$HERE/../msearch/redis-service.sh"
-if [ "$(uname -s 2>/dev/null)" = "Darwin" ] && [ -z "${RUBATO_NO_MSEARCH_REDIS-}" ] \
+# macOS 밖은 Docker 가 있을 때만 (redis-service.sh 가 컨테이너로 세운다).
+if { [ "$(uname -s 2>/dev/null)" = "Darwin" ] || command -v docker >/dev/null 2>&1; } && [ -z "${RUBATO_NO_MSEARCH_REDIS-}" ] \
   && [ -x "$MSEARCH_REDIS" ] && [ -f "$HERE/account-home.sh" ] && ! "$MSEARCH_REDIS" --check; then
   . "$HERE/account-home.sh"
   if rubato_home_is_account_home; then

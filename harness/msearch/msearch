@@ -16,10 +16,15 @@ set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")" && pwd)"
 # 명시한 파이썬은 그대로 존중한다. 자동 선택은 잠금과 일치하는 환경만 고른다.
 # 설치가 중간에 끊겨 실행 파일만 남은 venv 는 선택하지 않는다.
+# 윈도우 파이썬은 파이프로 나갈 때 시스템 코드 페이지(cp949)로 써서 한글이 깨진다.
+export PYTHONUTF8=1
 py="${MSEARCH_PYTHON:-}"
 if [ -z "$py" ]; then
-  if [ -x "$here/.venv/bin/python" ] && "$here/.venv/bin/python" "$here/msearch_env.py" >/dev/null 2>&1; then
-    py="$here/.venv/bin/python"
+  venv_py="$here/.venv/bin/python"
+  # Windows venvs keep the interpreter in Scripts/.
+  [ -f "$here/.venv/Scripts/python.exe" ] && venv_py="$here/.venv/Scripts/python.exe"
+  if [ -x "$venv_py" ] && "$venv_py" "$here/msearch_env.py" >/dev/null 2>&1; then
+    py="$venv_py"
   else
     py="python3"
   fi

@@ -29,7 +29,47 @@ CHECK=0
 say()  { printf '  %s\n' "$1"; }
 fail() { printf '  ! %s\n' "$1" >&2; exit 1; }
 
-[ "$(uname -s)" = Darwin ] || fail "macOS 만 자동으로 세운다. 다른 OS 는 harness/msearch/README.md 의 Redis 절을 따른다"
+# macOS 밖(Windows·Linux)에는 같은 Redis 를 Docker 컨테이너로 세운다. 공식 redis 이미지는
+# 8.0 부터 Search·JSON 을 싣고 있다. --restart unless-stopped 가 launchd 의 KeepAlive 몫이다.
+if [ "$(uname -s)" != Darwin ]; then
+  CONTAINER="${MSEARCH_REDIS_CONTAINER:-rubato-msearch-redis}"
+  IMAGE="redis:$REDIS_VERSION"
+  dcli() { docker exec "$CONTAINER" redis-cli "$@"; }
+  healthy() {
+    command -v docker >/dev/null 2>&1 || return 1
+    dcli ping >/dev/null 2>&1 || return 1
+    dcli INFO server 2>/dev/null | tr -d '\r' | grep -q "^redis_version:$REDIS_VERSION" || return 1
+    dcli INFO modules 2>/dev/null | tr -d '\r' | grep -q "^search_version:$SEARCH_VERSION"
+  }
+  if [ "$CHECK" -eq 1 ]; then healthy; exit $?; fi
+  if healthy; then say "Redis $REDIS_VERSION + Search $SEARCH_VERSION 이 이미 $PORT 에 떠 있다 (docker $CONTAINER)"; exit 0; fi
+  command -v docker >/dev/null 2>&1 || fail "Docker 가 없다. Docker Desktop 을 깐 뒤 다시 실행한다"
+  if [ "$APPLY" -eq 0 ]; then
+    say "[계획] $IMAGE 컨테이너 $CONTAINER 를 127.0.0.1:$PORT 에 띄우고 로그인 때 다시 뜨게 한다 (데이터 $DATA)"
+    exit 0
+  fi
+  docker info >/dev/null 2>&1 || fail "Docker 엔진이 꺼져 있다. Docker Desktop 을 켠 뒤 다시 실행한다"
+  mkdir -p "$DATA"
+  if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+    [ "$(docker container inspect -f '{{.Config.Image}}' "$CONTAINER")" = "$IMAGE" ] \
+      || { docker rm -f "$CONTAINER" >/dev/null; }
+  fi
+  if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+    docker start "$CONTAINER" >/dev/null || fail "$CONTAINER 를 다시 못 띄웠다"
+  else
+    data_mount="$DATA"
+    command -v cygpath >/dev/null 2>&1 && data_mount="$(cygpath -w "$DATA")"
+    MSYS_NO_PATHCONV=1 docker run -d --name "$CONTAINER" --restart unless-stopped \
+      -p "127.0.0.1:$PORT:6379" -v "$data_mount:/data" "$IMAGE" \
+      redis-server --save "300 10" --dir /data >/dev/null || fail "$IMAGE 컨테이너를 못 띄웠다"
+  fi
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    healthy && { say "Redis $REDIS_VERSION + Search $SEARCH_VERSION 을 $PORT 에 띄웠다 (docker $CONTAINER)"; exit 0; }
+    sleep 1
+  done
+  docker logs --tail 5 "$CONTAINER" 2>&1 | sed 's/^/      /' >&2
+  fail "$PORT 에 Redis $REDIS_VERSION + Search $SEARCH_VERSION 이 안 떴다 (docker $CONTAINER)"
+fi
 # brew --prefix 는 느려서(수백 ms) 자주 묻는 --check 에 맞지 않는다. 두 표준 자리를 본다.
 BREW_PREFIX=""
 # 시험만 MSEARCH_BREW_PREFIX 로 가짜 Homebrew 를 가리킨다.
