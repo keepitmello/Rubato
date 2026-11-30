@@ -66,6 +66,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { clearThreadComposerError, threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { SentMessageEditBanner, SentMessageMenu, useEditedMessageId, type SentMessageLabels } from "../rubato-message-edit/SentMessageMenu";
 import "../rubato-cache/coldCacheGuard";
+import { RubatoContextRingButton } from "../rubato-cache/RubatoContextRingButton";
 import { BubbleAttachments } from "./BubbleAttachments";
 import { BubbleFiles } from "./BubbleFiles";
 import { BubbleMarkdown } from "./BubbleMarkdown";
@@ -1062,14 +1063,14 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
           onPress={call}
         />
         {/* UIKit lays out right-bar items from the outside in. */}
-        <Toolbar.Button
-          accessibilityLabel={gt("Work")}
-          icon="circle"
-          onPress={() => {
-            if (environmentId && threadId) navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }));
-          }}
-          disabled={!environmentId || !threadId}
-        />
+        {environmentId && threadId ? (
+          <RubatoContextRingButton
+            environmentId={environmentId as EnvironmentId}
+            threadId={threadId as ThreadId}
+            accessibilityLabel={gt("Work")}
+            onPress={() => navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }))}
+          />
+        ) : null}
       </Toolbar>
     </RoomFrame>
   );
