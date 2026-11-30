@@ -63,6 +63,7 @@ function completion(job, result) {
 			result.pairId ? `pair: ${result.pairId}` : "",
 			result.taskId ? `task: ${result.taskId}` : "",
 			result.model ? `model: ${result.model}` : "",
+			result.effort ? `effort: ${result.effort}` : "",
 		].filter(Boolean).join(", ");
 		return `${name} completed${meta ? ` (${meta})` : ""}.\n\n${excerpt(result.response)}`;
 	}

@@ -3,7 +3,7 @@
 // Zero third-party dependencies so Pi, T3 Code, and agy can invoke it with plain Node.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { access, readFile } from "node:fs/promises";
+import { access, appendFile, mkdir, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -107,6 +107,48 @@ function slugTitle(prompt, model) {
 	return clean ? `Rubato ${tag}: ${clean} (${suffix})` : `Rubato ${tag} ${suffix}`;
 }
 
+// Gemini.app keeps the Task-mode thinking level in its preferences. The Task picker has no
+// level menu and the app resets the key to Low (1) at launch, so reading it before and after
+// a run is the only record of the effort that Task ran at.
+const GEMINI_APP_DOMAIN = "com.google.GeminiMacOS";
+const THINKING_LEVELS = { 1: "low", 4: "medium", 2: "high" };
+
+async function readTaskEffort(run = execFileAsync) {
+	try {
+		const { stdout } = await run("defaults", ["export", GEMINI_APP_DOMAIN, "-"], { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 });
+		const found = /<key>([^<]*_remy_com\.google\.Gemini\.selectedThinkingLevel)<\/key>\s*<integer>(\d+)<\/integer>/.exec(String(stdout));
+		// No stored value means the app default, which is Low.
+		const raw = found ? Number(found[2]) : null;
+		return { effort: raw === null ? "low" : THINKING_LEVELS[raw] ?? `level-${raw}`, raw };
+	} catch {
+		return { effort: "unknown", raw: null };
+	}
+}
+
+const logFile = () => process.env.RUBATO_GEMINI_TASK_LOG || path.join(homedir(), ".rubato", "logs", "gemini-task.jsonl");
+
+async function logRun(entry) {
+	try {
+		await mkdir(path.dirname(logFile()), { recursive: true });
+		await appendFile(logFile(), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+	} catch { /* the log never fails a run */ }
+}
+
+// Adds the effort and writes one log line, then prints the result like emit.
+async function finish(obj, exitCode, ctx) {
+	const after = await readTaskEffort();
+	const effort = after.effort;
+	const effortBefore = ctx.before.effort !== effort ? ctx.before.effort : undefined;
+	const out = { ...obj, effort, ...(effortBefore ? { effortBefore } : {}) };
+	await logRun({
+		ok: Boolean(out.ok), status: out.status ?? null, pairId: out.pairId ?? null, taskId: out.taskId ?? null,
+		model: out.model ?? null, effort, ...(effortBefore ? { effortBefore } : {}),
+		workspace: ctx.workspace || null, promptChars: ctx.promptChars, durationMs: Date.now() - ctx.startedAt,
+		...(out.ok ? {} : { reason: out.reason ?? out.error ?? null }),
+	});
+	emit(out, exitCode);
+}
+
 // `rubato gemini-task` (--cli) prints for a person; the tool path keeps one JSON line.
 let human = false;
 
@@ -114,7 +156,7 @@ function emit(obj, exitCode = 0) {
 	if (human) {
 		if (obj.ok) {
 			process.stdout.write(`${obj.answer}\n`);
-			process.stderr.write(`(pair: ${obj.pairId}, task: ${obj.taskId}, model: ${obj.model ?? "default"})\n`);
+			process.stderr.write(`(pair: ${obj.pairId}, task: ${obj.taskId}, model: ${obj.model ?? "default"}, effort: ${obj.effort ?? "unknown"})\n`);
 		} else {
 			process.stderr.write(`${obj.error}\n`);
 		}
@@ -146,6 +188,7 @@ async function main() {
 		emit({ ok: false, error: "gemini_task: `gemini-task-bridge` CLI was not found on PATH or ~/.local/bin." }, 1);
 	}
 
+	const ctx = { before: await readTaskEffort(), startedAt: Date.now(), workspace: opts.workspace ? path.resolve(opts.workspace) : "", promptChars: prompt.length };
 	let pairId = opts.pair;
 	if (!pairId) {
 		const listRes = await runBridge(bridge, ["pair", "list", "--json"], 20_000);
@@ -167,7 +210,7 @@ async function main() {
 		const initRes = await runBridge(bridge, initArgs, 180_000);
 		if (!initRes.ok || initRes.json?.ok === false) {
 			const reason = initRes.json?.error || initRes.stderr.trim() || initRes.error || "pair_init_failed";
-			emit({ ok: false, status: "init_failed", reason, error: `gemini_task: failed to create Gemini Task session (${reason})` }, 1);
+			await finish({ ok: false, status: "init_failed", reason, error: `gemini_task: failed to create Gemini Task session (${reason})` }, 1, ctx);
 		}
 		pairId = initRes.json?.pair?.pairId || newPairId;
 	}
@@ -187,7 +230,7 @@ async function main() {
 	const status = payload.status || (sendRes.ok ? "sent" : "failed");
 
 	if (payload.ok === true && payload.completed === true && typeof payload.message === "string") {
-		emit({
+		await finish({
 			ok: true,
 			pairId,
 			taskId,
@@ -195,11 +238,11 @@ async function main() {
 			status,
 			answer: payload.message,
 			receipt: payload.receipt || null,
-		}, 0);
+		}, 0, ctx);
 	}
 
 	const reason = payload.reason || payload.error || sendRes.stderr.trim() || sendRes.error || status;
-	emit({
+	await finish({
 		ok: false,
 		pairId,
 		taskId,
@@ -209,7 +252,7 @@ async function main() {
 		error: status === "needs_attention"
 			? `gemini_task paused for manual confirmation in Gemini.app (pair: ${pairId}, task: ${taskId}).`
 			: `gemini_task did not complete (${reason}).`,
-	}, 1);
+	}, 1, ctx);
 }
 
 main().catch((error) => {
