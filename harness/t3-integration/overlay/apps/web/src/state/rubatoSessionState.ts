@@ -74,6 +74,9 @@ export interface RubatoCacheSnapshot {
   readonly sessionId?: string;
   readonly hitPercent?: number;
   readonly expiresAt?: number;
+  readonly autoCompact?: {
+    readonly enabled: boolean;
+  };
   readonly warming: {
     readonly mode: "off" | "idle" | "streaming";
     readonly enabled: boolean;

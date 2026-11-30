@@ -13,6 +13,7 @@ export const COMMANDS = new Set([
   'set_session_name', 'set_auto_compaction', 'set_auto_retry', 'abort_retry',
   'set_steering_mode', 'set_follow_up_mode', 'compact', 'fork', 'rewind', 'continue', 'reload',
   'get_cache_warming', 'set_session_cache_warming', 'task_send', 'task_cancel', 'task_live_message', 'get_task_snapshot', 'get_awaited_wakes',
+  'get_session_auto_compact', 'set_session_auto_compact',
 ]);
 /** Pi answered the command and refused it; its reason is for the person, not a server fault. */
 export class PiCommandRejected extends Error {}
@@ -21,6 +22,10 @@ export const UI_METHODS = new Set(['select', 'confirm', 'input', 'editor']);
 export const PENDING_WORK_REQUEST = 'rubato.task.pending-work';
 /** Answered by the terminal extension: background commands and monitors whose completion will wake the session. */
 export const TERMINAL_PENDING_WORK_REQUEST = 'rubato.terminal.pending-work';
+/** Answered by the compaction extension: whether a pre-expiry auto-compact timer or wrap-up is active. */
+export const AUTO_COMPACT_PENDING_WORK_REQUEST = 'rubato.auto-compact.pending';
+export const AUTO_COMPACT_GET_REQUEST = 'rubato.auto-compact.get';
+export const AUTO_COMPACT_SET_REQUEST = 'rubato.auto-compact.set';
 /** Answered by the terminal extension: the waits an idle agent ended its turn on (pending-work.ts terminalAwaitedWakes). */
 export const AWAITED_WAKES_REQUEST = 'rubato.terminal.awaited-wakes';
 /** Answered by the goal extension (pi-runtime user-commands-agent goal/extension.mjs): the engine starts, resumes and asks about a lead's goal. */
