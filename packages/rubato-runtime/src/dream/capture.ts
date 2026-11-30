@@ -16,7 +16,7 @@ import type { ChildLaunch, DreamAttempt, DreamRung } from "./runner"
 // The runner writes, checks every file through the landing gate's file rules, and reports.
 
 export const EXTRACT_BUDGET_CHARS = 40_000
-const NEIGHBORS = 4
+const NEIGHBORS = 5
 
 export interface TranscriptInput {
   readonly id: string
@@ -160,25 +160,37 @@ function storeRecords(worktree: string): string[] {
 
 const WORD = /[\p{L}\p{N}]{3,}/gu
 
-/** Records sharing the most words with the query in their path, description and conclusion. */
+/**
+ * Records sharing the rarest words with the query in their path, description and conclusion. Each
+ * record counts once per word and a word is weighed by how few records hold it, so a long record does
+ * not win by size and a word every record uses decides nothing.
+ */
 export function lexicalNeighbors(worktree: string, query: string, count: number): string[] {
   const wanted = new Set((query.toLowerCase().match(WORD) ?? []))
-  return storeRecords(worktree).map((path) => {
+  const heads = storeRecords(worktree).map((path) => {
     const text = readFileSync(join(worktree, path), "utf8")
-    const head = `${path} ${/^description:(.*)$/m.exec(text)?.[1] ?? ""} ${/## Conclusion\n([\s\S]*?)(?:\n## |$)/.exec(text)?.[1] ?? ""}`.toLowerCase()
-    const words = new Set(head.match(WORD) ?? [])
+    const head = `${path.replace(/[-/_.]/g, " ")} ${/^description:(.*)$/m.exec(text)?.[1] ?? ""} ${/## Conclusion\n([\s\S]*?)(?:\n## |$)/.exec(text)?.[1] ?? ""}`.toLowerCase()
+    return { path, words: new Set(head.match(WORD) ?? []) }
+  })
+  const holders = new Map<string, number>()
+  for (const { words } of heads) for (const word of words) if (wanted.has(word)) holders.set(word, (holders.get(word) ?? 0) + 1)
+  return heads.map(({ path, words }) => {
     let score = 0
-    for (const word of wanted) if (words.has(word)) score += 1
+    for (const word of wanted) if (words.has(word)) score += Math.log(1 + heads.length / (holders.get(word) ?? 1))
     return { path, score }
   }).filter((entry) => entry.score > 0).sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, count).map((entry) => entry.path)
 }
 
 const MSEARCH = fileURLToPath(new URL("../../../../harness/msearch/msearch", import.meta.url))
 
-/** Closest records: memory search over the store (logging nothing), topped up by shared words. Only paths the worktree has. */
+/**
+ * Closest records, taken in turn from shared rare words and from memory search (logging nothing), so
+ * neither source's bias fills the list alone: search ranks long records high for unrelated queries.
+ * Only paths the worktree has.
+ */
 export function findNeighbors(input: { worktree: string; store: string; query: string; env: NodeJS.ProcessEnv; count?: number }): string[] {
   const count = input.count ?? NEIGHBORS
-  const found: string[] = []
+  const searched: string[] = []
   if (existsSync(MSEARCH) && input.env.RUBATO_DREAM_NO_SEARCH !== "1") {
     const result = spawnSync(MSEARCH, ["--scope", input.store, "--json", "-k", String(count + 2), input.query.slice(0, 500)], {
       env: { ...input.env, ROO_RECALL_LOG: "0", DREAM_STORE: input.store }, encoding: "utf8", timeout: 30_000, cwd: input.worktree,
@@ -186,15 +198,16 @@ export function findNeighbors(input: { worktree: string; store: string; query: s
     try {
       for (const hit of JSON.parse(result.stdout || "[]")) {
         const path = str(hit?.rel_path).replace(`${input.store}/repo/`, "")
-        if (path !== "" && !found.includes(path) && !path.startsWith(ARCHIVE_DIR) && existsSync(join(input.worktree, path))) found.push(path)
+        if (path !== "" && !searched.includes(path) && !path.startsWith(ARCHIVE_DIR) && existsSync(join(input.worktree, path))) searched.push(path)
       }
     } catch { /* search unavailable: words only */ }
   }
-  for (const path of lexicalNeighbors(input.worktree, input.query, count * 2)) {
-    if (found.length >= count) break
-    if (!found.includes(path)) found.push(path)
+  const lexical = lexicalNeighbors(input.worktree, input.query, count * 2)
+  const found: string[] = []
+  for (let index = 0; found.length < count && (index < lexical.length || index < searched.length); index += 1) {
+    for (const path of [lexical[index], searched[index]]) if (path !== undefined && !found.includes(path) && found.length < count) found.push(path)
   }
-  return found.slice(0, count)
+  return found
 }
 
 export interface CaptureOptions {

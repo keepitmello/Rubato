@@ -53,12 +53,21 @@ const fakeJob: SpawnJob = async ({ args }) => {
     : path.includes("plan") ? `${path}: DELETE — status of finished work` : `${path}: ARCHIVE — no decision it changes`).join("\n") }
 }
 
-const run = (paths: ReturnType<typeof store>["paths"], trial: boolean) => runForgetting({
+const run = (paths: ReturnType<typeof store>["paths"], trial: boolean, archiveOnly = false) => runForgetting({
+  archiveOnly,
   store: "demo", paths, ladder: [{ model: "small/model" }], launch: { command: "unused", prefixArgs: [] }, systemPrompt: "p",
   env: { ...process.env, MSEARCH_STATE_DIR: join(paths.root, "no-logs") }, trial, now: () => NOW, spawnJob: fakeJob,
 })
 
 describe("forgetting", () => {
+  test("#given the daily run #then a DELETE verdict archives instead, so every retirement can be restored", async () => {
+    const { paths } = store()
+    const record = await run(paths, false, true)
+    expect(record.status).toBe("merged")
+    expect(existsSync(join(paths.repo, "archive", "decisions", "plan.md"))).toBe(true)
+    expect(existsSync(join(paths.repo, "decisions", "plan.md"))).toBe(false)
+  })
+
   test("#given verdict lines with decoration #then each offered path gets its verdict; a missing one is an error", () => {
     expect(parseVerdicts("- `decisions/a.md`: ARCHIVE — x\ndecisions/b.md: KEEP - y", ["decisions/a.md", "decisions/b.md"])).toEqual({ value: [
       { path: "decisions/a.md", verdict: "archive", reason: "x" }, { path: "decisions/b.md", verdict: "keep", reason: "y" },

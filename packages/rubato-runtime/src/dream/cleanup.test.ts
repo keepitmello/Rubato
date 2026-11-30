@@ -6,7 +6,7 @@ import { join } from "node:path"
 
 import { buildIdentityPaths } from "@rubato/memory-core"
 
-import { cleanupReasons, parseCleanupAnswer, runStandardCleanup } from "./cleanup"
+import { cleanupReasons, landCleanup, parseCleanupAnswer, runStandardCleanup } from "./cleanup"
 import { confinedEnv, type SpawnJob } from "./job"
 
 const dirs: string[] = []
@@ -72,11 +72,11 @@ describe("standard cleanup", () => {
     expect(cleanupReasons("decisions/fine.md", fine)).toEqual([])
   })
 
-  test("#given a trial #then the good rewrite sits on a branch, the bad one is left as it was after two tries, and the store is untouched", async () => {
+  test("#given a cleanup run #then the good rewrite sits on a branch with a before/after pair, the bad one is left as it was after two tries, and the store is untouched", async () => {
     const { paths } = store()
     offered.length = 0
     const head = git(paths.repo, "rev-parse", "HEAD").trim()
-    const record = await run(paths, { trial: true })
+    const record = await run(paths)
     expect(record.status).toBe("trial")
     expect(offered.sort()).toEqual(["Path: decisions/big.md", "Path: decisions/dated.md", "Path: decisions/dated.md"])
     expect([record.rewritten, record.kept, record.leftAsIs]).toEqual([1, 0, 1])
@@ -88,15 +88,48 @@ describe("standard cleanup", () => {
     const report = readFileSync(join(paths.runtime, "dream", "runs", record.runId, "out", "report.md"), "utf8")
     expect(report).toContain("- `decisions/big.md`: rewritten — cut the walkthrough to a pointer")
     expect(report).toContain("- `decisions/dated.md`: left as it was — its rewrite failed the check twice: quoted text changed: \"그대로 둬\"")
+    const review = join(paths.runtime, "dream", "runs", record.runId, "review")
+    expect(readFileSync(join(review, "01-decisions__big.before.md"), "utf8")).toBe(big)
+    expect(readFileSync(join(review, "01-decisions__big.after.md"), "utf8")).toContain("see `src/x.ts`")
+    expect(readFileSync(join(review, "README.md"), "utf8")).toContain(`rubato dream --cleanup demo --land ${record.runId}`)
   })
 
-  test("#given a real run #then it lands as one revertible merge, once", async () => {
+  test("#given a reviewed run #when landed #then exactly that branch merges once as one revertible commit", async () => {
     const { paths } = store()
     const record = await run(paths)
-    expect(record.status).toBe("merged")
-    expect(readFileSync(join(paths.repo, "decisions", "big.md"), "utf8")).toContain("see `src/x.ts`")
+    const reviewed = git(paths.repo, "show", `${record.branch}:decisions/big.md`)
+    const landed = await landCleanup({ store: "demo", paths, runId: record.runId, env: process.env })
+    expect(landed.status).toBe("merged")
+    expect(readFileSync(join(paths.repo, "decisions", "big.md"), "utf8")).toBe(reviewed)
     expect(git(paths.repo, "log", "-1", "--format=%s")).toContain(`merge(dream): ${record.runId}`)
-    expect((await run(paths)).reason).toBe("the cleanup already ran")
+    await expect(landCleanup({ store: "demo", paths, runId: record.runId, env: process.env })).rejects.toThrow("is merged")
+  })
+
+  test("#given a meaning check that finds a lost trap #when landed #then that record lands as it was and the report says why", async () => {
+    const { paths } = store()
+    const record = await run(paths)
+    const checker: SpawnJob = async ({ args }) => {
+      const sessionDir = args[args.indexOf("--session-dir") + 1]!
+      mkdirSync(sessionDir, { recursive: true })
+      return { code: 0, stdout: "PROBLEM: the walkthrough's trap was dropped | before: \"Step 3\" | after: (dropped)" }
+    }
+    const landed = await landCleanup({ store: "demo", paths, runId: record.runId, env: process.env, meaning: { launch: { command: "x", prefixArgs: [] }, ladder: [{ model: "m" }], prompt: "p", spawnJob: checker } })
+    expect(landed.status).toBe("noop")
+    expect(readFileSync(join(paths.repo, "decisions", "big.md"), "utf8")).toBe(big)
+    const report = readFileSync(join(paths.runtime, "dream", "runs", record.runId, "out", "report.md"), "utf8")
+    expect(report).toContain("- `decisions/big.md`: kept as it was — meaning: the walkthrough's trap was dropped")
+    expect(report).not.toContain("- `decisions/big.md`: rewritten")
+  })
+
+  test("#given the store changed a rewritten record after the run #when landed #then it refuses instead of undoing that change", async () => {
+    const { paths } = store()
+    const record = await run(paths)
+    writeFileSync(join(paths.repo, "decisions", "big.md"), `${big}- New line from a session.\n`)
+    git(paths.repo, "commit", "-qam", "session edit")
+    const landed = await landCleanup({ store: "demo", paths, runId: record.runId, env: process.env })
+    expect(landed.status).toBe("failed")
+    expect(landed.reason).toContain("the store changed decisions/big.md since this run")
+    expect(readFileSync(join(paths.repo, "decisions", "big.md"), "utf8")).toContain("New line from a session.")
   })
 
   test("#given a caller standing in a project #then the job's environment names no project folder", () => {

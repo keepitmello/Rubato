@@ -5,7 +5,7 @@ A future agent reads these records in the middle of a task as guidance. A wrong 
 ## Choose one
 
 - **Update** the neighbor that already answers the candidate's question: rewrite it so its Conclusion states the current answer. When the candidate changes the answer, the old answer becomes one `Rejected:` line with its reason. A new incident sharpens the sentence of the rule it belongs to; it does not get its own paragraph.
-- **Create** a new record only when no neighbor answers this question. Name it after the question, kebab-case, under `decisions/` (a judgement you would overwrite if it changed) or `reference/` (a fact you look up).
+- **Create** a new record only when no neighbor answers this question or a broader question that contains it. A neighbor that covers the same component or decision is the home, even when its wording differs. Name it after the question, kebab-case, under `decisions/` (a judgement you would overwrite if it changed) or `reference/` (a fact you look up).
 - **Skip** when it is already covered, not closed, or not worth an agent's attention.
 
 ## How a record reads
