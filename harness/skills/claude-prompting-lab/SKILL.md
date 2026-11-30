@@ -5,11 +5,13 @@ description: "Design or revise prompts, tools, skills and harness guidance using
 
 # Improve the decisions the instructions support
 
-Treat model, effort, context, tools, memory, permissions and orchestration as separate contributors. Identify the active host and exact model before transferring provider-specific advice. The bundled source snapshot is 2026-08-02; refresh relevant official material with `scripts/refresh_official_indexes.py` or current docs when the model or API has changed. Do not infer new runtime support from a persuasive article.
+Treat model, effort, context, tools, memory, permissions and orchestration as separate contributors. Identify the active host and exact model before transferring provider-specific advice. The bundled source snapshot is 2026-11-30; refresh relevant official material with `scripts/refresh_official_indexes.py` or current docs when the model or API has changed. Do not infer new runtime support from a persuasive article.
 
 ## Start with the actual behavior and delivered instructions
 
-Identify the result the user needs and the observed gap. Read the relevant existing instructions and the actual final input path before choosing a wording change. A function that generates text does not prove that text reaches the model. If a tool contract is already clear but the model misinterprets the artifact, adding another identical warning may not help. Missing domain knowledge, conflicting requirements and an unavailable observation call for different changes.
+Identify the result the user needs and the observed gap. Read the relevant existing instructions and the actual final input path before choosing a wording change. A function that generates text does not prove that text reaches the model. Missing domain knowledge, conflicting requirements and an unavailable observation call for different changes.
+
+If a rule or tool contract is already clear but the model still misses it, makes a mistake with it, or reasons its way to the wrong action, the fix is usually not in the prompt but in the structure around it. More warnings, more emphasis or a block after the model has started rarely help, because by then the model is already on the wrong line of reasoning. Fix the structure, such as the harness, the tools, the order of the work or the context, so the model does not start down that line. When the target is a skill or document, report the structural fix it needs instead of strengthening its text.
 
 Use the current capable model as a baseline, not every workaround accumulated for earlier versions. Change only the authorized layers; diagnosing a model mismatch is not permission to switch models or budgets. Prefer enforcing mechanical permissions and formats in their existing tools rather than describing enforcement that does not exist.
 

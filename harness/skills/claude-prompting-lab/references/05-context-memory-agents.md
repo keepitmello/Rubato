@@ -50,7 +50,7 @@ Write memory as reusable knowledge, not a transcript.
 
 `CLAUDE.md`, rules, and auto memory provide context; they are not deterministic enforcement. Keep project instructions concise, specific, and current. As a working target, keep the always-loaded file under roughly 200 lines and move detailed workflows into skills or referenced files.
 
-Use hooks, tests, permissions, and sandboxing for behavior that must be enforced. Use `/context`, configuration diagnostics, or equivalent tooling to confirm what actually loaded.
+Use hooks, tests, permissions, and sandboxing for limits that must hold even when the model is wrong. When the model keeps missing a rule, making mistakes with it, or reasoning its way to the wrong action, see "Start with the actual behavior and delivered instructions" in `SKILL.md`. Use `/context`, configuration diagnostics, or equivalent tooling to confirm what actually loaded.
 
 ## Skills
 

@@ -49,7 +49,7 @@ The model may discover a better reasoning route than a human-authored procedure.
 
 ## Self-checking
 
-A narrow final check against explicit criteria helps many models. Opus 5 is the notable exception: it often self-verifies without prompting, and inherited verification instructions can cause excessive work. Apply the model delta.
+A narrow final check against explicit criteria helps many models. Some models, such as Opus 5, often self-verify without prompting, and inherited verification instructions can cause excessive work; others skip checks at low effort. Apply the model delta.
 
 ## Task budgets and hard limits
 

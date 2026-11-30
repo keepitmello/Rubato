@@ -1,6 +1,6 @@
 # Source map and freshness policy
 
-This skill was synthesized from official Anthropic material available on 2026-08-02.
+This skill was synthesized from official Anthropic material available on 2026-08-02. The source indexes in `sources/` were refreshed on 2026-11-30.
 
 ## Corpus layers
 

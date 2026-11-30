@@ -47,7 +47,7 @@ Record what the model may read, write, execute, send, purchase, publish, or dele
 
 Check the exact model ID and the documentation snapshot. Model-family advice is not enough when defaults differ across versions. Refresh official sources when:
 
-- the model or API feature was released after 2026-08-02;
+- the model or API feature was released after 2026-11-30;
 - the user says “latest,” “current,” or “today”;
 - the model ID, thinking behavior, effort levels, or tool feature is uncertain;
 - a prompt worked on one generation but regressed after migration.
@@ -70,7 +70,7 @@ Infer missing values when the risk is low. Obtain or state these fields when the
 
 | Signal | Read |
 |---|---|
-| Fable 5, Mythos 5, Opus 5, Sonnet 5, migration | `02-model-deltas.md` |
+| a named model (Fable, Mythos, Opus, Sonnet, Haiku), migration | `02-model-deltas.md` |
 | “thinking,” effort, token cost, latency, hidden reasoning | `03-thinking-effort.md` |
 | tools, JSON, MCP, citations, progress updates | `04-tools-and-outputs.md` |
 | long context, memory, Claude Code, subagents, multi-agent | `05-context-memory-agents.md` |
