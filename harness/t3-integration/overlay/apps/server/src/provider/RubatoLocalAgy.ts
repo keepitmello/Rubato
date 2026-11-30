@@ -66,6 +66,11 @@ export function localAgySpawn(
     "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL",
     "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "WINDIR", "TEMP", "TMP",
     "PATHEXT", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "PROGRAMDATA",
+    // T3 thread/MCP identity and Rubato engine/memory configuration needed by rubato-tools MCP.
+    "T3CODE_THREAD_ID", "T3CODE_PROJECT_ID", "T3CODE_HOME",
+    "T3_ACP_MCP_URL", "T3_ACP_MCP_TOKEN", "T3_ACP_MCP_SERVER_NAME",
+    "RUBATO_PI_CODING_AGENT_DIR", "RUBATO_MEMORY_ROOT", "RUBATO_MSEARCH_CLI",
+    "MSEARCH_PYTHON", "MSEARCH_REDIS_URL",
   ]);
   for (const [key, value] of Object.entries(environment)) {
     if (value !== undefined && wanted.has(key.toUpperCase()) && key.toUpperCase() !== "HOME") env[key] = value;

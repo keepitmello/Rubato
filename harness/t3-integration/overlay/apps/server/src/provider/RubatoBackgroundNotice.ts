@@ -1,6 +1,12 @@
 import { CommandId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import type { PiThreadRequest } from "./Drivers/RubatoPiDriver.ts";
 
+export {
+  applyRubatoSessionPrompt,
+  formatRubatoSessionPrompt,
+  rememberRubatoSessionPrompt,
+} from "./RubatoSessionPrompt.ts";
+
 const STOPPED = new Set(["interrupted", "cancelled", "rolled_back"]);
 type OriginRun = { readonly id: string; readonly ordinal: number; readonly status: string; readonly providerInstanceId: string };
 type OriginThread = { readonly archivedAt: unknown; readonly deletedAt: unknown; readonly providerInstanceId: string;

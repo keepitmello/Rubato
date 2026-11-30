@@ -331,16 +331,17 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
   if (idleMs !== null && (!Number.isFinite(idleMs) || idleMs < 0)) throw new TypeError('Invalid idleMs');
   // `sessionIndexPath` keeps parsed session metadata across engine restarts (session-files.mjs).
   const files = new SessionFiles(sessionsDir, { indexPath: sessionIndexPath, onError });
+  const directory = replicatedState({ revision: 0, threadRequestsRevision: 0, sessions: [] });
   // What the app should do with a conversation's thread (thread-requests.mjs); kept across restarts
   // in `threadRequestsPath` so a closed app still applies them when it next runs.
-  const threadRequests = createThreadRequests({ file: threadRequestsPath, onError });
+  const threadRequests = createThreadRequests({ file: threadRequestsPath, onError,
+    onAdded: () => directory.change(BACKGROUND_CONTEXT, (draft) => { draft.threadRequestsRevision += 1; }) });
   const handles = new Map();
   // Prepared SDK inputs are in-process handoffs, never another catalogue or
   // router. The official SessionRouter still owns acquisition and deduplication.
   const prepared = new Map();
   const presentations = new Map();
   const probes = new Map();
-  const directory = replicatedState({ revision: 0, sessions: [] });
   let records = [];
   let published = [];
   let refreshing;
@@ -489,16 +490,25 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
           [Directory, { state: directory, list: async () => (await refresh()).sessions,
             transcript: async (id, options) => wire(await files.transcript(id, options ?? {})), catalogue: async (cwd) => wire(await catalogue(cwd)) }],
           [Management, {
-            externalLeadTool: async (cwd, name, args, origin) => {
+            externalLeadTool: async (cwd, name, args, origin, threadId) => {
               if (!sessionLink) throw invalid('Native session links are unavailable');
               if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw invalid('Workspace must be absolute');
               if (!externalLead) externalLead = { sessionId: randomUUID(), title: 'Antigravity', cwd };
               if (externalLead.cwd !== cwd) throw invalid('This tool connection already belongs to another workspace');
+              if (threadId != null) {
+                if (typeof threadId !== 'string' || !threadId.trim() || threadId.length > 200) throw invalid('Invalid external thread');
+                const tid = threadId.trim();
+                if (externalLead.threadId && externalLead.threadId !== tid)
+                  throw invalid('This tool connection already belongs to another thread');
+                externalLead.threadId = tid;
+                externalLead.sessionId = tid;
+              }
               if (origin != null) {
                 if (!validExternalOrigin(origin)) throw invalid('Invalid external origin');
                 if (externalLead.threadId && externalLead.threadId !== origin.threadId)
                   throw invalid('This tool connection already belongs to another thread');
                 externalLead.threadId = origin.threadId;
+                externalLead.sessionId = origin.threadId;
               }
               try { return wire(await sessionLink.fromExternalLead({ ...externalLead,
                 origin: origin == null ? null : { threadId: origin.threadId, runId: origin.runId } }, name, args)); }

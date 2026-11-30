@@ -1,0 +1,358 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { createAppThreadStore } from '../src/app-threads.mjs';
+import { createSessionLink } from '../src/session-link.mjs';
+import { createThreadRequests } from '../src/thread-requests.mjs';
+
+function makeFixtureDb(dbPath, workspaceDir) {
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    CREATE TABLE projection_projects (
+      project_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      workspace_root TEXT NOT NULL,
+      deleted_at TEXT
+    );
+    CREATE TABLE orchestration_v2_projection_threads (
+      thread_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      default_provider TEXT NOT NULL,
+      provider_instance_id TEXT NOT NULL,
+      active_provider_thread_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      archived_at TEXT,
+      deleted_at TEXT,
+      payload_json TEXT NOT NULL
+    );
+    CREATE TABLE orchestration_v2_projection_provider_threads (
+      provider_thread_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      driver TEXT NOT NULL,
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      payload_json TEXT NOT NULL
+    );
+    CREATE TABLE orchestration_v2_projection_provider_sessions (
+      provider_session_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      driver TEXT NOT NULL,
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      payload_json TEXT NOT NULL
+    );
+    CREATE TABLE orchestration_v2_projection_runs (
+      run_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      ordinal INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      started_at TEXT,
+      completed_at TEXT,
+      payload_json TEXT NOT NULL
+    );
+    CREATE TABLE orchestration_v2_projection_runtime_requests (
+      runtime_request_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      run_id TEXT,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      resolved_at TEXT,
+      payload_json TEXT NOT NULL
+    );
+    CREATE TABLE orchestration_v2_projection_messages (
+      message_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      run_id TEXT,
+      role TEXT NOT NULL,
+      streaming INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      payload_json TEXT NOT NULL
+    );
+    CREATE TABLE orchestration_v2_projection_turn_items (
+      turn_item_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      ordinal INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      payload_json TEXT NOT NULL
+    );
+  `);
+
+  db.prepare(`INSERT INTO projection_projects VALUES (?, ?, ?, NULL)`).run(
+    'proj-1', 'Rubato Lab', workspaceDir,
+  );
+
+  db.prepare(`INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, 'antigravity', ?, ?, ?, ?, NULL, NULL, ?)`).run(
+    'thread-agy-1', 'proj-1', 'AGY Auth Migration', 'agy-rubato-lead',
+    'pt-agy-1', '2026-11-29T10:00:00.000Z', '2026-11-29T10:05:00.000Z',
+    JSON.stringify({ modelSelection: { instanceId: 'agy-rubato-lead', model: 'gemini-4-pro' } }),
+  );
+  db.prepare(`INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, 'antigravity', 'idle', ?, ?)`).run(
+    'pt-agy-1', 'thread-agy-1', '2026-11-29T10:05:00.000Z',
+    JSON.stringify({ nativeThreadRef: { driver: 'antigravity', nativeId: 'acp-native-777' } }),
+  );
+  db.prepare(`INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, 1, 'completed', ?, ?, ?, '{}')`).run(
+    'run-agy-1', 'thread-agy-1', '2026-11-29T10:00:00.000Z', '2026-11-29T10:00:01.000Z', '2026-11-29T10:05:00.000Z',
+  );
+  db.prepare(`INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, 'user', 0, ?, ?, ?)`).run(
+    'msg-1', 'thread-agy-1', 'run-agy-1', '2026-11-29T10:00:00.000Z', '2026-11-29T10:00:00.000Z',
+    JSON.stringify({ text: 'Migrate OAuth token refresh to PKCE flow' }),
+  );
+  db.prepare(`INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, 1, 'file_change', 'completed', ?, ?, ?)`).run(
+    'ti-1', 'thread-agy-1', 'run-agy-1', '2026-11-29T10:02:00.000Z', '2026-11-29T10:02:05.000Z',
+    JSON.stringify({ fileName: 'src/oauth.ts', diffStr: '+ pkceVerifier()' }),
+  );
+  db.prepare(`INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, 'assistant', 0, ?, ?, ?)`).run(
+    'msg-2', 'thread-agy-1', 'run-agy-1', '2026-11-29T10:05:00.000Z', '2026-11-29T10:05:00.000Z',
+    JSON.stringify({ text: 'PKCE OAuth migration is complete and verified.' }),
+  );
+
+  db.prepare(`INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, 'rubato-pi', ?, ?, ?, ?, NULL, NULL, '{}')`).run(
+    'thread-pi-1', 'proj-1', 'Pi Thread', 'rubato-pi-default',
+    'pt-pi-1', '2026-11-29T09:00:00.000Z', '2026-11-29T09:05:00.000Z',
+  );
+  db.prepare(`INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, 'rubato-pi', 'idle', ?, ?)`).run(
+    'pt-pi-1', 'thread-pi-1', '2026-11-29T09:05:00.000Z',
+    JSON.stringify({ nativeThreadRef: { driver: 'rubato-pi', nativeId: 'pi-session-1' } }),
+  );
+  db.close();
+}
+
+test('AGY ACP threads interoperate across session_list, session_read, session_search, session_send, session_wait, and companion controls', async (t) => {
+  const root = mkdtempSync('/tmp/rubato-agy-threads-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const agyOnlyWorkspace = path.join(root, 'agy-only-workspace');
+  const piWorkspace = path.join(root, 'pi-workspace');
+  const sessionsDir = path.join(root, 'sessions');
+  const requestsFile = path.join(root, 'thread-requests.json');
+  const dbPath = path.join(root, 'state.sqlite');
+  mkdirSync(agyOnlyWorkspace, { recursive: true });
+  mkdirSync(piWorkspace, { recursive: true });
+  mkdirSync(sessionsDir, { recursive: true });
+  makeFixtureDb(dbPath, agyOnlyWorkspace);
+
+  writeFileSync(path.join(sessionsDir, '2026-11-29T09-00-00-000Z_pi-session-1.jsonl'), [
+    JSON.stringify({ type: 'session', id: 'pi-session-1', cwd: piWorkspace, timestamp: '2026-11-29T09:00:00.000Z' }),
+    JSON.stringify({ type: 'session_info', id: 'si-1', timestamp: '2026-11-29T09:00:01.000Z', name: 'Pi Frontend Session' }),
+    JSON.stringify({ type: 'message', id: 'pm-1', timestamp: '2026-11-29T09:05:00.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'UI ready.' }] } }),
+  ].join('\n') + '\n');
+
+  const subagentStateDir = path.join(agyOnlyWorkspace, '.rubato', 'task');
+  const subagentTasksDir = path.join(subagentStateDir, 'tasks');
+  const subSessionDir = path.join(subagentStateDir, 'children', 'st_pkce01', 'sessions', 'st_pkce01');
+  mkdirSync(subagentTasksDir, { recursive: true });
+  mkdirSync(subSessionDir, { recursive: true });
+  const subSessionFile = path.join(subSessionDir, 'sub-session.jsonl');
+  writeFileSync(subSessionFile, [
+    JSON.stringify({ type: 'session', id: 'sub-sess-1', cwd: agyOnlyWorkspace, timestamp: '2026-11-29T10:03:00.000Z' }),
+    JSON.stringify({ type: 'message', id: 'm1', timestamp: '2026-11-29T10:03:01.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'Checked PKCE edge cases in Safari.' }] } }),
+  ].join('\n') + '\n');
+  writeFileSync(path.join(subagentTasksDir, 'st_pkce01.json'), JSON.stringify({
+    task_id: 'st_pkce01',
+    title: 'Verify Safari PKCE callback',
+    prompt: 'Check PKCE callback handling in Safari',
+    status: 'completed',
+    parent_session_id: 'thread-agy-1',
+    session_file: subSessionFile,
+    created_at: Date.parse('2026-11-29T10:03:00.000Z'),
+    updated_at: Date.parse('2026-11-29T10:04:00.000Z'),
+  }));
+
+  const appThreads = createAppThreadStore({ dbPath });
+  const threadRequests = createThreadRequests({ filePath: requestsFile });
+  const directoryRows = [
+    {
+      sessionId: 'pi-session-1',
+      cwd: piWorkspace,
+      title: 'Pi Frontend Session',
+      status: 'idle',
+      runtimeId: null,
+      createdAt: Date.parse('2026-11-29T09:00:00.000Z'),
+      modifiedAt: Date.parse('2026-11-29T09:05:00.000Z'),
+      messageCount: 1,
+    },
+    {
+      sessionId: 'segno-1',
+      cwd: piWorkspace,
+      title: 'Segno',
+      status: 'idle',
+      runtimeId: 'rt-segno',
+      companion: true,
+      companionId: 'segno',
+      createdAt: Date.parse('2026-11-29T08:00:00.000Z'),
+      modifiedAt: Date.parse('2026-11-29T08:05:00.000Z'),
+      messageCount: 1,
+    },
+  ];
+  const fakeHost = {
+    directory: { value: { sessions: directoryRows } },
+    threadRequests,
+    getSessionWorker: () => null,
+    resolveSession: async (id) => {
+      if (id === 'pi-session-1') return { file: path.join(sessionsDir, '2026-11-29T09-00-00-000Z_pi-session-1.jsonl'), title: 'Pi Frontend Session', cwd: piWorkspace };
+      throw new Error('not found');
+    },
+    pendingQuestions: () => [],
+  };
+
+  const link = createSessionLink();
+  link.bind({
+    socketPath: path.join(root, 'unused.sock'),
+    serverId: 'srv-1',
+    sessionsDir,
+    host: fakeHost,
+    appThreads,
+  });
+  t.after(() => link.close());
+
+  const listed = await link.list({});
+  assert.equal(listed.sessions.some((s) => s.sessionId === 'thread-agy-1' && s.title === 'AGY Auth Migration'), true);
+  assert.equal(listed.sessions.some((s) => s.sessionId === 'thread-pi-1'), false);
+
+  const readByThread = await link.read({ sessionId: 'thread-agy-1', includeTools: true });
+  assert.equal(readByThread.session.title, 'AGY Auth Migration');
+  assert.ok(readByThread.messages.some((m) => /PKCE OAuth migration is complete/.test(m.text ?? '')));
+  assert.ok(readByThread.messages.some((m) => m.role === 'tool' && m.name === 'edit'));
+
+  const readByNative = await link.read({ sessionId: 'acp-native-777' });
+  assert.equal(readByNative.session.sessionId, 'thread-agy-1');
+
+  const found = await link.search({ query: 'PKCE' });
+  assert.equal(found.results.some((h) => (h.sessionId ?? h.id) === 'thread-agy-1'), true);
+  assert.equal(found.results.some((h) => (h.agentId ?? h.id) === 'st_pkce01'), true);
+
+  const selfExcluded = await link.fromExternalLead(
+    { sessionId: 'thread-agy-1', threadId: 'thread-agy-1', cwd: agyOnlyWorkspace, title: 'Antigravity' },
+    'search',
+    { query: 'PKCE' },
+  );
+  assert.equal(selfExcluded.results.some((h) => (h.sessionId ?? h.id) === 'thread-agy-1'), false);
+
+  await assert.rejects(
+    () => link.fromExternalLead(
+      { sessionId: 'thread-agy-1', threadId: 'thread-agy-1', cwd: agyOnlyWorkspace, title: 'Antigravity' },
+      'send',
+      { to: 'acp-native-777', text: 'loop' },
+    ),
+    /itself/,
+  );
+
+  const pendingSend = link.send({
+    from: 'pi-session-1',
+    to: 'acp-native-777',
+    text: 'UI is wired! Can you check token expiry?',
+    messageId: 'msg-dedup-1',
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  const queued = (await threadRequests.pending());
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].action, 'send');
+  assert.equal(queued[0].sessionId, 'thread-agy-1');
+  assert.equal(queued[0].data.from.sessionId, 'pi-session-1');
+  assert.equal(queued[0].data.from.title, 'Pi Frontend Session');
+  await threadRequests.settle([{
+    id: queued[0].id,
+    ok: true,
+    result: { duplicate: false, state: 'written', delivery: 'started' },
+  }]);
+  const sendOutcome = await pendingSend;
+  assert.equal(sendOutcome.to.sessionId, 'thread-agy-1');
+  assert.equal(sendOutcome.delivery, 'started');
+  assert.equal(sendOutcome.state, 'written');
+
+  const db2 = new DatabaseSync(dbPath);
+  db2.prepare(`INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, 'antigravity', ?, ?, ?, ?, NULL, NULL, '{}')`).run(
+    'thread-agy-2', 'proj-1', 'AGY Docs Thread', 'agy-rubato-lead',
+    'pt-agy-2', '2026-11-29T10:10:00.000Z', '2026-11-29T10:10:00.000Z',
+  );
+  db2.prepare(`INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, 'antigravity', 'idle', ?, '{}')`).run(
+    'pt-agy-2', 'thread-agy-2', '2026-11-29T10:10:00.000Z',
+  );
+  db2.close();
+
+  const agyToAgy = link.fromExternalLead(
+    { sessionId: 'thread-agy-1', threadId: 'thread-agy-1', cwd: agyOnlyWorkspace, title: 'Antigravity', origin: { threadId: 'thread-agy-1', runId: 'run-agy-1' } },
+    'send',
+    { to: 'thread-agy-2', text: 'Please document the new PKCE flow.' },
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  const agySendReq = (await threadRequests.pending()).find((r) => r.sessionId === 'thread-agy-2');
+  assert.ok(agySendReq);
+  assert.deepEqual(agySendReq.data.from, {
+    sessionId: 'thread-agy-1',
+    title: 'AGY Auth Migration',
+    cwd: agyOnlyWorkspace,
+  });
+  await threadRequests.settle([{
+    id: agySendReq.id,
+    ok: true,
+    result: { duplicate: false, state: 'written', delivery: 'started' },
+  }]);
+  const agySendRes = await agyToAgy;
+  assert.equal(agySendRes.background, true);
+
+  const waited = await link.wait({ targets: [{ sessionId: 'thread-agy-1' }], timeoutMs: 200 });
+  assert.equal(waited.timedOut, false);
+  assert.equal(waited.wake?.sessionId, 'thread-agy-1');
+  assert.equal(waited.wake?.reason, 'completed');
+
+  // Queue mode (`mode: 'queue'`) to an ACP thread preserves mode='queue' (never silently steered),
+  // and queued runs keep thread status 'running' until finished; session_stop returns unread queued items.
+  const db3 = new DatabaseSync(dbPath);
+  db3.prepare(`INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, 2, 'queued', ?, NULL, NULL, '{}')`).run(
+    'run-agy-queued', 'thread-agy-2', '2026-11-29T10:11:00.000Z',
+  );
+  db3.close();
+
+  const listWhileQueued = await link.list({});
+  assert.equal(listWhileQueued.sessions.find((s) => s.sessionId === 'thread-agy-2')?.status, 'running');
+
+  const pendingQueueSend = link.send({
+    from: 'segno-1',
+    to: 'thread-agy-2',
+    text: 'After documenting PKCE, check rate limits.',
+    mode: 'queue',
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  const queueReq = (await threadRequests.pending()).find((r) => r.action === 'send' && r.sessionId === 'thread-agy-2');
+  assert.ok(queueReq);
+  assert.equal(queueReq.mode, 'queue');
+  await threadRequests.settle([{
+    id: queueReq.id,
+    ok: true,
+    result: { duplicate: false, state: 'queued', delivery: 'queued' },
+  }]);
+  const queueRes = await pendingQueueSend;
+  assert.equal(queueRes.delivery, 'queued');
+  assert.equal(queueRes.state, 'queued');
+
+  const pendingStop = link.stop({ from: 'segno-1', sessionId: 'thread-agy-2' });
+  await new Promise((r) => setTimeout(r, 20));
+  const stopReq = (await threadRequests.pending()).find((r) => r.action === 'stop' && r.sessionId === 'thread-agy-2');
+  assert.ok(stopReq);
+  await threadRequests.settle([{
+    id: stopReq.id,
+    ok: true,
+    result: { stopped: true, unread: ['After documenting PKCE, check rate limits.'] },
+  }]);
+  const stopRes = await pendingStop;
+  assert.equal(stopRes.stopped, true);
+  assert.deepEqual(stopRes.unread, ['After documenting PKCE, check rate limits.']);
+
+  await assert.rejects(() => link.cacheWarming({ sessionId: 'thread-agy-1', enabled: true }), /Antigravity ACP/);
+  await assert.rejects(() => link.fork({ sessionId: 'thread-agy-1' }), /Antigravity ACP/);
+
+  const renamed = await link.rename({ from: 'segno-1', sessionId: 'thread-agy-1', title: 'AGY OAuth PKCE' });
+  assert.equal(renamed.title, 'AGY OAuth PKCE');
+  assert.equal((await threadRequests.pending()).some((r) => r.action === 'rename' && r.sessionId === 'thread-agy-1'), true);
+});

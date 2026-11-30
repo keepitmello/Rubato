@@ -9,7 +9,7 @@
  *   3. the thread id itself for a session the inventory imported:
  *      `import:<instance>:<serverId>:<sessionId>`.
  */
-import { CommandId, OrchestrationMessageContext, ProviderInstanceId, RunId, ThreadId, TurnItemId,
+import { CommandId, MessageId, OrchestrationMessageContext, ProviderInstanceId, RunId, ThreadId, TurnItemId,
   type OrchestrationV2Run } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Clock from "effect/Clock";
@@ -23,7 +23,7 @@ import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 import { AgentAwarenessRelay } from "../relay/AgentAwarenessRelay.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { backgroundNoticeCommand } from "./RubatoBackgroundNotice.ts";
+import { backgroundNoticeCommand, formatRubatoSessionPrompt, rememberRubatoSessionPrompt } from "./RubatoBackgroundNotice.ts";
 import { RubatoThreadImportError, RubatoThreadImporter, importFailure, isRubatoRun, nextTurnItemOrdinal, saidRunId,
   sessionMessageRun, type SessionMessage } from "./RubatoThreadImporter.ts";
 import { rubatoBridgeFor, type PiBridge, type PiSessionMessage, type PiThreadRequest } from "./Drivers/RubatoPiDriver.ts";
@@ -175,6 +175,30 @@ export const threadOfPiSession = Effect.fn("RubatoPiSessions.threadOfPiSession")
     `);
 });
 
+/** Any live app thread matching a Pi session id, a V2 thread id, or a provider native thread id (e.g. AGY ACP). */
+export const appThreadOfSession = Effect.fn("RubatoPiSessions.appThreadOfSession")(function* (sessionId: string) {
+  const piThread = yield* threadOfPiSession(sessionId);
+  if (piThread !== null) return piThread;
+  const sql = yield* SqlClient.SqlClient;
+  const direct = yield* sql<{ readonly thread_id: string }>`
+      SELECT thread_id FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${sessionId} AND deleted_at IS NULL
+      LIMIT 1
+    `;
+  if (direct[0] !== undefined) return ThreadId.make(direct[0].thread_id);
+  const byNative = yield* sql<{ readonly thread_id: string }>`
+      SELECT t.thread_id AS thread_id
+      FROM orchestration_v2_projection_provider_threads pt
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = pt.thread_id
+      WHERE t.deleted_at IS NULL
+        AND json_extract(pt.payload_json, '$.nativeThreadRef.nativeId') = ${sessionId}
+      ORDER BY CASE WHEN t.active_provider_thread_id = pt.provider_thread_id THEN 1 ELSE 0 END DESC,
+               pt.updated_at DESC
+      LIMIT 1
+    `;
+  return byNative[0] === undefined ? null : ThreadId.make(byNative[0].thread_id);
+});
+
 /** The bridge of a Rubato provider instance: the named one, or the first enabled. */
 export const rubatoBridge = Effect.fn("RubatoPiSessions.rubatoBridge")(function* (instanceId?: string) {
   const registry = yield* Effect.serviceOption(ProviderInstanceRegistry);
@@ -219,14 +243,165 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
       if (Option.isNone(threads)) return false;
       const shell = yield* orchestrator.value.getThreadShell(ThreadId.make(request.threadId));
       // An app thread is created before its first prompt. Missing here means it is gone.
-      if (shell === null || shell.deletedAt !== null || shell.archivedAt !== null) return true;
+      if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) return true;
       yield* threads.value.dispatch(backgroundNoticeCommand(request));
       return true;
     }
-    const threadId = yield* threadOfPiSession(sessionId).pipe(Effect.provideService(SqlClient.SqlClient, sql.value));
+    const threadId = yield* appThreadOfSession(sessionId).pipe(Effect.provideService(SqlClient.SqlClient, sql.value));
     if (threadId === null) return false;
     const shell = yield* orchestrator.value.getThreadShell(threadId);
     if (shell === null || shell.deletedAt !== null) return false;
+    if (request.action === "stop") {
+      if (Option.isNone(threads)) return false;
+      const beforeStop = yield* orchestrator.value.getThreadRecords(threadId, ["runs", "messages"]);
+      const queuedRuns = beforeStop.runs
+        .filter((run) => run.status === "queued")
+        .toSorted((left, right) => left.ordinal - right.ordinal);
+      const unread: Array<string> = [];
+      for (const queuedRun of queuedRuns) {
+        const queuedMsg = beforeStop.messages.find((msg) => msg.id === queuedRun.userMessageId);
+        if (typeof queuedMsg?.text === "string" && queuedMsg.text.trim()) unread.push(queuedMsg.text);
+        yield* threads.value.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`rubato-stop-queue:${request.id}:${queuedRun.id}`),
+          threadId,
+          runId: queuedRun.id,
+        }).pipe(Effect.ignore);
+      }
+      const stopped = yield* threads.value.interruptThread({
+        projectId: shell.projectId,
+        commandId: CommandId.make(`rubato-stop:${request.id}`),
+        threadId,
+        reason: "Stopped by another Rubato conversation",
+      });
+      return ({
+        applied: true,
+        result: { stopped: stopped.type === "interrupt_requested" || queuedRuns.length > 0, unread },
+      }) as unknown as boolean;
+    }
+    if (request.action === "send") {
+      if (Option.isNone(threads)) return false;
+      const bodyText = request.data?.text ?? request.text ?? "";
+      const incomingMessageId = request.data?.messageId ?? request.messageId;
+      const incomingKind = request.data?.kind ?? request.kind ?? "message";
+      const incomingFrom = request.data?.from ?? request.from ?? null;
+      const queueOnly = request.mode === "queue" || request.delivery === "followUp";
+      const msgId = MessageId.make(
+        typeof incomingMessageId === "string" && incomingMessageId.length > 0
+          ? `rubato-session:${threadId}:${incomingMessageId}`
+          : `rubato-send:${request.id}`,
+      );
+      const records = yield* orchestrator.value.getThreadRecords(threadId, ["runs", "providerTurns"]);
+      const activeRun = records.runs.some((run) => BUSY_RUN.has(run.status));
+      if (typeof incomingMessageId === "string" && incomingMessageId.length > 0) {
+        const existing = yield* sql.value<{ readonly message_id: string }>`
+          SELECT message_id FROM orchestration_v2_projection_messages
+          WHERE thread_id = ${threadId}
+            AND (message_id = ${msgId} OR json_extract(payload_json, '$.context.records[0].payload.messageId') = ${incomingMessageId})
+          LIMIT 1
+        `;
+        if (existing.length > 0) {
+          return ({
+            applied: true,
+            result: { duplicate: true, state: activeRun ? "queued" : "written", delivery: null },
+          }) as unknown as boolean;
+        }
+      }
+      if (shell.archivedAt !== null) {
+        yield* threads.value.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make(`rubato-unarchive:${request.id}`),
+          threadId,
+        }).pipe(Effect.ignore);
+      }
+      const steerableRun = records.runs
+        .filter(
+          (run) =>
+            run.status === "running" &&
+            run.activeAttemptId !== null &&
+            records.providerTurns.some(
+              (turn) => turn.runAttemptId === run.activeAttemptId && turn.status === "running",
+            ),
+        )
+        .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+      let dispatchMode:
+        | { readonly type: "steer_active"; readonly targetRunId: RunId }
+        | { readonly type: "queue_after_active" }
+        | { readonly type: "start_immediately" } = queueOnly
+        ? (activeRun ? { type: "queue_after_active" as const } : { type: "start_immediately" as const })
+        : steerableRun !== undefined
+          ? { type: "steer_active" as const, targetRunId: steerableRun.id }
+          : activeRun
+            ? { type: "queue_after_active" as const }
+            : { type: "start_immediately" as const };
+      const fromTitle = typeof incomingFrom?.title === "string" && incomingFrom.title.trim()
+        ? incomingFrom.title.trim()
+        : "another conversation";
+      const context = Schema.decodeUnknownSync(OrchestrationMessageContext)({
+        records: [{
+          id: `rubato-session:${msgId}`,
+          kind: "rubato-session",
+          label: fromTitle,
+          ...(typeof incomingFrom?.sessionId === "string" && incomingFrom.sessionId
+            ? { source: incomingFrom.sessionId }
+            : {}),
+          summary: bodyText.slice(0, 120),
+          payload: {
+            kind: incomingKind,
+            ...(typeof incomingMessageId === "string" && incomingMessageId ? { messageId: incomingMessageId } : {}),
+            ...(incomingFrom ? { from: incomingFrom } : {}),
+          },
+        }],
+      });
+      const senderThread = typeof incomingFrom?.sessionId === "string" && incomingFrom.sessionId
+        ? yield* appThreadOfSession(incomingFrom.sessionId).pipe(Effect.provideService(SqlClient.SqlClient, sql.value))
+        : null;
+      rememberRubatoSessionPrompt(bodyText, formatRubatoSessionPrompt({
+        text: bodyText,
+        kind: incomingKind,
+        from: incomingFrom,
+      }));
+      const sendDispatch = (
+        chosenMode: typeof dispatchMode,
+        suffix = "",
+      ) =>
+        threads.value.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`rubato-send:${request.id}${suffix}`),
+          threadId,
+          messageId: msgId,
+          ...(senderThread !== null ? { senderThreadId: senderThread } : {}),
+          text: bodyText,
+          context,
+          attachments: [],
+          dispatchMode: chosenMode,
+          ...(!queueOnly && chosenMode.type !== "queue_after_active" ? { deliveryIntent: "auto" as const } : {}),
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      if (dispatchMode.type === "steer_active") {
+        const steeredOk = yield* sendDispatch(dispatchMode).pipe(
+          Effect.as(true),
+          Effect.catchAll(() => Effect.succeed(false)),
+        );
+        if (!steeredOk) {
+          dispatchMode = { type: "queue_after_active" as const };
+          yield* sendDispatch(dispatchMode, ":queue-fallback");
+        }
+      } else {
+        yield* sendDispatch(dispatchMode);
+      }
+      const reportedDelivery = dispatchMode.type === "steer_active"
+        ? "steered"
+        : dispatchMode.type === "queue_after_active"
+          ? "queued"
+          : "started";
+      const reportedState = dispatchMode.type === "queue_after_active" ? "queued" : "written";
+      return ({
+        applied: true,
+        result: { duplicate: false, state: reportedState, delivery: reportedDelivery },
+      }) as unknown as boolean;
+    }
     const commandId = CommandId.make(`rubato-${request.action}:${threadId}:${yield* Clock.currentTimeMillis}`);
     if (request.action === "rename" && typeof request.title === "string" && request.title !== shell.title)
       yield* orchestrator.value.dispatch({ type: "thread.metadata.update", commandId, threadId, title: request.title });
