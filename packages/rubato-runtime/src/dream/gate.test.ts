@@ -22,6 +22,8 @@ describe("landing gate refusals", () => {
     expect(fileRefusals({ path: "decisions/a.md", status: "M", before: quoted, after: grown })).toEqual([])
     const terms = quoted.replace("- Chose", "- `exposure: \"direct pass\"` and \"default\".\n- Chose")
     expect(fileRefusals({ path: "decisions/a.md", status: "M", before: terms, after: quoted })).toEqual([])
+    const short = quoted.replace("- Chose", "- User: \"ㅇㅇ\"\n- Chose")
+    expect(fileRefusals({ path: "decisions/a.md", status: "M", before: short, after: short.replace("ㅇㅇ", "응") }).join()).toContain("quoted text changed: \"ㅇㅇ\"")
   })
 
   test("#given a decisions record without ## Conclusion #then it is refused, also when new", () => {

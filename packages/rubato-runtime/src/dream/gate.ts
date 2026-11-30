@@ -66,7 +66,7 @@ function hasConclusion(text: string): boolean {
  * The user's words `after` lost from `before`. Looser than the migration's byte-for-byte check where
  * maintenance legitimately differs: a symptom section may gain lines (each old line must stay, in a
  * symptom section), and a quoted span counts as the user's words only outside code spans and when it
- * holds more than one word ("direct", 'phone' are terms, not statements).
+ * holds more than one word or any CJK text ("direct", 'phone' are terms; "ㅇㅇ" is an answer).
  */
 export function lostUserWords(before: string, after: string): string[] {
   const problems: string[] = []
@@ -93,7 +93,9 @@ function statementQuotes(text: string): Set<string> {
       const start = match.index!
       const end = start + match[0].length
       if (code.some(([from, to]) => start >= from && end <= to)) continue
-      if (/\s/.test(match[0].slice(1, -1).trim())) out.add(match[0])
+      const inner = match[0].slice(1, -1).trim()
+      // Korean and other CJK speech has no spaces to count: "ㅇㅇ" is a whole answer.
+      if (/\s/.test(inner) || /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(inner)) out.add(match[0])
     }
   }
   return out
