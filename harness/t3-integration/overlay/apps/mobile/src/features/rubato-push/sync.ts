@@ -1,5 +1,6 @@
 // The phone's side of Rubato push (harness/push-relay). The phone is the only party that knows its
-// APNs and VoIP tokens: it registers them at the relay and, for each Mac it is paired with, mints a
+// APNs and VoIP tokens (an iPhone) or FCM token (Android): it registers them at the relay and, for
+// each Mac it is paired with, mints a
 // grant there and hands it to that Mac. A Mac with no grant from this phone cannot push to it; an
 // unpaired Mac's grant is revoked here.
 //
@@ -43,6 +44,8 @@ export interface PushState {
   readonly deviceSecret: string;
   readonly apnsToken: string | null;
   readonly voipToken: string | null;
+  /** The Android app's FCM token; absent in a state an iPhone saved. */
+  readonly fcmToken?: string | null;
   /** By the Mac's environment id. */
   readonly grants: Readonly<Record<string, PushGrant>>;
   readonly preferences?: PushPreferences;
@@ -100,6 +103,7 @@ export interface PushSyncDeps {
 export interface PushSyncInput {
   readonly apnsToken: string | null;
   readonly voipToken: string | null;
+  readonly fcmToken?: string | null;
   readonly connections: ReadonlyArray<MacConnection>;
 }
 
@@ -138,6 +142,7 @@ async function registerDevice(deps: PushSyncDeps, input: PushSyncInput): Promise
       environment: deps.environment,
       ...(input.apnsToken ? { apnsToken: input.apnsToken } : {}),
       ...(input.voipToken ? { voipToken: input.voipToken } : {}),
+      ...(input.fcmToken ? { fcmToken: input.fcmToken } : {}),
     },
   });
   return {
@@ -148,6 +153,7 @@ async function registerDevice(deps: PushSyncDeps, input: PushSyncInput): Promise
     deviceSecret: created.deviceSecret,
     apnsToken: input.apnsToken,
     voipToken: input.voipToken,
+    fcmToken: input.fcmToken ?? null,
     grants: {},
   };
 }
@@ -155,7 +161,8 @@ async function registerDevice(deps: PushSyncDeps, input: PushSyncInput): Promise
 /** Brings the relay and every paired Mac in line with this phone's tokens and connections. */
 export async function syncRubatoPush(deps: PushSyncDeps, input: PushSyncInput): Promise<PushState | null> {
   const log = deps.log ?? (() => {});
-  if (!input.apnsToken && !input.voipToken) return deps.load();
+  const fcmToken = input.fcmToken ?? null;
+  if (!input.apnsToken && !input.voipToken && !fcmToken) return deps.load();
   let state = await deps.load();
   const relayDevice = (path = "") => `${deps.relay}/v1/devices/${encodeURIComponent(state!.deviceId)}${path}`;
 
@@ -165,13 +172,13 @@ export async function syncRubatoPush(deps: PushSyncDeps, input: PushSyncInput): 
     await call(deps, `${old.relay}/v1/devices/${encodeURIComponent(old.deviceId)}`, "DELETE", { bearer: old.deviceSecret }).catch(() => {});
     state = null;
   }
-  if (state && (state.apnsToken !== input.apnsToken || state.voipToken !== input.voipToken)) {
+  if (state && (state.apnsToken !== input.apnsToken || state.voipToken !== input.voipToken || (state.fcmToken ?? null) !== fcmToken)) {
     try {
       await call(deps, relayDevice(), "PUT", {
         bearer: state.deviceSecret,
-        body: { apnsToken: input.apnsToken, voipToken: input.voipToken },
+        body: { apnsToken: input.apnsToken, voipToken: input.voipToken, ...(fcmToken || state.fcmToken ? { fcmToken } : {}) },
       });
-      state = { ...state, apnsToken: input.apnsToken, voipToken: input.voipToken };
+      state = { ...state, apnsToken: input.apnsToken, voipToken: input.voipToken, fcmToken };
       await deps.save(state);
     } catch (error) {
       // The relay no longer knows this phone: start over, and every Mac gets a fresh grant.

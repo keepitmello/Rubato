@@ -97,6 +97,19 @@ describe("syncRubatoPush", () => {
     ]);
   });
 
+  it("registers an Android phone by its FCM token alone, and sends only a new one", async () => {
+    const { deps, requests } = world();
+    await syncRubatoPush(deps, { apnsToken: null, voipToken: null, fcmToken: "fcm-1", connections: [MAC] });
+    expect(requests[0]!.body).toEqual({ bundleId: "com.keepitmello.rubato", environment: "production", fcmToken: "fcm-1" });
+    requests.length = 0;
+    await syncRubatoPush(deps, { apnsToken: null, voipToken: null, fcmToken: "fcm-1", connections: [MAC] });
+    expect(requests).toEqual([]);
+    await syncRubatoPush(deps, { apnsToken: null, voipToken: null, fcmToken: "fcm-2", connections: [MAC] });
+    expect(requests.map((item) => [item.method, item.url, item.body])).toEqual([
+      ["PUT", `${RELAY}/v1/devices/dev-1`, { apnsToken: null, voipToken: null, fcmToken: "fcm-2" }],
+    ]);
+  });
+
   it("revokes the grant of a Mac that is no longer paired", async () => {
     const { deps, requests, stored } = world();
     await syncRubatoPush(deps, { apnsToken: "aa", voipToken: null, connections: [MAC] });

@@ -138,7 +138,7 @@ test('the key stays in the secret: no response, row or error carries it', async 
   const bodies = [];
   bodies.push((await call('GET', '/v1/health')).body);
   bodies.push((await call('POST', '/v1/push', { auth: grant, body: alert })).body);
-  assert.deepEqual(bodies[0], { ok: true, configured: true });
+  assert.deepEqual(bodies[0], { ok: true, configured: true, fcm: false });
   const keyBody = env.APNS_PRIVATE_KEY.split('\n').slice(1, -2).join('');
   const stored = JSON.stringify(db.dump());
   for (const text of [stored, JSON.stringify(bodies)]) {
