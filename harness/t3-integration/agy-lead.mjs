@@ -62,15 +62,68 @@ const AGY_ENVIRONMENT = [
   'Keep replies short and plain: answer the question directly, describe behavior in everyday words instead of internal symbol names (functions, variables, config keys) unless the user asks or needs to edit them, and stop once the point is clear instead of explaining every detail up front.',
 ].join('\n\n');
 
-// 정본 build.sh 의 리드 순서 그대로, 역할 조각 뒤에 agy 문단을 끼운다. 말투가 마지막인
+// agy 커스텀 에이전트는 excludeDefaultComponents: true 로 기본 프롬프트 조각을 끄기 때문에
+// agy 가 원래 넣어 주던 Available skills 목록도 같이 빠진다. 링크해 둔 루바토 스킬의 이름·경로·
+// 발동 설명을 직접 실어 Pi 리드와 같은 수준으로 스킬을 발견하게 한다.
+function parseSkillDescription(content) {
+  const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!frontmatter) return '';
+  const lines = frontmatter[1].split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(/^description:\s*(.*)$/);
+    if (!match) continue;
+    const rest = match[1].trim();
+    if (rest === '>' || rest === '|' || rest === '>-' || rest === '|-' || rest === '') {
+      const buf = [];
+      while (i + 1 < lines.length && /^[ \t]+/.test(lines[i + 1])) {
+        buf.push(lines[++i].trim());
+      }
+      return buf.join(' ').trim();
+    }
+    if ((rest.startsWith('"') && rest.endsWith('"')) || (rest.startsWith("'") && rest.endsWith("'"))) {
+      return rest.slice(1, -1).replace(/\\"/g, '"').trim();
+    }
+    return rest;
+  }
+  return '';
+}
+
+export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS) {
+  const entries = [];
+  for (const name of skills) {
+    let content;
+    try {
+      content = await readFile(path.join(skillsDir, name, 'SKILL.md'), 'utf8');
+    } catch {
+      continue;
+    }
+    const description = parseSkillDescription(content);
+    const skillPath = `~/.gemini/config/skills/${name}/SKILL.md`;
+    entries.push(description ? `- ${name} (\`${skillPath}\`): ${description}` : `- ${name} (\`${skillPath}\`)`);
+  }
+  if (entries.length === 0) return '';
+  return [
+    '# Skills',
+    'The following skills provide specialized instructions for specific tasks. When a task matches a skill\'s description, read its `SKILL.md` with `read` before proceeding (skip only if delegating that task to a subagent that will read it itself). Relative paths inside a skill file resolve from that skill\'s directory.',
+    entries.join('\n'),
+  ].join('\n\n');
+}
+
+// 정본 build.sh 의 리드 순서 그대로, 역할 조각 뒤에 agy 문단과 스킬 목록을 끼운다. 말투가 마지막인
 // 이유도 build.sh 와 같다.
 export const LEAD_PIECES = Object.freeze(['preamble.pi.md', 'base.pi.md', 'brief-exchange.pi.md',
   'core-lead.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
-const PIECES = [...LEAD_PIECES.slice(0, 4), AGY_ENVIRONMENT, ...LEAD_PIECES.slice(4)];
 
-export async function renderLeadAgent(promptsDir = PROMPTS) {
+export async function renderLeadAgent(promptsDir = PROMPTS, { skillsDir = SKILLS } = {}) {
+  const skillsSection = await renderLeadSkills(skillsDir);
+  const pieces = [
+    ...LEAD_PIECES.slice(0, 4),
+    AGY_ENVIRONMENT,
+    ...(skillsSection ? [skillsSection] : []),
+    ...LEAD_PIECES.slice(4),
+  ];
   const sections = [];
-  for (const piece of PIECES) {
+  for (const piece of pieces) {
     const text = piece.endsWith('.md') ? await readFile(path.join(promptsDir, piece), 'utf8') : piece;
     sections.push(text.trim());
   }
