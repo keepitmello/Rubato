@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "386054694409",
+    "project_id": "rubato-1fa6b",
+    "storage_bucket": "rubato-1fa6b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:386054694409:android:13c06a42df9bc16dd03ad8",
+        "android_client_info": {
+          "package_name": "com.keepitmello.rubato"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCiIJTe7JZ4qSxWPhSx-7qDbjmd9GMSzHs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

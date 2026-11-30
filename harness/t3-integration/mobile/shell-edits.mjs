@@ -80,6 +80,12 @@ export const shellEdits = {
       '    icon: RUBATO_ANDROID ? RUBATO_ICON : variant.assets.appIcon,\n'
       + '    package: RUBATO_ANDROID ? variant.iosBundleIdentifier : variant.androidPackage,\n'
       + '    ...(RUBATO_ANDROID_RUNTIME ? { runtimeVersion: RUBATO_ANDROID_RUNTIME } : {}),', 'replace'],
+    // Rubato's Firebase app (push-relay fcm.mjs): the FCM token alerts reach the Android app with.
+    ['    ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE\n      ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }\n      : {}),\n',
+      '    ...(RUBATO_ANDROID\n      ? { googleServicesFile: "./assets/rubato/google-services.json" }\n      : repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE\n        ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }\n        : {}),\n', 'replace'],
+    // The status bar's icon on Android: the Rubato curl in white, not T3's mark.
+    ['        icon: variant.assets.androidNotificationIcon,\n',
+      '        icon: RUBATO_ANDROID ? "./assets/rubato/android-notification-icon.png" : variant.assets.androidNotificationIcon,\n', 'replace'],
     // T3's one-colour mark is the themed icon; without one, Android draws Rubato's icon there too.
     ['      monochromeImage: variant.assets.androidMonochromeIcon,\n',
       '      ...(RUBATO_ANDROID ? {} : { monochromeImage: variant.assets.androidMonochromeIcon }),\n', 'replace'],

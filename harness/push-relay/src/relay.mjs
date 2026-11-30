@@ -5,11 +5,11 @@
 //
 // A phone mints a grant for each Mac it pairs with and hands it over the paired, authenticated
 // connection; a Mac holding no grant for a phone cannot push to it. The phone's APNs and VoIP
-// tokens go only to the relay, never to a Mac. The relay stores hashes of both secrets, the
-// tokens, and nothing about what it pushed.
+// tokens (an iPhone) or its FCM token (the Android app, fcm.mjs) go only to the relay, never to a
+// Mac. The relay stores hashes of both secrets, the tokens, and nothing about what it pushed.
 //
-//   POST   /v1/devices                       { bundleId, environment, apnsToken?, voipToken? } → { deviceId, deviceSecret }
-//   PUT    /v1/devices/:id          (phone)  { apnsToken?, voipToken? }   null clears a token
+//   POST   /v1/devices                       { bundleId, environment, apnsToken?, voipToken?, fcmToken? } → { deviceId, deviceSecret }
+//   PUT    /v1/devices/:id          (phone)  { apnsToken?, voipToken?, fcmToken? }   null clears a token
 //   DELETE /v1/devices/:id          (phone)  forget the phone and every grant it made
 //   POST   /v1/devices/:id/grants   (phone)  { label? } → { grantId, grant }
 //   GET    /v1/devices/:id/grants   (phone)  → { grants: [{ grantId, label, createdAt, lastUsedAt }] }
@@ -19,13 +19,17 @@
 //   POST   /v1/push                 (Mac)    { kind: 'alert', title, subtitle?, body, threadId?, collapseId?, data?, rubato?, category?, mutableContent?, sound? }
 //                                            { kind: 'call.ring', callId, uuid, companion, title, reason?, ringUntil }
 //                                            { kind: 'activity', state, end?, urgent? }   that Mac's Live Activity card
-//   GET    /v1/health                        → { ok, configured }
+//   GET    /v1/health                        → { ok, configured, fcm }
+// An alert to an Android phone goes out through FCM; a ring or a Live Activity card has no Android
+// form yet and answers { ok: false } as for a phone without that token.
 import { activityPayload, alertPayload, apnsRequest, base64url, PROVIDER_TOKEN_TTL_S, providerTokenIsStale, ringPayload, signProviderToken, tokenIsDead } from './apns.mjs';
+import { accessTokenRequest, FCM_TOKEN_TTL_S, fcmMessage, fcmRequest, fcmTokenIsDead, serviceAccount, signAssertion } from './fcm.mjs';
 
 const MAX_BODY = 8 * 1024;
 const MAX_GRANTS_PER_DEVICE = 20;
 const MAX_PAYLOAD = { alert: 4096, voip: 5120, liveactivity: 4096 };
 const TOKEN = /^[0-9a-f]{64,200}$/i;
+const FCM_TOKEN = /^[A-Za-z0-9:_-]{100,4096}$/;
 
 class HttpError extends Error {
   constructor(status, code, message = code) { super(message); this.status = status; this.code = code; }
@@ -72,6 +76,13 @@ function token(value, name) {
   return value.toLowerCase();
 }
 
+function fcmToken(value) {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'string' || !FCM_TOKEN.test(value)) throw new HttpError(400, 'invalid', 'fcmToken is not an FCM token');
+  return value;
+}
+
 /** Flat string fields an alert carries to the app, e.g. environmentId, threadId, deepLink. */
 function alertData(value, name = 'data') {
   if (value === undefined || value === null) return {};
@@ -114,13 +125,16 @@ function collapseId(value) {
 }
 
 /**
- * `env`: DB (D1), APNS_TEAM_ID, APNS_KEY_ID, APNS_PRIVATE_KEY (secret), BUNDLE_IDS (comma list),
+ * `env`: DB (D1), APNS_TEAM_ID, APNS_KEY_ID, APNS_PRIVATE_KEY (secret), FCM_SERVICE_ACCOUNT (secret, the
+ * Firebase service account JSON), BUNDLE_IDS (comma list),
  * optional PUSH_LIMIT and REGISTER_LIMIT rate limiters. `fetch` reaches APNs; `now` is injectable for tests.
  */
 export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.now } = {}) {
   const db = env.DB;
   const bundles = new Set(String(env.BUNDLE_IDS ?? '').split(',').map(item => item.trim()).filter(Boolean));
-  const configured = () => Boolean(env.APNS_TEAM_ID && env.APNS_KEY_ID && env.APNS_PRIVATE_KEY);
+  const apnsConfigured = () => Boolean(env.APNS_TEAM_ID && env.APNS_KEY_ID && env.APNS_PRIVATE_KEY);
+  const fcmAccount = serviceAccount(env.FCM_SERVICE_ACCOUNT);
+  const configured = () => apnsConfigured() || fcmAccount !== null;
 
   async function limited(limiter, key) {
     if (!limiter) return;
@@ -137,12 +151,14 @@ export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.no
 
   // A token belongs to one phone. Re-registering it (a reinstall, a restored backup) moves it, and
   // that is safe because only the phone and the relay ever see it.
-  async function setTokens(id, { apnsToken, voipToken }) {
+  async function setTokens(id, { apnsToken, voipToken, fcmToken: fcm }) {
     const statements = [];
     if (apnsToken) statements.push(db.prepare('UPDATE devices SET apns_token = NULL WHERE apns_token = ? AND id <> ?').bind(apnsToken, id));
     if (voipToken) statements.push(db.prepare('UPDATE devices SET voip_token = NULL WHERE voip_token = ? AND id <> ?').bind(voipToken, id));
+    if (fcm) statements.push(db.prepare('UPDATE devices SET fcm_token = NULL WHERE fcm_token = ? AND id <> ?').bind(fcm, id));
     if (apnsToken !== undefined) statements.push(db.prepare('UPDATE devices SET apns_token = ?, updated_at = ? WHERE id = ?').bind(apnsToken, now(), id));
     if (voipToken !== undefined) statements.push(db.prepare('UPDATE devices SET voip_token = ?, updated_at = ? WHERE id = ?').bind(voipToken, now(), id));
+    if (fcm !== undefined) statements.push(db.prepare('UPDATE devices SET fcm_token = ?, updated_at = ? WHERE id = ?').bind(fcm, now(), id));
     if (statements.length) await db.batch(statements);
   }
 
@@ -158,6 +174,44 @@ export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.no
     return jwt;
   }
 
+  /** Google's access token for the service account, shared by every isolate like the APNs one. */
+  async function fcmAccessToken({ fresh = false } = {}) {
+    const key = `fcm:${fcmAccount.client_email}`;
+    const issuedNow = Math.floor(now() / 1000);
+    if (!fresh) {
+      const cached = await db.prepare('SELECT issued_at, jwt FROM provider_tokens WHERE key_id = ?').bind(key).first();
+      if (cached && issuedNow - cached.issued_at < FCM_TOKEN_TTL_S) return cached.jwt;
+    }
+    const { url, init } = accessTokenRequest(fcmAccount, await signAssertion(fcmAccount, issuedNow));
+    const response = await send(url, init);
+    const answer = await response.json().catch(() => null);
+    if (!response.ok || typeof answer?.access_token !== 'string') throw new HttpError(502, 'fcm-auth-failed', `Google token ${response.status}`);
+    await db.prepare('INSERT INTO provider_tokens (key_id, issued_at, jwt) VALUES (?, ?, ?) ON CONFLICT (key_id) DO UPDATE SET issued_at = excluded.issued_at, jwt = excluded.jwt')
+      .bind(key, issuedNow, answer.access_token).run();
+    return answer.access_token;
+  }
+
+  /** An alert to an Android phone (fcm.mjs); a dead token is forgotten as an APNs one is. */
+  async function deliverFcm(row, alert) {
+    if (!fcmAccount) throw new HttpError(503, 'not-configured');
+    const message = fcmMessage({ token: row.fcm_token, ...alert });
+    const attempt = async accessToken => {
+      const { url, init } = fcmRequest(fcmAccount, accessToken, message);
+      const response = await send(url, init);
+      const answer = response.ok ? await response.json().catch(() => ({})) : await response.json().catch(() => null);
+      return { status: response.status, error: answer?.error ?? null, name: answer?.name ?? null };
+    };
+    let result = await attempt(await fcmAccessToken());
+    if (result.status === 401) result = await attempt(await fcmAccessToken({ fresh: true }));
+    if (result.status >= 200 && result.status < 300) return { ok: true, fcmId: result.name };
+    if (fcmTokenIsDead(result.status, result.error)) {
+      await db.prepare('UPDATE devices SET fcm_token = NULL, updated_at = ? WHERE id = ? AND fcm_token = ?').bind(now(), row.id, row.fcm_token).run();
+      return { ok: false, reason: 'token-unregistered', fcmStatus: result.status };
+    }
+    if (result.status === 429 || result.status >= 500) throw new HttpError(502, 'fcm-unavailable', `FCM ${result.status}`);
+    return { ok: false, reason: result.error?.status ?? `fcm-${result.status}` };
+  }
+
   /**
    * One push to one phone. The token is the phone's own for an alert or a ring; a Live Activity update
    * passes the card's token and `forget`, which drops it once APNs says it is dead.
@@ -165,6 +219,7 @@ export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.no
   async function deliver(row, kind, payload, { expiration = 0, collapse = null, priority = 10, token: cardToken, forget } = {}) {
     const deviceToken = kind === 'liveactivity' ? cardToken : kind === 'voip' ? row.voip_token : row.apns_token;
     if (!deviceToken) return { ok: false, reason: kind === 'liveactivity' ? 'no-activity' : kind === 'voip' ? 'no-voip-token' : 'no-apns-token' };
+    if (!apnsConfigured()) throw new HttpError(503, 'not-configured');
     if (new TextEncoder().encode(JSON.stringify(payload)).length > MAX_PAYLOAD[kind]) throw new HttpError(413, 'payload-too-large');
     const attempt = async jwt => {
       const { url, init } = apnsRequest({ environment: row.environment, bundleId: row.bundle_id, token: deviceToken, kind, payload, jwt, expiration, collapseId: collapse, priority });
@@ -199,12 +254,16 @@ export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.no
     const body = await readJson(request);
     let result;
     if (body.kind === 'alert') {
-      const payload = alertPayload({ title: text(body.title, 'title', 120), subtitle: text(body.subtitle, 'subtitle', 120, { optional: true }),
+      const fields = { title: text(body.title, 'title', 120), subtitle: text(body.subtitle, 'subtitle', 120, { optional: true }),
         body: text(body.body, 'body', 300),
         threadId: text(body.threadId, 'threadId', 128, { optional: true }), data: alertData(body.data),
         rubato: body.rubato === undefined || body.rubato === null ? null : alertData(body.rubato, 'rubato'),
-        category: category(body.category), mutableContent: body.mutableContent === true, sound: sound(body.sound) });
-      result = await deliver(row, 'alert', payload, { collapse: collapseId(body.collapseId) });
+        category: category(body.category), mutableContent: body.mutableContent === true, sound: sound(body.sound) };
+      const collapse = collapseId(body.collapseId);
+      // An Android phone has its FCM token and no APNs one.
+      result = row.fcm_token && !row.apns_token
+        ? await deliverFcm(row, { title: fields.title, subtitle: fields.subtitle, body: fields.body, data: fields.data, rubato: fields.rubato, collapseId: collapse })
+        : await deliver(row, 'alert', alertPayload(fields), { collapse });
     } else if (body.kind === 'call.ring') {
       const ringUntil = Number(body.ringUntil);
       if (!Number.isFinite(ringUntil)) throw new HttpError(400, 'invalid', 'ringUntil is required');
@@ -236,7 +295,7 @@ export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.no
     const bundleId = text(body.bundleId, 'bundleId', 128);
     if (!bundles.has(bundleId)) throw new HttpError(403, 'unknown-app');
     if (!['sandbox', 'production'].includes(body.environment)) throw new HttpError(400, 'invalid', 'environment must be sandbox or production');
-    const tokens = { apnsToken: token(body.apnsToken, 'apnsToken'), voipToken: token(body.voipToken, 'voipToken') };
+    const tokens = { apnsToken: token(body.apnsToken, 'apnsToken'), voipToken: token(body.voipToken, 'voipToken'), fcmToken: fcmToken(body.fcmToken) };
     const deviceId = crypto.randomUUID();
     const deviceSecret = secret('rpd');
     await db.prepare('INSERT INTO devices (id, secret_hash, bundle_id, environment, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -248,7 +307,7 @@ export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.no
   async function update(request, id) {
     await device(request, id);
     const body = await readJson(request);
-    await setTokens(id, { apnsToken: token(body.apnsToken, 'apnsToken'), voipToken: token(body.voipToken, 'voipToken') });
+    await setTokens(id, { apnsToken: token(body.apnsToken, 'apnsToken'), voipToken: token(body.voipToken, 'voipToken'), fcmToken: fcmToken(body.fcmToken) });
     return json({ ok: true });
   }
 
@@ -297,7 +356,7 @@ export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.no
       const parts = pathname.split('/').filter(Boolean);
       const method = request.method;
       if (parts[0] !== 'v1') throw new HttpError(404, 'not-found');
-      if (parts.length === 2 && parts[1] === 'health' && method === 'GET') return json({ ok: true, configured: configured() });
+      if (parts.length === 2 && parts[1] === 'health' && method === 'GET') return json({ ok: true, configured: configured(), fcm: fcmAccount !== null });
       if (parts.length === 2 && parts[1] === 'push' && method === 'POST') return await push(request);
       if (parts[1] === 'devices') {
         const [, , id, sub, grantId] = parts;
