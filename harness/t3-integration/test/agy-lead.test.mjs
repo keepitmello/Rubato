@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   AGY_SKILLS, GENERATED_MARK, LEAD_AGENT, LEAD_INSTANCE_ID, LEAD_PIECES, MCP_SERVER_NAME,
-  agyHome, findAgy, installLeadAgent, installLeadMcp, installLeadSkills, leadInstance, renderLeadAgent,
+  agyHome, findAgy, installLeadAgent, installLeadMcp, installLeadSkills, leadInstance, renderLeadAgent, renderLeadSkills,
 } from '../agy-lead.mjs';
 
 const writer = fileURLToPath(new URL('../write-gui-settings.mjs', import.meta.url));
@@ -264,4 +264,34 @@ test('installLeadMcp preserves other servers, user disabled state, and invalid J
   writeFileSync(configPath, '{ broken json');
   assert.equal(await installLeadMcp(home), 'invalid');
   assert.equal(readFileSync(configPath, 'utf8'), '{ broken json');
+});
+
+test('renderLeadAgent includes the skill catalog with paths and descriptions before voice', async () => {
+  const text = await renderLeadAgent();
+  const skillsIdx = text.indexOf('# Skills');
+  assert.ok(skillsIdx > text.indexOf('# Here'), '# Skills follows # Here');
+  for (const name of AGY_SKILLS) {
+    const entry = `- ${name} (\`~/.gemini/config/skills/${name}/SKILL.md\`): `;
+    assert.ok(text.includes(entry), `missing skill catalog entry for ${name}`);
+  }
+  assert.ok(text.includes('Resolve and preserve the user\'s intended result'), 'includes work-intent description');
+  assert.ok(text.includes('Chooses between direct work, subagents and a team'), 'includes agent-taskforce description');
+});
+
+test('renderLeadSkills parses folded descriptions and skips missing skills', async (t) => {
+  const root = scratch(t);
+  mkdirSync(path.join(root, 'folded'), { recursive: true });
+  writeFileSync(path.join(root, 'folded', 'SKILL.md'), [
+    '---',
+    'name: folded',
+    'description: >',
+    '  First line',
+    '  second line.',
+    '---',
+    '# Folded',
+  ].join('\n'));
+  const rendered = await renderLeadSkills(root, ['folded', 'missing']);
+  assert.ok(rendered.includes('- folded (`~/.gemini/config/skills/folded/SKILL.md`): First line second line.'));
+  assert.equal(rendered.includes('missing'), false);
+  assert.equal(await renderLeadSkills(root, ['missing']), '');
 });
