@@ -32,17 +32,9 @@ For a subagent, pick from the table above and spawn it; checking usage is enough
 
 If the chosen route is unavailable or out of quota, pick another approved route from the table, keep the same acceptance criteria, and report both what was requested and what actually ran.
 
-## Exact Neon routes
+## Neon route
 
-- **`session_create` (leads, including Roo / Segno)**:
-  - `main` (highest quota, default): `agy/main/gemini-4-neon` (or `agy/gemini-4-neon`)
-  - `sub`: `agy/sub/gemini-4-neon`
-  - `sub2`: `agy/sub2/gemini-4-neon`
-  - Legacy `rubato-agy-profile/<instanceId>/...` and `rubato-agy-cli/<instanceId>/...` forms remain accepted.
-- **Single `Agent` subagent**: `agy/gemini-4-neon`. Local `agy` runs one `Agent` call at a time; never use it in parallel fan-outs or automated loops. A reached-quota error means it hit an exhausted account; run the work as an `agy/main` conversation instead.
-- **Teams refuse `agy` members.** Run a Neon owner or verifier as a `session_create` conversation beside the team. Team members cannot message it, so name a shared file for their interfaces.
-
-The `Agent` catalog lists signed-in models for `Agent`, not `session_create`; Antigravity conversation routes are separate from that catalog.
+`agy/main/gemini-4-neon`
 
 ## Advice and independent verification
 
