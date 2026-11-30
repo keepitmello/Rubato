@@ -13,7 +13,7 @@ Explicit user choices always win: the user's lead model, named models, allowed p
 
 Check quota first, then pick the tier.
 
-**1. Spread by quota.** Run `rubato auth usage` (or read the latest `QUOTA` / `Quota:` line in context). One session goes to the primary provider—**Claude** or **Google (Neon)**—with more headroom before its reset; several sessions split across both by headroom, so neither drains while the other resets unused. Any account with a window at `0%` is out until reset; an unreadable account is not proof of room. For Claude, spend the main account before `-sub` (`anthropic/claude-opus-5-5-sub`), since `-sub` is shared with family and should keep headroom rather than draining to zero.
+**1. Spread by quota.** Read the latest `Quota:` line from `session_create` (or run `rubato auth usage` when none is recent) and follow its `Recommend:` order—it already weighs daily headroom before reset and current burn pace across **Claude** and **Google (Neon)** main accounts. Several concurrent sessions split across both so neither drains while the other resets unused. Any account with a window at `0%` is out until reset; an unreadable account is not proof of room. For Claude, spend the main account before `-sub` (`anthropic/claude-opus-5-5-sub`), since `-sub` is shared with family and should keep headroom rather than draining to zero.
 
 **2. Pick the tier and effort.**
 
