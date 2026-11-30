@@ -21,6 +21,13 @@ export interface RubatoCacheSnapshot {
   readonly autoCompact?: {
     readonly enabled: boolean;
   };
+  readonly warming?: {
+    readonly mode: "off" | "idle" | "streaming";
+    readonly enabled: boolean;
+    readonly from?: number;
+    readonly active: boolean;
+    readonly until?: number;
+  };
 }
 
 interface CachedEntry {
@@ -146,6 +153,35 @@ export async function readMobileThreadCache(
   threadId: ThreadId,
 ): Promise<RubatoCacheSnapshot | null> {
   return fetchThreadCache(environmentId, threadId, PREFETCH_TIMEOUT_MS);
+}
+
+export async function setMobileSessionCacheWarming(
+  environmentId: EnvironmentId,
+  sessionId: string,
+  change: { readonly enabled?: boolean; readonly hours?: number },
+): Promise<RubatoCacheSnapshot> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PREFETCH_TIMEOUT_MS);
+  try {
+    const prepared = await awaitPrepared(environmentId, PREFETCH_TIMEOUT_MS, controller.signal);
+    if (!prepared) throw new Error("Mac unavailable");
+    const url = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/rubato/cache-warming`;
+    const response = await rubatoFetch(prepared, url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionId, ...change }),
+      signal: controller.signal,
+    });
+    const body = (await response.json().catch(() => null)) as
+      | { cache?: RubatoCacheSnapshot; error?: { message?: string } }
+      | null;
+    if (!response.ok || !body?.cache) {
+      throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
+    }
+    return body.cache;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function setMobileSessionAutoCompact(

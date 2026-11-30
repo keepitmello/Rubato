@@ -2,11 +2,14 @@ import { useNavigation, useRoute, type RouteProp, type StaticScreenProps } from 
 import { deriveLatestContextWindowSnapshot, latestProviderTurnTokenUsage } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ScrollView, Switch, View, Pressable } from "react-native";
 import {
   readMobileThreadCache,
+  rubatoCacheIsCold,
   setMobileSessionAutoCompact,
+  setMobileSessionCacheWarming,
+  type RubatoCacheSnapshot,
 } from "../rubato-cache/coldCacheGuard";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -21,6 +24,30 @@ import { openActivityConversation, type SessionActivityParams } from "./sessionA
 import { sessionModelLabel } from "./sessionModelLabel";
 
 const l = (ko: string, en: string) => phoneLocale().startsWith("ko") ? ko : en;
+const HOUR_MS = 3_600_000;
+const MAX_WARM_HOURS = 12;
+
+function formatClock(at: number): string {
+  return new Date(at).toLocaleTimeString(phoneLocale(), { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatRemaining(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return l("1분 미만", "under 1m");
+  if (minutes < 60) return l(`${minutes}분`, `${minutes}m`);
+  const hours = Math.floor(minutes / 60);
+  const rem = minutes % 60;
+  return rem > 0 ? l(`${hours}시간 ${rem}분`, `${hours}h ${rem}m`) : l(`${hours}시간`, `${hours}h`);
+}
+
+function warmingHoursLeft(until: number | undefined, now: number): { label: string; base: number } {
+  const left = until != null ? until - now : 0;
+  if (left <= 0) return { label: "0h", base: 0 };
+  if (left < HOUR_MS) return { label: `${Math.max(1, Math.floor(left / 60_000))}m`, base: 1 };
+  const hours = Math.max(1, Math.round(left / HOUR_MS));
+  return { label: `${hours}h`, base: hours };
+}
+
 const stateText: Record<SessionAgent["status"], readonly [string, string]> = {
   running: ["작업 중", "Working"], waiting: ["대기 중", "Waiting"], idle: ["멈춰 있음", "Idle"],
   completed: ["완료", "Completed"], failed: ["실패", "Failed"], stopped: ["중단", "Stopped"],
@@ -34,29 +61,104 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
   );
   const percent = usage?.maxTokens && usage.usedTokens !== null ? Math.round(usage.usedTokens / usage.maxTokens * 100) : null;
   const tokens = (value: number) => value.toLocaleString(phoneLocale());
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [autoCompact, setAutoCompact] = useState(false);
+  const [cache, setCache] = useState<RubatoCacheSnapshot | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [savingWarming, setSavingWarming] = useState(false);
+  const [draftHours, setDraftHours] = useState<number | null>(null);
+  const [autoCompactOverride, setAutoCompactOverride] = useState<boolean | null>(null);
   const [savingAutoCompact, setSavingAutoCompact] = useState(false);
+  const [cacheError, setCacheError] = useState<string | null>(null);
+  const saveHoursTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    void readMobileThreadCache(environmentId as EnvironmentId, threadId as ThreadId).then((cache) => {
-      if (cancelled || !cache) return;
-      setSessionId(cache.sessionId ?? null);
-      setAutoCompact(Boolean(cache.autoCompact?.enabled));
+    void readMobileThreadCache(environmentId as EnvironmentId, threadId as ThreadId).then((loaded) => {
+      if (cancelled) return;
+      setCache(loaded);
+      setAutoCompactOverride(null);
     });
     return () => {
       cancelled = true;
     };
   }, [environmentId, threadId]);
 
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(tick);
+  }, []);
+
+  useEffect(() => () => {
+    if (saveHoursTimer.current) clearTimeout(saveHoursTimer.current);
+  }, []);
+
+  const sessionId = cache?.sessionId ?? null;
+  const cold = rubatoCacheIsCold(cache, now);
+  const globalWarmingOff = cache?.warming?.mode === "off";
+  const warmingOn = !globalWarmingOff && Boolean(cache?.warming?.enabled);
+  const left = warmingHoursLeft(cache?.warming?.until, now);
+  const hours = draftHours ?? left.base;
+  const until = draftHours != null ? now + draftHours * HOUR_MS : cache?.warming?.until;
+  const autoCompact = autoCompactOverride ?? Boolean(cache?.autoCompact?.enabled);
+
+  const cacheStatusText = cold
+    ? l("식음", "Cold")
+    : cache?.state === "warm" && cache.expiresAt != null
+      ? l(
+          `따뜻함 · ${formatRemaining(cache.expiresAt - now)} 남음 (${formatClock(cache.expiresAt)} 만료)`,
+          `Warm · ${formatRemaining(cache.expiresAt - now)} left (expires ${formatClock(cache.expiresAt)})`,
+        )
+      : l("수명 정보 없음", "Lifetime not published");
+
+  const endNote = globalWarmingOff
+    ? l("설정에서 꺼짐", "Off in settings")
+    : until == null
+      ? null
+      : until <= now
+        ? l(`${formatClock(until)} 종료`, `ended ${formatClock(until)}`)
+        : l(`${formatClock(until)}까지`, `until ${formatClock(until)}`);
+
+  const toggleWarming = (enabled: boolean) => {
+    if (!sessionId || savingWarming || globalWarmingOff) return;
+    setCacheError(null);
+    setSavingWarming(true);
+    void setMobileSessionCacheWarming(environmentId as EnvironmentId, sessionId, { enabled })
+      .then((updated) => setCache(updated))
+      .catch((cause: unknown) => setCacheError(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setSavingWarming(false));
+  };
+
+  const stepHours = (delta: number) => {
+    if (!sessionId || globalWarmingOff) return;
+    const next = Math.min(MAX_WARM_HOURS, Math.max(1, hours + delta));
+    if (next === hours) return;
+    setDraftHours(next);
+    setCacheError(null);
+    if (saveHoursTimer.current) clearTimeout(saveHoursTimer.current);
+    saveHoursTimer.current = setTimeout(() => {
+      saveHoursTimer.current = null;
+      void setMobileSessionCacheWarming(environmentId as EnvironmentId, sessionId, { hours: next })
+        .then((updated) => {
+          setCache(updated);
+          setDraftHours(null);
+        })
+        .catch((cause: unknown) => {
+          setDraftHours(null);
+          setCacheError(cause instanceof Error ? cause.message : String(cause));
+        });
+    }, 500);
+  };
+
   const toggleAutoCompact = (next: boolean) => {
     if (!sessionId || savingAutoCompact) return;
-    setAutoCompact(next);
+    setCacheError(null);
+    setAutoCompactOverride(next);
     setSavingAutoCompact(true);
     void setMobileSessionAutoCompact(environmentId as EnvironmentId, sessionId, next)
-      .then((res) => setAutoCompact(res.enabled))
-      .catch(() => setAutoCompact(!next))
+      .then((res) => setAutoCompactOverride(res.enabled))
+      .catch((cause: unknown) => {
+        setAutoCompactOverride(!next);
+        setCacheError(cause instanceof Error ? cause.message : String(cause));
+      })
       .finally(() => setSavingAutoCompact(false));
   };
 
@@ -69,17 +171,90 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
           : l("사용량 정보 없음", "No usage reported")}</Text>
       </View>
       {percent !== null ? <View className="h-1 overflow-hidden rounded-full bg-border">
-        <View className="h-full rounded-full bg-primary" style={{ width: `${Math.max(0, Math.min(100, percent))}%` }} />
+        <View
+          className={cold ? "h-full rounded-full bg-destructive" : "h-full rounded-full bg-primary"}
+          style={{ width: `${Math.max(0, Math.min(100, percent))}%` }}
+        />
       </View> : null}
-      {sessionId ? (
-        <View className="mt-2 flex-row items-center justify-between gap-3 border-t border-border/60 pt-2.5">
-          <View className="flex-1">
-            <Text className="font-medium text-foreground">{l("자동 압축", "Auto-compact")}</Text>
-            <Text className="text-foreground-muted text-xs">
-              {l("임계점 근처나 캐시 식기 전에 정리 후 압축", "Wraps up near threshold or before cache expires")}
+      {cache ? (
+        <View className="mt-2 gap-2.5 border-t border-border/60 pt-2.5">
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="font-medium text-foreground">{l("프롬프트 캐시", "Prompt Cache")}</Text>
+            <Text className={cold ? "font-medium text-destructive text-xs" : "text-foreground-muted text-xs"}>
+              {cacheStatusText}
             </Text>
           </View>
-          <Switch value={autoCompact} disabled={savingAutoCompact} onValueChange={toggleAutoCompact} />
+          {cache.hitPercent != null ? (
+            <View className="flex-row items-center justify-between gap-2">
+              <Text className="text-foreground-muted text-xs">{l("히트율", "Hit rate")}</Text>
+              <Text className="font-medium text-foreground text-xs">{cache.hitPercent}%</Text>
+            </View>
+          ) : null}
+          {sessionId && cache.warming ? (
+            <>
+              <View className="flex-row items-center justify-between gap-3">
+                <View className="flex-1">
+                  <Text className="font-medium text-foreground">{l("캐시 유지", "Keep warm")}</Text>
+                  {globalWarmingOff && endNote ? (
+                    <Text className="text-foreground-muted text-xs">{endNote}</Text>
+                  ) : null}
+                </View>
+                <Switch
+                  value={warmingOn}
+                  disabled={savingWarming || globalWarmingOff}
+                  onValueChange={toggleWarming}
+                />
+              </View>
+              {warmingOn ? (
+                <View className="flex-row items-center justify-between gap-2 pl-2">
+                  <Text className="text-foreground-muted text-xs">{l("유지 시간", "Duration")}</Text>
+                  <View className="flex-row items-center gap-2">
+                    <View className="flex-row items-center rounded-lg bg-background/70">
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={l("1시간 줄이기", "One hour less")}
+                        disabled={hours <= 1}
+                        onPress={() => stepHours(-1)}
+                        className="px-2.5 py-1 active:opacity-60"
+                      >
+                        <Text className="font-semibold text-foreground">−</Text>
+                      </Pressable>
+                      <Text className="min-w-8 text-center font-medium text-foreground text-xs">
+                        {draftHours != null ? `${draftHours}h` : left.label}
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={l("1시간 늘리기", "One hour more")}
+                        disabled={hours >= MAX_WARM_HOURS}
+                        onPress={() => stepHours(1)}
+                        className="px-2.5 py-1 active:opacity-60"
+                      >
+                        <Text className="font-semibold text-foreground">+</Text>
+                      </Pressable>
+                    </View>
+                    {endNote ? <Text className="text-foreground-muted text-xs">{endNote}</Text> : null}
+                  </View>
+                </View>
+              ) : null}
+              {warmingOn && cold ? (
+                <Text className="pl-2 text-foreground-muted text-xs">
+                  {l("다음 메시지부터 다시 따뜻하게 유지됩니다.", "Warms again after your next message.")}
+                </Text>
+              ) : null}
+            </>
+          ) : null}
+          {sessionId ? (
+            <View className="flex-row items-center justify-between gap-3">
+              <View className="flex-1">
+                <Text className="font-medium text-foreground">{l("자동 압축", "Auto-compact")}</Text>
+                <Text className="text-foreground-muted text-xs">
+                  {l("임계점 근처나 캐시 식기 전에 정리 후 압축", "Wraps up near threshold or before cache expires")}
+                </Text>
+              </View>
+              <Switch value={autoCompact} disabled={savingAutoCompact} onValueChange={toggleAutoCompact} />
+            </View>
+          ) : null}
+          {cacheError ? <Text className="text-destructive text-xs">{cacheError}</Text> : null}
         </View>
       ) : null}
     </View>

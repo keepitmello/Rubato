@@ -129,7 +129,7 @@ export const mobileCompanionEdits = {
   ],
   'apps/mobile/src/features/threads/ThreadHeader.tsx': [
     ['import { useGT, useMessages } from "gt-react-native";\n',
-      'import { useNavigation } from "@react-navigation/native";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\n'],
+      'import { useNavigation } from "@react-navigation/native";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { rubatoCacheIsCold } from "../rubato-cache/coldCacheGuard";\n'],
     ['  readonly hasThreadCwd: boolean;\n',
       '  readonly cwd?: string;\n'],
     ['  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);\n',
@@ -138,10 +138,12 @@ export const mobileCompanionEdits = {
   const showActivity = !props.draft && Boolean(environmentId && threadId);
   const activity = useSessionActivity(showActivity ? environmentId : undefined, showActivity ? threadId : undefined);
   const count = activity?.agents?.filter(agentInProgress).length ?? 0;
+  const cacheCold = rubatoCacheIsCold(activity?.cache, Date.now());
   const label = phoneLocale().startsWith("ko") ? "활동" : "Activity";
   if (showActivity) actions.push({
     accessibilityLabel: count > 0 ? \`\${label}, \${count}\` : label,
-    icon: "doc.text",
+    icon: "circle",
+    ...(cacheCold ? { tintColor: "#ef4444" } : {}),
     separateBackground: false,
     onPress: () => navigation.dispatch(openSessionActivity({ environmentId, threadId, ...(props.cwd ? { cwd: props.cwd } : {}) })),
   });
