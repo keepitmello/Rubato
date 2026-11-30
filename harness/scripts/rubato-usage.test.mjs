@@ -12,6 +12,7 @@ import {
 import {
   formatUsageOneLine,
   formatUsageText,
+  recommendLeadPools,
   anthropicUsageWindows,
   antigravitySummaryWindows,
   codexUsageWindows,
@@ -367,7 +368,7 @@ test("usageJson reads registered agy logins by profile, not by display name or K
   assert.match(text, /Missing: unreadable: .*no saved login/i);
   assert.match(text, /Invalid: unreadable: .*invalid/i);
   assert.doesNotMatch(text, /all accounts|secret-fixture/);
-  assert.equal(formatUsageOneLine(result), "Neon main wk 93% | Neon sub wk <1% | Neon sub2 wk 0%");
+  assert.equal(formatUsageOneLine(result), "Recommend: Neon (93%) | Neon 93%");
   for (const [file, contents] of files) assert.equal(readFileSync(file, "utf8"), contents);
 });
 
@@ -457,6 +458,7 @@ test("the text view says what is left, when it resets, and when each reset pass 
 });
 
 test("formatUsageOneLine summarizes Anthropic main/sub, Codex + passes, and Neon weekly/5h", () => {
+  const now = Date.parse("2026-11-26T00:00:00Z");
   const line = formatUsageOneLine({ accounts: [
     { provider: "anthropic", providerLabel: "Anthropic", account: "setup-token", modelSuffix: "",
       usageLimits: { windows: [{ label: "Weekly", kind: "weekly", usedPercent: 50, resetsAt: "2026-11-30T10:00:00Z" }] } },
@@ -472,12 +474,70 @@ test("formatUsageOneLine summarizes Anthropic main/sub, Codex + passes, and Neon
         { label: "Gemini · 5-hour", kind: "session", usedPercent: 23, resetsAt: "2026-11-26T13:52:00Z" },
         { label: "Claude & GPT (shared) · Weekly", kind: "weekly", usedPercent: 4 },
       ] } },
+    { provider: "google-antigravity", providerLabel: "Antigravity (agy)", account: "agy-sub", accountLabel: "sub",
+      usageLimits: { windows: [
+        { label: "Gemini · Weekly", kind: "weekly", usedPercent: 100, resetsAt: "2026-12-01T09:18:00Z" },
+      ] } },
     { provider: "xai", providerLabel: "xAI", account: "default", modelSuffix: "",
       usageLimits: { windows: [{ label: "Weekly", kind: "weekly", usedPercent: 70 }] } },
-  ] }, { timeZone: "Asia/Seoul" });
+  ] }, { timeZone: "Asia/Seoul", now });
   assert.equal(
     line,
-    "Anthropic main 50% (11-30 19:00) · sub 61% (12-01 19:00) | Codex 88% (12-01 05:10) +2 passes (12-02 07:31) | Neon wk 51% (12-01 18:18) · 5h 77%",
+    "Recommend: Claude (11.3%/d, -13%) > Neon (9.5%/d, -26%) | Claude 50% (11-30) · sub 61% | Codex 88% +2p | Neon 51% (12-01) · 5h 77%",
   );
   assert.equal(formatUsageOneLine({ accounts: [] }), "");
+});
+
+test("recommendLeadPools prefers better daily headroom and pace over raw remaining percent", () => {
+  // Claude main: 90% left, resets in 6d 11h (~3% deficit); Neon main: 82% left, resets in 5d 14h (on pace).
+  const now = Date.parse("2026-12-01T00:00:00Z");
+  const hour = 3_600_000;
+  const usage = {
+    accounts: [
+      { provider: "anthropic", account: "main", modelSuffix: "",
+        usageLimits: { windows: [{ label: "Weekly", kind: "weekly", usedPercent: 10, resetsAt: new Date(now + (6 * 24 + 11) * hour).toISOString() }] } },
+      { provider: "anthropic", account: "sub", modelSuffix: "-sub",
+        usageLimits: { windows: [{ label: "Weekly", kind: "weekly", usedPercent: 100, resetsAt: new Date(now + 12 * hour).toISOString() }] } },
+      { provider: "google-antigravity", account: "agy-main", accountLabel: "main",
+        usageLimits: { windows: [{ label: "Gemini · Weekly", kind: "weekly", usedPercent: 18, resetsAt: new Date(now + (5 * 24 + 14) * hour).toISOString() }] } },
+      { provider: "google-antigravity", account: "agy-sub", accountLabel: "sub",
+        usageLimits: { windows: [{ label: "Gemini · Weekly", kind: "weekly", usedPercent: 0, resetsAt: new Date(now + 24 * hour).toISOString() }] } },
+    ],
+  };
+  const ranked = recommendLeadPools(usage, { now });
+  assert.deepEqual(ranked.map((r) => r.label), ["Neon", "Claude"]);
+  const oneLine = formatUsageOneLine(usage, { timeZone: "Asia/Seoul", now });
+  assert.match(oneLine, /^Recommend: Neon \(14\.7%\/d, \+2%\) > Claude \(13\.9%\/d, -2%\) \|/);
+  assert.doesNotMatch(oneLine, /agy-sub|Neon sub/);
+  const text = formatUsageText(usage, { timeZone: "Asia/Seoul", now });
+  assert.match(text, /^Recommended lead: Neon \(14\.7%\/d, \+2%\) > Claude \(13\.9%\/d, -2%\)$/m);
+});
+
+test("recommendLeadPools falls back to Claude sub only when primary accounts are out, and demotes low 5h session", () => {
+  const now = Date.parse("2026-12-01T00:00:00Z");
+  const day = 24 * 3_600_000;
+  const lowSession = recommendLeadPools({
+    accounts: [
+      { provider: "anthropic", account: "main", modelSuffix: "",
+        usageLimits: { windows: [{ label: "Weekly", kind: "weekly", usedPercent: 50, resetsAt: new Date(now + 5 * day).toISOString() }] } },
+      { provider: "google-antigravity", account: "agy-main", accountLabel: "main",
+        usageLimits: { windows: [
+          { label: "Gemini · Weekly", kind: "weekly", usedPercent: 10, resetsAt: new Date(now + 3 * day).toISOString() },
+          { label: "Gemini · 5-hour", kind: "session", usedPercent: 90 },
+        ] } },
+    ],
+  }, { now });
+  assert.deepEqual(lowSession.map((r) => r.label), ["Claude", "Neon"]);
+
+  const subFallback = recommendLeadPools({
+    accounts: [
+      { provider: "anthropic", account: "main", modelSuffix: "",
+        usageLimits: { windows: [{ label: "Weekly", kind: "weekly", usedPercent: 100 }] } },
+      { provider: "anthropic", account: "sub", modelSuffix: "-sub",
+        usageLimits: { windows: [{ label: "Weekly", kind: "weekly", usedPercent: 40 }] } },
+      { provider: "google-antigravity", account: "agy-main", accountLabel: "main",
+        usageLimits: { windows: [{ label: "Gemini · Weekly", kind: "weekly", usedPercent: 100 }] } },
+    ],
+  }, { now });
+  assert.deepEqual(subFallback.map((r) => r.label), ["Claude sub"]);
 });

@@ -24,27 +24,26 @@ test('createQuotaReader caches within TTL and falls back to stale cache on failu
   });
 
   const first = await reader();
-  assert.equal(first, 'Anthropic main 60%');
+  assert.equal(first, 'Recommend: Claude (60%) | Claude 60%');
   assert.equal(calls, 1);
 
   clock += 2_000;
-  assert.equal(await reader(), 'Anthropic main 60%');
+  assert.equal(await reader(), 'Recommend: Claude (60%) | Claude 60%');
   assert.equal(calls, 1, 'cached within TTL');
 
   clock += 4_000;
   fail = true;
-  assert.equal(await reader(), 'Anthropic main 60%', 'falls back to stale cache within staleMs');
+  assert.equal(await reader(), 'Recommend: Claude (60%) | Claude 60%', 'falls back to stale cache within staleMs');
   assert.equal(calls, 2);
 
   clock += 25_000;
   assert.equal(await reader(), '', 'returns empty once past staleMs');
 });
 
-test('heartbeatText includes QUOTA line when provided', () => {
+test('heartbeatText does not include a QUOTA line', () => {
   const line = heartbeatText({
     tick: 1,
     at: Date.UTC(2026, 10, 26, 9, 0, 0),
-    quota: 'Anthropic main 50% · sub 61% | Codex 88%',
   });
-  assert.match(line, /^QUOTA Anthropic main 50% · sub 61% \| Codex 88%$/m);
+  assert.doesNotMatch(line, /^QUOTA /m);
 });
