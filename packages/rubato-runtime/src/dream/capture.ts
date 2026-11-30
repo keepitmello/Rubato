@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { ARCHIVE_DIR, fileRefusals, isReadOnly, sizeCap, type StoreChange } from "./gate"
+import { ARCHIVE_DIR, fileRefusals, isReadOnly, protectedSpans, sizeCap, type StoreChange } from "./gate"
 import { NO_USAGE, addUsage, confinedEnv, runJob, type JobUsage, type SpawnJob } from "./job"
 import type { ChildLaunch, DreamAttempt, DreamRung } from "./runner"
 
@@ -318,7 +318,9 @@ function integrationMessage(worktree: string, candidate: ProjectCandidate, neigh
   if (neighbors.length === 0) parts.push("", "(none)")
   for (const path of neighbors) {
     const text = readFileSync(join(worktree, path), "utf8")
-    parts.push("", `## ${path}`, `Size ${Buffer.byteLength(text)} bytes; cap ${sizeCap(path)} bytes${isReadOnly(text) ? "; read_only" : ""}.`, "", text)
+    const spans = protectedSpans(text)
+    parts.push("", `## ${path}`, `Size ${Buffer.byteLength(text)} bytes; cap ${sizeCap(path)} bytes${isReadOnly(text) ? "; read_only" : ""}.`,
+      ...(spans.length === 0 ? [] : ["If you update it, these stay exactly as written:", ...spans.map((span) => `- ${span}`)]), "", text)
   }
   parts.push("", `A new record's cap: decisions/ ${sizeCap("decisions/x.md")} bytes, reference/ ${sizeCap("reference/x.md")} bytes.`)
   return parts.join("\n")
