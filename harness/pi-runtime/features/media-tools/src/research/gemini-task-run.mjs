@@ -21,6 +21,8 @@ function parseArgs(argv) {
 		pair: "",
 		title: "",
 		timeout: 1200,
+		cli: false,
+		json: false,
 	};
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
@@ -32,6 +34,8 @@ function parseArgs(argv) {
 		const key = eq > 0 ? arg.slice(0, eq) : arg;
 		const next = () => (eq > 0 ? arg.slice(eq + 1) : argv[++i] ?? "");
 		switch (key) {
+			case "--cli": opts.cli = true; break;
+			case "--json": opts.json = true; break;
 			case "--prompt-file": opts.promptFile = next(); break;
 			case "--prompt": opts.prompt = next(); break;
 			case "--model": opts.model = next().trim().toLowerCase(); break;
@@ -103,14 +107,35 @@ function slugTitle(prompt, model) {
 	return clean ? `Rubato ${tag}: ${clean} (${suffix})` : `Rubato ${tag} ${suffix}`;
 }
 
+// `rubato gemini-task` (--cli) prints for a person; the tool path keeps one JSON line.
+let human = false;
+
 function emit(obj, exitCode = 0) {
-	process.stdout.write(`${JSON.stringify(obj)}\n`);
+	if (human) {
+		if (obj.ok) {
+			process.stdout.write(`${obj.answer}\n`);
+			process.stderr.write(`(pair: ${obj.pairId}, task: ${obj.taskId}, model: ${obj.model ?? "default"})\n`);
+		} else {
+			process.stderr.write(`${obj.error}\n`);
+		}
+	} else {
+		process.stdout.write(`${JSON.stringify(obj)}\n`);
+	}
 	process.exit(exitCode);
+}
+
+async function readStdin() {
+	let data = "";
+	for await (const chunk of process.stdin) data += chunk;
+	return data;
 }
 
 async function main() {
 	const opts = parseArgs(process.argv.slice(2));
-	const prompt = (opts.promptFile ? await readFile(opts.promptFile, "utf8") : opts.prompt).trim();
+	human = opts.cli && !opts.json;
+	let prompt = opts.promptFile ? await readFile(opts.promptFile, "utf8") : opts.prompt;
+	if (!prompt.trim() && opts.cli && !process.stdin.isTTY) prompt = await readStdin();
+	prompt = prompt.trim();
 	if (!prompt) emit({ ok: false, error: "gemini_task: prompt is required" }, 2);
 	if (opts.model && !VALID_MODELS.has(opts.model)) {
 		emit({ ok: false, error: `gemini_task: unsupported model '${opts.model}' (use carbon, neon, or hydrogen)` }, 2);
