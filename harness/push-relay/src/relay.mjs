@@ -262,7 +262,7 @@ export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.no
       const collapse = collapseId(body.collapseId);
       // An Android phone has its FCM token and no APNs one.
       result = row.fcm_token && !row.apns_token
-        ? await deliverFcm(row, { title: fields.title, subtitle: fields.subtitle, body: fields.body, data: fields.data, rubato: fields.rubato, collapseId: collapse })
+        ? await deliverFcm(row, { title: fields.title, subtitle: fields.subtitle, body: fields.body, threadId: fields.threadId, data: fields.data, rubato: fields.rubato, collapseId: collapse })
         : await deliver(row, 'alert', alertPayload(fields), { collapse });
     } else if (body.kind === 'call.ring') {
       const ringUntil = Number(body.ringUntil);

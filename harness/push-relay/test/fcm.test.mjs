@@ -43,7 +43,7 @@ async function setup({ fcm = () => ({ status: 200, body: { name: 'projects/rubat
   return { db, account, sent, call, android, grantFor, tick: ms => { clock += ms; } };
 }
 
-const companionAlert = { kind: 'alert', title: '세뇨', body: '다 했어', collapseId: 'companion-segno',
+const companionAlert = { kind: 'alert', title: '세뇨', body: '다 했어', threadId: 'companion:segno', collapseId: 'companion-segno',
   data: { environmentId: 'env' }, rubato: { kind: 'companion-message', companionId: 'segno', threadId: 't1' }, category: 'rubato.companion', sound: 'rubato-completion.caf' };
 
 test('an Android phone gets an alert as an FCM v1 message on the app channel, its ids as data', async () => {
@@ -70,7 +70,8 @@ test('an Android phone gets an alert as an FCM v1 message on the app channel, it
     token: fcmA,
     data: { title: '세뇨', message: '다 했어',
       body: JSON.stringify({ environmentId: 'env', rubato: { kind: 'companion-message', companionId: 'segno', threadId: 't1' } }),
-      channelId: ANDROID_CHANNEL, tag: 'companion-segno' },
+      // Stacked per companion and replaced per card, as APNs' thread-id and collapse id do on the iPhone.
+      channelId: ANDROID_CHANNEL, threadIdentifier: 'companion:segno', tag: 'companion-segno' },
     android: { priority: 'HIGH', collapse_key: 'companion-segno' },
   } });
 });

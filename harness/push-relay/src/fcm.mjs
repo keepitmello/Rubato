@@ -49,10 +49,11 @@ export function accessTokenRequest(account, assertion) {
  * An alert as an FCM data message in the shape expo-notifications presents itself (title, message,
  * subtitle, and `body` as the JSON it hands the app as the notification's data), so a tap reaches the
  * app's notification routing as on the iPhone. A message with an FCM `notification` part would be drawn
- * by Firebase instead, and its tap would not reach the app. `tag` replaces the earlier alert with the
- * same collapse id, as APNs' collapse id does on the iPhone.
+ * by Firebase instead, and its tap would not reach the app. As on the iPhone, `threadId` stacks alerts
+ * (APNs thread-id; expo-notifications' threadIdentifier groups them under a summary) and `tag` replaces
+ * the earlier alert with the same collapse id.
  */
-export function fcmMessage({ token, title, subtitle = null, body, data = {}, rubato = null, collapseId = null }) {
+export function fcmMessage({ token, title, subtitle = null, body, threadId = null, data = {}, rubato = null, collapseId = null }) {
   return {
     message: {
       token,
@@ -62,6 +63,7 @@ export function fcmMessage({ token, title, subtitle = null, body, data = {}, rub
         ...(subtitle ? { subtitle } : {}),
         body: JSON.stringify({ ...data, ...(rubato ? { rubato } : {}) }),
         channelId: ANDROID_CHANNEL,
+        ...(threadId ? { threadIdentifier: threadId } : {}),
         ...(collapseId ? { tag: collapseId } : {}),
       },
       android: { priority: 'HIGH', ...(collapseId ? { collapse_key: collapseId } : {}) },
