@@ -244,10 +244,140 @@ export function buildSessionMessage(details, { readFile = readFileSync, companio
   return { customType: SESSION_MESSAGE_TYPE, display: details.kind !== "wake", content, details };
 }
 
-const isWake = (message) => message?.role === "custom" && message.customType === SESSION_MESSAGE_TYPE
-  && message.details?.kind === "wake" && typeof message.details.text === "string";
+const isSessionCustom = (message) => message?.role === "custom" && message.customType === SESSION_MESSAGE_TYPE
+  && message.details && typeof message.details === "object";
+const isWake = (message) => isSessionCustom(message)
+  && message.details.kind === "wake" && typeof message.details.text === "string";
 // Messages a provider receives on the user's side; each opens a place for a system message.
 const USER_SIDE = new Set(["user", "custom", "toolResult"]);
+
+const CHANNEL_LABELS = Object.freeze({
+  telegram: "텔레그램",
+  slack: "슬랙",
+  discord: "디스코드",
+});
+
+function extractInboxClock(text) {
+  const kst = text.match(/\[tgd 알림[^\]]*\][^\n]*?(\d{1,2}:\d{2})\s*KST/);
+  if (kst) return kst[1].padStart(5, "0");
+  const ko = text.match(/now="[^"]*?(오전|오후)\s*(\d{1,2}):(\d{2})"/);
+  if (ko) {
+    let hour = Number(ko[2]);
+    if (ko[1] === "오후" && hour < 12) hour += 12;
+    if (ko[1] === "오전" && hour === 12) hour = 0;
+    return `${String(hour).padStart(2, "0")}:${ko[3]}`;
+  }
+  return "";
+}
+
+/**
+ * Strips repeated queue markers and boilerplate from a companion inbox wake so the model reads a
+ * concise briefing while keeping item ids, chat refs, and message content intact.
+ */
+export function formatCompanionInbox(text) {
+  const raw = String(text ?? "");
+  const clock = extractInboxClock(raw);
+  const kept = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (/^INBOX\b/.test(trimmed)) continue;
+    if (/^\[tgd 알림[^\]]*\]/.test(trimmed)) continue;
+    if (/^사례 없음(?:\s*·\s*\d+건)?$/.test(trimmed)) continue;
+    if (/^각 항목은 인박스\(sourceRef\b/.test(trimmed)) continue;
+    const item = trimmed.match(/^(S-\d+)\s+🔔\s+(.+?)\s+·\s+(\d{1,2}:\d{2})$/);
+    if (item) {
+      kept.push(`${item[1]} · ${item[2]} (${item[3]})`);
+      continue;
+    }
+    const source = trimmed.match(/^원문 위치:\s*(\S+)\s*→\s*tg history\b.*$/);
+    if (source) {
+      kept.push(`원문: ${source[1]}`);
+      continue;
+    }
+    kept.push(line);
+  }
+  const body = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  if (!body) return raw;
+  const header = clock ? `${clock} 알림 정리` : "알림 정리";
+  return `${header}\n\n${body}`;
+}
+
+function formatCompanionNotice(details) {
+  const title = senderTitle(details.from);
+  const sessionId = oneLine(details.from?.sessionId);
+  const label = sessionId ? `${title} (${sessionId})` : title;
+  const raw = String(details.text ?? "").trim();
+  const stripLead = (prefix, bodyLabels) => {
+    let rest = raw.slice(prefix.length).trim();
+    for (const heading of bodyLabels) {
+      if (rest.startsWith(heading)) {
+        rest = rest.slice(heading.length).trim();
+        break;
+      }
+    }
+    return rest;
+  };
+  if (raw.startsWith("Finished its turn.")) {
+    const body = stripLead("Finished its turn.", ["Its answer:"]);
+    return body ? `${label} 작업 끝났어.\n\n${body}` : `${label} 작업 끝났어.`;
+  }
+  if (raw.startsWith("Ended with an error.")) {
+    const body = stripLead("Ended with an error.", ["Its last words:"]);
+    return body ? `${label} 작업이 오류로 멈췄어.\n\n${body}` : `${label} 작업이 오류로 멈췄어.`;
+  }
+  if (raw.startsWith("Was stopped before finishing.")) {
+    const body = stripLead("Was stopped before finishing.", ["Its last words:"]);
+    return body ? `${label} 작업이 중단됐어.\n\n${body}` : `${label} 작업이 중단됐어.`;
+  }
+  return raw ? `${label} 알림:\n\n${raw}` : `${label} 알림`;
+}
+
+function formatCompanionChannel(details) {
+  const rawChannel = oneLine(details.from?.channel);
+  const channel = CHANNEL_LABELS[rawChannel.toLowerCase()] ?? (rawChannel || "채널");
+  const sender = details.from?.isUser ? "" : oneLine(details.from?.name ?? details.from?.chatId);
+  const prefix = sender ? `${channel} (${sender}): ` : `${channel}: `;
+  const attachments = attachmentLines(details.attachments);
+  const body = String(details.text ?? "");
+  return attachments.length ? `${prefix}${body}\n${attachments.join("\n")}` : `${prefix}${body}`;
+}
+
+function formatCompanionSessionMessage(details) {
+  const title = senderTitle(details.from);
+  const sessionId = oneLine(details.from?.sessionId);
+  const label = sessionId ? `${title} (${sessionId})` : title;
+  return `${label}:\n${String(details.text ?? "")}`;
+}
+
+/** Compact model-facing text for a companion delivery; stored transcripts keep the raw envelope. */
+export function formatCompanionDeliveryText(details) {
+  if (!details || typeof details !== "object") return "";
+  if (details.kind === "wake") {
+    return details.what === "inbox" ? formatCompanionInbox(details.text) : String(details.text ?? "");
+  }
+  if (details.kind === "notice") return formatCompanionNotice(details);
+  if (details.kind === "channel") return formatCompanionChannel(details);
+  return formatCompanionSessionMessage(details);
+}
+
+function replaceMessageText(message, text) {
+  if (typeof message.content === "string") {
+    return message.content === text ? message : { ...message, content: text };
+  }
+  if (Array.isArray(message.content)) {
+    let replaced = false;
+    const content = message.content.map((part) => {
+      if (!replaced && part?.type === "text") {
+        replaced = true;
+        return part.text === text ? part : { ...part, text };
+      }
+      return part;
+    });
+    if (!replaced) content.unshift({ type: "text", text });
+    return { ...message, content };
+  }
+  return { ...message, content: text };
+}
 
 /**
  * The request's context with each wake as a system message, for a model that takes system
@@ -255,27 +385,39 @@ const USER_SIDE = new Set(["user", "custom", "toolResult"]);
  * answer to the user. A wake whose place is not open (it follows an answer, or only system
  * messages) gets SYSTEM_ANCHOR before it. A wake's projection depends only on what precedes it, so
  * earlier turns project the same bytes on every request. Other models read the wake's envelope as
- * a user message, as before. The transcript keeps the wake as it was written.
+ * a user message, as before. When `companion` is true, stored delivery envelopes are projected as
+ * compact plain text for the model across both native and non-native (e.g. ACP) transports while
+ * keeping the stored transcript untouched for UI rendering.
  * The system message carries `rubatoEvent`, so the forced-prompt projection (session-prompt
  * patches.mjs) keeps it as an event in the conversation rather than a prompt update.
  */
-export function projectWakes(messages, { native }) {
-  if (!native || !messages.some(isWake)) return messages;
+export function projectWakes(messages, { native, companion = false }) {
+  const hasWork = companion ? messages.some(isSessionCustom) : (native && messages.some(isWake));
+  if (!hasWork) return messages;
   const projected = [];
   for (const message of messages) {
-    if (!isWake(message)) {
-      projected.push(message);
+    if (isWake(message)) {
+      const wakeText = companion ? formatCompanionDeliveryText(message.details) : message.details.text;
+      if (native) {
+        // Read the place past system messages: the provider holds those back to the next assistant
+        // message or the end of the request, so a tool-update system message that sits right after
+        // an answer is not on a user side itself, and a wake behind it still needs the anchor
+        // (resume wrote exactly that: answer, system, wake -> 400 "role 'system' must follow a user message").
+        const previous = projected.findLast((item) => item.role !== "system");
+        const open = previous !== undefined && USER_SIDE.has(previous.role);
+        if (!open) projected.push({ role: "user", content: [{ type: "text", text: SYSTEM_ANCHOR }], timestamp: message.timestamp });
+        projected.push({ role: "system", content: [{ type: "text", text: wakeText }], rubatoEvent: true,
+          timestamp: message.timestamp });
+      } else {
+        projected.push(companion ? replaceMessageText(message, wakeText) : message);
+      }
       continue;
     }
-    // Read the place past system messages: the provider holds those back to the next assistant
-    // message or the end of the request, so a tool-update system message that sits right after
-    // an answer is not on a user side itself, and a wake behind it still needs the anchor
-    // (resume wrote exactly that: answer, system, wake -> 400 "role 'system' must follow a user message").
-    const previous = projected.findLast((item) => item.role !== "system");
-    const open = previous !== undefined && USER_SIDE.has(previous.role);
-    if (!open) projected.push({ role: "user", content: [{ type: "text", text: SYSTEM_ANCHOR }], timestamp: message.timestamp });
-    projected.push({ role: "system", content: [{ type: "text", text: message.details.text }], rubatoEvent: true,
-      timestamp: message.timestamp });
+    if (companion && isSessionCustom(message)) {
+      projected.push(replaceMessageText(message, formatCompanionDeliveryText(message.details)));
+      continue;
+    }
+    projected.push(message);
   }
   return projected;
 }
