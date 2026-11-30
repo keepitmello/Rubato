@@ -2,7 +2,7 @@
 
 A model-aware Anthropic prompting skill synthesized from current official documentation, Claude 5-family model guides, system cards, Claude Code and Agent SDK docs, engineering posts, research papers, cookbooks, courses, and the official Agent Skills repositories.
 
-Snapshot: 2026-08-02
+Snapshot: 2026-11-30
 
 ## What it does
 

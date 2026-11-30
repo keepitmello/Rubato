@@ -1,6 +1,6 @@
 categories,title,description,url,snapshot
 agents_extensions,Automate actions with hooks,"Run shell commands automatically when Claude Code edits files, finishes tasks, or needs input. Format code, send notifications, validate commands, and enforce project rules.",https://code.claude.com/docs/en/hooks-guide.md,2026-08-02
-agents_extensions,Create plugins,"Create custom plugins to extend Claude Code with skills, agents, hooks, and MCP servers.",https://code.claude.com/docs/en/plugins.md,2026-08-02
+agents_extensions,Create plugins,"Create custom plugins to extend Claude Code with skills, agents, hooks, and MCP servers.",https://code.claude.com/docs/en/plugins/create.md,2026-11-30
 agents_extensions,Extend Claude Code,"Understand when to use CLAUDE.md, Skills, subagents, hooks, MCP, and plugins.",https://code.claude.com/docs/en/features-overview.md,2026-08-02
 agents_extensions,Extend Claude with skills,"Create, manage, and share skills to extend Claude's capabilities in Claude Code. Includes custom commands and bundled skills.",https://code.claude.com/docs/en/skills.md,2026-08-02
 agents_extensions,How Claude Code works,"Understand the agentic loop, built-in tools, and how Claude Code interacts with your project.",https://code.claude.com/docs/en/how-claude-code-works.md,2026-08-02
@@ -44,3 +44,4 @@ prompt_context;agents_extensions;execution_verification,Manage costs effectively
 security,Choose a permission mode,"Control whether Claude asks before editing files or running commands. Cycle modes with Shift+Tab in the CLI or use the mode selector in VS Code, Desktop, and claude.ai.",https://code.claude.com/docs/en/permission-modes.md,2026-08-02
 security,Configure permissions,"Control what Claude Code can access and do with fine-grained permission rules, modes, and managed policies.",https://code.claude.com/docs/en/permissions.md,2026-08-02
 security,Security,Learn about Claude Code's security safeguards and best practices for safe usage.,https://code.claude.com/docs/en/security.md,2026-08-02
+agents_extensions,Test plugins with evals,Run a plugin against eval cases and compare with a no-plugin baseline.,https://code.claude.com/docs/en/plugin-evals.md,2026-11-30
