@@ -258,7 +258,7 @@ function writeIdentities(companions: readonly CompanionEntry[]) {
   if (!RubatoCall) return;
   for (const companion of companions) {
     const name = entryTitle(companion.id, companion.macTitle);
-    const builtIn = companion.id === "roo" || companion.id === "segno";
+    const builtIn = companion.id === "segno";
     const art = builtIn && !companion.pictureSet ? null : companion.art;
     const key = `${name}\u0000${art?.length ?? 0}:${art?.slice(-32) ?? ""}`;
     if (written.get(companion.id) === key) continue;

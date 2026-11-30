@@ -17,8 +17,9 @@
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { clearPersonaReviewRequest, companionPaths, readPersonaReviewRequest, readProfile, readSettings, readState } from './companion.mjs';
-import { ManageError, cardsView, changeOnboarding, onboardingView, propose, writeCards } from './manage.mjs';
+import { clearPersonaReviewRequest, companionPaths, iconSourcePicture, readPersonaReviewRequest, readProfile, readSettings, readState } from './companion.mjs';
+import { ManageError, cardsView, changeOnboarding, iconSourceKey, iconState, onboardingView, propose, saveDrawnIcon, writeCards } from './manage.mjs';
+import { prepareLineIcon, traceLineIcon } from './line-icon/line-icon.mjs';
 import { TELEGRAM_ENABLED, messengerPaths, readMessengerSettings } from './messenger/store.mjs';
 import { locateTranscript } from './messenger/sync.mjs';
 import { originAt } from './origin.mjs';
@@ -26,7 +27,7 @@ import { originAt } from './origin.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serviceFile = path.resolve(here, '..', 't3-integration', 'src', 'companion', 'service.mjs');
 
-export const SETTINGS_ACTIONS = Object.freeze(['show', 'change', 'propose', 'summary', 'onboarding']);
+export const SETTINGS_ACTIONS = Object.freeze(['show', 'change', 'propose', 'summary', 'onboarding', 'icon']);
 const PAIRING = new Set(['pair', 'unpair']);
 
 export class SettingsRefused extends Error {
@@ -214,10 +215,10 @@ async function applyChange(service, change, env, { telegram = TELEGRAM_ENABLED }
 }
 
 /**
- * The tool's one entry. `request` = { action: 'show' | 'change' | 'propose' | 'summary' | 'onboarding',
+ * The tool's one entry. `request` = { action: 'show' | 'change' | 'propose' | 'summary' | 'onboarding' | 'icon',
  * piece?: id (show one piece's text), change?: { companion?, telegram?, pairing?, personaReview? },
  * proposal?: { piece, label, before, after } | { image, label }, summary?: { who?, me? },
- * onboarding?: { set?, defer?, finish? } }.
+ * onboarding?: { set?, defer?, finish? }, icon?: { strip, accent, source } }.
  * `sessionId` is the calling conversation, which must be the companion's. `retitle` renames the
  * conversation when the first meeting gives the companion its name (session link).
  *
@@ -226,7 +227,7 @@ async function applyChange(service, change, env, { telegram = TELEGRAM_ENABLED }
  * like a setting they come only from a turn the user opened.
  */
 export async function companionSettings({ sessionId, sessionsDir, request = {}, env = process.env, service, origin, retitle,
-  telegram = env.RUBATO_COMPANION_TELEGRAM === '1' || TELEGRAM_ENABLED, defaultsDir } = {}) {
+  telegram = env.RUBATO_COMPANION_TELEGRAM === '1' || TELEGRAM_ENABLED, defaultsDir, lineIcon = { prepareLineIcon, traceLineIcon } } = {}) {
   const companionId = readState(env).sessionId;
   if (!sessionId || sessionId !== companionId) throw new SettingsRefused('not-companion', "Only a companion's own conversation has settings to change");
   const action = request.action ?? 'show';
@@ -249,6 +250,29 @@ export async function companionSettings({ sessionId, sessionsDir, request = {}, 
     const proposal = manage(() => propose(request.proposal, { env, defaultsDir: dir }));
     return { proposal: { id: proposal.id, kind: proposal.kind, label: proposal.label, status: proposal.status },
       shown: 'The user sees it as a card in your room with Apply. Nothing is saved until they press it; another proposal for the same piece replaces this one.' };
+  }
+  // The sidebar line icon (line-icon/), in two calls around the image model, which only the tool can
+  // reach (it runs on the session's ChatGPT login): first what to draw from, then the drawn strip to
+  // trace and keep. Like a proposal it may come from any turn: a drawn icon replaces only a drawn one,
+  // and over an icon the person chose it waits as a card.
+  if (action === 'icon') {
+    const strip = request.icon?.strip;
+    if (strip === undefined) {
+      const picture = iconSourcePicture(env);
+      if (!picture) return { picture: null, shown: 'You have no picture of your own yet: the user sets one in your profile, or you draw one and propose it.' };
+      const drawing = await lineIcon.prepareLineIcon(picture);
+      return { picture, source: iconSourceKey(env), icon: iconState(env).kind, accent: drawing.accent, prompt: drawing.prompt,
+        images: drawing.images, size: drawing.size, quality: drawing.quality };
+    }
+    if (typeof strip !== 'string' || !path.isAbsolute(strip)) throw new SettingsRefused('invalid', 'icon.strip is the absolute path of the drawn strip');
+    let svg;
+    try { svg = await lineIcon.traceLineIcon(strip, request.icon.accent); }
+    catch (error) { throw new SettingsRefused('invalid', error.message); }
+    const saved = manage(() => saveDrawnIcon(svg, { env, source: typeof request.icon.source === 'string' ? request.icon.source : undefined }));
+    return saved.stored
+      ? { icon: 'drawn', shown: 'Your new sidebar icon is on the rail now.' }
+      : { proposal: { id: saved.proposal.id, kind: saved.proposal.kind, label: saved.proposal.label, status: saved.proposal.status },
+        shown: 'The user chose their own icon, so this one waits as a card in your room with Apply.' };
   }
   if (action === 'summary') return { cards: manage(() => { writeCards(request.summary, { env }); return cardsView(readProfile(env)); }) };
   if (action === 'onboarding') {
