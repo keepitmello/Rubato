@@ -60,4 +60,14 @@ test('the phone opens on companions, then threads and usage, with pull requests 
   // The phone's floating tab picker names its tabs natively.
   const picker = edited('apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift');
   assert.ok(picker.includes('"companions": "Companions", "threads": "Threads"'));
+  // So does Android's tab bar, where a tab it does not name falls to Settings' label and gear.
+  const bar = edited('apps/mobile/modules/t3-native-controls/android/src/main/java/expo/modules/t3nativecontrols/T3WorkspaceNavigationModule.kt');
+  assert.match(bar, /"companions" -> "Companions"\n {4}"threads" -> "Threads"/);
+  assert.match(bar, /"companions" -> R\.drawable\.rubato_companions\n {6}"threads" -> R\.drawable\.rubato_threads/);
+  // Android's workspace renders the Companions pane itself, and Back returns to it.
+  const android = edited(`${workspace}WorkspaceRootScreen.android.tsx`);
+  assert.match(android, /tab === "companions" \? \(\n {20}<CompanionsPane \/>/);
+  assert.match(android, /selectTab\("companions"\)/);
+  for (const icon of ['rubato_companions', 'rubato_threads'])
+    await readFile(new URL(`../overlay/apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/${icon}.xml`, import.meta.url));
 });

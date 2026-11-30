@@ -12,8 +12,8 @@
 //   Stack.tsx                  CompanionRoom route (companions/:companionId)
 //   ProviderIcon.tsx           rubato-pi models: vendor glyph (rubatoModelGlyph.ts)
 //
-// The app icon and splash are PNGs, which overlays (text only) cannot carry: build-ios.sh
-// writes apps/mobile/assets/rubato/ from assets/Rubato.png before prebuild.
+// The app icon and splash are PNGs, which overlays (text only) cannot carry: build-ios.sh and
+// build-android.sh write apps/mobile/assets/rubato/ from assets/Rubato.png before prebuild.
 
 export const shellOverlays = [
   'apps/mobile/src/i18n/rubatoKorean.test.ts',
@@ -43,9 +43,12 @@ export const shellOverlays = [
   'apps/mobile/src/features/rubato-shell/WorkspaceTabSwipe.tsx',
   'apps/mobile/src/features/rubato-shell/usageTabPlacement.ts',
   'apps/mobile/src/features/rubato-shell/usageTabPlacement.test.ts',
+  'apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/rubato_companions.xml',
+  'apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/rubato_threads.xml',
 ];
 
 const RUBATO_ICON = './assets/rubato/icon.png';
+const RUBATO_ANDROID_ICON = './assets/rubato/android-icon.png';
 
 export const shellEdits = {
   'apps/mobile/app.config.ts': [
@@ -55,6 +58,27 @@ export const shellEdits = {
       '    appName: "Rubato Preview",\n    scheme: "rubato-preview",\n    iosBundleIdentifier: "com.keepitmello.rubato.preview",', 'replace'],
     ['    appName: "T3 Code",\n    scheme: "t3code",\n    iosBundleIdentifier: "com.t3tools.t3code",',
       '    appName: "Rubato",\n    scheme: "rubato",\n    iosBundleIdentifier: "com.keepitmello.rubato",', 'replace'],
+    // The Android app is Rubato's only in build-android.sh's builds (RUBATO_ANDROID=1). This file's
+    // resolved config, its android section too, is in the iPhone's update fingerprint: changed for
+    // every build, it would keep updates from the iPhone builds already installed.
+    ['const androidAdaptiveForeground = "./assets/android-icon-foreground.png";',
+      'const RUBATO_ANDROID = process.env.RUBATO_ANDROID === "1";\n'
+      + '// Rubato: the icon shrunk into the middle two thirds, where Android\'s icon and splash masks cut\n'
+      + '// (generate-icon.sh). It is opaque, so no variant\'s adaptive background shows through.\n'
+      + `const RUBATO_ANDROID_ICON = "${RUBATO_ANDROID_ICON}";\n`
+      + 'const androidAdaptiveForeground = RUBATO_ANDROID\n'
+      + '  ? RUBATO_ANDROID_ICON\n'
+      + '  : "./assets/android-icon-foreground.png";', 'replace'],
+    ['    icon: variant.assets.appIcon,\n    package: variant.androidPackage,',
+      '    icon: RUBATO_ANDROID ? RUBATO_ICON : variant.assets.appIcon,\n'
+      + '    package: RUBATO_ANDROID ? variant.iosBundleIdentifier : variant.androidPackage,', 'replace'],
+    // T3's one-colour mark is the themed icon; without one, Android draws Rubato's icon there too.
+    ['      monochromeImage: variant.assets.androidMonochromeIcon,\n',
+      '      ...(RUBATO_ANDROID ? {} : { monochromeImage: variant.assets.androidMonochromeIcon }),\n', 'replace'],
+    ['          image: variant.assets.androidSplashIcon,\n          imageWidth: 288,\n          dark: { image: variant.assets.androidSplashIcon },',
+      '          image: RUBATO_ANDROID ? RUBATO_ANDROID_ICON : variant.assets.androidSplashIcon,\n'
+      + '          imageWidth: 288,\n'
+      + '          dark: { image: RUBATO_ANDROID ? RUBATO_ANDROID_ICON : variant.assets.androidSplashIcon },', 'replace'],
     // Personal-team builds keep their own bundle id; every other build is Rubato's.
     ['const dmSansFonts = {',
       '// Rubato: the icon and splash build-ios.sh writes from harness/t3-integration/assets/Rubato.png.\n'
@@ -228,6 +252,25 @@ export const shellEdits = {
     ["      if tab == \"threads\" { item.selectedImage = tabIcon(UIImage(systemName: \"text.bubble.fill\")) }",
       "      if tab == \"companions\" { item.selectedImage = tabIcon(UIImage(systemName: \"bubble.left.and.bubble.right.fill\")) }", 'replace'],
   ],
+  // Android's tab bar and rail draw their tabs natively too, by name; an unknown tab falls to Settings.
+  'apps/mobile/modules/t3-native-controls/android/src/main/java/expo/modules/t3nativecontrols/T3WorkspaceNavigationModule.kt': [
+    ['    "threads" -> "Chats"\n',
+      '    "companions" -> "Companions"\n    "threads" -> "Threads"\n', 'replace'],
+    ['      "threads" -> R.drawable.t3_chats\n',
+      '      "companions" -> R.drawable.rubato_companions\n      "threads" -> R.drawable.rubato_threads\n', 'replace'],
+  ],
+  // Android's workspace draws each tab's pane itself; without this, Companions fell through to Pull requests.
+  'apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.android.tsx': [
+    ["import { PullRequestsScreen } from \"../../pull-requests/PullRequestsScreen\";\n",
+      "import { CompanionListRouteScreen, useCreateCompanion } from \"../../rubato-shell/companionSurface\";\nimport { FloatingActionButton } from \"../../../components/ui/FloatingActionButton\";\n"],
+    ["                  tab === \"threads\" ? (\n                    <HomeRouteScreen />",
+      "                  tab === \"companions\" ? (\n                    <CompanionsPane />\n                  ) : tab === \"threads\" ? (\n                    <HomeRouteScreen />", 'replace'],
+    // Back returns to the tab the app opens on, Companions.
+    ["  useHardwareBack(\n    tab !== \"threads\" &&\n      enabled.includes(\"threads\") &&\n      workspace.state.tabs[tab].searchMode === \"resting\",\n    () => {\n      selectTab(\"threads\");",
+      "  useHardwareBack(\n    tab !== \"companions\" &&\n      enabled.includes(\"companions\") &&\n      workspace.state.tabs[tab].searchMode === \"resting\",\n    () => {\n      selectTab(\"companions\");", 'replace'],
+    ["// Hidden, the page sits in the narrower pane beside the list;",
+      "// Rubato: the Companions tab. The bar it shares with the other tabs holds only search and filter, so\n// a new companion is made from a floating button, as a new thread is on the Threads tab.\nfunction CompanionsPane() {\n  const gt = useGT();\n  const workspace = useWorkspaceTabs()!;\n  const insets = useSafeAreaInsets();\n  const newCompanion = useCreateCompanion();\n  return (\n    <View className=\"flex-1\">\n      <AppBar title={gt(\"Companions\", { $context: \"navigation tab, rooms of the companions\" })} />\n      {/* The bar takes the status bar, so the list starts at its edge. */}\n      <SafeAreaInsetsContext value={{ ...insets, top: 0 }}>\n        <CompanionListRouteScreen />\n      </SafeAreaInsetsContext>\n      {newCompanion.available ? (\n        <FloatingActionButton\n          label={newCompanion.label}\n          icon=\"plus\"\n          variant=\"extended\"\n          tone=\"primary\"\n          onPress={newCompanion.create}\n          style={{ position: \"absolute\", right: 16, bottom: workspace.bottomClearance }}\n        />\n      ) : null}\n    </View>\n  );\n}\n\n"],
+  ],
   'apps/mobile/src/features/layout/workspace/WorkspaceNativeTabs.ios.tsx': [
     ["                    !settings && tab === \"threads\"\n                      ? { type: \"sfSymbol\", name: \"text.bubble.fill\" }",
       "                    !settings && tab === \"companions\"\n                      ? { type: \"sfSymbol\", name: \"bubble.left.and.bubble.right.fill\" }", 'replace'],
@@ -384,7 +427,7 @@ export const shellEdits = {
     ["import { DEFAULT_HOSTED_APP_URL } from \"@t3tools/shared/connectAuth\";\nimport { afterEach, expect, it, vi } from \"vite-plus/test\";\n\nimport appleAppSiteAssociation from \"../web/public/.well-known/apple-app-site-association.json\";\nimport assetLinks from \"../web/public/.well-known/assetlinks.json\";\n",
       "// Rubato: the app claims no T3 link domain, so T3's hosted-app files are not read here.\nimport { afterEach, expect, it, vi } from \"vite-plus/test\";\n", 'replace'],
     ["it.each([\n  [undefined, \"com.t3tools.t3code\"],\n  [\"development\", \"com.t3tools.t3code.dev\"],\n  [\"preview\", \"com.t3tools.t3code.preview\"],\n  [\"production\", \"com.t3tools.t3code\"],\n])(\"keeps the iOS and Android identifiers for APP_VARIANT=%j\", async (value, identifier) => {\n  const config = await loadConfig(value);\n  expect(config.ios?.bundleIdentifier).toBe(identifier);\n  expect(config.android?.package).toBe(identifier);\n  // Copied thread links open this app only while app.t3.codes lists it.\n  const host = new URL(DEFAULT_HOSTED_APP_URL).host;\n  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);\n  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(\n    `${config.ios?.appleTeamId}.${identifier}`,\n  );\n  expect(config.android?.intentFilters?.[0]?.data).toEqual([\n    { scheme: \"https\", host, pathPrefix: \"/threads/\" },\n  ]);\n  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);\n});",
-      "it.each([\n  [undefined, \"com.keepitmello.rubato\"],\n  [\"development\", \"com.keepitmello.rubato.dev\"],\n  [\"preview\", \"com.keepitmello.rubato.preview\"],\n  [\"production\", \"com.keepitmello.rubato\"],\n])(\"builds Rubato's app for APP_VARIANT=%j\", async (value, identifier) => {\n  const config = await loadConfig(value);\n  expect(config.ios?.bundleIdentifier).toBe(identifier);\n  expect(config.ios?.appleTeamId).toBe(\"5WGZKZGPQS\");\n  // T3's hosted app and Clerk domains are T3's team's; Rubato's app claims none of them.\n  expect(config.ios?.associatedDomains ?? []).toEqual([]);\n});", 'replace'],
+      "it.each([\n  [undefined, \"com.keepitmello.rubato\"],\n  [\"development\", \"com.keepitmello.rubato.dev\"],\n  [\"preview\", \"com.keepitmello.rubato.preview\"],\n  [\"production\", \"com.keepitmello.rubato\"],\n])(\"builds Rubato's app for APP_VARIANT=%j\", async (value, identifier) => {\n  const config = await loadConfig(value);\n  expect(config.ios?.bundleIdentifier).toBe(identifier);\n  expect(config.ios?.appleTeamId).toBe(\"5WGZKZGPQS\");\n  // T3's hosted app and Clerk domains are T3's team's; Rubato's app claims none of them.\n  expect(config.ios?.associatedDomains ?? []).toEqual([]);\n});\n\n// Rubato: the Android app takes Rubato's id and icons in build-android.sh's builds only; every other\n// build resolves the android section as T3 does, which keeps the iPhone's update fingerprint.\nit(\"gives build-android.sh's build Rubato's Android id and icons\", async () => {\n  vi.stubEnv(\"RUBATO_ANDROID\", \"1\");\n  const config = await loadConfig(\"production\");\n  expect(config.android?.package).toBe(\"com.keepitmello.rubato\");\n  expect(config.android?.icon).toBe(\"./assets/rubato/icon.png\");\n  expect(config.android?.adaptiveIcon?.foregroundImage).toBe(\"./assets/rubato/android-icon.png\");\n  expect(config.android?.adaptiveIcon?.monochromeImage).toBeUndefined();\n});\n\nit(\"leaves the Android section as T3 resolves it otherwise\", async () => {\n  const config = await loadConfig(\"production\");\n  expect(config.android?.package).toBe(\"com.t3tools.t3code\");\n  expect(config.android?.adaptiveIcon?.foregroundImage).toBe(\"./assets/android-icon-foreground.png\");\n  expect(config.android?.adaptiveIcon?.monochromeImage).toBe(\"./assets/android-icon-mark.png\");\n});", 'replace'],
   ],
   // Korean: T3's catalog with Rubato's wording wherever Rubato's dictionary has the same English, the
   // same overlay the desktop loads (packages/shared rubatoWording.ts, i18n-edits.mjs), so the phone
