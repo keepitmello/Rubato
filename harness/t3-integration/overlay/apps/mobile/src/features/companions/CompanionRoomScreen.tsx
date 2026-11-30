@@ -98,7 +98,7 @@ import {
 } from "./roomLayout";
 import { useRoomLiveWork } from "./roomLive";
 import { useRoomMedia, type RoomMedia } from "./roomMedia";
-import { companionTyping, roomItems, roomLaunchAfter, separatorParts, typedSoFar, type RoomItem, type RoomMessageInput } from "./roomModel";
+import { companionTyping, roomItems, roomLaunchAfter, separatorParts, turnStartedAt, typedSoFar, type RoomItem, type RoomMessageInput } from "./roomModel";
 import {
   CompanionTypingBubble,
   hapticReceive,
@@ -782,8 +782,10 @@ function RoomBody(props: {
   }, [typed.next, visible]);
   const personTurn = companionTyping(items, composer.activeThreadBusy);
   const writing = personTurn || typed.next !== null;
-  // Thinking or working: the kind of work the companion's tool does right now, while the person's turn runs.
-  const tool = useRoomLiveWork(props.environmentId, props.companionId, visible && personTurn);
+  // Thinking or working: the kind of work the companion's tool does right now and its steps since
+  // the person spoke, while the person's turn runs.
+  const turnStart = turnStartedAt(items);
+  const liveWork = useRoomLiveWork(props.environmentId, props.companionId, visible && personTurn, turnStart);
   // What the room showed when it opened stays put; what arrives after moves in. A bubble the list
   // recycles back into view later does not move in again.
   const seen = useRef<Set<string> | null>(null);
@@ -885,7 +887,7 @@ function RoomBody(props: {
             )}
             ListHeaderComponent={
               <View style={{ paddingBottom: composerHeight + 8 }}>
-                {writing ? <CompanionTypingBubble tool={tool} bubbleColor={colors.received} dotColor={theme["--color-foreground-muted"]} penColor={theme["--color-foreground"]} /> : null}
+                {writing ? <CompanionTypingBubble work={liveWork} startedAt={turnStart} bubbleColor={colors.received} dotColor={theme["--color-foreground-muted"]} penColor={theme["--color-foreground"]} /> : null}
               </View>
             }
             ListFooterComponent={

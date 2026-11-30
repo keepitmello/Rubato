@@ -9,7 +9,7 @@ import { useCompanionProposals } from "./RubatoCompanionProposals";
 import { useRoomCalls, useRubatoCallRinging } from "../../state/rubatoCall";
 
 const api = vi.hoisted(() => ({
-  live: vi.fn(async (_env: string, _id: string, _signal: AbortSignal) => ({ work: "file" })),
+  live: vi.fn(async (_env: string, _id: string, _after: number | undefined, _signal: AbortSignal) => ({ work: "file" })),
   proposals: vi.fn(async () => ({ proposals: [] })),
   post: vi.fn(async (_env: string, _route: string, _action: string) => []),
 }));
@@ -31,7 +31,7 @@ it("pauses room reads when hidden but keeps listening for a call, then refreshes
     useRubatoCallRinging((name) => name);
     useRoomCalls(env, "roo");
     useCompanionProposals(env, "roo", 0);
-    return <span>{useCompanionLiveWork(env, "roo", true)}</span>;
+    return <span>{useCompanionLiveWork(env, "roo", true, null).work}</span>;
   }
   const root = createRoot(document.createElement("div"));
   const change = (state: DocumentVisibilityState) => act(async () => {
@@ -44,7 +44,7 @@ it("pauses room reads when hidden but keeps listening for a call, then refreshes
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(api.live).toHaveBeenCalledTimes(17);
     await change("hidden");
-    expect(api.live.mock.calls.at(-1)?.[2].aborted).toBe(true);
+    expect(api.live.mock.calls.at(-1)?.[3].aborted).toBe(true);
     const counts = () => [api.live.mock.calls.length, api.proposals.mock.calls.length,
       api.post.mock.calls.filter(([, , action]) => action === "calls").length];
     const before = counts();
