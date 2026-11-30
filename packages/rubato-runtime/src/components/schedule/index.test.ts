@@ -136,12 +136,12 @@ describe("schedule tool", () => {
 })
 
 describe("createScheduleComponent", () => {
-  it("#given a session #when registered #then the schedule tool is always visible and bound to the session folder", async () => {
+  it("#given a session #when registered #then the schedule tool sits behind tool_search and is bound to the session folder", async () => {
     const pi = new FakeExtensionAPI()
     const component = createScheduleComponent({ resolveCwd: () => session, createStore: () => store })
     await component.register(pi, { logger: { info() {}, warn() {}, error() {} }, config: { getFlag: () => undefined } })
     const tool = pi.tools.find((item) => item.name === SCHEDULE_TOOL_NAME) as Record<string, unknown> & { execute: Function }
-    expect(tool.exposure).toBe("direct")
+    expect(tool.exposure).toBe("search")
     await tool.execute("call-1", { action: "create", name: "Bound", prompt: "x", schedule: { kind: "daily", time: "10:00" } })
     expect((await store.list()).tasks[0]!.cwd).toBe(pi.cwd ?? session)
     await tool.execute("call-2", { action: "create", name: "Here", prompt: "x", send_to: "this", schedule: { kind: "daily", time: "10:00" } },

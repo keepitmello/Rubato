@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { handleMcpRequest } from '../agy-mcp-server.mjs';
-import { isSessionRecordTool } from '../agy-native-tools.mjs';
+import { agyLeadAlwaysLoadTools, isSessionRecordTool } from '../agy-native-tools.mjs';
 import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from '../../pi-runtime/features/tool-search/tool.mjs';
 
@@ -37,6 +37,26 @@ test('both roles expose lazy native tools, not the other role or hidden tools', 
   const companion = make(['reply'], [definition('reply'), definition('companion_settings', 'search'), definition('private', 'hidden')]);
   assert.deepEqual(listSessionMcpTools(lead).map(tool => tool.name), ['read', 'team_create']);
   assert.deepEqual(listSessionMcpTools(companion).map(tool => tool.name), ['reply', 'companion_settings']);
+});
+
+test('agy lead always-loads Rubato direct tools and skips deferred and session-record tools', () => {
+  const definition = (name, exposure = 'direct') => ({ ...tool(name), exposure });
+  const session = {
+    getCallableToolNames: () => ['read', 'bash', 'apply_patch', 'tool_search', 'memory_search', 'history_read_item', 'notes_write_file', 'new_context'],
+    getAllTools: () => [
+      definition('read'),
+      definition('bash'),
+      definition('apply_patch'),
+      definition('tool_search'),
+      definition('memory_search'),
+      definition('history_read_item'),
+      definition('notes_write_file'),
+      definition('new_context'),
+      definition('browser_agent', 'search'),
+      definition('private', 'hidden'),
+    ],
+  };
+  assert.deepEqual(agyLeadAlwaysLoadTools(session), ['read', 'bash', 'apply_patch', 'tool_search', 'memory_search']);
 });
 
 test('MCP-owned search tools are callable before discovery without exposing hidden or activation-blocked tools', () => {
