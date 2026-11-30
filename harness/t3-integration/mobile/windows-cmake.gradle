@@ -1,0 +1,16 @@
+// Windows only (build-android.sh applies it from settings.gradle): CMake 3.22 loops "build.ninja still
+// dirty after 100 tries" there, and cmake.dir in local.properties does not reach a module that pins its
+// own version (react-native-pdf-jsi pins 3.22.1). Every native module gets the CMake build-android.sh
+// found. The hook is registered before each project evaluates, so its afterEvaluate runs after the
+// module's own pin and before the Android plugin reads the DSL.
+def rubatoCmake = gradle.startParameter.projectProperties['rubatoCmakeVersion']
+if (rubatoCmake) {
+  gradle.beforeProject { p ->
+    p.afterEvaluate {
+      def android = p.extensions.findByName('android')
+      if (android != null && android.externalNativeBuild.cmake.path != null) {
+        android.externalNativeBuild.cmake.version = rubatoCmake
+      }
+    }
+  }
+}

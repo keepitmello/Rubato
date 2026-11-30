@@ -136,7 +136,8 @@ Rubato의 리드·오너·검증자는 각자 독립된 세션이고, 서로에�
 
 ## 설치
 
-**macOS**를 전제한다. Node 24+와 bun 1.4+가 필요하다.
+**macOS**와 **Windows**에서 돈다. Node 24+와 bun 1.4+가 필요하다. Windows는 Git Bash에서
+설치하고, 링크를 만들 수 있게 개발자 모드를 켜 둔다 — 설치가 시작할 때 확인하고 알려 준다.
 
 ```bash
 git clone --branch rubato/base https://github.com/keepitmello/Rubato.git
@@ -191,8 +192,9 @@ msearch "<query>"     # 기억 검색
 | | 무엇을 쓰나 |
 |---|---|
 | 터미널 | Rubato CLI (`rubato`). 대화는 여기서 시작한다 |
-| 데스크톱 | **Rubato.app** (macOS). `rubato-gui`와 같은 것을 켠다 |
+| 데스크톱 | macOS는 **Rubato.app**, Windows는 시작 메뉴의 **Rubato**. `rubato-gui`와 같은 것을 켠다 |
 | 아이폰 | [T3 Code](https://github.com/pingdotgg/t3code) 앱으로 T3 Connect. 맥에서 `rubato-gui`로 연 환경에 붙는다 |
+| 안드로이드 | `harness/t3-integration/mobile/build-android.sh --apk` 로 만든 APK (맥·Windows에서 빌드). 데스크톱 설정 Connections 의 페어링 QR을 찍거나, 앱의 Add environment 에 주소와 코드를 넣어 붙는다 |
 
 아이폰 알림(작업 완료·승인 요청)은 맥 서버가 T3 릴레이(`relay.t3.codes`)로 보내야 온다.
 데스크톱 앱 설정 → **Phone** 에서 Connect 를 눌러 T3 계정으로 승인하고, 폰 T3 앱도 같은
