@@ -11,6 +11,7 @@ The user is looking at what Rubato remembers about them and asked you something.
 - `$OBSERVATIONS_DIR`: earlier observations with fuller evidence (JSON files). Read only.
 - `$OUT_DIR`: write `reply.md` and `result.json` here. Never commit these.
 - `$TODAY`: today's date.
+- `$PROMPTING_STANDARD`: the writing standard for conclusions and descriptions (claude-prompting-lab). Read it before you write a rule's description.
 
 Edit nothing outside `$MEMORY_DIR`. The user's personality settings and project memories are not yours.
 

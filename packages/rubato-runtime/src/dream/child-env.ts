@@ -1,5 +1,10 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+// Every record and loaded rule line is held to the bundle's prompting standard, which sits next to the
+// memory-discipline skill the dream prompt carries; the personas name it as $PROMPTING_STANDARD.
+export const PROMPTING_STANDARD = fileURLToPath(new URL("../../../../harness/skills/claude-prompting-lab/SKILL.md", import.meta.url))
 
 export function agentDir(env: NodeJS.ProcessEnv): string {
   const pinned = env.RUBATO_PI_CODING_AGENT_DIR
@@ -22,5 +27,6 @@ export function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   out.PI_CODING_AGENT_DIR = dir
   out.RUBATO_PI_CODING_AGENT_DIR = dir
   out.DO_NOT_TRACK = "1"
+  out.PROMPTING_STANDARD = PROMPTING_STANDARD
   return out
 }
