@@ -12,6 +12,7 @@ import { SCHEDULED_AGY_ENTRY, SCHEDULED_ACCOUNT_ERROR, scheduledAgy } from './sc
 
 const AGY_ROUTE = Symbol('rubato.hosted.agy-route');
 const AGY_DISPOSE = Symbol('rubato.hosted.agy-dispose');
+const AGY_STEER_SUB = Symbol('rubato.hosted.agy-steer-sub');
 
 // One engine process is a profile boundary. Do not let a second caller repin
 // process-level configuration while an existing profile has live runtimes.
@@ -124,9 +125,16 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
     }
     runtime[AGY_ROUTE]?.close();
     runtime[AGY_ROUTE] = nextRoute;
+    if (nextRoute && !runtime[AGY_STEER_SUB]) {
+      runtime[AGY_STEER_SUB] = runtime.session.resourceLoader?.eventBus?.on?.('rubato.acp.steer', (req) => {
+        if (req && runtime[AGY_ROUTE]?.steer?.(req)) req.accepted = true;
+      }) ?? true;
+    }
     if (nextRoute && !runtime[AGY_DISPOSE]) {
       const dispose = runtime.dispose;
       runtime.dispose = (...args) => {
+        if (typeof runtime[AGY_STEER_SUB] === 'function') runtime[AGY_STEER_SUB]();
+        runtime[AGY_STEER_SUB] = undefined;
         runtime[AGY_ROUTE]?.close();
         runtime[AGY_ROUTE] = undefined;
         return dispose.apply(runtime, args);
