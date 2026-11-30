@@ -22,6 +22,14 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const SESSION_MINS = 5 * 60;
 const WEEK_MINS = 7 * 24 * 60;
 const MONTH_MINS = 30 * 24 * 60;
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+// Matches `rubatoUsagePace.ts` so CLI/tool recommendations agree with the Usage page.
+const ON_PACE_POINTS = 2;
+const MIN_EXPECTED_PERCENT = 3;
+const MIN_DAYS_LEFT = 0.5;
+const PACE_DELTA_WEIGHT = 0.25;
+const LOW_SESSION_PERCENT = 15;
 
 export class UsageReadError extends Error {}
 
@@ -515,17 +523,141 @@ function localStamp(iso, timeZone) {
   return `${part("month")}-${part("day")} ${part("hour")}:${part("minute")}`;
 }
 
+function shortDate(iso, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone, month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date(iso));
+  const part = (type) => parts.find((entry) => entry.type === type)?.value;
+  return `${part("month")}-${part("day")}`;
+}
+
+const isMainAgy = (row) => !row.accountLabel || row.accountLabel === "main";
+
 const leftOf = (window) => Math.max(0, Math.round(100 - window.usedPercent));
 function agyLeft(window) {
   const rounded = leftOf(window);
   return rounded === 0 && window.usedPercent < 100 ? "<1%" : `${rounded}%`;
 }
 
+function paceOf(window, now) {
+  if (!window?.resetsAt) return null;
+  const resetsAt = Date.parse(window.resetsAt);
+  const minutes = window.windowDurationMins ?? (window.kind === "weekly" ? WEEK_MINS : null);
+  if (!Number.isFinite(resetsAt) || !minutes || minutes <= 0) return null;
+  const length = minutes * MINUTE_MS;
+  const untilReset = resetsAt - now;
+  if (untilReset <= 0 || untilReset > length) return null;
+  const elapsed = length - untilReset;
+  const used = clampPercent(window.usedPercent);
+  const expected = (elapsed / length) * 100;
+  const daysLeft = untilReset / DAY_MS;
+  if (used >= 100 || expected < MIN_EXPECTED_PERCENT) {
+    return { daysLeft, stage: null, delta: 0, deltaPercent: 0 };
+  }
+  const delta = used - expected;
+  const stage = Math.abs(delta) <= ON_PACE_POINTS ? "on" : delta > 0 ? "deficit" : "reserve";
+  return { daysLeft, stage, delta, deltaPercent: Math.round(Math.abs(delta)) };
+}
+
+/**
+ * Ranks usable primary lead pools (Claude main, Antigravity Neon; Claude -sub as fallback only)
+ * by daily remaining headroom until reset, adjusted for current burn pace.
+ */
+export function recommendLeadPools({ accounts = [] } = {}, { now = Date.now() } = {}) {
+  const primary = [];
+  const fallback = [];
+
+  for (const row of accounts) {
+    const windows = row.usageLimits?.windows;
+    if (row.usageLimits?.unavailable || !Array.isArray(windows) || windows.length === 0) continue;
+
+    let label;
+    let weekly;
+    let session;
+    let isFallback = false;
+
+    if (row.provider === "anthropic") {
+      weekly = windows.find((w) => w.kind === "weekly") ?? windows[0];
+      session = windows.find((w) => w.kind === "session");
+      const laneName = typeof row.modelSuffix === "string"
+        ? (row.modelSuffix === "" ? "main" : row.modelSuffix.replace(/^-/, ""))
+        : (row.account || "main");
+      isFallback = typeof row.modelSuffix === "string" && row.modelSuffix !== "";
+      label = laneName === "main" ? "Claude" : `Claude ${laneName}`;
+    } else if (row.provider === AGY_PROVIDER) {
+      if (!isMainAgy(row)) continue;
+      const geminiWindows = windows.filter((w) => w.label?.startsWith("Gemini · "));
+      weekly = geminiWindows.find((w) => w.kind === "weekly");
+      session = geminiWindows.find((w) => w.kind === "session");
+      label = "Neon";
+    } else {
+      continue;
+    }
+
+    if (!weekly) continue;
+    const left = clampPercent(100 - weekly.usedPercent);
+    if (left < 1) continue;
+
+    const sessionLeft = session ? clampPercent(100 - session.usedPercent) : null;
+    if (sessionLeft !== null && sessionLeft < 1) continue;
+    const sessionLow = sessionLeft !== null && sessionLeft < LOW_SESSION_PERCENT;
+
+    const pace = paceOf(weekly, now);
+    const dailyRate = pace ? left / Math.max(pace.daysLeft, MIN_DAYS_LEFT) : null;
+    const score = dailyRate !== null
+      ? dailyRate - (pace.stage ? pace.delta * PACE_DELTA_WEIGHT : 0)
+      : left / 7;
+
+    const entry = {
+      label,
+      provider: row.provider,
+      left,
+      dailyRate,
+      pace,
+      sessionLeft,
+      sessionLow,
+      tier: isFallback ? 2 : (sessionLow ? 1 : 0),
+      score,
+    };
+    (isFallback ? fallback : primary).push(entry);
+  }
+
+  const pool = primary.length > 0 ? primary : fallback;
+  pool.sort((a, b) => (a.tier - b.tier) || (b.score - a.score) || (b.left - a.left));
+  return pool;
+}
+
+function formatRecommendedEntry(entry) {
+  const bits = [];
+  if (entry.dailyRate !== null) {
+    bits.push(`${entry.dailyRate.toFixed(1)}%/d`);
+    if (entry.pace?.stage === "on" || (entry.pace?.stage && entry.pace.deltaPercent === 0)) {
+      bits.push("ok");
+    } else if (entry.pace?.stage === "deficit") {
+      bits.push(`-${entry.pace.deltaPercent}%`);
+    } else if (entry.pace?.stage === "reserve") {
+      bits.push(`+${entry.pace.deltaPercent}%`);
+    }
+  } else {
+    bits.push(`${Math.round(entry.left)}%`);
+  }
+  if (entry.sessionLow && entry.sessionLeft !== null) {
+    bits.push(`5h ${Math.round(entry.sessionLeft)}%`);
+  }
+  return `${entry.label} (${bits.join(", ")})`;
+}
+
+export function formatLeadRecommendation(usage, { now = Date.now() } = {}) {
+  const ranked = recommendLeadPools(usage, { now });
+  if (ranked.length === 0) return "";
+  return ranked.slice(0, 2).map(formatRecommendedEntry).join(" > ");
+}
+
 /**
  * `rubato auth usage`: one line per account saying how much is left, for a person or a lead
  * choosing a model. `collectUsage` reports used percent for the Usage page; this turns it around.
  */
-export function formatUsageText({ accounts }, { timeZone } = {}) {
+export function formatUsageText({ accounts }, { timeZone, now = Date.now() } = {}) {
   const laneName = (suffix) => (suffix === "" ? "main" : suffix.replace(/^-/, ""));
   const nameOf = (row) => {
     const label = row.providerLabel ?? row.provider;
@@ -565,17 +697,22 @@ export function formatUsageText({ accounts }, { timeZone } = {}) {
     .map(([label, total]) => `${label} weekly, all accounts: ${total.left}% left of ${total.accounts * 100}%`);
   const lanes = accounts.some((row) => row.modelSuffix && row.modelSuffix !== "")
     ? ["sub accounts serve the model ids ending in -sub (anthropic/claude-opus-5-5-sub)."] : [];
-  return [...lines, ...(totals.length || lanes.length ? ["", ...totals, ...lanes] : [])].join("\n");
+  const rec = formatLeadRecommendation({ accounts }, { now });
+  const recommendation = rec ? [`Recommended lead: ${rec}`] : [];
+  const footer = [...totals, ...lanes, ...recommendation];
+  return [...lines, ...(footer.length ? ["", ...footer] : [])].join("\n");
 }
 
 /**
  * Compact one-line quota summary across the three default worker providers (Anthropic main/sub,
- * Codex + reset passes, Antigravity Gemini/Neon) for companion heartbeats and session_create
- * results so the companion always sees live room without spending an extra shell turn.
+ * Codex + reset passes, Antigravity main Neon) with a pace-aware lead recommendation,
+ * returned with session_create results so the companion always sees live room without an extra turn.
  */
-export function formatUsageOneLine({ accounts = [] } = {}, { timeZone } = {}) {
-  const stamp = (iso) => (iso ? ` (${localStamp(iso, timeZone)})` : "");
+export function formatUsageOneLine({ accounts = [] } = {}, { timeZone, now = Date.now() } = {}) {
+  const stamp = (iso) => (iso ? ` (${shortDate(iso, timeZone)})` : "");
   const parts = [];
+  const rec = formatLeadRecommendation({ accounts }, { now });
+  if (rec) parts.push(`Recommend: ${rec}`);
 
   const anthropicRows = accounts.filter((row) => row.provider === "anthropic" && Array.isArray(row.usageLimits?.windows) && row.usageLimits.windows.length > 0);
   if (anthropicRows.length > 0) {
@@ -584,31 +721,32 @@ export function formatUsageOneLine({ accounts = [] } = {}, { timeZone } = {}) {
       const name = typeof row.modelSuffix === "string"
         ? (row.modelSuffix === "" ? "main" : row.modelSuffix.replace(/^-/, ""))
         : (row.account || "main");
-      return `${name} ${leftOf(weekly)}%${stamp(weekly.resetsAt)}`;
+      return name === "main"
+        ? `${leftOf(weekly)}%${stamp(weekly.resetsAt)}`
+        : `${name} ${leftOf(weekly)}%`;
     });
-    parts.push(`Anthropic ${lanes.join(" · ")}`);
+    parts.push(`Claude ${lanes.join(" · ")}`);
   }
 
   const codexRows = accounts.filter((row) => row.provider === "openai-codex" && Array.isArray(row.usageLimits?.windows) && row.usageLimits.windows.length > 0);
   for (const row of codexRows) {
     const weekly = row.usageLimits.windows.find((w) => w.kind === "weekly") ?? row.usageLimits.windows[0];
-    let piece = `Codex ${leftOf(weekly)}%${stamp(weekly.resetsAt)}`;
+    let piece = `Codex ${leftOf(weekly)}%`;
     if (Array.isArray(row.resetCredits) && row.resetCredits.length > 0) {
-      const firstExpiry = row.resetCredits[0]?.expiresAt ? ` (${localStamp(row.resetCredits[0].expiresAt, timeZone)})` : "";
-      piece += ` +${row.resetCredits.length} pass${row.resetCredits.length === 1 ? "" : "es"}${firstExpiry}`;
+      piece += ` +${row.resetCredits.length}p`;
     }
     parts.push(piece);
   }
 
-  const agyRows = accounts.filter((row) => row.provider === AGY_PROVIDER && Array.isArray(row.usageLimits?.windows) && row.usageLimits.windows.length > 0);
+  const agyRows = accounts.filter((row) => row.provider === AGY_PROVIDER && isMainAgy(row) && Array.isArray(row.usageLimits?.windows) && row.usageLimits.windows.length > 0);
   for (const row of agyRows) {
     const geminiWindows = row.usageLimits.windows.filter((w) => w.label?.startsWith("Gemini · "));
     const weekly = geminiWindows.find((w) => w.kind === "weekly");
     const session = geminiWindows.find((w) => w.kind === "session");
     const bits = [];
-    if (weekly) bits.push(`wk ${agyLeft(weekly)}${stamp(weekly.resetsAt)}`);
+    if (weekly) bits.push(`${agyLeft(weekly)}${stamp(weekly.resetsAt)}`);
     if (session) bits.push(`5h ${agyLeft(session)}`);
-    if (bits.length > 0) parts.push(`Neon ${row.accountLabel ? `${row.accountLabel} ` : ""}${bits.join(" · ")}`);
+    if (bits.length > 0) parts.push(`Neon ${bits.join(" · ")}`);
   }
 
   return parts.join(" | ");

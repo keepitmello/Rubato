@@ -7,8 +7,8 @@ export const DEFAULT_QUOTA_TIMEOUT_MS = 4000;
 
 /**
  * Cached one-line quota summary across Anthropic (main/sub), Codex (+ reset passes) and
- * Antigravity (Neon). Never throws: if live lookup fails or times out, returns the last cached
- * line up to `staleMs` old, otherwise an empty string.
+ * Antigravity main (Neon) for `session_create` results. Never throws: if live lookup fails or
+ * times out, returns the last cached line up to `staleMs` old, otherwise an empty string.
  */
 export function createQuotaReader({
   ttlMs = DEFAULT_QUOTA_TTL_MS,
@@ -31,8 +31,9 @@ export function createQuotaReader({
           timer.unref?.();
         }),
       ]);
-      const line = formatUsageOneLine(result, { timeZone });
-      if (line) cached = { line, at: now() };
+      const at = now();
+      const line = formatUsageOneLine(result, { timeZone, now: at });
+      if (line) cached = { line, at };
       return line || (cached && now() - cached.at <= staleMs ? cached.line : '');
     } catch {
       return cached && now() - cached.at <= staleMs ? cached.line : '';
