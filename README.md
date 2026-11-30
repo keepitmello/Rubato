@@ -138,6 +138,8 @@ Rubato의 리드·오너·검증자는 각자 독립된 세션이고, 서로에�
 
 **macOS**와 **Windows**에서 돈다. Node 24+와 bun 1.4+가 필요하다. Windows는 Git Bash에서
 설치하고, 링크를 만들 수 있게 개발자 모드를 켜 둔다 — 설치가 시작할 때 확인하고 알려 준다.
+폰 앱은 [Tailscale](https://tailscale.com/download) 로 데스크톱에 붙는다. 데스크톱과 폰에 깔고
+같은 계정으로 로그인해 두면 집 밖에서도 붙는다. 없으면 설치가 남은 일에 적어 둔다.
 
 ```bash
 git clone --branch rubato/base https://github.com/keepitmello/Rubato.git
@@ -193,7 +195,7 @@ msearch "<query>"     # 기억 검색
 |---|---|
 | 터미널 | Rubato CLI (`rubato`). 대화는 여기서 시작한다 |
 | 데스크톱 | macOS는 **Rubato.app**, Windows는 시작 메뉴의 **Rubato**. `rubato-gui`와 같은 것을 켠다 |
-| 아이폰 | **Rubato** 앱 (TestFlight). 데스크톱 설정 Connections 의 페어링 QR을 찍어 Tailscale 이나 같은 네트워크로 데스크톱에 바로 붙는다. T3 계정·T3 Connect 는 쓰지 않는다 |
+| 아이폰 | **Rubato** 앱 (TestFlight). 데스크톱 설정 Connections 의 페어링 QR을 찍으면 Tailscale 주소로 데스크톱에 바로 붙는다. T3 계정·T3 Connect 는 쓰지 않는다 |
 | 안드로이드 | `harness/t3-integration/mobile/build-android.sh --apk` 로 만든 APK (맥·Windows에서 빌드). 붙는 방식은 아이폰과 같고, 앱의 Add environment 에 주소와 코드를 넣어도 된다 |
 
 폰 앱의 화면·기능 변경은 `harness/t3-integration/mobile/update-mobile.sh` 로 보내면 앱을 켤 때 받는다.

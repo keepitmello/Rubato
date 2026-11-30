@@ -521,6 +521,14 @@ else
   add_manual "JDK $MSEARCH_JAVA: $(on_windows_else "winget install Microsoft.OpenJDK.$MSEARCH_JAVA" "brew install openjdk@$MSEARCH_JAVA")"
 fi
 say "검색 키(OPENAI_API_KEY)와 색인 상태는 msearch --doctor 로 본다"
+# 폰은 Tailscale 로 이 데스크톱에 붙는다. 집 밖에서도 되는 길이 기본이라 손으로 깔 것을 남은 일에 적는다.
+if command -v tailscale >/dev/null 2>&1 || [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ] \
+  || [ -x "/c/Program Files/Tailscale/tailscale.exe" ]; then
+  ok "Tailscale (폰 연결)"
+else
+  warn "Tailscale 이 없다 (폰이 어디서든 이 데스크톱에 붙는 길)"
+  add_manual "Tailscale: $(on_windows_else "winget install tailscale.tailscale" "brew install --cask tailscale") 뒤 로그인하고, 폰에도 깔아 같은 계정으로 로그인한다"
+fi
 
 fi   # ONLY_SHELL 의존성 스킵 끝
 

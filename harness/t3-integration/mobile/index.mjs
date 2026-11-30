@@ -13,6 +13,7 @@
 //   navbar-edits.mjs     the iPhone's tab bar, compose and Settings gear as before v0.1.11
 //   access-mode-edits.mjs  no access-mode control in the composer's thread settings
 //   agy-picker-edits.mjs   one thread-settings section per Antigravity login, its agents a choice
+//   tailscale-edits.mjs    Add environment: Tailscale on this phone too, and a link to it
 //
 // Two files must never edit one file at the same anchor: apply.mjs undoes an edit by
 // finding addition+anchor, and a second addition in between hides the first.
@@ -28,6 +29,7 @@ import { mobileNavbarEdits, mobileNavbarOverlays } from './navbar-edits.mjs';
 import { mobileAccessModeEdits, mobileAccessModeOverlays } from './access-mode-edits.mjs';
 import { mobilePerfEdits, mobilePerfOverlays } from './perf-edits.mjs';
 import { mobileAgyPickerEdits, mobileAgyPickerOverlays } from './agy-picker-edits.mjs';
+import { mobileTailscaleEdits, mobileTailscaleOverlays } from './tailscale-edits.mjs';
 
 const tables = [
   [shellEdits, shellOverlays],
@@ -42,6 +44,7 @@ const tables = [
   [mobileAccessModeEdits, mobileAccessModeOverlays],
   [mobilePerfEdits, mobilePerfOverlays],
   [mobileAgyPickerEdits, mobileAgyPickerOverlays],
+  [mobileTailscaleEdits, mobileTailscaleOverlays],
 ];
 
 export const mobileOverlays = tables.flatMap(([, overlays]) => overlays);
