@@ -28,6 +28,7 @@
 import { CommandId, MessageId, ModelSelection, OrchestrationMessageContext, ProjectId, ThreadId, type ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -76,6 +77,19 @@ export const projectTitleOf = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean
 /** A stored session with no messages yet: the engine's list counts them (pi-server session-metadata.mjs). */
 export const emptySession = (entry: Pick<PiSummary, "status" | "messageCount" | "companionLead">) =>
   entry.messageCount === 0 && entry.companionLead !== true && !engineRunning(entry);
+
+/**
+ * How long a new session may still lack the mark of a lead a companion opened. The engine reads it
+ * from the opening handoff (pi-server session-metadata.mjs), written just after the session file;
+ * a pass that lists the session in between would take it for an ordinary one. Seen 0.26 s after a
+ * Segno lead was created, it was given its folder's deleted project, settled as never to be shown,
+ * and stayed invisible until the server restarted (a folder with no project would have got a new one).
+ */
+export const LEAD_MARK_GRACE_MS = 10_000;
+
+/** A session too new to tell whether a companion opened it: the inventory decides on a later pass. */
+export const leadMarkPending = (entry: Pick<PiSummary, "createdAt" | "companionLead" | "companion">, now: number) =>
+  entry.companionLead !== true && entry.companion !== true && now - entry.createdAt < LEAD_MARK_GRACE_MS;
 
 const ROUTE_EFFORT_OPTION = "thought_level";
 type RouteSelection = { readonly model: string; readonly options: ReadonlyArray<{ readonly id: string; readonly value: string }> };
@@ -143,6 +157,8 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
     if (!entry.cwd || !isAbsoluteLocalPath(entry.cwd)) { settledSessions.add(entry.sessionId); return; }
     // Not settled: the session is imported once it has a message.
     if (emptySession(entry)) return;
+    // Not settled: where it goes depends on a mark that may still be on its way.
+    if (leadMarkPending(entry, yield* Clock.currentTimeMillis)) return;
     const bridge = rubatoBridgeFor(instance);
     if (!bridge || bridge.ownsSession(entry.sessionId)) return;
     if ((yield* threadOfPiSession(entry.sessionId)) !== null) { settledSessions.add(entry.sessionId); return; }
