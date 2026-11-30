@@ -379,6 +379,8 @@ export function readState(env = process.env) {
     ...(Number.isInteger(state?.inboxWake?.offset) && state.inboxWake.offset >= 0 ? { inboxWake: { offset: state.inboxWake.offset } } : {}),
     // The last docs report the control tower put under a tick (dream/docs.mjs docsReportLine), by run id.
     ...(typeof state?.docsReportSeen === 'string' && state.docsReportSeen ? { docsReportSeen: state.docsReportSeen } : {}),
+    // The picture (manage.mjs iconSourceKey) the control tower last asked a line icon for, asked once each.
+    ...(typeof state?.iconAskedFor === 'string' && state.iconAskedFor ? { iconAskedFor: state.iconAskedFor } : {}),
   };
 }
 
@@ -507,11 +509,25 @@ export function appDataDir(env = process.env) {
 export const pictureDir = (env = process.env) => appDataDir(env);
 export const PICTURE_TYPES = Object.freeze({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' });
 
-/** The picture set in the app, if any. */
+/** The picture set in the app, if any. The sidebar icon may also be an SVG line drawing (line-icon/). */
 export function pictureFile(env = process.env, slot = 'avatar') {
   const dir = pictureDir(env);
-  for (const ext of Object.values(PICTURE_TYPES)) {
+  for (const ext of slot === 'icon' ? ['svg', ...Object.values(PICTURE_TYPES)] : Object.values(PICTURE_TYPES)) {
     if (existsSync(path.join(dir, `${slot}.${ext}`))) return path.join(dir, `${slot}.${ext}`);
+  }
+  return null;
+}
+
+/**
+ * The picture a line icon is drawn from: one the person gave this companion (set in the app, or
+ * `art/avatar.*` in its home), never the shared stage art a companion falls back to.
+ */
+export function iconSourcePicture(env = process.env) {
+  const set = pictureFile(env);
+  if (set) return set;
+  const own = companionPaths(env).art;
+  for (const name of ['avatar.webp', 'avatar.png', 'avatar.jpg', 'avatar.jpeg']) {
+    if (existsSync(path.join(own, name))) return path.join(own, name);
   }
   return null;
 }

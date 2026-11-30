@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { mascotSvg } from "./mascotSvg";
 
 export function hasCompanionMascot(id: string | undefined): id is keyof typeof mascotSvg {
-  return id === "segno" || id === "roo";
+  return id === "segno";
 }
 
 const key = (id: string) => `rubato.companion.avatar-display.${id}`;

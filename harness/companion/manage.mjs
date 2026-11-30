@@ -15,8 +15,9 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CARD_KEYS, CARD_LIMIT, FACT_LIMIT, ONBOARDING_CORE, ONBOARDING_ITEMS, PICTURE_TYPES, PIECES, PIECE_LIMIT,
-  companionPaths, isGeminiModelSelection, memoryPiecePath, onboardingActive, personalPiecePath, pictureDir, pictureFile, readPieces, readProfile,
-  seedPromptPieces, writePiece, writeProfile, writeSettings } from './companion.mjs';
+  companionPaths, iconSourcePicture, isGeminiModelSelection, memoryPiecePath, onboardingActive, personalPiecePath, pictureDir, pictureFile,
+  readPieces, readProfile, seedPromptPieces, writePiece, writeProfile, writeSettings } from './companion.mjs';
+import { SvgRefused, sanitizeSvg } from './line-icon/line-icon.mjs';
 import { appHomesDir, companionEnv, newCompanionId, registerCompanion, retitleCompanion, validModelSelection } from './registry.mjs';
 
 export class ManageError extends Error {
@@ -196,18 +197,90 @@ function storePicture(bytes, env, slot = 'avatar') {
   writeFileSync(temporary, bytes, { mode: 0o600 });
   renameSync(temporary, file);
   for (const ext of Object.values(PICTURE_TYPES)) if (ext !== PICTURE_TYPES[mime]) rmSync(path.join(dir, `${slot}.${ext}`), { force: true });
+  if (slot === 'icon') clearIconSvg(env);
   return file;
 }
 
-/** Sets (or with null clears) the picture from an uploaded data URL. Only the picture folder is written. */
+// ---- the sidebar icon's SVG -------------------------------------------------------------------
+// An icon may be an SVG line drawing (line-icon/): one the person chose, or one Rubato drew from the
+// companion's picture. icon-auto.json marks the drawn one and the picture it was drawn from, so a new
+// picture redraws it, and an icon the person chose is never drawn over.
+
+const iconAutoFile = (env) => path.join(pictureDir(env), 'icon-auto.json');
+
+function clearIconSvg(env) {
+  rmSync(path.join(pictureDir(env), 'icon.svg'), { force: true });
+  rmSync(iconAutoFile(env), { force: true });
+}
+
+function storeIconSvg(text, env, { source } = {}) {
+  let svg;
+  try { svg = sanitizeSvg(text); }
+  catch (error) { if (error instanceof SvgRefused) throw new ManageError('invalid', error.message); throw error; }
+  const dir = pictureDir(env);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, 'icon.svg');
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, svg, { mode: 0o600 });
+  renameSync(temporary, file);
+  for (const ext of Object.values(PICTURE_TYPES)) rmSync(path.join(dir, `icon.${ext}`), { force: true });
+  if (source) writeFileSync(iconAutoFile(env), JSON.stringify({ source }) + '\n', { mode: 0o600 });
+  else rmSync(iconAutoFile(env), { force: true });
+  return file;
+}
+
+/** Which picture, as `<file>:<mtime>`, a line icon would be drawn from now; null when there is none. */
+export function iconSourceKey(env = process.env) {
+  const picture = iconSourcePicture(env);
+  return picture ? `${picture}:${Math.round(statSync(picture).mtimeMs)}` : null;
+}
+
+/**
+ * The sidebar icon now: `chosen` when the person set one (upload or an applied card), `drawn` with the
+ * picture key it came from when Rubato drew it, `none` otherwise.
+ */
+export function iconState(env = process.env) {
+  if (!pictureFile(env, 'icon')) return { kind: 'none' };
+  try { return { kind: 'drawn', source: JSON.parse(readFileSync(iconAutoFile(env), 'utf8')).source ?? null }; }
+  catch { return { kind: 'chosen' }; }
+}
+
+/**
+ * A line icon Rubato drew from `source` (iconSourceKey): stored at once while the icon is drawn or
+ * unset, so the default follows the picture; put in front of the person as a card when they chose
+ * their own. Gives `{ stored: file }` or `{ proposal }`.
+ */
+export function saveDrawnIcon(svgText, { env = process.env, source, now = Date.now } = {}) {
+  if (iconState(env).kind !== 'chosen') return { stored: storeIconSvg(svgText, env, { source: source ?? iconSourceKey(env) ?? 'unknown' }) };
+  const file = path.join(companionPaths(env).proposals, `drawn-icon-${randomUUID()}.svg`);
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, svgText, { mode: 0o600 });
+  try { return { proposal: propose({ target: 'icon', image: file, label: 'Sidebar icon' }, { env, now }) }; }
+  finally { rmSync(file, { force: true }); }
+}
+
+/**
+ * Sets (or with null clears) the picture from an uploaded data URL. Only the picture folder is written.
+ * The icon also takes an SVG (`data:image/svg+xml;base64,…` or `;utf8,…`), kept as the vector it is.
+ */
 export function setPicture(image, { env = process.env, slot = 'avatar' } = {}) {
   if (slot !== 'avatar' && slot !== 'icon') throw new ManageError('invalid', 'Unknown picture slot');
   if (image === null) {
     for (const ext of Object.values(PICTURE_TYPES)) rmSync(path.join(pictureDir(env), `${slot}.${ext}`), { force: true });
+    if (slot === 'icon') clearIconSvg(env);
     return null;
   }
+  const svg = slot === 'icon' && typeof image === 'string' && /^data:image\/svg\+xml((?:;(?!base64)[\w=.-]+)*)(;base64)?,([\s\S]*)$/.exec(image);
+  if (svg) {
+    let text;
+    try { text = svg[2] ? Buffer.from(svg[3], 'base64').toString('utf8') : decodeURIComponent(svg[3]); }
+    catch { throw new ManageError('invalid', 'The SVG data URL could not be read'); }
+    return storeIconSvg(text, env);
+  }
   const match = typeof image === 'string' && /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(image);
-  if (!match) throw new ManageError('invalid', 'image is a data URL of a JPEG, PNG or WebP picture, or null');
+  if (!match) throw new ManageError('invalid', slot === 'icon'
+    ? 'image is a data URL of an SVG, JPEG, PNG or WebP icon, or null'
+    : 'image is a data URL of a JPEG, PNG or WebP picture, or null');
   const bytes = Buffer.from(match[2], 'base64');
   if (bytes.length > PICTURE_LIMIT) throw new ManageError('too-large', `A picture holds at most ${PICTURE_LIMIT / 1024 / 1024} MB`, 413);
   return storePicture(bytes, env, slot);
@@ -258,7 +331,7 @@ export function proposalView(proposal, { env = process.env } = {}) {
   if (!image) return rest;
   try {
     const bytes = readFileSync(path.join(companionPaths(env).proposals, image));
-    return { ...rest, image: { url: `data:${sniffImage(bytes)};base64,${bytes.toString('base64')}` } };
+    return { ...rest, image: { url: `data:${image.endsWith('.svg') ? 'image/svg+xml' : sniffImage(bytes)};base64,${bytes.toString('base64')}` } };
   } catch { return { ...rest, image: null }; }
 }
 
@@ -290,10 +363,17 @@ export function propose(request, { env = process.env, defaultsDir, now = Date.no
     if (kind !== 'avatar' && kind !== 'icon') throw new ManageError('invalid', 'Image target must be avatar or icon');
     if (bytes.length > (kind === 'icon' ? PICTURE_LIMIT : DRAWN_PICTURE_LIMIT)) throw new ManageError('too-large', 'The picture is too large');
     const mime = sniffImage(bytes);
-    if (!mime) throw new ManageError('invalid', 'The picture must be a JPEG, PNG or WebP image');
-    const name = `${id}.${PICTURE_TYPES[mime]}`;
+    // An icon may be an SVG line drawing; it is checked now and stored as checked.
+    let svg;
+    if (!mime && kind === 'icon') {
+      try { svg = sanitizeSvg(bytes.toString('utf8')); }
+      catch (error) { if (error instanceof SvgRefused) throw new ManageError('invalid', error.message); throw error; }
+    }
+    if (!mime && svg === undefined) throw new ManageError('invalid', kind === 'icon'
+      ? 'The icon must be an SVG, JPEG, PNG or WebP image' : 'The picture must be a JPEG, PNG or WebP image');
+    const name = `${id}.${svg === undefined ? PICTURE_TYPES[mime] : 'svg'}`;
     mkdirSync(companionPaths(env).proposals, { recursive: true, mode: 0o700 });
-    writeFileSync(path.join(companionPaths(env).proposals, name), bytes, { mode: 0o600 });
+    writeFileSync(path.join(companionPaths(env).proposals, name), svg ?? bytes, { mode: 0o600 });
     proposal = { id, kind, createdAt: now(), status: 'open', label, image: name };
   } else {
     const { piece, before, after } = request;
@@ -324,7 +404,8 @@ export function applyProposal(id, { env = process.env, defaultsDir, now = Date.n
   if (proposal.status !== 'open') throw new ManageError('closed', `This proposal is ${proposal.status}`, 409);
   if (proposal.kind === 'avatar' || proposal.kind === 'icon') {
     const bytes = readFileSync(path.join(companionPaths(env).proposals, proposal.image));
-    storePicture(bytes, env, proposal.kind);
+    if (proposal.image.endsWith('.svg')) storeIconSvg(bytes.toString('utf8'), env);
+    else storePicture(bytes, env, proposal.kind);
   } else {
     const text = currentPieceText(proposal.piece, { env, defaultsDir });
     if (occurrences(text, proposal.before) !== 1) {

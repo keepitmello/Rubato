@@ -8,22 +8,21 @@ vi.mock("expo-sqlite/kv-store", () => ({
   },
 }));
 
-it("keeps separate choices for the built-in mascots and can return to the original picture", async () => {
+it("keeps the built-in companion's mascot choice and can return to the original picture", async () => {
   const { companionMascotEnabled, hasCompanionMascot, setCompanionMascot } = await import("./companionAvatarDisplay");
+  // Only Segno ships a mascot; a companion someone made has its own picture.
   expect(hasCompanionMascot("other")).toBe(false);
+  expect(hasCompanionMascot("roo")).toBe(false);
   expect(companionMascotEnabled("segno")).toBe(false);
-  expect(companionMascotEnabled("roo")).toBe(false);
   setCompanionMascot("segno", true);
   expect(companionMascotEnabled("segno")).toBe(true);
-  expect(companionMascotEnabled("roo")).toBe(false);
   setCompanionMascot("other", true);
+  expect(companionMascotEnabled("other")).toBe(false);
   expect(values.size).toBe(1);
 
   vi.resetModules();
   const reopened = await import("./companionAvatarDisplay");
   expect(reopened.companionMascotEnabled("segno")).toBe(true);
-  reopened.setCompanionMascot("roo", true);
   reopened.setCompanionMascot("segno", false);
   expect(reopened.companionMascotEnabled("segno")).toBe(false);
-  expect(reopened.companionMascotEnabled("roo")).toBe(true);
 });

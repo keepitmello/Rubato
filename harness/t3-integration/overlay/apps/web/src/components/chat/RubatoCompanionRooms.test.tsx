@@ -38,6 +38,7 @@ vi.mock("../../state/rubatoCompanion", async () => {
     ),
     selectCompanion: (id: string) => { fake.selectedId = id; },
     acceptCompanionStatus: vi.fn(),
+    useUiText: (text: string) => text,
     rubatoCompanion: {
       panel: async () => ({ leads: [], finished: [], held: [] }),
       art: async (_env: string, _state: string, id: string) => {
@@ -118,7 +119,8 @@ it("distinct sidebar icons open their own room; Roo stays art-free after visitin
   expect(segno).not.toBeNull();
   expect(roo).not.toBeNull();
   expect(segno.querySelector("[data-rubato-segno-icon]")).not.toBeNull();
-  expect(roo.querySelector("[data-rubato-roo-icon]")).not.toBeNull();
+  // Only Segno has an icon of its own in the product; another companion shows its initial until it has one.
+  expect(roo.textContent).toContain("R");
   expect(roo.querySelector("img")).toBeNull();
   await act(async () => { roo.click(); render(); });
   expect(fake.navigate).toHaveBeenLastCalledWith({
@@ -145,7 +147,7 @@ it("distinct sidebar icons open their own room; Roo stays art-free after visitin
     fake.avatars.roo,
     fake.avatars.segno,
   ]);
-  expect(roo.querySelector("[data-rubato-roo-icon]")).not.toBeNull();
+  expect(roo.textContent).toContain("R");
   expect(segno.querySelector("[data-rubato-segno-icon]")).not.toBeNull();
   expect(roo.querySelector("img")).toBeNull();
   expect(segno.querySelector("img")).toBeNull();
@@ -153,13 +155,16 @@ it("distinct sidebar icons open their own room; Roo stays art-free after visitin
   expect(mika.textContent).toContain("M");
   expect(mika.querySelector("img")).toBeNull();
   fake.icons.roo = "data:image/png;base64,ROO_ICON";
-  fake.icons.mika = "data:image/png;base64,MIKA_ICON";
+  // A drawn line icon is SVG, drawn inline so its lines take the text colour.
+  fake.icons.mika = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M2 2h20v20z" /></svg>')}`;
   await act(async () => { for (const listener of fake.avatarListeners) listener(); });
   expect(roo.querySelector("img")?.getAttribute("src")).toBe(fake.icons.roo);
-  expect(mika.querySelector("img")?.getAttribute("src")).toBe(fake.icons.mika);
+  expect(mika.querySelector("img")).toBeNull();
+  expect(mika.querySelector("[data-rubato-companion-svg] svg path")?.getAttribute("d")).toBe("M2 2h20v20z");
   expect(host.querySelector("[data-testid=profile-faces] img")?.getAttribute("src")).toBe(fake.avatars.roo);
   delete fake.icons.roo;
   await act(async () => { for (const listener of fake.avatarListeners) listener(); });
-  expect(roo.querySelector("[data-rubato-roo-icon]")).not.toBeNull();
+  expect(roo.querySelector("img")).toBeNull();
+  expect(roo.textContent).toContain("R");
   expect(host.querySelectorAll("[data-rubato-segno-art], aside img")).toHaveLength(0);
 });

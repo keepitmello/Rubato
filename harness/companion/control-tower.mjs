@@ -69,7 +69,8 @@ import { expandHome, scheduleNudges } from './schedule.mjs';
 import { INBOX_WAKE_STALE_MS, INBOX_WAKE_WINDOW_MS, inboxWakePath, readInboxWakes } from './inbox.mjs';
 import { docsReportLine } from './dream/docs.mjs';
 import { companionDefaultsDir } from '../rubato-pi/src/system-prompt.mjs';
-import { usesProductTexts } from './registry.mjs';
+import { DEFAULT_COMPANION_ID, usesProductTexts } from './registry.mjs';
+import { iconSourceKey, iconState } from './manage.mjs';
 
 const LIVE = new Set(['starting', 'running', 'waiting', 'idle']);
 const BUSY = new Set(['starting', 'running', 'waiting']);
@@ -403,6 +404,27 @@ export function requestedReviewText(defaultsDir) {
     'take, with the reason. Change your files only after the user says which changes to take.';
 }
 
+/**
+ * Whether the companion should draw its sidebar line icon now, recording the ask: it has a picture of
+ * its own, and its icon is unset or was drawn from another picture. An icon the person chose is never
+ * redrawn, and Segno keeps the icon Rubato ships whatever its picture (it draws one only when asked).
+ * Each picture is asked for once, so a draw that fails (no ChatGPT login) does not come back every
+ * tick; the person asks again from Settings.
+ */
+export function askLineIcon(env = process.env) {
+  if ((env.RUBATO_COMPANION_ID || DEFAULT_COMPANION_ID) === DEFAULT_COMPANION_ID) return false;
+  const source = iconSourceKey(env);
+  if (!source || readState(env).iconAskedFor === source) return false;
+  const icon = iconState(env);
+  if (icon.kind === 'chosen' || (icon.kind === 'drawn' && icon.source === source)) return false;
+  writeState({ iconAskedFor: source }, env);
+  return true;
+}
+
+/** The wake that has a companion draw its sidebar icon from the picture it has now. */
+export const LINE_ICON_TEXT = 'Your picture is new, so your sidebar icon is drawn again from it: call companion_settings with ' +
+  'action "icon" now. It is quiet housekeeping; tell the user only if it fails.';
+
 /** The context the companion carries before sleep is worth it. */
 export const SLEEP_CONTEXT_TOKENS = 400_000;
 /** How often the control tower asks the engine how long the companion's context is. */
@@ -616,6 +638,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       return;
     }
     if (await personaReviewDue(sessionId)) return;
+    if (await lineIconDue(sessionId)) return;
     const greeted = readState(env).greeted;
     const slot = settings.greetings.enabled ? scheduledGreeting(at, greeted) : undefined;
     if (slot) {
@@ -784,6 +807,12 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     await notify(sessionId, changedDefaultsText(pending), 'persona-review');
     for (const change of pending) moveBaseToDefault(change.id, { defaultsDir, env });
     reviewChecked = true;
+    return true;
+  }
+
+  async function lineIconDue(sessionId) {
+    if (!askLineIcon(env)) return false;
+    await notify(sessionId, LINE_ICON_TEXT, 'line-icon');
     return true;
   }
 

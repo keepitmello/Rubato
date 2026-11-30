@@ -10,6 +10,11 @@
 // (harness/companion/messenger): what is addressed to the person goes out at once and answers with
 // its message ids, and anything addressed to another chat waits there until the person approves
 // it. The rule is in the code, not in a prompt: this file has no path to Telegram.
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
+import { generateCodexImage, IMAGE_MODELS, resolveCodexImageModel } from "../media-tools/src/imagegen/codex.js";
+
 export const TELEGRAM_SEND_TOOL = "telegram_send";
 export const TELEGRAM_REACT_TOOL = "telegram_react";
 export const TELEGRAM_EDIT_TOOL = "telegram_edit";
@@ -17,6 +22,33 @@ export const TELEGRAM_EDIT_TOOL = "telegram_edit";
 export const TELEGRAM_TOOL_NAMES = Object.freeze([TELEGRAM_REACT_TOOL, TELEGRAM_EDIT_TOOL]);
 /** Segno's settings by talking (harness/companion/settings.mjs, skill companion-settings). */
 export const COMPANION_SETTINGS_TOOL = "companion_settings";
+
+const IMAGE_MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
+
+/**
+ * action "icon": the companion's sidebar line icon from its picture (harness/companion/line-icon). The
+ * engine says what to draw from, the image model draws on this session's ChatGPT login (the one thing
+ * the engine cannot reach), and the engine traces and keeps the result.
+ */
+export async function drawLineIcon({ sessionLink, sessionId, registry, signal, generate = generateCodexImage }) {
+  const plan = await sessionLink.companionSettings({ sessionId, action: "icon" });
+  if (!plan?.picture) return plan;
+  const resolved = resolveCodexImageModel(registry);
+  if (!resolved.ok) return { error: "no-image-login", message: resolved.reason };
+  const images = await Promise.all(plan.images.map(async (file) => ({
+    data: (await readFile(file)).toString("base64"), mimeType: IMAGE_MIME[extname(file).toLowerCase()] ?? "image/png" })));
+  const drawn = await generate({ registry, model: resolved.model, imageModel: IMAGE_MODELS.edit, prompt: plan.prompt, images,
+    size: plan.size, quality: plan.quality, signal });
+  if (!drawn.ok) return { error: drawn.reason, message: drawn.message };
+  const dir = await mkdtemp(join(tmpdir(), "rubato-line-icon-"));
+  try {
+    const strip = join(dir, "strip.png");
+    await writeFile(strip, Buffer.from(drawn.data, "base64"));
+    return await sessionLink.companionSettings({ sessionId, action: "icon", icon: { strip, accent: plan.accent, source: plan.source } });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
 function text(value) {
   return { type: "text", text: value };
@@ -107,7 +139,7 @@ function registerSettingsTool(pi, sessionLink, telegram) {
   pi.registerTool({
     name: COMPANION_SETTINGS_TOOL,
     label: "Companion settings",
-    searchKeywords: ["settings", "setting", "heartbeat", "greeting", "schedule", "prompt", "proposal", "summary", "onboarding", "picture",
+    searchKeywords: ["settings", "setting", "heartbeat", "greeting", "schedule", "prompt", "proposal", "summary", "onboarding", "picture", "icon",
       ...(telegram ? ["voice", "telegram", "pair"] : []),
       "설정", "하트비트", "인사", "일정", "고치기", "프사", "첫 만남", ...(telegram ? ["목소리"] : [])],
     description:
@@ -117,6 +149,7 @@ function registerSettingsTool(pi, sessionLink, telegram) {
       "(or one prompt piece's text with piece=<id>); action \"change\" applies a settings patch, checked by the same rules as the Settings page. " +
       "action \"propose\" puts a rewrite of part of one of your prompt pieces (or a picture you drew for yourself) in front of the user as a card; " +
       "it is saved only when they press Apply. action \"summary\" writes your two profile cards. action \"onboarding\" records your first meeting. " +
+      "action \"icon\" draws your sidebar icon from your picture as a line drawing; it takes no other field. " +
       "Only the user can change a setting or settle the first meeting: a change from a turn opened by anyone or anything else is refused." +
       (telegram ? " The bot token and the Fish Audio key are set here too (botToken, fishKey)." : ""),
     parameters: {
@@ -124,7 +157,7 @@ function registerSettingsTool(pi, sessionLink, telegram) {
       additionalProperties: false,
       required: ["action"],
       properties: {
-        action: { type: "string", enum: ["show", "change", "propose", "summary", "onboarding"] },
+        action: { type: "string", enum: ["show", "change", "propose", "summary", "onboarding", "icon"] },
         piece: { type: "string", description: "With show: the id of one prompt piece whose text to read." },
         change: {
           type: "object",
@@ -137,7 +170,7 @@ function registerSettingsTool(pi, sessionLink, telegram) {
           type: "object",
           description: "With propose: { piece, label, before, after } where before is an exact excerpt of the piece now (found once) " +
             "and after its rewrite; or { image: <absolute path of a picture you made>, label } for your profile picture. " +
-            "For a sidebar icon use { target: 'icon', image: <absolute path of the rendered icon PNG>, label }. " +
+            "A sidebar icon comes from action \"icon\"; an icon you made yourself is { target: 'icon', image: <absolute path of the SVG or PNG>, label }. " +
             "label is a short title in the user's language, e.g. \"말투\".",
         },
         summary: {
@@ -150,8 +183,12 @@ function registerSettingsTool(pi, sessionLink, telegram) {
         },
       },
     },
-    async execute(_id, params, _signal, _onUpdate, ctx) {
+    async execute(_id, params, signal, _onUpdate, ctx) {
       const sessionId = ctx?.sessionManager?.getSessionId?.();
+      if (params.action === "icon") {
+        const drawn = await drawLineIcon({ sessionLink, sessionId, registry: ctx?.modelRegistry, signal });
+        return { content: [text(JSON.stringify(drawn, null, 2))], details: drawn };
+      }
       const answer = await sessionLink.companionSettings({ sessionId, action: params.action, piece: params.piece, change: params.change,
         proposal: params.proposal, summary: params.summary, onboarding: params.onboarding });
       return { content: [text(JSON.stringify(answer, null, 2))], details: answer };

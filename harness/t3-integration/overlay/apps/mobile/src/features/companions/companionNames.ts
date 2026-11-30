@@ -1,4 +1,4 @@
-// What this phone calls each companion: Korean by default (루, 세뇨), or the person's own name for
+// What this phone calls each companion: the Mac's name, Segno's in Korean (세뇨), or the person's own name for
 // it from Settings › Companions (user 3efe742c). Only the phone changes; the Mac and the desktop
 // keep their names. The renames live in the native module's app-group store
 // (modules/rubato-call ios/CompanionIdentity.swift), where the system call screen and the
@@ -7,8 +7,8 @@ import { useSyncExternalStore } from "react";
 
 import { RubatoCall } from "../../../modules/rubato-call";
 
-/** Korean names until the person picks their own; keep in step with CompanionIdentity.defaultNames. */
-export const DEFAULT_COMPANION_NAMES: Readonly<Record<string, string>> = { roo: "루", segno: "세뇨" };
+/** The built-in companion's Korean name until the person picks their own (CompanionIdentity.defaultNames). */
+export const DEFAULT_COMPANION_NAMES: Readonly<Record<string, string>> = { segno: "세뇨" };
 
 let renames: Readonly<Record<string, string>> = readRenames();
 const listeners = new Set<() => void>();

@@ -1,7 +1,9 @@
 // Segno on the rail and in Settings: the tilted head with the fox ears, drawn on lucide's 24px grid
 // so it sits among lucide icons (art: segno-rail-1-tilted-main.svg).
-import { RubatoRooIcon } from "./RubatoRooIcon";
+import { useMemo } from "react";
+
 import { useCompanionIcon } from "../../state/rubatoCompanion";
+import { companionSvgMarkup } from "./companionSvgIcon";
 
 export function RubatoCompanionRailIcon({ companion, preview }: {
   companion: { id: string; title: string; nameless?: boolean };
@@ -9,8 +11,14 @@ export function RubatoCompanionRailIcon({ companion, preview }: {
 }) {
   const icon = useCompanionIcon(companion.id);
   const url = preview ?? icon;
+  // An SVG icon (the line drawing from the companion's picture, line-icon) is drawn inline so its lines
+  // take the text colour; a raster icon is a picture.
+  const markup = useMemo(() => (url ? companionSvgMarkup(url) : null), [url]);
+  if (markup) {
+    return <span aria-hidden="true" data-rubato-companion-svg="" className="size-6 shrink-0 [&>svg]:size-6"
+      dangerouslySetInnerHTML={{ __html: markup }} />;
+  }
   if (url) return <img src={url} alt="" draggable={false} className="size-6 shrink-0 object-contain" />;
-  if (companion.id === "roo") return <RubatoRooIcon className="size-6" />;
   if (companion.id === "segno") return <RubatoSegnoIcon className="size-6" />;
   return (
     <span aria-hidden="true" translate="no" className="flex size-6 items-center justify-center rounded-full border border-border bg-muted font-medium text-xs">
