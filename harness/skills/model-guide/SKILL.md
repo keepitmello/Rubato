@@ -15,14 +15,14 @@ Check quota first, then pick the tier.
 
 **1. Spread by quota.** Run `rubato auth usage` (or read the latest `QUOTA` / `Quota:` line in context). One session goes to the primary provider—**Claude** or **Google (Neon)**—with more headroom before its reset; several sessions split across both by headroom, so neither drains while the other resets unused. Any account with a window at `0%` is out until reset; an unreadable account is not proof of room. For Claude, spend the main account before `-sub` (`anthropic/claude-opus-5-5-sub`), since `-sub` is shared with family and should keep headroom rather than draining to zero.
 
-**2. Pick the tier.**
+**2. Pick the tier and effort.**
 
 | Tier | When to use | Claude | Google (Neon) |
 |---|---|---|---|
-| **Primary** | Design, architecture, planning, implementation, ownership, independent verification | Opus 5.5 | Neon |
-| **Light** | Bounded read-only checks, drafts, trivial subagents | Sonnet 5.5 | Neon |
+| **Primary** | Design, architecture, planning, implementation, ownership, independent verification | Opus 5.5 (`high`) | Neon (`medium`) |
+| **Light** | Bounded read-only checks, drafts, trivial subagents | Sonnet 5.5 (`high`) | Neon (`low`) |
 
-- **Opus 5.5 and Neon** are the primary pool for both workers and reviewers. Omit `effort` by default so each model's configured default applies; pass an explicit override only when the user asks for it or the task clearly calls for it.
+- **Opus 5.5 and Neon** are the primary pool for both workers and reviewers. Use the table's effort by default; override it only when the user asks or the task clearly calls for it.
 - **Codex (Astra 6 / Sol)** is **not** a worker. Astra 6 (`openai-codex/gpt-6-astra`) reviews only when the user asks for it or both primary pools are short.
 - **Fable** requires explicit user approval naming the outcome, model and effort before assignment (an approved intent/roster proposal covers its stated scope and retries on that outcome; a new outcome or higher effort needs fresh approval).
 - **Grok**: only when the user names it.
