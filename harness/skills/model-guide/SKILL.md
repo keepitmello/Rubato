@@ -11,9 +11,9 @@ Explicit user choices always win: the user's lead model, named models, allowed p
 
 ## Default allocation
 
-Check quota first, then pick the tier. Spread work across the primary pools so neither drains while the other resets unused.
+Check quota first, then pick the tier.
 
-**1. Spread by quota.** Run `rubato auth usage` (or read the latest `QUOTA` / `Quota:` line already in context) and weigh the primary providers—**Claude** and **Google (Neon)**—by headroom relative to each window's reset. A single session goes to the one with more room. When an assignment needs several sessions (owners, verifier, subagents), split them across both in rough proportion to their room. Any account with a window at `0%` is out until reset; an unreadable account is not proof of room. For Claude, spend the main account before `-sub` (`anthropic/claude-opus-5-5-sub`), since `-sub` is shared with family and should keep headroom rather than draining to zero.
+**1. Spread by quota.** Run `rubato auth usage` (or read the latest `QUOTA` / `Quota:` line in context). One session goes to the primary provider—**Claude** or **Google (Neon)**—with more headroom before its reset; several sessions split across both by headroom, so neither drains while the other resets unused. Any account with a window at `0%` is out until reset; an unreadable account is not proof of room. For Claude, spend the main account before `-sub` (`anthropic/claude-opus-5-5-sub`), since `-sub` is shared with family and should keep headroom rather than draining to zero.
 
 **2. Pick the tier and effort.**
 
@@ -39,15 +39,15 @@ If the chosen route is unavailable or out of quota, pick another approved route 
   - `sub`: `agy/sub/gemini-4-neon`
   - `sub2`: `agy/sub2/gemini-4-neon`
   - Legacy `rubato-agy-profile/<instanceId>/...` and `rubato-agy-cli/<instanceId>/...` forms remain accepted.
-- **Single `Agent` subagent**: `agy/gemini-4-neon`. Local `agy` runs one `Agent` call at a time; never use it in parallel fan-outs or automated loops. If the call reports a reached quota, it landed on an exhausted account: start the same work as a `session_create` conversation on `agy/main/gemini-4-neon`.
-- **Teams refuse `agy` members.** A Neon owner or verifier for a team's work runs as its own `session_create` conversation beside the team, with the same brief. Team members have no `session_send`, so the brief names a shared file where it and the team agree interfaces, and the lead relays only what must wake someone.
+- **Single `Agent` subagent**: `agy/gemini-4-neon`. Local `agy` runs one `Agent` call at a time; never use it in parallel fan-outs or automated loops. A reached-quota error means it hit an exhausted account; run the work as an `agy/main` conversation instead.
+- **Teams refuse `agy` members.** Run a Neon owner or verifier as a `session_create` conversation beside the team. Team members cannot message it, so name a shared file for their interfaces.
 
 The `Agent` catalog lists signed-in models for `Agent`, not `session_create`; Antigravity conversation routes are separate from that catalog.
 
 ## Advice and independent verification
 
 - **Advice** is a bounded question whose answer can change the owner's next action; any approved model can answer while the owner keeps the outcome.
-- **Independent verification** uses a fresh session reading the authoritative artifacts and acceptance criteria, never the builder's own session. Its model follows the same quota spread, not a fixed provider: a fresh Opus or Neon session. A family different from the builder's is a plus when quota allows, not a requirement. Say in the report whether the review was cross-family.
+- **Independent verification** uses a fresh session reading the authoritative artifacts and acceptance criteria, never the builder's own session. Pick its model by the same quota spread, not a fixed provider; report whether it was cross-family.
 
 ## Updating this guide
 
