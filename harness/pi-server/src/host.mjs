@@ -7,6 +7,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { createUnixServer } from '@earendil-works/pi-server/unix';
 import { Server } from '@earendil-works/pi-server';
 import { Directory, Management, Control, COMMANDS, INPUT_COMMANDS, UI_METHODS, PiCommandRejected, json,
+  AUTO_COMPACT_GET_REQUEST, AUTO_COMPACT_PENDING_WORK_REQUEST, AUTO_COMPACT_SET_REQUEST,
   AWAITED_WAKES_REQUEST, PENDING_WORK_REQUEST, TERMINAL_PENDING_WORK_REQUEST } from './contracts.mjs';
 
 export { AWAITED_WAKES_REQUEST, PENDING_WORK_REQUEST, TERMINAL_PENDING_WORK_REQUEST };
@@ -71,6 +72,10 @@ export function workerRequest(command) {
   if (command.type === 'task_cancel')
     return { type: 'extension_request', name: 'rubato.task.cancel',
       data: { task_id: command.taskId, ...(command.reason ? { reason: command.reason } : {}) } };
+  if (command.type === 'get_session_auto_compact')
+    return { type: 'extension_request', name: AUTO_COMPACT_GET_REQUEST };
+  if (command.type === 'set_session_auto_compact')
+    return { type: 'extension_request', name: AUTO_COMPACT_SET_REQUEST, data: { enabled: Boolean(command.enabled) } };
   return json(command);
 }
 function endpoint(entries) {
@@ -204,14 +209,15 @@ class RuntimeHandle {
    * next idle check then unloads the runtime.
    */
   async pendingWork() {
-    const [tasks, terminal, warming] = await Promise.all([
+    const [tasks, terminal, warming, autoCompact] = await Promise.all([
       this.worker.request({ type: 'extension_request', name: PENDING_WORK_REQUEST }).catch(() => undefined),
       this.worker.request({ type: 'extension_request', name: TERMINAL_PENDING_WORK_REQUEST }).catch(() => undefined),
       this.worker.request({ type: 'get_cache_warming' }).catch(() => undefined),
+      this.worker.request({ type: 'extension_request', name: AUTO_COMPACT_PENDING_WORK_REQUEST }).catch(() => undefined),
     ]);
     const count = (value) => { const number = Number(value); return Number.isFinite(number) && number > 0 ? number : 0; };
     const warmingDue = ['scheduled', 'refreshing'].includes(warming?.status?.state) ? 1 : 0;
-    return count(tasks?.active) + count(terminal?.active) + warmingDue;
+    return count(tasks?.active) + count(terminal?.active) + warmingDue + count(autoCompact?.active);
   }
   async command(command) {
     if (!command || !COMMANDS.has(command.type)) throw invalid('Unsupported command for an attached session');

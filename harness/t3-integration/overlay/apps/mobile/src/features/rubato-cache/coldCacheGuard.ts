@@ -1,0 +1,229 @@
+// Mobile prompt-cache guard: when resuming a thread whose prompt cache has gone cold,
+// ask before sending and show the current context size so an accidental tap does not
+// rebuild the whole prompt cache unexpectedly.
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+
+import * as Dialog from "../../components/ui/Dialog";
+import { phoneLocale } from "../companions/copy";
+import { awaitPrepared, rubatoFetch } from "../companions/rubatoHttp";
+import {
+  answerColdCacheBeforeSend,
+  answerPrefetchColdCache,
+  type ColdCacheBeforeSendInput,
+} from "./beforeSend";
+
+export interface RubatoCacheSnapshot {
+  readonly state: "warm" | "cold" | "unknown";
+  readonly sessionId?: string;
+  readonly hitPercent?: number;
+  readonly expiresAt?: number;
+  readonly autoCompact?: {
+    readonly enabled: boolean;
+  };
+}
+
+interface CachedEntry {
+  readonly cache: RubatoCacheSnapshot | null;
+  readonly fetchedAt: number;
+}
+
+const FRESH_MS = 10_000;
+const SEND_FETCH_TIMEOUT_MS = 1_500;
+const PREFETCH_TIMEOUT_MS = 4_000;
+
+const cacheByThreadKey = new Map<string, CachedEntry>();
+const inFlightByThreadKey = new Map<string, Promise<RubatoCacheSnapshot | null>>();
+let confirming = false;
+
+function threadCacheKey(environmentId: EnvironmentId, threadId: ThreadId): string {
+  return `${environmentId}:${threadId}`;
+}
+
+export function rubatoCacheIsCold(cache: RubatoCacheSnapshot | null | undefined, now: number): boolean {
+  if (!cache) return false;
+  if (cache.state === "cold") return true;
+  return cache.state === "warm" && typeof cache.expiresAt === "number" && cache.expiresAt <= now;
+}
+
+export function formatContextTokens(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "0";
+  if (value < 1_000) return `${Math.round(value)}`;
+  if (value < 10_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  if (value < 999_500) return `${Math.round(value / 1_000)}k`;
+  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+}
+
+function formatPercentage(value: number | null): string | null {
+  if (value === null || !Number.isFinite(value)) return null;
+  if (value < 10) return `${value.toFixed(1).replace(/\.0$/, "")}`;
+  return `${Math.round(value)}`;
+}
+
+export function formatColdCachePrompt(
+  contextWindow: ContextWindowSnapshot | null | undefined,
+  korean: boolean,
+): {
+  readonly title: string;
+  readonly message: string;
+  readonly cancelText: string;
+  readonly confirmText: string;
+} {
+  const usedTokens = contextWindow?.usedTokens ?? null;
+  const hasTokens = usedTokens !== null && Number.isFinite(usedTokens) && usedTokens > 0;
+  const tokens = hasTokens ? formatContextTokens(usedTokens) : null;
+  const percent = hasTokens ? formatPercentage(contextWindow?.usedPercentage ?? null) : null;
+
+  if (korean) {
+    const message =
+      tokens !== null && percent !== null
+        ? `컨텍스트가 ${tokens}(${percent}%)인데 캐시가 식어 있습니다. 보낼까요?`
+        : tokens !== null
+          ? `컨텍스트가 ${tokens}인데 캐시가 식어 있습니다. 보낼까요?`
+          : "이 세션의 캐시가 식어 있습니다. 보낼까요?";
+    return {
+      title: "캐시가 식어 있습니다",
+      message,
+      cancelText: "취소",
+      confirmText: "보내기",
+    };
+  }
+
+  const message =
+    tokens !== null && percent !== null
+      ? `This session has ${tokens} of context (${percent}%) and its prompt cache is cold. Send anyway?`
+      : tokens !== null
+        ? `This session has ${tokens} of context and its prompt cache is cold. Send anyway?`
+        : "This session's prompt cache is cold. Send anyway?";
+  return {
+    title: "Prompt cache is cold",
+    message,
+    cancelText: "Cancel",
+    confirmText: "Send",
+  };
+}
+
+async function fetchThreadCache(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  timeoutMs: number,
+): Promise<RubatoCacheSnapshot | null> {
+  const key = threadCacheKey(environmentId, threadId);
+  const existing = inFlightByThreadKey.get(key);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<RubatoCacheSnapshot | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const prepared = await awaitPrepared(environmentId, timeoutMs, controller.signal);
+      if (!prepared) return null;
+      const url = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/rubato/session-state?threadId=${encodeURIComponent(threadId)}`;
+      const response = await rubatoFetch(prepared, url, { method: "GET", signal: controller.signal });
+      if (!response.ok) return null;
+      const body = (await response.json().catch(() => null)) as { cache?: RubatoCacheSnapshot | null } | null;
+      const cache = body?.cache && typeof body.cache === "object" ? body.cache : null;
+      cacheByThreadKey.set(key, { cache, fetchedAt: Date.now() });
+      return cache;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      inFlightByThreadKey.delete(key);
+    }
+  })();
+
+  inFlightByThreadKey.set(key, promise);
+  return promise;
+}
+
+export function prefetchThreadCache(environmentId: EnvironmentId, threadId: ThreadId): void {
+  void fetchThreadCache(environmentId, threadId, PREFETCH_TIMEOUT_MS);
+}
+
+export async function readMobileThreadCache(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): Promise<RubatoCacheSnapshot | null> {
+  return fetchThreadCache(environmentId, threadId, PREFETCH_TIMEOUT_MS);
+}
+
+export async function setMobileSessionAutoCompact(
+  environmentId: EnvironmentId,
+  sessionId: string,
+  enabled: boolean,
+): Promise<{ readonly enabled: boolean }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PREFETCH_TIMEOUT_MS);
+  try {
+    const prepared = await awaitPrepared(environmentId, PREFETCH_TIMEOUT_MS, controller.signal);
+    if (!prepared) throw new Error("Mac unavailable");
+    const url = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/rubato/auto-compact`;
+    const response = await rubatoFetch(prepared, url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionId, enabled }),
+      signal: controller.signal,
+    });
+    const body = (await response.json().catch(() => null)) as
+      | { autoCompact?: { readonly enabled: boolean }; error?: { message?: string } }
+      | null;
+    if (!response.ok || !body?.autoCompact) {
+      throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
+    }
+    return body.autoCompact;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function clearColdCacheGuardStateForTests(): void {
+  cacheByThreadKey.clear();
+  inFlightByThreadKey.clear();
+  confirming = false;
+}
+
+export async function confirmColdCacheBeforeSend(
+  input: ColdCacheBeforeSendInput,
+  options?: { readonly now?: number },
+): Promise<boolean> {
+  const now = options?.now ?? Date.now();
+  const key = threadCacheKey(input.environmentId, input.threadId);
+  const cached = cacheByThreadKey.get(key);
+  let cache: RubatoCacheSnapshot | null;
+  if (cached && now - cached.fetchedAt <= FRESH_MS) {
+    cache = cached.cache;
+  } else {
+    const fetched = await fetchThreadCache(input.environmentId, input.threadId, SEND_FETCH_TIMEOUT_MS);
+    cache = fetched ?? cached?.cache ?? null;
+  }
+
+  if (!rubatoCacheIsCold(cache, options?.now ?? Date.now())) {
+    return true;
+  }
+  if (confirming) return false;
+
+  confirming = true;
+  const prompt = formatColdCachePrompt(input.contextWindow, phoneLocale().startsWith("ko"));
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (confirmed: boolean) => {
+      if (settled) return;
+      settled = true;
+      confirming = false;
+      if (confirmed) cacheByThreadKey.delete(key);
+      resolve(confirmed);
+    };
+    Dialog.confirm({
+      title: prompt.title,
+      message: prompt.message,
+      cancelText: prompt.cancelText,
+      confirmText: prompt.confirmText,
+      onCancel: () => finish(false),
+      onConfirm: () => finish(true),
+    });
+  });
+}
+
+answerColdCacheBeforeSend(confirmColdCacheBeforeSend);
+answerPrefetchColdCache(prefetchThreadCache);

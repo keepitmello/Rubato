@@ -6,6 +6,79 @@ import { readPreparedConnection } from "./session";
 
 /** The route Rubato adds to the T3 server for the context ring's warmer switch. */
 const CACHE_WARMING_ROUTE = "/rubato/cache-warming";
+const AUTO_COMPACT_ROUTE = "/rubato/auto-compact";
+
+export interface RubatoAutoCompactSettings {
+  readonly nudgePercent: number;
+  readonly preExpiryMinTokens: number;
+}
+
+export async function setSessionAutoCompact(
+  environmentId: EnvironmentId,
+  sessionId: string,
+  enabled: boolean,
+): Promise<{ readonly enabled: boolean }> {
+  const prepared = readPreparedConnection(environmentId);
+  if (!prepared) throw new Error("This Mac is not connected.");
+  const access = await rubatoHttpAccess(prepared);
+  if (!access) throw new Error("Auto-compact is not available on this connection.");
+  const response = await fetch(`${access.baseUrl}${AUTO_COMPACT_ROUTE}`, {
+    method: "POST",
+    credentials: access.credentials,
+    headers: { ...access.headers, "content-type": "application/json" },
+    body: JSON.stringify({ sessionId, enabled }),
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | { autoCompact?: { readonly enabled: boolean }; error?: { message?: string } }
+    | null;
+  if (!response.ok || !payload?.autoCompact) {
+    throw new Error(payload?.error?.message ?? `HTTP ${response.status}`);
+  }
+  return payload.autoCompact;
+}
+
+export async function getAutoCompactSettings(
+  environmentId: EnvironmentId,
+): Promise<RubatoAutoCompactSettings> {
+  const prepared = readPreparedConnection(environmentId);
+  if (!prepared) throw new Error("This Mac is not connected.");
+  const access = await rubatoHttpAccess(prepared);
+  if (!access) throw new Error("Auto-compact settings are not available on this connection.");
+  const response = await fetch(`${access.baseUrl}${AUTO_COMPACT_ROUTE}`, {
+    credentials: access.credentials,
+    headers: access.headers,
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | { settings?: RubatoAutoCompactSettings; error?: { message?: string } }
+    | null;
+  if (!response.ok || !payload?.settings) {
+    throw new Error(payload?.error?.message ?? `HTTP ${response.status}`);
+  }
+  return payload.settings;
+}
+
+export async function setAutoCompactSettings(
+  environmentId: EnvironmentId,
+  change: Partial<RubatoAutoCompactSettings>,
+): Promise<RubatoAutoCompactSettings> {
+  const prepared = readPreparedConnection(environmentId);
+  if (!prepared) throw new Error("This Mac is not connected.");
+  const access = await rubatoHttpAccess(prepared);
+  if (!access) throw new Error("Auto-compact settings are not available on this connection.");
+  const response = await fetch(`${access.baseUrl}${AUTO_COMPACT_ROUTE}`, {
+    method: "POST",
+    credentials: access.credentials,
+    headers: { ...access.headers, "content-type": "application/json" },
+    body: JSON.stringify(change),
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | { settings?: RubatoAutoCompactSettings; error?: { message?: string } }
+    | null;
+  if (!response.ok || !payload?.settings) {
+    throw new Error(payload?.error?.message ?? `HTTP ${response.status}`);
+  }
+  return payload.settings;
+}
 
 /** Sets one session's warmer (on/off, hours from now); answers with that session's cache after it. */
 export async function setSessionCacheWarming(

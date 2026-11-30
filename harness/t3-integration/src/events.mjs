@@ -307,11 +307,16 @@ export const cacheFrom = (value) => {
   const hitPercent = asInt(cache.hitPercent);
   const expiresAt = asInt(cache.expiresAt);
   const until = asInt(record(value).sessionUntil) ?? asInt(status.until);
+  const autoCompactRaw = record(value).autoCompact;
+  const autoCompact = autoCompactRaw && typeof autoCompactRaw === 'object' && typeof autoCompactRaw.enabled === 'boolean'
+    ? { enabled: autoCompactRaw.enabled }
+    : undefined;
   return {
     state: cache.state,
     ...(typeof sessionId === 'string' && sessionId ? { sessionId } : {}),
     ...(hitPercent !== undefined ? { hitPercent } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...(autoCompact ? { autoCompact } : {}),
     warming: {
       mode,
       enabled: sessionEnabled !== false,

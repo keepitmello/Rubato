@@ -14,6 +14,7 @@ import * as ServerSettings from "./serverSettings.ts";
 // module instance and it answers with the provider's engine connection.
 interface CacheWarmingModule {
   handleCacheWarmingRequest(request: Request): Promise<Response>;
+  handleAutoCompactRequest?(request: Request): Promise<Response>;
 }
 
 function loadBridge(file: string): Promise<CacheWarmingModule> {
@@ -29,7 +30,10 @@ export const rubatoCacheWarmingRouteLayer = Layer.unwrap(
     const auth = yield* EnvironmentAuth;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const path = yield* Path.Path;
-    return HttpRouter.add("*", "/rubato/cache-warming", handle(auth, serverSettings, path));
+    return Layer.mergeAll(
+      HttpRouter.add("*", "/rubato/cache-warming", handle(auth, serverSettings, path, "cache-warming")),
+      HttpRouter.add("*", "/rubato/auto-compact", handle(auth, serverSettings, path, "auto-compact")),
+    );
   }),
 );
 
@@ -37,6 +41,7 @@ function handle(
   auth: EnvironmentAuth["Service"],
   serverSettings: ServerSettings.ServerSettingsService["Service"],
   path: Path.Path,
+  kind: "cache-warming" | "auto-compact",
 ) {
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
@@ -51,9 +56,19 @@ function handle(
         { status: 503 },
       );
     const webRequest = yield* HttpServerRequest.toWeb(request);
-    const response = yield* tryBridge("cache warming", async () =>
-      (await loadBridge(bridgeModule)).handleCacheWarmingRequest(webRequest),
-    ).pipe(
+    const response = yield* tryBridge(kind === "auto-compact" ? "auto compact" : "cache warming", async () => {
+      const mod = await loadBridge(bridgeModule);
+      if (kind === "auto-compact") {
+        if (typeof mod.handleAutoCompactRequest !== "function") {
+          return Response.json(
+            { error: { code: "unsupported", message: "The Rubato bridge has no auto-compact handler." } },
+            { status: 501 },
+          );
+        }
+        return mod.handleAutoCompactRequest(webRequest);
+      }
+      return mod.handleCacheWarmingRequest(webRequest);
+    }).pipe(
       Effect.orElseSucceed(() =>
         Response.json(
           { error: { code: "failed", message: "The Rubato bridge failed to load." } },

@@ -12,6 +12,7 @@ import { recordLoadedCode } from './code-fingerprint.mjs';
 import { RubatoRpcConnection, ENGINE_RUN_TEXT, STEP_CONTINUE_TEXT, activeBranch, queuedMessagesInOrder, replyBefore, stepBatch } from './rpc-connection.mjs';
 import { SessionStateFold } from './session-state.mjs';
 import { listSessionPrompts, openSessionPromptFolder, resolveSessionPrompt, SessionPromptError } from './session-prompts.mjs';
+import { normalizeAutoCompactSettings } from '../../pi-runtime/features/compaction/auto-compact.mjs';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1615,8 +1616,14 @@ export class RubatoPiBridge {
     try { value = await context.client.command({ type: 'get_cache_warming' }); }
     catch { return; }
     if (context.stopped) return;
-    context.projection.configureCache({ ...value, sessionId: context.sessionId });
-    this.rememberWarmth(context.session.threadId, cacheFrom({ ...value, sessionId: context.sessionId }));
+    const ac = await context.client.command({ type: 'get_session_auto_compact' }).catch(() => undefined);
+    const merged = {
+      ...value,
+      sessionId: context.sessionId,
+      ...(ac && typeof ac.enabled === 'boolean' ? { autoCompact: { enabled: ac.enabled } } : {}),
+    };
+    context.projection.configureCache(merged);
+    this.rememberWarmth(context.session.threadId, cacheFrom(merged));
   }
   /**
    * The sidebar shows how long each thread's prompt cache stays warm, including threads
@@ -1676,6 +1683,27 @@ export class RubatoPiBridge {
     const cache = cacheFrom({ ...value, sessionId });
     this.rememberWarmth(threadId, cache);
     return cache;
+  }
+  async setSessionAutoCompact(sessionId, { enabled } = {}) {
+    if (typeof sessionId !== 'string' || !sessionId) throw new Error('sessionId is required');
+    if (typeof enabled !== 'boolean') throw new Error('enabled must be a boolean');
+    const command = { type: 'set_session_auto_compact', enabled };
+    const rpc = [...this.rpcConnections].find((connection) => connection.sessionId === sessionId && !connection.closed);
+    const open = [...this.sessions.values()].find((context) => context.sessionId === sessionId && !context.stopped);
+    const threadId = rpc?.threadId ?? open?.session.threadId
+      ?? [...(this.warmth ?? [])].find(([, cache]) => cache.sessionId === sessionId)?.[0];
+    let result;
+    if (rpc) result = await rpc.command(command);
+    else if (open) result = await open.client.command(command);
+    else result = await this.attachedCommand(sessionId, command);
+    const autoCompact = { enabled: Boolean(result?.enabled ?? enabled) };
+    const existing = (threadId ? (this.warmth?.get(threadId) ?? this.knownState(threadId)?.cache) : undefined);
+    if (existing) {
+      const updated = { ...existing, autoCompact };
+      if (rpc?.fold) rpc.fold.setCache(updated);
+      if (threadId) this.rememberWarmth(threadId, updated);
+    }
+    return autoCompact;
   }
   rememberWindows(models) {
     this.modelWindows ??= new Map();
@@ -1794,6 +1822,73 @@ export async function handleCacheWarmingRequest(request) {
     }
     const body = await request.json().catch(() => ({}));
     return Response.json({ cache: await bridge.setSessionCacheWarming(body?.sessionId, { enabled: body?.enabled, hours: body?.hours }) });
+  } catch (error) {
+    return Response.json({ error: { code: 'failed', message: String(error?.message ?? error) } }, { status: 500 });
+  }
+}
+
+function piAgentSettingsPath() {
+  const dir = process.env.RUBATO_PI_AGENT_DIR || process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.rubato-pi', 'agent');
+  return path.join(dir, 'settings.json');
+}
+
+async function readAutoCompactGlobalSettings() {
+  try {
+    const raw = JSON.parse(await readFile(piAgentSettingsPath(), 'utf8'));
+    return normalizeAutoCompactSettings(raw?.compaction);
+  } catch {
+    return normalizeAutoCompactSettings({});
+  }
+}
+
+async function writeAutoCompactGlobalSettings({ nudgePercent, preExpiryMinTokens }) {
+  const file = piAgentSettingsPath();
+  let existing = {};
+  try {
+    const parsed = JSON.parse(await readFile(file, 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) existing = parsed;
+  } catch { /* start fresh */ }
+  const currentCompaction = existing.compaction && typeof existing.compaction === 'object' ? existing.compaction : {};
+  const normalized = normalizeAutoCompactSettings({
+    ...currentCompaction,
+    ...(nudgePercent !== undefined ? { autoNudgePercent: nudgePercent } : {}),
+    ...(preExpiryMinTokens !== undefined ? { preExpiryMinTokens } : {}),
+  });
+  const next = {
+    ...existing,
+    compaction: {
+      ...currentCompaction,
+      autoNudgePercent: normalized.nudgePercent,
+      preExpiryMinTokens: normalized.preExpiryMinTokens,
+    },
+  };
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  await writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  await rename(tmp, file);
+  return normalized;
+}
+
+export async function handleAutoCompactRequest(request) {
+  try {
+    if (request.method === 'GET') {
+      return Response.json({ settings: await readAutoCompactGlobalSettings() });
+    }
+    const body = await request.json().catch(() => ({}));
+    if (typeof body?.sessionId === 'string' && body.sessionId) {
+      const bridge = liveBridge();
+      if (!bridge) return Response.json({ error: { code: 'unavailable', message: 'The Rubato provider is not running.' } }, { status: 503 });
+      const autoCompact = await bridge.setSessionAutoCompact(body.sessionId, { enabled: body.enabled });
+      return Response.json({ autoCompact });
+    }
+    if (body?.nudgePercent !== undefined || body?.preExpiryMinTokens !== undefined) {
+      const settings = await writeAutoCompactGlobalSettings({
+        nudgePercent: body.nudgePercent,
+        preExpiryMinTokens: body.preExpiryMinTokens,
+      });
+      return Response.json({ settings });
+    }
+    return Response.json({ error: { code: 'bad-request', message: 'sessionId or settings fields are required' } }, { status: 400 });
   } catch (error) {
     return Response.json({ error: { code: 'failed', message: String(error?.message ?? error) } }, { status: 500 });
   }

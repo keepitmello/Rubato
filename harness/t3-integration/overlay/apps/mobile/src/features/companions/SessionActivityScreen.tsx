@@ -2,7 +2,12 @@ import { useNavigation, useRoute, type RouteProp, type StaticScreenProps } from 
 import { deriveLatestContextWindowSnapshot, latestProviderTurnTokenUsage } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { ScrollView, View, Pressable } from "react-native";
+import { useEffect, useState } from "react";
+import { ScrollView, Switch, View, Pressable } from "react-native";
+import {
+  readMobileThreadCache,
+  setMobileSessionAutoCompact,
+} from "../rubato-cache/coldCacheGuard";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SheetHeader } from "../../components/ui/SheetHeader";
@@ -29,6 +34,32 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
   );
   const percent = usage?.maxTokens && usage.usedTokens !== null ? Math.round(usage.usedTokens / usage.maxTokens * 100) : null;
   const tokens = (value: number) => value.toLocaleString(phoneLocale());
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [autoCompact, setAutoCompact] = useState(false);
+  const [savingAutoCompact, setSavingAutoCompact] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void readMobileThreadCache(environmentId as EnvironmentId, threadId as ThreadId).then((cache) => {
+      if (cancelled || !cache) return;
+      setSessionId(cache.sessionId ?? null);
+      setAutoCompact(Boolean(cache.autoCompact?.enabled));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [environmentId, threadId]);
+
+  const toggleAutoCompact = (next: boolean) => {
+    if (!sessionId || savingAutoCompact) return;
+    setAutoCompact(next);
+    setSavingAutoCompact(true);
+    void setMobileSessionAutoCompact(environmentId as EnvironmentId, sessionId, next)
+      .then((res) => setAutoCompact(res.enabled))
+      .catch(() => setAutoCompact(!next))
+      .finally(() => setSavingAutoCompact(false));
+  };
+
   return (
     <View className="mb-4 gap-2 rounded-2xl bg-grouped-card p-4">
       <View className="flex-row justify-between gap-2">
@@ -40,6 +71,17 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
       {percent !== null ? <View className="h-1 overflow-hidden rounded-full bg-border">
         <View className="h-full rounded-full bg-primary" style={{ width: `${Math.max(0, Math.min(100, percent))}%` }} />
       </View> : null}
+      {sessionId ? (
+        <View className="mt-2 flex-row items-center justify-between gap-3 border-t border-border/60 pt-2.5">
+          <View className="flex-1">
+            <Text className="font-medium text-foreground">{l("자동 압축", "Auto-compact")}</Text>
+            <Text className="text-foreground-muted text-xs">
+              {l("임계점 근처나 캐시 식기 전에 정리 후 압축", "Wraps up near threshold or before cache expires")}
+            </Text>
+          </View>
+          <Switch value={autoCompact} disabled={savingAutoCompact} onValueChange={toggleAutoCompact} />
+        </View>
+      ) : null}
     </View>
   );
 }
