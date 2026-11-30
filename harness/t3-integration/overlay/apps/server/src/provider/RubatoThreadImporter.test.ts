@@ -17,7 +17,8 @@ import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStor
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { RubatoThreadImporter, SAID_RUN_PREFIX, isRubatoRun, isSaidRun, layer as importerLayer, saidRunId, sessionMessageRecords,
   sessionMessageRun } from "./RubatoThreadImporter.ts";
-import { companionLeadLocation, emptySession, engineRunning, engineThreadModelSelection } from "./RubatoPiInventory.ts";
+import { LEAD_MARK_GRACE_MS, companionLeadLocation, emptySession, engineRunning, engineThreadModelSelection,
+  leadMarkPending } from "./RubatoPiInventory.ts";
 import { gapsFromProviderEvents } from "./RubatoPiSessions.ts";
 
 const context = { version: 1 as const, records: [{
@@ -259,6 +260,16 @@ describe("a lead opened by a companion", () => {
   it("treats the opening handoff as history even before Pi counts a normal message", () => {
     expect(emptySession({ status: "stored", messageCount: 0, companionLead: true })).toBe(false);
     expect(emptySession({ status: "stored", messageCount: 0 })).toBe(true);
+  });
+
+  it("waits for the lead mark on a session listed right after it was created", () => {
+    const createdAt = 1_000_000;
+    // Listed before the opening handoff was folded in: not yet decided, so not settled elsewhere.
+    expect(leadMarkPending({ createdAt }, createdAt + 260)).toBe(true);
+    expect(leadMarkPending({ createdAt, companionLead: true }, createdAt + 260)).toBe(false);
+    expect(leadMarkPending({ createdAt, companion: true }, createdAt + 260)).toBe(false);
+    // An ordinary session past the window takes its folder's project as before.
+    expect(leadMarkPending({ createdAt }, createdAt + LEAD_MARK_GRACE_MS)).toBe(false);
   });
 });
 
