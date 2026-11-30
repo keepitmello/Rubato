@@ -34,8 +34,8 @@ Its sidebar icon is a 24×24 SVG line drawing of the top of its head, made from 
 (`line-icon/`): the image model redraws the third icon of `anchor-strip.png` in the Lucide stroke of
 the two beside it, and `vectorize.py` traces it (under uv) into a `currentColor` outline and one
 accent in the picture's colour. The control tower asks the companion to draw it (`companion_settings`
-action `icon`, on the session's ChatGPT login) once per new picture while the icon is unset or was
-drawn; an icon the person uploads or applies is theirs and is never drawn over. Segno keeps the icon
+action `icon`, on the session's ChatGPT login) once, while it has a picture and no icon; a new picture
+keeps the icon. The person asks for a new one from Settings, and a drawn icon never covers one they chose. Segno keeps the icon
 Rubato ships and draws one only when asked. Every SVG passes `sanitizeSvg` before it is kept.
 
 ### Model chosen in the Add flow

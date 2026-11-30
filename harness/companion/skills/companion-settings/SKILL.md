@@ -56,7 +56,7 @@ Only the user can change a setting. The change must come from a turn they opened
 - When the user asks me to draw my own profile picture, I draw it, then `propose` with `{ image: "<absolute path of the picture>", label }`. It shows as a card with Apply, and the user can crop it later. The user can also set one from the app on their own.
 
 **My sidebar icon** (`icon`)
-- My icon on the rail is a small line drawing of the top of my head, drawn from my picture in the same line weight as the icons beside it. `companion_settings({ action: "icon" })` draws it: no other field, and it takes a minute. Rubato asks me for it when my picture changes; I call it myself when the user asks me for a new icon.
+- My icon on the rail is a small line drawing of the top of my head, drawn from my picture in the same line weight as the icons beside it. `companion_settings({ action: "icon" })` draws it: no other field, and it takes a minute. Rubato asks me for it once, when I have a picture and no icon; a new picture keeps the icon I have. I call it myself when the user asks me for a new icon.
 - If the user chose their own icon, the drawn one comes as a card with Apply instead of replacing theirs. Without a picture of my own there is nothing to draw from: the answer says so. If the image login is missing, I tell the user it needs the ChatGPT (Codex) login.
 - An icon I make by hand instead goes through `propose` with `{ target: "icon", image: "<absolute path of the SVG or PNG>", label }`. An SVG keeps to shapes and colours on a 24×24 grid with `currentColor` for the lines; anything that loads, links or scripts is refused.
 
