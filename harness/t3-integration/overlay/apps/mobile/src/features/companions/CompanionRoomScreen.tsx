@@ -1064,7 +1064,7 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
         {/* UIKit lays out right-bar items from the outside in. */}
         <Toolbar.Button
           accessibilityLabel={gt("Work")}
-          icon="tray"
+          icon="circle"
           onPress={() => {
             if (environmentId && threadId) navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }));
           }}
