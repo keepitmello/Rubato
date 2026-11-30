@@ -36,13 +36,13 @@ esac
 	return { run, lines };
 }
 
-test("a Task run reports the app's Task thinking level and logs it", () => {
+test("a Task run logs the app's Task thinking level setting", () => {
 	const { run, lines } = harness({ level: 1 });
 	const result = run("--model", "carbon", "--prompt", "hello");
 	assert.equal(result.status, 0, result.stderr);
-	assert.equal(JSON.parse(result.stdout).effort, "low");
+	assert.equal(JSON.parse(result.stdout).effortSetting, "low");
 	const [line] = lines();
-	assert.equal(line.effort, "low");
+	assert.equal(line.effortSetting, "low");
 	assert.equal(line.model, "carbon");
 	assert.equal(line.ok, true);
 	assert.equal(line.promptChars, 5);
@@ -51,28 +51,28 @@ test("a Task run reports the app's Task thinking level and logs it", () => {
 test("the effort comes from the Task key, not the Chat key, and maps medium and high", () => {
 	for (const [level, effort] of [[4, "medium"], [2, "high"]]) {
 		const { run } = harness({ level });
-		assert.equal(JSON.parse(run("--prompt", "x").stdout).effort, effort);
+		assert.equal(JSON.parse(run("--prompt", "x").stdout).effortSetting, effort);
 	}
 });
 
 test("no stored level means the app default, Low", () => {
 	const { run } = harness({});
-	assert.equal(JSON.parse(run("--prompt", "x").stdout).effort, "low");
+	assert.equal(JSON.parse(run("--prompt", "x").stdout).effortSetting, "low");
 });
 
-test("a run that needs attention still logs its effort and reason", () => {
+test("a run that needs attention still logs its effort setting and reason", () => {
 	const { run, lines } = harness({ level: 1, bridge: "attention" });
 	const result = run("--prompt", "x");
 	assert.equal(result.status, 1);
 	const [line] = lines();
 	assert.equal(line.ok, false);
 	assert.equal(line.status, "needs_attention");
-	assert.equal(line.effort, "low");
+	assert.equal(line.effortSetting, "low");
 });
 
 test("CLI output shows the effort next to the pair and task", () => {
 	const { run } = harness({ level: 1 });
 	const result = run("--cli", "--prompt", "x");
-	assert.match(result.stderr, /effort: low/);
+	assert.match(result.stderr, /effort setting: low/);
 	assert.equal(result.stdout.trim(), "done");
 });
