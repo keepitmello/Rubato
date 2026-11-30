@@ -202,6 +202,15 @@ MSEARCH_ROOT=~/notes MSEARCH_CHANNEL=notes msearch --index
 ## 알아둘 것
 
 - **검색 결과는 사용자 화면에만 뜬다.** 에이전트 컨텍스트로 자동 주입되지 않는다.
-- 색인은 `.git/` 과 `runtime/` 을 제외한다 — 기억이 아니라 기계 상태다.
+- 색인은 `.git/`, `runtime/`, 저장소의 `archive/` 를 제외한다.
+- 기록의 최신성은 파일 수정 시각이 아니라 git 이력의 마지막 실질 커밋 시각에서 구한다.
+  `Rubato-No-Bump-Age: true` 트레일러가 붙은 정리·망각 커밋과 과거 영어 번역 커밋은
+  최신성을 갱신하지 않는다.
+- 랭킹은 청크 누적 대신 문서 단위로 합산하며 frontmatter `description` 과 문서 단위
+  의미 거리를 함께 반영한다. 결과에는 기록의 경과 일수(`(updated Nd ago)`)와 코드 주장은
+  저장소에서 확인하라는 안내가 붙는다.
 - 관련성 임계값을 못 넘으면 결과 대신 `NO RELEVANT MEMORY` 를 돌려준다. 낮은 점수의
   후보를 억지로 내놓는 대신, 없다고 말하고 호출자가 판단하게 둔다.
+- 평가·벤치마크 실행이 회상 로그(`recall-log.jsonl`)를 오염시키지 않으려면
+  `MSEARCH_RECALL_LOG=0` (또는 `ROO_RECALL_LOG=0`)을 준다. 엔진의 `read` 열람 기록
+  (`open-log.jsonl`)도 같은 `MSEARCH_STATE_DIR` 에 쌓인다.
