@@ -4892,7 +4892,11 @@
   "Add system prompt": "시스템 프롬프트 추가",
   "A new version of Rubato": "Rubato 새 버전",
   "Your desktop has a newer build of this app. It downloads, then Android asks you to install it.": "데스크톱에 이 앱의 새 빌드가 있습니다. 내려받은 뒤 Android가 설치할지 묻습니다.",
-  "The update could not be installed": "업데이트를 설치하지 못했습니다"
+  "The update could not be installed": "업데이트를 설치하지 못했습니다",
+  "Phones reach this desktop from anywhere through Tailscale. Install it here and on your phone, and sign in to both with the same account.": "폰은 Tailscale을 거쳐 어디서든 이 데스크톱에 붙습니다. 이 컴퓨터와 폰에 설치하고 둘 다 같은 계정으로 로그인하세요.",
+  "Download Tailscale": "Tailscale 받기",
+  "Install Tailscale on this phone and sign in with the same account as your desktop. Then this phone reaches it from anywhere.": "이 폰에 Tailscale을 설치하고 데스크톱과 같은 계정으로 로그인하세요. 그러면 어디서든 데스크톱에 붙습니다.",
+  "Get Tailscale": "Tailscale 받기"
  },
  "templates": [
   [
