@@ -144,6 +144,22 @@ function toolResult(text, isError = false) {
   };
 }
 
+export async function usableTmpDir(env = process.env, platform = process.platform) {
+  const candidates = [
+    env?.TMPDIR,
+    env?.TEMP,
+    env?.TMP,
+    tmpdir(),
+    ...(platform === "win32" ? [] : ["/tmp"]),
+  ].filter((entry) => typeof entry === "string" && entry.trim().length > 0);
+  for (const dir of candidates) {
+    try {
+      if ((await stat(dir)).isDirectory()) return dir;
+    } catch { /* try next */ }
+  }
+  return tmpdir();
+}
+
 export async function findExecutable(name, env = process.env, platform = process.platform) {
   const windows = platform === "win32";
   const pathValue = windows
@@ -153,8 +169,9 @@ export async function findExecutable(name, env = process.env, platform = process
   const dirs = (pathValue ?? "").split(windows ? ";" : ":").filter((entry) => isAbsolute(entry));
   const home = env.HOME || (windows ? env.USERPROFILE : undefined) || homedir();
   if (home) dirs.push(path.join(home, ".local", "bin"));
+  if (!windows) dirs.push("/opt/homebrew/bin", "/usr/local/bin");
   const names = windows ? [`${name}.exe`, `${name}.cmd`, name] : [name];
-  for (const dir of dirs) {
+  for (const dir of [...new Set(dirs)]) {
     for (const candidateName of names) {
       const candidate = path.join(dir, candidateName);
       try {
@@ -345,7 +362,7 @@ async function runDeepResearch(args, deps) {
 
   const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : deps.cwd();
   const quality = args.quality === "xhigh" ? "xhigh" : "pro";
-  const runDir = await mkdtemp(path.join(tmpdir(), "rubato-agy-outpost-"));
+  const runDir = await mkdtemp(path.join(await usableTmpDir(deps.env), "rubato-agy-outpost-"));
   const packet = path.join(runDir, "packet.md");
   const subject = Array.from(question.split(/\r?\n/, 1)[0].replace(/^#+\s*/, "").trim()).slice(0, 100).join("") || "Research question";
   await writeFile(packet, `# ${subject}\n\n${question}\n`, { mode: 0o600 });

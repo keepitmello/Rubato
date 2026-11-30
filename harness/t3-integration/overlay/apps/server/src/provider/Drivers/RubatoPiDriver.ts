@@ -95,6 +95,40 @@ export type PiThreadRequest = {
   readonly runId: string;
   readonly text: string;
   readonly outcome: string;
+} | {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly threadId?: string;
+  readonly action: "send";
+  readonly mode?: "steer" | "queue";
+  readonly data?: {
+    readonly v?: number;
+    readonly messageId?: string;
+    readonly kind?: "message" | "create" | "notice" | "wake";
+    readonly text: string;
+    readonly from?: {
+      readonly sessionId?: string;
+      readonly title?: string | null;
+      readonly cwd?: string | null;
+      readonly companion?: boolean;
+      readonly companionId?: string;
+    } | null;
+  };
+  readonly text?: string;
+  readonly delivery?: "auto" | "steer" | "followUp";
+  readonly messageId?: string;
+  readonly kind?: "message" | "create" | "notice" | "wake";
+  readonly from?: {
+    readonly sessionId?: string;
+    readonly title?: string | null;
+    readonly cwd?: string | null;
+    readonly companion?: boolean;
+  } | null;
+} | {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly threadId?: string;
+  readonly action: "stop";
 };
 /** A rewind that lands after a finished tool step: its row's call id, its turn, and when it finished. */
 export interface RubatoRevertStep {
