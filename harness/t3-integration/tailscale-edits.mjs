@@ -6,9 +6,23 @@
 // upstream's readTailscaleServeRootHolder and re-adds a missing or dead root, leaves another live
 // server's or app's root alone, and stops before upstream's release step, which turns off only a
 // root route it can prove is this server's. Why: memory decisions/mobile-client.md.
+//
+// A phone pairs with this desktop through Tailscale by default, so it keeps working away from home;
+// the same Wi-Fi is not the case Rubato plans for (user 2026-12-01). Three things make that the default:
+//
+//   DesktopAppSettings.ts      Tailscale Serve starts on: the server stays on loopback and Tailscale
+//                              publishes it over HTTPS on the tailnet (RubatoTailscaleServe.ts holds it)
+//   ConnectionsSettings*.ts    the pairing link's address is Tailscale's, HTTPS when Serve answers, else
+//                              the Tailscale IP, over a network-wide first guess; a saved choice still wins
+//   RubatoTailscaleSetup.tsx   while this desktop has no Tailscale address, the Tailscale row says how to
+//                              get one instead of asking to turn on Network access
+//
+// The phone's half (its Add environment screen) is mobile/tailscale-edits.mjs.
 export const tailscaleOverlays = [
   'apps/server/src/RubatoTailscaleServe.ts',
   'apps/server/src/RubatoTailscaleServe.test.ts',
+  'apps/web/src/components/settings/RubatoTailscaleSetup.tsx',
+  'apps/web/src/components/settings/rubatoPairingEndpoint.test.ts',
 ];
 
 export const tailscaleEdits = {
@@ -154,5 +168,43 @@ export const tailscaleEdits = {
       '',
     ].join('\n'),
       'replace'],
+  ],
+  'apps/desktop/src/settings/DesktopAppSettings.ts': [
+    ['  serverExposureMode: "local-only",\n  tailscaleServeEnabled: false,\n',
+      '  serverExposureMode: "local-only",\n  // Rubato: phones reach the desktop through Tailscale by default (tailscale-edits.mjs).\n  tailscaleServeEnabled: true,\n', 'replace'],
+    // The file keeps only what differs from the defaults, so a missing key reads as the default.
+    ['    tailscaleServeEnabled: parsed.tailscaleServeEnabled === true,\n',
+      '    tailscaleServeEnabled: parsed.tailscaleServeEnabled ?? defaultSettings.tailscaleServeEnabled,\n', 'replace'],
+  ],
+  'apps/desktop/src/settings/DesktopAppSettings.test.ts': [
+    ['          serverExposureMode: "local-only",\n          tailscaleServeEnabled: false,\n          tailscaleServePort: 443,\n          updateChannel: "nightly",\n',
+      '          serverExposureMode: "local-only",\n          tailscaleServeEnabled: true,\n          tailscaleServePort: 443,\n          updateChannel: "nightly",\n', 'replace'],
+    ['          serverExposureMode: "local-only",\n          tailscaleServeEnabled: false,\n          tailscaleServePort: 443,\n          updateChannel: "latest",\n          updateChannelConfiguredByUser: true,\n',
+      '          serverExposureMode: "local-only",\n          tailscaleServeEnabled: true,\n          tailscaleServePort: 443,\n          updateChannel: "latest",\n          updateChannelConfiguredByUser: true,\n', 'replace'],
+  ],
+  'apps/desktop/src/backend/DesktopServerExposure.test.ts': [
+    ['          advertisedHost: "192.168.1.20",\n          tailscaleServeEnabled: false,\n',
+      '          advertisedHost: "192.168.1.20",\n          tailscaleServeEnabled: true,\n', 'replace'],
+  ],
+  'apps/web/src/components/settings/ConnectionsSettings.logic.ts': [
+    ['  return (\n    availableEndpoints.find((endpoint) => endpoint.isDefault) ??\n',
+      '  // Rubato: Tailscale first, so a phone paired once keeps working away from home (tailscale-edits.mjs).\n'
+        + '  return (\n'
+        + '    availableEndpoints.find((endpoint) => endpoint.provider.id === "tailscale" && isTailscaleHttpsEndpoint(endpoint)) ??\n'
+        + '    availableEndpoints.find((endpoint) => endpoint.provider.id === "tailscale") ??\n'
+        + '    availableEndpoints.find((endpoint) => endpoint.isDefault) ??\n', 'replace'],
+  ],
+  'apps/web/src/components/settings/ConnectionsSettings.tsx': [
+    ['} from "./AuthorizedClientsSettings";\n',
+      '} from "./AuthorizedClientsSettings";\nimport { RubatoTailscaleSetup } from "./RubatoTailscaleSetup";\n', 'replace'],
+    ['  const defaultDesktopAdvertisedEndpoint =\n    defaultDesktopNetworkAdvertisedEndpoint ??\n    selectPairingEndpoint(\n      tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],\n      defaultAdvertisedEndpointKey,\n    );\n',
+      '  // Rubato: the pairing address is picked over every address, so Tailscale HTTPS wins over the\n'
+        + '  // network list\'s first guess (tailscale-edits.mjs).\n'
+        + '  const defaultDesktopAdvertisedEndpoint = selectPairingEndpoint(\n'
+        + '    visibleDesktopAdvertisedEndpoints,\n'
+        + '    defaultAdvertisedEndpointKey,\n'
+        + '  );\n', 'replace'],
+    ['          : missingTailscaleEndpointDescription(desktopServerExposureState, m)\n',
+      '          : <RubatoTailscaleSetup hint={missingTailscaleEndpointDescription(desktopServerExposureState, m)} />\n', 'replace'],
   ],
 };
