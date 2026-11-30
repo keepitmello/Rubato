@@ -10,6 +10,16 @@
 //   --json                    machine-readable output (the GUI reads this)
 //   --trial [--base REV] [--since ISO] <store>
 //                             run without merging: result stays on a branch, the clock does not move
+//   --cleanup <store> [--trial] [--model <provider/id>[:<thinking>]] [--only <path,…>]
+//                             rewrite the store's records that break the writing standard, once, one
+//                             record per model call; --trial leaves the result on a branch
+//   --forget <store> [--trial] [--usage-until ISO]
+//                             retire records unused for 60 days unless a model names the decision they
+//                             change; unsure ones move to archive/, which search skips
+//   --restore <store> <archive/path>
+//                             move an archived record back
+//   --jobs                    run the dream as narrow model jobs with no tools (capture.ts)
+//   --replay <runId>          with --trial: read the transcripts that earlier run read, from its base
 //   --user                    run the user dream now: what project dreams noticed about the person goes
 //                             into the shared user store (it otherwise runs after project dreams, on
 //                             --due and after named runs, whenever there is something new)
@@ -37,6 +47,11 @@ import {
 import { agentDir, childEnv } from "./child-env"
 import { liveMemoryVerdict } from "./live-guard"
 import { languageMigrationDue, runLanguageMigration } from "./migrate-language"
+import { runStandardCleanup } from "./cleanup"
+import { runForgetting } from "./tidy"
+import { ARCHIVE_DIR } from "./gate"
+import { AS_DREAM, underWriterLock } from "./runner"
+import { createNodeGitExec } from "@rubato/memory-core"
 import { companionOnlyStore, countStoreFiles, createStoreNameResolver, listExistingStores, sameFolder, scanStoreSessions, scheduledSessionIds, type SessionFile } from "./stores"
 import { resolveLaunch } from "./launch"
 import { runUserDream, userDreamDue } from "../user-memory/user-dream"
@@ -74,11 +89,12 @@ async function main(argv: readonly string[]): Promise<number> {
     process.stderr.write("rubato dream: --trial is for project stores; --user publishes changes\n")
     return 2
   }
-  const named = argv.filter((arg, index) => !arg.startsWith("--") && !["--base", "--since", "--migrate"].includes(argv[index - 1] ?? ""))
+  const cleanupStore = optionValue(argv, "--cleanup")
+  const named = argv.filter((arg, index) => !arg.startsWith("--") && !["--base", "--since", "--migrate", "--cleanup", "--model", "--only", "--replay", "--forget", "--restore", "--usage-until"].includes(argv[index - 1] ?? ""))
   const env = process.env
   const now = Date.now()
   const revertStore = optionValue(argv, "--revert")
-  const writes = due || named.length > 0 || revertStore !== undefined || migrateStore !== undefined || userNow
+  const writes = due || named.length > 0 || revertStore !== undefined || migrateStore !== undefined || userNow || cleanupStore !== undefined || argv.includes("--forget") || argv.includes("--restore")
 
   // Only the installed Rubato on the default profile touches the default memory root (live-guard.ts).
   // Any other copy may still read the status; it writes nothing, the user config included.
@@ -126,6 +142,89 @@ async function main(argv: readonly string[]): Promise<number> {
       : `dream: ${revertStore} ${runId} reverted\n`)
     return 0
   }
+  const forgetStore = optionValue(argv, "--forget")
+  if (forgetStore !== undefined) {
+    if (!states.has(forgetStore)) {
+      process.stderr.write(`rubato dream: no memory store named ${forgetStore}\n`)
+      return 2
+    }
+    const until = optionValue(argv, "--usage-until")
+    const picked = optionValue(argv, "--model")
+    const record = await runForgetting({
+      store: forgetStore,
+      paths: pathsOf(forgetStore),
+      ladder: picked === undefined ? models : [{ model: picked.split(":")[0]!, ...(picked.includes(":") ? { thinking: picked.split(":")[1]! } : {}) }],
+      launch: await resolveLaunch(env),
+      systemPrompt: readFileSync(join(here, "tidy.md"), "utf8"),
+      env: childEnv(env),
+      trial,
+      ...(until === undefined ? {} : { usageUntilMs: Date.parse(until) }),
+    })
+    process.stdout.write(json
+      ? `${JSON.stringify({ runs: [record] }, null, 2)}\n`
+      : `dream: ${forgetStore} forgetting ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`} ${(record.verdicts ?? []).map((v) => `\n  ${v.verdict.padEnd(7)} ${v.path} — ${v.reason}`).join("")}\n${record.usage?.totalTokens ?? 0} tokens run ${record.runId}${record.branch === undefined ? "" : ` on ${record.branch}`}\n`)
+    return record.status === "failed" ? 1 : 0
+  }
+  const restoreStore = optionValue(argv, "--restore")
+  if (restoreStore !== undefined) {
+    const archived = argv[argv.indexOf("--restore") + 2]
+    if (!states.has(restoreStore) || archived === undefined || !archived.startsWith(ARCHIVE_DIR)) {
+      process.stderr.write("rubato dream: --restore needs a store and a path under archive/\n")
+      return 2
+    }
+    const paths = pathsOf(restoreStore)
+    const exec = createNodeGitExec()
+    const original = archived.slice(ARCHIVE_DIR.length)
+    const result = await underWriterLock(paths, restoreStore, "dream restore", async () => {
+      const git = (argv2: readonly string[]) => exec.run(argv2, { cwd: paths.repo, timeoutMs: 60_000, env })
+      const moved = await git(["mv", archived, original])
+      if (moved.code !== 0) return moved.stderr.trim() || moved.stdout.trim()
+      const committed = await git([...AS_DREAM, "commit", "-q", "-m", `memory: restore ${original} from the archive`])
+      return committed.code === 0 ? true : committed.stderr.trim()
+    })
+    if (result !== true) {
+      process.stderr.write(`rubato dream: restore failed: ${result}\n`)
+      return 1
+    }
+    process.stdout.write(`dream: ${restoreStore} restored ${original}\n`)
+    return 0
+  }
+  if (cleanupStore !== undefined) {
+    if (!states.has(cleanupStore)) {
+      process.stderr.write(`rubato dream: no memory store named ${cleanupStore}\n`)
+      return 2
+    }
+    const picked = optionValue(argv, "--model")
+    const [pickedModel, pickedThinking] = picked === undefined ? [] : picked.split(":")
+    const only = optionValue(argv, "--only")
+    const record = await runStandardCleanup({
+      store: cleanupStore,
+      paths: pathsOf(cleanupStore),
+      ladder: pickedModel === undefined ? models : [{ model: pickedModel, ...(pickedThinking === undefined ? {} : { thinking: pickedThinking }) }],
+      launch: await resolveLaunch(env),
+      systemPrompt: readFileSync(join(here, "standard-cleanup.md"), "utf8"),
+      env: childEnv(env),
+      trial,
+      force: argv.includes("--force"),
+      ...(only === undefined ? {} : { only: only.split(",") }),
+    })
+    process.stdout.write(json
+      ? `${JSON.stringify({ runs: [record] }, null, 2)}\n`
+      : `dream: ${cleanupStore} standard cleanup ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`} rewritten ${record.rewritten ?? 0}, kept ${record.kept ?? 0}, left ${record.leftAsIs ?? 0}, ${record.usage?.totalTokens ?? 0} tokens${record.branch === undefined ? "" : ` on ${record.branch}`} run ${record.runId}\n`)
+    return record.status === "failed" ? 1 : 0
+  }
+  const replay = optionValue(argv, "--replay")
+  if (replay !== undefined && (!trial || named.length !== 1)) {
+    process.stderr.write("rubato dream: --replay needs --trial and one store\n")
+    return 2
+  }
+  const replayRun = replay === undefined ? undefined : join(pathsOf(named[0]!).runtime, "dream", "runs", replay)
+  const replayBase = replayRun === undefined ? undefined : (JSON.parse(readFileSync(join(replayRun, "run.json"), "utf8")) as { baseRevision?: string }).baseRevision
+  const jobs = argv.includes("--jobs")
+    ? { prompts: { extract: readFileSync(join(here, "capture-extract.md"), "utf8"), integrate: readFileSync(join(here, "capture-integrate.md"), "utf8") } }
+    : undefined
+  const pickedModel = optionValue(argv, "--model")
+  const ladderFor = pickedModel === undefined ? models : [{ model: pickedModel.split(":")[0]!, ...(pickedModel.includes(":") ? { thinking: pickedModel.split(":")[1]! } : {}) }]
   const trialSinceMs = sinceIso === undefined ? undefined : Date.parse(sinceIso)
   if (trialSinceMs !== undefined && !Number.isFinite(trialSinceMs)) {
     process.stderr.write(`rubato dream: --since is not a date: ${sinceIso}\n`)
@@ -234,17 +333,22 @@ async function main(argv: readonly string[]): Promise<number> {
       store,
       paths: pathsOf(store),
       sessions: sessionsByStore.get(store) ?? ([] as SessionFile[]),
-      ladder: models,
+      ladder: ladderFor,
       launch,
       systemPrompt,
       env: childEnv(env),
       projectFolders: [...(scan.folders.get(store) ?? [])],
       force: !due,
       minGapMs,
-      ...(trial ? { trial: { ...(base === undefined ? {} : { baseRevision: base }), ...(trialSinceMs === undefined ? {} : { sinceMs: trialSinceMs }) } } : {}),
+      ...(jobs === undefined ? {} : { jobs }),
+      ...(trial ? { trial: {
+        ...((base ?? replayBase) === undefined ? {} : { baseRevision: (base ?? replayBase)! }),
+        ...(trialSinceMs === undefined ? {} : { sinceMs: trialSinceMs }),
+        ...(replayRun === undefined ? {} : { replayDir: join(replayRun, "transcripts") }),
+      } } : {}),
     })
     records.push(record)
-    if (!json) process.stderr.write(`dream: ${store} ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`} ${record.commits.length} commit(s)${record.branch === undefined ? "" : ` on ${record.branch}`}\n`)
+    if (!json) process.stderr.write(`dream: ${store} ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`} ${record.commits.length} commit(s)${record.branch === undefined ? "" : ` on ${record.branch}`}${record.usage === undefined ? "" : ` ${record.usage.totalTokens} tokens`} run ${record.runId}\n`)
   }
   if (userDream === "now" || (userDream === "if-due" && (userWaiting || await userDreamDue(memoryRoot, now, minGapMs)))) {
     if (!json) process.stderr.write("dream: user memory …\n")

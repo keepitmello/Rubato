@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { createWriteStream, existsSync } from "node:fs"
+import { createWriteStream, existsSync, readFileSync, readdirSync } from "node:fs"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
@@ -17,6 +17,8 @@ import { launchProductModel } from "@rubato/model-core"
 
 import { OBSERVATIONS_FILE, OBSERVATIONS_OUT, normalizeObservations } from "../user-memory/observations"
 import { condenseSession, type CondensedSession } from "./transcript"
+import { runCapture } from "./capture"
+import type { JobUsage, SpawnJob } from "./job"
 import { consolidationGuide } from "./consolidation"
 import { ARCHIVE_DIR, companionsOfRefused, countRecords, landingGate, refusedSection, storeChanges, type GateVerdict } from "./gate"
 import type { SessionFile } from "./stores"
@@ -65,8 +67,8 @@ export type DreamStatus = "merged" | "noop" | "failed" | "busy" | "trial"
 
 export interface DreamRunRecord {
   readonly runId: string
-  /** Set on one-time runs that are not a regular dream (the language migration). */
-  readonly kind?: "language-migration"
+  /** Set on one-time runs that are not a regular dream (the language migration, the standard cleanup). */
+  readonly kind?: "language-migration" | "standard-cleanup" | "tidy"
   readonly store: string
   readonly startedAt: string
   readonly finishedAt: string
@@ -81,6 +83,8 @@ export interface DreamRunRecord {
   readonly branch?: string
   /** Store revision the dream started from. */
   readonly baseRevision?: string
+  /** Tokens the run's model jobs used (job runs only; the engine run keeps its own log). */
+  readonly usage?: JobUsage
 }
 
 export interface DreamAttempt {
@@ -119,7 +123,17 @@ export interface RunDreamOptions {
    * Trial run: start from `baseRevision` (default HEAD) and read from `sinceMs` (default the cursors),
    * keep the result on its branch, and touch neither the store nor its cursors.
    */
-  readonly trial?: { readonly baseRevision?: string; readonly sinceMs?: number }
+  readonly trial?: {
+    readonly baseRevision?: string
+    readonly sinceMs?: number
+    /** Read the condensed transcripts an earlier run kept (its `transcripts/` folder) instead of the sessions. */
+    readonly replayDir?: string
+  }
+  /**
+   * Run the dream as narrow model jobs with no tools (capture.ts) instead of one engine run with file
+   * tools: extraction per batch of sessions, then one integration per candidate.
+   */
+  readonly jobs?: { readonly prompts: { readonly extract: string; readonly integrate: string }; readonly spawnJob?: SpawnJob }
   readonly now?: () => number
   readonly spawnChild?: SpawnChild
   readonly transcriptBudgetChars?: number
@@ -180,7 +194,9 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
 
   const trialSince = options.trial?.sinceMs
   const sinceOf = (id: string) => trialSince ?? sessionSinceMs(state, id, now())
-  const picked = pickSessions(options.sessions, sinceOf, options.transcriptBudgetChars ?? DEFAULT_TRANSCRIPT_BUDGET_CHARS)
+  const picked = options.trial?.replayDir === undefined
+    ? pickSessions(options.sessions, sinceOf, options.transcriptBudgetChars ?? DEFAULT_TRANSCRIPT_BUDGET_CHARS)
+    : replaySessions(options.trial.replayDir)
   await Promise.all(picked.map((session, index) =>
     writeFile(join(transcriptsDir, `${String(index + 1).padStart(2, "0")}-${session.header.id}.md`), session.markdown, "utf8")))
   const oldestRead = Math.min(now(), ...options.sessions.map((session) => sinceOf(session.id)))
@@ -243,9 +259,10 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
   await mkdir(options.paths.worktrees, { recursive: true })
   const promptPath = join(runDir, "system-prompt.md")
   await writeFile(promptPath, options.systemPrompt, "utf8")
-  const projectDirs = await projectRepositories(git, options.projectFolders ?? [])
+  // Job runs never see project code; only the engine run gets the repositories and their changes.
+  const projectDirs = options.jobs === undefined ? await projectRepositories(git, options.projectFolders ?? []) : []
   const changesPath = join(runDir, "changes.md")
-  await writeFile(changesPath, await describeChanges(git, projectDirs, oldestRead), "utf8")
+  if (options.jobs === undefined) await writeFile(changesPath, await describeChanges(git, projectDirs, oldestRead), "utf8")
 
   const spawnChild = options.spawnChild ?? spawnLogged
   let usedModel: string | undefined
@@ -273,7 +290,28 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
         if (step.code !== 0) throw new Error(`trial clone failed at git ${argv[0]}: ${(step.stderr || step.stdout).trim()}`)
       }
     }
-  for (const [index, rung] of options.ladder.entries()) {
+  let usage: JobUsage | undefined
+  if (options.jobs !== undefined) {
+    await prepare()
+    const capture = await runCapture({
+      store: options.store, worktree, runDir, outDir,
+      sessions: picked.map((session) => ({ id: session.header.id, markdown: session.markdown })),
+      ladder: options.ladder, launch: options.launch, prompts: options.jobs.prompts, env: options.env,
+      projectFolders: options.projectFolders ?? [],
+      ...(options.jobs.spawnJob === undefined ? {} : { spawnJob: options.jobs.spawnJob }),
+    })
+    usage = capture.usage
+    attempts.push(...capture.attempts)
+    usedModel = capture.attempts.find((attempt) => attempt.ok)?.model
+    childOk = capture.ok
+    if (capture.ok && capture.changed.length > 0) {
+      await writeFile(join(outDir, "report.md"), captureReport(picked.length, capture), "utf8")
+      await git(worktree, ["add", "-A"])
+      await git(worktree, [...AS_DREAM, "commit", "-q", "-m", `dream: capture ${capture.changed.length} record(s) from ${picked.length} session(s)`, "-m", capture.reportLines.join("\n")])
+    }
+    await writeFile(join(runDir, "capture.json"), `${JSON.stringify({ ...capture, reportLines: undefined }, null, 2)}\n`, "utf8")
+  }
+  for (const [index, rung] of (options.jobs === undefined ? options.ladder : []).entries()) {
     // Every rung starts from a clean branch at the same base: a rung that died leaves nothing behind.
     await prepare()
     if (index > 0) {
@@ -308,7 +346,7 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
     }
     attempts.push({ model: rung.model, ok: false, error: await failureLine(join(runDir, `child-${index + 1}.log`), result.code) })
   }
-  const modelField = usedModel === undefined ? { attempts } : { model: usedModel, attempts }
+  const modelField = { ...(usedModel === undefined ? {} : { model: usedModel }), attempts, ...(usage === undefined ? {} : { usage }) }
   // Trials keep the same evidence for comparison; collectPending only consumes landed project runs.
   if (childOk) {
     const noticed = await readFile(join(outDir, OBSERVATIONS_OUT), "utf8").catch(() => "")
@@ -585,6 +623,32 @@ async function describeChanges(git: Git, repos: readonly string[], sinceMs: numb
     sections.push(`## ${repo}\n\n${clipped.join("\n").trim() || "(no commits)"}\n`)
   }
   return sections.join("\n")
+}
+
+/** The report of a job run, written by the runner from what each integration said. */
+function captureReport(sessions: number, capture: { readonly candidates: number; readonly changed: readonly string[]; readonly reportLines: readonly string[]; readonly leftOut: readonly string[] }): string {
+  return [
+    "## Summary",
+    `Read ${sessions} session(s); ${capture.candidates} candidate(s), ${capture.changed.length} record(s) written.`,
+    "## Changed",
+    ...capture.reportLines,
+    ...(capture.leftOut.length === 0 ? [] : ["## Left out", ...capture.leftOut.slice(0, 5).map((line) => `- ${line}`)]),
+    "",
+  ].join("\n")
+}
+
+/** Condensed transcripts an earlier run kept, as that run read them (`NN-<session id>.md`). */
+export function replaySessions(dir: string): CondensedSession[] {
+  return readdirSync(dir).filter((name) => name.endsWith(".md")).sort().map((name) => {
+    const markdown = readFileSync(join(dir, name), "utf8")
+    const id = /^\d+-(.+)\.md$/.exec(name)?.[1] ?? name
+    return {
+      header: { id, cwd: /^cwd: (.*)$/m.exec(markdown)?.[1] ?? "", startedAt: "" },
+      markdown,
+      messages: (markdown.match(/^## (?:user|assistant)/gm) ?? []).length,
+      userTurns: [],
+    }
+  })
 }
 
 /** Oldest activity first, until the budget: the rest keep their cursors for the next dream. */
