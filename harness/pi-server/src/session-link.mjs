@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { open, readFile, stat, writeFile, realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { COMPANION_ENTRY } from '../../companion/companion.mjs';
 import { readQuotaLine as defaultReadQuotaLine } from '../../companion/quota.mjs';
 import { companionEnv } from '../../companion/registry.mjs';
+import { createAppThreadStore } from './app-threads.mjs';
 import { SessionClient } from './client.mjs';
 import { createFollower } from './companion-follow.mjs';
 import { externalNotice } from './external-follow.mjs';
@@ -339,7 +341,7 @@ export async function forkSessionFile({ source, sessionsDir, title, side = false
  * before the host does (extension factories receive it at runtime creation) and is
  * bound once the server listens; until then every method refuses.
  */
-export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPollMs = 2000, readQuota = defaultReadQuotaLine } = {}) {
+export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPollMs = 2000, readQuota = defaultReadQuotaLine, appThreads: defaultAppThreads } = {}) {
   const externalLead = new AsyncLocalStorage();
   let bound;
   const files = new Map();
@@ -371,7 +373,12 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       updatedAt: item.modifiedAt ?? null, messageCount: item.messageCount ?? 0, live: item.runtimeId !== null };
     let metadata;
     try { metadata = await need().host.resolveSession(id); }
-    catch { throw fail('unknown_session', `No conversation with id ${id}`); }
+    catch {
+      const app = await need().appThreads?.describe(id);
+      if (app) return { sessionId: app.sessionId, title: app.title, cwd: app.cwd, status: app.status,
+        updatedAt: app.updatedAt ?? null, messageCount: app.messageCount ?? 0, live: app.live, appThread: true };
+      throw fail('unknown_session', `No conversation with id ${id}`);
+    }
     files.set(id, metadata.file);
     const live = Boolean(need().host.getSessionWorker(id));
     return { sessionId: id, title: metadata.title ?? '', cwd: metadata.cwd ?? '', status: live ? 'idle' : 'stored',
@@ -415,7 +422,10 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
    */
   async function sender(id) {
     const external = externalLead.getStore();
-    if (external?.sessionId === id) return external;
+    if (external?.sessionId === id) {
+      const app = await need().appThreads?.describe(id).catch(() => null);
+      return app ? { sessionId: app.sessionId, title: app.title || external.title, cwd: app.cwd || external.cwd } : external;
+    }
     const known = row(id);
     if (known) return { sessionId: id, title: known.title, cwd: known.cwd,
       ...(known.companion === true ? { companion: true, companionId: known.companionId ?? 'segno' } : {}) };
@@ -563,7 +573,16 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
   }
   /** `seen` carries the last parse per file, so an unchanged transcript is not read again. */
   async function progress(id, seen, following = false) {
-    const file = await locate(id);
+    let file;
+    try { file = await locate(id); }
+    catch (error) {
+      const appProg = await need().appThreads?.progress(id, {
+        following, charsDefault: LIMITS.charsDefault, textCharsLimit: LIMITS.textChars,
+      });
+      if (!appProg) throw error;
+      const { status: appStatus, pending: appPending, ...rest } = appProg;
+      return { ...rest, appStatus, appPending };
+    }
     const stats = await stat(file).catch(() => undefined);
     const key = stats ? `${file}:${stats.size}:${stats.mtimeMs}` : `${file}:absent`;
     let parsed = seen.get(id)?.key === key ? seen.get(id).progress : undefined;
@@ -575,16 +594,27 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     return parsed;
   }
   async function snapshot(id, seen, listeners, asked, following = false) {
+    const prog = await progress(id, seen, following);
+    if (prog.appStatus !== undefined) {
+      const { appStatus, appPending = [], ...rest } = prog;
+      const ids = asked.get(id) ?? asked.set(id, []).get(id);
+      for (const reqId of appPending) if (!ids.includes(String(reqId))) ids.push(String(reqId));
+      return { status: appStatus, ui: [...new Set(ids)], pending: appPending, ...rest };
+    }
     const status = row(id)?.status ?? (need().host.getSessionWorker(id) ? 'idle' : 'stored');
     listen(id, listeners, asked);
-    return { status, ui: [...new Set(asked.get(id) ?? [])], pending: need().host.pendingQuestions?.(id) ?? [], ...await progress(id, seen, following) };
+    return { status, ui: [...new Set(asked.get(id) ?? [])], pending: need().host.pendingQuestions?.(id) ?? [], ...prog };
   }
   /**
    * Whether the handoff message was written before the final `finalId` ('before'), after it or not
    * at all ('after'). The transcript is append-only, so file order is write order.
    */
   async function handoffOrder(id, messageId, finalId, cache) {
-    const file = await locate(id);
+    let file;
+    try { file = await locate(id); }
+    catch {
+      return (await need().appThreads?.handoffOrder(id, messageId, finalId)) ?? 'after';
+    }
     const stats = await stat(file).catch(() => undefined);
     const key = `${file}:${stats?.size}:${stats?.mtimeMs}:${messageId}:${finalId}`;
     if (cache.get(id)?.key === key) return cache.get(id).order;
@@ -689,13 +719,19 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       const matches = rows().filter((item) => (!cwds || cwds.has(item.cwd)) && (!needle ||
         [item.title, item.cwd, item.sessionId].some((value) => String(value ?? '').toLowerCase().includes(needle))));
       const live = (item) => item.runtimeId !== null && item.runtimeId !== undefined;
-      const ordered = matches.map((item, index) => ({ item, index }))
-        .sort((a, b) => (live(b.item) - live(a.item)) || ((b.item.modifiedAt ?? 0) - (a.item.modifiedAt ?? 0)) || (a.index - b.index))
-        .map(({ item }) => item);
-      return { sessions: await Promise.all(ordered.slice(0, max).map(async (item) => ({ sessionId: item.sessionId, title: item.title, cwd: item.cwd,
-        status: item.status, live: live(item), updatedAt: item.modifiedAt ?? null, messageCount: item.messageCount ?? 0,
-        ...await cacheFacts(item.sessionId) }))),
-      truncated: ordered.length > max };
+      const appList = (await need().appThreads?.list({ cwd, query })) ?? [];
+      const piIds = new Set(matches.map((item) => item.sessionId));
+      const combined = [
+        ...matches.map((item, index) => ({ kind: 'pi', item, isLive: live(item), updatedAt: item.modifiedAt ?? 0, index })),
+        ...appList.filter((item) => !piIds.has(item.sessionId))
+          .map((item, idx) => ({ kind: 'app', item, isLive: Boolean(item.live), updatedAt: item.updatedAt ?? 0, index: matches.length + idx })),
+      ].sort((a, b) => (Number(b.isLive) - Number(a.isLive)) || (b.updatedAt - a.updatedAt) || (a.index - b.index));
+      return { sessions: await Promise.all(combined.slice(0, max).map(async (entry) => entry.kind === 'app' ? entry.item : ({
+        sessionId: entry.item.sessionId, title: entry.item.title, cwd: entry.item.cwd,
+        status: entry.item.status, live: entry.isLive, updatedAt: entry.item.modifiedAt ?? null, messageCount: entry.item.messageCount ?? 0,
+        ...await cacheFacts(entry.item.sessionId),
+      }))),
+      truncated: combined.length > max };
     },
     /**
      * One conversation, or one subagent or team member by its st_ id. `view` picks what to read:
@@ -729,23 +765,33 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       }
 
       const described = await describe(sessionId);
-      const session = { sessionId, title: described.title, cwd: described.cwd, status: described.status };
-      if (shown === 'notes') return { session, ...await inspector.notes(sessionId, { chars, notePath }) };
-      if (shown === 'board') return { session, teams: await inspector.boards({ sessionId, cwd: described.cwd }) };
-      const file = await locate(sessionId);
-      const read = entryId === undefined
-        ? await recentMessages(file, sessionId, { count, chars, tools })
-        : await turnMessages([file], sessionId, entryId, { count, chars, tools });
+      const resolvedId = described.sessionId;
+      const session = { sessionId: resolvedId, title: described.title, cwd: described.cwd, status: described.status };
+      if (shown === 'notes') return { session, ...await inspector.notes(resolvedId, { chars, notePath }) };
+      if (shown === 'board') return { session, teams: await inspector.boards({ sessionId: resolvedId, cwd: described.cwd }) };
+      let read;
+      let cacheInfo;
+      if (described.appThread) {
+        read = await need().appThreads.read(resolvedId, { count, chars, tools, entryId });
+        if (!read) throw fail('unknown_session', `No conversation with id ${sessionId}`);
+        cacheInfo = { cache: { state: 'unknown' }, contextTokens: null };
+      } else {
+        const file = await locate(resolvedId);
+        read = entryId === undefined
+          ? await recentMessages(file, resolvedId, { count, chars, tools })
+          : await turnMessages([file], resolvedId, entryId, { count, chars, tools });
+        cacheInfo = await cacheFacts(resolvedId);
+      }
       const result = {
         session: { ...session, model: read.model, updatedAt: described.updatedAt, messageCount: described.messageCount,
-          ...await cacheFacts(sessionId) },
+          ...cacheInfo },
         messages: read.messages,
         ...(read.around ? { around: read.around } : {}),
         truncated: read.truncated,
       };
       if (entryId === undefined) {
         // Only what exists: a conversation that started no subagent or team reads exactly as before.
-        const { agents, agentsTruncated, teams } = await inspector.related(sessionId, described.cwd);
+        const { agents, agentsTruncated, teams } = await inspector.related(resolvedId, described.cwd);
         if (agents.length) result.agents = agents;
         if (agentsTruncated) result.agentsTruncated = true;
         if (teams.length) result.teams = teams;
@@ -853,10 +899,13 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       const id = messageIdOf(messageId);
       if (from === to) throw fail('self_send', 'A conversation cannot send a message to itself');
       const origin = await sender(from);
-      await describe(to);
+      const targetDesc = await describe(to);
+      const targetId = targetDesc.sessionId;
+      if (from === targetId || origin.sessionId === targetId)
+        throw fail('self_send', 'A conversation cannot send a message to itself');
       // Looked at before the rate limiter counts it: a refused message costs nothing and can be sent again.
-      if (fromCompanion(from) && allowCold !== true) {
-        const { cache, contextTokens } = await cacheFacts(to);
+      if (!targetDesc.appThread && fromCompanion(from) && allowCold !== true) {
+        const { cache, contextTokens } = await cacheFacts(targetId);
         if (cache.state !== 'warm' && Number.isFinite(contextTokens) && contextTokens > COLD_SEND_TOKENS) {
           throw fail('cold_context', `That conversation's prompt cache is ${cache.state} and it holds about ${contextTokens} tokens ` +
             `(the limit is ${COLD_SEND_TOKENS}), so this message would read all of it again at full price. Nothing was sent. ` +
@@ -864,32 +913,40 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
             'If the context there is really needed, send again with allowCold: true.');
         }
       }
-      const release = admit(from, to, text, { retry: messageId !== undefined });
+      const release = admit(from, targetId, text, { retry: messageId !== undefined });
       // Read before delivering, so an answer written before this call returns is still after it.
       let cursor, before;
-      const busy = BUSY.has(row(to)?.status);
+      const busy = BUSY.has(targetDesc.appThread ? targetDesc.status : row(targetId)?.status);
       try {
-        before = await progress(to, new Map());
+        before = await progress(targetId, new Map());
         cursor = encodeCursor({ v: 1, final: before.final?.entryId ?? null, leaf: before.leaf, waiting: false, ui: [] });
       } catch (error) { release(); throw error; }
       let answer;
       const data = envelope({ messageId: id, kind: 'message', from: origin, text });
-      if (fromCompanion(to) && typeof sourceEntryId === 'string') data.sourceEntryId = sourceEntryId;
-      // A companion's word to a lead whose goal is paused or blocked restarts the goal (the goal extension decides whether it was).
-      const resumeGoal = fromCompanion(from) && !fromCompanion(to)
-        ? async (worker) => {
-          try { await worker.request({ type: 'extension_request', name: GOAL_RESUME_REQUEST }); }
-          // A runtime without the goal extension has no goal to resume; any other failure leaves the goal as it was, so the message is not sent.
-          catch (error) { if (!/Unknown extension RPC request/.test(error?.message)) throw fail('delivery_failed', `Could not resume the goal of ${to}: ${error?.message ?? error}`); }
-        } : undefined;
-      try { answer = await deliver(to, mode === 'steer' ? { ...data, mode } : data, resumeGoal); }
-      catch (error) { release(); throw error; }
-      if (fromCompanion(from)) need().followerFor(from).follow(to, from, { final: before.final?.entryId ?? null, busy, messageId: id });
-      const background = followExternal(to, { final: before.final?.entryId ?? null, busy, messageId: id });
-      const target = await describe(to);
+      if (fromCompanion(targetId) && typeof sourceEntryId === 'string') data.sourceEntryId = sourceEntryId;
+      if (targetDesc.appThread) {
+        try {
+          answer = await need().host.threadRequests.dispatch({
+            sessionId: targetId, threadId: targetId, action: 'send', data, mode,
+          });
+        } catch (error) { release(); throw fail(error.code ?? 'delivery_failed', error.message ?? String(error)); }
+      } else {
+        // A companion's word to a lead whose goal is paused or blocked restarts the goal (the goal extension decides whether it was).
+        const resumeGoal = fromCompanion(from) && !fromCompanion(targetId)
+          ? async (worker) => {
+            try { await worker.request({ type: 'extension_request', name: GOAL_RESUME_REQUEST }); }
+            // A runtime without the goal extension has no goal to resume; any other failure leaves the goal as it was, so the message is not sent.
+            catch (error) { if (!/Unknown extension RPC request/.test(error?.message)) throw fail('delivery_failed', `Could not resume the goal of ${targetId}: ${error?.message ?? error}`); }
+          } : undefined;
+        try { answer = await deliver(targetId, mode === 'steer' ? { ...data, mode } : data, resumeGoal); }
+        catch (error) { release(); throw error; }
+      }
+      if (fromCompanion(from)) need().followerFor(from).follow(targetId, from, { final: before.final?.entryId ?? null, busy, messageId: id });
+      const background = followExternal(targetId, { final: before.final?.entryId ?? null, busy, messageId: id });
+      const target = await describe(targetId);
       // What the target's handler said, never more: an older runtime answers without these.
-      return { ...background, messageId: id, cursor, to: { sessionId: to, title: target.title, status: target.status,
-        ...(fromCompanion(to) ? { companion: true } : {}) },
+      return { ...background, messageId: id, cursor, to: { sessionId: targetId, title: target.title, status: target.status,
+        ...(fromCompanion(targetId) ? { companion: true } : {}) },
         duplicate: typeof answer?.duplicate === 'boolean' ? answer.duplicate : null,
         state: answer?.state === 'queued' || answer?.state === 'written' ? answer.state : null,
         delivery: DELIVERIES.includes(answer?.delivery) ? answer.delivery : null };
@@ -970,7 +1027,9 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       if (text !== undefined) requireText(text);
       if (from !== undefined) requireId(from, 'from');
       const { sessionsDir } = need();
-      await describe(sessionId);
+      const sourceDesc = await describe(sessionId);
+      if (sourceDesc.appThread)
+        throw fail('unavailable', 'session_fork only forks native Rubato session transcripts; for an Antigravity ACP thread, fork from the app timeline or start a new conversation with session_create');
       const source = await locate(sessionId);
       const origin = text === undefined ? undefined : await sender(from ?? sessionId);
       const { metadata, release, copiedMessages } = await forkSessionFile({ source, sessionsDir,
@@ -1002,6 +1061,8 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       if (hours !== undefined && !Number.isInteger(hours)) throw fail('invalid', 'hours must be a whole number of hours from now');
       if (enabled === undefined && hours === undefined) throw fail('invalid', 'pass enabled, hours or both');
       const described = await describe(sessionId);
+      if (described.appThread)
+        throw fail('unavailable', 'Prompt cache warming is managed automatically on Antigravity ACP threads');
       const command = { type: 'set_session_cache_warming', ...(enabled === undefined ? {} : { enabled }), ...(hours === undefined ? {} : { hours }) };
       const value = await withClient(async (client) => {
         try { await client.attach(sessionId); }
@@ -1025,12 +1086,22 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     async stop({ from, sessionId } = {}) {
       manageable(from, sessionId, 'stop');
       const described = await describe(sessionId);
-      if (!BUSY.has(described.status)) return { sessionId, title: described.title, stopped: false, status: described.status, unread: [] };
-      const unread = await control(sessionId, (client) => abortRun(client).catch((error) => {
-        throw fail('unavailable', `Could not stop ${sessionId}: ${error?.message ?? error}`);
-      }));
-      const after = await describe(sessionId);
-      return { sessionId, title: after.title, stopped: true, status: after.status, unread };
+      const targetId = described.sessionId;
+      if (from === targetId) throw fail('self', 'A conversation cannot stop itself');
+      if (!BUSY.has(described.status)) return { sessionId: targetId, title: described.title, stopped: false, status: described.status, unread: [] };
+      let unread = [];
+      if (described.appThread) {
+        const stopped = await need().host.threadRequests.dispatch({ sessionId: targetId, threadId: targetId, action: 'stop' }).catch((error) => {
+          throw fail(error.code ?? 'unavailable', `Could not stop ${targetId}: ${error?.message ?? error}`);
+        });
+        if (Array.isArray(stopped?.unread)) unread = stopped.unread;
+      } else {
+        unread = await control(targetId, (client) => abortRun(client).catch((error) => {
+          throw fail('unavailable', `Could not stop ${targetId}: ${error?.message ?? error}`);
+        }));
+      }
+      const after = await describe(targetId);
+      return { sessionId: targetId, title: after.title, stopped: true, status: after.status, unread };
     },
     /**
      * Renames a conversation as the app's rename does: its session name, which the conversation's
@@ -1040,13 +1111,17 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       manageable(from, sessionId, 'rename');
       if (typeof title !== 'string' || !title.trim() || title.trim().length > 512) throw fail('invalid', 'title must be a non-empty string of at most 512 characters');
       const name = title.trim();
-      await describe(sessionId);
-      await control(sessionId, async (client) => {
-        try { await client.command({ type: 'set_session_name', name }); }
-        catch (error) { throw fail('unavailable', `Could not rename ${sessionId}: ${error?.message ?? error}`); }
-      });
-      await need().host.threadRequests.add({ sessionId, action: 'rename', title: name });
-      return { sessionId, title: name };
+      const described = await describe(sessionId);
+      const targetId = described.sessionId;
+      if (from === targetId) throw fail('self', 'A conversation cannot rename itself');
+      if (!described.appThread) {
+        await control(targetId, async (client) => {
+          try { await client.command({ type: 'set_session_name', name }); }
+          catch (error) { throw fail('unavailable', `Could not rename ${targetId}: ${error?.message ?? error}`); }
+        });
+      }
+      await need().host.threadRequests.add({ sessionId: targetId, action: 'rename', title: name });
+      return { sessionId: targetId, title: name };
     },
     /**
      * Takes a conversation out of the app the way the app does. By default its thread is archived
@@ -1059,14 +1134,26 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       manageable(from, sessionId, permanent === true ? 'delete' : 'archive');
       if (typeof permanent !== 'boolean') throw fail('invalid', 'permanent must be a boolean');
       const described = await describe(sessionId);
+      const targetId = described.sessionId;
+      if (from === targetId) throw fail('self', `A conversation cannot ${permanent ? 'delete' : 'archive'} itself`);
       const running = BUSY.has(described.status);
       if (running && !permanent) throw fail('busy', `"${described.title}" is running; stop it before archiving it`);
-      const unread = running ? await control(sessionId, (client) => abortRun(client).catch((error) => {
-        throw fail('unavailable', `Could not stop ${sessionId} before deleting it: ${error?.message ?? error}`);
-      })) : [];
+      let unread = [];
+      if (running) {
+        if (described.appThread) {
+          const stopped = await need().host.threadRequests.dispatch({ sessionId: targetId, threadId: targetId, action: 'stop' }).catch((error) => {
+            throw fail(error.code ?? 'unavailable', `Could not stop ${targetId} before deleting it: ${error?.message ?? error}`);
+          });
+          if (Array.isArray(stopped?.unread)) unread = stopped.unread;
+        } else {
+          unread = await control(targetId, (client) => abortRun(client).catch((error) => {
+            throw fail('unavailable', `Could not stop ${targetId} before deleting it: ${error?.message ?? error}`);
+          }));
+        }
+      }
       const action = permanent ? 'delete' : 'archive';
-      await need().host.threadRequests.add({ sessionId, action });
-      return { sessionId, title: described.title, action, stopped: running, unread };
+      await need().host.threadRequests.add({ sessionId: targetId, action });
+      return { sessionId: targetId, title: described.title, action, stopped: running, unread };
     },
     /**
      * The companion's settings, read or changed by talking to it (harness/companion/settings.mjs):
@@ -1112,20 +1199,29 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     async fromExternalLead(actor, name, args) {
       if (!ORDINARY_SESSION_LINK_METHODS.includes(name)) throw fail('not_companion', 'Tool is unavailable to an ordinary conversation');
       const { from: _from, role: _role, origin: _origin, ...input } = args ?? {};
+      if (name === 'search' && input.sessionId === undefined && actor?.threadId) input.exclude = actor.sessionId;
       const startsWork = ['create', 'send'].includes(name) || (name === 'fork' && input.text !== undefined);
       const result = await externalLead.run(actor, () => facade[name]({ ...input, ...(startsWork ? { from: actor.sessionId } : {}) }));
       return startsWork && !actor.origin ? { ...result, background: false,
         next: 'This client has no app thread bound for automatic completion notices. Use session_wait if the result is needed here.' } : result;
     },
     /** `followStore` keeps the companion's followed handoffs across restarts (harness/companion followingStore). */
-    bind({ host, sessionsDir, socketPath, serverId, onError = () => {}, followStore, followStores, followStoreFor, externalFollowStore }) {
+    bind({ host, sessionsDir, socketPath, serverId, onError = () => {}, followStore, followStores, followStoreFor, externalFollowStore, appThreads: boundAppThreads, stateDbPath, env }) {
       if (bound) throw new Error('session link is already bound');
       if (!host?.directory || typeof host.getSessionWorker !== 'function') throw new TypeError('session link requires a session host');
       if (!path.isAbsolute(sessionsDir ?? '') || !socketPath || !serverId) throw new TypeError('session link requires sessionsDir, socketPath and serverId');
+      const agentDir = path.dirname(sessionsDir);
+      const runtimeEnv = env ?? process.env;
+      const defaultProfile = path.join(runtimeEnv.HOME || homedir(), '.rubato-pi', 'agent');
+      const useHostStateDb = stateDbPath !== undefined || runtimeEnv.RUBATO_T3_STATE_DB !== undefined
+        || Boolean(runtimeEnv.T3CODE_HOME?.trim()) || path.resolve(agentDir) === path.resolve(defaultProfile);
+      const appThreads = boundAppThreads ?? defaultAppThreads ?? (useHostStateDb
+        ? createAppThreadStore({ ...(stateDbPath === undefined ? {} : { dbPath: stateDbPath }), env: runtimeEnv })
+        : undefined);
       // Context notes and the runtime's own tools live next to the sessions folder (agentDir).
-      const inspector = createInspector({ agentDir: path.dirname(sessionsDir), sessionsDir,
-        cwds: () => rows().map((item) => item.cwd).filter(Boolean), titleOf: (id) => row(id)?.title, locate });
-      bound = { host, sessionsDir, socketPath, serverId, onError, inspector };
+      const inspector = createInspector({ agentDir, sessionsDir,
+        cwds: () => rows().map((item) => item.cwd).filter(Boolean), titleOf: (id) => row(id)?.title, locate, appThreads });
+      bound = { host, sessionsDir, socketPath, serverId, onError, inspector, appThreads };
       bound.follower = createCompanionFollower({ store: followStore, onError });
       bound.externalFollower = createCompanionFollower({ store: externalFollowStore, onError, external: true });
       bound.followers = new Map(Object.entries(followStores ?? {}).map(([id, store]) =>

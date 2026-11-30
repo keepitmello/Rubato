@@ -298,12 +298,13 @@ async function scanLines(file, wanted, visit) {
  * hold subagents and teams); `titleOf(id)` names a conversation; `locate(id)` finds its transcript.
  * `ripgrepPath` overrides where ripgrep is (null: search without it, every line of every file).
  */
-export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => undefined, locate, now = Date.now, ripgrepPath }) {
+export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => undefined, locate, appThreads, now = Date.now, ripgrepPath }) {
   let ripgrep = ripgrepPath;
   // A folder reached through a symlink holds the same state dir; it is read once, by its real path.
   async function stateDirs() {
     const dirs = new Set();
-    for (const cwd of new Set(await cwds())) for (const dir of taskStateDirs(cwd)) dirs.add(await realpath(dir).catch(() => dir));
+    const allCwds = [...(await cwds()), ...((await appThreads?.cwds?.()) ?? [])];
+    for (const cwd of new Set(allCwds)) for (const dir of taskStateDirs(cwd)) dirs.add(await realpath(dir).catch(() => dir));
     return [...dirs];
   }
   async function recordsIn(stateDir) {
@@ -510,20 +511,32 @@ export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => u
 
     // Which files to look in.
     let roots;
-    let only;
+    let appTarget = null;
     if (sessionId !== undefined) {
-      only = new Set();
       if (isAgentId(sessionId)) {
         const found = await findAgent(sessionId);
         if (!found) return { results: [], truncated: false, unknown: true };
         roots = [agentSessionDir(found.stateDir, sessionId)];
       } else {
-        const file = await locate(sessionId);
-        const header = await readHeader(file);
-        roots = [file];
-        for (const stateDir of taskStateDirs(header?.cwd)) {
-          for (const record of await recordsIn(stateDir)) {
-            if (record.root_session_id === sessionId || record.parent_session_id === sessionId) roots.push(agentSessionDir(stateDir, record.task_id));
+        let file = null;
+        try { file = await locate(sessionId); } catch {}
+        if (file) {
+          const header = await readHeader(file);
+          roots = [file];
+          for (const stateDir of taskStateDirs(header?.cwd)) {
+            for (const record of await recordsIn(stateDir)) {
+              if (record.root_session_id === sessionId || record.parent_session_id === sessionId) roots.push(agentSessionDir(stateDir, record.task_id));
+            }
+          }
+        } else {
+          appTarget = await appThreads?.describe?.(sessionId) ?? null;
+          if (!appTarget) return { results: [], truncated: false, unknown: true };
+          roots = [];
+          for (const stateDir of taskStateDirs(appTarget.cwd)) {
+            for (const record of await recordsIn(stateDir)) {
+              if (record.root_session_id === appTarget.sessionId || record.parent_session_id === appTarget.sessionId)
+                roots.push(agentSessionDir(stateDir, record.task_id));
+            }
           }
         }
       }
@@ -536,7 +549,7 @@ export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => u
     // longest term that reads the same there, and a query made only of such terms reads every line.
     const plain = terms.filter((term) => !/["\\\u0000-\u001f]/.test(term)).sort((a, b) => b.length - a.length)[0];
     if (ripgrep === undefined) ripgrep = findRipgrep(agentDir);
-    let candidates = plain === undefined ? undefined : await candidateLines(ripgrep, plain, roots);
+    let candidates = !roots.length ? new Map() : plain === undefined ? undefined : await candidateLines(ripgrep, plain, roots);
     // One entry is one line, so a line missing any other plain term cannot hold a hit.
     for (const term of terms) {
       if (!candidates?.size || term === plain || /["\\\u0000-\u001f]/.test(term)) continue;
@@ -608,6 +621,25 @@ export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => u
       }
     }
     for (const item of results) delete item.seen;
+    if (appThreads && (sessionId === undefined || appTarget)) {
+      const appHits = await appThreads.search({
+        query,
+        ...(cwd === undefined ? {} : { cwd }),
+        ...(appTarget ? { sessionId: appTarget.sessionId } : {}),
+        tools,
+        limit: max + 1,
+        exclude,
+      });
+      const knownIds = new Set(results.map((item) => item.sessionId ?? item.agentId));
+      for (const hit of appHits) {
+        if (!knownIds.has(hit.sessionId)) results.push(hit);
+      }
+      results.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+      if (results.length > max) {
+        results.length = max;
+        truncated = true;
+      }
+    }
     return { results, truncated, ...(budgetHit ? { stoppedEarly: 'time budget reached; narrow with cwd or sessionId' } : {}) };
   }
 

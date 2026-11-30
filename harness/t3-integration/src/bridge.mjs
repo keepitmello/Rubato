@@ -376,6 +376,16 @@ export class RubatoPiBridge {
       this.descriptor = await this.findEngine(this.descriptorPath);
       t3BridgeLog('connect', this.descriptor?.socketPath);
       this.inventoryClient = await new SessionClient({ ...this.descriptor, onError: this.onError }).connect();
+      let seenRequestsRevision = null;
+      this.inventoryClient.subscribeDirectory?.((state) => {
+        const revision = state?.threadRequestsRevision;
+        if (typeof revision !== 'number') return;
+        if (seenRequestsRevision === null) { seenRequestsRevision = revision; return; }
+        if (revision !== seenRequestsRevision) {
+          seenRequestsRevision = revision;
+          void this.applyThreadRequests().catch(this.onError);
+        }
+      }).catch(() => {});
       t3BridgeLog('connected');
       return this.inventoryClient;
     })().catch((error) => { t3BridgeLog('connection failed', String(error?.message ?? error)); throw error; }).finally(() => { this.connecting = undefined; });
@@ -747,22 +757,55 @@ export class RubatoPiBridge {
    */
   async applyThreadRequests() {
     if (typeof this.sessionThread !== 'function') return;
-    let requests;
-    try { requests = await this.viaInventory((client) => client.threadRequests()); }
-    catch { return; }
-    this.threadRequestPasses ??= new Map();
-    const settled = [];
-    for (const request of Array.isArray(requests) ? requests : []) {
-      let applied = false;
-      try { applied = await this.sessionThread(request.sessionId, request); }
-      catch (error) { this.onError(error); }
-      const passes = (this.threadRequestPasses.get(request.id) ?? 0) + 1;
-      if (applied === true || (request.action !== 'notify' && passes >= THREAD_REQUEST_PASSES)) {
-        settled.push(request.id); this.threadRequestPasses.delete(request.id);
-      }
-      else this.threadRequestPasses.set(request.id, passes);
+    if (this.applyingThreadRequests) {
+      this.threadRequestsPending = true;
+      return this.applyingThreadRequests;
     }
-    if (settled.length) await this.viaInventory((client) => client.settleThreadRequests(settled)).catch(this.onError);
+    this.applyingThreadRequests = (async () => {
+      do {
+        this.threadRequestsPending = false;
+        let requests;
+        try { requests = await this.viaInventory((client) => client.threadRequests()); }
+        catch { return; }
+        this.threadRequestPasses ??= new Map();
+        const settled = [];
+        for (const request of Array.isArray(requests) ? requests : []) {
+          const live = request.action === 'send' || request.action === 'stop';
+          let outcome = false;
+          try { outcome = await this.sessionThread(request.sessionId, request); }
+          catch (error) {
+            this.onError(error);
+            if (live) {
+              settled.push({ id: request.id, ok: false, error: String(error?.message ?? error), code: error?.code ?? 'dispatch_failed' });
+              this.threadRequestPasses.delete(request.id);
+              continue;
+            }
+          }
+          const structured = outcome !== null && typeof outcome === 'object';
+          const applied = outcome === true || (structured && outcome.applied === true);
+          const failed = structured && outcome.applied === false && typeof outcome.error === 'string';
+          const passes = (this.threadRequestPasses.get(request.id) ?? 0) + 1;
+          if (failed) {
+            settled.push({ id: request.id, ok: false, error: outcome.error, ...(outcome.code ? { code: outcome.code } : {}) });
+            this.threadRequestPasses.delete(request.id);
+          } else if (applied) {
+            settled.push(structured && ('result' in outcome)
+              ? { id: request.id, ok: true, result: outcome.result }
+              : request.id);
+            this.threadRequestPasses.delete(request.id);
+          } else if (request.action !== 'notify' && passes >= (live ? 1 : THREAD_REQUEST_PASSES)) {
+            settled.push(live
+              ? { id: request.id, ok: false, error: `Session not found: ${request.sessionId}`, code: 'session_not_found' }
+              : request.id);
+            this.threadRequestPasses.delete(request.id);
+          } else {
+            this.threadRequestPasses.set(request.id, passes);
+          }
+        }
+        if (settled.length) await this.viaInventory((client) => client.settleThreadRequests(settled)).catch(this.onError);
+      } while (this.threadRequestsPending && !this.closed);
+    })().finally(() => { this.applyingThreadRequests = undefined; });
+    return this.applyingThreadRequests;
   }
   // The new-thread screen's prompt chip (session-prompts.mjs). The library is files on this Mac.
   sessionPromptLibrary() { return listSessionPrompts(); }

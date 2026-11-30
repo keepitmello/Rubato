@@ -19,6 +19,7 @@ export const agyNativeOverlays = [
   'apps/server/src/provider/RubatoAgyNative.ts',
   'apps/server/src/provider/RubatoAgyNativeRollback.ts',
   'apps/server/src/provider/RubatoAgyNative.test.ts',
+  'apps/server/src/provider/RubatoSessionPrompt.ts',
 ];
 
 export const agyNativeEdits = {
@@ -137,7 +138,12 @@ export const agyNativeEdits = {
   [antigravity]: [
     [
       'import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";\n',
-      'import { rubatoAgyNativeRollback, withAgyNativeRewind } from "../../provider/RubatoAgyNativeRollback.ts";\n',
+      'import { applyRubatoSessionPrompt } from "../../provider/RubatoBackgroundNotice.ts";\nimport { rubatoAgyNativeRollback, withAgyNativeRewind } from "../../provider/RubatoAgyNativeRollback.ts";\n',
+    ],
+    [
+      '        prompt: (payload, promptOptions) =>\n          Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),\n',
+      '        prompt: (payload, promptOptions) =>\n          Effect.sync(reads.reset).pipe(\n            Effect.andThen(runtime.prompt(applyRubatoSessionPrompt(payload), promptOptions)),\n          ),\n',
+      'replace',
     ],
     [
       '  readonly profileDirectory?: string;\n}\n',

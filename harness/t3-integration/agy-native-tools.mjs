@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,11 @@ import { ORDINARY_SESSION_LINK_METHODS } from '../pi-server/src/session-link.mjs
 import { validExternalOrigin } from '../pi-server/src/external-follow.mjs';
 import { clearCompanionEnv } from '../companion/registry.mjs';
 import { stockPiSupportEnv } from '../rubato-pi/src/launch.mjs';
-import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools } from '../pi-runtime/features/provider-execution/session-mcp.mjs';
+import {
+  createSessionMcpTools,
+  listDirectSessionMcpTools,
+  listSessionMcpTools,
+} from '../pi-runtime/features/provider-execution/session-mcp.mjs';
 
 // This bridge session lives in memory, with no transcript, so tools that read or write a
 // session's saved notes and history window can only refuse or return nothing. agy keeps
@@ -33,6 +38,20 @@ export async function readAgyOrigin(env) {
   if (origin === null) return null;
   if (!validExternalOrigin(origin)) throw new Error('The AGY bridge returned an invalid background origin');
   return { threadId: origin.threadId, runId: origin.runId };
+}
+
+function normalizeAgyToolEnv(env, home) {
+  const base = { ...clearCompanionEnv(env), ...stockPiSupportEnv(), RUBATO_PI_ROLE: 'lead', PI_OFFLINE: '1' };
+  if (process.platform !== 'win32') {
+    if (!base.TMPDIR || !existsSync(base.TMPDIR)) base.TMPDIR = '/tmp';
+    const extraDirs = [path.join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+    const current = (base.PATH ?? '').split(':').filter(Boolean);
+    for (const dir of extraDirs) {
+      if (!current.includes(dir)) current.push(dir);
+    }
+    base.PATH = current.join(':');
+  }
+  return base;
 }
 
 /** The official AGY MCP process owns one ordinary Rubato workspace session.
@@ -72,8 +91,11 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   if (!descriptor.runtimeRoot) throw new Error('The Rubato engine does not advertise its installed runtime');
   const root = await realpath(descriptor.runtimeRoot);
   const workspace = await realpath(env.RUBATO_AGY_WORKSPACE || cwd);
+  const envThreadId = typeof env.T3CODE_THREAD_ID === 'string' && env.T3CODE_THREAD_ID.trim()
+    ? env.T3CODE_THREAD_ID.trim()
+    : null;
   const load = file => import(pathToFileURL(path.join(root, file)).href);
-  const toolEnv = { ...clearCompanionEnv(env), ...stockPiSupportEnv(), RUBATO_PI_ROLE: 'lead', PI_OFFLINE: '1' };
+  const toolEnv = normalizeAgyToolEnv(env, home);
   const { prepareRubatoCandidate } = await load('rubato-features/rubato-components/candidate-main.mjs');
   const { createRubatoExtensionFactories } = await prepareRubatoCandidate(agentDir);
   const sdk = await load('node_modules/@earendil-works/pi-coding-agent/dist/index.js');
@@ -82,6 +104,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   const modelRuntime = await sdk.ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'),
     modelsPath: path.join(agentDir, 'models.json') });
   let linkClient;
+  let knownThreadId = envThreadId;
   const sessionLink = descriptor.externalLeadTools === true
     ? Object.fromEntries(ORDINARY_SESSION_LINK_METHODS.map(name => [name, async (args = {}) => {
       const { signal, ...wireArgs } = args;
@@ -89,8 +112,11 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       linkClient ??= new SessionClient(descriptor);
       if (!linkClient.client.connected) await linkClient.connect();
       const startsWork = name === 'create' || name === 'send' || (name === 'fork' && wireArgs.text !== undefined);
-      const origin = startsWork ? await readAgyOrigin(env) : null;
-      return linkClient.externalLeadTool(workspace, name, wireArgs, 135000, origin);
+      const origin = startsWork
+        ? await readAgyOrigin(env)
+        : (!knownThreadId && env.RUBATO_AGY_APPROVAL_URL ? await readAgyOrigin(env).catch(() => null) : null);
+      if (origin?.threadId) knownThreadId = origin.threadId;
+      return linkClient.externalLeadTool(workspace, name, wireArgs, 135000, origin, knownThreadId);
     }])) : undefined;
   const { extensionFactories } = createRubatoExtensionFactories({
     cwd: workspace, agentDir, settingsManager, modelRuntime, env: toolEnv, sessionLink,
@@ -100,9 +126,13 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     noPromptTemplates: true, noContextFiles: true, noThemes: true, extensionFactories,
   });
   await resourceLoader.reload();
+  const sessionManager = sdk.SessionManager.inMemory(workspace);
+  if (envThreadId && typeof sessionManager?.sessionId === 'string') {
+    try { sessionManager.sessionId = envThreadId; } catch { /* read-only in some SDK versions */ }
+  }
   const { session, extensionsResult } = await sdk.createAgentSession({
     cwd: workspace, agentDir, settingsManager, modelRuntime, resourceLoader,
-    sessionManager: sdk.SessionManager.inMemory(workspace),
+    sessionManager,
   });
   const active = new AbortController();
   async function close() {
