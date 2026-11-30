@@ -37,7 +37,7 @@ import {
 import { agentDir, childEnv } from "./child-env"
 import { liveMemoryVerdict } from "./live-guard"
 import { languageMigrationDue, runLanguageMigration } from "./migrate-language"
-import { companionOnlyStore, countStoreFiles, createStoreNameResolver, listExistingStores, sameFolder, scanStoreSessions, type SessionFile } from "./stores"
+import { companionOnlyStore, countStoreFiles, createStoreNameResolver, listExistingStores, sameFolder, scanStoreSessions, scheduledSessionIds, type SessionFile } from "./stores"
 import { resolveLaunch } from "./launch"
 import { runUserDream, userDreamDue } from "../user-memory/user-dream"
 import { exitAfterFlush } from "../exit-after-flush"
@@ -134,12 +134,14 @@ async function main(argv: readonly string[]): Promise<number> {
   // The companion's conversations and its store are dreamed by the companion's own dream
   // (harness/companion/dream), in its voice; this one would read them as coding sessions.
   const companions = await companionProfiles(env)
+  const scheduled = scheduledSessionIds(env)
   const resolveStore = createStoreNameResolver((cwd) => loadSenpiRubatoConfig({ cwd, env }).config.memory?.agent, env)
   const scan = scanStoreSessions({
     sessionsRoot: join(agentDir(env), "sessions"),
     sinceMs: (store, sessionId) => trialSinceMs ?? sessionSinceMs(states.get(store) ?? {}, sessionId, now),
     resolveStore,
     skipFolder: (cwd) => companions.some(profile => sameFolder(cwd, profile.home)),
+    skipSession: (id) => scheduled.has(id),
   })
   const companionStores = new Set(companions.flatMap(profile => {
     const resolved = companionOnlyStore({ companionFolder: profile.home, resolveStore, folders: scan.folders })

@@ -9,7 +9,7 @@
 
 const HANGUL_ALL = /[\u1100-\u11FF\u3131-\u318E\uAC00-\uD7A3]/g
 export const SYMPTOM_HEADINGS = ["Symptom", "증상"] as const
-const QUOTED = /"([^"\n]*)"|“([^”\n]*)”|‘([^’\n]*)’|「([^」\n]*)」|(?<![\p{L}\p{N}])'([^'\n]*)'(?![\p{L}\p{N}])/gu
+export const QUOTED = /"([^"\n]*)"|“([^”\n]*)”|‘([^’\n]*)’|「([^」\n]*)」|(?<![\p{L}\p{N}])'([^'\n]*)'(?![\p{L}\p{N}])/gu
 const BLOCKQUOTE = /^\s{0,3}>\s?(.*)$/
 const FENCE = /^\s{0,3}(```|~~~)/
 const HEADING = /^(#{1,2})\s+(.*?)\s*#*\s*$/

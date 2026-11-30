@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { createWriteStream, existsSync } from "node:fs"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import {
   GitMemoryRepo,
@@ -18,6 +18,7 @@ import { launchProductModel } from "@rubato/model-core"
 import { OBSERVATIONS_FILE, OBSERVATIONS_OUT, normalizeObservations } from "../user-memory/observations"
 import { condenseSession, type CondensedSession } from "./transcript"
 import { consolidationGuide } from "./consolidation"
+import { ARCHIVE_DIR, companionsOfRefused, countRecords, landingGate, refusedSection, storeChanges, type GateVerdict } from "./gate"
 import type { SessionFile } from "./stores"
 
 // One dream = one store. The child edits a worktree branch so the working agent can keep writing to
@@ -33,6 +34,8 @@ const FIRST_DREAM_LOOKBACK_MS = 7 * 24 * 60 * 60_000
 const CURSOR_RETENTION_MS = 30 * 24 * 60 * 60_000
 // Commits the runner itself makes (merge, leftovers) are signed as the dream, whatever the store's config says.
 export const AS_DREAM = ["-c", "user.name=dream", "-c", "user.email=dream@rubato.local"] as const
+/** Trailer on maintenance commits that rewrite without new content: search takes a record's age from git and skips these. */
+export const NO_BUMP_TRAILER = "Rubato-No-Bump-Age: true"
 
 export interface DreamRung {
   readonly model: string
@@ -319,10 +322,17 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
       await git(worktree, ["add", "-A"])
       await git(worktree, [...AS_DREAM, "commit", "-m", "dream: commit edits the dream left uncommitted"])
     }
+    // A trial shows what would land: the gate runs on it too.
+    const gated = childOk && existsSync(join(outDir, "report.md"))
+      ? await applyLandingGate({ git, worktree, base: baseRevision, reportPath: join(outDir, "report.md"), runDir })
+      : undefined
     await git(options.paths.repo, ["fetch", "-q", worktree, `trial:refs/heads/${branch}`])
     await rm(worktree, { recursive: true, force: true })
     const commits = await commitsAhead(git, options.paths.repo, branch, baseRevision)
-    return finish(childOk ? "trial" : "failed", { ...modelField, commits, branch, baseRevision })
+    return finish(childOk ? "trial" : "failed", {
+      ...modelField, commits, branch, baseRevision,
+      ...(gated?.runRefusal === undefined ? {} : { reason: `landing gate: ${gated.runRefusal}` }),
+    })
   }
   if (!childOk) {
     await removeWorktree(repo, git, worktree, branch)
@@ -332,17 +342,26 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
     await git(worktree, ["add", "-A"])
     await git(worktree, [...AS_DREAM, "commit", "-m", "dream: commit edits the dream left uncommitted"])
   }
-  const commits = await commitsAhead(git, options.paths.repo, branch, baseRevision)
-  await repo.worktreeRemove(worktree, true).catch(() => undefined)
-  await rm(worktree, { recursive: true, force: true })
-
-  if (commits.length === 0) {
-    await deleteBranch(git, options.paths.repo, branch)
+  if ((await commitsAhead(git, options.paths.repo, branch, baseRevision)).length === 0) {
+    await removeWorktree(repo, git, worktree, branch)
     return finish("noop", modelField)
   }
   if (!existsSync(join(outDir, "report.md"))) {
+    await removeWorktree(repo, git, worktree, branch)
+    return finish("failed", { ...modelField, reason: "the dream committed but wrote no report; nothing published" })
+  }
+  const gate = await applyLandingGate({ git, worktree, base: baseRevision, reportPath: join(outDir, "report.md"), runDir })
+  const commits = await commitsAhead(git, options.paths.repo, branch, baseRevision)
+  const unchanged = (await git(worktree, ["diff", "--quiet", baseRevision, "HEAD"])).code === 0
+  await repo.worktreeRemove(worktree, true).catch(() => undefined)
+  await rm(worktree, { recursive: true, force: true })
+  if (gate.runRefusal !== undefined) {
     await deleteBranch(git, options.paths.repo, branch)
-    return finish("failed", { ...modelField, commits, reason: "the dream committed but wrote no report; nothing published" })
+    return finish("failed", { ...modelField, commits, reason: `landing gate: ${gate.runRefusal}; nothing published` })
+  }
+  if (unchanged) {
+    await deleteBranch(git, options.paths.repo, branch)
+    return finish("noop", { ...modelField, reason: "the landing gate kept every change out; see gate.json" })
   }
 
   const merged = await mergeUnderWriterLock(options.paths, options.store, git, branch, runId)
@@ -369,6 +388,53 @@ export function childArgs(launch: ChildLaunch, promptPath: string, sessionDir: s
   ]
 }
 
+/**
+ * Runs the landing gate over `base..HEAD` in a worktree. Refused records (and records deleted on the same
+ * report line, or the archive copy and its source) go back to their base text in one commit, and the
+ * report gains a section naming them. A run refusal changes nothing; the caller drops the branch.
+ */
+export async function applyLandingGate(input: {
+  readonly git: Git
+  readonly worktree: string
+  readonly base: string
+  readonly reportPath: string
+  readonly runDir: string
+}): Promise<GateVerdict & { readonly restored: readonly string[] }> {
+  const { git, worktree, base, reportPath } = input
+  const report = await readFile(reportPath, "utf8")
+  const changes = await storeChanges(git, worktree, base, "HEAD")
+  const verdict = landingGate({ changes, totalRecords: await countRecords(git, worktree, base), report })
+  const restored: string[] = []
+  if (verdict.runRefusal === undefined && verdict.refused.size > 0) {
+    const changed = new Set(changes.map((change) => change.path))
+    const deleted = new Set(changes.filter((change) => change.status === "D").map((change) => change.path))
+    const refused = new Set(verdict.refused.keys())
+    const extra = new Set(companionsOfRefused(report, refused, deleted))
+    for (const path of refused) {
+      const pair = path.startsWith(ARCHIVE_DIR) ? path.slice(ARCHIVE_DIR.length) : `${ARCHIVE_DIR}${path}`
+      if (changed.has(pair) && !refused.has(pair)) extra.add(pair)
+    }
+    restored.push(...extra)
+    for (const path of [...refused, ...extra]) {
+      const old = await git(worktree, ["cat-file", "blob", `${base}:${path}`])
+      const target = join(worktree, path)
+      if (old.code === 0) {
+        await mkdir(dirname(target), { recursive: true })
+        await writeFile(target, old.stdout, "utf8")
+      } else {
+        await rm(target, { force: true })
+      }
+    }
+    await git(worktree, ["add", "-A"])
+    await git(worktree, [...AS_DREAM, "commit", "-q", "--no-verify", "-m", "dream: keep the records the landing gate refused as they were", "-m", NO_BUMP_TRAILER])
+    await writeFile(reportPath, `${report.trimEnd()}\n${refusedSection(verdict.refused, restored)}`, "utf8")
+  }
+  await writeFile(join(input.runDir, "gate.json"), `${JSON.stringify({
+    refused: Object.fromEntries(verdict.refused), restored, ...(verdict.runRefusal === undefined ? {} : { runRefusal: verdict.runRefusal }),
+  }, null, 2)}\n`, "utf8")
+  return { ...verdict, restored }
+}
+
 async function landLeftoverReview(paths: MemoryIdentityPaths, store: string, git: Git): Promise<void> {
   const leftover = await readJson<{ runId?: string; branch?: string }>(join(dreamDir(paths), LEFTOVER_REVIEW))
   if (leftover === undefined) return
@@ -387,6 +453,19 @@ async function landLeftoverReview(paths: MemoryIdentityPaths, store: string, git
  * history keeps both the dream and its undoing. What it read stays read.
  */
 export async function revertDream(paths: MemoryIdentityPaths, store: string, runId: string, env: NodeJS.ProcessEnv): Promise<string> {
+  // Under the dream lock: a dream running meanwhile would land on top of a half-made revert, or merge
+  // its branch, cut from before the revert, after it.
+  await mkdir(paths.locks, { recursive: true })
+  const lock = await createLockRecord(`dream revert (${store})`)
+  try {
+    return await withLock(dreamLockPath(paths), lock, () => revertLocked(paths, store, runId, env), { waitTimeoutMs: 0 })
+  } catch (error) {
+    if (error instanceof LockContentionError) throw new Error(`a dream is running for ${store}; revert ${runId} after it ends`)
+    throw error
+  }
+}
+
+async function revertLocked(paths: MemoryIdentityPaths, store: string, runId: string, env: NodeJS.ProcessEnv): Promise<string> {
   const record = await readJson<{ review?: string }>(join(dreamDir(paths), "runs", runId, "run.json"))
   if (record === undefined) throw new Error(`no dream run ${runId} in ${store}`)
   if (record.review === "reverted") throw new Error(`${runId} is already reverted`)
@@ -397,8 +476,12 @@ export async function revertDream(paths: MemoryIdentityPaths, store: string, run
   const repo = new GitMemoryRepo({ dir: paths.repo, agentId: store, exec })
   const reverted = await underWriterLock(paths, store, "dream revert", async (): Promise<true | string> => {
     await repo.adoptStrayEdits()
-    const revert = await git(paths.repo, [...AS_DREAM, "revert", "--no-edit", "-m", "1", merge])
-    if (revert.code === 0) return true
+    // The undoing puts old text back, so it does not make records look recently written.
+    const revert = await git(paths.repo, [...AS_DREAM, "revert", "--no-commit", "-m", "1", merge])
+    if (revert.code === 0) {
+      const commit = await git(paths.repo, [...AS_DREAM, "commit", "-q", "--allow-empty", "-m", `Revert "merge(dream): ${runId}"`, "-m", NO_BUMP_TRAILER])
+      if (commit.code === 0) return true
+    }
     await git(paths.repo, ["revert", "--abort"])
     return `revert failed: ${(revert.stderr || revert.stdout).trim().split("\n")[0]}`
   })
