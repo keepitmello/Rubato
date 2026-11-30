@@ -101,6 +101,12 @@ function statementQuotes(text: string): Set<string> {
   return out
 }
 
+/** The user's words the gate holds a record to: symptom lines, statement quotes and `>` lines, in order, without repeats. */
+export function protectedSpans(text: string): string[] {
+  const symptom = symptomBodies(text).flatMap((body) => body.split("\n")).filter((line) => line.trim() !== "")
+  return [...new Set([...symptom, ...statementQuotes(text), ...verbatimSegments(text).blockquotes])]
+}
+
 function clip(text: string): string {
   const one = text.replace(/\s+/g, " ").trim()
   return one.length > 120 ? `${one.slice(0, 120)}…` : one
