@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 import { isUserStore, resolveProjectStore, type MemoryIdentityPaths } from "@rubato/memory-core"
+import { scheduleHome } from "@rubato/schedule-core"
 
 import { hasUnreadConversation, readSessionHeader } from "./transcript"
 
@@ -51,6 +52,8 @@ export function scanStoreSessions(options: {
   readonly resolveStore: StoreNameResolver
   /** Folders whose sessions belong to another dream (the companion's); they count for no store. */
   readonly skipFolder?: (cwd: string) => boolean
+  /** Sessions nobody typed in (scheduled task runs); they count for no store. */
+  readonly skipSession?: (sessionId: string) => boolean
 }): StoreScan {
   const sessions = new Map<string, SessionFile[]>()
   const folders = new Map<string, Set<string>>()
@@ -58,6 +61,7 @@ export function scanStoreSessions(options: {
     const header = readSessionHeader(path)
     if (header === undefined) continue
     if (options.skipFolder?.(header.cwd) === true) continue
+    if (options.skipSession?.(header.id) === true) continue
     const store = options.resolveStore(header.cwd)
     if (store === undefined) continue
     const known = folders.get(store) ?? new Set<string>()
@@ -71,6 +75,24 @@ export function scanStoreSessions(options: {
     sessions.set(store, list)
   }
   return { sessions, folders }
+}
+
+/**
+ * Sessions a scheduled task started on its own. Their "user" turn is the task's stored prompt, read
+ * again every run, so a dream would take a standing instruction for something the user just said.
+ * A message run sends into a conversation the user also types in; that conversation stays.
+ */
+export function scheduledSessionIds(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  try {
+    const state = JSON.parse(readFileSync(join(scheduleHome(env), "state.json"), "utf8")) as { runs?: unknown }
+    const ids = new Set<string>()
+    for (const run of Array.isArray(state.runs) ? state.runs : []) {
+      if (run !== null && typeof run === "object" && run.kind !== "message" && typeof run.sessionId === "string") ids.add(run.sessionId)
+    }
+    return ids
+  } catch {
+    return new Set()
+  }
 }
 
 /** Whether `cwd` is `folder`, symlinks resolved. */
