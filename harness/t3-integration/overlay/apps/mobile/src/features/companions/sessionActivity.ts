@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { awaitPrepared, rubatoFetch } from "./rubatoHttp";
 import { startRoomPoll } from "./roomPoll";
+import type { RubatoCacheSnapshot } from "../rubato-cache/coldCacheGuard";
 
 export interface SessionAgent {
   readonly taskId: string;
@@ -36,7 +37,12 @@ export function agentReport(agent: SessionAgent): string | undefined {
 export function useSessionActivity(environmentId: string | undefined, threadId: string | undefined) {
   const focused = useIsFocused();
   const key = JSON.stringify([environmentId, threadId]);
-  const [snapshot, setSnapshot] = useState<{ key: string; agents?: readonly SessionAgent[]; failed?: boolean }>();
+  const [snapshot, setSnapshot] = useState<{
+    key: string;
+    agents?: readonly SessionAgent[];
+    cache?: RubatoCacheSnapshot | null;
+    failed?: boolean;
+  }>();
   useEffect(() => {
     if (!focused || !environmentId || !threadId) return;
     return startRoomPoll(3_000, async (signal) => {
@@ -46,11 +52,17 @@ export function useSessionActivity(environmentId: string | undefined, threadId: 
         const url = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/rubato/session-state?threadId=${encodeURIComponent(threadId)}`;
         const response = await rubatoFetch(prepared, url, { method: "GET", signal });
         if (!response.ok) throw new Error("Session unavailable");
-        const body = await response.json() as { agents?: SessionAgent[] };
+        const body = await response.json() as { agents?: SessionAgent[]; cache?: RubatoCacheSnapshot | null };
         if (!Array.isArray(body.agents)) throw new Error("Invalid session state");
-        if (!signal.aborted) setSnapshot({ key, agents: body.agents });
+        const cache = body.cache && typeof body.cache === "object" ? body.cache : null;
+        if (!signal.aborted) setSnapshot({ key, agents: body.agents, cache });
       } catch {
-        if (!signal.aborted) setSnapshot((prior) => ({ key, ...(prior?.key === key && prior.agents ? { agents: prior.agents } : {}), failed: true }));
+        if (!signal.aborted) setSnapshot((prior) => ({
+          key,
+          ...(prior?.key === key && prior.agents ? { agents: prior.agents } : {}),
+          ...(prior?.key === key && prior.cache !== undefined ? { cache: prior.cache } : {}),
+          failed: true,
+        }));
       }
     });
   }, [focused, environmentId, threadId, key]);
