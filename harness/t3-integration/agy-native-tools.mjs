@@ -8,13 +8,19 @@ import { ORDINARY_SESSION_LINK_METHODS } from '../pi-server/src/session-link.mjs
 import { validExternalOrigin } from '../pi-server/src/external-follow.mjs';
 import { clearCompanionEnv } from '../companion/registry.mjs';
 import { stockPiSupportEnv } from '../rubato-pi/src/launch.mjs';
-import { createSessionMcpTools, listSessionMcpTools } from '../pi-runtime/features/provider-execution/session-mcp.mjs';
+import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools } from '../pi-runtime/features/provider-execution/session-mcp.mjs';
 
 // This bridge session lives in memory, with no transcript, so tools that read or write a
 // session's saved notes and history window can only refuse or return nothing. agy keeps
 // its own conversation record.
 export const isSessionRecordTool = name => /^(history_|notes_)/.test(name) ||
   name === 'new_context' || name === 'get_context_remaining';
+
+/** Match Rubato's own direct lead tool surface for agy's always-loaded prefix. */
+export const agyLeadAlwaysLoadTools = session =>
+  listDirectSessionMcpTools(session)
+    .filter(tool => !isSessionRecordTool(tool.name))
+    .map(tool => tool.name);
 
 /** The ACP bridge supplies the active app run. Tool arguments cannot choose the wake destination. */
 export async function readAgyOrigin(env) {
@@ -115,7 +121,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       signal: active.signal,
       listTools: () => listSessionMcpTools(session).filter(tool => !isSessionRecordTool(tool.name)),
       executeTool: (name, args, options) => session.executeTool(name, args, options),
-      alwaysLoad: ['tool_search'],
+      alwaysLoad: agyLeadAlwaysLoadTools(session),
     });
     return { ...tools, close };
   } catch (error) {
