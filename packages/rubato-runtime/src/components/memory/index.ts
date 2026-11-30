@@ -129,7 +129,7 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
           home: context.home === true,
         }
       })
-      registerMemoryGuard(pi, ctx, { getContext: contextFor, resolveCwd })
+      registerMemoryGuard(pi, ctx, { getContext: contextFor, resolveCwd, env })
       registerMemoryRepositoryCommand(pi, { contextForSession: (sessionId) => sessions.get(sessionId)?.context })
 
       pi.on("system_prompt", (payload, eventCtx) => {

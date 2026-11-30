@@ -5,6 +5,7 @@ import type { ToolCallEventResult } from "@earendil-works/pi-coding-agent"
 
 import type { ComponentContext, SenpiExtensionAPI } from "../../extension/types"
 import type { MemoryIdentityContext } from "./context"
+import { logMemoryOpen } from "./open-log"
 
 const FILE_TOOL_NAMES = ["read", "write", "edit", "ls", "find", "grep", "glob"] as const
 const ENUMERATION_TOOL_NAMES = new Set(["ls", "find", "grep", "glob"])
@@ -14,6 +15,8 @@ const BASH_ADVISORY = "rubato-runtime memory guard advisory: bash command refere
 export interface MemoryGuardOptions {
   readonly getContext: (eventContext: unknown) => MemoryIdentityContext | undefined
   readonly resolveCwd?: () => string
+  readonly env?: Record<string, string | undefined>
+  readonly now?: () => Date
 }
 
 type ToolCall = {
@@ -58,12 +61,27 @@ export function registerMemoryGuard(
     const operation = classifyFileOperation(event.toolName, componentContext)
     if (operation === undefined) return undefined
 
+    const cwd = resolveCwd()
     const recursive = ENUMERATION_TOOL_NAMES.has(operation)
-    for (const rawPath of extractTargetPaths(event.input, operation === "patch")) {
-      if (!isForbiddenTarget(rawPath, resolveCwd(), roots, recursive)) continue
+    const targetPaths = extractTargetPaths(event.input, operation === "patch")
+    for (const rawPath of targetPaths) {
+      if (!isForbiddenTarget(rawPath, cwd, roots, recursive)) continue
       return {
         block: true,
         reason: `cross-identity memory access denied: ${event.toolName} to ${rawPath} belongs to another memory identity`,
+      }
+    }
+    if (operation === "read") {
+      const canonicalAgentsRoot = canonicalizeFromNearestExisting(roots.agentsRoot) ?? roots.agentsRoot
+      const sessionId = readSessionId(eventContext)
+      for (const rawPath of targetPaths) {
+        if (rawPath.includes("\0")) continue
+        const lexical = resolve(cwd, rawPath)
+        const target = canonicalizeFromNearestExisting(lexical) ?? lexical
+        logMemoryOpen(canonicalAgentsRoot, target, sessionId, {
+          ...(options.env === undefined ? {} : { env: options.env }),
+          ...(options.now === undefined ? {} : { now: options.now }),
+        })
       }
     }
     return undefined

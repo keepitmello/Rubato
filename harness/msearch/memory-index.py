@@ -17,6 +17,7 @@ import hashlib
 import json
 import re
 import struct
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,10 +46,11 @@ from msearch_config import (
 
 PROJECT_ROOT = MEMORY_ROOT
 load_dotenv(STATE_DIR / ".env")  # OPENAI_API_KEY
-FINGERPRINT_VERSION = "channel-v4"
+FINGERPRINT_VERSION = "channel-v5"
 
 VECTOR_DIM = 1536
-MAX_CHUNK_CHARS = 2000
+MAX_CHUNK_CHARS = 3000
+MAX_CHUNKS_PER_FILE = 6
 CHUNK_OVERLAP = 200
 MIN_CHUNK_CHARS = 40
 EMBEDDING_BATCH_SIZE = 64
@@ -114,6 +116,7 @@ class MemoryChunk:
     rel_path: str
     chunk_idx: str
     mtime: float
+    description: str = ""
 
 
 def get_okt() -> Okt:
@@ -212,6 +215,165 @@ def split_large_section(section_content: str) -> list[str]:
     return chunks
 
 
+NO_BUMP_TRAILER_RE = re.compile(r"^Rubato-No-Bump-Age:\s*true\s*$", re.IGNORECASE)
+TRANSLATE_SUBJECT_RE = re.compile(r"^dream:\s+translate\b.*\binto English\b", re.IGNORECASE)
+_git_root_cache: dict[Path, Path | None] = {}
+_git_mtime_cache: dict[Path, tuple[dict[str, float], dict[str, float]]] = {}
+
+
+def is_no_bump_commit(message: str) -> bool:
+    """Maintenance commits (cleanup/tidy/forgetting or historical English translation) do not refresh recency."""
+    stripped = message.strip()
+    if not stripped:
+        return False
+    first_line = stripped.splitlines()[0].strip()
+    if TRANSLATE_SUBJECT_RE.match(first_line):
+        return True
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", stripped) if p.strip()]
+    if paragraphs:
+        for line in paragraphs[-1].splitlines():
+            if NO_BUMP_TRAILER_RE.match(line.strip()):
+                return True
+    return False
+
+
+def _find_git_root(directory: Path) -> Path | None:
+    resolved = directory.resolve()
+    if resolved in _git_root_cache:
+        return _git_root_cache[resolved]
+    cur = resolved
+    visited: list[Path] = []
+    found: Path | None = None
+    while True:
+        visited.append(cur)
+        if (cur / ".git").exists():
+            found = cur
+            break
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    for path in visited:
+        _git_root_cache[path] = found
+    return found
+
+
+def _load_repo_mtimes(repo_root: Path) -> tuple[dict[str, float], dict[str, float]]:
+    cached = _git_mtime_cache.get(repo_root)
+    if cached is not None:
+        return cached
+    substantive: dict[str, float] = {}
+    oldest: dict[str, float] = {}
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_root), "log", "--no-merges", "--name-only", "--format=%x1e%ct%x1f%B%x1f"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        _git_mtime_cache[repo_root] = (substantive, oldest)
+        return substantive, oldest
+    if proc.returncode != 0:
+        _git_mtime_cache[repo_root] = (substantive, oldest)
+        return substantive, oldest
+    for record in proc.stdout.split("\x1e"):
+        if not record.strip():
+            continue
+        parts = record.split("\x1f", 2)
+        if len(parts) < 3:
+            continue
+        ct_raw, message, files_raw = parts
+        try:
+            ts = float(ct_raw.strip())
+        except ValueError:
+            continue
+        no_bump = is_no_bump_commit(message)
+        for line in files_raw.splitlines():
+            rel = line.strip()
+            if not rel:
+                continue
+            oldest[rel] = ts
+            if not no_bump and rel not in substantive:
+                substantive[rel] = ts
+    _git_mtime_cache[repo_root] = (substantive, oldest)
+    return substantive, oldest
+
+
+def _follow_git_mtime(repo_root: Path, rel_posix: str) -> float | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_root), "log", "--no-merges", "--follow", "--format=%x1e%ct%x1f%B", "--", rel_posix],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    fallback_oldest: float | None = None
+    for record in proc.stdout.split("\x1e"):
+        if not record.strip():
+            continue
+        parts = record.split("\x1f", 1)
+        if len(parts) < 2:
+            continue
+        try:
+            ts = float(parts[0].strip())
+        except ValueError:
+            continue
+        fallback_oldest = ts
+        if not is_no_bump_commit(parts[1]):
+            return ts
+    return fallback_oldest
+
+
+def git_substantive_mtime(file_path: Path) -> float:
+    """Committer timestamp of the newest non-merge, non-maintenance commit touching file_path."""
+    resolved = file_path.resolve()
+    repo_root = _find_git_root(resolved.parent)
+    if repo_root is not None:
+        try:
+            rel_posix = resolved.relative_to(repo_root).as_posix()
+        except ValueError:
+            rel_posix = None
+        if rel_posix:
+            substantive, oldest = _load_repo_mtimes(repo_root)
+            if rel_posix in substantive:
+                return substantive[rel_posix]
+            followed = _follow_git_mtime(repo_root, rel_posix)
+            if followed is not None:
+                return followed
+            if rel_posix in oldest:
+                return oldest[rel_posix]
+    return file_path.stat().st_mtime
+
+
+def extract_frontmatter(content: str) -> tuple[str, str]:
+    """Return (description, body_without_frontmatter)."""
+    match = re.match(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", content, re.DOTALL)
+    if not match:
+        return "", content
+    fm_text = match.group(1)
+    body = content[match.end():]
+    desc = ""
+    for line in fm_text.splitlines():
+        if line.startswith((" ", "\t")):
+            continue
+        if ":" not in line:
+            continue
+        key, val = line.split(":", 1)
+        if key.strip() == "description":
+            raw = val.strip()
+            if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("\"", "'"):
+                raw = raw[1:-1].strip()
+            desc = raw
+            break
+    return desc, body
+
+
 def extract_title(content: str, file_path: Path) -> str:
     match = re.search(r"^#\s+(.+)$", content, re.MULTILINE)
     return match.group(1).strip() if match else file_path.stem
@@ -223,13 +385,57 @@ def metadata_terms(file_path: Path) -> str:
     return " ".join(dedupe_preserve_order(parts + aliases))
 
 
-def chunk_markdown(content: str, file_path: Path) -> list[MemoryChunk]:
-    title = extract_title(content, file_path)
-    sections = re.split(r"\n##\s+", content)
-    chunks: list[MemoryChunk] = []
-    mtime = file_path.stat().st_mtime
-    relative = rel_path(file_path)
+def _extract_named_section(body: str, names: tuple[str, ...]) -> str:
+    for name in names:
+        match = re.search(rf"^##\s+{re.escape(name)}\s*$(.*?)(?=^##\s|\Z)", body, re.M | re.S)
+        if match and match.group(1).strip():
+            return match.group(1).strip()
+    return ""
 
+
+def _build_summary_text(description: str, body: str) -> str:
+    parts: list[str] = []
+    if description:
+        parts.append(description)
+    symptom = _extract_named_section(body, ("Symptom", "증상"))
+    conclusion = _extract_named_section(body, ("Conclusion", "결론"))
+    if symptom:
+        parts.append(f"Symptom: {symptom}")
+    if conclusion:
+        parts.append(f"Conclusion: {conclusion}")
+    if not symptom and not conclusion:
+        plain = re.sub(r"^#\s+.+\n?", "", body).strip()
+        if plain:
+            parts.append(plain[:MAX_CHUNK_CHARS])
+    return "\n\n".join(parts)[:MAX_CHUNK_CHARS].strip()
+
+
+def chunk_markdown(content: str, file_path: Path) -> list[MemoryChunk]:
+    description, body = extract_frontmatter(content)
+    title = extract_title(body, file_path)
+    sections = re.split(r"\n##\s+", body)
+    chunks: list[MemoryChunk] = []
+    mtime = git_substantive_mtime(file_path)
+    relative = rel_path(file_path)
+    resolved_path = str(file_path.resolve())
+
+    summary_text = _build_summary_text(description, body)
+    if summary_text and len(summary_text) >= 20:
+        chunks.append(
+            MemoryChunk(
+                key=chunk_key(file_path, "summary"),
+                title=title,
+                section="Summary",
+                content=summary_text,
+                file_path=resolved_path,
+                rel_path=relative,
+                chunk_idx="summary",
+                mtime=mtime,
+                description=description,
+            )
+        )
+
+    section_chunks: list[MemoryChunk] = []
     for section_idx, section in enumerate(sections):
         if section_idx == 0:
             section_title = ""
@@ -246,18 +452,30 @@ def chunk_markdown(content: str, file_path: Path) -> list[MemoryChunk]:
 
         for part_idx, part in enumerate(split_large_section(section_content)):
             chunk_idx = f"{section_idx}-{part_idx}" if len(section_content) > MAX_CHUNK_CHARS else str(section_idx)
-            chunks.append(
+            section_chunks.append(
                 MemoryChunk(
                     key=chunk_key(file_path, chunk_idx),
                     title=title,
                     section=section_title,
                     content=part,
-                    file_path=str(file_path.resolve()),
+                    file_path=resolved_path,
                     rel_path=relative,
                     chunk_idx=chunk_idx,
                     mtime=mtime,
+                    description=description,
                 )
             )
+
+    # Cap total chunks per file so huge walkthroughs cannot flood KNN/BM25 top-K slots.
+    # Prioritize Symptom/Conclusion sections first, then document order.
+    max_sections = max(1, MAX_CHUNKS_PER_FILE - len(chunks))
+    if len(section_chunks) > max_sections:
+        priority_names = {"symptom", "증상", "conclusion", "결론", "rationale", "이유"}
+        prioritized = [c for c in section_chunks if c.section.strip().lower() in priority_names]
+        rest = [c for c in section_chunks if c.section.strip().lower() not in priority_names]
+        section_chunks = (prioritized + rest)[:max_sections]
+
+    chunks.extend(section_chunks)
     return chunks
 
 
@@ -267,7 +485,7 @@ def vector_to_bytes(vector: list[float]) -> bytes:
 
 def embedding_inputs(chunks: list[MemoryChunk]) -> list[str]:
     return [
-        f"{chunk.title}\n{chunk.section}\n{chunk.rel_path}\n{metadata_terms(Path(chunk.file_path))}\n---\n{chunk.content}"[:8000]
+        f"{chunk.title}\n{chunk.description}\n{chunk.section}\n{chunk.rel_path}\n{metadata_terms(Path(chunk.file_path))}\n---\n{chunk.content}"[:8000]
         for chunk in chunks
     ]
 
@@ -319,6 +537,7 @@ def create_index(r: redis.Redis, drop_existing: bool) -> None:
         "SCHEMA",
         "content_tokenized", "TEXT", "NOSTEM", "WEIGHT", "3.0",
         "title", "TEXT", "WEIGHT", "5.0",
+        "description", "TEXT", "WEIGHT", "4.0",
         "section", "TEXT", "WEIGHT", "2.0",
         "content", "TEXT", "NOINDEX",
         "channel", "TAG",
@@ -336,13 +555,14 @@ def create_index(r: redis.Redis, drop_existing: bool) -> None:
 
 
 def ensure_channel_schema(r: redis.Redis) -> None:
-    for field, field_type in (
+    for spec in (
         ("channel", "TAG"),
         ("meta", "TAG"),
+        ("description", "TEXT", "WEIGHT", "4.0"),
     ):
         try:
-            r.execute_command("FT.ALTER", INDEX_NAME, "SCHEMA", "ADD", field, field_type)
-            print(f"schema field added: {field} {field_type} on {INDEX_NAME}")
+            r.execute_command("FT.ALTER", INDEX_NAME, "SCHEMA", "ADD", *spec)
+            print(f"schema field added: {' '.join(spec)} on {INDEX_NAME}")
         except redis.ResponseError as exc:
             message = str(exc).lower()
             if "already" in message or "exists" in message or "duplicate" in message:
@@ -363,12 +583,13 @@ def index_file(file_path: Path, r: redis.Redis, client: OpenAI) -> int:
     embeddings = get_embeddings(client, embedding_inputs(chunks))
     pipe = r.pipeline(transaction=False)
     for chunk, embedding in zip(chunks, embeddings, strict=True):
-        bm25_text = f"{chunk.title}\n{chunk.section}\n{chunk.rel_path}\n{metadata_terms(file_path)}\n{chunk.content}"
+        bm25_text = f"{chunk.title}\n{chunk.description}\n{chunk.section}\n{chunk.rel_path}\n{metadata_terms(file_path)}\n{chunk.content}"
         pipe.hset(
             chunk.key,
             mapping={
                 "content_tokenized": tokenize_ko(bm25_text),
                 "title": chunk.title,
+                "description": chunk.description,
                 "section": chunk.section,
                 "content": chunk.content,
                 "channel": CHANNEL_ID,

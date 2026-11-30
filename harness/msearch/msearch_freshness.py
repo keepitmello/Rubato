@@ -26,7 +26,7 @@ from pathlib import Path
 import msearch_config as config
 import msearch_intent
 
-FINGERPRINT_VERSION = "channel-v4"
+FINGERPRINT_VERSION = "channel-v5"
 
 
 def _fingerprint(path: Path) -> str:

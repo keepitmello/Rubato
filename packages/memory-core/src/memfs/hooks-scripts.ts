@@ -35,10 +35,53 @@ TAB=$(printf '\\t')
 fm_value() {
   # $1 = file content, $2 = key. Prints the value of a top-level frontmatter
   # key, or nothing when the key is absent.
+  [ "$(printf '%s\\n' "$1" | head -1)" != "---" ] && return 0
   closing=$(printf '%s\\n' "$1" | tail -n +2 | grep -n '^---$' | head -1 | cut -d: -f1)
   [ -z "$closing" ] && return 0
   printf '%s\\n' "$1" | tail -n +2 | head -n $((closing - 1)) |
     grep "^$2:" | head -1 | cut -d: -f2- | sed 's/^ *//;s/ *$//'
+}
+
+unquote() {
+  printf '%s\\n' "$1" | sed 's/^"//;s/"$//;s/^'\''//;s/'\''$//'
+}
+
+is_read_only() {
+  [ "$(unquote "$(fm_value "$1" read_only)")" = "true" ]
+}
+
+check_read_only() {
+  status="$1"
+  file="$2"
+  head_content=$(git show "HEAD:$file" 2>/dev/null || true)
+
+  case "$status" in
+    D)
+      if [ -n "$head_content" ] && is_read_only "$head_content"; then
+        printf '  %s: file is read_only and cannot be deleted or renamed\\n' "$file"
+      fi
+      return 0
+      ;;
+  esac
+
+  staged=$(git show ":$file" 2>/dev/null || true)
+  if [ -n "$head_content" ] && is_read_only "$head_content"; then
+    printf '  %s: file is read_only and cannot be modified\\n' "$file"
+    return 0
+  fi
+
+  head_ro=$(unquote "$(fm_value "$head_content" read_only)")
+  staged_ro=$(unquote "$(fm_value "$staged" read_only)")
+
+  if [ -n "$head_content" ]; then
+    if [ -n "$head_ro" ] && [ -z "$staged_ro" ]; then
+      printf "  %s: 'read_only' is a protected field and cannot be removed by the agent\\n" "$file"
+    elif [ -n "$staged_ro" ] && [ "$staged_ro" != "$head_ro" ]; then
+      printf "  %s: 'read_only' is a protected field and cannot be changed by the agent\\n" "$file"
+    fi
+  elif [ -n "$staged_ro" ]; then
+    printf "  %s: 'read_only' is a protected field and cannot be set by the agent\\n" "$file"
+  fi
 }
 
 check_keys() {
@@ -59,15 +102,6 @@ check_keys() {
     if [ "$known" = false ]; then
       printf "  %s: unknown frontmatter key '%s' (allowed: %s)\\n" "$1" "$key" "$ALL_KNOWN_KEYS"
       continue
-    fi
-
-    if [ "$key" = read_only ]; then
-      if [ -n "$2" ]; then
-        [ "$value" != "$(fm_value "$2" read_only)" ] &&
-          printf "  %s: 'read_only' is a protected field and cannot be changed by the agent\\n" "$1"
-      else
-        printf "  %s: 'read_only' is a protected field and cannot be set by the agent\\n" "$1"
-      fi
     fi
 
     # Deviation from letta: a YAML block scalar ('>' or '|', with optional
@@ -98,8 +132,7 @@ check_file() {
   fi
 
   head_content=$(git show "HEAD:$file" 2>/dev/null || true)
-  if [ -n "$head_content" ] && [ "$(fm_value "$head_content" read_only)" = "true" ]; then
-    printf '  %s: file is read_only and cannot be modified\\n' "$file"
+  if [ -n "$head_content" ] && is_read_only "$head_content"; then
     return 0
   fi
 
@@ -109,11 +142,6 @@ check_file() {
   if ! printf '%s\\n' "$frontmatter" | grep -q '^description:'; then
     printf "  %s: missing required field 'description'\\n" "$file"
   fi
-
-  if [ -n "$head_content" ] && [ -n "$(fm_value "$head_content" read_only)" ] &&
-    [ -z "$(fm_value "$staged" read_only)" ]; then
-    printf "  %s: 'read_only' is a protected field and cannot be removed by the agent\\n" "$file"
-  fi
 }
 
 errors=$(
@@ -122,6 +150,15 @@ errors=$(
     grep -E '^(memory/)?skills/[^/]+\\.md$' |
     while IFS= read -r skill_file; do
       printf '  %s: invalid skill path (skills must be folders). Use skills/<name>/SKILL.md\\n' "$skill_file"
+    done
+
+  # read_only is enforced in every store folder, including deletions and renames.
+  # --no-renames splits renames into D (old path) + A (new path) so moving a
+  # read_only file is caught even when its content is unchanged.
+  git diff --cached --no-renames --name-status |
+    grep -E '\\.md$' |
+    while IFS="$TAB" read -r status file; do
+      check_read_only "$status" "$file"
     done
 
   # Frontmatter is validated for system/ and reference/ markdown only.
