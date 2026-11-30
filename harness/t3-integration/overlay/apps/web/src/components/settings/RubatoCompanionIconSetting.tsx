@@ -3,15 +3,17 @@ import { useRef, useState } from "react";
 
 import { acceptCompanionIcon, rubatoCompanion, type CompanionChoice } from "../../state/rubatoCompanion";
 import { RubatoCompanionRailIcon } from "../sidebar/RubatoSegnoIcon";
+import { svgIconDataUrl } from "../sidebar/companionSvgIcon";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
 async function encodeIcon(file: File): Promise<string> {
   if (file.size > 2 * 1024 * 1024 || !["image/svg+xml", "image/png", "image/jpeg", "image/webp"].includes(file.type))
     throw new Error("Choose an SVG, PNG, JPEG or WebP file under 2 MB.");
+  // An SVG stays a vector, so its lines follow the text colour on the rail; the engine checks it again.
+  if (file.type === "image/svg+xml") return svgIconDataUrl(file);
   const url = URL.createObjectURL(file);
   try {
-    // SVG is decoded only as an image (never inserted into the DOM), and only raster pixels are saved.
     const image = new Image();
     image.src = url;
     await image.decode();
