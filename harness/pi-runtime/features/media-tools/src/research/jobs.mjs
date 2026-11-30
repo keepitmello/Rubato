@@ -178,6 +178,7 @@ function geminiTaskResult(path, acceptAnswer = () => true) {
 			pairId: result.pairId,
 			taskId: result.taskId,
 			model: result.model,
+			effort: result.effort,
 		};
 	}
 	return {
@@ -186,6 +187,7 @@ function geminiTaskResult(path, acceptAnswer = () => true) {
 		taskId: result?.taskId,
 		status: result?.status,
 		error: result?.error,
+		effort: result?.effort,
 	};
 }
 
@@ -253,6 +255,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					pairId: result.pairId ?? job.pair,
 					taskId: result.taskId,
 					model: result.model ?? job.model,
+					effort: result.effort,
 				};
 			}
 			return {
