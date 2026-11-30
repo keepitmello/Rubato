@@ -1,17 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { androidRuntime } from '../mobile/android-runtime.mjs';
+
 const buildAndroid = fileURLToPath(new URL('../mobile/build-android.sh', import.meta.url));
 const pin = JSON.parse(readFileSync(fileURLToPath(new URL('../upstream.json', import.meta.url)), 'utf8')).upstreamCommit;
 
 // Runs build-android.sh against a fake T3 tree with stub tools on PATH. The stub gradlew writes
-// a release APK and records its arguments; adb is present only when `device` is set.
-function run(t, { fail = false, device = false, abis } = {}) {
+// a release APK and records its arguments; adb is present only when `device` is set. keytool is a
+// stub that writes the keystore; with `keys` the signing folder already holds one.
+const FINGERPRINT = JSON.stringify({ sources: [{ type: 'dir', filePath: '../../node_modules/.pnpm/x@1_abc/node_modules/x', hash: 'h1' }] });
+function run(t, { fail = false, device = false, abis, keys = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'rb-build-android-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home');
@@ -19,7 +24,17 @@ function run(t, { fail = false, device = false, abis } = {}) {
   const out = path.join(home, '.rubato/t3-mobile-build');
   const android = path.join(mobile, 'apps/mobile/android');
   const sdk = path.join(root, 'sdk');
+  const signing = path.join(home, '.rubato/signing/android');
+  const jdk = path.join(root, 'jdk');
+  mkdirSync(path.join(jdk, 'bin'), { recursive: true });
+  if (keys) {
+    mkdirSync(signing, { recursive: true });
+    writeFileSync(path.join(signing, 'keystore.properties'), 'storeFile=rubato-release.jks\nstorePassword=kept\nkeyAlias=rubato\nkeyPassword=kept\n');
+  }
   mkdirSync(path.join(mobile, 'apps/mobile'), { recursive: true });
+  // A module built by an earlier build: gone before the runtime version is taken, and after.
+  mkdirSync(path.join(mobile, 'apps/mobile/modules/t3-native-controls/android/build'), { recursive: true });
+  writeFileSync(path.join(mobile, 'apps/mobile/modules/t3-native-controls/android/build/classes.jar'), 'old');
   writeFileSync(path.join(mobile, '.git'), 'gitdir: elsewhere\n');
   writeFileSync(path.join(mobile, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
 
@@ -33,9 +48,15 @@ function run(t, { fail = false, device = false, abis } = {}) {
   stub(path.join(bin, 'git'), `[ "$3" = rev-parse ] && [ "$4" = HEAD ] && { echo ${pin}; exit 0; }; exit 0`);
   stub(path.join(bin, 'node'), `case "$1" in *apply.mjs) echo '{ "compatible": true }';; *) exec "${process.execPath}" "$@";; esac`);
   // prebuild writes android/ with a gradlew that "builds" the APK.
+  stub(path.join(jdk, 'bin/keytool'), `echo "$*" > "${path.join(root, 'keytool.args')}"
+while [ $# -gt 0 ]; do [ "$1" = -keystore ] && touch "$2"; shift; done`);
   stub(path.join(bin, 'corepack'), `[ "$2" = install ] && { mkdir -p node_modules; echo "$*" > "${path.join(root, 'install.args')}"; }
+if [ "$3" = expo-updates ] && [ "$4" = fingerprint:generate ]; then
+  echo "\${RUBATO_ANDROID_RUNTIME:-unset} $([ -e modules/t3-native-controls/android/build ] && echo stale || echo clean)" > "${path.join(root, 'fingerprint.env')}"
+  echo '${FINGERPRINT}'
+fi
 if [ "$3" = expo ] && [ "$4" = prebuild ]; then
-  echo "\${RUBATO_ANDROID:-}" > "${path.join(root, 'prebuild.env')}"
+  echo "\${RUBATO_ANDROID:-} \${RUBATO_ANDROID_RUNTIME:-}" > "${path.join(root, 'prebuild.env')}"
   mkdir -p android/app
   echo '    applicationId "com.example.rubato"' > android/app/build.gradle
   cat > android/gradlew <<'G'
@@ -49,7 +70,6 @@ G
   chmod +x android/gradlew
 fi
 exit 0`);
-  stub(path.join(bin, 'sips'), 'exit 0');
   if (device) stub(path.join(sdk, 'platform-tools/adb'), `echo "$*" >> "${path.join(root, 'adb.calls')}"
 [ "$4" = resolve-activity ] && printf 'priority=0 preferredOrder=0\\r\\ncom.example.rubato/.MainActivity\\r\\n'
 exit 0`);
@@ -60,7 +80,7 @@ exit 0`);
       ...process.env,
       HOME: home,
       PATH: `${bin}:/usr/bin:/bin`,
-      JAVA_HOME: '/jdk', ANDROID_HOME: sdk,
+      JAVA_HOME: jdk, ANDROID_HOME: sdk,
       RUBATO_T3_MOBILE: mobile,
       RUBATO_MOBILE_WORKTREE: '1',
       STUB_GRADLE_FAIL: fail ? '1' : '',
@@ -68,13 +88,14 @@ exit 0`);
     },
   });
   const read = (name) => (existsSync(path.join(root, name)) ? readFileSync(path.join(root, name), 'utf8').trim() : '');
-  return { result, out, android, gradle: read('gradle.args'), adb: read('adb.calls'), install: read('install.args'), proguard: read('proguard.txt'), prebuildEnv: read('prebuild.env') };
+  return { result, out, android, signing, gradle: read('gradle.args'), adb: read('adb.calls'), install: read('install.args'),
+    proguard: read('proguard.txt'), prebuildEnv: read('prebuild.env'), fingerprintEnv: read('fingerprint.env'), keytool: read('keytool.args') };
 }
 
 const hostAbi = process.arch === 'arm64' ? 'arm64-v8a' : 'x86_64';
 
 test('an APK build keeps the APK and its log, and no native tree', (t) => {
-  const { result, out, android, gradle, install, proguard, prebuildEnv } = run(t);
+  const { result, out, android, signing, gradle, install, proguard, prebuildEnv, fingerprintEnv, keytool } = run(t);
   assert.equal(result.status, 0, result.stderr);
   assert.ok(existsSync(path.join(out, 'Rubato.apk')));
   assert.ok(existsSync(path.join(out, 'android.log')));
@@ -85,8 +106,41 @@ test('an APK build keeps the APK and its log, and no native tree', (t) => {
   // LiveKit's WebRTC survives R8, and only in the Android tree (not app.config.ts, the iPhone fingerprint).
   assert.match(proguard, /-keep class livekit\.org\.webrtc\.\*\* \{ \*; \}/);
   assert.match(proguard, /-dontwarn livekit\.org\.jni_zero\.\*\*/);
-  // Rubato's Android id and icons switch on for this build only (shell-edits.mjs, app.config.ts).
-  assert.equal(prebuildEnv, '1');
+  // Rubato's Android id and icons switch on for this build only (shell-edits.mjs, app.config.ts), with the
+  // runtime version taken from the tree before it carries one, keyed past pnpm's store paths.
+  assert.equal(prebuildEnv, `1 ${androidRuntime(JSON.parse(FINGERPRINT))}`);
+  assert.equal(fingerprintEnv, 'unset clean');
+  assert.ok(!existsSync(path.join(android, '../modules/t3-native-controls/android/build')), 'no module build left behind');
+  // The first build makes Rubato's signing key; the release build is signed with it and numbered.
+  assert.match(keytool, /-genkeypair .*-alias rubato .*-validity 36500/);
+  assert.match(readFileSync(path.join(signing, 'keystore.properties'), 'utf8'), /^storeFile=rubato-release\.jks\nstorePassword=[0-9a-f]{48}\n/);
+  assert.match(result.stderr, /Made the Android signing key/);
+  const code = Number(/-PrubatoVersionCode=(\d+)/.exec(gradle)?.[1]);
+  assert.ok(Math.abs(code - Date.now() / 60_000) < 5, gradle);
+  assert.match(gradle, new RegExp(`-PrubatoSigning=${path.join(signing, 'keystore.properties').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  // What the desktop offers to paired phones.
+  const info = JSON.parse(readFileSync(path.join(out, 'Rubato.json'), 'utf8'));
+  assert.equal(info.versionCode, code);
+  assert.equal(info.runtime, androidRuntime(JSON.parse(FINGERPRINT)));
+  assert.equal(info.sha256, createHash('sha256').update(readFileSync(path.join(out, 'Rubato.apk'))).digest('hex'));
+  assert.equal(info.size, statSync(path.join(out, 'Rubato.apk')).size);
+});
+
+test('a signing key already made is kept, never made again', (t) => {
+  const { result, signing, keytool, gradle } = run(t, { keys: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(keytool, '');
+  assert.match(readFileSync(path.join(signing, 'keystore.properties'), 'utf8'), /storePassword=kept/);
+  assert.match(gradle, /-PrubatoSigning=/);
+});
+
+// Pnpm cuts its store folder names shorter on Windows; the same package must give the same runtime.
+test('the Android runtime version is the same for a package at a Mac and a Windows store path', () => {
+  const at = (where) => ({ sources: [{ type: 'dir', filePath: where, hash: 'h1' }, { type: 'file', filePath: 'assets/rubato/icon.png', hash: 'h2' }] });
+  const mac = androidRuntime(at('../../node_modules/.pnpm/@expo+log-box@58.0.15_@expo+dom-webview@58.0.2_expo@58.0.23_7e73ee4f/node_modules/@expo/log-box'));
+  assert.equal(androidRuntime(at('..\\..\\node_modules\\.pnpm\\@expo+log-box@58.0.15_@expo_7e73ee4f\\node_modules\\@expo\\log-box')), mac);
+  assert.equal(androidRuntime(at('node_modules/@expo/log-box')), mac);
+  assert.notEqual(androidRuntime({ sources: [{ type: 'dir', filePath: 'node_modules/@expo/log-box', hash: 'h3' }] }), mac);
 });
 
 test('a failed build removes the native tree and keeps the log', (t) => {

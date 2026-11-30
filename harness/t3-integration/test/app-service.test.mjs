@@ -1,10 +1,11 @@
 // Settings > General > About's server half: the checkout's version, an update
 // check (the rubato update --check call is injected; the rest is real git), and
-// the restart handed to the one-shot updater, and that job's status.
+// the restart handed to the one-shot updater, and that job's status; the Android build it offers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAppService, handleAppRequest } from '../src/app/service.mjs';
@@ -142,4 +143,29 @@ test('restart-now asks the running job to stop waiting, and the status shows wha
   // A file a past job left names another token and answers nothing.
   await writeFile(path.join(directory, 'lock.json'), JSON.stringify({ pid: process.pid, token: 'job-2' }));
   assert.deepEqual((await service.handle('restart-status')).job, { token: 'job-2', stage: 'building', now: false });
+});
+
+test('a paired phone is offered the last Android build, and gets the APK only by GET', async (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'rb-app-android-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, '.rubato', 't3-mobile-build');
+  const service = createAppService({ env: { ...process.env, HOME: home } });
+  assert.deepEqual(await service.handle('android'), { android: null });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'Rubato.apk'), 'APK-BYTES');
+  const info = { versionCode: 29966000, runtime: 'b7fd3d01', sha256: 'abc', size: 9, builtAt: '2026-12-01T00:00:00.000Z' };
+  writeFileSync(path.join(dir, 'Rubato.json'), JSON.stringify(info));
+  assert.deepEqual(await service.handle('android'), { android: info });
+  const url = 'http://mac:3773/rubato/app/android-apk';
+  const apk = await handleAppRequest(service, new Request(url));
+  assert.equal(apk.status, 200);
+  assert.equal(apk.headers.get('content-type'), 'application/vnd.android.package-archive');
+  assert.equal(await apk.text(), 'APK-BYTES');
+  assert.equal((await handleAppRequest(service, new Request(url, { method: 'POST' }))).status, 405);
+  // An APK that is not the one Rubato.json describes (a build still copying) is not offered.
+  writeFileSync(path.join(dir, 'Rubato.apk'), 'APK-BYTES-AND-MORE');
+  assert.deepEqual(await service.handle('android'), { android: null });
+  const missing = await handleAppRequest(service, new Request(url));
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error.code, 'no-android-build');
 });
