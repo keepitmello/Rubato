@@ -3,6 +3,7 @@
 // titles.models, else the built-in one); the first one that answers wins. It runs on the
 // stock engine the dream uses, not `rubato -p`: the Rubato launcher swaps any
 // --system-prompt for its own role prompt, and the model then acts as an agent.
+import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -112,15 +113,15 @@ export async function readThinking(file, entryId) {
  * (harness/pi-runtime/features/child-runtime), with the checkout's engine directory.
  */
 export async function stockEngineLaunch(repoRoot, env) {
-  const enginePaths = await import(path.join(repoRoot, 'harness', 'rubato-pi', 'src', 'engine-paths.mjs'));
-  const childRuntime = await import(path.join(repoRoot, 'harness', 'pi-runtime', 'features', 'child-runtime', 'stock-rpc-runtime.mjs'));
+  const enginePaths = await import(pathToFileURL(path.join(repoRoot, 'harness', 'rubato-pi', 'src', 'engine-paths.mjs')).href);
+  const childRuntime = await import(pathToFileURL(path.join(repoRoot, 'harness', 'pi-runtime', 'features', 'child-runtime', 'stock-rpc-runtime.mjs')).href);
   let execPath = process.execPath;
   if (process.versions.electron) {
     // Electron's Node mode is still the app executable. Pi's native modules can
     // register it with macOS as another Rubato app; when that short-lived child
     // exits, loginwindow can terminate the real app's helpers too. Never use it
     // for story generation, even when ELECTRON_RUN_AS_NODE is already set.
-    const { listNodeCandidates, pickNode, nodeSatisfiesCandidate } = await import(path.join(repoRoot, 'harness', 'rubato-pi', 'src', 'select-node.mjs'));
+    const { listNodeCandidates, pickNode, nodeSatisfiesCandidate } = await import(pathToFileURL(path.join(repoRoot, 'harness', 'rubato-pi', 'src', 'select-node.mjs')).href);
     const home = env.HOME ?? env.USERPROFILE ?? homedir();
     // The CLI records its selected binary here, including nonstandard/Windows installs.
     const remembered = await readFile(path.join(home, '.rubato-pi', 'node-path'), 'utf8').catch(() => '');

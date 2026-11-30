@@ -299,6 +299,11 @@ for target in assets/prod/black-macos-1024.png assets/prod/black-universal-1024.
       || warn "아이콘 교체 실패: $target"
   fi
 done
+# 윈도우 작업 표시줄과 창 아이콘은 .ico 를 읽는다(DesktopAssets.ts).
+for target in "$T3_DIR"/assets/*/*-windows.ico; do
+  [ -f "$target" ] || continue
+  cp "$HERE/assets/Rubato.ico" "$target" || warn "아이콘 교체 실패: $target"
+done
 # 웹 쪽 진입점 — 부트 스플래시, 브라우저 탭, 아이폰 홈 화면 — 은 apps/web/public 의
 # 같은 이름 파일을 읽는다. T3 원본처럼 모서리가 투명한 타일이고, Rubato.png 의
 # 여백을 잘라 크기별로 미리 만들어 둔 것이다(assets/web).
@@ -422,7 +427,12 @@ if is_darwin; then
 fi
 
 if [ "$built" = 1 ]; then
-  ok "데스크톱. 실행: sh $HERE/start-gui.sh"
+  # 윈도우는 앱 번들 대신 시작 메뉴 바로가기를 둔다(install-windows-launcher.sh). 다른 OS 는 실패로 지나간다.
+  if WIN_SHORTCUT="$(bash "$HERE/install-windows-launcher.sh" 2>/dev/null)" && [ -n "$WIN_SHORTCUT" ]; then
+    ok "데스크톱. 실행: 시작 메뉴의 Rubato ($WIN_SHORTCUT)"
+  else
+    ok "데스크톱. 실행: sh $HERE/start-gui.sh"
+  fi
   exit 0
 fi
 if [ -f "$BUNDLE" ]; then

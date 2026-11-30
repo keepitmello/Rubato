@@ -94,7 +94,7 @@ intent stock-pi-0-86-1 · 지난 기록 · fulfilled (끝난 합의) · rev 1 ·
 |------|------|
 | Python 3.13.2 + 패키지 잠금 | `install.sh --apply` 가 `harness/msearch/.venv` 에 재현한다 |
 | JDK 17 | **손으로 깐다** (`brew install openjdk@17`) |
-| Redis 8.4.0 + Search 8.4.2 | macOS 는 `install.sh --apply` 가 6380 에 세우고 launchd 에 건다 (아래) |
+| Redis 8.4.0 + Search 8.4.2 | `install.sh --apply` 가 6380 에 세운다. macOS 는 launchd, 다른 OS 는 Docker 컨테이너 (아래) |
 | `OPENAI_API_KEY` | **손으로 넣는다** (아래) |
 
 네 개가 다 서야 검색이 돈다. 어디까지 됐는지는 `msearch --doctor` 한 곳에서만 판정한다.
@@ -134,7 +134,8 @@ macOS 는 `redis-service.sh` 가 맡는다 (`install.sh --apply` 가 부른다. 
 버전용 설정을 담고 있어 서버가 기동을 거부했다("Module Configuration detected without
 loadmodule directive"). conf 는 cask 와 따로 움직여 또 어긋나니 필요한 인자만 명령줄로 준다.
 
-다른 OS 는 같은 버전의 Redis 와 Search 모듈(`redisearch.so`, `rejson.so`)을 6380 에 띄운다.
+다른 OS(Windows·Linux)는 `redis-service.sh` 가 공식 `redis:8.4.0` 이미지를 컨테이너 `rubato-msearch-redis` 로
+127.0.0.1:6380 에 띄운다(`--restart unless-stopped`, 데이터 `~/.rubato/msearch/redis`). Docker Desktop 이 켜져 있어야 한다.
 확인은 어느 쪽이든 같다:
 
 ```bash
@@ -188,7 +189,7 @@ MSEARCH_ROOT=~/notes MSEARCH_CHANNEL=notes msearch --index
 | `msearch_scope.py` | 현재 폴더가 쓰는 저장소 규칙 (엔진 `memory-core/src/identity/project.ts` 와 같다) |
 | `msearch_env.py` | Python·패키지가 두 잠금 파일과 일치하는지 판정한다 |
 | `runtime.lock` | 검증한 Python·Java·Redis·Search 버전의 정본 |
-| `redis-service.sh` | macOS 에서 6380 의 Redis + Search 를 깔고 launchd 에 건다 (`install.sh --apply` 가 부른다) |
+| `redis-service.sh` | 6380 의 Redis + Search 를 세운다. macOS 는 launchd, 다른 OS 는 Docker (`install.sh --apply` 가 부른다) |
 | `requirements.lock` | 검증한 Python 패키지 전체 버전의 정본 |
 | `test-runtime.sh` | 설치 모드와 런처 환경 선택의 회귀 테스트 |
 | `msearch_freshness.py` | 색인이 뒤처졌는지 보고 따라잡는다 |

@@ -55,6 +55,15 @@ chmod +x "$sandbox/.venv/bin/python"
 result="$(PATH="$sandbox/fakebin:$PATH" "$sandbox/msearch" --doctor)"
 [ "$result" = "valid-venv-selected" ] || fail 'valid locked venv was not selected'
 
+# Windows venv 는 인터프리터를 Scripts/python.exe 에 둔다. 그것도 같은 규칙으로 고른다.
+mv "$sandbox/.venv/bin" "$sandbox/.venv/Scripts"
+sed 's/valid-venv-selected/windows-venv-selected/' "$sandbox/.venv/Scripts/python" > "$sandbox/.venv/Scripts/python.exe"
+rm "$sandbox/.venv/Scripts/python"
+chmod +x "$sandbox/.venv/Scripts/python.exe"
+result="$(PATH="$sandbox/fakebin:$PATH" "$sandbox/msearch" --doctor)"
+[ "$result" = "windows-venv-selected" ] || fail 'valid Windows venv (Scripts/python.exe) was not selected'
+rm -rf "$sandbox/.venv/Scripts"
+
 # 잠금이 어긋난 Python으로는 실제 검색 경로에 진입하지 않고 doctor로 보낸다.
 cat > "$sandbox/fakebin/python3" <<'EOF'
 #!/bin/sh

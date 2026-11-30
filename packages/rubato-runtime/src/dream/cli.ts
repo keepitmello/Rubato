@@ -17,7 +17,7 @@
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { migrateUserConfigDreamModels, RubatoMemorySettingsSchema } from "@rubato/config-core"
 import { buildIdentityPaths, readStoreRecord, resolveMemoryRoot } from "@rubato/memory-core"
@@ -282,7 +282,7 @@ function printStatuses(all: readonly StoreStatus[], models: readonly DreamRung[]
 
 /** Registration owns identity and home; the coding dream cannot claim any companion's records. */
 async function companionProfiles(env: NodeJS.ProcessEnv): Promise<Array<{ id: string; home: string; memoryAgent: string }>> {
-  const registry = await import(join(repoRoot, "harness", "companion", "registry.mjs"))
+  const registry = await import(pathToFileURL(join(repoRoot, "harness", "companion", "registry.mjs")).href)
   return registry.listCompanions(env)
 }
 

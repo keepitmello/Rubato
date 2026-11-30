@@ -9,6 +9,15 @@
 # 크레덴셜은 만들지 않는다. 있는지 보고 없으면 알려만 준다.
 set -uo pipefail
 
+# Git Bash 의 ln -s 는 기본이 "몰래 복사"다. 그러면 ~/.agents/rubato 같은 자리가 설치 시점의
+# 사본으로 굳어 업데이트를 영영 못 받는다. 진짜 윈도우 링크를 만들고, 못 만들면 실패하게 한다.
+IS_WINDOWS=0
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1; export MSYS=winsymlinks:nativestrict CYGWIN=winsymlinks:nativestrict ;;
+esac
+# 빠진 도구를 까는 명령은 OS 마다 다르다. 윈도우는 winget 이다.
+on_windows_else() { if [ "$IS_WINDOWS" -eq 1 ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+
 REPO="$(cd "$(dirname "$0")" && pwd)"
 HARNESS="$REPO/harness"
 APPLY=0
@@ -31,7 +40,7 @@ while [ $# -gt 0 ]; do
         '  --only-shell            셸 alias 블록과 cmux 세션 복원만 다시 심는다' \
         '  --gui                   공식 GUI(T3)도 설치하고 Rubato로 연결한다' \
         '  --no-gui                GUI 설치를 묻지 않고 건너뛴다' \
-        '  (적용 시)               core.hooksPath=.githooks 로 푸시 게이트를 켠다'
+        '  (적용 시)               core.hooksPath=.githooks 로 커밋 게이트를 켠다'
       exit 0 ;;
     *) printf '모르는 옵션: %s\n' "$1" >&2; exit 2 ;;
   esac
@@ -103,13 +112,39 @@ shell_rc() {
 head_ "단계 0 · 사전 점검"
 [ "$APPLY" -eq 1 ] || warn "dry-run 이다. 아무것도 바뀌지 않는다 (적용: ./install.sh --apply)"
 
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*)
+    LINK_PROBE="$(mktemp -d)"
+    if ln -s "$REPO" "$LINK_PROBE/link" 2>/dev/null && [ -L "$LINK_PROBE/link" ]; then
+      ok "윈도우 심링크를 만들 수 있다"
+      # Git for Windows 는 기본(core.symlinks=false)으로 레포의 심링크를 "경로 한 줄짜리 파일"로
+      # 꺼낸다. 그 파일이 엔진에 복사되면 엔진이 SyntaxError 로 뜨지 못한다.
+      if [ "$APPLY" -eq 1 ]; then
+        git -C "$REPO" config core.symlinks true
+        git -C "$REPO" ls-files -s | awk '$1 == "120000" { sub(/^[^\t]*\t/, ""); print }' |
+          while IFS= read -r link_path; do
+            [ -L "$REPO/$link_path" ] || git -C "$REPO" checkout -- "$link_path"
+          done
+        ok "레포의 심링크를 진짜 링크로 꺼냈다"
+      else
+        plan "git config core.symlinks true, 레포 심링크를 진짜 링크로 다시 꺼낸다"
+      fi
+    else
+      err "윈도우 심링크를 만들 수 없다"
+      add_manual "설정 > 시스템 > 개발자용 에서 개발자 모드를 켜거나, 관리자 권한 Git Bash 에서 다시 실행"
+      [ "$APPLY" -eq 1 ] && { rm -rf "$LINK_PROBE"; exit 1; }
+    fi
+    rm -rf "$LINK_PROBE"
+    ;;
+esac
+
 NODE24="$(find_node24)"
 if [ -n "$NODE24" ]; then ok "Node 24+ : $NODE24 ($("$NODE24" -v))"
-else err "Node 24+ 가 없다"; add_manual "nvm install 24 또는 brew install node@24"; fi
+else err "Node 24+ 가 없다"; add_manual "$(on_windows_else "winget install OpenJS.NodeJS" "nvm install 24 또는 brew install node@24")"; fi
 
 BUN="$(find_bun || true)"
 if [ -n "$BUN" ]; then ok "bun 1.4+ : $BUN ($("$BUN" --version))"
-else err "bun 1.4+ 가 없다"; add_manual "curl -fsSL https://bun.sh/install | bash"; fi
+else err "bun 1.4+ 가 없다"; add_manual "$(on_windows_else "winget install Oven-sh.Bun" "curl -fsSL https://bun.sh/install | bash")"; fi
 
 UV="$(find_uv || true)"
 if [ "$ONLY_SHELL" -eq 1 ]; then
@@ -127,18 +162,15 @@ fi
 
 PATH="$(dirname "$NODE24"):$PATH"
 
-head_ "단계 0.5 · 푸시 게이트"
-# Stage 9 가 반복해서 깨진 이유: 실행 비트가 빠진 채 푸시되거나, 로컬에서
-# rubato-pi 테스트를 안 돌리고 올리는 것. 이 클론의 hooksPath 를 레포
-# .githooks 로 고정하면 pre-commit 이 +x 를 되돌리고 pre-push 가
-# scripts/ci-local.sh 를 돌린다. --no-verify 나 RUBATO_SKIP_CI_GATE=1 은
-# 비상용이다.
+head_ "단계 0.5 · 커밋 게이트"
+# Stage 9 가 반복해서 깨진 이유: 실행 비트가 빠진 채 푸시되는 것. 이 클론의
+# hooksPath 를 레포 .githooks 로 고정하면 pre-commit 이 +x 를 되돌린다.
 if [ "$APPLY" -eq 0 ]; then
   plan "git config core.hooksPath .githooks"
 else
   git -C "$REPO" config core.hooksPath .githooks
-  chmod +x "$REPO/.githooks/pre-commit" "$REPO/.githooks/pre-push"
-  ok "푸시 전에 scripts/ci-local.sh 가 돈다"
+  chmod +x "$REPO/.githooks/pre-commit"
+  ok "커밋 때 실행 비트가 지켜진다"
 fi
 
 # T3 는 매 턴 `git add -A` 로 작업 폴더 스냅샷을 뜬다. 그 인덱스는 매번 새로
@@ -212,6 +244,14 @@ else
   if [ -L "$DEST" ]; then
     [ "$(readlink "$DEST")" = "$HARNESS/prompts" ] && ok "심링크 이미 맞다" \
       || { rm "$DEST"; ln -s "$HARNESS/prompts" "$DEST"; ok "심링크를 이 클론으로 바꿨다"; }
+  elif [ -f "$DEST/core-lead.pi.md" ] && [ -f "$DEST/build.sh" ]; then
+    # 예전 Git Bash 설치가 링크 대신 남긴 harness/prompts 사본이다. 사람이 쓴 파일이 아니니
+    # 백업해 두고 링크로 바꾼다.
+    PROMPT_BACKUP="$HOME/.rubato-pi/backups/agents-rubato-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$(dirname "$PROMPT_BACKUP")" && mv "$DEST" "$PROMPT_BACKUP" \
+      && ln -s "$HARNESS/prompts" "$DEST" \
+      && ok "옛 프롬프트 사본을 링크로 바꿨다 (백업: $PROMPT_BACKUP)" \
+      || { err "옛 프롬프트 사본을 링크로 바꾸지 못했다: $DEST"; exit 1; }
   elif [ -e "$DEST" ]; then
     err "~/.agents/rubato 가 심링크가 아니다. 기존 파일을 보존하려고 멈춘다"
     say "기존 경로를 직접 백업하거나 치운 뒤 다시 실행해라: $DEST"
@@ -415,8 +455,10 @@ head_ "단계 4.3 · msearch 파이썬 환경"
 MSEARCH_VENV="$HARNESS/msearch/.venv"
 MSEARCH_LOCK="$HARNESS/msearch/requirements.lock"
 msearch_env_ok() { "$1" "$HARNESS/msearch/msearch_env.py" >/dev/null 2>&1; }
+# A venv keeps its interpreter in bin/ on macOS·Linux and in Scripts/ on Windows.
+venv_python() { if [ -f "$1/Scripts/python.exe" ]; then printf '%s\n' "$1/Scripts/python.exe"; else printf '%s\n' "$1/bin/python"; fi; }
 
-if [ -x "$MSEARCH_VENV/bin/python" ] && msearch_env_ok "$MSEARCH_VENV/bin/python"; then
+if [ -x "$(venv_python "$MSEARCH_VENV")" ] && msearch_env_ok "$(venv_python "$MSEARCH_VENV")"; then
   ok "msearch venv 가 잠금과 맞다 ($MSEARCH_VENV)"
 elif [ "$APPLY" -eq 0 ]; then
   plan "runtime.lock의 Python으로 $MSEARCH_LOCK 그대로 venv 를 세운다"
@@ -429,8 +471,8 @@ else
   MSEARCH_SETUP_LOG="$(mktemp "${TMPDIR:-/tmp}/msearch-setup.XXXXXX")"
   if [ -n "$UV" ] &&
      "$UV" venv --python "$MSEARCH_PYTHON_VERSION" --managed-python --seed "$MSEARCH_VENV_TMP" >>"$MSEARCH_SETUP_LOG" 2>&1 &&
-     "$UV" pip install --python "$MSEARCH_VENV_TMP/bin/python" -q -r "$MSEARCH_LOCK" >>"$MSEARCH_SETUP_LOG" 2>&1 &&
-     msearch_env_ok "$MSEARCH_VENV_TMP/bin/python"; then
+     "$UV" pip install --python "$(venv_python "$MSEARCH_VENV_TMP")" -q -r "$MSEARCH_LOCK" >>"$MSEARCH_SETUP_LOG" 2>&1 &&
+     msearch_env_ok "$(venv_python "$MSEARCH_VENV_TMP")"; then
     rm -rf "$MSEARCH_VENV"
     mv "$MSEARCH_VENV_TMP" "$MSEARCH_VENV"
     rm -f "$MSEARCH_SETUP_LOG"
@@ -442,7 +484,7 @@ else
       tail -n 5 "$MSEARCH_SETUP_LOG" | sed 's/^/      /'
     fi
     if [ -z "$UV" ]; then
-      add_manual "uv 설치: curl -LsSf https://astral.sh/uv/install.sh | sh"
+      add_manual "uv 설치: $(on_windows_else "winget install astral-sh.uv" "curl -LsSf https://astral.sh/uv/install.sh | sh")"
     elif grep -q 'managed-python' "$MSEARCH_SETUP_LOG" 2>/dev/null; then
       add_manual "uv 가 낡았다: uv self update 후 다시 실행: ./install.sh --apply"
     else
@@ -453,13 +495,11 @@ else
 fi
 
 # 검색 백엔드인 Redis + Search 는 msearch/redis-service.sh 가 6380 에 세우고 launchd 에
-# 건다(macOS). 처음엔 손설치였는데, 재부팅이나 brew 정리 뒤 조용히 죽은 채로 남아
+# 건다(macOS. 다른 OS 는 Docker 컨테이너). 처음엔 손설치였는데, 재부팅이나 brew 정리 뒤 조용히 죽은 채로 남아
 # msearch 가 아무것도 못 찾았다. launchd 작업은 HOME 이 아니라 계정에 하나라서 시험·
 # 샌드박스 HOME 에서는 건드리지 않는다. 전체 판정(키·색인 포함)은 msearch --doctor 다.
 . "$HARNESS/scripts/account-home.sh"
-if [ "$(uname -s 2>/dev/null)" != "Darwin" ]; then
-  add_manual "msearch 검색 백엔드: harness/msearch/README.md 의 Redis 절대로 6380 에 띄운다"
-elif [ "$APPLY" -eq 0 ]; then
+if [ "$APPLY" -eq 0 ]; then
   "$HARNESS/msearch/redis-service.sh" 2>&1 | sed 's/^  /    /'
 elif [ -n "${RUBATO_NO_MSEARCH_REDIS-}" ]; then
   say "msearch 검색 백엔드는 건너뛴다 (RUBATO_NO_MSEARCH_REDIS)"
@@ -471,6 +511,14 @@ else
   warn "msearch 검색 백엔드를 못 세웠다"
   printf '%s\n' "$REDIS_OUT" | tail -n 6 | sed 's/^/      /'
   add_manual "msearch 검색 백엔드: harness/msearch/redis-service.sh --apply 를 다시 실행한다"
+fi
+# msearch 의 한국어 형태소 분석(KoNLPy)은 JDK 를 쓴다. 손으로 까는 것이라 없으면 남은 일에 적는다.
+MSEARCH_JAVA="$(awk -F= '$1 == "JAVA_MAJOR" { print $2 }' "$HARNESS/msearch/runtime.lock")"
+if java -version 2>&1 | grep -q "version \"$MSEARCH_JAVA"; then
+  ok "JDK $MSEARCH_JAVA (msearch)"
+else
+  warn "JDK $MSEARCH_JAVA 가 PATH 에 없다 (msearch 의 한국어 검색)"
+  add_manual "JDK $MSEARCH_JAVA: $(on_windows_else "winget install Microsoft.OpenJDK.$MSEARCH_JAVA" "brew install openjdk@$MSEARCH_JAVA")"
 fi
 say "검색 키(OPENAI_API_KEY)와 색인 상태는 msearch --doctor 로 본다"
 

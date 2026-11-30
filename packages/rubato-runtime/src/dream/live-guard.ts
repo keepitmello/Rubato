@@ -13,6 +13,9 @@ import { MEMORY_ROOT_ENV_VAR } from "@rubato/memory-core"
 
 export const RUBATO_WRAPPER = join(".local", "bin", "rubato")
 const WRAPPER_TARGET = /exec \/bin\/sh "(.+)\/harness\/scripts\/rubato-pi\.sh"/
+// On Windows install.sh leaves only rubato.cmd, which runs Git Bash on the checkout's rubato-pi.sh.
+const CMD_WRAPPER = `${RUBATO_WRAPPER}.cmd`
+const CMD_WRAPPER_TARGET = /"([^"]+)[\\/]harness[\\/]scripts[\\/]rubato-pi\.sh"/
 
 export type LiveMemoryVerdict = { readonly allowed: true } | { readonly allowed: false; readonly reason: string }
 
@@ -23,12 +26,15 @@ export function codeRootOf(cliPath: string): string {
 
 /** The Rubato checkout `~/.local/bin/rubato` runs, or undefined when there is no such wrapper. */
 export function installedRoot(home: string): string | undefined {
-  try {
-    const target = WRAPPER_TARGET.exec(readFileSync(join(home, RUBATO_WRAPPER), "utf8"))?.[1]
-    return target === undefined ? undefined : real(target)
-  } catch {
-    return undefined
+  for (const [file, pattern] of [[RUBATO_WRAPPER, WRAPPER_TARGET], [CMD_WRAPPER, CMD_WRAPPER_TARGET]] as const) {
+    try {
+      const target = pattern.exec(readFileSync(join(home, file), "utf8"))?.[1]
+      if (target !== undefined) return real(target)
+    } catch {
+      // no wrapper of this kind
+    }
   }
+  return undefined
 }
 
 /** May the dream CLI at `cliPath` run against the memory root `env` resolves to? */
