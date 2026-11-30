@@ -4,7 +4,8 @@ import { replyBubbleGapMs } from "@t3tools/shared/rubatoReplyBubbles";
 
 import type { CallRecord } from "./callTypes";
 import {
-  callHeadline, callPreviewLines, companionTyping, feedRoomPreview, fileLines, roomItems, roomLaunchAfter, roomPreview, roomTool, separatorParts, spokenText, typedSoFar,
+  callHeadline, callPreviewLines, companionTyping, feedRoomPreview, fileLines, roomItems, roomLaunchAfter, roomLiveWork, roomPreview, roomTool, sameLiveWork,
+  separatorParts, spokenText, turnStartedAt, typedSoFar, typingLines,
   type RoomMessageInput,
 } from "./roomModel";
 
@@ -133,6 +134,29 @@ describe("a companion room", () => {
     expect(companionTyping(answered, false)).toBe(false);
     expect(companionTyping(roomItems([], [call({ minutes: 0, status: "active", endedAt: null })]), true)).toBe(false);
     expect([roomTool("terminal"), roomTool("mystery"), roomTool(null)]).toEqual(["terminal", "other", null]);
+  });
+
+  it("opens the typing bubble to the turn's latest steps, a thinking line last while no tool runs", () => {
+    const step = (label: string, at: number, running = false) => ({ kind: "file", act: "read", label, running, at });
+    const thinking = roomLiveWork({ work: null, steps: [step("a.md", 1), step("b.md", 2), step("c.md", 3), step("d.md", 4)] });
+    expect(typingLines(thinking).map((line) => [line.label, line.now])).toEqual([["b.md", false], ["c.md", false], ["d.md", false], ["", true]]);
+    expect(typingLines(thinking).at(-1)?.act).toBe("think");
+    const working = roomLiveWork({ work: "search", steps: [step("a.md", 1), { kind: "search", act: "search", label: "정산", running: true, at: 2 }] });
+    expect(typingLines(working).map((line) => [line.mark, line.label, line.now])).toEqual([["file", "a.md", false], ["search", "정산", true]]);
+    expect(typingLines(roomLiveWork({ work: "file" }))).toHaveLength(1);
+    expect(roomLiveWork({ work: "x", steps: [{ act: "dance", label: "y", at: 1 }, { label: 3 }] })).toEqual({
+      tool: "other", steps: [{ kind: "other", act: "other", label: "y", running: false, at: 1 }],
+    });
+    expect(sameLiveWork(thinking, roomLiveWork({ work: null, steps: thinking.steps }))).toBe(true);
+    expect(sameLiveWork(thinking, working)).toBe(false);
+  });
+
+  it("starts the person's turn at their latest message the Mac has, not one still in the outbox", () => {
+    const items = roomItems([message("a", "user", "봐줘", 0), message("b", "assistant", "응", 1), message("c", "user", "이것도", 2)], []);
+    expect(turnStartedAt(items)).toBe(Date.parse(at(2)));
+    const sending = { ...message("s", "user", "또", 3), pending: { attachments: [] } } as unknown as RoomMessageInput;
+    expect(turnStartedAt(roomItems([message("a", "user", "봐줘", 0), sending], []))).toBe(Date.parse(at(0)));
+    expect(turnStartedAt(roomItems([message("b", "assistant", "응", 1)], []))).toBeNull();
   });
 
   it("moves the tail to the newest bubble in sight while a reply comes in bubble by bubble", () => {

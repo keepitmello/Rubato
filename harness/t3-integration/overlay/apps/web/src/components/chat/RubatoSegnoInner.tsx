@@ -10,7 +10,18 @@ import { startLiveWorkPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 
 import { rubatoCompanion, type SegnoInnerItem, type SegnoSpanSummary } from "../../state/rubatoCompanion";
-import { OTHER_WAKE, spanCounts, spanDuration, WAKE_LABELS, wakeCounts, type SegnoSpanPlace } from "./rubatoSegnoRoom";
+import {
+  NO_SEGNO_LIVE,
+  OTHER_WAKE,
+  sameSegnoLive,
+  segnoLive,
+  spanCounts,
+  spanDuration,
+  WAKE_LABELS,
+  wakeCounts,
+  type SegnoLive,
+  type SegnoSpanPlace,
+} from "./rubatoSegnoRoom";
 
 /** How often an open line that runs on now asks again. */
 const LIVE_POLL_MS = 2_500;
@@ -191,31 +202,40 @@ export function RubatoSegnoSpanLine(props: {
   );
 }
 
-/** What kind of work the typing bubble marks (bridge companion/inner.mjs workKind). */
-export type SegnoLiveWork = "search" | "file" | "terminal" | "other";
-const LIVE_WORKS: ReadonlySet<string> = new Set(["search", "file", "terminal", "other"]);
+export type { SegnoLiveWork } from "./rubatoSegnoRoom";
+
+/** The conversation stamps the person's message a moment after the bridge took it in. */
+const TURN_SLACK_MS = 1_000;
 
 /**
- * The kind of work the companion's tool does right now, asked of the bridge about once a second
- * while the person's turn runs (`active`); null while it thinks. The thread never carries the
- * companion's work (intent companion-segno rev 17), so the room asks for it (user a9b0890f).
+ * The kind of work the companion's tool does right now (null while it thinks) and its steps since
+ * the person spoke (`after`), asked of the bridge about once a second while the person's turn runs
+ * (`active`). The thread never carries the companion's work (intent companion-segno rev 17), so the
+ * room asks for it (user a9b0890f).
  */
-export function useCompanionLiveWork(environmentId: EnvironmentId | undefined, companionId: string | undefined, active: boolean): SegnoLiveWork | null {
-  const [work, setWork] = useState<SegnoLiveWork | null>(null);
+export function useCompanionLiveWork(
+  environmentId: EnvironmentId | undefined,
+  companionId: string | undefined,
+  active: boolean,
+  after: number | null,
+): SegnoLive {
+  const [live, setLive] = useState<SegnoLive>(NO_SEGNO_LIVE);
   const visible = useRubatoRoomVisible(active);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polling: the bridge's answer arrives over time
   useEffect(() => {
     if (!visible || !environmentId || !companionId) return;
-    const stop = startLiveWorkPoll(async (signal) => {
-      const answer = await rubatoCompanion.live(environmentId, companionId, signal);
-      return typeof answer.work === "string" ? (LIVE_WORKS.has(answer.work) ? (answer.work as SegnoLiveWork) : "other") : null;
-    }, setWork);
+    const stop = startLiveWorkPoll(
+      async (signal) =>
+        segnoLive(await rubatoCompanion.live(environmentId, companionId, after === null ? undefined : after - TURN_SLACK_MS, signal)),
+      setLive,
+      sameSegnoLive,
+    );
     return () => {
       stop();
-      setWork(null);
+      setLive(NO_SEGNO_LIVE);
     };
-  }, [environmentId, companionId, visible]);
-  return visible ? work : null;
+  }, [environmentId, companionId, visible, after]);
+  return visible ? live : NO_SEGNO_LIVE;
 }
 
 /**

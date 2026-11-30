@@ -406,8 +406,12 @@ export const rubatoCompanion = {
       revision,
       ...(after === undefined ? {} : { after }),
     }, signal),
-  /** The kind of work the companion's tool does right now ('search', 'file', 'terminal', 'other') or null (bridge companion/inner.mjs liveWork). */
-  live: (env: EnvironmentId | null, companionId: string, signal?: AbortSignal) => call<{ work: string | null }>(env, "live", { companionId }, signal),
+  /**
+   * The kind of work the companion's tool does right now ('search', 'file', 'terminal', 'other') or
+   * null, and its steps after `after` (bridge companion/inner.mjs liveWork, liveSteps).
+   */
+  live: (env: EnvironmentId | null, companionId: string, after?: number, signal?: AbortSignal) =>
+    call<{ work: string | null; steps?: unknown }>(env, "live", { companionId, ...(after === undefined ? {} : { after }) }, signal),
   /** The pieces of one span: after `after`, up to and including `until` (null: up to now). */
   innerItems: (env: EnvironmentId | null, companionId: string, after: number | null, until: number | null) =>
     call<{ items: readonly SegnoInnerItem[] }>(env, "inner-items", {

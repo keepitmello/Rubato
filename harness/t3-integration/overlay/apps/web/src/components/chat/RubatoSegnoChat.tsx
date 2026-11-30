@@ -29,6 +29,7 @@
 // from anywhere outside a field, a bubble shows its time on hover, and either side's bubble has a
 // menu with Copy (user f7c42421).
 import {
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -58,7 +59,7 @@ import {
   RubatoMessageEditor,
   useRubatoMessageEditing,
 } from "./RubatoMessageEdit";
-import { RubatoSegnoSpanLine, useCompanionLiveWork, useSegnoSpanSummaries, type SegnoLiveWork } from "./RubatoSegnoInner";
+import { RubatoSegnoSpanLine, useCompanionLiveWork, useSegnoSpanSummaries } from "./RubatoSegnoInner";
 import { RubatoWorkCard } from "./RubatoWorkCard";
 import { rubatoLaunchOfSegno } from "./rubatoWorkCardModel";
 import type { SegnoSpanSummary } from "../../state/rubatoCompanion";
@@ -71,6 +72,7 @@ import {
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import {
   arrivals,
+  NO_SEGNO_LIVE,
   ROOM_RECENT_DAYS,
   segnoChatItems,
   segnoDays,
@@ -79,9 +81,14 @@ import {
   segnoIsWriting,
   segnoSpans,
   segnoTurnMarks,
+  segnoTurnStart,
+  segnoTypingLines,
+  spanDuration,
   splitHtmlFileLines,
   type SegnoChatItem,
   type SegnoChatMessageInput,
+  type SegnoLive,
+  type SegnoLiveWork,
 } from "./rubatoSegnoRoom";
 import { RubatoCompanionHtmlCard } from "./RubatoCompanionHtmlCard";
 import "./RubatoSegnoChat.css";
@@ -437,10 +444,8 @@ function Bubbles(props: Parameters<typeof Bubble>[0]) {
   );
 }
 
-/** The pen line the typing bubble writes while the companion thinks (mobile RoomMotion.tsx draws the same). */
-const INK_LINE = "M 13.00 21.00 L 14.42 20.02 L 15.83 20.83 L 17.25 21.08 L 18.67 20.60 L 20.08 19.47 L 21.50 18.02 L 22.92 16.76 L 24.33 16.17 L 25.75 16.53 L 27.17 17.81 L 28.58 19.64 L 30.00 21.40 L 31.42 22.20 L 32.83 21.88 L 34.25 20.65 L 35.67 19.00 L 37.08 17.50 L 38.50 16.64 L 39.92 16.64 L 41.33 17.40 L 42.75 18.59 L 44.17 19.76 L 45.58 20.53 L 47.00 20.70";
-/** Each kind of work as the pen draws it, around (0, 0). */
-const INK_WORK: Record<SegnoLiveWork, readonly string[]> = {
+/** Each kind of work as a small mark, around (0, 0) (mobile RoomMotion.tsx draws the same). */
+const WORK_MARKS: Record<SegnoLiveWork, readonly string[]> = {
   search: ["M -2.2 -6.8 a 4.6 4.6 0 1 0 0.01 0", "M 1.3 1.3 L 5.6 5.6"],
   file: ["M -4.8 -6.5 L 1.6 -6.5 L 4.8 -3.3 L 4.8 6.5 L -4.8 6.5 Z", "M -2.6 -0.6 L 2.6 -0.6", "M -2.6 2.6 L 2.6 2.6"],
   terminal: [
@@ -451,39 +456,89 @@ const INK_WORK: Record<SegnoLiveWork, readonly string[]> = {
   other: ["M 0 -6.5 Q 0.9 -0.9 6.5 0 Q 0.9 0.9 0 6.5 Q -0.9 0.9 -6.5 0 Q -0.9 -0.9 0 -6.5 Z"],
 };
 
+function WorkMark(props: { readonly mark: SegnoLiveWork | "think"; readonly size: number }) {
+  return (
+    <svg width={props.size} height={props.size} viewBox="-8 -8 16 16" aria-hidden="true">
+      {props.mark === "think"
+        ? [-4.5, 0, 4.5].map((x) => <circle key={x} cx={x} cy={0} r={1.5} fill="currentColor" stroke="none" />)
+        : WORK_MARKS[props.mark].map((d) => <path key={d} d={d} />)}
+    </svg>
+  );
+}
+
 /**
- * Messages' typing bubble with a pen in it (user a7a3ec4e chose the drawing): while the companion
- * thinks, a line writes itself across the bubble and is erased, again and again; while its tool
- * runs, the bubble widens and the pen draws the kind of work, with the dots pulsing after it
- * (decisions why-the-phone-room-splits-thinking-and-work).
+ * Messages' typing bubble with an orbit in it (user 975dcb0f chose the orbit among three motions,
+ * "궤도가 낫다", and asked it tighter): while the companion thinks, three dots circle slowly; when a
+ * tool runs they gather into the kind of work and a small moon keeps circling it. A click opens it
+ * in place to the turn's latest steps and how long it has run, a few plain lines (user: "누르면
+ * 펴져서 뭐하는지 보이게(근데 좀 심플하게)"); the fold under it still holds everything. The split
+ * between thinking and work stays the user's (decisions why-the-phone-room-splits-thinking-and-work).
  */
-function Writing(props: { readonly work?: SegnoLiveWork | null }) {
-  const work = props.work ?? null;
+function Writing(props: { readonly live?: SegnoLive; readonly startedAt?: number | null; readonly locale?: string | undefined }) {
+  const live = props.live ?? NO_SEGNO_LIVE;
+  const work = live.work;
+  // The mark stays the last kind of work while it shrinks back into the dots.
+  const mark = work ?? live.steps.at(-1)?.kind ?? null;
+  const [open, setOpen] = useState(false);
+  const lines = segnoTypingLines(live);
+  const [now, setNow] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a clock: the opened bubble's time moves each second
+  useEffect(() => {
+    if (!open) return;
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [open]);
+  const startedAt = props.startedAt ?? null;
   return (
     <div data-rubato-segno-row="" data-side="segno" data-group-start="" data-group-end="" data-enter="arrive">
-      <div
+      <button
+        type="button"
         data-rubato-segno-bubble=""
         data-rubato-segno-writing=""
         data-working={work ? "" : undefined}
-        role="status"
+        data-open={open ? "" : undefined}
         aria-label="Segno is writing"
+        aria-expanded={open}
+        style={{ "--rubato-segno-lines": lines.length } as CSSProperties}
+        onClick={() => {
+          setNow(Date.now());
+          setOpen((value) => !value);
+        }}
       >
-        <svg data-rubato-segno-ink="" width="84" height="38" viewBox="0 0 84 38" aria-hidden="true">
-          <path data-ink-line="" d={INK_LINE} pathLength={1} />
-          {work ? (
-            <g key={work} data-ink-work="" transform="translate(15 19)">
-              {INK_WORK[work].map((d, index) => (
-                <path key={index} d={d} pathLength={1} style={{ animationDelay: `${(index * 0.9) / INK_WORK[work].length}s` }} />
-              ))}
-            </g>
-          ) : null}
-        </svg>
-        <i data-rubato-segno-pen="" aria-hidden="true" />
-        <span />
-        <span />
-        <span />
+        <span data-rubato-segno-orbit="" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+        {mark ? (
+          <svg key={mark} data-rubato-segno-mark="" width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true">
+            {WORK_MARKS[mark].map((d) => (
+              <path key={d} d={d} />
+            ))}
+          </svg>
+        ) : null}
+        <i data-rubato-segno-moon="" aria-hidden="true" />
+        {open && startedAt !== null ? <span data-rubato-segno-elapsed="">{spanDuration(now - startedAt, props.locale)}</span> : null}
+        {open ? (
+          <span data-rubato-segno-lines="">
+            {lines.map((line) => (
+              <span key={line.key} data-rubato-segno-line="" data-now={line.now ? "" : undefined}>
+                <WorkMark mark={line.mark} size={15} />
+                <span>
+                  {line.verb}
+                  {line.label ? (
+                    <>
+                      {" "}
+                      <span translate="no">{line.label}</span>
+                    </>
+                  ) : null}
+                </span>
+              </span>
+            ))}
+          </span>
+        ) : null}
         <b data-rubato-segno-typing-tail="" aria-hidden="true" />
-      </div>
+      </button>
     </div>
   );
 }
@@ -541,7 +596,8 @@ function RubatoSegnoRoom(props: {
     return byId;
   }, [props.entries]);
   const writing = segnoIsWriting(items, props.working);
-  const work = useCompanionLiveWork(props.environmentId, companionId, writing);
+  const turnStart = segnoTurnStart(items);
+  const live = useCompanionLiveWork(props.environmentId, companionId, writing, turnStart);
   const locale = useLocale();
   const partial = props.historyControls?.hasMoreHistory === true;
   const spans = useMemo(() => segnoSpans(items, { writing: props.working, partial }), [items, props.working, partial]);
@@ -978,7 +1034,7 @@ function RubatoSegnoRoom(props: {
           </section>
         ))}
         {proposalPlace.tail.map(proposalCard)}
-        {writing ? <Writing work={work} /> : null}
+        {writing ? <Writing live={live} startedAt={turnStart} locale={locale} /> : null}
         {spanLine(spans.tail, "span:tail")}
         {placement.tail.map((call) => (
           <RubatoCallCard key={call.id} call={call} title={companionChoice?.title ?? call.companion} locale={locale} />

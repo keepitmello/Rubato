@@ -6,7 +6,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { commitResult, createInnerReader, createSessionReader, launchResult, liveWork, splitSpans, spanSummary, toolSummary, workKind } from '../src/companion/inner.mjs';
+import { commitResult, createInnerReader, createSessionReader, launchResult, liveSteps, liveWork, splitSpans, spanSummary, toolSummary, workKind, workStep } from '../src/companion/inner.mjs';
 import { createCompanionService, handleCompanionRequest } from '../src/companion/service.mjs';
 import { writeState } from '../../companion/companion.mjs';
 
@@ -177,6 +177,28 @@ test('the typing bubble learns the kind of work the companion runs right now, an
   const g = said(f.id, 1600, [{ type: 'toolCall', id: 'r', name: 'reply', arguments: { text: '찾았어' } }]);
   appendFileSync(file, [f, g].map(line).join(''));
   assert.equal(await live(), null, 'the reply is the answer, not work');
+  const opened = async (after) => (await (await handleCompanionRequest(service,
+    new Request('http://local/rubato/companion/live', { method: 'POST', body: JSON.stringify({ after }) }))).json()).steps;
+  assert.deepEqual((await opened(1000)).map(({ kind, act, label, running }) => [kind, act, label, running]),
+    [['file', 'read', 'x', false], ['search', 'search', 'y', false], ['terminal', 'run', 'ls', false]],
+    'the opened bubble lists the steps since the person spoke, the reply not among them');
+  assert.deepEqual(await opened(1300), [], 'nothing from before the person spoke');
+  const h = said(g.id, 1700, [{ type: 'toolCall', id: 'p', name: 'apply_patch', arguments: { input: '*** Begin Patch\n*** Update File: src/a/notes.md\n@@' } }]);
+  appendFileSync(file, line(h));
+  assert.deepEqual((await opened(1000)).map(({ act, label, running }) => [act, label, running]),
+    [['read', 'x', false], ['search', 'y', false], ['run', 'ls', false], ['write', 'notes.md', true]], 'the step running now is marked');
+});
+
+test('a step of work reads in a few words of what it is about', () => {
+  assert.deepEqual(workStep('bash', { command: 'cd x && rg -n foo', description: '정산 합계 계산' }), { act: 'run', label: '정산 합계 계산' });
+  assert.deepEqual(workStep('read', { path: '/Users/me/notes/intent.md' }), { act: 'read', label: 'intent.md' });
+  assert.deepEqual(workStep('edit', { path: 'a/b.ts' }), { act: 'write', label: 'b.ts' });
+  assert.deepEqual(workStep('web_fetch', { url: 'https://news.example.com/a?b=1' }), { act: 'search', label: 'news.example.com' });
+  assert.deepEqual(workStep('memory_search', { query: '정산 메일' }), { act: 'search', label: '정산 메일' });
+  assert.deepEqual(workStep('session_create', { title: '리포트 정리' }), { act: 'other', label: '리포트 정리' });
+  assert.deepEqual(workStep('todo', {}), { act: 'other', label: 'todo' });
+  assert.equal(workStep('reply', { text: 'hi' }), null);
+  assert.equal(workStep('bash', { command: 'x'.repeat(200) }).label.length, 61);
 });
 
 test('versioned room views skip unchanged history, keep work attribution outside the window, and invalidate on rewind', async (t) => {
@@ -256,6 +278,7 @@ test('createSessionReader merges live sidecar thoughts and running tools and dro
   assert.equal(mid.items[0].kind, 'thinking');
   assert.equal(mid.items[1].kind, 'tool');
   assert.equal(liveWork(mid.items), 'search');
+  assert.deepEqual(liveSteps(mid.items).map(({ act, label, running }) => [act, label, running]), [['search', 'hello', true]]);
 
   rmSync(liveFile);
   const after = await reader.snapshot();

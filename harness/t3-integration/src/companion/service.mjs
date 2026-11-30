@@ -287,7 +287,7 @@ export function createCompanionService(options = {}) {
         const file = action === 'avatar' ? companion.avatarFile(env) : companion.pictureFile(env, 'icon');
         if (!file) return { [action]: null };
         const data = await readFile(file);
-        const mime = file.endsWith('.png') ? 'image/png' : /\.jpe?g$/.test(file) ? 'image/jpeg' : 'image/webp';
+        const mime = file.endsWith('.svg') ? 'image/svg+xml' : file.endsWith('.png') ? 'image/png' : /\.jpe?g$/.test(file) ? 'image/jpeg' : 'image/webp';
         return { [action]: { url: `data:${mime};base64,${data.toString('base64')}`, version: (await stat(file)).mtimeMs } };
       }
       // Segno's inbox: its own issue list, which the daily report reads.
@@ -350,10 +350,12 @@ export function createCompanionService(options = {}) {
         return { items: sessionId ? await inner.span(sessionId, after, until) : [] };
       }
       // The kind of work the companion's tool does right now ('search', 'file', 'terminal', 'other')
-      // or null, for the room's typing bubble while it works on the person's message (inner.mjs liveWork).
+      // or null, for the room's typing bubble while it works on the person's message (inner.mjs
+      // liveWork), and the steps it took after `after`, the person's latest message (liveSteps).
       case 'live': {
         const sessionId = companion.readState(env).sessionId;
-        return { work: sessionId ? await inner.live(sessionId) : null };
+        const after = Number.isFinite(input.after) ? input.after : -Infinity;
+        return sessionId ? await inner.live(sessionId, after) : { work: null, steps: [] };
       }
       case 'save-piece':
         if (typeof input.id !== 'string') throw new CompanionRequestError(400, 'invalid', 'id is missing.');
