@@ -334,14 +334,14 @@ test("gemini_task runs the one-shot runner with model and workspace and returns 
 		pairId: "rt_carbon_abc123",
 		taskId: "20261130-070000-111111",
 		model: "carbon",
-		effort: "low",
+		effortSetting: "low",
 		status: "sent",
 		answer: "All checks look clean.",
 	});
 	calls[0].finish(0);
 	const result = await pending;
 	assert.equal(result.isError, undefined);
-	assert.match(result.content[0].text, /gemini_task completed \(pair: rt_carbon_abc123, task: 20261130-070000-111111, model: carbon, effort: low\)/);
+	assert.match(result.content[0].text, /gemini_task completed \(pair: rt_carbon_abc123, task: 20261130-070000-111111, model: carbon, effort setting: low\)/);
 	assert.match(result.content[0].text, /All checks look clean\./);
 });
 

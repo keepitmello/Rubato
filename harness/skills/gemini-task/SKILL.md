@@ -21,7 +21,7 @@ Use `gemini_task` to offload independent, asynchronous work to macOS `Gemini.app
 
 Note: macOS and web Gemini Tasks do not expose a manual Low/Medium/High thinking-level picker (Tasks default to Low with smart model selection enabled). For deep pure-reasoning work that requires explicit High effort, prefer Antigravity or Chat mode.
 
-Every run reports `effort` (read from Gemini.app's Task-mode preference before and after the run; the app resets it to Low at launch) in the result and appends one line per run to `~/.rubato/logs/gemini-task.jsonl` (model, effort, status, duration, workspace).
+Gemini routes each Task by difficulty on its side, and the effort it picked is not recorded anywhere on this Mac (window, preferences and app log checked). Each run reports `effortSetting`, the app's Task-mode preference (Low at launch), as context only, and appends one line per run to `~/.rubato/logs/gemini-task.jsonl` (model, effortSetting, status, duration, workspace).
 
 ## Workspace (`workspace`) rules
 
