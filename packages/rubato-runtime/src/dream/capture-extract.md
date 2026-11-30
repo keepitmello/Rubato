@@ -6,7 +6,7 @@ The message holds one or more condensed sessions. Each user turn appears as the 
 
 A closed judgement a diff cannot show: why an approach was chosen, what was rejected and why, how a cause was narrowed, what constraint forced a compromise, a trap that will catch the next session. "Closed" means implemented, or decided by the user in words you can quote.
 
-Status, plans and progress are not items, however true today: merged or pushed, tests passing, counts, what remains to do, next steps. Git and the session's own notes hold those and they go stale within days. A code walkthrough is not an item either; the code shows it. Most sessions yield nothing, and an empty list is a good answer.
+Status, plans and progress are not items, however true today: merged or pushed, tests passing, counts, what remains to do, next steps. Git and the session's own notes hold those and they go stale within days. A code walkthrough is not an item either; the code shows it. Neither is a name, a location or a fact that the code, a repository document or a skill already states (the replies often say so). Most sessions yield nothing and a busy one yields one or two items; an empty list is a good answer.
 
 ## What a person item is
 

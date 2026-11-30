@@ -10,15 +10,21 @@
 //   --json                    machine-readable output (the GUI reads this)
 //   --trial [--base REV] [--since ISO] <store>
 //                             run without merging: result stays on a branch, the clock does not move
-//   --cleanup <store> [--trial] [--model <provider/id>[:<thinking>]] [--only <path,…>]
-//                             rewrite the store's records that break the writing standard, once, one
-//                             record per model call; --trial leaves the result on a branch
+//   --cleanup <store> [--model <provider/id>[:<thinking>]] [--only <path,…>]
+//                             rewrite the store's records that break the writing standard, one record
+//                             per model call (Claude Haiku 5.5 unless --model), on a branch, with
+//                             before/after pairs to read; the store does not change
+//   --cleanup <store> --land <runId> [--keep <path,…>]
+//                             merge that reviewed run as one revertible commit; each rewrite's meaning is
+//                             checked against the original first, and one that fails (or is named in
+//                             --keep) lands as it was
 //   --forget <store> [--trial] [--usage-until ISO]
 //                             retire records unused for 60 days unless a model names the decision they
 //                             change; unsure ones move to archive/, which search skips
 //   --restore <store> <archive/path>
 //                             move an archived record back
-//   --jobs                    run the dream as narrow model jobs with no tools (capture.ts)
+//   --engine                  run the dream as one engine session with file tools (the former way)
+//                             instead of narrow model jobs with no tools (capture.ts)
 //   --replay <runId>          with --trial: read the transcripts that earlier run read, from its base
 //   --user                    run the user dream now: what project dreams noticed about the person goes
 //                             into the shared user store (it otherwise runs after project dreams, on
@@ -47,7 +53,8 @@ import {
 import { agentDir, childEnv } from "./child-env"
 import { liveMemoryVerdict } from "./live-guard"
 import { languageMigrationDue, runLanguageMigration } from "./migrate-language"
-import { runStandardCleanup } from "./cleanup"
+import { DEFAULT_CLEANUP_MODEL, landCleanup, runStandardCleanup } from "./cleanup"
+import { DEFAULT_JOB_MODEL } from "./job"
 import { runForgetting } from "./tidy"
 import { ARCHIVE_DIR } from "./gate"
 import { AS_DREAM, underWriterLock } from "./runner"
@@ -90,7 +97,7 @@ async function main(argv: readonly string[]): Promise<number> {
     return 2
   }
   const cleanupStore = optionValue(argv, "--cleanup")
-  const named = argv.filter((arg, index) => !arg.startsWith("--") && !["--base", "--since", "--migrate", "--cleanup", "--model", "--only", "--replay", "--forget", "--restore", "--usage-until"].includes(argv[index - 1] ?? ""))
+  const named = argv.filter((arg, index) => !arg.startsWith("--") && !["--base", "--since", "--migrate", "--cleanup", "--model", "--only", "--replay", "--forget", "--restore", "--usage-until", "--land", "--keep"].includes(argv[index - 1] ?? ""))
   const env = process.env
   const now = Date.now()
   const revertStore = optionValue(argv, "--revert")
@@ -194,23 +201,44 @@ async function main(argv: readonly string[]): Promise<number> {
       process.stderr.write(`rubato dream: no memory store named ${cleanupStore}\n`)
       return 2
     }
+    const landRun = optionValue(argv, "--land")
+    if (landRun !== undefined) {
+      const keep = optionValue(argv, "--keep")
+      const landed = await landCleanup({
+        store: cleanupStore, paths: pathsOf(cleanupStore), runId: landRun, env: childEnv(env),
+        ...(keep === undefined ? {} : { keepAsIs: keep.split(",") }),
+        meaning: { launch: await resolveLaunch(env), ladder: [DEFAULT_CLEANUP_MODEL], prompt: readFileSync(join(here, "meaning-check.md"), "utf8") },
+      })
+      process.stdout.write(json
+        ? `${JSON.stringify({ runs: [landed] }, null, 2)}\n`
+        : `dream: ${cleanupStore} cleanup ${landRun} ${landed.status}${landed.reason === undefined ? "" : ` (${landed.reason})`}${landed.status === "merged" ? `; take it back out with rubato dream --revert ${cleanupStore} ${landRun}` : ""}\n`)
+      return landed.status === "merged" ? 0 : 1
+    }
     const picked = optionValue(argv, "--model")
     const [pickedModel, pickedThinking] = picked === undefined ? [] : picked.split(":")
     const only = optionValue(argv, "--only")
     const record = await runStandardCleanup({
       store: cleanupStore,
       paths: pathsOf(cleanupStore),
-      ladder: pickedModel === undefined ? models : [{ model: pickedModel, ...(pickedThinking === undefined ? {} : { thinking: pickedThinking }) }],
+      ladder: [pickedModel === undefined ? DEFAULT_CLEANUP_MODEL : { model: pickedModel, ...(pickedThinking === undefined ? {} : { thinking: pickedThinking }) }],
       launch: await resolveLaunch(env),
       systemPrompt: readFileSync(join(here, "standard-cleanup.md"), "utf8"),
+      meaningPrompt: readFileSync(join(here, "meaning-check.md"), "utf8"),
       env: childEnv(env),
-      trial,
-      force: argv.includes("--force"),
       ...(only === undefined ? {} : { only: only.split(",") }),
     })
+    const review = join(pathsOf(cleanupStore).runtime, "dream", "runs", record.runId, "review")
     process.stdout.write(json
       ? `${JSON.stringify({ runs: [record] }, null, 2)}\n`
-      : `dream: ${cleanupStore} standard cleanup ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`} rewritten ${record.rewritten ?? 0}, kept ${record.kept ?? 0}, left ${record.leftAsIs ?? 0}, ${record.usage?.totalTokens ?? 0} tokens${record.branch === undefined ? "" : ` on ${record.branch}`} run ${record.runId}\n`)
+      : [
+        `dream: ${cleanupStore} cleanup ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`}: rewritten ${record.rewritten ?? 0}, kept ${record.kept ?? 0}, left as they were ${record.leftAsIs ?? 0}; ${record.usage?.totalTokens ?? 0} tokens; run ${record.runId}`,
+        ...(record.status === "trial" ? [
+          "Nothing in the store has changed. Read the before/after pairs in:",
+          `  ${review}/README.md`,
+          `Land exactly this run: rubato dream --cleanup ${cleanupStore} --land ${record.runId}`,
+        ] : []),
+        "",
+      ].join("\n"))
     return record.status === "failed" ? 1 : 0
   }
   const replay = optionValue(argv, "--replay")
@@ -220,11 +248,15 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   const replayRun = replay === undefined ? undefined : join(pathsOf(named[0]!).runtime, "dream", "runs", replay)
   const replayBase = replayRun === undefined ? undefined : (JSON.parse(readFileSync(join(replayRun, "run.json"), "utf8")) as { baseRevision?: string }).baseRevision
-  const jobs = argv.includes("--jobs")
-    ? { prompts: { extract: readFileSync(join(here, "capture-extract.md"), "utf8"), integrate: readFileSync(join(here, "capture-integrate.md"), "utf8") } }
-    : undefined
+  const jobs = argv.includes("--engine")
+    ? undefined
+    : { prompts: { extract: readFileSync(join(here, "capture-extract.md"), "utf8"), integrate: readFileSync(join(here, "capture-integrate.md"), "utf8") } }
   const pickedModel = optionValue(argv, "--model")
-  const ladderFor = pickedModel === undefined ? models : [{ model: pickedModel.split(":")[0]!, ...(pickedModel.includes(":") ? { thinking: pickedModel.split(":")[1]! } : {}) }]
+  // Jobs run on the small model the cleanup and capture trials chose, then fall to the configured ladder.
+  const jobLadder = [DEFAULT_JOB_MODEL, ...models.filter((rung) => rung.model !== DEFAULT_JOB_MODEL.model)]
+  const ladderFor = pickedModel !== undefined
+    ? [{ model: pickedModel.split(":")[0]!, ...(pickedModel.includes(":") ? { thinking: pickedModel.split(":")[1]! } : {}) }]
+    : jobs === undefined ? models : jobLadder
   const trialSinceMs = sinceIso === undefined ? undefined : Date.parse(sinceIso)
   if (trialSinceMs !== undefined && !Number.isFinite(trialSinceMs)) {
     process.stderr.write(`rubato dream: --since is not a date: ${sinceIso}\n`)
@@ -278,7 +310,7 @@ async function main(argv: readonly string[]): Promise<number> {
 
   if (!due && named.length === 0 && migrateStore === undefined && !userNow) {
     if (json) process.stdout.write(`${JSON.stringify({ models, stores: statuses }, null, 2)}\n`)
-    else printStatuses(statuses, models)
+    else printStatuses(statuses, [DEFAULT_JOB_MODEL, ...models.filter((rung) => rung.model !== DEFAULT_JOB_MODEL.model)])
     return 0
   }
 
@@ -348,6 +380,16 @@ async function main(argv: readonly string[]): Promise<number> {
       } } : {}),
     })
     records.push(record)
+    // Forgetting follows each store's dream once a day: records unused for 60 days go to the archive
+    // unless a model names the decision they change. Never on trials.
+    if (!trial && (record.status === "merged" || record.status === "noop") && record.runId !== "") {
+      const forgot = await runForgetting({
+        store, paths: pathsOf(store), ladder: ladderFor, launch, systemPrompt: readFileSync(join(here, "tidy.md"), "utf8"),
+        env: childEnv(env), archiveOnly: true,
+      })
+      records.push(forgot)
+      if (!json) process.stderr.write(`dream: ${store} forgetting ${forgot.status}${forgot.reason === undefined ? "" : ` (${forgot.reason})`}${(forgot.verdicts ?? []).filter((v) => v.verdict !== "keep").map((v) => ` ${v.verdict} ${v.path}`).join("")}\n`)
+    }
     if (!json) process.stderr.write(`dream: ${store} ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`} ${record.commits.length} commit(s)${record.branch === undefined ? "" : ` on ${record.branch}`}${record.usage === undefined ? "" : ` ${record.usage.totalTokens} tokens`} run ${record.runId}\n`)
   }
   if (userDream === "now" || (userDream === "if-due" && (userWaiting || await userDreamDue(memoryRoot, now, minGapMs)))) {
