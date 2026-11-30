@@ -19,12 +19,12 @@ Check quota first, then pick the tier.
 
 | Tier | When to use | Claude | Google (Neon) |
 |---|---|---|---|
-| **High** | Design, architecture, planning, critical independent review | Opus 5.5 (`xhigh`) | Neon (`high`) |
-| **Default** | Implementation, ownership, general subagents, ordinary review | Opus 5.5 (`high`) | Neon (`medium`) |
+| **High** | Design, architecture, planning, high-stakes review | Opus 5.5 (`xhigh`) | Neon (`high`) |
+| **Default** | Implementation, ownership, general subagents, independent verification | Opus 5.5 (`high`) | Neon (`medium`) |
 | **Light** | Bounded read-only checks, drafts, trivial subagents | Sonnet 5.5 | Neon (`low`) |
 
 - **Opus 5.5 and Neon** are the primary pool for both workers and reviewers. Pass the tier's effort explicitly (`high`/`xhigh` for Opus, `low`/`medium`/`high` for Neon).
-- **Codex (Astra 6 / Sol)** is **not** a worker. Astra 6 (`openai-codex/gpt-6-astra`, `effort: "xhigh"`) reviews only when the user asks for it or both primary pools are short.
+- **Codex (Astra 6 / Sol)** is **not** a worker. Astra 6 (`openai-codex/gpt-6-astra`) reviews only when the user asks for it or both primary pools are short.
 - **Fable** requires explicit user approval naming the outcome, model and effort before assignment (an approved intent/roster proposal covers its stated scope and retries on that outcome; a new outcome or higher effort needs fresh approval).
 - **Grok**: only when the user names it.
 
@@ -39,7 +39,7 @@ If the chosen route is unavailable or out of quota, pick another approved route 
 ## Advice and independent verification
 
 - **Advice** is a bounded question whose answer can change the owner's next action; any approved model can answer while the owner keeps the outcome.
-- **Independent verification** uses a fresh session reading the authoritative artifacts and acceptance criteria, never the builder's own session. Pick its model by the same quota spread, not a fixed provider; report whether it was cross-family.
+- **Independent verification** uses a fresh session reading the authoritative artifacts and acceptance criteria, never the builder's own session. Pick its model by the same quota spread, not a fixed provider, at the **Default** tier unless the review is high-stakes; report whether it was cross-family.
 
 ## Updating this guide
 
