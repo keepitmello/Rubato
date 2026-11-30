@@ -12,6 +12,7 @@
 // A night's dream is two jobs in turn: the memory dream (dream.mjs), then, when its cadence has come
 // and the companion has roots to tend, document upkeep (docs.mjs). Both run on one ladder: the
 // companion's own dream.models, else the user's memory.dream.models, else dream.mjs DREAM_MODELS.
+import { pathToFileURL } from 'node:url';
 import { existsSync } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -27,8 +28,8 @@ const POLL_MS = 60_000;
 
 /** How to start an engine child: the staged runtime's CLI with Rubato's providers (the coding dream's launch). */
 async function resolveLaunch(env) {
-  const { resolvePiEngineDir } = await import(path.join(repoRoot, 'harness', 'rubato-pi', 'src', 'engine-paths.mjs'));
-  const { resolvePiMemoryChildLaunch } = await import(path.join(repoRoot, 'harness', 'pi-runtime', 'features', 'child-runtime', 'stock-rpc-runtime.mjs'));
+  const { resolvePiEngineDir } = await import(pathToFileURL(path.join(repoRoot, 'harness', 'rubato-pi', 'src', 'engine-paths.mjs')).href);
+  const { resolvePiMemoryChildLaunch } = await import(pathToFileURL(path.join(repoRoot, 'harness', 'pi-runtime', 'features', 'child-runtime', 'stock-rpc-runtime.mjs')).href);
   return resolvePiMemoryChildLaunch({ root: resolvePiEngineDir(env) });
 }
 
@@ -43,8 +44,8 @@ async function resolveLaunch(env) {
 export async function resolveModels(env, onError = () => {}) {
   try {
     const [{ dreamLadder }, { REASONING_LEVELS }] = await Promise.all([
-      import(path.join(repoRoot, 'packages', 'rubato-runtime', 'src', 'dream', 'ladder.ts')),
-      import(path.join(repoRoot, 'packages', 'rubato-config-core', 'src', 'schema', 'reasoning-vocabulary.ts')),
+      import(pathToFileURL(path.join(repoRoot, 'packages', 'rubato-runtime', 'src', 'dream', 'ladder.ts')).href),
+      import(pathToFileURL(path.join(repoRoot, 'packages', 'rubato-config-core', 'src', 'schema', 'reasoning-vocabulary.ts')).href),
     ]);
     const own = readSettings(env).dream.models;
     if (own.length) {
@@ -109,8 +110,8 @@ export function startDreamLoop({ env = process.env, isBusy, run, now = Date.now,
 export async function start(ctx) {
   const env = ctx.env;
   const [{ childEnv }, { launchProductModel }] = await Promise.all([
-    import(path.join(repoRoot, 'packages', 'rubato-runtime', 'src', 'dream', 'child-env.ts')),
-    import(path.join(repoRoot, 'packages', 'model-core', 'src', 'product-model-catalog.mjs')),
+    import(pathToFileURL(path.join(repoRoot, 'packages', 'rubato-runtime', 'src', 'dream', 'child-env.ts')).href),
+    import(pathToFileURL(path.join(repoRoot, 'packages', 'model-core', 'src', 'product-model-catalog.mjs')).href),
   ]);
   async function isBusy() {
     const { sessionId } = readState(env);
