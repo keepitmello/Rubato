@@ -23,6 +23,8 @@
     "apps/mobile/modules/t3-composer-editor/ios/T3ComposerEditorView.swift": "43bce1b0756f3023a09a34e61e7b679856d5e80ff19ec284d42b24b31450e693",
     "apps/mobile/modules/t3-native-controls/android/src/main/java/expo/modules/t3nativecontrols/T3WorkspaceNavigationModule.kt": "f4df37b1acf58f7177fb22edee19fa5c7f2e1e40eed89f78f438bd8c41597233",
     "apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.android.tsx": "d925cbdd397bb42ff2ea03e870bb89c9c8d7a0af7817c8984886dc149d2838ec",
+    "apps/mobile/modules/t3-native-controls/expo-module.config.json": "796e803384ec05a2131c45f9638201d6fd37b918f7e465673e3444d67123b258",
+    "apps/mobile/modules/t3-native-controls/android/src/main/AndroidManifest.xml": "343d5be1ac17cdd45d1a2f2ddc616c509290e655869125a9422a96d88aa66066",
     "apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift": "780e52b582dfddda660302a2c989c774dddc6ca8ee7a9b5ee2e097184c80f50b",
     "apps/mobile/package.json": "b4d671714e783ba8e802745fb28d02714b1a21fc05cd5b99ae3a85458c6eafe0",
     "apps/mobile/src/App.tsx": "80363393e5d56238c0837ea2879419c6f35aa9335f83f4dbf74955999102599d",

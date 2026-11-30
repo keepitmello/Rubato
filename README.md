@@ -193,12 +193,16 @@ msearch "<query>"     # 기억 검색
 |---|---|
 | 터미널 | Rubato CLI (`rubato`). 대화는 여기서 시작한다 |
 | 데스크톱 | macOS는 **Rubato.app**, Windows는 시작 메뉴의 **Rubato**. `rubato-gui`와 같은 것을 켠다 |
-| 아이폰 | [T3 Code](https://github.com/pingdotgg/t3code) 앱으로 T3 Connect. 맥에서 `rubato-gui`로 연 환경에 붙는다 |
-| 안드로이드 | `harness/t3-integration/mobile/build-android.sh --apk` 로 만든 APK (맥·Windows에서 빌드). 데스크톱 설정 Connections 의 페어링 QR을 찍거나, 앱의 Add environment 에 주소와 코드를 넣어 붙는다 |
+| 아이폰 | **Rubato** 앱 (TestFlight). 데스크톱 설정 Connections 의 페어링 QR을 찍어 Tailscale 이나 같은 네트워크로 데스크톱에 바로 붙는다. T3 계정·T3 Connect 는 쓰지 않는다 |
+| 안드로이드 | `harness/t3-integration/mobile/build-android.sh --apk` 로 만든 APK (맥·Windows에서 빌드). 붙는 방식은 아이폰과 같고, 앱의 Add environment 에 주소와 코드를 넣어도 된다 |
 
-아이폰 알림(작업 완료·승인 요청)은 맥 서버가 T3 릴레이(`relay.t3.codes`)로 보내야 온다.
-데스크톱 앱 설정 → **Phone** 에서 Connect 를 눌러 T3 계정으로 승인하고, 폰 T3 앱도 같은
-계정으로 로그인한 뒤 알림을 허용한다. 접속은 지금처럼 Tailscale 이고 터널은 만들지 않는다.
+폰 앱의 화면·기능 변경은 `harness/t3-integration/mobile/update-mobile.sh` 로 보내면 앱을 켤 때 받는다.
+네이티브가 바뀐 새 빌드는 아이폰은 TestFlight 로, 안드로이드는 그 APK 를 만든 데스크톱이 앱 안에서
+설치를 묻는다. 안드로이드 빌드는 `~/.rubato/signing/android` 의 서명 키로 서명되니, 빌드하는 기기마다
+이 폴더를 같이 둔다.
+
+아이폰 알림(작업 완료·승인 요청·컴패니언 전화)은 데스크톱이 Rubato 푸시 릴레이(`harness/push-relay`)로
+보낸다. 폰에서 알림을 허용하면 폰이 페어링한 데스크톱에만 알림 권한을 건넨다. 그 밖의 계정이나 설정은 필요 없다.
 
 앱이 주기적으로 새 커밋을 확인해 화면 안에서 알리고, 업데이트를 누르면 앱 밖 일회성
 작업이 앱을 다시 열어 새 창이 실제로 뜬 것까지 확인한다. 설정 → General 맨 위의 About 에서도
