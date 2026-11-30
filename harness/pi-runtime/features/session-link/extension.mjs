@@ -151,7 +151,7 @@ export function installSessionLink(pi, { sessionLink, companion = false } = {}) 
 
   pi.on("context_with_system", (event, ctx) => {
     const native = ctx?.model?.compat?.supportsMidConvoSystemMessages === true;
-    const messages = projectWakes(event.messages, { native });
+    const messages = projectWakes(event.messages, { native, companion });
     return messages === event.messages ? undefined : { messages };
   });
 
