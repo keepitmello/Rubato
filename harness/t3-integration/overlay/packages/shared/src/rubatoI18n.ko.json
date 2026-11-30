@@ -1,5 +1,15 @@
 {
  "exact": {
+  "Searching <0/>": "<0/> 찾는 중",
+  "Searched <0/>": "<0/> 찾음",
+  "Reading <0/>": "<0/> 읽는 중",
+  "Read <0/>": "<0/> 읽음",
+  "Editing <0/>": "<0/> 고치는 중",
+  "Edited <0/>": "<0/> 고침",
+  "Running <0/>": "<0/> 돌리는 중",
+  "Ran <0/>": "<0/> 돌림",
+  "Working on <0/>": "<0/> 하는 중",
+  "Finished <0/>": "<0/> 마침",
   "Working now": "지금 하는 중",
   "Started again": "다시 시작",
   "Scheduled task": "예약 작업",

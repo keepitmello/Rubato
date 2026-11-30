@@ -209,6 +209,97 @@ export function segnoIsWriting(items: ReadonlyArray<SegnoChatItem>, working: boo
   return working && items.some((item) => item.kind === "bubble");
 }
 
+// ── The typing bubble's live work (user 975dcb0f: the orbit, opened to the turn's steps) ───────────
+
+/** What kind of work the typing bubble marks (bridge companion/inner.mjs workKind). */
+export type SegnoLiveWork = "search" | "file" | "terminal" | "other";
+const LIVE_WORKS: ReadonlySet<string> = new Set(["search", "file", "terminal", "other"]);
+/** What one step does (bridge companion/inner.mjs workStep). */
+export type SegnoStepAct = "search" | "read" | "write" | "run" | "other";
+const STEP_ACTS: ReadonlySet<string> = new Set(["search", "read", "write", "run", "other"]);
+
+export interface SegnoStep {
+  readonly kind: SegnoLiveWork;
+  readonly act: SegnoStepAct;
+  readonly label: string;
+  readonly running: boolean;
+  readonly at: number;
+}
+
+/** The kind of work running now (null: thinking) and the steps since the person spoke. */
+export interface SegnoLive {
+  readonly work: SegnoLiveWork | null;
+  readonly steps: ReadonlyArray<SegnoStep>;
+}
+
+export const NO_SEGNO_LIVE: SegnoLive = { work: null, steps: [] };
+
+const liveWorkOf = (work: unknown): SegnoLiveWork | null =>
+  typeof work !== "string" ? null : LIVE_WORKS.has(work) ? (work as SegnoLiveWork) : "other";
+
+/** The bridge's `live` answer as the bubble reads it; a bridge older than the steps answers the kind alone. */
+export function segnoLive(answer: { readonly work?: unknown; readonly steps?: unknown } | null | undefined): SegnoLive {
+  const steps: SegnoStep[] = [];
+  if (Array.isArray(answer?.steps)) {
+    for (const raw of answer.steps as ReadonlyArray<Record<string, unknown>>) {
+      if (!raw || typeof raw !== "object" || typeof raw.label !== "string" || typeof raw.at !== "number") continue;
+      const act = typeof raw.act === "string" && STEP_ACTS.has(raw.act) ? (raw.act as SegnoStepAct) : "other";
+      steps.push({ kind: liveWorkOf(raw.kind) ?? "other", act, label: raw.label, running: raw.running === true, at: raw.at });
+    }
+  }
+  return { work: liveWorkOf(answer?.work), steps };
+}
+
+/** Two answers that draw the same bubble. */
+export const sameSegnoLive = (a: SegnoLive, b: SegnoLive) =>
+  a.work === b.work &&
+  a.steps.length === b.steps.length &&
+  a.steps.every((step, index) => {
+    const other = b.steps[index]!;
+    return step.at === other.at && step.label === other.label && step.act === other.act && step.running === other.running;
+  });
+
+/** When the person's turn began: their latest message. */
+export function segnoTurnStart(items: ReadonlyArray<SegnoChatItem>): number | null {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    if (item.kind === "bubble" && item.side === "me") return item.at;
+  }
+  return null;
+}
+
+/** One line of the opened typing bubble. */
+export interface SegnoTypingLine {
+  readonly key: string;
+  readonly mark: SegnoLiveWork | "think";
+  /** The English words around the step's own few words (the page's dictionary turns `<0/>`). */
+  readonly verb: string;
+  readonly label: string;
+  readonly now: boolean;
+}
+
+const STEP_VERBS: Record<SegnoStepAct, readonly [now: string, done: string]> = {
+  search: ["Searching", "Searched"],
+  read: ["Reading", "Read"],
+  write: ["Editing", "Edited"],
+  run: ["Running", "Ran"],
+  other: ["Working on", "Finished"],
+};
+
+/**
+ * The opened typing bubble's lines, at most four (user: "누르면 펴져서 뭐하는지 보이게(근데 좀
+ * 심플하게)"): the latest steps, and a thinking line last while no tool runs.
+ */
+export function segnoTypingLines(live: SegnoLive): SegnoTypingLine[] {
+  const running = live.work !== null && live.steps.some((step) => step.running);
+  const lines: SegnoTypingLine[] = live.steps.slice(running ? -4 : -3).map((step, index) => {
+    const now = running && step.running;
+    return { key: `${step.at}:${index}:${step.label}`, mark: step.kind, verb: STEP_VERBS[step.act][now ? 0 : 1], label: step.label, now };
+  });
+  if (!running) lines.push({ key: "think", mark: "think", verb: "Thinking it over", label: "", now: true });
+  return lines;
+}
+
 /** How many of the latest days the room draws when it opens; scrolling up draws one more day each time. */
 export const ROOM_RECENT_DAYS = 3;
 

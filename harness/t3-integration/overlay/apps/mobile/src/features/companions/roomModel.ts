@@ -317,6 +317,88 @@ const ROOM_TOOLS: ReadonlySet<string> = new Set(["search", "file", "terminal", "
 export const roomTool = (work: unknown): RoomTool | null =>
   typeof work !== "string" ? null : ROOM_TOOLS.has(work) ? (work as RoomTool) : "other";
 
+/** What one step of work does, as the Mac's `live` answer names it (companion/inner.mjs workStep). */
+export type RoomStepAct = "search" | "read" | "write" | "run" | "other";
+const ROOM_STEP_ACTS: ReadonlySet<string> = new Set(["search", "read", "write", "run", "other"]);
+
+/** One step of the companion's work since the person spoke, for the opened typing bubble. */
+export interface RoomStep {
+  readonly kind: RoomTool;
+  readonly act: RoomStepAct;
+  readonly label: string;
+  readonly running: boolean;
+  readonly at: number;
+}
+
+/** What the typing bubble shows: the kind of work running now (null: thinking) and the steps so far. */
+export interface RoomLiveWork {
+  readonly tool: RoomTool | null;
+  readonly steps: ReadonlyArray<RoomStep>;
+}
+
+export const NO_LIVE_WORK: RoomLiveWork = { tool: null, steps: [] };
+
+/** The Mac's `live` answer as the bubble reads it; a Mac older than the steps answers the kind alone. */
+export function roomLiveWork(answer: { readonly work?: unknown; readonly steps?: unknown } | null | undefined): RoomLiveWork {
+  const steps: RoomStep[] = [];
+  if (Array.isArray(answer?.steps)) {
+    for (const raw of answer.steps as ReadonlyArray<Record<string, unknown>>) {
+      if (!raw || typeof raw !== "object" || typeof raw.label !== "string" || typeof raw.at !== "number") continue;
+      const act = typeof raw.act === "string" && ROOM_STEP_ACTS.has(raw.act) ? (raw.act as RoomStepAct) : "other";
+      steps.push({ kind: roomTool(raw.kind) ?? "other", act, label: raw.label, running: raw.running === true, at: raw.at });
+    }
+  }
+  return { tool: roomTool(answer?.work), steps };
+}
+
+/** Two answers that draw the same bubble. */
+export const sameLiveWork = (a: RoomLiveWork, b: RoomLiveWork) =>
+  a.tool === b.tool &&
+  a.steps.length === b.steps.length &&
+  a.steps.every((step, index) => {
+    const other = b.steps[index]!;
+    return step.at === other.at && step.label === other.label && step.act === other.act && step.running === other.running;
+  });
+
+/**
+ * When the person's turn began: their latest message the Mac has (a message still in the outbox
+ * carries the phone's clock, not the Mac's).
+ */
+export function turnStartedAt(items: ReadonlyArray<RoomItem>): number | null {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    if (item.kind === "bubble" && item.side === "me" && !item.pending) return item.at;
+  }
+  return null;
+}
+
+/** One line of the opened typing bubble: done steps first, then what it does now. */
+export interface TypingLine {
+  readonly key: string;
+  readonly mark: RoomTool | "think";
+  readonly act: RoomStepAct | "think";
+  readonly label: string;
+  readonly now: boolean;
+}
+
+/**
+ * The opened typing bubble's lines, at most four (user: "누르면 펴져서 뭐하는지 보이게(근데 좀
+ * 심플하게)"): the latest steps, and a thinking line last while no tool runs.
+ */
+export function typingLines(work: RoomLiveWork): TypingLine[] {
+  const running = work.tool !== null && work.steps.some((step) => step.running);
+  const steps = work.steps.slice(running ? -4 : -3);
+  const lines: TypingLine[] = steps.map((step, index) => ({
+    key: `${step.at}:${index}:${step.label}`,
+    mark: step.kind,
+    act: step.act,
+    label: step.label,
+    now: running && step.running,
+  }));
+  if (!running) lines.push({ key: "think", mark: "think", act: "think", label: "", now: true });
+  return lines;
+}
+
 /**
  * A time line's two parts as Messages writes them: the day in bold, then the time. Today and
  * yesterday by name, the past week by weekday, older by date (with the year once it is not this one).

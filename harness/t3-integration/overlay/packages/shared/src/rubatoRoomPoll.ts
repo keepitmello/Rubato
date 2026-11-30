@@ -19,10 +19,14 @@ export function startRoomPoll(delay: number, ask: (signal: AbortSignal) => Promi
   };
 }
 
-/** Probe promptly after opening or a change. A steady mark doesn't need a request every second. */
+/**
+ * Probe promptly after opening or a change. A steady mark doesn't need a request every second.
+ * `same` says when two answers show the same thing (an answer with steps is a fresh object each time).
+ */
 export function startLiveWorkPoll<T>(
   read: (signal: AbortSignal) => Promise<T>,
   show: (value: T) => void,
+  same: (a: T, b: T) => boolean = Object.is,
 ) {
   let previous: T;
   let seen = false;
@@ -30,7 +34,7 @@ export function startLiveWorkPoll<T>(
   return startRoomPoll(4_000, async (signal) => {
     const work = await read(signal);
     if (signal.aborted) return false;
-    if (!seen || work !== previous) {
+    if (!seen || !same(work, previous)) {
       seen = true;
       previous = work;
       delay = 1_200;

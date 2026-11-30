@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { RUBATO_VOICE_MARK } from "@t3tools/contracts";
+import dictionary from "@t3tools/shared/rubatoI18n.ko.json";
 
 import {
   arrivals,
@@ -14,8 +15,12 @@ import {
   segnoDaysThrough,
   segnoDrawStart,
   segnoIsWriting,
+  segnoLive,
+  sameSegnoLive,
   segnoSpans,
   segnoTurnMarks,
+  segnoTurnStart,
+  segnoTypingLines,
   spanCounts,
   spanDuration,
   wakeCounts,
@@ -104,6 +109,43 @@ describe("Segno's chat room", () => {
     expect(segnoIsWriting(asked, false)).toBe(false);
     expect(segnoIsWriting(answered, true)).toBe(true);
     expect(segnoIsWriting([], true)).toBe(false);
+  });
+
+  it("opens the typing bubble to the turn's latest steps, a thinking line last while no tool runs", () => {
+    const step = (label: string, at: number, running = false) => ({ kind: "file", act: "read", label, running, at });
+    const thinking = segnoLive({ work: null, steps: [step("a.md", 1), step("b.md", 2), step("c.md", 3), step("d.md", 4)] });
+    expect(segnoTypingLines(thinking).map((line) => [line.verb, line.label, line.now])).toEqual([
+      ["Read", "b.md", false],
+      ["Read", "c.md", false],
+      ["Read", "d.md", false],
+      ["Thinking it over", "", true],
+    ]);
+    const working = segnoLive({ work: "search", steps: [step("a.md", 1), { kind: "search", act: "search", label: "정산", running: true, at: 2 }] });
+    expect(segnoTypingLines(working).map((line) => [line.mark, line.verb, line.now])).toEqual([
+      ["file", "Read", false],
+      ["search", "Searching", true],
+    ]);
+    expect(segnoLive({ work: "x", steps: [{ act: "dance", label: "y", at: 1 }, { label: 3 }] })).toEqual({
+      work: "other",
+      steps: [{ kind: "other", act: "other", label: "y", running: false, at: 1 }],
+    });
+    expect(sameSegnoLive(thinking, segnoLive({ work: null, steps: thinking.steps }))).toBe(true);
+    expect(sameSegnoLive(thinking, working)).toBe(false);
+  });
+
+  it("words every step line in Korean with the step's own words first", () => {
+    const exact = (dictionary as { exact: Record<string, string> }).exact;
+    for (const act of ["search", "read", "write", "run", "other"])
+      for (const running of [true, false]) {
+        const [line] = segnoTypingLines(segnoLive({ work: running ? "other" : null, steps: [{ kind: "other", act, label: "x", running, at: 1 }] }));
+        expect(exact[`${line!.verb} <0/>`]).toMatch(/^<0\/> /);
+      }
+    expect(exact["Thinking it over"]).toBe("생각하는 중");
+  });
+
+  it("starts the person's turn at their latest message", () => {
+    expect(segnoTurnStart(segnoChatItems([message("a", "user", 0), message("b", "assistant", 1_000), message("c", "user", 2_000)]))).toBe(base + 2_000);
+    expect(segnoTurnStart(segnoChatItems([message("b", "assistant", 1_000)]))).toBeNull();
   });
 
   it("draws the latest days that have messages, and cuts them by day", () => {

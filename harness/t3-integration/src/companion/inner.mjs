@@ -113,6 +113,8 @@ function entryItems(entry) {
             ...(typeof args.effort === 'string' && args.effort ? { effort: args.effort } : {}),
             // A fork without a first message waits for the person; anything else starts working.
             startsWork: tool.name === 'session_create' || typeof args.text === 'string' } });
+        const step = workStep(tool.name, args);
+        if (step) Object.defineProperty(tool, 'step', { enumerable: false, value: step });
         if (COMMIT_TOOLS.has(tool.name)) Object.defineProperty(tool, 'commit', { enumerable: false, writable: true,
           value: { message: typeof args.message === 'string' ? oneLine(args.message, 400) : '',
             files: Array.isArray(args.paths) ? args.paths.filter((file) => typeof file === 'string') : [], sha: null } });
@@ -234,6 +236,7 @@ export function createSessionReader(file) {
         if (item.commit) Object.defineProperty(tool, 'commit', {
           value: { ...item.commit, sha: result.isError ? null : result.sha },
         });
+        if (item.step) Object.defineProperty(tool, 'step', { value: item.step });
         branch.push(tool);
       }
     }
@@ -258,6 +261,7 @@ export function createSessionReader(file) {
         if (item.commit) Object.defineProperty(tool, 'commit', {
           value: { ...item.commit, sha: result.isError ? null : result.sha },
         });
+        if (item.step) Object.defineProperty(tool, 'step', { value: item.step });
         liveItems.push(tool);
       }
       merged.push(...liveItems.reverse());
@@ -383,9 +387,13 @@ export function createInnerReader({ env = process.env } = {}) {
     async span(sessionId, after, until) {
       return (await itemsOf(sessionId)).filter((item) => item.at > after && (until === null || item.at <= until));
     },
-    /** The kind of work the companion's tool does right now, or null (liveWork). */
-    async live(sessionId) {
-      return liveWork(await itemsOf(sessionId));
+    /**
+     * The kind of work the companion's tool does right now, or null (liveWork), and the steps of
+     * work it took after `after` (liveSteps), for the typing bubble and its opened lines.
+     */
+    async live(sessionId, after = -Infinity) {
+      const items = await itemsOf(sessionId);
+      return { work: liveWork(items), steps: liveSteps(items, after) };
     },
   };
 }
@@ -401,6 +409,53 @@ export function workKind(name) {
   if (/^(bash|shell|exec|eval|terminal)|_bash$|terminal/.test(tool)) return 'terminal';
   if (/^(read|write|edit|multi_edit|apply_patch|grep|find|ls|glob|ast_grep)|notes_|memory_|commit|piece|record/.test(tool)) return 'file';
   return 'other';
+}
+
+const WRITE_TOOLS = /^(write|edit|multi_edit|apply_patch)|_write|_append|commit|piece|record|save/;
+const STEP_LABEL = 60;
+
+/**
+ * One step of work as the opened typing bubble writes it (user: "누르면 펴져서 뭐하는지 보이게"):
+ * what it does (`search`, `read`, `write`, `run`, `other`) and a few words on what about: the
+ * file's name, the search words or site, the command's own description. The room adds the verb in
+ * the person's language. The answer is not work, so it has no step.
+ */
+export function workStep(name, args) {
+  const kind = workKind(name);
+  if (kind === null) return null;
+  const tool = String(name ?? '').toLowerCase();
+  const given = args && typeof args === 'object' ? args : {};
+  const arg = (key) => (typeof given[key] === 'string' && given[key].trim() ? oneLine(given[key], 400) : '');
+  const act = kind === 'file' ? (WRITE_TOOLS.test(tool) ? 'write' : 'read') : kind === 'terminal' ? 'run' : kind;
+  let label;
+  if (kind === 'terminal') label = arg('description') || arg('summary') || arg('command') || arg('code');
+  else if (kind === 'file') {
+    const patched = /\*\*\* (?:Update|Add|Delete) File: (.+)/.exec(String(given.input ?? given.patch ?? ''))?.[1];
+    const file = arg('path') || arg('file_path') || patched?.trim() || '';
+    label = file ? path.basename(file) : arg('pattern') || arg('query') || arg('message') || toolSummary(name, given);
+  } else if (kind === 'search') {
+    let site = '';
+    try { site = arg('url') ? new URL(arg('url')).hostname : ''; } catch { site = arg('url'); }
+    label = arg('query') || site || toolSummary(name, given);
+  } else label = arg('title') || arg('description') || arg('summary') || arg('name') || toolSummary(name, given) || tool.replace(/_/g, ' ');
+  return { act, label: bounded(label || tool.replace(/_/g, ' '), STEP_LABEL) };
+}
+
+/**
+ * The steps of work the companion took after `after` (the person's latest message), newest last
+ * and at most `limit`: each with its kind, what it does, its few words and whether it runs now (its
+ * call is in the latest step and has no result yet, as liveWork reads it).
+ */
+export function liveSteps(items, after = -Infinity, limit = 4) {
+  const running = new Set();
+  for (let index = items.length - 1; index >= 0 && items[index].kind === 'tool'; index -= 1)
+    if (items[index].done === undefined) running.add(items[index]);
+  const steps = [];
+  for (const item of items) {
+    if (item.kind !== 'tool' || !(item.at > after) || !item.step) continue;
+    steps.push({ kind: workKind(item.name), act: item.step.act, label: item.step.label, running: running.has(item), at: item.at });
+  }
+  return steps.slice(-limit);
 }
 
 /**
