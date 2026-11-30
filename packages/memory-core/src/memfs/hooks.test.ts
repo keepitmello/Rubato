@@ -302,6 +302,73 @@ describe("pre-commit hook", () => {
       "'read_only' is a protected field and cannot be changed by the agent",
     )
   })
+
+  const everyFolderTargets: readonly { folder: string; file: string; seeded: string }[] = [
+    {
+      folder: "decisions/",
+      file: "decisions/keep-prefix.md",
+      seeded: "---\ndescription: Keep prefix\nread_only: true\n---\n\nbody\n",
+    },
+    {
+      folder: "user-store constraints/ (quoted read_only)",
+      file: "constraints/no-restart.md",
+      seeded: '---\ndescription: Do not restart\nread_only: "true"\n---\n\nbody\n',
+    },
+    {
+      folder: "user-store preferences/",
+      file: "preferences/korean.md",
+      seeded: "---\ndescription: Prefer Korean\nread_only: true\n---\n\nbody\n",
+    },
+  ]
+
+  for (const { folder, file, seeded } of everyFolderTargets) {
+    it(`#given a read_only file in ${folder} #when it is modified #then the hook rejects the commit`, async () => {
+      const dir = await createRepo()
+      await seedServerFile(dir, file, seeded)
+
+      const result = await commit(dir, { [file]: seeded.replace("body", "tampered") }, "modify locked")
+
+      expect(result.code).not.toBe(0)
+      expect(result.stdout + result.stderr).toContain("file is read_only and cannot be modified")
+      expect((await run(["git", "show", `HEAD:${file}`], dir)).stdout).toBe(seeded)
+    })
+
+    it(`#given a read_only file in ${folder} #when it is deleted #then the hook rejects the commit`, async () => {
+      const dir = await createRepo()
+      await seedServerFile(dir, file, seeded)
+
+      expect((await run(["git", "rm", file], dir)).code).toBe(0)
+      const result = await run(["git", "commit", "-m", "delete locked"], dir)
+
+      expect(result.code).not.toBe(0)
+      expect(result.stdout + result.stderr).toContain("file is read_only and cannot be deleted or renamed")
+      expect((await run(["git", "show", `HEAD:${file}`], dir)).stdout).toBe(seeded)
+    })
+
+    it(`#given a read_only file in ${folder} #when it is renamed #then the hook rejects the commit`, async () => {
+      const dir = await createRepo()
+      await seedServerFile(dir, file, seeded)
+      const moved = file.replace(".md", "-moved.md")
+
+      expect((await run(["git", "mv", file, moved], dir)).code).toBe(0)
+      const result = await run(["git", "commit", "-m", "rename locked"], dir)
+
+      expect(result.code).not.toBe(0)
+      expect(result.stdout + result.stderr).toContain("file is read_only and cannot be deleted or renamed")
+      expect((await run(["git", "show", `HEAD:${file}`], dir)).stdout).toBe(seeded)
+    })
+  }
+
+  it("#given a non-read_only file in decisions/ #when modified, renamed, or deleted #then the hook allows it", async () => {
+    const dir = await createRepo()
+    const body = "---\ndescription: Normal decision\n---\n\nbody\n"
+    expect((await commit(dir, { "decisions/normal.md": body }, "add")).code).toBe(0)
+    expect((await commit(dir, { "decisions/normal.md": body.replace("body", "updated") }, "edit")).code).toBe(0)
+    expect((await run(["git", "mv", "decisions/normal.md", "decisions/renamed.md"], dir)).code).toBe(0)
+    expect((await run(["git", "commit", "-m", "rename"], dir)).code).toBe(0)
+    expect((await run(["git", "rm", "decisions/renamed.md"], dir)).code).toBe(0)
+    expect((await run(["git", "commit", "-m", "delete"], dir)).code).toBe(0)
+  })
 })
 
 describe("post-commit mirror push", () => {

@@ -61,7 +61,7 @@ def _paths(name: str) -> list[str] | None:
 
 CORPUS_PATHS = _paths("MSEARCH_INCLUDE")
 EXCLUDE_PATH_FRAGMENTS = (
-    "_tech-notes/", "/backups/", "/backup/", "/.git/", "/runtime/",
+    "_tech-notes/", "/backups/", "/backup/", "/repo/archive/", "/.git/", "/runtime/",
     *(_paths("MSEARCH_EXCLUDE") or []),
 )
 
@@ -94,7 +94,7 @@ def corpus_files(root: Path) -> list[Path]:
                 rel = file.resolve().relative_to(root.resolve()).as_posix()
             except ValueError:
                 rel = file.resolve().as_posix()
-            if any(fragment in f"/{rel}/" for fragment in EXCLUDE_PATH_FRAGMENTS):
+            if any(fragment in f"/{rel}/" for fragment in EXCLUDE_PATH_FRAGMENTS) or (CORPUS_PATHS is None and rel.startswith("archive/")):
                 continue
             found[str(file.resolve())] = file
     return sorted(found.values(), key=lambda file: str(file))

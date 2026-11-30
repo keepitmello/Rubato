@@ -55,8 +55,12 @@ MIN_RESULT_RANK_SCORE = 8.0
 MIN_PARTIAL_LEXICAL_RANK_SCORE = 10.0
 MIN_RESULT_TOKEN_OVERLAP = 0.34
 MAX_SEMANTIC_DISTANCE = 0.665
+STRONG_SEMANTIC_ABS_DISTANCE = 0.50
 MIN_SEMANTIC_DOCUMENT_GAP = 0.025
-RESULT_NEAR_TIE_DELTA = 1.0
+MAX_LEXICAL_SEMANTIC_DISTANCE = 0.68
+SEMANTIC_RESCUE_WINDOW = 5
+RESULT_NEAR_TIE_DELTA = 1.5
+VERIFY_CUE = "Note: Memory records state why and past decisions, not live code state — verify code claims against the repo before acting."
 
 QUERY_WORD_RE = re.compile(r"\d{1,4}(?:년|월|일)|[A-Za-z0-9][A-Za-z0-9_.+/#:-]*|[가-힣]+")
 REDISEARCH_SPECIAL_CHARS = set(r"\,.<>{}[]\"':;!@#$%^&*()-+=~|")
@@ -331,6 +335,7 @@ def normalize_memory(doc: dict[str, object], score_key: str) -> dict[str, object
     content = str(doc.get("content", ""))
     return {
         "title": str(doc.get("title", "")),
+        "description": str(doc.get("description", "")),
         "section": str(doc.get("section", "")),
         "content": content,
         "content_preview": content[:700],
@@ -489,7 +494,7 @@ def search_bm25(r: redis.Redis, text_query: str, anchors: list[Anchor], limit: i
             "FT.SEARCH", INDEX_NAME,
             query,
             "WITHSCORES",
-            "RETURN", "7", "title", "section", "content", "rel_path", "mtime", "score", "meta",
+            "RETURN", "8", "title", "description", "section", "content", "rel_path", "mtime", "score", "meta",
             "LIMIT", "0", str(limit),
             "DIALECT", "2",
         )
@@ -508,11 +513,12 @@ def high_confidence_vector_results(memories: list[dict[str, object]]) -> list[di
 def apply_semantic_evidence(
     candidates: list[dict[str, object]], vector_results: list[dict[str, object]]
 ) -> None:
-    """Attach calibrated document-level vector evidence to existing candidates.
+    """Attach document-level vector evidence to every candidate.
 
     Chunk-level runner-up gaps are misleading when adjacent chunks from the same
     document are all good matches. Compare the nearest distinct documents, then
-    annotate matching candidates without changing their established hybrid ranking.
+    annotate every candidate so ranking, semantic rescue, and lexical false-positive
+    filtering all share the same document-level distance.
     """
     best_by_document: dict[str, float] = {}
     for memory in vector_results:
@@ -527,14 +533,18 @@ def apply_semantic_evidence(
     ordered = sorted(best_by_document.items(), key=lambda item: item[1])
     if not ordered:
         return
-    top_path, top_distance = ordered[0]
-    runner_distance = ordered[1][1] if len(ordered) > 1 else 1.0
-    gap = runner_distance - top_distance
+    rank_by_doc = {rel_path: idx for idx, (rel_path, _) in enumerate(ordered)}
     for memory in candidates:
-        if str(memory.get("rel_path", "")) != top_path:
+        memory["_vector_checked"] = True
+        rel_path = str(memory.get("rel_path", ""))
+        if rel_path not in best_by_document:
             continue
-        memory["_semantic_distance"] = top_distance
-        memory["_semantic_document_gap"] = gap
+        rank = rank_by_doc[rel_path]
+        dist = best_by_document[rel_path]
+        next_dist = ordered[rank + 1][1] if rank + 1 < len(ordered) else 1.0
+        memory["_semantic_distance"] = dist
+        memory["_semantic_rank"] = rank
+        memory["_semantic_document_gap"] = next_dist - dist
 
 
 def query_embedding(client, text: str) -> bytes:
@@ -555,7 +565,7 @@ def search_vector(r: redis.Redis, query_bytes: bytes, limit: int) -> list[dict[s
         "FT.SEARCH", INDEX_NAME,
         scoped_vector_query(f"KNN {limit} @vector $vec AS score"),
         "PARAMS", "2", "vec", query_bytes,
-        "RETURN", "7", "title", "section", "content", "rel_path", "mtime", "score", "meta",
+        "RETURN", "8", "title", "description", "section", "content", "rel_path", "mtime", "score", "meta",
         "SORTBY", "score",
         "LIMIT", "0", str(limit),
         "DIALECT", "2",
@@ -585,7 +595,7 @@ def search_hybrid(
             "KNN", "2", "K", str(limit),
             "COMBINE", "RRF", "4", "WINDOW", "20", "CONSTANT", "30",
             "LIMIT", "0", str(limit),
-            "LOAD", "7", "@title", "@section", "@content", "@rel_path", "@mtime", "@__score", "@meta",
+            "LOAD", "8", "@title", "@description", "@section", "@content", "@rel_path", "@mtime", "@__score", "@meta",
         )
     except redis.ResponseError as exc:
         if "unknown command" in str(exc).lower():
@@ -597,12 +607,21 @@ def search_hybrid(
 def memory_text(memory: dict[str, object]) -> str:
     return "\n".join(
         str(memory.get(key, ""))
-        for key in ("title", "section", "content", "rel_path")
+        for key in ("title", "description", "section", "content", "rel_path")
         if memory.get(key)
     )
 
 
 def parse_memory_datetime(memory: dict[str, object]) -> datetime | None:
+    raw_mtime = memory.get("mtime")
+    if raw_mtime not in (None, ""):
+        try:
+            ts = float(raw_mtime)
+            if ts > 0:
+                return datetime.fromtimestamp(ts, tz=timezone.utc)
+        except (TypeError, ValueError, OSError):
+            pass
+
     for key in ("date", "createdAt"):
         value = str(memory.get(key, "")).strip()
         if not value:
@@ -624,6 +643,24 @@ def parse_memory_datetime(memory: dict[str, object]) -> datetime | None:
     return None
 
 
+def memory_age_days(memory: dict[str, object]) -> int | None:
+    dt = parse_memory_datetime(memory)
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return max(0, int((datetime.now(dt.tzinfo) - dt).total_seconds() // 86400))
+
+
+def format_age_stamp(memory: dict[str, object]) -> str:
+    days = memory_age_days(memory)
+    if days is None:
+        return ""
+    if days == 0:
+        return "(updated today)"
+    return f"(updated {days}d ago)"
+
+
 def recency_weight(memory: dict[str, object]) -> float:
     dt = parse_memory_datetime(memory)
     if dt is None:
@@ -632,11 +669,11 @@ def recency_weight(memory: dict[str, object]) -> float:
         dt = dt.replace(tzinfo=timezone.utc)
     age_days = max(0.0, (datetime.now(dt.tzinfo) - dt).total_seconds() / 86400)
     if age_days <= RECENT_DAYS_STRONG:
-        return 2.0
+        return 0.6
     if age_days <= RECENT_DAYS_WEAK:
-        return 0.9
+        return 0.3
     if age_days <= 120:
-        return 0.2
+        return 0.1
     return 0.0
 
 
@@ -691,7 +728,7 @@ def core_phrase_hit(query: str, anchors: list[Anchor], text: str) -> bool:
 
 
 def heading_content_hits(query: str, anchors: list[Anchor], memory: dict[str, object]) -> int:
-    heading = "\n".join(str(memory.get(key, "")) for key in ("title", "section")).lower()
+    heading = "\n".join(str(memory.get(key, "")) for key in ("title", "description", "section")).lower()
     hits = 0
     for token in bm25_tokens(query, anchors):
         normalized = token.lower()
@@ -730,7 +767,7 @@ def lexical_score(query: str, anchors: list[Anchor], memory: dict[str, object]) 
     elif is_conversational_recall(query) and core_phrase_hit(
         query,
         anchors,
-        "\n".join(str(memory.get(key, "")) for key in ("title", "section")),
+        "\n".join(str(memory.get(key, "")) for key in ("title", "description", "section")),
     ):
         score += 5.5
         reasons.append("heading_core_phrase")
@@ -769,6 +806,13 @@ def lexical_score(query: str, anchors: list[Anchor], memory: dict[str, object]) 
         if hits:
             reasons.append(f"token_overlap={len(hits)}/{len(content_tokens)}")
             matched_query = True
+        desc_text = str(memory.get("description", "")).lower()
+        if desc_text:
+            desc_hits = [token for token in content_tokens if token.lower() in desc_text]
+            if desc_hits:
+                score += (len(desc_hits) / max(len(content_tokens), 1)) * 3.5
+                reasons.append(f"description_overlap={len(desc_hits)}/{len(content_tokens)}")
+                matched_query = True
 
     strong_hits = [anchor.token for anchor in anchors if anchor.score >= STRONG_ANCHOR_THRESHOLD and anchor.token in text]
     if strong_hits:
@@ -790,11 +834,27 @@ def token_overlap_ratio(reasons: list[str]) -> float:
     return 0.0
 
 
+def semantic_score_weight(memory: dict[str, object]) -> float:
+    raw = memory.get("_semantic_distance")
+    if raw is None and memory.get("_score_kind") not in ("bm25", "hybrid_rrf"):
+        raw = memory.get("score")
+    if raw is None:
+        return 0.0
+    try:
+        dist = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    if dist <= 0:
+        return 0.0
+    return min(12.0, max(0.0, (MAX_LEXICAL_SEMANTIC_DISTANCE - dist) * 22.0))
+
+
 def redis_score_weight(
     memory: dict[str, object],
     conversational_recall: bool = False,
     reasons: list[str] | None = None,
 ) -> float:
+    sem = semantic_score_weight(memory)
     if memory.get("_score_kind") == "bm25":
         evidence = reasons or []
         overlap_hits = 0
@@ -807,18 +867,16 @@ def redis_score_weight(
             marker in evidence
             for marker in ("exact_phrase", "heading_core_phrase", "fuzzy_token", "date_phrase")
         ):
-            return 0.0
+            return sem
         try:
-            return min(4.0, float(memory.get("_bm25_score", 0.0) or 0.0) * 0.25)
+            bm25 = min(3.0, float(memory.get("_bm25_score", 0.0) or 0.0) * 0.20)
         except (TypeError, ValueError):
-            return 0.0
+            bm25 = 0.0
+        return bm25 + sem
     if memory.get("_score_kind") == "hybrid_rrf":
-        return min(6.0, float(memory.get("_rrf_score", 0.0) or 0.0) * 80.0)
-    raw = float(memory.get("score", 0.0) or 0.0)
-    if raw <= 0:
-        return 0.0
-    # Vector distance: lower is better. BM25 candidates usually arrive with 0 here.
-    return max(0.0, (MAX_VECTOR_DISTANCE - raw) * 2.5)
+        rrf = min(4.0, float(memory.get("_rrf_score", 0.0) or 0.0) * 60.0)
+        return rrf + sem
+    return sem
 
 
 def rank_memories(query: str, memories: list[dict[str, object]], anchors: list[Anchor], limit: int) -> list[dict[str, object]]:
@@ -847,24 +905,30 @@ def rank_memories(query: str, memories: list[dict[str, object]], anchors: list[A
 
 
 def dedupe_results(memories: list[dict[str, object]], limit: int) -> list[dict[str, object]]:
-    seen: set[tuple[str, str]] = set()
+    seen_paths: set[str] = set()
+    seen_content: set[tuple[str, str]] = set()
     unique: list[dict[str, object]] = []
     for memory in memories:
         rel_path = str(memory.get("rel_path", ""))
         doc_key = str(memory.get("key", ""))
-        if "backups/" in rel_path or "/backups/" in rel_path:
+        normalized_rel = "/" + rel_path.replace("\\", "/").lstrip("/")
+        if "/backups/" in normalized_rel or "/backup/" in normalized_rel or "/repo/archive/" in normalized_rel or normalized_rel.startswith("/archive/"):
             continue
         if doc_key and not doc_key.startswith(KEY_PREFIX):
             continue
         if not rel_path:
             continue
+        # Per-document dedupe: each record gets at most one slot (its highest-scoring chunk).
+        if rel_path in seen_paths:
+            continue
         # 내용 기반 dedupe — 같은 기억이 두 저장소에 쌍둥이로 존재할 수 있다(복사·이사).
         # 경로가 달라도 내용이 같으면 한 슬롯만. 공백 정규화 후 앞 160자로 동일성 판정.
         content_fp = re.sub(r"\s+", "", str(memory.get("content", "")))[:160]
-        key = (content_fp, str(memory.get("section", "")))
-        if content_fp and key in seen:
+        content_key = (content_fp, str(memory.get("section", "")))
+        if content_fp and content_key in seen_content:
             continue
-        seen.add(key)
+        seen_paths.add(rel_path)
+        seen_content.add(content_key)
         unique.append(memory)
         if len(unique) >= limit:
             break
@@ -892,9 +956,12 @@ def search_memories(query: str, transcript_path: str = "", limit: int = RETURN_K
     try:
         query_bytes = cached_query_embedding(vector_query)
         memories = search_hybrid(r, query, query_bytes, anchors, TOP_K)
-        vector_results = search_vector(r, query_bytes, TOP_K)
-        if not memories:
-            memories = high_confidence_vector_results(vector_results)
+        vector_results = search_vector(r, query_bytes, max(TOP_K, 40))
+        vec_candidates = high_confidence_vector_results(vector_results)
+        if memories:
+            memories.extend(vec_candidates)
+        else:
+            memories = vec_candidates
         apply_semantic_evidence(candidates + memories, vector_results)
     except Exception:
         memories = []
@@ -910,7 +977,7 @@ def log_recall(query: str, memories: list[dict[str, object]], caller: str) -> No
     빈 결과도 남긴다. 적중만 남기면 로그가 "검색은 늘 뭔가를 찾는다"로 읽혀
     회수율을 잴 수 없다.
     """
-    if os.getenv("ROO_RECALL_LOG", "1") == "0":
+    if os.getenv("MSEARCH_RECALL_LOG", "1") == "0" or os.getenv("ROO_RECALL_LOG", "1") == "0":
         return
     try:
         entry = {
@@ -980,13 +1047,22 @@ def answer_symptom_hits(memories: list[dict[str, object]]) -> list[dict[str, obj
 
 
 def format_context(memories: list[dict[str, object]], include_paths: bool = False) -> str:
+    if not memories:
+        return ""
     parts: list[str] = []
     for memory in memories:
         section = f" - {memory['section']}" if memory.get("section") else ""
-        path = f"\n[{memory['rel_path']}]" if include_paths and memory.get("rel_path") else ""
+        age = format_age_stamp(memory)
+        if include_paths and memory.get("rel_path"):
+            age_suffix = f" {age}" if age else ""
+            path = f"\n[{memory['rel_path']}]{age_suffix}"
+        elif age:
+            path = f"\n{age}"
+        else:
+            path = ""
         content = str(memory.get("content_preview", memory.get("content", "")))
         parts.append(f"**{memory['title']}**{section}{path}\n{content}")
-    return "\n\n---\n\n".join(parts)
+    return f"{VERIFY_CUE}\n\n" + "\n\n---\n\n".join(parts)
 
 
 def json_context(memories: list[dict[str, object]]) -> str:
@@ -999,25 +1075,12 @@ def json_context(memories: list[dict[str, object]]) -> str:
         # ranking signal; preserve the backend-specific value for diagnostics.
         item["retrieval_score"] = item.get("score", 0.0)
         item["score"] = item.get("rank_score", 0.0)
+        dt = parse_memory_datetime(memory)
+        if dt is not None:
+            item["updated_at"] = dt.isoformat()
+            item["age_days"] = memory_age_days(memory)
         serialized.append(item)
     return json.dumps(serialized, ensure_ascii=False, indent=2)
-
-
-def result_worthy(memory: dict[str, object]) -> bool:
-    try:
-        rank_score = float(memory.get("rank_score", 0.0))
-    except (TypeError, ValueError):
-        rank_score = 0.0
-    if rank_score < MIN_RESULT_RANK_SCORE:
-        return False
-
-    reasons = [str(reason) for reason in memory.get("rank_reasons", [])]
-    # Exact text is independently strong evidence. Generic Korean fuzzy matches and
-    # "strong" anchors are not: an unrelated technical query almost always shares
-    # one broad verb or noun.
-    if "exact_phrase" in reasons:
-        return True
-    return rank_score >= MIN_PARTIAL_LEXICAL_RANK_SCORE and token_overlap_ratio(reasons) >= MIN_RESULT_TOKEN_OVERLAP
 
 
 def strong_semantic_match(memory: dict[str, object]) -> bool:
@@ -1026,16 +1089,53 @@ def strong_semantic_match(memory: dict[str, object]) -> bool:
         gap = float(memory.get("_semantic_document_gap", 0.0))
     except (TypeError, ValueError):
         return False
+    if distance <= STRONG_SEMANTIC_ABS_DISTANCE:
+        return True
     return distance <= MAX_SEMANTIC_DISTANCE and gap >= MIN_SEMANTIC_DOCUMENT_GAP
+
+
+def result_worthy(memory: dict[str, object]) -> bool:
+    reasons = [str(reason) for reason in memory.get("rank_reasons", [])]
+    if strong_semantic_match(memory):
+        return True
+
+    try:
+        rank_score = float(memory.get("rank_score", 0.0))
+    except (TypeError, ValueError):
+        rank_score = 0.0
+    if rank_score < MIN_RESULT_RANK_SCORE:
+        return False
+
+    # Exact text and explicit dates are independently strong evidence.
+    if "exact_phrase" in reasons or "date_phrase" in reasons:
+        return True
+
+    overlap = token_overlap_ratio(reasons)
+    # When vector search ran and this document is semantically far (or absent from vector top-K),
+    # reject accidental partial-word collisions unless lexical coverage is very high.
+    if memory.get("_vector_checked"):
+        raw_dist = memory.get("_semantic_distance")
+        try:
+            dist = float(raw_dist) if raw_dist is not None else 1.0
+        except (TypeError, ValueError):
+            dist = 1.0
+        if dist > MAX_LEXICAL_SEMANTIC_DISTANCE:
+            return rank_score >= MIN_PARTIAL_LEXICAL_RANK_SCORE and overlap >= 0.67
+
+    return rank_score >= MIN_PARTIAL_LEXICAL_RANK_SCORE and overlap >= MIN_RESULT_TOKEN_OVERLAP
 
 
 def trusted_results(memories: list[dict[str, object]]) -> list[dict[str, object]]:
     trusted = [memory for memory in memories if result_worthy(memory)]
-    if memories and strong_semantic_match(memories[0]) and memories[0] not in trusted:
-        # Strong vector evidence can establish relevance on its own, but only for
-        # the result the complete ranker also put first. This keeps an accidental
-        # lower-ranked nearest neighbour from becoming the answer.
-        trusted.insert(0, memories[0])
+    trusted_paths = {str(m.get("rel_path", "")) for m in trusted}
+    # Consider strong semantic matches beyond slot 0 so an accidental lexical hit
+    # at rank 0 does not discard a genuine paraphrase in the top window.
+    for memory in memories[:SEMANTIC_RESCUE_WINDOW]:
+        rel = str(memory.get("rel_path", ""))
+        if strong_semantic_match(memory) and rel not in trusted_paths:
+            trusted.append(memory)
+            trusted_paths.add(rel)
+    trusted.sort(key=lambda m: float(m.get("rank_score", 0.0) or 0.0), reverse=True)
     return trusted
 
 
@@ -1044,24 +1144,12 @@ def lexical_result_decisive(memories: list[dict[str, object]]) -> bool:
         return False
     top = memories[0]
     top_score = float(top.get("rank_score", 0.0) or 0.0)
-    next_score = float(memories[1].get("rank_score", 0.0) or 0.0) if len(memories) > 1 else 0.0
     if top_score < 12.0:
         return False
     reasons = [str(reason) for reason in top.get("rank_reasons", [])]
-    overlap = token_overlap_ratio(reasons)
-    if "exact_phrase" in reasons:
-        return True
-    if "core_phrase" in reasons and overlap >= 0.75:
-        return True
-    if top_score - next_score < 2.0:
-        return False
-    if "heading_core_phrase" in reasons and overlap >= 0.5:
-        return True
-    if "fuzzy_token" in reasons and overlap >= 0.5:
-        return True
-    if "date_phrase" in reasons and overlap >= 0.34:
-        return True
-    return False
+    # Only skip vector search on a verbatim exact_phrase match; partial lexical hits
+    # still need vector evidence both to rescue paraphrases and to reject off-domain noise.
+    return "exact_phrase" in reasons
 
 
 def select_result_amount(memories: list[dict[str, object]], limit: int) -> list[dict[str, object]]:
@@ -1156,11 +1244,12 @@ def english_query(query: str) -> str | None:
 
 
 def merge_ranked(*lists: list[dict[str, object]]) -> list[dict[str, object]]:
-    """One ranked list from the results of several renderings: per file and section, the best score."""
-    best: dict[tuple[str, str], dict[str, object]] = {}
+    """One ranked list from the results of several renderings: per document, the best score."""
+    best: dict[str, dict[str, object]] = {}
     for memories in lists:
         for memory in memories:
-            key = (str(memory.get("rel_path", "")), str(memory.get("section", "")))
+            rel = str(memory.get("rel_path", ""))
+            key = rel or f"__nosec__:{memory.get('section', '')}"
             if key not in best or float(memory.get("rank_score", 0.0) or 0.0) > float(best[key].get("rank_score", 0.0) or 0.0):
                 best[key] = memory
     return sorted(best.values(), key=lambda memory: float(memory.get("rank_score", 0.0) or 0.0), reverse=True)
