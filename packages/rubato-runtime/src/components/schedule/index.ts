@@ -218,8 +218,8 @@ export function createScheduleComponent(options: ScheduleComponentOptions = {}):
           "When the user asks for work to happen at a time or repeatedly (\"every morning at 9…\"), use the schedule tool; after registering, tell the user the schedule sentence, next run, folder and model it returned.",
         ],
         parameters: ScheduleToolParams,
-        // Always visible: a request like "every morning at 9" names no tool to search for.
-        exposure: "direct",
+        // Behind tool_search to keep the direct prefix slim; base.pi.md names scheduled runs.
+        exposure: "search",
         executionMode: "sequential",
         execute: async (_toolCallId: string, params: ScheduleToolInput, _signal?: unknown, _onUpdate?: unknown, ctx?: { sessionManager?: { getSessionId?(): string } }) =>
           runScheduleTool(createStore(), params, pi.cwd ?? resolveCwd(), ctx?.sessionManager?.getSessionId?.(),
