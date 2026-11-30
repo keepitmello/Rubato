@@ -97,7 +97,7 @@ describe("runDream", () => {
       writeFileSync(join(cwd, "a.md"), "new\n")
       git(cwd, "add", "-A")
       git(cwd, "commit", "-q", "-m", "dream: edit")
-      writeFileSync(join(env.OUT_DIR!, "report.md"), "## 요약\n")
+      writeFileSync(join(env.OUT_DIR!, "report.md"), "## Changed\n- `a.md`: rewritten — newer answer\n")
       return { code: 0 }
     }
     writeFileSync(join(cwd, "a.md"), "half-written by a failing rung\n")
@@ -228,10 +228,72 @@ describe("runDream", () => {
     await revertDream(paths, "demo", record.runId, process.env)
     expect(readFileSync(join(paths.repo, "a.md"), "utf8")).toBe("old\n")
     expect(git(paths.repo, "log", "-1", "--format=%s").trim()).toStartWith("Revert")
+    expect(git(paths.repo, "log", "-1", "--format=%B")).toContain("Rubato-No-Bump-Age: true")
     expect(git(paths.repo, "status", "--porcelain")).toBe("")
     const recorded = JSON.parse(readFileSync(join(paths.runtime, "dream", "runs", record.runId, "run.json"), "utf8"))
     expect(recorded.review).toBe("reverted")
     await expect(revertDream(paths, "demo", record.runId, process.env)).rejects.toThrow("already reverted")
+  })
+
+  const conclusionRecord = (body: string) => `---\ndescription: q\n---\n\n## Conclusion\n- ${body}\n\n## Rationale\n- User: "그대로 둬"\n`
+
+  test("#given a dream that rewords a user quote in one record #when it lands #then that record stays as it was, the rest lands, and the report says so", async () => {
+    const { root, paths } = store()
+    execFileSync("mkdir", ["-p", join(paths.repo, "decisions")])
+    writeFileSync(join(paths.repo, "decisions", "q.md"), conclusionRecord("keep"))
+    git(paths.repo, "add", "-A")
+    git(paths.repo, "commit", "-q", "-m", "q")
+    let outDir = ""
+    const record = await run(paths, [session(root, "s1", "2026-09-25T00:00:04.000Z")], {
+      spawnChild: async ({ cwd, env }) => {
+        outDir = env.OUT_DIR!
+        writeFileSync(join(cwd, "a.md"), "new\n")
+        writeFileSync(join(cwd, "decisions", "q.md"), conclusionRecord("keep").replace("그대로 둬", "둬"))
+        git(cwd, "add", "-A")
+        git(cwd, "commit", "-q", "-m", "dream: edit")
+        writeFileSync(join(env.OUT_DIR!, "report.md"), "## Changed\n- `a.md`: rewritten — x\n- `decisions/q.md`: rewritten — y\n")
+        return { code: 0 }
+      },
+    })
+    expect(record.status).toBe("merged")
+    expect(readFileSync(join(paths.repo, "a.md"), "utf8")).toBe("new\n")
+    expect(readFileSync(join(paths.repo, "decisions", "q.md"), "utf8")).toBe(conclusionRecord("keep"))
+    expect(readFileSync(join(outDir, "report.md"), "utf8")).toContain("## Refused by the landing gate\n- `decisions/q.md`: kept as it was — quoted text changed")
+    expect(git(paths.repo, "log", "--format=%B", "-n", "20")).toContain("Rubato-No-Bump-Age: true")
+  })
+
+  test("#given a dream that deletes more records than one run may retire #then nothing lands and its sessions stay unread", async () => {
+    const { root, paths } = store()
+    execFileSync("mkdir", ["-p", join(paths.repo, "decisions")])
+    for (let i = 0; i < 20; i++) writeFileSync(join(paths.repo, "decisions", `r${i}.md`), conclusionRecord(`r${i}`))
+    git(paths.repo, "add", "-A")
+    git(paths.repo, "commit", "-q", "-m", "records")
+    const record = await run(paths, [session(root, "s1", "2026-09-25T00:00:04.000Z")], {
+      spawnChild: async ({ cwd, env }) => {
+        for (let i = 0; i < 6; i++) git(cwd, "rm", "-q", `decisions/r${i}.md`)
+        git(cwd, "commit", "-q", "-m", "dream: delete")
+        writeFileSync(join(env.OUT_DIR!, "report.md"), Array.from({ length: 6 }, (_, i) => `- \`decisions/r${i}.md\`: deleted — noise`).join("\n"))
+        return { code: 0 }
+      },
+    })
+    expect(record.status).toBe("failed")
+    expect(record.reason).toContain("landing gate: retires 6 records")
+    expect(git(paths.repo, "ls-files", "decisions").trim().split("\n")).toHaveLength(20)
+    expect((await readDreamState(paths)).cursors).toBeUndefined()
+  })
+
+  test("#given a dream holds the store #when a revert is asked #then it refuses instead of racing it", async () => {
+    const { root, paths } = store()
+    const landed = await run(paths, [session(root, "s1", "2026-09-25T00:00:04.000Z")])
+    let refusal = ""
+    await run(paths, [session(root, "s2", "2026-09-25T00:00:05.000Z")], {
+      force: true,
+      spawnChild: async (input) => {
+        refusal = await revertDream(paths, "demo", landed.runId, process.env).then(() => "reverted", (error: Error) => error.message)
+        return { code: 0 }
+      },
+    })
+    expect(refusal).toContain("a dream is running")
   })
 
   test("a child that committed and then failed publishes nothing and reads nothing", async () => {
@@ -376,5 +438,34 @@ describe("scanStoreSessions and the companion", () => {
     const shared = scanWith("segno")
     expect(shared.scan.sessions.get("segno")?.map((session) => session.id)).toEqual(["lab"])
     expect(shared.store).toBeUndefined()
+  })
+})
+
+describe("scanStoreSessions and scheduled tasks", () => {
+  test("#given sessions a scheduled task started #when the dream scans #then they count for no store; a message run's conversation stays", async () => {
+    const { mkdirSync, realpathSync } = await import("node:fs")
+    const { createStoreNameResolver, scanStoreSessions, scheduledSessionIds } = await import("./stores")
+    const root = realpathSync.native(tempDir())
+    const lab = join(root, "lab")
+    const sessions = join(root, "sessions")
+    const schedule = join(root, "schedule")
+    for (const dir of [lab, sessions, schedule]) mkdirSync(dir, { recursive: true })
+    for (const id of ["typed", "cron", "chat"]) {
+      writeFileSync(join(sessions, `${id}.jsonl`), [JSON.stringify({ type: "session", id, cwd: lab }), JSON.stringify({ type: "message", timestamp: "2026-10-20T00:00:00.000Z", message: { role: "user", content: "Hi" } })].join("\n"))
+    }
+    writeFileSync(join(schedule, "state.json"), JSON.stringify({ version: 1, tasks: [], runs: [
+      { id: "r1", taskId: "t", sessionId: "cron", cwd: lab },
+      { id: "r2", taskId: "t2", sessionId: "chat", kind: "message", cwd: null },
+      { id: "r3", taskId: "t", sessionId: null },
+    ] }))
+    const scheduled = scheduledSessionIds({ RUBATO_SCHEDULE_HOME: schedule, HOME: root })
+    expect([...scheduled]).toEqual(["cron"])
+    const env = { RUBATO_MEMORY_HOME: join(root, "memory"), HOME: join(root, "home") }
+    const scan = scanStoreSessions({
+      sessionsRoot: sessions, sinceMs: () => 0,
+      resolveStore: createStoreNameResolver(() => "lab", env),
+      skipSession: (id) => scheduled.has(id),
+    })
+    expect(scan.sessions.get("lab")?.map((session) => session.id).sort()).toEqual(["chat", "typed"])
   })
 })
