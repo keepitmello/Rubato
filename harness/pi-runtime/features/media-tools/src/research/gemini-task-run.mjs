@@ -107,9 +107,9 @@ function slugTitle(prompt, model) {
 	return clean ? `Rubato ${tag}: ${clean} (${suffix})` : `Rubato ${tag} ${suffix}`;
 }
 
-// Gemini.app keeps the Task-mode thinking level in its preferences. The Task picker has no
-// level menu and the app resets the key to Low (1) at launch, so reading it before and after
-// a run is the only record of the effort that Task ran at.
+// Gemini.app keeps a Task-mode thinking level in its preferences. That is the app's setting,
+// not what a Task ran at: Gemini routes each Task by difficulty on its side, and nothing local
+// (window, preferences, app log) records the routed level. The setting is logged as context only.
 const GEMINI_APP_DOMAIN = "com.google.GeminiMacOS";
 const THINKING_LEVELS = { 1: "low", 4: "medium", 2: "high" };
 
@@ -137,12 +137,12 @@ async function logRun(entry) {
 // Adds the effort and writes one log line, then prints the result like emit.
 async function finish(obj, exitCode, ctx) {
 	const after = await readTaskEffort();
-	const effort = after.effort;
-	const effortBefore = ctx.before.effort !== effort ? ctx.before.effort : undefined;
-	const out = { ...obj, effort, ...(effortBefore ? { effortBefore } : {}) };
+	const effortSetting = after.effort;
+	const effortSettingBefore = ctx.before.effort !== effortSetting ? ctx.before.effort : undefined;
+	const out = { ...obj, effortSetting, ...(effortSettingBefore ? { effortSettingBefore } : {}) };
 	await logRun({
 		ok: Boolean(out.ok), status: out.status ?? null, pairId: out.pairId ?? null, taskId: out.taskId ?? null,
-		model: out.model ?? null, effort, ...(effortBefore ? { effortBefore } : {}),
+		model: out.model ?? null, effortSetting, ...(effortSettingBefore ? { effortSettingBefore } : {}),
 		workspace: ctx.workspace || null, promptChars: ctx.promptChars, durationMs: Date.now() - ctx.startedAt,
 		...(out.ok ? {} : { reason: out.reason ?? out.error ?? null }),
 	});
@@ -156,7 +156,7 @@ function emit(obj, exitCode = 0) {
 	if (human) {
 		if (obj.ok) {
 			process.stdout.write(`${obj.answer}\n`);
-			process.stderr.write(`(pair: ${obj.pairId}, task: ${obj.taskId}, model: ${obj.model ?? "default"}, effort: ${obj.effort ?? "unknown"})\n`);
+			process.stderr.write(`(pair: ${obj.pairId}, task: ${obj.taskId}, model: ${obj.model ?? "default"}, effort setting: ${obj.effortSetting ?? "unknown"})\n`);
 		} else {
 			process.stderr.write(`${obj.error}\n`);
 		}
