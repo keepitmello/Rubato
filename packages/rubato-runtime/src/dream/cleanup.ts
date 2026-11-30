@@ -11,7 +11,7 @@ import {
   type MemoryIdentityPaths,
 } from "@rubato/memory-core"
 
-import { ARCHIVE_DIR, countRecords, fileRefusals, landingGate, sizeCap, storeChanges } from "./gate"
+import { ARCHIVE_DIR, countRecords, fileRefusals, landingGate, protectedSpans, sizeCap, storeChanges } from "./gate"
 import { NO_USAGE, addUsage, confinedEnv, runJob, type JobUsage, type SpawnJob } from "./job"
 import { readMigrations, migrationsPath } from "./migrate-language"
 import {
@@ -72,12 +72,13 @@ export function parseCleanupAnswer(text: string): { value: CleanupAnswer } | { e
   const keep = /^KEEP:\s*(.*)/.exec(trimmed)
   if (keep !== null) return { value: { keep: true, reason: keep[1]!.trim() } }
   const reason = /^REASON:\s*(.*)\r?\n/.exec(trimmed)
-  if (reason === null) return { error: "starts with neither KEEP: nor REASON:" }
-  let content = trimmed.slice(reason[0].length).replace(/^\s*\n/, "")
+  // A bare file with no reason line is still a rewrite.
+  if (reason === null && !trimmed.startsWith("---")) return { error: "starts with neither KEEP:, REASON: nor the file's frontmatter" }
+  let content = (reason === null ? trimmed : trimmed.slice(reason[0].length)).replace(/^\s*\n/, "")
   const fenced = /^```[a-z]*\r?\n([\s\S]*?)\r?\n```\s*$/.exec(content)
   if (fenced !== null) content = fenced[1]!
   if (!content.startsWith("---")) return { error: "the rewritten file does not start with its frontmatter" }
-  return { value: { keep: false, reason: reason[1]!.trim(), content: `${content.trimEnd()}\n` } }
+  return { value: { keep: false, reason: reason?.[1]!.trim() || "rewritten to the writing standard", content: `${content.trimEnd()}\n` } }
 }
 
 export interface CleanupOptions {
@@ -185,7 +186,9 @@ async function cleanupLocked(options: CleanupOptions, now: () => number): Promis
     const base = [
       `Path: ${candidate.path}`,
       `Size: ${before} bytes; the cap for this folder is ${sizeCap(candidate.path)} bytes.`,
+      before > sizeCap(candidate.path) ? `Target: at most ${sizeCap(candidate.path)} bytes.` : `Target: shorter than ${before} bytes, or KEEP.`,
       `Flagged for: ${candidate.reasons.join("; ")}.`,
+      ...protectedList(candidate.text),
       "",
       "The record:",
       "",
@@ -251,6 +254,12 @@ async function cleanupLocked(options: CleanupOptions, now: () => number): Promis
   await deleteBranch(git, paths.repo, branch)
   if (merged !== true) return finish("failed", { ...modelField, ...counts, commits, baseRevision, reason: merged })
   return finish("merged", { ...modelField, ...counts, commits, baseRevision })
+}
+
+/** The spans a rewrite must carry unchanged, listed so the model does not have to find them. */
+function protectedList(text: string): string[] {
+  const spans = protectedSpans(text)
+  return spans.length === 0 ? [] : ["", "These must appear in your answer exactly as written (the user's words; move them, never change them):", ...spans.map((span) => `- ${span}`)]
 }
 
 async function pool<T, R>(items: readonly T[], size: number, work: (item: T, index: number) => Promise<R>): Promise<R[]> {
