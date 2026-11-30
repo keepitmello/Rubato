@@ -1,5 +1,6 @@
 import * as breaker from "./circuit-breaker.mjs";
 import { shouldRunIdleCompaction } from "./idle.mjs";
+import { attachAutoCompact } from "./auto-compact.mjs";
 import { isOpenAiRemoteCompactionModel } from "./openai-remote-model.mjs";
 import { runOpenAiRemoteCompaction } from "./openai-remote.mjs";
 import { ANTHROPIC_SERVER_COMPACTION_LANE_MARKER, supportsAnthropicServerCompaction } from "./anthropic-server-compaction.mjs";
@@ -43,6 +44,7 @@ export function createCompactionExtension({
   return (pi) => {
     let state = { consecutiveFailures: 0, trippedAt: null, lastYield: undefined };
     let idleInFlight = false;
+    attachAutoCompact(pi, { settingsManager, now });
 
     pi.on("session_before_compact", async (event, ctx) => {
       const settings = compactionSettingsFor(settingsManager, ctx.model);

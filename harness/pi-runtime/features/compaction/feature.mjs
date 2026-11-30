@@ -8,6 +8,7 @@ const RUNTIME_FILES = Object.freeze([
   "extension.mjs",
   "policy.mjs",
   "idle.mjs",
+  "auto-compact.mjs",
   "circuit-breaker.mjs",
   "threshold.mjs",
   "openai-remote-model.mjs",

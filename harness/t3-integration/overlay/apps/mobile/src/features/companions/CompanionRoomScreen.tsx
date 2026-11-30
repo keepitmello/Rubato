@@ -65,6 +65,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
 import { clearThreadComposerError, threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { SentMessageEditBanner, SentMessageMenu, useEditedMessageId, type SentMessageLabels } from "../rubato-message-edit/SentMessageMenu";
+import "../rubato-cache/coldCacheGuard";
 import { BubbleAttachments } from "./BubbleAttachments";
 import { BubbleFiles } from "./BubbleFiles";
 import { BubbleMarkdown } from "./BubbleMarkdown";

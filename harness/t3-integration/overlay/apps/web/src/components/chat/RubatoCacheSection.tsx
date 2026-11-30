@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import type { RubatoCacheSnapshot } from "~/state/rubatoSessionState";
 import { cn } from "~/lib/utils";
-import { setSessionCacheWarming } from "~/state/rubatoCacheWarming";
+import { setSessionAutoCompact, setSessionCacheWarming } from "~/state/rubatoCacheWarming";
 import { MinusIcon, PlusIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -96,9 +96,14 @@ export function RubatoCacheSection(props: {
   const [answered, setAnswered] = useState<RubatoCache | null>(null);
   const [draft, setDraft] = useState<number | null>(null);
   const [switching, setSwitching] = useState<boolean | null>(null);
+  const [autoCompactAnswered, setAutoCompactAnswered] = useState<boolean | null>(null);
+  const [autoCompactSwitching, setAutoCompactSwitching] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => setAnswered(null), [props.cache]);
+  useEffect(() => {
+    setAnswered(null);
+    setAutoCompactAnswered(null);
+  }, [props.cache]);
   useEffect(() => () => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
   }, []);
@@ -118,6 +123,8 @@ export function RubatoCacheSection(props: {
   const canChange = Boolean(props.environmentId && cache.sessionId) && !globalOff;
   // The switch moves at once; the thread's answer settles it.
   const on = !globalOff && (switching ?? cache.warming.enabled);
+  const canChangeAutoCompact = Boolean(props.environmentId && cache.sessionId);
+  const autoCompactOn = autoCompactSwitching ?? autoCompactAnswered ?? Boolean(cache.autoCompact?.enabled);
   const endNote = globalOff
     ? "Off in settings"
     : until == null
@@ -136,6 +143,18 @@ export function RubatoCacheSection(props: {
         setError(cause instanceof Error ? cause.message : "Could not change cache warming."),
       )
       .finally(() => setSwitching(null));
+  };
+
+  const switchAutoCompact = (enabled: boolean) => {
+    if (!props.environmentId || !cache.sessionId) return;
+    setError(null);
+    setAutoCompactSwitching(enabled);
+    setSessionAutoCompact(props.environmentId, cache.sessionId, enabled)
+      .then((updated) => setAutoCompactAnswered(updated.enabled))
+      .catch((cause: unknown) =>
+        setError(cause instanceof Error ? cause.message : "Could not change auto-compact."),
+      )
+      .finally(() => setAutoCompactSwitching(null));
   };
 
   const change = (delta: number) => {
@@ -223,6 +242,21 @@ export function RubatoCacheSection(props: {
       {on && cold ? (
         <div className="pl-2.5 text-pretty text-[11px] text-popover-foreground/65">
           Warms again after your next message.
+        </div>
+      ) : null}
+      <div className="flex items-center justify-between gap-2 text-[11px] leading-4">
+        <span className="text-popover-foreground/65">Auto-compact</span>
+        <Switch
+          size="sm"
+          checked={autoCompactOn}
+          disabled={!canChangeAutoCompact}
+          onCheckedChange={(checked) => switchAutoCompact(checked)}
+          aria-label="Automatically wrap up and compact this thread"
+        />
+      </div>
+      {autoCompactOn ? (
+        <div className="pl-2.5 text-pretty text-[11px] text-popover-foreground/65">
+          Wraps up near threshold or before cache expires.
         </div>
       ) : null}
       {error ? <div className="text-pretty text-[11px] text-destructive">{error}</div> : null}
