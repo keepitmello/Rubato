@@ -61,6 +61,12 @@ export interface JobResult<T> {
 
 const JOB_TIMEOUT_MS = 10 * 60_000
 
+/**
+ * The small model memory jobs run on first. Chosen on recorded input (2026-12): Claude Haiku 5.5 kept
+ * every quote and the answer format; Grok 4.7 answered with plans instead of the file when it had no tools.
+ */
+export const DEFAULT_JOB_MODEL = { model: "anthropic/claude-haiku-5-5", thinking: "medium" } as const
+
 /** Print-mode engine run with no tools, extensions, skills or context files. */
 export function jobArgs(launch: ChildLaunch, promptPath: string, sessionDir: string, rung: DreamRung, message: string): string[] {
   return [

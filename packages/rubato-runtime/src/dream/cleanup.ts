@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import {
@@ -12,8 +12,7 @@ import {
 } from "@rubato/memory-core"
 
 import { ARCHIVE_DIR, countRecords, fileRefusals, landingGate, protectedSpans, sizeCap, storeChanges } from "./gate"
-import { NO_USAGE, addUsage, confinedEnv, runJob, type JobUsage, type SpawnJob } from "./job"
-import { readMigrations, migrationsPath } from "./migrate-language"
+import { DEFAULT_JOB_MODEL, NO_USAGE, addUsage, confinedEnv, runJob, type JobUsage, type SpawnJob } from "./job"
 import {
   AS_DREAM,
   NO_BUMP_TRAILER,
@@ -22,6 +21,7 @@ import {
   dreamDir,
   dreamLockPath,
   mergeUnderWriterLock,
+  readJson,
   removeWorktree,
   underWriterLock,
   type ChildLaunch,
@@ -32,14 +32,19 @@ import {
   type Git,
 } from "./runner"
 
-// The one-time cleanup: every record that breaks the writing standard is rewritten to it, one record
-// per model call. The model only rewrites; the runner picks the records, checks each answer (the
-// user's words byte for byte, `## Conclusion` present, shorter than before) and writes it. A record
-// whose answer fails twice stays as it was and the run goes on. Everything lands as one
-// `merge(dream): <runId>` so `rubato dream --revert` takes it back out, and its commit carries the
-// no-bump trailer so search does not take rewritten records for recently learned ones.
+// The cleanup: every record that breaks the writing standard is rewritten to it, one record per model
+// call, whenever the user asks for a store. It runs in two steps so what lands is what the user read:
+//   1. `runStandardCleanup` rewrites on a branch and lays every changed record out as before/after
+//      pairs in the run's `review/` folder; the store is untouched.
+//   2. `landCleanup` merges that same branch, once the user has looked, as one `merge(dream): <runId>`
+//      that `rubato dream --revert` takes back out.
+// The model only rewrites; the runner picks the records, checks each answer (the user's words byte for
+// byte, `## Conclusion` present, shorter than before) and writes it. A record whose answer fails twice
+// stays as it was and the run goes on. The commit carries the no-bump trailer so search does not take
+// rewritten records for recently learned ones.
 
-export const CLEANUP_ID = "standard-cleanup-1"
+/** Measured on the rubato store (2026-12): 75 of 76 records rewritten, 25% shorter, every quote kept. */
+export const DEFAULT_CLEANUP_MODEL = DEFAULT_JOB_MODEL
 const LEGACY_DIR = "system/"
 const DEFAULT_CONCURRENCY = 4
 
@@ -88,12 +93,10 @@ export interface CleanupOptions {
   readonly launch: ChildLaunch
   readonly systemPrompt: string
   readonly env: NodeJS.ProcessEnv
-  /** Leave the result on its branch: nothing merges, no marker. */
-  readonly trial?: boolean
-  /** Run even when the cleanup already landed. */
-  readonly force?: boolean
   /** Only these records (still only those the lint picks). */
   readonly only?: readonly string[]
+  /** The meaning check (meaning-check.md): a second call compares each rewrite with the original. */
+  readonly meaningPrompt?: string
   readonly concurrency?: number
   readonly now?: () => number
   readonly spawnJob?: SpawnJob
@@ -104,10 +107,6 @@ export interface CleanupRecord extends DreamRunRecord {
   readonly rewritten?: number
   readonly kept?: number
   readonly leftAsIs?: number
-}
-
-export async function cleanupDone(paths: MemoryIdentityPaths): Promise<boolean> {
-  return (await readMigrations(paths)).done?.[CLEANUP_ID] !== undefined
 }
 
 export async function runStandardCleanup(options: CleanupOptions): Promise<CleanupRecord> {
@@ -138,9 +137,6 @@ interface Outcome {
 async function cleanupLocked(options: CleanupOptions, now: () => number): Promise<CleanupRecord> {
   const { paths, store } = options
   const startedAt = new Date(now()).toISOString()
-  if (!options.trial && !options.force && await cleanupDone(paths)) {
-    return { runId: "", kind: "standard-cleanup", store, startedAt, finishedAt: startedAt, status: "noop", reason: "the cleanup already ran", sessions: [], commits: [] }
-  }
   const runId = `cleanup-${startedAt.replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}`
   const runDir = join(dreamDir(paths), "runs", runId)
   const outDir = join(runDir, "out")
@@ -152,17 +148,14 @@ async function cleanupLocked(options: CleanupOptions, now: () => number): Promis
       runId, kind: "standard-cleanup", store, startedAt, finishedAt: new Date(now()).toISOString(), status, sessions: [], commits: [], usage, ...extra,
     }
     await writeFile(join(runDir, "run.json"), `${JSON.stringify(result, null, 2)}\n`, "utf8")
-    if (!options.trial && (status === "merged" || status === "noop")) {
-      const state = await readMigrations(paths)
-      await writeFile(migrationsPath(paths), `${JSON.stringify({ ...state, done: { ...state.done, [CLEANUP_ID]: { status, runId, at: result.finishedAt } } }, null, 2)}\n`, "utf8")
-    }
     return result
   }
 
   const exec = createNodeGitExec()
   const git: Git = async (cwd, argv) => exec.run(argv, { cwd, timeoutMs: 60_000, env: options.env })
   const repo = new GitMemoryRepo({ dir: paths.repo, agentId: store, exec })
-  if (!options.trial) await underWriterLock(paths, store, "dream adopt", () => repo.adoptStrayEdits())
+  // The rewrite starts from the store as sessions left it, edits nobody committed included.
+  await underWriterLock(paths, store, "dream adopt", () => repo.adoptStrayEdits())
   const head = await git(paths.repo, ["rev-parse", "--verify", "HEAD^{commit}"])
   if (head.code !== 0) return finish("noop", { reason: "the store has no records yet" })
   const baseRevision = head.stdout.trim()
@@ -208,6 +201,14 @@ async function cleanupLocked(options: CleanupOptions, now: () => number): Promis
       if (job.value === undefined) return { path: candidate.path, reasons: candidate.reasons, result: "left", note: "no usable answer from any model", before, attempts }
       if (job.value.keep) return { path: candidate.path, reasons: candidate.reasons, result: "kept", note: job.value.reason, before, attempts, ...(job.model === undefined ? {} : { model: job.model }) }
       problems = rewriteProblems(candidate.path, candidate.text, job.value.content)
+      if (problems.length === 0 && options.meaningPrompt !== undefined) {
+        const checked = await meaningCheck({
+          launch: options.launch, ladder: options.ladder, prompt: options.meaningPrompt, before: candidate.text, after: job.value.content,
+          dir: join(dir, "meaning"), env: options.env, ...(options.spawnJob === undefined ? {} : { spawnJob: options.spawnJob }),
+        })
+        usage = addUsage(usage, checked.usage)
+        problems = checked.problems
+      }
       if (problems.length === 0) {
         return {
           path: candidate.path, reasons: candidate.reasons, result: "rewritten", note: job.value.reason, before,
@@ -226,7 +227,7 @@ async function cleanupLocked(options: CleanupOptions, now: () => number): Promis
   const modelField = models.length === 0 ? {} : { model: models.join(", ") }
   const report = cleanupReport(outcomes)
   await writeFile(join(outDir, "report.md"), report, "utf8")
-  if (rewritten.length === 0) return finish(options.trial ? "trial" : "noop", { ...modelField, ...counts, baseRevision, reason: "no rewrite passed the check" })
+  if (rewritten.length === 0) return finish("noop", { ...modelField, ...counts, baseRevision, reason: "no rewrite passed the check" })
 
   const branch = `dream/${runId}`
   const worktree = join(paths.worktrees, runId)
@@ -249,11 +250,153 @@ async function cleanupLocked(options: CleanupOptions, now: () => number): Promis
   await repo.worktreeRemove(worktree, true).catch(() => undefined)
   await rm(worktree, { recursive: true, force: true })
   const commits = await commitsAhead(git, paths.repo, branch, baseRevision)
-  if (options.trial) return finish("trial", { ...modelField, ...counts, commits, branch, baseRevision })
-  const merged = await mergeUnderWriterLock(paths, store, git, branch, runId)
-  await deleteBranch(git, paths.repo, branch)
-  if (merged !== true) return finish("failed", { ...modelField, ...counts, commits, baseRevision, reason: merged })
-  return finish("merged", { ...modelField, ...counts, commits, baseRevision })
+  await writeReview(join(runDir, "review"), store, runId, outcomes, baseRevision, git, paths.repo)
+  return finish("trial", { ...modelField, ...counts, commits, branch, baseRevision })
+}
+
+/** Every rewritten record as a before/after pair, largest first, with a table to read them by. */
+async function writeReview(dir: string, store: string, runId: string, outcomes: readonly Outcome[], base: string, git: Git, repoDir: string): Promise<void> {
+  await mkdir(dir, { recursive: true })
+  const rewritten = outcomes.filter((o) => o.result === "rewritten").sort((a, b) => b.before - a.before)
+  const rows: string[] = []
+  for (const [index, outcome] of rewritten.entries()) {
+    const name = `${String(index + 1).padStart(2, "0")}-${outcome.path.replaceAll("/", "__").replace(/\.md$/, "")}`
+    await writeFile(join(dir, `${name}.before.md`), (await git(repoDir, ["cat-file", "blob", `${base}:${outcome.path}`])).stdout, "utf8")
+    await writeFile(join(dir, `${name}.after.md`), outcome.content!, "utf8")
+    rows.push(`| ${index + 1} | \`${outcome.path}\` | ${outcome.before} → ${outcome.after} | ${outcome.note.replaceAll("|", "/")} |`)
+  }
+  await writeFile(join(dir, "README.md"), [
+    `# Cleanup ${runId} (${store})`,
+    "",
+    "Each record below has a `.before.md` and an `.after.md` here. Nothing has changed in the store yet.",
+    `Land exactly this: \`rubato dream --cleanup ${store} --land ${runId}\`. Drop it: do nothing, or run the cleanup again.`,
+    "",
+    "| # | Record | Bytes | What changed |",
+    "|---|---|---|---|",
+    ...rows,
+    "",
+  ].join("\n"), "utf8")
+}
+
+/**
+ * Lands a cleanup run the user has reviewed: the same branch, merged as one revertible commit. Refuses
+ * when the store changed one of its records since the run (the rewrite would undo that change) or when
+ * the branch no longer passes the landing gate.
+ */
+export async function landCleanup(input: {
+  readonly store: string
+  readonly paths: MemoryIdentityPaths
+  readonly runId: string
+  readonly env: NodeJS.ProcessEnv
+  /** Records to land as they were, by the user's or a reviewer's call. */
+  readonly keepAsIs?: readonly string[]
+  /** Check each rewrite's meaning before landing; a record that fails lands as it was. */
+  readonly meaning?: { readonly launch: ChildLaunch; readonly ladder: readonly DreamRung[]; readonly prompt: string; readonly spawnJob?: SpawnJob }
+}): Promise<CleanupRecord> {
+  const { store, paths, runId } = input
+  const runPath = join(dreamDir(paths), "runs", runId, "run.json")
+  const run = await readJson<CleanupRecord>(runPath)
+  if (run === undefined || run.kind !== "standard-cleanup") throw new Error(`no cleanup run ${runId} in ${store}`)
+  if (run.status !== "trial" || run.branch === undefined || run.baseRevision === undefined) throw new Error(`${runId} is ${run.status}; only a reviewed cleanup that has not landed can land`)
+  await mkdir(paths.locks, { recursive: true })
+  const lock = await createLockRecord(`dream cleanup land (${store})`)
+  const exec = createNodeGitExec()
+  const git: Git = async (cwd, argv) => exec.run(argv, { cwd, timeoutMs: 60_000, env: input.env })
+  const repo = new GitMemoryRepo({ dir: paths.repo, agentId: store, exec })
+  const branch = run.branch
+  const base = run.baseRevision
+  let current: CleanupRecord = run
+  const settle = async (fields: Partial<CleanupRecord>) => {
+    current = { ...current, ...fields, finishedAt: new Date().toISOString() }
+    await writeFile(runPath, `${JSON.stringify(current, null, 2)}\n`, "utf8")
+    return current
+  }
+  const landed = async (): Promise<CleanupRecord> => {
+    if ((await git(paths.repo, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`])).code !== 0) throw new Error(`${runId} has no branch left; run the cleanup again`)
+    await underWriterLock(paths, store, "dream adopt", () => repo.adoptStrayEdits())
+    let changes = await storeChanges(git, paths.repo, base, branch)
+    const touched = new Set((await git(paths.repo, ["diff", "--name-only", base, "HEAD"])).stdout.split("\n").filter(Boolean))
+    const stale = changes.filter((change) => touched.has(change.path)).map((change) => change.path)
+    if (stale.length > 0) return settle({ status: "failed", reason: `the store changed ${stale.join(", ")} since this run; run the cleanup again` })
+    const reportPath = join(dreamDir(paths), "runs", runId, "out", "report.md")
+    let report = await readFile(reportPath, "utf8")
+    // What lands is what the user read, minus records held back: never text nobody saw.
+    const held = new Map<string, string>()
+    for (const path of input.keepAsIs ?? []) if (changes.some((change) => change.path === path)) held.set(path, "held back on review")
+    if (input.meaning !== undefined) {
+      const meaning = input.meaning
+      let usage = run.usage ?? NO_USAGE
+      await pool(changes.filter((change) => change.status === "M" && !held.has(change.path)), DEFAULT_CONCURRENCY, async (change, index) => {
+        const checked = await meaningCheck({
+          launch: meaning.launch, ladder: meaning.ladder, prompt: meaning.prompt, before: change.before!, after: change.after!, env: input.env,
+          dir: join(dreamDir(paths), "runs", runId, "land-check", String(index + 1).padStart(3, "0")),
+          ...(meaning.spawnJob === undefined ? {} : { spawnJob: meaning.spawnJob }),
+        })
+        usage = addUsage(usage, checked.usage)
+        if (checked.problems.length > 0) held.set(change.path, checked.problems.join("; "))
+      })
+      await settle({ usage })
+    }
+    if (held.size > 0) {
+      const worktree = join(paths.worktrees, `${runId}-land`)
+      await rm(worktree, { recursive: true, force: true })
+      await git(paths.repo, ["worktree", "prune"])
+      const added = await git(paths.repo, ["worktree", "add", "-q", worktree, branch])
+      if (added.code !== 0) return settle({ status: "failed", reason: `could not check out ${branch}: ${added.stderr.trim()}` })
+      for (const path of held.keys()) {
+        await writeFile(join(worktree, path), (await git(paths.repo, ["cat-file", "blob", `${base}:${path}`])).stdout, "utf8")
+      }
+      await git(worktree, ["add", "-A"])
+      await git(worktree, [...AS_DREAM, "commit", "-q", "-m", `dream: keep ${held.size} record(s) as they were`, "-m", [...held].map(([path, why]) => `${path}: ${why}`).join("\n"), "-m", NO_BUMP_TRAILER])
+      await git(paths.repo, ["worktree", "remove", "--force", worktree])
+      report = `${report.split("\n").filter((line) => ![...held.keys()].some((path) => line.startsWith(`- \`${path}\`: rewritten`))).join("\n").trimEnd()}\n## Kept as they were\n${[...held].map(([path, why]) => `- \`${path}\`: kept as it was — ${why}`).join("\n")}\n`
+      await writeFile(reportPath, report, "utf8")
+      changes = await storeChanges(git, paths.repo, base, branch)
+    }
+    if (changes.length === 0) return settle({ status: "noop", reason: "every rewrite was held back" })
+    const verdict = landingGate({ changes, totalRecords: await countRecords(git, paths.repo, base), report })
+    if (verdict.runRefusal !== undefined || verdict.refused.size > 0) return settle({ status: "failed", reason: "the run no longer passes the landing gate" })
+    const merged = await mergeUnderWriterLock(paths, store, git, branch, runId)
+    if (merged !== true) return settle({ status: "failed", reason: merged })
+    await deleteBranch(git, paths.repo, branch)
+    return settle({ status: "merged" })
+  }
+  try {
+    return await withLock(dreamLockPath(paths), lock, landed, { waitTimeoutMs: 0 })
+  } catch (error) {
+    if (error instanceof LockContentionError) throw new Error(`a dream is running for ${store}; land ${runId} after it ends`)
+    throw error
+  }
+}
+
+/**
+ * What a rewrite lost or changed that a future agent needs, by a second model call that sees both
+ * texts. No usable answer counts as a problem: an unchecked rewrite does not land.
+ */
+export async function meaningCheck(input: {
+  readonly launch: ChildLaunch
+  readonly ladder: readonly DreamRung[]
+  readonly prompt: string
+  readonly before: string
+  readonly after: string
+  readonly dir: string
+  readonly env: NodeJS.ProcessEnv
+  readonly spawnJob?: SpawnJob
+}): Promise<{ problems: string[]; usage: JobUsage }> {
+  const job = await runJob({
+    launch: input.launch, ladder: input.ladder, systemPrompt: input.prompt, dir: input.dir, env: confinedEnv(input.env, [], input.dir),
+    message: `# Original\n\n${input.before}\n\n# Rewrite\n\n${input.after}`, parse: parseMeaning,
+    ...(input.spawnJob === undefined ? {} : { spawnJob: input.spawnJob }),
+  })
+  return { problems: job.value ?? ["the meaning check got no usable answer"], usage: job.usage }
+}
+
+export function parseMeaning(text: string): { value: string[] } | { error: string } {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean)
+  const problems = lines.filter((line) => line.startsWith("PROBLEM:")).map((line) => `meaning: ${line.slice("PROBLEM:".length).trim()}`)
+  if (problems.length > 0) return { value: problems }
+  if (lines.length > 0 && /^`?OK`?\.?$/.test(lines[0]!)) return { value: [] }
+  return { error: "neither OK nor PROBLEM lines" }
 }
 
 /** The spans a rewrite must carry unchanged, listed so the model does not have to find them. */

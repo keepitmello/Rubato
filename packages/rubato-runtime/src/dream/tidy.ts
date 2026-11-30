@@ -79,6 +79,8 @@ export interface TidyOptions {
   /** Ignore usage logged at or after this time (a polluted stretch of the logs). */
   readonly usageUntilMs?: number
   readonly days?: number
+  /** Every retirement goes to the archive, a DELETE verdict included: the daily run never removes a record outright. */
+  readonly archiveOnly?: boolean
   readonly now?: () => number
   readonly spawnJob?: SpawnJob
 }
@@ -171,7 +173,9 @@ async function tidyLocked(options: TidyOptions, now: () => number): Promise<Tidy
     })
     usage = addUsage(usage, job.usage)
     attempts.push(...job.attempts)
-    if (job.value !== undefined) verdicts.push(...job.value)
+    if (job.value !== undefined) {
+      verdicts.push(...job.value.map((verdict) => options.archiveOnly && verdict.verdict === "delete" ? { ...verdict, verdict: "archive" as const } : verdict))
+    }
   }
   // Oldest first, up to the cap; the rest are retired by a later run.
   const cap = retireCap(await countRecords(git, worktree, baseRevision))
