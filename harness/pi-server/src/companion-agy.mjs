@@ -160,6 +160,21 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
     get closed() { return Boolean(closed); },
     get usage() { return usage; },
     bind(id) { sessionId = id; },
+    cancel() {
+      if (!closed && sessionId) {
+        try { send({ method: 'session/cancel', params: { sessionId } }); } catch { /* closing */ }
+      }
+      stop(new Error('Antigravity ACP turn cancelled'));
+      const graceful = setTimeout(() => {
+        lines.close();
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+      }, 100);
+      graceful.unref();
+      const hard = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, 2000);
+      hard.unref();
+    },
     async request(method, params, timeoutMs = 30_000) {
       if (closed) throw closed;
       const id = ++sequence;
@@ -231,9 +246,10 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
   }
   const agentText = [
     agentHeader(name, scheduled ? 'Rubato lead' : 'Rubato companion', false, { mcpServers: [mcpName] }), '',
-    scheduled ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`.` :
-    `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
-      'Use its `reply` tool to deliver user-visible messages. Other MCP servers are not part of this companion’s toolset.',
+    scheduled
+      ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).`
+      : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
+        'Use its `reply` tool to deliver user-visible messages. Other MCP servers are not part of this companion’s toolset.',
     '', systemPrompt, '',
   ].join('\n');
   // Content-addressed agents survive reconnects. Never overwrite a person's file,
@@ -244,7 +260,10 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
   });
   let connection;
   let active;
-  const abort = () => connection?.close();
+  const abort = () => {
+    if (sessionId && connection?.cancel) connection.cancel();
+    else connection?.close();
+  };
   signal?.addEventListener('abort', abort, { once: true });
   try {
     signal?.throwIfAborted();
@@ -307,14 +326,27 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
       get closed() { return connection.closed; },
       get usage() { return connection.usage; },
       close: () => connection.close(),
+      steer(steerPrompt) {
+        if (!active || active.signal?.aborted || connection.closed) return false;
+        // Official `agy acp` takes a mid-turn `session/prompt` as a live steer: it resolves the
+        // running prompt with `end_turn` and continues tools/subagents under the new prompt.
+        const next = connection.request('session/prompt', { sessionId, prompt: steerPrompt }, 15 * 60_000);
+        next.catch(() => {});
+        active.steeredQueue.push(next);
+        return true;
+      },
       async prompt({ prompt, signal, onUpdate }) {
         if (active) throw new Error('Antigravity already has an active companion turn');
         signal?.throwIfAborted();
-        active = { signal, onUpdate, unavailableTools: [] };
+        active = { signal, onUpdate, unavailableTools: [], steeredQueue: [] };
         signal?.addEventListener('abort', abort, { once: true });
         try {
           let result = await connection.request('session/prompt', { sessionId, prompt }, 15 * 60_000);
           signal?.throwIfAborted();
+          while (active.steeredQueue.length > 0) {
+            result = await active.steeredQueue.shift();
+            signal?.throwIfAborted();
+          }
           // Rejecting a native tool cancels AGY's entire turn. Continue once on
           // the same history, never replaying actions with possible side effects.
           if (active.unavailableTools.length) {
@@ -333,7 +365,7 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
           }
           if (result.stopReason !== 'end_turn') throw new Error(`Antigravity stopped: ${result.stopReason}`);
         } catch (error) {
-          connection.close();
+          if (!signal?.aborted) connection.close();
           signal?.throwIfAborted();
           throw error;
         } finally {
@@ -350,10 +382,14 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
   }
 }
 
-function transcriptPrompt(messages, newUserCount) {
-  if (newUserCount !== undefined) {
-    const users = messages.filter(message => message.role === 'user').slice(-newUserCount);
-    if (!newUserCount || users.length !== newUserCount) throw new Error('No new companion input for Antigravity');
+function transcriptPrompt(messages, newUserSelection) {
+  if (newUserSelection !== undefined) {
+    const allUsers = messages.filter(message => message.role === 'user');
+    const users = Array.isArray(newUserSelection)
+      ? newUserSelection.map(offset => allUsers.at(offset)).filter(Boolean)
+      : allUsers.slice(-newUserSelection);
+    const expected = Array.isArray(newUserSelection) ? newUserSelection.length : newUserSelection;
+    if (!expected || users.length !== expected) throw new Error('No new companion input for Antigravity');
     return users.flatMap(message => typeof message.content === 'string' ? [{ type: 'text', text: message.content }]
       : message.content.filter(item => item.type === 'text' || item.type === 'image'));
   }
@@ -406,8 +442,20 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
     saved = state;
     sessionManager?.appendCustomEntry(COMPANION_AGY_SESSION_ENTRY, state);
   };
+  const steeredIds = new Set();
   return {
     provider,
+    steer({ text, messageId } = {}) {
+      if (disposed || !currentTurn || currentTurn.signal?.aborted || !connection || connection.closed) return false;
+      if (typeof text !== 'string' || !text.trim()) return false;
+      if (typeof connection.steer !== 'function') return false;
+      const accepted = connection.steer([{ type: 'text', text }]);
+      if (accepted && typeof messageId === 'string' && messageId) {
+        steeredIds.add(messageId);
+        if (saved) save({ ...saved, steeredMessageIds: [...steeredIds].slice(-64) });
+      }
+      return accepted;
+    },
     close() {
       disposed = true;
       lifetime.abort();
@@ -459,6 +507,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
             if (checkpoint.id !== latest?.id || state.owner !== owner) state = undefined;
           }
           if (state?.key !== key) state = undefined;
+          for (const id of state?.steeredMessageIds ?? []) steeredIds.add(id);
+          const alreadySteered = entry =>
+            entry?.type === 'custom_message' && typeof entry.details?.messageId === 'string' && steeredIds.has(entry.details.messageId);
           // Scheduled wakes and messenger notices are custom_message entries;
           // the runtime projects them as user-role input just like typed text.
           const userEntries = branch?.filter(entry => entry.type === 'custom_message' ||
@@ -466,14 +517,20 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
               (entry.message.role === 'bashExecution' && !entry.message.excludeFromContext))));
           const input = userEntries?.at(-1)?.id ?? digest(context.messages.filter(message => message.role === 'user'));
           if (state?.submitted === input) throw new Error('This companion input was already sent to Antigravity; send a new message instead of replaying it');
-          let newUserCount = 1;
+          let newUserSelection = 1;
           if (state?.submitted && userEntries) {
             const anchor = userEntries.findIndex(entry => entry.id === state.submitted);
             if (anchor < 0) state = undefined;
-            else newUserCount = userEntries.length - anchor - 1;
+            else {
+              const tail = userEntries.slice(anchor + 1);
+              const offsets = tail
+                .map((entry, idx) => (!alreadySteered(entry) ? idx - tail.length : null))
+                .filter(offset => offset !== null);
+              newUserSelection = offsets.length === tail.length ? tail.length : offsets;
+            }
           }
           if (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed) closeConnection();
-          const prompt = transcriptPrompt(context.messages, state?.submitted ? newUserCount : undefined);
+          const prompt = transcriptPrompt(context.messages, state?.submitted ? newUserSelection : undefined);
           const payload = (await options.onPayload?.({ model: model.id, transport: 'acp' }, model)) ?? {};
           const liveFile = typeof sessionManager?.getSessionFile === 'function' && sessionManager.getSessionFile()
             ? `${sessionManager.getSessionFile()}.live.json`
@@ -549,9 +606,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
               turn.signal.throwIfAborted();
               return turn.executeTool(name, args, { ...toolOptions,
                 signal: toolOptions?.signal ? AbortSignal.any([turn.signal, toolOptions.signal]) : turn.signal });
-            }, deferredInvoker: !scheduled, alwaysLoad: scheduled
-              ? ['tool_search']
-              : ['reply', 'tool_search', 'read', 'edit', 'write', 'bash', 'session_create', 'session_send', 'session_list', 'companion_commit', 'companion_settings'] });
+            }, deferredInvoker: true, alwaysLoad: scheduled
+              ? ['tool_search', 'memory_search', 'read', 'edit', 'write', 'apply_patch', 'bash', 'grep', 'find', 'ls', 'webfetch', 'Agent', 'TaskOutput', 'team_create', 'team_Wait']
+              : ['reply', 'tool_search', 'memory_search', 'read', 'edit', 'write', 'bash', 'session_create', 'session_send', 'session_list', 'session_read', 'session_stop', 'companion_commit', 'companion_settings'] });
           const mcp = { name: scheduled ? 'rubato_session' : 'rubato_companion', command: process.execPath,
             args: [fileURLToPath(new URL('./agy-stdio-proxy.mjs', import.meta.url))],
             env: [{ name: 'RUBATO_SESSION_MCP_URL', value: endpoint.url },
@@ -580,7 +637,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
             }
             // Persist before dispatch: a crash after a side effect must not
             // cause this same input to be submitted again on reconnect.
-            save({ ...state, submitted: input, phase: 'pending' });
+            save({ ...state, submitted: input, steeredMessageIds: [...steeredIds].slice(-64), phase: 'pending' });
             currentTurn = { executeTool, signal };
             if (payload?.rubatoAgyCompact) {
               const keep = typeof payload.rubatoAgyCompact.keep === 'string' ? payload.rubatoAgyCompact.keep.trim() : '';

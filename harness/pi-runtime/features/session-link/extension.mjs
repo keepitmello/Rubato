@@ -6,6 +6,7 @@ import { createSessionTools } from "./tools.mjs";
 // How often a message held while the session is busy without a run (a manual compaction or a
 // branch summary, which emit nothing when they end) looks again for an idle session.
 const IDLE_RETRY_MS = 250;
+export const ACP_LIVE_STEER_EVENT = "rubato.acp.steer";
 
 /**
  * Session-to-session messaging inside one runtime:
@@ -166,7 +167,16 @@ export function installSessionLink(pi, { sessionLink, companion = false } = {}) 
     if (state.waiting.has(messageId) || state.handed.has(messageId)) return { messageId, duplicate: true, state: "queued" };
     let delivery;
     if (mode === "steer" && state.stepping && !idle()) {
-      state.steered.add(messageId);
+      const formatted = buildSessionMessage(details, { companion });
+      const projected = projectWakes([{ role: "custom", ...formatted }], { native: false, companion })[0];
+      const steerText = typeof projected?.content === "string"
+        ? projected.content
+        : Array.isArray(projected?.content)
+          ? projected.content.filter((part) => part?.type === "text").map((part) => part.text).join("\n")
+          : String(formatted.content ?? "");
+      const liveSteer = { text: steerText, messageId, accepted: false };
+      pi.events?.emit(ACP_LIVE_STEER_EVENT, liveSteer);
+      if (!liveSteer.accepted) state.steered.add(messageId);
       send(details, { triggerTurn: false });
       delivery = "steered";
     } else {
