@@ -129,7 +129,7 @@ export const mobileCompanionEdits = {
   ],
   'apps/mobile/src/features/threads/ThreadHeader.tsx': [
     ['import { useGT, useMessages } from "gt-react-native";\n',
-      'import { useNavigation } from "@react-navigation/native";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { rubatoCacheIsCold } from "../rubato-cache/coldCacheGuard";\n'],
+      'import { useNavigation } from "@react-navigation/native";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { RubatoContextRingButton } from "../rubato-cache/RubatoContextRingButton";\n'],
     ['  readonly hasThreadCwd: boolean;\n',
       '  readonly cwd?: string;\n'],
     ['  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);\n',
@@ -138,21 +138,23 @@ export const mobileCompanionEdits = {
   const showActivity = !props.draft && Boolean(environmentId && threadId);
   const activity = useSessionActivity(showActivity ? environmentId : undefined, showActivity ? threadId : undefined);
   const count = activity?.agents?.filter(agentInProgress).length ?? 0;
-  const cacheCold = rubatoCacheIsCold(activity?.cache, Date.now());
   const label = phoneLocale().startsWith("ko") ? "활동" : "Activity";
-  if (showActivity) actions.push({
-    accessibilityLabel: count > 0 ? \`\${label}, \${count}\` : label,
-    icon: "circle",
-    ...(cacheCold ? { tintColor: "#ef4444" } : {}),
-    separateBackground: false,
-    onPress: () => navigation.dispatch(openSessionActivity({ environmentId, threadId, ...(props.cwd ? { cwd: props.cwd } : {}) })),
-  });
+  const contextRingTrailing = showActivity ? (
+    <RubatoContextRingButton
+      environmentId={environmentId}
+      threadId={threadId}
+      cache={activity?.cache}
+      accessibilityLabel={count > 0 ? \`\${label}, \${count}\` : label}
+      onPress={() => navigation.dispatch(openSessionActivity({ environmentId, threadId, ...(props.cwd ? { cwd: props.cwd } : {}) }))}
+    />
+  ) : undefined;
   // Git remains one tap into the tools menu, without a second always-visible Git button.
   const tools = terminalMenu && gitMenu && showActivity
     ? { ...terminalMenu, items: [...terminalMenu.items, { id: "rubato-git", title: gitMenu.title, items: gitMenu.items }] }
     : terminalMenu;
   const menus = [tools === terminalMenu ? gitMenu : null, tools].filter((menu): menu is AppBarMenu => menu !== null);
 `, 'replace'],
+    ['      menus={menus}\n', '      menus={menus}\n      trailing={contextRingTrailing}\n', 'replace'],
   ],
   'packages/client-runtime/package.json': [
     ['    "./state/environmentHttpAuth": {\n',
