@@ -446,39 +446,65 @@ test("desktop-release-edits: overlay exists and all edits apply cleanly at pinne
   }
 });
 
-test("desktop-release.yml workflow contract: triggers, parallel jobs, secrets, and publish", async () => {
+test("desktop-release.yml & release-cache-warm.yml workflow contracts", async () => {
   const yml = await readFile(WORKFLOW_PATH, "utf8");
+  const warmYml = await readFile(
+    path.join(REPO_ROOT, ".github/workflows/release-cache-warm.yml"),
+    "utf8",
+  );
 
-  // Triggers
+  // Triggers & manual overrides
   assert.match(yml, /tags:\s*\n\s*-\s*'v\*\.\*\.\*'/);
   assert.match(yml, /workflow_dispatch:/);
   assert.match(yml, /\bversion:/);
   assert.match(yml, /\bdry_run:/);
+  assert.match(yml, /\bforce_all_platforms:/);
 
   // Parallel jobs & runners
   assert.match(yml, /\bbuild-macos:\n[\s\S]*?runs-on:\s*macos-15/);
   assert.match(yml, /\bbuild-windows:\n[\s\S]*?runs-on:\s*windows-latest/);
   assert.match(yml, /\bbuild-android:\n[\s\S]*?runs-on:\s*ubuntu-latest/);
-  assert.match(yml, /\bpublish-release:\n[\s\S]*?needs:\s*\[build-macos,\s*build-windows,\s*build-android\]/);
+  assert.ok(yml.includes("Carry forward verified Rubato.apk + Rubato.json when mobile is unchanged"));
+  assert.match(
+    yml,
+    /\bpublish-release:\n[\s\S]*?needs:\s*\[build-macos,\s*build-windows,\s*build-android\]/,
+  );
   assert.match(yml, /if:\s*\$\{\{\s*!inputs\.dry_run\b/);
 
-  // macOS signing/notarize secrets + verify
+  // Cache architecture: restore-only on tag runs, no raw actions/cache@v4 write contention
+  assert.equal(yml.includes("uses: actions/cache@v4"), false, "desktop-release.yml must use actions/cache/restore@v4 (+ conditional save on rubato/base) to prevent dead tag cache writes and macOS/iOS collisions");
+  assert.ok(yml.includes("uses: actions/cache/restore@v4"));
+  assert.ok(yml.includes("~/Library/Caches/ReactNative"));
+  assert.ok(yml.includes("~/Library/Caches/RubatoXcodeCAS"));
+  assert.ok(yml.includes("RUBATO_XCODE_CACHE: '1'"));
+
+  // Default-branch cache warmer workflow contract
+  assert.match(warmYml, /branches:\s*\[rubato\/base\]/);
+  assert.ok(warmYml.includes("pnpm store prune"));
+  assert.ok(warmYml.includes("~/Library/Caches/ReactNative"));
+
+  // macOS signing/notarize secrets + verify + v0.1.7 catalogue gate
   for (const secret of ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"]) {
     assert.ok(yml.includes(`secrets.${secret}`), `Missing macOS secret ${secret}`);
   }
   assert.ok(yml.includes("latest-mac.yml"));
   assert.ok(yml.includes("verify-desktop-package.mjs"));
+  assert.ok(yml.includes("engine boots from the shipped bundle"));
 
   // Windows signing secrets + latest.yml
   assert.ok(yml.includes("secrets.WIN_CSC_LINK"));
   assert.ok(yml.includes("secrets.AZURE_TRUSTED_SIGNING_ENDPOINT"));
   assert.ok(yml.includes("latest.yml"));
 
-  // Android JDK 17 + SDK + signing secrets + arm64-v8a + build-android.sh --apk
+  // Android JDK 17 + SDK + signing secrets + arm64-v8a + Gradle profile/cache/ccache + build-android.sh --apk
   assert.ok(yml.includes("java-version: '17'"));
   assert.ok(yml.includes("secrets.ANDROID_KEYSTORE_BASE64"));
   assert.ok(yml.includes("secrets.ANDROID_KEYSTORE_PROPERTIES_BASE64"));
   assert.ok(yml.includes("RUBATO_ANDROID_ABIS: arm64-v8a"));
+  assert.ok(yml.includes("RUBATO_GRADLE_BUILD_CACHE: '1'"));
+  assert.ok(yml.includes("RUBATO_GRADLE_PROFILE: '1'"));
+  assert.ok(yml.includes("RUBATO_ANDROID_CCACHE: '1'"));
+  assert.ok(yml.includes("gradle-profile-android"));
   assert.ok(yml.includes("build-android.sh --apk"));
   assert.ok(yml.includes("Rubato.apk"));
   assert.ok(yml.includes("Rubato.json"));
@@ -490,6 +516,176 @@ test("desktop-release.yml workflow contract: triggers, parallel jobs, secrets, a
   assert.ok(yml.includes("Publish Android APK to GitHub Release immediately"));
   assert.ok(yml.includes("~/Library/Caches/electron-builder"));
   assert.ok(yml.includes("~/AppData/Local/electron-builder/Cache"));
+});
+
+test("bundle trimming: selectT3RuntimeExternalDeps drops bundled SDKs and pruneStagedNodeModules strips .ts & wrong-platform files", async () => {
+  const { selectT3RuntimeExternalDeps } = await import("../packaging/build-desktop-release.mjs");
+  const { pruneStagedNodeModules } = await import("../packaging/stage-rubato-bundle.mjs");
+
+  assert.equal(shouldStripPath("node_modules/openai/src/index.ts", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("packages/rubato-runtime/src/dream/child-env.ts", "darwin", "arm64"), false);
+  assert.equal(
+    shouldStripPath("node_modules/@anthropic-ai/claude-agent-sdk/vendor/ripgrep/x64-linux/rg", "darwin", "arm64"),
+    true,
+  );
+  assert.equal(
+    shouldStripPath("node_modules/@anthropic-ai/claude-agent-sdk/vendor/ripgrep/arm64-darwin/rg", "darwin", "arm64"),
+    false,
+  );
+
+  const scratch = await mkdtemp(path.join(tmpdir(), "rubato-ext-deps-test-"));
+  try {
+    await mkdir(path.join(scratch, "scripts/lib"), { recursive: true });
+    await writeFile(
+      path.join(scratch, "scripts/lib/cli-external-packages.ts"),
+      `const CLI_RUNTIME_EXTERNAL_PREFIXES = ["node-pty", "playwright-core", "@ff-labs/", "@napi-rs/keyring"];\nconst CURSOR_RUNTIME_DEPENDENCIES = ["zod"];\n`,
+    );
+    await writeFile(
+      path.join(scratch, "scripts/lib/desktop-external-packages.ts"),
+      `const DESKTOP_RUNTIME_EXTERNAL_PREFIXES = ["@napi-rs/keyring", "playwright-core"];\n`,
+    );
+
+    const { selectedServer, selectedDesktop } = await selectT3RuntimeExternalDeps(scratch, {
+      serverDeps: {
+        "@anthropic-ai/claude-agent-sdk": "^0.3.321",
+        effect: "catalog:",
+        "node-pty": "^1.2.0",
+        "@ff-labs/fff-node": "0.11.0",
+        zod: "^4.6.5",
+      },
+      desktopDeps: {
+        "@clerk/electron": "catalog:",
+        "dbus-next": "0.10.2",
+        "electron-updater": "6.8.9",
+        "@napi-rs/keyring": "^1.3.0",
+        "playwright-core": "1.64.1",
+      },
+      platform: "darwin",
+      arch: "arm64",
+    });
+
+    assert.equal("@anthropic-ai/claude-agent-sdk" in selectedServer, false);
+    assert.equal("effect" in selectedServer, false);
+    assert.equal(selectedServer["node-pty"], "^1.2.0");
+    assert.equal(selectedServer["@ff-labs/fff-bin-darwin-arm64"], "0.11.0");
+    assert.equal(selectedServer.zod, "^4.6.5");
+    assert.equal("@clerk/electron" in selectedDesktop, false);
+    assert.equal("dbus-next" in selectedDesktop, false);
+    assert.equal(selectedDesktop["@napi-rs/keyring"], "^1.3.0");
+    assert.equal(selectedDesktop["playwright-core"], "1.64.1");
+
+    const nm = path.join(scratch, "node_modules");
+    await mkdir(path.join(nm, "foo/src"), { recursive: true });
+    await mkdir(path.join(nm, "foo/dist"), { recursive: true });
+    await mkdir(path.join(nm, "foo/prebuilds/linux-x64"), { recursive: true });
+    await writeFile(path.join(nm, "foo/src/index.ts"), "export const x = 1;\n");
+    await writeFile(path.join(nm, "foo/dist/index.js"), "export const x = 1;\n");
+    await writeFile(path.join(nm, "foo/LICENSE"), "MIT\n");
+    await writeFile(path.join(nm, "foo/prebuilds/linux-x64/addon.node"), "elf");
+
+    const pruned = await pruneStagedNodeModules(nm, { targetPlatform: "darwin", targetArch: "arm64" });
+    assert.ok(pruned.filesRemoved >= 2);
+    assert.ok(await readFile(path.join(nm, "foo/dist/index.js"), "utf8"));
+    assert.ok(await readFile(path.join(nm, "foo/LICENSE"), "utf8"));
+    await assert.rejects(readFile(path.join(nm, "foo/src/index.ts"), "utf8"));
+    await assert.rejects(readFile(path.join(nm, "foo/prebuilds/linux-x64/addon.node"), "utf8"));
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("resolve-release-plan: classifies mobile changes, computes none/js-only/native plans, carries forward verified APK, and honors overrides", async () => {
+  const { classifyMobileChangedPath, resolveReleasePlan, verifyAndroidReleasePair } = await import(
+    "../packaging/resolve-release-plan.mjs"
+  );
+  const { createHash } = await import("node:crypto");
+
+  assert.equal(classifyMobileChangedPath("t3:apps/mobile/src/features/companions/CallScreen.tsx"), "js");
+  assert.equal(classifyMobileChangedPath("t3:packages/contracts/src/index.ts"), "js");
+  assert.equal(classifyMobileChangedPath("t3:apps/mobile/src/features/companions/CallScreen.test.tsx"), "none");
+  assert.equal(classifyMobileChangedPath("t3:apps/mobile/app.config.ts"), "native");
+  assert.equal(classifyMobileChangedPath("t3:apps/mobile/modules/rubato-call/ios/RubatoCallModule.swift"), "native");
+  assert.equal(classifyMobileChangedPath("t3:pnpm-lock.yaml"), "native");
+  assert.equal(classifyMobileChangedPath("harness/t3-integration/mobile/deps-lock.json"), "native");
+  assert.equal(classifyMobileChangedPath("harness/t3-integration/mobile/store/testflight.md"), "none");
+  assert.equal(classifyMobileChangedPath("harness/companion/companion.mjs"), "none");
+
+  const scratch = await mkdtemp(path.join(tmpdir(), "rubato-apk-pair-test-"));
+  try {
+    const apkBytes = Buffer.from("signed-rubato-apk-payload");
+    const sha256 = createHash("sha256").update(apkBytes).digest("hex");
+    await writeFile(path.join(scratch, "Rubato.apk"), apkBytes);
+    await writeFile(
+      path.join(scratch, "Rubato.json"),
+      JSON.stringify({ versionCode: 29999999, runtime: "rt-1", size: apkBytes.length, sha256 }),
+    );
+    const ok = await verifyAndroidReleasePair(scratch);
+    assert.equal(ok.ok, true);
+    assert.equal(ok.sha256, sha256);
+
+    await writeFile(path.join(scratch, "Rubato.apk"), Buffer.from("tampered"));
+    await assert.rejects(verifyAndroidReleasePair(scratch), /byte size|SHA-256/);
+
+    const pin = JSON.parse(await readFile(path.join(REPO_ROOT, "harness/t3-integration/upstream.json"), "utf8")).upstreamCommit;
+    const prevT3 = path.join(scratch, "t3-prev");
+    const headT3 = path.join(scratch, "t3-head");
+    await mkdir(path.join(prevT3, "apps/mobile/src"), { recursive: true });
+    await mkdir(path.join(headT3, "apps/mobile/src"), { recursive: true });
+    await writeFile(path.join(prevT3, "apps/mobile/src/App.tsx"), "export const v = 1;\n");
+    await writeFile(path.join(headT3, "apps/mobile/src/App.tsx"), "export const v = 1;\n");
+    await writeFile(path.join(prevT3, "pnpm-lock.yaml"), "lockfileVersion: 9\n");
+    await writeFile(path.join(headT3, "pnpm-lock.yaml"), "lockfileVersion: 9\n");
+
+    const planNone = await resolveReleasePlan({
+      repoRoot: REPO_ROOT,
+      prevTag: "v0.1.6",
+      prevT3PinOverride: pin,
+      prevT3AppliedDir: prevT3,
+      t3AppliedHeadDir: headT3,
+      repoChangedFilesOverride: ["harness/companion/companion.mjs", "package.json"],
+      hasExpoToken: true,
+      prevHasAndroidApk: true,
+    });
+    assert.equal(planNone.mobileChange, "none");
+    assert.equal(planNone.runIos, false);
+    assert.equal(planNone.runAndroid, false);
+    assert.equal(planNone.carryAndroidFrom, "v0.1.6");
+
+    await writeFile(path.join(headT3, "apps/mobile/src/App.tsx"), "export const v = 2;\n");
+    const planJsOta = await resolveReleasePlan({
+      repoRoot: REPO_ROOT,
+      prevTag: "v0.1.6",
+      prevT3PinOverride: pin,
+      prevT3AppliedDir: prevT3,
+      t3AppliedHeadDir: headT3,
+      repoChangedFilesOverride: ["harness/t3-integration/mobile/companion-edits.mjs"],
+      hasExpoToken: true,
+      prevHasAndroidApk: true,
+    });
+    assert.equal(planJsOta.mobileChange, "js-only");
+    assert.equal(planJsOta.runIos, false);
+    assert.equal(planJsOta.runAndroid, false);
+    assert.equal(planJsOta.runMobileOta, true);
+    assert.equal(planJsOta.carryAndroidFrom, "v0.1.6");
+
+    await writeFile(path.join(headT3, "apps/mobile/app.config.ts"), "export default {};\n");
+    const planNative = await resolveReleasePlan({
+      repoRoot: REPO_ROOT,
+      prevTag: "v0.1.6",
+      prevT3PinOverride: pin,
+      prevT3AppliedDir: prevT3,
+      t3AppliedHeadDir: headT3,
+      repoChangedFilesOverride: ["harness/t3-integration/mobile/shell-edits.mjs"],
+      hasExpoToken: true,
+      prevHasAndroidApk: true,
+    });
+    assert.equal(planNative.mobileChange, "native");
+    assert.equal(planNative.runIos, true);
+    assert.equal(planNative.runAndroid, true);
+    assert.equal(planNative.carryAndroidFrom, "");
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 });
 
 test("findStrippedImportTargets flags shipped code that imports a stripped file", async (t) => {

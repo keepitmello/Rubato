@@ -15,6 +15,11 @@ on:
         required: false
         default: false
         type: boolean
+      force_all_platforms:
+        description: 'Force full native builds on all non-skipped platforms even when mobile inputs are unchanged'
+        required: false
+        default: false
+        type: boolean
       skip_macos:
         description: 'Skip the macOS arm64 build job (e.g. for mobile OTA or Windows-only hotfixes)'
         required: false
@@ -54,25 +59,49 @@ env:
 
 jobs:
   preflight:
-    name: Preflight (overlay & registration check)
+    name: Preflight (overlay, tests & platform plan)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       t3_pin: ${{ steps.meta.outputs.t3_pin }}
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prev_tag: ${{ steps.plan.outputs.prev_tag }}
+      mobile_change: ${{ steps.plan.outputs.mobile_change }}
+      run_macos: ${{ steps.plan.outputs.run_macos }}
+      run_windows: ${{ steps.plan.outputs.run_windows }}
+      run_android: ${{ steps.plan.outputs.run_android }}
+      run_ios: ${{ steps.plan.outputs.run_ios }}
+      run_mobile_ota: ${{ steps.plan.outputs.run_mobile_ota }}
+      carry_android_from: ${{ steps.plan.outputs.carry_android_from }}
     steps:
-      - name: Checkout Rubato
+      - name: Checkout Rubato (with tags for change detection)
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '24'
 
-      - name: Resolve pinned T3 commit
+      - name: Resolve release version and pinned T3 commit
         id: meta
         shell: bash
         run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            VERSION="${{ inputs.version }}"
+            TAG="v${VERSION}"
+          else
+            VERSION="$(node -p 'require("./package.json").version')"
+            TAG="v${VERSION}"
+          fi
           T3_PIN="$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "t3_pin=${T3_PIN}" >> "$GITHUB_OUTPUT"
 
       - name: Verify overlay registration and harness tests
@@ -81,8 +110,12 @@ jobs:
           node --test harness/t3-integration/test/apply.test.mjs
           node --test harness/companion/test/media-retain.test.mjs
 
-      - name: Checkout pinned T3 source and dry-apply Rubato overlay
+      - name: Checkout pinned T3 source, dry-apply Rubato overlay, and resolve platform plan
+        id: plan
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPO_TOKEN_PRESENT: ${{ secrets.EXPO_TOKEN != '' && 'true' || 'false' }}
         run: |
           T3_DIR="${RUNNER_TEMP}/t3-preflight"
           git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
@@ -91,10 +124,50 @@ jobs:
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}" --verify
 
+          CURRENT_TAG=""
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            CURRENT_TAG="${GITHUB_REF_NAME}"
+          fi
+          HEAD_SHA="$(git rev-parse HEAD)"
+          PREV_TAG=""
+          while IFS= read -r candidate; do
+            [[ "${candidate}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+            [[ "${candidate}" == "${CURRENT_TAG}" ]] && continue
+            CAND_SHA="$(git rev-list -n 1 "${candidate}" 2>/dev/null || true)"
+            [[ -n "${CAND_SHA}" && "${CAND_SHA}" != "${HEAD_SHA}" ]] || continue
+            PREV_TAG="${candidate}"
+            break
+          done < <(git tag --merged HEAD --list 'v*.*.*' --sort=-version:refname)
+
+          PREV_HAS_APK="false"
+          if [[ -n "${PREV_TAG}" ]]; then
+            ASSET_NAMES="$(gh release view "${PREV_TAG}" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+            if grep -qx 'Rubato.apk' <<<"${ASSET_NAMES}" && grep -qx 'Rubato.json' <<<"${ASSET_NAMES}"; then
+              PREV_HAS_APK="true"
+            fi
+          fi
+
+          node harness/t3-integration/packaging/resolve-release-plan.mjs \
+            --repo . \
+            --t3-dir "${T3_DIR}" \
+            --current-tag "${CURRENT_TAG}" \
+            --prev-tag "${PREV_TAG}" \
+            --force-all "${{ inputs.force_all_platforms }}" \
+            --skip-macos "${{ inputs.skip_macos }}" \
+            --skip-windows "${{ inputs.skip_windows }}" \
+            --skip-android "${{ inputs.skip_android }}" \
+            --skip-ios "${{ inputs.skip_ios }}" \
+            --mobile-ota "${{ inputs.mobile_ota }}" \
+            --dry-run "${{ inputs.dry_run }}" \
+            --has-expo-token "${EXPO_TOKEN_PRESENT}" \
+            --prev-has-android-apk "${PREV_HAS_APK}" \
+            --github-output "$GITHUB_OUTPUT" \
+            --github-summary "$GITHUB_STEP_SUMMARY"
+
   build-macos:
     name: Build macOS (arm64)
     needs: [preflight]
-    if: ${{ !inputs.skip_macos }}
+    if: ${{ needs.preflight.outputs.run_macos == 'true' }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -116,16 +189,18 @@ jobs:
         shell: bash
         run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache pnpm store
-        uses: actions/cache@v4
+      - name: Restore pnpm store cache (read-only on tags)
+        id: restore-pnpm
+        uses: actions/cache/restore@v4
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
           restore-keys: |
             ${{ runner.os }}-pnpm-
 
-      - name: Cache npm and Electron binaries
-        uses: actions/cache@v4
+      - name: Restore npm and Electron binaries cache
+        id: restore-electron
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.npm
@@ -169,15 +244,19 @@ jobs:
       - name: Install Rubato runtime dependencies
         shell: bash
         run: |
-          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund
-          npm ci --prefix harness/pi-runtime --workspaces=false
-          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund
+          T0="$(date +%s)"
+          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
+          npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
+          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-offline
+          echo "[timing] Rubato runtime npm installs took $(( $(date +%s) - T0 ))s"
 
       - name: Apply Rubato overlay and install T3 dependencies
         shell: bash
         run: |
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
-          pnpm --dir "${T3_DIR}" install --frozen-lockfile
+          T0="$(date +%s)"
+          pnpm --dir "${T3_DIR}" install --frozen-lockfile --prefer-offline
+          echo "[timing] T3 pnpm install took $(( $(date +%s) - T0 ))s (cache-hit=${{ steps.restore-pnpm.outputs.cache-hit }})"
 
       - name: Build, sign/notarize (when secrets present), and verify macOS package
         shell: bash
@@ -207,6 +286,7 @@ jobs:
             chmod 600 "${ASC_P8}"
             export APPLE_API_KEY="${ASC_P8}"
           fi
+          T0="$(date +%s)"
           node harness/t3-integration/packaging/build-desktop-release.mjs \
             --t3-dir "${T3_DIR}" \
             --target darwin-arm64 \
@@ -214,6 +294,8 @@ jobs:
             --output-dir "${OUT_DIR}" \
             --stage-dir "${STAGE_DIR}" \
             "${SIGN_FLAGS[@]}"
+          echo "[timing] build-desktop-release.mjs (macOS) took $(( $(date +%s) - T0 ))s"
+          if [[ -d "${OUT_DIR}" ]]; then ls -lh "${OUT_DIR}"; fi
 
           # Explicit post-package smoke check
           node harness/t3-integration/packaging/verify-desktop-package.mjs \
@@ -228,6 +310,28 @@ jobs:
           RUBATO_ACCEPT_ELECTRON="${OUT_DIR}/mac-arm64/Rubato.app/Contents/MacOS/Rubato" \
             node --test --test-name-pattern="engine boots from the shipped bundle" \
             harness/t3-integration/test/release-acceptance-runtime.test.mjs
+
+      - name: Prune pnpm store before save (default branch only)
+        if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-pnpm.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: pnpm store prune || true
+
+      - name: Save pnpm store cache (default branch only)
+        if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-pnpm.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
+
+      - name: Save npm and Electron binaries cache (default branch only)
+        if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-electron.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.npm
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
 
       - name: Upload macOS release artifacts
         uses: actions/upload-artifact@v4
@@ -271,7 +375,7 @@ jobs:
   build-windows:
     name: Build Windows (x64)
     needs: [preflight]
-    if: ${{ !inputs.skip_windows }}
+    if: ${{ needs.preflight.outputs.run_windows == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -293,16 +397,18 @@ jobs:
         shell: bash
         run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache pnpm store
-        uses: actions/cache@v4
+      - name: Restore pnpm store cache (read-only on tags)
+        id: restore-pnpm
+        uses: actions/cache/restore@v4
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
           restore-keys: |
             ${{ runner.os }}-pnpm-
 
-      - name: Cache npm and Electron binaries
-        uses: actions/cache@v4
+      - name: Restore npm and Electron binaries cache
+        id: restore-electron
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/AppData/Local/npm-cache
@@ -346,15 +452,19 @@ jobs:
       - name: Install Rubato runtime dependencies
         shell: bash
         run: |
-          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund
-          npm ci --prefix harness/pi-runtime --workspaces=false
-          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund
+          T0="$(date +%s)"
+          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
+          npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
+          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-offline
+          echo "[timing] Rubato runtime npm installs took $(( $(date +%s) - T0 ))s"
 
       - name: Apply Rubato overlay and install T3 dependencies
         shell: bash
         run: |
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
-          pnpm --dir "${T3_DIR}" install --frozen-lockfile
+          T0="$(date +%s)"
+          pnpm --dir "${T3_DIR}" install --frozen-lockfile --prefer-offline
+          echo "[timing] T3 pnpm install took $(( $(date +%s) - T0 ))s (cache-hit=${{ steps.restore-pnpm.outputs.cache-hit }})"
 
       - name: Build, optionally sign, and verify Windows NSIS package
         shell: bash
@@ -374,12 +484,15 @@ jobs:
         run: |
           OUT_DIR="${RUNNER_TEMP}/release-windows"
           STAGE_DIR="${RUNNER_TEMP}/stage-windows"
+          T0="$(date +%s)"
           node harness/t3-integration/packaging/build-desktop-release.mjs \
             --t3-dir "${T3_DIR}" \
             --target win32-x64 \
             --version "${{ steps.meta.outputs.version }}" \
             --output-dir "${OUT_DIR}" \
             --stage-dir "${STAGE_DIR}"
+          echo "[timing] build-desktop-release.mjs (Windows) took $(( $(date +%s) - T0 ))s"
+          if [[ -d "${OUT_DIR}" ]]; then ls -lh "${OUT_DIR}"; fi
 
           # Explicit post-package smoke check
           node harness/t3-integration/packaging/verify-desktop-package.mjs \
@@ -387,6 +500,28 @@ jobs:
             --target win32-x64 \
             --version "${{ steps.meta.outputs.version }}" \
             --artifacts-dir "${OUT_DIR}"
+
+      - name: Prune pnpm store before save (default branch only)
+        if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-pnpm.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: pnpm store prune || true
+
+      - name: Save pnpm store cache (default branch only)
+        if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-pnpm.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
+
+      - name: Save npm and Electron binaries cache (default branch only)
+        if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-electron.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/AppData/Local/npm-cache
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
 
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
@@ -428,7 +563,7 @@ jobs:
   build-android:
     name: Build Android APK (arm64-v8a)
     needs: [preflight]
-    if: ${{ !inputs.skip_android && !inputs.mobile_ota }}
+    if: ${{ needs.preflight.outputs.run_android == 'true' || (needs.preflight.outputs.carry_android_from != '' && !inputs.dry_run) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -440,18 +575,34 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Carry forward verified Rubato.apk + Rubato.json when mobile is unchanged
+        if: ${{ needs.preflight.outputs.carry_android_from != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PREV_TAG="${{ needs.preflight.outputs.carry_android_from }}"
+          DEST="$HOME/.rubato/t3-mobile-build"
+          mkdir -p "${DEST}"
+          gh release download "${PREV_TAG}" --dir "${DEST}" --pattern "Rubato.apk" --pattern "Rubato.json" --clobber
+          node harness/t3-integration/packaging/resolve-release-plan.mjs --verify-android-pair "${DEST}"
+
       - name: Setup pnpm
+        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
         uses: pnpm/action-setup@v4
         with:
           version: '12.14.0'
 
       - name: Get pnpm store directory
         id: pnpm-cache
+        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
         shell: bash
         run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache pnpm store
-        uses: actions/cache@v4
+      - name: Restore pnpm store cache (read-only on tags)
+        id: restore-pnpm
+        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
+        uses: actions/cache/restore@v4
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
@@ -459,24 +610,44 @@ jobs:
             ${{ runner.os }}-pnpm-
 
       - name: Setup JDK 17
+        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Cache Android Gradle caches
-        uses: actions/cache@v4
+      - name: Setup ccache for Android NDK C/C++ builds
+        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
+        shell: bash
+        run: |
+          command -v ccache >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ccache)
+          mkdir -p "$HOME/.cache/ccache"
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+          echo "CCACHE_NOHASHDIR=true" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=${RUNNER_TEMP}/t3-mobile" >> "$GITHUB_ENV"
+          ccache -z || true
+
+      - name: Restore Android Gradle and NDK ccache caches
+        id: restore-gradle
+        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
             ~/.android/build-cache
-          key: android-gradle-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/build-android.sh', 'harness/t3-integration/mobile/deps-lock.json') }}
+            ~/.cache/ccache
+          key: android-gradle-ccache-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/build-android.sh', 'harness/t3-integration/mobile/rubato-android.gradle', 'harness/t3-integration/mobile/deps-lock.json') }}
           restore-keys: |
+            android-gradle-ccache-${{ needs.preflight.outputs.t3_pin }}-
             android-gradle-${{ needs.preflight.outputs.t3_pin }}-
+            android-gradle-ccache-
             android-gradle-
 
-      - name: Install Android SDK components
+      - name: Install missing Android SDK components
+        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
         shell: bash
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -485,11 +656,25 @@ jobs:
           echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
-          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
-          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --channel=3 "platforms;android-37" "build-tools;37.0.0" || true
+          MISSING=()
+          [[ -d "${SDK_ROOT}/platform-tools" ]] || MISSING+=("platform-tools")
+          [[ -d "${SDK_ROOT}/platforms/android-36" ]] || MISSING+=("platforms;android-36")
+          [[ -d "${SDK_ROOT}/build-tools/36.0.0" ]] || MISSING+=("build-tools;36.0.0")
+          [[ -d "${SDK_ROOT}/ndk/27.1.12297006" ]] || MISSING+=("ndk;27.1.12297006")
+          [[ -d "${SDK_ROOT}/cmake/3.22.1" ]] || MISSING+=("cmake;3.22.1")
+          if [[ "${#MISSING[@]}" -gt 0 ]]; then
+            "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" "${MISSING[@]}"
+          fi
+          CANARY_MISSING=()
+          [[ -d "${SDK_ROOT}/platforms/android-37" ]] || CANARY_MISSING+=("platforms;android-37")
+          [[ -d "${SDK_ROOT}/build-tools/37.0.0" ]] || CANARY_MISSING+=("build-tools;37.0.0")
+          if [[ "${#CANARY_MISSING[@]}" -gt 0 ]]; then
+            "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --channel=3 "${CANARY_MISSING[@]}" || true
+          fi
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
 
       - name: Restore Android signing keystore
+        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -509,6 +694,7 @@ jobs:
           echo "RUBATO_ANDROID_SIGNING=${SIGN_DIR}" >> "$GITHUB_ENV"
 
       - name: Checkout pinned T3 source for mobile worktree
+        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
         shell: bash
         run: |
           T3_PIN="$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')"
@@ -520,13 +706,46 @@ jobs:
           echo "RUBATO_T3_MOBILE=${RUNNER_TEMP}/t3-mobile" >> "$GITHUB_ENV"
 
       - name: Build signed Rubato Android APK
+        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
         shell: bash
         env:
           RUBATO_ANDROID_ABIS: arm64-v8a
+          RUBATO_GRADLE_BUILD_CACHE: '1'
+          RUBATO_GRADLE_PROFILE: '1'
+          RUBATO_ANDROID_CCACHE: '1'
         run: |
           bash harness/t3-integration/mobile/build-android.sh --apk
           test -f "$HOME/.rubato/t3-mobile-build/Rubato.apk"
           test -f "$HOME/.rubato/t3-mobile-build/Rubato.json"
+
+      - name: Upload Gradle profile report and build diagnostics
+        if: ${{ always() && needs.preflight.outputs.carry_android_from == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-profile-android
+          path: |
+            ~/.rubato/t3-mobile-build/gradle-profile/**
+            ~/.rubato/t3-mobile-build/android.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Save Android Gradle and ccache (default branch only)
+        if: ${{ needs.preflight.outputs.carry_android_from == '' && github.ref == 'refs/heads/rubato/base' && steps.restore-gradle.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.android/build-cache
+            ~/.cache/ccache
+          key: android-gradle-ccache-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/build-android.sh', 'harness/t3-integration/mobile/rubato-android.gradle', 'harness/t3-integration/mobile/deps-lock.json') }}
+
+      - name: Save Linux pnpm store cache (default branch only)
+        if: ${{ needs.preflight.outputs.carry_android_from == '' && github.ref == 'refs/heads/rubato/base' && steps.restore-pnpm.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
 
       - name: Upload Android APK and metadata
         uses: actions/upload-artifact@v4
@@ -567,7 +786,7 @@ jobs:
   build-ios:
     name: Build iOS (TestFlight)
     needs: [preflight]
-    if: ${{ !inputs.skip_ios && !inputs.mobile_ota }}
+    if: ${{ needs.preflight.outputs.run_ios == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -589,22 +808,38 @@ jobs:
         shell: bash
         run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache pnpm store
-        uses: actions/cache@v4
+      # Always restore-only here so build-ios never races build-macos on macOS-pnpm-<t3_pin>.
+      - name: Restore pnpm store cache (restore-only; avoids macOS/iOS cache contention)
+        uses: actions/cache/restore@v4
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
           restore-keys: |
             ${{ runner.os }}-pnpm-
 
-      - name: Cache CocoaPods downloads
-        uses: actions/cache@v4
+      - name: Restore CocoaPods and React Native prebuilt caches
+        id: restore-pods
+        uses: actions/cache/restore@v4
         with:
-          path: ~/Library/Caches/CocoaPods
-          key: ios-cocoapods-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/Library/Caches/ReactNative
+          key: ios-cocoapods-rn-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
           restore-keys: |
+            ios-cocoapods-rn-${{ needs.preflight.outputs.t3_pin }}-
             ios-cocoapods-${{ needs.preflight.outputs.t3_pin }}-
+            ios-cocoapods-rn-
             ios-cocoapods-
+
+      - name: Restore Xcode compilation cache (LLVM CAS)
+        id: restore-xcode-cas
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Library/Caches/RubatoXcodeCAS
+          key: xcode-cas-${{ runner.os }}-xcode27-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+          restore-keys: |
+            xcode-cas-${{ runner.os }}-xcode27-${{ needs.preflight.outputs.t3_pin }}-
+            xcode-cas-${{ runner.os }}-xcode27-
 
       - name: Check signing secrets and prepare temporary keychain
         shell: bash
@@ -656,8 +891,10 @@ jobs:
         env:
           DRY_RUN: ${{ inputs.dry_run }}
           CP_CACHE_DIR: ${{ runner.os == 'macOS' && '~/Library/Caches/CocoaPods' || '' }}
+          RUBATO_XCODE_CACHE: '1'
         run: |
           export CP_CACHE_DIR="${HOME}/Library/Caches/CocoaPods"
+          export RUBATO_XCODE_CAS_PATH="${HOME}/Library/Caches/RubatoXcodeCAS"
           corepack enable || true
           if [[ "${DRY_RUN:-}" == "true" ]]; then
             bash harness/t3-integration/mobile/build-ios.sh --archive
@@ -665,10 +902,26 @@ jobs:
             bash harness/t3-integration/mobile/build-ios.sh --testflight
           fi
 
+      - name: Save CocoaPods and React Native caches (default branch only)
+        if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-pods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/Library/Caches/ReactNative
+          key: ios-cocoapods-rn-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+
+      - name: Save Xcode compilation cache (default branch only)
+        if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-xcode-cas.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/Library/Caches/RubatoXcodeCAS
+          key: xcode-cas-${{ runner.os }}-xcode27-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+
   publish-mobile-ota:
     name: Publish Mobile OTA (iOS & Android JS update)
     needs: [preflight]
-    if: ${{ inputs.mobile_ota && !inputs.dry_run }}
+    if: ${{ needs.preflight.outputs.run_mobile_ota == 'true' && !inputs.dry_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -690,8 +943,8 @@ jobs:
         shell: bash
         run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache pnpm store
-        uses: actions/cache@v4
+      - name: Restore pnpm store cache (restore-only)
+        uses: actions/cache/restore@v4
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
@@ -718,12 +971,12 @@ jobs:
             echo "::error::mobile_ota requires the EXPO_TOKEN secret to be configured in GitHub Actions." >&2
             exit 1
           fi
-          bash harness/t3-integration/mobile/update-mobile.sh --platform all "Release ${{ inputs.version || github.ref_name }}"
+          bash harness/t3-integration/mobile/update-mobile.sh --platform all "Release ${{ needs.preflight.outputs.tag }}"
 
   publish-release:
     name: Publish GitHub Release
     needs: [build-macos, build-windows, build-android]
-    if: ${{ !inputs.dry_run && !failure() && !cancelled() && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') && (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') }}
+    if: ${{ !inputs.dry_run && !failure() && !cancelled() && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') && (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') && (needs.build-macos.result == 'success' || needs.build-windows.result == 'success' || needs.build-android.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Rubato
@@ -733,6 +986,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: release-assets
+          pattern: release-*
           merge-multiple: true
 
       - name: Create or update GitHub Release
@@ -747,7 +1001,6 @@ jobs:
           else
             TAG="v$(node -p 'require("./package.json").version')"
           fi
-
           ls -la release-assets
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release-assets/* --clobber

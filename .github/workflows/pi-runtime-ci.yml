@@ -52,6 +52,16 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: '1.4.0'
+      - name: Restore npm and bun caches across shards
+        id: dep-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.bun/install/cache
+          key: stock-pi-deps-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package.json', 'bun.lock') }}
+          restore-keys: |
+            stock-pi-deps-${{ runner.os }}-
       - name: Dependency-free migration regressions and delegation contracts
         if: matrix.shard == 1
         run: |
@@ -60,15 +70,23 @@ jobs:
       - name: ffmpeg for the media tools
         # read re-encodes video and audio with ffmpeg before Gemini sees it (media-tools), and its
         # tests run the real encoder.
-        run: command -v ffmpeg >/dev/null || brew install ffmpeg
+        run: command -v ffmpeg >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg
       - name: Install the isolated stock dependency tree
         run: |
-          npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts
+          npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --prefer-offline
           # The terminal backpressure tests start harness/pi-server's host.
-          npm --prefix harness/pi-server install --ignore-scripts --workspaces=false
+          npm --prefix harness/pi-server install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
           # The session-rules test runs the user-memory CLI with bun, which imports the
           # @rubato/* workspace packages.
           bun install --frozen-lockfile --ignore-scripts
+      - name: Save npm and bun caches from shard 1 only
+        if: ${{ matrix.shard == 1 && github.ref == 'refs/heads/rubato/base' && steps.dep-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.bun/install/cache
+          key: stock-pi-deps-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package.json', 'bun.lock') }}
       - name: Compose role prompts and skills into the standard install location
         run: |
           bash harness/prompts/build.sh

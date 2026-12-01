@@ -1,0 +1,275 @@
+name: Warm Release Dependency Caches (rubato/base)
+
+# GitHub Actions tag runs (v*.*.*) cannot share caches created on previous tags; they can only
+# restore caches saved on the default branch (rubato/base). This workflow runs on rubato/base
+# ONLY when upstream T3 pin or dependency lockfiles change (or manually via workflow_dispatch),
+# keeping pruned pnpm, npm/Electron, and CocoaPods/ReactNative caches warm for fast tag releases.
+on:
+  push:
+    branches: [rubato/base]
+    paths:
+      - 'harness/t3-integration/upstream.json'
+      - 'harness/t3-integration/packaging/electron-builder.rubato.mjs'
+      - 'harness/t3-integration/mobile/deps-edits.mjs'
+      - 'harness/t3-integration/mobile/deps-lock.json'
+      - 'harness/pi-server/package*.json'
+      - 'harness/pi-runtime/package*.json'
+      - 'harness/companion/call-agent/package*.json'
+  workflow_dispatch:
+    inputs:
+      warm_ios_pods:
+        description: 'Also warm CocoaPods + ReactNative prebuilt cache on macOS'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cache-warm-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  T3_UPSTREAM_REPO: https://github.com/pingdotgg/t3code.git
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+
+jobs:
+  warm-macos:
+    name: Warm macOS (pnpm, Electron & CocoaPods/RN)
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.14.0'
+
+      - id: meta
+        shell: bash
+        run: |
+          echo "t3_pin=$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')" >> "$GITHUB_OUTPUT"
+          echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore pnpm store
+        id: cache-pnpm
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.meta.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ steps.meta.outputs.t3_pin }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-
+
+      - name: Restore npm and Electron caches
+        id: cache-electron
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.npm
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-electron-
+
+      - name: Restore CocoaPods and React Native caches
+        id: cache-pods
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.warm_ios_pods }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/Library/Caches/ReactNative
+          key: ios-cocoapods-rn-${{ steps.meta.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+          restore-keys: |
+            ios-cocoapods-rn-${{ steps.meta.outputs.t3_pin }}-
+            ios-cocoapods-
+
+      - name: Warm T3 pnpm, runtime npm, and CocoaPods/RN caches
+        if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' || steps.cache-electron.outputs.cache-hit != 'true' || steps.cache-pods.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          T3_DIR="${RUNNER_TEMP}/t3-warm"
+          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
+          git -C "${T3_DIR}" fetch --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
+          git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
+          node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
+
+          if [[ "${{ steps.cache-pnpm.outputs.cache-hit }}" != "true" || "${{ steps.cache-pods.outputs.cache-hit }}" != "true" ]]; then
+            pnpm --dir "${T3_DIR}" install --frozen-lockfile --prefer-offline
+            pnpm store prune || true
+          fi
+
+          if [[ "${{ steps.cache-electron.outputs.cache-hit }}" != "true" ]]; then
+            npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
+            npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
+            npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-offline
+          fi
+
+          if [[ "${{ steps.cache-pods.outputs.cache-hit }}" != "true" && "${{ github.event_name != 'workflow_dispatch' || inputs.warm_ios_pods }}" == "true" ]]; then
+            export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 EXPO_NO_GIT_STATUS=1 APP_VARIANT=production LANG=en_US.UTF-8
+            export CP_CACHE_DIR="${HOME}/Library/Caches/CocoaPods"
+            mkdir -p "${CP_CACHE_DIR}" "${HOME}/Library/Caches/ReactNative"
+            (
+              cd "${T3_DIR}/apps/mobile"
+              source "$GITHUB_WORKSPACE/harness/t3-integration/mobile/generate-icon.sh"
+              place_mobile_icons "$GITHUB_WORKSPACE/harness/t3-integration"
+              pnpm run generate >/dev/null
+              EXPO_UPDATES_FINGERPRINT_OVERRIDE="warm" pnpm exec expo prebuild --clean --platform ios --no-install >/dev/null
+              cd ios && CP_CACHE_DIR="${CP_CACHE_DIR}" pod install
+            )
+          fi
+
+      - name: Save pruned macOS pnpm store
+        if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.meta.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ steps.meta.outputs.t3_pin }}
+
+      - name: Save macOS npm and Electron caches
+        if: ${{ steps.cache-electron.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.npm
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+
+      - name: Save CocoaPods and React Native caches
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.warm_ios_pods) && steps.cache-pods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/Library/Caches/ReactNative
+          key: ios-cocoapods-rn-${{ steps.meta.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+
+  warm-windows:
+    name: Warm Windows (pnpm & Electron)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.14.0'
+
+      - id: meta
+        shell: bash
+        run: |
+          echo "t3_pin=$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')" >> "$GITHUB_OUTPUT"
+          echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore pnpm store
+        id: cache-pnpm
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.meta.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ steps.meta.outputs.t3_pin }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-
+
+      - name: Restore npm and Electron caches
+        id: cache-electron
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/AppData/Local/npm-cache
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-electron-
+
+      - name: Warm Windows pnpm and npm caches
+        if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' || steps.cache-electron.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          T3_DIR="${RUNNER_TEMP}/t3-warm"
+          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
+          git -C "${T3_DIR}" fetch --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
+          git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
+          node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
+          pnpm --dir "${T3_DIR}" install --frozen-lockfile --prefer-offline
+          pnpm store prune || true
+          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
+          npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
+          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-offline
+
+      - name: Save pruned Windows pnpm store
+        if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.meta.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ steps.meta.outputs.t3_pin }}
+
+      - name: Save Windows npm and Electron caches
+        if: ${{ steps.cache-electron.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/AppData/Local/npm-cache
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+
+  warm-linux:
+    name: Warm Linux (pnpm for Android/OTA)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.14.0'
+
+      - id: meta
+        shell: bash
+        run: |
+          echo "t3_pin=$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')" >> "$GITHUB_OUTPUT"
+          echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore pnpm store
+        id: cache-pnpm
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.meta.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ steps.meta.outputs.t3_pin }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-
+
+      - name: Warm Linux pnpm store
+        if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          T3_DIR="${RUNNER_TEMP}/t3-warm"
+          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
+          git -C "${T3_DIR}" fetch --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
+          git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
+          node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
+          pnpm --dir "${T3_DIR}" install --frozen-lockfile --prefer-offline
+          pnpm store prune || true
+
+      - name: Save pruned Linux pnpm store
+        if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.meta.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ steps.meta.outputs.t3_pin }}
