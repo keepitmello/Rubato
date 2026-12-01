@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createTaskSkillLoader } from "./task-skill-loader"
 import {
   createCompletionNotifier,
   type PersistedTaskEvent,
@@ -106,5 +110,26 @@ describe("Rubato runtime task component fallback completion", () => {
     const details = pi.sent[0]?.message.details as readonly { requested_model?: { display?: string }; resolved_model?: { display?: string } }[] | undefined
     expect(details?.[0]?.requested_model?.display).toBe("vendor-a/primary-model")
     expect(details?.[0]?.resolved_model?.display).toBe("vendor-b/fallback-model")
+  })
+
+  test("#given custom env with RUBATO_PI_CODING_AGENT_DIR #when createTaskSkillLoader runs #then it resolves skills from that agent dir instead of process.env", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "rubato-task-skill-env-"))
+    try {
+      const customAgentDir = join(scratch, "custom-agent")
+      const skillDir = join(customAgentDir, "skills", "env-test-skill")
+      mkdirSync(skillDir, { recursive: true })
+      writeFileSync(
+        join(skillDir, "SKILL.md"),
+        "---\nname: env-test-skill\ndescription: skill from custom env\n---\n\nbody\n",
+      )
+      const loadSkills = createTaskSkillLoader({
+        homeDir: join(scratch, "empty-home"),
+        env: { RUBATO_PI_CODING_AGENT_DIR: customAgentDir },
+      })
+      const loaded = loadSkills(["env-test-skill"], scratch)
+      expect(loaded.skills?.map((skill) => skill.name)).toEqual(["env-test-skill"])
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
   })
 })

@@ -28,7 +28,10 @@ function lazyTaskComponent(options: RubatoExtensionOptions): RubatoComponent {
     async register(pi, ctx) {
       const taskModule = await import("#rubato-task-runtime");
       const taskOptions = options.createTaskOptions?.(taskModule);
-      await taskModule.createTaskComponent(taskOptions).register(pi, ctx);
+      await taskModule.createTaskComponent({
+        ...(options.env === undefined ? {} : { env: options.env }),
+        ...taskOptions,
+      }).register(pi, ctx);
     },
   };
 }

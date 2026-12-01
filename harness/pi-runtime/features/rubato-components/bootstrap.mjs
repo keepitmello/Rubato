@@ -78,7 +78,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
     // Stock ExtensionAPI does not expose Senpi's registration-time pi.cwd.
     // Bind task storage to this session, never the hosting process directory.
     resolveCwd: () => cwd,
-    runnerFactories: createStockTaskRunnerFactories({ agentDir, modelRuntime, createTaskRunnerFactories }),
+    runnerFactories: createStockTaskRunnerFactories({ agentDir, modelRuntime, createTaskRunnerFactories, env }),
   }) }), { sourcePath: join(here, "extensions/rubato.js"), registrationCwd: cwd });
   if (externalBridge) {
     // External MCP bridges (e.g. official AGY) own their own model loop, compaction, titles,
@@ -250,7 +250,7 @@ export function createRubatoChildExtensionFactories({ cwd, agentDir, settingsMan
   const servers = createMcpProducerRegistry({ registrationCwd: cwd });
   const toolSearch = new ToolSearchService();
   const components = ["ast-grep", ...(sharesParentTools ? [] : ["lsp"]), ...(member ? ["task"] : [])];
-  const componentFactory = servers.wrapFactory(createRubatoChildComponentExtension({ resolveCwd: () => cwd, components,
+  const componentFactory = servers.wrapFactory(createRubatoChildComponentExtension({ resolveCwd: () => cwd, env, components,
     ...(createTaskOptions === undefined ? {} : { createTaskOptions }) }), { sourcePath: join(here, "extensions/rubato.js"), registrationCwd: cwd });
   const extensionFactories = [
     { name: "rubato-gpt-apply-patch", factory: registerApplyPatchExtension },
@@ -274,13 +274,13 @@ export function createRubatoChildExtensionFactories({ cwd, agentDir, settingsMan
  * ModelRuntime and gets the same child extensions in-process.
  */
 export function createStockTaskRunnerFactories({ agentDir, modelRuntime, createTaskRunnerFactories, env = process.env }) {
-  const rpcSpawnRuntime = createPiRpcSpawnRuntime({ rpcEntry: resolveStockRpcEntry({ root: runtimeRoot }) });
+  const rpcSpawnRuntime = createPiRpcSpawnRuntime({ rpcEntry: resolveStockRpcEntry({ root: runtimeRoot }), parentEnv: env });
   const stockChildProfile = resolvePiChildProviderProfile({ root: runtimeRoot, agentDir, includeContextNotes: true,
     includeGuards: true, includeRolePrompt: true });
   // An in-process child runs in this process, so it would read this process's role (a member's
   // owner/verifier). Whoever spawns it, a task child is an agent.
   const childEnv = { ...env, RUBATO_PI_ROLE: "agent" };
-  return createTaskRunnerFactories({ rpcSpawnRuntime, stockChildProfile, stockModelRuntime: modelRuntime,
+  return createTaskRunnerFactories({ rpcSpawnRuntime, stockChildProfile, stockModelRuntime: modelRuntime, env,
     createInProcessSession: async (options) => {
       // The factory list is per child. An unset tier must not pass serviceTier, or every
       // in-process child would load the extension the parent profile deliberately omits.

@@ -49,6 +49,8 @@ export interface TaskComponentOptions {
   readonly loadConfig?: typeof loadSenpiRubatoConfig
   readonly loadSkills?: SkillLoader
   readonly resolveCwd?: () => string
+  /** This session's own environment; defaults to process.env when omitted. */
+  readonly env?: NodeJS.ProcessEnv
   /** Explicit child runner factories (stock Pi adapter); omitted for legacy Senpi defaults. */
   readonly runnerFactories?: TaskRunnerFactories
 }
@@ -58,11 +60,11 @@ export function createTaskComponent(options: TaskComponentOptions = {}): RubatoC
   return {
     name: "task",
     register(pi: SenpiExtensionAPI, ctx: ComponentContext): void {
-      const memberProcess = isTeamMemberProcess()
+      const memberProcess = isTeamMemberProcess(options.env)
 
       // Unconditional Rubato process hygiene (T16): fires on session_start before any
       // flag/capability gate can skip the rest of the component.
-      wireSessionStartProcessSweep(pi, ctx)
+      wireSessionStartProcessSweep(pi, ctx, options.env === undefined ? undefined : { env: options.env })
 
       registerTaskFlags(pi)
       if (pi.getFlag(TASK_ENABLED_FLAG) === false) {
@@ -84,8 +86,8 @@ export function createTaskComponent(options: TaskComponentOptions = {}): RubatoC
       })
 
       const cwd = options.resolveCwd?.() ?? sessionCwd(pi)
-      const loaded = loadConfig({ cwd })
-      const loadSkills = options.loadSkills ?? createTaskSkillLoader()
+      const loaded = loadConfig({ cwd, ...(options.env === undefined ? {} : { env: options.env }) })
+      const loadSkills = options.loadSkills ?? createTaskSkillLoader(options.env === undefined ? undefined : { env: options.env })
 
       const engine = composeTaskEngine({
         pi,

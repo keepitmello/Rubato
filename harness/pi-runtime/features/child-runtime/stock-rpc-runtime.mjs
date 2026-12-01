@@ -117,7 +117,7 @@ export async function loadPiChildInProcessFactories({
       // parent session in the same process keeps its own compaction/notes gates.
       factories.push({
         name: "context-notes",
-        factory: createContextNotesExtension({ agentDir, settingsManager, propagateEnv }),
+        factory: createContextNotesExtension({ agentDir, settingsManager, env, propagateEnv }),
       })
     } else if (isChildGuardExtensionPath(entry)) {
       const { createStockChildGuardExtension } = await import(pathToFileURL(entry).href)
