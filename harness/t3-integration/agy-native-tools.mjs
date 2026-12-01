@@ -10,6 +10,8 @@ import { ORDINARY_SESSION_LINK_METHODS } from '../pi-server/src/session-link.mjs
 import { validExternalOrigin } from '../pi-server/src/external-follow.mjs';
 import { clearCompanionEnv } from '../companion/registry.mjs';
 import { stockPiSupportEnv } from '../rubato-pi/src/launch.mjs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { RESEARCH_COMPLETION } from '../pi-runtime/features/media-tools/src/research/jobs.mjs';
 import {
   createSessionMcpTools,
   listDirectSessionMcpTools,
@@ -49,13 +51,14 @@ function inferNoticeOutcome(message) {
     return 'completed';
   }
   if (customType === 'team-member-liveness') return 'failed';
-  if (customType === 'rubato.research.completion' && message?.details && message.details.ok === false) return 'failed';
+  if (customType === RESEARCH_COMPLETION && message?.details?.stopped) return 'stopped';
+  if (customType === RESEARCH_COMPLETION && message?.details?.ok === false) return 'failed';
   return 'completed';
 }
 
 function inferNoticeSummary(customType, outcome) {
   if (customType === 'rubato.task.completion') return `Background agent ${outcome}`;
-  if (customType === 'rubato.research.completion') return `Background research ${outcome}`;
+  if (customType === RESEARCH_COMPLETION) return `Background research ${outcome}`;
   if (customType === 'senpi-terminal:notification') return 'Background terminal finished';
   if (customType === 'senpi-codemode:detached-eval') return 'Background eval finished';
   if (typeof customType === 'string' && /team/i.test(customType)) return 'Team update';
@@ -80,11 +83,40 @@ export function formatAgyBackgroundNotice(message, origin, { id = `agy-bg:${rand
  * Route background tool wake messages from the model-less in-memory bridge session into the
  * active AGY app thread instead of trying to run an in-memory model turn.
  */
-export function installAgyBackgroundNotifier({ session, getOrigin, notify, onError = () => {} }) {
+export function installAgyBackgroundNotifier({ session, getOrigin, notify, onUnrouted, signal, onError = () => {} }) {
   const originalSendCustomMessage = typeof session.sendCustomMessage === 'function'
     ? session.sendCustomMessage.bind(session)
     : null;
   session.sendCustomMessage = async (message, options) => {
+    if (options?.triggerTurn === true && message?.customType === RESEARCH_COMPLETION) {
+      // final.json already holds the result. A failed delivery must not become an
+      // "announced" transcript entry: reopening the bridge will recover it.
+      const id = `agy-research:${message.details?.id ?? randomUUID()}`;
+      let origin;
+      while (!signal?.aborted) {
+        try {
+          origin ??= await getOrigin();
+          if (origin) {
+            const notice = formatAgyBackgroundNotice(message, origin, { id });
+            if (!notice) throw new Error('Invalid research completion notice');
+            await notify(notice); // The engine acknowledges its durable notification queue.
+          } else if (onUnrouted) {
+            await onUnrouted(message);
+          } else {
+            throw new Error('No destination for the research completion');
+          }
+          session.sessionManager?.appendCustomMessageEntry?.(
+            message.customType, message.content ?? [], message.display ?? false, message.details,
+          );
+          return;
+        } catch (error) {
+          onError(error);
+          try { await sleep(5_000, undefined, { signal }); }
+          catch { return; } // Shutdown leaves the disk result unannounced for recovery.
+        }
+      }
+      return;
+    }
     if (options?.triggerTurn === true) {
       try {
         session.sessionManager?.appendCustomMessageEntry?.(
@@ -374,6 +406,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     if (errors.length) throw new Error(`Rubato tools did not load: ${errors.map(error => error.error ?? error.message).join('; ')}`);
     installAgyBackgroundNotifier({
       session,
+      signal: active.signal,
       getOrigin: getBackgroundOrigin,
       notify: async notice => {
         await link.run(client => client.externalLeadNotify(workspace, notice));

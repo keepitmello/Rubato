@@ -16,6 +16,7 @@ import {
 	resolveDefaultComputerUseModel,
 } from "./computer-use-config.mjs";
 import { normalizeThinkingLevel, parsePiJsonOutput, resolvePiCliPath } from "./ego-browser-run.mjs";
+import { saveWorkerResult, watchWorkerStop, workerFiles, workerProgress, workerProcessCleanup } from "./worker-control.mjs";
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 
@@ -103,9 +104,15 @@ async function main() {
 	const thinking = normalizeThinkingLevel(opts.effort, DEFAULT_COMPUTER_USE_THINKING);
 	const session = (opts.session || "cua-1").trim() || "cua-1";
 	const workerEnv = buildWorkerEnv();
+	const dir = opts.promptFile ? dirname(resolve(opts.promptFile)) : null;
+	const finish = (result) => {
+		if (dir && existsSync(dir)) saveWorkerResult(dir, result);
+		process.stdout.write(`${JSON.stringify(result)}\n`);
+		process.exit(result.ok ? 0 : 1);
+	};
 	const model = (opts.model || "").trim() || resolveDefaultComputerUseModel(workerEnv, tier) || "";
 	const fail = (error, extra = {}) => {
-		process.stdout.write(`${JSON.stringify({
+		finish({
 			ok: false,
 			backend: "cua",
 			tier,
@@ -114,8 +121,7 @@ async function main() {
 			effortSetting: thinking,
 			error,
 			...extra,
-		})}\n`);
-		process.exit(1);
+		});
 	};
 
 	if (process.platform !== "darwin") {
@@ -140,6 +146,11 @@ async function main() {
 		fail("Could not locate @earendil-works/pi-coding-agent CLI to run the computer-use worker.");
 		return;
 	}
+	if (existsSync(workerFiles(dir).stop)) {
+		fail("Computer-use worker stopped before starting.", { stopped: true });
+		return;
+	}
+	const progress = workerProgress(dir);
 
 	const args = [
 		piCli,
@@ -170,17 +181,16 @@ async function main() {
 	let stdout = "";
 	let stderr = "";
 	let timedOut = false;
+	let stopped = false;
 	let killTimer = null;
 
-	child.stdout.on("data", (chunk) => { stdout += chunk.toString("utf8"); });
+	child.stdout.on("data", (chunk) => { stdout += chunk.toString("utf8"); progress(chunk); });
 	child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8"); });
 
-	const cleanup = (signal = "SIGTERM") => {
-		if (!child.pid) return;
-		try { process.kill(-child.pid, signal); } catch { /* group already gone */ }
-		try { child.kill(signal); } catch { /* ignore */ }
-	};
+	const cleanup = workerProcessCleanup(child);
 	const onSignal = () => {
+		if (stopped) return;
+		stopped = true;
 		cleanup("SIGTERM");
 		if (killTimer) clearTimeout(killTimer);
 		killTimer = setTimeout(() => cleanup("SIGKILL"), 3_000);
@@ -188,6 +198,7 @@ async function main() {
 	};
 	process.once("SIGTERM", onSignal);
 	process.once("SIGINT", onSignal);
+	const unwatch = watchWorkerStop(dir, onSignal);
 
 	const timer = setTimeout(() => {
 		timedOut = true;
@@ -197,12 +208,15 @@ async function main() {
 
 	child.once("error", (error) => {
 		clearTimeout(timer);
+		unwatch();
 		fail(`Failed to start computer-use worker: ${error.message}`);
 	});
 
 	child.once("close", (code, signal) => {
 		clearTimeout(timer);
+		unwatch();
 		if (killTimer) clearTimeout(killTimer);
+		if (stopped) cleanup("SIGKILL");
 		if (stderr.trim()) {
 			process.stderr.write(stderr);
 		}
@@ -210,9 +224,13 @@ async function main() {
 			fail(`computer-use worker timed out after ${Math.round(opts.timeoutMs / 1000)}s.`);
 			return;
 		}
+		if (stopped) {
+			fail("Computer-use worker stopped.", { stopped: true });
+			return;
+		}
 		const parsed = parsePiJsonOutput(stdout);
-		if (code === 0 && parsed.answer) {
-			process.stdout.write(`${JSON.stringify({
+		if (code === 0 && parsed.answer && !parsed.error) {
+			finish({
 				ok: true,
 				backend: "cua",
 				tier,
@@ -222,8 +240,7 @@ async function main() {
 				effortSetting: thinking,
 				turns: parsed.turns,
 				usage: parsed.usage,
-			})}\n`);
-			process.exit(0);
+			});
 			return;
 		}
 		const reason = parsed.error

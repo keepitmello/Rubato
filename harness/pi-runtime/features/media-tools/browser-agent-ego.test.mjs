@@ -69,7 +69,7 @@ test("ego-browser-run helpers normalize effort and parse pi JSON stream", () => 
 			type: "agent_end",
 			messages: [
 				{ role: "user", content: [{ type: "text", text: "hi" }] },
-				{ role: "assistant", content: [{ type: "text", text: "Final extracted answer" }] },
+				{ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Final extracted answer" }] },
 			],
 		}),
 	].join("\n");

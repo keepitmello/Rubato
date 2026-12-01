@@ -1,7 +1,7 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { Type } from "typebox";
 import { defineTool } from "../host-sdk.mjs";
-import { BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, RESEARCH_COMPLETION, researchJobs } from "./jobs.mjs";
+import { BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, RESEARCH_COMPLETION, WORKER_STOP, researchJobs } from "./jobs.mjs";
 import { registerDeviceTools } from "./device.mjs";
 
 const string = (description) => Type.String({ minLength: 1, maxLength: 2_048, description });
@@ -166,7 +166,8 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 				return {
 					content: [{ type: "text", text: job.existing
 						? `${label} (${job.id}) was already queued in this conversation. Rubato did not send it again.`
-						: `${label} started (${job.id}). Rubato will bring the result back to this conversation when it finishes. Do not poll it or resend this request; a different question can run alongside it.` }],
+						: `${label} started (${job.id}). Rubato will bring the result back to this conversation when it finishes. Do not poll it or resend this request; a different question can run alongside it.`
+							+ (job.progress ? `\nProgress: ${job.progress}\nRead this file if you need to inspect actions. To stop before taking over the UI, call ${WORKER_STOP} with this id. This is a one-shot worker, not a resumable session.` : "") }],
 					details: { ...job, status: "running" },
 				};
 			} catch (error) {
@@ -174,6 +175,19 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 			}
 		},
 	});
+	pi.registerTool(defineTool({
+		name: WORKER_STOP, label: "Stop Worker", exposure: "search",
+		description: "Stop a browser_agent (ego) or computer_use job from this conversation and wait for its process to exit before taking over the UI. No pause or resume: follow-up work starts a new worker with the previous result and necessary context.",
+		parameters: Type.Object({ id: string("Job id returned by browser_agent or computer_use.") }, { additionalProperties: false }),
+		async execute(_toolCallId, params, signal) {
+			try {
+				const result = await jobs.stop(params.id, signal);
+				return { content: [{ type: "text", text: `Worker ${result.id}: ${result.status}. The worker is no longer controlling the UI.\nProgress: ${result.progress}` }], details: result };
+			} catch (error) {
+				return { content: [{ type: "text", text: error.message }], isError: true };
+			}
+		},
+	}));
 	pi.registerTool(tool(BROWSER_AGENT, "Browser Agent",
 		"Run a web research or browser automation task asynchronously on the configured browser backend (Aside or built-in ego lite worker). Use it for fresh multi-site research, interactive pages, or signed-in workflows; do not use it for simple static URL fetches (use webfetch) or native macOS apps (use computer_use). Give the full task, scope, allowed actions, and evidence to return. Choose 'tier' (fast, standard, deep, visual) to match task difficulty instead of guessing raw model IDs. Independent tasks run in parallel.",
 		webParameters));
