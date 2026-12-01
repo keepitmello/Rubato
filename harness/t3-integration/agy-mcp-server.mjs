@@ -14,7 +14,11 @@ import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFi
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
+import { readBrowserAgentSettings } from "../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
+import { EGO_BROWSER_RUNNER } from "../pi-runtime/features/media-tools/src/research/jobs.mjs";
+import { notifyBrowserMirror } from "./src/device-client.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -312,13 +316,61 @@ async function runWebfetch(args, deps) {
 async function runBrowserAgent(args, deps) {
   const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
   if (!prompt) return toolResult("browser_agent: prompt is required", true);
+  const readSettings = deps.readBrowserAgentSettings ?? readBrowserAgentSettings;
+  const settings = readSettings({ env: deps.env });
+  const backend = settings.effectiveBackend === "ego" ? "ego" : "aside";
+  const notifyMirror = deps.notifyBrowserMirror ?? notifyBrowserMirror;
+  const opt = (name, value) => (typeof value === "string" && value.trim() ? [`--${name}=${value.trim()}`] : []);
+  const mirrorId = randomUUID();
+
+  if (backend === "ego") {
+    const runDir = await mkdtemp(path.join(await usableTmpDir(deps.env), "rubato-agy-ego-"));
+    const promptFile = path.join(runDir, "prompt.md");
+    await writeFile(promptFile, prompt, { mode: 0o600 });
+    void notifyMirror("session-start", { id: mirrorId, backend: "ego", prompt });
+    let status = "failed";
+    let errorMessage;
+    try {
+      const model = (typeof args.model === "string" && args.model.trim()) ? args.model.trim() : settings.egoModel;
+      const effort = (typeof args.effort === "string" && args.effort.trim()) ? args.effort.trim() : settings.egoThinking;
+      const cliArgs = [
+        EGO_BROWSER_RUNNER,
+        "--prompt-file",
+        promptFile,
+        ...opt("model", model),
+        ...opt("effort", effort),
+      ];
+      const { stdout, stderr } = await deps.execFile(process.execPath, cliArgs, {
+        cwd: deps.cwd(),
+        env: deps.env,
+        timeout: 46 * 60_000,
+        maxBuffer: MAX_OUTPUT_BYTES,
+        encoding: "utf8",
+      });
+      let parsed;
+      try { parsed = JSON.parse(stdout.trim()); } catch { parsed = null; }
+      if (parsed && typeof parsed === "object" && parsed.ok === true && typeof parsed.answer === "string" && parsed.answer.trim()) {
+        status = "completed";
+        return toolResult(truncate(parsed.answer));
+      }
+      errorMessage = parsed?.error || stderr.trim() || "ego browser worker did not return a final answer.";
+      return toolResult(truncate(`browser_agent (ego) failed: ${errorMessage}`), true);
+    } catch (error) {
+      errorMessage = error.message;
+      const output = [error.stdout?.trim?.(), error.stderr?.trim?.()].filter(Boolean).join("\n");
+      return toolResult(truncate([`browser_agent (ego) failed: ${error.message}`, output].filter(Boolean).join("\n")), true);
+    } finally {
+      void notifyMirror("session-stop", { id: mirrorId, status, error: errorMessage });
+      await rm(runDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
   if (typeof args.model === "string" && BLOCKED_ASIDE_MODELS.has(args.model)) {
     return toolResult("browser_agent: that model is not available on the configured Aside account.", true);
   }
   const aside = await deps.findExecutable("aside", deps.env);
   if (!aside) return toolResult("browser_agent: `aside` CLI was not found on PATH or ~/.local/bin.", true);
 
-  const opt = (name, value) => (typeof value === "string" && value.trim() ? [`--${name}=${value.trim()}`] : []);
   const cliArgs = [
     "exec",
     "--json",
@@ -331,6 +383,10 @@ async function runBrowserAgent(args, deps) {
     "--",
     prompt,
   ];
+  void notifyMirror("session-start", { id: mirrorId, backend: "aside", prompt });
+  let status = "failed";
+  let asideSessionId;
+  let errorMessage;
   try {
     const { stdout, stderr } = await deps.execFile(aside, cliArgs, {
       cwd: deps.cwd(),
@@ -343,14 +399,22 @@ async function runBrowserAgent(args, deps) {
     try { parsed = JSON.parse(stdout.trim()); } catch { parsed = null; }
     if (parsed && typeof parsed === "object") {
       const answer = typeof parsed.answer === "string" ? parsed.answer : typeof parsed.result === "string" ? parsed.result : "";
-      const session = typeof parsed.sessionId === "string" ? `Aside session: ${parsed.sessionId}\n\n` : "";
-      if (answer) return toolResult(truncate(`${session}${answer}`));
+      if (typeof parsed.sessionId === "string") asideSessionId = parsed.sessionId;
+      const session = asideSessionId ? `Aside session: ${asideSessionId}\n\n` : "";
+      if (answer) {
+        status = "completed";
+        return toolResult(truncate(`${session}${answer}`));
+      }
     }
+    status = "completed";
     const combined = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
     return toolResult(truncate(combined || "browser_agent completed with empty output."));
   } catch (error) {
+    errorMessage = error.message;
     const output = [error.stdout?.trim?.(), error.stderr?.trim?.()].filter(Boolean).join("\n");
     return toolResult(truncate([`browser_agent failed: ${error.message}`, output].filter(Boolean).join("\n")), true);
+  } finally {
+    void notifyMirror("session-stop", { id: mirrorId, status, asideSessionId, error: errorMessage });
   }
 }
 

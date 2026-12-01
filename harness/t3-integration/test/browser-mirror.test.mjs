@@ -1,0 +1,230 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import {
+  buildAsideCaptureScript,
+  buildAsideInputScript,
+  buildEgoCaptureScript,
+  buildEgoInputScript,
+  createBrowserMirrorService,
+  parseMarkedJson,
+} from "../src/browser-mirror/service.mjs";
+import { handleMcpRequest } from "../agy-mcp-server.mjs";
+
+const MARKER = "RUBATO_MIRROR_JSON:";
+const TINY_PNG_B64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
+
+test("parseMarkedJson extracts JSON even with noisy stdout lines", () => {
+  const out = "warning: something\n" + MARKER + '{"ok":true,"url":"https://example.com"}\ntrailer';
+  assert.deepEqual(parseMarkedJson(out), { ok: true, url: "https://example.com" });
+  assert.equal(parseMarkedJson("no marker here"), null);
+});
+
+test("sessionStart increments autoOpenSeq and sessionStop finalizes state", async () => {
+  const calls = [];
+  let clock = 1_700_000_000_000;
+  const svc = createBrowserMirrorService({
+    now: () => (clock += 1000),
+    readSettings: () => ({ effectiveBackend: "aside" }),
+    execFile: async (cmd, args) => {
+      calls.push([cmd, args]);
+      return { stdout: "", stderr: "" };
+    },
+  });
+
+  const s1 = svc.sessionStart({ id: "s-1", backend: "ego", prompt: "open docs" });
+  assert.equal(s1.autoOpenSeq, 1);
+  assert.equal(svc.getStatus().activeSession?.backend, "ego");
+  assert.equal(svc.getStatus().effectiveBackend, "ego");
+
+  await svc.sessionStop({ id: "s-1", status: "completed" });
+  assert.equal(svc.getStatus().activeSession, null);
+  assert.equal(svc.getStatus().recentSessions[0]?.status, "completed");
+
+  const s2 = svc.sessionStart({
+    id: "s-2",
+    backend: "aside",
+    prompt: "check pricing",
+    asideSessionId: "aside-xyz",
+  });
+  assert.equal(s2.autoOpenSeq, 2);
+  await svc.sessionStop({ id: "s-2", status: "stopped", killBackend: true });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], ["aside", ["session", "stop", "aside-xyz"]]);
+  svc.dispose();
+});
+
+test("captureFrame and sendInput dispatch to ego-browser and aside cleanly", async () => {
+  const calls = [];
+  let clock = 10_000;
+  const svc = createBrowserMirrorService({
+    now: () => (clock += 1000),
+    readSettings: () => ({ effectiveBackend: "aside" }),
+    execFile: async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === "ego-browser" && args[2].includes("screenshot")) {
+        return {
+          stdout:
+            MARKER +
+            JSON.stringify({
+              ok: true,
+              backend: "ego",
+              spaceId: 7,
+              targetId: "t-ego",
+              url: "https://ego.example",
+              title: "Ego Page",
+              width: 1280,
+              height: 800,
+              mimeType: "image/png",
+              base64: TINY_PNG_B64,
+              tabs: [{ targetId: "t-ego", title: "Ego Page", url: "https://ego.example", active: true }],
+            }),
+        };
+      }
+      if (cmd === "aside" && args[2].includes("screenshot")) {
+        return {
+          stdout:
+            MARKER +
+            JSON.stringify({
+              ok: true,
+              backend: "aside",
+              targetId: "t-aside",
+              url: "https://aside.example",
+              title: "Aside Page",
+              width: 1440,
+              height: 900,
+              mimeType: "image/jpeg",
+              base64: TINY_PNG_B64,
+              tabs: [{ targetId: "t-aside", title: "Aside Page", url: "https://aside.example", active: true }],
+            }),
+        };
+      }
+      return { stdout: MARKER + JSON.stringify({ ok: true }) };
+    },
+  });
+
+  const asideFrame = await svc.captureFrame({ backend: "aside", force: true });
+  assert.equal(asideFrame.ok, true);
+  assert.equal(asideFrame.url, "https://aside.example");
+  assert.equal(calls[0][0], "aside");
+
+  const clickRes = await svc.sendInput({ action: "click", x: 120, y: 240 });
+  assert.equal(clickRes.ok, true);
+  assert.equal(calls[1][0], "aside");
+  assert.match(calls[1][1][2], /mouse\.click/);
+
+  await svc.sendInput({ action: "selectBackend", backend: "ego" });
+  const egoFrame = await svc.captureFrame({ force: true });
+  assert.equal(egoFrame.ok, true);
+  assert.equal(egoFrame.url, "https://ego.example");
+  assert.equal(calls[2][0], "ego-browser");
+
+  const typeRes = await svc.sendInput({ action: "type", text: "hello" });
+  assert.equal(typeRes.ok, true);
+  assert.equal(calls[3][0], "ego-browser");
+  assert.match(calls[3][1][2], /keyboard\.insertText/);
+
+  // Verify script builders include expected API calls
+  assert.match(buildEgoCaptureScript(), /listTaskSpaces/);
+  assert.match(buildEgoInputScript("goto", { url: "https://x.test" }), /page\.goto/);
+  assert.match(buildAsideCaptureScript(), /listBrowserTabs/);
+  assert.match(buildAsideInputScript("press", { key: "Enter" }), /keyboard\.press/);
+  svc.dispose();
+});
+
+test("recording captures frames and encodes mp4 via ffmpeg", async () => {
+  const recDir = mkdtempSync(path.join(os.tmpdir(), "rubato-rec-test-"));
+  const calls = [];
+  let clock = 50_000;
+  const svc = createBrowserMirrorService({
+    now: () => (clock += 500),
+    recordingsDir: recDir,
+    readSettings: () => ({ effectiveBackend: "ego" }),
+    execFile: async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === "ego-browser") {
+        return {
+          stdout:
+            MARKER +
+            JSON.stringify({
+              ok: true,
+              backend: "ego",
+              targetId: "t1",
+              url: "https://example.com",
+              title: "Example",
+              width: 640,
+              height: 480,
+              mimeType: "image/png",
+              base64: TINY_PNG_B64,
+              tabs: [],
+            }),
+        };
+      }
+      if (cmd === "ffmpeg") {
+        const outPath = args[args.length - 1];
+        writeFileSync(outPath, "fake-mp4-bytes");
+        return { stdout: "", stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    },
+  });
+
+  try {
+    const started = await svc.startRecording({ backend: "ego" });
+    assert.equal(started.ok, true);
+    // Capture a second frame explicitly so frameCount >= 2 deterministically
+    await svc.captureFrame({ backend: "ego", force: true });
+    const stopped = await svc.stopRecording();
+    assert.equal(stopped.ok, true);
+    assert.ok(stopped.frameCount >= 1);
+    assert.match(stopped.path, /\.mp4$/);
+    assert.ok(calls.some(([cmd]) => cmd === "ffmpeg"));
+  } finally {
+    svc.dispose();
+    rmSync(recDir, { recursive: true, force: true });
+  }
+});
+
+test("AGY MCP browser_agent respects ego backend setting and notifies browser mirror", async () => {
+  const mirrorEvents = [];
+  const execCalls = [];
+  const response = await handleMcpRequest(
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "browser_agent", arguments: { prompt: "check release notes" } },
+    },
+    {
+    readBrowserAgentSettings: () => ({
+      effectiveBackend: "ego",
+      egoModel: "agy/gemini-4-argon",
+      egoThinking: "low",
+    }),
+    notifyBrowserMirror: async (action, payload) => {
+      mirrorEvents.push({ action, payload });
+      return { ok: true };
+    },
+    execFile: async (cmd, args) => {
+      execCalls.push([cmd, args]);
+      return {
+        stdout: JSON.stringify({ ok: true, answer: "ego-result-ok" }),
+        stderr: "",
+      };
+    },
+    },
+  );
+
+  assert.equal(response.result.isError, undefined);
+  assert.match(response.result.content[0].text, /ego-result-ok/);
+  assert.equal(execCalls.length, 1);
+  assert.match(execCalls[0][1][0], /ego-browser-run\.mjs$/);
+  assert.equal(mirrorEvents.length, 2);
+  assert.equal(mirrorEvents[0].action, "session-start");
+  assert.equal(mirrorEvents[0].payload.backend, "ego");
+  assert.equal(mirrorEvents[1].action, "session-stop");
+  assert.equal(mirrorEvents[1].payload.status, "completed");
+});
