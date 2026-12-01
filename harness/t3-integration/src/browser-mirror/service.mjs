@@ -51,17 +51,38 @@ function withLocalBinEnv(baseEnv = process.env) {
 export function buildEgoCaptureScript({ targetId = null, spaceId = null } = {}) {
   const optsJson = JSON.stringify({ targetId, spaceId });
   return `
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+await (async () => {
 const opts = ${optsJson};
 const spaces = await listTaskSpaces();
 if (!Array.isArray(spaces) || spaces.length === 0) {
   console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, error: "No active Ego Browser task space yet." }));
 } else {
-  const chosen = (opts.spaceId != null ? spaces.find((s) => s.id === opts.spaceId) : null) || spaces[spaces.length - 1];
-  const task = await taskSpace(chosen.id);
-  const rawTabs = await task.tabs();
+  const agentSpaces = spaces.filter((s) => s.ownership === "agent");
+  const candidates = opts.spaceId != null
+    ? spaces.filter((s) => s.id === opts.spaceId)
+    : [...agentSpaces].reverse();
+  let chosen = null;
+  let task = null;
+  let rawTabs = [];
+  for (const s of candidates) {
+    try {
+      const t = await taskSpace(s.id);
+      const tabsRes = await t.tabs();
+      chosen = s;
+      task = t;
+      rawTabs = Array.isArray(tabsRes) ? tabsRes : [];
+      break;
+    } catch {
+      // Ended or unassigned space; try next candidate.
+    }
+  }
+  if (!chosen || !task) {
+    console.log("RUBATO_MIRROR_JSON:" + JSON.stringify({ ok: false, empty: true, tabs: [], error: "실행 중인 Ego 작업 공간이 없어. 브라우저 에이전트가 시작되면 자동으로 화면이 표시돼." }));
+    return;
+  }
   const tabs = rawTabs.map((t) => ({
     targetId: String(t.targetId ?? t.label ?? ""),
     title: String(t.title ?? ""),
@@ -74,19 +95,19 @@ if (!Array.isArray(spaces) || spaces.length === 0) {
   if (!tab) {
     console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, spaceId: chosen.id, tabs: [], error: "No open tab in Ego Browser." }));
   } else {
-    const page = tab.page || (await task.pages())[0] || (await task.adopt(tab.page));
+    const targetPage = tab.page || (await task.pages())[0] || (await task.adopt(tab.page));
     const tmp = path.join(os.tmpdir(), "rubato-ego-frame-" + process.pid + "-" + Date.now() + ".png");
     try {
-      const shotPath = await page.screenshot({ path: tmp });
+      const shotPath = await targetPage.screenshot({ path: tmp });
       const buf = fs.readFileSync(typeof shotPath === "string" ? shotPath : tmp);
       let url = String(tab.url ?? "");
       let title = String(tab.title ?? "");
       let width = 1280;
       let height = 800;
-      try { url = await page.url(); } catch {}
-      try { title = await page.title(); } catch {}
+      try { url = await targetPage.url(); } catch {}
+      try { title = await targetPage.title(); } catch {}
       try {
-        const dims = await page.evaluate(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 800 }));
+        const dims = await targetPage.evaluate(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 800 }));
         if (dims && dims.w > 0 && dims.h > 0) { width = dims.w; height = dims.h; }
       } catch {}
       console.log(${JSON.stringify(MARKER)} + JSON.stringify({
@@ -107,6 +128,7 @@ if (!Array.isArray(spaces) || spaces.length === 0) {
     }
   }
 }
+})();
 `.trim();
 }
 
@@ -118,7 +140,8 @@ const spaces = await listTaskSpaces();
 if (!Array.isArray(spaces) || spaces.length === 0) {
   console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, error: "No active Ego Browser task space." }));
 } else {
-  const chosen = (opts.spaceId != null ? spaces.find((s) => s.id === opts.spaceId) : null) || spaces[spaces.length - 1];
+  const agentSpaces = spaces.filter((s) => s.ownership === "agent");
+  const chosen = (opts.spaceId != null ? spaces.find((s) => s.id === opts.spaceId) : null) || agentSpaces[agentSpaces.length - 1] || spaces[spaces.length - 1];
   const task = await taskSpace(chosen.id);
   const rawTabs = await task.tabs();
   const tab = (opts.targetId ? rawTabs.find((t) => String(t.targetId ?? t.label ?? "") === opts.targetId) : null)
@@ -127,37 +150,37 @@ if (!Array.isArray(spaces) || spaces.length === 0) {
   if (!tab) {
     console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, error: "No open tab in Ego Browser." }));
   } else {
-    const page = tab.page || (await task.pages())[0] || (await task.adopt(tab.page));
+    const targetPage = tab.page || (await task.pages())[0] || (await task.adopt(tab.page));
     const p = opts.payload || {};
     switch (opts.action) {
       case "click":
-        await page.mouse.click(Number(p.x) || 0, Number(p.y) || 0);
+        await targetPage.mouse.click(Number(p.x) || 0, Number(p.y) || 0);
         break;
       case "dblclick":
-        await page.mouse.click(Number(p.x) || 0, Number(p.y) || 0);
-        await page.mouse.click(Number(p.x) || 0, Number(p.y) || 0);
+        await targetPage.mouse.click(Number(p.x) || 0, Number(p.y) || 0);
+        await targetPage.mouse.click(Number(p.x) || 0, Number(p.y) || 0);
         break;
       case "scroll":
-        await page.mouse.move(Number(p.x) || 100, Number(p.y) || 100);
-        await page.mouse.wheel(Number(p.deltaX) || 0, Number(p.deltaY) || 0);
+        await targetPage.mouse.move(Number(p.x) || 100, Number(p.y) || 100);
+        await targetPage.mouse.wheel(Number(p.deltaX) || 0, Number(p.deltaY) || 0);
         break;
       case "type":
-        if (typeof p.text === "string" && p.text.length > 0) await page.keyboard.insertText(p.text);
+        if (typeof p.text === "string" && p.text.length > 0) await targetPage.keyboard.insertText(p.text);
         break;
       case "press":
-        if (typeof p.key === "string" && p.key.length > 0) await page.keyboard.press(p.key);
+        if (typeof p.key === "string" && p.key.length > 0) await targetPage.keyboard.press(p.key);
         break;
       case "goto":
-        if (typeof p.url === "string" && p.url.trim()) await page.goto(p.url.trim());
+        if (typeof p.url === "string" && p.url.trim()) await targetPage.goto(p.url.trim());
         break;
       case "reload":
-        await page.reload();
+        await targetPage.reload();
         break;
       case "back":
-        await page.evaluate(() => history.back());
+        await targetPage.evaluate(() => history.back());
         break;
       case "forward":
-        await page.evaluate(() => history.forward());
+        await targetPage.evaluate(() => history.forward());
         break;
       default:
         throw new Error("Unsupported action: " + opts.action);
@@ -180,32 +203,58 @@ const tabs = list.map((t) => ({
   url: String(t.url ?? ""),
   active: Boolean(t.active),
 }));
-const preferred = (opts.targetId ? list.find((t) => String(t.targetId ?? t.id ?? "") === opts.targetId) : null)
-  || list.find((t) => t.active && typeof t.url === "string" && /^https?:/i.test(t.url))
-  || list.find((t) => typeof t.url === "string" && /^https?:/i.test(t.url))
-  || list[0];
-if (!preferred) {
+const httpTabs = list.filter((t) => typeof t.url === "string" && /^https?:/i.test(t.url));
+const ordered = opts.targetId
+  ? list.filter((t) => String(t.targetId ?? t.id ?? "") === opts.targetId)
+  : [
+      ...httpTabs.filter((t) => t.active && t.focusedWindow),
+      ...httpTabs.filter((t) => t.active && !t.focusedWindow),
+      ...httpTabs.filter((t) => !t.active).reverse(),
+      ...list.filter((t) => !httpTabs.includes(t)).reverse(),
+    ];
+const seen = new Set();
+const candidates = ordered.filter((t) => {
+  const k = String(t.targetId ?? t.id ?? "");
+  if (!k || seen.has(k)) return false;
+  seen.add(k);
+  return true;
+}).slice(0, 6);
+if (candidates.length === 0) {
   console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, tabs: [], error: "No open tab in Aside Browser." }));
 } else {
-  const tid = String(preferred.targetId ?? preferred.id ?? "");
-  const page = await attachBrowserTab(tid);
-  const buf = await page.screenshot({ type: "jpeg", quality: 72 });
-  const vp = (typeof page.viewportSize === "function" ? page.viewportSize() : null) || { width: 1280, height: 800 };
-  let title = String(preferred.title ?? "");
-  try { title = await page.title(); } catch {}
-  const url = typeof page.url === "function" ? page.url() : String(preferred.url ?? "");
-  console.log(${JSON.stringify(MARKER)} + JSON.stringify({
-    ok: true,
-    backend: "aside",
-    targetId: tid,
-    url,
-    title,
-    width: vp.width || 1280,
-    height: vp.height || 800,
-    mimeType: "image/jpeg",
-    base64: Buffer.from(buf).toString("base64"),
-    tabs,
-  }));
+  const withTimeout = (promise, ms) => Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("attach timeout")), ms)),
+  ]);
+  let captured = null;
+  let lastErr = "No responsive tab in Aside Browser.";
+  for (const cand of candidates) {
+    const tid = String(cand.targetId ?? cand.id ?? "");
+    try {
+      const targetPage = await withTimeout(attachBrowserTab(tid), 2500);
+      const buf = await withTimeout(targetPage.screenshot({ type: "jpeg", quality: 72 }), 4000);
+      const vp = (typeof targetPage.viewportSize === "function" ? targetPage.viewportSize() : null) || { width: 1280, height: 800 };
+      let title = String(cand.title ?? "");
+      try { title = await targetPage.title(); } catch {}
+      const url = typeof targetPage.url === "function" ? targetPage.url() : String(cand.url ?? "");
+      captured = {
+        ok: true,
+        backend: "aside",
+        targetId: tid,
+        url,
+        title,
+        width: vp.width || 1280,
+        height: vp.height || 800,
+        mimeType: "image/jpeg",
+        base64: Buffer.from(buf).toString("base64"),
+        tabs,
+      };
+      break;
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+  console.log(${JSON.stringify(MARKER)} + JSON.stringify(captured || { ok: false, empty: true, tabs, error: lastErr }));
 }
 `.trim();
 }
@@ -216,44 +265,46 @@ export function buildAsideInputScript(action, payload = {}, { targetId = null } 
 const opts = ${optsJson};
 const rawTabs = await listBrowserTabs();
 const list = Array.isArray(rawTabs) ? rawTabs : [];
+const httpTabs = list.filter((t) => typeof t.url === "string" && /^https?:/i.test(t.url));
 const preferred = (opts.targetId ? list.find((t) => String(t.targetId ?? t.id ?? "") === opts.targetId) : null)
-  || list.find((t) => t.active && typeof t.url === "string" && /^https?:/i.test(t.url))
-  || list.find((t) => typeof t.url === "string" && /^https?:/i.test(t.url))
-  || list[0];
+  || httpTabs.find((t) => t.active && t.focusedWindow)
+  || httpTabs.find((t) => t.active)
+  || httpTabs[httpTabs.length - 1]
+  || list[list.length - 1];
 if (!preferred) {
   console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, error: "No open tab in Aside Browser." }));
 } else {
   const tid = String(preferred.targetId ?? preferred.id ?? "");
-  const page = await attachBrowserTab(tid);
+  const targetPage = await attachBrowserTab(tid);
   const p = opts.payload || {};
   switch (opts.action) {
     case "click":
-      await page.mouse.click(Number(p.x) || 0, Number(p.y) || 0, { button: p.button === "right" ? "right" : "left" });
+      await targetPage.mouse.click(Number(p.x) || 0, Number(p.y) || 0, { button: p.button === "right" ? "right" : "left" });
       break;
     case "dblclick":
-      await page.mouse.dblclick(Number(p.x) || 0, Number(p.y) || 0);
+      await targetPage.mouse.dblclick(Number(p.x) || 0, Number(p.y) || 0);
       break;
     case "scroll":
-      await page.mouse.move(Number(p.x) || 100, Number(p.y) || 100);
-      await page.mouse.wheel(Number(p.deltaX) || 0, Number(p.deltaY) || 0);
+      await targetPage.mouse.move(Number(p.x) || 100, Number(p.y) || 100);
+      await targetPage.mouse.wheel(Number(p.deltaX) || 0, Number(p.deltaY) || 0);
       break;
     case "type":
-      if (typeof p.text === "string" && p.text.length > 0) await page.keyboard.insertText(p.text);
+      if (typeof p.text === "string" && p.text.length > 0) await targetPage.keyboard.insertText(p.text);
       break;
     case "press":
-      if (typeof p.key === "string" && p.key.length > 0) await page.keyboard.press(p.key);
+      if (typeof p.key === "string" && p.key.length > 0) await targetPage.keyboard.press(p.key);
       break;
     case "goto":
-      if (typeof p.url === "string" && p.url.trim()) await page.goto(p.url.trim());
+      if (typeof p.url === "string" && p.url.trim()) await targetPage.goto(p.url.trim());
       break;
     case "reload":
-      await page.reload();
+      await targetPage.reload();
       break;
     case "back":
-      await page.goBack();
+      await targetPage.goBack();
       break;
     case "forward":
-      await page.goForward();
+      await targetPage.goForward();
       break;
     default:
       throw new Error("Unsupported action: " + opts.action);
@@ -439,7 +490,7 @@ export function createBrowserMirrorService({
         timeout: CAPTURE_TIMEOUT_MS,
         maxBuffer: 24 * 1024 * 1024,
       });
-      stdout = res.stdout ?? "";
+      stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
     } else {
       const script = buildAsideCaptureScript({ targetId: selectedTargetId });
       const res = await execFile("aside", ["repl", "--", script], {
@@ -447,7 +498,7 @@ export function createBrowserMirrorService({
         timeout: CAPTURE_TIMEOUT_MS,
         maxBuffer: 24 * 1024 * 1024,
       });
-      stdout = res.stdout ?? "";
+      stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
     }
     const parsed = parseMarkedJson(stdout);
     if (!parsed) {
@@ -574,14 +625,14 @@ export function createBrowserMirrorService({
           env: runEnv,
           timeout: INPUT_TIMEOUT_MS,
         });
-        stdout = res.stdout ?? "";
+        stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
       } else {
         const script = buildAsideInputScript(action, input, { targetId: selectedTargetId });
         const res = await execFile("aside", ["repl", "--", script], {
           env: runEnv,
           timeout: INPUT_TIMEOUT_MS,
         });
-        stdout = res.stdout ?? "";
+        stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
       }
       latestFrame = null;
       const parsed = parseMarkedJson(stdout);
