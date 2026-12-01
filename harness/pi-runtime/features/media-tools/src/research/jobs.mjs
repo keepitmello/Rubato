@@ -15,6 +15,7 @@ import {
 	readBrowserAgentSettings,
 	resolveEgoModelForTier,
 	resolveEgoThinkingForTier,
+	resolveWorkerNode,
 } from "./browser-agent-config.mjs";
 let cachedNotifyBrowserMirror;
 async function notifyBrowserMirror(...args) {
@@ -112,8 +113,10 @@ export async function prepareResearch(name, params, cwd, run) {
 			const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
 			const model = explicitModel || resolveEgoModelForTier(browserSettings, tier) || undefined;
 			const effort = resolveEgoThinkingForTier(browserSettings, tier, params.effort);
+			const workerNode = resolveWorkerNode();
 			return {
-				command: process.execPath,
+				command: workerNode.command,
+				stripElectronNode: workerNode.stripElectronNode,
 				args: [
 					EGO_BROWSER_RUNNER,
 					"--prompt-file", promptFile,
@@ -151,8 +154,10 @@ export async function prepareResearch(name, params, cwd, run) {
 		const model = explicitModel || resolveComputerUseModelForTier(cuaSettings, tier) || undefined;
 		const effort = resolveComputerUseThinkingForTier(cuaSettings, tier, params.effort);
 		const session = `cua-${basename(run).replace(/[^\w-]/g, "").slice(0, 12) || randomUUID().slice(0, 8)}`;
+		const workerNode = resolveWorkerNode();
 		return {
-			command: process.execPath,
+			command: workerNode.command,
+			stripElectronNode: workerNode.stripElectronNode,
 			args: [
 				CUA_WORKER_RUNNER,
 				"--prompt-file", promptFile,
@@ -170,8 +175,10 @@ export async function prepareResearch(name, params, cwd, run) {
 		const promptFile = join(run, "prompt.md");
 		writeFileSync(promptFile, prompt, { mode: 0o600 });
 		const workspace = params.workspace ? resolve(cwd, params.workspace) : "";
+		const workerNode = resolveWorkerNode();
 		return {
-			command: process.execPath,
+			command: workerNode.command,
+			stripElectronNode: workerNode.stripElectronNode,
 			args: [
 				GEMINI_TASK_RUNNER,
 				"--prompt-file", promptFile,
@@ -202,13 +209,18 @@ export async function prepareResearch(name, params, cwd, run) {
 
 // The child retains its output files when the Pi process exits. A reopened
 // conversation can wait for that PID or recover from the original engine receipt.
-function launch(command, args, cwd, stdout, stderr, done) {
+function launch(command, args, cwd, stdout, stderr, done, options = {}) {
 	const out = openSync(stdout, "w", 0o600);
 	try {
 		const err = openSync(stderr, "w", 0o600);
 		try {
 			const env = { ...process.env };
 			delete env.OUTPOST_FORCE;
+			if (options?.stripElectronNode) {
+				delete env.ELECTRON_RUN_AS_NODE;
+			} else if (command === process.execPath && process.versions?.electron) {
+				env.ELECTRON_RUN_AS_NODE = "1";
+			}
 			const child = spawn(command, args, {
 				cwd, env, detached: process.platform !== "win32", stdio: ["ignore", out, err],
 			});
@@ -345,7 +357,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 	const stderr = (job) => at(job, `${job.phase}.stderr`);
 	const exit = (job) => at(job, `${job.phase}.exit.json`);
 
-	function spawnPhase(job, phase, command, args) {
+	function spawnPhase(job, phase, command, args, options) {
 		job.phase = phase;
 		job.pid = null;
 		job.started = now();
@@ -355,7 +367,9 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			if (!existsSync(exitPath)) save(exitPath, value);
 			tick();
 		};
-		job.pid = start(command, args, job.cwd, stdout(job), stderr(job), done);
+		job.pid = options
+			? start(command, args, job.cwd, stdout(job), stderr(job), done, options)
+			: start(command, args, job.cwd, stdout(job), stderr(job), done);
 		save(at(job, "job.json"), job);
 	}
 
@@ -566,7 +580,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				throw error;
 			}
 			const job = { id, name, dir, cwd, ...request.recovery };
-			spawnPhase(job, "send", request.command, request.args);
+			spawnPhase(job, "send", request.command, request.args, request.stripElectronNode ? { stripElectronNode: true } : undefined);
 			if (name === BROWSER_AGENT && notifyMirror) {
 				void notifyMirror("session-start", {
 					id,
@@ -601,7 +615,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					fail(signal.reason);
 				}, { once: true });
 			});
-			spawnPhase(job, "send", request.command, request.args);
+			spawnPhase(job, "send", request.command, request.args, request.stripElectronNode ? { stripElectronNode: true } : undefined);
 			if (name === BROWSER_AGENT && notifyMirror) {
 				void notifyMirror("session-start", {
 					id,
