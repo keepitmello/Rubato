@@ -23,6 +23,7 @@ import { toastManager } from "../ui/toast";
 import { RubatoBrowserAgentSettingsSection } from "./RubatoBrowserAgentSettings";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { SettingsPageContainer } from "./settingsLayout";
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 type StepKey = "browser" | "computerUse" | "memory" | "segno";
 
@@ -152,8 +153,25 @@ export function RubatoOnboardingPage() {
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [stepErrors, setStepErrors] = useState<Partial<Record<StepKey, string>>>({});
   const [helperModel, setHelperModel] = useState<string>("");
+  const scopedSettings = useScopedSettings();
+  const updateScopedSettings = useUpdateScopedSettings();
 
   const activeHelperModel = helperModel || helperModels[0]?.slug || "";
+  const currentDefaultSlug = scopedSettings.defaultModelSelection?.model ?? "";
+  const defaultMatchesConnected = Boolean(
+    currentDefaultSlug && helperModels.some((item) => item.slug === currentDefaultSlug),
+  );
+  const activeDefaultModel = defaultMatchesConnected ? currentDefaultSlug : (helperModels[0]?.slug ?? "");
+  const activeDefaultModelName =
+    helperModels.find((item) => item.slug === activeDefaultModel)?.name ?? activeDefaultModel;
+
+  // Auto-align default thread model to a connected provider when the current seed is unconnected.
+  useEffect(() => {
+    if (!status?.steps.models.done || defaultMatchesConnected || !helperModels[0]?.slug) return;
+    updateScopedSettings({
+      defaultModelSelection: { instanceId: "rubato", model: helperModels[0].slug },
+    });
+  }, [status?.steps.models.done, defaultMatchesConnected, helperModels, updateScopedSettings]);
   const activeHelperModelName =
     helperModels.find((m) => m.slug === activeHelperModel)?.name ?? activeHelperModel;
 
@@ -337,19 +355,54 @@ export function RubatoOnboardingPage() {
         {/* 1. Models */}
         <StepCard
           index={1}
-          title="모델 연결"
+          title="모델 연결 & 기본 모델"
           summary={
             models.done
-              ? `${models.connectedCount}개 프로바이더 연결됨 (${models.connectedProviders.join(", ")})`
+              ? `${models.connectedCount}개 프로바이더 연결됨 (${models.connectedProviders.join(", ")}) — 아래에서 기본 모델을 바로 바꿀 수 있어.`
               : "Claude, Codex, Gemini, xAI 등 보유한 구독을 연결해. 먼저 앱을 둘러보고 나중에 로그인해도 돼."
           }
           done={models.done}
           action={
             <Button size="sm" variant={models.done ? "outline" : "default"} onClick={() => void navigate({ to: "/settings/providers" })}>
-              {models.done ? "모델 관리" : "로그인하기"}
+              {models.done ? "계정 관리" : "로그인하기"}
             </Button>
           }
-        />
+        >
+          {models.done && helperModels.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">기본 모델</span>
+              <Select
+                value={activeDefaultModel}
+                onValueChange={(next) => {
+                  if (typeof next === "string" && next) {
+                    updateScopedSettings({
+                      defaultModelSelection: { instanceId: "rubato", model: next },
+                    });
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" className="h-8 w-56 text-xs">
+                  <SelectValue>
+                    <span className="flex items-center gap-1.5 truncate">
+                      <ModelIcon slug={activeDefaultModel} />
+                      <span className="truncate">{activeDefaultModelName}</span>
+                    </span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {helperModels.map((item) => (
+                    <SelectItem key={item.slug} value={item.slug}>
+                      <span className="flex items-center gap-2">
+                        <ModelIcon slug={item.slug} />
+                        <span>{item.name}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          ) : null}
+        </StepCard>
 
         {/* 2. Browser agent */}
         <StepCard
