@@ -25,6 +25,8 @@ export const localAgyOverlays = [
   'apps/server/src/preview/RubatoPortScannerFilter.test.ts',
   'apps/web/src/components/chat/rubatoToolPresentation.ts',
   'apps/web/src/components/chat/rubatoToolPresentation.test.ts',
+  'apps/mobile/src/lib/rubatoToolPresentation.ts',
+  'apps/mobile/src/lib/rubatoToolPresentation.test.ts',
 ];
 
 export const localAgyEdits = {
@@ -70,6 +72,23 @@ export const localAgyEdits = {
     [
       '    case "dynamic_tool": {\n      const classified = classifyToolActivity({\n        itemType: "dynamic_tool_call",\n        data: { toolName: item.toolName ?? undefined, input: item.input },\n      });\n      const [readPath] = collectToolFilePaths({ input: item.input });\n      return {\n        ...common,\n        label:\n          title ??\n          (classified === "read"\n            ? formatReadToolLabel(readPath ?? "", 0, resolve)\n            : classified === "search"\n              ? (formatSearchToolLabel({ input: item.input }, resolve) ??\n                item.toolName ??\n                resolve(msg("Tool call", { $context: "noun" })))\n              : (item.toolName ?? resolve(msg("Tool call", { $context: "noun" })))),\n        toolTitle:\n          title ?? item.toolName ?? resolve(msg("Tool", { $context: "noun, a tool title" })),\n        toolData: { input: item.input, output: item.output },\n      };\n    }\n',
       '    case "dynamic_tool": {\n      const rubatoLabel = formatRubatoDynamicToolLabel(item, resolve);\n      const classified = classifyToolActivity({\n        itemType: "dynamic_tool_call",\n        data: { toolName: item.toolName ?? undefined, input: item.input },\n      });\n      const [readPath] = collectToolFilePaths({ input: item.input });\n      return {\n        ...common,\n        label:\n          rubatoLabel ??\n          title ??\n          (classified === "read"\n            ? formatReadToolLabel(readPath ?? "", 0, resolve)\n            : classified === "search"\n              ? (formatSearchToolLabel({ input: item.input }, resolve) ??\n                item.toolName ??\n                resolve(msg("Tool call", { $context: "noun" })))\n              : (item.toolName ?? resolve(msg("Tool call", { $context: "noun" })))),\n        toolTitle:\n          rubatoLabel ??\n          title ??\n          item.toolName ??\n          resolve(msg("Tool", { $context: "noun, a tool title" })),\n        toolData: { input: item.input, output: item.output },\n      };\n    }\n',
+      'replace',
+    ],
+  ],
+  'apps/mobile/src/lib/threadActivity.ts': [
+    [
+      '  formatSearchToolLabel,\n} from "@t3tools/shared/toolActivityCopy";\n',
+      '  formatSearchToolLabel,\n} from "@t3tools/shared/toolActivityCopy";\nimport { formatRubatoMobileDynamicToolLabel, rubatoMobileToolIconName } from "./rubatoToolPresentation";\n',
+      'replace',
+    ],
+    [
+      '  if (item.type === "dynamic_tool") {\n    const classified = classifyToolActivity({',
+      '  if (item.type === "dynamic_tool") {\n    const rubatoIcon = rubatoMobileToolIconName(item.toolName) ?? rubatoMobileToolIconName(item.title);\n    if (rubatoIcon) return rubatoIcon;\n    const classified = classifyToolActivity({',
+      'replace',
+    ],
+    [
+      '  const title =\n    (item.type === "dynamic_tool"\n      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)\n      : undefined) ?? item.title?.trim();\n',
+      '  const rubatoMobileLabel =\n    item.type === "dynamic_tool" ? formatRubatoMobileDynamicToolLabel(item, resolve) : undefined;\n  if (rubatoMobileLabel) return rubatoMobileLabel;\n  const title =\n    (item.type === "dynamic_tool"\n      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)\n      : undefined) ?? item.title?.trim();\n',
       'replace',
     ],
   ],
