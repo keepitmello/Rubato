@@ -18,6 +18,23 @@ export { GENERATED_MARK };
 export const LEAD_AGENT = 'rubato-lead';
 export const LEAD_INSTANCE_ID = 'agy-rubato-lead';
 export const MCP_SERVER_NAME = 'rubato-tools';
+/** The locally installed exploration server (`~/.rubato/local/agy-fast`); only these three tools. */
+export const AGY_FAST_NAME = 'agy_fast';
+const AGY_FAST_TOOLS = 'batch_search,quick_outline,read_slices';
+
+/** agy_fast's stdio command when it is installed under `home`, or undefined. */
+async function localAgyFast(home) {
+  const dir = path.join(home, '.rubato', 'local', 'agy-fast');
+  let command;
+  try {
+    command = (await readFile(path.join(dir, 'node-path'), 'utf8')).trim();
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined;
+    throw error;
+  }
+  if (!path.isAbsolute(command)) return undefined;
+  return { command, args: [path.join(dir, 'mcp-server.mjs'), `--tools=${AGY_FAST_TOOLS}`] };
+}
 const PROMPTS = fileURLToPath(new URL('../prompts/', import.meta.url));
 const SKILLS = fileURLToPath(new URL('../skills/', import.meta.url));
 const MCP_SERVER = fileURLToPath(new URL('./agy-mcp-server.mjs', import.meta.url));
@@ -229,7 +246,9 @@ export async function installLeadSkills(
 
 /**
  * Registers or updates the `rubato-tools` stdio MCP server in `~/.gemini/config/mcp_config.json`.
- * Preserves all other user MCP servers and keeps `disabled: true` if the user disabled it.
+ * Also registers agy_fast while it is installed locally and removes it once it is not.
+ * Servers live here, not in ACP session/open, so a new and a resumed session carry the same tools.
+ * Preserves all other user MCP servers and keeps `disabled: true` if the user disabled one.
  */
 export async function installLeadMcp(
   home,
@@ -272,6 +291,17 @@ export async function installLeadMcp(
     ...(env ? { env } : {}),
     disabled,
   };
+  const fast = await localAgyFast(home);
+  const previousFast = servers[AGY_FAST_NAME];
+  if (fast) {
+    servers[AGY_FAST_NAME] = {
+      ...(previousFast && typeof previousFast === 'object' ? previousFast : {}),
+      ...fast,
+      disabled: Boolean(previousFast && typeof previousFast === 'object' && previousFast.disabled === true),
+    };
+  } else {
+    delete servers[AGY_FAST_NAME];
+  }
   const nextRaw = `${JSON.stringify({ ...config, mcpServers: servers }, null, 2)}\n`;
   if (currentRaw === nextRaw) return 'unchanged';
   await mkdir(path.dirname(configPath), { recursive: true });
