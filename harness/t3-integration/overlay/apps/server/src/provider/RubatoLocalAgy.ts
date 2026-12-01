@@ -55,7 +55,9 @@ export function localAgyApprovalSpawn<T extends {
     args: [bridge, spawn.command, ...spawn.args],
     env: {
       ...spawn.env,
-      ...(plainNode ? {} : { ELECTRON_RUN_AS_NODE: "1" }),
+      // Always keep ELECTRON_RUN_AS_NODE=1 even when the bridge itself runs on plain node,
+      // because packaged mcp_config.json may point rubato-tools at the Electron app binary.
+      ELECTRON_RUN_AS_NODE: "1",
       [AGY_NATIVE_DIR_ENV]: agyNativeDir(),
     },
   };
