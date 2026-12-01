@@ -43,8 +43,27 @@ const packageFile = (packageName, path, relative) => Object.freeze({
 const CONTEXT_BUDGET_SOURCE = "../../../rubato-pi/src/context-budget.mjs";
 
 export const patches = compactionPatches;
+const STATUSLINE_RUNTIME_FILES = Object.freeze([
+  "brand.mjs",
+  "speed-index.mjs",
+  "cursor-grok-fast.mjs",
+  "statusline.mjs",
+]);
+
 export const files = Object.freeze([
   ...RUNTIME_FILES.map(runtimeFile),
+  ...STATUSLINE_RUNTIME_FILES.map((name) => Object.freeze({
+    target: "runtime",
+    version: VERSION,
+    path: `rubato-features/compaction/${name}`,
+    sourcePath: source(`../statusline/${name}`),
+  })),
+  Object.freeze({
+    target: "runtime",
+    version: VERSION,
+    path: "rubato-features/compaction/model-label.mjs",
+    sourcePath: source("../../../../packages/model-core/src/model-label.mjs"),
+  }),
   Object.freeze({ ...runtimeFile("context-budget.mjs"), sourcePath: source(CONTEXT_BUDGET_SOURCE) }),
   packageFile("@earendil-works/pi-ai", "dist/rubato-features/compaction/context-budget.mjs", CONTEXT_BUDGET_SOURCE),
   packageFile("@earendil-works/pi-coding-agent", "dist/rubato-features/compaction/threshold.mjs", "./threshold.mjs"),
