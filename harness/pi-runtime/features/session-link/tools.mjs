@@ -43,6 +43,157 @@ function json(value) {
   return JSON.stringify(value);
 }
 
+function formatClock(at) {
+  if (typeof at !== "number" || !Number.isFinite(at)) return "";
+  const d = new Date(at);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function formatTokens(n) {
+  if (typeof n !== "number" || !Number.isFinite(n)) return "";
+  return n >= 1000 ? `${Math.round(n / 1000)}k tok` : `${n} tok`;
+}
+
+function formatCache(cache) {
+  if (!cache || typeof cache !== "object") return "";
+  if (cache.state === "warm") {
+    const mins = Number.isFinite(cache.minutesLeft) ? ` (${cache.minutesLeft}m)` : "";
+    const warm = Number.isFinite(cache.warmingUntil) ? ", warming" : "";
+    return `cache warm${mins}${warm}`;
+  }
+  if (cache.state === "cold") return "cache cold";
+  return "";
+}
+
+function summarizeToolNames(calls) {
+  if (!Array.isArray(calls) || !calls.length) return "";
+  const runs = [];
+  for (const call of calls) {
+    const name = typeof call === "string" ? call : call?.name;
+    if (!name) continue;
+    const prev = runs.at(-1);
+    if (prev && prev.name === name) prev.count += 1;
+    else runs.push({ name, count: 1 });
+  }
+  return runs.map((r) => (r.count > 1 ? `${r.name} ×${r.count}` : r.name)).join(", ");
+}
+
+function formatSessionList(result) {
+  const rows = Array.isArray(result?.sessions) ? result.sessions : Array.isArray(result) ? result : null;
+  if (!rows) return json(result);
+  if (!rows.length) return "No matching conversations.";
+  return rows.map((s) => {
+    const parts = [
+      s.sessionId,
+      s.title ? `"${s.title}"` : null,
+      s.status || null,
+      s.model || null,
+      s.cwd || null,
+      Number.isFinite(s.messageCount) ? `${s.messageCount} msgs` : null,
+      formatCache(s.cache) || null,
+      formatTokens(s.contextTokens) || null,
+    ].filter(Boolean);
+    return `- ${parts.join(" · ")}`;
+  }).join("\n");
+}
+
+function formatSessionRead(result) {
+  if (!result || typeof result !== "object") return json(result);
+  if (!Array.isArray(result.messages)) {
+    if (result.note && typeof result.note.content === "string") {
+      return [`Note: ${result.note.path ?? "note"}`, "", result.note.content].join("\n");
+    }
+    if (Array.isArray(result.notes)) {
+      const list = result.notes.map((n) => `- ${n.path ?? n.name}${n.bytes ? ` (${n.bytes}B)` : ""}`).join("\n");
+      return list || "No context notes.";
+    }
+    return json(result);
+  }
+  const s = result.session ?? result.agent ?? {};
+  const kind = result.agent ? "Agent" : "Session";
+  const headParts = [
+    `${kind}: ${s.title ? `"${s.title}" ` : ""}(${s.sessionId ?? s.id ?? "?"})`,
+    s.status || null,
+    s.model || null,
+    s.cwd || null,
+    Number.isFinite(s.messageCount) ? `${s.messageCount} msgs` : null,
+    formatCache(s.cache) || null,
+    formatTokens(s.contextTokens) || null,
+    result.around ? `around #${result.around}` : null,
+    result.truncated ? "truncated" : null,
+  ].filter(Boolean);
+
+  // Collapse consecutive empty tool-only assistant steps if any remained (e.g. turn views).
+  const folded = [];
+  for (const m of result.messages) {
+    const isPlainEmptyTool = m.role === "assistant" && !m.text && Array.isArray(m.toolCalls) && m.toolCalls.length > 0
+      && m.toolCalls.every((c) => typeof c === "string") && !m.isFinal;
+    const prev = folded.at(-1);
+    const prevPlainEmptyTool = prev && prev.role === "assistant" && !prev.text && Array.isArray(prev.toolCalls)
+      && prev.toolCalls.length > 0 && prev.toolCalls.every((c) => typeof c === "string") && !prev.isFinal;
+    if (isPlainEmptyTool && prevPlainEmptyTool) {
+      folded[folded.length - 1] = { ...m, toolCalls: [...prev.toolCalls, ...m.toolCalls] };
+    } else {
+      folded.push(m);
+    }
+  }
+
+  const msgBlocks = folded.map((m) => {
+    const clock = formatClock(m.at);
+    const roleLabel = m.role === "tool" && m.name ? `tool:${m.name}` : m.role;
+    const hasStructuredCalls = Array.isArray(m.toolCalls) && m.toolCalls.some((c) => c && typeof c === "object");
+    const toolNames = !hasStructuredCalls ? summarizeToolNames(m.toolCalls) : "";
+    const meta = [
+      roleLabel,
+      m.entryId ? `#${m.entryId}` : null,
+      clock || null,
+      m.isFinal ? "final" : null,
+      m.isError ? "error" : null,
+    ].filter(Boolean).join(" · ");
+    if (!m.text && toolNames) return `[${meta}] (tools: ${toolNames})`;
+    const lines = [`[${meta}]${toolNames ? ` (tools: ${toolNames})` : ""}`];
+    if (hasStructuredCalls) {
+      for (const tc of m.toolCalls) {
+        if (tc && typeof tc === "object") lines.push(`  call ${tc.name}: ${tc.input ?? ""}`);
+      }
+    }
+    if (m.text) lines.push(m.text);
+    return lines.join("\n");
+  });
+
+  const sections = [headParts.join(" · ")];
+  if (msgBlocks.length) sections.push(msgBlocks.join("\n\n"));
+  else sections.push("(no messages)");
+
+  if (Array.isArray(result.subagents) && result.subagents.length) {
+    const lines = result.subagents.map((a) => {
+      const parts = [a.id ?? a.taskId, a.status, a.model, a.title ?? a.label].filter(Boolean);
+      return `- ${parts.join(" · ")}`;
+    });
+    sections.push(`Subagents:\n${lines.join("\n")}`);
+  }
+  if (Array.isArray(result.teams) && result.teams.length) {
+    const lines = result.teams.map((t) => `- ${t.name ?? t.teamId ?? "team"} (${t.status ?? "?"})`);
+    sections.push(`Teams:\n${lines.join("\n")}`);
+  }
+  return sections.join("\n\n");
+}
+
+function formatSessionSearch(result) {
+  const hits = Array.isArray(result?.matches) ? result.matches : Array.isArray(result?.results) ? result.results : null;
+  if (!hits) return json(result);
+  if (!hits.length) return "No matching messages.";
+  return hits.map((group) => {
+    const head = `- ${group.sessionId ?? group.id} · "${group.title ?? ""}"${group.cwd ? ` · ${group.cwd}` : ""}`;
+    const snippets = (group.snippets ?? group.hits ?? group.messages ?? []).map((h) => {
+      const id = h.entryId ? `#${h.entryId} ` : "";
+      const role = h.role ? `[${h.role}] ` : "";
+      return `  ${id}${role}${h.snippet ?? h.text ?? ""}`;
+    });
+    return [head, ...snippets].join("\n");
+  }).join("\n\n");
+}
+
 function ownSessionId(ctx) {
   const id = ctx?.sessionManager?.getSessionId?.();
   if (typeof id !== "string" || id === "") throw new Error("this conversation has no session id yet");
@@ -140,7 +291,7 @@ const COMPANION_SEND_ANSWER = "When you asked for an answer, it arrives in this 
   "end your turn instead of polling with session_read. ";
 // Shown only to a companion, in the descriptions it reads every time it picks a tool. The companion-home
 // extension stops a hand-over until both skills were read this turn; this is what the companion learns before that.
-const DISPATCH_HINT = "Handing over work is stopped until, in the same turn, you have read the dispatching skill (~/.agents/skills/dispatching/SKILL.md) for the brief and the model-guide skill (~/.agents/skills/model-guide/SKILL.md) for the model. " +
+const DISPATCH_HINT = "Handing over work is stopped until, in this context window, you have read the dispatching skill (~/.agents/skills/dispatching/SKILL.md) for the brief and the model-guide skill (~/.agents/skills/model-guide/SKILL.md) for the model. " +
   "In the brief the goal, the evidence that it is done and what must not be touched are binding; your guesses about cause, shape or place go in as leads for the lead to verify, never in the goal's place; " +
   "what you do not know, hand over as \"find out\". ";
 
@@ -174,7 +325,7 @@ function sessionTools(getLink, { companion }) {
           ...(params.query === undefined ? {} : { query: params.query }),
           ...(params.limit === undefined ? {} : { limit: params.limit }),
         }), signal);
-        return { content: [text(`${UNTRUSTED}\n${json(result)}`)], details: result };
+        return { content: [text(`${UNTRUSTED}\n${formatSessionList(result)}`)], details: result };
       },
     }),
     define({
@@ -218,7 +369,7 @@ function sessionTools(getLink, { companion }) {
           ...(params.messages === undefined ? {} : { messages: params.messages }),
           ...(params.maxCharsPerMessage === undefined ? {} : { maxCharsPerMessage: params.maxCharsPerMessage }),
         }), signal);
-        return { content: [text(`${UNTRUSTED}\n${json(result)}`)], details: result };
+        return { content: [text(`${UNTRUSTED}\n${formatSessionRead(result)}`)], details: result };
       },
     }),
     define({
@@ -252,7 +403,7 @@ function sessionTools(getLink, { companion }) {
           ...(params.limit === undefined ? {} : { limit: params.limit }),
           ...(params.sessionId === undefined && typeof self === "string" && self ? { exclude: self } : {}),
         }), signal);
-        return { content: [text(`${UNTRUSTED}\n${json(result)}`)], details: result };
+        return { content: [text(`${UNTRUSTED}\n${formatSessionSearch(result)}`)], details: result };
       },
     }),
     define({
@@ -352,7 +503,7 @@ function sessionTools(getLink, { companion }) {
           : "If you asked for an answer, use session_wait for it.";
         return {
           content: [text(`Sent to "${to.title ?? params.sessionId}" (${to.sessionId ?? params.sessionId}, ${to.status ?? "unknown status"}). ` +
-            `${DELIVERY_TEXT[result.delivery] ?? ""}${finish}${next}\n${json(result)}`)],
+            `${DELIVERY_TEXT[result.delivery] ?? ""}${finish}${next}`)],
           details: result,
         };
       },
@@ -400,7 +551,7 @@ function sessionTools(getLink, { companion }) {
           ? ` It runs on ${result.model ?? "the default model"}${result.thinking ? ` at ${result.thinking} effort` : ""}.` : "";
         const quota = typeof result.quota === "string" && result.quota ? `\nQuota: ${result.quota}` : "";
         return {
-          content: [text(`Created "${result.title}" (${result.sessionId}) in ${result.cwd}; it is ${result.status}.${runs}${quota}\n${json(result)}`)],
+          content: [text(`Created "${result.title}" (${result.sessionId}) in ${result.cwd}; it is ${result.status}.${runs}${quota}`)],
           details: result,
         };
       },
@@ -426,7 +577,7 @@ function sessionTools(getLink, { companion }) {
           ...(params.text === undefined ? {} : { text: params.text, from: self }),
         }), signal);
         return {
-          content: [text(`Forked into "${result.title}" (${result.sessionId}) with ${result.copiedMessages} messages.\n${json(result)}`)],
+          content: [text(`Forked into "${result.title}" (${result.sessionId}) with ${result.copiedMessages} messages.`)],
           details: result,
         };
       },
@@ -464,7 +615,8 @@ function sessionTools(getLink, { companion }) {
         const lead = mode === "off" ? "Cache warming is off in the user's settings, so nothing is warmed."
           : !enabled ? `Warming is off for "${result.title}".`
           : `Warming is on for "${result.title}"${Number.isFinite(until) ? ` until ${new Date(until).toISOString()}` : ""}.`;
-        return { content: [text(`${lead}\n${json(result)}`)], details: result };
+        const cache = formatCache(result.cache);
+        return { content: [text(cache ? `${lead} (${cache})` : lead)], details: result };
       },
     }),
     define({
@@ -490,7 +642,10 @@ function sessionTools(getLink, { companion }) {
         const lead = result.stopped
           ? `Stopped "${result.title}" (${result.sessionId}); it is ${result.status}.${unread}`
           : `"${result.title}" (${result.sessionId}) was not running (${result.status}); nothing was stopped.`;
-        return { content: [text(`${lead}\n${UNTRUSTED}\n${json(result)}`)], details: result };
+        const unreadLines = result.unread?.length
+          ? `\n${UNTRUSTED}\nUnread:\n${result.unread.map((u) => `- ${u}`).join("\n")}`
+          : "";
+        return { content: [text(`${lead}${unreadLines}`)], details: result };
       },
     }),
     define({
@@ -510,7 +665,7 @@ function sessionTools(getLink, { companion }) {
       async execute(_id, params, signal, _onUpdate, ctx) {
         const from = ownSessionId(ctx);
         const result = await untilAborted(() => link().rename({ from, sessionId: params.sessionId, title: params.title }), signal);
-        return { content: [text(`Renamed ${result.sessionId} to "${result.title}".\n${json(result)}`)], details: result };
+        return { content: [text(`Renamed ${result.sessionId} to "${result.title}".`)], details: result };
       },
     }),
     define({
@@ -538,7 +693,7 @@ function sessionTools(getLink, { companion }) {
         const lead = result.action === "delete"
           ? `Deleting the app thread of "${result.title}" (${result.sessionId}).${stopped}`
           : `Archiving the app thread of "${result.title}" (${result.sessionId}); the user can restore it from the app's archived threads.`;
-        return { content: [text(`${lead}\n${UNTRUSTED}\n${json(result)}`)], details: result };
+        return { content: [text(lead)], details: result };
       },
     }),
   ];
