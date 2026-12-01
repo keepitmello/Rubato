@@ -548,7 +548,7 @@ test("a steer refused for a kind that cannot steer or an unknown mode writes not
   const { session, requests } = await openSession("steer-refused", { async list() { return { sessions: [], truncated: false }; } });
   try {
     await assert.rejects(deliverTo(session)({ ...delivery("s-bad", "x"), mode: "now" }), /delivery mode/);
-    await assert.rejects(deliverTo(session)({ ...delivery("s-notice", "x"), kind: "notice", mode: "steer" }), /cannot steer/);
+    await assert.rejects(deliverTo(session)({ ...delivery("s-create", "x"), kind: "create", mode: "steer" }), /cannot steer/);
     await settle(session);
     assert.deepEqual(idsIn(session), []);
     assert.equal(requests.length, 0);

@@ -3,7 +3,7 @@ import { open, readFile, stat, writeFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { COMPANION_ENTRY } from '../../companion/companion.mjs';
+import { COMPANION_ENTRY, readSettings, steerKeyForDelivery } from '../../companion/companion.mjs';
 import { readQuotaLine as defaultReadQuotaLine } from '../../companion/quota.mjs';
 import { companionEnv } from '../../companion/registry.mjs';
 import { createAppThreadStore } from './app-threads.mjs';
@@ -517,6 +517,14 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
    * `prepare(worker)` runs in that runtime before the message goes in. Resolves to the handler's answer.
    */
   async function deliver(to, data, prepare) {
+    if (data && data.mode === undefined && fromCompanion(to)) {
+      const steerKey = steerKeyForDelivery(data);
+      if (steerKey) {
+        const companionId = row(to)?.companionId ?? 'segno';
+        const allow = readSettings(companionEnv(companionId)).steer?.allow ?? [];
+        if (allow.includes(steerKey)) data = { ...data, mode: 'steer' };
+      }
+    }
     return withClient(async (client) => {
       try { await client.attach(to); }
       catch (error) { throw fail(/not found/i.test(error?.message) ? 'unknown_session' : 'delivery_failed', `Could not open conversation ${to}: ${error?.message ?? error}`); }

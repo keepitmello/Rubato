@@ -99,6 +99,33 @@ export const DOCS_CADENCES = Object.freeze(['off', 'daily', 'weekly', 'monthly']
 export const DOCS_ROOT_MODES = Object.freeze(['edit', 'branch', 'report']);
 export const DOCS_ROOT_LIMIT = 20;
 /**
+ * Notification/wake kinds a companion can whitelist to steer straight into a running turn
+ * instead of waiting in the batch queue until the turn ends. Applies identically on Claude (Pi)
+ * and Antigravity ACP.
+ */
+export const STEER_ALLOW_KINDS = Object.freeze([
+  'inbox',
+  'channel',
+  'notice',
+  'schedule',
+  'heartbeat',
+  'greeting',
+  'wake',
+  'recall',
+  'sleep',
+  'persona-review',
+  'call',
+  'game',
+]);
+
+/** Which steering-whitelist entry a session-link delivery matches, or undefined if none. */
+export function steerKeyForDelivery(data) {
+  if (!data || typeof data !== 'object') return undefined;
+  if (data.kind === 'wake' && typeof data.what === 'string') return data.what;
+  if (data.kind === 'notice' || data.kind === 'channel') return data.kind;
+  return undefined;
+}
+/**
  * `dream.models` is this companion's own dream ladder: the models its memory dream and its docs job
  * run on, in fallback order, each `{ model: "<provider>/<id>", reasoning? }` as in the global
  * `memory.dream.models`. Empty (the default) means the global ladder, then dream.mjs DREAM_MODELS
@@ -134,6 +161,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   call: Object.freeze({ effort: 'medium' }),
   dream: Object.freeze({ models: Object.freeze([]), docs: Object.freeze({ cadence: 'weekly', roots: Object.freeze([]) }) }),
   reply: Object.freeze({ targets: Object.freeze({}) }),
+  steer: Object.freeze({ allow: Object.freeze([]) }),
 });
 
 /**
@@ -238,6 +266,9 @@ export function normalizeSettings(value, env = process.env) {
     : input.dailyReport && typeof input.dailyReport === 'object' ? input.dailyReport : {};
   const call = input.call && typeof input.call === 'object' ? input.call : {};
   const location = input.location && typeof input.location === 'object' ? input.location : {};
+  const steerSeen = new Set();
+  const steerAllow = (Array.isArray(input.steer?.allow) ? input.steer.allow : [])
+    .filter((kind) => typeof kind === 'string' && STEER_ALLOW_KINDS.includes(kind) && !steerSeen.has(kind) && steerSeen.add(kind));
   // An older home kept one schedule path as `career.schedule`; it reads as one markdown source.
   const listed = Array.isArray(input.schedule?.sources) ? input.schedule.sources
     : typeof input.career?.schedule === 'string' && input.career.schedule.trim() ? [{ kind: 'markdown', location: input.career.schedule }] : [];
@@ -259,6 +290,7 @@ export function normalizeSettings(value, env = process.env) {
     call: { effort: CALL_EFFORTS.includes(call.effort) ? call.effort : DEFAULT_SETTINGS.call.effort },
     dream: { models: normalizeDreamModels(input.dream?.models), docs: normalizeDocs(input.dream?.docs, env) },
     reply: { targets: normalizeReplyTargets(input.reply?.targets) },
+    steer: { allow: steerAllow },
   };
 }
 
@@ -350,6 +382,18 @@ export function writeSettings(patch, env = process.env) {
     if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw new TypeError('reply must be an object');
     if (reply.targets !== undefined) validateReplyTargetsPatch(reply.targets);
   }
+  const steer = patch.steer;
+  if (steer !== undefined) {
+    if (!steer || typeof steer !== 'object' || Array.isArray(steer)) throw new TypeError('steer must be an object');
+    if (steer.allow !== undefined) {
+      if (!Array.isArray(steer.allow)) throw new TypeError('steer.allow must be a list');
+      for (const kind of steer.allow) {
+        if (typeof kind !== 'string' || !STEER_ALLOW_KINDS.includes(kind)) {
+          throw new TypeError(`steer.allow entries must be one of ${STEER_ALLOW_KINDS.join(', ')}`);
+        }
+      }
+    }
+  }
   let mergedReplyTargets = current.reply.targets;
   if (reply?.targets !== undefined) {
     mergedReplyTargets = { ...current.reply.targets };
@@ -364,7 +408,8 @@ export function writeSettings(patch, env = process.env) {
     greetings: { ...current.greetings, ...greetings }, schedule: { ...current.schedule, ...schedule },
     location: { ...current.location, ...location }, call: { ...current.call, ...call },
     dream: { ...current.dream, ...dream, docs: { ...current.dream.docs, ...dream?.docs } },
-    reply: { targets: mergedReplyTargets } }, env);
+    reply: { targets: mergedReplyTargets },
+    steer: { allow: steer?.allow !== undefined ? steer.allow : current.steer.allow } }, env);
   writeJson(companionPaths(env).settings, next);
   return next;
 }
