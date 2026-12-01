@@ -241,8 +241,9 @@ test('the in-memory bridge session hides tools that need a saved transcript', ()
   for (const name of ['read', 'bash', 'session_list', 'memory_search', 'todo']) assert.equal(isSessionRecordTool(name), false, name);
 });
 
-test('deferredInvoker keeps tools/list to direct tools plus call_tool and routes deferred calls with authority checks', async () => {
-  const direct = [tool('reply'), tool('session_create'), tool(TOOL_SEARCH_TOOL_NAME)];
+test('deferredInvoker lists only the alwaysLoad tools plus call_tool, all alwaysLoad, and routes deferred calls with authority checks', async () => {
+  // 'bash' is direct in the session but not alwaysLoad: agy would declare it only on resume, so it is not listed.
+  const direct = [tool('reply'), tool('session_create'), tool(TOOL_SEARCH_TOOL_NAME), tool('bash')];
   const deferred = [tool('session_delete'), tool('memory')];
   const all = [...direct, ...deferred];
   const session = {
@@ -254,7 +255,7 @@ test('deferredInvoker keeps tools/list to direct tools plus call_tool and routes
     ],
     getToolDefinition: name => all.find(t => t.name === name),
   };
-  assert.deepEqual(listDirectSessionMcpTools(session).map(t => t.name), ['reply', 'session_create', TOOL_SEARCH_TOOL_NAME]);
+  assert.deepEqual(listDirectSessionMcpTools(session).map(t => t.name), ['reply', 'session_create', TOOL_SEARCH_TOOL_NAME, 'bash']);
   const calls = [];
   const mcp = createSessionMcpTools({
     listTools: () => listSessionMcpTools(session),
@@ -271,6 +272,7 @@ test('deferredInvoker keeps tools/list to direct tools plus call_tool and routes
   });
   const listedNames = mcp.list().map(t => t.name);
   assert.deepEqual(listedNames, ['reply', 'session_create', TOOL_SEARCH_TOOL_NAME, 'call_tool']);
+  assert.ok(mcp.list().every(t => t._meta?.['antigravity/alwaysLoad'] === true));
   assert.match(mcp.list().find(t => t.name === TOOL_SEARCH_TOOL_NAME).description, /call_tool/);
 
   const searchRes = await mcp.call(TOOL_SEARCH_TOOL_NAME, { query: 'session_delete' });
