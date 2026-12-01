@@ -23,6 +23,8 @@ export const localAgyOverlays = [
   'apps/server/src/provider/Drivers/RubatoLocalAgyDriver.test.ts',
   'apps/server/src/preview/RubatoPortScannerFilter.ts',
   'apps/server/src/preview/RubatoPortScannerFilter.test.ts',
+  'apps/web/src/components/chat/rubatoToolPresentation.ts',
+  'apps/web/src/components/chat/rubatoToolPresentation.test.ts',
 ];
 
 export const localAgyEdits = {
@@ -37,6 +39,37 @@ export const localAgyEdits = {
     [
       '    normalizeToolCall: normalizeAntigravityToolCall,\n',
       '    normalizeToolCall: (toolCall) => normalizeRubatoAgyToolCall(normalizeAntigravityToolCall(toolCall)),\n',
+      'replace',
+    ],
+  ],
+  'packages/provider-acp/src/server/adapter.ts': [
+    [
+      '                  turnItem = {\n                    ...base,\n                    type: "dynamic_tool",\n                    toolName: toolCall.title ?? toolCall.kind ?? null,\n',
+      '                  turnItem = {\n                    ...base,\n                    type: "dynamic_tool",\n                    toolName:\n                      (typeof toolCall.data.rubatoToolName === "string" &&\n                      toolCall.data.rubatoToolName.length > 0\n                        ? toolCall.data.rubatoToolName\n                        : undefined) ??\n                      toolCall.title ??\n                      toolCall.kind ??\n                      null,\n',
+      'replace',
+    ],
+  ],
+  'apps/web/src/components/chat/TimelineWorkEntryRow.tsx': [
+    [
+      '  THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,\n} from "./TimelineWorkEntryRow.logic";\n',
+      '  THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,\n} from "./TimelineWorkEntryRow.logic";\nimport { rubatoWorkEntryIconName } from "./rubatoToolPresentation";\n',
+      'replace',
+    ],
+    [
+      '  const entryIconName =\n    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);\n',
+      '  const entryIconName =\n    showWarningIndicator || showDestructiveRowStyle\n      ? "circle-alert"\n      : (rubatoWorkEntryIconName(workEntry) ?? workEntryIconName(workEntry));\n',
+      'replace',
+    ],
+  ],
+  'apps/web/src/session-logic.ts': [
+    [
+      'import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";\n',
+      'import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";\nimport { formatRubatoDynamicToolLabel } from "./components/chat/rubatoToolPresentation";\n',
+      'replace',
+    ],
+    [
+      '    case "dynamic_tool": {\n      const classified = classifyToolActivity({\n        itemType: "dynamic_tool_call",\n        data: { toolName: item.toolName ?? undefined, input: item.input },\n      });\n      const [readPath] = collectToolFilePaths({ input: item.input });\n      return {\n        ...common,\n        label:\n          title ??\n          (classified === "read"\n            ? formatReadToolLabel(readPath ?? "", 0, resolve)\n            : classified === "search"\n              ? (formatSearchToolLabel({ input: item.input }, resolve) ??\n                item.toolName ??\n                resolve(msg("Tool call", { $context: "noun" })))\n              : (item.toolName ?? resolve(msg("Tool call", { $context: "noun" })))),\n        toolTitle:\n          title ?? item.toolName ?? resolve(msg("Tool", { $context: "noun, a tool title" })),\n        toolData: { input: item.input, output: item.output },\n      };\n    }\n',
+      '    case "dynamic_tool": {\n      const rubatoLabel = formatRubatoDynamicToolLabel(item, resolve);\n      const classified = classifyToolActivity({\n        itemType: "dynamic_tool_call",\n        data: { toolName: item.toolName ?? undefined, input: item.input },\n      });\n      const [readPath] = collectToolFilePaths({ input: item.input });\n      return {\n        ...common,\n        label:\n          rubatoLabel ??\n          title ??\n          (classified === "read"\n            ? formatReadToolLabel(readPath ?? "", 0, resolve)\n            : classified === "search"\n              ? (formatSearchToolLabel({ input: item.input }, resolve) ??\n                item.toolName ??\n                resolve(msg("Tool call", { $context: "noun" })))\n              : (item.toolName ?? resolve(msg("Tool call", { $context: "noun" })))),\n        toolTitle:\n          rubatoLabel ??\n          title ??\n          item.toolName ??\n          resolve(msg("Tool", { $context: "noun, a tool title" })),\n        toolData: { input: item.input, output: item.output },\n      };\n    }\n',
       'replace',
     ],
   ],

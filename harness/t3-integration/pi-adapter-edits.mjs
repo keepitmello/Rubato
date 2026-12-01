@@ -190,7 +190,7 @@ export const piAdapterEdits = {
     [
       'import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";\n',
       'import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";\n'
-        + 'import { createRubatoAdapterExtensions, parseApplyPatchToFileChange } from "./rubatoExtensions.ts";\n',
+        + 'import { createRubatoAdapterExtensions, formatRubatoPiToolTitle, parseApplyPatchToFileChange } from "./rubatoExtensions.ts";\n',
       'replace',
     ],
     [
@@ -307,7 +307,7 @@ export const piAdapterEdits = {
         '              driver: PI_PROVIDER,',
         '              turnItem: {',
         '                ...shared,',
-        '                title: toolName,',
+        '                title: null,',
         '                type: "file_change",',
         '                fileName: parsedPatch.fileName,',
         '                diffStr: parsedPatch.diffStr,',
@@ -328,6 +328,11 @@ export const piAdapterEdits = {
         '        const output = piToolOutput(resultRecord, toolName);',
         '',
       ].join('\n'),
+      'replace',
+    ],
+    [
+      '            title: toolName,\n            type: "dynamic_tool",\n',
+      '            title: PI_PROVIDER === "rubato-pi" ? formatRubatoPiToolTitle(toolName, args) : toolName,\n            type: "dynamic_tool",\n',
       'replace',
     ],
     [
