@@ -10,6 +10,7 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { readBrowserAgentSettings } from "./browser-agent-config.mjs";
+import { notifyBrowserMirror } from "../../../../../t3-integration/src/device-client.mjs";
 
 export const BROWSER_AGENT = "browser_agent";
 export const DEEP_RESEARCH = "deep_research";
@@ -247,7 +248,7 @@ function outpostResult(job) {
 	return { receipt, outpostId: result.id, status: result.status ?? "unverified_model_or_response" };
 }
 
-export function researchJobs({ start = launch, isAlive = alive, now = Date.now, interval = 1_000, inlineRoot = inlineResearchRoot } = {}) {
+export function researchJobs({ start = launch, isAlive = alive, now = Date.now, interval = 1_000, inlineRoot = inlineResearchRoot, notifyMirror = notifyBrowserMirror } = {}) {
 	const jobs = new Map();
 	const waiters = new Map();
 	let sessionFile;
@@ -368,6 +369,14 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			}
 			// Drop it before notification, which can synchronously ask about pending work.
 			jobs.delete(id);
+			if (job.name === BROWSER_AGENT && notifyMirror) {
+				void notifyMirror("session-stop", {
+					id: job.id,
+					status: result?.ok ? "completed" : "failed",
+					asideSessionId: result?.sessionId ?? job.sessionId,
+					error: result?.error,
+				});
+			}
 			const waiting = waiters.get(id);
 			if (waiting) { waiters.delete(id); waiting({ job, result }); }
 			else notify?.(job, result);
@@ -442,6 +451,13 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			}
 			const job = { id, name, dir, cwd, ...request.recovery };
 			spawnPhase(job, "send", request.command, request.args);
+			if (name === BROWSER_AGENT && notifyMirror) {
+				void notifyMirror("session-start", {
+					id,
+					backend: job.backend ?? "aside",
+					prompt: typeof params?.prompt === "string" ? params.prompt : "",
+				});
+			}
 			jobs.set(id, job);
 			watch();
 			return { id, ...(job.run ? { run: job.run } : {}) };
@@ -470,6 +486,13 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				}, { once: true });
 			});
 			spawnPhase(job, "send", request.command, request.args);
+			if (name === BROWSER_AGENT && notifyMirror) {
+				void notifyMirror("session-start", {
+					id,
+					backend: job.backend ?? "aside",
+					prompt: typeof params?.prompt === "string" ? params.prompt : "",
+				});
+			}
 			jobs.set(id, job);
 			watch();
 			return outcome;

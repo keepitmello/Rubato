@@ -61,3 +61,24 @@ export async function callLocalT3Bridge(routePath, body = {}, options = {}) {
 export function callDeviceBridge(action, input = {}, options = {}) {
   return callLocalT3Bridge(`/rubato/device/${action}`, input, options);
 }
+
+export function callBrowserMirrorBridge(action, input = {}, options = {}) {
+  return callLocalT3Bridge(`/rubato/browser-mirror/${action}`, input, options);
+}
+
+/** Best-effort fire-and-forget notification so headless/CLI runs never fail or stall. */
+export async function notifyBrowserMirror(action, input = {}, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 2000);
+  timer.unref?.();
+  try {
+    return await callBrowserMirrorBridge(action, input, {
+      ...options,
+      signal: options.signal ?? controller.signal,
+    });
+  } catch {
+    return { ok: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
