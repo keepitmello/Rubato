@@ -6,6 +6,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -450,8 +451,10 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
     // 기계 스냅샷을 새로 쓰고 알리는 자리는 여기 하나뿐이다. workspaceSnapshots 는
     // T3 registry 가 자기 목록으로 merge 하므로 드라이버가 싣지 않는다. 다시 받으라는
     // 요청이라 bridge 의 재사용 목록을 거치지 않는다.
+    let initialRefreshSettled = false;
     const refreshFor = Effect.fn("RubatoPiDriver.refreshFor")(function* (cwd: string) {
       current = snapshotFrom(yield* probeCatalogue(cwd, true));
+      initialRefreshSettled = true;
       yield* PubSub.publish(updates, current);
       return current;
     });
@@ -505,13 +508,19 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
       instanceId,driverKind:kind,continuationIdentity,displayName,accentColor,enabled,orchestrationAdapter,
       snapshot:{resolveMaintenance:() => Effect.succeed({provider:kind,packageName:null,update:null}),
         getSnapshot:Effect.sync(() => current),refresh:refreshFor(config.catalogueCwd),
-        streamChanges:Stream.fromPubSub(updates),applyUsageLimits:() => Effect.void},
+        streamChanges:Stream.fromPubSub(updates),applyUsageLimits:() => Effect.void,
+        isAwaitingFirstCheck:Effect.sync(() => !initialRefreshSettled)},
       snapshotForCwd,
       refreshModels:() => refreshFor(config.catalogueCwd).pipe(Effect.asVoid),
       textGeneration,
     };
     bridges.set(instance,bridge);
-    yield* refreshFor(config.catalogueCwd);
+    // Fast-path: when the engine is already warm (or in tests), initial catalogue finishes in a few ms
+    // and create() returns populated. On a cold packaged app boot where pi-server is starting in
+    // parallel, cap the wait at 400ms so the T3 HTTP server opens immediately while refreshFor
+    // finishes in the background and publishes the ready snapshot.
+    const initialRefresh = yield* refreshFor(config.catalogueCwd).pipe(Effect.forkScoped);
+    yield* Fiber.await(initialRefresh).pipe(Effect.timeoutOption("400 millis"));
     return instance;
   }),
 };

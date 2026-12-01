@@ -158,6 +158,9 @@ it.live("the server's hot reads and the state retention read no large table from
     yield* run(projections.getThreadsWithPullRequests());
     yield* run(projections.getThreadWorktreePaths());
     yield* run(projections.getUnreadableThreadIds());
+    for (const kind of ["queued-runs", "unread-steers", "delegated-completions", "subagent-results", "restart-continuations", "runtime"] as const) {
+      yield* run(projections.getRecoveryThreadIds(kind));
+    }
     yield* run(compactEvents(nowMs));
     yield* run(runRetention);
     yield* run(threadOfPiSession("session-without-a-thread"));

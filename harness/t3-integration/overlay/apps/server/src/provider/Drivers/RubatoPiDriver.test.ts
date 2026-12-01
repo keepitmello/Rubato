@@ -4,12 +4,13 @@
 // the model is set (pi-adapter-edits.mjs selectionRecord; the bridge applies it,
 // rpc-connection.mjs applySelection). The bridge here is a stub module that records what the
 // adapter sends.
-import { assert, it } from "@effect/vitest";
+import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { NodeId, ProviderInstanceId, ProviderSessionId, RunAttemptId, RunId, ThreadId } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -56,6 +57,19 @@ export function createBridge() {
 }`;
 const records = () => (globalThis as unknown as { rubatoDriverTestRecords: Array<{ type: string; model?: unknown; options?: unknown }> })
   .rubatoDriverTestRecords;
+
+let savedBridgeModule: string | undefined;
+beforeEach(() => {
+  savedBridgeModule = process.env.RUBATO_BRIDGE_MODULE;
+  delete process.env.RUBATO_BRIDGE_MODULE;
+});
+afterEach(() => {
+  if (savedBridgeModule === undefined) {
+    delete process.env.RUBATO_BRIDGE_MODULE;
+  } else {
+    process.env.RUBATO_BRIDGE_MODULE = savedBridgeModule;
+  }
+});
 
 const layer = Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer,
   TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)));
@@ -138,4 +152,44 @@ it.live("the snapshot carries the commands and skills; a workspace probe neither
   yield* instance.refreshModels!();
   const fresh = (globalThis as unknown as { rubatoDriverTestFresh: boolean[] }).rubatoDriverTestFresh;
   assert.deepStrictEqual(fresh.slice(-2), [false, true]);
+}).pipe(Effect.scoped, Effect.provide(layer)));
+
+it.live("a slow initial catalogue does not block create() and publishes ready once it resolves", () => Effect.gen(function* () {
+  const folder = mkdtempSync(join(tmpdir(), "rubato-driver-slow-"));
+  const bridgeModule = join(folder, "bridge.mjs");
+  writeFileSync(bridgeModule, `
+const model = { provider: "stub", id: "slow-model", name: "Slow Stub", reasoning: false, contextWindow: 100000 };
+export function createBridge() {
+  return {
+    claimed: new Set(), pendingPrompts: new Map(), skillNames: new Set(), resumedSessions: new Set(),
+    async catalogue() {
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      return { models: [model], model, slashCommands: [], skills: [] };
+    },
+    async close() {},
+    async openRpc() { throw new Error("unused"); },
+  };
+}
+`);
+  const started = yield* Clock.currentTimeMillis;
+  const instance = yield* RubatoPiDriver.create({
+    instanceId: ProviderInstanceId.make("rubato-slow-test"),
+    enabled: true,
+    environment: [],
+    displayName: "Rubato",
+    config: { bridgeModule, descriptorPath: join(folder, "descriptor.json"), catalogueCwd: folder },
+  });
+  const elapsed = (yield* Clock.currentTimeMillis) - started;
+  // Fast-path caps create() at ~400ms instead of blocking for the full 650ms cold probe.
+  assert.isBelow(elapsed, 600);
+  assert.isTrue(yield* instance.snapshot.isAwaitingFirstCheck!);
+  const published = Option.flatten(
+    yield* Stream.runHead(instance.snapshot.streamChanges).pipe(Effect.timeoutOption("2 seconds")),
+  );
+  if (Option.isNone(published)) {
+    assert.fail("expected ready snapshot to be published after slow initial catalogue");
+  }
+  assert.strictEqual(published.value.status, "ready");
+  assert.deepStrictEqual(published.value.models.map((m) => m.slug), ["stub/slow-model"]);
+  assert.isFalse(yield* instance.snapshot.isAwaitingFirstCheck!);
 }).pipe(Effect.scoped, Effect.provide(layer)));
