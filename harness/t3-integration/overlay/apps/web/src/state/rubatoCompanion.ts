@@ -8,6 +8,7 @@ import { companionCreateBody, type CompanionModelSelection } from "@t3tools/shar
 import * as Option from "effect/Option";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
+import { confirmCompanionModelSwitch } from "../components/chat/RubatoCompanionModelSwitchDialog";
 import { subscribeUiLanguage, uiLanguage, uiText } from "../rubatoI18n";
 
 import { usePrimaryEnvironmentId } from "./environments";
@@ -670,15 +671,38 @@ export async function applyCompanionModel(
   environmentId: EnvironmentId,
   threadId: string,
   modelSelection: unknown,
+  options?: { readonly freshContext?: boolean },
 ): Promise<void> {
   await postRubato<Record<string, never>>(
     environmentId,
     "/rubato/companion-room",
     "model",
-    { threadId, modelSelection },
+    {
+      threadId,
+      modelSelection,
+      ...(options?.freshContext ? { freshContext: true } : {}),
+    },
     "companion models",
   );
   void refreshNow(environmentId);
+}
+
+/**
+ * Prompts the user to choose between opening a fresh context window or continuing
+ * the existing conversation, then applies the companion model switch.
+ * Returns `false` if the user cancels.
+ */
+export async function switchCompanionModelWithPrompt(
+  environmentId: EnvironmentId,
+  threadId: string,
+  modelSelection: unknown,
+): Promise<boolean> {
+  const choice = await confirmCompanionModelSwitch();
+  if (choice === "cancel") return false;
+  await applyCompanionModel(environmentId, threadId, modelSelection, {
+    freshContext: choice === "fresh",
+  });
+  return true;
 }
 
 const AGY_EFFORT_SUFFIX = /^(gemini-.+)-(low|medium|high|xhigh|max)$/;
