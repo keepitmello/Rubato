@@ -23,6 +23,7 @@ import { cn } from "../../lib/utils";
 import { usePrimaryEnvironmentId, usePullRequestsSupported } from "../../state/environments";
 import { readLocalApi } from "../../localApi";
 import { acceptCompanionStatus, rubatoCompanion, selectCompanion, useRubatoCompanion, useReadyEnvironmentId } from "../../state/rubatoCompanion";
+import { useRubatoOnboarding } from "../../state/rubatoOnboarding";
 import { rubatoSchedule } from "../../state/rubatoSchedule";
 import { useStatsWarmup } from "../../state/rubatoStats";
 import { useUiStateStore } from "../../uiStateStore";
@@ -185,6 +186,8 @@ export function RubatoProjectRail() {
   const openProjectList = useOpenRubatoProjectList();
   const companion = useRubatoCompanion();
   const environmentId = useReadyEnvironmentId();
+  const { status: onboardingStatus } = useRubatoOnboarding(environmentId);
+  const onboardingPending = onboardingStatus !== null && !onboardingStatus.allDone;
   // Thread folders sit above the projects in the same window (rubatoThreadFolders.tsx).
   const threadFolders = useRubatoThreadFolders();
   const folderActions = useRubatoFolderActions(threadFolders);
@@ -409,8 +412,17 @@ export function RubatoProjectRail() {
         <RailButton label="Stats" active={onPage("/stats")} onClick={() => void navigate({ to: "/stats" })}>
           <ActivityIcon />
         </RailButton>
-        <RailButton label="Settings" active={onPage("/settings")} onClick={() => void navigate({ to: "/settings" })}>
-          <SettingsIcon />
+        <RailButton
+          label={
+            onboardingPending
+              ? `Settings · 시작하기 (${onboardingStatus.completedCount}/${onboardingStatus.totalCount})`
+              : "Settings"
+          }
+          active={onPage("/settings")}
+          signal={onboardingPending ? "active" : undefined}
+          onClick={() => void navigate({ to: "/settings" })}
+        >
+          <SettingsIcon className={onboardingPending ? "text-primary animate-pulse" : undefined} />
         </RailButton>
       </div>
       <RubatoFolderNameDialogHost />

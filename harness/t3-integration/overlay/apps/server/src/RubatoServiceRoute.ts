@@ -215,3 +215,12 @@ export const rubatoBrowserAgentRouteLayer = serviceRouteLayer({
   handler: "handleBrowserAgentRequest",
   name: "browser-agent",
 });
+
+// Settings > Onboarding ("시작하기"): 5-item checklist status and one-click setup actions.
+export const rubatoOnboardingRouteLayer = serviceRouteLayer({
+  route: "/rubato/onboarding",
+  file: "onboarding/service.mjs",
+  service: "onboardingService",
+  handler: "handleOnboardingRequest",
+  name: "onboarding",
+});

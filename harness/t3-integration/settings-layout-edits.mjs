@@ -31,6 +31,9 @@ export const settingsLayoutOverlays = [
   'apps/web/src/components/settings/RubatoPermissionsLink.tsx',
   'apps/web/src/state/rubatoBrowserAgentSettings.ts',
   'apps/web/src/components/settings/RubatoBrowserAgentSettings.tsx',
+  'apps/web/src/state/rubatoOnboarding.ts',
+  'apps/web/src/components/settings/RubatoOnboardingPage.tsx',
+  'apps/web/src/routes/_chat.settings.onboarding.tsx',
 ];
 
 const HIDDEN_GATE = "  // Rubato: rows and sections for what Rubato does not run show nowhere (settings-layout-edits.mjs).\n";
@@ -72,6 +75,9 @@ export const settingsLayoutEdits = {
       'replace'],
   ],
   'apps/web/src/components/settings/settingsSearch.ts': [
+    ['  | "/settings/general"\n', '  | "/settings/onboarding"\n  | "/settings/general"\n', 'replace'],
+    ['  "/settings/general": msg("General"),\n', '  "/settings/onboarding": msg("Getting started"),\n  "/settings/general": msg("General"),\n', 'replace'],
+    ['      "/settings/general",\n      "/settings/appearance",\n', '      "/settings/onboarding",\n      "/settings/general",\n      "/settings/appearance",\n', 'replace'],
     // Rubato's own rows take their id and title from here too.
     ['function searchableSetting(id: SettingsSearchItemId): {\n',
       '// Rubato: Rubato\'s rows read their id and title here as well (settings-layout-edits.mjs).\n'
@@ -86,6 +92,12 @@ export const settingsLayoutEdits = {
     // Rubato's title models, at the end of Threads (settings/RubatoTitleModels.tsx).
     ['  {\n    id: "project-grouping",\n',
       [
+        '  {',
+        '    id: "rubato-onboarding",',
+        '    title: "Getting started",',
+        '    to: "/settings/onboarding",',
+        '    searchTerms: ["onboarding setup getting started 시작하기 온보딩 초기 설정"],',
+        '  },',
         '  {',
         '    id: "rubato-browser-agent",',
         '    title: "Browser agent",',
@@ -102,9 +114,14 @@ export const settingsLayoutEdits = {
       ].join('\n')],
   ],
   'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
+    ['  Settings2Icon,\n', '  Settings2Icon,\n  SparklesIcon,\n', 'replace'],
     ['import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";\n',
       'import { rubatoProjectListSearch } from "./RubatoProjectListSettings";\n'
+        + 'import { RubatoOnboardingDot } from "./RubatoOnboardingPage";\n'
         + 'import { rubatoOpensProjectList } from "./rubatoSettingsSurface";\n'],
+    ['  "/settings/general": Settings2Icon,\n', '  "/settings/onboarding": SparklesIcon,\n  "/settings/general": Settings2Icon,\n', 'replace'],
+    ['                                  </span>\n                                </SidebarMenuButton>\n',
+      '                                  {to === "/settings/onboarding" ? <RubatoOnboardingDot /> : null}\n'],
     ['  "/settings/open-source-licenses": "/settings/about",\n',
       '  "/settings/open-source-licenses": "/settings/about",\n'
         + '  // Rubato: General links to macOS permissions (settings-layout-edits.mjs).\n'
@@ -169,6 +186,15 @@ export const settingsLayoutEdits = {
         + '      {/* Rubato: the composer microphone (voice-edits.mjs). */}\n'
         + '      <RubatoVoiceSettingsSection />\n'
         + '    </SettingsPageContainer>\n  );\n}\n',
+      'replace'],
+  ],
+  'apps/web/src/routes/_chat.settings.tsx': [
+    ['import { useEnvironments } from "../state/environments";\n',
+      'import { isRubatoOnboardingIncomplete } from "../state/rubatoOnboarding";\n'],
+    ['    if (location.pathname === "/settings") {\n      throw redirect({ to: "/settings/general", replace: true });\n    }\n',
+      '    if (location.pathname === "/settings") {\n'
+        + '      throw redirect({ to: isRubatoOnboardingIncomplete() ? "/settings/onboarding" : "/settings/general", replace: true });\n'
+        + '    }\n',
       'replace'],
   ],
 };
