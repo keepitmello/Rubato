@@ -82,6 +82,18 @@ test("stage-rubato-bundle: parseTarget and shouldStripPath enforce platform stri
   assert.equal(shouldStripPath("harness/prompts/evals/run.mjs", "darwin", "arm64"), true);
   assert.equal(shouldStripPath("harness/companion/call-agent/node_modules/openai/resources/evals/evals.mjs", "darwin", "arm64"), false);
 
+  // Inside node_modules: strip docs/tests/READMEs and native tsc compiler, keep licenses and evals
+  assert.equal(shouldStripPath("harness/companion/call-agent/node_modules/@typescript/typescript-darwin-arm64/lib/tsc", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("node_modules/some-pkg/README.md", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("node_modules/some-pkg/docs/guide.js", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("node_modules/some-pkg/LICENSE.md", "darwin", "arm64"), false);
+
+  // Inside node_modules: strip docs/tests/READMEs and native tsc compiler, keep licenses and evals
+  assert.equal(shouldStripPath("harness/companion/call-agent/node_modules/@typescript/typescript-darwin-arm64/lib/tsc", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("node_modules/some-pkg/README.md", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("node_modules/some-pkg/docs/guide.js", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("node_modules/some-pkg/LICENSE.md", "darwin", "arm64"), false);
+
   // Prebuilds & native binaries stripped for wrong platform/arch, kept for target
   assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/darwin-arm64/x.node", "darwin", "arm64"), false);
   assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/darwin-arm64+x64/x.node", "darwin", "arm64"), false);

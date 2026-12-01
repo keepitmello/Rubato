@@ -48,6 +48,10 @@ export function parseTarget(rawTarget) {
 }
 
 const TEST_DIR_NAMES = new Set(["test", "tests", "__tests__", "__mocks__", "evals", "fixtures", ".git", ".github", ".venv", "__pycache__", ".pytest_cache"]);
+const NODE_MODULES_STRIP_DIRS = new Set(["test", "tests", "__tests__", "__mocks__", "fixtures", "example", "examples", "docs", "doc", ".github", ".vscode"]);
+const NODE_MODULES_STRIP_EXT_RE = /\.(?:md|markdown|scss|sass|less|h|hpp|cc|cpp|tsbuildinfo|gyp|gypi|flow)$/i;
+const NODE_MODULES_STRIP_NAME_RE = /^(?:\.eslintrc.*|\.prettierrc.*|\.nycrc.*|\.npmignore|\.editorconfig|Makefile|CMakeLists\.txt|tsconfig(?:\.[^.]+)?\.json)$/i;
+const LICENSE_FILE_RE = /^(?:license|licence|notice)/i;
 const DEV_ONLY_SCRIPT_NAMES = new Set(["measurement-rpc-smoke.mjs", "aside-cursor-cache-probe.mjs"]);
 const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 const SOURCE_MAP_RE = /\.map$/i;
@@ -76,6 +80,14 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
   const repoSegments = nmIndex === -1 ? segments : segments.slice(0, nmIndex);
   for (const seg of repoSegments) {
     if (TEST_DIR_NAMES.has(seg)) return true;
+  }
+  if (nmIndex !== -1) {
+    const afterNm = segments.slice(nmIndex + 1);
+    if (afterNm[0] === "@typescript" && /^typescript-/.test(afterNm[1] ?? "")) return true;
+    if (afterNm.slice(0, -1).some((seg) => NODE_MODULES_STRIP_DIRS.has(seg))) return true;
+    if (!LICENSE_FILE_RE.test(base) && (NODE_MODULES_STRIP_EXT_RE.test(base) || NODE_MODULES_STRIP_NAME_RE.test(base))) {
+      return true;
+    }
   }
 
   // Check prebuilds/<platform>-<arch> directories (e.g. prebuilds/linux-x64, prebuilds/darwin-arm64+x64)

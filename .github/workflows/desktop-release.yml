@@ -215,6 +215,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-macos-arm64
+          compression-level: 0
           path: |
             ${{ runner.temp }}/release-macos/*.dmg
             ${{ runner.temp }}/release-macos/*.zip
@@ -373,6 +374,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-windows-x64
+          compression-level: 0
           path: |
             ${{ runner.temp }}/release-windows/*.exe
             ${{ runner.temp }}/release-windows/*.blockmap
@@ -512,6 +514,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-android
+          compression-level: 0
           path: |
             ~/.rubato/t3-mobile-build/Rubato.apk
             ~/.rubato/t3-mobile-build/Rubato.json
