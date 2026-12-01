@@ -34,6 +34,9 @@ export const settingsLayoutOverlays = [
   'apps/web/src/state/rubatoOnboarding.ts',
   'apps/web/src/components/settings/RubatoOnboardingPage.tsx',
   'apps/web/src/routes/_chat.settings.onboarding.tsx',
+  'apps/web/src/state/rubatoGuideSettings.ts',
+  'apps/web/src/components/settings/RubatoModelsPage.tsx',
+  'apps/web/src/routes/_chat.settings.models.tsx',
 ];
 
 const HIDDEN_GATE = "  // Rubato: rows and sections for what Rubato does not run show nowhere (settings-layout-edits.mjs).\n";
@@ -75,8 +78,8 @@ export const settingsLayoutEdits = {
       'replace'],
   ],
   'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  | "/settings/general"\n', '  | "/settings/onboarding"\n  | "/settings/general"\n', 'replace'],
-    ['  "/settings/general": msg("General"),\n', '  "/settings/onboarding": msg("Getting started"),\n  "/settings/general": msg("General"),\n', 'replace'],
+    ['  | "/settings/general"\n', '  | "/settings/onboarding"\n  | "/settings/models"\n  | "/settings/general"\n', 'replace'],
+    ['  "/settings/general": msg("General"),\n', '  "/settings/onboarding": msg("Getting started"),\n  "/settings/models": msg("Models"),\n  "/settings/general": msg("General"),\n', 'replace'],
     ['      "/settings/general",\n      "/settings/appearance",\n', '      "/settings/onboarding",\n      "/settings/general",\n      "/settings/appearance",\n', 'replace'],
     // Rubato's own rows take their id and title from here too.
     ['function searchableSetting(id: SettingsSearchItemId): {\n',
@@ -84,7 +87,7 @@ export const settingsLayoutEdits = {
         + 'export function searchableSetting(id: SettingsSearchItemId): {\n',
       'replace'],
     ['      "/settings/providers",\n      "/settings/threads",\n',
-      '      "/settings/companion",\n      "/settings/providers",\n      "/settings/threads",\n',
+      '      "/settings/companion",\n      "/settings/providers",\n      "/settings/models",\n      "/settings/threads",\n',
       'replace'],
     ['      "/settings/connections",\n      "/settings/access",\n',
       '      "/settings/connections",\n      "/settings/phone",\n      "/settings/access",\n',
@@ -97,6 +100,12 @@ export const settingsLayoutEdits = {
         '    title: "Getting started",',
         '    to: "/settings/onboarding",',
         '    searchTerms: ["onboarding setup getting started 시작하기 온보딩 초기 설정"],',
+        '  },',
+        '  {',
+        '    id: "rubato-models",',
+        '    title: "Models",',
+        '    to: "/settings/models",',
+        '    searchTerms: ["models role task effort dream title guide browser worker 모델 역할 추론 강도 드림 제목 가이드 브라우저"],',
         '  },',
         '  {',
         '    id: "rubato-browser-agent",',
@@ -114,12 +123,12 @@ export const settingsLayoutEdits = {
       ].join('\n')],
   ],
   'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
-    ['  Settings2Icon,\n', '  Settings2Icon,\n  SparklesIcon,\n', 'replace'],
+    ['  Settings2Icon,\n', '  Settings2Icon,\n  SlidersHorizontalIcon,\n  SparklesIcon,\n', 'replace'],
     ['import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";\n',
       'import { rubatoProjectListSearch } from "./RubatoProjectListSettings";\n'
         + 'import { RubatoOnboardingDot } from "./RubatoOnboardingPage";\n'
         + 'import { rubatoOpensProjectList } from "./rubatoSettingsSurface";\n'],
-    ['  "/settings/general": Settings2Icon,\n', '  "/settings/onboarding": SparklesIcon,\n  "/settings/general": Settings2Icon,\n', 'replace'],
+    ['  "/settings/general": Settings2Icon,\n', '  "/settings/onboarding": SparklesIcon,\n  "/settings/models": SlidersHorizontalIcon,\n  "/settings/general": Settings2Icon,\n', 'replace'],
     ['                                  </span>\n                                </SidebarMenuButton>\n',
       '                                  {to === "/settings/onboarding" ? <RubatoOnboardingDot /> : null}\n'],
     ['  "/settings/open-source-licenses": "/settings/about",\n',
@@ -161,7 +170,7 @@ export const settingsLayoutEdits = {
     // General, last.
     ['    </SettingsPageContainer>\n  );\n}\n\nexport function ChatSettingsPanel() {\n',
       '      {/* Rubato: Browser agent backend (Aside / ego lite) (settings-layout-edits.mjs). */}\n'
-        + '      <RubatoBrowserAgentSettingsSection />\n'
+        + '      <RubatoBrowserAgentSettingsSection showModelControls={false} />\n'
         + '      {/* Rubato: macOS permissions (settings-layout-edits.mjs). */}\n'
         + '      <RubatoPermissionsLinkSection />\n'],
     // Threads, last.

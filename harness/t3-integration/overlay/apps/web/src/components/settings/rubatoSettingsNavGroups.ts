@@ -26,6 +26,7 @@ const RUBATO_GROUPS: ReadonlyArray<{
     paths: [
       "/settings/companion",
       "/settings/providers",
+      "/settings/models",
       "/settings/chat",
       "/settings/diffs",
       "/settings/threads",
