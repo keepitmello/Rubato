@@ -9,7 +9,14 @@ import {
   rubatoBrowserAgentSettings,
   type BrowserAgentSettingsStatus,
   type BrowserAgentThinking,
+  type BrowserAgentTier,
 } from "../../state/rubatoBrowserAgentSettings";
+import {
+  rubatoComputerUseSettings,
+  type ComputerUseSettingsStatus,
+  type ComputerUseThinking,
+  type ComputerUseTier,
+} from "../../state/rubatoComputerUseSettings";
 import { rubatoGuideSettings, type RubatoGuideModelStatus } from "../../state/rubatoGuideSettings";
 import { rubatoMemory, type DreamModel } from "../../state/rubatoMemory";
 import { primaryServerProvidersAtom } from "../../state/server";
@@ -19,18 +26,38 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { EffortDefaultSection, useEffortSettings } from "./RubatoEffortSettings";
+import { DEFAULT_CHOICES, EFFORT_LABEL, offeredLevels } from "./RubatoEffortSettings.logic";
 import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { RubatoTitleModelsSection } from "./RubatoTitleModels";
+import { RubatoWorkerModelCompare } from "./RubatoWorkerModelCompare";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 const AUTO_MODEL = "__auto__";
 
-const THINKING_LEVELS: ReadonlyArray<{ readonly id: BrowserAgentThinking; readonly label: string }> = [
-  { id: "minimal", label: "Minimal" },
-  { id: "low", label: "Low" },
-  { id: "medium", label: "Medium" },
-  { id: "high", label: "High" },
+const AUTO_EFFORT_OPTIONS: ReadonlyArray<{ readonly id: string; readonly label: string }> =
+  DEFAULT_CHOICES.map((id) => ({ id, label: EFFORT_LABEL[id] }));
+
+const BROWSER_TIERS: ReadonlyArray<{
+  readonly id: BrowserAgentTier;
+  readonly label: string;
+  readonly description: string;
+}> = [
+  { id: "fast", label: "Fast", description: "Quick single-page lookups and simple form fills." },
+  { id: "standard", label: "Standard", description: "Default for routine browsing and multi-step web tasks." },
+  { id: "deep", label: "Deep", description: "Multi-site synthesis, hard reasoning, and complex workflows." },
+  { id: "visual", label: "Visual", description: "Screenshots, CAPTCHA, and visual page layout inspection." },
+];
+
+const COMPUTER_USE_TIERS: ReadonlyArray<{
+  readonly id: ComputerUseTier;
+  readonly label: string;
+  readonly description: string;
+}> = [
+  { id: "fast", label: "Fast", description: "Quick window reads, simple clicks, and single toggles." },
+  { id: "standard", label: "Standard", description: "Default for routine multi-step native macOS app control." },
+  { id: "deep", label: "Deep", description: "Complex cross-window workflows and recovery across steps." },
+  { id: "visual", label: "Visual", description: "Screenshot inspection and non-accessible desktop UI." },
 ];
 
 function reportError(title: string, error: unknown) {
@@ -60,18 +87,22 @@ export function RubatoModelsPage() {
   );
 
   const [browserStatus, setBrowserStatus] = useState<BrowserAgentSettingsStatus | null>(null);
+  const [computerUseStatus, setComputerUseStatus] = useState<ComputerUseSettingsStatus | null>(null);
   const [guideStatus, setGuideStatus] = useState<RubatoGuideModelStatus | null>(null);
   const [dreamModels, setDreamModels] = useState<readonly DreamModel[] | null>(null);
   const [saving, setSaving] = useState(false);
+  const [showCompare, setShowCompare] = useState(false);
 
   const loadAll = useCallback(async () => {
     if (environmentId === null) return;
-    const [b, g, m] = await Promise.all([
+    const [b, c, g, m] = await Promise.all([
       rubatoBrowserAgentSettings.status(environmentId).catch(() => null),
+      rubatoComputerUseSettings.status(environmentId).catch(() => null),
       rubatoGuideSettings.status(environmentId).catch(() => null),
       rubatoMemory.status(environmentId).catch(() => null),
     ]);
     if (b) setBrowserStatus(b);
+    if (c) setComputerUseStatus(c);
     if (g) setGuideStatus(g);
     if (m?.models) setDreamModels(m.models);
   }, [environmentId]);
@@ -91,6 +122,13 @@ export function RubatoModelsPage() {
   }, [catalogue, defaultModelSlug, browserStatus?.egoModel, guideStatus?.model]);
 
   const nameOf = (slug: string) => modelOptions.find((item) => item.slug === slug)?.name ?? slug;
+
+  const effortOptionsFor = (slug: string | null) => {
+    if (!slug) return AUTO_EFFORT_OPTIONS;
+    const model = catalogue.find((item) => item.slug === slug);
+    if (!model) return AUTO_EFFORT_OPTIONS;
+    return offeredLevels(model.capabilities);
+  };
 
   const updateBrowser = async (patch: { egoModel?: string | null; egoThinking?: BrowserAgentThinking }) => {
     setSaving(true);
@@ -189,78 +227,237 @@ export function RubatoModelsPage() {
       <EffortDefaultSection effort={effort} />
 
       <SettingsSection
-        id="rubato-worker-models"
-        title="Helper workers"
-        description="Lightweight background models for ego (lite) browser tasks and Rubato Guide queries."
+        id="rubato-browser-task-models"
+        title="Browser agent models (ego lite)"
+        description="Per-task models and reasoning effort when browser_agent runs on ego (lite). Auto picks defaults when left untouched."
+        headerAction={
+          <Button size="xs" variant="outline" onClick={() => setShowCompare((open) => !open)}>
+            {showCompare ? "비교표 닫기" : "모델 비교표"}
+          </Button>
+        }
       >
+        {showCompare ? <RubatoWorkerModelCompare connectedModels={catalogue} /> : null}
         {browserStatus ? (
           <>
-            <SettingsRow
-              title="Browser agent worker (ego lite)"
-              description="Model used when browser_agent runs on ego (lite). Auto picks a fast model from your connected providers."
-              control={
-                <Select
-                  value={browserStatus.egoModel ?? AUTO_MODEL}
-                  disabled={saving}
-                  onValueChange={(next) => {
-                    if (typeof next === "string" && next) {
-                      void updateBrowser({ egoModel: next === AUTO_MODEL ? null : next });
-                    }
-                  }}
-                >
-                  <SelectTrigger size="sm" className="w-60">
-                    <SelectValue>
-                      {browserStatus.egoModel ? (
-                        <span className="flex items-center gap-2 truncate">
-                          <ModelIcon slug={browserStatus.egoModel} />
-                          <span className="truncate">{nameOf(browserStatus.egoModel)}</span>
-                        </span>
-                      ) : (
-                        <span className="truncate">Auto (connected fast model)</span>
-                      )}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    <SelectItem value={AUTO_MODEL}>Auto (connected fast model)</SelectItem>
-                    {modelOptions.map((item) => (
-                      <SelectItem key={item.slug} value={item.slug}>
-                        <span className="flex items-center gap-2">
-                          <ModelIcon slug={item.slug} />
-                          <span>{item.name}</span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              }
-            />
-            <SettingsRow
-              title="Browser worker reasoning effort"
-              description="Lower effort keeps browser runs fast and concise."
-              control={
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {THINKING_LEVELS.map((level) => (
-                    <Button
-                      key={level.id}
-                      type="button"
-                      size="sm"
-                      variant={browserStatus.egoThinking === level.id ? "default" : "outline"}
-                      disabled={saving}
-                      onClick={() => void updateBrowser({ egoThinking: level.id })}
-                    >
-                      {level.label}
-                    </Button>
-                  ))}
-                </div>
-              }
-            />
+            {BROWSER_TIERS.map((tier) => {
+              const selected = browserStatus.egoModels?.[tier.id] ?? (tier.id === "standard" ? browserStatus.egoModel : null);
+              const autoSlug = browserStatus.resolvedAutoModels?.[tier.id] ?? null;
+              const autoEffort = browserStatus.resolvedAutoThinking?.[tier.id] ?? null;
+              const effectiveSlug = selected ?? autoSlug;
+              const effortOptions = effortOptionsFor(effectiveSlug);
+              const rawEffort = browserStatus.egoThinkingByTier?.[tier.id] ?? null;
+              const selectedEffort = rawEffort && effortOptions.some((o) => o.id === rawEffort) ? rawEffort : null;
+              const autoEffortLabel = autoEffort ? (EFFORT_LABEL[autoEffort] ?? autoEffort) : null;
+              const effortLabel = selectedEffort
+                ? (effortOptions.find((o) => o.id === selectedEffort)?.label ?? EFFORT_LABEL[selectedEffort] ?? selectedEffort)
+                : (autoEffortLabel ? `Auto · ${autoEffortLabel}` : "Auto");
+              return (
+                <SettingsRow
+                  key={tier.id}
+                  title={tier.label}
+                  description={tier.description}
+                  control={
+                    <div className="flex items-center gap-2">
+                      <Select
+                        value={selected ?? AUTO_MODEL}
+                        disabled={saving}
+                        onValueChange={(next) => {
+                          if (typeof next === "string" && next) {
+                            const nextModel = next === AUTO_MODEL ? null : next;
+                            const nextOptions = effortOptionsFor(nextModel);
+                            const keepEffort = rawEffort && nextOptions.some((o) => o.id === rawEffort);
+                            void updateBrowser({
+                              egoModels: { [tier.id]: nextModel },
+                              ...(!keepEffort && rawEffort ? { egoThinkingByTier: { [tier.id]: null } } : {}),
+                            });
+                          }
+                        }}
+                      >
+                        <SelectTrigger size="sm" className="w-60">
+                          <SelectValue>
+                            {selected ? (
+                              <span className="flex items-center gap-2 truncate">
+                                <ModelIcon slug={selected} />
+                                <span className="truncate">{nameOf(selected)}</span>
+                              </span>
+                            ) : (
+                              <span className="flex items-center gap-2 truncate">
+                                {autoSlug ? <ModelIcon slug={autoSlug} /> : null}
+                                <span className="truncate">
+                                  {autoSlug ? `Auto · ${nameOf(autoSlug)}` : "Auto"}
+                                </span>
+                              </span>
+                            )}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value={AUTO_MODEL}>
+                            {autoSlug ? `Auto (${nameOf(autoSlug)})` : "Auto"}
+                          </SelectItem>
+                          {modelOptions.map((item) => (
+                            <SelectItem key={item.slug} value={item.slug}>
+                              <span className="flex items-center gap-2">
+                                <ModelIcon slug={item.slug} />
+                                <span>{item.name}</span>
+                              </span>
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                      {effortOptions.length > 0 ? (
+                        <Select
+                          value={selectedEffort ?? AUTO_MODEL}
+                          disabled={saving}
+                          onValueChange={(next) => {
+                            if (typeof next === "string" && next) {
+                              void updateBrowser({
+                                egoThinkingByTier: {
+                                  [tier.id]: next === AUTO_MODEL ? null : (next as BrowserAgentThinking),
+                                },
+                              });
+                            }
+                          }}
+                        >
+                          <SelectTrigger size="sm" className="w-32" aria-label={`${tier.label} reasoning effort`}>
+                            <SelectValue>
+                              <span className="truncate">{effortLabel}</span>
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup>
+                            <SelectItem value={AUTO_MODEL}>Auto</SelectItem>
+                            {effortOptions.map((level) => (
+                              <SelectItem key={level.id} value={level.id}>
+                                {level.label}
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                      ) : null}
+                    </div>
+                  }
+                />
+              );
+            })}
           </>
         ) : (
           <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
             <Spinner className="size-3.5" />
-            <span>Loading browser worker model…</span>
+            <span>Loading browser worker models…</span>
           </div>
         )}
+      </SettingsSection>
+
+      {computerUseStatus?.supported ? (
+        <SettingsSection
+          id="rubato-computer-use-models"
+          title="Computer use models (macOS)"
+          description="Per-task models and reasoning effort for the isolated Cua Driver desktop worker. Auto picks defaults when left untouched."
+          headerAction={
+            <Button size="xs" variant="outline" onClick={() => setShowCompare((open) => !open)}>
+              {showCompare ? "비교표 닫기" : "모델 비교표"}
+            </Button>
+          }
+        >
+          {COMPUTER_USE_TIERS.map((tier) => {
+            const selected = computerUseStatus.models?.[tier.id] ?? null;
+            const autoSlug = computerUseStatus.resolvedAutoModels?.[tier.id] ?? null;
+            const autoEffort = computerUseStatus.resolvedAutoThinking?.[tier.id] ?? null;
+            const effectiveSlug = selected ?? autoSlug;
+            const effortOptions = effortOptionsFor(effectiveSlug);
+            const rawEffort = computerUseStatus.thinkingByTier?.[tier.id] ?? null;
+            const selectedEffort = rawEffort && effortOptions.some((o) => o.id === rawEffort) ? rawEffort : null;
+            const autoEffortLabel = autoEffort ? (EFFORT_LABEL[autoEffort] ?? autoEffort) : null;
+            const effortLabel = selectedEffort
+              ? (effortOptions.find((o) => o.id === selectedEffort)?.label ?? EFFORT_LABEL[selectedEffort] ?? selectedEffort)
+              : (autoEffortLabel ? `Auto · ${autoEffortLabel}` : "Auto");
+            return (
+              <SettingsRow
+                key={tier.id}
+                title={tier.label}
+                description={tier.description}
+                control={
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={selected ?? AUTO_MODEL}
+                      disabled={saving}
+                      onValueChange={(next) => {
+                        if (typeof next === "string" && next) {
+                          const nextModel = next === AUTO_MODEL ? null : next;
+                          const nextOptions = effortOptionsFor(nextModel);
+                          const keepEffort = rawEffort && nextOptions.some((o) => o.id === rawEffort);
+                          void updateComputerUse({
+                            models: { [tier.id]: nextModel },
+                            ...(!keepEffort && rawEffort ? { thinkingByTier: { [tier.id]: null } } : {}),
+                          });
+                        }
+                      }}
+                    >
+                      <SelectTrigger size="sm" className="w-60">
+                        <SelectValue>
+                          {selected ? (
+                            <span className="flex items-center gap-2 truncate">
+                              <ModelIcon slug={selected} />
+                              <span className="truncate">{nameOf(selected)}</span>
+                            </span>
+                          ) : (
+                            <span className="truncate">Auto</span>
+                          )}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value={AUTO_MODEL}>Auto</SelectItem>
+                        {modelOptions.map((item) => (
+                          <SelectItem key={item.slug} value={item.slug}>
+                            <span className="flex items-center gap-2">
+                              <ModelIcon slug={item.slug} />
+                              <span>{item.name}</span>
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                    {effortOptions.length > 0 ? (
+                      <Select
+                        value={selectedEffort ?? AUTO_MODEL}
+                        disabled={saving}
+                        onValueChange={(next) => {
+                          if (typeof next === "string" && next) {
+                            void updateComputerUse({
+                              thinkingByTier: {
+                                [tier.id]: next === AUTO_MODEL ? null : (next as ComputerUseThinking),
+                              },
+                            });
+                          }
+                        }}
+                      >
+                        <SelectTrigger size="sm" className="w-32" aria-label={`${tier.label} computer use effort`}>
+                          <SelectValue>
+                            <span className="truncate">{effortLabel}</span>
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value={AUTO_MODEL}>Auto</SelectItem>
+                          {effortOptions.map((level) => (
+                            <SelectItem key={level.id} value={level.id}>
+                              {level.label}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    ) : null}
+                  </div>
+                }
+              />
+            );
+          })}
+        </SettingsSection>
+      ) : null}
+
+      <SettingsSection
+        id="rubato-worker-models"
+        title="Helper workers"
+        description="Lightweight background models for Rubato Guide queries."
+      >
 
         {guideStatus ? (
           <SettingsRow

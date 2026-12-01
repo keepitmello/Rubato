@@ -113,7 +113,7 @@ export function RubatoBrowserAgentSettingsSection({
   const asideDisabled = !status.asideSupported || saving;
   const activeBackend = status.effectiveBackend;
   const activeModelName =
-    modelOptions.find((item) => item.slug === status.egoModel)?.name ?? status.egoModel;
+    (status.egoModel ? (modelOptions.find((item) => item.slug === status.egoModel)?.name ?? status.egoModel) : "Auto");
 
   return (
     <SettingsSection
@@ -171,8 +171,8 @@ export function RubatoBrowserAgentSettingsSection({
 
       {activeBackend === "ego" && !showModelControls ? (
         <SettingsRow
-          title="Worker model & reasoning effort"
-          description={`Currently ${activeModelName} (${status.egoThinking}). Managed in Settings › Models.`}
+          title="Task models & reasoning effort"
+          description={`Standard: ${activeModelName} (${status.egoThinking}). Fast / Standard / Deep / Visual managed in Settings › Models.`}
           control={
             <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>
               Open Models

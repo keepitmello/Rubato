@@ -230,6 +230,7 @@ function CuaDriverSection({
   busy: string | null;
   act: (id: RubatoPermissionId | RubatoServiceId | null, action: RubatoPermissionAction) => Promise<void>;
 }) {
+  const navigate = useNavigate();
   const updatable = cua.installed && cua.latest !== null && cua.latest !== cua.version;
   const granted = cua.accessibility === "granted" && cua.screenRecording === "granted";
   const button = (action: RubatoPermissionAction, label: string, busyLabel: string) => (
@@ -285,6 +286,15 @@ function CuaDriverSection({
           />
         </>
       ) : null}
+      <SettingsRow
+        title="Task models & reasoning effort"
+        description="Configure Fast / Standard / Deep / Visual models and effort for computer_use in Settings › Models."
+        control={
+          <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>
+            Open Models
+          </Button>
+        }
+      />
     </SettingsSection>
   );
 }

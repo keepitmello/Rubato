@@ -41,6 +41,7 @@ const KNOWN_RUBATO_TOOLS = new Set([
   "team_board",
   "team_message",
   "browser_agent",
+  "computer_use",
   "deep_research",
   "webfetch",
   "web_search",
@@ -128,6 +129,8 @@ export function rubatoToolIconName(toolName: string | null | undefined): WorkEnt
       return "list-todo";
     case "browser_agent":
       return "browser";
+    case "computer_use":
+      return "terminal";
     case "deep_research":
     case "webfetch":
     case "web_search":
@@ -274,8 +277,13 @@ export function formatRubatoDynamicToolLabel(
   }
 
   if (name === "browser_agent") {
-    const task = firstLine(input?.task) ?? firstLine(input?.goal) ?? firstLine(input?.url);
+    const task = firstLine(input?.prompt) ?? firstLine(input?.task) ?? firstLine(input?.goal) ?? firstLine(input?.url);
     return task ? `브라우저 · ${task}` : (firstLine(input?.toolSummary) ?? "브라우저 작업");
+  }
+
+  if (name === "computer_use") {
+    const task = firstLine(input?.prompt) ?? firstLine(input?.task) ?? firstLine(input?.goal);
+    return task ? `컴퓨터 제어 · ${task}` : (firstLine(input?.toolSummary) ?? "컴퓨터 제어");
   }
 
   if (name === "deep_research") {
