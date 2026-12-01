@@ -119,3 +119,50 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 - **Cua Driver (Computer use) says daemon not running or socket stuck (macOS)**: Check `Settings › macOS Permissions` to grant Screen Recording + Accessibility + Automation, or restart `/Applications/CuaDriver.app`.
 - **Provider login expired / model unavailable**: Re-authenticate in `Settings › Providers`.
 - **App behaves stale after an update**: Restart via `Settings › General › About` or `rubato restart`.
+---
+
+## 6. Direct Configuration & Headless Operations (No Settings UI Needed)
+
+Agents can perform any Rubato configuration directly via config files, CLI commands, or the local T3/Rubato HTTP service without modifying Rubato's source code:
+
+### Companions (Segno & Additional Companions)
+- **Registry of all companions**: `~/.rubato/companions.json` (managed by `harness/companion/registry.mjs` and `harness/companion/manage.mjs`).
+  - Default built-in companion id: `segno` (home: `~/.rubato/companion/`).
+  - **Add a new companion**: call `createCompanion` in `harness/companion/manage.mjs` or `POST /rubato/companion/create` (creates its home directory and registers it in `~/.rubato/companions.json`).
+- **Per-companion settings** (`~/.rubato/companion/settings.json` or `<companionHome>/settings.json`):
+  - Toggle companion on/off (`enabled`), heartbeat interval/enablement, model selection (`{ instanceId, model }`), voice call enablement (`call.enabled` in registry).
+  - HTTP actions via `/rubato/companion/*` (`src/companion/service.mjs`): `status`, `companions`, `create`, `save-settings`, `active-model`, `set-avatar`, `set-icon`, `telegram-settings`, `telegram-pair`, `telegram-unpair`, `telegram-set-token`, `proposals`, `apply-proposal`, `decline-proposal`.
+- **Change companion profile picture / icon**:
+  - Avatar & icon files live in the companion home (`avatarFile` / `pictureFile(env, 'icon')`) and can be updated via `/rubato/companion/set-avatar` and `/rubato/companion/set-icon` (or replacing the companion's avatar/icon image file directly).
+- **Companion heartbeat / rhythm**:
+  - Controlled by companion settings (`heartbeat` / `enabled`) and `harness/companion/home.mjs` + `harness/companion/inbox.mjs`.
+
+### Memory, Dream, Soul & Titles
+- **Main config**: `~/.rubato/rubato.jsonc`
+  - `memory.dream.models` — ordered model ladder for background memory consolidation
+  - `memory.dream.stores.<name>.enabled` — enable/disable Dream per store
+  - `titles.models` — model ladder for session titles/summaries
+  - `language` — language for titles/summaries (`"ko"`, `"en"`, `"ja"`, or unset for Auto)
+- **Explicit personality**: `~/.rubato/memory/self/repo/soul.md` (git-tracked; commit after edits).
+- **CLI**: `rubato dream --json`, `rubato dream <store> --json`, `msearch "<query>"`, `msearch --doctor`.
+
+### Models, Default Effort & Auto-Compact
+- **Pi agent settings**: `~/.rubato-pi/agent/settings.json`
+  - Stores per-model default reasoning effort and global auto-compact thresholds.
+- **Provider credentials**: `~/.rubato-pi/agent/auth.json` (OAuth logins; never print raw tokens).
+
+### Browser Agent
+- **Config**: `~/.rubato/browser-agent.json`
+  - `{ "backend": "aside" | "ego", "egoModel": "xai/grok-4.7", "egoThinking": "low" }`
+  - Windows always forces `backend: "ego"`.
+
+### Scheduled Tasks
+- **Store & CLI**: `@rubato/schedule-core` / `rubato schedule ...` (`harness/t3-integration/src/schedule/service.mjs`, `harness/scheduler/`).
+- Supports creating, listing, pausing/resuming, running now, and deleting recurring or one-shot jobs.
+
+### Voice Dictation & Notification Sounds
+- **Voice**: `~/.rubato/voice.json` (`model`, `apiKey`, `languages`, `shortcutToken`).
+- **Sounds**: `harness/t3-integration/src/sounds/service.mjs` (`/rubato/sounds/*`).
+
+### Onboarding & Diagnostics
+- **Onboarding service**: `/rubato/onboarding/*` (`status`, `install-ego`, `save-memory-key`, `setup-msearch-redis`, `enable-segno`).
