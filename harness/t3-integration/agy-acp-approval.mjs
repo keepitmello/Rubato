@@ -78,7 +78,37 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     resolveMcpReady?.();
   };
   const pending = new Map(), turnIds = new Map(), origins = new Map();
+  const formQueue = [];
   const write = (stream, value) => stream.write(`${JSON.stringify(value)}\n`);
+  const startForm = (entry) => {
+    const { turnId, sessionId, message, requestedSchema, res } = entry;
+    if (res.destroyed) return;
+    if (turnIds.get(turnId) !== sessionId) {
+      res.writeHead(409);
+      res.end();
+      return;
+    }
+    const id = `${prefix}${++sequence}`;
+    const finish = (result = { action: 'cancel' }) => {
+      if (!pending.delete(id)) return;
+      clearTimeout(timer);
+      if (!res.destroyed) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(result));
+      }
+      drainFormQueue();
+    };
+    const timer = setTimeout(finish, 120_000);
+    pending.set(id, { finish, turnId });
+    res.once('close', () => finish());
+    write(output, { jsonrpc: '2.0', id, method: 'elicitation/create',
+      params: { mode: 'form', sessionId, message, requestedSchema } });
+  };
+  const drainFormQueue = () => {
+    while (pending.size === 0 && formQueue.length > 0) {
+      startForm(formQueue.shift());
+    }
+  };
   const server = createServer(async (req, res) => {
     const auth = req.headers.authorization ?? '';
     const reject = (status) => { res.writeHead(status); res.end(); };
@@ -110,21 +140,17 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       const { message, requestedSchema } = JSON.parse(body);
       if (typeof message !== 'string' || !message.trim() || message.length > 32_768 ||
           requestedSchema?.type !== 'object' || !requestedSchema.properties?.answer) return reject(400);
-      if (turnIds.get(turnId) !== sessionId || pending.size) return reject(409);
-      const id = `${prefix}${++sequence}`;
-      const finish = (result = { action: 'cancel' }) => {
-        if (!pending.delete(id)) return;
-        clearTimeout(timer);
-        if (!res.destroyed) {
-          res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify(result));
-        }
-      };
-      const timer = setTimeout(finish, 120_000);
-      pending.set(id, { finish, turnId });
-      res.once('close', () => finish());
-      write(output, { jsonrpc: '2.0', id, method: 'elicitation/create',
-        params: { mode: 'form', sessionId, message, requestedSchema } });
+      if (turnIds.get(turnId) !== sessionId) return reject(409);
+      const entry = { turnId, sessionId, message, requestedSchema, res };
+      if (pending.size > 0) {
+        formQueue.push(entry);
+        res.once('close', () => {
+          const idx = formQueue.indexOf(entry);
+          if (idx !== -1) formQueue.splice(idx, 1);
+        });
+        return;
+      }
+      startForm(entry);
     } catch { reject(400); }
   });
   await new Promise((resolve, reject) => {
@@ -146,6 +172,15 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     const cancel = (turnId) => {
       turnIds.delete(turnId);
       origins.delete(turnId);
+      for (let i = formQueue.length - 1; i >= 0; i -= 1) {
+        if (formQueue[i].turnId === turnId) {
+          const [dropped] = formQueue.splice(i, 1);
+          if (!dropped.res.destroyed) {
+            dropped.res.writeHead(200, { 'content-type': 'application/json' });
+            dropped.res.end(JSON.stringify({ action: 'cancel' }));
+          }
+        }
+      }
       for (const request of pending.values()) if (request.turnId === turnId) request.finish();
     };
     const forward = async (line) => {
@@ -240,6 +275,13 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
   } finally {
     releaseMcpWait();
     native?.close();
+    while (formQueue.length > 0) {
+      const dropped = formQueue.shift();
+      if (!dropped.res.destroyed) {
+        dropped.res.writeHead(200, { 'content-type': 'application/json' });
+        dropped.res.end(JSON.stringify({ action: 'cancel' }));
+      }
+    }
     for (const request of pending.values()) request.finish();
     server.close();
     server.closeAllConnections();

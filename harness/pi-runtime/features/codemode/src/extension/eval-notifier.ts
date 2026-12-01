@@ -45,7 +45,8 @@ export class EvalNotifier implements EvalDetachedCellNotifier {
 		const mode = this.#deps.getMode();
 		if (mode === "off") return;
 		const ctx = this.#deps.getContext();
-		if (ctx === undefined || NON_INTERACTIVE_MODES.has(ctx.mode) || ctx.model === undefined) return;
+		if (ctx === undefined || NON_INTERACTIVE_MODES.has(ctx.mode)
+			|| (ctx.model === undefined && process.env.RUBATO_EXTERNAL_WAKE !== "1")) return;
 		const pending = cells.filter((cell) => !this.#notified.has(detachedNotificationKey(cell.cellId)));
 		if (pending.length === 0) return;
 		for (const cell of pending) this.#notified.add(detachedNotificationKey(cell.cellId));
