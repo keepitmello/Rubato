@@ -118,6 +118,22 @@ export function minimalAgyEnv(env: NodeJS.ProcessEnv, home: string): Record<stri
   return clean
 }
 
+/**
+ * T3 keeps each isolated profile's Google sign-in in that profile's own token file. agy started on
+ * the profile without these signs in from the shared OS keyring as another account, and the
+ * profile's sign-in can disappear (main was logged out this way on 2026-12-01).
+ */
+export const ISOLATED_AGY_TOKEN_ENV: Readonly<Record<string, string>> = Object.freeze({
+  AGY_ACP_FORCE_FILE_STORAGE: "1",
+  AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+  SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
+})
+
+/** The environment for agy on these profile arguments: an isolated profile keeps its own sign-in. */
+export function agyProfileEnv(clean: Record<string, string>, profileArgs: readonly string[]): Record<string, string> {
+  return profileArgs.includes("--gemini-dir") ? { ...clean, ...ISOLATED_AGY_TOKEN_ENV } : clean
+}
+
 type T3SettingsProviderInstance = {
   readonly driver?: string
   readonly displayName?: string
