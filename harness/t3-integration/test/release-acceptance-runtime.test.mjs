@@ -80,7 +80,8 @@ async function shippedBundle() {
   const { stageRubatoBundle } = await import(pathToFileURL(STAGER).href);
   const out = realpathSync(scratch('rb-accept-staged-'));
   const engineDir = process.env.RUBATO_ACCEPT_ENGINE_DIR;
-  await stageRubatoBundle({ outputDir: out, version: '0.1.1', commit: 'acceptance', t3Commit: 'acceptance',
+  const stageTarget = process.platform === 'win32' ? 'win32-x64' : 'darwin-arm64';
+  await stageRubatoBundle({ outputDir: out, target: stageTarget, version: '0.1.1', commit: 'acceptance', t3Commit: 'acceptance',
     ...(engineDir ? { engineDir } : { buildEngine: async ({ outputRoot }) => {
       mkdirSync(outputRoot, { recursive: true });
       writeFileSync(path.join(outputRoot, 'rubato-install.json'), JSON.stringify({ standIn: true }));
