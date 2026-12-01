@@ -23,7 +23,7 @@ Check quota first, then pick the tier.
 | **Light** | Bounded read-only checks, drafts, trivial subagents | Sonnet 5.5 (`high`) | Neon (`low`) |
 
 - **Opus 5.5 and Neon** are the primary pool for both workers and reviewers. Use the table's effort by default; override it only when the user asks or the task clearly calls for it.
-- **Gemini Task (Carbon)** is a separate quota (Google AI Ultra, not Antigravity) that can be spent freely. It runs about 1.5–2× slower than a normal lead, so send non-urgent, self-contained work there to spread quota: the `gemini_task` tool or `gemini-task` CLI with `model: carbon` (Skill(gemini-task)). Urgent work and anything touching money or production stays on the primary pool. (User 정우용, 2026-12-01: "모델은 카본으로 고정해서 쓰면 되고… 쿼터가 별개여서 그냥 왕창 써도 돼… 조금 느려… 안급한 거 할 때 이걸로 쿼터 분산".)
+- **Gemini Task (Carbon)** runs on a separate quota (Google AI Ultra, not Antigravity) that can be spent freely, and it can take most lead work. It is about 1.5–2× slower than a normal lead, so it is the default home for any work where nobody is waiting on the answer right now; keep the primary pool for work someone is waiting on. Use the `gemini_task` tool or `gemini-task` CLI with `model: carbon` (Skill(gemini-task)). (User 정우용, 2026-12-01: "쿼터가 별개여서 그냥 왕창 써도 돼", "급하게 누가 답변 기다리고 이런 거 아니면 다 그걸로 분산해도 될 듯".)
 - **Codex (Astra 6 / Sol)** is **not** a worker. Astra 6 (`openai-codex/gpt-6-astra`) reviews only when the user asks for it or both primary pools are short.
 - **Fable** requires explicit user approval naming the outcome, model and effort before assignment (an approved intent/roster proposal covers its stated scope and retries on that outcome; a new outcome or higher effort needs fresh approval).
 - **Grok**: only when the user names it.
