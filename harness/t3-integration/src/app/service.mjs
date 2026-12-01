@@ -11,24 +11,30 @@
 //             running job waits on (its build, or running work finishing)
 //   restart-now     the running update or restart stops waiting for running work and
 //             restarts the engine at once (gui-update.mjs requestNow)
-//   android   the Android app this machine built last (mobile/build-android.sh: Rubato.apk and
-//             Rubato.json), which a paired phone running an older one offers to install
+//   android   the newest Android app this desktop can hand a paired phone: the one this machine
+//             built last (mobile/build-android.sh: Rubato.apk and Rubato.json), or the one the
+//             matching Rubato release carries (android-release.mjs), whichever has the higher
+//             versionCode. A phone running an older one offers to install it
 //   android-apk  that APK itself (GET), for the phone to download and open in Android's installer
 //
 // Updating is not here: the desktop updater owns it (token, ready handshake, the
 // in-app confirm), and the page asks it over IPC.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { createReadStream, mkdirSync, openSync, closeSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, mkdirSync, openSync, closeSync, readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { androidReleaseSource, readAndroidBuild } from './android-release.mjs';
+import { findBundleDir, readBundleManifest } from '../../../rubato-pi/src/runtime-paths.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
 const integration = path.resolve(here, '..', '..');
 const CHANGES_SHOWN = 20;
+/** How long the phone's `android` check waits for the release before it answers with what is verified. */
+export const ANDROID_RELEASE_WAIT_MS = 10_000;
 
 export class AppRequestError extends Error {
   constructor(status, code, message) {
@@ -77,7 +83,19 @@ export function createAppService(options = {}) {
     } catch { return null; }
   }
 
+  // A packaged app has no checkout: its build is what bundle.json says (rubato-pi runtime-paths.mjs).
+  const bundleDir = options.bundleDir !== undefined ? options.bundleDir : findBundleDir({ env });
+  let manifest = null;
+  if (bundleDir) { try { manifest = readBundleManifest(bundleDir); } catch { manifest = null; } }
+
   async function version() {
+    if (manifest) {
+      return {
+        revision: manifest.commit, short: manifest.commit.slice(0, 9), subject: null, committedAt: manifest.builtAt,
+        branch: null, localChanges: 0, pi: await piVersion(), t3: manifest.t3Commit ? manifest.t3Commit.slice(0, 9) : null,
+        release: manifest.version,
+      };
+    }
     const [head, branch, status, pi] = await Promise.all([
       git(['log', '-1', '--format=%H%x00%h%x00%s%x00%cI']),
       git(['rev-parse', '--abbrev-ref', 'HEAD']),
@@ -177,28 +195,52 @@ export function createAppService(options = {}) {
     return { token: owner.token };
   }
 
-  // The last Android build on this machine, when its APK is still the one its Rubato.json describes.
+  // The last Android build on this machine, when its APK is still the one its Rubato.json describes,
+  // and the release's, fetched and checked into release/ beside it (android-release.mjs).
   const androidDir = env.RUBATO_ANDROID_BUILD_DIR ?? path.join(home, '.rubato', 't3-mobile-build');
-  function androidBuild() {
-    let info;
-    try { info = JSON.parse(readText(path.join(androidDir, 'Rubato.json')) ?? 'null'); } catch { return null; }
-    if (!info || !Number.isInteger(info.versionCode)) return null;
-    const apk = path.join(androidDir, 'Rubato.apk');
-    let size;
-    try { size = statSync(apk).size; } catch { return null; }
-    if (size !== info.size) return null;
-    return { apk, info: { versionCode: info.versionCode, runtime: info.runtime ?? null, sha256: info.sha256 ?? null, size, builtAt: info.builtAt ?? null } };
+  const release = androidReleaseSource({
+    cacheDir: path.join(androidDir, 'release'),
+    baseUrl: options.releaseBaseUrl ?? env.RUBATO_RELEASE_BASE_URL,
+    tag: options.releaseTag ?? env.RUBATO_ANDROID_RELEASE_TAG ?? (manifest ? `v${manifest.version}` : null),
+    fetch: options.fetch,
+  });
+  // The phone's check gives up after 15 s (rubatoHttp.ts postRubato), so it waits for the release
+  // this long at most; a download still running then lands for the phone's next check.
+  const releaseWaitMs = options.releaseWaitMs ?? ANDROID_RELEASE_WAIT_MS;
+  /** The newer of the local build and the checked release copy, after asking the release when it may be newer. */
+  async function androidBuild({ waitMs = 0 } = {}) {
+    const local = readAndroidBuild(androidDir);
+    const refresh = release.refresh({ newerThan: local?.info.versionCode ?? -1 });
+    if (waitMs > 0) {
+      let timer;
+      await Promise.race([refresh, new Promise((resolve) => { timer = setTimeout(resolve, waitMs); })]);
+      clearTimeout(timer);
+    }
+    const cached = await release.cached();
+    if (cached && (!local || cached.info.versionCode > local.info.versionCode)) return cached;
+    return local;
   }
 
-  const actions = {
+  // The packaged app has no checkout for gui-update.sh to pull and rebuild: its updates and
+  // restarts belong to the app (electron-updater, RubatoEngineLifecycle.ts). Until that path answers
+  // here, these refuse instead of starting a runner that is not there.
+  const packagedRefusal = () => {
+    throw new AppRequestError(409, 'packaged-app', 'This Rubato app updates and restarts through the app itself.');
+  };
+  const actions = manifest ? {
+    version, check: packagedRefusal, restart: packagedRefusal, 'restart-app': packagedRefusal,
+    'restart-status': async () => ({ busy: false, job: null, result: null, log: null }), 'restart-now': packagedRefusal,
+  } : {
     version, check, restart, 'restart-app': () => restart(true),
     'restart-status': restartStatus, 'restart-now': restartNow,
-    android: () => ({ android: androidBuild()?.info ?? null }),
   };
+  Object.assign(actions, {
+    android: async () => ({ android: (await androidBuild({ waitMs: releaseWaitMs }))?.info ?? null }),
+  });
   return {
     /** The APK to send for `android-apk`, or an error the phone can show. */
-    androidApk() {
-      const build = androidBuild();
+    async androidApk() {
+      const build = await androidBuild();
       if (!build) throw new AppRequestError(404, 'no-android-build', 'No Android build on this machine.');
       return build;
     },
@@ -219,7 +261,7 @@ export async function handleAppRequest(service, request) {
   try {
     if (action === 'android-apk') {
       if (request.method !== 'GET') return Response.json({ error: { code: 'method', message: 'Use GET.' } }, { status: 405 });
-      const { apk, info } = service.androidApk();
+      const { apk, info } = await service.androidApk();
       return new Response(Readable.toWeb(createReadStream(apk)), { headers: {
         'content-type': 'application/vnd.android.package-archive', 'content-length': String(info.size),
         'content-disposition': `attachment; filename="Rubato-${info.versionCode}.apk"` } });

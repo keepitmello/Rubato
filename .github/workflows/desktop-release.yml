@@ -1,0 +1,357 @@
+name: Desktop & Android Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 0.1.1). Defaults to package.json version.'
+        required: false
+        type: string
+      dry_run:
+        description: 'Build and verify artifacts without publishing a GitHub Release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  T3_UPSTREAM_REPO: https://github.com/pingdotgg/t3code.git
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+
+jobs:
+  build-macos:
+    name: Build macOS (arm64)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Rubato
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '12.14.0'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Resolve release version and T3 pin
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            VERSION="${{ inputs.version }}"
+            TAG="v${VERSION}"
+          else
+            VERSION="$(node -p 'require("./package.json").version')"
+            TAG="v${VERSION}"
+          fi
+          T3_PIN="$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "t3_pin=${T3_PIN}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned T3 source
+        shell: bash
+        run: |
+          T3_DIR="${RUNNER_TEMP}/t3-build"
+          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
+          git -C "${T3_DIR}" fetch --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
+          git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
+          echo "T3_DIR=${T3_DIR}" >> "$GITHUB_ENV"
+
+      - name: Install Rubato runtime dependencies
+        shell: bash
+        run: |
+          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund
+          npm ci --prefix harness/pi-runtime --workspaces=false
+
+      - name: Apply Rubato overlay and install T3 dependencies
+        shell: bash
+        run: |
+          node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
+          pnpm --dir "${T3_DIR}" install --frozen-lockfile
+
+      - name: Build, sign/notarize (when secrets present), and verify macOS package
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RUBATO_RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          OUT_DIR="${RUNNER_TEMP}/release-macos"
+          STAGE_DIR="${RUNNER_TEMP}/stage-macos"
+          SIGN_FLAGS=()
+          if [[ -z "${CSC_LINK:-}" || -z "${CSC_KEY_PASSWORD:-}" || -z "${APPLE_API_KEY:-}" || -z "${APPLE_API_KEY_ID:-}" || -z "${APPLE_API_ISSUER:-}" ]]; then
+            if [[ "${GITHUB_REF_TYPE:-}" != "tag" && "${DRY_RUN:-}" == "true" ]]; then
+              SIGN_FLAGS+=(--unsigned --no-notarize)
+            else
+              echo "::error::macOS releases require CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER secrets (refusing to publish an unsigned macOS app)." >&2
+              exit 1
+            fi
+          fi
+          node harness/t3-integration/packaging/build-desktop-release.mjs \
+            --t3-dir "${T3_DIR}" \
+            --target darwin-arm64 \
+            --version "${{ steps.meta.outputs.version }}" \
+            --output-dir "${OUT_DIR}" \
+            --stage-dir "${STAGE_DIR}" \
+            "${SIGN_FLAGS[@]}"
+
+          # Explicit post-package smoke check
+          node harness/t3-integration/packaging/verify-desktop-package.mjs \
+            --app "${OUT_DIR}/mac-arm64/Rubato.app" \
+            --target darwin-arm64 \
+            --version "${{ steps.meta.outputs.version }}" \
+            --artifacts-dir "${OUT_DIR}"
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: |
+            ${{ runner.temp }}/release-macos/*.dmg
+            ${{ runner.temp }}/release-macos/*.zip
+            ${{ runner.temp }}/release-macos/*.blockmap
+            ${{ runner.temp }}/release-macos/latest-mac.yml
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - name: Checkout Rubato
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '12.14.0'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Resolve release version and T3 pin
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            VERSION="${{ inputs.version }}"
+            TAG="v${VERSION}"
+          else
+            VERSION="$(node -p 'require("./package.json").version')"
+            TAG="v${VERSION}"
+          fi
+          T3_PIN="$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "t3_pin=${T3_PIN}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned T3 source
+        shell: bash
+        run: |
+          T3_DIR="${RUNNER_TEMP}/t3-build"
+          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
+          git -C "${T3_DIR}" fetch --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
+          git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
+          echo "T3_DIR=${T3_DIR}" >> "$GITHUB_ENV"
+
+      - name: Install Rubato runtime dependencies
+        shell: bash
+        run: |
+          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund
+          npm ci --prefix harness/pi-runtime --workspaces=false
+
+      - name: Apply Rubato overlay and install T3 dependencies
+        shell: bash
+        run: |
+          node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
+          pnpm --dir "${T3_DIR}" install --frozen-lockfile
+
+      - name: Build, optionally sign, and verify Windows NSIS package
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
+          RUBATO_RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          OUT_DIR="${RUNNER_TEMP}/release-windows"
+          STAGE_DIR="${RUNNER_TEMP}/stage-windows"
+          node harness/t3-integration/packaging/build-desktop-release.mjs \
+            --t3-dir "${T3_DIR}" \
+            --target win32-x64 \
+            --version "${{ steps.meta.outputs.version }}" \
+            --output-dir "${OUT_DIR}" \
+            --stage-dir "${STAGE_DIR}"
+
+          # Explicit post-package smoke check
+          node harness/t3-integration/packaging/verify-desktop-package.mjs \
+            --app "${OUT_DIR}/win-unpacked" \
+            --target win32-x64 \
+            --version "${{ steps.meta.outputs.version }}" \
+            --artifacts-dir "${OUT_DIR}"
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: |
+            ${{ runner.temp }}/release-windows/*.exe
+            ${{ runner.temp }}/release-windows/*.blockmap
+            ${{ runner.temp }}/release-windows/latest.yml
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Rubato
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '12.14.0'
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+
+      - name: Restore Android signing keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PROPERTIES_BASE64: ${{ secrets.ANDROID_KEYSTORE_PROPERTIES_BASE64 }}
+        run: |
+          SIGN_DIR="${RUNNER_TEMP}/android-signing"
+          mkdir -p "${SIGN_DIR}"
+          chmod 700 "${SIGN_DIR}"
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" && -n "${ANDROID_KEYSTORE_PROPERTIES_BASE64:-}" ]]; then
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${SIGN_DIR}/rubato-release.jks"
+            printf '%s' "${ANDROID_KEYSTORE_PROPERTIES_BASE64}" | base64 --decode > "${SIGN_DIR}/keystore.properties"
+            chmod 600 "${SIGN_DIR}/rubato-release.jks" "${SIGN_DIR}/keystore.properties"
+          elif [[ "${{ inputs.dry_run }}" != "true" ]]; then
+            echo "Missing ANDROID_KEYSTORE_BASE64 or ANDROID_KEYSTORE_PROPERTIES_BASE64 for release build" >&2
+            exit 1
+          fi
+          echo "RUBATO_ANDROID_SIGNING=${SIGN_DIR}" >> "$GITHUB_ENV"
+
+      - name: Checkout pinned T3 source for mobile worktree
+        shell: bash
+        run: |
+          T3_PIN="$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')"
+          T3_SRC="${RUNNER_TEMP}/t3-source"
+          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_SRC}"
+          git -C "${T3_SRC}" fetch --depth=1 origin "${T3_PIN}"
+          git -C "${T3_SRC}" checkout --detach "${T3_PIN}"
+          echo "RUBATO_T3_SOURCE=${T3_SRC}" >> "$GITHUB_ENV"
+          echo "RUBATO_T3_MOBILE=${RUNNER_TEMP}/t3-mobile" >> "$GITHUB_ENV"
+
+      - name: Build signed Rubato Android APK
+        shell: bash
+        env:
+          RUBATO_ANDROID_ABIS: arm64-v8a
+        run: |
+          bash harness/t3-integration/mobile/build-android.sh --apk
+          test -f "$HOME/.rubato/t3-mobile-build/Rubato.apk"
+          test -f "$HOME/.rubato/t3-mobile-build/Rubato.json"
+
+      - name: Upload Android APK and metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: |
+            ~/.rubato/t3-mobile-build/Rubato.apk
+            ~/.rubato/t3-mobile-build/Rubato.json
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows, build-android]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Rubato
+        uses: actions/checkout@v4
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            TAG="v${{ inputs.version }}"
+          else
+            TAG="v$(node -p 'require("./package.json").version')"
+          fi
+
+          ls -la release-assets
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            gh release create "${TAG}" release-assets/* \
+              --title "Rubato ${TAG}" \
+              --generate-notes
+          fi

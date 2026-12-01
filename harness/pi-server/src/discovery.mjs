@@ -6,6 +6,7 @@ import { readDescriptor } from './descriptor.mjs';
 import { resolveLaunchEngine, readPiEngineReceipt } from '../../rubato-pi/src/engine-selection.mjs';
 import { removeRetiredAgentExtensions } from '../../rubato-pi/src/retired-agent-extensions.mjs';
 import { kickstartEngine, launchdManagesEngine } from './launchd.mjs';
+import { appOwnsEngine } from '../../rubato-pi/src/runtime-paths.mjs';
 
 const openings = new Map();
 const serverCli = path.join(import.meta.dirname, 'cli.mjs');
@@ -67,6 +68,17 @@ export async function ensureProfileEngine({ descriptorPath, nodeBin = process.ex
       // A failure quotes only what this start wrote, not older lines from earlier starts.
       const logStart = await stat(logFile).then((info) => info.size, () => 0);
       const newLog = async () => { try { return (await readFile(logFile)).subarray(logStart).toString('utf8').slice(-800).trim(); } catch { return ''; } };
+      // The packaged desktop app starts, supervises and stops its own engine (desktop
+      // RubatoEngineLifecycle.ts); a second engine started here would fight it for the profile.
+      if (appOwnsEngine(env)) {
+        while (Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 100));
+          const ready = await liveDescriptor(descriptorPath);
+          if (ready) return ready;
+        }
+        const tail = await newLog();
+        throw new Error(`The Rubato app's engine did not come up${tail ? `\n${tail}` : ''}`);
+      }
       if (launchd.manages({ agentDir, env }) && await launchd.kickstart({ env })) {
         // launchd starts it, and starts it again if it ends. An engine it starts while another
         // still holds the profile waits for the lock, so this waits for the descriptor only.

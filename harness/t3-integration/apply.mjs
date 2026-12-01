@@ -74,6 +74,8 @@ import { localAgyEdits, localAgyOverlays } from './local-agy-edits.mjs';
 import { acpPerfEdits, acpPerfOverlays } from './acp-perf-edits.mjs';
 import { agyNativeEdits, agyNativeOverlays } from './agy-native-edits.mjs';
 import { agyBackgroundEdits, agyBackgroundOverlays } from './agy-background-edits.mjs';
+import { bundledRuntimeEdits, bundledRuntimeOverlays } from './bundled-runtime-edits.mjs';
+import { desktopReleaseEdits, desktopReleaseOverlays } from './desktop-release-edits.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -1157,6 +1159,16 @@ for (const [relative, changes] of Object.entries(agyNativeEdits)) {
 }
 overlays.push(...agyBackgroundOverlays);
 for (const [relative, changes] of Object.entries(agyBackgroundEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// The packaged app owns its bundled engine: boot, quit drain, tray residency, legacy launchd cleanup (bundled-runtime-edits.mjs).
+overlays.push(...bundledRuntimeOverlays);
+for (const [relative, changes] of Object.entries(bundledRuntimeEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// Packaged desktop releases use T3's built-in electron-updater pointed at keepitmello/Rubato (desktop-release-edits.mjs).
+overlays.push(...desktopReleaseOverlays);
+for (const [relative, changes] of Object.entries(desktopReleaseEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 /** The full edit and overlay tables, for checks that apply part of them. */

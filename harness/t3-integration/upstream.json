@@ -272,6 +272,8 @@
     "apps/server/src/provider/antigravityAuthSupport.ts": "e8a3b1e56c882fbf5345259d79c1b01f34ff7ef4adbb57dbfa5967b6d1912777",
     "apps/server/src/provider/antigravityAuthSupport.test.ts": "e435278cc0cdac18364ddd15b633507bd1b54eb0e9d107ca20118aaf1ac89358",
     "apps/web/src/components/ChatMarkdown.tsx": "f7d91897684071b6b1788daa06f0415f81d591d38b4439a310b019672842201d",
-    "apps/mobile/src/native/EnrichedMarkdownText.tsx": "16bb79a5c2cba132c5973df00a993ad5e6ae0bcec2270987fc18cb8e5cc96de9"
+    "apps/mobile/src/native/EnrichedMarkdownText.tsx": "16bb79a5c2cba132c5973df00a993ad5e6ae0bcec2270987fc18cb8e5cc96de9",
+    "apps/desktop/src/app/DesktopLifecycle.ts": "8f21aaaec7eae4881f537c9a049a8e45f5b6f3780fcf234d6f4977b00b9b95fe",
+    "apps/desktop/src/updates/DesktopUpdates.ts": "b5636ccf29c11fadcd174f994f874a5465908b8e587efe4d0a4e7fc7d199a87f"
   }
 }

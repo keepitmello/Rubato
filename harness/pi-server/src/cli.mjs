@@ -17,10 +17,10 @@ const LOCK_WAIT_MS = 1000;
 try {
   const { values } = parseArgs({ options: {
     'agent-dir': { type: 'string' }, socket: { type: 'string' }, 'idle-ms': { type: 'string' }, 'runtime-root': { type: 'string' },
-    launchd: { type: 'boolean' }, help: { type: 'boolean' },
+    launchd: { type: 'boolean' }, supervised: { type: 'boolean' }, help: { type: 'boolean' },
   }, allowPositionals: false });
   if (values.help) {
-    console.log('Usage: node harness/pi-server/src/cli.mjs [--agent-dir /absolute/profile] [--socket /short/pi.sock] [--idle-ms 60000] [--runtime-root /verified/engine] [--launchd]');
+    console.log('Usage: node harness/pi-server/src/cli.mjs [--agent-dir /absolute/profile] [--socket /short/pi.sock] [--idle-ms 60000] [--runtime-root /verified/engine] [--launchd|--supervised]');
   } else {
     if (values['runtime-root'] && !values['agent-dir']) {
       throw new Error('--runtime-root is an incomplete candidate and requires an explicit --agent-dir; the normal profile is not selected implicitly');
@@ -47,11 +47,28 @@ try {
         log: (line) => console.error(`${new Date().toISOString()} ${line}`) });
     };
     process.on('SIGINT', stop); process.on('SIGTERM', stop);
+    // The desktop app that supervises this engine (RubatoEngineLifecycle.ts) stops it over the IPC
+    // channel it opened, which works on Windows too, where a signal cannot be caught and would cut
+    // the drain. `now` skips the wait for running tool calls, as a second signal does. When the app
+    // is gone (the channel closes) the engine drains and ends instead of outliving it.
+    if (process.channel && process.argv.includes('--supervised')) {
+      process.on('message', (message) => {
+        if (message?.type !== 'rubato:engine-stop') return;
+        void stop();
+        if (message.now) void stop();
+      });
+      process.on('disconnect', () => { void stop(); });
+      process.channel.unref();
+    }
     const idleMs = values['idle-ms'] === 'never' ? null : Number(values['idle-ms'] ?? 60000);
     const agentDir = path.resolve(values['agent-dir'] ?? resolveLaunchAgentDir());
     // launchd (launchd.mjs) starts this engine with a bare environment. Conversations run their
     // tools with the login shell's PATH, as they do when the app starts the engine.
-    if (values.launchd) process.env.PATH = mergePaths(loginShellPath(), process.env.PATH);
+    // The packaged desktop app supervises its engine the same way (--supervised,
+    // RubatoEngineLifecycle.ts): a Dock or Start-menu launch has the same bare PATH, and the app
+    // restarts the engine when it ends, so it waits for the profile lock like a launchd job.
+    const supervised = values.launchd || values.supervised;
+    if (supervised && process.platform !== 'win32') process.env.PATH = mergePaths(loginShellPath(), process.env.PATH);
     // The resident services (the companion, the scheduler, ...) belong to the person's own
     // profile, not to a profile a test or a tool started.
     const options = { agentDir, socketPath: values.socket, idleMs, runtimeRoot: values['runtime-root'] ?? installedSharedRuntime(),
@@ -64,7 +81,7 @@ try {
     for (;;) {
       try { service = await serveProfile(options); break; }
       catch (error) {
-        if (!values.launchd || error?.code !== 'ELOCKED') throw error;
+        if (!supervised || error?.code !== 'ELOCKED') throw error;
         if (stopRequested) break;
         // A lock no engine process holds is what a killed engine leaves. It would go stale on its
         // own after 15 s; launchd restarted us to serve now, so take it over at once.

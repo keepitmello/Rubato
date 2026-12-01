@@ -1,0 +1,406 @@
+#!/usr/bin/env node
+// End-to-end Rubato desktop release builder for both local verification (with-test-tree.sh
+// or an isolated T3 worktree) and GitHub Actions CI.
+//
+// Safety: refuses to run directly against ~/.rubato/t3-source so the live checkout is never mutated.
+
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { RUBATO_PRODUCT_NAME, writeRubatoBuilderConfig } from "./electron-builder.rubato.mjs";
+import { DEFAULT_REPO_ROOT, parseTarget, stageRubatoBundle } from "./stage-rubato-bundle.mjs";
+import { verifyDesktopPackage } from "./verify-desktop-package.mjs";
+
+function runCommand(cmd, args, { cwd, env }) {
+  const res = spawnSync(cmd, args, {
+    cwd,
+    env,
+    stdio: "inherit",
+    shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(cmd),
+  });
+  if (res.error) throw res.error;
+  if (res.status !== 0) {
+    throw new Error(`Command failed (${res.status}): ${cmd} ${args.join(" ")}`);
+  }
+}
+
+/**
+ * Scrub empty signing environment variables because electron-builder treats
+ * empty strings (e.g. CSC_LINK="") as signing enabled.
+ */
+export function sanitizeBuilderEnv(baseEnv, targetPlatform) {
+  const env = { ...baseEnv };
+  const signingKeys = [
+    "CSC_LINK",
+    "CSC_KEY_PASSWORD",
+    "CSC_NAME",
+    "WIN_CSC_LINK",
+    "WIN_CSC_KEY_PASSWORD",
+    "APPLE_API_KEY",
+    "APPLE_API_KEY_ID",
+    "APPLE_API_ISSUER",
+    "APPLE_ID",
+    "APPLE_APP_SPECIFIC_PASSWORD",
+    "APPLE_TEAM_ID",
+    "AZURE_TENANT_ID",
+    "AZURE_CLIENT_ID",
+    "AZURE_CLIENT_SECRET",
+    "AZURE_TRUSTED_SIGNING_ENDPOINT",
+    "AZURE_TRUSTED_SIGNING_ACCOUNT_NAME",
+    "AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME",
+    "AZURE_TRUSTED_SIGNING_PUBLISHER_NAME",
+  ];
+  for (const key of signingKeys) {
+    if (typeof env[key] === "string" && env[key].trim() === "") {
+      delete env[key];
+    }
+  }
+  if (targetPlatform === "win32") {
+    if (!env.CSC_LINK && env.WIN_CSC_LINK) env.CSC_LINK = env.WIN_CSC_LINK;
+    if (!env.CSC_KEY_PASSWORD && env.WIN_CSC_KEY_PASSWORD) env.CSC_KEY_PASSWORD = env.WIN_CSC_KEY_PASSWORD;
+  }
+  return env;
+}
+
+function assertIsolatedT3Dir(t3Dir) {
+  const resolved = path.resolve(t3Dir);
+  const liveSource = path.resolve(homedir(), ".rubato", "t3-source");
+  if (resolved === liveSource) {
+    throw new Error(
+      `Refusing to package directly inside live ${liveSource}. Use an isolated T3 worktree or with-test-tree.sh.`,
+    );
+  }
+}
+
+async function stampDesktopPackageJson(desktopDir, version) {
+  const pkgPath = path.join(desktopDir, "package.json");
+  const pkg = JSON.parse(await readFile(pkgPath, "utf8"));
+  pkg.version = version;
+  pkg.productName = RUBATO_PRODUCT_NAME;
+  await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
+  return pkgPath;
+}
+
+function resolveUnpackedAppPath(outputDir, platform, arch) {
+  if (platform === "darwin") {
+    const dirName = arch === "x64" ? "mac" : `mac-${arch}`;
+    return path.join(outputDir, dirName, `${RUBATO_PRODUCT_NAME}.app`);
+  }
+  const dirName = arch === "x64" ? "win-unpacked" : `win-${arch}-unpacked`;
+  return path.join(outputDir, dirName);
+}
+
+/**
+ * Parse top-level pnpm `catalog:` entries from T3's pnpm-workspace.yaml so staged
+ * package.json files resolve `catalog:` specs to concrete versions without external YAML deps.
+ */
+function parsePnpmCatalog(yamlText) {
+  const catalog = {};
+  let inCatalog = false;
+  for (const line of yamlText.split(/\r?\n/)) {
+    if (/^catalog:\s*$/.test(line)) {
+      inCatalog = true;
+      continue;
+    }
+    if (inCatalog) {
+      if (/^\S/.test(line)) break;
+      const match = line.match(/^\s{2}(?:"([^"]+)"|'([^']+)'|([^:\s]+)):\s*(?:"([^"]+)"|'([^']+)'|([^#\s]+))/);
+      if (match) {
+        const name = match[1] ?? match[2] ?? match[3];
+        const ver = match[4] ?? match[5] ?? match[6];
+        if (name && ver) catalog[name] = ver;
+      }
+    }
+  }
+  return catalog;
+}
+
+export function buildStagedPackageDeps(rawDeps, catalog = {}) {
+  const cleanDeps = {};
+  for (const [dep, rawSpec] of Object.entries(rawDeps || {})) {
+    if (dep === "electron") continue;
+    if (typeof rawSpec !== "string") continue;
+    if (rawSpec.startsWith("workspace:")) continue;
+    if (rawSpec === "catalog:" || rawSpec.startsWith("catalog:")) {
+      const resolved = catalog[dep];
+      if (resolved) cleanDeps[dep] = resolved;
+      continue;
+    }
+    cleanDeps[dep] = rawSpec;
+  }
+  return cleanDeps;
+}
+
+export function resolveT3AsarModule(resolvedT3) {
+  const candidates = [
+    path.join(resolvedT3, "scripts/package.json"),
+    path.join(resolvedT3, "package.json"),
+    path.join(resolvedT3, "apps/desktop/package.json"),
+  ];
+  for (const pkgPath of candidates) {
+    if (!existsSync(pkgPath)) continue;
+    try {
+      const req = createRequire(pkgPath);
+      return req("@electron/asar");
+    } catch {
+      // try next base
+    }
+  }
+  throw new Error(`Could not resolve @electron/asar from T3 tree at ${resolvedT3}`);
+}
+
+async function installHoistedProdDeps(targetDir, { pnpmBin, cleanEnv }) {
+  await writeFile(path.join(targetDir, ".npmrc"), "node-linker=hoisted\nshamefully-hoist=true\n", "utf8");
+  await writeFile(path.join(targetDir, "pnpm-workspace.yaml"), "packages: []\n", "utf8");
+  runCommand(pnpmBin, ["install", "--prod", "--no-frozen-lockfile", "--prefer-offline"], {
+    cwd: targetDir,
+    env: cleanEnv,
+  });
+}
+
+async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform, pnpmBin, cleanEnv }) {
+  await rm(appRootDir, { recursive: true, force: true });
+  await mkdir(appRootDir, { recursive: true });
+
+  const desktopPkg = JSON.parse(await readFile(path.join(resolvedT3, "apps/desktop/package.json"), "utf8"));
+  const serverPkg = JSON.parse(await readFile(path.join(resolvedT3, "apps/server/package.json"), "utf8"));
+  const workspaceYaml = existsSync(path.join(resolvedT3, "pnpm-workspace.yaml"))
+    ? await readFile(path.join(resolvedT3, "pnpm-workspace.yaml"), "utf8")
+    : "";
+  const catalog = parsePnpmCatalog(workspaceYaml);
+
+  const copyDir = async (rel) => {
+    const src = path.join(resolvedT3, rel);
+    if (existsSync(src)) {
+      await cp(src, path.join(appRootDir, rel), { recursive: true, dereference: true });
+    }
+  };
+  await copyDir("apps/desktop/dist-electron");
+  await copyDir("apps/desktop/prod-resources");
+  await copyDir("apps/server/dist");
+  await copyDir("apps/web/dist");
+
+  const serverEntry = path.join(appRootDir, "apps/server/dist/bin.mjs");
+  if (!existsSync(serverEntry)) {
+    throw new Error(`Missing built T3 backend entry at ${serverEntry}; run T3 build before packaging.`);
+  }
+
+  // electron-builder forbids "electron" in dependencies and rejects pnpm workspace:/catalog: specs.
+  const electronVersion = desktopPkg.dependencies?.electron || desktopPkg.devDependencies?.electron;
+  const rawAppDeps =
+    platform === "win32"
+      ? { ...(desktopPkg.dependencies || {}) }
+      : { ...(serverPkg.dependencies || {}), ...(desktopPkg.dependencies || {}) };
+  const cleanDeps = buildStagedPackageDeps(rawAppDeps, catalog);
+
+  const rootPkg = {
+    name: "rubato",
+    version,
+    private: true,
+    type: "module",
+    productName: RUBATO_PRODUCT_NAME,
+    main: "apps/desktop/dist-electron/boot.cjs",
+    dependencies: cleanDeps,
+    devDependencies: {
+      ...(electronVersion ? { electron: electronVersion } : {}),
+    },
+  };
+  await writeFile(path.join(appRootDir, "package.json"), `${JSON.stringify(rootPkg, null, 2)}\n`, "utf8");
+  await installHoistedProdDeps(appRootDir, { pnpmBin, cleanEnv });
+
+  let serverAsarPath;
+  if (platform === "win32") {
+    const serverStageDir = path.join(path.dirname(appRootDir), "server-stage");
+    await rm(serverStageDir, { recursive: true, force: true });
+    await mkdir(serverStageDir, { recursive: true });
+    await cp(path.join(resolvedT3, "apps/server/dist"), path.join(serverStageDir, "apps/server/dist"), {
+      recursive: true,
+      dereference: true,
+    });
+    const serverDeps = buildStagedPackageDeps(serverPkg.dependencies || {}, catalog);
+    await writeFile(
+      path.join(serverStageDir, "package.json"),
+      `${JSON.stringify({ name: "rubato-server", version, private: true, type: "module", dependencies: serverDeps }, null, 2)}\n`,
+      "utf8",
+    );
+    await installHoistedProdDeps(serverStageDir, { pnpmBin, cleanEnv });
+    serverAsarPath = path.join(path.dirname(appRootDir), "server.asar");
+    const { createPackageWithOptions } = resolveT3AsarModule(resolvedT3);
+    await createPackageWithOptions(serverStageDir, serverAsarPath, {
+      dot: true,
+      unpack: "*.{node,dll}",
+    });
+  }
+
+  return { appRootDir, serverAsarPath };
+}
+
+export async function buildDesktopRelease({
+  t3Dir,
+  target = `${process.platform}-${process.arch}`,
+  version,
+  outputDir,
+  stageDir,
+  repoRoot = DEFAULT_REPO_ROOT,
+  engineDir,
+  signed,
+  notarize,
+  applyOverlay = false,
+  skipT3Build = false,
+  skipVerify = false,
+  publishMode = "never",
+  env = process.env,
+} = {}) {
+  if (!t3Dir) throw new Error("buildDesktopRelease requires --t3-dir <isolated-t3-checkout>");
+  assertIsolatedT3Dir(t3Dir);
+
+  const parsed = parseTarget(target);
+  const resolvedRepo = path.resolve(repoRoot);
+  const resolvedT3 = path.resolve(t3Dir);
+  const resolvedOutput = path.resolve(outputDir || path.join(resolvedT3, "dist-rubato-release"));
+  const resolvedStage = path.resolve(stageDir || path.join(resolvedT3, ".rubato-stage"));
+  const stagedRubatoDir = path.join(resolvedStage, "rubato");
+
+  const resolvedVersion =
+    version ||
+    env.RUBATO_RELEASE_VERSION ||
+    JSON.parse(await readFile(path.join(resolvedRepo, "package.json"), "utf8")).version;
+
+  const cleanEnv = sanitizeBuilderEnv(env, parsed.platform);
+
+  if (applyOverlay) {
+    runCommand(process.execPath, [path.join(resolvedRepo, "harness/t3-integration/apply.mjs"), "--t3", resolvedT3], {
+      cwd: resolvedRepo,
+      env: cleanEnv,
+    });
+  }
+
+  const desktopDir = path.join(resolvedT3, "apps/desktop");
+  await stampDesktopPackageJson(desktopDir, resolvedVersion);
+
+  if (!skipT3Build) {
+    const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+    runCommand(pnpmBin, ["run", "build:desktop"], {
+      cwd: resolvedT3,
+      env: cleanEnv,
+    });
+  }
+
+  await rm(resolvedOutput, { recursive: true, force: true });
+  await mkdir(resolvedStage, { recursive: true });
+
+  const staged = await stageRubatoBundle({
+    outputDir: stagedRubatoDir,
+    target: parsed.key,
+    version: resolvedVersion,
+    repoRoot: resolvedRepo,
+    engineDir,
+  });
+
+  const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+  const { appRootDir, serverAsarPath } = await stageElectronAppRoot({
+    resolvedT3,
+    appRootDir: path.join(resolvedStage, "app-root"),
+    version: resolvedVersion,
+    platform: parsed.platform,
+    pnpmBin,
+    cleanEnv,
+  });
+
+  const builderConfigPath = path.join(resolvedStage, "electron-builder.rubato.json");
+  const { config } = await writeRubatoBuilderConfig(builderConfigPath, {
+    target: parsed.key,
+    stagedRubatoDir,
+    serverAsarPath,
+    outputDir: resolvedOutput,
+    repoRoot: resolvedRepo,
+    signed,
+    notarize,
+    env: cleanEnv,
+  });
+
+  const platformFlag = parsed.platform === "darwin" ? "--mac" : "--win";
+  const archFlag = `--${parsed.arch}`;
+  runCommand(
+    pnpmBin,
+    [
+      "exec",
+      "electron-builder",
+      platformFlag,
+      archFlag,
+      "--projectDir",
+      appRootDir,
+      "--config",
+      builderConfigPath,
+      "--publish",
+      publishMode,
+    ],
+    { cwd: desktopDir, env: cleanEnv },
+  );
+
+  const unpackedAppPath = resolveUnpackedAppPath(resolvedOutput, parsed.platform, parsed.arch);
+  let verification = null;
+  if (!skipVerify) {
+    verification = await verifyDesktopPackage({
+      appPath: unpackedAppPath,
+      target: parsed.key,
+      expectedVersion: resolvedVersion,
+      expectUpdater: true,
+      artifactsDir: resolvedOutput,
+    });
+    if (!verification.ok) {
+      throw new Error(`Desktop package verification failed:\n- ${verification.errors.join("\n- ")}`);
+    }
+  }
+
+  return {
+    version: resolvedVersion,
+    target: parsed.key,
+    outputDir: resolvedOutput,
+    unpackedAppPath,
+    staged,
+    config,
+    verification,
+  };
+}
+
+function parseCliArgs(argv) {
+  const opts = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--t3-dir") opts.t3Dir = argv[++i];
+    else if (arg === "--target") opts.target = argv[++i];
+    else if (arg === "--version") opts.version = argv[++i];
+    else if (arg === "--output-dir") opts.outputDir = argv[++i];
+    else if (arg === "--stage-dir") opts.stageDir = argv[++i];
+    else if (arg === "--repo") opts.repoRoot = argv[++i];
+    else if (arg === "--engine-dir") opts.engineDir = argv[++i];
+    else if (arg === "--publish") opts.publishMode = argv[++i];
+    else if (arg === "--apply-overlay") opts.applyOverlay = true;
+    else if (arg === "--skip-t3-build") opts.skipT3Build = true;
+    else if (arg === "--skip-verify") opts.skipVerify = true;
+    else if (arg === "--signed") opts.signed = true;
+    else if (arg === "--unsigned") opts.signed = false;
+    else if (arg === "--notarize") opts.notarize = true;
+    else if (arg === "--no-notarize") opts.notarize = false;
+    else if (arg === "--help" || arg === "-h") opts.help = true;
+    else throw new Error(`Unknown argument: ${arg}`);
+  }
+  return opts;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const opts = parseCliArgs(process.argv.slice(2));
+  if (opts.help || !opts.t3Dir) {
+    console.error(
+      "Usage: node build-desktop-release.mjs --t3-dir <dir> [--target darwin-arm64|win32-x64] [--version <ver>] [--output-dir <dir>] [--apply-overlay] [--signed|--unsigned]",
+    );
+    process.exit(opts.help ? 0 : 2);
+  }
+  const result = await buildDesktopRelease(opts);
+  process.stdout.write(`${JSON.stringify({ ok: true, version: result.version, target: result.target, outputDir: result.outputDir }, null, 2)}\n`);
+}
