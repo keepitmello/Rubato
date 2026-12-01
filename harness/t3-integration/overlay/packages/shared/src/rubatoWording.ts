@@ -316,9 +316,41 @@ function prTermEntry(value: unknown): unknown {
   return value;
 }
 
+// ── Product branding ("T3 Code" → "Rubato") ──
+//
+// Upstream catalogs and English source strings carry "T3 Code". "T3 Connect" (the upstream
+// cloud tunnel product) is distinct and left untouched. In Korean, "T3 Code" (코드) and
+// "Rubato" (루바토) both end in an open syllable, so every attached particle stays natural.
+
+/** Replaces upstream product mentions ("T3 Code") with "Rubato" in user-facing text. */
+export function brandRubatoText(text: string): string {
+  return text.includes("T3 Code") ? text.replaceAll("T3 Code", "Rubato") : text;
+}
+
+function brandCatalogValue(value: unknown): unknown {
+  if (typeof value === "string") return brandRubatoText(value);
+  if (Array.isArray(value)) return value.map(brandCatalogValue);
+  if (isRecord(value)) {
+    let changed = false;
+    const next: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      const branded = brandCatalogValue(entry);
+      if (branded !== entry) changed = true;
+      next[key] = branded;
+    }
+    return changed ? next : value;
+  }
+  return value;
+}
+
+/** Applies Rubato product branding across every string entry of a loaded i18n catalog. */
+export function brandRubatoCatalog<T>(catalog: T): T {
+  return brandCatalogValue(catalog) as T;
+}
+
 /**
  * T3's Korean catalog with Rubato's wording wherever the dictionary has the same English,
- * and GitHub's term in provider-switched sentences as "PR".
+ * GitHub's term in provider-switched sentences as "PR", and "T3 Code" branded as "Rubato".
  */
 export function withRubatoWording(upstream: Catalog, english: Catalog, dictionary: UiDictionary): Catalog {
   const wording = indexWording(dictionary);
@@ -328,6 +360,6 @@ export function withRubatoWording(upstream: Catalog, english: Catalog, dictionar
       typeof source === "string" ? rubatoMessage(source, wording) : rubatoJsx(source, upstream[hash], wording);
     if (korean !== null) merged[hash] = korean;
   }
-  for (const [hash, value] of Object.entries(merged)) merged[hash] = prTermEntry(value);
+  for (const [hash, value] of Object.entries(merged)) merged[hash] = brandCatalogValue(prTermEntry(value));
   return merged;
 }

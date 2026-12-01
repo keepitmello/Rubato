@@ -1,8 +1,21 @@
 // Rubato's Korean wording over T3's own Korean catalog. The matching is shared with the phone
 // (@t3tools/shared/rubatoWording); this loads the web app's English catalog and the dictionary.
-import { withRubatoWording, type Catalog, type UiDictionary } from "@t3tools/shared/rubatoWording";
+import {
+  brandRubatoCatalog,
+  brandRubatoText,
+  withRubatoWording,
+  type Catalog,
+  type UiDictionary,
+} from "@t3tools/shared/rubatoWording";
 
-export { catalogKey, sourceText, withRubatoWording, type Catalog } from "@t3tools/shared/rubatoWording";
+export {
+  brandRubatoCatalog,
+  brandRubatoText,
+  catalogKey,
+  sourceText,
+  withRubatoWording,
+  type Catalog,
+} from "@t3tools/shared/rubatoWording";
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -17,6 +30,6 @@ export function loadRubatoKorean(upstream: unknown): Promise<unknown> {
         english.default as Catalog,
         dictionary.default as unknown as UiDictionary,
       ),
-    () => upstream,
+    () => brandRubatoCatalog(upstream),
   );
 }

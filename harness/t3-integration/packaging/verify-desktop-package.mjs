@@ -4,6 +4,7 @@
 // app-update.yml feed, zero "T3 Code" branding leaks, and zero wrong-platform binaries.
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { access, mkdtemp, open, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -44,6 +45,10 @@ async function exists(p) {
  * if electron-builder produced a binary plist).
  */
 export async function asarHasEntry(asarPath, relPosixPath) {
+  return (await readAsarEntry(asarPath, relPosixPath)) !== null;
+}
+
+export async function readAsarEntry(asarPath, relPosixPath) {
   const fh = await open(asarPath, "r");
   try {
     const prefix = Buffer.alloc(16);
@@ -64,11 +69,11 @@ export async function asarHasEntry(asarPath, relPosixPath) {
     let node = header;
     for (const part of relPosixPath.replace(/\\/g, "/").replace(/^\/+/, "").split("/")) {
       if (!node || typeof node !== "object" || !node.files || !(part in node.files)) {
-        return false;
+        return null;
       }
       node = node.files[part];
     }
-    return Boolean(node && typeof node === "object");
+    return node && typeof node === "object" ? node : null;
   } finally {
     await fh.close();
   }
@@ -84,6 +89,17 @@ async function verifyT3Backend(resourcesDir, platform, checks, errors) {
       try {
         if (await asarHasEntry(appAsar, "apps/server/dist/bin.mjs")) {
           checks.push("T3 backend present in app.asar (apps/server/dist/bin.mjs)");
+          const splashEntry = await readAsarEntry(appAsar, "apps/web/dist/apple-touch-icon.png");
+          const expectedIconPath = path.join(resourcesDir, "rubato", "harness", "t3-integration", "assets", "web", "apple-touch-icon.png");
+          if (splashEntry && (await exists(expectedIconPath))) {
+            const expectedSha = createHash("sha256").update(await readFile(expectedIconPath)).digest("hex");
+            const actualSha = splashEntry.integrity?.hash;
+            if (actualSha && actualSha !== expectedSha) {
+              errors.push(`Packaged web splash icon (apps/web/dist/apple-touch-icon.png) does not match Rubato icon (expected ${expectedSha.slice(0, 12)}, got ${actualSha.slice(0, 12)})`);
+            } else {
+              checks.push("Packaged web splash icon matches Rubato apple-touch-icon.png");
+            }
+          }
           return;
         }
         errors.push(`app.asar is missing T3 backend entry apps/server/dist/bin.mjs (${appAsar})`);
