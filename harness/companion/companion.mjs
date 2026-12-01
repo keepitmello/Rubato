@@ -30,6 +30,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { SCHEDULE_SOURCE_LIMIT, normalizeSource } from './schedule.mjs';
 import { DEFAULT_COMPANION_ID, registryPath, usesProductTexts } from './registry.mjs';
+import { normalizeReplyTargets, validateReplyTargetsPatch } from './reply-targets.mjs';
 
 /** The session entry that marks a conversation as the companion (pi-server session-files create). */
 export const COMPANION_ENTRY = 'rubato.companion';
@@ -132,6 +133,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   location: Object.freeze({ source: '' }),
   call: Object.freeze({ effort: 'medium' }),
   dream: Object.freeze({ models: Object.freeze([]), docs: Object.freeze({ cadence: 'weekly', roots: Object.freeze([]) }) }),
+  reply: Object.freeze({ targets: Object.freeze({}) }),
 });
 
 /**
@@ -256,6 +258,7 @@ export function normalizeSettings(value, env = process.env) {
       ? location.source.trim() : DEFAULT_SETTINGS.location.source },
     call: { effort: CALL_EFFORTS.includes(call.effort) ? call.effort : DEFAULT_SETTINGS.call.effort },
     dream: { models: normalizeDreamModels(input.dream?.models), docs: normalizeDocs(input.dream?.docs, env) },
+    reply: { targets: normalizeReplyTargets(input.reply?.targets) },
   };
 }
 
@@ -342,11 +345,26 @@ export function writeSettings(patch, env = process.env) {
       }
     }
   }
+  const reply = patch.reply;
+  if (reply !== undefined) {
+    if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw new TypeError('reply must be an object');
+    if (reply.targets !== undefined) validateReplyTargetsPatch(reply.targets);
+  }
+  let mergedReplyTargets = current.reply.targets;
+  if (reply?.targets !== undefined) {
+    mergedReplyTargets = { ...current.reply.targets };
+    for (const [rawAlias, entry] of Object.entries(reply.targets)) {
+      const alias = rawAlias.trim();
+      if (entry === null) delete mergedReplyTargets[alias];
+      else mergedReplyTargets[alias] = entry;
+    }
+  }
   const { dailyReport: _old, career: _career, ...rest } = patch;
   const next = normalizeSettings({ ...current, ...rest, heartbeat: { ...current.heartbeat, ...heartbeat },
     greetings: { ...current.greetings, ...greetings }, schedule: { ...current.schedule, ...schedule },
     location: { ...current.location, ...location }, call: { ...current.call, ...call },
-    dream: { ...current.dream, ...dream, docs: { ...current.dream.docs, ...dream?.docs } } }, env);
+    dream: { ...current.dream, ...dream, docs: { ...current.dream.docs, ...dream?.docs } },
+    reply: { targets: mergedReplyTargets } }, env);
   writeJson(companionPaths(env).settings, next);
   return next;
 }

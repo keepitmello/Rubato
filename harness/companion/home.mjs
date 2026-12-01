@@ -782,10 +782,17 @@ export function retainReplyMedia({ text, files, env = process.env, dir, now = Da
 }
 
 /** Records one message `reply` or `say` showed the user, for `sentMessages`. */
-export function recordTold(text, { at = Date.now(), via = REPLY_TOOL, env = process.env } = {}) {
+export function recordTold(text, { at = Date.now(), via = REPLY_TOOL, toUser = true, to, chatId, env = process.env } = {}) {
   if (typeof text !== 'string' || !text.trim()) throw new TypeError(`${via} needs some text`);
   const file = segnoPaths(env).messengerSent;
-  const row = { at: new Date(at).toISOString(), toUser: true, text, via };
+  const row = {
+    at: new Date(at).toISOString(),
+    toUser: toUser !== false,
+    ...(to ? { to } : {}),
+    ...(chatId ? { chatId } : {}),
+    text,
+    via,
+  };
   assertInHome(file, env);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   appendFileSync(file, `${JSON.stringify(row)}\n`, { mode: 0o600 });

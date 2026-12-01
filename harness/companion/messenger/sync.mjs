@@ -90,7 +90,9 @@ export function stepRun(run, entry) {
       for (const part of Array.isArray(message.content) ? message.content : []) {
         if (part?.type !== 'toolCall' || typeof part.id !== 'string') continue;
         const args = part.arguments ?? {};
-        if ([REPLY_TOOL, SAY_TOOL].includes(part.name) && typeof args.text === 'string' && args.text.trim())
+        if ([REPLY_TOOL, SAY_TOOL].includes(part.name)
+          && (part.name !== REPLY_TOOL || [undefined, null, '', 'user'].includes(args.to))
+          && typeof args.text === 'string' && args.text.trim())
           run.calls[part.id] = { name: part.name, text: args.text.trim() };
         else if (part.name === TELEGRAM_SEND_TOOL && [undefined, null, '', 'user'].includes(args.to))
           run.calls[part.id] = { name: part.name, texts: [args.text, args.voice_text].filter(value => typeof value === 'string').map(normalize) };
