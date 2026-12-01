@@ -89,6 +89,23 @@ export function rolePromptsRoot(env = process.env) {
   return join(homedir(), ".agents", "rubato");
 }
 
+export function rubatoUserHome(env = process.env) {
+  if (env.RUBATO_HOME?.trim()) return env.RUBATO_HOME.trim();
+  return join(homedir(), ".rubato");
+}
+
+// User-level AGENTS.md appended to non-companion system prompts for new sessions.
+export function userAgentsPath(env = process.env) {
+  if (env.RUBATO_USER_AGENTS_FILE?.trim()) return env.RUBATO_USER_AGENTS_FILE.trim();
+  return join(rubatoUserHome(env), "AGENTS.md");
+}
+
+// User override for the lead system prompt; when absent, the built-in lead prompt is used.
+export function userLeadPromptPath(env = process.env) {
+  if (env.RUBATO_LEAD_PROMPT_FILE?.trim()) return env.RUBATO_LEAD_PROMPT_FILE.trim();
+  return join(rubatoUserHome(env), "lead-system-prompt.md");
+}
+
 // A single file instead of assembling one from pieces (base + core + voice).
 // rubato-soul sets this to ~/Documents/SOUL.md.
 export function customPromptPath(env = process.env) {
@@ -152,6 +169,49 @@ export function companionDefaultsDir(env = process.env) {
   return join(rolePromptsRoot(env), "companion");
 }
 
+export function loadDefaultRolePrompt(role, {
+  env = process.env,
+  readFile = readFileSync,
+  materialize = materializeLocalFile,
+} = {}) {
+  const path = join(rolePromptsRoot(env), ".build", promptNameForRole(role));
+  if (!existsSync(path)) {
+    throw new Error(`rubato-pi role prompt missing: ${path}`);
+  }
+  const text = readPromptFile(path, { readFile, materialize });
+  // build.sh heads each build with a do-not-edit comment for people opening the file. The
+  // model does not need it, and the preamble has to be the first thing it reads.
+  return text.replace(BUILD_HEADER, "");
+}
+
+export function loadUserLeadPrompt({
+  env = process.env,
+  readFile = readFileSync,
+  materialize = materializeLocalFile,
+} = {}) {
+  const path = userLeadPromptPath(env);
+  if (!existsSync(path)) return null;
+  const text = readPromptFile(path, { readFile, materialize });
+  return text.trim().length > 0 ? text : null;
+}
+
+export function loadUserAgents({
+  env = process.env,
+  readFile = readFileSync,
+  materialize = materializeLocalFile,
+} = {}) {
+  const path = userAgentsPath(env);
+  if (!existsSync(path)) return "";
+  const text = readPromptFile(path, { readFile, materialize }).trim();
+  return text;
+}
+
+export function formatUserAgentsBlock(text) {
+  const trimmed = typeof text === "string" ? text.trim() : "";
+  if (!trimmed) return "";
+  return `<user_instructions source="~/.rubato/AGENTS.md">\n${trimmed}\n</user_instructions>`;
+}
+
 export function loadRolePrompt(role, {
   env = process.env,
   readFile = readFileSync,
@@ -164,18 +224,17 @@ export function loadRolePrompt(role, {
     return composeCompanionPrompt({ defaultsDir: companionDefaultsDir(env), env, readFile: (path) => readFile(path, "utf8") });
   }
   const custom = customPromptPath(env);
-  const path = custom ?? join(rolePromptsRoot(env), ".build", promptNameForRole(role));
-  if (!existsSync(path)) {
-    throw new Error(
-      custom
-        ? `rubato-pi system prompt missing: ${path}`
-        : `rubato-pi role prompt missing: ${path}`,
-    );
+  if (custom) {
+    if (!existsSync(custom)) {
+      throw new Error(`rubato-pi system prompt missing: ${custom}`);
+    }
+    return readPromptFile(custom, { readFile, materialize });
   }
-  const text = readPromptFile(path, { readFile, materialize });
-  // build.sh heads each build with a do-not-edit comment for people opening the file. The
-  // model does not need it, and the preamble has to be the first thing it reads.
-  return custom ? text : text.replace(BUILD_HEADER, "");
+  if (role === "lead") {
+    const userLead = loadUserLeadPrompt({ env, readFile, materialize });
+    if (userLead !== null) return userLead;
+  }
+  return loadDefaultRolePrompt(role, { env, readFile, materialize });
 }
 
 const BUILD_HEADER = /^<!--[^\n]*-->\s*/;
@@ -194,6 +253,7 @@ export function loadOpeningTurn({
 } = {}) {
   // The opening turn answers the leads' preamble; the companion has its own.
   if (customPromptPath(env) || resolveRole({ env }) === COMPANION_ROLE) return "";
+  if (resolveRole({ env }) === "lead" && loadUserLeadPrompt({ env, readFile, materialize }) !== null) return "";
   const path = join(rolePromptsRoot(env), OPENING_TURN_FILE);
   if (!existsSync(path)) return "";
   return readPromptFile(path, { readFile, materialize }).trim();

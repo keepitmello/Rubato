@@ -13,6 +13,7 @@ export const PROJECT_RULES_ENTRY_TYPE = "rubato.project-rules";
 
 export const OPENING_TURN_ENTRY_TYPE = "rubato.opening-turn";
 export const USER_RULES_ENTRY_TYPE = "rubato.confirmed-user-rules";
+export const USER_AGENTS_ENTRY_TYPE = "rubato.user-agents";
 
 // The always-on companion's role (harness/companion COMPANION_ROLE; that module is not staged
 // with these runtime files).
@@ -53,7 +54,7 @@ export function createRolePromptExtension({ env = process.env } = {}) {
     const promptHref = env.RUBATO_ROLE_PROMPT_MODULE;
     const roleHref = env.RUBATO_ROLE_CONTRACT_MODULE;
     if (!promptHref || !roleHref) return;
-    const [{ loadRolePrompt, promptForAgentStart, skillsListingOf, loadOpeningTurn, loadConfirmedRules, codaLast }, { resolveRole }] = await Promise.all([
+    const [{ loadRolePrompt, promptForAgentStart, skillsListingOf, loadOpeningTurn, loadConfirmedRules, loadUserAgents, formatUserAgentsBlock, codaLast }, { resolveRole }] = await Promise.all([
       import(promptHref),
       import(roleHref),
     ]);
@@ -80,11 +81,28 @@ export function createRolePromptExtension({ env = process.env } = {}) {
       rules.set(id, text);
       return text;
     };
+    // User-level ~/.rubato/AGENTS.md: pinned on first turn so edits apply to new sessions only
+    // and never invalidate an active session's cached prefix.
+    const userAgents = new Map();
+    const sessionUserAgents = (id, ctx) => {
+      if (role === COMPANION_ROLE || typeof loadUserAgents !== "function") return "";
+      if (userAgents.has(id)) return userAgents.get(id);
+      let text = recordedEntry(ctx, USER_AGENTS_ENTRY_TYPE);
+      if (text === undefined) {
+        const started = ctx.sessionManager?.getBranch?.()?.some((entry) => entry.type === "message" && entry.message?.role === "assistant");
+        const raw = started ? "" : loadUserAgents({ env });
+        text = typeof formatUserAgentsBlock === "function" ? formatUserAgentsBlock(raw) : raw;
+        pi.appendEntry?.(USER_AGENTS_ENTRY_TYPE, { value: text });
+      }
+      userAgents.set(id, text);
+      return text;
+    };
     pi.on("session_start", (event, ctx) => {
       const id = sessionIdOf(ctx);
       if (id === undefined) return;
       pinned.delete(id);
       sessionRules(id, ctx);
+      sessionUserAgents(id, ctx);
       if (event?.reason === "reload") repin.add(id);
     });
     // The pinned value of one entry type for this session; `live` supplies it the first time.
@@ -140,6 +158,8 @@ export function createRolePromptExtension({ env = process.env } = {}) {
         repin.delete(id);
         const block = sessionRules(id, ctx);
         if (block) composed = `${composed}\n\n${block}`;
+        const agentsBlock = sessionUserAgents(id, ctx);
+        if (agentsBlock) composed = `${composed}\n\n${agentsBlock}`;
       }
       // The companion's closing piece is the last thing in the prompt, after the additions too
       // (Roo build.sh: "마지막 토큰 슬롯을 루 목소리로 점유").

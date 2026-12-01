@@ -131,19 +131,48 @@ export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS) 
 export const LEAD_PIECES = Object.freeze(['preamble.pi.md', 'base.pi.md', 'brief-exchange.pi.md',
   'core-lead.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
 
-export async function renderLeadAgent(promptsDir = PROMPTS, { skillsDir = SKILLS } = {}) {
+export function formatUserAgentsBlock(text) {
+  const trimmed = typeof text === 'string' ? text.trim() : '';
+  if (!trimmed) return '';
+  return `<user_instructions source="~/.rubato/AGENTS.md">\n${trimmed}\n</user_instructions>`;
+}
+
+async function readOptionalTrimmed(filePath) {
+  try {
+    const raw = await readFile(filePath, 'utf8');
+    return raw.trim();
+  } catch (error) {
+    if (error?.code === 'ENOENT') return '';
+    throw error;
+  }
+}
+
+export async function renderLeadAgent(promptsDir = PROMPTS, {
+  skillsDir = SKILLS,
+  leadOverride = null,
+  userAgents = '',
+} = {}) {
   const skillsSection = await renderLeadSkills(skillsDir);
-  const pieces = [
-    ...LEAD_PIECES.slice(0, 4),
-    AGY_ENVIRONMENT,
-    ...(skillsSection ? [skillsSection] : []),
-    ...LEAD_PIECES.slice(4),
-  ];
+  const customLead = typeof leadOverride === 'string' ? leadOverride.trim() : '';
+  const pieces = customLead
+    ? [
+        customLead,
+        AGY_ENVIRONMENT,
+        ...(skillsSection ? [skillsSection] : []),
+      ]
+    : [
+        ...LEAD_PIECES.slice(0, 4),
+        AGY_ENVIRONMENT,
+        ...(skillsSection ? [skillsSection] : []),
+        ...LEAD_PIECES.slice(4),
+      ];
   const sections = [];
   for (const piece of pieces) {
-    const text = piece.endsWith('.md') ? await readFile(path.join(promptsDir, piece), 'utf8') : piece;
+    const text = LEAD_PIECES.includes(piece) ? await readFile(path.join(promptsDir, piece), 'utf8') : piece;
     sections.push(text.trim());
   }
+  const agentsBlock = formatUserAgentsBlock(userAgents);
+  if (agentsBlock) sections.push(agentsBlock);
   return `${FRONTMATTER}\n\n${GENERATED_MARK}\n\n${sections.join('\n\n')}\n`;
 }
 
@@ -177,12 +206,27 @@ export function agyHome(env, platform = process.platform) {
   return env.HOME || (platform === 'win32' ? env.USERPROFILE : undefined) || undefined;
 }
 
-export async function installLeadAgent(home, promptsDir = PROMPTS) {
+export async function installLeadAgent(home, promptsDir = PROMPTS, {
+  env = process.env,
+  rubatoHome,
+  skillsDir = SKILLS,
+} = {}) {
   const file = path.join(home, '.gemini', 'config', 'agents', `${LEAD_AGENT}.md`);
   let current = null;
   try { current = await readFile(file, 'utf8'); } catch { /* 처음 */ }
   if (current !== null && !current.includes(GENERATED_MARK)) return 'kept';
-  const next = await renderLeadAgent(promptsDir);
+  const userRoot = rubatoHome || (env?.RUBATO_HOME?.trim() ? env.RUBATO_HOME.trim() : path.join(home, '.rubato'));
+  const leadFile = env?.RUBATO_LEAD_PROMPT_FILE?.trim() || path.join(userRoot, 'lead-system-prompt.md');
+  const agentsFile = env?.RUBATO_USER_AGENTS_FILE?.trim() || path.join(userRoot, 'AGENTS.md');
+  const [leadOverride, userAgents] = await Promise.all([
+    readOptionalTrimmed(leadFile),
+    readOptionalTrimmed(agentsFile),
+  ]);
+  const next = await renderLeadAgent(promptsDir, {
+    skillsDir,
+    leadOverride: leadOverride || null,
+    userAgents,
+  });
   if (current === next) return 'unchanged';
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, next);

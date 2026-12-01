@@ -339,3 +339,27 @@ test('renderLeadSkills parses folded descriptions and skips missing skills', asy
   assert.equal(rendered.includes('missing'), false);
   assert.equal(await renderLeadSkills(root, ['missing']), '');
 });
+
+test('renderLeadAgent supports custom lead override and appends user AGENTS.md', async () => {
+  const text = await renderLeadAgent(undefined, {
+    leadOverride: '# My Custom Lead\nBe direct.',
+    userAgents: 'Always run tests before replying.',
+  });
+  assert.ok(text.includes('# My Custom Lead\nBe direct.'));
+  assert.ok(text.includes('# Here'));
+  assert.ok(text.includes('# Skills'));
+  assert.ok(text.includes('<user_instructions source="~/.rubato/AGENTS.md">\nAlways run tests before replying.\n</user_instructions>'));
+  assert.equal(text.includes('# Working agreement'), false);
+});
+
+test('installLeadAgent picks up ~/.rubato/AGENTS.md and ~/.rubato/lead-system-prompt.md', async (t) => {
+  const home = scratch(t);
+  const rubatoHome = path.join(home, '.rubato');
+  mkdirSync(rubatoHome, { recursive: true });
+  writeFileSync(path.join(rubatoHome, 'AGENTS.md'), 'Personal rule 42');
+  writeFileSync(path.join(rubatoHome, 'lead-system-prompt.md'), '# Override Lead');
+  assert.equal(await installLeadAgent(home, undefined, { env: {}, rubatoHome }), 'written');
+  const installed = readFileSync(path.join(home, '.gemini', 'config', 'agents', 'rubato-lead.md'), 'utf8');
+  assert.ok(installed.includes('# Override Lead'));
+  assert.ok(installed.includes('<user_instructions source="~/.rubato/AGENTS.md">\nPersonal rule 42\n</user_instructions>'));
+});

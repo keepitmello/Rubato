@@ -434,3 +434,111 @@ test("the role prompt reads a server compaction the way the compaction feature w
 test("the role prompt names the companion's role the way harness/companion does", () => {
   assert.equal(ROLE_PROMPT_COMPANION_ROLE, COMPANION_ROLE);
 });
+
+test("user AGENTS.md is appended for new lead sessions and pinned so edits do not break active cache", async (t) => {
+  const rubatoHome = mkdtempSync(join(tmpdir(), "rubato-user-agents-"));
+  t.after(() => rmSync(rubatoHome, { recursive: true, force: true }));
+  const agentsFile = join(rubatoHome, "AGENTS.md");
+  writeFileSync(agentsFile, "Always answer with short bullets.");
+  const env = {
+    RUBATO_PI_ROLE: "lead",
+    RUBATO_HOME: rubatoHome,
+    RUBATO_ROLE_PROMPT_MODULE: promptHref,
+    RUBATO_ROLE_CONTRACT_MODULE: roleHref,
+  };
+  const branchA = [];
+  const ctxA = {
+    model: { id: "claude-opus-5", provider: "anthropic", name: "Claude Opus 5" },
+    sessionManager: { getSessionId: () => "session-a", getBranch: () => branchA },
+  };
+  const handlersA = {};
+  await createRolePromptExtensionFactories({ env })[0].factory({
+    on(name, fn) { handlersA[name] = fn; },
+    appendEntry(customType, data) { branchA.push({ type: "custom", customType, data }); },
+  });
+  await handlersA.session_start({ reason: "startup" }, ctxA);
+  const firstA = (await handlersA.system_prompt({ systemPrompt: "" }, ctxA)).systemPrompt;
+  assert.match(firstA, /<user_instructions source="~\/\.rubato\/AGENTS\.md">\nAlways answer with short bullets\.\n<\/user_instructions>/);
+
+  // Edit on disk: active session keeps its pinned version (cache preserved).
+  writeFileSync(agentsFile, "Updated user rule.");
+  const secondA = (await handlersA.system_prompt({ systemPrompt: "" }, ctxA)).systemPrompt;
+  assert.equal(secondA, firstA);
+
+  // Brand-new session picks up the updated AGENTS.md.
+  const branchB = [];
+  const ctxB = {
+    model: { id: "claude-opus-5", provider: "anthropic", name: "Claude Opus 5" },
+    sessionManager: { getSessionId: () => "session-b", getBranch: () => branchB },
+  };
+  const handlersB = {};
+  await createRolePromptExtensionFactories({ env })[0].factory({
+    on(name, fn) { handlersB[name] = fn; },
+    appendEntry(customType, data) { branchB.push({ type: "custom", customType, data }); },
+  });
+  await handlersB.session_start({ reason: "startup" }, ctxB);
+  const firstB = (await handlersB.system_prompt({ systemPrompt: "" }, ctxB)).systemPrompt;
+  assert.match(firstB, /Updated user rule\./);
+  assert.doesNotMatch(firstB, /Always answer with short bullets\./);
+
+  // Pre-existing session with assistant history pins absence so its cache is never broken.
+  const branchOld = [{ type: "message", message: { role: "assistant", content: "hi" } }];
+  const ctxOld = {
+    model: { id: "claude-opus-5", provider: "anthropic", name: "Claude Opus 5" },
+    sessionManager: { getSessionId: () => "session-old", getBranch: () => branchOld },
+  };
+  const handlersOld = {};
+  await createRolePromptExtensionFactories({ env })[0].factory({
+    on(name, fn) { handlersOld[name] = fn; },
+    appendEntry(customType, data) { branchOld.push({ type: "custom", customType, data }); },
+  });
+  await handlersOld.session_start({ reason: "startup" }, ctxOld);
+  const oldPrompt = (await handlersOld.system_prompt({ systemPrompt: "" }, ctxOld)).systemPrompt;
+  assert.doesNotMatch(oldPrompt, /Updated user rule\./);
+});
+
+test("user lead system prompt override replaces default for new sessions and stays pinned", async (t) => {
+  const rubatoHome = mkdtempSync(join(tmpdir(), "rubato-lead-override-"));
+  t.after(() => rmSync(rubatoHome, { recursive: true, force: true }));
+  const leadFile = join(rubatoHome, "lead-system-prompt.md");
+  writeFileSync(leadFile, "# Custom Lead Prompt\nFollow my custom style.");
+  const env = {
+    RUBATO_PI_ROLE: "lead",
+    RUBATO_HOME: rubatoHome,
+    RUBATO_ROLE_PROMPT_MODULE: promptHref,
+    RUBATO_ROLE_CONTRACT_MODULE: roleHref,
+  };
+  const branchA = [];
+  const ctxA = {
+    model: { id: "claude-opus-5", provider: "anthropic", name: "Claude Opus 5" },
+    sessionManager: { getSessionId: () => "lead-a", getBranch: () => branchA },
+  };
+  const handlersA = {};
+  await createRolePromptExtensionFactories({ env })[0].factory({
+    on(name, fn) { handlersA[name] = fn; },
+    appendEntry(customType, data) { branchA.push({ type: "custom", customType, data }); },
+  });
+  await handlersA.session_start({ reason: "startup" }, ctxA);
+  const firstA = (await handlersA.system_prompt({ systemPrompt: "" }, ctxA)).systemPrompt;
+  assert.match(firstA, /# Custom Lead Prompt/);
+
+  // Resetting to default on disk does not change the active session, only new ones.
+  rmSync(leadFile);
+  const secondA = (await handlersA.system_prompt({ systemPrompt: "" }, ctxA)).systemPrompt;
+  assert.equal(secondA, firstA);
+
+  const branchB = [];
+  const ctxB = {
+    model: { id: "claude-opus-5", provider: "anthropic", name: "Claude Opus 5" },
+    sessionManager: { getSessionId: () => "lead-b", getBranch: () => branchB },
+  };
+  const handlersB = {};
+  await createRolePromptExtensionFactories({ env })[0].factory({
+    on(name, fn) { handlersB[name] = fn; },
+    appendEntry(customType, data) { branchB.push({ type: "custom", customType, data }); },
+  });
+  await handlersB.session_start({ reason: "startup" }, ctxB);
+  const firstB = (await handlersB.system_prompt({ systemPrompt: "" }, ctxB)).systemPrompt;
+  assert.doesNotMatch(firstB, /# Custom Lead Prompt/);
+  assert.match(firstB, /# Working agreement/);
+});

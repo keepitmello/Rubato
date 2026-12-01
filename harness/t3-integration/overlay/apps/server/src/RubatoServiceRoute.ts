@@ -197,6 +197,15 @@ export const rubatoStatsRouteLayer = serviceRouteLayer({
   name: "stats",
 });
 
+// Settings > Prompts: user-level ~/.rubato/AGENTS.md and lead system prompt override (prompts-edits.mjs).
+export const rubatoPromptsRouteLayer = serviceRouteLayer({
+  route: "/rubato/prompts",
+  file: "prompts/service.mjs",
+  service: "promptsService",
+  handler: "handlePromptsRequest",
+  name: "prompts",
+});
+
 // Voice calls with companions: the person dials, answers, declines and hangs up; the call service
 // in harness/companion/call-agent owns the calls (src/call/service.mjs, call-edits.mjs).
 export const rubatoCallRouteLayer = serviceRouteLayer({
