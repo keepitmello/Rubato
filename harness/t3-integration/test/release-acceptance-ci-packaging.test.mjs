@@ -271,8 +271,27 @@ test('installing an update waits out a companion call, and otherwise drains the 
   assert.equal(refused.allowed, false);
   assert.deepEqual(blocked.events, ['check'], 'no engine stop during a call');
   const free = hooks(true);
+  free.hooks.terminateDetachedWorkers = async () => { free.events.push('cleanup-workers'); };
   assert.equal((await mod.prepareForReleaseUpdateInstall(free.hooks)).allowed, true);
-  assert.deepEqual(free.events, ['check', 'stop:{"drain":true}']);
+  assert.deepEqual(free.events, ['check', 'stop:{"drain":true}', 'cleanup-workers']);
+});
+
+test('findDetachedBundleWorkers matches detached Rubato.app research workers and their child pi processes only', async () => {
+  const mod = await releaseUpdates();
+  const appBin = '/Applications/Rubato.app/Contents/MacOS/Rubato';
+  const samplePs = [
+    '  100     1   100 /Applications/Rubato.app/Contents/MacOS/Rubato',
+    '  200     1   200 /Applications/Rubato.app/Contents/MacOS/Rubato /Applications/Rubato.app/Contents/Resources/rubato/engine/pi/rubato-features/media-tools/src/research/ego-browser-run.mjs --prompt-file /tmp/p.md',
+    '  201   200   201 pi',
+    '  300     1   300 /Applications/Rubato.app/Contents/MacOS/Rubato /Applications/Rubato.app/Contents/Resources/rubato/engine/pi/rubato-features/media-tools/src/research/cua-worker-run.mjs --prompt-file /tmp/c.md',
+    '  400     1   400 /opt/homebrew/bin/node /Applications/Rubato.app/Contents/Resources/rubato/engine/pi/rubato-features/media-tools/src/research/ego-browser-run.mjs',
+    '  500   100   100 /Applications/Rubato.app/Contents/MacOS/Rubato /Applications/Rubato.app/Contents/Resources/app.asar/apps/server/dist/bin.mjs',
+  ].join('\n');
+  assert.deepEqual(mod.findDetachedBundleWorkers(samplePs, appBin, 100), [
+    { pid: 200, pgid: 200 },
+    { pid: 300, pgid: 300 },
+    { pid: 201, pgid: 201 },
+  ]);
 });
 
 test('Restart in a packaged app drains, then relaunches; it is refused during a call and outside a packaged app', async () => {

@@ -9,6 +9,7 @@ import {
 	resolveDefaultEgoModel,
 	resolveEgoModelForTier,
 	resolveEgoThinkingForTier,
+	resolveWorkerNode,
 	writeBrowserAgentSettings,
 } from "./src/research/browser-agent-config.mjs";
 import {
@@ -308,3 +309,34 @@ test("manual per-tier reasoning effort is preserved and never overridden by Auto
 		// Untouched fast still uses Auto (low)
 		assert.equal(resolveComputerUseThinkingForTier(cua, "fast"), "low");
 	}));
+
+test("resolveWorkerNode prefers standalone Node under Electron and falls back cleanly", () => {
+	const electronBin = "/Applications/Rubato.app/Contents/MacOS/Rubato";
+	// Non-Electron runtime keeps process.execPath untouched.
+	assert.deepEqual(
+		resolveWorkerNode({ isElectron: false, execPath: "/usr/local/bin/node", platform: "darwin" }),
+		{ command: "/usr/local/bin/node", stripElectronNode: false },
+	);
+	// Packaged Electron picks Homebrew/standalone Node and strips ELECTRON_RUN_AS_NODE.
+	assert.deepEqual(
+		resolveWorkerNode({
+			isElectron: true,
+			execPath: electronBin,
+			platform: "darwin",
+			env: { PATH: "/usr/bin:/bin" },
+			isExecutable: (candidate) => candidate === "/opt/homebrew/bin/node",
+		}),
+		{ command: "/opt/homebrew/bin/node", stripElectronNode: true },
+	);
+	// Packaged Electron without any standalone Node falls back to Electron execPath.
+	assert.deepEqual(
+		resolveWorkerNode({
+			isElectron: true,
+			execPath: electronBin,
+			platform: "darwin",
+			env: { PATH: "/usr/bin:/bin" },
+			isExecutable: () => false,
+		}),
+		{ command: electronBin, stripElectronNode: false },
+	);
+});
