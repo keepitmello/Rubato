@@ -7,7 +7,7 @@ describe("the settings menu in Rubato's 4-group cognitive layout", () => {
   it("lists Getting started, AI, Tools & Permissions, Appearance & Alerts, and Dev & System", () => {
     expect(SETTINGS_NAV_GROUPS.map((group) => group.paths)).toEqual([
       ["/settings/onboarding"],
-      ["/settings/providers", "/settings/models", "/settings/companion", "/settings/chat", "/settings/threads"],
+      ["/settings/providers", "/settings/models", "/settings/companion", "/settings/prompts", "/settings/chat", "/settings/threads"],
       ["/settings/browser", "/settings/permissions", "/settings/voice", "/settings/connections"],
       ["/settings/appearance", "/settings/notifications", "/settings/keybindings"],
       ["/settings/projects", "/settings/source-control", "/settings/maintenance", "/settings/about"],

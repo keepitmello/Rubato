@@ -58,6 +58,7 @@ const RUBATO_GROUPS: ReadonlyArray<{
       "/settings/providers",
       "/settings/models",
       "/settings/companion",
+      "/settings/prompts",
       "/settings/chat",
       "/settings/threads",
     ],

@@ -19,6 +19,8 @@ export function agentHeader(name, description, generated = false, { mcpServers =
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const recordFile = (state, thread) =>
   path.join(state, "rubato-agy-prompts", hash(thread) + ".json");
+const leadRecordFile = (state, thread) =>
+  path.join(state, "rubato-agy-lead-prompts", hash(thread) + ".json");
 
 // Snapshot at prepare. The state directory belongs to this T3 environment, not to a Google login.
 export async function savePrompt(state, thread, prompt) {
@@ -41,12 +43,38 @@ export async function readPrompt(state, thread) {
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
+export async function readLeadPrompt(state, thread) {
+  try { return JSON.parse(await readFile(leadRecordFile(state, thread), "utf8")); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+}
+
+export async function saveLeadPrompt(state, thread, text) {
+  const file = leadRecordFile(state, thread);
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const value = { text, createdAt: new Date().toISOString() };
+  await writeFile(file, JSON.stringify(value), { flag: "wx", mode: 0o600 }).catch(async error => {
+    if (error.code !== "EEXIST") throw error;
+  });
+  return (await readLeadPrompt(state, thread)) ?? value;
+}
+
+// Reads the markdown body of ~/.gemini/config/agents/<agent>.md (after YAML frontmatter).
+export async function readAgentBody(home, agent = "rubato-lead") {
+  const file = path.join(home, ".gemini", "config", "agents", `${agent}.md`);
+  let raw;
+  try { raw = await readFile(file, "utf8"); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  if (!raw.startsWith("---\n") && !raw.startsWith("---\r\n")) return raw;
+  const match = raw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/);
+  return match ? raw.slice(match[0].length) : raw;
+}
+
 // Use the runtime's real home; isolated profiles link this directory before ACP starts.
 // Refresh our generated header without treating a mark in someone's prompt body as ownership.
-export async function installPromptAgent(home, text) {
-  const name = `rubato-prompt-${hash(text)}`;
+async function installHashedAgent(home, prefix, description, text) {
+  const name = `${prefix}-${hash(text)}`;
   const file = path.join(home, ".gemini", "config", "agents", `${name}.md`);
-  const content = `${agentHeader(name, "Rubato conversation", true)}\n${text}`;
+  const content = `${agentHeader(name, description, true)}\n${text}`;
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, content, { flag: "wx", mode: 0o600 }).catch(async error => {
     if (error.code !== "EEXIST") throw error;
@@ -62,6 +90,14 @@ export async function installPromptAgent(home, text) {
     } finally { await rm(temp, { force: true }); }
   });
   return name;
+}
+
+export async function installPromptAgent(home, text) {
+  return installHashedAgent(home, "rubato-prompt", "Rubato conversation", text);
+}
+
+export async function installLeadSnapshotAgent(home, text) {
+  return installHashedAgent(home, "rubato-lead", "Rubato lead conversation", text);
 }
 
 // The profile linker intentionally keeps a person's existing directory. Never let
