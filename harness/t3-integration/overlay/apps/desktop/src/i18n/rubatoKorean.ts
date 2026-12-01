@@ -1,8 +1,12 @@
 import {
+  brandRubatoCatalog,
+  brandRubatoText,
   withRubatoWording,
   type Catalog,
   type UiDictionary,
 } from "@t3tools/shared/rubatoWording";
+
+export { brandRubatoCatalog, brandRubatoText } from "@t3tools/shared/rubatoWording";
 
 // The desktop's Korean catalog (menus, native dialogs) with Rubato's wording, the same rule
 // as the web app and the phone: Rubato's words wherever they have the same English, T3's
@@ -84,6 +88,6 @@ export function loadRubatoKorean(upstream: StringCatalog): Promise<StringCatalog
         english.default as Catalog,
         dictionary.default as unknown as UiDictionary,
       ),
-    () => upstream,
+    () => brandRubatoCatalog(upstream),
   );
 }

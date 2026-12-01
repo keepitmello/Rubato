@@ -36,9 +36,15 @@ export const i18nEdits = {
   ],
   'apps/web/src/i18n/initializeI18n.ts': [
     ['import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";\n',
-      'import { loadRubatoKorean } from "./rubatoWording";\n'],
+      'import { brandRubatoCatalog, loadRubatoKorean } from "./rubatoWording";\n'],
     ['  return module.default;\n',
-      '  return locale === "ko" ? loadRubatoKorean(module.default) : module.default;\n', 'replace'],
+      '  return locale === "ko" ? loadRubatoKorean(module.default) : brandRubatoCatalog(module.default);\n', 'replace'],
+  ],
+  'apps/web/src/i18n/messages.ts': [
+    ['import { DEFAULT_LOCALE } from "./locales";\n',
+      'import { brandRubatoText } from "./rubatoWording";\n'],
+    ['  return typeof target === "string"\n    ? gtFallback(target, { ...options, $locale: activeLocale, $_fallback: source })\n    : gtFallback(source, { ...options, $locale: DEFAULT_LOCALE });\n',
+      '  return brandRubatoText(\n    typeof target === "string"\n      ? gtFallback(target, { ...options, $locale: activeLocale, $_fallback: source })\n      : gtFallback(source, { ...options, $locale: DEFAULT_LOCALE }),\n  );\n', 'replace'],
   ],
   'apps/web/src/i18n/runtime.ts': [
     ['import { setActiveLocale } from "./messages";\n',
@@ -68,11 +74,13 @@ export const i18nEdits = {
   ],
   'apps/desktop/src/i18n/messages.ts': [
     ['import * as ElectronApp from "../electron/ElectronApp.ts";\n',
-      'import { loadRubatoKorean } from "./rubatoKorean.ts";\n'],
+      'import { brandRubatoCatalog, brandRubatoText, loadRubatoKorean } from "./rubatoKorean.ts";\n'],
+    ['  return target === undefined\n    ? gtFallback(source, { ...options, $locale: DEFAULT_LOCALE })\n    : gtFallback(target, { ...options, $locale: activeLocale, $_fallback: source });\n',
+      '  return brandRubatoText(\n    target === undefined\n      ? gtFallback(source, { ...options, $locale: DEFAULT_LOCALE })\n      : gtFallback(target, { ...options, $locale: activeLocale, $_fallback: source }),\n  );\n', 'replace'],
     ['  const catalog = (await CATALOGS[locale]!()).default;\n',
       [
         '  const upstream = (await CATALOGS[locale]!()).default;',
-        '  const catalog = locale === "ko" ? await loadRubatoKorean(upstream) : upstream;',
+        '  const catalog = locale === "ko" ? await loadRubatoKorean(upstream) : brandRubatoCatalog(upstream);',
         '',
       ].join('\n'),
       'replace'],

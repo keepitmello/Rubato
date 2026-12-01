@@ -458,9 +458,11 @@ export const shellEdits = {
   // and the desktop use one set of terms.
   'apps/mobile/src/i18n/I18nProvider.tsx': [
     ["import { setActiveLocale } from \"./messages\";\n",
-      "import { setActiveLocale } from \"./messages\";\nimport { withRubatoWording } from \"@t3tools/shared/rubatoWording\";\n", 'replace'],
+      "import { setActiveLocale } from \"./messages\";\nimport { brandRubatoCatalog, withRubatoWording } from \"@t3tools/shared/rubatoWording\";\n", 'replace'],
     ["  ko: () => require(\"./translations/ko.json\"),\n",
       "  ko: () =>\n    withRubatoWording(\n      require(\"./translations/ko.json\"),\n      require(\"./translations/en.json\"),\n      require(\"@t3tools/shared/rubatoI18n.ko.json\"),\n    ),\n", 'replace'],
+    ["  loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},\n",
+      "  loadTranslations: async (locale: string) => brandRubatoCatalog(CATALOGS[locale]?.() ?? {}),\n", 'replace'],
   ],
   'apps/mobile/src/App.tsx': [
     ["import { ThreadArrangementHost } from \"./features/threads/ThreadArrangementSheet\";\n",

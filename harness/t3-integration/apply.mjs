@@ -80,6 +80,7 @@ import { providerBadgeEdits, providerBadgeOverlays } from './provider-badge-edit
 import { t3InstructionsEdits, t3InstructionsOverlays } from './t3-instructions-edits.mjs';
 import { deviceBridgeEdits, deviceBridgeOverlays } from './device-bridge-edits.mjs';
 import { browserMirrorEdits, browserMirrorOverlays } from './browser-mirror-edits.mjs';
+import { brandingEdits, brandingOverlays } from './branding-edits.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -497,10 +498,9 @@ const edits = {
       'replace',
     ],
   ],
-  // 홈 화면에 추가했을 때 아이콘 밑에 붙는 이름. 원본 매니페스트에는 이름이 없어서
-  // 기기가 추가 순간의 문서 제목을 가져갔다.
+  // 홈 화면에 추가했을 때 아이콘 밑에 붙는 이름.
   'apps/web/public/manifest.webmanifest': [
-    ['  "id": "/",\n', '  "name": "Rubato",\n  "short_name": "Rubato",\n'],
+    ['  "name": "T3 Code",\n  "short_name": "T3 Code",\n', '  "name": "Rubato",\n  "short_name": "Rubato",\n', 'replace'],
   ],
   // 메뉴 막대와 정보 창에 쓰는 이름. 번들 이름과 따로 논다.
   'apps/desktop/src/app/DesktopEnvironment.ts': [
@@ -1192,6 +1192,11 @@ for (const [relative, changes] of Object.entries(deviceBridgeEdits)) {
 }
 overlays.push(...browserMirrorOverlays);
 for (const [relative, changes] of Object.entries(browserMirrorEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// User-facing product branding ("T3 Code" → "Rubato") for literals, props, and non-i18n errors (branding-edits.mjs).
+overlays.push(...brandingOverlays);
+for (const [relative, changes] of Object.entries(brandingEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 /** The full edit and overlay tables, for checks that apply part of them. */

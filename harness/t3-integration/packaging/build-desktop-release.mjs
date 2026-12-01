@@ -6,7 +6,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -85,6 +85,50 @@ async function stampDesktopPackageJson(desktopDir, version) {
   return pkgPath;
 }
 
+/**
+ * Place Rubato's web splash/favicon/PWA icons, macOS runtime icon, and Windows .ico
+ * into the T3 checkout before `build:desktop`, matching install-gui.sh so packaged
+ * releases never ship upstream T3 splash or taskbar icons.
+ */
+export async function applyRubatoBrandIcons(repoRoot, t3Dir) {
+  const assetsDir = path.join(repoRoot, "harness/t3-integration/assets");
+  const rubatoPng = path.join(assetsDir, "Rubato.png");
+  if (existsSync(rubatoPng)) {
+    const pngStat = await stat(rubatoPng);
+    for (const rel of ["assets/prod/black-macos-1024.png", "assets/prod/black-universal-1024.png"]) {
+      const dest = path.join(t3Dir, rel);
+      if (existsSync(dest)) {
+        await copyFile(rubatoPng, dest);
+        await utimes(dest, pngStat.atime, pngStat.mtime);
+      }
+    }
+  }
+
+  const rubatoIco = path.join(assetsDir, "Rubato.ico");
+  const t3AssetsDir = path.join(t3Dir, "assets");
+  if (existsSync(rubatoIco) && existsSync(t3AssetsDir)) {
+    for (const entry of await readdir(t3AssetsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const subDir = path.join(t3AssetsDir, entry.name);
+      for (const file of await readdir(subDir)) {
+        if (file.endsWith("-windows.ico")) {
+          await copyFile(rubatoIco, path.join(subDir, file));
+        }
+      }
+    }
+  }
+
+  const webIconsDir = path.join(assetsDir, "web");
+  const publicDir = path.join(t3Dir, "apps/web/public");
+  if (existsSync(webIconsDir) && existsSync(publicDir)) {
+    for (const file of await readdir(webIconsDir)) {
+      const src = path.join(webIconsDir, file);
+      if ((await stat(src)).isFile()) {
+        await copyFile(src, path.join(publicDir, file));
+      }
+    }
+  }
+}
 function resolveUnpackedAppPath(outputDir, platform, arch) {
   if (platform === "darwin") {
     const dirName = arch === "x64" ? "mac" : `mac-${arch}`;
@@ -298,6 +342,8 @@ export async function buildDesktopRelease({
       env: cleanEnv,
     });
   }
+
+  await applyRubatoBrandIcons(resolvedRepo, resolvedT3);
 
   const desktopDir = path.join(resolvedT3, "apps/desktop");
   await stampDesktopPackageJson(desktopDir, resolvedVersion);
