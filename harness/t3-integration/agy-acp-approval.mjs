@@ -276,7 +276,9 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     agentLines.on('line', line => { delivering = delivering.then(() => deliver(line)).catch(() => {}); });
     clientLines.once('close', () => {
       releaseMcpWait();
-      forwarding.finally(() => { child.stdin.end(); child.kill(); });
+      // `--login` gets its code as the last line and then exchanges it with Google; stopping it on
+      // that close lost every sign-in. Only an ACP session is stopped when its client goes away.
+      forwarding.finally(() => { child.stdin.end(); if (!args.includes('--login')) child.kill(); });
     });
     const stop = () => child.kill();
     process.once('SIGTERM', stop);

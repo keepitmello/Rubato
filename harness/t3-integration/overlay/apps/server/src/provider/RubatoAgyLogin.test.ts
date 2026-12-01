@@ -1,4 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the kept sign-in test works on a plain temporary folder.
 import { expect, it } from "@effect/vitest";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -8,10 +12,50 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   checkAgyLogin,
+  forgetAgyProfileToken,
   joinAgyLogin,
+  keepAgyProfileToken,
   recheckAgyLoginSiblings,
   renewAgyLogin,
 } from "./RubatoAgyLogin.ts";
+
+const signIn = (refresh: string) =>
+  JSON.stringify({ token: { access_token: "a", refresh_token: refresh }, auth_method: "consumer" });
+
+it("puts back a profile sign-in that disappeared, never over a newer one or after a sign-out", async () => {
+  const acp = await mkdtemp(path.join(tmpdir(), "rubato-agy-kept-"));
+  try {
+    const token = path.join(acp, "antigravity-oauth-token");
+    expect(await keepAgyProfileToken(acp)).toBe("none");
+
+    await writeFile(token, signIn("first"), { mode: 0o600 });
+    expect(await keepAgyProfileToken(acp)).toBe("kept");
+    await rm(token);
+    expect(await keepAgyProfileToken(acp)).toBe("restored");
+    expect(await readFile(token, "utf8")).toBe(signIn("first"));
+    expect((await stat(token)).mode & 0o777).toBe(0o600);
+
+    // A new sign-in replaces the kept copy on the next launch.
+    await writeFile(token, signIn("second"));
+    expect(await keepAgyProfileToken(acp)).toBe("kept");
+    await rm(token);
+    expect(await keepAgyProfileToken(acp)).toBe("restored");
+    expect(await readFile(token, "utf8")).toBe(signIn("second"));
+
+    // A file without a refresh token is not kept over a usable copy.
+    await writeFile(token, "{}");
+    expect(await keepAgyProfileToken(acp)).toBe("none");
+    await rm(token);
+    expect(await keepAgyProfileToken(acp)).toBe("restored");
+
+    await forgetAgyProfileToken(acp);
+    await rm(token);
+    expect(await keepAgyProfileToken(acp)).toBe("none");
+    await expect(stat(token)).rejects.toThrow();
+  } finally {
+    await rm(acp, { recursive: true, force: true });
+  }
+});
 
 /** An instance whose checks are counted and end signed in or not, as `passes` says at the time. */
 const member = (state: { passes: boolean; signedOut: boolean }) => {
