@@ -1,14 +1,15 @@
 // A check before the companion hands work to a lead: `session_create` (always a brief) and a
 // `session_send` long enough to be one. The call is stopped once with one line that points at the two
-// skills, and goes through as soon as this turn has read both. The skill's own "read before every spawn"
-// never reaches a companion, which starts leads with session tools instead of `Agent`, and a reminder
-// after the send came too late: the brief had already left.
+// skills, and goes through once this context window has read both. The skill's own "read before every
+// spawn" never reaches a companion, which starts leads with session tools instead of `Agent`, and a
+// reminder after the send came too late: the brief had already left.
 //
 // The one condition to pass is the two reads, nothing else: a second try with no reading is stopped
-// again. A run is the turn the last user or wake message opened (agent_start), so the next turn must read
-// again. A short `session_send` (under SHORT_SEND chars: a stop, a yes, a decision handed on) is an
-// operating message, not a brief, and is never stopped. The skills' content is not carried here; the line
-// only says what to read and to do.
+// again. Reads persist for the rest of the current context window (so dispatching several leads does
+// not reload ~17.5KB of the same two skill files on every turn), and reset on a new session,
+// compaction, branch switch, or context-notes window cut. A short `session_send` (under SHORT_SEND
+// chars: a stop, a yes, a decision handed on) is an operating message, not a brief, and is never
+// stopped. The skills' content is not carried here; the line only says what to read and to do.
 //
 // Only a companion session loads this (bootstrap.mjs adds companion-home for RUBATO_PI_ROLE=companion), so a
 // lead or any other conversation never sees it.
@@ -26,11 +27,52 @@ export function sendsBrief(event) {
   return event?.toolName === "session_send" && String(event.input?.text ?? "").trim().length >= SHORT_SEND;
 }
 
+function isWindowBoundary(entry) {
+  if (entry?.type === "compaction") return true;
+  const message = entry?.type === "message" ? entry.message : undefined;
+  return message?.role === "assistant" && Array.isArray(message.content) &&
+    message.content.some((block) => block?.type === "providerNative" && block.subtype === "compaction" &&
+      block.raw?.type === "compaction" && typeof block.raw.content === "string" && block.raw.content.length > 0);
+}
+
+function latestBoundaryId(ctx) {
+  const branch = ctx?.sessionManager?.getBranch?.();
+  if (!Array.isArray(branch)) return undefined;
+  for (let i = branch.length - 1; i >= 0; i -= 1) {
+    if (isWindowBoundary(branch[i])) return String(branch[i].id ?? i);
+  }
+  return null;
+}
+
 export function installDispatchReminder(pi) {
   const read = new Set();
   const reading = new Map();
-  pi.on("agent_start", () => { read.clear(); reading.clear(); });
-  pi.on("tool_call", (event) => {
+  let windowBoundary;
+
+  const resetWindow = () => {
+    read.clear();
+    reading.clear();
+    windowBoundary = undefined;
+  };
+  const syncWindow = (ctx) => {
+    const boundary = latestBoundaryId(ctx);
+    if (boundary === undefined) return;
+    if (windowBoundary !== undefined && boundary !== windowBoundary) {
+      read.clear();
+      reading.clear();
+    }
+    windowBoundary = boundary;
+  };
+
+  for (const event of ["session_start", "session_shutdown", "session_switch", "session_compact", "session_tree"]) {
+    pi.on(event, resetWindow);
+  }
+  pi.on("agent_start", (_event, ctx) => {
+    reading.clear();
+    syncWindow(ctx);
+  });
+  pi.on("tool_call", (event, ctx) => {
+    syncWindow(ctx);
     if (sendsBrief(event)) return read.has(DISPATCH_SKILL) && read.has(MODEL_SKILL) ? undefined : { block: true, reason: DISPATCH_BLOCK };
     for (const skill of [DISPATCH_SKILL, MODEL_SKILL]) if (opensSkill(event, skill)) reading.set(event.toolCallId, skill);
     return undefined;
