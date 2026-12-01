@@ -15,6 +15,11 @@ on:
         required: false
         default: false
         type: boolean
+      skip_windows:
+        description: 'Skip the Windows NSIS build job (for macOS-only hotfixes)'
+        required: false
+        default: false
+        type: boolean
       skip_android:
         description: 'Skip the Android APK build job (for desktop-only releases)'
         required: false
@@ -68,6 +73,17 @@ jobs:
           key: ${{ runner.os }}-pnpm-${{ hashFiles('harness/t3-integration/upstream.json') }}
           restore-keys: |
             ${{ runner.os }}-pnpm-
+
+      - name: Cache npm and Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-electron-
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -167,8 +183,36 @@ jobs:
             ${{ runner.temp }}/release-macos/latest-mac.yml
           if-no-files-found: error
 
+      - name: Publish macOS assets to GitHub Release immediately
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release create "${TAG}" --title "Rubato ${TAG}" --generate-notes || true
+          fi
+          shopt -s nullglob
+          ASSETS=(
+            "${RUNNER_TEMP}/release-macos"/*.dmg
+            "${RUNNER_TEMP}/release-macos"/*.zip
+            "${RUNNER_TEMP}/release-macos"/*.blockmap
+            "${RUNNER_TEMP}/release-macos/latest-mac.yml"
+          )
+          for attempt in 1 2 3; do
+            if gh release upload "${TAG}" "${ASSETS[@]}" --clobber; then
+              break
+            fi
+            if [[ "${attempt}" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep 3
+          done
+
   build-windows:
     name: Build Windows (x64)
+    if: ${{ !inputs.skip_windows }}
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -197,6 +241,17 @@ jobs:
           key: ${{ runner.os }}-pnpm-${{ hashFiles('harness/t3-integration/upstream.json') }}
           restore-keys: |
             ${{ runner.os }}-pnpm-
+
+      - name: Cache npm and Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/npm-cache
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-electron-
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -283,6 +338,32 @@ jobs:
             ${{ runner.temp }}/release-windows/*.blockmap
             ${{ runner.temp }}/release-windows/latest.yml
           if-no-files-found: error
+
+      - name: Publish Windows assets to GitHub Release immediately
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release create "${TAG}" --title "Rubato ${TAG}" --generate-notes || true
+          fi
+          shopt -s nullglob
+          ASSETS=(
+            "${RUNNER_TEMP}/release-windows"/*.exe
+            "${RUNNER_TEMP}/release-windows"/*.blockmap
+            "${RUNNER_TEMP}/release-windows/latest.yml"
+          )
+          for attempt in 1 2 3; do
+            if gh release upload "${TAG}" "${ASSETS[@]}" --clobber; then
+              break
+            fi
+            if [[ "${attempt}" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep 3
+          done
 
   build-android:
     name: Build Android APK (arm64-v8a)
@@ -392,6 +473,32 @@ jobs:
             ~/.rubato/t3-mobile-build/Rubato.apk
             ~/.rubato/t3-mobile-build/Rubato.json
           if-no-files-found: error
+
+      - name: Publish Android APK to GitHub Release immediately
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            TAG="v${{ inputs.version }}"
+          else
+            TAG="v$(node -p 'require("./package.json").version')"
+          fi
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release create "${TAG}" --title "Rubato ${TAG}" --generate-notes || true
+          fi
+          for attempt in 1 2 3; do
+            if gh release upload "${TAG}" "$HOME/.rubato/t3-mobile-build/Rubato.apk" "$HOME/.rubato/t3-mobile-build/Rubato.json" --clobber; then
+              break
+            fi
+            if [[ "${attempt}" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep 3
+          done
 
   build-ios:
     name: Build iOS (TestFlight)
