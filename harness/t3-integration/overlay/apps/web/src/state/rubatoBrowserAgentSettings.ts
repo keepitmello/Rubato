@@ -14,8 +14,8 @@ export interface BrowserAgentSettingsStatus {
   readonly effectiveBackend: BrowserAgentBackend;
   readonly defaultBackend: BrowserAgentBackend;
   readonly asideSupported: boolean;
-  readonly egoModel: string;
-  readonly defaultEgoModel: string;
+  readonly egoModel: string | null;
+  readonly defaultEgoModel: string | null;
   readonly egoThinking: BrowserAgentThinking;
   readonly defaultEgoThinking: BrowserAgentThinking;
   readonly configPath: string;
@@ -29,7 +29,7 @@ export interface BrowserAgentSettingsStatus {
 
 export interface BrowserAgentSettingsPatch {
   readonly backend?: BrowserAgentBackend;
-  readonly egoModel?: string;
+  readonly egoModel?: string | null;
   readonly egoThinking?: BrowserAgentThinking;
 }
 

@@ -13,7 +13,7 @@ test("models service reads/writes guide model and resets to auto on null", async
 
   const s0 = await service.handle("guide-status");
   assert.equal(s0.model, null);
-  assert.ok(s0.effectiveModel);
+  assert.equal(s0.effectiveModel, null);
 
   const s1 = await service.handle("guide-update", { model: "openai-codex/gpt-6-luna" });
   assert.equal(s1.model, "openai-codex/gpt-6-luna");

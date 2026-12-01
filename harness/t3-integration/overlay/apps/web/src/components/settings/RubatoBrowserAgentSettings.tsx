@@ -185,7 +185,7 @@ export function RubatoBrowserAgentSettingsSection({
         <>
           <SettingsRow
             title="Worker model"
-            description={`Model used by the lightweight ego (lite) browser worker (default: ${status.defaultEgoModel}).`}
+            description="Model used by the lightweight ego (lite) browser worker. Auto picks a fast model from your connected providers."
             control={
               <Select
                 value={status.egoModel}
