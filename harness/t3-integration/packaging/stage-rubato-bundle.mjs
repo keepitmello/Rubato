@@ -47,7 +47,7 @@ export function parseTarget(rawTarget) {
   return { platform, arch, key };
 }
 
-const TEST_DIR_NAMES = new Set(["test", "tests", "__tests__", "__mocks__", "evals", "fixtures", ".git", ".github"]);
+const TEST_DIR_NAMES = new Set(["test", "tests", "__tests__", "__mocks__", "evals", "fixtures", ".git", ".github", ".venv", "__pycache__", ".pytest_cache"]);
 const DEV_ONLY_SCRIPT_NAMES = new Set(["measurement-rpc-smoke.mjs", "aside-cursor-cache-probe.mjs"]);
 const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 const SOURCE_MAP_RE = /\.map$/i;
@@ -265,6 +265,7 @@ const PATH_LOADED_RUNTIME_DIRS = [
   "packages/schedule-core",
   "packages/rubato-config-core",
   "packages/model-core",
+  "harness/msearch",
   "harness/scripts",
   "harness/push-relay",
   "harness/pi-runtime",

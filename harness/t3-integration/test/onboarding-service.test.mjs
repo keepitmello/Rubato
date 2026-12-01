@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { createOnboardingService, handleOnboardingRequest } from "../src/onboarding/service.mjs";
+import { shouldStripPath } from "../packaging/stage-rubato-bundle.mjs";
 
 test("onboarding status counts all 5 steps and only sets allDone when 5/5 complete", async () => {
   let segnoEnabled = false;
@@ -56,4 +60,59 @@ test("handleOnboardingRequest serves status over HTTP and returns 404 on unknown
     new Request("http://local/rubato/onboarding/nope", { method: "POST", body: "{}" }),
   );
   assert.equal(missing.status, 404);
+});
+
+test("onboarding memory probe detects user-home ~/.rubato/msearch/.venv and redis-cli ping fallback", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-onb-msearch-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const home = join(root, "home");
+  const harnessDir = join(root, "bundled-harness");
+  const msearchDir = join(harnessDir, "msearch");
+  const userVenvBin = join(home, ".rubato", "msearch", ".venv", "bin");
+  const fakeBin = join(root, "fakebin");
+  mkdirSync(msearchDir, { recursive: true });
+  mkdirSync(userVenvBin, { recursive: true });
+  mkdirSync(fakeBin, { recursive: true });
+
+  writeFileSync(join(msearchDir, "runtime.lock"), "JAVA_MAJOR=17\n");
+  writeFileSync(join(msearchDir, "msearch_env.py"), "# stub\n");
+  const fakePy = join(userVenvBin, "python");
+  writeFileSync(fakePy, "#!/bin/sh\nexit 0\n");
+  chmodSync(fakePy, 0o755);
+  const fakeRedisCli = join(fakeBin, "redis-cli");
+  writeFileSync(fakeRedisCli, "#!/bin/sh\necho PONG\n");
+  chmodSync(fakeRedisCli, 0o755);
+  const fakeJava = join(fakeBin, "java");
+  writeFileSync(fakeJava, '#!/bin/sh\necho \'openjdk version "17.0.12"\' >&2\n');
+  chmodSync(fakeJava, 0o755);
+
+  const service = createOnboardingService({
+    platform: "darwin",
+    harnessDir,
+    env: {
+      HOME: home,
+      PATH: `${fakeBin}:/usr/bin:/bin`,
+      OPENAI_API_KEY: "sk-test",
+    },
+    getAuthStatus: async () => ({ providers: [{ id: "anthropic", state: "connected" }] }),
+    getBrowserStatus: async () => ({ effectiveBackend: "ego", asideSupported: true, installed: { aside: false, ego: true } }),
+    checkComputerUse: () => ({ done: true, installed: true, running: true, permissionsGranted: true, platform: "darwin" }),
+    getCompanionStatus: async () => ({ settings: { enabled: true } }),
+  });
+
+  const status = await service.handle("status");
+  assert.equal(status.steps.memory.redis, true);
+  assert.equal(status.steps.memory.python, true);
+  assert.equal(status.steps.memory.java, true);
+  assert.equal(status.steps.memory.apiKey, true);
+  assert.equal(status.steps.memory.done, true);
+});
+
+test("stage-rubato-bundle keeps harness/msearch runtime files and strips .venv and __pycache__", () => {
+  assert.equal(shouldStripPath("harness/msearch/msearch", "darwin", "arm64"), false);
+  assert.equal(shouldStripPath("harness/msearch/redis-service.sh", "darwin", "arm64"), false);
+  assert.equal(shouldStripPath("harness/msearch/msearch_env.py", "darwin", "arm64"), false);
+  assert.equal(shouldStripPath("harness/msearch/.venv/bin/python", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("harness/msearch/__pycache__/msearch_env.cpython-313.pyc", "darwin", "arm64"), true);
 });
