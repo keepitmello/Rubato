@@ -32,6 +32,30 @@ const sdk = await import(pathToFileURL(join(runtime.codingAgentDir, "dist/index.
 const feature = await import(pathToFileURL(join(piAiRoot, "dist/rubato-features/providers/extension.mjs")).href);
 const poolSlots = await import(pathToFileURL(join(piAiRoot, "dist/rubato-features/providers/auth-pool/slots.mjs")).href);
 
+test("staged provider catch blocks retain the cause of a terminated stream without retrying it", async () => {
+  const cause = Object.assign(new Error("private socket detail"), { code: "UND_ERR_SOCKET" });
+  const error = new TypeError("terminated", { cause });
+  const { normalizeProviderError, formatProviderError } = await import(
+    pathToFileURL(join(piAiRoot, "dist/utils/error-body.js")).href);
+  assert.equal(formatProviderError(normalizeProviderError(error)), "terminated [cause: UND_ERR_SOCKET]");
+
+  const { stream } = await import(pathToFileURL(join(piAiRoot, "dist/api/anthropic-messages.js")).href);
+  let requests = 0;
+  const response = new Response(new ReadableStream({ start(controller) { controller.error(error); } }),
+    { headers: { "content-type": "text/event-stream" } });
+  const output = await stream({
+    ...mockXaiProvider([]).models[0], api: "anthropic-messages", provider: "anthropic", baseUrl: "http://127.0.0.1:9",
+  }, { messages: [{ role: "user", content: [{ type: "text", text: "test" }], timestamp: 1 }] }, {
+    client: { beta: { messages: { create() {
+      requests++;
+      return { asResponse: async () => response };
+    } } } },
+  }).result();
+  assert.equal(output.stopReason, "error");
+  assert.equal(output.errorMessage, "terminated [cause: UND_ERR_SOCKET]");
+  assert.equal(requests, 1, "diagnostics never replay a model request");
+});
+
 test("login appends a sibling slot and keeps the original flat projection", () => {
   const first = { type: "api_key", key: "key-a" };
   const pooled = appendLoginSlot(first, { type: "api_key", key: "key-b" });

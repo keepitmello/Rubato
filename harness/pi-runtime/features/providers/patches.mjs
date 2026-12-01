@@ -40,6 +40,19 @@ function replaceOnce(sourceText, before, after, label) {
   return sourceText.slice(0, first) + after + sourceText.slice(first + before.length);
 }
 
+function patchTransportErrorCause(sourceText) {
+  return 'import { transportErrorMessage } from "../rubato-features/providers/transport-error.mjs";\n'
+    + replaceOnce(sourceText, "        message: error.message,", "        message: transportErrorMessage(error),", "transport-error-cause");
+}
+
+function patchAnthropicTransportErrorCause(sourceText) {
+  return 'import { transportErrorMessage } from "../rubato-features/providers/transport-error.mjs";\n'
+    + replaceOnce(sourceText,
+      "output.errorMessage = error instanceof Error ? error.message : JSON.stringify(error);",
+      "output.errorMessage = error instanceof Error ? transportErrorMessage(error) : JSON.stringify(error);",
+      "anthropic-transport-error-cause");
+}
+
 // Stock retry classification reads only the error text, so "terminated" after committed
 // text or tool output is retried and replays it. Providers and the credential pool mark
 // those failures with the prefix owned by auth-pool/classify.mjs; stock must honor it.
@@ -622,6 +635,22 @@ export const patches = Object.freeze([
     apply: patchRetrySuppression,
   }),
   Object.freeze({
+    id: "providers:transport-error-cause",
+    packageName: PACKAGE_NAME,
+    version: PACKAGE_VERSION,
+    path: "dist/utils/error-body.js",
+    preimageSha256: "3fbe4d7fdaa35ef2a65bd8d84f83317d774ad49db9403b00ef663a09ce1d454b",
+    apply: patchTransportErrorCause,
+  }),
+  Object.freeze({
+    id: "providers:anthropic-transport-error-cause",
+    packageName: PACKAGE_NAME,
+    version: PACKAGE_VERSION,
+    path: "dist/api/anthropic-messages.js",
+    preimageSha256: "beb7ec1ad646151f73ee0199c2b30b944d4066e9ba0fa47421aa446ab3d7ec96",
+    apply: patchAnthropicTransportErrorCause,
+  }),
+  Object.freeze({
     id: "providers:vertex-service-account-json",
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
@@ -653,6 +682,7 @@ export const files = Object.freeze([
   ownedFile("dist/rubato-features/providers/src/engine-paths.mjs", source("./engine-paths.mjs")),
   ownedFile("dist/rubato-features/providers/cursor-lazy.mjs", source("./cursor-lazy.mjs")),
   ownedFile("dist/rubato-features/providers/auth-pool/slots.mjs", source("./auth-pool/slots.mjs")),
+  ownedFile("dist/rubato-features/providers/transport-error.mjs", source("./transport-error.mjs")),
   ownedFile("dist/rubato-features/providers/auth-pool/login-identity.mjs", source("./auth-pool/login-identity.mjs")),
   ownedFile("dist/rubato-features/providers/auth-pool/select.mjs", source("./auth-pool/select.mjs")),
   ownedFile("dist/rubato-features/providers/auth-pool/env-slots.mjs", source("./auth-pool/env-slots.mjs")),
