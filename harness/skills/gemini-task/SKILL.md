@@ -25,7 +25,7 @@ Gemini routes each Task by difficulty on its side, and the effort it picked is n
 
 ## Workspace (`workspace`) rules
 
-- Pass `workspace` only when the target folder is **already bookmarked** in `Gemini.app` → `Folders`.
+- Any existing local folder can be passed as `workspace`. If it is not yet bookmarked in `Gemini.app` → `Folders`, `gemini-task-bridge` automatically registers it via `Add new folder…` and confirms Gemini's folder-access sheet.
 - **Avoid iCloud Drive folders** (`~/Documents`, `~/Desktop` when iCloud sync is on) — macOS TCC prompts and sync latency cause timeouts.
 - **Avoid folders with >100,000 files** (such as the entire home directory `~`) — Gemini pauses with a backup-limit confirmation (`needs_attention`). Bookmark individual repository folders instead.
 
