@@ -1,0 +1,135 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+
+import { postRubato } from "./rubatoHttp";
+
+const ONBOARDING_ROUTE = "/rubato/onboarding";
+
+export interface OnboardingStatus {
+  readonly platform: string;
+  readonly completedCount: number;
+  readonly totalCount: number;
+  readonly allDone: boolean;
+  readonly steps: {
+    readonly models: {
+      readonly done: boolean;
+      readonly connectedCount: number;
+      readonly connectedProviders: ReadonlyArray<string>;
+    };
+    readonly browser: {
+      readonly done: boolean;
+      readonly backend: "aside" | "ego";
+      readonly asideSupported: boolean;
+      readonly installed: {
+        readonly aside: boolean;
+        readonly ego: boolean;
+      };
+      readonly egoModel: string;
+    };
+    readonly computerUse: {
+      readonly done: boolean;
+      readonly installed: boolean;
+      readonly running: boolean;
+      readonly permissionsGranted: boolean;
+      readonly platform: string;
+    };
+    readonly memory: {
+      readonly done: boolean;
+      readonly redis: boolean;
+      readonly python: boolean;
+      readonly java: boolean;
+      readonly apiKey: boolean;
+      readonly expectedJava: string;
+      readonly dockerAvailable: boolean;
+      readonly uvAvailable: boolean;
+    };
+    readonly segno: {
+      readonly done: boolean;
+      readonly enabled: boolean;
+    };
+  };
+}
+
+let cachedStatus: OnboardingStatus | null = null;
+const listeners = new Set<() => void>();
+
+function publish(next: OnboardingStatus) {
+  cachedStatus = next;
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Whether onboarding has been fetched and still has incomplete items (< 5/5). */
+export function isRubatoOnboardingIncomplete(): boolean {
+  return cachedStatus !== null && !cachedStatus.allDone;
+}
+
+export function cachedRubatoOnboardingStatus(): OnboardingStatus | null {
+  return cachedStatus;
+}
+
+function call<T = OnboardingStatus>(
+  environmentId: EnvironmentId | null,
+  action: string,
+  body: Record<string, unknown> = {},
+) {
+  return postRubato<T>(environmentId, ONBOARDING_ROUTE, action, body, "onboarding");
+}
+
+export const rubatoOnboarding = {
+  async status(env: EnvironmentId | null): Promise<OnboardingStatus> {
+    const next = await call<OnboardingStatus>(env, "status");
+    publish(next);
+    return next;
+  },
+  async installEgo(env: EnvironmentId | null): Promise<{ launched: boolean; status: OnboardingStatus }> {
+    const res = await call<{ launched: boolean; status: OnboardingStatus }>(env, "install-ego");
+    if (res.status) publish(res.status);
+    return res;
+  },
+  async saveMemoryKey(env: EnvironmentId | null, apiKey: string): Promise<OnboardingStatus> {
+    const next = await call<OnboardingStatus>(env, "save-memory-key", { apiKey });
+    publish(next);
+    return next;
+  },
+  async setupMsearchRedis(env: EnvironmentId | null): Promise<OnboardingStatus> {
+    const next = await call<OnboardingStatus>(env, "setup-msearch-redis");
+    publish(next);
+    return next;
+  },
+  async enableSegno(env: EnvironmentId | null): Promise<OnboardingStatus> {
+    const next = await call<OnboardingStatus>(env, "enable-segno");
+    publish(next);
+    return next;
+  },
+};
+
+export function useRubatoOnboarding(environmentId: EnvironmentId | null) {
+  const status = useSyncExternalStore(subscribe, cachedRubatoOnboardingStatus, () => null);
+  const [loading, setLoading] = useState(status === null);
+
+  const refresh = useCallback(async () => {
+    if (environmentId === null) return null;
+    setLoading(true);
+    try {
+      return await rubatoOnboarding.status(environmentId);
+    } catch {
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  }, [environmentId]);
+
+  useEffect(() => {
+    if (environmentId === null) return;
+    void refresh();
+  }, [environmentId, refresh]);
+
+  return { status, loading, refresh };
+}
