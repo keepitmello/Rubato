@@ -129,7 +129,7 @@ test("captureFrame and sendInput dispatch to ego-browser and aside cleanly", asy
 
   // Verify script builders include expected API calls
   assert.match(buildEgoCaptureScript(), /listTaskSpaces/);
-  assert.match(buildEgoInputScript("goto", { url: "https://x.test" }), /page\.goto/);
+  assert.match(buildEgoInputScript("goto", { url: "https://x.test" }), /targetPage\.goto/);
   assert.match(buildAsideCaptureScript(), /listBrowserTabs/);
   assert.match(buildAsideInputScript("press", { key: "Enter" }), /keyboard\.press/);
   svc.dispose();
