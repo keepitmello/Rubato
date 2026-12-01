@@ -61,3 +61,26 @@ test("RubatoModelsPage and RubatoOnboardingPage use ProviderModelPicker + Traits
   assert.match(cuSection, /Auto · \$\{nameOf\(autoSlug\)\}/, "Computer use trigger must show resolved auto model name");
   assert.match(cuSection, /Auto \(\$\{nameOf\(autoSlug\)\}\)/, "Computer use Auto option must show resolved auto model name");
 });
+
+test("settings pages avoid missing imports and continuous scroll-lag triggers", () => {
+  const overlayRoot = join(TEST_DIR, "../overlay/apps/web/src");
+  const permissionsPage = readFileSync(join(SETTINGS_DIR, "RubatoPermissionsSettings.tsx"), "utf8");
+  const modelsPage = readFileSync(join(SETTINGS_DIR, "RubatoModelsPage.tsx"), "utf8");
+  const onboardingPage = readFileSync(join(SETTINGS_DIR, "RubatoOnboardingPage.tsx"), "utf8");
+  const projectRail = readFileSync(join(overlayRoot, "components/sidebar/RubatoProjectRail.tsx"), "utf8");
+  const layoutEdits = readFileSync(join(TEST_DIR, "../settings-layout-edits.mjs"), "utf8");
+
+  assert.match(
+    permissionsPage,
+    /import\s+\{[^}]*\buseNavigate\b[^}]*\}\s+from\s+"@tanstack\/react-router"/,
+    "RubatoPermissionsSettings must import useNavigate",
+  );
+  assert.doesNotMatch(modelsPage, /\bsortProviderInstanceEntries\b/);
+  assert.doesNotMatch(onboardingPage, /\bsortProviderInstanceEntries\b/);
+  assert.match(modelsPage, /\bproviderInstanceEntriesFor\b/);
+  assert.match(onboardingPage, /\bproviderInstanceEntriesFor\b/);
+  assert.doesNotMatch(onboardingPage, /RubatoOnboardingDot[\s\S]*?animate-pulse/);
+  assert.doesNotMatch(projectRail, /SettingsIcon[^>]*animate-pulse/);
+  assert.match(layoutEdits, /scrollbar-gutter-both flex-1 overflow-y-auto/);
+  assert.match(layoutEdits, /useMemo\([\s\S]*?targetId, highlightTarget, onTargetHandled/);
+});

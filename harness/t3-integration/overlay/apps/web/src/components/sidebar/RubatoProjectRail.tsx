@@ -422,7 +422,7 @@ export function RubatoProjectRail() {
           signal={onboardingPending ? "active" : undefined}
           onClick={() => void navigate({ to: "/settings" })}
         >
-          <SettingsIcon className={onboardingPending ? "text-primary animate-pulse" : undefined} />
+          <SettingsIcon className={onboardingPending ? "text-primary" : undefined} />
         </RailButton>
       </div>
       <RubatoFolderNameDialogHost />

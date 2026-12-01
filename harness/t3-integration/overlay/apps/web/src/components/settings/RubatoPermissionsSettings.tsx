@@ -7,6 +7,7 @@ import type {
   RubatoServiceState,
   RubatoServiceStatus,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Badge } from "../ui/badge";
@@ -62,15 +63,23 @@ export function RubatoPermissionsSettings() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  const lastJsonRef = useRef<string | null>(null);
+
+  const applyState = useCallback((next: RubatoPermissionsState) => {
+    const serialized = JSON.stringify(next);
+    if (serialized === lastJsonRef.current) return;
+    lastJsonRef.current = serialized;
+    setState(next);
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!bridge || !isMac || busyRef.current) return;
     try {
-      setState(await bridge.getState());
+      applyState(await bridge.getState());
     } catch (cause) {
       console.warn("Rubato permissions:", cause);
     }
-  }, [bridge, isMac]);
+  }, [applyState, bridge, isMac]);
 
   useEffect(() => {
     void refresh();
@@ -98,7 +107,7 @@ export function RubatoPermissionsSettings() {
     setBusy(`${id ?? "app"}:${action}`);
     setError(null);
     try {
-      setState(await bridge.act(id, action));
+      applyState(await bridge.act(id, action));
     } catch (cause) {
       console.warn("Rubato permissions:", cause);
       setError("Could not complete the request. Change it in System Settings → Privacy & Security.");
