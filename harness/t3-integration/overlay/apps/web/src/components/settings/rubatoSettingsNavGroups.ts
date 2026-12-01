@@ -19,7 +19,7 @@ const RUBATO_GROUPS: ReadonlyArray<{
 }> = [
   {
     heading: msg("App"),
-    paths: ["/settings/general", "/settings/appearance", "/settings/keybindings", "/settings/voice"],
+    paths: ["/settings/onboarding", "/settings/general", "/settings/appearance", "/settings/keybindings", "/settings/voice"],
   },
   {
     heading: msg("Work"),

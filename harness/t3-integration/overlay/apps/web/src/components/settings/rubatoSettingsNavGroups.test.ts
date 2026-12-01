@@ -6,7 +6,7 @@ import { rubatoSettingsNavGroups, type SettingsNavGroup } from "./rubatoSettings
 describe("the settings menu in Rubato's groups", () => {
   it("lists App, Work and Tools, then the pages without a heading, in v0.1.0's order", () => {
     expect(SETTINGS_NAV_GROUPS.map((group) => group.paths)).toEqual([
-      ["/settings/general", "/settings/appearance", "/settings/keybindings", "/settings/voice"],
+      ["/settings/onboarding", "/settings/general", "/settings/appearance", "/settings/keybindings", "/settings/voice"],
       ["/settings/companion", "/settings/providers", "/settings/chat", "/settings/diffs", "/settings/threads",
         "/settings/projects", "/settings/source-control", "/settings/worktrees"],
       ["/settings/browser", "/settings/devices", "/settings/snap-shot", "/settings/connections", "/settings/phone",
