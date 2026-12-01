@@ -147,7 +147,7 @@ Agents can perform any Rubato configuration directly via config files, CLI comma
 
 ### Browser Agent
 - **Config**: `~/.rubato/browser-agent.json`
-  - `{ "backend": "aside" | "ego", "egoModel": "xai/grok-4.7", "egoThinking": "low" }`
+  - `{ "backend": "aside" | "ego", "egoModel": "<provider/model>" (omit for Auto), "egoThinking": "low" }`
   - Windows always forces `backend: "ego"`.
 
 ### Scheduled Tasks

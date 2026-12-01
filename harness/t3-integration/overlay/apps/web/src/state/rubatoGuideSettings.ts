@@ -7,7 +7,7 @@ const MODELS_ROUTE = "/rubato/models";
 
 export interface RubatoGuideModelStatus {
   readonly model: string | null;
-  readonly effectiveModel: string;
+  readonly effectiveModel: string | null;
   readonly defaultModel: string;
   readonly configPath: string;
   readonly configError: "invalid" | "unreadable" | null;

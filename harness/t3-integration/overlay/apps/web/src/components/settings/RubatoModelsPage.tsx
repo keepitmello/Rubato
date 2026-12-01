@@ -23,7 +23,7 @@ import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings
 import { RubatoTitleModelsSection } from "./RubatoTitleModels";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
-const AUTO_GUIDE_MODEL = "__auto__";
+const AUTO_MODEL = "__auto__";
 
 const THINKING_LEVELS: ReadonlyArray<{ readonly id: BrowserAgentThinking; readonly label: string }> = [
   { id: "minimal", label: "Minimal" },
@@ -88,7 +88,7 @@ export function RubatoModelsPage() {
 
   const nameOf = (slug: string) => modelOptions.find((item) => item.slug === slug)?.name ?? slug;
 
-  const updateBrowser = async (patch: { egoModel?: string; egoThinking?: BrowserAgentThinking }) => {
+  const updateBrowser = async (patch: { egoModel?: string | null; egoThinking?: BrowserAgentThinking }) => {
     setSaving(true);
     try {
       setBrowserStatus(await rubatoBrowserAgentSettings.update(environmentId, patch));
@@ -138,26 +138,31 @@ export function RubatoModelsPage() {
           <>
             <SettingsRow
               title="Browser agent worker (ego lite)"
-              description={`Model used when browser_agent runs on ego (lite) (default: ${browserStatus.defaultEgoModel}).`}
+              description="Model used when browser_agent runs on ego (lite). Auto picks a fast model from your connected providers."
               control={
                 <Select
-                  value={browserStatus.egoModel}
+                  value={browserStatus.egoModel ?? AUTO_MODEL}
                   disabled={saving}
                   onValueChange={(next) => {
-                    if (typeof next === "string" && next && next !== browserStatus.egoModel) {
-                      void updateBrowser({ egoModel: next });
+                    if (typeof next === "string" && next) {
+                      void updateBrowser({ egoModel: next === AUTO_MODEL ? null : next });
                     }
                   }}
                 >
                   <SelectTrigger size="sm" className="w-60">
                     <SelectValue>
-                      <span className="flex items-center gap-2 truncate">
-                        <ModelIcon slug={browserStatus.egoModel} />
-                        <span className="truncate">{nameOf(browserStatus.egoModel)}</span>
-                      </span>
+                      {browserStatus.egoModel ? (
+                        <span className="flex items-center gap-2 truncate">
+                          <ModelIcon slug={browserStatus.egoModel} />
+                          <span className="truncate">{nameOf(browserStatus.egoModel)}</span>
+                        </span>
+                      ) : (
+                        <span className="truncate">Auto (connected fast model)</span>
+                      )}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
+                    <SelectItem value={AUTO_MODEL}>Auto (connected fast model)</SelectItem>
                     {modelOptions.map((item) => (
                       <SelectItem key={item.slug} value={item.slug}>
                         <span className="flex items-center gap-2">
@@ -204,11 +209,11 @@ export function RubatoModelsPage() {
             description={`Model that answers rubato_guide help queries (Auto currently resolves to ${nameOf(guideStatus.defaultModel)}).`}
             control={
               <Select
-                value={guideStatus.model ?? AUTO_GUIDE_MODEL}
+                value={guideStatus.model ?? AUTO_MODEL}
                 disabled={saving}
                 onValueChange={(next) => {
                   if (typeof next !== "string") return;
-                  void updateGuideModel(next === AUTO_GUIDE_MODEL ? null : next);
+                  void updateGuideModel(next === AUTO_MODEL ? null : next);
                 }}
               >
                 <SelectTrigger size="sm" className="w-60">
@@ -222,7 +227,7 @@ export function RubatoModelsPage() {
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  <SelectItem value={AUTO_GUIDE_MODEL}>
+                  <SelectItem value={AUTO_MODEL}>
                     <span>Auto ({nameOf(guideStatus.defaultModel)})</span>
                   </SelectItem>
                   {modelOptions.map((item) => (

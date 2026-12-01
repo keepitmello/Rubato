@@ -61,7 +61,7 @@ export function resolveDefaultGuideModel(env = process.env) {
 	for (const candidate of PREFERRED_GUIDE_MODELS) {
 		if (connected.has(candidate.provider)) return candidate.model;
 	}
-	return "xai/grok-4.7";
+	return null;
 }
 
 export function buildGuideSystemPrompt({ guideDoc, platform = process.platform, home = homedir() } = {}) {
