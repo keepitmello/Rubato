@@ -69,6 +69,7 @@ export async function validatePiInstall(runtime) {
     throw new Error("Pi install requires an exact stock dependency and a v3 root lock entry");
   }
   sameDeclarations(manifest, root, "root", true);
+  const runtimeNodeModules = join(await realpath(runtime.root), "node_modules");
   const directDependencies = [];
   for (const [name, version] of entries(manifest.dependencies)) {
     if (typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
@@ -80,7 +81,7 @@ export async function validatePiInstall(runtime) {
     } catch (cause) {
       throw new Error(`Pi install direct dependency is missing: ${name}`, { cause });
     }
-    const location = relative(join(runtime.root, "node_modules"), packageJsonPath);
+    const location = relative(runtimeNodeModules, packageJsonPath);
     if (!location || location === ".." || location.startsWith(`..${sep}`) || isAbsolute(location)) {
       throw new Error(`Pi install direct dependency resolved outside its runtime: ${name}`);
     }
