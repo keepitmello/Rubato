@@ -8,6 +8,7 @@ import path from 'node:path';
 import {
   BrowserAgentSettingsError,
   VALID_BACKENDS,
+  VALID_BROWSER_TIERS,
   VALID_THINKING_LEVELS,
   readBrowserAgentSettings,
   writeBrowserAgentSettings,
@@ -40,6 +41,7 @@ export function createBrowserAgentService({
       ...settings,
       platform,
       validBackends: [...VALID_BACKENDS],
+      validTiers: [...VALID_BROWSER_TIERS],
       validThinkingLevels: [...VALID_THINKING_LEVELS],
       installed: probeInstalled(),
     };

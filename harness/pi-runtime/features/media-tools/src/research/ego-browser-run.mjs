@@ -9,10 +9,11 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	DEFAULT_EGO_MODEL,
-	resolveDefaultEgoModel,
+	DEFAULT_BROWSER_TIER,
 	DEFAULT_EGO_THINKING,
 	VALID_THINKING_LEVELS,
+	normalizeBrowserTier,
+	resolveDefaultEgoModel,
 } from "./browser-agent-config.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -71,7 +72,7 @@ export function normalizeThinkingLevel(effort, fallback = DEFAULT_EGO_THINKING) 
 	if (typeof effort !== "string") return fallback;
 	const lower = effort.trim().toLowerCase();
 	if (VALID_THINKING_LEVELS.includes(lower)) return lower;
-	if (lower === "ultrabrowse" || lower === "xhigh" || lower === "max") return "high";
+	if (lower === "ultrabrowse") return "high";
 	if (lower === "fast") return "low";
 	if (lower === "standard") return "medium";
 	return fallback;
@@ -136,13 +137,21 @@ export function parsePiJsonOutput(stdout) {
 }
 
 function parseCliArgs(argv) {
-	const opts = { promptFile: "", model: "", effort: DEFAULT_EGO_THINKING, timeoutMs: DEFAULT_TIMEOUT_MS };
+	const opts = {
+		promptFile: "",
+		model: "",
+		tier: DEFAULT_BROWSER_TIER,
+		effort: DEFAULT_EGO_THINKING,
+		timeoutMs: DEFAULT_TIMEOUT_MS,
+	};
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
 		if (arg === "--prompt-file") opts.promptFile = argv[++i] ?? "";
 		else if (arg.startsWith("--prompt-file=")) opts.promptFile = arg.slice("--prompt-file=".length);
 		else if (arg === "--model") opts.model = argv[++i] ?? opts.model;
 		else if (arg.startsWith("--model=")) opts.model = arg.slice("--model=".length);
+		else if (arg === "--tier") opts.tier = argv[++i] ?? opts.tier;
+		else if (arg.startsWith("--tier=")) opts.tier = arg.slice("--tier=".length);
 		else if (arg === "--effort") opts.effort = argv[++i] ?? opts.effort;
 		else if (arg.startsWith("--effort=")) opts.effort = arg.slice("--effort=".length);
 		else if (arg === "--timeout-ms") opts.timeoutMs = Number(argv[++i]) || DEFAULT_TIMEOUT_MS;
@@ -169,12 +178,16 @@ function buildWorkerEnv(baseEnv = process.env) {
 
 async function main() {
 	const opts = parseCliArgs(process.argv.slice(2));
+	const tier = normalizeBrowserTier(opts.tier, DEFAULT_BROWSER_TIER);
 	const thinking = normalizeThinkingLevel(opts.effort, DEFAULT_EGO_THINKING);
+	const workerEnv = buildWorkerEnv();
+	const model = (opts.model || "").trim() || resolveDefaultEgoModel(workerEnv, tier) || "";
 	const fail = (error, extra = {}) => {
 		process.stdout.write(`${JSON.stringify({
 			ok: false,
 			backend: "ego",
-			model: opts.model,
+			tier,
+			model: model || undefined,
 			effortSetting: thinking,
 			error,
 			...extra,
@@ -189,6 +202,10 @@ async function main() {
 	const prompt = readFileSync(opts.promptFile, "utf8").trim();
 	if (!prompt) {
 		fail("A browser task prompt is required.");
+		return;
+	}
+	if (!model) {
+		fail("No connected provider model is available for the ego (lite) browser worker. Connect a provider in Settings > Providers or set a browser worker model in Settings > Models.");
 		return;
 	}
 	const piCli = resolvePiCliPath();
@@ -206,13 +223,13 @@ async function main() {
 		"--tools", "bash,read",
 		"--thinking", thinking,
 		"--system-prompt", buildEgoWorkerSystemPrompt(),
-		"--model", opts.model,
+		"--model", model,
 		"--mode", "json",
 		"--print", prompt,
 	];
 
 	const child = spawn(process.execPath, args, {
-		env: buildWorkerEnv(),
+		env: workerEnv,
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 
@@ -260,8 +277,9 @@ async function main() {
 			process.stdout.write(`${JSON.stringify({
 				ok: true,
 				backend: "ego",
+				tier,
 				answer: parsed.answer,
-				model: opts.model,
+				model,
 				effortSetting: thinking,
 				turns: parsed.turns,
 				usage: parsed.usage,

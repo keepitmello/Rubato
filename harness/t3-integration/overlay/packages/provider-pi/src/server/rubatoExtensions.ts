@@ -1054,8 +1054,12 @@ export function formatRubatoPiToolTitle(toolName: string, args: unknown): string
     return firstLineText(input?.toolSummary) ?? "할 일 업데이트";
   }
   if (toolName === "browser_agent") {
-    const task = firstLineText(input?.task) ?? firstLineText(input?.goal) ?? firstLineText(input?.url);
+    const task = firstLineText(input?.prompt) ?? firstLineText(input?.task) ?? firstLineText(input?.goal) ?? firstLineText(input?.url);
     return task ? `브라우저 · ${task}` : (firstLineText(input?.toolSummary) ?? toolName);
+  }
+  if (toolName === "computer_use") {
+    const task = firstLineText(input?.prompt) ?? firstLineText(input?.task) ?? firstLineText(input?.goal);
+    return task ? `컴퓨터 제어 · ${task}` : (firstLineText(input?.toolSummary) ?? toolName);
   }
   if (toolName === "deep_research") {
     const query = firstLineText(input?.query) ?? firstLineText(input?.topic) ?? firstLineText(input?.question);

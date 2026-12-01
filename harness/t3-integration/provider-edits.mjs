@@ -108,8 +108,8 @@ export const providerEdits = {
     ],
   ],
   'apps/server/src/server.ts': [
-    ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoAppRouteLayer, rubatoAuthRouteLayer, rubatoBrowserAgentRouteLayer, rubatoModelsRouteLayer, rubatoOnboardingRouteLayer, rubatoSessionStateRouteLayer } from "./RubatoServiceRoute.ts";\n'],
-    ['    DeviceHubProxy.layer,\n', '    rubatoAuthRouteLayer,\n    rubatoAppRouteLayer,\n    rubatoBrowserAgentRouteLayer,\n    rubatoModelsRouteLayer,\n    rubatoOnboardingRouteLayer,\n    rubatoSessionStateRouteLayer,\n'],
+    ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoAppRouteLayer, rubatoAuthRouteLayer, rubatoBrowserAgentRouteLayer, rubatoComputerUseRouteLayer, rubatoModelsRouteLayer, rubatoOnboardingRouteLayer, rubatoSessionStateRouteLayer } from "./RubatoServiceRoute.ts";\n'],
+    ['    DeviceHubProxy.layer,\n', '    rubatoAuthRouteLayer,\n    rubatoAppRouteLayer,\n    rubatoBrowserAgentRouteLayer,\n    rubatoComputerUseRouteLayer,\n    rubatoModelsRouteLayer,\n    rubatoOnboardingRouteLayer,\n    rubatoSessionStateRouteLayer,\n'],
   ],
   // The desktop's settings and picker and the phone's thread settings group Antigravity logins alike.
   'packages/shared/package.json': [

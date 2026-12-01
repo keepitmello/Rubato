@@ -6,19 +6,52 @@ import { dirname, join } from "node:path";
 export const DEFAULT_EGO_MODEL = null;
 export const DEFAULT_EGO_THINKING = "low";
 export const VALID_BACKENDS = Object.freeze(["aside", "ego"]);
-export const VALID_THINKING_LEVELS = Object.freeze(["minimal", "low", "medium", "high"]);
+export const VALID_THINKING_LEVELS = Object.freeze(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+export const VALID_BROWSER_TIERS = Object.freeze(["fast", "standard", "deep", "visual"]);
+export const DEFAULT_BROWSER_TIER = "standard";
 
-const PREFERRED_EGO_MODELS = [
-	{ provider: "openai-codex", model: "openai-codex/gpt-6-luna" },
-	{ provider: "openai-codex", model: "openai-codex/gpt-6.2-sol" },
-	{ provider: "xai", model: "xai/grok-4.7" },
-	{ provider: "anthropic", model: "anthropic/claude-haiku-5-5" },
-	{ provider: "agy", model: "agy/gemini-4-argon" },
-	{ provider: "google-vertex", model: "google-vertex/gemini-4-argon" },
-	{ provider: "anthropic", model: "anthropic/claude-sonnet-5-5" },
-];
+const PREFERRED_EGO_MODELS_BY_TIER = Object.freeze({
+	fast: [
+		{ provider: "anthropic", model: "anthropic/claude-haiku-5-5" },
+		{ provider: "openai-codex", model: "openai-codex/gpt-6-luna" },
+		{ provider: "google", model: "google/gemini-4-hydrogen" },
+		{ provider: "agy", model: "agy/gemini-4-hydrogen" },
+		{ provider: "xai", model: "xai/grok-4.7" },
+		{ provider: "google-vertex", model: "google-vertex/gemini-4-argon" },
+	],
+	standard: [
+		{ provider: "anthropic", model: "anthropic/claude-sonnet-5-5" },
+		{ provider: "openai-codex", model: "openai-codex/gpt-6.2-sol" },
+		{ provider: "google", model: "google/gemini-4-hydrogen" },
+		{ provider: "agy", model: "agy/gemini-4-hydrogen" },
+		{ provider: "xai", model: "xai/grok-4.7" },
+		{ provider: "google-vertex", model: "google-vertex/gemini-4-argon" },
+	],
+	deep: [
+		{ provider: "openai-codex", model: "openai-codex/gpt-6.2-sol" },
+		{ provider: "anthropic", model: "anthropic/claude-opus-5-5" },
+		{ provider: "agy", model: "agy/gemini-4-neon" },
+		{ provider: "google", model: "google/gemini-4-hydrogen" },
+		{ provider: "google-vertex", model: "google-vertex/gemini-4-argon" },
+		{ provider: "xai", model: "xai/grok-4.7" },
+	],
+	visual: [
+		{ provider: "anthropic", model: "anthropic/claude-sonnet-5-5" },
+		{ provider: "openai-codex", model: "openai-codex/gpt-6.2-sol" },
+		{ provider: "agy", model: "agy/gemini-4-neon" },
+		{ provider: "google", model: "google/gemini-4-hydrogen" },
+		{ provider: "google-vertex", model: "google-vertex/gemini-4-argon" },
+		{ provider: "xai", model: "xai/grok-4.7" },
+	],
+});
 
-export function resolveDefaultEgoModel(env = process.env) {
+export function normalizeBrowserTier(tier, fallback = DEFAULT_BROWSER_TIER) {
+	if (typeof tier !== "string") return fallback;
+	const lower = tier.trim().toLowerCase();
+	return VALID_BROWSER_TIERS.includes(lower) ? lower : fallback;
+}
+
+export function resolveDefaultEgoModel(env = process.env, tier = DEFAULT_BROWSER_TIER) {
 	const home = env.HOME ?? env.USERPROFILE ?? homedir();
 	const agentDir = env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent");
 	const authPath = join(agentDir, "auth.json");
@@ -34,10 +67,44 @@ export function resolveDefaultEgoModel(env = process.env) {
 	} catch {
 		return null;
 	}
-	for (const candidate of PREFERRED_EGO_MODELS) {
+	const normalized = normalizeBrowserTier(tier, DEFAULT_BROWSER_TIER);
+	const candidates = PREFERRED_EGO_MODELS_BY_TIER[normalized] ?? PREFERRED_EGO_MODELS_BY_TIER.standard;
+	for (const candidate of candidates) {
 		if (connected.has(candidate.provider)) return candidate.model;
 	}
 	return null;
+}
+
+export function resolveEgoModelForTier(settings, tier = DEFAULT_BROWSER_TIER, env = process.env) {
+	const normalized = normalizeBrowserTier(tier, DEFAULT_BROWSER_TIER);
+	const configured = settings?.egoModels?.[normalized];
+	if (typeof configured === "string" && configured.trim()) return configured.trim();
+	if (normalized !== DEFAULT_BROWSER_TIER) {
+		const standard = settings?.egoModels?.standard ?? settings?.egoModel;
+		if (typeof standard === "string" && standard.trim()) return standard.trim();
+	} else if (typeof settings?.egoModel === "string" && settings.egoModel.trim()) {
+		return settings.egoModel.trim();
+	}
+	return resolveDefaultEgoModel(env, normalized);
+}
+
+export function autoEgoThinkingForTier(tier = DEFAULT_BROWSER_TIER, fallback = DEFAULT_EGO_THINKING) {
+	const normalized = normalizeBrowserTier(tier, DEFAULT_BROWSER_TIER);
+	if (normalized === "fast") return "low";
+	if (normalized === "deep") return "high";
+	if (normalized === "visual") return "medium";
+	return fallback;
+}
+
+export function resolveEgoThinkingForTier(settings, tier = DEFAULT_BROWSER_TIER, explicitEffort = undefined) {
+	if (typeof explicitEffort === "string" && explicitEffort.trim()) return explicitEffort.trim();
+	const normalized = normalizeBrowserTier(tier, DEFAULT_BROWSER_TIER);
+	const perTier = settings?.egoThinkingByTier?.[normalized];
+	if (typeof perTier === "string" && VALID_THINKING_LEVELS.includes(perTier)) return perTier;
+	const base = typeof settings?.egoThinking === "string" && VALID_THINKING_LEVELS.includes(settings.egoThinking)
+		? settings.egoThinking
+		: DEFAULT_EGO_THINKING;
+	return autoEgoThinkingForTier(normalized, base);
 }
 
 export function browserAgentConfigPath(env = process.env) {
@@ -91,9 +158,34 @@ export function readBrowserAgentSettings({
 	const savedModel = typeof config?.egoModel === "string" && config.egoModel.trim()
 		? config.egoModel.trim()
 		: null;
+	const rawModels = config?.egoModels && typeof config.egoModels === "object" && !Array.isArray(config.egoModels)
+		? config.egoModels
+		: {};
+	const egoModels = {};
+	for (const tier of VALID_BROWSER_TIERS) {
+		const raw = rawModels[tier];
+		const cleaned = typeof raw === "string" && raw.trim() ? raw.trim() : null;
+		egoModels[tier] = cleaned ?? (tier === DEFAULT_BROWSER_TIER ? savedModel : null);
+	}
 	const savedThinking = typeof config?.egoThinking === "string" && VALID_THINKING_LEVELS.includes(config.egoThinking)
 		? config.egoThinking
 		: null;
+	const rawThinkingByTier = config?.egoThinkingByTier && typeof config.egoThinkingByTier === "object" && !Array.isArray(config.egoThinkingByTier)
+		? config.egoThinkingByTier
+		: {};
+	const egoThinkingByTier = {};
+	for (const tier of VALID_BROWSER_TIERS) {
+		const raw = rawThinkingByTier[tier];
+		egoThinkingByTier[tier] = typeof raw === "string" && VALID_THINKING_LEVELS.includes(raw) ? raw : null;
+	}
+
+	const resolvedAutoModels = {};
+	const resolvedAutoThinking = {};
+	const baseThinking = savedThinking ?? DEFAULT_EGO_THINKING;
+	for (const tier of VALID_BROWSER_TIERS) {
+		resolvedAutoModels[tier] = resolveDefaultEgoModel(env, tier);
+		resolvedAutoThinking[tier] = autoEgoThinkingForTier(tier, baseThinking);
+	}
 
 	return {
 		backend: effectiveBackend,
@@ -101,10 +193,16 @@ export function readBrowserAgentSettings({
 		effectiveBackend,
 		defaultBackend,
 		asideSupported,
-		egoModel: savedModel,
+		egoModel: egoModels.standard,
 		defaultEgoModel: DEFAULT_EGO_MODEL,
-		egoThinking: savedThinking ?? DEFAULT_EGO_THINKING,
+		egoModels,
+		defaultEgoModels: { fast: null, standard: null, deep: null, visual: null },
+		resolvedAutoModels,
+		egoThinking: baseThinking,
 		defaultEgoThinking: DEFAULT_EGO_THINKING,
+		egoThinkingByTier,
+		defaultEgoThinkingByTier: { fast: null, standard: null, deep: null, visual: null },
+		resolvedAutoThinking,
 		configPath: resolvedPath,
 		configError: error,
 	};
@@ -142,14 +240,31 @@ export function writeBrowserAgentSettings(patch, {
 		nextBackend = patch.backend;
 	}
 
-	let nextModel = current.egoModel;
+	const nextModels = { ...current.egoModels };
 	if (patch.egoModel !== undefined) {
 		if (patch.egoModel === null || patch.egoModel === "") {
-			nextModel = null;
+			nextModels.standard = null;
 		} else if (typeof patch.egoModel === "string" && patch.egoModel.trim()) {
-			nextModel = patch.egoModel.trim();
+			nextModels.standard = patch.egoModel.trim();
 		} else {
 			throw new BrowserAgentSettingsError("invalid-ego-model", "egoModel must be a non-empty string or null.", "egoModel");
+		}
+	}
+	if (patch.egoModels !== undefined) {
+		if (!patch.egoModels || typeof patch.egoModels !== "object" || Array.isArray(patch.egoModels)) {
+			throw new BrowserAgentSettingsError("invalid-ego-models", "egoModels must be an object keyed by tier.", "egoModels");
+		}
+		for (const [tier, value] of Object.entries(patch.egoModels)) {
+			if (!VALID_BROWSER_TIERS.includes(tier)) {
+				throw new BrowserAgentSettingsError("invalid-ego-tier", `Unknown browser tier: ${tier}. Must be one of: ${VALID_BROWSER_TIERS.join(", ")}.`, "egoModels");
+			}
+			if (value === null || value === "") {
+				nextModels[tier] = null;
+			} else if (typeof value === "string" && value.trim()) {
+				nextModels[tier] = value.trim();
+			} else {
+				throw new BrowserAgentSettingsError("invalid-ego-model", `egoModels.${tier} must be a non-empty string or null.`, `egoModels.${tier}`);
+			}
 		}
 	}
 
@@ -161,9 +276,37 @@ export function writeBrowserAgentSettings(patch, {
 		nextThinking = patch.egoThinking;
 	}
 
+	const nextThinkingByTier = { ...current.egoThinkingByTier };
+	if (patch.egoThinkingByTier !== undefined) {
+		if (!patch.egoThinkingByTier || typeof patch.egoThinkingByTier !== "object" || Array.isArray(patch.egoThinkingByTier)) {
+			throw new BrowserAgentSettingsError("invalid-ego-thinking-by-tier", "egoThinkingByTier must be an object keyed by tier.", "egoThinkingByTier");
+		}
+		for (const [tier, value] of Object.entries(patch.egoThinkingByTier)) {
+			if (!VALID_BROWSER_TIERS.includes(tier)) {
+				throw new BrowserAgentSettingsError("invalid-ego-tier", `Unknown browser tier: ${tier}. Must be one of: ${VALID_BROWSER_TIERS.join(", ")}.`, "egoThinkingByTier");
+			}
+			if (value === null || value === "" || value === "auto") {
+				nextThinkingByTier[tier] = null;
+			} else if (typeof value === "string" && VALID_THINKING_LEVELS.includes(value)) {
+				nextThinkingByTier[tier] = value;
+			} else {
+				throw new BrowserAgentSettingsError("invalid-ego-thinking", `egoThinkingByTier.${tier} must be null or one of: ${VALID_THINKING_LEVELS.join(", ")}.`, `egoThinkingByTier.${tier}`);
+			}
+		}
+	}
+
+	const cleanEgoModels = {};
+	const cleanThinkingByTier = {};
+	for (const tier of VALID_BROWSER_TIERS) {
+		if (nextModels[tier]) cleanEgoModels[tier] = nextModels[tier];
+		if (nextThinkingByTier[tier]) cleanThinkingByTier[tier] = nextThinkingByTier[tier];
+	}
+
 	const payload = {
 		backend: nextBackend,
-		...(nextModel ? { egoModel: nextModel } : {}),
+		...(nextModels.standard ? { egoModel: nextModels.standard } : {}),
+		...(Object.keys(cleanEgoModels).length > 0 ? { egoModels: cleanEgoModels } : {}),
+		...(Object.keys(cleanThinkingByTier).length > 0 ? { egoThinkingByTier: cleanThinkingByTier } : {}),
 		egoThinking: nextThinking,
 	};
 
