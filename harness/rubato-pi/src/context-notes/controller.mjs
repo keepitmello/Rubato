@@ -186,6 +186,9 @@ export class ContextNotesController {
     this.storageFailure = null;
     this.paused = null;
     this.leaf = undefined;
+    this.indexedBranch = null;
+    this.indexedWindowId = null;
+    this.indexedActiveWindow = null;
     this.transitioning = false;
     this.closed = false;
     this.byteRefusal = null;
@@ -237,36 +240,78 @@ export class ContextNotesController {
     try { this.window = this.store.sync(branch); }
     catch (error) { this.latch(error); throw error; }
     this.leaf = ctx.sessionManager.getLeafId?.() ?? leaf;
-    this.lastUser = lastUserId(branch);
-    let activeWindow = this.window.firstWindowId;
-    this.references = new Map();
-    this.referenceById = new Map();
-    this.hasSample = false;
-    this.activeMessages = [];
-    for (const entry of branch) {
-      if (entry.type === "compaction" && entry.details?.source === SOURCE) activeWindow = entry.details.window.windowId;
-      if (entry.type !== "message") continue;
-      const ref = { windowId: activeWindow, itemId: entry.id };
-      this.referenceById.set(entry.id, ref);
-      const key = entryIdentity(entry);
-      const matches = this.references.get(key) ?? [];
-      matches.push(ref); this.references.set(key, matches);
-      if (activeWindow === this.window.windowId) {
-        this.activeMessages.push(entry.message);
-        if (entry.message.role === "assistant" && entry.message.stopReason !== "error" && entry.message.usage) this.hasSample = true;
+    const prev = this.indexedBranch;
+    let incremental = !force
+      && Array.isArray(prev)
+      && prev.length > 0
+      && branch.length >= prev.length
+      && branch[0] === prev[0]
+      && branch[prev.length - 1] === prev[prev.length - 1]
+      && this.indexedWindowId === this.window.windowId;
+    if (incremental) {
+      for (let i = prev.length; i < branch.length; i += 1) {
+        const entry = branch[i];
+        if ((entry.type === "compaction" && entry.details?.source === SOURCE)
+            || entry.customType === REMINDER_ENTRY
+            || entry.customType === NUDGE_ENTRY) {
+          incremental = false;
+          break;
+        }
       }
     }
-    const boundary = branch.findLast((entry) => entry.type === "compaction" && entry.details?.source === SOURCE);
-    // Admission estimates use the engine's current context, not the full
-    // historical branch (which may contain earlier legacy compactions).
-    const built = ctx.sessionManager.buildSessionContext?.();
-    if (Array.isArray(built?.messages)) this.activeMessages = built.messages;
-    this.reminderEntry = findReminder(branch, this.window.windowId);
-    const nudges = new Set(findNudges(branch, this.window.windowId));
-    // Branch order is the order the notices were first sent; keep it for co-anchored ones.
-    this.anchoredEntries = branch.filter((entry) => nudges.has(entry) || entry === this.reminderEntry);
-    this.bootstrap = boundary?.summary ?? encodeBootstrap(this.window,
-      branch.find((entry) => entry.customType === INIT_ENTRY)?.data?.hint ?? "No notes yet.");
+    if (incremental) {
+      const activeWindow = this.indexedActiveWindow;
+      for (let i = prev.length; i < branch.length; i += 1) {
+        const entry = branch[i];
+        if (entry.type !== "message") continue;
+        if (entry.message?.role === "user") this.lastUser = entry.id;
+        const ref = { windowId: activeWindow, itemId: entry.id };
+        this.referenceById.set(entry.id, ref);
+        const key = entryIdentity(entry);
+        const matches = this.references.get(key) ?? [];
+        matches.push(ref); this.references.set(key, matches);
+        if (activeWindow === this.window.windowId) {
+          this.activeMessages.push(entry.message);
+          if (entry.message.role === "assistant" && entry.message.stopReason !== "error" && entry.message.usage) this.hasSample = true;
+        }
+      }
+      const built = ctx.sessionManager.buildSessionContext?.();
+      if (Array.isArray(built?.messages)) this.activeMessages = built.messages;
+    } else {
+      this.lastUser = lastUserId(branch);
+      let activeWindow = this.window.firstWindowId;
+      this.references = new Map();
+      this.referenceById = new Map();
+      this.hasSample = false;
+      this.activeMessages = [];
+      for (const entry of branch) {
+        if (entry.type === "compaction" && entry.details?.source === SOURCE) activeWindow = entry.details.window.windowId;
+        if (entry.type !== "message") continue;
+        const ref = { windowId: activeWindow, itemId: entry.id };
+        this.referenceById.set(entry.id, ref);
+        const key = entryIdentity(entry);
+        const matches = this.references.get(key) ?? [];
+        matches.push(ref); this.references.set(key, matches);
+        if (activeWindow === this.window.windowId) {
+          this.activeMessages.push(entry.message);
+          if (entry.message.role === "assistant" && entry.message.stopReason !== "error" && entry.message.usage) this.hasSample = true;
+        }
+      }
+      this.indexedActiveWindow = activeWindow;
+      const boundary = branch.findLast((entry) => entry.type === "compaction" && entry.details?.source === SOURCE);
+      // Admission estimates use the engine's current context, not the full
+      // historical branch (which may contain earlier legacy compactions).
+      const built = ctx.sessionManager.buildSessionContext?.();
+      if (Array.isArray(built?.messages)) this.activeMessages = built.messages;
+      this.reminderEntry = findReminder(branch, this.window.windowId);
+      const nudges = new Set(findNudges(branch, this.window.windowId));
+      // Branch order is the order the notices were first sent; keep it for co-anchored ones.
+      this.anchoredEntries = branch.filter((entry) => nudges.has(entry) || entry === this.reminderEntry);
+      this.bootstrap = boundary?.summary ?? encodeBootstrap(this.window,
+        branch.find((entry) => entry.customType === INIT_ENTRY)?.data?.hint ?? "No notes yet.");
+    }
+    this.indexedBranch = branch;
+    this.indexedWindowId = this.window.windowId;
     return this.window;
   }
 

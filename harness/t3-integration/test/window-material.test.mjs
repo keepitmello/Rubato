@@ -157,6 +157,12 @@ test('the material CSS uses no :has(), which rechecked style on every DOM change
   assert.match(web, /"data-rubato-inline-panel-workspace"/);
 });
 
+test('the material CSS steps status pulses and drops redundant web backdrop blurs over native glass', async () => {
+  const css = (await overlay('apps/web/src/rubatoWindowMaterial.css')).replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /:is\(\.animate-status-pulse,\s*\.animate-status-ping\)\s*\{\s*animation-timing-function:\s*steps\(2,\s*end\);/);
+  assert.match(css, /\.surface-glass[\s\S]*backdrop-filter:\s*none;/);
+});
+
 test('the setting is a client setting the desktop window is made from', { skip: !process.env.T3_SOURCE }, async () => {
   const { source, effect } = t3Modules(process.env.T3_SOURCE);
   const Schema = await effect('Schema');
