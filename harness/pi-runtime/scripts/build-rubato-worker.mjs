@@ -145,7 +145,8 @@ for (const [outputPath, entryPath] of Object.entries(config.entries)) {
   await writeFile(target, bytes, { flag: "wx", mode: outputPath.includes("/cli.js") ? 0o755 : 0o644 });
   bundles.push({ path: outputPath, entry: entryPath, sha256: sha256(bytes), bytes: bytes.length });
   for (const input of Object.keys(result.metafile?.inputs ?? {})) {
-    const path = resolve(config.repoRoot, input);
+    const normalizedInput = input.replace(/^(?:\.\.[\\/])+([A-Za-z]:[\\/])/, "$1");
+    const path = resolve(config.repoRoot, normalizedInput);
     if (!inside(config.repoRoot, path) && !inside(join(config.sourceRoot, "node_modules"), path)) throw new Error(`Bundle source escaped workspace: ${input}`);
     const key = portable(relative(config.repoRoot, await realpath(path)));
     const hash = sha256(await readFile(path));
