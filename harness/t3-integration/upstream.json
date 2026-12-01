@@ -199,6 +199,7 @@
     "apps/web/src/components/chat/ThreadRelationshipIcon.tsx": "4b865cfa129819a6a17eba15f7ab5cd23a4354f956c4f0290ba92779ff6aa974",
     "apps/web/src/components/chat/ThreadTimeline.tsx": "b9c23f37c257d47715cddac3b0cd6adab7024182eb1ea0b9072bb5d172c522a2",
     "apps/web/src/components/chat/TimelineAssistantRows.tsx": "5a6b140e5a2e1c252d89e157f7f7dd5dc078561160de3b7ad11b17812894c149",
+    "apps/web/src/components/chat/TimelineToolActivityIcon.tsx": "597d64f1f587d9d9501a85ae97368d133eb9e97e02d042040ee1e843e1497016",
     "apps/web/src/components/chat/TimelineUserMessageRow.tsx": "ab759af374baaffe05c1ed7e66fa17d598f13f86d0680f5a7a37f11e10402d76",
     "apps/web/src/components/chat/TimelineV2EventRow.tsx": "f173e71b62205c8b047b00111dcb505f16ddabd4ba055d2d5106317c284089c1",
     "apps/web/src/components/chat/TimelineWorkEntryRow.tsx": "aab5080d4460c9da4262a8bf9c6626d943fbfd617a4bd6f9230a6dea4e8b5ae8",

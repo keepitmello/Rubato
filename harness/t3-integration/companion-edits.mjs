@@ -489,6 +489,15 @@ export const companionEdits = {
         '',
       ].join('\n')],
   ],
+  // RubatoSegnoInner renders ToolActivityIconView inside the companion room, where MessagesTimeline's
+  // TimelineRowCtx provider is absent; fall back safely instead of crashing on destructuring null.
+  'apps/web/src/components/chat/TimelineToolActivityIcon.tsx': [
+    ['  const { resolvedTheme } = use(TimelineRowCtx);\n',
+      '  const resolvedTheme =\n'
+        + '    (use(TimelineRowCtx) as { readonly resolvedTheme?: "light" | "dark" } | null)?.resolvedTheme ??\n'
+        + '    "light";\n',
+      'replace'],
+  ],
   // Segno's own folder is not a project to start work in: neither the new thread's default
   // project nor the headline's picker offers it. v0.1.11 chooses the default project from the
   // projects list in resolveDefaultProjectRef, so the folder leaves the list before the choice.

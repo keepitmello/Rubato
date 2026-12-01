@@ -346,3 +346,11 @@ it("shows Segno's reply of several paragraphs as that many bubbles, typed one af
   expect(texts().slice(-3)).toEqual(["응, 봤어.", "저녁은 먹었어?", "```\na\n\nb\n```"]);
   expect(writing()).toBe(false);
 });
+
+it("never hides turn-start user bubbles behind the orbit work-mark CSS selector", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const css = readFileSync(resolve(process.cwd(), "src/components/chat/RubatoSegnoChat.css"), "utf8");
+  expect(css).not.toContain("[data-rubato-segno-mark]");
+  expect(css).toContain("[data-rubato-segno-work-mark]");
+});
