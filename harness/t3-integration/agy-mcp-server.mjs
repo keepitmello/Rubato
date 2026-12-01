@@ -9,8 +9,8 @@
 //   - browser_agent : run a browser/research task through Aside (`aside exec`)
 //   - deep_research : submit a ChatGPT Pro research run through Outpost (`outpost send`)
 import { execFile } from "node:child_process";
-import { constants } from "node:fs";
-import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { constants, realpathSync, statSync } from "node:fs";
+import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -690,7 +690,48 @@ export async function runStdioServer(input = process.stdin, output = process.std
   await Promise.allSettled([...inFlight]);
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// Compare real paths: launched through a symlinked checkout, argv[1] keeps the link while
+// import.meta.url is resolved, and a plain comparison would exit without serving anything.
+const realOrSelf = file => { try { return realpathSync(file); } catch { return path.resolve(file); } };
+const isMain = process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(import.meta.url));
+
+// Gemini.app starts a fresh server for each tools/list and gives up after 25 seconds, while a cold
+// Rubato runtime can take longer when another of its servers is still running. Answer from the
+// last good list when the live one is slow; tools/call still checks the live registry.
+export const TOOL_LIST_CACHE_PATH = path.join(homedir(), ".rubato", "cache", "rubato-tools-list.json");
+// A list saved by other code is wrong, and Gemini often kills the server before a live list can
+// replace it, so the cache only counts for the same server files and Rubato binary.
+function defaultCacheStamp() {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  return [fileURLToPath(import.meta.url), path.join(here, "agy-native-tools.mjs"), process.execPath]
+    .map(file => { try { return `${file}:${statSync(file).mtimeMs}`; } catch { return `${file}:missing`; } })
+    .join("|");
+}
+export async function listToolsWithCache(loadList, { cachePath = TOOL_LIST_CACHE_PATH, waitMs = 3000, stamp = defaultCacheStamp() } = {}) {
+  const live = Promise.resolve().then(loadList).then(async tools => {
+    try {
+      await mkdir(path.dirname(cachePath), { recursive: true });
+      const temp = `${cachePath}.${process.pid}.tmp`;
+      await writeFile(temp, JSON.stringify({ stamp, tools }));
+      await rename(temp, cachePath);
+    } catch { /* the cache is only a fallback */ }
+    return tools;
+  });
+  let timer;
+  const slow = new Promise(resolve => { timer = setTimeout(() => resolve(SLOW), waitMs); });
+  const first = await Promise.race([live, slow]).finally(() => clearTimeout(timer));
+  if (first !== SLOW) return first;
+  try {
+    const cached = JSON.parse(await readFile(cachePath, "utf8"));
+    if (cached?.stamp === stamp && Array.isArray(cached.tools) && cached.tools.length) {
+      live.catch(() => {});
+      return cached.tools;
+    }
+  } catch { /* no usable cache: wait for the live list */ }
+  return await live;
+}
+const SLOW = Symbol("slow");
+
 if (isMain) {
   const writeProtocol = process.stdout.write.bind(process.stdout);
   process.stdout.write = process.stderr.write.bind(process.stderr);
@@ -723,7 +764,7 @@ if (isMain) {
         : overrides.elicit }));
     overrides.onInitialize = () => { native().catch(() => {}); };
     overrides.onToolsListed = notifyReady;
-    overrides.sessionTools = { list: async () => (await native()).list(),
+    overrides.sessionTools = { list: () => listToolsWithCache(async () => (await native()).list()),
       call: async (name, args, options) => (await native()).call(name, args, options) };
     // Pre-warm the Rubato runtime on the next tick so startup overlaps with AGY's handshake
     // without blocking stdin parsing of `initialize`.

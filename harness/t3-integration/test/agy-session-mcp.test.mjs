@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { handleMcpRequest } from '../agy-mcp-server.mjs';
+import { handleMcpRequest, listToolsWithCache } from '../agy-mcp-server.mjs';
 import {
   agyLeadAlwaysLoadTools,
+  BACKGROUND_WAIT_TOOL_NAME,
+  createBackgroundMailbox,
   createReconnectableLinkClient,
+  formatMailboxNotice,
+  resolveTaskStateDir,
+  withBackgroundWait,
   formatAgyBackgroundNotice,
   installAgyBackgroundNotifier,
   isSessionRecordTool,
@@ -475,4 +480,123 @@ test('syncAgyTurnBoundary emits turn_end, external-boundary input, and agent_sta
   // Advancing runId emits turn_end for the prior run before starting the next.
   assert.equal(await syncAgyTurnBoundary(session, 'run-1', 'run-2'), 'run-2');
   assert.deepEqual(emitted.slice(2).map((e) => e.type), ['turn_end', 'input', 'agent_start']);
+});
+
+test('plain MCP clients get unrouted agent completions, with the result text, from background_wait', async () => {
+  const mailbox = createBackgroundMailbox();
+  const session = { sessionManager: { appendCustomMessageEntry() {} }, async sendCustomMessage() {} };
+  installAgyBackgroundNotifier({
+    session,
+    getOrigin: async () => null,
+    notify: async () => { throw new Error('no thread to notify'); },
+    onUnrouted: message => { const text = formatMailboxNotice(message); if (text) mailbox.push(text); },
+  });
+  const inner = createSessionMcpTools({
+    listTools: () => [tool('Agent')],
+    async executeTool() { return { content: [{ type: 'text', text: 'spawned a1' }] }; },
+  });
+  const tools = withBackgroundWait(inner, mailbox);
+  assert.deepEqual(tools.list().map(item => item.name), ['Agent', BACKGROUND_WAIT_TOOL_NAME]);
+  // Plain clients ask before every unannotated tool, so lookups say they change nothing.
+  assert.equal(tools.list()[0].annotations, undefined);
+  assert.deepEqual(tools.list()[1].annotations, { readOnlyHint: true, destructiveHint: false });
+  assert.deepEqual(await tools.call('Agent', { value: 'x' }), { content: [{ type: 'text', text: 'spawned a1' }] });
+
+  const started = Date.now();
+  const empty = await tools.call(BACKGROUND_WAIT_TOOL_NAME, { timeout_seconds: 0.05 });
+  assert.ok(Date.now() - started >= 40);
+  assert.match(empty.content[0].text, /Nothing finished/);
+
+  const waiting = tools.call(BACKGROUND_WAIT_TOOL_NAME, { timeout_seconds: 30 });
+  // The runtime batches wakes, so the agent completion arrives wrapped one level down.
+  await session.sendCustomMessage({
+    customType: 'rubato-runtime:wake',
+    content: 'completed a1\nresult: /tmp/a1/0.txt',
+    details: [{
+      customType: 'rubato.task.completion',
+      details: [{ agentId: 'a1', status: 'completed', final_response: 'pong 2026-12-02', final_response_file: '/tmp/a1/0.txt' }],
+    }],
+  }, { triggerTurn: true });
+  const text = (await waiting).content[0].text;
+  assert.match(text, /completed a1/);
+  assert.match(text, /--- Result of a1 ---\npong 2026-12-02/);
+  assert.match((await tools.call(BACKGROUND_WAIT_TOOL_NAME, { timeout_seconds: 0 })).content[0].text, /Nothing finished/);
+});
+
+test('background_wait drains notices that arrived before the call and stops on abort', async () => {
+  const mailbox = createBackgroundMailbox({ limit: 2 });
+  mailbox.push('one'); mailbox.push('two'); mailbox.push('three');
+  assert.deepEqual(await mailbox.wait({ timeoutMs: 10_000 }), ['two', 'three']);
+  const abort = new AbortController();
+  const pending = mailbox.wait({ timeoutMs: 10_000, signal: abort.signal });
+  abort.abort();
+  assert.deepEqual(await pending, []);
+});
+
+test('background_wait reads agent results from the task store even after a server restart', async () => {
+  const workspace = mkdtempSync(path.join(tmpdir(), 'agy-bgwait-'));
+  try {
+    const stateDir = resolveTaskStateDir(workspace);
+    const write = (id, record) => {
+      mkdirSync(path.join(stateDir, 'tasks'), { recursive: true });
+      writeFileSync(path.join(stateDir, 'tasks', `${id}.json`), JSON.stringify(record));
+    };
+    write('st_done', { status: 'completed', final_response: 'pong 2026-12-02' });
+    write('st_run', { status: 'running' });
+    // A fresh server: empty mailbox, nothing in memory about either agent.
+    const inner = createSessionMcpTools({ listTools: () => [], async executeTool() { throw new Error('unused'); } });
+    const tools = withBackgroundWait(inner, createBackgroundMailbox(), { taskStateDir: stateDir });
+    assert.ok(tools.list().find(item => item.name === BACKGROUND_WAIT_TOOL_NAME).inputSchema.properties.agent_ids);
+
+    const pending = tools.call(BACKGROUND_WAIT_TOOL_NAME, { agent_ids: ['st_done', 'st_run'], timeout_seconds: 5 });
+    setTimeout(() => write('st_run', { status: 'failed', error_message: 'model refused' }), 200);
+    const text = (await pending).content[0].text;
+    assert.match(text, /--- st_done: completed ---\npong 2026-12-02/);
+    assert.match(text, /--- st_run: failed ---\nmodel refused/);
+    assert.doesNotMatch(text, /still running/);
+
+    write('st_slow', { status: 'running' });
+    const started = Date.now();
+    const slow = (await tools.call(BACKGROUND_WAIT_TOOL_NAME, { agent_ids: ['st_slow', '../x'], timeout_seconds: 0.3 })).content[0].text;
+    assert.ok(Date.now() - started >= 250);
+    assert.match(slow, /st_slow: still running/);
+    assert.match(slow, /\.\.\/x: not an agent id/);
+    assert.match(slow, /call background_wait again/);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test('tools/list answers from the last good list when the live registry is slow', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'agy-list-cache-'));
+  const cachePath = path.join(dir, 'cache', 'list.json');
+  const opts = { cachePath, stamp: 'v1' };
+  const slowList = (tools, ms = 40) => async () => { await new Promise(r => setTimeout(r, ms)); return tools; };
+  try {
+    assert.deepEqual(await listToolsWithCache(async () => [{ name: 'a' }], { ...opts, waitMs: 1000 }), [{ name: 'a' }]);
+    assert.deepEqual(JSON.parse(readFileSync(cachePath, 'utf8')), { stamp: 'v1', tools: [{ name: 'a' }] });
+    let release;
+    const slowLive = new Promise(resolve => { release = resolve; });
+    assert.deepEqual(await listToolsWithCache(() => slowLive, { ...opts, waitMs: 20 }), [{ name: 'a' }]);
+    release([{ name: 'b' }]);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(JSON.parse(readFileSync(cachePath, 'utf8')).tools, [{ name: 'b' }]);
+    // A list saved by other server code is never served.
+    assert.deepEqual(await listToolsWithCache(slowList([{ name: 'c' }]), { cachePath, stamp: 'v2', waitMs: 10 }), [{ name: 'c' }]);
+    rmSync(cachePath);
+    assert.deepEqual(await listToolsWithCache(slowList([{ name: 'd' }]), { ...opts, waitMs: 10 }), [{ name: 'd' }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Agent replies point plain clients at background_wait with the new agent id', async () => {
+  const inner = createSessionMcpTools({
+    listTools: () => [tool('Agent')],
+    async executeTool() { return { content: [{ type: 'text', text: 'Started agent pong check (st_01a232c5, running). Completion status is automatically delivered.' }] }; },
+  });
+  const tools = withBackgroundWait(inner, createBackgroundMailbox(), { taskStateDir: '/nonexistent' });
+  const result = await tools.call('Agent', { value: 'x' });
+  assert.equal(result.content.length, 2);
+  assert.equal(result.content[1].text, 'To get the result, call background_wait with agent_ids ["st_01a232c5"].');
 });
