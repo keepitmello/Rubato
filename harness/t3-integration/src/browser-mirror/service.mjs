@@ -1,0 +1,715 @@
+// Shared Browser Agent mirror, interactive takeover, and recording service.
+// Supports both `ego` (ego-browser nodejs) and `aside` (aside repl / aside session).
+import { execFile as execFileCb } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { readBrowserAgentSettings } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
+
+const execFileDefault = promisify(execFileCb);
+const MARKER = "RUBATO_MIRROR_JSON:";
+const MAX_RECENT_SESSIONS = 12;
+const FRAME_CACHE_MS = 350;
+const RECORD_INTERVAL_MS = 500;
+const CAPTURE_TIMEOUT_MS = 12_000;
+const INPUT_TIMEOUT_MS = 12_000;
+const FFMPEG_TIMEOUT_MS = 60_000;
+
+export function parseMarkedJson(stdout) {
+  if (typeof stdout !== "string" || !stdout) return null;
+  const lines = stdout.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const idx = lines[i].indexOf(MARKER);
+    if (idx === -1) continue;
+    const raw = lines[i].slice(idx + MARKER.length).trim();
+    try {
+      return JSON.parse(raw);
+    } catch {
+      // Keep scanning earlier lines.
+    }
+  }
+  return null;
+}
+
+function withLocalBinEnv(baseEnv = process.env) {
+  const env = { ...baseEnv };
+  if (process.platform !== "win32") {
+    const home = env.HOME ?? env.USERPROFILE ?? os.homedir();
+    const localBin = path.join(home, ".local", "bin");
+    const brewBin = "/opt/homebrew/bin";
+    const parts = (env.PATH ?? "").split(":").filter(Boolean);
+    for (const dir of [localBin, brewBin]) {
+      if (!parts.includes(dir)) parts.unshift(dir);
+    }
+    env.PATH = parts.join(":");
+  }
+  return env;
+}
+
+export function buildEgoCaptureScript({ targetId = null, spaceId = null } = {}) {
+  const optsJson = JSON.stringify({ targetId, spaceId });
+  return `
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const opts = ${optsJson};
+const spaces = await listTaskSpaces();
+if (!Array.isArray(spaces) || spaces.length === 0) {
+  console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, error: "No active Ego Browser task space yet." }));
+} else {
+  const chosen = (opts.spaceId != null ? spaces.find((s) => s.id === opts.spaceId) : null) || spaces[spaces.length - 1];
+  const task = await taskSpace(chosen.id);
+  const rawTabs = await task.tabs();
+  const tabs = rawTabs.map((t) => ({
+    targetId: String(t.targetId ?? t.label ?? ""),
+    title: String(t.title ?? ""),
+    url: String(t.url ?? ""),
+    active: Boolean(t.active),
+  }));
+  const tab = (opts.targetId ? rawTabs.find((t) => String(t.targetId ?? t.label ?? "") === opts.targetId) : null)
+    || rawTabs.find((t) => t.active)
+    || rawTabs[0];
+  if (!tab) {
+    console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, spaceId: chosen.id, tabs: [], error: "No open tab in Ego Browser." }));
+  } else {
+    const page = tab.page || (await task.pages())[0] || (await task.adopt(tab.page));
+    const tmp = path.join(os.tmpdir(), "rubato-ego-frame-" + process.pid + "-" + Date.now() + ".png");
+    try {
+      const shotPath = await page.screenshot({ path: tmp });
+      const buf = fs.readFileSync(typeof shotPath === "string" ? shotPath : tmp);
+      let url = String(tab.url ?? "");
+      let title = String(tab.title ?? "");
+      let width = 1280;
+      let height = 800;
+      try { url = await page.url(); } catch {}
+      try { title = await page.title(); } catch {}
+      try {
+        const dims = await page.evaluate(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 800 }));
+        if (dims && dims.w > 0 && dims.h > 0) { width = dims.w; height = dims.h; }
+      } catch {}
+      console.log(${JSON.stringify(MARKER)} + JSON.stringify({
+        ok: true,
+        backend: "ego",
+        spaceId: chosen.id,
+        targetId: String(tab.targetId ?? tab.label ?? ""),
+        url,
+        title,
+        width,
+        height,
+        mimeType: "image/png",
+        base64: buf.toString("base64"),
+        tabs,
+      }));
+    } finally {
+      try { fs.unlinkSync(tmp); } catch {}
+    }
+  }
+}
+`.trim();
+}
+
+export function buildEgoInputScript(action, payload = {}, { targetId = null, spaceId = null } = {}) {
+  const optsJson = JSON.stringify({ action, payload, targetId, spaceId });
+  return `
+const opts = ${optsJson};
+const spaces = await listTaskSpaces();
+if (!Array.isArray(spaces) || spaces.length === 0) {
+  console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, error: "No active Ego Browser task space." }));
+} else {
+  const chosen = (opts.spaceId != null ? spaces.find((s) => s.id === opts.spaceId) : null) || spaces[spaces.length - 1];
+  const task = await taskSpace(chosen.id);
+  const rawTabs = await task.tabs();
+  const tab = (opts.targetId ? rawTabs.find((t) => String(t.targetId ?? t.label ?? "") === opts.targetId) : null)
+    || rawTabs.find((t) => t.active)
+    || rawTabs[0];
+  if (!tab) {
+    console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, error: "No open tab in Ego Browser." }));
+  } else {
+    const page = tab.page || (await task.pages())[0] || (await task.adopt(tab.page));
+    const p = opts.payload || {};
+    switch (opts.action) {
+      case "click":
+        await page.mouse.click(Number(p.x) || 0, Number(p.y) || 0);
+        break;
+      case "dblclick":
+        await page.mouse.click(Number(p.x) || 0, Number(p.y) || 0);
+        await page.mouse.click(Number(p.x) || 0, Number(p.y) || 0);
+        break;
+      case "scroll":
+        await page.mouse.move(Number(p.x) || 100, Number(p.y) || 100);
+        await page.mouse.wheel(Number(p.deltaX) || 0, Number(p.deltaY) || 0);
+        break;
+      case "type":
+        if (typeof p.text === "string" && p.text.length > 0) await page.keyboard.insertText(p.text);
+        break;
+      case "press":
+        if (typeof p.key === "string" && p.key.length > 0) await page.keyboard.press(p.key);
+        break;
+      case "goto":
+        if (typeof p.url === "string" && p.url.trim()) await page.goto(p.url.trim());
+        break;
+      case "reload":
+        await page.reload();
+        break;
+      case "back":
+        await page.evaluate(() => history.back());
+        break;
+      case "forward":
+        await page.evaluate(() => history.forward());
+        break;
+      default:
+        throw new Error("Unsupported action: " + opts.action);
+    }
+    console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: true, action: opts.action }));
+  }
+}
+`.trim();
+}
+
+export function buildAsideCaptureScript({ targetId = null } = {}) {
+  const optsJson = JSON.stringify({ targetId });
+  return `
+const opts = ${optsJson};
+const rawTabs = await listBrowserTabs();
+const list = Array.isArray(rawTabs) ? rawTabs : [];
+const tabs = list.map((t) => ({
+  targetId: String(t.targetId ?? t.id ?? ""),
+  title: String(t.title ?? ""),
+  url: String(t.url ?? ""),
+  active: Boolean(t.active),
+}));
+const preferred = (opts.targetId ? list.find((t) => String(t.targetId ?? t.id ?? "") === opts.targetId) : null)
+  || list.find((t) => t.active && typeof t.url === "string" && /^https?:/i.test(t.url))
+  || list.find((t) => typeof t.url === "string" && /^https?:/i.test(t.url))
+  || list[0];
+if (!preferred) {
+  console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, tabs: [], error: "No open tab in Aside Browser." }));
+} else {
+  const tid = String(preferred.targetId ?? preferred.id ?? "");
+  const page = await attachBrowserTab(tid);
+  const buf = await page.screenshot({ type: "jpeg", quality: 72 });
+  const vp = (typeof page.viewportSize === "function" ? page.viewportSize() : null) || { width: 1280, height: 800 };
+  let title = String(preferred.title ?? "");
+  try { title = await page.title(); } catch {}
+  const url = typeof page.url === "function" ? page.url() : String(preferred.url ?? "");
+  console.log(${JSON.stringify(MARKER)} + JSON.stringify({
+    ok: true,
+    backend: "aside",
+    targetId: tid,
+    url,
+    title,
+    width: vp.width || 1280,
+    height: vp.height || 800,
+    mimeType: "image/jpeg",
+    base64: Buffer.from(buf).toString("base64"),
+    tabs,
+  }));
+}
+`.trim();
+}
+
+export function buildAsideInputScript(action, payload = {}, { targetId = null } = {}) {
+  const optsJson = JSON.stringify({ action, payload, targetId });
+  return `
+const opts = ${optsJson};
+const rawTabs = await listBrowserTabs();
+const list = Array.isArray(rawTabs) ? rawTabs : [];
+const preferred = (opts.targetId ? list.find((t) => String(t.targetId ?? t.id ?? "") === opts.targetId) : null)
+  || list.find((t) => t.active && typeof t.url === "string" && /^https?:/i.test(t.url))
+  || list.find((t) => typeof t.url === "string" && /^https?:/i.test(t.url))
+  || list[0];
+if (!preferred) {
+  console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, error: "No open tab in Aside Browser." }));
+} else {
+  const tid = String(preferred.targetId ?? preferred.id ?? "");
+  const page = await attachBrowserTab(tid);
+  const p = opts.payload || {};
+  switch (opts.action) {
+    case "click":
+      await page.mouse.click(Number(p.x) || 0, Number(p.y) || 0, { button: p.button === "right" ? "right" : "left" });
+      break;
+    case "dblclick":
+      await page.mouse.dblclick(Number(p.x) || 0, Number(p.y) || 0);
+      break;
+    case "scroll":
+      await page.mouse.move(Number(p.x) || 100, Number(p.y) || 100);
+      await page.mouse.wheel(Number(p.deltaX) || 0, Number(p.deltaY) || 0);
+      break;
+    case "type":
+      if (typeof p.text === "string" && p.text.length > 0) await page.keyboard.insertText(p.text);
+      break;
+    case "press":
+      if (typeof p.key === "string" && p.key.length > 0) await page.keyboard.press(p.key);
+      break;
+    case "goto":
+      if (typeof p.url === "string" && p.url.trim()) await page.goto(p.url.trim());
+      break;
+    case "reload":
+      await page.reload();
+      break;
+    case "back":
+      await page.goBack();
+      break;
+    case "forward":
+      await page.goForward();
+      break;
+    default:
+      throw new Error("Unsupported action: " + opts.action);
+  }
+  console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: true, action: opts.action }));
+}
+`.trim();
+}
+
+export function createBrowserMirrorService({
+  execFile = execFileDefault,
+  env = process.env,
+  now = () => Date.now(),
+  readSettings = readBrowserAgentSettings,
+  recordingsDir,
+} = {}) {
+  const sessions = new Map();
+  let activeSessionId = null;
+  let autoOpenSeq = 0;
+  let selectedBackendOverride = null;
+  let selectedTargetId = null;
+  let selectedSpaceId = null;
+  let latestFrame = null;
+  let captureInFlight = null;
+  let lastCaptureError = null;
+
+  const recording = {
+    active: false,
+    id: null,
+    dir: null,
+    ext: "jpg",
+    startedAt: null,
+    frameCount: 0,
+    timer: null,
+    lastPath: null,
+    lastDurationMs: null,
+    lastFrameCount: 0,
+    lastError: null,
+  };
+
+  function resolveDefaultBackend() {
+    try {
+      return readSettings({ env }).effectiveBackend === "ego" ? "ego" : "aside";
+    } catch {
+      return "aside";
+    }
+  }
+
+  function resolveEffectiveBackend(requested) {
+    if (requested === "ego" || requested === "aside") return requested;
+    if (selectedBackendOverride === "ego" || selectedBackendOverride === "aside") {
+      return selectedBackendOverride;
+    }
+    const active = activeSessionId ? sessions.get(activeSessionId) : null;
+    if (active && (active.backend === "ego" || active.backend === "aside")) {
+      return active.backend;
+    }
+    return resolveDefaultBackend();
+  }
+
+  function resolveRecordingsDir() {
+    if (recordingsDir) return recordingsDir;
+    const home = env.HOME ?? env.USERPROFILE ?? os.homedir();
+    return path.join(home, ".rubato", "recordings");
+  }
+
+  function trimSessions() {
+    if (sessions.size <= MAX_RECENT_SESSIONS) return;
+    const ordered = [...sessions.values()].sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0));
+    while (sessions.size > MAX_RECENT_SESSIONS && ordered.length > 0) {
+      const oldest = ordered.shift();
+      if (oldest && oldest.id !== activeSessionId) sessions.delete(oldest.id);
+    }
+  }
+
+  function sessionStart(input = {}) {
+    const id = typeof input.id === "string" && input.id.trim() ? input.id.trim() : randomUUID();
+    const backend = input.backend === "ego" || input.backend === "aside"
+      ? input.backend
+      : resolveDefaultBackend();
+    const ts = now();
+    const entry = {
+      id,
+      backend,
+      prompt: typeof input.prompt === "string" ? input.prompt.slice(0, 600) : "",
+      threadId: typeof input.threadId === "string" && input.threadId.trim() ? input.threadId.trim() : null,
+      asideSessionId: typeof input.asideSessionId === "string" && input.asideSessionId.trim()
+        ? input.asideSessionId.trim()
+        : null,
+      status: "running",
+      startedAt: ts,
+      updatedAt: ts,
+      finishedAt: null,
+      error: null,
+    };
+    sessions.set(id, entry);
+    activeSessionId = id;
+    selectedBackendOverride = backend;
+    autoOpenSeq += 1;
+    latestFrame = null;
+    trimSessions();
+    return { ok: true, session: entry, autoOpenSeq };
+  }
+
+  async function sessionStop(input = {}) {
+    const id = typeof input.id === "string" && input.id.trim() ? input.id.trim() : activeSessionId;
+    const entry = id ? sessions.get(id) : null;
+    const ts = now();
+    if (entry) {
+      if (typeof input.asideSessionId === "string" && input.asideSessionId.trim()) {
+        entry.asideSessionId = input.asideSessionId.trim();
+      }
+      entry.status = input.status === "failed"
+        ? "failed"
+        : input.status === "stopped"
+          ? "stopped"
+          : "completed";
+      entry.updatedAt = ts;
+      entry.finishedAt = ts;
+      entry.error = typeof input.error === "string" && input.error.trim() ? input.error.trim() : null;
+      if (activeSessionId === entry.id) activeSessionId = null;
+
+      if (input.killBackend === true && entry.backend === "aside" && entry.asideSessionId) {
+        try {
+          await execFile("aside", ["session", "stop", entry.asideSessionId], {
+            env: withLocalBinEnv(env),
+            timeout: INPUT_TIMEOUT_MS,
+          });
+        } catch {
+          // Best-effort remote stop.
+        }
+      }
+    }
+    return { ok: true, session: entry ?? null };
+  }
+
+  function getStatus() {
+    const activeSession = activeSessionId ? sessions.get(activeSessionId) ?? null : null;
+    const recentSessions = [...sessions.values()]
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .slice(0, 8);
+    return {
+      ok: true,
+      activeSession,
+      recentSessions,
+      defaultBackend: resolveDefaultBackend(),
+      effectiveBackend: resolveEffectiveBackend(),
+      selectedBackend: selectedBackendOverride,
+      selectedTargetId,
+      autoOpenSeq,
+      lastCaptureError,
+      latestFrameMeta: latestFrame
+        ? {
+            backend: latestFrame.backend,
+            url: latestFrame.url,
+            title: latestFrame.title,
+            width: latestFrame.width,
+            height: latestFrame.height,
+            targetId: latestFrame.targetId,
+            capturedAt: latestFrame.capturedAt,
+            tabs: latestFrame.tabs,
+          }
+        : null,
+      recording: {
+        active: recording.active,
+        startedAt: recording.startedAt,
+        frameCount: recording.frameCount,
+        lastPath: recording.lastPath,
+        lastDurationMs: recording.lastDurationMs,
+        lastFrameCount: recording.lastFrameCount,
+        lastError: recording.lastError,
+      },
+    };
+  }
+
+  async function runCaptureOnce(backend) {
+    const runEnv = withLocalBinEnv(env);
+    let stdout = "";
+    if (backend === "ego") {
+      const script = buildEgoCaptureScript({ targetId: selectedTargetId, spaceId: selectedSpaceId });
+      const res = await execFile("ego-browser", ["nodejs", "-e", script], {
+        env: runEnv,
+        timeout: CAPTURE_TIMEOUT_MS,
+        maxBuffer: 24 * 1024 * 1024,
+      });
+      stdout = res.stdout ?? "";
+    } else {
+      const script = buildAsideCaptureScript({ targetId: selectedTargetId });
+      const res = await execFile("aside", ["repl", "--", script], {
+        env: runEnv,
+        timeout: CAPTURE_TIMEOUT_MS,
+        maxBuffer: 24 * 1024 * 1024,
+      });
+      stdout = res.stdout ?? "";
+    }
+    const parsed = parseMarkedJson(stdout);
+    if (!parsed) {
+      throw new Error(`${backend} mirror returned unreadable capture output.`);
+    }
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        empty: Boolean(parsed.empty),
+        backend,
+        tabs: Array.isArray(parsed.tabs) ? parsed.tabs : [],
+        error: typeof parsed.error === "string" ? parsed.error : `Failed to capture ${backend} browser frame.`,
+      };
+    }
+    if (typeof parsed.spaceId === "number") selectedSpaceId = parsed.spaceId;
+    const frame = {
+      ok: true,
+      backend,
+      targetId: typeof parsed.targetId === "string" ? parsed.targetId : "",
+      url: typeof parsed.url === "string" ? parsed.url : "",
+      title: typeof parsed.title === "string" ? parsed.title : "",
+      width: Number(parsed.width) || 1280,
+      height: Number(parsed.height) || 800,
+      mimeType: parsed.mimeType === "image/png" ? "image/png" : "image/jpeg",
+      base64: typeof parsed.base64 === "string" ? parsed.base64 : "",
+      tabs: Array.isArray(parsed.tabs) ? parsed.tabs : [],
+      capturedAt: now(),
+    };
+    latestFrame = frame;
+    lastCaptureError = null;
+    await appendRecordingFrameIfNeeded(frame);
+    return frame;
+  }
+
+  async function appendRecordingFrameIfNeeded(frame) {
+    if (!recording.active || !recording.dir || !frame?.base64) return;
+    try {
+      const ext = frame.mimeType === "image/png" ? "png" : "jpg";
+      if (recording.frameCount === 0) recording.ext = ext;
+      recording.frameCount += 1;
+      const filename = `frame-${String(recording.frameCount).padStart(5, "0")}.${recording.ext}`;
+      await writeFile(path.join(recording.dir, filename), Buffer.from(frame.base64, "base64"));
+    } catch (error) {
+      recording.lastError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  async function captureFrame(input = {}) {
+    const backend = resolveEffectiveBackend(input.backend);
+    if (typeof input.targetId === "string" && input.targetId.trim()) {
+      selectedTargetId = input.targetId.trim();
+    }
+    if (input.backend === "ego" || input.backend === "aside") {
+      selectedBackendOverride = input.backend;
+    }
+    const force = input.force === true;
+    if (!force && latestFrame && latestFrame.backend === backend && now() - latestFrame.capturedAt < FRAME_CACHE_MS) {
+      return latestFrame;
+    }
+    if (captureInFlight) return captureInFlight;
+    captureInFlight = runCaptureOnce(backend)
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        lastCaptureError = message;
+        return { ok: false, backend, error: message, tabs: latestFrame?.tabs ?? [] };
+      })
+      .finally(() => {
+        captureInFlight = null;
+      });
+    return captureInFlight;
+  }
+
+  async function sendInput(input = {}) {
+    const action = typeof input.action === "string" ? input.action.trim() : "";
+    if (!action) return { ok: false, error: "action is required." };
+
+    if (action === "selectBackend") {
+      if (input.backend === "ego" || input.backend === "aside") {
+        selectedBackendOverride = input.backend;
+        selectedTargetId = null;
+        latestFrame = null;
+        return { ok: true, backend: selectedBackendOverride };
+      }
+      return { ok: false, error: "backend must be 'ego' or 'aside'." };
+    }
+
+    if (action === "selectTab") {
+      selectedTargetId = typeof input.targetId === "string" && input.targetId.trim() ? input.targetId.trim() : null;
+      latestFrame = null;
+      return { ok: true, targetId: selectedTargetId };
+    }
+
+    const backend = resolveEffectiveBackend(input.backend);
+
+    if (action === "steer") {
+      const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
+      if (!prompt) return { ok: false, error: "prompt is required for steer." };
+      const active = activeSessionId ? sessions.get(activeSessionId) : null;
+      if (backend === "aside" && active?.asideSessionId) {
+        try {
+          await execFile("aside", ["session", "steer", active.asideSessionId, "--", prompt], {
+            env: withLocalBinEnv(env),
+            timeout: INPUT_TIMEOUT_MS,
+          });
+          return { ok: true, action: "steer", backend: "aside" };
+        } catch (error) {
+          return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      }
+      return {
+        ok: false,
+        error: backend === "ego"
+          ? "ego 모드는 중간 프롬프트 지시 대신 화면 클릭·키보드로 바로 조작할 수 있어."
+          : "현재 연결된 Aside 세션 ID가 없어. 화면 클릭·키보드 조작을 사용해줘.",
+      };
+    }
+
+    const runEnv = withLocalBinEnv(env);
+    try {
+      let stdout = "";
+      if (backend === "ego") {
+        const script = buildEgoInputScript(action, input, { targetId: selectedTargetId, spaceId: selectedSpaceId });
+        const res = await execFile("ego-browser", ["nodejs", "-e", script], {
+          env: runEnv,
+          timeout: INPUT_TIMEOUT_MS,
+        });
+        stdout = res.stdout ?? "";
+      } else {
+        const script = buildAsideInputScript(action, input, { targetId: selectedTargetId });
+        const res = await execFile("aside", ["repl", "--", script], {
+          env: runEnv,
+          timeout: INPUT_TIMEOUT_MS,
+        });
+        stdout = res.stdout ?? "";
+      }
+      latestFrame = null;
+      const parsed = parseMarkedJson(stdout);
+      if (parsed && parsed.ok === false) return parsed;
+      return { ok: true, action, backend };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  async function startRecording(input = {}) {
+    if (recording.active) {
+      return {
+        ok: true,
+        alreadyActive: true,
+        startedAt: recording.startedAt,
+        frameCount: recording.frameCount,
+      };
+    }
+    const id = randomUUID().slice(0, 8);
+    const dir = await mkdtemp(path.join(os.tmpdir(), `rubato-browser-rec-${id}-`));
+    recording.active = true;
+    recording.id = id;
+    recording.dir = dir;
+    recording.ext = "jpg";
+    recording.startedAt = now();
+    recording.frameCount = 0;
+    recording.lastError = null;
+
+    const backend = resolveEffectiveBackend(input.backend);
+    void captureFrame({ backend, force: true });
+    recording.timer = setInterval(() => {
+      if (!recording.active) return;
+      void captureFrame({ backend, force: true });
+    }, RECORD_INTERVAL_MS);
+    recording.timer.unref?.();
+
+    return { ok: true, id, startedAt: recording.startedAt };
+  }
+
+  async function stopRecording() {
+    if (!recording.active) {
+      return {
+        ok: true,
+        alreadyStopped: true,
+        path: recording.lastPath,
+        durationMs: recording.lastDurationMs,
+        frameCount: recording.lastFrameCount,
+      };
+    }
+    recording.active = false;
+    if (recording.timer) {
+      clearInterval(recording.timer);
+      recording.timer = null;
+    }
+    const dir = recording.dir;
+    const frameCount = recording.frameCount;
+    const startedAt = recording.startedAt ?? now();
+    const durationMs = Math.max(500, now() - startedAt);
+    const ext = recording.ext || "jpg";
+    recording.dir = null;
+
+    if (!dir || frameCount === 0) {
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+      recording.lastError = "No frames were captured during recording.";
+      return { ok: false, error: recording.lastError, frameCount: 0, durationMs };
+    }
+
+    const outDir = resolveRecordingsDir();
+    await mkdir(outDir, { recursive: true });
+    const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const mp4Path = path.join(outDir, `browser-agent-${stamp}.mp4`);
+    const fps = Math.max(1, Math.min(10, Math.round((frameCount / (durationMs / 1000)) * 10) / 10));
+
+    let finalPath = mp4Path;
+    try {
+      await execFile(
+        "ffmpeg",
+        [
+          "-y",
+          "-framerate", String(fps),
+          "-i", path.join(dir, `frame-%05d.${ext}`),
+          "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+          "-c:v", "libx264",
+          "-pix_fmt", "yuv420p",
+          "-movflags", "+faststart",
+          mp4Path,
+        ],
+        { env: withLocalBinEnv(env), timeout: FFMPEG_TIMEOUT_MS },
+      );
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    } catch (error) {
+      const fallbackPath = path.join(outDir, `browser-agent-${stamp}.${ext}`);
+      const lastFrameFile = path.join(dir, `frame-${String(frameCount).padStart(5, "0")}.${ext}`);
+      await copyFile(lastFrameFile, fallbackPath).catch(() => {});
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      finalPath = fallbackPath;
+      recording.lastError = `ffmpeg encode failed (${error instanceof Error ? error.message : String(error)}); saved last frame instead.`;
+    }
+
+    recording.lastPath = finalPath;
+    recording.lastDurationMs = durationMs;
+    recording.lastFrameCount = frameCount;
+    return {
+      ok: true,
+      path: finalPath,
+      durationMs,
+      frameCount,
+      warning: recording.lastError,
+    };
+  }
+
+  return {
+    sessionStart,
+    sessionStop,
+    getStatus,
+    captureFrame,
+    sendInput,
+    startRecording,
+    stopRecording,
+    dispose() {
+      if (recording.timer) {
+        clearInterval(recording.timer);
+        recording.timer = null;
+      }
+      recording.active = false;
+    },
+  };
+}
+
+export const defaultBrowserMirrorService = createBrowserMirrorService();
