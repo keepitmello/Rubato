@@ -11,6 +11,7 @@ it("draws a line icon's shapes and colours inline, sized to its box", () => {
   expect(markup).toContain('d="M1 1L23 23"');
   expect(markup).toContain('fill="#be896a"');
   expect(markup).toContain('width="100%"');
+  expect(markup).toContain('class="size-full"');
 });
 
 it.each([

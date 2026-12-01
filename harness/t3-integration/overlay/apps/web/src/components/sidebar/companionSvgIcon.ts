@@ -29,6 +29,7 @@ export function companionSvgMarkup(url: string): string | null {
   }
   root.setAttribute("width", "100%");
   root.setAttribute("height", "100%");
+  root.setAttribute("class", "size-full");
   root.setAttribute("aria-hidden", "true");
   return new XMLSerializer().serializeToString(root);
 }
