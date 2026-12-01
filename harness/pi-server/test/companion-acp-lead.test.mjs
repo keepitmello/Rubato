@@ -300,3 +300,143 @@ test('installSessionLink emits ACP_LIVE_STEER_EVENT on mid-turn steer and skips 
   }
 });
 
+test('installAgyLiveUserSteer routes mid-turn user steer directly to AGY without duplicate replay, and falls back when idle', async () => {
+  const { installAgyLiveUserSteer } = await import('../src/hosted-runtime.mjs');
+  const sentPrompts = [];
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  let holdFirst;
+  const firstStarted = new Promise((resolve) => { holdFirst = resolve; });
+
+  const entries = [
+    { id: 'u1', type: 'message', message: { role: 'user', content: 'Check PR #12' } },
+  ];
+  let nextEntryNum = 2;
+  const sessionManager = {
+    getSessionId: () => 'companion-segno',
+    getBranch: () => entries,
+    getEntries: () => entries,
+    appendCustomEntry(customType, data) {
+      const id = `c${entries.length + 1}`;
+      entries.push({ id, type: 'custom', customType, data });
+      return id;
+    },
+    appendMessage(message) {
+      const id = `u${nextEntryNum++}`;
+      entries.push({ id, type: 'message', message });
+      return id;
+    },
+  };
+
+  const route = createCompanionAgyProvider({
+    companionId: 'segno',
+    account: { home: '/tmp', profile: '/tmp/.gemini', isolated: false, command: '/bin/true', model: 'gemini-4-neon' },
+    sessionManager,
+    createAssistantMessageEventStream: () => {
+      let resolveDone;
+      const result = new Promise((resolve) => { resolveDone = resolve; });
+      return { push() {}, end: resolveDone, result };
+    },
+    getCurrentSystemPrompt: () => 'Segno',
+    markResolved: () => {},
+    open: async () => {
+      const steeredQueue = [];
+      return {
+        sessionId: 'acp-segno-user-steer',
+        closed: false,
+        close() {},
+        steer(blocks) {
+          sentPrompts.push({ kind: 'steer', blocks });
+          steeredQueue.push(blocks);
+          releaseFirst();
+          return true;
+        },
+        async prompt({ prompt, onUpdate }) {
+          sentPrompts.push({ kind: 'prompt', blocks: prompt });
+          if (sentPrompts.length === 1) {
+            holdFirst();
+            await firstGate;
+            while (steeredQueue.length > 0) steeredQueue.shift();
+          }
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+        },
+      };
+    },
+  });
+
+  const fallbackCalls = [];
+  const emitted = [];
+  const listeners = [];
+  let refreshCount = 0;
+  const fakeRuntime = {
+    session: {
+      sessionManager,
+      _entryIdsByMessage: new Map(),
+      subscribe(fn) {
+        listeners.push(fn);
+        return () => {};
+      },
+      _emit(ev) { emitted.push(ev); },
+      _refreshFinalizedContext() { refreshCount += 1; },
+      async _queueSteer(text, images, inputId) {
+        fallbackCalls.push({ text, images, inputId });
+      },
+    },
+  };
+  const uninstall = installAgyLiveUserSteer(fakeRuntime, () => route);
+
+  // Before any turn is active, user steer falls back to normal Pi queue.
+  await fakeRuntime.session._queueSteer('Wait for turn', undefined, 'in-0');
+  assert.equal(fallbackCalls.length, 1);
+  assert.equal(sentPrompts.length, 0);
+
+  // Start Turn 1 on AGY.
+  const turn1 = route.config.streamSimple(route.config.models[0], {
+    messages: [{ role: 'user', content: 'Check PR #12' }],
+  }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer x' }], close() {} }),
+  });
+  await firstStarted;
+
+  // Mid-turn user steer with text + image goes straight to AGY!
+  const img = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' };
+  await fakeRuntime.session._queueSteer('Actually check PR #14 instead', [img], 'in-1');
+  assert.equal(fallbackCalls.length, 1, 'live-steered user message must not fall back to Pi queue');
+  assert.equal(emitted.map((e) => e.type).join(','), 'message_start,message_end');
+  await turn1.result;
+
+  // Simulate Pi turn_end: refreshes finalized context once and appends assistant reply.
+  entries.push({ id: 'a1', type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } });
+  for (const fn of listeners) fn({ type: 'turn_end' });
+  assert.equal(refreshCount, 1);
+
+  // Turn 2 arrives with a new user message -> must NOT replay the already-steered user message!
+  entries.push({ id: 'u3', type: 'message', message: { role: 'user', content: 'Now summarize both' } });
+  const turn2 = route.config.streamSimple(route.config.models[0], {
+    messages: [
+      { role: 'user', content: 'Check PR #12' },
+      { role: 'user', content: [{ type: 'text', text: 'Actually check PR #14 instead' }, img] },
+      { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
+      { role: 'user', content: 'Now summarize both' },
+    ],
+  }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer x' }], close() {} }),
+  });
+  await turn2.result;
+
+  uninstall();
+  route.close();
+
+  assert.equal(sentPrompts.length, 3);
+  assert.deepEqual(sentPrompts[0], { kind: 'prompt', blocks: [{ type: 'text', text: 'Check PR #12' }] });
+  assert.deepEqual(sentPrompts[1], {
+    kind: 'steer',
+    blocks: [{ type: 'text', text: 'Actually check PR #14 instead' }, img],
+  });
+  assert.deepEqual(sentPrompts[2], { kind: 'prompt', blocks: [{ type: 'text', text: 'Now summarize both' }] });
+});
+

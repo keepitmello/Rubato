@@ -13,6 +13,64 @@ import { SCHEDULED_AGY_ENTRY, SCHEDULED_ACCOUNT_ERROR, scheduledAgy } from './sc
 const AGY_ROUTE = Symbol('rubato.hosted.agy-route');
 const AGY_DISPOSE = Symbol('rubato.hosted.agy-dispose');
 const AGY_STEER_SUB = Symbol('rubato.hosted.agy-steer-sub');
+const AGY_USER_STEER = Symbol('rubato.hosted.agy-user-steer');
+
+/**
+ * Routes a person's mid-turn `steer` (from T3 web/mobile or CLI) straight into an active
+ * Antigravity ACP turn instead of leaving it in Pi's steering queue until `streamSimple` ends.
+ * Persists the user entry immediately so the UI shows it and records its entry id on the route
+ * so the next turn does not replay it to AGY.
+ */
+export function installAgyLiveUserSteer(runtime, getRoute = () => runtime?.[AGY_ROUTE]) {
+  const session = runtime?.session;
+  if (!session || typeof session._queueSteer !== 'function' || session[AGY_USER_STEER]) return () => {};
+  const originalQueueSteer = session._queueSteer.bind(session);
+  let pendingRefresh = false;
+  const unsubscribe = typeof session.subscribe === 'function'
+    ? session.subscribe((event) => {
+        if (!pendingRefresh) return;
+        if (event?.type === 'turn_end' || event?.type === 'agent_end') {
+          pendingRefresh = false;
+          session._refreshFinalizedContext?.();
+        }
+      })
+    : () => {};
+  session._queueSteer = async function agyLiveQueueSteer(text, images, inputId) {
+    const route = getRoute();
+    if (route && typeof route.steer === 'function' && route.steer({ text, images })) {
+      const content = [];
+      if (typeof text === 'string' && text.length > 0) content.push({ type: 'text', text });
+      if (Array.isArray(images)) content.push(...images);
+      const message = {
+        role: 'user',
+        content,
+        timestamp: Date.now(),
+      };
+      session._inputLifecycle?.bindMessage?.(inputId, message, {
+        delivery: 'steer',
+        text,
+        images,
+        pending: false,
+      });
+      const entryId = session.sessionManager?.appendMessage?.(message);
+      if (entryId) {
+        session._entryIdsByMessage?.set?.(message, entryId);
+        route.markSteered?.(entryId);
+      }
+      pendingRefresh = true;
+      session._emit?.({ type: 'message_start', message });
+      session._emit?.({ type: 'message_end', message });
+      return;
+    }
+    return originalQueueSteer(text, images, inputId);
+  };
+  session[AGY_USER_STEER] = true;
+  return () => {
+    unsubscribe?.();
+    session._queueSteer = originalQueueSteer;
+    session[AGY_USER_STEER] = undefined;
+  };
+}
 
 // One engine process is a profile boundary. Do not let a second caller repin
 // process-level configuration while an existing profile has live runtimes.
@@ -130,11 +188,16 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
         if (req && runtime[AGY_ROUTE]?.steer?.(req)) req.accepted = true;
       }) ?? true;
     }
+    if (nextRoute && !runtime[AGY_USER_STEER]) {
+      runtime[AGY_USER_STEER] = installAgyLiveUserSteer(runtime);
+    }
     if (nextRoute && !runtime[AGY_DISPOSE]) {
       const dispose = runtime.dispose;
       runtime.dispose = (...args) => {
         if (typeof runtime[AGY_STEER_SUB] === 'function') runtime[AGY_STEER_SUB]();
         runtime[AGY_STEER_SUB] = undefined;
+        if (typeof runtime[AGY_USER_STEER] === 'function') runtime[AGY_USER_STEER]();
+        runtime[AGY_USER_STEER] = undefined;
         runtime[AGY_ROUTE]?.close();
         runtime[AGY_ROUTE] = undefined;
         return dispose.apply(runtime, args);
