@@ -30,6 +30,11 @@ on:
         required: false
         default: false
         type: boolean
+      mobile_ota:
+        description: 'Publish JS-only mobile OTA update via update-mobile.sh (requires EXPO_TOKEN secret) instead of full Android/iOS native builds'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -410,7 +415,7 @@ jobs:
   build-android:
     name: Build Android APK (arm64-v8a)
     needs: [preflight]
-    if: ${{ !inputs.skip_android }}
+    if: ${{ !inputs.skip_android && !inputs.mobile_ota }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -549,7 +554,7 @@ jobs:
   build-ios:
     name: Build iOS (TestFlight)
     needs: [preflight]
-    if: ${{ !inputs.skip_ios }}
+    if: ${{ !inputs.skip_ios && !inputs.mobile_ota }}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -637,13 +642,70 @@ jobs:
         shell: bash
         env:
           DRY_RUN: ${{ inputs.dry_run }}
+          CP_CACHE_DIR: ${{ runner.os == 'macOS' && '~/Library/Caches/CocoaPods' || '' }}
         run: |
+          export CP_CACHE_DIR="${HOME}/Library/Caches/CocoaPods"
           corepack enable || true
           if [[ "${DRY_RUN:-}" == "true" ]]; then
             bash harness/t3-integration/mobile/build-ios.sh --archive
           else
             bash harness/t3-integration/mobile/build-ios.sh --testflight
           fi
+
+  publish-mobile-ota:
+    name: Publish Mobile OTA (iOS & Android JS update)
+    needs: [preflight]
+    if: ${{ inputs.mobile_ota && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Rubato
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '12.14.0'
+
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-
+
+      - name: Checkout pinned T3 source for mobile OTA
+        shell: bash
+        run: |
+          T3_PIN="${{ needs.preflight.outputs.t3_pin }}"
+          T3_SRC="${RUNNER_TEMP}/t3-source"
+          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_SRC}"
+          git -C "${T3_SRC}" fetch --depth=1 origin "${T3_PIN}"
+          git -C "${T3_SRC}" checkout --detach "${T3_PIN}"
+          echo "RUBATO_T3_SOURCE=${T3_SRC}" >> "$GITHUB_ENV"
+          echo "RUBATO_T3_MOBILE=${RUNNER_TEMP}/t3-mobile" >> "$GITHUB_ENV"
+
+      - name: Publish JS-only OTA update via update-mobile.sh
+        shell: bash
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [[ -z "${EXPO_TOKEN:-}" ]]; then
+            echo "::error::mobile_ota requires the EXPO_TOKEN secret to be configured in GitHub Actions." >&2
+            exit 1
+          fi
+          bash harness/t3-integration/mobile/update-mobile.sh --platform all "Release ${{ inputs.version || github.ref_name }}"
 
   publish-release:
     name: Publish GitHub Release
