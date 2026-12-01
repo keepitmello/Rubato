@@ -10,6 +10,8 @@ import { startLiveWorkPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 
 import { rubatoCompanion, type SegnoInnerItem, type SegnoSpanSummary } from "../../state/rubatoCompanion";
+import { ToolActivityIconView } from "./TimelineToolActivityIcon";
+import { resolveRubatoToolName, rubatoToolIconName } from "./rubatoToolPresentation";
 import {
   NO_SEGNO_LIVE,
   OTHER_WAKE,
@@ -49,10 +51,22 @@ function Clamped({ text }: { text: string }) {
 function ToolRow({ item }: { item: Extract<SegnoInnerItem, { kind: "tool" }> }) {
   const [open, setOpen] = useState(false);
   const state = item.done === undefined ? "running" : item.isError ? "failed" : "done";
+  const displayName =
+    resolveRubatoToolName(item.name)?.name ??
+    item.name.replace(/^(?:Run(?:ning)?\s+)?(?:mcp_rubato[-_](?:tools|companion|session)_|rubato-tools\.)/i, "").replace(/\?$/, "");
+  const iconName = rubatoToolIconName(item.name) ?? "wrench";
   return (
     <div data-rubato-segno-tool="" data-state={state}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span data-rubato-segno-tool-name="">{item.name}</span>
+        <span data-rubato-segno-tool-icon="" aria-hidden="true">
+          <ToolActivityIconView
+            icon={undefined}
+            fallbackName={iconName}
+            className="block size-3.5 shrink-0 stroke-2"
+            muted
+          />
+        </span>
+        <span data-rubato-segno-tool-name="">{displayName}</span>
         {item.summary ? <span data-rubato-segno-tool-summary="">{item.summary}</span> : null}
         <span data-rubato-segno-tool-state="" aria-label={state} />
       </button>

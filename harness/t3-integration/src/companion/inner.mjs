@@ -16,6 +16,30 @@ const LIMITS = { text: 6_000, thinking: 6_000, input: 600, output: 1_500, summar
 
 const bounded = (text, limit) => (text.length <= limit ? text : `${text.slice(0, limit)}…`);
 const oneLine = (text, limit = LIMITS.summary) => bounded(String(text ?? '').replace(/\s+/g, ' ').trim(), limit);
+const RUBATO_MCP_TOOL = /^(?:run(?:ning)?\s+)?(?:mcp_rubato[-_](?:tools|companion|session)_|rubato-tools\.)(?<tool>[a-z0-9_.-]+)\??$/i;
+
+export function canonicalCompanionToolName(name) {
+  const raw = String(name ?? '').trim();
+  const match = RUBATO_MCP_TOOL.exec(raw);
+  return match?.groups?.tool ?? raw;
+}
+
+function patchSummary(args) {
+  const raw = typeof args?.input === 'string' ? args.input : typeof args?.patch === 'string' ? args.patch : '';
+  if (!raw) return '';
+  const files = [];
+  for (const line of raw.split(/\r?\n/)) {
+    for (const prefix of ['*** Update File: ', '*** Add File: ', '*** Delete File: ']) {
+      if (line.startsWith(prefix)) {
+        const p = line.slice(prefix.length).trim();
+        if (p) files.push(path.basename(p));
+      }
+    }
+  }
+  if (files.length === 1) return files[0];
+  if (files.length > 1) return `${files[0]} +${files.length - 1}`;
+  return '';
+}
 
 function textOf(content) {
   if (typeof content === 'string') return content;
@@ -26,7 +50,22 @@ function textOf(content) {
 /** The one line a tool row shows: the argument that says what the call was about. */
 export function toolSummary(name, args) {
   if (!args || typeof args !== 'object') return '';
-  for (const key of ['command', 'path', 'file_path', 'query', 'pattern', 'url', 'text', 'description', 'prompt', 'name'])
+  const tool = canonicalCompanionToolName(name).toLowerCase();
+  if (tool === 'apply_patch') {
+    const patched = patchSummary(args);
+    if (patched) return oneLine(patched);
+  }
+  if (tool === 'todo') {
+    const op = typeof args.op === 'string' ? args.op.trim() : '';
+    const task = typeof args.task === 'string' ? oneLine(args.task) : '';
+    if (op === 'start' && task) return `진행 · ${task}`;
+    if (op === 'done' && task) return `완료 · ${task}`;
+    if (op === 'drop' && task) return `제외 · ${task}`;
+  }
+  for (const key of [
+    'summary', 'description', 'toolSummary', 'command', 'path', 'file_path',
+    'query', 'pattern', 'task', 'topic', 'url', 'message', 'text', 'prompt', 'name',
+  ])
     if (typeof args[key] === 'string' && args[key].trim()) return oneLine(args[key]);
   const first = Object.values(args).find((value) => typeof value === 'string' && value.trim());
   return first ? oneLine(first) : '';
@@ -403,7 +442,7 @@ const ANSWER_TOOLS = new Set(['reply', 'say', 'call_say']);
 
 /** What kind of work a tool does, for the small mark on the room's typing bubble. */
 export function workKind(name) {
-  const tool = String(name ?? '').toLowerCase();
+  const tool = canonicalCompanionToolName(name).toLowerCase();
   if (ANSWER_TOOLS.has(tool)) return null;
   if (/search|fetch|browse|web|aside|outpost|recall/.test(tool)) return 'search';
   if (/^(bash|shell|exec|eval|terminal)|_bash$|terminal/.test(tool)) return 'terminal';
@@ -423,12 +462,12 @@ const STEP_LABEL = 60;
 export function workStep(name, args) {
   const kind = workKind(name);
   if (kind === null) return null;
-  const tool = String(name ?? '').toLowerCase();
+  const tool = canonicalCompanionToolName(name).toLowerCase();
   const given = args && typeof args === 'object' ? args : {};
   const arg = (key) => (typeof given[key] === 'string' && given[key].trim() ? oneLine(given[key], 400) : '');
   const act = kind === 'file' ? (WRITE_TOOLS.test(tool) ? 'write' : 'read') : kind === 'terminal' ? 'run' : kind;
   let label;
-  if (kind === 'terminal') label = arg('description') || arg('summary') || arg('command') || arg('code');
+  if (kind === 'terminal') label = arg('summary') || arg('description') || arg('toolSummary') || arg('command') || arg('code');
   else if (kind === 'file') {
     const patched = /\*\*\* (?:Update|Add|Delete) File: (.+)/.exec(String(given.input ?? given.patch ?? ''))?.[1];
     const file = arg('path') || arg('file_path') || patched?.trim() || '';
@@ -436,8 +475,8 @@ export function workStep(name, args) {
   } else if (kind === 'search') {
     let site = '';
     try { site = arg('url') ? new URL(arg('url')).hostname : ''; } catch { site = arg('url'); }
-    label = arg('query') || site || toolSummary(name, given);
-  } else label = arg('title') || arg('description') || arg('summary') || arg('name') || toolSummary(name, given) || tool.replace(/_/g, ' ');
+    label = arg('query') || arg('task') || arg('topic') || site || arg('toolSummary') || toolSummary(name, given);
+  } else label = arg('summary') || arg('description') || arg('task') || arg('title') || arg('toolSummary') || arg('name') || toolSummary(name, given) || tool.replace(/_/g, ' ');
   return { act, label: bounded(label || tool.replace(/_/g, ' '), STEP_LABEL) };
 }
 

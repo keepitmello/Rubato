@@ -285,3 +285,28 @@ test('createSessionReader merges live sidecar thoughts and running tools and dro
   assert.notEqual(after.revision, mid.revision);
   assert.deepEqual(after.items, []);
 });
+
+test('AGY MCP prefixes and structured summaries work cleanly in companion bubble steps and tool rows', () => {
+  assert.equal(workKind('mcp_rubato-tools_eval'), 'terminal');
+  assert.equal(workKind('mcp_rubato-tools_read'), 'file');
+  assert.equal(workKind('mcp_rubato-tools_apply_patch'), 'file');
+  assert.equal(workKind('mcp_rubato-tools_memory_search'), 'search');
+  assert.equal(workKind('mcp_rubato_companion_reply'), null);
+
+  assert.deepEqual(
+    workStep('mcp_rubato-tools_eval', { code: 'const x = 1;', summary: '어댑터 구조 확인' }),
+    { act: 'run', label: '어댑터 구조 확인' },
+  );
+  assert.equal(
+    toolSummary('mcp_rubato-tools_eval', { code: 'const x = 1;', summary: '어댑터 구조 확인' }),
+    '어댑터 구조 확인',
+  );
+  assert.equal(
+    toolSummary('apply_patch', { input: '*** Begin Patch\n*** Update File: src/a.ts\n*** Add File: src/b.ts\n*** End Patch' }),
+    'a.ts +1',
+  );
+  assert.equal(
+    toolSummary('todo', { op: 'done', task: '컴패니언 도구 폴리싱' }),
+    '완료 · 컴패니언 도구 폴리싱',
+  );
+});
