@@ -48,6 +48,8 @@ it("a retry keeps its command id, origin and queue mode, and reports are not use
   expect(backgroundNoticeCommand({ ...request, outcome: "needs-attention" }).notification.outcome).toBe("updated");
   expect(backgroundNoticeCommand({ ...request, outcome: "stopped" }).notification.outcome).toBe("cancelled");
   expect(backgroundNoticeCommand({ ...request, outcome: "lost" }).notification.outcome).toBe("failed");
+  expect(backgroundNoticeCommand({ ...request, summary: "Background agent completed" }).notification.summary)
+    .toBe("Background agent completed");
 });
 
 // The real app command queue and SQLite receipts, without a provider process or a model call.

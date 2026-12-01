@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { handleMcpRequest } from '../agy-mcp-server.mjs';
-import { agyLeadAlwaysLoadTools, isSessionRecordTool } from '../agy-native-tools.mjs';
+import {
+  agyLeadAlwaysLoadTools,
+  formatAgyBackgroundNotice,
+  installAgyBackgroundNotifier,
+  isSessionRecordTool,
+} from '../agy-native-tools.mjs';
 import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from '../../pi-runtime/features/tool-search/tool.mjs';
 
@@ -277,4 +282,109 @@ test('deferredInvoker keeps tools/list to direct tools plus call_tool and routes
   assert.equal(deniedHidden.isError, true);
   const deniedSelf = await mcp.call('call_tool', { name: 'call_tool', arguments: {} });
   assert.equal(deniedSelf.isError, true);
+});
+
+test('installAgyBackgroundNotifier routes triggerTurn background wakes without running an in-memory turn', async () => {
+  const appended = [];
+  const fallbackCalls = [];
+  const delivered = [];
+  const errors = [];
+  let activeOrigin = { threadId: 'thread-agy-1', runId: 'run-1' };
+  const session = {
+    sessionManager: {
+      appendCustomMessageEntry(customType, content, display, details) {
+        appended.push({ customType, content, display, details });
+      },
+    },
+    async sendCustomMessage(message, options) {
+      fallbackCalls.push({ message, options });
+    },
+  };
+  installAgyBackgroundNotifier({
+    session,
+    getOrigin: async () => activeOrigin,
+    notify: async notice => { delivered.push(notice); },
+    onError: error => { errors.push(error); },
+  });
+
+  await session.sendCustomMessage(
+    {
+      customType: 'rubato.task.completion',
+      content: 'Agent a1 completed. Read /tmp/result.txt',
+      display: false,
+      details: [{ agentId: 'a1', status: 'completed' }],
+    },
+    { triggerTurn: true, deliverAs: 'steer' },
+  );
+  await session.sendCustomMessage(
+    {
+      customType: 'rubato.task.completion',
+      content: 'Agent a2 failed.',
+      display: false,
+      details: [{ agentId: 'a2', status: 'failed' }],
+    },
+    { triggerTurn: true, deliverAs: 'steer' },
+  );
+  await session.sendCustomMessage(
+    {
+      customType: 'senpi-terminal:notification',
+      content: '<system-reminder>Background terminal session b1 finished.</system-reminder>',
+      display: false,
+    },
+    { triggerTurn: true, deliverAs: 'followUp' },
+  );
+  await session.sendCustomMessage(
+    {
+      customType: 'senpi-codemode:detached-eval',
+      content: [{ type: 'text', text: 'Detached eval cell c1 finished.' }],
+      display: false,
+    },
+    { triggerTurn: true, deliverAs: 'steer' },
+  );
+  // Non-waking custom message stays local and never triggers a turn or app notify.
+  await session.sendCustomMessage(
+    { customType: 'local.note', content: 'quiet note', display: false },
+    { triggerTurn: false },
+  );
+  // Missing origin is safely ignored without throwing.
+  activeOrigin = null;
+  await session.sendCustomMessage(
+    { customType: 'rubato.task.completion', content: 'Agent a3 completed.', display: false },
+    { triggerTurn: true },
+  );
+
+  assert.equal(errors.length, 0);
+  assert.equal(fallbackCalls.length, 1);
+  assert.equal(fallbackCalls[0].options.triggerTurn, false);
+  assert.equal(appended.length, 5);
+  assert.equal(delivered.length, 4);
+  assert.equal(delivered[0].threadId, 'thread-agy-1');
+  assert.equal(delivered[0].runId, 'run-1');
+  assert.equal(delivered[0].outcome, 'completed');
+  assert.equal(delivered[0].summary, 'Background agent completed');
+  assert.match(delivered[0].text, /Agent a1 completed/);
+  assert.match(delivered[0].text, /not a new user instruction/);
+  assert.equal(delivered[1].outcome, 'failed');
+  assert.equal(delivered[1].summary, 'Background agent failed');
+  assert.equal(delivered[2].summary, 'Background terminal finished');
+  assert.equal(delivered[3].summary, 'Background eval finished');
+  assert.match(delivered[3].text, /Detached eval cell c1 finished/);
+});
+
+test('formatAgyBackgroundNotice bounds oversized bodies and maps stopped agent status', () => {
+  const notice = formatAgyBackgroundNotice(
+    {
+      customType: 'rubato.task.completion',
+      content: 'x'.repeat(20_000),
+      details: [{ agentId: 'a1', status: 'cancelled' }],
+    },
+    { threadId: 't1', runId: 'r1' },
+    { id: 'fixed-id' },
+  );
+  assert.equal(notice.id, 'fixed-id');
+  assert.equal(notice.outcome, 'stopped');
+  assert.equal(notice.summary, 'Background agent stopped');
+  assert.ok(notice.text.length < 13_000);
+  assert.match(notice.text, /\[Notification truncated\]/);
+  assert.equal(formatAgyBackgroundNotice({ content: '   ' }, { threadId: 't1', runId: 'r1' }), null);
 });
