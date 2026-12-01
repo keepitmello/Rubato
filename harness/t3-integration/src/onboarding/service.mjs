@@ -120,16 +120,34 @@ function probeMemorySearch({ platform = process.platform, env = process.env, har
       const r = spawnSync('bash', [script, '--check'], { stdio: 'ignore', timeout: 4_000, env });
       redis = r.status === 0;
     }
+    if (!redis) {
+      const port = env.MSEARCH_REDIS_PORT || '6380';
+      const cli = spawnSync('redis-cli', ['-p', String(port), 'ping'], { encoding: 'utf8', timeout: 3_000, env });
+      redis = cli.status === 0 && (cli.stdout || '').trim().toUpperCase() === 'PONG';
+    }
   }
 
-  // 2. Python venv matching requirements.lock
-  const venvPy = platform === 'win32'
-    ? path.join(msearchDir, '.venv', 'Scripts', 'python.exe')
-    : path.join(msearchDir, '.venv', 'bin', 'python');
+  // 2. Python venv matching requirements.lock (repo checkout .venv or user-home ~/.rubato/msearch/.venv)
+  const userVenvDir = env.MSEARCH_VENV_DIR || path.join(home, '.rubato', 'msearch', '.venv');
+  const venvCandidates = [
+    ...(env.MSEARCH_PYTHON ? [env.MSEARCH_PYTHON] : []),
+    ...[path.join(msearchDir, '.venv'), userVenvDir].map((dir) =>
+      platform === 'win32'
+        ? path.join(dir, 'Scripts', 'python.exe')
+        : path.join(dir, 'bin', 'python'),
+    ),
+  ];
+  const envCheckScript = path.join(msearchDir, 'msearch_env.py');
   let python = false;
-  if (existsSync(venvPy)) {
-    const pyCheck = spawnSync(venvPy, [path.join(msearchDir, 'msearch_env.py')], { stdio: 'ignore', timeout: 4_000, env });
-    python = pyCheck.status === 0;
+  for (const venvPy of venvCandidates) {
+    if (!venvPy || !existsSync(venvPy)) continue;
+    if (existsSync(envCheckScript)) {
+      const pyCheck = spawnSync(venvPy, [envCheckScript], { stdio: 'ignore', timeout: 4_000, env });
+      if (pyCheck.status === 0) {
+        python = true;
+        break;
+      }
+    }
   }
 
   // 3. JDK 17 (KoNLPy)
