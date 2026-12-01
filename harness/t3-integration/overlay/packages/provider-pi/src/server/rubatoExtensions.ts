@@ -1004,3 +1004,83 @@ export function createRubatoAdapterExtensions(deps: RubatoAdapterExtensionDeps) 
     hasActiveSubagents,
   };
 }
+
+const RUBATO_TOOL_TITLE_LIMIT = 140;
+
+function firstLineText(value: unknown): string | undefined {
+  const text = asNonEmptyString(value);
+  if (text === undefined) return undefined;
+  const line = text.split(/\r?\n/u, 1)[0]?.trim() ?? "";
+  if (line.length === 0) return undefined;
+  return line.length > RUBATO_TOOL_TITLE_LIMIT
+    ? `${line.slice(0, RUBATO_TOOL_TITLE_LIMIT - 1)}…`
+    : line;
+}
+
+/**
+ * Formats a concise, human-readable title for native Rubato `dynamic_tool` rows
+ * so both desktop and mobile show meaningful summaries instead of bare tool ids.
+ * Returns `null` for `read` so T3's localized `formatReadToolLabel` renders the path.
+ */
+export function formatRubatoPiToolTitle(toolName: string, args: unknown): string | null {
+  const input = asRecord(args);
+  if (toolName === "read") return null;
+  if (toolName === "eval") {
+    return firstLineText(input?.summary) ?? firstLineText(input?.toolSummary) ?? toolName;
+  }
+  if (toolName === "memory_search") {
+    const query = firstLineText(input?.query);
+    return query ? `기억 검색 · ${query}` : (firstLineText(input?.toolSummary) ?? toolName);
+  }
+  if (toolName === "tool_search") {
+    const query = firstLineText(input?.query);
+    return query ? `도구 찾기 · ${query}` : (firstLineText(input?.toolSummary) ?? toolName);
+  }
+  if (toolName === "monitor") {
+    return (
+      firstLineText(input?.description) ??
+      firstLineText(input?.command) ??
+      firstLineText(input?.path) ??
+      toolName
+    );
+  }
+  if (toolName === "todo") {
+    const op = firstLineText(input?.op);
+    const task = firstLineText(input?.task);
+    if (op === "start" && task) return `할 일 시작 · ${task}`;
+    if (op === "done" && task) return `할 일 완료 · ${task}`;
+    if (op === "drop" && task) return `할 일 제외 · ${task}`;
+    if (op === "view") return "할 일 확인";
+    return firstLineText(input?.toolSummary) ?? "할 일 업데이트";
+  }
+  if (toolName === "browser_agent") {
+    const task = firstLineText(input?.task) ?? firstLineText(input?.goal) ?? firstLineText(input?.url);
+    return task ? `브라우저 · ${task}` : (firstLineText(input?.toolSummary) ?? toolName);
+  }
+  if (toolName === "deep_research") {
+    const query = firstLineText(input?.query) ?? firstLineText(input?.topic) ?? firstLineText(input?.question);
+    return query ? `딥 리서치 · ${query}` : (firstLineText(input?.toolSummary) ?? toolName);
+  }
+  if (toolName === "session_search") {
+    const query = firstLineText(input?.query);
+    return query ? `대화 검색 · ${query}` : toolName;
+  }
+  if (toolName === "session_send") {
+    const msg = firstLineText(input?.message) ?? firstLineText(input?.text);
+    return msg ? `대화 메시지 · ${msg}` : toolName;
+  }
+  if (toolName === "image_create") {
+    const prompt = firstLineText(input?.prompt);
+    return prompt ? `이미지 생성 · ${prompt}` : toolName;
+  }
+  if (toolName === "image_edit") {
+    const prompt = firstLineText(input?.prompt);
+    return prompt ? `이미지 편집 · ${prompt}` : toolName;
+  }
+  return (
+    firstLineText(input?.summary) ??
+    firstLineText(input?.description) ??
+    firstLineText(input?.toolSummary) ??
+    toolName
+  );
+}
