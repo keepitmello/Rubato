@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { RUBATO_APP_ID, RUBATO_PRODUCT_NAME, RUBATO_PUBLISH_CONFIG } from "./electron-builder.rubato.mjs";
-import { parseTarget, readEngineReceiptProtectedPaths, shouldStripPath } from "./stage-rubato-bundle.mjs";
+import { findStrippedImportTargets, parseTarget, readEngineReceiptProtectedPaths, shouldStripPath } from "./stage-rubato-bundle.mjs";
 import { validateCandidateStage } from "../../pi-runtime/features/rubato-components/validate-stage.mjs";
 
 const REQUIRED_BUNDLE_FIELDS = ["version", "commit", "t3Commit", "platform", "arch", "builtAt"];
@@ -380,6 +380,16 @@ export async function verifyDesktopPackage({
     );
   } else {
     checks.push(`Resources/rubato clean (${bundledFiles.length} files, zero forbidden/wrong-platform files)`);
+  }
+
+  // A strip rule must never remove a file that shipped code imports (v0.1.5/0.1.6 lost yaml/dist/doc).
+  const strippedImports = await findStrippedImportTargets(rubatoDir, parsed.platform, parsed.arch, { protectedPaths: engineProtectedPaths });
+  if (strippedImports.length > 0) {
+    errors.push(
+      `Found ${strippedImports.length} import(s) of file(s) the packaging strip rules removed: ${strippedImports.slice(0, 10).join(", ")}`,
+    );
+  } else {
+    checks.push("Resources/rubato node_modules import no stripped file");
   }
 
   // On macOS, non-ASCII filenames in Resources/rubato break HFS+ DMG codesign (NFC vs NFD normalization)

@@ -87,7 +87,13 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
   if (nmIndex !== -1) {
     const afterNm = segments.slice(nmIndex + 1);
     if (afterNm[0] === "@typescript" && /^typescript-/.test(afterNm[1] ?? "")) return true;
-    if (afterNm.slice(0, -1).some((seg) => NODE_MODULES_STRIP_DIRS.has(seg))) return true;
+    // Folder names are only docs/tests directly under a package root (node_modules/<pkg>/docs/…).
+    // Deeper down they can be runtime code: yaml keeps its Document class in dist/doc/, and
+    // stripping it at any depth shipped v0.1.5/v0.1.6 with no working model catalogue.
+    const lastNm = segments.lastIndexOf("node_modules");
+    const inPkg = segments.slice(lastNm + 1);
+    const pkgLen = inPkg[0]?.startsWith("@") ? 2 : 1;
+    if (inPkg.length > pkgLen + 1 && NODE_MODULES_STRIP_DIRS.has(inPkg[pkgLen])) return true;
     if (!LICENSE_FILE_RE.test(base) && (NODE_MODULES_STRIP_EXT_RE.test(base) || NODE_MODULES_STRIP_NAME_RE.test(base))) {
       return true;
     }
@@ -137,6 +143,48 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
   }
 
   return false;
+}
+
+const RELATIVE_IMPORT_RE = /(?:require\(\s*|\bfrom\s+|\bimport\(\s*|\bimport\s+)["'](\.{1,2}\/[^"'\n]+)["']/g;
+const IMPORT_SUFFIXES = ["", ".js", ".cjs", ".mjs", ".json", ".node", "/index.js", "/index.cjs", "/index.mjs", "/index.json"];
+
+/**
+ * Relative imports in kept node_modules JavaScript that point at a file the strip rules remove.
+ * `rootDir` is a staged bundle (targets already gone) or an installed tree (targets still there);
+ * either way a hit means shouldStripPath() would ship a package that cannot load.
+ * Returns ["<importer> -> <specifier>", …] with bundle-relative POSIX importer paths.
+ */
+export async function findStrippedImportTargets(rootDir, targetPlatform, targetArch, { protectedPaths = null } = {}) {
+  const hits = [];
+  const walk = async (absDir, rel) => {
+    const entries = await readdir(absDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      const full = path.join(absDir, entry.name);
+      if (entry.isDirectory()) { await walk(full, childRel); continue; }
+      if (!entry.isFile() || !/\.[cm]?js$/.test(entry.name) || !childRel.split("/").includes("node_modules")) continue;
+      if (shouldStripPath(childRel, targetPlatform, targetArch)) continue;
+      const info = await stat(full).catch(() => null);
+      if (!info || info.size > 4_000_000) continue;
+      const source = await readFile(full, "utf8").catch(() => "");
+      for (const match of source.matchAll(RELATIVE_IMPORT_RE)) {
+        const spec = match[1];
+        // JSDoc `import('../types/x.d.ts')` is a type reference, not a runtime load.
+        if (spec.includes("${") || spec.includes("*") || /\.d\.[cm]?ts$|\.tsx?$/.test(spec)) continue;
+        const base = path.posix.normalize(path.posix.join(path.posix.dirname(childRel), spec));
+        if (base.startsWith("..")) continue;
+        const candidates = IMPORT_SUFFIXES.map((suffix) => base + suffix);
+        const existing = candidates.find((candidate) => existsSync(path.join(rootDir, candidate)));
+        const stripped = existing
+          ? !protectedPaths?.has(existing) && shouldStripPath(existing, targetPlatform, targetArch)
+          : candidates.some((candidate) => shouldStripPath(candidate, targetPlatform, targetArch));
+        const hit = `${childRel} -> ${spec}`;
+        if (stripped && !hits.includes(hit)) hits.push(hit);
+      }
+    }
+  };
+  await walk(rootDir, "");
+  return hits;
 }
 
 async function readPackageVersion(pkgDir) {

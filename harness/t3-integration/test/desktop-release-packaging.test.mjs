@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildPromptsInto,
   dedupeSubNodeModules,
+  findStrippedImportTargets,
   parseTarget,
   shouldStripPath,
   stageRubatoBundle,
@@ -89,6 +90,12 @@ test("stage-rubato-bundle: parseTarget and shouldStripPath enforce platform stri
   assert.equal(shouldStripPath("node_modules/some-pkg/README.md", "darwin", "arm64"), true);
   assert.equal(shouldStripPath("node_modules/some-pkg/docs/guide.js", "darwin", "arm64"), true);
   assert.equal(shouldStripPath("node_modules/some-pkg/LICENSE.md", "darwin", "arm64"), false);
+  // Folder names count only directly under a package root: yaml keeps runtime code in dist/doc/
+  assert.equal(shouldStripPath("engine/pi/node_modules/yaml/dist/doc/directives.js", "darwin", "arm64"), false);
+  assert.equal(shouldStripPath("node_modules/@scope/pkg/lib/test/runtime.js", "darwin", "arm64"), false);
+  assert.equal(shouldStripPath("node_modules/@scope/pkg/examples/demo.js", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("node_modules/a/node_modules/b/test/x.js", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("node_modules/a/node_modules/b/dist/test/x.js", "darwin", "arm64"), false);
 
   // Prebuilds & native binaries stripped for wrong platform/arch, kept for target
   assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/darwin-arm64/x.node", "darwin", "arm64"), false);
@@ -483,4 +490,22 @@ test("desktop-release.yml workflow contract: triggers, parallel jobs, secrets, a
   assert.ok(yml.includes("Publish Android APK to GitHub Release immediately"));
   assert.ok(yml.includes("~/Library/Caches/electron-builder"));
   assert.ok(yml.includes("~/AppData/Local/electron-builder/Cache"));
+});
+
+test("findStrippedImportTargets flags shipped code that imports a stripped file", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "rb-strip-imports-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (rel, text) => { await mkdir(path.dirname(path.join(root, rel)), { recursive: true }); await writeFile(path.join(root, rel), text); };
+  // Runtime code under a nested doc/ folder is kept and its import is fine.
+  await write("node_modules/yaml/dist/compose/composer.js", "var d = require('../doc/directives.js');");
+  await write("node_modules/yaml/dist/doc/directives.js", "module.exports = {};");
+  // A package that loads from its root docs/ folder would lose it to the strip rules.
+  await write("node_modules/odd/index.js", "import { x } from './docs/runtime.js';");
+  await write("node_modules/odd/docs/runtime.js", "export const x = 1;");
+  // Type references in JSDoc are not runtime loads.
+  await write("node_modules/undici/lib/cache.js", "/** @type {import('../types/cache.d.ts')} */");
+  assert.deepEqual(await findStrippedImportTargets(root, "darwin", "arm64"), ["node_modules/odd/index.js -> ./docs/runtime.js"]);
+  // Once staged the target is gone, and the import is still reported.
+  await rm(path.join(root, "node_modules/odd/docs"), { recursive: true });
+  assert.deepEqual(await findStrippedImportTargets(root, "darwin", "arm64"), ["node_modules/odd/index.js -> ./docs/runtime.js"]);
 });
