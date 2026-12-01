@@ -13,17 +13,17 @@ Explicit user choices always win: the user's lead model, named models, allowed p
 
 Check quota first, then pick the tier.
 
-**1. Spread by quota.** Read the latest `Quota:` line from `session_create` (or run `rubato auth usage` when none is recent) and follow its `Recommend:` order—it already weighs daily headroom before reset and current burn pace across **Claude** and **Google (Neon)** main accounts. Several concurrent sessions split across both so neither drains while the other resets unused. Any account with a window at `0%` is out until reset; an unreadable account is not proof of room. For Claude, spend the main account before `-sub` (`anthropic/claude-opus-5-5-sub`), since `-sub` is shared with family and should keep headroom rather than draining to zero.
+**1. Spread by quota.** Read the latest `Quota:` line from `session_create` (or run `rubato auth usage` when none is recent) and follow its `Recommend:` order—it already weighs daily headroom before reset and current burn pace across **Claude** and **Google (Neon)** main accounts. Several concurrent sessions split across both so neither drains while the other resets unused. Any account with a window at `0%` is out until reset; an unreadable account is not proof of room. For Claude, spend the main account before `-sub` (`anthropic/claude-opus-5-5-sub`), since `-sub` is shared with family and should keep headroom rather than draining to zero. Gemini Task sits outside this spread on its own quota; use it whenever the work fits it (below).
 
 **2. Pick the tier and effort.**
 
-| Tier | When to use | Claude | Google (Neon) |
-|---|---|---|---|
-| **Primary** | Design, architecture, planning, implementation, ownership, independent verification | Opus 5.5 (`high`) | Neon (`medium`) |
-| **Light** | Bounded read-only checks, drafts, trivial subagents | Sonnet 5.5 (`high`) | Neon (`low`) |
+| Tier | When to use | Claude | Google (Neon) | Gemini Task |
+|---|---|---|---|---|
+| **Primary** | Design, architecture, planning, implementation, ownership, independent verification | Opus 5.5 (`high`) | Neon (`medium`) | Carbon |
+| **Light** | Bounded read-only checks, drafts, trivial subagents | Sonnet 5.5 (`high`) | Neon (`low`) | Neon |
 
 - **Opus 5.5 and Neon** are the primary pool for both workers and reviewers. Use the table's effort by default; override it only when the user asks or the task clearly calls for it.
-- **Gemini Task (Carbon)** runs on a separate quota (Google AI Ultra, not Antigravity) that can be spent freely, and it can take most lead work. It is about 1.5–2× slower than a normal lead, so it is the default home for any work where nobody is waiting on the answer right now; keep the primary pool for work someone is waiting on. Use the `gemini_task` tool or `gemini-task` CLI with `model: carbon` (Skill(gemini-task)). (User 정우용, 2026-12-01: "쿼터가 별개여서 그냥 왕창 써도 돼", "급하게 누가 답변 기다리고 이런 거 아니면 다 그걸로 분산해도 될 듯".)
+- **Gemini Task** (`gemini_task` tool or `gemini-task` CLI, Skill(gemini-task)) runs on a separate Google AI Ultra quota that can be spent freely. Task mode always runs at low effort, so it takes no effort setting; Carbon at that level does Primary-tier work. It is about 3–4× slower than a Rubato session and is not one: no role contract, notes, session tools, Telegram sending or approvals. Use it when nobody is waiting on the result and the work fits in a connected folder; otherwise use the Claude or Neon column. (정우용, 2026-12-01)
 - **Codex (Astra 6 / Sol)** is **not** a worker. Astra 6 (`openai-codex/gpt-6-astra`) reviews only when the user asks for it or both primary pools are short.
 - **Fable** requires explicit user approval naming the outcome, model and effort before assignment (an approved intent/roster proposal covers its stated scope and retries on that outcome; a new outcome or higher effort needs fresh approval).
 - **Grok**: only when the user names it.
