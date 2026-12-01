@@ -450,15 +450,18 @@ export const runRetention = Effect.gen(function* () {
  * A pass after activation and the initial window's grace period, then every RETENTION.interval.
  * A fork alone is not enough: compaction holds the one writer connection startup also writes
  * through. Park it at the server's existing activation boundary. Before the file is
- * incremental, the one-time VACUUM runs before the layer is ready, since it holds the connection.
+ * incremental, the one-time mode switch runs before the layer is ready; sparse B-tree
+ * defragmentation (defragmentIfBloated) is parked after startupDelay so upgrading a multi-GB DB
+ * never blocks HTTP startup with an apparent infinite-loading screen.
  */
 export const rubatoStateRetentionLayer = Layer.effectDiscard(Effect.gen(function* () {
   const mode = yield* autoVacuumMode.pipe(Effect.orElseSucceed(() => AUTO_VACUUM_INCREMENTAL));
   if (mode !== AUTO_VACUUM_INCREMENTAL) yield* step("compact", compactOnce, false);
-  else yield* step("defragment", defragmentIfBloated, false);
   yield* step("indexes", ensureLookupIndexes, undefined);
+  const defrag = step("defragment", defragmentIfBloated, false);
   const pass = step("pass", runRetention, undefined);
   yield* forkParked(Effect.sleep(RETENTION.startupDelay).pipe(
+    Effect.andThen(defrag),
     Effect.andThen(pass.pipe(Effect.repeat(Schedule.spaced(RETENTION.interval)))),
   ));
 }));
