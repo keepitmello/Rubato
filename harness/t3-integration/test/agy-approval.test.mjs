@@ -212,3 +212,82 @@ test('runStdioServer warms up on initialize and notifies after tools/list', asyn
   assert.deepEqual(events, ['init', 'listed:2']);
   assert.equal(lines[1].result.tools[0].name, 'bash');
 });
+
+test('runStdioServer executes concurrent tools/call and ping without head-of-line blocking', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const replies = [];
+  let releaseSlow;
+  const slowGate = new Promise((resolve) => { releaseSlow = resolve; });
+  output.on('data', (chunk) => {
+    for (const line of chunk.toString('utf8').split('\n')) {
+      if (line.trim()) replies.push(JSON.parse(line));
+    }
+  });
+  const done = runStdioServer(input, output, {
+    sessionTools: {
+      list: async () => [],
+      call: async (name) => {
+        if (name === 'slow') {
+          await slowGate;
+          return { content: [{ type: 'text', text: 'slow-done' }] };
+        }
+        return { content: [{ type: 'text', text: 'fast-done' }] };
+      },
+    },
+  });
+  const send = (msg) => input.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
+  send({ id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } });
+  send({ id: 2, method: 'tools/call', params: { name: 'slow', arguments: {} } });
+  send({ id: 3, method: 'tools/call', params: { name: 'fast', arguments: {} } });
+  send({ id: 4, method: 'ping' });
+
+  // Wait until fast tool and ping have both answered while slow is still blocked.
+  for (let i = 0; i < 50 && replies.length < 3; i += 1) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(replies.map((r) => r.id).sort((a, b) => a - b), [1, 3, 4]);
+  releaseSlow();
+  input.end();
+  await done;
+  assert.equal(replies.length, 4);
+  assert.equal(replies.find((r) => r.id === 2).result.content[0].text, 'slow-done');
+});
+
+test('the ACP adapter queues concurrent approval forms in FIFO order instead of returning 409', { timeout: 10_000 }, async t => {
+  const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
+  const fixture = `
+    import { createInterface } from 'node:readline';
+    const url = process.env.RUBATO_AGY_APPROVAL_URL;
+    const token = process.env.RUBATO_AGY_APPROVAL_TOKEN;
+    const submit = message => fetch(url, {
+      method: 'POST',
+      headers: { authorization: token },
+      body: JSON.stringify({ message, requestedSchema: { type: 'object', properties: { answer: { type: 'boolean' } } } }),
+    }).then(async r => ({ status: r.status, body: await r.json() }));
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id } = JSON.parse(line);
+      const [first, second] = await Promise.all([submit('First form'), submit('Second form')]);
+      console.log(JSON.stringify({ jsonrpc: '2.0', id, result: { first, second } }));
+      break;
+    }
+  `;
+  const peer = spawn(process.execPath, [bridge, process.execPath, '--input-type=module', '-e', fixture], { stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => peer.kill());
+  const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
+  const send = record => peer.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...record }) + '\n');
+  const next = async () => JSON.parse((await reader.next()).value);
+  send({ id: 1, method: 'session/prompt', params: { sessionId: 'room-queue', prompt: [] } });
+  const req1 = await next();
+  assert.equal(req1.method, 'elicitation/create');
+  send({ id: req1.id, result: { action: 'accept', content: { answer: true } } });
+  const req2 = await next();
+  assert.equal(req2.method, 'elicitation/create');
+  assert.notEqual(req1.params.message, req2.params.message);
+  send({ id: req2.id, result: { action: 'accept', content: { answer: false } } });
+  const final = await next();
+  assert.equal(final.result.first.status, 200);
+  assert.equal(final.result.second.status, 200);
+  assert.deepEqual(
+    [final.result.first.body.content.answer, final.result.second.body.content.answer].sort(),
+    [false, true],
+  );
+});
