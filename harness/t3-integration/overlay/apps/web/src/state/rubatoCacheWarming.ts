@@ -130,13 +130,13 @@ const POLL_MS = 60_000;
  */
 const stores = new Map<
   EnvironmentId,
-  { threads: CacheMap; listeners: Set<() => void>; stop: (() => void) | null }
+  { threads: CacheMap; lastJson: string; listeners: Set<() => void>; stop: (() => void) | null }
 >();
 
 function storeOf(environmentId: EnvironmentId) {
   let store = stores.get(environmentId);
   if (!store) {
-    store = { threads: EMPTY, listeners: new Set(), stop: null };
+    store = { threads: EMPTY, lastJson: "{}", listeners: new Set(), stop: null };
     stores.set(environmentId, store);
   }
   return store;
@@ -157,6 +157,9 @@ export async function refreshCachedThreads(environmentId: EnvironmentId): Promis
       : null;
     threads = payload?.threads ?? EMPTY;
   }
+  const serialized = JSON.stringify(threads);
+  if (serialized === store.lastJson) return;
+  store.lastJson = serialized;
   store.threads = threads;
   for (const listener of store.listeners) listener();
 }

@@ -163,7 +163,10 @@ test('the material CSS steps status pulses and drops redundant web backdrop blur
     css,
     /:is\(\.animate-status-pulse,\s*\.animate-status-ping,\s*\.animate-pulse,\s*\.animate-ping\)\s*\{\s*animation-timing-function:\s*steps\(2,\s*end\);/,
   );
-  assert.match(css, /\.surface-glass[\s\S]*\.dialog-backdrop[\s\S]*backdrop-filter:\s*none;/);
+  assert.match(
+    css,
+    /\.surface-glass[\s\S]*\.dialog-backdrop[\s\S]*\.backdrop-blur-md[\s\S]*\[data-rubato-segno-bubble\][\s\S]*backdrop-filter:\s*none;/,
+  );
 });
 
 test('the setting is a client setting the desktop window is made from', { skip: !process.env.T3_SOURCE }, async () => {
