@@ -6,6 +6,7 @@ import lookAtExtension from "./look-at/index.js";
 import { installImageLimit } from "./host/image-limit.mjs";
 import { installVideoLimit } from "./read-media/index.mjs";
 import { registerResearchTools } from "./research/index.mjs";
+import { registerRubatoGuideTool } from "./guide/index.mjs";
 
 export {
 	imageGenExtension,
@@ -23,6 +24,7 @@ export function registerMediaTools(pi, host = {}) {
 	lookAtExtension(pi, host);
 	imageGenExtension(pi);
 	registerResearchTools(pi);
+	registerRubatoGuideTool(pi);
 	openaiWebSearchExtension(pi);
 	anthropicBashExtension(pi);
 }
