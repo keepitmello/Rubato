@@ -90,9 +90,12 @@ test('the release workflow runs on version tags and by hand, and builds macOS ar
   assert.ok(android, 'an Android job runs mobile/build-android.sh');
   assert.match(JSON.stringify(mac.steps), /--target darwin-arm64/);
   assert.match(JSON.stringify(win.steps), /--target win32-x64/);
-  const publish = Object.values(wf.jobs).find((job) => job.steps.some((step) => /gh release (create|upload)/.test(step.run ?? '')));
-  assert.ok(publish, 'a publish job');
-  assert.deepEqual([...publish.needs].sort(), [macName, winName, android[0]].sort(), 'publish waits for all three builds');
+  const publish = wf.jobs['publish-release'];
+  assert.ok(publish, 'a publish-release job');
+  assert.deepEqual([...publish.needs].sort(), [macName, winName, android[0]].sort(), 'publish-release reconciles all three builds');
+  assert.match(JSON.stringify(mac.steps), /gh release upload/, 'macOS job publishes immediately when ready');
+  assert.match(JSON.stringify(win.steps), /gh release upload/, 'Windows job publishes immediately when ready');
+  assert.match(JSON.stringify(android[1].steps), /gh release upload/, 'Android job publishes immediately when ready');
 });
 
 test('a tag release never publishes an unsigned macOS app (missing signing secrets fail the build)', { skip: !posix && 'bash' }, (t) => {

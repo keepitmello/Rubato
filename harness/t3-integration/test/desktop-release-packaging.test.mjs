@@ -436,4 +436,12 @@ test("desktop-release.yml workflow contract: triggers, parallel jobs, secrets, a
   assert.ok(yml.includes("build-android.sh --apk"));
   assert.ok(yml.includes("Rubato.apk"));
   assert.ok(yml.includes("Rubato.json"));
+
+  // Per-platform immediate publish + npm/Electron caches + skip_windows option
+  assert.match(yml, /\bskip_windows:/);
+  assert.ok(yml.includes("Publish macOS assets to GitHub Release immediately"));
+  assert.ok(yml.includes("Publish Windows assets to GitHub Release immediately"));
+  assert.ok(yml.includes("Publish Android APK to GitHub Release immediately"));
+  assert.ok(yml.includes("~/Library/Caches/electron-builder"));
+  assert.ok(yml.includes("~/AppData/Local/electron-builder/Cache"));
 });
