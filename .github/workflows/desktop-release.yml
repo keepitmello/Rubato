@@ -43,8 +43,47 @@ env:
   COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
 
 jobs:
+  preflight:
+    name: Preflight (overlay & registration check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      t3_pin: ${{ steps.meta.outputs.t3_pin }}
+    steps:
+      - name: Checkout Rubato
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Resolve pinned T3 commit
+        id: meta
+        shell: bash
+        run: |
+          T3_PIN="$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')"
+          echo "t3_pin=${T3_PIN}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify overlay registration and harness tests
+        shell: bash
+        run: |
+          node --test harness/t3-integration/test/apply.test.mjs
+          node --test harness/companion/test/media-retain.test.mjs
+
+      - name: Checkout pinned T3 source and dry-apply Rubato overlay
+        shell: bash
+        run: |
+          T3_DIR="${RUNNER_TEMP}/t3-preflight"
+          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
+          git -C "${T3_DIR}" fetch --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
+          git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
+          node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
+          node harness/t3-integration/apply.mjs --t3 "${T3_DIR}" --verify
+
   build-macos:
     name: Build macOS (arm64)
+    needs: [preflight]
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -70,7 +109,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('harness/t3-integration/upstream.json') }}
+          key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
           restore-keys: |
             ${{ runner.os }}-pnpm-
 
@@ -212,6 +251,7 @@ jobs:
 
   build-windows:
     name: Build Windows (x64)
+    needs: [preflight]
     if: ${{ !inputs.skip_windows }}
     runs-on: windows-latest
     timeout-minutes: 55
@@ -238,7 +278,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('harness/t3-integration/upstream.json') }}
+          key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
           restore-keys: |
             ${{ runner.os }}-pnpm-
 
@@ -367,6 +407,7 @@ jobs:
 
   build-android:
     name: Build Android APK (arm64-v8a)
+    needs: [preflight]
     if: ${{ !inputs.skip_android }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -393,7 +434,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('harness/t3-integration/upstream.json') }}
+          key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
           restore-keys: |
             ${{ runner.os }}-pnpm-
 
@@ -409,8 +450,10 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: android-gradle-${{ hashFiles('harness/t3-integration/upstream.json', 'harness/t3-integration/mobile/build-android.sh') }}
+            ~/.android/build-cache
+          key: android-gradle-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/build-android.sh', 'harness/t3-integration/mobile/deps-lock.json') }}
           restore-keys: |
+            android-gradle-${{ needs.preflight.outputs.t3_pin }}-
             android-gradle-
 
       - name: Install Android SDK components
@@ -502,6 +545,7 @@ jobs:
 
   build-ios:
     name: Build iOS (TestFlight)
+    needs: [preflight]
     if: ${{ !inputs.skip_ios }}
     runs-on: xcode-27
     timeout-minutes: 60
@@ -528,9 +572,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('harness/t3-integration/upstream.json') }}
+          key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
           restore-keys: |
             ${{ runner.os }}-pnpm-
+
+      - name: Cache CocoaPods downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: ios-cocoapods-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+          restore-keys: |
+            ios-cocoapods-${{ needs.preflight.outputs.t3_pin }}-
+            ios-cocoapods-
 
       - name: Check signing secrets and prepare temporary keychain
         shell: bash

@@ -14,35 +14,53 @@ export const mediaRetainEdits = {
       'replace',
     ],
     [
-      '    const canonicalFile = yield* resolveCanonicalFile(input.requestedPath).pipe(\n'
+      '    const canonicalFile = yield* resolveCanonicalFile(requestedPath).pipe(\n'
       + '      Effect.mapError(\n'
       + '        (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),\n'
       + '      ),\n'
       + '    );\n'
-      + '    if (!canonicalFile) {\n'
-      + '      return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });\n'
+      + '    // The workspace caller pins its containment-checked path; never follow a\n'
+      + '    // replacement symlink to a different file during this second resolution.\n'
+      + '    if (\n'
+      + '      !canonicalFile ||\n'
+      + '      (input.expectedCanonicalPath !== undefined && canonicalFile !== input.expectedCanonicalPath)\n'
+      + '    ) {\n'
+      + '      return yield* new AssetWorkspaceAssetNotFoundError({\n'
+      + '        resource: input.resource,\n'
+      + '        checkedPath: input.requestedPath,\n'
+      + '      });\n'
       + '    }\n',
-      '    let canonicalFile = yield* resolveCanonicalFile(input.requestedPath).pipe(\n'
+      '    let canonicalFile = yield* resolveCanonicalFile(requestedPath).pipe(\n'
       + '      Effect.mapError(\n'
       + '        (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),\n'
       + '      ),\n'
       + '    );\n'
       + '    let usedRetainedFallback = false;\n'
-      + '    if (canonicalFile) {\n'
-      + '      retainMediaFile(canonicalFile);\n'
-      + '    } else {\n'
-      + '      const retained = findRetainedMediaFile(input.requestedPath);\n'
-      + '      if (retained) {\n'
-      + '        canonicalFile = yield* resolveCanonicalFile(retained).pipe(\n'
-      + '          Effect.mapError(\n'
-      + '            (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),\n'
-      + '          ),\n'
-      + '        );\n'
-      + '        usedRetainedFallback = canonicalFile !== null;\n'
+      + '    if (input.expectedCanonicalPath === undefined) {\n'
+      + '      if (canonicalFile) {\n'
+      + '        retainMediaFile(canonicalFile);\n'
+      + '      } else {\n'
+      + '        const retained = findRetainedMediaFile(requestedPath);\n'
+      + '        if (retained) {\n'
+      + '          canonicalFile = yield* resolveCanonicalFile(retained).pipe(\n'
+      + '            Effect.mapError(\n'
+      + '              (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),\n'
+      + '            ),\n'
+      + '          );\n'
+      + '          usedRetainedFallback = canonicalFile !== null;\n'
+      + '        }\n'
       + '      }\n'
       + '    }\n'
-      + '    if (!canonicalFile) {\n'
-      + '      return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });\n'
+      + '    // The workspace caller pins its containment-checked path; never follow a\n'
+      + '    // replacement symlink to a different file during this second resolution.\n'
+      + '    if (\n'
+      + '      !canonicalFile ||\n'
+      + '      (input.expectedCanonicalPath !== undefined && canonicalFile !== input.expectedCanonicalPath)\n'
+      + '    ) {\n'
+      + '      return yield* new AssetWorkspaceAssetNotFoundError({\n'
+      + '        resource: input.resource,\n'
+      + '        checkedPath: input.requestedPath,\n'
+      + '      });\n'
       + '    }\n',
       'replace',
     ],
@@ -52,30 +70,20 @@ export const mediaRetainEdits = {
       'replace',
     ],
   ],
-  'apps/server/src/orchestration/Layers/ProviderRuntimeIngestion.ts': [
+  'apps/server/src/orchestration-v2/ProjectionStore.ts': [
     [
-      'import {\n  ApprovalRequestId,\n',
-      'import { retainMarkdownMedia } from "../../assets/RubatoMediaRetain.ts";\nimport {\n  ApprovalRequestId,\n',
+      'import { projectTurnItemForWire } from "./WireProjection.ts";\n',
+      'import { projectTurnItemForWire } from "./WireProjection.ts";\nimport { retainMarkdownMedia } from "../assets/RubatoMediaRetain.ts";\n',
       'replace',
     ],
     [
-      '      const isReasoning = messageStreamRoleOf(input.messageId) === "reasoning";\n'
-      + '      yield* orchestrationEngine.dispatch({\n'
-      + '        type: isReasoning ? "thread.message.reasoning.delta" : "thread.message.assistant.delta",\n',
-      '      const isReasoning = messageStreamRoleOf(input.messageId) === "reasoning";\n'
-      + '      if (!isReasoning) retainMarkdownMedia(bufferedText);\n'
-      + '      yield* orchestrationEngine.dispatch({\n'
-      + '        type: isReasoning ? "thread.message.reasoning.delta" : "thread.message.assistant.delta",\n',
-      'replace',
-    ],
-    [
-      '      if (hasRenderableText) {\n'
-      + '        yield* orchestrationEngine.dispatch({\n'
-      + '          type: isReasoning ? "thread.message.reasoning.delta" : "thread.message.assistant.delta",\n',
-      '      if (hasRenderableText) {\n'
-      + '        if (!isReasoning) retainMarkdownMedia(text);\n'
-      + '        yield* orchestrationEngine.dispatch({\n'
-      + '          type: isReasoning ? "thread.message.reasoning.delta" : "thread.message.assistant.delta",\n',
+      '            case "message.updated": {\n'
+      + '              const payloadJson = yield* encodeMessagePayload(event.payload);\n',
+      '            case "message.updated": {\n'
+      + '              if (event.payload.role === "assistant" && !event.payload.streaming) {\n'
+      + '                retainMarkdownMedia(event.payload.text);\n'
+      + '              }\n'
+      + '              const payloadJson = yield* encodeMessagePayload(event.payload);\n',
       'replace',
     ],
   ],
