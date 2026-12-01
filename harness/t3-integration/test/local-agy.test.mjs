@@ -12,6 +12,7 @@ import {
   localAgyModels,
   localAgySpawn,
   localAgyWithAgentArgs,
+  resolveApprovalBridgeNode,
 } from '../overlay/apps/server/src/provider/RubatoLocalAgy.ts';
 
 test('local agy is opt-in and uses only the native agent selector', () => {
@@ -104,4 +105,19 @@ test('isolated local agy flag, agent args, and user config symlinks work for ext
   assert.equal(readlinkSync(agentsLink), path.join(userHome, '.gemini', 'config', 'agents'));
   assert.equal(lstatSync(mcpLink).isSymbolicLink(), true);
   assert.equal(readlinkSync(mcpLink), path.join(userHome, '.gemini', 'config', 'mcp_config.json'));
+});
+
+test('resolveApprovalBridgeNode finds an executable node in PATH and returns undefined when absent', { skip: process.platform === 'win32' }, (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rb-node-resolve-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const emptyDir = path.join(root, 'empty');
+  const binDir = path.join(root, 'bin');
+  mkdirSync(emptyDir, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+  assert.equal(resolveApprovalBridgeNode(emptyDir), undefined);
+  assert.equal(resolveApprovalBridgeNode(undefined), undefined);
+
+  const fakeNode = path.join(binDir, 'node');
+  writeFileSync(fakeNode, '#!/bin/sh\n', { mode: 0o755 });
+  assert.equal(resolveApprovalBridgeNode(`${emptyDir}:${binDir}`), fakeNode);
 });

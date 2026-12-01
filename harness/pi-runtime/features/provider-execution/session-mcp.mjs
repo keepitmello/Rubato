@@ -56,9 +56,9 @@ export function createSessionMcpTools({ listTools, listDirectTools, executeTool,
     throw new TypeError('Session MCP needs a bound tool inventory and executor');
   }
   const denied = text => ({ isError: true, content: [{ type: 'text', text }] });
+  const isVisibleTool = tool => Boolean(tool && /^[A-Za-z0-9_.-]{1,128}$/.test(tool.name) && tool.parameters?.type === 'object');
   function visibleTools() {
-    return listTools().filter(tool => /^[A-Za-z0-9_.-]{1,128}$/.test(tool.name) &&
-      tool.parameters?.type === 'object')
+    return listTools().filter(isVisibleTool)
       // Discovery/activation must not reorder an otherwise identical model
       // tool prefix. Authority is still re-evaluated on every call.
       .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -75,7 +75,9 @@ export function createSessionMcpTools({ listTools, listDirectTools, executeTool,
       return call(target, targetArgs, options);
     }
     // Check current authority at execution time, not just during discovery.
-    if (!visibleTools().some(tool => tool.name === name)) return denied('Tool not available in this session');
+    if (!/^[A-Za-z0-9_.-]{1,128}$/.test(name) || !listTools().some(tool => tool?.name === name && tool.parameters?.type === 'object')) {
+      return denied('Tool not available in this session');
+    }
     if (!args || typeof args !== 'object' || Array.isArray(args)) return denied('Tool arguments must be an object');
     try {
       const result = await executeTool(name, args, { signal: activeSignal, activateInactiveTool: true });

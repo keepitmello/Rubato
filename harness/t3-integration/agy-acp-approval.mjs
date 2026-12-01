@@ -53,7 +53,7 @@ async function localAgyFast(home) {
 }
 
 export async function runAgyApprovalBridge(command, args, { input = process.stdin, output = process.stdout,
-  env = process.env, nativeOptions = {}, mcpReadyTimeoutMs = 20_000, mcpSettleMs = 200 } = {}) {
+  env = process.env, nativeOptions = {}, mcpReadyTimeoutMs = 20_000, mcpSettleMs = 50 } = {}) {
   const home = env.HOME || homedir();
   const [fast, waitMcp] = await Promise.all([localAgyFast(home), expectsRubatoTools(args, home)]);
   const token = `Bearer ${randomUUID()}${randomUUID()}`;
@@ -236,6 +236,12 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       forwarding = forwarding.then(() => forward(line)).catch(() => {});
     });
     const deliver = async (line) => {
+      // Fast-path streaming notifications (e.g. session/update) when native rewind/fork is not active
+      // and no turn response can match, avoiding per-chunk JSON.parse overhead.
+      if (!native && (turnIds.size === 0 || line.includes('"method":"session/update"'))) {
+        output.write(`${line}\n`);
+        return;
+      }
       let wire;
       try {
         wire = JSON.parse(line);
