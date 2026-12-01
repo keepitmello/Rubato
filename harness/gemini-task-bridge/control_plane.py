@@ -369,7 +369,7 @@ def create_pair_with_ax(
             before = drv.list_conversations(pid)
             if any(item.get("title") == title for item in before["conversations"]):
                 raise tb.BridgeError("gemini_init_failed:title_already_exists")
-        prompt = spec.get("initPrompt") or "Reply only with: READY"
+        prompt = spec.get("initPrompt") or f"Topic: {title}\nReply only with: READY"
         wait_s = float(spec["waitSec"])
         if rid is not None:
             until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=wait_s + 60)

@@ -13,6 +13,11 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
+
+
+def _nfc(s: str) -> str:
+    return unicodedata.normalize("NFC", s or "")
 from typing import Any, Callable
 
 
@@ -798,7 +803,7 @@ class MacOSAXBridge:
         try:
             chat_menu = self._find_element(
                 mb,
-                lambda el, r: r == "AXMenuBarItem" and self._get_str(el, "AXTitle").strip().lower() in ("对话", "chats", "conversations"),
+                lambda el, r: r == "AXMenuBarItem" and self._get_str(el, "AXTitle").strip().lower() in ("对话", "chats", "conversations", "tasks", "채팅", "대화", "작업"),
                 skip_outline=False,
                 max_depth=3,
             )
@@ -1065,6 +1070,24 @@ class MacOSAXBridge:
                         method = "menubar"
 
                 if not method:
+                    # Spark home screen renders recent tasks as AXButtons whose AXDescription starts with "{title}, "
+                    spark_task_btn = self._find_element(
+                        win,
+                        lambda el, r: r == "AXButton" and (
+                            self._get_str(el, "AXDescription").strip() == target
+                            or self._get_str(el, "AXDescription").strip().startswith(target + ", ")
+                        ),
+                        skip_outline=True,
+                        max_depth=12,
+                    )
+                    if spark_task_btn is not None:
+                        try:
+                            if self.perform_action(spark_task_btn, "AXPress") == 0:
+                                method = "spark_recent"
+                        finally:
+                            self.cf.CFRelease(spark_task_btn)
+
+                if not method:
                     if self._search_and_open_conversation(app_el, win, target):
                         method = "search"
             finally:
@@ -1084,20 +1107,30 @@ class MacOSAXBridge:
         return False, "title_verification_failed"
 
     def _find_composer(self, win_el: int) -> int | None:
+        def _is_backup_notice(el: int) -> bool:
+            val = self._get_str(el, "AXValue").lower()
+            return "backed up for this task" in val or "백업" in val
+
         def _is_named(el: int, role: str) -> bool:
-            if role != "AXTextArea":
+            if role != "AXTextArea" or _is_backup_notice(el):
                 return False
             desc = self._get_str(el, "AXDescription").lower()
             return any(tok in desc for tok in (
                 "问问 gemini", "分配任务", "描述任务", "接下来做什么",
-                "ask gemini", "assign a task", "describe a task", "message gemini",
-                "what’s next", "what's next",
+                "ask gemini", "assign a task", "describe a task", "describe your task",
+                "message gemini", "what’s next", "what's next",
+                "작업 설명", "다음 작업", "gemini에게 물어보기",
             ))
 
         ta = self._find_element(win_el, _is_named, skip_outline=True, max_depth=12)
         if ta is not None:
             return ta
-        return self._find_element(win_el, lambda _el, r: r == "AXTextArea", skip_outline=True, max_depth=12)
+        return self._find_element(
+            win_el,
+            lambda el, r: r == "AXTextArea" and not _is_backup_notice(el) and self._get_bool(el, "AXEnabled", True),
+            skip_outline=True,
+            max_depth=12,
+        )
 
     def _is_send_button(self, el: int, role: str) -> bool:
         if role != "AXButton":
@@ -1201,8 +1234,8 @@ class MacOSAXBridge:
                             cur_val = self._get_str(ta2, "AXValue").strip()
                             if cur_val in (
                                 "", "问问 Gemini", "分配任务", "描述任务", "接下来做什么？",
-                                "Ask Gemini", "Assign a task", "Describe a task", "Message Gemini",
-                                "What’s next?", "What's next?",
+                                "Ask Gemini", "Assign a task", "Describe a task", "Describe your task",
+                                "Message Gemini", "What’s next?", "What's next?",
                             ):
                                 return True, "submitted_composer_cleared"
                         finally:
@@ -1407,7 +1440,9 @@ class MacOSAXBridge:
                         pass
             if role in ("AXButton", "AXGroup"):
                 for cand in (self._get_str(el, "AXValue").strip(), title, desc):
-                    if cand in (target_dir, target_name, f"Remove {target_name}", f"移除 {target_name}", f"Connected folder: {target_name}"):
+                    cand_n = _nfc(cand)
+                    td_n, tn_n = _nfc(target_dir), _nfc(target_name)
+                    if cand_n in (td_n, tn_n, f"Remove {tn_n}", f"移除 {tn_n}", f"Connected folder: {tn_n}"):
                         matched = True
                         return True
             return False
@@ -1569,10 +1604,10 @@ class MacOSAXBridge:
                                         break
                                 except OSError:
                                     pass
-                                if cand == target_dir:
+                                if _nfc(cand) == _nfc(target_dir):
                                     matched_item = item
                                     break
-                                if cand == target_name:
+                                if _nfc(cand) == _nfc(target_name):
                                     name_matches.append(item)
                             if matched_item is not None:
                                 break
@@ -1742,7 +1777,7 @@ class MacOSAXBridge:
                 time.sleep(0.35)
                 val_now = self._get_str(f, "AXValue")
                 self.cf.CFRelease(f)
-                if target_name in val_now:
+                if _nfc(target_name) in _nfc(val_now):
                     pasted_ok = True
                     break
             if not pasted_ok:
@@ -1794,8 +1829,8 @@ class MacOSAXBridge:
                 if sheet is not None:
                     try:
                         texts = self._collect_texts(sheet, max_depth=8)
-                        joined = " ".join(texts).translate({0x2066: None, 0x2067: None, 0x2068: None, 0x2069: None})
-                        if target_name in joined or target_dir in joined:
+                        joined = _nfc(" ".join(texts).translate({0x2066: None, 0x2067: None, 0x2068: None, 0x2069: None}))
+                        if _nfc(target_name) in joined or _nfc(target_dir) in joined:
                             allow_btn = self._find_element(
                                 sheet,
                                 lambda el, r: r == "AXButton" and (
@@ -2091,8 +2126,10 @@ class MacOSAXBridge:
                     elif (
                         ident == "copy-button-copy-button"
                         or "code-widget-" in ident
+                        or "-widget-" in ident
                         or (ident.endswith("-copy-button") and ident != "copy-button")
                         or "[[T3_BRIDGE_" in desc
+                        or (len(desc) >= 80 and "\n" in desc)
                     ):
                         extract_text = True
                 elif role in ("AXHeading", "AXStaticText", "AXWebArea"):
