@@ -43,6 +43,7 @@ writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({
   HOME: process.env.HOME,
   SECRET: process.env.ANTHROPIC_API_KEY ?? null,
   MCP_READY_URL: process.env.RUBATO_AGY_MCP_READY_URL ?? null,
+  FILE_TOKEN_STORAGE: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? null,
 }));
 
 if (${JSON.stringify(options.mcpReadyDelayMs ?? null)} !== null && process.env.RUBATO_AGY_MCP_READY_URL) {
@@ -439,6 +440,8 @@ describe("createAgyManagedRunner", () => {
       "--agent",
       "rubato-lead",
     ])
+    // Without file token storage agy signs in from the shared keychain and the profile loses its own.
+    expect(fake.readEnv().FILE_TOKEN_STORAGE).toBe("1")
   })
 
   test("fails closed when T3 settings define Antigravity accounts without a 'main' account", async () => {

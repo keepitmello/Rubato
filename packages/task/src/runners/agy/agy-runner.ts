@@ -10,6 +10,7 @@ import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
 import { RunnerError } from "../in-process"
 import {
   agyModelSlug,
+  agyProfileEnv,
   findLocalAgySync,
   isAgyAgentModel,
   minimalAgyEnv,
@@ -164,7 +165,7 @@ async function readEnabledRubatoToolsMcp(
     const entryArgs = Array.isArray(entry.args) ? entry.args.filter((item): item is string => typeof item === "string") : []
     const entryEnv = entry.env && typeof entry.env === "object" && !Array.isArray(entry.env)
       ? Object.entries(entry.env as Record<string, unknown>)
-          .filter(([, value]): value is string => typeof value === "string")
+          .filter((pair): pair is [string, string] => typeof pair[1] === "string")
           .map(([name, value]) => ({ name, value }))
       : []
     return { name: RUBATO_TOOLS_NAME, command: entry.command, args: entryArgs, env: entryEnv }
@@ -619,7 +620,6 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       }
 
       const home = resolveAgyUserHome(env, platform)
-      const cleanEnv = minimalAgyEnv(env, home)
       let profileArgs: readonly string[]
       try {
         profileArgs = resolveMainAgyProfileArgs(env, home)
@@ -630,6 +630,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
           cause: error,
         })
       }
+      const cleanEnv = agyProfileEnv(minimalAgyEnv(env, home), profileArgs)
       const preferredAgent = options.defaultAgent ?? env.RUBATO_AGY_AGENT?.trim() ?? DEFAULT_AGENT_NAME
       const agentArgs = await resolveAgentArg(binary, preferredAgent, spec.cwd, cleanEnv)
       const rubatoToolsMcp = await readEnabledRubatoToolsMcp(resolveGeminiDirFromArgs(profileArgs, home), preferredAgent)
