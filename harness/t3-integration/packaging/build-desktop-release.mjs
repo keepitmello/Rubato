@@ -153,9 +153,28 @@ export function resolveT3AsarModule(resolvedT3) {
   throw new Error(`Could not resolve @electron/asar from T3 tree at ${resolvedT3}`);
 }
 
-async function installHoistedProdDeps(targetDir, { pnpmBin, cleanEnv }) {
+function extractAllowBuildsBlock(yamlText) {
+  const lines = yamlText.split(/\r?\n/);
+  const out = [];
+  let inBlock = false;
+  for (const line of lines) {
+    if (/^allowBuilds:\s*$/.test(line)) {
+      inBlock = true;
+      out.push(line);
+      continue;
+    }
+    if (inBlock) {
+      if (/^\S/.test(line)) break;
+      out.push(line);
+    }
+  }
+  return out.length > 0 ? `${out.join("\n")}\n` : "";
+}
+
+async function installHoistedProdDeps(targetDir, { pnpmBin, cleanEnv, allowBuildsYaml = "" }) {
   await writeFile(path.join(targetDir, ".npmrc"), "node-linker=hoisted\nshamefully-hoist=true\n", "utf8");
-  await writeFile(path.join(targetDir, "pnpm-workspace.yaml"), "packages: []\n", "utf8");
+  const wsYaml = `packages: []\nstrictDepBuilds: false\n${allowBuildsYaml}`;
+  await writeFile(path.join(targetDir, "pnpm-workspace.yaml"), wsYaml, "utf8");
   runCommand(pnpmBin, ["install", "--prod", "--no-frozen-lockfile", "--prefer-offline"], {
     cwd: targetDir,
     env: cleanEnv,
@@ -172,6 +191,7 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
     ? await readFile(path.join(resolvedT3, "pnpm-workspace.yaml"), "utf8")
     : "";
   const catalog = parsePnpmCatalog(workspaceYaml);
+  const allowBuildsYaml = extractAllowBuildsBlock(workspaceYaml);
 
   const copyDir = async (rel) => {
     const src = path.join(resolvedT3, rel);
@@ -210,7 +230,7 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
     },
   };
   await writeFile(path.join(appRootDir, "package.json"), `${JSON.stringify(rootPkg, null, 2)}\n`, "utf8");
-  await installHoistedProdDeps(appRootDir, { pnpmBin, cleanEnv });
+  await installHoistedProdDeps(appRootDir, { pnpmBin, cleanEnv, allowBuildsYaml });
 
   let serverAsarPath;
   if (platform === "win32") {
@@ -227,7 +247,7 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
       `${JSON.stringify({ name: "rubato-server", version, private: true, type: "module", dependencies: serverDeps }, null, 2)}\n`,
       "utf8",
     );
-    await installHoistedProdDeps(serverStageDir, { pnpmBin, cleanEnv });
+    await installHoistedProdDeps(serverStageDir, { pnpmBin, cleanEnv, allowBuildsYaml });
     serverAsarPath = path.join(path.dirname(appRootDir), "server.asar");
     const { createPackageWithOptions } = resolveT3AsarModule(resolvedT3);
     await createPackageWithOptions(serverStageDir, serverAsarPath, {
