@@ -9,14 +9,30 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { readBrowserAgentSettings } from "./browser-agent-config.mjs";
+import {
+	DEFAULT_BROWSER_TIER,
+	normalizeBrowserTier,
+	readBrowserAgentSettings,
+	resolveEgoModelForTier,
+	resolveEgoThinkingForTier,
+} from "./browser-agent-config.mjs";
 import { notifyBrowserMirror } from "../../../../../t3-integration/src/device-client.mjs";
+import {
+	DEFAULT_COMPUTER_USE_TIER,
+	computerUseSupportedOnPlatform,
+	normalizeComputerUseTier,
+	readComputerUseSettings,
+	resolveComputerUseModelForTier,
+	resolveComputerUseThinkingForTier,
+} from "./computer-use-config.mjs";
 
 export const BROWSER_AGENT = "browser_agent";
+export const COMPUTER_USE = "computer_use";
 export const DEEP_RESEARCH = "deep_research";
 export const GEMINI_TASK = "gemini_task";
 export const GEMINI_TASK_RUNNER = fileURLToPath(new URL("./gemini-task-run.mjs", import.meta.url));
 export const EGO_BROWSER_RUNNER = fileURLToPath(new URL("./ego-browser-run.mjs", import.meta.url));
+export const CUA_WORKER_RUNNER = fileURLToPath(new URL("./cua-worker-run.mjs", import.meta.url));
 // Jobs saved before the rename still finish and report under the current name.
 const RENAMED = { web_agent: BROWSER_AGENT };
 export const RESEARCH_COMPLETION = "rubato:research-completion";
@@ -78,32 +94,63 @@ export async function prepareResearch(name, params, cwd, run) {
 		const prompt = params.prompt.trim();
 		if (!prompt) throw new Error("A browser task is required.");
 		const browserSettings = readBrowserAgentSettings();
+		const tier = normalizeBrowserTier(params.tier, DEFAULT_BROWSER_TIER);
 		if (browserSettings.effectiveBackend === "ego") {
 			const promptFile = join(run, "prompt.md");
 			writeFileSync(promptFile, prompt, { mode: 0o600 });
-			const model = params.model || browserSettings.egoModel;
-			const effort = params.effort || browserSettings.egoThinking;
+			const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
+			const model = explicitModel || resolveEgoModelForTier(browserSettings, tier) || undefined;
+			const effort = resolveEgoThinkingForTier(browserSettings, tier, params.effort);
 			return {
 				command: process.execPath,
 				args: [
 					EGO_BROWSER_RUNNER,
 					"--prompt-file", promptFile,
+					"--tier", tier,
 					...opt("model", model),
 					...opt("effort", effort),
 				],
-				recovery: { backend: "ego", model, effort },
+				recovery: { backend: "ego", tier, model, effort },
 			};
 		}
 		const target = [...opt("account", params.account), ...opt("host", params.host)];
 		if (["openai/gpt-5.6-sol", "cursor/gpt-5.6-sol"].includes(params.model)) {
 			throw new Error("That model is not available on the configured Aside account.");
 		}
+		const asideEffort = params.effort || (tier === "deep" ? "high" : undefined);
 		return {
 			command: "aside",
 			args: ["exec", "--json", "--timeout=45m", ...target,
-				...opt("profile", params.profile), ...opt("effort", params.effort),
+				...opt("profile", params.profile), ...opt("effort", asideEffort),
 				...opt("model", params.model), "--", prompt],
-			recovery: { backend: "aside", target },
+			recovery: { backend: "aside", tier, target },
+		};
+	}
+	if (name === COMPUTER_USE) {
+		if (!computerUseSupportedOnPlatform()) {
+			throw new Error("computer_use is only available on macOS.");
+		}
+		const prompt = (params.prompt ?? "").trim();
+		if (!prompt) throw new Error("A computer-use task is required.");
+		const cuaSettings = readComputerUseSettings();
+		const tier = normalizeComputerUseTier(params.tier, DEFAULT_COMPUTER_USE_TIER);
+		const promptFile = join(run, "prompt.md");
+		writeFileSync(promptFile, prompt, { mode: 0o600 });
+		const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
+		const model = explicitModel || resolveComputerUseModelForTier(cuaSettings, tier) || undefined;
+		const effort = resolveComputerUseThinkingForTier(cuaSettings, tier, params.effort);
+		const session = `cua-${basename(run).replace(/[^\w-]/g, "").slice(0, 12) || randomUUID().slice(0, 8)}`;
+		return {
+			command: process.execPath,
+			args: [
+				CUA_WORKER_RUNNER,
+				"--prompt-file", promptFile,
+				"--session", session,
+				"--tier", tier,
+				...opt("model", model),
+				...opt("effort", effort),
+			],
+			recovery: { backend: "cua", tier, session, model, effort },
 		};
 	}
 	if (name === GEMINI_TASK) {
@@ -217,6 +264,7 @@ function egoBrowserResult(path, acceptAnswer = () => true) {
 		return {
 			ok: true,
 			backend: "ego",
+			tier: result.tier,
 			answer: result.answer,
 			model: result.model,
 			effortSetting: result.effortSetting,
@@ -227,6 +275,33 @@ function egoBrowserResult(path, acceptAnswer = () => true) {
 	return {
 		ok: false,
 		backend: "ego",
+		tier: result?.tier,
+		model: result?.model,
+		effortSetting: result?.effortSetting,
+		error: result?.error,
+	};
+}
+
+function cuaWorkerResult(path, acceptAnswer = () => true) {
+	const result = json(path);
+	if (result?.ok === true && typeof result.answer === "string" && result.answer.trim() && acceptAnswer()) {
+		return {
+			ok: true,
+			backend: "cua",
+			tier: result.tier,
+			session: result.session,
+			answer: result.answer,
+			model: result.model,
+			effortSetting: result.effortSetting,
+			turns: result.turns,
+			usage: result.usage,
+		};
+	}
+	return {
+		ok: false,
+		backend: "cua",
+		tier: result?.tier,
+		session: result?.session,
 		model: result?.model,
 		effortSetting: result?.effortSetting,
 		error: result?.error,
@@ -309,6 +384,34 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				error: result.error ?? ended?.error ?? "Gemini Task did not return a final answer.",
 			};
 		}
+		if (job.name === COMPUTER_USE || job.backend === "cua") {
+			const result = cuaWorkerResult(stdout(job), () => ended?.code === 0 || !ended);
+			if (result.ok) {
+				const response = at(job, "response.md");
+				writeFileSync(response, result.answer, { mode: 0o600 });
+				return {
+					ok: true,
+					backend: "cua",
+					tier: result.tier ?? job.tier,
+					session: result.session ?? job.session,
+					response,
+					model: result.model ?? job.model,
+					effortSetting: result.effortSetting ?? job.effort,
+					turns: result.turns,
+					usage: result.usage,
+				};
+			}
+			return {
+				ok: false,
+				backend: "cua",
+				tier: result.tier ?? job.tier,
+				session: result.session ?? job.session,
+				model: result.model ?? job.model,
+				effortSetting: result.effortSetting ?? job.effort,
+				diagnostic: stderr(job),
+				error: result.error ?? ended?.error ?? "computer_use worker did not return a final answer.",
+			};
+		}
 		if (job.backend === "ego") {
 			const result = egoBrowserResult(stdout(job), () => ended?.code === 0 || !ended);
 			if (result.ok) {
@@ -317,6 +420,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				return {
 					ok: true,
 					backend: "ego",
+					tier: result.tier ?? job.tier,
 					response,
 					model: result.model ?? job.model,
 					effortSetting: result.effortSetting ?? job.effort,
@@ -327,6 +431,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			return {
 				ok: false,
 				backend: "ego",
+				tier: result.tier ?? job.tier,
 				model: result.model ?? job.model,
 				effortSetting: result.effortSetting ?? job.effort,
 				diagnostic: stderr(job),
@@ -479,7 +584,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					jobs.delete(id);
 					// A browser task nobody waits for should not keep running; an Outpost request
 					// may already be sent, so it finishes on its own receipt.
-					if (name === BROWSER_AGENT && job.pid) {
+					if ((name === BROWSER_AGENT || name === COMPUTER_USE) && job.pid) {
 						try { process.kill(process.platform === "win32" ? job.pid : -job.pid); } catch { /* already gone */ }
 					}
 					fail(signal.reason);

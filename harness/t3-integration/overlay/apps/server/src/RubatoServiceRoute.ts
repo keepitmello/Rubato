@@ -216,6 +216,15 @@ export const rubatoBrowserAgentRouteLayer = serviceRouteLayer({
   name: "browser-agent",
 });
 
+// Settings > Models > Computer use: per-tier model and effort config for macOS Cua Driver worker.
+export const rubatoComputerUseRouteLayer = serviceRouteLayer({
+  route: "/rubato/computer-use",
+  file: "computer-use/service.mjs",
+  service: "computerUseService",
+  handler: "handleComputerUseRequest",
+  name: "computer-use",
+});
+
 // Settings > Onboarding ("시작하기"): 5-item checklist status and one-click setup actions.
 export const rubatoOnboardingRouteLayer = serviceRouteLayer({
   route: "/rubato/onboarding",

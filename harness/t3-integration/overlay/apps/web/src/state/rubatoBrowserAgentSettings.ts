@@ -6,7 +6,11 @@ import { postRubato } from "./rubatoHttp";
 const BROWSER_AGENT_ROUTE = "/rubato/browser-agent";
 
 export type BrowserAgentBackend = "aside" | "ego";
-export type BrowserAgentThinking = "minimal" | "low" | "medium" | "high";
+export type BrowserAgentThinking = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type BrowserAgentTier = "fast" | "standard" | "deep" | "visual";
+
+export type BrowserAgentTierModels = Record<BrowserAgentTier, string | null>;
+export type BrowserAgentTierThinking = Record<BrowserAgentTier, BrowserAgentThinking | null>;
 
 export interface BrowserAgentSettingsStatus {
   readonly backend: BrowserAgentBackend;
@@ -16,8 +20,14 @@ export interface BrowserAgentSettingsStatus {
   readonly asideSupported: boolean;
   readonly egoModel: string | null;
   readonly defaultEgoModel: string | null;
+  readonly egoModels: BrowserAgentTierModels;
+  readonly defaultEgoModels: BrowserAgentTierModels;
+  readonly resolvedAutoModels?: BrowserAgentTierModels;
   readonly egoThinking: BrowserAgentThinking;
   readonly defaultEgoThinking: BrowserAgentThinking;
+  readonly egoThinkingByTier: BrowserAgentTierThinking;
+  readonly defaultEgoThinkingByTier: BrowserAgentTierThinking;
+  readonly resolvedAutoThinking?: Record<BrowserAgentTier, BrowserAgentThinking>;
   readonly configPath: string;
   readonly configError: "invalid" | "unreadable" | null;
   readonly platform: string;
@@ -30,7 +40,9 @@ export interface BrowserAgentSettingsStatus {
 export interface BrowserAgentSettingsPatch {
   readonly backend?: BrowserAgentBackend;
   readonly egoModel?: string | null;
+  readonly egoModels?: Partial<BrowserAgentTierModels>;
   readonly egoThinking?: BrowserAgentThinking;
+  readonly egoThinkingByTier?: Partial<BrowserAgentTierThinking>;
 }
 
 function call(environmentId: EnvironmentId | null, action: string, body: Record<string, unknown> = {}) {
