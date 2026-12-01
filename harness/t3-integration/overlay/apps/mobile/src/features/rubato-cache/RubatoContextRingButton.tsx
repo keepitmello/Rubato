@@ -7,10 +7,9 @@ import {
 } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Platform, Pressable } from "react-native";
+import { Pressable } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
-import { Toolbar } from "../../components/ui/Toolbar";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useEnvironmentThread } from "../../state/threads";
 import { rubatoCacheIsCold, type RubatoCacheSnapshot } from "./coldCacheGuard";
@@ -94,8 +93,5 @@ export function RubatoContextRingButton(props: {
     </Pressable>
   );
 
-  if (Platform.OS === "ios") {
-    return <Toolbar.Custom>{button}</Toolbar.Custom>;
-  }
   return button;
 }

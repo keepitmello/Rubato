@@ -129,7 +129,7 @@ export const mobileCompanionEdits = {
   ],
   'apps/mobile/src/features/threads/ThreadHeader.tsx': [
     ['import { useGT, useMessages } from "gt-react-native";\n',
-      'import { useNavigation } from "@react-navigation/native";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { RubatoContextRingButton } from "../rubato-cache/RubatoContextRingButton";\n'],
+      'import { Platform } from "react-native";\nimport { useNavigation } from "@react-navigation/native";\nimport { Toolbar } from "../../components/ui/Toolbar";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { RubatoContextRingButton } from "../rubato-cache/RubatoContextRingButton";\n'],
     ['  readonly hasThreadCwd: boolean;\n',
       '  readonly cwd?: string;\n'],
     ['  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);\n',
@@ -139,7 +139,7 @@ export const mobileCompanionEdits = {
   const activity = useSessionActivity(showActivity ? environmentId : undefined, showActivity ? threadId : undefined);
   const count = activity?.agents?.filter(agentInProgress).length ?? 0;
   const label = phoneLocale().startsWith("ko") ? "활동" : "Activity";
-  const contextRingTrailing = showActivity ? (
+  const contextRingButton = showActivity ? (
     <RubatoContextRingButton
       environmentId={environmentId}
       threadId={threadId}
@@ -148,6 +148,14 @@ export const mobileCompanionEdits = {
       onPress={() => navigation.dispatch(openSessionActivity({ environmentId, threadId, ...(props.cwd ? { cwd: props.cwd } : {}) }))}
     />
   ) : undefined;
+  // iOS NativeHeaderToolbar inspects direct child elementTypeName === "NativeHeaderToolbarCustom".
+  // Android AppBar renders props.trailing directly (where NativeHeaderToolbarCustom returns null).
+  const contextRingTrailing =
+    contextRingButton && Platform.OS === "ios" ? (
+      <Toolbar.Custom>{contextRingButton}</Toolbar.Custom>
+    ) : (
+      contextRingButton
+    );
   // Git remains one tap into the tools menu, without a second always-visible Git button.
   const tools = terminalMenu && gitMenu && showActivity
     ? { ...terminalMenu, items: [...terminalMenu.items, { id: "rubato-git", title: gitMenu.title, items: gitMenu.items }] }
