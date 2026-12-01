@@ -286,6 +286,67 @@ test("verify-desktop-package: validates macOS .app and Windows win-unpacked and 
   }
 });
 
+test("stage & verify: preserves rubato-pi-stage.json sealed files, stages scheduler, and preserves rubato/node_modules", async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "rubato-sealed-test-"));
+  try {
+    const fakeEngine = path.join(scratch, "fake-engine");
+    await makeFakeEngine(fakeEngine);
+    await mkdir(path.join(fakeEngine, "node_modules/@earendil-works/pi-coding-agent/dist/core/extensions"), { recursive: true });
+    await writeFile(path.join(fakeEngine, "node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts"), "export type X = 1;\n");
+    await mkdir(path.join(fakeEngine, "rubato-features/terminal/native/prebuilds/win32-x64"), { recursive: true });
+    await writeFile(path.join(fakeEngine, "rubato-features/terminal/native/prebuilds/win32-x64/senpi_pty.win32-x64.node"), "pty");
+    await writeFile(
+      path.join(fakeEngine, "rubato-pi-stage.json"),
+      JSON.stringify({
+        files: [{ path: "node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts" }],
+        addedFiles: [{ path: "rubato-features/terminal/native/prebuilds/win32-x64/senpi_pty.win32-x64.node" }],
+      }, null, 2),
+    );
+
+    const macApp = path.join(scratch, "Rubato.app");
+    const macRes = path.join(macApp, "Contents/Resources");
+    await mkdir(macRes, { recursive: true });
+    await writeFile(
+      path.join(macApp, "Contents/Info.plist"),
+      `<plist><dict><key>CFBundleIdentifier</key><string>app.rubato.t3</string><key>CFBundleName</key><string>Rubato</string><key>CFBundleShortVersionString</key><string>0.2.0</string></dict></plist>`,
+    );
+    await writeFile(path.join(macRes, "app-update.yml"), "provider: github\nowner: keepitmello\nrepo: Rubato\n");
+    await writeFile(path.join(macRes, "app.asar"), FAKE_BACKEND_ASAR);
+
+    const rubatoDir = path.join(macRes, "rubato");
+    await stageRubatoBundle({
+      outputDir: rubatoDir,
+      target: "darwin-arm64",
+      version: "0.2.0",
+      repoRoot: REPO_ROOT,
+      engineDir: fakeEngine,
+    });
+
+    // Sealed .d.ts & win32 prebuild survived darwin-arm64 staging, scheduler staged, node_modules/jsonc-parser staged
+    assert.ok(await readFile(path.join(rubatoDir, "engine/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts"), "utf8"));
+    assert.ok(await readFile(path.join(rubatoDir, "engine/pi/rubato-features/terminal/native/prebuilds/win32-x64/senpi_pty.win32-x64.node"), "utf8"));
+    assert.ok(await readFile(path.join(rubatoDir, "harness/scheduler/src/service.mjs"), "utf8"));
+    assert.ok(await readFile(path.join(rubatoDir, "node_modules/jsonc-parser/package.json"), "utf8"));
+
+    // electron-builder config explicitly preserves rubato/node_modules via extraResources
+    const ebConfig = createRubatoBuilderConfig({ target: "darwin-arm64", stagedRubatoDir: rubatoDir, repoRoot: REPO_ROOT });
+    assert.ok(ebConfig.extraResources.some((entry) => entry.to === "rubato/node_modules"));
+
+    // Verifier passes when intact, and catches missing sealed file or dropped node_modules/jsonc-parser
+    const pass = await verifyDesktopPackage({ appPath: macApp, target: "darwin-arm64", expectedVersion: "0.2.0" });
+    assert.equal(pass.ok, true, `Expected sealed verify pass, got: ${pass.errors.join("; ")}`);
+
+    await rm(path.join(rubatoDir, "engine/pi/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts"));
+    await rm(path.join(rubatoDir, "node_modules/jsonc-parser"), { recursive: true, force: true });
+    const fail = await verifyDesktopPackage({ appPath: macApp, target: "darwin-arm64", expectedVersion: "0.2.0" });
+    assert.equal(fail.ok, false);
+    assert.ok(fail.errors.some((e) => e.includes("rubato-pi-stage.json")));
+    assert.ok(fail.errors.some((e) => e.includes("jsonc-parser")));
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
 test("build-desktop-release: scrubs empty signing env vars and refuses live ~/.rubato/t3-source", async () => {
   const cleaned = sanitizeBuilderEnv(
     { CSC_LINK: "   ", WIN_CSC_LINK: "cert-win", WIN_CSC_KEY_PASSWORD: "pw", APPLE_API_KEY: "" },

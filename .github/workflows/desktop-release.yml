@@ -87,6 +87,7 @@ jobs:
         run: |
           npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund
           npm ci --prefix harness/pi-runtime --workspaces=false
+          npm ci --prefix harness/companion/call-agent --workspaces=false
 
       - name: Apply Rubato overlay and install T3 dependencies
         shell: bash
@@ -196,6 +197,7 @@ jobs:
         run: |
           npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund
           npm ci --prefix harness/pi-runtime --workspaces=false
+          npm ci --prefix harness/companion/call-agent --workspaces=false
 
       - name: Apply Rubato overlay and install T3 dependencies
         shell: bash
