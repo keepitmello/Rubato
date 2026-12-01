@@ -13,8 +13,6 @@ import { pathToFileURL } from 'node:url';
 import { AGY_NATIVE_DIR_ENV, agyLogDirectory, createAgyNative } from './agy-native.mjs';
 import { validExternalOrigin } from '../pi-server/src/external-follow.mjs';
 
-const AGY_FAST_NAME = 'agy_fast';
-const AGY_FAST_TOOLS = 'batch_search,quick_outline,read_slices';
 const SESSION_OPEN_METHODS = new Set(['session/new', 'session/load', 'session/resume', 'session/fork']);
 const RUBATO_LEAD_AGENT = 'rubato-lead';
 const RUBATO_TOOLS_NAME = 'rubato-tools';
@@ -48,22 +46,10 @@ async function readRubatoToolsMcp(args, home) {
   }
 }
 
-async function localAgyFast(home) {
-  const dir = path.join(home, '.rubato', 'local', 'agy-fast');
-  try {
-    const command = (await readFile(path.join(dir, 'node-path'), 'utf8')).trim();
-    if (!path.isAbsolute(command)) throw new Error('node-path must contain an absolute Node executable path');
-    return { name: AGY_FAST_NAME, command, args: [path.join(dir, 'mcp-server.mjs'), `--tools=${AGY_FAST_TOOLS}`], env: [] };
-  } catch (error) {
-    if (error.code !== 'ENOENT') process.stderr.write(`agy-fast: ${error.message}\n`);
-    return undefined;
-  }
-}
-
 export async function runAgyApprovalBridge(command, args, { input = process.stdin, output = process.stdout,
   env = process.env, nativeOptions = {}, mcpReadyTimeoutMs = 20_000, mcpSettleMs = 300 } = {}) {
   const home = env.HOME || homedir();
-  const [fast, rubatoTools] = await Promise.all([localAgyFast(home), readRubatoToolsMcp(args, home)]);
+  const rubatoTools = await readRubatoToolsMcp(args, home);
   const waitMcp = Boolean(rubatoTools);
   const token = `Bearer ${randomUUID()}${randomUUID()}`;
   const prefix = `rubato-local-${randomUUID()}-`;
@@ -199,13 +185,12 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
         pending.get(wire.id)?.finish(wire.result);
         return;
       }
-      // Strip T3 Code's built-in MCP server (Rubato supplies its own tools), attach local agy-fast,
-      // and pass rubato-tools on session open so agy acp synchronously preloads it before creating the session.
+      // Strip T3 Code's built-in MCP server; Rubato's own servers come from mcp_config.json only.
+      // agy drops session-supplied servers on session/new but attaches them on load (with every tool,
+      // first in the list), so passing them here changed the request's tool prefix and broke the cache.
       if (SESSION_OPEN_METHODS.has(wire.method) && Array.isArray(wire.params?.mcpServers)) {
         const next = wire.params.mcpServers.filter(server => server?.name !== 't3-code');
-        if (fast && !next.some(server => server?.name === fast.name)) next.push(fast);
-        if (rubatoTools && !next.some(server => server?.name === rubatoTools.name)) next.push(rubatoTools);
-        if (next.length !== wire.params.mcpServers.length || next.some((s, i) => s !== wire.params.mcpServers[i])) {
+        if (next.length !== wire.params.mcpServers.length) {
           wire.params.mcpServers = next;
           line = JSON.stringify(wire);
         }

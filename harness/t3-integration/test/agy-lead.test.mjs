@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  AGY_SKILLS, GENERATED_MARK, LEAD_AGENT, LEAD_INSTANCE_ID, LEAD_PIECES, MCP_SERVER_NAME,
+  AGY_FAST_NAME, AGY_SKILLS, GENERATED_MARK, LEAD_AGENT, LEAD_INSTANCE_ID, LEAD_PIECES, MCP_SERVER_NAME,
   agyHome, findAgy, installLeadAgent, installLeadMcp, installLeadSkills, leadInstance, renderLeadAgent, renderLeadSkills,
 } from '../agy-lead.mjs';
 
@@ -276,6 +276,38 @@ test('installLeadMcp preserves other servers, user disabled state, and invalid J
   );
   parsed = JSON.parse(readFileSync(configPath, 'utf8'));
   assert.equal(parsed.mcpServers[MCP_SERVER_NAME].env?.ELECTRON_RUN_AS_NODE, '1');
+});
+
+test('installLeadMcp registers agy_fast in mcp_config.json while installed and removes it after', async (t) => {
+  const home = scratch(t);
+  const configPath = path.join(home, '.gemini', 'config', 'mcp_config.json');
+  const dir = path.join(home, '.rubato', 'local', 'agy-fast');
+  const opts = { serverPath: '/repo/agy-mcp-server.mjs', nodePath: '/usr/bin/node' };
+
+  assert.equal(await installLeadMcp(home, opts), 'written');
+  assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers[AGY_FAST_NAME], undefined);
+
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'node-path'), '/opt/node/bin/node\n');
+  assert.equal(await installLeadMcp(home, opts), 'written');
+  let parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+  assert.deepEqual(parsed.mcpServers[AGY_FAST_NAME], {
+    command: '/opt/node/bin/node',
+    args: [path.join(dir, 'mcp-server.mjs'), '--tools=batch_search,quick_outline,read_slices'],
+    disabled: false,
+  });
+  assert.equal(await installLeadMcp(home, opts), 'unchanged');
+
+  parsed.mcpServers[AGY_FAST_NAME].disabled = true;
+  writeFileSync(configPath, JSON.stringify(parsed, null, 2));
+  await installLeadMcp(home, opts);
+  assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers[AGY_FAST_NAME].disabled, true);
+
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(await installLeadMcp(home, opts), 'written');
+  parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+  assert.equal(parsed.mcpServers[AGY_FAST_NAME], undefined);
+  assert.ok(parsed.mcpServers[MCP_SERVER_NAME]);
 });
 
 test('renderLeadAgent includes the skill catalog with paths and descriptions before voice', async () => {
