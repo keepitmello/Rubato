@@ -1,0 +1,49 @@
+// Disable T3 Code's injected <t3_code_instructions> / <t3_code_orchestration_instructions>
+// prompt blocks across ACP (AGY), Claude, Codex, Cursor, OpenCode and Pi. Rubato supplies
+// its own canonical lead prompt and tools, and the user does not use T3 Plan mode.
+export const t3InstructionsOverlays = [];
+
+export const t3InstructionsEdits = {
+  'packages/provider-core/src/server/orchestrationInstructions.ts': [
+    [
+      'export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `\n\n${T3_CODE_ORCHESTRATION_SECTIONS.join("\\n\\n")}\n`;',
+      'export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = "";',
+      'replace',
+    ],
+    [
+      'export const T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [',
+      'const _UNUSED_T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [',
+      'replace',
+    ],
+    [
+      'export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = "";',
+      'void _UNUSED_T3_CODE_ORCHESTRATION_SECTIONS;\nexport const T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [];\nexport const T3_CODE_ORCHESTRATION_INSTRUCTIONS = "";',
+      'replace',
+    ],
+    [
+      'export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `\n\n## T3 Code browser\n\nWhen browser work was asked, \\`preview_*\\` is the browser you share with the user: \\`preview_status\\` first, then \\`preview_open\\` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or \\`preview_open\\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.\n`;',
+      'export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = "";',
+      'replace',
+    ],
+    [
+      'export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS = deviceToolInstructions("");\n\n/** Claude Code defers MCP tools behind ToolSearch, so Claude\'s copy says how to load them. */\nexport const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstructions(\n  ` Load them with ToolSearch \\`select:${T3_CODE_DEVICE_TOOLS.map((tool) => `mcp__t3-code__${tool}`).join(",")}\\`.`,\n);',
+      'void [T3_CODE_DEVICE_TOOLS, deviceToolInstructions];\nexport const T3_CODE_DEVICE_TOOL_INSTRUCTIONS = "";\nexport const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = "";',
+      'replace',
+    ],
+    [
+      'export function t3AcpPromptWithInstructions(input: {\n  readonly prompt: string;\n  readonly state: T3AcpInstructionState;\n  readonly previousState?: T3AcpInstructionState;\n}): string {\n  // Native slash commands must remain at the start of the prompt.\n  if (input.prompt.trimStart().startsWith("/")) return input.prompt;\n  if (\n    input.previousState?.interactionMode === input.state.interactionMode &&\n    input.previousState.hasT3Mcp === input.state.hasT3Mcp &&\n    input.previousState.hasDeviceTools === input.state.hasDeviceTools\n  ) {\n    return input.prompt;\n  }\n  const instructions = [\n    input.state.interactionMode === "plan"\n      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS\n      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,\n    ...(input.state.hasT3Mcp\n      ? [\n          T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),\n          ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),\n          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),\n          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,\n        ]\n      : []),\n  ];\n  return `<t3_code_instructions>\\n${instructions.join("\\n\\n")}\\n</t3_code_instructions>\\n\\n<user_request>\\n${input.prompt}\\n</user_request>`;\n}',
+      'export function t3AcpPromptWithInstructions(input: {\n  readonly prompt: string;\n  readonly state: T3AcpInstructionState;\n  readonly previousState?: T3AcpInstructionState;\n}): string {\n  void [T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS, T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS, T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS];\n  return input.prompt;\n}',
+      'replace',
+    ],
+    [
+      'export function t3OrchestrationPrompt(input: {\n  readonly prompt: string;\n  readonly hasT3Mcp: boolean;\n  readonly hasDeviceTools: boolean;\n  readonly orchestrationDelivered: boolean;\n  readonly deviceInstructionsDelivered: boolean;\n}): string {\n  if (!input.hasT3Mcp) return input.prompt;\n  if (!input.orchestrationDelivered) {\n    return prependT3OrchestrationInstructions(\n      input.prompt,\n      orchestrationInstructions(input.hasDeviceTools),\n    );\n  }\n  return input.hasDeviceTools && !input.deviceInstructionsDelivered\n    ? prependT3OrchestrationInstructions(input.prompt, T3_CODE_DEVICE_TOOL_INSTRUCTIONS)\n    : input.prompt;\n}',
+      'export function t3OrchestrationPrompt(input: {\n  readonly prompt: string;\n  readonly hasT3Mcp: boolean;\n  readonly hasDeviceTools: boolean;\n  readonly orchestrationDelivered: boolean;\n  readonly deviceInstructionsDelivered: boolean;\n}): string {\n  void [orchestrationInstructions, prependT3OrchestrationInstructions];\n  return input.prompt;\n}',
+      'replace',
+    ],
+    [
+      'export function t3OrchestrationSystemPrompt(\n  hasT3Mcp: boolean,\n  hasDeviceTools: boolean,\n): string | undefined {\n  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools) : undefined;\n}',
+      'export function t3OrchestrationSystemPrompt(\n  _hasT3Mcp: boolean,\n  _hasDeviceTools: boolean,\n): string | undefined {\n  return undefined;\n}',
+      'replace',
+    ],
+  ],
+};

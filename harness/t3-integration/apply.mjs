@@ -77,6 +77,7 @@ import { agyBackgroundEdits, agyBackgroundOverlays } from './agy-background-edit
 import { bundledRuntimeEdits, bundledRuntimeOverlays } from './bundled-runtime-edits.mjs';
 import { desktopReleaseEdits, desktopReleaseOverlays } from './desktop-release-edits.mjs';
 import { providerBadgeEdits, providerBadgeOverlays } from './provider-badge-edits.mjs';
+import { t3InstructionsEdits, t3InstructionsOverlays } from './t3-instructions-edits.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -1175,6 +1176,11 @@ for (const [relative, changes] of Object.entries(desktopReleaseEdits)) {
 // Keep provider account initials badges beside or below the logo instead of overlaying it (provider-badge-edits.mjs).
 overlays.push(...providerBadgeOverlays);
 for (const [relative, changes] of Object.entries(providerBadgeEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// Disable T3 Code's injected <t3_code_instructions> blocks (t3-instructions-edits.mjs).
+overlays.push(...t3InstructionsOverlays);
+for (const [relative, changes] of Object.entries(t3InstructionsEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 /** The full edit and overlay tables, for checks that apply part of them. */
