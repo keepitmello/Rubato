@@ -2,7 +2,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import dictionary from "@t3tools/shared/rubatoI18n.ko.json";
 import { withGitHubPrTerm, type UiDictionary } from "@t3tools/shared/rubatoWording";
-import { sourceText, withRubatoWording, type Catalog } from "./rubatoWording";
+import {
+  brandRubatoCatalog,
+  brandRubatoText,
+  sourceText,
+  withRubatoWording,
+  type Catalog,
+} from "./rubatoWording";
 import english from "./translations/en.json";
 import korean from "./translations/ko.json";
 
@@ -105,5 +111,40 @@ describe("GitHub's term in provider-switched sentences", () => {
     for (const [hash, value] of switches) {
       expect((merged[hash] as string).match(/병합 요청/g)?.length).toBe((value as string).match(/병합 요청/g)?.length);
     }
+  });
+});
+
+describe("Rubato product branding across catalogs", () => {
+  const merged = withRubatoWording(korean as Catalog, english as Catalog, rubato);
+
+  it("replaces T3 Code with Rubato while leaving T3 Connect untouched", () => {
+    expect(brandRubatoText("{host}의 T3 Code가 응답하지 않았습니다")).toBe("{host}의 Rubato가 응답하지 않았습니다");
+    expect(brandRubatoText("T3 Connect 터널과 T3 Code 앱")).toBe("T3 Connect 터널과 Rubato 앱");
+    expect(
+      brandRubatoCatalog({
+        a: "Open T3 Code",
+        b: ["Sent by ", "T3 Code"],
+        c: { nested: "T3 Code Desktop" },
+      }),
+    ).toEqual({
+      a: "Open Rubato",
+      b: ["Sent by ", "Rubato"],
+      c: { nested: "Rubato Desktop" },
+    });
+  });
+
+  it("leaves zero 'T3 Code' strings anywhere in the merged Korean catalog", () => {
+    const leaks: string[] = [];
+    const scan = (value: unknown) => {
+      if (typeof value === "string") {
+        if (value.includes("T3 Code")) leaks.push(value);
+      } else if (Array.isArray(value)) {
+        value.forEach(scan);
+      } else if (value && typeof value === "object") {
+        Object.values(value).forEach(scan);
+      }
+    };
+    Object.values(merged).forEach(scan);
+    expect(leaks).toEqual([]);
   });
 });
