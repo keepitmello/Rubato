@@ -119,6 +119,12 @@ export const settingsLayoutEdits = {
         '    searchTerms: ["browser agent aside ego lite worker model 브라우저 에이전트 에고 어사이드"],',
         '  },',
         '  {',
+        '    id: "rubato-auto-compact",',
+        '    title: "Auto-compact",',
+        '    to: "/settings/threads",',
+        '    searchTerms: ["auto compact context window pre-expiry nudge 오토컴팩트 자동 압축 컨텍스트"],',
+        '  },',
+        '  {',
         '    id: "rubato-title-models",',
         '    title: "Titles and summaries",',
         '    to: "/settings/models",',
@@ -197,11 +203,11 @@ export const settingsLayoutEdits = {
       'replace'],
   ],
   // Wire composite pages into the 7 consolidated route files without splitting upstream panels.
-  'apps/web/src/routes/_chat.settings.chat.tsx': [
-    ['import { ChatSettingsPanel } from "../components/settings/SettingsPanels";\n',
-      'import { RubatoChatAndThreadsPage } from "../components/settings/RubatoCompositeSettingsPages";\n',
+  'apps/web/src/routes/_chat.settings.threads.tsx': [
+    ['import { ThreadsSettingsPanel } from "../components/settings/SettingsPanels";\n',
+      'import { RubatoSessionsAndThreadsPage } from "../components/settings/RubatoCompositeSettingsPages";\n',
       'replace'],
-    ['component: ChatSettingsPanel', 'component: RubatoChatAndThreadsPage', 'replace'],
+    ['component: ThreadsSettingsPanel', 'component: RubatoSessionsAndThreadsPage', 'replace'],
   ],
   'apps/web/src/routes/_chat.settings.browser.tsx': [
     ['import { BrowserSettingsPanel } from "../components/settings/IntegrationsSettings";\n',

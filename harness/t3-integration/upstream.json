@@ -244,11 +244,11 @@
     "apps/web/src/routes/_chat.settings.about.tsx": "defcf45d91037578a578344b56f280331d31a45908329fd70620dc2c3c1dd817",
     "apps/web/src/routes/_chat.settings.appearance.tsx": "a7f63cc46f41ee404a896f9f4c1caf38b305e0080e0c44c3118f348cb9befaa5",
     "apps/web/src/routes/_chat.settings.browser.tsx": "f8f7f9ad9872813766724f43e7842d1f7087d9b4b760893837b5d5600815db35",
-    "apps/web/src/routes/_chat.settings.chat.tsx": "8d9245391b9dbf1b4f7e582f11c4bc72798aa2fab31ae44746590010b63b50e7",
     "apps/web/src/routes/_chat.settings.connections.tsx": "f1d20e43663b460ec8875dff09e3076f713f2b712d667d7ee8c1add62f6d6727",
     "apps/web/src/routes/_chat.settings.maintenance.tsx": "a50b0173d920e7b8da8f56f959dbfaf066e1ac4101abc76ecfdcb37eb146f443",
     "apps/web/src/routes/_chat.settings.providers.tsx": "9f6ad7fed1470f75b7c733e5fab5f2937d895abdf93e2c15b5b5d769bc29609b",
     "apps/web/src/routes/_chat.settings.source-control.tsx": "f17edafa125e9d366f2bf7435b1a4d54629221977469c7942d7825af3770bf2a",
+    "apps/web/src/routes/_chat.settings.threads.tsx": "ddb9cd967b0085c64566f110fc44c8af2defe952029e38bc0de856f3ec646df6",
     "apps/web/src/routes/_chat.settings.tsx": "f0419610fbde966d201ad8b505e0a91be9bf0d64ada3c390a1be63811e230ab1",
     "apps/web/src/routeTree.gen.ts": "b3c27d057db3bb1a6abcfec1bbeedf0db27df98479bd62e59fc119cc3f34b0ae",
     "apps/web/src/session-logic.ts": "6ff81de5a80a5bf63551bec63c37a74588f362b6966db21f0bd6ad0e8c900eb5",
@@ -271,6 +271,7 @@
     "packages/provider-acp/src/server/adapter.ts": "ddf8e1c10a579e5c469f79f07e06ca3bc738657865f9826b105154cdff7cb520",
     "packages/provider-core/src/server/orchestrationInstructions.ts": "b6cc96a00759c7e7e1e72446aa58c424755cf3bbd93f1efe30efdbb4ea70a50a",
     "packages/provider-core/src/server/ProviderAdapter.ts": "b225b3b85516c27913c6a68b49b98c36b36ec5ceb0f4cd152661741a3f498d9e",
+    "packages/provider-core/src/server/runtimeInstructions.ts": "22eb0a5d52573604d68f3d2eadd62e003a20e7c40a245da2c27fd0cb3fb88cbc",
     "packages/provider-pi/src/server.ts": "1ccfe53d07af8f0fcee728d6bc5c7317eb43173b9b2c8d62afb2b18db49922e6",
     "packages/provider-pi/src/server/adapter.test.ts": "1c50c5966881abd7052299d04d8d5d024b10bfacacdef35b6091d806e056ab55",
     "packages/provider-pi/src/server/adapter.ts": "9dcdf691f878280ac5fb3c2ca463048d0cd085802d952a9d9b3cb8d8fa3d6cff",
@@ -286,7 +287,6 @@
     "packages/shared/src/usageLimits.ts": "40b0585b4f1a3f4f12cc08b044d423abf71ab5421d656583b0b98687d6f6a7fc",
     "pnpm-lock.yaml": "2561b3274056e4ac9d96c8ed88b9a8b9a32ed8cacdcf59c2edbb90a0188e335a",
     "third-party-licenses.config.json": "b5902fb11e3891f72712ca0c54b663278b8e518c5a4fb4aad0408d41024e01cf",
-    "tsconfig.base.json": "a3d3a43e170238b3923ef1e134c32f1ad7bc16dfe943b46041b33b9999445500",
-    "packages/provider-core/src/server/runtimeInstructions.ts": "22eb0a5d52573604d68f3d2eadd62e003a20e7c40a245da2c27fd0cb3fb88cbc"
+    "tsconfig.base.json": "a3d3a43e170238b3923ef1e134c32f1ad7bc16dfe943b46041b33b9999445500"
   }
 }

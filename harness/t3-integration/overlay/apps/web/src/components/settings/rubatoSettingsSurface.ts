@@ -56,7 +56,6 @@ const NOTIFICATION_AND_CONFIRMATION_IDS: ReadonlySet<string> = new Set([
 
 /** Absorbed upstream page paths -> the composite tab where their sections live. */
 const RUBATO_PAGE_REDIRECTS: Readonly<Partial<Record<SettingsPath, SettingsPath>>> = {
-  "/settings/threads": "/settings/chat",
   "/settings/diffs": "/settings/source-control",
   "/settings/worktrees": "/settings/source-control",
   "/settings/phone": "/settings/connections",
