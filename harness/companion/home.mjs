@@ -22,7 +22,7 @@
 // This file has no local imports on purpose. The same file is staged into the runtime build
 // (pi-runtime/features/companion-home) so the companion's tools can write these records, where
 // harness/companion is out of reach; anything it imported from beside itself would not follow.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync, renameSync, appendFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync, renameSync, appendFileSync, copyFileSync, unlinkSync, utimesSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
@@ -674,6 +674,111 @@ export function attachableFiles(files) {
     if (!stats.isFile()) throw new Error(`not a file: ${value}`);
     return value;
   });
+}
+
+// ── retained media cache (shared with T3 server RubatoMediaRetain.ts) ────────────────────
+// Copies media files from transient locations (.aside sessions, /tmp) into
+// ~/.rubato/cache/retained-media/<sha256(normalizedPath)><ext> so chat images stay readable
+// after their original directory is cleaned up. Vacuum removes copies older than 7 days.
+export const RETAINED_MEDIA_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const RETAINED_MEDIA_MAX_BYTES = 50 * 1024 * 1024;
+const RETAINED_VACUUM_INTERVAL_MS = 60 * 60 * 1000;
+const RETAINABLE_MEDIA_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.avif',
+  '.mp4', '.mov', '.webm', '.mkv', '.m4v',
+]);
+const MARKDOWN_IMAGE_RE = /!\[[^\]\n]*\]\((?:<(\/[^>\n]+)>|(\/[^\s)"'\n]+)(?:\s+["'][^"'\n]*["'])?)\)/g;
+let lastRetainedVacuumAt = 0;
+
+export function retainedMediaDir(env = process.env) {
+  const root = env?.RUBATO_HOME?.trim() || path.join(homedir(), '.rubato');
+  return path.join(root, 'cache', 'retained-media');
+}
+
+export function retainedMediaPath(sourcePath, dir = retainedMediaDir()) {
+  const normalized = path.resolve(sourcePath);
+  const ext = path.extname(normalized).toLowerCase();
+  const digest = createHash('sha256').update(normalized).digest('hex').slice(0, 32);
+  return path.join(dir, `${digest}${ext}`);
+}
+
+export function vacuumRetainedMedia({ dir = retainedMediaDir(), maxAgeMs = RETAINED_MEDIA_MAX_AGE_MS, now = Date.now(), force = false } = {}) {
+  if (!force && now - lastRetainedVacuumAt < RETAINED_VACUUM_INTERVAL_MS) return 0;
+  lastRetainedVacuumAt = now;
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return 0; }
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const full = path.join(dir, entry.name);
+    try {
+      const info = statSync(full);
+      if (now - info.mtimeMs > maxAgeMs) { unlinkSync(full); removed += 1; }
+    } catch { /* ignore concurrent deletion */ }
+  }
+  return removed;
+}
+
+export function retainMediaFile(sourcePath, { dir, env = process.env, maxAgeMs = RETAINED_MEDIA_MAX_AGE_MS, maxBytes = RETAINED_MEDIA_MAX_BYTES, now = Date.now() } = {}) {
+  if (typeof sourcePath !== 'string') return null;
+  const trimmed = sourcePath.trim();
+  if (!trimmed || !path.isAbsolute(trimmed)) return null;
+  const normalized = path.resolve(trimmed);
+  if (!RETAINABLE_MEDIA_EXTS.has(path.extname(normalized).toLowerCase())) return null;
+  const resolvedDir = path.resolve(dir ?? retainedMediaDir(env));
+  if (normalized.startsWith(`${resolvedDir}${path.sep}`)) return normalized;
+  let srcStat;
+  try { srcStat = statSync(normalized); } catch { return null; }
+  if (!srcStat.isFile() || srcStat.size > maxBytes) return null;
+  const dest = retainedMediaPath(normalized, resolvedDir);
+  try {
+    mkdirSync(resolvedDir, { recursive: true, mode: 0o700 });
+    let needCopy = true;
+    try {
+      const dstStat = statSync(dest);
+      if (dstStat.isFile() && dstStat.size === srcStat.size && dstStat.mtimeMs >= srcStat.mtimeMs) {
+        needCopy = false;
+        const stamp = new Date(now);
+        utimesSync(dest, stamp, stamp);
+      }
+    } catch { /* not cached yet */ }
+    if (needCopy) {
+      const tmp = `${dest}.${process.pid}.${now}.tmp`;
+      copyFileSync(normalized, tmp);
+      const stamp = new Date(now);
+      try { utimesSync(tmp, stamp, stamp); } catch { /* best-effort */ }
+      renameSync(tmp, dest);
+    }
+    vacuumRetainedMedia({ dir: resolvedDir, maxAgeMs, now });
+    return dest;
+  } catch {
+    return null;
+  }
+}
+
+export function retainMarkdownMedia(text, options = {}) {
+  if (typeof text !== 'string' || !text.includes('![')) return [];
+  const seen = new Set();
+  const kept = [];
+  for (const match of text.matchAll(MARKDOWN_IMAGE_RE)) {
+    const raw = (match[1] ?? match[2] ?? '').trim();
+    if (!raw || !path.isAbsolute(raw) || seen.has(raw)) continue;
+    seen.add(raw);
+    const dest = retainMediaFile(raw, options);
+    if (dest) kept.push(dest);
+  }
+  return kept;
+}
+
+export function retainReplyMedia({ text, files, env = process.env, dir, now = Date.now() } = {}) {
+  const opts = { env, ...(dir ? { dir } : {}), now };
+  const kept = [];
+  for (const file of Array.isArray(files) ? files : []) {
+    const dest = retainMediaFile(file, opts);
+    if (dest) kept.push(dest);
+  }
+  kept.push(...retainMarkdownMedia(text, opts));
+  return kept;
 }
 
 /** Records one message `reply` or `say` showed the user, for `sentMessages`. */
