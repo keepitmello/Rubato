@@ -130,7 +130,10 @@ async function forCommand() {
     assert.doesNotMatch(observed.text, /First message|Second message|Rubato conversation history/);
     let wire = (await readFile(protocol, 'utf8')).trim().split('\n').map(JSON.parse);
     assert.equal(new Set(wire.map(row => row.pid)).size, 1, 'normal turns and wakes retain the same process');
-    assert.equal(wire.filter(row => row.method === 'session/new').length, 1);
+    const opened = wire.filter(row => row.method === 'session/new');
+    assert.equal(opened.length, 1);
+    assert.ok(opened[0].params.mcpServers[0].env.some(entry => entry.name === 'ELECTRON_RUN_AS_NODE' && entry.value === '1'),
+      'stdio proxy env sets ELECTRON_RUN_AS_NODE=1 so packaged Electron engines can spawn it as Node');
     assert.equal(wire.filter(row => row.method === 'session/resume').length, 0);
     await client.close(); await engine.close();
     await start();
