@@ -372,3 +372,22 @@ it.live("defragmentIfBloated runs VACUUM once cumulative deletions cross the thr
   }).pipe(Effect.provide(storesOver(SqlitePersistence.layerFromPath(file).pipe(Layer.provide(NodeServices.layer)))),
     Effect.ensuring(Effect.sync(() => rmSync(folder, { recursive: true, force: true }))));
 });
+
+it.effect("rubatoStateRetentionLayer defers defragmentIfBloated until after activation and startupDelay", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* ensureRetentionTables;
+    yield* sql`INSERT INTO rubato_retention_marks (name, value) VALUES ('deleted_since_vacuum', ${String(RETENTION.vacuumDeletedThreshold)})
+      ON CONFLICT (name) DO UPDATE SET value = excluded.value`;
+    const deletedMark = () => sql<{ readonly value: string }>`SELECT value FROM rubato_retention_marks WHERE name = 'deleted_since_vacuum'`
+      .pipe(Effect.map((rows) => rows[0]?.value));
+    const activation = yield* Deferred.make<void>();
+    yield* Layer.build(rubatoStateRetentionLayer).pipe(
+      Effect.provideService(ServerActivation, Deferred.await(activation)),
+    );
+    // Building the layer must not block startup on VACUUM.
+    assert.strictEqual(yield* deletedMark(), String(RETENTION.vacuumDeletedThreshold));
+    yield* Deferred.succeed(activation, undefined);
+    yield* TestClock.adjust(Duration.seconds(1));
+    assert.strictEqual(yield* deletedMark(), String(RETENTION.vacuumDeletedThreshold));
+  }).pipe(Effect.scoped, Effect.provide(layer)));
