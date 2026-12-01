@@ -16,7 +16,7 @@
 import { execFileSync } from "node:child_process";
 import { builtinModules } from "node:module";
 import { existsSync } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -542,7 +542,7 @@ export async function stageRubatoBundle({
   let sourceEngineDir = engineDir ? path.resolve(engineDir) : null;
   try {
     if (!sourceEngineDir) {
-      tempEngineRoot = await mkdtemp(path.join(tmpdir(), "rubato-stage-engine-"));
+      tempEngineRoot = await realpath(await mkdtemp(path.join(tmpdir(), "rubato-stage-engine-")));
       sourceEngineDir = path.join(tempEngineRoot, "engine");
       if (typeof buildEngine === "function") {
         await buildEngine({ outputRoot: sourceEngineDir, repoRoot: resolvedRepo, target: parsedTarget });
