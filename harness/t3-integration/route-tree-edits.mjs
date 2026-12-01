@@ -22,6 +22,7 @@ export const RUBATO_ROUTES = [
   // addresses of the rail's pages (memory-, schedule-, stats-edits.mjs).
   '_chat.settings.companion.tsx',
   '_chat.settings.memory.tsx',
+  '_chat.settings.models.tsx',
   '_chat.settings.onboarding.tsx',
   '_chat.settings.permissions.tsx',
   '_chat.settings.phone.tsx',
@@ -104,7 +105,7 @@ export const ROUTE_TREE_EDITS = [
   ],
   [
     "import { Route as ChatSettingsMaintenanceRouteImport } from './routes/_chat.settings.maintenance'\n",
-    "import { Route as ChatSettingsOnboardingRouteImport } from './routes/_chat.settings.onboarding'\nimport { Route as ChatSettingsMemoryRouteImport } from './routes/_chat.settings.memory'\n"
+    "import { Route as ChatSettingsOnboardingRouteImport } from './routes/_chat.settings.onboarding'\nimport { Route as ChatSettingsModelsRouteImport } from './routes/_chat.settings.models'\nimport { Route as ChatSettingsMemoryRouteImport } from './routes/_chat.settings.memory'\n"
   ],
   [
     "import { Route as ChatSettingsChatRouteImport } from './routes/_chat.settings.chat'\n",
@@ -132,7 +133,7 @@ export const ROUTE_TREE_EDITS = [
   ],
   [
     "const ChatSettingsMaintenanceRoute = ChatSettingsMaintenanceRouteImport.update({\n",
-    "const ChatSettingsOnboardingRoute = ChatSettingsOnboardingRouteImport.update({\n  id: '/onboarding',\n  path: '/onboarding',\n  getParentRoute: () => ChatSettingsRoute,\n} as any)\nconst ChatSettingsMemoryRoute = ChatSettingsMemoryRouteImport.update({\n  id: '/memory',\n  path: '/memory',\n  getParentRoute: () => ChatSettingsRoute,\n} as any)\n"
+    "const ChatSettingsOnboardingRoute = ChatSettingsOnboardingRouteImport.update({\n  id: '/onboarding',\n  path: '/onboarding',\n  getParentRoute: () => ChatSettingsRoute,\n} as any)\nconst ChatSettingsModelsRoute = ChatSettingsModelsRouteImport.update({\n  id: '/models',\n  path: '/models',\n  getParentRoute: () => ChatSettingsRoute,\n} as any)\nconst ChatSettingsMemoryRoute = ChatSettingsMemoryRouteImport.update({\n  id: '/memory',\n  path: '/memory',\n  getParentRoute: () => ChatSettingsRoute,\n} as any)\n"
   ],
   [
     "const ChatSettingsChatRoute = ChatSettingsChatRouteImport.update({\n",
@@ -155,7 +156,7 @@ export const ROUTE_TREE_EDITS = [
   ],
   [
     "  '/settings/companion': typeof ChatSettingsCompanionRoute\n  '/settings/connections': typeof ChatSettingsConnectionsRoute\n  '/settings/devices': typeof ChatSettingsDevicesRoute\n  '/settings/diagnostics': typeof ChatSettingsDiagnosticsRoute\n  '/settings/diffs': typeof ChatSettingsDiffsRoute\n  '/settings/general': typeof ChatSettingsGeneralRoute\n  '/settings/integrations': typeof ChatSettingsIntegrationsRoute\n  '/settings/keybindings': typeof ChatSettingsKeybindingsRoute\n  '/settings/labs': typeof ChatSettingsLabsRoute\n  '/settings/maintenance': typeof ChatSettingsMaintenanceRoute\n",
-    "  '/settings/companion': typeof ChatSettingsCompanionRoute\n  '/settings/connections': typeof ChatSettingsConnectionsRoute\n  '/settings/devices': typeof ChatSettingsDevicesRoute\n  '/settings/diagnostics': typeof ChatSettingsDiagnosticsRoute\n  '/settings/diffs': typeof ChatSettingsDiffsRoute\n  '/settings/general': typeof ChatSettingsGeneralRoute\n  '/settings/integrations': typeof ChatSettingsIntegrationsRoute\n  '/settings/keybindings': typeof ChatSettingsKeybindingsRoute\n  '/settings/labs': typeof ChatSettingsLabsRoute\n  '/settings/maintenance': typeof ChatSettingsMaintenanceRoute\n  '/settings/memory': typeof ChatSettingsMemoryRoute\n  '/settings/onboarding': typeof ChatSettingsOnboardingRoute\n",
+    "  '/settings/companion': typeof ChatSettingsCompanionRoute\n  '/settings/connections': typeof ChatSettingsConnectionsRoute\n  '/settings/devices': typeof ChatSettingsDevicesRoute\n  '/settings/diagnostics': typeof ChatSettingsDiagnosticsRoute\n  '/settings/diffs': typeof ChatSettingsDiffsRoute\n  '/settings/general': typeof ChatSettingsGeneralRoute\n  '/settings/integrations': typeof ChatSettingsIntegrationsRoute\n  '/settings/keybindings': typeof ChatSettingsKeybindingsRoute\n  '/settings/labs': typeof ChatSettingsLabsRoute\n  '/settings/maintenance': typeof ChatSettingsMaintenanceRoute\n  '/settings/memory': typeof ChatSettingsMemoryRoute\n  '/settings/models': typeof ChatSettingsModelsRoute\n  '/settings/onboarding': typeof ChatSettingsOnboardingRoute\n",
     "replace"
   ],
   [
@@ -189,7 +190,7 @@ export const ROUTE_TREE_EDITS = [
   ],
   [
     "  '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute\n  '/settings/projects': typeof ChatSettingsProjectsRoute\n",
-    "  '/settings/memory': typeof ChatSettingsMemoryRoute\n  '/settings/onboarding': typeof ChatSettingsOnboardingRoute\n"
+    "  '/settings/memory': typeof ChatSettingsMemoryRoute\n  '/settings/models': typeof ChatSettingsModelsRoute\n  '/settings/onboarding': typeof ChatSettingsOnboardingRoute\n"
   ],
   [
     "  '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute\n  '/settings/projects': typeof ChatSettingsProjectsRoute\n",
@@ -220,7 +221,7 @@ export const ROUTE_TREE_EDITS = [
   ],
   [
     "  '/_chat/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute\n",
-    "  '/_chat/settings/memory': typeof ChatSettingsMemoryRoute\n  '/_chat/settings/onboarding': typeof ChatSettingsOnboardingRoute\n"
+    "  '/_chat/settings/memory': typeof ChatSettingsMemoryRoute\n  '/_chat/settings/models': typeof ChatSettingsModelsRoute\n  '/_chat/settings/onboarding': typeof ChatSettingsOnboardingRoute\n"
   ],
   [
     "  '/_chat/settings/projects': typeof ChatSettingsProjectsRoute\n",
@@ -251,7 +252,7 @@ export const ROUTE_TREE_EDITS = [
   ],
   [
     "    | '/settings/companion'\n    | '/settings/connections'\n    | '/settings/devices'\n    | '/settings/diagnostics'\n    | '/settings/diffs'\n    | '/settings/general'\n    | '/settings/integrations'\n    | '/settings/keybindings'\n    | '/settings/labs'\n    | '/settings/maintenance'\n",
-    "    | '/settings/companion'\n    | '/settings/connections'\n    | '/settings/devices'\n    | '/settings/diagnostics'\n    | '/settings/diffs'\n    | '/settings/general'\n    | '/settings/integrations'\n    | '/settings/keybindings'\n    | '/settings/labs'\n    | '/settings/maintenance'\n    | '/settings/memory'\n    | '/settings/onboarding'\n",
+    "    | '/settings/companion'\n    | '/settings/connections'\n    | '/settings/devices'\n    | '/settings/diagnostics'\n    | '/settings/diffs'\n    | '/settings/general'\n    | '/settings/integrations'\n    | '/settings/keybindings'\n    | '/settings/labs'\n    | '/settings/maintenance'\n    | '/settings/memory'\n    | '/settings/models'\n    | '/settings/onboarding'\n",
     "replace"
   ],
   [
@@ -285,7 +286,7 @@ export const ROUTE_TREE_EDITS = [
   ],
   [
     "    | '/settings/open-source-licenses'\n    | '/settings/projects'\n",
-    "    | '/settings/memory'\n    | '/settings/onboarding'\n"
+    "    | '/settings/memory'\n    | '/settings/models'\n    | '/settings/onboarding'\n"
   ],
   [
     "    | '/settings/open-source-licenses'\n    | '/settings/projects'\n",
@@ -316,7 +317,7 @@ export const ROUTE_TREE_EDITS = [
   ],
   [
     "    | '/_chat/settings/open-source-licenses'\n",
-    "    | '/_chat/settings/memory'\n    | '/_chat/settings/onboarding'\n"
+    "    | '/_chat/settings/memory'\n    | '/_chat/settings/models'\n    | '/_chat/settings/onboarding'\n"
   ],
   [
     "    | '/_chat/settings/projects'\n",
@@ -360,7 +361,7 @@ export const ROUTE_TREE_EDITS = [
   ],
   [
     "    '/_chat/settings/maintenance': {\n",
-    "    '/_chat/settings/onboarding': {\n      id: '/_chat/settings/onboarding'\n      path: '/onboarding'\n      fullPath: '/settings/onboarding'\n      preLoaderRoute: typeof ChatSettingsOnboardingRouteImport\n      parentRoute: typeof ChatSettingsRoute\n    }\n    '/_chat/settings/memory': {\n      id: '/_chat/settings/memory'\n      path: '/memory'\n      fullPath: '/settings/memory'\n      preLoaderRoute: typeof ChatSettingsMemoryRouteImport\n      parentRoute: typeof ChatSettingsRoute\n    }\n"
+    "    '/_chat/settings/onboarding': {\n      id: '/_chat/settings/onboarding'\n      path: '/onboarding'\n      fullPath: '/settings/onboarding'\n      preLoaderRoute: typeof ChatSettingsOnboardingRouteImport\n      parentRoute: typeof ChatSettingsRoute\n    }\n    '/_chat/settings/models': {\n      id: '/_chat/settings/models'\n      path: '/models'\n      fullPath: '/settings/models'\n      preLoaderRoute: typeof ChatSettingsModelsRouteImport\n      parentRoute: typeof ChatSettingsRoute\n    }\n    '/_chat/settings/memory': {\n      id: '/_chat/settings/memory'\n      path: '/memory'\n      fullPath: '/settings/memory'\n      preLoaderRoute: typeof ChatSettingsMemoryRouteImport\n      parentRoute: typeof ChatSettingsRoute\n    }\n"
   ],
   [
     "    '/_chat/settings/chat': {\n",
@@ -372,7 +373,7 @@ export const ROUTE_TREE_EDITS = [
   ],
   [
     "  ChatSettingsOpenSourceLicensesRoute: typeof ChatSettingsOpenSourceLicensesRoute\n",
-    "  ChatSettingsMemoryRoute: typeof ChatSettingsMemoryRoute\n  ChatSettingsOnboardingRoute: typeof ChatSettingsOnboardingRoute\n"
+    "  ChatSettingsMemoryRoute: typeof ChatSettingsMemoryRoute\n  ChatSettingsModelsRoute: typeof ChatSettingsModelsRoute\n  ChatSettingsOnboardingRoute: typeof ChatSettingsOnboardingRoute\n"
   ],
   [
     "  ChatSettingsProjectsRoute: typeof ChatSettingsProjectsRoute\n",
@@ -392,7 +393,7 @@ export const ROUTE_TREE_EDITS = [
   ],
   [
     "  ChatSettingsOpenSourceLicensesRoute: ChatSettingsOpenSourceLicensesRoute,\n",
-    "  ChatSettingsMemoryRoute: ChatSettingsMemoryRoute,\n  ChatSettingsOnboardingRoute: ChatSettingsOnboardingRoute,\n"
+    "  ChatSettingsMemoryRoute: ChatSettingsMemoryRoute,\n  ChatSettingsModelsRoute: ChatSettingsModelsRoute,\n  ChatSettingsOnboardingRoute: ChatSettingsOnboardingRoute,\n"
   ],
   [
     "  ChatSettingsProjectsRoute: ChatSettingsProjectsRoute,\n",

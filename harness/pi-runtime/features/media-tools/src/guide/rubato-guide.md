@@ -27,9 +27,10 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 ### Work
 - **Companion (Segno)** — `Settings › Companion` (`/settings/companion`)
   - Enable/disable Segno (Chief of Staff companion), custom icon/picture, voice calls, cross-project notifications, and companion model settings.
-- **Providers (Models & Auth)** — `Settings › Providers` (`/settings/providers`)
+- **Providers (Auth & Accounts)** — `Settings › Providers` (`/settings/providers`)
   - OAuth login/logout for Claude, Codex (OpenAI), Gemini (Antigravity/Vertex), xAI, DeepSeek, etc.
-  - Per-model **default reasoning effort** (so you don't have to change effort on every new thread).
+- **Models (Unified Role Models)** — `Settings › Models` (`/settings/models`)
+  - Central hub for all role-based model assignments: default thinking effort, **Browser agent worker (`ego lite`)** model & reasoning effort, **Rubato Guide** model (`~/.rubato/guide.json`), **Titles & summaries** ladder & language, **Memory Dream** ladder, plus quick links to Companions, Default thread model, and Voice transcription.
 - **Chat** — `Settings › Chat` (`/settings/chat`)
   - Composer behavior, send shortcut, auto-scroll, and chat display preferences.
 - **Diffs & Pull requests** — `Settings › Diffs & pull requests` (`/settings/diffs`)
@@ -99,6 +100,7 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 ### Config Files (Never print raw API keys or OAuth tokens)
 - `~/.rubato/rubato.jsonc` — dream models, title models, language, core preferences
 - `~/.rubato/browser-agent.json` — browser backend (`aside` | `ego`), `egoModel`, `egoThinking`
+- `~/.rubato/guide.json` — Rubato Guide model (`{ "model": "provider/model" | null }`, `null` = auto-pick connected fast model)
 - `~/.rubato/voice.json` — voice dictation key, model, languages, Shortcut token
 - `~/.rubato/msearch/.env` — `OPENAI_API_KEY` for memory search embeddings
 - `~/.rubato-pi/agent/auth.json` — provider OAuth credentials (check presence only; never print tokens)

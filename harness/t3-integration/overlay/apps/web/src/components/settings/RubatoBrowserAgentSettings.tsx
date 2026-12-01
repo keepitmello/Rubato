@@ -1,6 +1,7 @@
 // Settings > General > Browser agent: choose between Aside (macOS) and ego (lite)
 // (macOS + Windows), plus the lightweight worker model and reasoning effort for ego (lite).
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -39,7 +40,12 @@ function ModelIcon({ slug }: { slug: string }) {
   return Icon ? <Icon className="size-4 shrink-0" aria-hidden /> : null;
 }
 
-export function RubatoBrowserAgentSettingsSection() {
+export function RubatoBrowserAgentSettingsSection({
+  showModelControls = true,
+}: {
+  readonly showModelControls?: boolean;
+} = {}) {
+  const navigate = useNavigate();
   const environmentId = useReadyEnvironmentId();
   const providers = useAtomValue(primaryServerProvidersAtom);
   const catalogue = useMemo(
@@ -163,7 +169,19 @@ export function RubatoBrowserAgentSettingsSection() {
         }
       />
 
-      {activeBackend === "ego" ? (
+      {activeBackend === "ego" && !showModelControls ? (
+        <SettingsRow
+          title="Worker model & reasoning effort"
+          description={`Currently ${activeModelName} (${status.egoThinking}). Managed in Settings › Models.`}
+          control={
+            <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>
+              Open Models
+            </Button>
+          }
+        />
+      ) : null}
+
+      {activeBackend === "ego" && showModelControls ? (
         <>
           <SettingsRow
             title="Worker model"

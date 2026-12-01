@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parsePiJsonOutput, resolvePiCliPath } from "../research/ego-browser-run.mjs";
+import { readGuideSettings } from "./guide-config.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const GUIDE_DOC_PATH = join(HERE, "rubato-guide.md");
@@ -105,7 +106,7 @@ export function runRubatoGuide(question, {
 			return;
 		}
 
-		const chosenModel = model || resolveDefaultGuideModel(env);
+		const chosenModel = model || readGuideSettings({ env }).model || resolveDefaultGuideModel(env);
 		const home = env.HOME ?? env.USERPROFILE ?? homedir();
 		const workerEnv = { ...env };
 		if (!workerEnv.PI_CODING_AGENT_DIR) {
