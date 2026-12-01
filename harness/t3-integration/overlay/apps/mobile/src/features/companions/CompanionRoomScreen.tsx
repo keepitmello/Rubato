@@ -98,6 +98,8 @@ import {
   HEADER_NAME_HEIGHT,
   ROOM_SIDE,
 } from "./roomLayout";
+import { roomSpans, type RoomSpanPlace, type RoomSpanSummary } from "./roomInner";
+import { RoomInnerSheet, RoomSpanLine, useRoomSpanSummaries } from "./RoomInnerSheet";
 import { useRoomLiveWork } from "./roomLive";
 import { useRoomMedia, type RoomMedia } from "./roomMedia";
 import { companionTyping, roomItems, roomLaunchAfter, separatorParts, turnStartedAt, typedSoFar, type RoomItem, type RoomMessageInput } from "./roomModel";
@@ -263,10 +265,20 @@ const RoomRow = memo(function RoomRow(props: {
   readonly reveal: SharedValue<number>;
   readonly busyProposal: string | null;
   readonly onProposal: (proposal: Proposal, action: "apply" | "more" | "decline" | "again") => void;
+  readonly spanPlace?: RoomSpanPlace | undefined;
+  readonly spanSummary?: RoomSpanSummary | null | undefined;
+  readonly onOpenSpan: (place: RoomSpanPlace, summary: RoomSpanSummary | null) => void;
 }) {
   const { item } = props;
   const slide = useRevealStyle(props.reveal);
-  if (item.kind === "separator") return <TimeLine at={item.at} />;
+  const spanLine = props.spanPlace ? (
+    <RoomSpanLine place={props.spanPlace} summary={props.spanSummary} onOpen={props.onOpenSpan} />
+  ) : null;
+  if (item.kind === "separator")
+    return <>
+      {spanLine}
+      <TimeLine at={item.at} />
+    </>;
   if (item.kind === "launch")
     return (
       <Animated.View style={[{ marginTop: GAP_BEFORE_GROUP }, slide]}>
@@ -301,6 +313,7 @@ const RoomRow = memo(function RoomRow(props: {
   const mine = item.side === "me";
   return (
     <Animated.View style={[{ marginTop: item.groupStart ? GAP_BEFORE_GROUP : GAP_IN_GROUP }, slide]}>
+      {spanLine}
       {/* The person's own sent words: a long press offers to edit (rewinding to here) or copy them. */}
       {mine && item.pending === null ? (
         // The menu hugs the bubble, so iOS lifts just the bubble.
@@ -792,6 +805,42 @@ function RoomBody(props: {
   // the person spoke, while the person's turn runs.
   const turnStart = turnStartedAt(items);
   const liveWork = useRoomLiveWork(props.environmentId, props.companionId, visible && personTurn, turnStart);
+  const partial = after !== undefined || history.hasMoreHistory;
+  const spans = useMemo(() => roomSpans(items, { writing: composer.activeThreadBusy, partial }), [items, composer.activeThreadBusy, partial]);
+  const spanSummaries = useRoomSpanSummaries({
+    environmentId: props.environmentId,
+    companionId: props.companionId,
+    boundaries: spans.boundaries,
+    after: spans.after,
+    working: composer.activeThreadBusy,
+    active: visible,
+  });
+  const spanForRow = useMemo(() => {
+    const map = new Map<string, RoomSpanPlace>();
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index]!;
+      if (item.kind === "separator") {
+        const next = items[index + 1];
+        if (next?.kind === "bubble" && next.side === "me" && next.part === 0) {
+          const place = spans.before.get(next.id);
+          if (place) map.set(item.id, place);
+        }
+      } else if (item.kind === "bubble" && item.part === 0) {
+        const prev = items[index - 1];
+        if (item.side === "companion" || prev?.kind !== "separator") {
+          const place = spans.before.get(item.id);
+          if (place) map.set(item.id, place);
+        }
+      }
+    }
+    return map;
+  }, [items, spans]);
+  const [selectedSpan, setSelectedSpan] = useState<{ readonly place: RoomSpanPlace; readonly summary: RoomSpanSummary | null } | null>(null);
+  const openSpan = useCallback((place: RoomSpanPlace, summary: RoomSpanSummary | null) => {
+    Keyboard.dismiss();
+    setSelectedSpan({ place, summary });
+  }, []);
+  const closeSpan = useCallback(() => setSelectedSpan(null), []);
   // What the room showed when it opened stays put; what arrives after moves in. A bubble the list
   // recycles back into view later does not move in again.
   const seen = useRef<Set<string> | null>(null);
@@ -815,7 +864,10 @@ function RoomBody(props: {
     const at = items.findIndex((item) => item.id === editedId);
     return at < 0 ? EMPTY_ID_SET : new Set(items.slice(at).map((item) => item.id));
   }, [items, editedId]);
-  const listExtraData = useMemo(() => ({ dropped, busyProposal }), [dropped, busyProposal]);
+  const listExtraData = useMemo(
+    () => ({ dropped, busyProposal, spanSummaries, spanForRow }),
+    [dropped, busyProposal, spanSummaries, spanForRow],
+  );
   const theme = useUniwindTheme();
   const accent = theme["--color-primary"];
   const colors = useMemo<BubbleColors>(
@@ -865,24 +917,30 @@ function RoomBody(props: {
     [composerHeight, headerHeight],
   );
   const renderRoomItem = useCallback(
-    ({ item }: { readonly item: RoomItem }) => (
-      <RoomRow
-        item={item}
-        companion={props.companion}
-        title={title}
-        environmentId={props.environmentId}
-        body={body}
-        colors={colors}
-        media={media}
-        fresh={seen.current !== null && !seen.current.has(item.id)}
-        threadKey={threadKey}
-        dropped={dropped.has(item.id)}
-        reveal={reveal}
-        busyProposal={busyProposal}
-        onProposal={onProposal}
-      />
-    ),
-    [body, busyProposal, colors, dropped, media, onProposal, props.companion, props.environmentId, reveal, threadKey, title],
+    ({ item }: { readonly item: RoomItem }) => {
+      const spanPlace = spanForRow.get(item.id);
+      return (
+        <RoomRow
+          item={item}
+          companion={props.companion}
+          title={title}
+          environmentId={props.environmentId}
+          body={body}
+          colors={colors}
+          media={media}
+          fresh={seen.current !== null && !seen.current.has(item.id)}
+          threadKey={threadKey}
+          dropped={dropped.has(item.id)}
+          reveal={reveal}
+          busyProposal={busyProposal}
+          onProposal={onProposal}
+          spanPlace={spanPlace}
+          spanSummary={spanPlace ? spanSummaries[spanPlace.index] : undefined}
+          onOpenSpan={openSpan}
+        />
+      );
+    },
+    [body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
   );
   return (
     <>
@@ -904,6 +962,7 @@ function RoomBody(props: {
             ListHeaderComponent={
               <View style={{ paddingBottom: composerHeight + 8 }}>
                 {writing ? <CompanionTypingBubble work={liveWork} startedAt={turnStart} bubbleColor={colors.received} dotColor={theme["--color-foreground-muted"]} penColor={theme["--color-foreground"]} /> : null}
+                <RoomSpanLine place={spans.tail} summary={spanSummaries[spans.tail.index]} onOpen={openSpan} />
               </View>
             }
             ListFooterComponent={
@@ -974,6 +1033,12 @@ function RoomBody(props: {
         placeholder={placeholder}
       />
       {modals}
+      <RoomInnerSheet
+        environmentId={props.environmentId}
+        companionId={props.companionId}
+        selected={selectedSpan}
+        onClose={closeSpan}
+      />
     </>
   );
 }
