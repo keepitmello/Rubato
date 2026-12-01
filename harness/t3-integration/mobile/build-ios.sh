@@ -133,6 +133,7 @@ corepack pnpm exec expo prebuild --clean --platform ios --no-install >/dev/null
 # On local Macs with little disk, keep CocoaPods' download cache inside this run's temp folder
 # and remove it right after pod install. In CI (when CP_CACHE_DIR is explicitly provided, e.g.
 # ~/Library/Caches/CocoaPods), reuse and preserve the cached directory across runs.
+t_pod_start="$(date +%s)"
 if [ -n "${CP_CACHE_DIR:-}" ]; then
   mkdir -p "$CP_CACHE_DIR"
   (cd ios && CP_CACHE_DIR="$CP_CACHE_DIR" pod install)
@@ -140,17 +141,47 @@ else
   (cd ios && CP_CACHE_DIR="$work/cocoapods-cache" pod install)
   rm -rf "$work/cocoapods-cache"
 fi
+printf '[build-ios] pod install finished in %ss\n' "$(( $(date +%s) - t_pod_start ))" >&2
+
+# Xcode 26+ LLVM CAS compilation caching (opt-in via RUBATO_XCODE_CACHE=1 or RUBATO_XCODE_CAS_PATH).
+xcode_cache_args=()
+if [ "${RUBATO_XCODE_CACHE:-}" = 1 ] || [ -n "${RUBATO_XCODE_CAS_PATH:-}" ]; then
+  xcode_cache_args+=(
+    COMPILATION_CACHE_ENABLE_CACHING=YES
+    COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+  )
+  if [ -n "${RUBATO_XCODE_CAS_PATH:-}" ]; then
+    cas_dir="${RUBATO_XCODE_CAS_PATH/#\~/$HOME}"
+    mkdir -p "$cas_dir"
+    xcode_cache_args+=(COMPILATION_CACHE_CAS_PATH="$cas_dir")
+  fi
+fi
+
+print_xcode_cache_stats() {
+  local logfile="$1"
+  [ -f "$logfile" ] || return 0
+  if [ "${#xcode_cache_args[@]}" -gt 0 ]; then
+    local hits misses
+    hits="$(grep -c 'Cache hit' "$logfile" 2>/dev/null || true)"
+    misses="$(grep -c 'Cache miss' "$logfile" 2>/dev/null || true)"
+    printf '[build-ios] Xcode compilation cache: %s hits, %s misses\n' "${hits:-0}" "${misses:-0}" >&2
+  fi
+}
 
 build_number="$(date -u +%Y%m%d%H%M)"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" ios/Rubato/Info.plist
 mkdir -p "$out"
 
 if [ "$MODE" = --simulator ]; then
+  t_sim_start="$(date +%s)"
   xcodebuild -workspace ios/Rubato.xcworkspace -scheme Rubato -configuration Release \
     -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$out/sim" ARCHS=arm64 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
+    ${xcode_cache_args[@]+"${xcode_cache_args[@]}"} \
     DEVELOPMENT_TEAM="$TEAM_ID" build > "$out/sim.log" 2>&1 \
-    || { grep -E ' error: |^error:|BUILD FAILED' "$out/sim.log" | tail -20; exit 1; }
+    || { print_xcode_cache_stats "$out/sim.log"; grep -E ' error: |^error:|BUILD FAILED' "$out/sim.log" | tail -20; exit 1; }
+  printf '[build-ios] simulator xcodebuild finished in %ss\n' "$(( $(date +%s) - t_sim_start ))" >&2
+  print_xcode_cache_stats "$out/sim.log"
   # T3's vendored GhosttyKit carries no x86_64 simulator slice, hence ARCHS=arm64. The ad-hoc
   # signature keeps the entitlements: without its keychain group, saved Macs cannot be read.
   # The app moves out of the derived data, which cleanup removes.
@@ -173,15 +204,21 @@ if [ "$free_kb" -lt $((8 * 1024 * 1024)) ]; then
 fi
 asc_auth
 archive="$out/Rubato-$build_number.xcarchive"
+t_archive_start="$(date +%s)"
 xcodebuild -workspace ios/Rubato.xcworkspace -scheme Rubato -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$out/device" \
+  ${xcode_cache_args[@]+"${xcode_cache_args[@]}"} \
   DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION="$build_number" \
   MARKETING_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ios/Rubato/Info.plist)" \
   "${auth[@]}" archive > "$out/archive.log" 2>&1 \
-  || { grep -E ' error: |^error:|ARCHIVE FAILED' "$out/archive.log" | tail -30; printf '--- archive.log tail ---\n' >&2; tail -n 50 "$out/archive.log" >&2; exit 1; }
+  || { print_xcode_cache_stats "$out/archive.log"; grep -E ' error: |^error:|ARCHIVE FAILED' "$out/archive.log" | tail -30; printf '--- archive.log tail ---\n' >&2; tail -n 50 "$out/archive.log" >&2; exit 1; }
+printf '[build-ios] xcodebuild archive finished in %ss\n' "$(( $(date +%s) - t_archive_start ))" >&2
+print_xcode_cache_stats "$out/archive.log"
 # Keep the archive (symbols for crash reports) of the last two builds only; cleanup removes
 # the intermediates.
 ls -1dt "$out"/Rubato-*.xcarchive | tail -n +3 | while read -r old; do rm -rf "$old"; done
 printf 'archive: %s\n' "$archive"
 [ "$MODE" = --archive ] && exit 0
+t_upload_start="$(date +%s)"
 upload "$archive"
+printf '[build-ios] TestFlight export & upload finished in %ss\n' "$(( $(date +%s) - t_upload_start ))" >&2

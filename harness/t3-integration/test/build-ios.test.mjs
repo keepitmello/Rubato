@@ -12,7 +12,7 @@ const pin = JSON.parse(readFileSync(fileURLToPath(new URL('../upstream.json', im
 // Runs build-ios.sh against a fake T3 tree with stub tools on PATH. The stub xcodebuild writes a
 // Rubato.app into the derived data or an archive, records each call in xcodebuild.calls, and fails
 // when STUB_XCODEBUILD_FAIL=1.
-function run(t, { fail = false, args = ['--simulator'] } = {}) {
+function run(t, { fail = false, args = ['--simulator'], extraEnv } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'rb-build-ios-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home');
@@ -73,6 +73,7 @@ fi`);
       RUBATO_MOBILE_WORKTREE: '1',
       STUB_XCODEBUILD_FAIL: fail ? '1' : '',
       ASC_KEY_ID: 'KEY', ASC_ISSUER_ID: 'ISSUER', ASC_KEY_PATH: path.join(root, 'key.p8'),
+      ...(extraEnv ?? {}),
     },
   });
   const callsFile = path.join(root, 'xcodebuild.calls');
@@ -128,6 +129,20 @@ test('--upload without an archive is a usage error', (t) => {
   const { result, calls } = run(t, { args: ['--upload'] });
   assert.equal(result.status, 2);
   assert.equal(calls.length, 0);
+});
+
+test('RUBATO_XCODE_CAS_PATH enables Xcode compilation caching outside DerivedData', { skip: process.platform !== 'darwin' }, (t) => {
+  const casDir = path.join(tmpdir(), `rb-xcode-cas-${Date.now()}`);
+  t.after(() => rmSync(casDir, { recursive: true, force: true }));
+  const { result, calls } = run(t, {
+    args: ['--archive'],
+    extraEnv: { RUBATO_XCODE_CACHE: '1', RUBATO_XCODE_CAS_PATH: casDir },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(calls[0], /COMPILATION_CACHE_ENABLE_CACHING=YES/);
+  assert.match(calls[0], /COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES/);
+  assert.ok(calls[0].includes(`COMPILATION_CACHE_CAS_PATH=${casDir}`));
+  assert.ok(existsSync(casDir), 'CAS cache directory was created');
 });
 
 // The script is documented and called as ./build-ios.sh, not through bash.
