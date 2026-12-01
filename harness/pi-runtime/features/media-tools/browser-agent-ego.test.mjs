@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+	BrowserAgentSettingsError,
+	DEFAULT_EGO_MODEL,
+	DEFAULT_EGO_THINKING,
+	readBrowserAgentSettings,
+	writeBrowserAgentSettings,
+} from "./src/research/browser-agent-config.mjs";
+import {
+	normalizeThinkingLevel,
+	parsePiJsonOutput,
+	resolvePiCliPath,
+} from "./src/research/ego-browser-run.mjs";
+import { registerResearchTools } from "./src/research/index.mjs";
+import { BROWSER_AGENT, EGO_BROWSER_RUNNER, researchJobs } from "./src/research/jobs.mjs";
+
+function makeTmpDir(t) {
+	const dir = mkdtempSync(join(tmpdir(), "rubato-ego-test-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	return dir;
+}
+
+test("browser-agent config defaults to aside on macOS and ego on Windows", (t) => {
+	const dir = makeTmpDir(t);
+	const configPath = join(dir, "browser-agent.json");
+
+	const mac = readBrowserAgentSettings({ configPath, platform: "darwin" });
+	assert.equal(mac.effectiveBackend, "aside");
+	assert.equal(mac.asideSupported, true);
+	assert.equal(mac.egoModel, DEFAULT_EGO_MODEL);
+	assert.equal(mac.egoThinking, DEFAULT_EGO_THINKING);
+
+	const win = readBrowserAgentSettings({ configPath, platform: "win32" });
+	assert.equal(win.effectiveBackend, "ego");
+	assert.equal(win.asideSupported, false);
+});
+
+test("browser-agent config rejects aside on Windows and overrides saved aside to ego on Windows", (t) => {
+	const dir = makeTmpDir(t);
+	const configPath = join(dir, "browser-agent.json");
+
+	assert.throws(
+		() => writeBrowserAgentSettings({ backend: "aside" }, { configPath, platform: "win32" }),
+		(err) => err instanceof BrowserAgentSettingsError && err.code === "aside-unsupported",
+	);
+
+	writeBrowserAgentSettings({ backend: "aside", egoModel: "anthropic/claude-haiku-5-5", egoThinking: "medium" }, { configPath, platform: "darwin" });
+	const winRead = readBrowserAgentSettings({ configPath, platform: "win32" });
+	assert.equal(winRead.effectiveBackend, "ego");
+	assert.equal(winRead.egoModel, "anthropic/claude-haiku-5-5");
+	assert.equal(winRead.egoThinking, "medium");
+});
+
+test("ego-browser-run helpers normalize effort and parse pi JSON stream", () => {
+	assert.equal(normalizeThinkingLevel("ultrabrowse"), "high");
+	assert.equal(normalizeThinkingLevel("fast"), "low");
+	assert.equal(normalizeThinkingLevel("standard"), "medium");
+	assert.equal(normalizeThinkingLevel("unknown", "low"), "low");
+	assert.ok(resolvePiCliPath(), "resolvePiCliPath should locate pi-coding-agent CLI");
+
+	const sample = [
+		JSON.stringify({ type: "turn_end", message: { usage: { input: 1000, output: 200, cacheRead: 500 } } }),
+		JSON.stringify({ type: "turn_end", message: { usage: { input: 500, output: 150, cacheRead: 1200 } } }),
+		JSON.stringify({
+			type: "agent_end",
+			messages: [
+				{ role: "user", content: [{ type: "text", text: "hi" }] },
+				{ role: "assistant", content: [{ type: "text", text: "Final extracted answer" }] },
+			],
+		}),
+	].join("\n");
+
+	const parsed = parsePiJsonOutput(sample);
+	assert.equal(parsed.answer, "Final extracted answer");
+	assert.equal(parsed.turns, 2);
+	assert.deepEqual(parsed.usage, { input: 1500, output: 350, cacheRead: 1700 });
+});
+
+test("browser_agent delegates to ego-browser-run when configured backend is ego", async (t) => {
+	const dir = makeTmpDir(t);
+	const configPath = join(dir, "browser-agent.json");
+	writeBrowserAgentSettings(
+		{ backend: "ego", egoModel: "xai/grok-4.7", egoThinking: "low" },
+		{ configPath, platform: "darwin" },
+	);
+	const prevEnv = process.env.RUBATO_BROWSER_AGENT_CONFIG;
+	process.env.RUBATO_BROWSER_AGENT_CONFIG = configPath;
+	t.after(() => {
+		if (prevEnv === undefined) delete process.env.RUBATO_BROWSER_AGENT_CONFIG;
+		else process.env.RUBATO_BROWSER_AGENT_CONFIG = prevEnv;
+	});
+
+	const calls = [];
+	const tools = new Map();
+	const jobs = researchJobs({
+		inlineRoot: () => join(dir, "inline"),
+		start(command, args, cwd, stdout, stderr, done) {
+			calls.push({ command, args, cwd, stdout, stderr, done });
+			return 4242;
+		},
+		isAlive: () => false,
+		interval: 10,
+	});
+	t.after(() => jobs.close());
+	registerResearchTools({ on() {}, registerTool: (v) => tools.set(v.name, v), sendMessage() {} }, jobs);
+
+	const pending = tools.get(BROWSER_AGENT).execute(
+		"call-ego-1",
+		{ prompt: "Check example.com title" },
+		undefined,
+		undefined,
+		{ cwd: dir, sessionManager: { getSessionFile: () => undefined } },
+	);
+	while (calls.length === 0) await new Promise((r) => setTimeout(r, 10));
+
+	assert.equal(calls[0].command, process.execPath);
+	assert.equal(calls[0].args[0], EGO_BROWSER_RUNNER);
+	assert.ok(calls[0].args.includes("--model=xai/grok-4.7"));
+	assert.ok(calls[0].args.includes("--effort=low"));
+	const promptIdx = calls[0].args.indexOf("--prompt-file");
+	assert.equal(readFileSync(calls[0].args[promptIdx + 1], "utf8"), "Check example.com title");
+
+	writeFileSync(calls[0].stdout, JSON.stringify({
+		ok: true,
+		backend: "ego",
+		answer: "Example Domain (https://example.com)",
+		model: "xai/grok-4.7",
+		effortSetting: "low",
+		turns: 2,
+		usage: { input: 800, output: 120, cacheRead: 400 },
+	}));
+	calls[0].done({ code: 0, signal: null });
+
+	const res = await pending;
+	assert.equal(res.isError, undefined);
+	assert.match(res.content[0].text, /ego \(lite\)/);
+	assert.match(res.content[0].text, /Example Domain/);
+	assert.equal(res.details.backend, "ego");
+});

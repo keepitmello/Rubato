@@ -1,0 +1,257 @@
+#!/usr/bin/env node
+// Lightweight ephemeral browser worker backed by ego (lite) (`ego-browser nodejs`).
+// Spawns stock `pi` with `--no-extensions --no-skills --no-prompt-templates --no-session`
+// so it starts in ~0.3s, never appears in the user's thread list, and leaves no session
+// files behind. Output is a single JSON object on stdout for jobs.mjs to consume.
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+	DEFAULT_EGO_MODEL,
+	DEFAULT_EGO_THINKING,
+	VALID_THINKING_LEVELS,
+} from "./browser-agent-config.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_TIMEOUT_MS = 45 * 60_000;
+
+export const EGO_WORKER_SYSTEM_PROMPT = [
+	"You are a fast, focused browser worker controlling ego (lite) via `ego-browser nodejs`.",
+	"Run browser automation with the bash tool by piping an ESM Node.js script into `ego-browser nodejs 2>&1` (console.log prints to stderr).",
+	"Available ego-browser globals (not Playwright): taskSpace(name | spaceId), task.page('p1'), await task.newPage(), page.goto(url), page.snapshot({ scope }), page.click(sel, { label }), page.dblclick, page.hover, page.fill, page.press, page.focus, page.selectOption, page.dragAndDrop, page.waitForSelector, page.evaluate(fn), page.cdp(method, params), page.screenshot, page.onFileChooser, mouse.*, keyboard.*, task.handOff(), takeOverTaskSpace(id), help(api), await task.finish({ keep: [] }).",
+	"Best practices:",
+	"- Combine steps into minimal scripts; open independent pages in parallel with Promise.all.",
+	"- Filter/extract only the needed facts inside JS before console.log so tool output stays small.",
+	"- Always wrap browser work in try { ... } finally { await task.finish({ keep: [] }); } so temporary tabs are closed and memory is freed.",
+	"- Never invent URLs, quotes, or numbers. Include exact source URLs in your final answer.",
+	"- Return ONLY a concise, well-structured answer with the requested facts and source links.",
+].join("\n");
+
+export function resolvePiCliPath(env = process.env) {
+	if (env.RUBATO_PI_BIN && existsSync(env.RUBATO_PI_BIN)) return env.RUBATO_PI_BIN;
+	const candidates = [
+		resolve(HERE, "../../../../../pi-server/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
+		resolve(HERE, "../../../../../pi-runtime/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
+		resolve(HERE, "../../../../../../node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
+		resolve(HERE, "../../../../../../../node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
+	];
+	for (const candidate of candidates) {
+		if (existsSync(candidate)) return candidate;
+	}
+	return null;
+}
+
+export function normalizeThinkingLevel(effort, fallback = DEFAULT_EGO_THINKING) {
+	if (typeof effort !== "string") return fallback;
+	const lower = effort.trim().toLowerCase();
+	if (VALID_THINKING_LEVELS.includes(lower)) return lower;
+	if (lower === "ultrabrowse" || lower === "xhigh" || lower === "max") return "high";
+	if (lower === "fast") return "low";
+	if (lower === "standard") return "medium";
+	return fallback;
+}
+
+export function parsePiJsonOutput(stdout) {
+	let turns = 0;
+	let input = 0;
+	let output = 0;
+	let cacheRead = 0;
+	let answer = "";
+	let errorMessage = "";
+
+	for (const raw of stdout.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (!line.startsWith("{")) continue;
+		let event;
+		try {
+			event = JSON.parse(line);
+		} catch {
+			continue;
+		}
+		if (event.type === "turn_end") {
+			turns += 1;
+			const usage = event.message?.usage;
+			if (usage && typeof usage === "object") {
+				input += Number(usage.input || 0);
+				output += Number(usage.output || 0);
+				cacheRead += Number(usage.cacheRead || 0);
+			}
+			if (event.message?.stopReason === "error" && event.message?.errorMessage) {
+				errorMessage = String(event.message.errorMessage);
+			}
+		}
+		if (event.type === "agent_end" && Array.isArray(event.messages)) {
+			for (let i = event.messages.length - 1; i >= 0; i -= 1) {
+				const msg = event.messages[i];
+				if (msg?.role === "assistant" && Array.isArray(msg.content)) {
+					const text = msg.content
+						.filter((part) => part?.type === "text" && typeof part.text === "string")
+						.map((part) => part.text)
+						.join("\n")
+						.trim();
+					if (text) {
+						answer = text;
+						break;
+					}
+					if (!errorMessage && msg.errorMessage) {
+						errorMessage = String(msg.errorMessage);
+					}
+				}
+			}
+		}
+	}
+
+	return {
+		answer,
+		error: errorMessage || undefined,
+		turns,
+		usage: { input, output, cacheRead },
+	};
+}
+
+function parseCliArgs(argv) {
+	const opts = { promptFile: "", model: DEFAULT_EGO_MODEL, effort: DEFAULT_EGO_THINKING, timeoutMs: DEFAULT_TIMEOUT_MS };
+	for (let i = 0; i < argv.length; i += 1) {
+		const arg = argv[i];
+		if (arg === "--prompt-file") opts.promptFile = argv[++i] ?? "";
+		else if (arg.startsWith("--prompt-file=")) opts.promptFile = arg.slice("--prompt-file=".length);
+		else if (arg === "--model") opts.model = argv[++i] ?? opts.model;
+		else if (arg.startsWith("--model=")) opts.model = arg.slice("--model=".length);
+		else if (arg === "--effort") opts.effort = argv[++i] ?? opts.effort;
+		else if (arg.startsWith("--effort=")) opts.effort = arg.slice("--effort=".length);
+		else if (arg === "--timeout-ms") opts.timeoutMs = Number(argv[++i]) || DEFAULT_TIMEOUT_MS;
+		else if (arg.startsWith("--timeout-ms=")) opts.timeoutMs = Number(arg.slice("--timeout-ms=".length)) || DEFAULT_TIMEOUT_MS;
+	}
+	return opts;
+}
+
+function buildWorkerEnv(baseEnv = process.env) {
+	const env = { ...baseEnv };
+	const home = env.HOME ?? env.USERPROFILE ?? homedir();
+	if (!env.PI_CODING_AGENT_DIR) {
+		env.PI_CODING_AGENT_DIR = join(home, ".rubato-pi", "agent");
+	}
+	if (process.platform !== "win32") {
+		const localBin = join(home, ".local", "bin");
+		const currentPath = env.PATH ?? "";
+		if (!currentPath.split(":").includes(localBin)) {
+			env.PATH = currentPath ? `${localBin}:${currentPath}` : localBin;
+		}
+	}
+	return env;
+}
+
+async function main() {
+	const opts = parseCliArgs(process.argv.slice(2));
+	const thinking = normalizeThinkingLevel(opts.effort, DEFAULT_EGO_THINKING);
+	const fail = (error, extra = {}) => {
+		process.stdout.write(`${JSON.stringify({
+			ok: false,
+			backend: "ego",
+			model: opts.model,
+			effortSetting: thinking,
+			error,
+			...extra,
+		})}\n`);
+		process.exit(1);
+	};
+
+	if (!opts.promptFile || !existsSync(opts.promptFile)) {
+		fail("Browser task prompt file is missing.");
+		return;
+	}
+	const prompt = readFileSync(opts.promptFile, "utf8").trim();
+	if (!prompt) {
+		fail("A browser task prompt is required.");
+		return;
+	}
+	const piCli = resolvePiCliPath();
+	if (!piCli) {
+		fail("Could not locate @earendil-works/pi-coding-agent CLI to run the ego browser worker.");
+		return;
+	}
+
+	const args = [
+		piCli,
+		"--no-extensions",
+		"--no-skills",
+		"--no-prompt-templates",
+		"--no-session",
+		"--tools", "bash,read",
+		"--thinking", thinking,
+		"--system-prompt", EGO_WORKER_SYSTEM_PROMPT,
+		"--model", opts.model,
+		"--mode", "json",
+		"--print", prompt,
+	];
+
+	const child = spawn(process.execPath, args, {
+		env: buildWorkerEnv(),
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+
+	let stdout = "";
+	let stderr = "";
+	let timedOut = false;
+
+	child.stdout.on("data", (chunk) => { stdout += chunk.toString("utf8"); });
+	child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8"); });
+
+	const cleanup = (signal = "SIGTERM") => {
+		if (!child.killed) {
+			try { child.kill(signal); } catch { /* ignore */ }
+		}
+	};
+	const onSignal = () => {
+		cleanup("SIGTERM");
+		setTimeout(() => cleanup("SIGKILL"), 3_000).unref();
+	};
+	process.once("SIGTERM", onSignal);
+	process.once("SIGINT", onSignal);
+
+	const timer = setTimeout(() => {
+		timedOut = true;
+		onSignal();
+	}, opts.timeoutMs);
+	timer.unref();
+
+	child.once("error", (error) => {
+		clearTimeout(timer);
+		fail(`Failed to start ego browser worker: ${error.message}`);
+	});
+
+	child.once("close", (code, signal) => {
+		clearTimeout(timer);
+		if (stderr.trim()) {
+			process.stderr.write(stderr);
+		}
+		if (timedOut) {
+			fail(`ego browser worker timed out after ${Math.round(opts.timeoutMs / 1000)}s.`);
+			return;
+		}
+		const parsed = parsePiJsonOutput(stdout);
+		if (code === 0 && parsed.answer) {
+			process.stdout.write(`${JSON.stringify({
+				ok: true,
+				backend: "ego",
+				answer: parsed.answer,
+				model: opts.model,
+				effortSetting: thinking,
+				turns: parsed.turns,
+				usage: parsed.usage,
+			})}\n`);
+			process.exit(0);
+			return;
+		}
+		const reason = parsed.error
+			|| stderr.trim().split(/\r?\n/).slice(-5).join("\n")
+			|| `ego browser worker exited with code ${code ?? "null"}${signal ? ` (${signal})` : ""}.`;
+		fail(reason, { turns: parsed.turns, usage: parsed.usage });
+	});
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	main();
+}

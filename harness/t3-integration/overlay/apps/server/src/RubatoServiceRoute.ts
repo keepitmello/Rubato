@@ -206,3 +206,12 @@ export const rubatoCallRouteLayer = serviceRouteLayer({
   handler: "handleCallRequest",
   name: "call",
 });
+
+// Settings > General > Browser agent: choose between Aside (macOS) and ego (lite) (macOS + Windows).
+export const rubatoBrowserAgentRouteLayer = serviceRouteLayer({
+  route: "/rubato/browser-agent",
+  file: "browser-agent/service.mjs",
+  service: "browserAgentService",
+  handler: "handleBrowserAgentRequest",
+  name: "browser-agent",
+});

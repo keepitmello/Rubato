@@ -9,11 +9,13 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { readBrowserAgentSettings } from "./browser-agent-config.mjs";
 
 export const BROWSER_AGENT = "browser_agent";
 export const DEEP_RESEARCH = "deep_research";
 export const GEMINI_TASK = "gemini_task";
 export const GEMINI_TASK_RUNNER = fileURLToPath(new URL("./gemini-task-run.mjs", import.meta.url));
+export const EGO_BROWSER_RUNNER = fileURLToPath(new URL("./ego-browser-run.mjs", import.meta.url));
 // Jobs saved before the rename still finish and report under the current name.
 const RENAMED = { web_agent: BROWSER_AGENT };
 export const RESEARCH_COMPLETION = "rubato:research-completion";
@@ -72,9 +74,26 @@ async function packEvidence(run, attachments) {
 
 export async function prepareResearch(name, params, cwd, run) {
 	if (name === BROWSER_AGENT) {
-		const target = [...opt("account", params.account), ...opt("host", params.host)];
 		const prompt = params.prompt.trim();
 		if (!prompt) throw new Error("A browser task is required.");
+		const browserSettings = readBrowserAgentSettings();
+		if (browserSettings.effectiveBackend === "ego") {
+			const promptFile = join(run, "prompt.md");
+			writeFileSync(promptFile, prompt, { mode: 0o600 });
+			const model = params.model || browserSettings.egoModel;
+			const effort = params.effort || browserSettings.egoThinking;
+			return {
+				command: process.execPath,
+				args: [
+					EGO_BROWSER_RUNNER,
+					"--prompt-file", promptFile,
+					...opt("model", model),
+					...opt("effort", effort),
+				],
+				recovery: { backend: "ego", model, effort },
+			};
+		}
+		const target = [...opt("account", params.account), ...opt("host", params.host)];
 		if (["openai/gpt-5.6-sol", "cursor/gpt-5.6-sol"].includes(params.model)) {
 			throw new Error("That model is not available on the configured Aside account.");
 		}
@@ -83,7 +102,7 @@ export async function prepareResearch(name, params, cwd, run) {
 			args: ["exec", "--json", "--timeout=45m", ...target,
 				...opt("profile", params.profile), ...opt("effort", params.effort),
 				...opt("model", params.model), "--", prompt],
-			recovery: { target },
+			recovery: { backend: "aside", target },
 		};
 	}
 	if (name === GEMINI_TASK) {
@@ -191,6 +210,28 @@ function geminiTaskResult(path, acceptAnswer = () => true) {
 	};
 }
 
+function egoBrowserResult(path, acceptAnswer = () => true) {
+	const result = json(path);
+	if (result?.ok === true && typeof result.answer === "string" && result.answer.trim() && acceptAnswer()) {
+		return {
+			ok: true,
+			backend: "ego",
+			answer: result.answer,
+			model: result.model,
+			effortSetting: result.effortSetting,
+			turns: result.turns,
+			usage: result.usage,
+		};
+	}
+	return {
+		ok: false,
+		backend: "ego",
+		model: result?.model,
+		effortSetting: result?.effortSetting,
+		error: result?.error,
+	};
+}
+
 function outpostResult(job) {
 	const receipt = join(job.run, "result.json");
 	const result = json(receipt);
@@ -265,6 +306,30 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				status: result.status,
 				diagnostic: stderr(job),
 				error: result.error ?? ended?.error ?? "Gemini Task did not return a final answer.",
+			};
+		}
+		if (job.backend === "ego") {
+			const result = egoBrowserResult(stdout(job), () => ended?.code === 0 || !ended);
+			if (result.ok) {
+				const response = at(job, "response.md");
+				writeFileSync(response, result.answer, { mode: 0o600 });
+				return {
+					ok: true,
+					backend: "ego",
+					response,
+					model: result.model ?? job.model,
+					effortSetting: result.effortSetting ?? job.effort,
+					turns: result.turns,
+					usage: result.usage,
+				};
+			}
+			return {
+				ok: false,
+				backend: "ego",
+				model: result.model ?? job.model,
+				effortSetting: result.effortSetting ?? job.effort,
+				diagnostic: stderr(job),
+				error: result.error ?? ended?.error ?? "ego (lite) browser worker did not return a final answer.",
 			};
 		}
 		const result = asideResult(stdout(job), () => ended?.code === 0 || !ended);

@@ -49,7 +49,18 @@ function excerpt(path) {
 
 function completion(job, result) {
 	const name = job.name;
-	const where = result.sessionId ? `\nAside session: ${result.sessionId}` : "";
+	const egoMeta = result.backend === "ego"
+		? [
+			"ego (lite)",
+			result.model ? `model: ${result.model}` : "",
+			result.effortSetting ? `effort: ${result.effortSetting}` : "",
+		].filter(Boolean).join(", ")
+		: "";
+	const where = result.sessionId
+		? `\nAside session: ${result.sessionId}`
+		: egoMeta
+			? `\nBrowser backend: ${egoMeta}`
+			: "";
 	if (!result.ok) {
 		return `${name} did not complete: ${result.error}${where}`
 			+ (result.receipt ? `\nOutpost receipt: ${result.receipt}` : "")
