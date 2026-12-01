@@ -40,6 +40,9 @@ export class SessionClient {
   externalLeadTool(cwd, method, args, timeoutMs = 135000, origin = null, threadId = null) {
     return this.call(Management, 'externalLeadTool', [cwd, method, args, origin, ...(threadId ? [threadId] : [])], false, timeoutMs);
   }
+  externalLeadNotify(cwd, notice, timeoutMs = this.timeoutMs) {
+    return this.call(Management, 'externalLeadNotify', [cwd, notice], false, timeoutMs);
+  }
   fork(id, options = {}) { return this.call(Management, 'fork', [id, options]); }
   // Attaching starts the session's runtime, which waits on the agent like session control does,
   // so it has the session deadline, not the directory/management one.

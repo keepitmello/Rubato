@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -26,6 +27,87 @@ export const agyLeadAlwaysLoadTools = session =>
   listDirectSessionMcpTools(session)
     .filter(tool => !isSessionRecordTool(tool.name))
     .map(tool => tool.name);
+
+const MAX_BACKGROUND_NOTICE_CHARS = 12_000;
+
+export function extractCustomMessageText(content) {
+  if (typeof content === 'string') return content.trim();
+  if (!Array.isArray(content)) return '';
+  return content
+    .map(part => (part && typeof part === 'object' && part.type === 'text' && typeof part.text === 'string' ? part.text : ''))
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
+function inferNoticeOutcome(message) {
+  const customType = typeof message?.customType === 'string' ? message.customType : '';
+  if (customType === 'rubato.task.completion' && Array.isArray(message.details) && message.details.length > 0) {
+    const statuses = message.details.map(item => item?.status);
+    if (statuses.every(status => status === 'failed' || status === 'error' || status === 'lost')) return 'failed';
+    if (statuses.every(status => status === 'cancelled' || status === 'interrupted')) return 'stopped';
+    return 'completed';
+  }
+  if (customType === 'team-member-liveness') return 'failed';
+  return 'completed';
+}
+
+function inferNoticeSummary(customType, outcome) {
+  if (customType === 'rubato.task.completion') return `Background agent ${outcome}`;
+  if (customType === 'senpi-terminal:notification') return 'Background terminal finished';
+  if (customType === 'senpi-codemode:detached-eval') return 'Background eval finished';
+  if (typeof customType === 'string' && /team/i.test(customType)) return 'Team update';
+  return `Background task ${outcome}`;
+}
+
+export function formatAgyBackgroundNotice(message, origin, { id = `agy-bg:${randomUUID()}` } = {}) {
+  const raw = extractCustomMessageText(message?.content);
+  if (!raw || !validExternalOrigin(origin)) return null;
+  const body = raw.length > MAX_BACKGROUND_NOTICE_CHARS
+    ? `${raw.slice(0, MAX_BACKGROUND_NOTICE_CHARS)}\n[Notification truncated]`
+    : raw;
+  const text = /not a new user instruction/i.test(body)
+    ? body
+    : `${body}\n\nThis is a background tool notification, not a new user instruction.`;
+  const outcome = inferNoticeOutcome(message);
+  const summary = inferNoticeSummary(message?.customType, outcome);
+  return { id, threadId: origin.threadId, runId: origin.runId, outcome, summary, text };
+}
+
+/**
+ * Route background tool wake messages from the model-less in-memory bridge session into the
+ * active AGY app thread instead of trying to run an in-memory model turn.
+ */
+export function installAgyBackgroundNotifier({ session, getOrigin, notify, onError = () => {} }) {
+  const originalSendCustomMessage = typeof session.sendCustomMessage === 'function'
+    ? session.sendCustomMessage.bind(session)
+    : null;
+  session.sendCustomMessage = async (message, options) => {
+    if (options?.triggerTurn === true) {
+      try {
+        session.sessionManager?.appendCustomMessageEntry?.(
+          message?.customType ?? 'rubato.background',
+          message?.content ?? [],
+          message?.display ?? false,
+          message?.details,
+        );
+      } catch { /* in-memory session record is best-effort */ }
+      try {
+        const origin = await getOrigin();
+        if (!origin) return;
+        const notice = formatAgyBackgroundNotice(message, origin);
+        if (!notice) return;
+        await notify(notice);
+      } catch (error) {
+        onError(error);
+      }
+      return;
+    }
+    if (originalSendCustomMessage) {
+      return await originalSendCustomMessage(message, { ...options, triggerTurn: false });
+    }
+  };
+}
 
 /** The ACP bridge supplies the active app run. Tool arguments cannot choose the wake destination. */
 export async function readAgyOrigin(env) {
@@ -105,18 +187,46 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     modelsPath: path.join(agentDir, 'models.json') });
   let linkClient;
   let knownThreadId = envThreadId;
+  let lastOrigin = null;
+  let pendingOrigin = Promise.resolve(null);
+  const ensureLinkClient = async () => {
+    linkClient ??= new SessionClient(descriptor);
+    if (!linkClient.client.connected) await linkClient.connect();
+    return linkClient;
+  };
+  const captureOrigin = () => {
+    if (!env.RUBATO_AGY_APPROVAL_URL) return Promise.resolve(lastOrigin);
+    const request = readAgyOrigin(env)
+      .then(origin => {
+        if (origin) {
+          lastOrigin = origin;
+          knownThreadId = origin.threadId;
+        }
+        return lastOrigin;
+      })
+      .catch(() => lastOrigin);
+    pendingOrigin = request;
+    return request;
+  };
+  const getBackgroundOrigin = async () => {
+    await pendingOrigin;
+    if (lastOrigin) return lastOrigin;
+    return await captureOrigin();
+  };
   const sessionLink = descriptor.externalLeadTools === true
     ? Object.fromEntries(ORDINARY_SESSION_LINK_METHODS.map(name => [name, async (args = {}) => {
       const { signal, ...wireArgs } = args;
       signal?.throwIfAborted();
-      linkClient ??= new SessionClient(descriptor);
-      if (!linkClient.client.connected) await linkClient.connect();
+      const client = await ensureLinkClient();
       const startsWork = name === 'create' || name === 'send' || (name === 'fork' && wireArgs.text !== undefined);
       const origin = startsWork
         ? await readAgyOrigin(env)
         : (!knownThreadId && env.RUBATO_AGY_APPROVAL_URL ? await readAgyOrigin(env).catch(() => null) : null);
-      if (origin?.threadId) knownThreadId = origin.threadId;
-      return linkClient.externalLeadTool(workspace, name, wireArgs, 135000, origin, knownThreadId);
+      if (origin) {
+        lastOrigin = origin;
+        knownThreadId = origin.threadId;
+      }
+      return client.externalLeadTool(workspace, name, wireArgs, 135000, origin, knownThreadId);
     }])) : undefined;
   const { extensionFactories } = createRubatoExtensionFactories({
     cwd: workspace, agentDir, settingsManager, modelRuntime, env: toolEnv, sessionLink,
@@ -143,6 +253,15 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   try {
     const errors = extensionsResult.errors ?? [];
     if (errors.length) throw new Error(`Rubato tools did not load: ${errors.map(error => error.error ?? error.message).join('; ')}`);
+    installAgyBackgroundNotifier({
+      session,
+      getOrigin: getBackgroundOrigin,
+      notify: async notice => {
+        const client = await ensureLinkClient();
+        await client.externalLeadNotify(workspace, notice);
+      },
+      onError: error => process.stderr.write(`rubato-tools background notify: ${error?.message ?? error}\n`),
+    });
     await session.bindExtensions({
       ...(elicit ? { uiContext: createAgyToolUi(session.extensionRunner.getUIContext(), elicit, active.signal) } : {}),
       onError: error => process.stderr.write(`rubato-tools: ${error.error ?? error.message}\n`),
@@ -150,7 +269,10 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     const tools = createSessionMcpTools({
       signal: active.signal,
       listTools: () => listSessionMcpTools(session).filter(tool => !isSessionRecordTool(tool.name)),
-      executeTool: (name, args, options) => session.executeTool(name, args, options),
+      executeTool: (name, args, options) => {
+        captureOrigin();
+        return session.executeTool(name, args, options);
+      },
       alwaysLoad: agyLeadAlwaysLoadTools(session),
     });
     return { ...tools, close };

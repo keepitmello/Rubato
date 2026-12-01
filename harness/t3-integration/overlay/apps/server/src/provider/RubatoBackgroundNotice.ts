@@ -34,7 +34,7 @@ export function backgroundNoticeCommand(request: Extract<PiThreadRequest, { acti
     backgroundOriginRunId: RunId.make(request.runId),
     text: request.text,
     notification: { source: { kind: "background_task" as const }, outcome,
-      summary: `Background conversation ${request.outcome}` },
+      summary: request.summary ?? `Background conversation ${request.outcome}` },
     attachments: [],
     dispatchMode: { type: "queue_after_active" as const },
     createdBy: "agent" as const,

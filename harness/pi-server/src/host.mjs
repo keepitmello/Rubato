@@ -520,6 +520,33 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
                 origin: origin == null ? null : { threadId: origin.threadId, runId: origin.runId } }, name, args)); }
               catch (error) { throw invalid(error.message); }
             },
+            externalLeadNotify: async (cwd, notice) => {
+              if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw invalid('Workspace must be absolute');
+              if (!notice || typeof notice !== 'object') throw invalid('Invalid external notice');
+              const { id, threadId, runId, text, outcome, summary } = notice;
+              if (typeof id !== 'string' || !id.trim() || id.length > 200) throw invalid('Invalid notice id');
+              if (!validExternalOrigin({ threadId, runId })) throw invalid('Invalid external origin');
+              if (typeof text !== 'string' || !text.trim() || text.length > 24000) throw invalid('Invalid notice text');
+              if (!['completed', 'failed', 'stopped', 'needs-attention'].includes(outcome)) throw invalid('Invalid notice outcome');
+              if (summary !== undefined && (typeof summary !== 'string' || !summary.trim() || summary.length > 200))
+                throw invalid('Invalid notice summary');
+              if (!externalLead) externalLead = { sessionId: threadId, title: 'Antigravity', cwd, threadId };
+              if (externalLead.cwd !== cwd) throw invalid('This tool connection already belongs to another workspace');
+              if (externalLead.threadId && externalLead.threadId !== threadId)
+                throw invalid('This tool connection already belongs to another thread');
+              externalLead.threadId = threadId;
+              externalLead.sessionId = threadId;
+              return wire(await threadRequests.add({
+                id: id.trim(),
+                sessionId: externalLead.sessionId,
+                action: 'notify',
+                threadId,
+                runId,
+                text,
+                outcome,
+                ...(summary !== undefined ? { summary: summary.trim() } : {}),
+              }));
+            },
             create: async (options) => {
               const created = await files.create(options);
               if (refreshing) await refreshing;

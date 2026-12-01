@@ -4,6 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { externalFollowStore, externalNotice, validExternalOrigin } from '../src/external-follow.mjs';
+import { startSessionServer } from '../src/host.mjs';
+import { SessionClient } from '../src/client.mjs';
 
 test('external handoff records survive reopening the engine store', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'rb-external-follow-'));
@@ -35,4 +37,52 @@ test('only bounded explicit thread and run ids are origins', () => {
   assert.equal(validExternalOrigin({ threadId: 'thread', runId: 'run' }), true);
   for (const origin of [null, undefined, {}, { threadId: 'thread' }, { threadId: '', runId: 'run' },
     { threadId: 'thread', runId: 'r'.repeat(513) }]) assert.equal(validExternalOrigin(origin), false);
+});
+
+test('externalLeadNotify queues a durable notify thread request bound to workspace and thread', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-ext-notify-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const socketPath = path.join(root, 'pi.sock');
+  const workspace = path.join(root, 'ws');
+  const server = await startSessionServer({
+    socketPath,
+    sessionsDir: path.join(root, 'sessions'),
+    threadRequestsPath: path.join(root, 'thread-requests.json'),
+    pollMs: 0,
+  });
+  const client = new SessionClient({ socketPath, serverId: server.serverId });
+  t.after(async () => {
+    await client.close();
+    await server.close();
+  });
+  await client.connect();
+
+  const added = await client.externalLeadNotify(workspace, {
+    id: 'agy-bg:1',
+    threadId: 'thread-1',
+    runId: 'run-1',
+    outcome: 'completed',
+    summary: 'Background agent completed',
+    text: 'Agent a1 completed.',
+  });
+  assert.equal(added.action, 'notify');
+  assert.equal(added.threadId, 'thread-1');
+  assert.equal(added.runId, 'run-1');
+  assert.equal(added.summary, 'Background agent completed');
+
+  const pending = await client.threadRequests();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].id, 'agy-bg:1');
+  assert.equal(pending[0].summary, 'Background agent completed');
+
+  // Rejects mismatched thread, mismatched workspace, or invalid outcome.
+  await assert.rejects(() => client.externalLeadNotify(workspace, {
+    id: 'agy-bg:2', threadId: 'thread-2', runId: 'run-1', outcome: 'completed', text: 'wrong thread',
+  }));
+  await assert.rejects(() => client.externalLeadNotify(path.join(root, 'other'), {
+    id: 'agy-bg:3', threadId: 'thread-1', runId: 'run-1', outcome: 'completed', text: 'wrong ws',
+  }));
+  await assert.rejects(() => client.externalLeadNotify(workspace, {
+    id: 'agy-bg:4', threadId: 'thread-1', runId: 'run-1', outcome: 'invalid', text: 'bad outcome',
+  }));
 });
