@@ -192,6 +192,10 @@ _UI_NOISE_EXACT = frozenset({
     "More",
     "공유",
     "더보기",
+    "search_activity",
+    "Waiting for your next prompt",
+    "Working on it..",
+    "Working on it...",
 })
 
 _ACCORDION_MARKERS = frozenset({
