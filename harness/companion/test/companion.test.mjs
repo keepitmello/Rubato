@@ -149,7 +149,24 @@ test('saved settings merge over what is stored and refuse what the page cannot o
   writeSettings({ location: { source: ' ~/.claude/roo-channel/state/user.json ' } }, env);
   assert.deepEqual(readSettings(env), { enabled: true, heartbeat: { enabled: true, everyMinutes: 45, quietDuringWish: true, reflectNote: '' }, greetings: { enabled: false },
     schedule: { sources: [{ kind: 'ics', location: 'https://cal.example/me.ics' }, { kind: 'markdown', location: '~/plan.md' }] }, location: { source: '~/.claude/roo-channel/state/user.json' }, call: { effort: 'low' },
-    dream: { models: [], docs: { cadence: 'weekly', roots: [] } } });
+    dream: { models: [], docs: { cadence: 'weekly', roots: [] } },
+    reply: { targets: {} } });
+  writeSettings({
+    reply: {
+      targets: {
+        'lbt-work': { transport: 'tgd', chatId: '-5305863852', prefix: '[세뇨]', label: 'LBT 업무방(세뇨)' },
+      },
+    },
+  }, env);
+  writeSettings({ heartbeat: { everyMinutes: 30 } }, env);
+  assert.deepEqual(readSettings(env).reply.targets, {
+    'lbt-work': { transport: 'tgd', chatId: '-5305863852', prefix: '[세뇨]', label: 'LBT 업무방(세뇨)' },
+  }, 'updating another setting preserves reply.targets');
+  writeSettings({ reply: { targets: { 'lbt-work': null } } }, env);
+  assert.deepEqual(readSettings(env).reply.targets, {}, 'null removes a configured target');
+  assert.throws(() => writeSettings({ reply: { targets: { user: { chatId: '-1' } } } }, env), /invalid reply target alias/);
+  assert.throws(() => writeSettings({ reply: { targets: { 'bad-room': { chatId: '' } } } }, env), /chatId/);
+  assert.throws(() => writeSettings({ reply: { targets: { 'bad-room': { transport: 'sms', chatId: '-1' } } } }, env), /transport/);
   assert.throws(() => writeSettings({ greetings: { enabled: 'no' } }, env), /greetings\.enabled/);
   assert.throws(() => writeSettings({ schedule: { sources: 'x' } }, env), /schedule\.sources/);
   assert.throws(() => writeSettings({ schedule: { sources: [{ location: '' }] } }, env), /location/);

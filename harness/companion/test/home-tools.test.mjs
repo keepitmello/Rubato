@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { LEGACY_TOOL_NAMES, REPLY_REMINDER, REPLY_REMINDER_TYPE, createCompanionHomeFactories, createReplyWait } from '../../pi-runtime/features/companion-home/index.mjs';
 import { openInbox } from '../inbox.mjs';
 import { REPLY_TOOL, SAY_TOOL, readRecord, readWakeWish, sentMessages } from '../home.mjs';
+import { TGD_SEND_CMD } from '../reply-targets.mjs';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 
 function sandbox(t) {
@@ -139,7 +141,7 @@ test('reply records what Segno said, and sent_messages preserves historical tran
   assert.equal(tools.has(SAY_TOOL), false, 'no voice is set, so Segno does not see say');
   const reply = tools.get(REPLY_TOOL);
   assert.equal(reply.parameters.required, undefined, 'files alone are a reply too');
-  assert.deepEqual(Object.keys(reply.parameters.properties).sort(), ['files', 'text'], 'no messenger: files, but no voice');
+  assert.deepEqual(Object.keys(reply.parameters.properties).sort(), ['files', 'text', 'to'], 'no messenger: files and optional destination, no voice');
   assert.doesNotMatch(reply.description, /telegram/i);
   const answer = await reply.execute('c1', { text: '좋은 아침! 오늘 마감 하나 있어.' });
   assert.deepEqual(Object.keys(answer.details).sort(), ['at', 'text', 'toUser', 'via']);
@@ -253,4 +255,115 @@ test('a reply whose media Telegram holds back (delivery off, or a call is up) is
   assert.equal(result.details.telegram.state, 'off');
   assert.equal(sends.length, 1);
   assert.equal(sentMessages({ env }).length, 1, 'recorded as said: the app has it');
+});
+
+async function startStubTgdServer(t, handler) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'tgd-sock-'));
+  const socketPath = path.join(dir, 'tgd.sock');
+  const server = net.createServer((socket) => {
+    let buf = '';
+    socket.setEncoding('utf8');
+    socket.on('data', async (chunk) => {
+      buf += chunk;
+      const nl = buf.indexOf('\n');
+      if (nl < 0) return;
+      const req = JSON.parse(buf.slice(0, nl));
+      const res = await handler(req);
+      socket.end(`${JSON.stringify(res)}\n`);
+    });
+  });
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  t.after(() => {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return socketPath;
+}
+
+test('reply with configured external destination sends through tgd socket with prefix, files, and no user echo', async (t) => {
+  const env = sandbox(t);
+  const received = [];
+  const socketPath = await startStubTgdServer(t, (req) => {
+    received.push(req);
+    return { ok: true, result: { chatId: req.args.chat, chatTitle: 'LBT 업무방(세뇨)', msgId: 900 + received.length, msgIds: [900 + received.length] } };
+  });
+  mkdirSync(env.RUBATO_COMPANION_HOME, { recursive: true });
+  writeFileSync(path.join(env.RUBATO_COMPANION_HOME, 'settings.json'), JSON.stringify({
+    reply: {
+      targets: {
+        'lbt-work': {
+          transport: 'tgd',
+          chatId: '-5305863852',
+          prefix: '[세뇨]',
+          label: 'LBT 업무방(세뇨)',
+          socketPath,
+        },
+      },
+    },
+  }));
+  const reply = toolsOf({ env }).get(REPLY_TOOL);
+  assert.match(reply.parameters.properties.to.description, /lbt-work \(LBT 업무방\(세뇨\)\)/);
+
+  // 1. Text gets `[세뇨] ` prepended automatically.
+  const first = await reply.execute('w1', { to: 'lbt-work', text: '수찬아 이거 확인해줘' });
+  assert.equal(received.length, 1);
+  assert.equal(received[0].cmd, TGD_SEND_CMD);
+  assert.deepEqual(received[0].args, {
+    chat: '-5305863852',
+    text: '[세뇨] 수찬아 이거 확인해줘',
+    files: [],
+    silent: false,
+    source: 'companion-reply',
+    alias: 'lbt-work',
+  });
+  assert.equal(first.details.toUser, false);
+  assert.equal(first.details.to, 'lbt-work');
+  assert.equal(first.details.chatId, '-5305863852');
+  assert.equal(first.details.destination.msgId, 901);
+  assert.match(first.content[0].text, /LBT 업무방\(세뇨\).*msgId=901/);
+
+  // 2. Existing `[세뇨]` prefix is not duplicated.
+  await reply.execute('w2', { to: 'lbt-work', text: '[세뇨] 이미 말머리 붙었어' });
+  assert.equal(received[1].args.text, '[세뇨] 이미 말머리 붙었어');
+
+  // 3. Files are validated and passed through; file-only uses prefix as caption.
+  const shot = path.join(env.HOME, 'evidence.png');
+  writeFileSync(shot, 'png');
+  await reply.execute('w3', { to: 'lbt-work', files: [shot] });
+  assert.deepEqual(received[2].args.files, [shot]);
+  assert.equal(received[2].args.text, '[세뇨]');
+
+  // 4. External sends do not pollute direct user sentMessages, while `to: "user"` keeps default behavior.
+  assert.equal(sentMessages({ env }).length, 0);
+  const direct = await reply.execute('u1', { to: 'user', text: '정우용한테 직접 보낸 말' });
+  assert.equal(direct.details.toUser, true);
+  assert.equal(sentMessages({ env }).length, 1);
+  assert.equal(received.length, 3, 'to: "user" never hits the external tgd socket');
+
+  // 5. External reply does not satisfy createReplyWait for a user-opened turn.
+  const wait = createReplyWait();
+  wait.message({ role: 'user', content: '수찬이한테 물어봐줘' });
+  wait.toolEnd({ toolName: REPLY_TOOL, isError: false, result: { details: first.details } });
+  assert.equal(wait.settled(), true, 'replying to an external room does not answer the user turn');
+});
+
+test('reply external destination validates alias, files, voice, and tgd socket errors', async (t) => {
+  const env = sandbox(t);
+  const errSocket = await startStubTgdServer(t, () => ({ ok: false, error: 'chat not allowed' }));
+  mkdirSync(env.RUBATO_COMPANION_HOME, { recursive: true });
+  writeFileSync(path.join(env.RUBATO_COMPANION_HOME, 'settings.json'), JSON.stringify({
+    reply: {
+      targets: {
+        'lbt-work': { transport: 'tgd', chatId: '-5305863852', prefix: '[세뇨]', socketPath: errSocket },
+        'down-room': { transport: 'tgd', chatId: '-1', prefix: '', socketPath: path.join(env.HOME, 'missing.sock') },
+      },
+    },
+  }));
+  const reply = toolsOf({ env }).get(REPLY_TOOL);
+  await assert.rejects(() => reply.execute('e1', { to: 'unknown-room', text: 'hi' }), /Unknown reply destination "unknown-room".*lbt-work/);
+  await assert.rejects(() => reply.execute('e2', { to: 'lbt-work', text: 'hi', voice: true }), /Voice replies are only supported/);
+  await assert.rejects(() => reply.execute('e3', { to: 'lbt-work', text: '  ' }), /needs text or files/);
+  await assert.rejects(() => reply.execute('e4', { to: 'lbt-work', files: [path.join(env.HOME, 'nope.png')] }), /no such file/);
+  await assert.rejects(() => reply.execute('e5', { to: 'lbt-work', text: 'hi' }), /tgd companion-send failed: chat not allowed/);
+  await assert.rejects(() => reply.execute('e6', { to: 'down-room', text: 'hi' }), /tgd daemon is not listening/);
 });

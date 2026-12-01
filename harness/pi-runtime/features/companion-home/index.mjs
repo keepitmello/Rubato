@@ -24,6 +24,7 @@
 // harness/companion.
 import { openInbox, INBOX_STATUSES } from "./inbox.mjs";
 import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, retainReplyMedia, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
+import { formatTargetText, isDirectUserTarget, readReplyTargets, sendViaTgdSocket } from "./reply-targets.mjs";
 import { CALL_SAY_TOOL } from "./call.mjs";
 import { installRecentUserWords } from "./recent-user-words.mjs";
 import { installPromptPieceReminder } from "./prompt-piece-reminder.mjs";
@@ -74,6 +75,7 @@ export function createReplyWait() {
     },
     /** A reply or say that went through answers the turn. */
     toolEnd(event) {
+      if (event?.toolName === REPLY_TOOL && event.result?.details?.toUser === false) return;
       if (turn && [REPLY_TOOL, SAY_TOOL, CALL_SAY_TOOL].includes(event?.toolName) && event.isError !== true) turn.replied = true;
     },
     settled() {
@@ -86,18 +88,28 @@ export function createReplyWait() {
   };
 }
 
-const replyParameters = (media) => ({
-  type: "object", additionalProperties: false,
-  properties: { text: { type: "string", minLength: 1, description: "What you say to the person." },
-    files: { type: "array", maxItems: 10, items: { type: "string" }, description: media
-      ? "Absolute file paths to attach: pictures, videos, documents, HTML pages. The app shows pictures and videos in the message and the rest as attachments that open; the connected messenger sends them too."
-      : "Absolute file paths to attach: pictures, videos, documents, HTML pages. The app shows pictures and videos in the message and the rest as attachments that open." },
-    ...(media ? {
-      voice: { anyOf: [{ type: "boolean" }, { type: "string", enum: ["only"] }], description: "true adds a voice note; only sends voice in the messenger and keeps the words in the app." },
-      voice_text: { type: "string", minLength: 1, description: "Words to read aloud if different from text." },
-      sanitize: { type: "boolean", description: "Default true removes markup and voice control tags from the delivered text." },
-    } : {}) },
-});
+const replyParameters = (media, targets = {}) => {
+  const targetList = Object.entries(targets)
+    .map(([alias, cfg]) => (cfg.label ? `${alias} (${cfg.label})` : alias));
+  const toDescription = targetList.length
+    ? `Optional destination alias from settings.json (reply.targets). Omit or use "user" for the user; configured destinations: ${targetList.join(", ")}.`
+    : 'Optional destination alias from settings.json (reply.targets). Omit or use "user" to reply to the user.';
+  return {
+    type: "object", additionalProperties: false,
+    properties: {
+      text: { type: "string", minLength: 1, description: "What you say to the person." },
+      files: { type: "array", maxItems: 10, items: { type: "string" }, description: media
+        ? "Absolute file paths to attach: pictures, videos, documents, HTML pages. The app shows pictures and videos in the message and the rest as attachments that open; the connected messenger sends them too."
+        : "Absolute file paths to attach: pictures, videos, documents, HTML pages. The app shows pictures and videos in the message and the rest as attachments that open." },
+      to: { type: "string", minLength: 1, description: toDescription },
+      ...(media ? {
+        voice: { anyOf: [{ type: "boolean" }, { type: "string", enum: ["only"] }], description: "true adds a voice note; only sends voice in the messenger and keeps the words in the app." },
+        voice_text: { type: "string", minLength: 1, description: "Words to read aloud if different from text." },
+        sanitize: { type: "boolean", description: "Default true removes markup and voice control tags from the delivered text." },
+      } : {}),
+    },
+  };
+};
 
 function itemLine(item) {
   const who = item.reporter ? ` — ${item.reporter}` : "";
@@ -274,9 +286,49 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
           "a line ending in ':' stay with their bubble; text with no blank line is one bubble. " +
           "Files you want to show or hand over (a picture, a video, a document, an HTML page) go with this same tool, never as a path in the words. " +
           (media ? "Voice uses it too. Include text, voice_text or files. Media delivery failures are reported; do not claim they arrived. " : ""),
-        parameters: replyParameters(media),
+        parameters: replyParameters(media, readReplyTargets(env)),
         async execute(_id, params, _signal, _onUpdate, ctx) {
           const files = attachableFiles(params.files);
+          if (!isDirectUserTarget(params.to)) {
+            if (params.voice === true || params.voice === "only" || params.voice_text) {
+              throw new Error("Voice replies are only supported when replying to the user.");
+            }
+            const rawText = typeof params.text === "string" ? params.text.trim() : "";
+            if (!rawText && !files.length) throw new Error(`${REPLY_TOOL} needs text or files`);
+            const alias = String(params.to).trim();
+            const targets = readReplyTargets(env);
+            const target = targets[alias];
+            if (!target) {
+              const known = Object.keys(targets);
+              throw new Error(known.length
+                ? `Unknown reply destination ${JSON.stringify(alias)}. Configured: ${known.join(", ")}.`
+                : `Unknown reply destination ${JSON.stringify(alias)}. No external destinations are configured in settings.json (reply.targets).`);
+            }
+            const deliveredText = formatTargetText(rawText, target.prefix);
+            const sendTgd = typeof sessionLink?.tgdSend === "function" ? sessionLink.tgdSend : sendViaTgdSocket;
+            const sent = await sendTgd({
+              chatId: target.chatId,
+              text: deliveredText,
+              files,
+              alias,
+              socketPath: target.socketPath,
+              env,
+            });
+            const display = replyDisplayText({ text: deliveredText, files });
+            const told = recordTold(display, { via: REPLY_TOOL, toUser: false, to: alias, chatId: target.chatId, env });
+            const destination = {
+              alias,
+              label: target.label || alias,
+              transport: target.transport,
+              chatId: target.chatId,
+              ...(sent?.msgId !== undefined ? { msgId: sent.msgId } : {}),
+              ...(Array.isArray(sent?.msgIds) ? { msgIds: sent.msgIds } : {}),
+            };
+            return {
+              content: [text(`Sent to ${destination.label} (${target.chatId})${sent?.msgId !== undefined ? ` [msgId=${sent.msgId}]` : ""}.`)],
+              details: { ...told, destination },
+            };
+          }
           retainReplyMedia({ text: params.text, files, env });
           let telegram;
           if (!media && (params.voice === true || params.voice === "only" || params.voice_text)) {
