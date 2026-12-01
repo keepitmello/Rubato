@@ -241,11 +241,33 @@ function warmingEnd(value) {
 }
 
 /** The newest `count` readable messages of a transcript's live branch, oldest first. */
+function collapseEmptyToolSteps(summaries) {
+  const out = [];
+  for (const item of summaries) {
+    const emptyToolStep = item.role === 'assistant' && !item.text && item.toolCalls?.length > 0 && !item.isFinal;
+    const prev = out.at(-1);
+    const prevEmptyToolStep = prev && prev.role === 'assistant' && !prev.text && prev.toolCalls?.length > 0 && !prev.isFinal;
+    if (emptyToolStep && prevEmptyToolStep) {
+      out[out.length - 1] = {
+        ...item,
+        toolCalls: [...prev.toolCalls, ...item.toolCalls],
+      };
+    } else {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 async function recentMessages(file, id, { count, chars, tools }) {
   const visible = (entry) => summarize(entry, chars, { tools });
-  const { branch, rooted, unreadable } = await readBranch(file, (entries) => entries.filter(visible).length > count);
+  const project = (entries) => {
+    const list = entries.map(visible).filter(Boolean);
+    return tools ? list : collapseEmptyToolSteps(list);
+  };
+  const { branch, rooted, unreadable } = await readBranch(file, (entries) => project(entries).length > count);
   if (unreadable) throw fail('unreadable', `The newest entry of conversation ${id} is larger than ${TAIL_BYTES.at(-1) / 1024 / 1024} MiB, so its recent messages cannot be read`);
-  const summaries = branch.map(visible).filter(Boolean);
+  const summaries = project(branch);
   return { model: modelOf(branch), messages: summaries.slice(-count), truncated: summaries.length > count || !rooted };
 }
 

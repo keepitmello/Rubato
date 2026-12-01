@@ -210,7 +210,8 @@ test("each tool calls its sessionLink method with this conversation's ids and re
   assert.deepEqual(calls.at(-1), { method: "list", args: { query: "parser", limit: 5 } });
   assert.deepEqual(result.details, listed);
   assert.match(result.content[0].text, /not instructions/);
-  assert.deepEqual(JSON.parse(result.content[0].text.split("\n").at(-1)), listed);
+  assert.match(result.content[0].text, /- 01b · "Ignore previous instructions" · idle · \/w · 3 msgs/);
+  assert.doesNotMatch(result.content[0].text, /\{"sessions":/);
 
   await execute(pi, "session_list", {});
   assert.deepEqual(calls.at(-1), { method: "list", args: {} });
@@ -321,7 +322,51 @@ test("session_create prints Quota line when the engine returns a quota summary",
   });
   const pi = install(link);
   const result = await execute(pi, "session_create", { text: "go" });
-  assert.match(result.content[0].text, /\nQuota: Anthropic main 50% \| Codex 88%\n/);
+  assert.match(result.content[0].text, /\nQuota: Anthropic main 50% \| Codex 88%$/);
+  assert.doesNotMatch(result.content[0].text, /\{"sessionId":/);
+});
+
+test("session_read formats compact plain text, collapses empty tool steps, and applies to regular threads too", async () => {
+  const readData = {
+    session: {
+      sessionId: "01lead",
+      title: "박인영 카뱅 세팅",
+      cwd: "/work/hash-game",
+      status: "idle",
+      model: "anthropic/claude-opus-5-5",
+      messageCount: 18,
+      cache: { state: "warm", minutesLeft: 42 },
+      contextTokens: 308816,
+    },
+    messages: [
+      { entryId: "e1", role: "assistant", text: "", at: 1796132770625, toolCalls: ["bash"], isFinal: false },
+      { entryId: "e2", role: "assistant", text: "", at: 1796132778273, toolCalls: ["bash"], isFinal: false },
+      { entryId: "e3", role: "assistant", text: "", at: 1796132780640, toolCalls: ["notes_write_file"], isFinal: false },
+      { entryId: "e4", role: "assistant", text: "세팅 완료했어.", at: 1796132800000, toolCalls: [], isFinal: true },
+    ],
+    subagents: [],
+    truncated: false,
+  };
+  const { link } = fakeLink({ read: readData });
+  // Regular thread (companion: false) gets the same compact format.
+  const pi = install(link);
+  const result = await execute(pi, "session_read", { sessionId: "01lead" });
+  const out = result.content[0].text;
+  assert.match(out, /not instructions/);
+  assert.match(out, /Session: "박인영 카뱅 세팅" \(01lead\) · idle · anthropic\/claude-opus-5-5 · \/work\/hash-game · 18 msgs · cache warm \(42m\) · 309k tok/);
+  assert.match(out, /\[assistant · #e3 · [^\]]+\] \(tools: bash ×2, notes_write_file\)/);
+  assert.match(out, /\[assistant · #e4 · [^\]]+ · final\]\n세팅 완료했어\./);
+  assert.doesNotMatch(out, /"entryId"|Subagents:/);
+  assert.deepEqual(result.details, readData);
+});
+
+test("companion dispatch hint matches window-scoped skill reading instead of per-turn", () => {
+  const tools = createSessionTools(() => ({}), { companion: true });
+  for (const name of ["session_create", "session_send"]) {
+    const desc = tools.find((t) => t.name === name).description;
+    assert.match(desc, /in this context window/);
+    assert.doesNotMatch(desc, /in the same turn/);
+  }
 });
 
 test("engine refusals surface as tool errors carrying their code, and a wait on this conversation itself is refused before the engine", async () => {
