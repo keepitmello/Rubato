@@ -91,6 +91,19 @@ try {
     "team_shutdown_request", "team_approve_shutdown", "team_reject_shutdown",
     "team_task_create", "team_task_get", "team_task_list", "team_task_update"];
   const agentFamily = ["Agent", "AgentSend", "AgentCancel", "AgentPause"];
+  let envRunners;
+  const customChildEnv = {
+    ...process.env,
+    RUBATO_ROLE_PROMPT_MODULE: "file:///rubato-test/system-prompt.mjs",
+    RUBATO_ROLE_CONTRACT_MODULE: "file:///rubato-test/role-contract.mjs",
+  };
+  createStockTaskRunnerFactories({ agentDir, modelRuntime, env: customChildEnv, createTaskRunnerFactories: (options) => { envRunners = options; return {}; } });
+  assert.equal(envRunners.rpcSpawnRuntime.parentEnv.RUBATO_ROLE_PROMPT_MODULE, customChildEnv.RUBATO_ROLE_PROMPT_MODULE,
+    "RPC child spawn runtime must inherit the session env rather than falling back to process.env");
+  assert.equal(envRunners.rpcSpawnRuntime.parentEnv.RUBATO_ROLE_CONTRACT_MODULE, customChildEnv.RUBATO_ROLE_CONTRACT_MODULE,
+    "RPC child spawn runtime must inherit RUBATO_ROLE_CONTRACT_MODULE from session env");
+  assert.equal(envRunners.env, customChildEnv,
+    "task runner factories must receive the session env for child runners");
   let childRunners;
   createStockTaskRunnerFactories({ agentDir, modelRuntime, createTaskRunnerFactories: (options) => { childRunners = options; return {}; } });
   const childTools = async ({ member = false, inProcess = false }) => {

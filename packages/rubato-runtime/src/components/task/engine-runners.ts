@@ -56,6 +56,8 @@ export type TaskRunnerFactoryOptions = {
   readonly childExtensionFactories?: readonly unknown[]
   /** Canonical stock ModelRuntime replacing Senpi-only authStorage/modelRegistry fields. */
   readonly stockModelRuntime?: NonNullable<ChildSpec["modelRuntime"]>
+  /** Session environment forwarded to child runners (e.g. agy). */
+  readonly env?: NodeJS.ProcessEnv
 }
 
 /**
@@ -112,7 +114,8 @@ export function createTaskRunnerFactories(options: TaskRunnerFactoryOptions = {}
     ? undefined
     : createStockInProcessSessionAdapter(options.createInProcessSession, options.stockModelRuntime, childExtensionFactories, childAgentDir)
   // One shared agy runner enforces the single-active-agy limit across both execution modes.
-  const agyRunner = createAgyManagedRunner({ maxConcurrent: 1 })
+  const agyEnv = options.env ?? options.rpcSpawnRuntime?.parentEnv
+  const agyRunner = createAgyManagedRunner({ maxConcurrent: 1, ...(agyEnv === undefined ? {} : { env: agyEnv }) })
   return {
     inProcess: (build) => wrapRunnerWithAgy(buildInProcessRunner(build, createInProcessSession), agyRunner),
     process: (build) => wrapRunnerWithAgy(buildProcessRunner(build, options.rpcSpawnRuntime, rpcChildExtensions), agyRunner),
