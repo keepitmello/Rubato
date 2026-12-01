@@ -611,7 +611,8 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
               : ['reply', 'tool_search', 'memory_search', 'read', 'edit', 'write', 'bash', 'session_create', 'session_send', 'session_list', 'session_read', 'session_stop', 'companion_commit', 'companion_settings'] });
           const mcp = { name: scheduled ? 'rubato_session' : 'rubato_companion', command: process.execPath,
             args: [fileURLToPath(new URL('./agy-stdio-proxy.mjs', import.meta.url))],
-            env: [{ name: 'RUBATO_SESSION_MCP_URL', value: endpoint.url },
+            env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+              { name: 'RUBATO_SESSION_MCP_URL', value: endpoint.url },
               { name: 'RUBATO_SESSION_MCP_BEARER', value: endpoint.headers[0].value }] };
           try {
             stream.push({ type: 'start', partial: output });

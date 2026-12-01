@@ -642,3 +642,49 @@ for await (const line of createInterface({ input: process.stdin })) {
     } finally { conn.close(); }
   }
 });
+
+test('stdio MCP proxy env includes ELECTRON_RUN_AS_NODE=1 for packaged Electron engines', async () => {
+  const seen = [];
+  for (const scheduled of [undefined, { model: 'gemini-4-neon', thinking: 'medium' }]) {
+    let finish;
+    const done = new Promise(resolve => { finish = resolve; });
+    const route = createCompanionAgyProvider({
+      companionId: scheduled ? undefined : 'segno',
+      scheduled,
+      account: { model: 'gemini-4-neon' },
+      createAssistantMessageEventStream: () => ({ push() {}, end: finish }),
+      getCurrentSystemPrompt: () => 'Test',
+      markResolved: () => {},
+      open: async ({ mcp }) => {
+        seen.push(mcp);
+        return {
+          sessionId: 'mcp-env-test',
+          close() {},
+          async prompt({ onUpdate }) {
+            onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+          },
+        };
+      },
+    });
+    route.config.streamSimple(route.config.models[0], {
+      messages: [{ role: 'user', content: 'ping' }],
+    }, {
+      providerExecCwd: '/tmp',
+      providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+      providerOpenSessionMcp: async () => ({
+        url: 'http://127.0.0.1:41234/mcp',
+        headers: [{ name: 'Authorization', value: 'Bearer token' }],
+        close: async () => {},
+      }),
+    });
+    await done;
+    route.close();
+  }
+  assert.equal(seen.length, 2);
+  for (const mcp of seen) {
+    assert.ok(
+      mcp.env.some(entry => entry.name === 'ELECTRON_RUN_AS_NODE' && entry.value === '1'),
+      `expected ELECTRON_RUN_AS_NODE=1 in ${mcp.name} MCP env`,
+    );
+  }
+});
