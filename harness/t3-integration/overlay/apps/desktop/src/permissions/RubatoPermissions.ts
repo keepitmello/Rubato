@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off -- A plain Electron IPC module beside RubatoUpdates, outside the Effect runtime.
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off -- A plain Electron IPC module beside RubatoUpdates, outside the Effect runtime.
 import { execFile } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -60,6 +60,7 @@ const HELPER_PERMISSIONS: Partial<Record<RubatoPermissionId, MacPermission>> = {
 
 const userTccDb = () =>
   path.join(homedir(), "Library", "Application Support", "com.apple.TCC", "TCC.db");
+const SYSTEM_TCC_DB = "/Library/Application Support/com.apple.TCC/TCC.db";
 // Folders only Full Disk Access can list. macOS 27 no longer keeps a per-user
 // TCC folder, so several are tried; the first that exists decides.
 const fullDiskProbes = () => [
@@ -67,6 +68,13 @@ const fullDiskProbes = () => [
   path.join(homedir(), "Library", "Safari"),
   path.join(homedir(), "Library", "Mail"),
 ];
+const AUTOMATION_SILENT_JXA = [
+  'ObjC.import("Foundation");',
+  'ObjC.import("ApplicationServices");',
+  'ObjC.bindFunction("AEDeterminePermissionToAutomateTarget", ["int", ["pointer", "unsigned int", "unsigned int", "bool"]]);',
+  `const target = $.NSAppleEventDescriptor.descriptorWithBundleIdentifier($("${AUTOMATION_TARGET}"));`,
+  '$.AEDeterminePermissionToAutomateTarget(target.aeDesc, 0x2a2a2a2a, 0x2a2a2a2a, false);',
+].join("\n");
 
 const windows = new Map<number, { window: BrowserWindow; origin: string }>();
 let registered = false;
@@ -76,6 +84,9 @@ let helper: MacPermissionHelper | undefined;
 // An Apple Event probe is the only status source without Full Disk Access.
 let automationProbe: RubatoPermissionStatus | undefined;
 let bundleInfo: Promise<{ bundle: string | null; id: string | null }> | undefined;
+let signingCache: Promise<RubatoPermissionsState["signing"]> | undefined;
+let cuaLatestCache: { value: string | null; checkedAt: number } | undefined;
+const CUA_LATEST_TTL_MS = 10 * 60_000;
 
 function authorizedWindow(event: IpcMainInvokeEvent) {
   const entry = windows.get(event.sender.id);
@@ -128,15 +139,37 @@ async function fullDiskAccess(): Promise<RubatoPermissionStatus> {
 
 async function automationFromTcc(bundleId: string | null): Promise<RubatoPermissionStatus> {
   if (!bundleId) return "unknown";
+  for (const dbPath of [userTccDb(), SYSTEM_TCC_DB]) {
+    try {
+      const { stdout } = await exec("/usr/bin/sqlite3", [
+        "-readonly",
+        dbPath,
+        `select auth_value from access where service='kTCCServiceAppleEvents' and client='${bundleId}' and indirect_object_identifier='${AUTOMATION_TARGET}';`,
+      ]);
+      const value = stdout.trim();
+      if (value === "2" || value === "3") return "granted";
+      if (value === "0") return "denied";
+    } catch {}
+  }
+  return "unknown";
+}
+
+/**
+ * Non-prompting Automation check via AEDeterminePermissionToAutomateTarget(..., false).
+ * Works on macOS 26/27 where ~/Library/Application Support/com.apple.TCC/TCC.db no longer exists,
+ * and does not require Full Disk Access.
+ */
+async function checkAutomationSilent(): Promise<RubatoPermissionStatus> {
   try {
-    const { stdout } = await exec("/usr/bin/sqlite3", [
-      "-readonly",
-      userTccDb(),
-      `select auth_value from access where service='kTCCServiceAppleEvents' and client='${bundleId}' and indirect_object_identifier='${AUTOMATION_TARGET}';`,
-    ]);
-    const value = stdout.trim();
-    if (value === "2" || value === "3") return "granted";
-    if (value === "0") return "denied";
+    const { stdout } = await exec(
+      "/usr/bin/osascript",
+      ["-l", "JavaScript", "-e", AUTOMATION_SILENT_JXA],
+      { timeout: 5_000 },
+    );
+    const code = Number.parseInt(stdout.trim(), 10);
+    if (code === 0) return "granted";
+    // -1743: errAEEventNotPermitted (explicitly denied), -1744: errAEEventWouldRequireUserConsent (not yet granted).
+    if (code === -1743 || code === -1744) return "denied";
   } catch {}
   return "unknown";
 }
@@ -163,6 +196,15 @@ const cuaText = (args: string[], timeout = 15_000) =>
     (error: { stdout?: unknown; stderr?: unknown }) => `${error.stdout ?? ""}${error.stderr ?? ""}`,
   );
 
+const cuaJson = async <T>(args: string[], timeout = 15_000): Promise<T | null> => {
+  try {
+    const { stdout } = await exec(CUA_BIN, args, { timeout });
+    return JSON.parse(stdout) as T;
+  } catch {
+    return null;
+  }
+};
+
 async function cuaState(): Promise<RubatoPermissionsState["cua"]> {
   const version = (await cuaText(["--version"])).match(/cua-driver\s+(\S+)/)?.[1] ?? null;
   if (!version) {
@@ -172,19 +214,27 @@ async function cuaState(): Promise<RubatoPermissionsState["cua"]> {
   let accessibility: RubatoPermissionStatus = "unknown";
   let screenRecording: RubatoPermissionStatus = "unknown";
   if (running) {
-    try {
-      const status = JSON.parse(await cuaText(["permissions", "status", "--json"])) as {
-        accessibility?: boolean; screen_recording?: boolean;
-      };
-      accessibility = status.accessibility ? "granted" : "denied";
-      screenRecording = status.screen_recording ? "granted" : "denied";
-    } catch {}
+    const status = await cuaJson<{
+      accessibility?: boolean | { granted?: boolean };
+      screen_recording?: boolean | { granted?: boolean };
+      screenRecording?: boolean;
+    }>(["permissions", "status", "--json"]);
+    if (status) {
+      const acc = status.accessibility === true || (typeof status.accessibility === "object" && status.accessibility?.granted === true);
+      const scr =
+        status.screen_recording === true ||
+        status.screenRecording === true ||
+        (typeof status.screen_recording === "object" && status.screen_recording?.granted === true);
+      accessibility = acc ? "granted" : "denied";
+      screenRecording = scr ? "granted" : "denied";
+    }
   }
-  let latest: string | null = null;
-  try {
-    // Cached by the driver for 20h, so polling this page does not hit GitHub.
-    latest = (JSON.parse(await cuaText(["check-update", "--json"])) as { latest_version?: string }).latest_version ?? null;
-  } catch {}
+  let latest = cuaLatestCache?.value ?? null;
+  if (!cuaLatestCache || Date.now() - cuaLatestCache.checkedAt > CUA_LATEST_TTL_MS) {
+    const update = await cuaJson<{ latest_version?: string }>(["check-update", "--json"]);
+    latest = update?.latest_version ?? latest;
+    cuaLatestCache = { value: latest, checkedAt: Date.now() };
+  }
   return { installed: true, version, latest, running, accessibility, screenRecording };
 }
 
@@ -223,9 +273,17 @@ async function cuaAction(action: RubatoPermissionAction) {
 
 async function readState(electron: ElectronServices): Promise<RubatoPermissionsState> {
   const { bundle, id } = await readBundleInfo(electron);
-  const disk = await fullDiskAccess();
-  let automation = automationProbe ?? "unknown";
-  if (disk === "granted") {
+  signingCache ??= signing(bundle);
+  const [disk, silentAutomation, services, cua, signingState] = await Promise.all([
+    fullDiskAccess(),
+    checkAutomationSilent(),
+    rubatoHarness(serverSettingsPath).then((harness) => readServices(harness)),
+    cuaState(),
+    signingCache,
+  ]);
+  let automation: RubatoPermissionStatus =
+    silentAutomation !== "unknown" ? silentAutomation : (automationProbe ?? "unknown");
+  if (automation === "unknown" && disk === "granted") {
     const recorded = await automationFromTcc(id);
     if (recorded !== "unknown") automation = recorded;
   }
@@ -236,11 +294,11 @@ async function readState(electron: ElectronServices): Promise<RubatoPermissionsS
     automation,
   };
   return {
-    services: await readServices(await rubatoHarness(serverSettingsPath)),
-    cua: await cuaState(),
+    services,
+    cua,
     appPath: bundle,
     bundleId: id,
-    signing: await signing(bundle),
+    signing: signingState,
     items: IDS.map((permission) => ({ id: permission, status: statuses[permission] })),
   };
 }

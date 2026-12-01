@@ -40,6 +40,25 @@ function hasExecutable(name, { platform = process.platform, env = process.env } 
   return result.status === 0;
 }
 
+function resolveCuaDriverBin({ platform = process.platform, env = process.env } = {}) {
+  const home = env.HOME ?? env.USERPROFILE ?? homedir();
+  if (platform === 'darwin') {
+    const appBin = '/Applications/CuaDriver.app/Contents/MacOS/cua-driver';
+    if (existsSync(appBin)) return appBin;
+    const localBin = path.join(home, '.local', 'bin', 'cua-driver');
+    if (existsSync(localBin)) return localBin;
+    return 'cua-driver';
+  }
+  if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local');
+    const winBin = path.join(localAppData, 'cua-driver', 'cua-driver.exe');
+    if (existsSync(winBin)) return winBin;
+    return 'cua-driver';
+  }
+  const localBin = path.join(home, '.local', 'bin', 'cua-driver');
+  return existsSync(localBin) ? localBin : 'cua-driver';
+}
+
 function readRuntimeLock(harnessDir) {
   const lockPath = path.join(harnessDir, 'msearch', 'runtime.lock');
   const values = {};
@@ -56,15 +75,16 @@ function readRuntimeLock(harnessDir) {
 
 function probeComputerUse({ platform = process.platform, env = process.env } = {}) {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
+  const cuaBin = resolveCuaDriverBin({ platform, env });
   if (platform === 'darwin') {
     const appInstalled = existsSync('/Applications/CuaDriver.app') || hasExecutable('cua-driver', { platform, env });
     let running = false;
     let permissionsGranted = false;
     if (appInstalled) {
-      const st = spawnSync('cua-driver', ['status'], { encoding: 'utf8', timeout: 3_000, env });
-      running = st.status === 0;
+      const st = spawnSync(cuaBin, ['status'], { encoding: 'utf8', timeout: 3_000, env });
+      running = st.status === 0 || /daemon is running/.test(`${st.stdout ?? ''}${st.stderr ?? ''}`);
       if (running) {
-        const perm = spawnSync('cua-driver', ['permissions', 'status', '--json'], { encoding: 'utf8', timeout: 3_000, env });
+        const perm = spawnSync(cuaBin, ['permissions', 'status', '--json'], { encoding: 'utf8', timeout: 3_000, env });
         if (perm.status === 0) {
           try {
             const parsed = JSON.parse(perm.stdout || '{}');
@@ -89,7 +109,7 @@ function probeComputerUse({ platform = process.platform, env = process.env } = {
     || existsSync(path.join(localAppData, 'cua-driver', 'cua-driver.exe'));
   let running = false;
   if (installed) {
-    const st = spawnSync('cua-driver', ['status'], { encoding: 'utf8', timeout: 3_000, env });
+    const st = spawnSync(cuaBin, ['status'], { encoding: 'utf8', timeout: 3_000, env });
     running = st.status === 0;
   }
   return {
