@@ -16,7 +16,7 @@ afterEach(() => {
   }
 })
 
-function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number } = {}) {
+function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
   const home = path.join(root, "home")
@@ -125,6 +125,12 @@ rl.on("line", (line) => {
     }
     promptCount += 1;
     const text = msg.params.prompt[0].text;
+    if (${options.steerEndsPrevious ?? false} && pendingPromptId !== null) {
+      send({ jsonrpc: "2.0", id: pendingPromptId, result: { stopReason: "end_turn" } });
+      send({ method: "session/update", params: { sessionId: "sess-1", update: {
+        sessionUpdate: "tool_call", toolCallId: "steer-" + promptCount, title: "continued-work",
+      } } });
+    }
     pendingPromptId = msg.id;
     const delayMs = ${options.delayPromptMs ?? 0};
     if (delayMs > 0) {
@@ -213,6 +219,61 @@ function makeSpec(cwd: string, overrides: Partial<ManagedStartSpec> = {}): Manag
     ...overrides,
   }
 }
+
+test("a live steer keeps the original outcome pending until all steered prompts finish", async () => {
+  const fake = makeFakeAgy({ delayPromptMs: 500, steerEndsPrevious: true })
+  const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+  const handle = await runner.start(makeSpec(fake.cwd))
+  try {
+    const outcome = handle.waitForOutcome()
+    let settled = false
+    void outcome.then(() => { settled = true })
+    const events: string[] = []
+    handle.subscribe(event => events.push(event.type))
+    for (const text of ["first correction", "second correction"]) {
+      const received = new Promise<void>(resolve => {
+        const unsubscribe = handle.subscribe(event => {
+          if (event.type === "tool_execution_start") { unsubscribe(); resolve() }
+        })
+      })
+      await handle.steer(text)
+      await received
+      await Bun.sleep(10)
+      expect(settled).toBe(false)
+      expect(handle.isRunActive?.()).toBe(true)
+      expect(events.filter(type => type === "message_end")).toHaveLength(0)
+    }
+    const result = await outcome
+    expect(result.status).toBe("completed")
+    if (result.status !== "completed") throw new Error(`Unexpected outcome: ${result.status}`)
+    expect(result.finalResponse).toBe("slow:second correction")
+    expect(await handle.waitForOutcome()).toEqual(result)
+    expect(events.filter(type => type === "message_end")).toHaveLength(1)
+    expect(handle.isRunActive?.()).toBe(false)
+  } finally {
+    await handle.dispose()
+  }
+})
+
+test("cancelling a steered turn cancels the original outcome rather than completing it", async () => {
+  const fake = makeFakeAgy({ delayPromptMs: 500, steerEndsPrevious: true })
+  const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+  const handle = await runner.start(makeSpec(fake.cwd))
+  try {
+    const outcome = handle.waitForOutcome()
+    const received = new Promise<void>(resolve => {
+      const unsubscribe = handle.subscribe(event => {
+        if (event.type === "tool_execution_start") { unsubscribe(); resolve() }
+      })
+    })
+    await handle.steer("continue differently")
+    await received
+    await handle.abort()
+    expect((await outcome).status).toBe("cancelled")
+  } finally {
+    await handle.dispose()
+  }
+})
 
 describe("createAgyManagedRunner", () => {
   test("an AGY quota notice is not reported as completed work", async () => {
