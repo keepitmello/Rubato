@@ -270,33 +270,167 @@ function extractInboxClock(text) {
   return "";
 }
 
+/** Format a sorted/ordered list of numeric message ids compactly (#1~4 when contiguous, else #1,3). */
+function formatMsgIdList(ids) {
+  if (!ids.length) return "";
+  if (ids.length === 1) return `#${ids[0]}`;
+  const nums = ids.map(Number);
+  const contiguous = nums.every((n, i) => Number.isFinite(n) && (i === 0 || n === nums[i - 1] + 1));
+  return contiguous ? `[#${ids[0]}~${ids.at(-1)}]` : `[#${ids.join(",")}]`;
+}
+
+const INBOX_ITEM_HEADER = /^(S-\d+)\s+🔔\s+(.+?)\s+·\s+(\d{1,2}:\d{2}(?:~\d{1,2}:\d{2})?)(?:\s+\((tg:[^)]+)\))?$/;
+const INBOX_SOURCE_LINE = /^원문 위치:\s*(\S+)(?:\s*→\s*tg history\b.*)?$/;
+const INBOX_MSG_LINE = /^(\d{1,2}:\d{2})\s+#(\d+)\s+([^:]+):\s*(.+)$/;
+
+function parseInboxBlock(lines) {
+  let i = 0;
+  let caseTag = "";
+  if (lines[i] && /^사례\s+/.test(lines[i].trim()) && lines[i].trim() !== "사례 없음") {
+    caseTag = lines[i].trim();
+    i += 1;
+  }
+  const headerMatch = lines[i]?.trim().match(INBOX_ITEM_HEADER);
+  if (!headerMatch) return null;
+  const [, itemId, headBody, time, headerChatRef = ""] = headerMatch;
+  const sep = headBody.lastIndexOf(" · ");
+  const room = sep > 0 ? headBody.slice(0, sep) : headBody;
+  const label = sep > 0 ? headBody.slice(sep + 3) : "";
+  let sourceRef = "";
+  const rest = lines.slice(i + 1).filter((line) => line.trim());
+  // Only the trailing source line is harness metadata; body text cannot spoof a sourceRef mid-block.
+  const lastSrc = rest.length ? rest.at(-1).trim().match(INBOX_SOURCE_LINE) : null;
+  if (lastSrc) {
+    sourceRef = lastSrc[1];
+    rest.pop();
+  }
+  const bodyLines = rest;
+  const headerChatOnly = headerChatRef.match(/^(tg:-?\d+):\d+$/)?.[1];
+  if (!sourceRef && headerChatOnly) sourceRef = headerChatRef;
+  const chatRef = headerChatOnly || headerChatRef || (sourceRef.match(/^(tg:-?\d+):\d+$/)?.[1] ?? "");
+  return { caseTag, itemId, headBody, room, label, time, chatRef, sourceRef, bodyLines };
+}
+
+function mergeGroupBody(entries) {
+  const out = [];
+  let i = 0;
+  while (i < entries.length) {
+    const first = entries[i];
+    const m0 = first.bodyLines.length === 1 ? first.bodyLines[0].trim().match(INBOX_MSG_LINE) : null;
+    if (!m0) {
+      out.push(...first.bodyLines);
+      i += 1;
+      continue;
+    }
+    const [, clock, id0, sender, text0] = m0;
+    const ids = [id0];
+    const texts = [text0];
+    let j = i + 1;
+    while (j < entries.length) {
+      const next = entries[j];
+      const mj = next.bodyLines.length === 1 ? next.bodyLines[0].trim().match(INBOX_MSG_LINE) : null;
+      if (!mj || mj[1] !== clock || mj[3] !== sender) break;
+      ids.push(mj[2]);
+      texts.push(mj[4]);
+      j += 1;
+    }
+    if (ids.length === 1) {
+      out.push(first.bodyLines[0]);
+    } else {
+      const joined = texts.join(" / ");
+      if (joined.length <= 240 && !joined.includes("\n")) {
+        out.push(`${clock} ${sender} ${formatMsgIdList(ids)}: ${joined}`);
+      } else {
+        out.push(`${clock} ${sender} ${formatMsgIdList(ids)}:`, ...texts.map((t) => `  ${t}`));
+      }
+    }
+    i = j;
+  }
+  return out;
+}
+
+function renderInboxGroup(entries) {
+  if (entries.length === 1) {
+    const e = entries[0];
+    return [
+      e.caseTag || null,
+      `${e.itemId} · ${e.headBody} (${e.time})${e.chatRef && !e.sourceRef ? ` (${e.chatRef})` : ""}`,
+      ...e.bodyLines,
+      e.sourceRef ? `원문: ${e.sourceRef}` : null,
+    ].filter(Boolean).join("\n");
+  }
+  const first = entries[0];
+  const labels = [...new Set(entries.map((e) => e.label).filter(Boolean))];
+  const labelPart = labels.length ? ` · ${labels.join(", ")}` : "";
+  const chatPart = first.chatRef ? ` (${first.chatRef})` : "";
+  return [
+    first.caseTag || null,
+    `${first.itemId} · ${first.room}${labelPart}${chatPart}`,
+    ...mergeGroupBody(entries),
+  ].filter(Boolean).join("\n");
+}
+
 /**
  * Strips repeated queue markers and boilerplate from a companion inbox wake so the model reads a
- * concise briefing while keeping item ids, chat refs, and message content intact.
+ * concise briefing while keeping item ids, chat refs, and message content intact. Consecutive
+ * messages for the same item and chat are merged under one header, and back-to-back single-line
+ * messages from the same sender in the same minute are joined on one line.
  */
 export function formatCompanionInbox(text) {
   const raw = String(text ?? "");
   const clock = extractInboxClock(raw);
-  const kept = [];
+  const blocks = [];
+  let current = [];
+  const flush = () => {
+    if (current.length) {
+      blocks.push(current);
+      current = [];
+    }
+  };
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
+    if (!trimmed) {
+      flush();
+      continue;
+    }
     if (/^INBOX\b/.test(trimmed)) continue;
     if (/^\[tgd 알림[^\]]*\]/.test(trimmed)) continue;
     if (/^사례 없음(?:\s*·\s*\d+건)?$/.test(trimmed)) continue;
     if (/^각 항목은 인박스\(sourceRef\b/.test(trimmed)) continue;
-    const item = trimmed.match(/^(S-\d+)\s+🔔\s+(.+?)\s+·\s+(\d{1,2}:\d{2})$/);
-    if (item) {
-      kept.push(`${item[1]} · ${item[2]} (${item[3]})`);
-      continue;
-    }
-    const source = trimmed.match(/^원문 위치:\s*(\S+)\s*→\s*tg history\b.*$/);
-    if (source) {
-      kept.push(`원문: ${source[1]}`);
-      continue;
-    }
-    kept.push(line);
+    current.push(line);
   }
-  const body = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  flush();
+
+  const rendered = [];
+  let group = null;
+  const flushGroup = () => {
+    if (group) {
+      rendered.push(renderInboxGroup(group.entries));
+      group = null;
+    }
+  };
+  for (const lines of blocks) {
+    const parsed = parseInboxBlock(lines);
+    if (parsed) {
+      const key = `${parsed.caseTag}\0${parsed.itemId}\0${parsed.room}\0${parsed.chatRef}`;
+      if (group && group.key === key) {
+        group.entries.push(parsed);
+      } else {
+        flushGroup();
+        group = { key, entries: [parsed] };
+      }
+      continue;
+    }
+    flushGroup();
+    const cleaned = [...lines];
+    const lastIdx = cleaned.length - 1;
+    const lastSrc = lastIdx >= 0 ? cleaned[lastIdx].trim().match(INBOX_SOURCE_LINE) : null;
+    if (lastSrc) cleaned[lastIdx] = `원문: ${lastSrc[1]}`;
+    rendered.push(cleaned.join("\n"));
+  }
+  flushGroup();
+
+  const body = rendered.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
   if (!body) return raw;
   const header = clock ? `${clock} 알림 정리` : "알림 정리";
   return `${header}\n\n${body}`;
