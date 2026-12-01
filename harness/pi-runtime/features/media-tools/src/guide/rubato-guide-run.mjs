@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+// Lightweight ephemeral Rubato Guide worker (modeled after Claude Code Guide).
+// Answers questions about Rubato features, settings, shortcuts, and troubleshooting
+// using the bundled canonical guide, skills/docs, and live user config state (read-only),
+// running on the user's own connected model with zero thread-list pollution.
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parsePiJsonOutput, resolvePiCliPath } from "../research/ego-browser-run.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const GUIDE_DOC_PATH = join(HERE, "rubato-guide.md");
+const DEFAULT_TIMEOUT_MS = 90_000;
+
+// Ordered preference of fast, capable models when the caller doesn't pass an explicit model.
+const PREFERRED_GUIDE_MODELS = [
+	{ provider: "xai", model: "xai/grok-4.7" },
+	{ provider: "openai-codex", model: "openai-codex/gpt-6-luna" },
+	{ provider: "openai-codex", model: "openai-codex/gpt-6.2-sol" },
+	{ provider: "anthropic", model: "anthropic/claude-haiku-5-5" },
+	{ provider: "agy", model: "agy/gemini-4-argon" },
+	{ provider: "google-vertex", model: "google-vertex/gemini-4-argon" },
+	{ provider: "anthropic", model: "anthropic/claude-sonnet-5-5" },
+];
+
+export function resolveDefaultGuideModel(env = process.env) {
+	const home = env.HOME ?? env.USERPROFILE ?? homedir();
+	const agentDir = env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent");
+	const authPath = join(agentDir, "auth.json");
+	const connected = new Set();
+
+	if (existsSync(authPath)) {
+		try {
+			const auth = JSON.parse(readFileSync(authPath, "utf8"));
+			for (const [provider, cred] of Object.entries(auth || {})) {
+				if (cred && typeof cred === "object" && (cred.access || cred.key || cred.token || cred.refresh)) {
+					connected.add(provider);
+				}
+			}
+		} catch { /* ignore */ }
+	}
+	for (const candidate of PREFERRED_GUIDE_MODELS) {
+		if (connected.has(candidate.provider)) return candidate.model;
+	}
+	return "xai/grok-4.7";
+}
+
+export function buildGuideSystemPrompt({ guideDoc, platform = process.platform, home = homedir() } = {}) {
+	const doc = guideDoc ?? (existsSync(GUIDE_DOC_PATH) ? readFileSync(GUIDE_DOC_PATH, "utf8") : "");
+	return [
+		"You are Rubato Guide, an isolated read-only assistant answering questions about Rubato's features, settings, shortcuts, and troubleshooting.",
+		"",
+		"## Grounding & security",
+		"- Answer from the canonical Rubato Guide below and, when needed for deeper detail, inspect bundled docs or the user's live config files under `~/.rubato/` using read-only tools (`read`, `grep`, `find`).",
+		"- Never print or echo secrets (API keys, OAuth tokens, passwords, private tokens). Report only whether a credential is present or missing.",
+		"- If a feature does not exist or is unsupported on the user's OS (for example, Aside on Windows), state that plainly instead of guessing.",
+		"- Reply in the same language as the user's question. Give exact Settings paths, config file paths, or CLI commands concisely.",
+		"",
+		`## Current environment`,
+		`- OS: ${platform}`,
+		`- Home: ${home}`,
+		`- Canonical guide path: ${GUIDE_DOC_PATH}`,
+		"",
+		"## Canonical Rubato Guide",
+		doc,
+	].join("\n");
+}
+
+export function runRubatoGuide(question, {
+	model,
+	thinking = "low",
+	timeoutMs = DEFAULT_TIMEOUT_MS,
+	env = process.env,
+	signal,
+} = {}) {
+	return new Promise((resolvePromise) => {
+		const trimmed = (question ?? "").trim();
+		if (!trimmed) {
+			resolvePromise({ ok: false, error: "A question about Rubato is required." });
+			return;
+		}
+		const piCli = resolvePiCliPath(env);
+		if (!piCli) {
+			resolvePromise({ ok: false, error: "Could not locate pi-coding-agent CLI for rubato_guide." });
+			return;
+		}
+
+		const chosenModel = model || resolveDefaultGuideModel(env);
+		const home = env.HOME ?? env.USERPROFILE ?? homedir();
+		const workerEnv = { ...env };
+		if (!workerEnv.PI_CODING_AGENT_DIR) {
+			workerEnv.PI_CODING_AGENT_DIR = join(home, ".rubato-pi", "agent");
+		}
+
+		const args = [
+			piCli,
+			"--no-extensions",
+			"--no-skills",
+			"--no-prompt-templates",
+			"--no-session",
+			"--tools", "read,grep,find",
+			"--thinking", thinking,
+			"--system-prompt", buildGuideSystemPrompt({ home }),
+			"--model", chosenModel,
+			"--mode", "json",
+			"--print", trimmed,
+		];
+
+		const child = spawn(process.execPath, args, {
+			env: workerEnv,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+
+		let stdout = "";
+		let stderr = "";
+		let timedOut = false;
+
+		child.stdout.on("data", (chunk) => { stdout += chunk.toString("utf8"); });
+		child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8"); });
+
+		const stop = () => {
+			if (!child.killed) {
+				try { child.kill("SIGTERM"); } catch { /* ignore */ }
+			}
+		};
+		const onAbort = () => stop();
+		signal?.addEventListener?.("abort", onAbort, { once: true });
+
+		const timer = setTimeout(() => {
+			timedOut = true;
+			stop();
+		}, timeoutMs);
+		timer.unref();
+
+		child.once("error", (error) => {
+			clearTimeout(timer);
+			signal?.removeEventListener?.("abort", onAbort);
+			resolvePromise({ ok: false, model: chosenModel, error: `Failed to start rubato_guide: ${error.message}` });
+		});
+
+		child.once("close", (code) => {
+			clearTimeout(timer);
+			signal?.removeEventListener?.("abort", onAbort);
+			if (timedOut) {
+				resolvePromise({ ok: false, model: chosenModel, error: `rubato_guide timed out after ${Math.round(timeoutMs / 1000)}s.` });
+				return;
+			}
+			const parsed = parsePiJsonOutput(stdout);
+			if (code === 0 && parsed.answer) {
+				resolvePromise({
+					ok: true,
+					answer: parsed.answer,
+					model: chosenModel,
+					turns: parsed.turns,
+					usage: parsed.usage,
+				});
+				return;
+			}
+			resolvePromise({
+				ok: false,
+				model: chosenModel,
+				error: parsed.error || stderr.trim().split(/\r?\n/).slice(-5).join("\n") || `rubato_guide exited with code ${code ?? "null"}.`,
+			});
+		});
+	});
+}
