@@ -3,11 +3,12 @@
 // Spawns stock `pi` with `--no-extensions --no-skills --no-prompt-templates --no-session`
 // so it starts in ~0.3s, never appears in the user's thread list, and leaves no session
 // files behind. Output is a single JSON object on stdout for jobs.mjs to consume.
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { saveWorkerResult, watchWorkerStop, workerFiles, workerProgress, workerProcessCleanup } from "./worker-control.mjs";
 import {
 	DEFAULT_BROWSER_TIER,
 	DEFAULT_EGO_THINKING,
@@ -109,22 +110,14 @@ export function parsePiJsonOutput(stdout) {
 			}
 		}
 		if (event.type === "agent_end" && Array.isArray(event.messages)) {
-			for (let i = event.messages.length - 1; i >= 0; i -= 1) {
-				const msg = event.messages[i];
-				if (msg?.role === "assistant" && Array.isArray(msg.content)) {
-					const text = msg.content
-						.filter((part) => part?.type === "text" && typeof part.text === "string")
-						.map((part) => part.text)
-						.join("\n")
-						.trim();
-					if (text) {
-						answer = text;
-						break;
-					}
-					if (!errorMessage && msg.errorMessage) {
-						errorMessage = String(msg.errorMessage);
-					}
-				}
+			const msg = event.messages.at(-1);
+			answer = "";
+			if (msg?.role === "assistant" && msg.stopReason === "stop"
+				&& Array.isArray(msg.content) && !msg.content.some((part) => part.type === "toolCall")) {
+				answer = msg.content.filter((part) => part.type === "text").map((part) => part.text).join("\n").trim();
+				errorMessage = answer ? "" : "Worker returned an empty final answer.";
+			} else {
+				errorMessage = msg?.errorMessage || `Worker ended without a completed answer (${msg?.stopReason ?? "missing final response"}).`;
 			}
 		}
 	}
@@ -183,8 +176,14 @@ async function main() {
 	const thinking = normalizeThinkingLevel(opts.effort, DEFAULT_EGO_THINKING);
 	const workerEnv = buildWorkerEnv();
 	const model = (opts.model || "").trim() || resolveDefaultEgoModel(workerEnv, tier) || "";
+	const dir = opts.promptFile ? dirname(resolve(opts.promptFile)) : null;
+	const finish = (result) => {
+		if (dir && existsSync(dir)) saveWorkerResult(dir, result);
+		process.stdout.write(`${JSON.stringify(result)}\n`);
+		process.exit(result.ok ? 0 : 1);
+	};
 	const fail = (error, extra = {}) => {
-		process.stdout.write(`${JSON.stringify({
+		finish({
 			ok: false,
 			backend: "ego",
 			tier,
@@ -192,8 +191,7 @@ async function main() {
 			effortSetting: thinking,
 			error,
 			...extra,
-		})}\n`);
-		process.exit(1);
+		});
 	};
 
 	if (!opts.promptFile || !existsSync(opts.promptFile)) {
@@ -214,6 +212,11 @@ async function main() {
 		fail("Could not locate @earendil-works/pi-coding-agent CLI to run the ego browser worker.");
 		return;
 	}
+	if (existsSync(workerFiles(dir).stop)) {
+		fail("Browser worker stopped before starting.", { stopped: true });
+		return;
+	}
+	const progress = workerProgress(dir);
 
 	const args = [
 		piCli,
@@ -245,25 +248,16 @@ async function main() {
 	let stdout = "";
 	let stderr = "";
 	let timedOut = false;
+	let stopped = false;
 	let killTimer = null;
 
-	child.stdout.on("data", (chunk) => { stdout += chunk.toString("utf8"); });
+	child.stdout.on("data", (chunk) => { stdout += chunk.toString("utf8"); progress(chunk); });
 	child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8"); });
 
-	const cleanup = (signal = "SIGTERM") => {
-		if (!child.pid) return;
-		if (process.platform === "win32") {
-			if (signal === "SIGKILL") {
-				execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {});
-			} else {
-				try { child.kill(signal); } catch { /* ignore */ }
-			}
-			return;
-		}
-		try { process.kill(-child.pid, signal); } catch { /* group already gone */ }
-		try { child.kill(signal); } catch { /* ignore */ }
-	};
+	const cleanup = workerProcessCleanup(child);
 	const onSignal = () => {
+		if (stopped) return;
+		stopped = true;
 		cleanup("SIGTERM");
 		if (killTimer) clearTimeout(killTimer);
 		killTimer = setTimeout(() => cleanup("SIGKILL"), 3_000);
@@ -271,6 +265,7 @@ async function main() {
 	};
 	process.once("SIGTERM", onSignal);
 	process.once("SIGINT", onSignal);
+	const unwatch = watchWorkerStop(dir, onSignal);
 
 	const timer = setTimeout(() => {
 		timedOut = true;
@@ -280,12 +275,15 @@ async function main() {
 
 	child.once("error", (error) => {
 		clearTimeout(timer);
+		unwatch();
 		fail(`Failed to start ego browser worker: ${error.message}`);
 	});
 
 	child.once("close", (code, signal) => {
 		clearTimeout(timer);
+		unwatch();
 		if (killTimer) clearTimeout(killTimer);
+		if (stopped) cleanup("SIGKILL");
 		if (stderr.trim()) {
 			process.stderr.write(stderr);
 		}
@@ -293,9 +291,13 @@ async function main() {
 			fail(`ego browser worker timed out after ${Math.round(opts.timeoutMs / 1000)}s.`);
 			return;
 		}
+		if (stopped) {
+			fail("Browser worker stopped.", { stopped: true });
+			return;
+		}
 		const parsed = parsePiJsonOutput(stdout);
-		if (code === 0 && parsed.answer) {
-			process.stdout.write(`${JSON.stringify({
+		if (code === 0 && parsed.answer && !parsed.error) {
+			finish({
 				ok: true,
 				backend: "ego",
 				tier,
@@ -304,8 +306,7 @@ async function main() {
 				effortSetting: thinking,
 				turns: parsed.turns,
 				usage: parsed.usage,
-			})}\n`);
-			process.exit(0);
+			});
 			return;
 		}
 		const reason = parsed.error

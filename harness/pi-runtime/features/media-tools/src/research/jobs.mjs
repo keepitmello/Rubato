@@ -37,9 +37,11 @@ import {
 	resolveComputerUseModelForTier,
 	resolveComputerUseThinkingForTier,
 } from "./computer-use-config.mjs";
+import { stopWorker, workerFiles } from "./worker-control.mjs";
 
 export const BROWSER_AGENT = "browser_agent";
 export const COMPUTER_USE = "computer_use";
+export const WORKER_STOP = "worker_stop";
 export const DEEP_RESEARCH = "deep_research";
 export const GEMINI_TASK = "gemini_task";
 export const GEMINI_TASK_RUNNER = fileURLToPath(new URL("./gemini-task-run.mjs", import.meta.url));
@@ -110,6 +112,7 @@ export async function prepareResearch(name, params, cwd, run) {
 		if (browserSettings.effectiveBackend === "ego") {
 			const promptFile = join(run, "prompt.md");
 			writeFileSync(promptFile, prompt, { mode: 0o600 });
+			writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 			const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
 			const model = explicitModel || resolveEgoModelForTier(browserSettings, tier) || undefined;
 			const effort = resolveEgoThinkingForTier(browserSettings, tier, params.effort);
@@ -150,6 +153,7 @@ export async function prepareResearch(name, params, cwd, run) {
 		const tier = normalizeComputerUseTier(params.tier, DEFAULT_COMPUTER_USE_TIER);
 		const promptFile = join(run, "prompt.md");
 		writeFileSync(promptFile, prompt, { mode: 0o600 });
+		writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 		const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
 		const model = explicitModel || resolveComputerUseModelForTier(cuaSettings, tier) || undefined;
 		const effort = resolveComputerUseThinkingForTier(cuaSettings, tier, params.effort);
@@ -302,6 +306,7 @@ function egoBrowserResult(path, acceptAnswer = () => true) {
 		model: result?.model,
 		effortSetting: result?.effortSetting,
 		error: result?.error,
+		stopped: result?.stopped,
 	};
 }
 
@@ -328,6 +333,7 @@ function cuaWorkerResult(path, acceptAnswer = () => true) {
 		model: result?.model,
 		effortSetting: result?.effortSetting,
 		error: result?.error,
+		stopped: result?.stopped,
 	};
 }
 
@@ -435,6 +441,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				effortSetting: result.effortSetting ?? job.effort,
 				diagnostic: stderr(job),
 				error: result.error ?? ended?.error ?? "computer_use worker did not return a final answer.",
+				stopped: result.stopped,
 			};
 		}
 		if (job.backend === "ego") {
@@ -461,6 +468,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				effortSetting: result.effortSetting ?? job.effort,
 				diagnostic: stderr(job),
 				error: result.error ?? ended?.error ?? "ego (lite) browser worker did not return a final answer.",
+				stopped: result.stopped,
 			};
 		}
 		const result = asideResult(stdout(job), () => ended?.code === 0 || !ended);
@@ -502,7 +510,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			if (job.name === BROWSER_AGENT && notifyMirror) {
 				void notifyMirror("session-stop", {
 					id: job.id,
-					status: result?.ok ? "completed" : "failed",
+					status: result?.stopped ? "stopped" : result?.ok ? "completed" : "failed",
 					asideSessionId: result?.sessionId ?? job.sessionId,
 					error: result?.error,
 				});
@@ -526,6 +534,15 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 
 	return {
 		get active() { return jobs.size; },
+		async stop(id, signal) {
+			if (!isId(id)) throw new Error("A valid worker job id is required.");
+			const job = jobs.get(id) ?? (sessionFile ? json(join(researchArtifacts(sessionFile), id, "job.json")) : undefined);
+			if (!job || !["ego", "cua"].includes(job.backend)) {
+				throw new Error("No browser (ego) or computer-use worker with that id belongs to this conversation.");
+			}
+			const result = await stopWorker(job.dir, { signal });
+			return { id, status: result.stopped ? "stopped" : result.ok ? "completed" : "failed", progress: workerFiles(job.dir).progress };
+		},
 		close() {
 			clearInterval(timer);
 			timer = undefined;
@@ -582,15 +599,17 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			const job = { id, name, dir, cwd, ...request.recovery };
 			spawnPhase(job, "send", request.command, request.args, request.stripElectronNode ? { stripElectronNode: true } : undefined);
 			if (name === BROWSER_AGENT && notifyMirror) {
-				void notifyMirror("session-start", {
+				await notifyMirror("session-start", {
 					id,
 					backend: job.backend ?? "aside",
 					prompt: typeof params?.prompt === "string" ? params.prompt : "",
+					...(job.backend === "ego" ? { workerDir: dir } : {}),
 				});
 			}
 			jobs.set(id, job);
 			watch();
-			return { id, ...(job.run ? { run: job.run } : {}) };
+			return { id, ...(job.run ? { run: job.run } : {}),
+				...(["ego", "cua"].includes(job.backend) ? { progress: workerFiles(dir).progress } : {}) };
 		},
 		// For a session without a transcript: run the job and resolve with { job, result }.
 		async run(name, params, cwd, signal) {
@@ -617,10 +636,11 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			});
 			spawnPhase(job, "send", request.command, request.args, request.stripElectronNode ? { stripElectronNode: true } : undefined);
 			if (name === BROWSER_AGENT && notifyMirror) {
-				void notifyMirror("session-start", {
+				await notifyMirror("session-start", {
 					id,
 					backend: job.backend ?? "aside",
 					prompt: typeof params?.prompt === "string" ? params.prompt : "",
+					...(job.backend === "ego" ? { workerDir: dir } : {}),
 				});
 			}
 			jobs.set(id, job);
