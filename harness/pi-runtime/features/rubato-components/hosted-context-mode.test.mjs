@@ -9,6 +9,8 @@ import { buildRubatoComponents } from "../../build-rubato.mjs";
 import { loadPiFeatures } from "../../feature-catalog.mjs";
 import { stagePiRuntime } from "../../stage-runtime.mjs";
 import { CANDIDATE_FEATURE_NAMES } from "./candidate-main.mjs";
+import { BROWSER_AGENT, COMPUTER_USE, WORKER_STOP } from "../media-tools/src/research/jobs.mjs";
+import { createSessionMcpTools, listSessionMcpTools } from "../provider-execution/session-mcp.mjs";
 
 // The app-hosted server runs every session in one process and hands each worker its
 // own copy of the environment (hosted-runtime.mjs createUiScope). The compaction
@@ -49,13 +51,13 @@ const claude = {
 
 // One hosted runtime: createCliRuntimeFactory calls createExtensionFactories per runtime,
 // and every runtime a worker creates (fork, /new) receives the same scope env object.
-async function openHostedRuntime({ env, name, recordedMode }) {
+async function openHostedRuntime({ env, name, recordedMode, externalBridge = false, inspect }) {
   const cwd = join(scratch, name);
   mkdirSync(cwd, { recursive: true });
   const settingsManager = sdk.SettingsManager.inMemory();
   const modelRuntime = await sdk.ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null,
     allowModelNetwork: false, refreshOnCreate: false });
-  const { extensionFactories } = createRubatoExtensionFactories({ cwd, agentDir, settingsManager, modelRuntime, env, hosted: true,
+  const { extensionFactories } = createRubatoExtensionFactories({ cwd, agentDir, settingsManager, modelRuntime, env, hosted: true, externalBridge,
     codemodeOptions: { complete: async () => { throw new Error("provider calls are forbidden here"); } },
     providerOptions: { env: { PI_OFFLINE: "1", RUBATO_SPEED_INDEX: "0", RUBATO_NO_KIRO_ENSURE: "1" },
       kiro: { ensureKiro: async () => { throw new Error("Kiro launch is forbidden here"); } } } });
@@ -67,11 +69,36 @@ async function openHostedRuntime({ env, name, recordedMode }) {
   if (recordedMode) sessionManager.appendCustomEntry("rubato.context-mode.v1", { mode: recordedMode });
   const { session } = await sdk.createAgentSession({ cwd, agentDir, settingsManager, resourceLoader, modelRuntime, sessionManager, model: claude });
   await session.bindExtensions({ mode: "rpc", uiContext: { notify() {}, setStatus() {}, confirm: async () => false } });
+  if (inspect) await inspect(session);
   const verdict = await session.extensionRunner.emit({ type: "session_before_compact", reason: "threshold",
     preparation: {}, branchEntries: [], signal: new AbortController().signal });
   await session.extensionRunner.emit({ type: "session_shutdown", reason: "unload" });
   session.dispose();
   return verdict;
+}
+
+for (const route of ["native", "agy"]) for (const role of ["ordinary", "companion"]) {
+  test(`${route} ${role} exposes and executes the one-shot worker stop tool`, async () => {
+    await openHostedRuntime({
+      name: `worker-${route}-${role}`,
+      env: { PI_OFFLINE: "1", ...(role === "companion" ? { RUBATO_PI_ROLE: "companion" } : {}) },
+      // Ordinary AGY uses the model-less bridge. AGY companions use the hosted
+      // companion's tools through the provider's session MCP endpoint.
+      externalBridge: route === "agy" && role === "ordinary",
+      inspect: async (session) => {
+        const tools = session.getAllTools();
+        for (const name of [BROWSER_AGENT, COMPUTER_USE, WORKER_STOP]) {
+          assert.ok(tools.some((tool) => tool.name === name), `${name} missing from ${route}/${role}`);
+        }
+        const executeTool = (name, args, options) => session.executeTool(name, args, options);
+        const result = route === "agy"
+          ? await createSessionMcpTools({ listTools: () => listSessionMcpTools(session), executeTool }).call(WORKER_STOP, { id: "unknown-worker" })
+          : await executeTool(WORKER_STOP, { id: "unknown-worker" }, { activateInactiveTool: true });
+        assert.equal(result.isError, true);
+        assert.match(result.content.map((part) => part.text ?? "").join(""), /belongs to this conversation/);
+      },
+    });
+  });
 }
 
 test("a hosted summary session gets the summary compaction overlay, and the next runtime of the worker re-resolves", async () => {

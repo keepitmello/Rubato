@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { readBrowserAgentSettings } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
+import { stopWorker } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
 
 const execFileDefault = promisify(execFileCb);
 const MARKER = "RUBATO_MIRROR_JSON:";
@@ -320,6 +321,7 @@ export function createBrowserMirrorService({
   now = () => Date.now(),
   readSettings = readBrowserAgentSettings,
   recordingsDir,
+  stopWorkerFn = stopWorker,
 } = {}) {
   const sessions = new Map();
   let activeSessionId = null;
@@ -394,6 +396,7 @@ export function createBrowserMirrorService({
       asideSessionId: typeof input.asideSessionId === "string" && input.asideSessionId.trim()
         ? input.asideSessionId.trim()
         : null,
+      workerDir: typeof input.workerDir === "string" && path.isAbsolute(input.workerDir) ? input.workerDir : null,
       status: "running",
       startedAt: ts,
       updatedAt: ts,
@@ -417,7 +420,23 @@ export function createBrowserMirrorService({
       if (typeof input.asideSessionId === "string" && input.asideSessionId.trim()) {
         entry.asideSessionId = input.asideSessionId.trim();
       }
-      entry.status = input.status === "failed"
+      if (input.killBackend === true && entry.status === "running") {
+        try {
+          if (entry.backend === "ego") {
+            if (!entry.workerDir) throw new Error("이 워커는 중단 확인을 지원하지 않아. 작업이 끝난 뒤 조작해줘.");
+            await stopWorkerFn(entry.workerDir);
+          } else {
+            if (!entry.asideSessionId) throw new Error("Aside 작업을 아직 멈출 수 없어. 작업이 끝난 뒤 조작해줘.");
+            await execFile("aside", ["session", "stop", entry.asideSessionId], {
+              env: withLocalBinEnv(env),
+              timeout: INPUT_TIMEOUT_MS,
+            });
+          }
+        } catch (error) {
+          return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      }
+      entry.status = entry.status === "stopped" ? "stopped" : input.status === "failed"
         ? "failed"
         : input.status === "stopped"
           ? "stopped"
@@ -427,16 +446,6 @@ export function createBrowserMirrorService({
       entry.error = typeof input.error === "string" && input.error.trim() ? input.error.trim() : null;
       if (activeSessionId === entry.id) activeSessionId = null;
 
-      if (input.killBackend === true && entry.backend === "aside" && entry.asideSessionId) {
-        try {
-          await execFile("aside", ["session", "stop", entry.asideSessionId], {
-            env: withLocalBinEnv(env),
-            timeout: INPUT_TIMEOUT_MS,
-          });
-        } catch {
-          // Best-effort remote stop.
-        }
-      }
     }
     return { ok: true, session: entry ?? null };
   }
@@ -614,6 +623,15 @@ export function createBrowserMirrorService({
           ? "ego 모드는 중간 프롬프트 지시 대신 화면 클릭·키보드로 바로 조작할 수 있어."
           : "현재 연결된 Aside 세션 ID가 없어. 화면 클릭·키보드 조작을 사용해줘.",
       };
+    }
+
+    // The mirror is not a second controller while a worker is active. Stop first,
+    // then refresh the view; never dispatch a click against the pre-stop snapshot.
+    const running = [...sessions.values()].filter((entry) => entry.backend === backend && entry.status === "running");
+    if (running.length) {
+      const stopped = await Promise.all(running.map((entry) => sessionStop({ id: entry.id, status: "stopped", killBackend: true })));
+      const failed = stopped.find((result) => !result.ok);
+      return failed ?? { ok: false, error: "워커를 멈췄어. 새 화면을 확인한 뒤 다시 조작해줘." };
     }
 
     const runEnv = withLocalBinEnv(env);

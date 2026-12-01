@@ -112,7 +112,7 @@ async function createLoopbackServer(t) {
 }
 
 test("media-tools source closure is runtime-owned and carries webfetch, look_at, and the image tools", async () => {
-	assert.equal(files.length, 47);
+	assert.equal(new Set(files.map((entry) => entry.path)).size, files.length);
 	assert.equal(files.every((entry) => entry.target === "runtime"), true);
 	for (const relativePath of [
 		"src/imagegen/codex.js",
@@ -124,6 +124,9 @@ test("media-tools source closure is runtime-owned and carries webfetch, look_at,
 		"src/read-media/index.mjs",
 		"src/research/index.mjs",
 		"src/research/jobs.mjs",
+		"src/research/worker-control.mjs",
+		"src/research/ego-browser-run.mjs",
+		"src/research/cua-worker-run.mjs",
 		"src/research/gemini-task-run.mjs",
 	]) {
 		assert.equal(

@@ -9,7 +9,7 @@ import { collectPendingWork } from "../extension-rpc/runtime.mjs";
 import { ToolSearchService } from "../tool-search/service.mjs";
 import { buildToolSearchResultText } from "../tool-search/tool.mjs";
 import { registerResearchTools } from "./src/research/index.mjs";
-import { COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, GEMINI_TASK_RUNNER, RESEARCH_COMPLETION, BROWSER_AGENT, researchArtifacts, researchJobs } from "./src/research/jobs.mjs";
+import { COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, GEMINI_TASK_RUNNER, RESEARCH_COMPLETION, BROWSER_AGENT, WORKER_STOP, researchArtifacts, researchJobs } from "./src/research/jobs.mjs";
 
 const asideId = "OKVEKoXp6OTEmbpS";
 const outpostId = "outpost-fixture-request";
@@ -79,7 +79,7 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 			entries.push({ type: "custom_message", ...message });
 		},
 	}, jobHarness());
-	assert.deepEqual([...tools.keys()], [BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, "device_list", "device_open", "device_screenshot", "device_close"]);
+	assert.deepEqual([...tools.keys()], [WORKER_STOP, BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, "device_list", "device_open", "device_screenshot", "device_close"]);
 	assert.ok([...tools.values()].every((tool) => tool.exposure === "search"));
 	const search = new ToolSearchService();
 	search.bindRuntime({
