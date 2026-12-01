@@ -14,6 +14,7 @@
 //   (+ full transitive local import closure & path-loaded runtime modules)
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { builtinModules } from "node:module";
 import { existsSync } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -124,12 +125,46 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
  * Copy a directory tree recursively while stripping excluded files and normalizing
  * permissions (so read-only/locked engine files remain packagable by electron-builder).
  */
-async function copyFilteredTree(srcDir, destDir, { targetPlatform, targetArch, stats, rootPrefix = "" }) {
+/**
+ * Read the file paths sealed by engine/pi/rubato-pi-stage.json so staging never strips
+ * files checked by verifyStagedRuntime() at engine boot.
+ * Returns { files: Set<string>, withAncestors: Set<string> } keyed by bundle-relative POSIX paths (engine/pi/...).
+ */
+export async function readEngineReceiptProtectedPaths(enginePiDir) {
+  const files = new Set();
+  const withAncestors = new Set();
+  const receiptPath = path.join(enginePiDir, "rubato-pi-stage.json");
+  if (!existsSync(receiptPath)) return { files, withAncestors };
+  let parsed;
+  try {
+    parsed = JSON.parse(await readFile(receiptPath, "utf8"));
+  } catch {
+    return { files, withAncestors };
+  }
+  const addRel = (raw) => {
+    if (typeof raw !== "string" || !raw.trim()) return;
+    const norm = `engine/pi/${raw.replace(/\\/g, "/").replace(/^\/+/, "")}`;
+    files.add(norm);
+    const parts = norm.split("/");
+    for (let i = 1; i <= parts.length; i += 1) {
+      withAncestors.add(parts.slice(0, i).join("/"));
+    }
+  };
+  for (const list of [parsed.files, parsed.addedFiles, parsed.binShims]) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      addRel(typeof entry === "string" ? entry : entry?.path);
+    }
+  }
+  return { files, withAncestors };
+}
+
+async function copyFilteredTree(srcDir, destDir, { targetPlatform, targetArch, stats, rootPrefix = "", protectedPaths = null }) {
   await mkdir(destDir, { recursive: true });
   const entries = await readdir(srcDir, { withFileTypes: true });
   for (const entry of entries) {
     const relPosix = rootPrefix ? `${rootPrefix}/${entry.name}` : entry.name;
-    if (shouldStripPath(relPosix, targetPlatform, targetArch)) {
+    if (!protectedPaths?.has(relPosix) && shouldStripPath(relPosix, targetPlatform, targetArch)) {
       stats.filesStripped += 1;
       continue;
     }
@@ -146,7 +181,7 @@ async function copyFilteredTree(srcDir, destDir, { targetPlatform, targetArch, s
         continue;
       }
       if (targetStat.isDirectory()) {
-        await copyFilteredTree(srcPath, destPath, { targetPlatform, targetArch, stats, rootPrefix: relPosix });
+        await copyFilteredTree(srcPath, destPath, { targetPlatform, targetArch, stats, rootPrefix: relPosix, protectedPaths });
       } else if (targetStat.isFile()) {
         await copyFile(srcPath, destPath);
         await chmod(destPath, (targetStat.mode & 0o777) | 0o600).catch(() => {});
@@ -156,7 +191,7 @@ async function copyFilteredTree(srcDir, destDir, { targetPlatform, targetArch, s
       continue;
     }
     if (info.isDirectory()) {
-      await copyFilteredTree(srcPath, destPath, { targetPlatform, targetArch, stats, rootPrefix: relPosix });
+      await copyFilteredTree(srcPath, destPath, { targetPlatform, targetArch, stats, rootPrefix: relPosix, protectedPaths });
     } else if (info.isFile()) {
       await copyFile(srcPath, destPath);
       await chmod(destPath, (info.mode & 0o777) | 0o600).catch(() => {});
@@ -215,6 +250,11 @@ export const BUNDLE_CLOSURE_ENTRIES = [
   "harness/t3-integration/src/bridge.mjs",
   "harness/t3-integration/src/app/service.mjs",
   "harness/companion/settings.mjs",
+  "harness/companion/control-tower-service.mjs",
+  "harness/companion/dream/service.mjs",
+  "harness/companion/messenger/service.mjs",
+  "harness/companion/call-agent/service.mjs",
+  "harness/scheduler/src/service.mjs",
   "harness/rubato-pi/src/runtime-paths.mjs",
 ];
 
@@ -340,10 +380,13 @@ function extractBarePackages(text) {
  * checkout node_modules.
  */
 async function pullRuntimeNpmPackages({ resolvedRepo, resolvedOutput, targetPlatform, targetArch, stats }) {
+  await mkdir(path.join(resolvedOutput, "node_modules"), { recursive: true });
   const nmSearchRoots = [
     path.join(resolvedRepo, "harness/pi-server/node_modules"),
     path.join(resolvedRepo, "harness/pi-runtime/node_modules"),
+    path.join(resolvedRepo, "harness/companion/call-agent/node_modules"),
     path.join(resolvedRepo, "harness/companion/node_modules"),
+    path.join(resolvedRepo, "harness/node_modules"),
     path.join(resolvedRepo, "node_modules"),
   ].filter((d) => existsSync(d));
 
@@ -380,7 +423,7 @@ async function pullRuntimeNpmPackages({ resolvedRepo, resolvedOutput, targetPlat
       }
     }
     if (!srcPkgDir) {
-      if (directPkgs.has(pkgName) && !existsSync(path.join(resolvedOutput, "harness/pi-server/node_modules", pkgName))) {
+      if (directPkgs.has(pkgName) && !existsSync(path.join(resolvedOutput, "harness/pi-server/node_modules", pkgName)) && !existsSync(path.join(resolvedOutput, "harness/companion/call-agent/node_modules", pkgName))) {
         missingDirectPkgs.add(pkgName);
       }
       continue;
@@ -452,14 +495,32 @@ async function sanitizeEngineReceipts({ resolvedOutput, resolvedRepo, sourceEngi
     path.join(resolvedOutput, "engine/plugin/rubato-build.json"),
     path.join(resolvedOutput, "engine/pi/rubato-features/rubato-components/rubato-build.json"),
   ];
+  let stageReceiptUpdated = false;
   for (const file of candidates) {
     if (!existsSync(file)) continue;
     try {
-      const parsed = JSON.parse(await readFile(file, "utf8"));
+      const original = await readFile(file, "utf8");
+      const parsed = JSON.parse(original);
       const cleaned = sanitizeJsonValue(parsed, { resolvedRepo, sourceEngineDir, userHome });
+      if (JSON.stringify(cleaned) === JSON.stringify(parsed)) continue;
       await writeFile(file, `${JSON.stringify(cleaned, null, 2)}\n`, "utf8");
+      if (file.endsWith("rubato-pi-stage.json")) stageReceiptUpdated = true;
     } catch {
       // leave non-JSON files untouched
+    }
+  }
+  if (stageReceiptUpdated) {
+    const stageFile = path.join(resolvedOutput, "engine/pi/rubato-pi-stage.json");
+    const installFile = path.join(resolvedOutput, "engine/pi/rubato-install.json");
+    if (existsSync(stageFile) && existsSync(installFile)) {
+      try {
+        const stageBytes = await readFile(stageFile);
+        const installJson = JSON.parse(await readFile(installFile, "utf8"));
+        if (installJson?.hashes && typeof installJson.hashes === "object") {
+          installJson.hashes.stageReceipt = createHash("sha256").update(stageBytes).digest("hex");
+          await writeFile(installFile, `${JSON.stringify(installJson, null, 2)}\n`, "utf8");
+        }
+      } catch {}
     }
   }
 }
@@ -556,11 +617,13 @@ export async function stageRubatoBundle({
       }
     }
     const piDest = path.join(resolvedOutput, "engine", "pi");
+    const { withAncestors: engineProtectedPaths } = await readEngineReceiptProtectedPaths(sourceEngineDir);
     await copyFilteredTree(sourceEngineDir, piDest, {
       targetPlatform: parsedTarget.platform,
       targetArch: parsedTarget.arch,
       stats,
       rootPrefix: "engine/pi",
+      protectedPaths: engineProtectedPaths,
     });
 
     // 1b. Runtime plugin under engine/plugin/
@@ -612,6 +675,7 @@ export async function stageRubatoBundle({
     ["harness/t3-integration/src", "harness/t3-integration/src"],
     ["harness/skills", "harness/skills"],
     ["harness/companion", "harness/companion"],
+    ["harness/scheduler", "harness/scheduler"],
   ];
   for (const [srcRel, destRel] of harnessDirs) {
     const srcAbs = path.join(resolvedRepo, srcRel);

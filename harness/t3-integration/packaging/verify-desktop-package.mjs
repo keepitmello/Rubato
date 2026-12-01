@@ -8,7 +8,7 @@ import { access, open, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { RUBATO_APP_ID, RUBATO_PRODUCT_NAME, RUBATO_PUBLISH_CONFIG } from "./electron-builder.rubato.mjs";
-import { parseTarget, shouldStripPath } from "./stage-rubato-bundle.mjs";
+import { parseTarget, readEngineReceiptProtectedPaths, shouldStripPath } from "./stage-rubato-bundle.mjs";
 
 const REQUIRED_BUNDLE_FIELDS = ["version", "commit", "t3Commit", "platform", "arch", "builtAt"];
 const REQUIRED_RUBATO_DIRS = [
@@ -20,6 +20,7 @@ const REQUIRED_RUBATO_DIRS = [
   "harness/prompts/.build",
   "harness/skills",
   "harness/companion",
+  "harness/scheduler",
 ];
 const REQUIRED_PROMPT_FILES = [
   "harness/prompts/.build/lead.pi.md",
@@ -302,11 +303,39 @@ export async function verifyDesktopPackage({
     }
   }
 
+  // Verify engine/pi receipt integrity paths exist and exempt them from strip scan
+  const { files: engineReceiptFiles, withAncestors: engineProtectedPaths } = await readEngineReceiptProtectedPaths(
+    path.join(rubatoDir, "engine", "pi"),
+  );
+  const missingReceiptFiles = [];
+  for (const rel of engineReceiptFiles) {
+    if (!(await exists(path.join(rubatoDir, rel)))) {
+      missingReceiptFiles.push(rel);
+    }
+  }
+  if (missingReceiptFiles.length > 0) {
+    errors.push(
+      `engine/pi is missing ${missingReceiptFiles.length} file(s) required by rubato-pi-stage.json: ${missingReceiptFiles.slice(0, 10).join(", ")}`,
+    );
+  } else if (engineReceiptFiles.size > 0) {
+    checks.push(`engine/pi receipt integrity complete (${engineReceiptFiles.size} sealed files present)`);
+  }
+
+  // Verify top-level rubato/node_modules survived electron-builder extraResources copy
+  if (await exists(path.join(rubatoDir, "harness", "pi-runtime", "features", "session-title", "session-title.mjs"))) {
+    const jsoncPkg = path.join(rubatoDir, "node_modules", "jsonc-parser", "package.json");
+    if (!(await exists(jsoncPkg))) {
+      errors.push("Missing rubato/node_modules/jsonc-parser (dropped by extraResources or not staged)");
+    } else {
+      checks.push("rubato/node_modules runtime packages present (jsonc-parser verified)");
+    }
+  }
+
   // Scan rubato/ for wrong-platform binaries, source maps, or leaked test files
   const bundledFiles = await walkFiles(rubatoDir);
   const violations = [];
   for (const rel of bundledFiles) {
-    if (shouldStripPath(rel, parsed.platform, parsed.arch)) {
+    if (!engineProtectedPaths.has(rel) && shouldStripPath(rel, parsed.platform, parsed.arch)) {
       violations.push(rel);
     }
   }
