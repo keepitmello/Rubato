@@ -1064,12 +1064,14 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
         />
         {/* UIKit lays out right-bar items from the outside in. */}
         {environmentId && threadId ? (
-          <RubatoContextRingButton
-            environmentId={environmentId as EnvironmentId}
-            threadId={threadId as ThreadId}
-            accessibilityLabel={gt("Work")}
-            onPress={() => navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }))}
-          />
+          <Toolbar.Custom>
+            <RubatoContextRingButton
+              environmentId={environmentId as EnvironmentId}
+              threadId={threadId as ThreadId}
+              accessibilityLabel={gt("Work")}
+              onPress={() => navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }))}
+            />
+          </Toolbar.Custom>
         ) : null}
       </Toolbar>
     </RoomFrame>
