@@ -14,6 +14,22 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const GUIDE_DOC_PATH = join(HERE, "rubato-guide.md");
 const DEFAULT_TIMEOUT_MS = 90_000;
 
+export function resolveHarnessRoot() {
+	const candidates = [
+		// Dev repo layout: harness/pi-runtime/features/media-tools/src/guide -> harness
+		resolve(HERE, "../../../../.."),
+		// Packaged bundle layout: Resources/rubato/engine/pi/rubato-features/media-tools/src/guide -> Resources/rubato/harness
+		resolve(HERE, "../../../../../../harness"),
+		resolve(HERE, "../../../../../../../harness"),
+	];
+	for (const candidate of candidates) {
+		if (existsSync(join(candidate, "t3-integration")) || existsSync(join(candidate, "companion"))) {
+			return candidate;
+		}
+	}
+	return null;
+}
+
 // Ordered preference of fast, capable models when the caller doesn't pass an explicit model.
 const PREFERRED_GUIDE_MODELS = [
 	{ provider: "xai", model: "xai/grok-4.7" },
@@ -49,11 +65,12 @@ export function resolveDefaultGuideModel(env = process.env) {
 
 export function buildGuideSystemPrompt({ guideDoc, platform = process.platform, home = homedir() } = {}) {
 	const doc = guideDoc ?? (existsSync(GUIDE_DOC_PATH) ? readFileSync(GUIDE_DOC_PATH, "utf8") : "");
+	const harnessRoot = resolveHarnessRoot();
 	return [
 		"You are Rubato Guide, an isolated read-only assistant answering questions about Rubato's features, settings, shortcuts, and troubleshooting.",
 		"",
 		"## Grounding & security",
-		"- Answer from the canonical Rubato Guide below and, when needed for deeper detail, inspect bundled docs or the user's live config files under `~/.rubato/` using read-only tools (`read`, `grep`, `find`).",
+		"- Answer from the canonical Rubato Guide below. When the user asks how to perform or automate a specific Rubato action without opening Settings (e.g., disabling a companion's heartbeat, creating a new companion, changing an avatar/icon, editing dream/title models, managing schedules, or changing effort/auto-compact), inspect the authoritative service module under the Harness root below (`t3-integration/src/`, `companion/`, `scheduler/`) or the user's live config files under `~/.rubato/` with read-only tools (`read`, `grep`, `find`) to return exact file paths, JSON keys, CLI commands, or local service actions.",
 		"- Never print or echo secrets (API keys, OAuth tokens, passwords, private tokens). Report only whether a credential is present or missing.",
 		"- If a feature does not exist or is unsupported on the user's OS (for example, Aside on Windows), state that plainly instead of guessing.",
 		"- Reply in the same language as the user's question. Give exact Settings paths, config file paths, or CLI commands concisely.",
@@ -62,6 +79,7 @@ export function buildGuideSystemPrompt({ guideDoc, platform = process.platform, 
 		`- OS: ${platform}`,
 		`- Home: ${home}`,
 		`- Canonical guide path: ${GUIDE_DOC_PATH}`,
+		...(harnessRoot ? [`- Bundled harness root (read-only reference): ${harnessRoot}`] : []),
 		"",
 		"## Canonical Rubato Guide",
 		doc,
