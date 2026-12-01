@@ -1312,6 +1312,8 @@ class MacOSAXBridge:
                 return False
             try:
                 def _is_task_active(w: int) -> bool:
+                    if self._has_spark_task_ui(w):
+                        return True
                     btn = self._find_element(
                         w,
                         lambda el, r: r == "AXButton" and self._get_str(el, "AXIdentifier") == "chat-input-mode-assign",
@@ -1327,12 +1329,12 @@ class MacOSAXBridge:
                     spark_btn = self._find_spark_mode_button(w)
                     if spark_btn is not None:
                         self.cf.CFRelease(spark_btn)
-                        return self._has_spark_task_ui(w)
+                        return False
                     ta = self._find_composer(w)
                     if ta is not None:
                         try:
                             d = self._get_str(ta, "AXDescription").lower()
-                            if any(tok in d for tok in ("分配任务", "描述任务", "assign a task", "describe a task")):
+                            if any(tok in d for tok in ("分配任务", "描述任务", "assign a task", "describe a task", "describe your task")):
                                 return True
                         finally:
                             self.cf.CFRelease(ta)
@@ -1354,6 +1356,12 @@ class MacOSAXBridge:
                     max_depth=12,
                 )
                 if btn is None:
+                    btn = self._find_spark_mode_button(win)
+                if btn is None:
+                    # Sidebar may be collapsed in Chat mode, hiding the Spark toggle.
+                    outline = self._ensure_sidebar_open(pid, win)
+                    if outline is not None:
+                        self.cf.CFRelease(outline)
                     btn = self._find_spark_mode_button(win)
                 if btn is None:
                     return False
