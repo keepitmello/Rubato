@@ -50,6 +50,25 @@ test('only the active ACP prompt supplies a private background origin; it never 
   assert.equal(await readAgyOrigin({}), null, 'standalone clients do not promise an app wake');
 });
 
+test('a --login run keeps going after its code arrives and the client input closes', { timeout: 10_000 }, async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'rubato-agy-login-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
+  // Stands in for agy's Google code exchange, which finishes after the code line and stdin close.
+  const login = `let code = '';
+process.stdin.on('data', chunk => { code += chunk; });
+process.stdin.on('end', () => setTimeout(() => { process.stdout.write('saved ' + code.trim() + '\\n'); }, 300));`;
+  const peer = spawn(process.execPath, [bridge, process.execPath, '-e', login, '--', '--login'],
+    { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => peer.kill());
+  let stdout = '';
+  peer.stdout.on('data', chunk => { stdout += chunk; });
+  peer.stdin.end('4/code-from-google\n');
+  const exitCode = await new Promise(resolve => peer.once('close', resolve));
+  assert.equal(stdout, 'saved 4/code-from-google\n');
+  assert.equal(exitCode, 0);
+});
+
 test('the ACP bridge adds only the locally installed exploration server to session opens', { timeout: 10_000 }, async t => {
   const home = await mkdtemp(path.join(tmpdir(), 'rubato-agy-fast-'));
   t.after(() => rm(home, { recursive: true, force: true }));
