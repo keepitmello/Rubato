@@ -23,18 +23,6 @@ import { importLegacyDirectCredentials } from "../../src/credential-import.mjs";
 import { CLAUDE_SETUP_TOKEN_FILE_ENV, CLAUDE_SETUP_TOKEN_PREFIX } from "../../src/anthropic-setup-token.mjs";
 import { CLAUDE_CODE_VERSION } from "../../src/transforms/misc-claude-code-version.mjs";
 import { KIRO_CONFIG_PATH_ENV } from "../../src/kiro-route.mjs";
-import {
-  ANTIGRAVITY_ENDPOINT,
-  ANTIGRAVITY_OAUTH_FILE_ENV,
-  antigravityOAuth,
-  loadAntigravityProjectId,
-} from "../../src/antigravity-route.mjs";
-import { ANTIGRAVITY_PROJECT_ENV } from "../../src/antigravity-api.mjs";
-import {
-  decodeAntigravityKeychainSecret,
-  importAntigravityKeychainCredential,
-  readAntigravityKeychainSecret,
-} from "../../src/antigravity-keychain-import.mjs";
 import { PROVIDER_DIRECT_FLAG } from "../../src/provider-direct.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -43,7 +31,6 @@ const liveAuthPath = join(homedir(), ".rubato-pi", "agent", "auth.json");
 const realSenpiAuth = join(homedir(), ".senpi", "agent", "auth.json");
 const realClaudeToken = join(homedir(), ".claude", "auth", "setup-token-sub");
 const realKiroConfig = join(homedir(), ".rubato-pi", "kiro", "config.json");
-const realAntigravityOauth = join(homedir(), ".rubato-pi", "antigravity-oauth.json");
 const TINY_PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
@@ -689,10 +676,6 @@ function nearestKnownWindow(implied) {
     }
   }
   return { implied, nearest, relErr };
-}
-
-function antigravityCalls(wire) {
-  return wire.filter((entry) => /daily-cloudcode-pa\.googleapis\.com|cloudaicompanion|oauth2\.googleapis\.com\/token/.test(String(entry.url ?? "")));
 }
 
 async function runCodex(assertLiveAuth) {
@@ -1753,7 +1736,6 @@ async function main() {
     ["anthropic-keychain", () => runAnthropicKeychain(assertLiveAuth)],
     ["kiro", () => runKiro(assertLiveAuth)],
     ["kiro-caps", () => runKiroCaps(assertLiveAuth)],
-    ["google-antigravity", () => runAntigravity(assertLiveAuth)],
     ["cursor", () => runCursor(assertLiveAuth)],
   ];
   // 한 가지만 다시 보려고 여둖을 다 받지 않는다. vendor 왕반이 들어가므로 전수 재시도는
