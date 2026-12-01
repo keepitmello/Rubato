@@ -175,10 +175,14 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
       }, 2000);
       hard.unref();
     },
-    async request(method, params, timeoutMs = 30_000) {
+    // A prompt covers the whole agent turn, including tools and live steers.
+    // Its lifetime belongs to completion, cancellation, or child exit, not a
+    // wall-clock deadline. Setup/configuration RPCs still have a bounded wait.
+    async request(method, params, timeoutMs = method === 'session/prompt' ? undefined : 30_000) {
       if (closed) throw closed;
       const id = ++sequence;
-      const timer = setTimeout(() => stop(new Error(`Antigravity did not answer ${method}`)), timeoutMs);
+      const timer = timeoutMs === undefined ? undefined
+        : setTimeout(() => stop(new Error(`Antigravity did not answer ${method}`)), timeoutMs);
       try {
         return await new Promise((resolve, reject) => {
           pending.set(id, { resolve, reject });
@@ -330,7 +334,7 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
         if (!active || active.signal?.aborted || connection.closed) return false;
         // Official `agy acp` takes a mid-turn `session/prompt` as a live steer: it resolves the
         // running prompt with `end_turn` and continues tools/subagents under the new prompt.
-        const next = connection.request('session/prompt', { sessionId, prompt: steerPrompt }, 15 * 60_000);
+        const next = connection.request('session/prompt', { sessionId, prompt: steerPrompt });
         next.catch(() => {});
         active.steeredQueue.push(next);
         return true;
@@ -341,7 +345,7 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
         active = { signal, onUpdate, unavailableTools: [], steeredQueue: [] };
         signal?.addEventListener('abort', abort, { once: true });
         try {
-          let result = await connection.request('session/prompt', { sessionId, prompt }, 15 * 60_000);
+          let result = await connection.request('session/prompt', { sessionId, prompt });
           signal?.throwIfAborted();
           while (active.steeredQueue.length > 0) {
             result = await active.steeredQueue.shift();
@@ -355,7 +359,7 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
               `The previous tool was unavailable in this Rubato conversation and was not executed. ` +
               `Continue using only the tools on the session-scoped MCP server \`${mcpName}\`; ` +
               'discover tools with its tool_search if needed. Do not repeat already completed actions. ' +
-              'If you cannot continue with those tools, explain the blocker to the user.' }] }, 15 * 60_000);
+              'If you cannot continue with those tools, explain the blocker to the user.' }] });
             signal?.throwIfAborted();
             if (active.unavailableTools.length) {
               onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text',

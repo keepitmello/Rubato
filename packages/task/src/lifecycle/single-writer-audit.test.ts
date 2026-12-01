@@ -21,6 +21,9 @@ const INVOCATION_ALLOWLIST = [
   "src/runners/rpc/handle.ts",
   "src/runners/rpc/start-cleanup.ts",
   "src/runners/in-process/child-handle.ts",
+  // Defines the ACP handle teardown and discards a child whose setup failed
+  // before admission, like the RPC handle/start-cleanup entries above.
+  "src/runners/agy/agy-runner.ts",
   "src/manager/child-handle.ts",
 ]
 
