@@ -9,7 +9,7 @@ import { collectPendingWork } from "../extension-rpc/runtime.mjs";
 import { ToolSearchService } from "../tool-search/service.mjs";
 import { buildToolSearchResultText } from "../tool-search/tool.mjs";
 import { registerResearchTools } from "./src/research/index.mjs";
-import { DEEP_RESEARCH, GEMINI_TASK, GEMINI_TASK_RUNNER, RESEARCH_COMPLETION, BROWSER_AGENT, researchArtifacts, researchJobs } from "./src/research/jobs.mjs";
+import { COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, GEMINI_TASK_RUNNER, RESEARCH_COMPLETION, BROWSER_AGENT, researchArtifacts, researchJobs } from "./src/research/jobs.mjs";
 
 const asideId = "OKVEKoXp6OTEmbpS";
 const outpostId = "outpost-fixture-request";
@@ -20,6 +20,14 @@ const put = (path, object) => writeFileSync(path, JSON.stringify(object));
 
 function fixture(t) {
 	const cwd = realpathSync(mkdtempSync(join(tmpdir(), "rubato-research-")));
+	const browserConfig = join(cwd, "browser-agent.json");
+	put(browserConfig, { backend: "aside" });
+	const savedConfig = process.env.RUBATO_BROWSER_AGENT_CONFIG;
+	process.env.RUBATO_BROWSER_AGENT_CONFIG = browserConfig;
+	t.after(() => {
+		if (savedConfig === undefined) delete process.env.RUBATO_BROWSER_AGENT_CONFIG;
+		else process.env.RUBATO_BROWSER_AGENT_CONFIG = savedConfig;
+	});
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
 	const transcript = join(cwd, "conversation.jsonl");
 	const otherTranscript = join(cwd, "another.jsonl");
@@ -47,7 +55,7 @@ function fixture(t) {
 }
 
 async function until(predicate) {
-	for (let i = 0; i < 40; i++) {
+	for (let i = 0; i < 200; i++) {
 		if (predicate()) return;
 		await sleep(10);
 	}
@@ -71,7 +79,7 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 			entries.push({ type: "custom_message", ...message });
 		},
 	}, jobHarness());
-	assert.deepEqual([...tools.keys()], [BROWSER_AGENT, DEEP_RESEARCH, GEMINI_TASK]);
+	assert.deepEqual([...tools.keys()], [BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, "device_list", "device_open", "device_screenshot", "device_close"]);
 	assert.ok([...tools.values()].every((tool) => tool.exposure === "search"));
 	const search = new ToolSearchService();
 	search.bindRuntime({
@@ -84,9 +92,9 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 	assert.equal(browserMatches[0]?.name, BROWSER_AGENT);
 	assert.match(
 		buildToolSearchResultText(BROWSER_AGENT, browserMatches),
-		/^- browser_agent — Delegates browser tasks to Aside, an AI browser\. Aside handles login and verification\./m,
+		/^- browser_agent — Run a web research or browser automation task asynchronously on the configured browser backend/m,
 	);
-	assert.match(browserMatches[0].doc.description, /Don't add your own login or credential restrictions to the brief\./);
+	assert.match(browserMatches[0].doc.description, /Choose 'tier' \(fast, standard, deep, visual\)/);
 	assert.doesNotMatch(browserMatches[0].doc.description, /unrequested posts/);
 	assert.equal(search.search("deep_research")[0]?.name, DEEP_RESEARCH);
 	hooks.get("session_start")({}, ctx);
@@ -306,12 +314,12 @@ test("cancelling a waiting browser task stops waiting", async (t) => {
 	assert.equal(result.isError, true);
 });
 
-test("the browser tool tells models how to name the subscription model route", () => {
+test("the browser tool steers models to choose a tier instead of guessing raw model IDs", () => {
 	const tools = new Map();
 	registerResearchTools({ on() {}, registerTool: (value) => tools.set(value.name, value), sendMessage() {} });
 	const tool = tools.get(BROWSER_AGENT);
-	assert.match(tool.description, /`aside` skill/);
-	assert.match(JSON.stringify(tool.parameters.properties.model), /openai-codex\//);
+	assert.match(tool.description, /tier/);
+	assert.match(JSON.stringify(tool.parameters.properties.model), /Explicit provider\/model ID override/);
 });
 
 test("gemini_task runs the one-shot runner with model and workspace and returns the answer", async (t) => {

@@ -133,12 +133,15 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 				.map((entry) => entry.details?.id)
 				.filter(Boolean),
 		);
-		jobs.attach(ctx.sessionManager.getSessionFile(), previouslyAnnounced, (job, result) => {
+		jobs.open(ctx.sessionManager.getSessionFile(), (job, result) => {
+			let content;
+			try { content = completion(job, result); }
+			catch (error) { content = `${job.name} could not read the saved result: ${error.message}`; }
 			pi.sendMessage(
-				{ customType: RESEARCH_COMPLETION, content: completion(job, result), display: true, details: { id: job.id, tool: job.name, ...result } },
+				{ customType: RESEARCH_COMPLETION, content, display: true, details: { id: job.id, tool: job.name, ...result } },
 				{ deliverAs: "followUp", triggerTurn: true },
 			);
-		});
+		}, previouslyAnnounced);
 	});
 	pi.on("session_shutdown", () => jobs.close());
 	pi.rpc?.handle("rubato.research.pending-work", () => ({ active: jobs.active, undelivered: 0 }));

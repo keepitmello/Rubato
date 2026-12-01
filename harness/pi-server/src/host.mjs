@@ -496,7 +496,9 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
           [Directory, { state: directory, list: async () => (await refresh()).sessions,
             transcript: async (id, options) => wire(await files.transcript(id, options ?? {})), catalogue: async (cwd) => wire(await catalogue(cwd)) }],
           [Management, {
-            externalLeadTool: async (cwd, name, args, origin, threadId) => {
+            externalLeadTool: async (...callArgs) => {
+              // Chord appends its Context as the trailing argument; drop it so optional threadId stays undefined.
+              const [cwd, name, args, origin, threadId] = callArgs.slice(0, -1);
               if (!sessionLink) throw invalid('Native session links are unavailable');
               if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw invalid('Workspace must be absolute');
               if (!externalLead) externalLead = { sessionId: randomUUID(), title: 'Antigravity', cwd };

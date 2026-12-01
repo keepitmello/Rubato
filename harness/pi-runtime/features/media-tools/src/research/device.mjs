@@ -3,7 +3,21 @@
 // inside the right-hand Device panel in both Rubato native and AGY ACP sessions.
 import { Type } from "typebox";
 import { defineTool } from "../host-sdk.mjs";
-import { callDeviceBridge } from "../../../../../t3-integration/src/device-client.mjs";
+let cachedCallDeviceBridge;
+async function callDeviceBridge(...args) {
+	if (cachedCallDeviceBridge === undefined) {
+		try {
+			const mod = await import("../../../../../t3-integration/src/device-client.mjs");
+			cachedCallDeviceBridge = typeof mod.callDeviceBridge === "function" ? mod.callDeviceBridge : null;
+		} catch {
+			cachedCallDeviceBridge = null;
+		}
+	}
+	if (!cachedCallDeviceBridge) {
+		throw new Error("Device bridge is unavailable in standalone engine mode.");
+	}
+	return cachedCallDeviceBridge(...args);
+}
 
 const optionalString = (description) => Type.Optional(Type.String({ minLength: 1, maxLength: 512, description }));
 
