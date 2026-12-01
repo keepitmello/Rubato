@@ -2,9 +2,16 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { openAgyNativeTools } from '../../t3-integration/agy-native-tools.mjs';
+import { normalizeAgyToolEnv, openAgyNativeTools } from '../../t3-integration/agy-native-tools.mjs';
 import { SessionClient } from '../src/client.mjs';
 import { serveProfile } from '../src/profile-server.mjs';
+
+test('AGY tool children receive the agent dir the T3 server leaves out', () => {
+  const env = normalizeAgyToolEnv({ HOME: '/home/u', PATH: '/usr/bin' }, '/home/u', '/home/u/.rubato-pi/agent');
+  assert.equal(env.RUBATO_PI_CODING_AGENT_DIR, '/home/u/.rubato-pi/agent');
+  // Stock Pi in the child reads auth.json from here; without it the child fell back to ~/.pi/agent.
+  assert.equal(env.PI_CODING_AGENT_DIR, '/home/u/.rubato-pi/agent');
+});
 
 const candidate = process.env.RUBATO_TEST_CANDIDATE;
 test('ordinary AGY exposes native lazy and session tools but not companion controls',

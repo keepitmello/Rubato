@@ -447,10 +447,17 @@ export async function readAgyOrigin(env) {
   return { threadId: origin.threadId, runId: origin.runId };
 }
 
-function normalizeAgyToolEnv(env, home) {
+/**
+ * The environment the AGY tools hand to Agent and team children. The T3 server starts this
+ * process without the agent dir, so it is carried explicitly: Rubato's provider extension reads
+ * RUBATO_PI_CODING_AGENT_DIR, and stock Pi reads auth.json and models.json from PI_CODING_AGENT_DIR.
+ */
+export function normalizeAgyToolEnv(env, home, agentDir) {
   const base = {
     ...clearCompanionEnv(env),
     ...stockPiSupportEnv(),
+    RUBATO_PI_CODING_AGENT_DIR: agentDir,
+    PI_CODING_AGENT_DIR: agentDir,
     RUBATO_PI_ROLE: 'lead',
     RUBATO_EXTERNAL_WAKE: '1',
     PI_OFFLINE: '1',
@@ -510,7 +517,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     ? env.T3CODE_THREAD_ID.trim()
     : null;
   const load = file => import(pathToFileURL(path.join(root, file)).href);
-  const toolEnv = normalizeAgyToolEnv(env, home);
+  const toolEnv = normalizeAgyToolEnv(env, home, agentDir);
   const { prepareRubatoCandidate } = await load('rubato-features/rubato-components/candidate-main.mjs');
   const { createRubatoExtensionFactories } = await prepareRubatoCandidate(agentDir);
   const sdk = await load('node_modules/@earendil-works/pi-coding-agent/dist/index.js');
