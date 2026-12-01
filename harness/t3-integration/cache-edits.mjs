@@ -76,9 +76,7 @@ export const cacheEdits = {
       '  contextWindowMeterEnabled: Schema.optionalKey(Schema.Boolean),\n'],
   ],
   'apps/web/src/components/settings/LabsSettingsPanel.tsx': [
-    ['import { useSearchableSetting } from "./settingsSearch";\n',
-      'import { RubatoAutoCompactSettingsRows } from "./RubatoAutoCompactSettings";\n'],
-    ['        <BoringSidebarRow />\n', '        <RubatoContextRingRow />\n        <RubatoAutoCompactSettingsRows />\n'],
+    ['        <BoringSidebarRow />\n', '        <RubatoContextRingRow />\n'],
     ['function BoringSidebarRow() {\n',
       [
         '/** Rubato: the composer\'s context ring with the prompt cache (cache-edits.mjs). */',

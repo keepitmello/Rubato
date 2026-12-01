@@ -19,8 +19,10 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
   - Central hub for all role-based model assignments: default thinking effort, **Browser agent worker (`ego lite`)** model & reasoning effort, **Rubato Guide** model (`~/.rubato/guide.json`), **Titles & summaries** ladder & language (`~/.rubato/rubato.jsonc`), **Memory Dream** ladder, plus quick links to Companions, Default thread model, and Voice transcription.
 - **Companion (Segno)** — `Settings › Companion (Segno)` (`/settings/companion`)
   - Enable/disable Segno (Chief of Staff companion), custom icon/picture, heartbeat, voice calls, cross-project notifications, and companion model settings.
-- **Chat & Threads** — `Settings › Chat & Threads` (`/settings/chat`)
-  - Composer behavior, send shortcut, follow-ups, activity display, screen reader, new-project defaults, snooze, usage limits, and auto-settle.
+- **Chat** — `Settings › Chat` (`/settings/chat`)
+  - Composer behavior, send shortcut, follow-ups, activity display, and screen reader.
+- **Sessions & Threads** — `Settings › Sessions & Threads` (`/settings/threads`)
+  - **Auto-compact** (nudge threshold, pre-expiry auto-compact), snooze, auto-settle, new-project defaults, and usage limits.
 
 ### Tools & Permissions
 - **Browser** — `Settings › Browser` (`/settings/browser`)
@@ -65,7 +67,7 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 - **Sidebar is too cluttered / hide Segno-created threads**: `Settings › Display & Sidebar › Sidebar` → adjust **Recent** limit, **Sidebar section order**, or turn off **Show companion-created threads**.
 - **Notification sound is loud or annoying**: `Settings › Notifications & Confirmations` → change or mute **Notification sound**, or turn off **Companion-created thread notifications**.
 - **Tired of changing reasoning effort every thread**: `Settings › Models` → set per-model default effort.
-- **Auto-compaction triggers too early or too late**: `Settings › Advanced › Beta` (Labs) → adjust **Auto-compact nudge threshold** and **Pre-expiry auto-compact**; per-session toggle is also in the context ring menu.
+- **Auto-compaction triggers too early or too late**: `Settings › Sessions & Threads › Auto-compact` → adjust **Auto-compact nudge threshold** and **Pre-expiry auto-compact**; per-session toggle is also in the context ring menu.
 - **Undo a bad turn or try a different branch**: use **Step Rewind** on a message to roll back conversation/files, or **Thread Fork** to branch into a new thread from that point.
 - **Switch browser backend (Aside ↔ ego lite) or change ego worker model**: backend in `Settings › Browser`, worker model/effort in `Settings › Models` (or edit `~/.rubato/browser-agent.json`).
 - **Chat column is too narrow/wide, or want to change theme/vibrancy**: `Settings › Display & Sidebar` → **Chat width**, **Themes**, **Sidebar material**.
