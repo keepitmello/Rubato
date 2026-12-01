@@ -22,7 +22,11 @@ import { ProviderInstanceRegistry } from "./provider/ProviderInstanceRegistry.ts
 import { piSessionOfThread, rubatoBridge } from "./provider/RubatoPiSessions.ts";
 import { authorized } from "./RubatoServiceRoute.ts";
 
-const ModelBody = Schema.Struct({ threadId: Schema.String, modelSelection: ModelSelection });
+const ModelBody = Schema.Struct({
+  threadId: Schema.String,
+  modelSelection: ModelSelection,
+  freshContext: Schema.optional(Schema.Boolean),
+});
 
 class CompanionModelRefused extends Schema.TaggedError<CompanionModelRefused>()("CompanionModelRefused", {
   code: Schema.String,
@@ -36,7 +40,11 @@ export const rubatoCompanionModelRouteLayer = Layer.unwrap(Effect.gen(function* 
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const services = yield* Effect.context<SqlClient.SqlClient | ProviderInstanceRegistry>();
 
-  const apply = Effect.fn("RubatoCompanionModel.apply")(function* (threadId: ThreadId, modelSelection: ModelSelection) {
+  const apply = Effect.fn("RubatoCompanionModel.apply")(function* (
+    threadId: ThreadId,
+    modelSelection: ModelSelection,
+    freshContext?: boolean,
+  ) {
     const session = yield* piSessionOfThread(threadId).pipe(Effect.mapError((cause) => refused("no-session", describe(cause))));
     if (session === null) return yield* refused("no-session", "This conversation has no Rubato session.");
     const nativeBridge = yield* rubatoBridge(modelSelection.instanceId);
@@ -58,7 +66,7 @@ export const rubatoCompanionModelRouteLayer = Layer.unwrap(Effect.gen(function* 
         : modelSelection.model;
     yield* Effect.tryPromise({
       try: () => bridge.setCompanionModel({ threadId, sessionId: session.sessionId, model: targetModel,
-        instanceId: modelSelection.instanceId }),
+        instanceId: modelSelection.instanceId, ...(freshContext ? { freshContext: true } : {}) }),
       catch: (cause) => refused("engine-refused", describe(cause)),
     });
     // AGY is the model execution lane, not the owner of the companion room.
@@ -80,7 +88,7 @@ export const rubatoCompanionModelRouteLayer = Layer.unwrap(Effect.gen(function* 
     const body = yield* Schema.decodeUnknownEffect(ModelBody)(json).pipe(Effect.option);
     if (body._tag === "None")
       return HttpServerResponse.jsonUnsafe({ error: { code: "invalid", message: "threadId and modelSelection are required" } }, { status: 400 });
-    return yield* apply(ThreadId.make(body.value.threadId), body.value.modelSelection).pipe(
+    return yield* apply(ThreadId.make(body.value.threadId), body.value.modelSelection, body.value.freshContext).pipe(
       Effect.map((value) => HttpServerResponse.jsonUnsafe(value)),
       Effect.catchTag("CompanionModelRefused", (error) =>
         Effect.succeed(HttpServerResponse.jsonUnsafe({ error: { code: error.code, message: error.message } }, { status: 409 }))),

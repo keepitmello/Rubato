@@ -28,6 +28,8 @@ export const companionOverlays = [
   'apps/web/src/components/settings/RubatoCompanionIconSetting.tsx',
   // A companion's face wherever one is drawn, and the one way the pages open its room with a draft.
   'apps/web/src/components/chat/RubatoCompanionFace.tsx',
+  'apps/web/src/components/chat/RubatoCompanionModelSwitchDialog.tsx',
+  'apps/web/src/components/chat/RubatoCompanionModelSwitchDialog.test.tsx',
   // Proposal cards and onboarding chips in the room.
   'apps/web/src/components/chat/RubatoCompanionProposals.tsx',
   'apps/web/src/components/chat/RubatoCompanionProposals.test.tsx',
@@ -142,7 +144,7 @@ export const companionEdits = {
     ['    const modelChangeBlockReason = getStartedThreadModelChangeBlockReason({\n',
       [
         '    if (activeThread && isCompanionThread(activeThread.id)) {',
-        '      void applyCompanionModel(activeThread.environmentId, activeThread.id, nextModelSelection).catch((error: unknown) => {',
+        '      void switchCompanionModelWithPrompt(activeThread.environmentId, activeThread.id, nextModelSelection).catch((error: unknown) => {',
         '        toastManager.add({',
         '          type: "error",',
         '          title: "The companion did not switch models",',
@@ -155,19 +157,19 @@ export const companionEdits = {
         '',
       ].join('\n'), 'replace'],
     ['import { toastManager } from "../ui/toast";\n',
-      'import { applyCompanionModel, isCompanionThread } from "../../state/rubatoCompanion";\n'],
+      'import { isCompanionThread, switchCompanionModelWithPrompt } from "../../state/rubatoCompanion";\n'],
   ],
   // Effort / option picks in a companion room (e.g. Neon High -> Medium) apply immediately to the
   // companion session rather than skipping because the thread stays owned by the native Rubato bridge.
   'apps/web/src/components/chat/useApplyThreadModelPick.ts': [
     ['import { stackedThreadToast, toastManager } from "../ui/toast";\n',
-      'import { applyCompanionModel, isCompanionThread } from "../../state/rubatoCompanion";\n'],
+      'import { isCompanionThread, switchCompanionModelWithPrompt } from "../../state/rubatoCompanion";\n'],
     ['    if (pick.instanceId !== thread.modelSelection.instanceId) return;\n',
       [
         '    if (isCompanionThread(target.threadId)) {',
         '      try {',
-        '        await applyCompanionModel(target.environmentId, target.threadId, pick);',
-        '        useComposerDraftStore.getState().releaseModelSelection(target, pick);',
+        '        const applied = await switchCompanionModelWithPrompt(target.environmentId, target.threadId, pick);',
+        '        if (applied) useComposerDraftStore.getState().releaseModelSelection(target, pick);',
         '      } catch (error) {',
         '        toastManager.add(',
         '          stackedThreadToast({',
@@ -283,7 +285,11 @@ export const companionEdits = {
       'replace'],
   ],
   'apps/web/src/components/ChatView.tsx': [
-    ['import { useSideChat } from "./chat/useSideChat";\n', 'import { companionComposerSettings, isCompanionThread } from "../state/rubatoCompanion";\n'],
+    ['import { useSideChat } from "./chat/useSideChat";\n',
+      'import { companionComposerSettings, isCompanionThread } from "../state/rubatoCompanion";\n'
+      + 'import { RubatoCompanionModelSwitchHost } from "./chat/RubatoCompanionModelSwitchDialog";\n'],
+    ['      <RevertConfirmHost\n',
+      '      <RubatoCompanionModelSwitchHost />\n'],
     // A companion's room sends during its work as a steer, whatever Settings › Chat says
     // (companionComposerSettings, user item 6b6a88c5).
     ['                              settings={settings}\n',

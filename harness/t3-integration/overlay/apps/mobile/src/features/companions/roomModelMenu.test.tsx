@@ -4,7 +4,11 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import { COMPANION_GEMINI_DEFAULT_MODEL } from "@t3tools/shared/rubatoCompanionModelChoice";
 
-const { postRubato, showActions } = vi.hoisted(() => ({ postRubato: vi.fn(), showActions: vi.fn() }));
+const { postRubato, showActions, alertMock } = vi.hoisted(() => ({
+  postRubato: vi.fn(),
+  showActions: vi.fn(),
+  alertMock: vi.fn(),
+}));
 vi.mock("@react-navigation/native", () => ({
   CommonActions: { navigate: vi.fn() },
   useNavigation: () => ({ dispatch: vi.fn() }),
@@ -14,7 +18,7 @@ vi.mock("expo-haptics", () => ({ notificationAsync: vi.fn(), NotificationFeedbac
 vi.mock("expo-image", () => ({ Image: () => null }));
 vi.mock("react-native", () => ({
   ActionSheetIOS: { showActionSheetWithOptions: showActions },
-  Alert: { alert: vi.fn() },
+  Alert: { alert: alertMock },
   Platform: { OS: "ios" },
   Pressable: ({ children, onPress, disabled, accessibilityLabel }: {
     children: React.ReactNode; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
@@ -60,6 +64,7 @@ import { copy } from "./copy";
 it("changes the existing room's model from its profile sheet without replacing picture controls", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   postRubato.mockResolvedValue({});
+  alertMock.mockReset();
   const container = document.createElement("div");
   const root = createRoot(container);
   const button = (label: string) => {
@@ -75,10 +80,20 @@ it("changes the existing room's model from its profile sheet without replacing p
     act(() => button("Gemini · Work").click());
     act(() => button(copy.back).click());
     act(() => button("Gemini · Work").click());
-    await act(async () => button("Gemini 4 Hydrogen").click());
+    act(() => button("Gemini 4 Hydrogen").click());
+    expect(alertMock).toHaveBeenCalledOnce();
+    const [alertTitle, alertMessage, alertButtons] = alertMock.mock.calls[0]!;
+    expect(alertTitle).toBe(copy.modelSwitchTitle);
+    expect(alertMessage).toBe(copy.modelSwitchMessage);
+    const freshBtn = alertButtons.find((item: { text: string }) => item.text === copy.modelSwitchFresh);
+    expect(freshBtn).toBeTruthy();
+    expect(alertButtons.find((item: { text: string }) => item.text === copy.modelSwitchContinue)).toBeTruthy();
+    await act(async () => freshBtn.onPress());
     expect(postRubato).toHaveBeenCalledOnce();
     expect(postRubato).toHaveBeenCalledWith("mac", "/rubato/companion-room", "model", {
-      threadId: "room", modelSelection: { instanceId: "antigravity-work", model: `${COMPANION_GEMINI_DEFAULT_MODEL}-medium` },
+      threadId: "room",
+      modelSelection: { instanceId: "antigravity-work", model: `${COMPANION_GEMINI_DEFAULT_MODEL}-medium` },
+      freshContext: true,
     }, { timeoutMs: 30_000 });
     expect(button(copy.changePicture)).toBeTruthy();
   } finally {

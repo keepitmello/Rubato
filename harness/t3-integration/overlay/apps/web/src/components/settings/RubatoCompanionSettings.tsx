@@ -33,6 +33,7 @@ import {
   createCompanion,
   rubatoCompanion,
   selectCompanion,
+  switchCompanionModelWithPrompt,
   useReadyEnvironmentId,
   useRubatoCompanion,
   useUiText,
@@ -57,6 +58,7 @@ import {
   type CompanionDraft,
 } from "../../state/rubatoCompanionModel";
 import { RubatoCompanionFace, useOpenCompanionRoom } from "../chat/RubatoCompanionFace";
+import { RubatoCompanionModelSwitchHost } from "../chat/RubatoCompanionModelSwitchDialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -419,6 +421,126 @@ function CardRow({ id, title, description, control }: { id?: string; title: Reac
       </div>
       {control ? <div className="flex shrink-0 items-center gap-2">{control}</div> : null}
     </div>
+  );
+}
+
+const COMPANION_AGY_EFFORTS = ["low", "medium", "high"] as const;
+const AGY_EFFORT_PATTERN = /^(gemini-.+)-(low|medium|high|xhigh|max)$/;
+
+function CompanionModelCard({
+  companion,
+  environmentId,
+  threadId,
+}: {
+  companion: CompanionChoice;
+  environmentId: EnvironmentId | null;
+  threadId: string | null;
+}) {
+  const providers = useAtomValue(primaryServerProvidersAtom);
+  const settings = useAtomValue(primaryServerSettingsAtom);
+  const [switching, setSwitching] = useState(false);
+
+  const rubatoEngine = (providers ?? []).find(
+    (provider) =>
+      provider.driver === "rubato-pi" &&
+      provider.enabled &&
+      provider.installed !== false &&
+      provider.availability !== "unavailable",
+  );
+  const rubatoModels = (rubatoEngine?.models ?? []).filter(
+    (model) => model.slug.includes("/") && !model.slug.startsWith("rubato-companion-acp"),
+  );
+  const geminiAccounts = companionModelAccounts(providers ?? [], settings?.providerInstances);
+
+  const active = companion.activeModelSelection ?? null;
+  const activeEffortMatch = active?.model ? AGY_EFFORT_PATTERN.exec(active.model) : null;
+  const activeBaseModel = activeEffortMatch ? activeEffortMatch[1]! : (active?.model ?? "");
+  const activeEffort = activeEffortMatch ? activeEffortMatch[2]! : "medium";
+  const activeValue = active ? `${active.instanceId}\u0000${activeBaseModel}` : "";
+  const isActiveGemini = Boolean(
+    active && geminiAccounts.some((account) => account.instanceId === active.instanceId),
+  );
+
+  const switchTo = async (instanceId: string, model: string, effort?: string) => {
+    if (environmentId === null || threadId === null || switching) return;
+    setSwitching(true);
+    try {
+      const selection = effort
+        ? { instanceId, model, options: [{ id: "thought_level", value: effort }] }
+        : { instanceId, model };
+      await switchCompanionModelWithPrompt(environmentId, threadId, selection);
+    } catch (cause) {
+      reportError("The companion did not switch models", cause);
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  const disabled = switching || environmentId === null || threadId === null;
+
+  return (
+    <Card id="rubato-companion-model" title="Model">
+      <CardRow
+        title="Conversation model"
+        description="Switch between Rubato and Gemini (Antigravity) models. Choosing a model asks whether to open a fresh context window or continue."
+        control={
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Conversation model"
+              className="max-w-64 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm"
+              value={activeValue}
+              disabled={disabled}
+              onChange={(event) => {
+                const raw = event.target.value;
+                const sep = raw.indexOf("\u0000");
+                if (sep < 1) return;
+                const instanceId = raw.slice(0, sep);
+                const model = raw.slice(sep + 1);
+                const gemini = geminiAccounts.some((account) => account.instanceId === instanceId);
+                void switchTo(instanceId, model, gemini ? (isActiveGemini ? activeEffort : "medium") : undefined);
+              }}
+            >
+              {!activeValue ? <option value="">Select a model</option> : null}
+              {rubatoEngine && rubatoModels.length > 0 ? (
+                <optgroup label="Rubato">
+                  {rubatoModels.map((model) => (
+                    <option key={`${rubatoEngine.instanceId}:${model.slug}`} value={`${rubatoEngine.instanceId}\u0000${model.slug}`}>
+                      {model.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+              {geminiAccounts.map((account) => (
+                <optgroup key={account.instanceId} label={`Gemini · ${account.name}`}>
+                  {account.models.map((model) => (
+                    <option key={`${account.instanceId}:${model.slug}`} value={`${account.instanceId}\u0000${model.slug}`}>
+                      {model.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            {isActiveGemini && active ? (
+              <select
+                aria-label="Thinking effort"
+                className="rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+                value={activeEffort}
+                disabled={disabled}
+                onChange={(event) => {
+                  void switchTo(active.instanceId, activeBaseModel, event.target.value);
+                }}
+              >
+                {COMPANION_AGY_EFFORTS.map((level) => (
+                  <option key={level} value={level}>
+                    {level}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+          </div>
+        }
+      />
+    </Card>
   );
 }
 
@@ -1108,6 +1230,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
 
       <RubatoCompanionIconSetting key={companion.id} companion={companion} environmentId={environmentId}
         onAsk={threadId === null ? undefined : () => talk("draw-icon")} />
+      <CompanionModelCard companion={companion} environmentId={environmentId} threadId={threadId} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <SummaryCard
           id="rubato-companion-who"
@@ -1276,6 +1399,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
           </div>
         ) : null}
       </section>
+      <RubatoCompanionModelSwitchHost />
     </div>
   );
 }
