@@ -60,6 +60,10 @@ export const RETENTION = {
   chunk: 500,
   /** Free pages one incremental_vacuum transaction returns to the disk. */
   vacuumPages: 2000,
+  /** Cumulative deleted rows before a startup VACUUM defragments sparse B-tree pages. */
+  vacuumDeletedThreshold: 250_000,
+  /** One-time upgrade defrag threshold for legacy heavily-compacted DBs (1.5 GiB). */
+  initialDefragBytes: 1536 * 1024 * 1024,
   pause: Duration.millis(5),
 } as const;
 
@@ -353,6 +357,41 @@ export const compactOnce = Effect.gen(function* () {
   return true;
 });
 
+/**
+ * incremental_vacuum only returns completely empty freelist pages; deleting hundreds of thousands
+ * of scattered event rows leaves gigabytes of half-empty B-tree pages. Run a startup VACUUM once
+ * deletions pass RETENTION.vacuumDeletedThreshold (or once on upgrade for an existing bloated DB).
+ */
+export const defragmentIfBloated = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* ensureRetentionTables;
+  const deleted = Number((yield* readMark("deleted_since_vacuum")) ?? 0);
+  const lastVacuum = yield* readMark("last_vacuum_at");
+  const walked = Number((yield* readMark("walked")) ?? 0);
+  let due = deleted >= RETENTION.vacuumDeletedThreshold;
+  let dbBytes = 0;
+  if (!due && lastVacuum === undefined && walked >= 500_000) {
+    const pages = Number((yield* sql<{ readonly page_count: number }>`PRAGMA page_count`)[0]?.page_count ?? 0);
+    const size = Number((yield* sql<{ readonly page_size: number }>`PRAGMA page_size`)[0]?.page_size ?? 4096);
+    dbBytes = pages * size;
+    due = dbBytes >= RETENTION.initialDefragBytes;
+  }
+  if (!due) return false;
+  const [elapsed] = yield* Effect.timed(Effect.gen(function* () {
+    yield* sql.unsafe("VACUUM").raw;
+    yield* sql.unsafe("PRAGMA wal_checkpoint(TRUNCATE)").raw;
+  }));
+  const nowMs = yield* Clock.currentTimeMillis;
+  yield* writeMark("deleted_since_vacuum", 0);
+  yield* writeMark("last_vacuum_at", DateTime.formatIso(DateTime.makeUnsafe(nowMs)));
+  yield* Effect.logInfo("state database defragmented", {
+    deletedSinceVacuum: deleted,
+    previousBytes: dbBytes || undefined,
+    durationMs: Duration.toMillis(elapsed),
+  });
+  return true;
+});
+
 const step = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>, fallback: A) =>
   effect.pipe(Effect.catchCause((cause) =>
     Effect.logWarning("state retention step failed", { step: name, cause }).pipe(Effect.as(fallback))));
@@ -368,6 +407,11 @@ export const LOOKUP_INDEXES = [
     ON orchestration_v2_projection_provider_threads (driver, json_extract(payload_json, '$.nativeThreadRef.nativeId'))`],
   ["provider_session_runtime", `CREATE INDEX IF NOT EXISTS rubato_provider_session_runtime_session_idx
     ON provider_session_runtime (provider_name, json_extract(resume_cursor_json, '$.sessionId'))`],
+  // Startup recovery (ProjectionStore.getRecoveryThreadIds) asks for the handful of pending/running/waiting
+  // turn items; without this partial index SQLite walks the entire 400k+ row table on every boot (~5.8s).
+  ["orchestration_v2_projection_turn_items", `CREATE INDEX IF NOT EXISTS rubato_turn_items_open_status_idx
+    ON orchestration_v2_projection_turn_items (status, type, run_id, thread_id)
+    WHERE status IN ('pending', 'running', 'waiting')`],
 ] as const;
 
 export const ensureLookupIndexes = Effect.gen(function* () {
@@ -387,6 +431,14 @@ export const runRetention = Effect.gen(function* () {
     const legacy = yield* step("legacy", pruneImportedLegacy(), { events: 0, receipts: 0 });
     const receipts = yield* step("receipts", pruneReceipts(nowMs), 0);
     const freedPages = yield* step("incremental-vacuum", releaseFreePages, 0);
+    const totalDeleted = compacted.compactedEvents + compacted.supersededTurnItems + legacy.events + legacy.receipts + receipts;
+    if (totalDeleted > 0) {
+      yield* step("track-deleted", Effect.gen(function* () {
+        yield* ensureRetentionTables;
+        const prev = Number((yield* readMark("deleted_since_vacuum")) ?? 0);
+        yield* writeMark("deleted_since_vacuum", prev + totalDeleted);
+      }), undefined);
+    }
     return { ...compacted, legacyEvents: legacy.events, legacyReceipts: legacy.receipts,
       receipts, freedPages } satisfies RetentionReport;
   }));
@@ -403,6 +455,7 @@ export const runRetention = Effect.gen(function* () {
 export const rubatoStateRetentionLayer = Layer.effectDiscard(Effect.gen(function* () {
   const mode = yield* autoVacuumMode.pipe(Effect.orElseSucceed(() => AUTO_VACUUM_INCREMENTAL));
   if (mode !== AUTO_VACUUM_INCREMENTAL) yield* step("compact", compactOnce, false);
+  else yield* step("defragment", defragmentIfBloated, false);
   yield* step("indexes", ensureLookupIndexes, undefined);
   const pass = step("pass", runRetention, undefined);
   yield* forkParked(Effect.sleep(RETENTION.startupDelay).pipe(
