@@ -58,7 +58,7 @@ export async function settingsView(service, { showPairingCode = false, telegram:
   const { pieces } = await service.handle('pieces', {});
   return {
     companion: status.settings,
-    choices: { heartbeatEveryMinutes: status.heartbeatMinutes },
+    choices: { heartbeatEveryMinutes: status.heartbeatMinutes, steerAllow: status.steerAllow },
     ...(withTelegram ? { telegram: await telegramView(service, { showPairingCode }) } : {}),
     pieces: pieces.map((piece) => ({ id: piece.id, title: piece.title, purpose: piece.description, editable: piece.editable,
       personal: piece.personalText !== undefined,

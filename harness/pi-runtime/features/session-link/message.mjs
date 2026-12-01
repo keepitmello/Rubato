@@ -21,9 +21,10 @@ export const SESSION_MESSAGE_KINDS = Object.freeze(["message", "create", "notice
 /**
  * How a message reaches a session that is running a turn: `queue` waits for the run to end and
  * starts the next one, `steer` joins the running turn at its next step. An idle session starts a
- * turn either way. Only a conversation's own message (`kind: "message"`) can steer.
+ * turn either way. `create` cannot steer; `notice`/`channel`/`wake` steer when whitelisted.
  */
 export const DELIVERY_MODES = Object.freeze(["queue", "steer"]);
+const STEERABLE_KINDS = new Set(["message", "notice", "channel", "wake"]);
 /** What Rubato's clock wakes a conversation for. */
 export const WAKES = Object.freeze(["heartbeat", "greeting", "wake", "recall", "daily-report", "sleep", "persona-review", "inbox", "schedule", "call", "game"]);
 /**
@@ -140,7 +141,7 @@ export function parseDelivery(data) {
 export function parseDeliveryMode(data) {
   const mode = data?.mode ?? "queue";
   if (!DELIVERY_MODES.includes(mode)) throw new Error(`unknown session message delivery mode: ${String(mode)}`);
-  if (mode === "steer" && data.kind !== "message") throw new Error(`a ${String(data.kind)} delivery cannot steer`);
+  if (mode === "steer" && !STEERABLE_KINDS.has(data.kind)) throw new Error(`a ${String(data.kind)} delivery cannot steer`);
   return mode;
 }
 
