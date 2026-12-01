@@ -187,6 +187,52 @@ test('the ACP adapter holds the first rubato-lead prompt until rubato-tools sign
   assert.equal(forwarded.id, 1);
 });
 
+test('the ACP adapter attaches enabled rubato-tools to session/new for synchronous preloading', { timeout: 10_000 }, async t => {
+  const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
+  const home = await mkdtemp(path.join(tmpdir(), 'rubato-agy-preload-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(path.join(home, '.gemini', 'config'), { recursive: true });
+  await writeFile(
+    path.join(home, '.gemini', 'config', 'mcp_config.json'),
+    JSON.stringify({
+      mcpServers: {
+        'rubato-tools': {
+          command: '/Applications/Rubato.app/Contents/MacOS/Rubato',
+          args: ['/app/agy-mcp-server.mjs'],
+          env: { ELECTRON_RUN_AS_NODE: '1' },
+          disabled: false,
+        },
+      },
+    }),
+  );
+  const fixture = `
+    import { createInterface } from 'node:readline';
+    for await (const line of createInterface({ input: process.stdin })) {
+      process.stdout.write(line + '\\n');
+    }
+  `;
+  const peer = spawn(
+    process.execPath,
+    [bridge, process.execPath, '-e', fixture, '--', '--agent', 'rubato-lead'],
+    { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] },
+  );
+  t.after(() => peer.kill());
+  const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
+  peer.stdin.write(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'session/new',
+    params: { cwd: home, mcpServers: [{ name: 't3-code', command: 'node', args: ['t3.mjs'], env: [] }] },
+  }) + '\n');
+  const opened = JSON.parse((await reader.next()).value);
+  assert.deepEqual(opened.params.mcpServers, [{
+    name: 'rubato-tools',
+    command: '/Applications/Rubato.app/Contents/MacOS/Rubato',
+    args: ['/app/agy-mcp-server.mjs'],
+    env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }],
+  }]);
+});
+
 test('runStdioServer warms up on initialize and notifies after tools/list', async () => {
   const input = new PassThrough();
   const output = new PassThrough();
@@ -211,6 +257,59 @@ test('runStdioServer warms up on initialize and notifies after tools/list', asyn
   await done;
   assert.deepEqual(events, ['init', 'listed:2']);
   assert.equal(lines[1].result.tools[0].name, 'bash');
+});
+
+test('runStdioServer waits for tools/list flush before onToolsListed and skips it on error', async () => {
+  const input = new PassThrough();
+  const events = [];
+  let releaseWrite;
+  const output = {
+    write(chunk, cb) {
+      const msg = JSON.parse(chunk);
+      if (msg.id === 2) {
+        events.push('write-start');
+        releaseWrite = () => {
+          events.push('write-flushed');
+          cb();
+        };
+        return false;
+      }
+      cb();
+      return true;
+    },
+  };
+  const done = runStdioServer(input, output, {
+    onToolsListed: () => events.push('listed'),
+    sessionTools: {
+      list: async () => [{ name: 'bash', description: 'run', inputSchema: { type: 'object', properties: {} } }],
+      call: async () => ({ content: [], isError: false }),
+    },
+  });
+  input.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }) + '\n');
+  input.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
+  for (let i = 0; i < 50 && !releaseWrite; i += 1) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(events, ['write-start']);
+  releaseWrite();
+  input.end();
+  await done;
+  assert.deepEqual(events, ['write-start', 'write-flushed', 'listed']);
+
+  // Error path must not fire onToolsListed.
+  const errInput = new PassThrough();
+  const errOutput = new PassThrough();
+  let listedOnError = false;
+  const errDone = runStdioServer(errInput, errOutput, {
+    onToolsListed: () => { listedOnError = true; },
+    sessionTools: {
+      list: async () => { throw new Error('boot failed'); },
+      call: async () => ({ content: [], isError: false }),
+    },
+  });
+  errInput.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }) + '\n');
+  errInput.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
+  errInput.end();
+  await errDone;
+  assert.equal(listedOnError, false);
 });
 
 test('runStdioServer executes concurrent tools/call and ping without head-of-line blocking', async () => {
