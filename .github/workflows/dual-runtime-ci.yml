@@ -110,6 +110,7 @@ jobs:
           pnpm --dir "$T3_SOURCE" install --frozen-lockfile --ignore-scripts 2>&1 | tee "$RUNNER_TEMP/t3-install.log"
           npm --prefix harness/pi-server install --ignore-scripts --workspaces=false
           npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts
+          npm --prefix harness/companion/call-agent install --ignore-scripts --workspaces=false
           bun install --frozen-lockfile
       - name: Run provider and inventory integration tests
         run: |

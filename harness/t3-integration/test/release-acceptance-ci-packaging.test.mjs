@@ -107,7 +107,7 @@ test('a tag release never publishes an unsigned macOS app (missing signing secre
 test('with signing secrets the macOS build signs and notarizes; a manual dry run may stay unsigned', { skip: !posix && 'bash' }, (t) => {
   const [, mac] = jobOn(workflow(), /^macos/);
   const build = stepNamed(mac, /build/i);
-  const secrets = { CSC_LINK: 'base64-p12', CSC_KEY_PASSWORD: 'pw', APPLE_API_KEY: 'key', APPLE_API_KEY_ID: 'id', APPLE_API_ISSUER: 'issuer' };
+  const secrets = { CSC_LINK: 'base64-p12', CSC_KEY_PASSWORD: 'pw', APPLE_API_KEY: Buffer.from('fake-p8-key').toString('base64'), APPLE_API_KEY_ID: 'id', APPLE_API_ISSUER: 'issuer' };
   const signed = runStep(t, build, { version: '0.1.1', refType: 'tag', secrets });
   assert.equal(signed.status, 0, signed.output);
   const call = signed.calls.find((line) => /build-desktop-release\.mjs/.test(line));

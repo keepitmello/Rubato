@@ -16,7 +16,18 @@ import {
 	resolveEgoModelForTier,
 	resolveEgoThinkingForTier,
 } from "./browser-agent-config.mjs";
-import { notifyBrowserMirror } from "../../../../../t3-integration/src/device-client.mjs";
+let cachedNotifyBrowserMirror;
+async function notifyBrowserMirror(...args) {
+	if (cachedNotifyBrowserMirror === undefined) {
+		try {
+			const mod = await import("../../../../../t3-integration/src/device-client.mjs");
+			cachedNotifyBrowserMirror = typeof mod.notifyBrowserMirror === "function" ? mod.notifyBrowserMirror : null;
+		} catch {
+			cachedNotifyBrowserMirror = null;
+		}
+	}
+	return cachedNotifyBrowserMirror ? cachedNotifyBrowserMirror(...args) : undefined;
+}
 import {
 	DEFAULT_COMPUTER_USE_TIER,
 	computerUseSupportedOnPlatform,
@@ -524,7 +535,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					const job = json(join(root, id, "job.json"));
 					if (job && RENAMED[job.name]) job.name = RENAMED[job.name];
 					if (job?.id === id && job.dir === join(root, id)
-						&& (job.name === BROWSER_AGENT || job.name === DEEP_RESEARCH || job.name === GEMINI_TASK)) jobs.set(id, job);
+						&& (job.name === BROWSER_AGENT || job.name === COMPUTER_USE || job.name === DEEP_RESEARCH || job.name === GEMINI_TASK)) jobs.set(id, job);
 				}
 			}
 			watch();
