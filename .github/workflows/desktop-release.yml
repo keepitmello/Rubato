@@ -331,7 +331,7 @@ jobs:
   build-ios:
     name: Build iOS (TestFlight)
     if: ${{ !inputs.skip_ios }}
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - name: Checkout Rubato

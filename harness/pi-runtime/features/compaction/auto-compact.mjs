@@ -4,7 +4,7 @@
 // 2. Before prompt cache expires (default >= 250k tokens): schedule the same wrap-up + compact
 //    shortly before the cache expires (5m before, or 25% of shorter TTLs) while idle.
 // Never re-compacts when no new user input arrived since the last compaction.
-import { cacheSnapshot } from "../statusline/statusline.mjs";
+import { cacheSnapshot } from "./statusline.mjs";
 
 export const SESSION_AUTO_COMPACT_ENTRY = "rubato.auto-compact";
 export const AUTO_COMPACT_NUDGE_CUSTOM_TYPE = "rubato.auto-compact.nudge";

@@ -40,8 +40,8 @@ function sameDeclarations(manifest, locked, label, isRoot = false) {
   }
 }
 
-async function validatePackage(runtime, locked, name, version, packageJsonPath) {
-  const path = relative(runtime.root, dirname(packageJsonPath)).split(sep).join("/");
+async function validatePackage(runtimeRoot, locked, name, version, packageJsonPath) {
+  const path = relative(runtimeRoot, dirname(packageJsonPath)).split(sep).join("/");
   const entry = locked.packages[path];
   const expectedUrl = `https://registry.npmjs.org/${name}/-/${name.split("/").at(-1)}-${version}.tgz`;
   const installed = JSON.parse(await readFile(packageJsonPath, "utf8"));
@@ -69,7 +69,8 @@ export async function validatePiInstall(runtime) {
     throw new Error("Pi install requires an exact stock dependency and a v3 root lock entry");
   }
   sameDeclarations(manifest, root, "root", true);
-  const runtimeNodeModules = join(await realpath(runtime.root), "node_modules");
+  const runtimeRoot = await realpath(runtime.root);
+  const runtimeNodeModules = join(runtimeRoot, "node_modules");
   const directDependencies = [];
   for (const [name, version] of entries(manifest.dependencies)) {
     if (typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
@@ -85,12 +86,12 @@ export async function validatePiInstall(runtime) {
     if (!location || location === ".." || location.startsWith(`..${sep}`) || isAbsolute(location)) {
       throw new Error(`Pi install direct dependency resolved outside its runtime: ${name}`);
     }
-    directDependencies.push(await validatePackage(runtime, locked, name, version, packageJsonPath));
+    directDependencies.push(await validatePackage(runtimeRoot, locked, name, version, packageJsonPath));
   }
   const packages = [];
   for (const name of PI_PACKAGES) {
     const selected = runtime.packages[name];
-    packages.push(await validatePackage(runtime, locked, name, selected.version, selected.packageJsonPath));
+    packages.push(await validatePackage(runtimeRoot, locked, name, selected.version, await realpath(selected.packageJsonPath)));
   }
   return { packageJson, lock, packages, directDependencies };
 }

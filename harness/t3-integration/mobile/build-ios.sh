@@ -174,7 +174,7 @@ xcodebuild -workspace ios/Rubato.xcworkspace -scheme Rubato -configuration Relea
   DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION="$build_number" \
   MARKETING_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ios/Rubato/Info.plist)" \
   "${auth[@]}" archive > "$out/archive.log" 2>&1 \
-  || { grep -E ' error: |^error:|ARCHIVE FAILED' "$out/archive.log" | tail -20; exit 1; }
+  || { grep -E ' error: |^error:|ARCHIVE FAILED' "$out/archive.log" | tail -30; printf '--- archive.log tail ---\n' >&2; tail -n 50 "$out/archive.log" >&2; exit 1; }
 # Keep the archive (symbols for crash reports) of the last two builds only; cleanup removes
 # the intermediates.
 ls -1dt "$out"/Rubato-*.xcarchive | tail -n +3 | while read -r old; do rm -rf "$old"; done
