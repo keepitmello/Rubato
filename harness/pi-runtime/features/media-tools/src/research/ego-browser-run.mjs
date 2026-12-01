@@ -3,7 +3,7 @@
 // Spawns stock `pi` with `--no-extensions --no-skills --no-prompt-templates --no-session`
 // so it starts in ~0.3s, never appears in the user's thread list, and leaves no session
 // files behind. Output is a single JSON object on stdout for jobs.mjs to consume.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -14,6 +14,7 @@ import {
 	VALID_THINKING_LEVELS,
 	normalizeBrowserTier,
 	resolveDefaultEgoModel,
+	resolveWorkerNode,
 } from "./browser-agent-config.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -228,26 +229,45 @@ async function main() {
 		"--print", prompt,
 	];
 
-	const child = spawn(process.execPath, args, {
+	const workerNode = resolveWorkerNode({ env: workerEnv });
+	if (workerNode.stripElectronNode) {
+		delete workerEnv.ELECTRON_RUN_AS_NODE;
+	} else if (process.versions?.electron) {
+		workerEnv.ELECTRON_RUN_AS_NODE = "1";
+	}
+	const detached = process.platform !== "win32";
+	const child = spawn(workerNode.command, args, {
 		env: workerEnv,
+		detached,
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 
 	let stdout = "";
 	let stderr = "";
 	let timedOut = false;
+	let killTimer = null;
 
 	child.stdout.on("data", (chunk) => { stdout += chunk.toString("utf8"); });
 	child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8"); });
 
 	const cleanup = (signal = "SIGTERM") => {
-		if (!child.killed) {
-			try { child.kill(signal); } catch { /* ignore */ }
+		if (!child.pid) return;
+		if (process.platform === "win32") {
+			if (signal === "SIGKILL") {
+				execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {});
+			} else {
+				try { child.kill(signal); } catch { /* ignore */ }
+			}
+			return;
 		}
+		try { process.kill(-child.pid, signal); } catch { /* group already gone */ }
+		try { child.kill(signal); } catch { /* ignore */ }
 	};
 	const onSignal = () => {
 		cleanup("SIGTERM");
-		setTimeout(() => cleanup("SIGKILL"), 3_000).unref();
+		if (killTimer) clearTimeout(killTimer);
+		killTimer = setTimeout(() => cleanup("SIGKILL"), 3_000);
+		killTimer.unref();
 	};
 	process.once("SIGTERM", onSignal);
 	process.once("SIGINT", onSignal);
@@ -265,6 +285,7 @@ async function main() {
 
 	child.once("close", (code, signal) => {
 		clearTimeout(timer);
+		if (killTimer) clearTimeout(killTimer);
 		if (stderr.trim()) {
 			process.stderr.write(stderr);
 		}

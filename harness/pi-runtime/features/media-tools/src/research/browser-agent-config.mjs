@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
 export const DEFAULT_EGO_MODEL = null;
 export const DEFAULT_EGO_THINKING = "low";
@@ -316,4 +316,38 @@ export function writeBrowserAgentSettings(patch, {
 	renameSync(tmpPath, resolvedPath);
 
 	return readBrowserAgentSettings({ configPath: resolvedPath, platform, env });
+}
+
+/**
+ * When Rubato runs inside packaged Electron (ELECTRON_RUN_AS_NODE=1), spawning detached
+ * background workers (ego-browser-run, cua-worker-run, gemini-task-run, or their child pi)
+ * on process.execPath (/Applications/Rubato.app/Contents/MacOS/Rubato) can register them in
+ * macOS LaunchServices under app.rubato.t3 and block Squirrel ShipIt auto-updates.
+ * Prefer a standalone system Node binary when available; otherwise fall back to process.execPath.
+ */
+export function resolveWorkerNode({
+	env = process.env,
+	execPath = process.execPath,
+	isElectron = Boolean(process.versions?.electron),
+	platform = process.platform,
+	isExecutable,
+} = {}) {
+	if (!isElectron) return { command: execPath, stripElectronNode: false };
+	const canExec = isExecutable ?? ((candidate) => {
+		if (!candidate || candidate === execPath) return false;
+		try { accessSync(candidate, fsConstants.X_OK); return true; } catch { return false; }
+	});
+	const binName = platform === "win32" ? "node.exe" : "node";
+	const pathEntries = String(env?.PATH || "").split(delimiter).filter(Boolean).map((dir) => join(dir, binName));
+	const candidates = [
+		env?.RUBATO_NODE_BIN,
+		...(platform === "darwin" ? ["/opt/homebrew/bin/node", "/usr/local/bin/node"] : []),
+		...pathEntries,
+	];
+	for (const candidate of candidates) {
+		if (candidate && candidate !== execPath && canExec(candidate)) {
+			return { command: candidate, stripElectronNode: true };
+		}
+	}
+	return { command: execPath, stripElectronNode: false };
 }

@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- Electron packaged-release updater & restart bridge.
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off -- Electron packaged-release updater & restart bridge.
+import { execFile } from "node:child_process";
 import type * as Electron from "electron";
 import { canRestartNow, stopBundledEngine } from "../rubato/RubatoEngineLifecycle.ts";
 
@@ -19,6 +20,7 @@ export const RUBATO_RELEASE_RESTART_CHANNEL = "rubato:release:restart";
 export interface RubatoReleaseLifecycleHooks {
   canRestartNow?: () => boolean | Promise<boolean> | { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>;
   stopBundledEngine?: (options: { drain: boolean }) => Promise<unknown> | unknown;
+  terminateDetachedWorkers?: () => Promise<unknown> | unknown;
 }
 
 export interface RubatoReleasePrepareResult {
@@ -45,6 +47,112 @@ let releaseIpcRegistered = false;
 
 export function isPackagedRubatoBuild(app?: Pick<Electron.App, "isPackaged">): boolean {
   return Boolean(app?.isPackaged);
+}
+
+
+const DETACHED_WORKER_MARKERS = [
+  "ego-browser-run.mjs",
+  "cua-worker-run.mjs",
+  "gemini-task-run.mjs",
+] as const;
+
+export interface DetachedWorkerProcess {
+  readonly pid: number;
+  readonly pgid: number;
+}
+
+/**
+ * Parses `ps -axo pid=,ppid=,pgid=,command=` output to find detached background research/browser/CUA
+ * workers (and their direct child `pi` processes) executing from our own packaged app binary.
+ * Without terminating these before Squirrel's ShipIt runs on macOS, LaunchServices still sees
+ * `app.rubato.t3` as running and blocks the bundle replacement.
+ */
+export function findDetachedBundleWorkers(
+  psOutput: string,
+  execPath: string,
+  selfPid: number,
+): ReadonlyArray<DetachedWorkerProcess> {
+  const rows: Array<{ pid: number; ppid: number; pgid: number; command: string }> = [];
+  for (const rawLine of psOutput.split(/\r?\n/)) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(rawLine);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const ppid = Number(match[2]);
+    const pgid = Number(match[3]);
+    const command = match[4] ?? "";
+    if (!Number.isSafeInteger(pid) || pid <= 1 || pid === selfPid) continue;
+    rows.push({ pid, ppid, pgid, command });
+  }
+  const wrapperPids = new Set<number>();
+  const matched = new Map<number, DetachedWorkerProcess>();
+  for (const row of rows) {
+    const isOurBinary = Boolean(execPath) && row.command.includes(execPath);
+    const isWorkerScript = DETACHED_WORKER_MARKERS.some((marker) => row.command.includes(marker));
+    if (isOurBinary && isWorkerScript) {
+      wrapperPids.add(row.pid);
+      matched.set(row.pid, { pid: row.pid, pgid: row.pgid });
+    }
+  }
+  for (const row of rows) {
+    if (wrapperPids.has(row.ppid) && !matched.has(row.pid)) {
+      matched.set(row.pid, { pid: row.pid, pgid: row.pgid });
+    }
+  }
+  return [...matched.values()];
+}
+
+function readProcessTable(): Promise<string> {
+  return new Promise((resolve) => {
+    execFile("ps", ["-axo", "pid=,ppid=,pgid=,command="], { timeout: 2_000, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
+      resolve(err ? "" : String(stdout ?? ""));
+    });
+  });
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+export async function terminateDetachedBundleWorkers(options?: {
+  readonly execPath?: string;
+  readonly selfPid?: number;
+  readonly platform?: NodeJS.Platform;
+  readonly isElectron?: boolean;
+}): Promise<number> {
+  const platform = options?.platform ?? process.platform;
+  const isElectron = options?.isElectron ?? Boolean(process.versions?.electron);
+  if (platform !== "darwin" || !isElectron) return 0;
+  const execPath = options?.execPath ?? process.execPath;
+  const selfPid = options?.selfPid ?? process.pid;
+  const psOutput = await readProcessTable();
+  const targets = findDetachedBundleWorkers(psOutput, execPath, selfPid);
+  if (targets.length === 0) return 0;
+
+  const sendSignal = (signal: NodeJS.Signals) => {
+    const signaledGroups = new Set<number>();
+    for (const target of targets) {
+      if (target.pgid > 1 && target.pgid !== selfPid && !signaledGroups.has(target.pgid)) {
+        signaledGroups.add(target.pgid);
+        try { process.kill(-target.pgid, signal); } catch { /* group gone */ }
+      }
+      try { process.kill(target.pid, signal); } catch { /* process gone */ }
+    }
+  };
+
+  sendSignal("SIGTERM");
+  const deadline = Date.now() + 600;
+  while (Date.now() < deadline && targets.some((t) => isPidAlive(t.pid))) {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+  if (targets.some((t) => isPidAlive(t.pid))) {
+    sendSignal("SIGKILL");
+  }
+  return targets.length;
 }
 
 async function evaluateCanRestart(
@@ -77,6 +185,10 @@ export async function prepareForReleaseUpdateInstall(
   }
   const stop = hooks?.stopBundledEngine ?? stopBundledEngine;
   await stop({ drain: true });
+  const terminateWorkers = hooks?.terminateDetachedWorkers ?? terminateDetachedBundleWorkers;
+  await Promise.resolve(terminateWorkers()).catch((error) => {
+    console.warn("RubatoReleaseUpdates: failed to terminate detached bundle workers:", error);
+  });
   engineDrainedForUpdate = true;
   return { allowed: true };
 }
@@ -95,9 +207,12 @@ export function registerBeforeQuitForUpdateHook(
   updater.on("before-quit-for-update", () => {
     if (engineDrainedForUpdate) return;
     const stop = hooks?.stopBundledEngine ?? stopBundledEngine;
-    void Promise.resolve(stop({ drain: true })).catch((error) => {
-      console.warn("RubatoReleaseUpdates: failed to stop bundled engine on before-quit-for-update:", error);
-    });
+    const terminateWorkers = hooks?.terminateDetachedWorkers ?? terminateDetachedBundleWorkers;
+    void Promise.resolve(stop({ drain: true }))
+      .then(() => terminateWorkers())
+      .catch((error) => {
+        console.warn("RubatoReleaseUpdates: failed to stop bundled engine on before-quit-for-update:", error);
+      });
   });
 }
 
