@@ -54,9 +54,14 @@ export const COMPANION_PRODUCT_SKILL_DIRS = Object.freeze([
  */
 export const COMPANION_EXCLUDED_SHARED_SKILLS = Object.freeze(new Set([
   "agent-taskforce",
+  "artifact-publish",
   "browser-cli",
   "chatgpt-work-outpost",
   "claude-prompting-lab",
+  "codex-discusser",
+  "codex-peer",
+  "codex-reviewer",
+  "context-handoff",
   "dispatched",
   "find-skills",
   "frontend-ux-router",
@@ -65,12 +70,15 @@ export const COMPANION_EXCLUDED_SHARED_SKILLS = Object.freeze(new Set([
   "laws",
   "macos-computer-use",
   "memory-discipline",
+  "operate-duo-windows",
   "outpost",
   "outpost-playwright",
   "return",
+  "reverse-engineer-anything",
   "supabase-postgres-best-practices",
   "vercel-react-best-practices",
   "wrapping-sessions",
+  "wy-server",
 ]));
 const COMPANION_OWN_SKILL_SOURCES = new Set(["personal-companion", "companion", "companion-default", "companion-product"]);
 const NON_INTERACTIVE_MODES = new Set(["json", "print"]);

@@ -87,7 +87,12 @@ test('every companion filters out coding/worker/conflicting shared skills while 
   const { dir } = sandbox(t);
   const shared = path.join(dir, 'shared');
   const own = path.join(dir, 'own-skills');
-  for (const name of ['dispatching', 'model-guide', 'vercel-react-best-practices', 'dispatched', 'memory-discipline', 'claude-prompting-lab']) {
+  const excludedSample = [
+    'vercel-react-best-practices', 'dispatched', 'memory-discipline', 'claude-prompting-lab',
+    'codex-discusser', 'codex-peer', 'codex-reviewer', 'reverse-engineer-anything',
+    'operate-duo-windows', 'wy-server', 'artifact-publish', 'context-handoff',
+  ];
+  for (const name of ['dispatching', 'model-guide', ...excludedSample]) {
     mkdirSync(path.join(shared, name), { recursive: true });
     writeFileSync(path.join(shared, name, 'SKILL.md'), `---\nname: ${name}\ndescription: "Shared ${name}."\n---\n`);
   }
@@ -103,7 +108,7 @@ test('every companion filters out coding/worker/conflicting shared skills while 
     env: { RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_SKILL_DIRS: JSON.stringify([own]) },
   });
 
-  for (const excluded of ['vercel-react-best-practices', 'dispatched', 'memory-discipline', 'claude-prompting-lab']) {
+  for (const excluded of excludedSample) {
     assert.ok(COMPANION_EXCLUDED_SHARED_SKILLS.has(excluded));
     assert.match(lead, new RegExp(`"${excluded}"`), `lead keeps ${excluded}`);
     assert.doesNotMatch(segno, new RegExp(`"${excluded}"`), `Segno excludes ${excluded}`);

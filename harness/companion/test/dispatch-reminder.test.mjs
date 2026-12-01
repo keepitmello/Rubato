@@ -8,13 +8,16 @@ const DISPATCHING = '/Users/x/.agents/skills/dispatching/SKILL.md';
 const MODEL_GUIDE = '/Users/x/.agents/skills/model-guide/SKILL.md';
 
 /** The check as the runtime installs it: Pi's call and result events. Returns the block reason, or undefined when the call goes through. */
-function session() {
+function session({ branch = [] } = {}) {
   const handlers = {};
   installDispatchReminder({ on: (name, handler) => (handlers[name] ??= []).push(handler) });
   let id = 0;
-  const emit = (name, event) => (handlers[name] ?? []).map((handler) => handler(event, {})).find(Boolean);
+  const ctx = { sessionManager: { getBranch: () => branch } };
+  const emit = (name, event) => (handlers[name] ?? []).map((handler) => handler(event, ctx)).find(Boolean);
   return {
+    branch,
     agentStart: () => emit('agent_start', {}),
+    emit,
     async call(toolName, input, { isError = false } = {}) {
       const event = { toolCallId: `c${++id}`, toolName, input };
       const verdict = emit('tool_call', event);
@@ -63,16 +66,32 @@ test('a short session_send and the other session tools are never stopped', async
   assert.equal(await run.call('bash', { command: 'ls' }), undefined);
 });
 
-test('the next turn must read again', async () => {
+test('reads persist across turns in the same context window and reset on compaction or a new window', async () => {
   const run = session();
   await run.call('read', { path: DISPATCHING });
   await run.call('read', { path: MODEL_GUIDE });
   assert.equal(await run.call('session_create', { text: long }), undefined);
   run.agentStart();
-  assert.equal(await run.call('session_create', { text: long }), DISPATCH_BLOCK);
+  assert.equal(await run.call('session_create', { text: long }), undefined, 'same window reuses earlier reads');
+  assert.equal(await run.call(...send()), undefined, 'brief-sized send also reuses earlier reads');
+
+  // Explicit compaction event resets the window.
+  run.emit('session_compact', {});
+  assert.equal(await run.call('session_create', { text: long }), DISPATCH_BLOCK, 'compaction requires re-reading');
   await run.call('read', { path: MODEL_GUIDE });
   await run.call('read', { path: DISPATCHING });
   assert.equal(await run.call('session_create', { text: long }), undefined);
+
+  // A new-context / compaction entry on the branch resets even without session_compact.
+  run.branch.push({ id: 'cut-1', type: 'compaction', summary: 'new window' });
+  assert.equal(await run.call('session_create', { text: long }), DISPATCH_BLOCK, 'new context window requires re-reading');
+  await run.call('read', { path: MODEL_GUIDE });
+  await run.call('read', { path: DISPATCHING });
+  assert.equal(await run.call('session_create', { text: long }), undefined);
+
+  // Session restart or branch tree jump resets as well.
+  run.emit('session_tree', {});
+  assert.equal(await run.call('session_create', { text: long }), DISPATCH_BLOCK);
 });
 
 test('a skill read through its bundle path counts: the agents folder links to it', async () => {
