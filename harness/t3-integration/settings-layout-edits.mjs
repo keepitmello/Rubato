@@ -29,6 +29,8 @@ export const settingsLayoutOverlays = [
   'apps/web/src/components/settings/rubatoSettingsSurface.ts',
   'apps/web/src/components/settings/rubatoSettingsSurface.test.ts',
   'apps/web/src/components/settings/RubatoPermissionsLink.tsx',
+  'apps/web/src/state/rubatoBrowserAgentSettings.ts',
+  'apps/web/src/components/settings/RubatoBrowserAgentSettings.tsx',
 ];
 
 const HIDDEN_GATE = "  // Rubato: rows and sections for what Rubato does not run show nowhere (settings-layout-edits.mjs).\n";
@@ -85,6 +87,12 @@ export const settingsLayoutEdits = {
     ['  {\n    id: "project-grouping",\n',
       [
         '  {',
+        '    id: "rubato-browser-agent",',
+        '    title: "Browser agent",',
+        '    to: "/settings/general",',
+        '    searchTerms: ["browser agent aside ego lite worker model 브라우저 에이전트 에고 어사이드"],',
+        '  },',
+        '  {',
         '    id: "rubato-title-models",',
         '    title: "Titles and summaries",',
         '    to: "/settings/threads",',
@@ -122,7 +130,8 @@ export const settingsLayoutEdits = {
   ],
   'apps/web/src/components/settings/SettingsPanels.tsx': [
     ['import { CliCommandSettingsRow } from "./CliCommandSettingsRow";\n',
-      'import { RubatoPermissionsLinkSection } from "./RubatoPermissionsLink";\n'
+      'import { RubatoBrowserAgentSettingsSection } from "./RubatoBrowserAgentSettings";\n'
+        + 'import { RubatoPermissionsLinkSection } from "./RubatoPermissionsLink";\n'
         + 'import { RubatoSidebarSectionsSettingsRows } from "./RubatoSidebarSectionsSetting";\n'
         + 'import { RubatoTitleModelsSection } from "./RubatoTitleModels";\n'],
     // General > Sidebar.
@@ -134,7 +143,9 @@ export const settingsLayoutEdits = {
       'replace'],
     // General, last.
     ['    </SettingsPageContainer>\n  );\n}\n\nexport function ChatSettingsPanel() {\n',
-      '      {/* Rubato: macOS permissions (settings-layout-edits.mjs). */}\n'
+      '      {/* Rubato: Browser agent backend (Aside / ego lite) (settings-layout-edits.mjs). */}\n'
+        + '      <RubatoBrowserAgentSettingsSection />\n'
+        + '      {/* Rubato: macOS permissions (settings-layout-edits.mjs). */}\n'
         + '      <RubatoPermissionsLinkSection />\n'],
     // Threads, last.
     ['    </SettingsPageContainer>\n  );\n}\n\nexport function MaintenanceSettingsPanel() {\n',
