@@ -1,5 +1,5 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { useEffect, useRef } from "react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useEffect, useSyncExternalStore } from "react";
 import { postRubato } from "./rubatoHttp";
 
 export type BrowserMirrorBackend = "ego" | "aside";
@@ -84,31 +84,80 @@ export function postBrowserMirror<T>(
   return postRubato<T>(environmentId, ROUTE, action, body, "browser mirror", signal);
 }
 
+// Module-level PiP overlay state so thread switches / re-renders never re-open a dismissed run.
+interface BrowserMirrorOverlayState {
+  readonly open: boolean;
+  readonly minimized: boolean;
+  readonly lastHandledSeq: number | null;
+}
+
+let overlayState: BrowserMirrorOverlayState = {
+  open: false,
+  minimized: false,
+  lastHandledSeq: null,
+};
+
+const listeners = new Set<() => void>();
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+function setOverlayState(updater: (prev: BrowserMirrorOverlayState) => BrowserMirrorOverlayState) {
+  const next = updater(overlayState);
+  if (
+    next.open === overlayState.open &&
+    next.minimized === overlayState.minimized &&
+    next.lastHandledSeq === overlayState.lastHandledSeq
+  ) {
+    return;
+  }
+  overlayState = next;
+  emit();
+}
+
+export function openBrowserMirrorOverlay() {
+  setOverlayState((prev) => ({ ...prev, open: true, minimized: false }));
+}
+
+export function closeBrowserMirrorOverlay() {
+  setOverlayState((prev) => ({ ...prev, open: false, minimized: false }));
+}
+
+export function toggleBrowserMirrorMinimized() {
+  setOverlayState((prev) => ({ ...prev, minimized: !prev.minimized }));
+}
+
+export function useBrowserMirrorOverlayState(): BrowserMirrorOverlayState {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => overlayState,
+    () => overlayState,
+  );
+}
+
 /**
- * Watches `/rubato/browser-mirror/status` while a server thread is active and
- * automatically invokes `onAutoOpen` once whenever a new `browser_agent` run starts.
+ * Watches `/rubato/browser-mirror/status` and opens the floating PiP overlay ONCE
+ * per new `browser_agent` run (`autoOpenSeq`). Closing the PiP stays closed until
+ * a genuinely newer run increments `autoOpenSeq`.
  */
 export function useBrowserMirrorAutoOpen(
-  threadRef: ScopedThreadRef | null,
+  environmentId: EnvironmentId | null,
   enabled: boolean,
-  onAutoOpen: () => void,
-): { readonly hasLiveSession: boolean } {
-  const seenSeqRef = useRef<number | null>(null);
-  const liveRef = useRef<boolean>(false);
-  const onAutoOpenRef = useRef(onAutoOpen);
-  onAutoOpenRef.current = onAutoOpen;
-
-  const environmentId = enabled ? (threadRef?.environmentId ?? null) : null;
+): void {
+  const activeEnvId = enabled ? environmentId : null;
 
   useEffect(() => {
-    if (!environmentId) return;
+    if (!activeEnvId) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const poll = async () => {
       try {
         const status = await postBrowserMirror<BrowserMirrorStatus>(
-          environmentId,
+          activeEnvId,
           "status",
           {},
           abort.signal,
@@ -116,17 +165,28 @@ export function useBrowserMirrorAutoOpen(
         if (abort.signal.aborted) return;
         const seq = typeof status?.autoOpenSeq === "number" ? status.autoOpenSeq : 0;
         const running = status?.activeSession?.status === "running";
-        liveRef.current = running;
 
-        if (seenSeqRef.current === null) {
-          seenSeqRef.current = seq;
-          if (running) onAutoOpenRef.current();
-        } else if (seq > seenSeqRef.current) {
-          seenSeqRef.current = seq;
-          onAutoOpenRef.current();
-        }
+        setOverlayState((prev) => {
+          if (prev.lastHandledSeq === null) {
+            return {
+              ...prev,
+              lastHandledSeq: seq,
+              open: running ? true : prev.open,
+              minimized: running ? false : prev.minimized,
+            };
+          }
+          if (seq > prev.lastHandledSeq) {
+            return {
+              ...prev,
+              lastHandledSeq: seq,
+              open: true,
+              minimized: false,
+            };
+          }
+          return prev;
+        });
       } catch {
-        // Server not reachable or relay connection; ignore quietly.
+        // Server unavailable or relay connection; ignore quietly.
       }
       if (!abort.signal.aborted) {
         timer = setTimeout(() => void poll(), AUTO_OPEN_POLL_MS);
@@ -138,7 +198,5 @@ export function useBrowserMirrorAutoOpen(
       abort.abort();
       if (timer !== null) clearTimeout(timer);
     };
-  }, [environmentId]);
-
-  return { hasLiveSession: liveRef.current };
+  }, [activeEnvId]);
 }
