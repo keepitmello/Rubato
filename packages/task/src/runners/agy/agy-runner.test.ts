@@ -362,9 +362,16 @@ describe("createAgyManagedRunner", () => {
 
     const envSnap = fake.readEnv()
     expect(envSnap.MCP_READY_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp-ready$/)
-    const methods = fake.readLogs().map((entry) => entry.method)
+    const logs = fake.readLogs()
+    const methods = logs.map((entry) => entry.method)
     expect(methods.indexOf("mock/mcp-ready")).toBeGreaterThan(-1)
     expect(methods.indexOf("session/prompt")).toBeGreaterThan(methods.indexOf("mock/mcp-ready"))
+    const sessionNew = logs.find((entry) => entry.method === "session/new") as {
+      params?: { mcpServers?: Array<{ name: string; command: string; args: string[]; env: unknown[] }> }
+    } | undefined
+    expect(sessionNew?.params?.mcpServers).toEqual([
+      { name: "rubato-tools", command: process.execPath, args: ["mcp.mjs"], env: [] },
+    ])
   })
 
   test("uses the isolated T3 'main' Antigravity ACP profile when configured and ignores sub accounts", async () => {

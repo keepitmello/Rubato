@@ -28,15 +28,23 @@ function argValue(args, flag) {
   return undefined;
 }
 
-async function expectsRubatoTools(args, home) {
-  if (argValue(args, '--agent') !== RUBATO_LEAD_AGENT) return false;
+async function readRubatoToolsMcp(args, home) {
+  if (argValue(args, '--agent') !== RUBATO_LEAD_AGENT) return undefined;
   const geminiDir = argValue(args, '--gemini-dir') || path.join(home, '.gemini');
   try {
     const raw = await readFile(path.join(geminiDir, 'config', 'mcp_config.json'), 'utf8');
     const entry = JSON.parse(raw)?.mcpServers?.[RUBATO_TOOLS_NAME];
-    return Boolean(entry && typeof entry === 'object' && entry.disabled !== true);
+    if (!entry || typeof entry !== 'object' || entry.disabled === true) return undefined;
+    if (typeof entry.command !== 'string' || !entry.command.trim()) return undefined;
+    const entryArgs = Array.isArray(entry.args) ? entry.args.filter((item) => typeof item === 'string') : [];
+    const entryEnv = entry.env && typeof entry.env === 'object' && !Array.isArray(entry.env)
+      ? Object.entries(entry.env)
+          .filter(([, value]) => typeof value === 'string')
+          .map(([name, value]) => ({ name, value }))
+      : [];
+    return { name: RUBATO_TOOLS_NAME, command: entry.command, args: entryArgs, env: entryEnv };
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -53,9 +61,10 @@ async function localAgyFast(home) {
 }
 
 export async function runAgyApprovalBridge(command, args, { input = process.stdin, output = process.stdout,
-  env = process.env, nativeOptions = {}, mcpReadyTimeoutMs = 20_000, mcpSettleMs = 50 } = {}) {
+  env = process.env, nativeOptions = {}, mcpReadyTimeoutMs = 20_000, mcpSettleMs = 300 } = {}) {
   const home = env.HOME || homedir();
-  const [fast, waitMcp] = await Promise.all([localAgyFast(home), expectsRubatoTools(args, home)]);
+  const [fast, rubatoTools] = await Promise.all([localAgyFast(home), readRubatoToolsMcp(args, home)]);
+  const waitMcp = Boolean(rubatoTools);
   const token = `Bearer ${randomUUID()}${randomUUID()}`;
   const prefix = `rubato-local-${randomUUID()}-`;
   let sequence = 0, child, native;
@@ -190,12 +199,12 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
         pending.get(wire.id)?.finish(wire.result);
         return;
       }
-      // Strip T3 Code's built-in MCP server (Rubato supplies its own tools) and attach local agy-fast.
+      // Strip T3 Code's built-in MCP server (Rubato supplies its own tools), attach local agy-fast,
+      // and pass rubato-tools on session open so agy acp synchronously preloads it before creating the session.
       if (SESSION_OPEN_METHODS.has(wire.method) && Array.isArray(wire.params?.mcpServers)) {
-        const filtered = wire.params.mcpServers.filter(server => server?.name !== 't3-code');
-        const next = fast && !filtered.some(server => server?.name === fast.name)
-          ? [...filtered, fast]
-          : filtered;
+        const next = wire.params.mcpServers.filter(server => server?.name !== 't3-code');
+        if (fast && !next.some(server => server?.name === fast.name)) next.push(fast);
+        if (rubatoTools && !next.some(server => server?.name === rubatoTools.name)) next.push(rubatoTools);
         if (next.length !== wire.params.mcpServers.length || next.some((s, i) => s !== wire.params.mcpServers[i])) {
           wire.params.mcpServers = next;
           line = JSON.stringify(wire);
