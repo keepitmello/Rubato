@@ -2088,7 +2088,12 @@ class MacOSAXBridge:
                     title_l = title.strip().lower()
                     if ident == "copy-button" or desc_l in ("拷贝", "copy", "copy response") or title_l in ("拷贝", "copy", "copy response"):
                         has_copy = True
-                    elif ident == "copy-button-copy-button":
+                    elif (
+                        ident == "copy-button-copy-button"
+                        or "code-widget-" in ident
+                        or (ident.endswith("-copy-button") and ident != "copy-button")
+                        or "[[T3_BRIDGE_" in desc
+                    ):
                         extract_text = True
                 elif role in ("AXHeading", "AXStaticText", "AXWebArea"):
                     extract_text = True
