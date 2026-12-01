@@ -93,7 +93,7 @@ function resolvePackage(packageName, basePath, modulesBoundary, fromPackage = "<
 
   let packageJsonPath;
   try {
-    packageJsonPath = realpathSync(discoveredPath);
+    packageJsonPath = realpathSync.native(discoveredPath);
   } catch (error) {
     fail("PI_RUNTIME_MANIFEST_INVALID", `Cannot resolve the real path for ${packageName}`, {
       packageName,
@@ -174,7 +174,7 @@ function resolveEntry(pkg, label, expectedRelativePath, declaredRelativePath) {
     });
   }
 
-  const entryPath = realpathSync(unresolvedPath);
+  const entryPath = realpathSync.native(unresolvedPath);
   if (!isInside(pkg.dir, entryPath)) {
     fail("PI_RUNTIME_ENTRY_OUTSIDE_PACKAGE", `${pkg.name} ${label} escapes its package`, {
       packageName: pkg.name,
@@ -211,14 +211,14 @@ export function resolvePiRuntime({ root } = {}) {
     });
   }
 
-  const runtimeRoot = realpathSync(unresolvedRoot);
+  const runtimeRoot = realpathSync.native(unresolvedRoot);
   const unresolvedModulesBoundary = join(runtimeRoot, "node_modules");
   if (!existsSync(unresolvedModulesBoundary) || !statSync(unresolvedModulesBoundary).isDirectory()) {
     fail("PI_RUNTIME_NODE_MODULES_MISSING", `Pi runtime has no node_modules directory: ${runtimeRoot}`, {
       root: runtimeRoot,
     });
   }
-  const modulesBoundary = realpathSync(unresolvedModulesBoundary);
+  const modulesBoundary = realpathSync.native(unresolvedModulesBoundary);
   if (!isInside(runtimeRoot, modulesBoundary)) {
     fail("PI_RUNTIME_NODE_MODULES_OUTSIDE_ROOT", "Pi runtime node_modules escapes its root", {
       root: runtimeRoot,

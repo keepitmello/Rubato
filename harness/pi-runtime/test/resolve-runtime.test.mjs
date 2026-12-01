@@ -130,7 +130,7 @@ test("follows Node dependency resolution through the coding-agent nested node_mo
   const root = makeStockFixture();
   const runtime = resolvePiRuntime({ root });
 
-  assert.equal(runtime.root, realpathSync(root));
+  assert.equal(runtime.root, realpathSync.native(root));
   assert.match(
     runtime.packages["@earendil-works/pi-ai"].packageJsonPath,
     /pi-coding-agent\/node_modules\/@earendil-works\/pi-ai\/package\.json$/,
