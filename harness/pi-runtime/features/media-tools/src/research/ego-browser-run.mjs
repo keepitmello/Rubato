@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	DEFAULT_EGO_MODEL,
+	resolveDefaultEgoModel,
 	DEFAULT_EGO_THINKING,
 	VALID_THINKING_LEVELS,
 } from "./browser-agent-config.mjs";
@@ -135,7 +136,7 @@ export function parsePiJsonOutput(stdout) {
 }
 
 function parseCliArgs(argv) {
-	const opts = { promptFile: "", model: DEFAULT_EGO_MODEL, effort: DEFAULT_EGO_THINKING, timeoutMs: DEFAULT_TIMEOUT_MS };
+	const opts = { promptFile: "", model: "", effort: DEFAULT_EGO_THINKING, timeoutMs: DEFAULT_TIMEOUT_MS };
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
 		if (arg === "--prompt-file") opts.promptFile = argv[++i] ?? "";

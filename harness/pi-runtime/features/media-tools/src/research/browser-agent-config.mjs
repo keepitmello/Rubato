@@ -1,12 +1,44 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-export const DEFAULT_EGO_MODEL = "xai/grok-4.7";
+export const DEFAULT_EGO_MODEL = null;
 export const DEFAULT_EGO_THINKING = "low";
 export const VALID_BACKENDS = Object.freeze(["aside", "ego"]);
 export const VALID_THINKING_LEVELS = Object.freeze(["minimal", "low", "medium", "high"]);
+
+const PREFERRED_EGO_MODELS = [
+	{ provider: "openai-codex", model: "openai-codex/gpt-6-luna" },
+	{ provider: "openai-codex", model: "openai-codex/gpt-6.2-sol" },
+	{ provider: "xai", model: "xai/grok-4.7" },
+	{ provider: "anthropic", model: "anthropic/claude-haiku-5-5" },
+	{ provider: "agy", model: "agy/gemini-4-argon" },
+	{ provider: "google-vertex", model: "google-vertex/gemini-4-argon" },
+	{ provider: "anthropic", model: "anthropic/claude-sonnet-5-5" },
+];
+
+export function resolveDefaultEgoModel(env = process.env) {
+	const home = env.HOME ?? env.USERPROFILE ?? homedir();
+	const agentDir = env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent");
+	const authPath = join(agentDir, "auth.json");
+	if (!existsSync(authPath)) return null;
+	const connected = new Set();
+	try {
+		const auth = JSON.parse(readFileSync(authPath, "utf8"));
+		for (const [provider, cred] of Object.entries(auth || {})) {
+			if (cred && typeof cred === "object" && (cred.access || cred.key || cred.token || cred.refresh)) {
+				connected.add(provider);
+			}
+		}
+	} catch {
+		return null;
+	}
+	for (const candidate of PREFERRED_EGO_MODELS) {
+		if (connected.has(candidate.provider)) return candidate.model;
+	}
+	return null;
+}
 
 export function browserAgentConfigPath(env = process.env) {
 	return env.RUBATO_BROWSER_AGENT_CONFIG
@@ -69,7 +101,7 @@ export function readBrowserAgentSettings({
 		effectiveBackend,
 		defaultBackend,
 		asideSupported,
-		egoModel: savedModel ?? DEFAULT_EGO_MODEL,
+		egoModel: savedModel,
 		defaultEgoModel: DEFAULT_EGO_MODEL,
 		egoThinking: savedThinking ?? DEFAULT_EGO_THINKING,
 		defaultEgoThinking: DEFAULT_EGO_THINKING,
@@ -112,33 +144,33 @@ export function writeBrowserAgentSettings(patch, {
 
 	let nextModel = current.egoModel;
 	if (patch.egoModel !== undefined) {
-		if (typeof patch.egoModel !== "string" || !patch.egoModel.trim()) {
-			throw new BrowserAgentSettingsError("invalid-model", "Worker model must be a non-empty provider/model ID.", "egoModel");
+		if (patch.egoModel === null || patch.egoModel === "") {
+			nextModel = null;
+		} else if (typeof patch.egoModel === "string" && patch.egoModel.trim()) {
+			nextModel = patch.egoModel.trim();
+		} else {
+			throw new BrowserAgentSettingsError("invalid-ego-model", "egoModel must be a non-empty string or null.", "egoModel");
 		}
-		nextModel = patch.egoModel.trim();
 	}
 
 	let nextThinking = current.egoThinking;
 	if (patch.egoThinking !== undefined) {
 		if (typeof patch.egoThinking !== "string" || !VALID_THINKING_LEVELS.includes(patch.egoThinking)) {
-			throw new BrowserAgentSettingsError(
-				"invalid-thinking",
-				`Reasoning effort must be one of: ${VALID_THINKING_LEVELS.join(", ")}.`,
-				"egoThinking",
-			);
+			throw new BrowserAgentSettingsError("invalid-ego-thinking", `egoThinking must be one of: ${VALID_THINKING_LEVELS.join(", ")}.`, "egoThinking");
 		}
 		nextThinking = patch.egoThinking;
 	}
 
 	const payload = {
 		backend: nextBackend,
-		egoModel: nextModel,
+		...(nextModel ? { egoModel: nextModel } : {}),
 		egoThinking: nextThinking,
 	};
+
 	mkdirSync(dirname(resolvedPath), { recursive: true, mode: 0o700 });
-	const tmp = `${resolvedPath}.${randomUUID()}.tmp`;
-	writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
-	renameSync(tmp, resolvedPath);
+	const tmpPath = `${resolvedPath}.${randomUUID()}.tmp`;
+	writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+	renameSync(tmpPath, resolvedPath);
 
 	return readBrowserAgentSettings({ configPath: resolvedPath, platform, env });
 }
