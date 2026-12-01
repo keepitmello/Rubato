@@ -78,6 +78,7 @@ import { bundledRuntimeEdits, bundledRuntimeOverlays } from './bundled-runtime-e
 import { desktopReleaseEdits, desktopReleaseOverlays } from './desktop-release-edits.mjs';
 import { providerBadgeEdits, providerBadgeOverlays } from './provider-badge-edits.mjs';
 import { t3InstructionsEdits, t3InstructionsOverlays } from './t3-instructions-edits.mjs';
+import { deviceBridgeEdits, deviceBridgeOverlays } from './device-bridge-edits.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -1181,6 +1182,11 @@ for (const [relative, changes] of Object.entries(providerBadgeEdits)) {
 // Disable T3 Code's injected <t3_code_instructions> blocks (t3-instructions-edits.mjs).
 overlays.push(...t3InstructionsOverlays);
 for (const [relative, changes] of Object.entries(t3InstructionsEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// Local /rubato/device/* bridge so deferred Rubato tools can open simulators in the Device panel (device-bridge-edits.mjs).
+overlays.push(...deviceBridgeOverlays);
+for (const [relative, changes] of Object.entries(deviceBridgeEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 /** The full edit and overlay tables, for checks that apply part of them. */
