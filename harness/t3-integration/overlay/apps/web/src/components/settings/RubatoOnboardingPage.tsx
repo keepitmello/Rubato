@@ -12,12 +12,10 @@ import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
-import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import {
-  applyProviderInstanceSettings,
-  deriveProviderInstanceEntries,
+  providerInstanceEntriesFor,
   resolveDefaultProviderModelSelection,
-  sortProviderInstanceEntries,
 } from "../../providerInstances";
 import { useProjects } from "../../state/entities";
 import { rubatoOnboarding, useRubatoOnboarding, type OnboardingStatus } from "../../state/rubatoOnboarding";
@@ -132,7 +130,7 @@ export function RubatoOnboardingDot() {
       aria-label={`Onboarding ${status.completedCount}/${status.totalCount}`}
       className="ml-auto inline-flex items-center gap-1 text-[10px] font-medium text-primary"
     >
-      <span className="size-1.5 rounded-full bg-primary animate-pulse" />
+      <span className="size-1.5 rounded-full bg-primary" />
       <span>
         {status.completedCount}/{status.totalCount}
       </span>
@@ -156,10 +154,7 @@ export function RubatoOnboardingPage() {
   const updateScopedSettings = useUpdateScopedSettings();
 
   const providerEntries = useMemo(
-    () =>
-      sortProviderInstanceEntries(
-        applyProviderInstanceSettings(deriveProviderInstanceEntries(providers), scopedSettings),
-      ),
+    () => providerInstanceEntriesFor(providers, scopedSettings, null),
     [providers, scopedSettings],
   );
   const defaultSelection = resolveDefaultProviderModelSelection(
@@ -338,6 +333,7 @@ export function RubatoOnboardingPage() {
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] text-muted-foreground">해결 도우미 모델</span>
                 <ProviderModelPicker
+                  environmentId={environmentId}
                   activeInstanceId={activeHelperSelection.instanceId}
                   model={activeHelperSelection.model}
                   lockedProvider={null}
@@ -374,6 +370,7 @@ export function RubatoOnboardingPage() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">기본 모델</span>
               <ProviderModelPicker
+                environmentId={environmentId}
                 activeInstanceId={defaultSelection.instanceId}
                 model={defaultSelection.model}
                 lockedProvider={null}
@@ -391,11 +388,9 @@ export function RubatoOnboardingPage() {
                 provider={activeDefaultEntry.driverKind}
                 models={activeDefaultEntry.models}
                 model={defaultSelection.model}
-                prompt=""
-                onPromptChange={() => {}}
                 modelOptions={defaultSelection.options ?? []}
                 allowPromptInjectedEffort={false}
-                planModeEnabled={scopedSettings.planModeEnabled}
+                includePlanAgent={selectsPlanAgent(defaultSelection.options)}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 onModelOptionsChange={(options) =>
                   updateScopedSettings({
