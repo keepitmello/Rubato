@@ -122,14 +122,17 @@ export function createSessionMcpTools({ listTools, listDirectTools, executeTool,
           ...(alwaysLoad.includes(tool.name) ? { _meta: { 'antigravity/alwaysLoad': true } } : {}),
         }));
       }
-      const directNames = typeof listDirectTools === 'function'
-        ? new Set(listDirectTools().map(tool => tool.name))
-        : null;
+      // agy declares a session-supplied server's alwaysLoad tools on session/new but every listed
+      // tool on load/resume, and the declarations lead the cached prefix. So list a fixed set
+      // (the alwaysLoad names, else the direct tools), all marked alwaysLoad; the rest go via call_tool.
+      const fixedNames = alwaysLoad.length > 0 ? new Set(alwaysLoad)
+        : typeof listDirectTools === 'function' ? new Set(listDirectTools().map(tool => tool.name))
+          : null;
       const listed = visible
-        .filter(tool => !directNames || directNames.has(tool.name) || alwaysLoad.includes(tool.name))
+        .filter(tool => !fixedNames || fixedNames.has(tool.name))
         .map(tool => ({
           ...toolDefinition(tool, { deferredInvoker: true }),
-          ...(alwaysLoad.includes(tool.name) ? { _meta: { 'antigravity/alwaysLoad': true } } : {}),
+          _meta: { 'antigravity/alwaysLoad': true },
         }));
       if (!listed.some(tool => tool.name === CALL_TOOL_NAME)) {
         listed.push({ ...CALL_TOOL_DEFINITION, _meta: { 'antigravity/alwaysLoad': true } });
