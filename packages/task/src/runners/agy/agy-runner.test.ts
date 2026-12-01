@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { createHash } from "node:crypto"
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -364,5 +365,101 @@ describe("createAgyManagedRunner", () => {
     const methods = fake.readLogs().map((entry) => entry.method)
     expect(methods.indexOf("mock/mcp-ready")).toBeGreaterThan(-1)
     expect(methods.indexOf("session/prompt")).toBeGreaterThan(methods.indexOf("mock/mcp-ready"))
+  })
+
+  test("uses the isolated T3 'main' Antigravity ACP profile when configured and ignores sub accounts", async () => {
+    const fake = makeFakeAgy()
+    const stateDir = path.join(fake.home, ".rubato", "t3-home", "userdata")
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(
+      path.join(stateDir, "settings.json"),
+      JSON.stringify({
+        rubatoAccountNames: { "agy-rubato-lead-sub": "sub", "agy-rubato-lead-sub3": "sub2" },
+        providerInstances: {
+          "agy-rubato-lead-sub": {
+            driver: "antigravity",
+            displayName: "Antigravity [sub]",
+            enabled: true,
+            environment: [
+              { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
+              { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+            ],
+            config: { authMethod: "oauth-personal" },
+          },
+          "agy-rubato-lead-sub2": {
+            driver: "antigravity",
+            displayName: "main",
+            enabled: true,
+            environment: [
+              { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
+              { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+            ],
+            config: { authMethod: "oauth-personal" },
+          },
+          "agy-rubato-lead-sub3": {
+            driver: "antigravity",
+            displayName: "sub2",
+            enabled: true,
+            environment: [
+              { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
+              { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+            ],
+            config: { authMethod: "oauth-personal" },
+          },
+        },
+      }),
+    )
+
+    const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+    const handle = await runner.start(makeSpec(fake.cwd, { taskId: "task-main-profile" }))
+    const outcome = await handle.waitForOutcome()
+    expect(outcome.status).toBe("completed")
+    await handle.dispose()
+
+    const expectedProfile = path.join(
+      stateDir,
+      "providers",
+      "antigravity",
+      createHash("sha256").update("agy-rubato-lead-sub2").digest("hex"),
+    )
+    expect(fake.readEnv().args).toEqual([
+      "acp",
+      "--gemini-dir",
+      expectedProfile,
+      "--app-data-dir",
+      "antigravity-acp",
+      "--sandbox",
+      "--agent",
+      "rubato-lead",
+    ])
+  })
+
+  test("fails closed when T3 settings define Antigravity accounts without a 'main' account", async () => {
+    const fake = makeFakeAgy()
+    const stateDir = path.join(fake.home, ".rubato", "t3-home", "userdata")
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(
+      path.join(stateDir, "settings.json"),
+      JSON.stringify({
+        rubatoAccountNames: { "agy-rubato-lead-sub": "sub" },
+        providerInstances: {
+          "agy-rubato-lead-sub": {
+            driver: "antigravity",
+            displayName: "Antigravity [sub]",
+            enabled: true,
+            environment: [
+              { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
+              { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+            ],
+            config: { authMethod: "oauth-personal" },
+          },
+        },
+      }),
+    )
+
+    const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+    await expect(runner.start(makeSpec(fake.cwd, { taskId: "task-no-main" }))).rejects.toThrow(
+      "No 'main' Antigravity ACP account is configured in T3 settings",
+    )
   })
 })
