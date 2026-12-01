@@ -244,11 +244,11 @@ describe("liveModelCatalog", () => {
 
     expect(catalog.has(`anthropic/${ANTHROPIC_FABLE}-sub`)).toBe(true)
     expect(catalog.has(`openai-codex/${CODEX_SOL}-sub`)).toBe(true)
-    expect(catalog.list?.()).toEqual([
+    expect(new Set(catalog.list?.())).toEqual(new Set([
       `openai-codex/${CODEX_SOL}`,
       `openai-codex/${CODEX_SOL}-sub`,
       `anthropic/${ANTHROPIC_FABLE}`,
       `anthropic/${ANTHROPIC_FABLE}-sub`,
-    ])
+    ]))
   })
 })

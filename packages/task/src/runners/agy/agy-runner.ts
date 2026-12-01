@@ -289,6 +289,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #disposed = false
   #released = false
   #currentOutcome: Promise<RunnerOutcome> | undefined
+  #steeredPrompts: Promise<unknown>[] = []
 
   constructor(
     taskId: string,
@@ -490,12 +491,18 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     this.#turnText = ""
     this.#aborted = false
     this.#runActive = true
+    this.#steeredPrompts = []
 
     const run = this.request("session/prompt", {
       sessionId: this.sessionId,
       prompt: [{ type: "text", text: promptText }],
     })
-      .then((result): RunnerOutcome => {
+      .then(async (result): Promise<RunnerOutcome> => {
+        // ACP ends the previous prompt when a live steer arrives, even while
+        // the same work continues. Keep the manager's original outcome pending.
+        while (this.#steeredPrompts.length > 0) {
+          result = await this.#steeredPrompts.shift()
+        }
         this.#runActive = false
         if (this.#aborted) return { status: "cancelled" }
         const stopReason = isRecord(result) && typeof result.stopReason === "string" ? result.stopReason : undefined
@@ -532,7 +539,18 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   }
 
   async steer(text: string): Promise<void> {
-    this.startTurn(text)
+    if (!this.#runActive || this.sessionId === undefined) {
+      this.startTurn(text)
+      return
+    }
+    const next = this.request("session/prompt", {
+      sessionId: this.sessionId,
+      prompt: [{ type: "text", text }],
+    })
+    // A later prompt may fail before an earlier one settles. The original
+    // outcome above owns that failure; avoid an unhandled rejection meanwhile.
+    next.catch(() => {})
+    this.#steeredPrompts.push(next)
   }
 
   async followUp(text: string): Promise<void> {

@@ -195,6 +195,78 @@ for await (const l of createInterface({ input: process.stdin })) {
   assert.throws(() => acpModelSelection({ models: { availableModels: [] } }, HYDROGEN), /does not offer/);
 });
 
+test('active ACP prompts and live steers outlive fifteen minutes and still obey user cancellation', async t => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-acp-long-turn-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const peer = path.join(cwd, 'peer.mjs');
+  await writeFile(peer, `
+import { createInterface } from 'node:readline';
+const out = data => console.log(JSON.stringify(data));
+let pending;
+for await (const line of createInterface({ input: process.stdin })) {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') out({ id: msg.id, result: {} });
+  if (msg.method === 'session/new') out({ id: msg.id, result: {
+    sessionId: 'long', configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }],
+  } });
+  if (msg.method === 'session/prompt') {
+    if (pending) out({ id: pending, result: { stopReason: 'end_turn' } });
+    pending = msg.id;
+    out({ method: 'session/update', params: { sessionId: 'long', update: {
+      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'working' },
+    } } });
+  }
+  if (msg.method === 'mock/finish') {
+    out({ id: pending, result: { stopReason: 'end_turn' } });
+    pending = undefined;
+  }
+}
+`);
+  const { spawn } = await import('node:child_process');
+  let child;
+  const conn = await openCompanionAgy({
+    account: { home: cwd, profile: path.join(cwd, 'profile'), command: '/official/agy', model: 'gemini-4-neon' },
+    cwd, systemPrompt: 'fixture', mcp: { name: 'rubato_companion' },
+    spawnProcess(_cmd, _args, opts) { return child = spawn(process.execPath, [peer], opts); },
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let notify;
+    let updated = new Promise(resolve => { notify = resolve; });
+    const controller = new AbortController();
+    const run = conn.prompt({ prompt: [{ type: 'text', text: 'long task' }], signal: controller.signal,
+      onUpdate() { notify(); } });
+    let outcome;
+    void run.then(() => { outcome = 'done'; }, error => { outcome = error.message; });
+    await updated;
+    t.mock.timers.tick(60 * 60_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(outcome, undefined, 'elapsed time must not end a live turn');
+    assert.equal(conn.closed, false);
+
+    updated = new Promise(resolve => { notify = resolve; });
+    assert.equal(conn.steer([{ type: 'text', text: 'also check this' }]), true);
+    await updated;
+    t.mock.timers.tick(60 * 60_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(outcome, undefined, 'a live steer has the same lifetime as the turn');
+    child.stdin.write(`${JSON.stringify({ method: 'mock/finish' })}\n`);
+    await run;
+    assert.equal(outcome, 'done');
+
+    updated = new Promise(resolve => { notify = resolve; });
+    const next = conn.prompt({ prompt: [{ type: 'text', text: 'another task' }], signal: controller.signal,
+      onUpdate() { notify(); } });
+    const cancelled = assert.rejects(next, { name: 'AbortError' });
+    await updated;
+    controller.abort();
+    await cancelled;
+  } finally {
+    t.mock.timers.reset();
+    conn.close();
+  }
+});
+
 // Every effort a route can be created at, on both catalog shapes Antigravity has used: effort encoded in
 // the model id (`gemini-4-neon-high`, runtime 1.3) and a separate `thought_level` option (runtime 1.4).
 // Asked as the session's effort or as a suffixed model, scheduled or as a companion, the ACP peer gets
