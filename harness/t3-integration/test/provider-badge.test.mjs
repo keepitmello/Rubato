@@ -19,16 +19,20 @@ function applyFile(relative) {
   return text;
 }
 
-test('web ProviderInstanceIcon places account badges outside the glyph (beside or below)', { skip: !source }, () => {
+test('web ProviderInstanceIcon shows plain displayName text outside the glyph and hides sidebar badges', { skip: !source }, () => {
   const webIcon = applyFile('apps/web/src/components/chat/ProviderInstanceIcon.tsx');
   assert.match(webIcon, /badgePlacement\?: "right" \| "bottom";/);
-  assert.match(webIcon, /badgePlacement === "bottom" \? "h-auto w-auto flex-col gap-0\.5" : "h-auto w-auto gap-1"/);
+  assert.match(webIcon, /badgePlacement === "bottom" \? "h-auto max-w-full flex-col gap-0\.5" : "h-auto w-auto gap-1"/);
   assert.ok(!webIcon.includes('absolute right-0 bottom-0 z-10'), 'external badge must not overlay the glyph');
-  assert.match(webIcon, /"static"/);
+  assert.ok(webIcon.includes('{props.displayName}'), 'shows full displayName instead of 2-letter initials');
 
   const sidebar = applyFile('apps/web/src/components/chat/ModelPickerSidebar.tsx');
   assert.ok(sidebar.includes('badgePlacement="bottom"'), 'vertical rail puts badge below logo');
-  assert.ok(sidebar.includes('showInstanceBadge ? "py-1" : "aspect-square"'));
+  assert.ok(sidebar.includes('aspect-square'), 'rail buttons stay square');
+  assert.ok(sidebar.includes('iconClassName={showInstanceBadge ? "size-4" : "size-5"}'));
+
+  const threadRow = applyFile('apps/web/src/components/sidebar/SidebarThreadRow.tsx');
+  assert.ok(threadRow.includes('showBadge={false}'), 'sidebar thread rows hide account badge');
 
   const relIcon = applyFile('apps/web/src/components/chat/ThreadRelationshipIcon.tsx');
   assert.ok(relIcon.includes('showInstanceBadge ? "h-4 w-auto" : "size-4"'));
@@ -37,12 +41,17 @@ test('web ProviderInstanceIcon places account badges outside the glyph (beside o
   assert.ok(lifecycleRow.includes('showBadge ? "h-6 w-auto px-1.5" : "size-6"'));
 });
 
-test('mobile ProviderInstanceIcon places account badges outside the glyph (beside or below)', { skip: !source }, () => {
+test('mobile ProviderInstanceIcon shows plain displayName text and hides thread-list badges', { skip: !source }, () => {
   const mobileIcon = applyFile('apps/mobile/src/components/ProviderIcon.tsx');
   const instanceSection = mobileIcon.slice(mobileIcon.indexOf('export function ProviderInstanceIcon'));
   assert.match(instanceSection, /readonly badgePlacement\?: "right" \| "bottom";/);
   assert.match(instanceSection, /flexDirection: badgePlacement === "bottom" \? "column" : "row"/);
   assert.ok(!instanceSection.includes('position: "absolute"'), 'mobile badge must not overlay the glyph');
+  assert.ok(instanceSection.includes('{props.displayName}'), 'shows full displayName instead of 2-letter initials');
+  assert.ok(!instanceSection.includes('borderRadius: 999'), 'no pill background behind mobile label');
+
+  const listItems = applyFile('apps/mobile/src/features/threads/thread-list-v2-items.tsx');
+  assert.ok(listItems.includes('showBadge={false}'), 'mobile thread list cards hide account badge');
 
   const subagentGroup = applyFile('apps/mobile/src/features/threads/thread-subagent-group.tsx');
   assert.ok(subagentGroup.includes('showBadge ? "min-w-7 px-1.5" : "w-7"'));
