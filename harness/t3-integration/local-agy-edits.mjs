@@ -18,12 +18,28 @@ export const localAgyOverlays = [
   'apps/server/src/provider/RubatoLocalAgy.ts',
   'apps/server/src/provider/RubatoAgyLogin.ts',
   'apps/server/src/provider/RubatoAgyLogin.test.ts',
+  'apps/server/src/provider/RubatoAgyTools.ts',
+  'apps/server/src/provider/RubatoAgyTools.test.ts',
   'apps/server/src/provider/Drivers/RubatoLocalAgyDriver.test.ts',
   'apps/server/src/preview/RubatoPortScannerFilter.ts',
   'apps/server/src/preview/RubatoPortScannerFilter.test.ts',
 ];
 
 export const localAgyEdits = {
+  // Official agy exposes Rubato's MCP server tools as `Run mcp_rubato-tools_<tool>` with kind
+  // `other`. Normalize them into native command/read/file_change/summary rows before projection.
+  'apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts': [
+    [
+      '  normalizeAntigravityToolCall,\n} from "../../provider/acp/AntigravityProtocol.ts";\n',
+      '  normalizeAntigravityToolCall,\n} from "../../provider/acp/AntigravityProtocol.ts";\nimport { normalizeRubatoAgyToolCall } from "../../provider/RubatoAgyTools.ts";\n',
+      'replace',
+    ],
+    [
+      '    normalizeToolCall: normalizeAntigravityToolCall,\n',
+      '    normalizeToolCall: (toolCall) => normalizeRubatoAgyToolCall(normalizeAntigravityToolCall(toolCall)),\n',
+      'replace',
+    ],
+  ],
   // agy acp runs behind Rubato's approval wrapper (agy-acp-approval.mjs), so agy is a grandchild
   // of the T3 server rather than a direct child (`ppid === serverPid`). Hide internal agy / bridge
   // listening ports from the thread's Servers list while keeping user-started dev servers visible.
