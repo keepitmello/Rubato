@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { announceUnloadOnDispose, loadHostedRuntime, workerEnv } from '../src/hosted-runtime.mjs';
+import { announceUnloadOnDispose, appendFreshCompanionWindow, loadHostedRuntime, workerEnv } from '../src/hosted-runtime.mjs';
 import { COMPANION_ROLE } from '../../companion/companion.mjs';
 import { resolveRole } from '../../rubato-pi/src/role-contract.mjs';
 import { serveProfile } from '../src/profile-server.mjs';
@@ -60,4 +60,36 @@ test("the companion's conversation runs under the companion role, and every othe
   assert.equal(resolveRole({ env: workerEnv({}, undefined, base) }), 'lead');
   assert.equal(workerEnv({}, { env: { A: '1' } }, base).A, '1');
   assert.equal(base.RUBATO_PI_ROLE, 'lead', 'the engine environment is never written');
+});
+
+test('appendFreshCompanionWindow records a new-window compaction at the current leaf and refreshes live context', () => {
+  const branch = [
+    { type: 'message', id: 'm1', message: { role: 'user', content: 'hi' } },
+    { type: 'compaction', id: 'c1', details: { source: 'new-window', window: 2 } },
+    { type: 'custom', id: 'sel1', customType: 'rubato.companion-model', data: { instanceId: 'main', model: 'gemini-4-neon-high' } },
+  ];
+  const appended = [];
+  let refreshed = 0;
+  const session = {
+    sessionManager: {
+      getBranch: () => branch,
+      getLeafId: () => 'sel1',
+      appendCompaction: (summary, firstKeptEntryId, tokensBefore, details, fromHook) => {
+        appended.push({ summary, firstKeptEntryId, tokensBefore, details, fromHook });
+        return 'c2';
+      },
+      buildSessionContext: () => ({ messages: [] }),
+    },
+    _refreshFinalizedContext: () => { refreshed += 1; },
+  };
+  const cut = appendFreshCompanionWindow(session);
+  assert.deepEqual(cut, { id: 'c2', window: 3, firstKeptEntryId: 'sel1' });
+  assert.deepEqual(appended, [{
+    summary: '',
+    firstKeptEntryId: 'sel1',
+    tokensBefore: 0,
+    details: { source: 'new-window', window: 3 },
+    fromHook: true,
+  }]);
+  assert.equal(refreshed, 1);
 });

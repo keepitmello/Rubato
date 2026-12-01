@@ -121,10 +121,15 @@ export function roomModelMenu(input: RoomModelMenuInput): Pick<AppBarMenu, "titl
   return { title: input.labels.menu, items };
 }
 
-/** The body of POST /rubato/companion-room/model: the two routing fields and nothing else. */
+/** The body of POST /rubato/companion-room/model: routing fields plus optional freshContext. */
 export function roomModelRequest(
   threadId: string,
   selection: CompanionModelSelection,
-): { readonly threadId: string; readonly modelSelection: CompanionModelSelection } {
-  return { threadId, modelSelection: { instanceId: selection.instanceId, model: selection.model } };
+  freshContext?: boolean,
+): { readonly threadId: string; readonly modelSelection: CompanionModelSelection; readonly freshContext?: boolean } {
+  return {
+    threadId,
+    modelSelection: { instanceId: selection.instanceId, model: selection.model },
+    ...(freshContext ? { freshContext: true } : {}),
+  };
 }

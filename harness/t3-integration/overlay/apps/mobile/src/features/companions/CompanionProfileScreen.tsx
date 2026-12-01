@@ -51,12 +51,12 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
   const ref = useMemo(() => threadId ? { environmentId: envId, threadId: threadId as ThreadId } : null, [envId, threadId]);
   const thread = useQuietThreadShell(ref);
   const config = useRemoteEnvironmentRuntime(envId)?.serverConfig;
-  const selectModel = async (selection: CompanionModelSelection) => {
+  const selectModel = async (selection: CompanionModelSelection, freshContext: boolean) => {
     if (!ref || picking.current) return;
     picking.current = true;
     setSwitching(true);
     try {
-      await postRubato(envId, "/rubato/companion-room", "model", roomModelRequest(ref.threadId, selection), { timeoutMs: 30_000 });
+      await postRubato(envId, "/rubato/companion-room", "model", roomModelRequest(ref.threadId, selection, freshContext), { timeoutMs: 30_000 });
       setApplied({ threadId: ref.threadId, selection });
       setModelPage(null);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -67,6 +67,14 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
       setSwitching(false);
     }
   };
+  const promptModelSwitch = (selection: CompanionModelSelection) => {
+    if (!ref || picking.current) return;
+    Alert.alert(copy.modelSwitchTitle, copy.modelSwitchMessage, [
+      { text: copy.modelSwitchFresh, onPress: () => void selectModel(selection, true) },
+      { text: copy.modelSwitchContinue, onPress: () => void selectModel(selection, false) },
+      { text: copy.cancel, style: "cancel" },
+    ]);
+  };
   const menu = ref && thread && config ? roomModelMenu({
     providers: config.providers,
     instances: config.settings.providerInstances,
@@ -74,7 +82,7 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
     applied: applied?.threadId === ref.threadId ? applied.selection : (companion?.activeModelSelection ?? null),
     busy: switching,
     labels: { menu: copy.changeModel, rubato: copy.modelRubato, gemini: account => withName(copy.modelGemini, account), defaultModel: copy.modelDefault },
-    onPick: selection => void selectModel(selection),
+    onPick: selection => promptModelSwitch(selection),
   }) : null;
 
   const crop = (result: PickResult) => {

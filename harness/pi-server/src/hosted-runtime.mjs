@@ -270,13 +270,17 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                 if (!metadata.companion) throw new Error('Only a companion room can set its own companion model');
                 if (runtime.session.isStreaming) throw new Error('Wait for the companion to finish before changing its model');
                 const selection = validModelSelection(command.modelSelection);
+                const freshContext = command.freshContext === true;
                 const previous = runtime.session.sessionManager.getBranch().findLast(entry =>
                   entry.type === 'custom' && entry.customType === COMPANION_MODEL_ENTRY);
                 const previousSelection = previous ? validModelSelection(previous.data)
                   : companionModelSelection(metadata.companionId, scope.env);
                 const result = await configureSessionModel(runtime, metadata, selection, scope.env);
-                if (JSON.stringify(selection) !== JSON.stringify(previousSelection))
+                if (JSON.stringify(selection) !== JSON.stringify(previousSelection) || freshContext)
                   runtime.session.sessionManager.appendCustomEntry(COMPANION_MODEL_ENTRY, selection);
+                if (freshContext) {
+                  appendFreshCompanionWindow(runtime.session);
+                }
                 applyGeminiRhythmDefaults(previousSelection, selection, scope.env);
                 return transport.output({ id: command.id, type: 'response', command: command.type, success: true, data: result });
               } catch (error) {
@@ -299,3 +303,25 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
   };
   return hosted;
 }
+export function appendFreshCompanionWindow(session) {
+  const branch = session.sessionManager.getBranch();
+  const lastWindow = branch.findLast(entry =>
+    entry.type === 'compaction' && entry.details?.source === 'new-window');
+  const nextWindow = (Number(lastWindow?.details?.window) || 0) + 1;
+  const firstKeptEntryId = session.sessionManager.getLeafId();
+  if (!firstKeptEntryId) return null;
+  const id = session.sessionManager.appendCompaction(
+    '',
+    firstKeptEntryId,
+    0,
+    { source: 'new-window', window: nextWindow },
+    true,
+  );
+  if (typeof session._refreshFinalizedContext === 'function') {
+    session._refreshFinalizedContext();
+  } else if (typeof session.agent?.replaceMessages === 'function') {
+    session.agent.replaceMessages(session.sessionManager.buildSessionContext().messages);
+  }
+  return { id, window: nextWindow, firstKeptEntryId };
+}
+

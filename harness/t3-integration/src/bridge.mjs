@@ -737,11 +737,15 @@ export class RubatoPiBridge {
    * not only the next turn the person starts (user item bceb5547). Any other conversation changes
    * its model with its next turn, as T3 does.
    */
-  async setCompanionModel({ threadId, sessionId, model, instanceId }) {
+  async setCompanionModel({ threadId, sessionId, model, instanceId, freshContext }) {
     if (instanceId) {
       if (!await this.companionSession(sessionId)) throw new Error("Only a companion's conversation changes its model outside a turn");
       return await this.withSession(threadId, sessionId, (client) =>
-        client.command({ type: 'set_companion_model', modelSelection: { instanceId, model } }));
+        client.command({
+          type: 'set_companion_model',
+          modelSelection: { instanceId, model },
+          ...(freshContext ? { freshContext: true } : {}),
+        }));
     }
     const split = typeof model === 'string' ? model.indexOf('/') : -1;
     if (split < 1) throw new Error('Pi model must be provider/modelId');
