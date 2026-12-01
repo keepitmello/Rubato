@@ -1,13 +1,14 @@
 import { PI_VERSION } from "../../pi-version.mjs";
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { processTitlePatch } from "./process-title.mjs"
 
 const featureDir = dirname(fileURLToPath(import.meta.url))
 
 /** Runtime-owned adapter payload for task/team child process selection. */
 export const childRuntimeFeature = Object.freeze({
   id: "child-runtime",
-  patches: [],
+  patches: [processTitlePatch(PI_VERSION)],
   files: [
     {
       target: "runtime",
@@ -38,6 +39,12 @@ export const childRuntimeFeature = Object.freeze({
       version: PI_VERSION,
       path: "rubato-features/child-runtime/child-rpc-entry.mjs",
       sourcePath: join(featureDir, "child-rpc-entry.mjs"),
+    },
+    {
+      target: "runtime",
+      version: PI_VERSION,
+      path: "rubato-features/child-runtime/process-title.mjs",
+      sourcePath: join(featureDir, "process-title.mjs"),
     },
   ],
 })
