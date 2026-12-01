@@ -23,7 +23,7 @@
 // schedule.mjs). Those files are staged beside this one because the runtime build cannot reach
 // harness/companion.
 import { openInbox, INBOX_STATUSES } from "./inbox.mjs";
-import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, searchSegnoMemory, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
+import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
 import { CALL_SAY_TOOL } from "./call.mjs";
 import { installRecentUserWords } from "./recent-user-words.mjs";
 import { installPromptPieceReminder } from "./prompt-piece-reminder.mjs";
@@ -228,7 +228,7 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
           properties: { query: { type: "string", minLength: 1 } },
         },
         async execute(_id, params) {
-          return { content: [text(searchSegnoMemory(params.query, { env }))] };
+          return { content: [text(await searchSegnoMemoryAsync(params.query, { env }))] };
         },
       });
 

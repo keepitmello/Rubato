@@ -441,3 +441,28 @@ test("low disk space refuses admission clearly and recovers without dropping the
   assert.equal(f.c.storageFailure,null);
   assert.ok(f.c.store.listItems({role:"user"}).items.some(item=>item.item_id===request.id));
 });
+
+test("incremental refresh matches a full rebuild as a branch grows", (t)=>{
+  const f=setup(t);
+  const u1=f.addMessage("user","First turn");
+  const a1=f.addMessage("assistant","First reply");
+  f.c.refresh(f.ctx,true);
+  const refsBefore=f.c.references;
+
+  const u2=f.addMessage("user","Second turn");
+  const a2=f.addMessage("assistant","Second reply");
+  f.c.refresh(f.ctx);
+
+  assert.equal(f.c.references,refsBefore,"reuses existing reference map on append-only growth");
+  assert.equal(f.c.lastUser,u2.id);
+  assert.ok(f.c.referenceById.has(u1.id));
+  assert.ok(f.c.referenceById.has(a1.id));
+  assert.ok(f.c.referenceById.has(u2.id));
+  assert.ok(f.c.referenceById.has(a2.id));
+
+  const incrementalKeys=[...f.c.referenceById.keys()];
+  const incrementalLastUser=f.c.lastUser;
+  f.c.refresh(f.ctx,true);
+  assert.deepEqual([...f.c.referenceById.keys()],incrementalKeys);
+  assert.equal(f.c.lastUser,incrementalLastUser);
+});

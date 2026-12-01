@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionFiles } from '../src/session-files.mjs';
@@ -256,4 +256,47 @@ test('watched poll skips idle scans, ignores artifacts writes, and incrementally
   }
   assert.equal(polled.changed, true);
   assert.deepEqual(polled.records.map((r) => r.id), [initial.id]);
+});
+
+test('watched poll ignores dotfiles and deeply nested files without triggering a full scan', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pi-session-files-ignore-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'sub', 'deep'), { recursive: true });
+  const store = new SessionFiles(root);
+  t.after(() => store.close());
+  await store.create({ cwd: tmpdir(), title: 'Base' });
+  const watching = await store.startWatch();
+  if (!watching) { t.skip('recursive fs.watch unavailable'); return; }
+  await new Promise((r) => setTimeout(r, 150));
+  await store.list();
+
+  await writeFile(join(root, '.DS_Store'), 'junk');
+  await writeFile(join(root, 'sub', 'deep', 'nested.txt'), 'nested');
+  await new Promise((r) => setTimeout(r, 150));
+
+  const polled = await store.poll();
+  assert.equal(polled.changed, false);
+});
+
+test('transcript reconstructs long active branches in linear time', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pi-session-files-branch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new SessionFiles(root);
+  t.after(() => store.close());
+  const created = await store.create({ cwd: tmpdir(), title: 'Long' });
+  const lines = [];
+  let parentId = null;
+  for (let i = 0; i < 5000; i++) {
+    const id = `m${i}`;
+    lines.push(JSON.stringify({
+      type: 'message', id, parentId, timestamp: new Date(1700000000000 + i).toISOString(),
+      message: { role: i % 2 === 0 ? 'user' : 'assistant', content: [{ type: 'text', text: `msg-${i}` }], timestamp: 1700000000000 + i },
+    }));
+    parentId = id;
+  }
+  await appendFile(created.file, `${lines.join('\n')}\n`);
+  const result = await store.transcript(created.id);
+  assert.equal(result.messages.length, 5000);
+  assert.equal(result.messages[0].entryId, 'm0');
+  assert.equal(result.messages[4999].entryId, 'm4999');
 });

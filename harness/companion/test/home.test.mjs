@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   SEGNO_MEMORY_AGENT, WAKE_WISH_CAP_MS, clearWakeWish, companionHomeFor, ensureSegnoHome, memoryAgentOf, readNote,
-  readRecord, readWakeWish, record, segnoPaths, setWakeWish, wakeWishAt, wakeWishState,
+  readRecord, readWakeWish, record, searchSegnoMemoryAsync, segnoPaths, setWakeWish, wakeWishAt, wakeWishState,
 } from '../home.mjs';
 import { companionHome } from '../companion.mjs';
 
@@ -101,4 +101,20 @@ test('a wake wish is kept in the home until it is cleared, and waits until its t
   assert.deepEqual(wakeWishState(wish, now + WAKE_WISH_CAP_MS), { mode: 'due', effectiveAt: now + WAKE_WISH_CAP_MS, clamped: true });
   clearWakeWish(env);
   assert.equal(readWakeWish(env), undefined);
+});
+
+test('searchSegnoMemoryAsync runs without blocking and handles empty query, results, and missing binary', async (t) => {
+  const env = sandbox(t);
+  ensureSegnoHome(env);
+  assert.match(await searchSegnoMemoryAsync('   ', { env }), /무엇을 찾을지/);
+  const found = await searchSegnoMemoryAsync('coffee', {
+    env,
+    run: async (_bin, args) => ({ stdout: `hit:${args.join(' ')}\n` }),
+  });
+  assert.equal(found, 'hit:-a coffee');
+  const missing = await searchSegnoMemoryAsync('coffee', {
+    env,
+    run: async () => { throw Object.assign(new Error('not found'), { code: 'ENOENT' }); },
+  });
+  assert.match(missing, /msearch/);
 });
