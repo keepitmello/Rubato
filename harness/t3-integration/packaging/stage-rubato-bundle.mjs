@@ -49,7 +49,7 @@ export function parseTarget(rawTarget) {
 
 const TEST_DIR_NAMES = new Set(["test", "tests", "__tests__", "__mocks__", "evals", "fixtures", ".git", ".github", ".venv", "__pycache__", ".pytest_cache"]);
 const NODE_MODULES_STRIP_DIRS = new Set(["test", "tests", "__tests__", "__mocks__", "fixtures", "example", "examples", "docs", "doc", ".github", ".vscode"]);
-const NODE_MODULES_STRIP_EXT_RE = /\.(?:md|markdown|scss|sass|less|h|hpp|cc|cpp|tsbuildinfo|gyp|gypi|flow)$/i;
+const NODE_MODULES_STRIP_EXT_RE = /\.(?:md|markdown|scss|sass|less|h|hpp|cc|cpp|ts|tsx|mts|cts|tsbuildinfo|gyp|gypi|flow)$/i;
 const NODE_MODULES_STRIP_NAME_RE = /^(?:\.eslintrc.*|\.prettierrc.*|\.nycrc.*|\.npmignore|\.editorconfig|Makefile|CMakeLists\.txt|tsconfig(?:\.[^.]+)?\.json)$/i;
 const LICENSE_FILE_RE = /^(?:license|licence|notice)/i;
 /** Packages patched in-place by sub-package postinstall (e.g. pi-server Windows IPC) must not be deduped to root. */
@@ -60,6 +60,7 @@ const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 const SOURCE_MAP_RE = /\.map$/i;
 const DEV_ONLY_FILE_RE = /\.d\.[cm]?ts$/i;
 const PREBUILD_SEGMENT_RE = /(?:^|\/)prebuilds\/(darwin|linux|win32|freebsd|android)-([a-z0-9_+]+)(?:\/|$)/i;
+const VENDOR_RIPGREP_RE = /(?:^|\/)vendor\/ripgrep\/(arm64|x64)-(darwin|linux|win32)(?:\/|$)/i;
 const PLATFORM_PKG_RE = /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+-(darwin|linux|win32|freebsd|android)-(arm64|x64|ia32|arm|s390x|ppc64)(?:-gnu|-musl|-msvc)?(?:\/|$)/i;
 
 /**
@@ -105,6 +106,16 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
     const plat = prebuildMatch[1].toLowerCase();
     const arches = prebuildMatch[2].toLowerCase().split("+");
     if (plat !== targetPlatform || !arches.includes(targetArch)) {
+      return true;
+    }
+  }
+
+  // Check vendored multi-platform ripgrep folders (e.g. vendor/ripgrep/x64-linux)
+  const ripgrepMatch = rel.match(VENDOR_RIPGREP_RE);
+  if (ripgrepMatch) {
+    const arch = ripgrepMatch[1].toLowerCase();
+    const plat = ripgrepMatch[2].toLowerCase();
+    if (plat !== targetPlatform || arch !== targetArch) {
       return true;
     }
   }
@@ -287,6 +298,42 @@ export async function dedupeSubNodeModules(resolvedOutput, stats = null) {
     stats.dedupedBytes = (stats.dedupedBytes ?? 0) + bytes;
   }
   return { packages, files, bytes };
+}
+
+/**
+ * Prune an already-installed node_modules directory in-place using shouldStripPath()
+ * so staged Electron app-root / Windows server-stage trees shed docs, tests, source
+ * maps, TypeScript sources, and wrong-platform prebuilds before signing & packaging.
+ */
+export async function pruneStagedNodeModules(nodeModulesDir, { targetPlatform, targetArch }) {
+  if (!existsSync(nodeModulesDir)) return { filesRemoved: 0, bytesRemoved: 0 };
+  let filesRemoved = 0;
+  let bytesRemoved = 0;
+
+  const walk = async (absDir, relPrefix) => {
+    const entries = await readdir(absDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const relPosix = `${relPrefix}/${entry.name}`;
+      const full = path.join(absDir, entry.name);
+      if (shouldStripPath(relPosix, targetPlatform, targetArch)) {
+        const removed = entry.isDirectory()
+          ? await countTree(full)
+          : { files: 1, bytes: (await stat(full).catch(() => ({ size: 0 }))).size };
+        await rm(full, { recursive: true, force: true });
+        filesRemoved += removed.files;
+        bytesRemoved += removed.bytes;
+        continue;
+      }
+      if (entry.isDirectory()) {
+        await walk(full, relPosix);
+        const left = await readdir(full).catch(() => ["keep"]);
+        if (left.length === 0) await rm(full, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  };
+
+  await walk(nodeModulesDir, "node_modules");
+  return { filesRemoved, bytesRemoved };
 }
 
 /**

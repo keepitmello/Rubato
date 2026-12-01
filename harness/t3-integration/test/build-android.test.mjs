@@ -16,7 +16,7 @@ const pin = JSON.parse(readFileSync(fileURLToPath(new URL('../upstream.json', im
 // a release APK and records its arguments; adb is present only when `device` is set. keytool is a
 // stub that writes the keystore; with `keys` the signing folder already holds one.
 const FINGERPRINT = JSON.stringify({ sources: [{ type: 'dir', filePath: '../../node_modules/.pnpm/x@1_abc/node_modules/x', hash: 'h1' }] });
-function run(t, { fail = false, device = false, abis, keys = false } = {}) {
+function run(t, { fail = false, device = false, abis, keys = false, extraEnv, withProfile = false, withCcache = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'rb-build-android-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home');
@@ -65,11 +65,13 @@ echo "$*" > "${path.join(root, 'gradle.args')}"
 cp app/proguard-rules.pro "${path.join(root, 'proguard.txt')}"
 [ "\${STUB_GRADLE_FAIL:-}" = 1 ] && { echo '* What went wrong:'; exit 1; }
 mkdir -p app/build/outputs/apk/release app/build/intermediates
+${withProfile ? 'mkdir -p build/reports/profile && printf "%s" "<table><tr><td>:app:compileReleaseKotlin</td><td class=\\"numeric\\">4m12.30s</td><td></td></tr></table>" > build/reports/profile/profile-test.html' : ''}
 echo apk > app/build/outputs/apk/release/app-release.apk
 G
   chmod +x android/gradlew
 fi
 exit 0`);
+  if (withCcache) stub(path.join(bin, 'ccache'), 'echo "cache hit (direct) 42"; exit 0');
   if (device) stub(path.join(sdk, 'platform-tools/adb'), `echo "$*" >> "${path.join(root, 'adb.calls')}"
 [ "$4" = resolve-activity ] && printf 'priority=0 preferredOrder=0\\r\\ncom.example.rubato/.MainActivity\\r\\n'
 exit 0`);
@@ -85,6 +87,7 @@ exit 0`);
       RUBATO_MOBILE_WORKTREE: '1',
       STUB_GRADLE_FAIL: fail ? '1' : '',
       ...(abis ? { RUBATO_ANDROID_ABIS: abis } : {}),
+      ...(extraEnv ?? {}),
     },
   });
   const read = (name) => (existsSync(path.join(root, name)) ? readFileSync(path.join(root, name), 'utf8').trim() : '');
@@ -158,6 +161,25 @@ test('with a device attached the APK is installed and its launcher activity open
   assert.match(calls[1], /^install -r .+Rubato\.apk$/);
   assert.equal(calls[2], 'shell cmd package resolve-activity --brief com.example.rubato');
   assert.equal(calls[3], 'shell am start -n com.example.rubato/.MainActivity');
+});
+
+test('CI Gradle flags (--build-cache, --profile, -PrubatoCcache) pass through and preserve profile report across cleanup', (t) => {
+  const { result, out, android, gradle } = run(t, {
+    withProfile: true,
+    withCcache: true,
+    extraEnv: {
+      RUBATO_GRADLE_BUILD_CACHE: '1',
+      RUBATO_GRADLE_PROFILE: '1',
+      RUBATO_ANDROID_CCACHE: '1',
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!existsSync(android), 'android/ is still removed by cleanup');
+  assert.match(gradle, /--build-cache/);
+  assert.match(gradle, /--profile/);
+  assert.match(gradle, /-PrubatoCcache=\S+ccache/);
+  assert.ok(existsSync(path.join(out, 'gradle-profile/profile-test.html')), 'profile report survives cleanup');
+  assert.match(result.stderr, /:app:compileReleaseKotlin/);
 });
 
 test('the build script stays executable', () => {

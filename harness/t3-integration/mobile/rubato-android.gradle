@@ -7,11 +7,15 @@
 def props = gradle.startParameter.projectProperties
 def rubatoVersionCode = props['rubatoVersionCode']
 def rubatoSigning = props['rubatoSigning']
+def rubatoCcache = props['rubatoCcache']
 
 gradle.beforeProject { p ->
   p.pluginManager.withPlugin('com.android.application') {
     p.extensions.getByName('androidComponents').finalizeDsl { android ->
       if (rubatoVersionCode) android.defaultConfig.versionCode = rubatoVersionCode as Integer
+      if (rubatoCcache) {
+        android.defaultConfig.externalNativeBuild.cmake.arguments("-DANDROID_CCACHE=${rubatoCcache}")
+      }
       if (rubatoSigning) {
         def file = new File(rubatoSigning)
         def keys = new Properties()
@@ -22,6 +26,13 @@ gradle.beforeProject { p ->
         config.keyAlias = keys.getProperty('keyAlias')
         config.keyPassword = keys.getProperty('keyPassword')
         android.buildTypes.getByName('release').signingConfig = config
+      }
+    }
+  }
+  if (rubatoCcache) {
+    p.pluginManager.withPlugin('com.android.library') {
+      p.extensions.getByName('androidComponents').finalizeDsl { android ->
+        android.defaultConfig.externalNativeBuild.cmake.arguments("-DANDROID_CCACHE=${rubatoCcache}")
       }
     }
   }

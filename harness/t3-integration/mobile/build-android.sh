@@ -118,6 +118,15 @@ printf '%s\n' '-keep class livekit.org.webrtc.** { *; }' '-keep class livekit.or
 printf '\napply from: "%s"\n' "$(np "$HERE/rubato-android.gradle")" >> android/settings.gradle
 version_code="$(( $(date +%s) / 60 ))"
 gradle_extra+=(-PrubatoVersionCode="$version_code" -PrubatoSigning="$(np "$keys/keystore.properties")")
+if [ "${RUBATO_ANDROID_CCACHE:-}" = 1 ] && command -v ccache >/dev/null 2>&1; then
+  gradle_extra+=(-PrubatoCcache="$(np "$(command -v ccache)")")
+fi
+if [ "${RUBATO_GRADLE_BUILD_CACHE:-}" = 1 ]; then
+  gradle_extra+=(--build-cache)
+fi
+if [ "${RUBATO_GRADLE_PROFILE:-}" = 1 ]; then
+  gradle_extra+=(--profile)
+fi
 if [ "$windows" = 1 ]; then
   # CMake 3.22 (the Android default) loops "build.ninja still dirty after 100 tries" on Windows when
   # sources sit behind pnpm's junctions; 3.31 does not. cmake.dir makes every module use it.
@@ -129,11 +138,49 @@ if [ "$windows" = 1 ]; then
   gradle_extra+=(-PrubatoCmakeVersion="$(basename "$cmake_dir")")
 fi
 
+preserve_gradle_diagnostics() {
+  if [ "${RUBATO_GRADLE_PROFILE:-}" = 1 ]; then
+    rm -rf "$out/gradle-profile"
+    if [ -d android/build/reports/profile ]; then
+      mkdir -p "$out/gradle-profile"
+      cp -R android/build/reports/profile/. "$out/gradle-profile/"
+      node -e '
+        const fs = require("fs"), path = require("path");
+        const dir = process.argv[1];
+        const htmlFile = fs.readdirSync(dir).find((f) => f.endsWith(".html"));
+        if (!htmlFile) process.exit(0);
+        const html = fs.readFileSync(path.join(dir, htmlFile), "utf8");
+        const rows = [];
+        for (const m of html.matchAll(/<tr>\s*<td[^>]*>([^<]*:[^<]+)<\/td>\s*<td[^>]* class="numeric">([^<]+)<\/td>\s*<td[^>]*>([^<]*)<\/td>\s*<\/tr>/g)) {
+          rows.push({ task: m[1].trim(), duration: m[2].trim(), status: m[3].trim() });
+        }
+        if (rows.length > 0) {
+          console.error(`[build-android] Top slowest Gradle tasks (${htmlFile}):`);
+          for (const r of rows.slice(0, 12)) {
+            console.error(`  ${r.duration.padStart(10)}  ${r.task}${r.status ? ` (${r.status})` : ""}`);
+          }
+        }
+      ' "$(np "$out/gradle-profile")" || true
+    fi
+  fi
+  if [ "${RUBATO_ANDROID_CCACHE:-}" = 1 ] && command -v ccache >/dev/null 2>&1; then
+    ccache -s >&2 || true
+  fi
+}
+
 mkdir -p "$out"
 gradlew=./gradlew; [ "$windows" = 1 ] && gradlew=./gradlew.bat
+t_gradle_start="$(date +%s)"
 (cd android && "$gradlew" assembleRelease -PreactNativeArchitectures="$abis" ${gradle_extra[@]+"${gradle_extra[@]}"} --no-daemon \
   > "$out/android.log" 2>&1) \
-  || { grep -E 'FAILURE|error:|What went wrong|\* What|e: ' "$out/android.log" | tail -30; exit 1; }
+  || {
+    printf '[build-android] gradlew assembleRelease failed after %ss\n' "$(( $(date +%s) - t_gradle_start ))" >&2
+    preserve_gradle_diagnostics
+    grep -E 'FAILURE|error:|What went wrong|\* What|e: ' "$out/android.log" | tail -30
+    exit 1
+  }
+printf '[build-android] gradlew assembleRelease finished in %ss\n' "$(( $(date +%s) - t_gradle_start ))" >&2
+preserve_gradle_diagnostics
 apk="$out/Rubato.apk"
 cp android/app/build/outputs/apk/release/app-release.apk "$apk"
 APK="$(np "$apk")" CODE="$version_code" RUNTIME="$runtime" SHA="$(sha256 "$apk")" node -e '

@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { RUBATO_PRODUCT_NAME, writeRubatoBuilderConfig } from "./electron-builder.rubato.mjs";
-import { DEFAULT_REPO_ROOT, parseTarget, stageRubatoBundle } from "./stage-rubato-bundle.mjs";
+import { DEFAULT_REPO_ROOT, parseTarget, pruneStagedNodeModules, stageRubatoBundle } from "./stage-rubato-bundle.mjs";
 import { verifyDesktopPackage } from "./verify-desktop-package.mjs";
 
 function runCommand(cmd, args, { cwd, env }) {
@@ -215,17 +215,93 @@ function extractAllowBuildsBlock(yamlText) {
   return out.length > 0 ? `${out.join("\n")}\n` : "";
 }
 
-async function installHoistedProdDeps(targetDir, { pnpmBin, cleanEnv, allowBuildsYaml = "" }) {
+function parseTsStringArrayConst(sourceText, constName) {
+  const re = new RegExp(`(?:export\\s+)?const\\s+${constName}\\s*=\\s*\\[([\\s\\S]*?)\\]`, "m");
+  const match = sourceText.match(re);
+  if (!match) return null;
+  const items = [];
+  for (const strMatch of match[1].matchAll(/["']([^"']+)["']/g)) {
+    items.push(strMatch[1]);
+  }
+  return items.length > 0 ? items : null;
+}
+
+/**
+ * Filter T3 server & desktop dependencies down to only packages left external by T3's
+ * bundler (scripts/lib/cli-external-packages.ts and desktop-external-packages.ts),
+ * matching upstream T3's build-desktop-artifact.ts instead of re-installing massive
+ * already-bundled packages like @anthropic-ai/claude-agent-sdk (~150 MB).
+ * Falls back safely to raw dependencies when the external list files are absent.
+ */
+export async function selectT3RuntimeExternalDeps(
+  resolvedT3,
+  { serverDeps = {}, desktopDeps = {}, platform, arch },
+) {
+  const cliExtPath = path.join(resolvedT3, "scripts/lib/cli-external-packages.ts");
+  const deskExtPath = path.join(resolvedT3, "scripts/lib/desktop-external-packages.ts");
+
+  let selectedServer = { ...serverDeps };
+  if (existsSync(cliExtPath)) {
+    const cliSrc = await readFile(cliExtPath, "utf8");
+    const prefixes = parseTsStringArrayConst(cliSrc, "CLI_RUNTIME_EXTERNAL_PREFIXES");
+    const exactOrSub = parseTsStringArrayConst(cliSrc, "CURSOR_RUNTIME_DEPENDENCIES") ?? [];
+    if (prefixes) {
+      selectedServer = Object.fromEntries(
+        Object.entries(serverDeps).filter(
+          ([name]) =>
+            prefixes.some((p) => name.startsWith(p)) ||
+            exactOrSub.some((n) => name === n || name.startsWith(`${n}/`)),
+        ),
+      );
+      const fffVersion = serverDeps["@ff-labs/fff-node"];
+      if (typeof fffVersion === "string" && fffVersion.trim()) {
+        if (platform === "darwin") {
+          selectedServer[`@ff-labs/fff-bin-darwin-${arch}`] = fffVersion;
+        } else if (platform === "win32") {
+          selectedServer[`@ff-labs/fff-bin-win32-${arch}`] = fffVersion;
+        }
+      }
+    }
+  }
+
+  let selectedDesktop = { ...desktopDeps };
+  if (existsSync(deskExtPath)) {
+    const deskSrc = await readFile(deskExtPath, "utf8");
+    const prefixes = parseTsStringArrayConst(deskSrc, "DESKTOP_RUNTIME_EXTERNAL_PREFIXES");
+    if (prefixes) {
+      selectedDesktop = Object.fromEntries(
+        Object.entries(desktopDeps).filter(([name]) => prefixes.some((p) => name.startsWith(p))),
+      );
+    }
+  }
+
+  return { selectedServer, selectedDesktop };
+}
+
+async function installHoistedProdDeps(
+  targetDir,
+  { pnpmBin, cleanEnv, allowBuildsYaml = "", platform, arch },
+) {
   await writeFile(path.join(targetDir, ".npmrc"), "node-linker=hoisted\nshamefully-hoist=true\n", "utf8");
-  const wsYaml = `packages: []\nstrictDepBuilds: false\n${allowBuildsYaml}`;
+  const archBlock =
+    platform && arch
+      ? `supportedArchitectures:\n  os:\n    - ${platform}\n  cpu:\n    - ${arch}\n`
+      : "";
+  const wsYaml = `packages: []\nstrictDepBuilds: false\n${archBlock}${allowBuildsYaml}`;
   await writeFile(path.join(targetDir, "pnpm-workspace.yaml"), wsYaml, "utf8");
   runCommand(pnpmBin, ["install", "--prod", "--no-frozen-lockfile", "--prefer-offline"], {
     cwd: targetDir,
     env: cleanEnv,
   });
+  if (platform && arch) {
+    await pruneStagedNodeModules(path.join(targetDir, "node_modules"), {
+      targetPlatform: platform,
+      targetArch: arch,
+    });
+  }
 }
 
-async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform, pnpmBin, cleanEnv }) {
+async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform, arch, pnpmBin, cleanEnv }) {
   await rm(appRootDir, { recursive: true, force: true });
   await mkdir(appRootDir, { recursive: true });
 
@@ -253,12 +329,19 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
     throw new Error(`Missing built T3 backend entry at ${serverEntry}; run T3 build before packaging.`);
   }
 
+  const { selectedServer, selectedDesktop } = await selectT3RuntimeExternalDeps(resolvedT3, {
+    serverDeps: serverPkg.dependencies || {},
+    desktopDeps: desktopPkg.dependencies || {},
+    platform,
+    arch,
+  });
+
   // electron-builder forbids "electron" in dependencies and rejects pnpm workspace:/catalog: specs.
   const electronVersion = desktopPkg.dependencies?.electron || desktopPkg.devDependencies?.electron;
   const rawAppDeps =
     platform === "win32"
-      ? { ...(desktopPkg.dependencies || {}) }
-      : { ...(serverPkg.dependencies || {}), ...(desktopPkg.dependencies || {}) };
+      ? { ...selectedDesktop }
+      : { ...selectedServer, ...selectedDesktop };
   const cleanDeps = buildStagedPackageDeps(rawAppDeps, catalog);
 
   const rootPkg = {
@@ -274,7 +357,7 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
     },
   };
   await writeFile(path.join(appRootDir, "package.json"), `${JSON.stringify(rootPkg, null, 2)}\n`, "utf8");
-  await installHoistedProdDeps(appRootDir, { pnpmBin, cleanEnv, allowBuildsYaml });
+  await installHoistedProdDeps(appRootDir, { pnpmBin, cleanEnv, allowBuildsYaml, platform, arch });
 
   let serverAsarPath;
   if (platform === "win32") {
@@ -285,13 +368,13 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
       recursive: true,
       dereference: true,
     });
-    const serverDeps = buildStagedPackageDeps(serverPkg.dependencies || {}, catalog);
+    const serverDeps = buildStagedPackageDeps(selectedServer, catalog);
     await writeFile(
       path.join(serverStageDir, "package.json"),
       `${JSON.stringify({ name: "rubato-server", version, private: true, type: "module", dependencies: serverDeps }, null, 2)}\n`,
       "utf8",
     );
-    await installHoistedProdDeps(serverStageDir, { pnpmBin, cleanEnv, allowBuildsYaml });
+    await installHoistedProdDeps(serverStageDir, { pnpmBin, cleanEnv, allowBuildsYaml, platform, arch });
     serverAsarPath = path.join(path.dirname(appRootDir), "server.asar");
     const { createPackageWithOptions } = resolveT3AsarModule(resolvedT3);
     await createPackageWithOptions(serverStageDir, serverAsarPath, {
@@ -373,6 +456,7 @@ export async function buildDesktopRelease({
     appRootDir: path.join(resolvedStage, "app-root"),
     version: resolvedVersion,
     platform: parsed.platform,
+    arch: parsed.arch,
     pnpmBin,
     cleanEnv,
   });
