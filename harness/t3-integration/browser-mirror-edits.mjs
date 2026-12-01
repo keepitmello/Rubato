@@ -1,9 +1,8 @@
-// Rubato: Browser Agent live mirror, interactive takeover, and recording surface.
+// Rubato: Browser Agent floating PiP overlay (ego & aside) with takeover and MP4 recording.
 // - Mounts /rubato/browser-mirror/:action on the T3 server (RubatoBrowserMirrorRoute.ts).
-// - Adds the "browser-mirror" right-panel surface kind (rightPanelStore.ts).
-// - Adds "Browser Agent" to the right-panel launcher & "+" menu (RightPanelTabs.tsx).
-// - Renders RubatoBrowserMirrorPanel in RightPanelSurfaceContent.tsx.
-// - Automatically opens the "browser-mirror" tab in ChatView.tsx when a new browser_agent run starts.
+// - Adds "Browser Agent" to the right-panel launcher & "+" menu to open the floating PiP manually.
+// - Renders RubatoBrowserMirrorOverlay in ChatView.tsx (floating PiP, auto-opens once per new run,
+//   never re-opens a dismissed run or forces the right panel open).
 
 const lines = (...parts) => parts.join('\n');
 
@@ -24,17 +23,6 @@ export const browserMirrorEdits = {
       '    rubatoBrowserMirrorRouteLayer,\n',
     ],
   ],
-  'apps/web/src/rightPanelStore.ts': [
-    ['  "device",\n', '  "browser-mirror",\n'],
-    [
-      '  | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }\n',
-      '  /** Rubato: live Browser Agent mirror (ego & aside) with takeover and recording. */\n  | { id: "browser-mirror"; kind: "browser-mirror" }\n',
-    ],
-    [
-      '    case "files":\n      return { id: "files", kind };\n',
-      '    case "browser-mirror":\n      return { id: "browser-mirror", kind };\n',
-    ],
-  ],
   'apps/web/src/components/RightPanelTabs.tsx': [
     ['  Smartphone,\n  ChevronDown,\n', '  Globe,\n'],
     [
@@ -45,7 +33,7 @@ export const browserMirrorEdits = {
         '',
       ),
       lines(
-        '  /** Rubato: live Browser Agent mirror surface (RubatoBrowserMirrorPanel.tsx). */',
+        '  /** Rubato: opens the floating PiP Browser Agent overlay (RubatoBrowserMirrorPanel.tsx). */',
         '  onAddBrowserMirror?: (() => void) | undefined;',
         '  browserMirrorAvailable?: boolean | undefined;',
         '',
@@ -55,7 +43,7 @@ export const browserMirrorEdits = {
       'function RightPanelEmptyState(props: {\n',
       lines(
         'function RightPanelEmptyState(props: {',
-        '  /** Rubato: live Browser Agent mirror surface. */',
+        '  /** Rubato: opens the floating PiP Browser Agent overlay. */',
         '  onAddBrowserMirror?: (() => void) | undefined;',
         '  browserMirrorAvailable?: boolean | undefined;',
         '',
@@ -86,7 +74,7 @@ export const browserMirrorEdits = {
       lines(
         '    {',
         '      label: msg("Browser Agent"),',
-        '      description: msg("Watch, control, and record ego/aside browser runs."),',
+        '      description: msg("Floating PiP mirror, takeover, and recording for ego/aside."),',
         '      icon: Globe,',
         '      shortcut: "G",',
         '      available: props.browserMirrorAvailable === true,',
@@ -121,14 +109,6 @@ export const browserMirrorEdits = {
       ),
     ],
     [
-      '    case "device":\n      return surface.title ?? surface.target?.name ?? resolve(msg("Device"));\n',
-      '    case "browser-mirror":\n      return resolve(msg("Browser Agent"));\n',
-    ],
-    [
-      '    case "device":\n      return surface.target?.platform === "ios" ? (\n',
-      '    case "browser-mirror":\n      return <Globe className="size-3 shrink-0" />;\n',
-    ],
-    [
       '            onAddDevice={props.onAddDevice}\n',
       lines(
         '            onAddBrowserMirror={props.onAddBrowserMirror}',
@@ -140,39 +120,29 @@ export const browserMirrorEdits = {
   'apps/web/src/components/ChatView.tsx': [
     [
       'import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";\n',
-      'import { useBrowserMirrorAutoOpen } from "../state/rubatoBrowserMirror";\n',
-    ],
-    [
-      '  const {\n    activateRightPanelSurfaceStable,\n',
       lines(
-        '  // Rubato: Browser Agent mirror surface + auto-open on new ego/aside runs.',
-        '  const addBrowserMirrorSurface = () => {',
-        '    if (!activeThreadRef) return;',
-        '    useRightPanelStore.getState().open(activeThreadRef, "browser-mirror");',
-        '  };',
-        '  useBrowserMirrorAutoOpen(activeThreadRef, isServerThread, addBrowserMirrorSurface);',
+        'import { RubatoBrowserMirrorOverlay } from "./RubatoBrowserMirrorPanel";',
+        'import { openBrowserMirrorOverlay } from "../state/rubatoBrowserMirror";',
         '',
       ),
     ],
     [
       '          onAddPullRequests={addPullRequestsSurfaceStable}\n',
       lines(
-        '          onAddBrowserMirror={addBrowserMirrorSurface}',
+        '          onAddBrowserMirror={openBrowserMirrorOverlay}',
         '          browserMirrorAvailable={activeThreadRef !== null}',
         '',
       ),
     ],
-  ],
-  'apps/web/src/components/chat/RightPanelSurfaceContent.tsx': [
     [
-      'import SideChatPane from "./SideChatPane";\n',
-      'import { RubatoBrowserMirrorPanel } from "../RubatoBrowserMirrorPanel";\n',
-    ],
-    [
-      '    case "side-chat":\n',
+      '      <ExpandedImageDialogHost threadKey={routeThreadKey} />\n',
       lines(
-        '    case "browser-mirror":',
-        '      return <RubatoBrowserMirrorPanel environmentId={props.environmentId} />;',
+        '      {embedded ? null : (',
+        '        <RubatoBrowserMirrorOverlay',
+        '          environmentId={activeThreadRef?.environmentId ?? null}',
+        '          enabled={isServerThread}',
+        '        />',
+        '      )}',
         '',
       ),
     ],
