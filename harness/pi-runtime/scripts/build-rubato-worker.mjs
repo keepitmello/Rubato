@@ -7,6 +7,16 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parse } from "@babel/parser";
 
 const config = JSON.parse(await Bun.stdin.text());
+config.repoRoot = await realpath(config.repoRoot);
+config.sourceRoot = await realpath(config.sourceRoot);
+for (const pkg of Object.values(config.workspace ?? {})) {
+  if (pkg?.root) pkg.root = await realpath(pkg.root);
+}
+for (const pkg of Object.values(config.stockPackages ?? {})) {
+  if (pkg?.dir) pkg.dir = await realpath(pkg.dir);
+  if (pkg?.entry) pkg.entry = await realpath(pkg.entry);
+  if (pkg?.packageJsonPath) pkg.packageJsonPath = await realpath(pkg.packageJsonPath);
+}
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const portable = (path) => path.replaceAll("\\", "/");
 const builtins = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]));
