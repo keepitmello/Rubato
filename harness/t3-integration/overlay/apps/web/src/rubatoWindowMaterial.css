@@ -66,7 +66,7 @@
    every frame even while idle. Stepping the animation keeps the live status
    cue while cutting repaints from 60fps to 1Hz. */
 :root:is([data-window-material="vibrancy"], [data-window-material="liquid-glass"])
-  :is(.animate-status-pulse, .animate-status-ping) {
+  :is(.animate-status-pulse, .animate-status-ping, .animate-pulse, .animate-ping) {
   animation-timing-function: steps(2, end);
 }
 
@@ -74,7 +74,7 @@
    backdrop-filter passes on top doubles GPU blur work without improving
    legibility. Disable redundant web backdrop blurs in glass/vibrancy modes. */
 :root:is([data-window-material="vibrancy"], [data-window-material="liquid-glass"])
-  :is(.surface-glass, .dropdown-glass, .dialog-glass, .alert-glass, [data-thread-details-card]) {
+  :is(.surface-glass, .dropdown-glass, .dialog-glass, .dialog-backdrop, .alert-glass, [data-thread-details-card]) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }

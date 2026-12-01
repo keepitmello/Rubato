@@ -33,9 +33,15 @@ const HIDDEN_GATE = "  // Rubato: rows and sections for what Rubato does not run
 
 export const settingsLayoutEdits = {
   'apps/web/src/components/settings/settingsLayout.tsx': [
+    ['import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";\n',
+      'import { createContext, type ComponentPropsWithoutRef, type ReactNode, useCallback, useContext, useMemo } from "react";\n',
+      'replace'],
     ['import { SettingsGroup } from "./SettingsGroup";\n',
       'import { RUBATO_HIDDEN_SETTINGS } from "./rubatoSettingsSurface";\n'
         + 'import { matchesRubatoSectionFilter, useRubatoNestedSettingsPage, useRubatoSectionFilter } from "./rubatoSectionFilter";\n'],
+    ['  const value = { targetId, highlightTarget, onTargetHandled };\n  return <SettingsSearchTargetContext value={value}>{children}</SettingsSearchTargetContext>;\n',
+      '  const value = useMemo(\n    () => ({ targetId, highlightTarget, onTargetHandled }),\n    [targetId, highlightTarget, onTargetHandled],\n  );\n  return <SettingsSearchTargetContext value={value}>{children}</SettingsSearchTargetContext>;\n',
+      'replace'],
     ['export function SettingsSection({\n  title,\n  hideTitle = false,\n',
       'export function SettingsSection(props: Parameters<typeof SettingsSectionBody>[0]) {\n'
         + HIDDEN_GATE
@@ -64,6 +70,14 @@ export const settingsLayoutEdits = {
         + '}\n'
         + '\n'
         + 'function SettingsPageContainerBody({\n  children,\n  className,\n',
+      'replace'],
+    ['  const clearTargetHash = () => {\n    void navigate({\n      hash: "",\n      replace: true,\n      resetScroll: false,\n      hashScrollIntoView: false,\n      state: { settingsTargetHighlight: true },\n    });\n  };\n',
+      '  const clearTargetHash = useCallback(() => {\n    void navigate({\n      hash: "",\n      replace: true,\n      resetScroll: false,\n      hashScrollIntoView: false,\n      state: { settingsTargetHighlight: true },\n    });\n  }, [navigate]);\n',
+      'replace'],
+    // Settings has a solid bordered header; the 3-layer CSS mask-image on the scroll
+    // viewport disables GPU composited scrolling on tall composite pages.
+    ['      <div\n        className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto"\n        data-settings-page-scroll\n      >\n',
+      '      <div\n        className="scrollbar-gutter-both flex-1 overflow-y-auto"\n        data-settings-page-scroll\n      >\n',
       'replace'],
   ],
   // The sidebar and the command palette both search through this hook.

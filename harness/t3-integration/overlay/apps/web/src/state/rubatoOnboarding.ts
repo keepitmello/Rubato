@@ -51,9 +51,17 @@ export interface OnboardingStatus {
 }
 
 let cachedStatus: OnboardingStatus | null = null;
+let cachedStatusJson: string | null = null;
+let lastFetchedAt = 0;
+let inFlightStatus: Promise<OnboardingStatus> | null = null;
+const STATUS_TTL_MS = 5_000;
 const listeners = new Set<() => void>();
 
 function publish(next: OnboardingStatus) {
+  const serialized = JSON.stringify(next);
+  lastFetchedAt = Date.now();
+  if (serialized === cachedStatusJson) return;
+  cachedStatusJson = serialized;
   cachedStatus = next;
   for (const listener of listeners) listener();
 }
@@ -84,9 +92,16 @@ function call<T = OnboardingStatus>(
 
 export const rubatoOnboarding = {
   async status(env: EnvironmentId | null): Promise<OnboardingStatus> {
-    const next = await call<OnboardingStatus>(env, "status");
-    publish(next);
-    return next;
+    if (inFlightStatus) return inFlightStatus;
+    inFlightStatus = call<OnboardingStatus>(env, "status")
+      .then((next) => {
+        publish(next);
+        return next;
+      })
+      .finally(() => {
+        inFlightStatus = null;
+      });
+    return inFlightStatus;
   },
   async installEgo(env: EnvironmentId | null): Promise<{ launched: boolean; status: OnboardingStatus }> {
     const res = await call<{ launched: boolean; status: OnboardingStatus }>(env, "install-ego");
@@ -128,6 +143,7 @@ export function useRubatoOnboarding(environmentId: EnvironmentId | null) {
 
   useEffect(() => {
     if (environmentId === null) return;
+    if (cachedStatus !== null && Date.now() - lastFetchedAt < STATUS_TTL_MS) return;
     void refresh();
   }, [environmentId, refresh]);
 

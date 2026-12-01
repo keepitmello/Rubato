@@ -7,14 +7,12 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import {
-  applyProviderInstanceSettings,
-  deriveProviderInstanceEntries,
+  providerInstanceEntriesFor,
   resolveDefaultProviderModelSelection,
-  sortProviderInstanceEntries,
 } from "../../providerInstances";
-import { useEnvironments } from "../../state/environments";
+import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import {
   rubatoBrowserAgentSettings,
   type BrowserAgentSettingsPatch,
@@ -45,6 +43,7 @@ import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings
 import { RubatoTitleModelsSection } from "./RubatoTitleModels";
 import { RubatoWorkerModelCompare } from "./RubatoWorkerModelCompare";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingResetButton,
@@ -102,26 +101,28 @@ function ModelIcon({ slug }: { readonly slug: string }) {
 export function RubatoModelsPage() {
   const navigate = useNavigate();
   const environmentId = useReadyEnvironmentId();
-  const effort = useEffortSettings(environmentId);
-  const { scope, target, targets, connectedEnvironments } = useSettingsScope();
+  const noopSaved = useCallback(() => {}, []);
+  const effort = useEffortSettings(environmentId, noopSaved);
+  const { scope, target, connectedEnvironments } = useSettingsScope();
   const scopedSettings = useScopedSettings();
   const updateScopedSettings = useUpdateScopedSettings();
   const { environments } = useEnvironments();
   const primaryProviders = useAtomValue(primaryServerProvidersAtom);
+  const activeEnvironmentId = target?.environmentId ?? environmentId;
+  const environmentProviders = useEnvironmentProviders();
   const representative = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
     : undefined;
-  const providers = representative?.serverConfig?.providers ?? primaryProviders;
+  const providers =
+    (activeEnvironmentId ? environmentProviders.get(activeEnvironmentId) : undefined) ??
+    primaryProviders;
   const defaultSelection = resolveDefaultProviderModelSelection(
     providers,
     scopedSettings.defaultModelSelection,
   );
   const providerEntries = useMemo(
-    () =>
-      sortProviderInstanceEntries(
-        applyProviderInstanceSettings(deriveProviderInstanceEntries(providers), scopedSettings),
-      ),
-    [providers, scopedSettings],
+    () => providerInstanceEntriesFor(providers, scopedSettings, target?.projectId ?? null),
+    [providers, scopedSettings, target?.projectId],
   );
   const defaultModelOptionsByInstance = useMemo(
     () =>
@@ -246,33 +247,7 @@ export function RubatoModelsPage() {
     }
   };
 
-  const modelDisabledReason = (instanceId: ProviderInstanceId, model: string): string | null => {
-    const sourceEntry = providerEntries.find((entry) => entry.instanceId === instanceId);
-    for (const candidate of targets) {
-      const environment = environments.find(
-        (entry) => entry.environmentId === candidate.environmentId,
-      );
-      const config = environment?.serverConfig;
-      if (!config) continue;
-      const entry = applyProviderInstanceSettings(
-        deriveProviderInstanceEntries(config.providers),
-        candidate.settings,
-      ).find((option) => option.instanceId === instanceId);
-      const options = getCustomModelOptionsByInstance(
-        { ...scopedSettings, ...candidate.settings },
-        config.providers,
-      ).get(instanceId);
-      if (
-        !entry?.enabled ||
-        !entry.isAvailable ||
-        entry.driverKind !== sourceEntry?.driverKind ||
-        !options?.some((option) => option.slug === model && !option.isUnavailable)
-      ) {
-        return `This model is unavailable on ${environment?.label ?? "a selected environment"}. Select that environment to choose its model separately.`;
-      }
-    }
-    return null;
-  };
+  const modelDisabledReason = useScopedModelDisabledReason(scopedSettings, providerEntries, false);
 
   const setDefaultModel = (value: ModelSelection | null) => {
     const reason = value ? modelDisabledReason(value.instanceId, value.model) : null;
@@ -309,13 +284,14 @@ export function RubatoModelsPage() {
           }
           resetAction={
             scopedSettings.defaultModelSelection !== null ? (
-              <SettingResetButton label="default model" onClick={() => setDefaultModel(null)} />
+              <SettingResetButton ariaLabel="Reset default model" onClick={() => setDefaultModel(null)} />
             ) : null
           }
           control={
             defaultSelection && activeDefaultEntry ? (
               <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
                 <ProviderModelPicker
+                  environmentId={activeEnvironmentId}
                   activeInstanceId={defaultSelection.instanceId}
                   model={defaultSelection.model}
                   lockedProvider={null}
@@ -343,11 +319,9 @@ export function RubatoModelsPage() {
                     provider={activeDefaultEntry.driverKind}
                     models={activeDefaultEntry.models}
                     model={defaultSelection.model}
-                    prompt=""
-                    onPromptChange={() => {}}
                     modelOptions={defaultSelection.options ?? []}
                     allowPromptInjectedEffort={false}
-                    planModeEnabled={scopedSettings.planModeEnabled}
+                    includePlanAgent={selectsPlanAgent(defaultSelection.options)}
                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                     onModelOptionsChange={(options) =>
                       setDefaultModel(
