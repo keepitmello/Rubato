@@ -1,33 +1,20 @@
-// Settings: T3's pages in T3's groups, with Rubato's pages and sections placed
-// among them. T3 v0.1.11 split General into pages of its own (Chat, Threads,
-// Voice, Worktrees, Maintenance, About…), so Rubato no longer regroups T3's rows;
-// it adds to T3's pages instead.
+// Settings: Rubato's 4-group cognitive layout built via non-invasive section
+// filters and composite pages (rubatoSectionFilter.tsx + RubatoCompositeSettingsPages.tsx),
+// keeping upstream T3 panel code intact so pin bumps require minimal edits.
 //
-// Rubato's pages sit in T3's sidebar groups: Companion under Agents and Phone
-// under Connections (Stats, which opens the rail's page, is stats-edits.mjs's).
-// macOS permissions has no sidebar entry; General links to it and the sidebar
-// marks General while it is open. Each page's route lives with its module
-// (companion-, phone-, permission-, stats-edits.mjs); the route tree is
-// route-tree-edits.mjs.
-//
-// Rubato's sections on T3's pages:
-// - General > Sidebar: how many threads Recent shows, and the sidebar's section
-//   order (RubatoSidebarSectionsSetting.tsx, sidebar-blocks-edits.mjs).
-// - General, last: the link to macOS permissions (RubatoPermissionsLink.tsx).
-// - Threads, last: the models that write session titles and summaries
-//   (RubatoTitleModels.tsx), beside T3's own text generation.
-// - Voice, last: the composer microphone's key and model (RubatoVoiceSettings.tsx).
-// - Projects before a project is chosen: the project list and the new-thread
-//   screen's project row (project-order-edits.mjs).
-// - About: Rubato's section (about-edits.mjs) stands in for T3's version and
-//   updater rows, which report T3's releases rather than the Rubato checkout.
-//
-// Rows for what Rubato does not run (T3's commit/PR/review-guide writer, its
-// project sort select, its CLI command row) show nowhere, and search sends a
-// result to where Rubato keeps that setting (settings/rubatoSettingsSurface.ts).
+// - Absorbed upstream pages stay mounted at their original routes for deep links,
+//   while the sidebar shows Rubato's 15 reorganized tabs and search redirects there.
+// - GeneralSettingsPanel is split cleanly via section filters: Notifications &
+//   Confirmations (`only`) and Display & Sidebar (`exclude`), so future upstream
+//   General sections automatically surface without getting hidden.
+// - Rubato's dedicated pages: Getting started (/settings/onboarding), Models
+//   (/settings/models), Permissions & Computer Use (/settings/permissions),
+//   Notifications & Confirmations (/settings/notifications), Companion, etc.
 export const settingsLayoutOverlays = [
   'apps/web/src/components/settings/rubatoSettingsSurface.ts',
   'apps/web/src/components/settings/rubatoSettingsSurface.test.ts',
+  'apps/web/src/components/settings/rubatoSectionFilter.tsx',
+  'apps/web/src/components/settings/RubatoCompositeSettingsPages.tsx',
   'apps/web/src/components/settings/RubatoPermissionsLink.tsx',
   'apps/web/src/state/rubatoBrowserAgentSettings.ts',
   'apps/web/src/components/settings/RubatoBrowserAgentSettings.tsx',
@@ -37,6 +24,7 @@ export const settingsLayoutOverlays = [
   'apps/web/src/state/rubatoGuideSettings.ts',
   'apps/web/src/components/settings/RubatoModelsPage.tsx',
   'apps/web/src/routes/_chat.settings.models.tsx',
+  'apps/web/src/routes/_chat.settings.notifications.tsx',
 ];
 
 const HIDDEN_GATE = "  // Rubato: rows and sections for what Rubato does not run show nowhere (settings-layout-edits.mjs).\n";
@@ -44,11 +32,14 @@ const HIDDEN_GATE = "  // Rubato: rows and sections for what Rubato does not run
 export const settingsLayoutEdits = {
   'apps/web/src/components/settings/settingsLayout.tsx': [
     ['import { SettingsGroup } from "./SettingsGroup";\n',
-      'import { RUBATO_HIDDEN_SETTINGS } from "./rubatoSettingsSurface";\n'],
+      'import { RUBATO_HIDDEN_SETTINGS } from "./rubatoSettingsSurface";\n'
+        + 'import { matchesRubatoSectionFilter, useRubatoNestedSettingsPage, useRubatoSectionFilter } from "./rubatoSectionFilter";\n'],
     ['export function SettingsSection({\n  title,\n  hideTitle = false,\n',
       'export function SettingsSection(props: Parameters<typeof SettingsSectionBody>[0]) {\n'
         + HIDDEN_GATE
+        + '  const sectionFilter = useRubatoSectionFilter();\n'
         + '  if (props.id !== undefined && RUBATO_HIDDEN_SETTINGS.has(props.id)) return null;\n'
+        + '  if (sectionFilter && !matchesRubatoSectionFilter(props.id, sectionFilter)) return null;\n'
         + '  return <SettingsSectionBody {...props} />;\n'
         + '}\n'
         + '\n'
@@ -62,6 +53,15 @@ export const settingsLayoutEdits = {
         + '}\n'
         + '\n'
         + 'function SettingsRowBody({\n  title,\n  description,\n',
+      'replace'],
+    ['export function SettingsPageContainer({\n  children,\n  className,\n',
+      'export function SettingsPageContainer(props: Parameters<typeof SettingsPageContainerBody>[0]) {\n'
+        + '  // Rubato: composite pages wrap multiple upstream panels inside one container (settings-layout-edits.mjs).\n'
+        + '  if (useRubatoNestedSettingsPage()) return <>{props.children}</>;\n'
+        + '  return <SettingsPageContainerBody {...props} />;\n'
+        + '}\n'
+        + '\n'
+        + 'function SettingsPageContainerBody({\n  children,\n  className,\n',
       'replace'],
   ],
   // The sidebar and the command palette both search through this hook.
@@ -78,21 +78,26 @@ export const settingsLayoutEdits = {
       'replace'],
   ],
   'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  | "/settings/general"\n', '  | "/settings/onboarding"\n  | "/settings/models"\n  | "/settings/general"\n', 'replace'],
-    ['  "/settings/general": msg("General"),\n', '  "/settings/onboarding": msg("Getting started"),\n  "/settings/models": msg("Models"),\n  "/settings/general": msg("General"),\n', 'replace'],
-    ['      "/settings/general",\n      "/settings/appearance",\n', '      "/settings/onboarding",\n      "/settings/general",\n      "/settings/appearance",\n', 'replace'],
+    ['  | "/settings/general"\n',
+      '  | "/settings/onboarding"\n  | "/settings/models"\n  | "/settings/notifications"\n  | "/settings/general"\n',
+      'replace'],
+    ['  "/settings/general": msg("General"),\n',
+      '  "/settings/onboarding": msg("Getting started"),\n  "/settings/models": msg("Models"),\n  "/settings/notifications": msg("Notifications & Confirmations"),\n  "/settings/general": msg("General"),\n',
+      'replace'],
+    ['      "/settings/general",\n      "/settings/appearance",\n',
+      '      "/settings/onboarding",\n      "/settings/general",\n      "/settings/appearance",\n      "/settings/notifications",\n',
+      'replace'],
     // Rubato's own rows take their id and title from here too.
     ['function searchableSetting(id: SettingsSearchItemId): {\n',
       '// Rubato: Rubato\'s rows read their id and title here as well (settings-layout-edits.mjs).\n'
         + 'export function searchableSetting(id: SettingsSearchItemId): {\n',
       'replace'],
     ['      "/settings/providers",\n      "/settings/threads",\n',
-      '      "/settings/companion",\n      "/settings/providers",\n      "/settings/models",\n      "/settings/threads",\n',
+      '      "/settings/companion",\n      "/settings/providers",\n      "/settings/models",\n      "/settings/threads",\n      "/settings/permissions",\n',
       'replace'],
     ['      "/settings/connections",\n      "/settings/access",\n',
       '      "/settings/connections",\n      "/settings/phone",\n      "/settings/access",\n',
       'replace'],
-    // Rubato's title models, at the end of Threads (settings/RubatoTitleModels.tsx).
     ['  {\n    id: "project-grouping",\n',
       [
         '  {',
@@ -110,32 +115,30 @@ export const settingsLayoutEdits = {
         '  {',
         '    id: "rubato-browser-agent",',
         '    title: "Browser agent",',
-        '    to: "/settings/general",',
+        '    to: "/settings/browser",',
         '    searchTerms: ["browser agent aside ego lite worker model 브라우저 에이전트 에고 어사이드"],',
         '  },',
         '  {',
         '    id: "rubato-title-models",',
         '    title: "Titles and summaries",',
-        '    to: "/settings/threads",',
+        '    to: "/settings/models",',
         '    searchTerms: ["session title model fallback summary stats longest think text generation 제목 요약 모델 language 언어"],',
         '  },',
         '',
       ].join('\n')],
   ],
   'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
+    ['  BotIcon,\n', '  BellIcon,\n  BotIcon,\n', 'replace'],
     ['  Settings2Icon,\n', '  Settings2Icon,\n  SlidersHorizontalIcon,\n  SparklesIcon,\n', 'replace'],
     ['import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";\n',
       'import { rubatoProjectListSearch } from "./RubatoProjectListSettings";\n'
         + 'import { RubatoOnboardingDot } from "./RubatoOnboardingPage";\n'
         + 'import { rubatoOpensProjectList } from "./rubatoSettingsSurface";\n'],
-    ['  "/settings/general": Settings2Icon,\n', '  "/settings/onboarding": SparklesIcon,\n  "/settings/models": SlidersHorizontalIcon,\n  "/settings/general": Settings2Icon,\n', 'replace'],
+    ['  "/settings/general": Settings2Icon,\n',
+      '  "/settings/onboarding": SparklesIcon,\n  "/settings/models": SlidersHorizontalIcon,\n  "/settings/notifications": BellIcon,\n  "/settings/general": Settings2Icon,\n',
+      'replace'],
     ['                                  </span>\n                                </SidebarMenuButton>\n',
       '                                  {to === "/settings/onboarding" ? <RubatoOnboardingDot /> : null}\n'],
-    ['  "/settings/open-source-licenses": "/settings/about",\n',
-      '  "/settings/open-source-licenses": "/settings/about",\n'
-        + '  // Rubato: General links to macOS permissions (settings-layout-edits.mjs).\n'
-        + '  "/settings/permissions": "/settings/general",\n',
-      'replace'],
     ['    void navigate({\n      to,\n      hash: "",\n      replace: true,\n      hashScrollIntoView: false,\n    });\n',
       '    void navigate({\n'
         + '      to,\n'
@@ -156,10 +159,7 @@ export const settingsLayoutEdits = {
   ],
   'apps/web/src/components/settings/SettingsPanels.tsx': [
     ['import { CliCommandSettingsRow } from "./CliCommandSettingsRow";\n',
-      'import { RubatoBrowserAgentSettingsSection } from "./RubatoBrowserAgentSettings";\n'
-        + 'import { RubatoPermissionsLinkSection } from "./RubatoPermissionsLink";\n'
-        + 'import { RubatoSidebarSectionsSettingsRows } from "./RubatoSidebarSectionsSetting";\n'
-        + 'import { RubatoTitleModelsSection } from "./RubatoTitleModels";\n'],
+      'import { RubatoSidebarSectionsSettingsRows } from "./RubatoSidebarSectionsSetting";\n'],
     // General > Sidebar.
     ['              aria-label={gt("Working section")}\n            />\n          }\n        />\n      </SettingsSection>\n',
       '              aria-label={gt("Working section")}\n            />\n          }\n        />\n'
@@ -167,17 +167,7 @@ export const settingsLayoutEdits = {
         + '        <RubatoSidebarSectionsSettingsRows />\n'
         + '      </SettingsSection>\n',
       'replace'],
-    // General, last.
-    ['    </SettingsPageContainer>\n  );\n}\n\nexport function ChatSettingsPanel() {\n',
-      '      {/* Rubato: Browser agent backend (Aside / ego lite) (settings-layout-edits.mjs). */}\n'
-        + '      <RubatoBrowserAgentSettingsSection showModelControls={false} />\n'
-        + '      {/* Rubato: macOS permissions (settings-layout-edits.mjs). */}\n'
-        + '      <RubatoPermissionsLinkSection />\n'],
-    // Threads, last.
-    ['    </SettingsPageContainer>\n  );\n}\n\nexport function MaintenanceSettingsPanel() {\n',
-      '      {/* Rubato: the models that title sessions (settings-layout-edits.mjs). */}\n'
-        + '      <RubatoTitleModelsSection />\n'],
-    // About: hide T3's desktop version and updater; Rubato shows its own in General.
+    // About: hide T3's desktop version and updater; Rubato shows its own on Settings > About.
     ['        {isElectron || HOSTED_APP_CHANNEL ? (\n          <AboutVersionSection />\n        ) : (\n',
       '        {/* Rubato: the app\'s version and updates are Rubato\'s About section (settings-layout-edits.mjs). */}\n'
         + '        {isElectron || HOSTED_APP_CHANNEL ? null : (\n',
@@ -202,8 +192,51 @@ export const settingsLayoutEdits = {
       'import { isRubatoOnboardingIncomplete } from "../state/rubatoOnboarding";\n'],
     ['    if (location.pathname === "/settings") {\n      throw redirect({ to: "/settings/general", replace: true });\n    }\n',
       '    if (location.pathname === "/settings") {\n'
-        + '      throw redirect({ to: isRubatoOnboardingIncomplete() ? "/settings/onboarding" : "/settings/general", replace: true });\n'
+        + '      throw redirect({ to: isRubatoOnboardingIncomplete() ? "/settings/onboarding" : "/settings/providers", replace: true });\n'
         + '    }\n',
       'replace'],
+  ],
+  // Wire composite pages into the 7 consolidated route files without splitting upstream panels.
+  'apps/web/src/routes/_chat.settings.chat.tsx': [
+    ['import { ChatSettingsPanel } from "../components/settings/SettingsPanels";\n',
+      'import { RubatoChatAndThreadsPage } from "../components/settings/RubatoCompositeSettingsPages";\n',
+      'replace'],
+    ['component: ChatSettingsPanel', 'component: RubatoChatAndThreadsPage', 'replace'],
+  ],
+  'apps/web/src/routes/_chat.settings.browser.tsx': [
+    ['import { BrowserSettingsPanel } from "../components/settings/IntegrationsSettings";\n',
+      'import { RubatoBrowserPage } from "../components/settings/RubatoCompositeSettingsPages";\n',
+      'replace'],
+    ['component: BrowserSettingsPanel', 'component: RubatoBrowserPage', 'replace'],
+  ],
+  'apps/web/src/routes/_chat.settings.connections.tsx': [
+    ['import { ConnectionsSettings } from "../components/settings/ConnectionsSettings";\n',
+      'import { RubatoConnectionsAndDevicesPage } from "../components/settings/RubatoCompositeSettingsPages";\n',
+      'replace'],
+    ['return <ConnectionsSettings view="environments" />;', 'return <RubatoConnectionsAndDevicesPage />;', 'replace'],
+  ],
+  'apps/web/src/routes/_chat.settings.appearance.tsx': [
+    ['import { AppearanceSettingsPanel } from "../components/settings/AppearanceSettingsPanel";\n',
+      'import { RubatoDisplayAndSidebarPage } from "../components/settings/RubatoCompositeSettingsPages";\n',
+      'replace'],
+    ['return <AppearanceSettingsPanel />;', 'return <RubatoDisplayAndSidebarPage />;', 'replace'],
+  ],
+  'apps/web/src/routes/_chat.settings.source-control.tsx': [
+    ['import { SourceControlSettingsPanel } from "../components/settings/SourceControlSettings";\n',
+      'import { RubatoGitAndWorktreesPage } from "../components/settings/RubatoCompositeSettingsPages";\n',
+      'replace'],
+    ['component: SourceControlSettingsPanel', 'component: RubatoGitAndWorktreesPage', 'replace'],
+  ],
+  'apps/web/src/routes/_chat.settings.maintenance.tsx': [
+    ['import { MaintenanceSettingsPanel } from "../components/settings/SettingsPanels";\n',
+      'import { RubatoAdvancedSettingsPage } from "../components/settings/RubatoCompositeSettingsPages";\n',
+      'replace'],
+    ['component: MaintenanceSettingsPanel', 'component: RubatoAdvancedSettingsPage', 'replace'],
+  ],
+  'apps/web/src/routes/_chat.settings.about.tsx': [
+    ['import { AboutSettingsPanel } from "../components/settings/SettingsPanels";\n',
+      'import { RubatoAboutPage } from "../components/settings/RubatoCompositeSettingsPages";\n',
+      'replace'],
+    ['component: AboutSettingsPanel', 'component: RubatoAboutPage', 'replace'],
   ],
 };

@@ -50,7 +50,7 @@ test('overlay is guarded, idempotent, reversible and rejects dirty upstream befo
   assert.match(general, /<SettingsPageContainer>\s*(?:\{\/\*.*\*\/\}\s*)?<SettingsSection id="rubato-about"[^>]*>\s*<RubatoAboutSection \/>/);
   assert.equal(panels.split('<RubatoAboutSection />').length, 2, 'show only one Rubato information card');
   const settingsNav = await readFile(path.join(root, settings, 'SettingsSidebarNav.tsx'), 'utf8');
-  assert.match(settingsNav, /to === "\/settings\/general" \? <RubatoUpdateDot \/>/);
+  assert.match(settingsNav, /to === "\/settings\/about" \? <RubatoUpdateDot \/>/);
   const mobileSettings = 'apps/mobile/src/features/settings';
   const detail = await readFile(path.join(root, mobileSettings, 'SettingsEnvironmentDetailRouteScreen.tsx'), 'utf8');
   assert.match(detail, /<MacRestartSection\s+environmentId=\{environmentId\}\s+label=\{environment\.environmentLabel\}/);

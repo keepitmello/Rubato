@@ -1,21 +1,11 @@
 // What Rubato changes about T3's settings pages, beyond the pages and sections
 // it adds (settings-layout-edits.mjs): rows that configure something Rubato does
-// not run show nowhere, and search results for them land where Rubato keeps
-// that setting instead.
-import type { SettingsSearchItem } from "./settingsSearch";
+// not run show nowhere, and search results land on Rubato's reorganized tabs.
+import type { SettingsPath, SettingsSearchItem } from "./settingsSearch";
 
 /**
  * Rows and sections no page shows (settingsLayout.tsx's SettingsRow and
  * SettingsSection return nothing for these ids).
- *
- * - T3's text generation for commits, PRs and review guides: the Rubato driver
- *   declines those requests and the main session writes commits and PRs. Rubato
- *   titles sessions with its own models (Threads > Titles and summaries).
- *   Source control's "Commits & pull requests" section holds only these rows.
- * - T3's project sort select: the project list on Settings > Projects is the
- *   order every surface uses (project-order-edits.mjs).
- * - T3's CLI command row: it sat in T3's version section, which Rubato's About
- *   section replaces (about-edits.mjs).
  */
 export const RUBATO_HIDDEN_SETTINGS: ReadonlySet<string> = new Set([
   "source-control-text-generation",
@@ -41,21 +31,59 @@ export const RUBATO_PROJECT_LIST_ANCHOR = "rubato-project-list";
 const RUBATO_UNLISTED_SEARCH_RESULTS: ReadonlySet<string> = new Set(["scheduled-tasks"]);
 
 /**
- * Search results whose row Rubato draws elsewhere, kept in search even when
- * T3's row is hidden: the project order is the project list, and T3's version
- * rows are Rubato's About section (about-edits.mjs).
+ * Search results whose row Rubato draws on a specific target, kept in search
+ * even when T3's original row is hidden.
  */
 const RUBATO_SEARCH_TARGETS: Readonly<
   Record<string, Pick<SettingsSearchItem, "to" | "targetId">>
 > = {
   "project-order": { to: "/settings/projects", targetId: RUBATO_PROJECT_LIST_ANCHOR },
-  "app-version": { to: "/settings/general", targetId: "rubato-about" },
-  "update-track": { to: "/settings/general", targetId: "rubato-about" },
+  "app-version": { to: "/settings/about", targetId: "rubato-about" },
+  "update-track": { to: "/settings/about", targetId: "rubato-about" },
+};
+
+/** General-page items that belong to Notifications & Confirmations. */
+const NOTIFICATION_AND_CONFIRMATION_IDS: ReadonlySet<string> = new Set([
+  "notifications",
+  "in-app-notifications",
+  "desktop-notifications",
+  "notification-sound",
+  "rubato-companion-thread-notifications",
+  "confirmations",
+  "confirm-thread-delete",
+  "confirm-thread-archive",
+]);
+
+/** Absorbed upstream page paths -> the composite tab where their sections live. */
+const RUBATO_PAGE_REDIRECTS: Readonly<Partial<Record<SettingsPath, SettingsPath>>> = {
+  "/settings/threads": "/settings/chat",
+  "/settings/diffs": "/settings/source-control",
+  "/settings/worktrees": "/settings/source-control",
+  "/settings/phone": "/settings/connections",
+  "/settings/access": "/settings/connections",
+  "/settings/devices": "/settings/connections",
+  "/settings/labs": "/settings/maintenance",
+  "/settings/secrets": "/settings/maintenance",
+  "/settings/snap-shot": "/settings/maintenance",
+  "/settings/archived": "/settings/maintenance",
 };
 
 function rubatoSearchItem<Item extends SettingsSearchItem>(item: Item): Item {
   const target = RUBATO_SEARCH_TARGETS[item.id];
-  return target ? { ...item, ...target } : item;
+  if (target) return { ...item, ...target };
+  if (item.to === "/settings/general") {
+    const isNotificationOrConfirmation =
+      NOTIFICATION_AND_CONFIRMATION_IDS.has(item.id) ||
+      (item.targetId !== undefined && NOTIFICATION_AND_CONFIRMATION_IDS.has(item.targetId)) ||
+      item.id.includes("notification") ||
+      item.id.includes("confirm");
+    return {
+      ...item,
+      to: isNotificationOrConfirmation ? "/settings/notifications" : "/settings/appearance",
+    };
+  }
+  const redirected = RUBATO_PAGE_REDIRECTS[item.to];
+  return redirected ? { ...item, to: redirected } : item;
 }
 
 const cache = new WeakMap<ReadonlyArray<SettingsSearchItem>, ReadonlyArray<SettingsSearchItem>>();
