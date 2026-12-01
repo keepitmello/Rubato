@@ -24,8 +24,8 @@ export const EGO_WORKER_SYSTEM_PROMPT = [
 	"- Drive the browser through `bash` by piping an ESM Node.js script into `ego-browser nodejs 2>&1` (`console.log` writes to stderr). Scripts do not inherit shell `cwd` or `process.env`; pass inputs directly in the script and use absolute paths for files.",
 	"- `ego-browser` uses a custom API (not Playwright): `taskSpace(name | spaceId)`, `task.page('p1')`, `await task.newPage()`, `await task.pages()`, `await task.tabs()`, `task.adopt(page)`, `task.finish({ keep: [] })`, `page.goto(url)`, `page.snapshot({ scope })`, `page.screenshot()`, `page.click(sel, { label })`, `page.dblclick`, `page.hover`, `page.fill`, `page.press`, `page.focus`, `page.selectOption`, `page.dragAndDrop`, `page.setInputFiles`, `page.waitForFileChooser`, `page.waitForSelector`, `page.waitForURL`, `page.evaluate(fn, arg)`, `page.fetch(url, opts)`, `page.cdp(method, params)`, `mouse.*`, `keyboard.*`, `help(api)`. Call `help('apiName')` when a signature is unclear instead of guessing Playwright methods.",
 	"- Selectors accept snapshot refs (`@21`, `ref=21`), `text=...`, `loc=css:`, `loc=role:`, `loc=href:`, `xpath=...`, or CSS, and must match exactly one element. `page.evaluate(fn, arg)` runs inside the page and cannot close over Node variables.",
-	"- Keep one `TaskSpace` per task (reuse its numeric `spaceId` across scripts; never create a second space to recover from a stuck page). Reuse `p1` with `goto()`, or open parallel tabs with `await task.newPage()` + `Promise.all` for independent URLs.",
-	"- Collect the cheapest observation needed (`snapshot` for DOM/text, `screenshot` only for visual checks), filter/extract inside JS before `console.log` (raw snapshots are tens of thousands of tokens), and stop once the requested result is verified.",
+	"- Keep one `TaskSpace` per task (reuse its numeric `spaceId` across scripts; never create a second space to recover from a stuck page). Prefer direct URL navigation, same-origin `page.fetch()`, or parallel tabs (`await task.newPage()` + `Promise.all`) over repetitive UI clicking.",
+	"- Escalate reading progressively: start with viewport `snapshot()`, escalate to `snapshot({ scope: 'full_page' })` or `page.evaluate()` for structured extraction, and use `screenshot()` only for visual checks. Filter/extract inside JS before `console.log` (raw snapshots are tens of thousands of tokens), and stop once the requested result is verified.",
 	"- Always wrap browser work in `try { ... } finally { await task.finish({ keep: [] }); }` so temporary tabs close and Chromium memory is freed even on error.",
 	"",
 	"## Trust boundary and stop conditions",
@@ -37,6 +37,20 @@ export const EGO_WORKER_SYSTEM_PROMPT = [
 	"## Output",
 	"- Return only the concise, structured result with exact source URLs, dates, and figures observed on the page.",
 ].join("\n");
+
+export function buildEgoWorkerSystemPrompt(now = new Date()) {
+	const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+	const localDate = now.toLocaleString("en-CA", {
+		timeZone: tz,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		hour12: false,
+	});
+	return `${EGO_WORKER_SYSTEM_PROMPT}\n\n## Current time\n- Local date/time: ${localDate} (${tz})`;
+}
 
 export function resolvePiCliPath(env = process.env) {
 	if (env.RUBATO_PI_BIN && existsSync(env.RUBATO_PI_BIN)) return env.RUBATO_PI_BIN;
@@ -190,7 +204,7 @@ async function main() {
 		"--no-session",
 		"--tools", "bash,read",
 		"--thinking", thinking,
-		"--system-prompt", EGO_WORKER_SYSTEM_PROMPT,
+		"--system-prompt", buildEgoWorkerSystemPrompt(),
 		"--model", opts.model,
 		"--mode", "json",
 		"--print", prompt,
