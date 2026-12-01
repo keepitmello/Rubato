@@ -37,31 +37,40 @@ import { validateBuildReceipt } from "./payload-manifest.mjs";
 import { applyFeatureToggles, readDisabledFeatures } from "./feature-toggles.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
+let validatedAssetsPromise = null;
 export async function validateRubatoBundleAssets() {
-  const receipt = JSON.parse(await readFile(join(here, "rubato-build.json"), "utf8"));
-  const lockSha256 = createHash("sha256").update(await readFile(new URL("../../package-lock.json", import.meta.url))).digest("hex");
-  const payloads = validateBuildReceipt(receipt, { stockVersion: PI_VERSION, lockSha256 });
-  for (const entry of payloads) {
-    const path = entry.path;
-    const resolved = await realpath(join(here, path));
-    const rel = relative(await realpath(here), resolved);
-    if (rel === ".." || rel.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) || isAbsolute(rel)) throw new Error(`Rubato asset escaped bundle root: ${path}`);
-    const actual = createHash("sha256").update(await readFile(resolved)).digest("hex");
-    if (actual !== entry.sha256) throw new Error(`Required Rubato bundle hash mismatch: ${path}`);
+  if (!validatedAssetsPromise) {
+    validatedAssetsPromise = (async () => {
+      const receipt = JSON.parse(await readFile(join(here, "rubato-build.json"), "utf8"));
+      const lockSha256 = createHash("sha256").update(await readFile(new URL("../../package-lock.json", import.meta.url))).digest("hex");
+      const payloads = validateBuildReceipt(receipt, { stockVersion: PI_VERSION, lockSha256 });
+      for (const entry of payloads) {
+        const path = entry.path;
+        const resolved = await realpath(join(here, path));
+        const rel = relative(await realpath(here), resolved);
+        if (rel === ".." || rel.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) || isAbsolute(rel)) throw new Error(`Rubato asset escaped bundle root: ${path}`);
+        const actual = createHash("sha256").update(await readFile(resolved)).digest("hex");
+        if (actual !== entry.sha256) throw new Error(`Required Rubato bundle hash mismatch: ${path}`);
+      }
+    })().catch((error) => {
+      validatedAssetsPromise = null;
+      throw error;
+    });
   }
+  return validatedAssetsPromise;
 }
 
 /** Explicit stock ExtensionFactory assembly; no session/agent-loop replacement.
  * Current selected features only. The stage receipt continues to deny full parity.
  */
-export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager, modelRuntime, codemodeOptions, mcpOptions = {}, terminalOptions = {}, providerOptions = {}, env = process.env, hosted = false, sessionLink } = {}) {
+export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager, modelRuntime, codemodeOptions, mcpOptions = {}, terminalOptions = {}, providerOptions = {}, env = process.env, hosted = false, externalBridge = false, sessionLink } = {}) {
   if (!cwd || !agentDir) throw new Error("Rubato candidate requires explicit cwd and agentDir");
   if (!modelRuntime || typeof modelRuntime.streamSimple !== "function") throw new Error("Rubato candidate requires the parent's canonical stock ModelRuntime");
   const settings = settingsManager ?? SettingsManager.create(cwd, agentDir);
   const servers = createMcpProducerRegistry({ registrationCwd: cwd });
   const toolSearch = new ToolSearchService();
-  const serviceTier = createServiceTierFeature({ agentDir, settingsManagerFactory: () => settings });
-  const providerExecution = createProviderExecution({ cursorProviderFactory: providerOptions.routeFactories?.cursor });
+  const serviceTier = externalBridge ? null : createServiceTierFeature({ agentDir, settingsManagerFactory: () => settings });
+  const providerExecution = externalBridge ? null : createProviderExecution({ cursorProviderFactory: providerOptions.routeFactories?.cursor });
   // Pi tears a session down one extension at a time in this list's order. This signal's extension
   // goes first so the components stop waking the session before anything else starts closing it.
   const sessionClosing = createSessionClosing();
@@ -71,6 +80,43 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
     resolveCwd: () => cwd,
     runnerFactories: createStockTaskRunnerFactories({ agentDir, modelRuntime, createTaskRunnerFactories }),
   }) }), { sourcePath: join(here, "extensions/rubato.js"), registrationCwd: cwd });
+  if (externalBridge) {
+    // External MCP bridges (e.g. official AGY) own their own model loop, compaction, titles,
+    // and TUI. Keep every tool, guard, policy, and subagent runner while skipping Pi-only UI
+    // and session-record extensions that the bridge hides anyway.
+    const bridgeFactories = [
+      { name: "rubato-session-closing", factory: sessionClosing.extension },
+      { name: "rubato-loop-guard", factory: loopGuardExtension },
+      { name: "rubato-hooks", factory: createHooksExtension({
+        agentDir,
+        isTrusted: async (handler) => handler.source?.sourcePath === join(agentDir, "hooks.json"),
+      }) },
+      { name: "rubato-permission", factory: createPermissionExtension() },
+      { name: "providers", factory: createProvidersExtension({ ...providerOptions,
+        agentDir,
+        modelRuntime,
+        env: { ...env, ...providerOptions.env, RUBATO_PI_CODING_AGENT_DIR: agentDir } }) },
+      { name: "rubato-multi-account", factory: createGptAccountExtension({
+        agentDir,
+        env: { ...env, ...providerOptions.env, RUBATO_PI_CODING_AGENT_DIR: agentDir },
+      }) },
+      { name: "rubato-gpt-apply-patch", factory: registerApplyPatchExtension },
+      { name: "rubato-todo", factory: createTodoExtension() },
+      { name: "rubato-goal", factory: createGoalExtension({ agentDir, env }) },
+      ...createSessionLinkFactories({ sessionLink, companion: false }),
+      ...createAdapterHookFactories().filter((item) => item.name !== "rubato-measurement"),
+      { name: "rubato-bash-timeout", factory: createBashTimeoutExtension() },
+      { name: "terminal", factory: (pi) => terminal(pi, { ...terminalOptions, createSettingsManager: () => settings }) },
+      { name: "media-tools", factory: (pi) => mediaTools(pi, { createSettingsManager: () => settings }) },
+      { name: "codemode", factory: (pi) => codemode(pi, codemodeOptions) },
+      { name: "tool-search", factory: createToolSearchExtension(toolSearch) },
+      { name: "rubato-components", factory: withRemovedToolHints(componentFactory) },
+      { name: "mcp", factory: createMcpExtension({ ...mcpOptions, agentDir, servers, toolSearchService: toolSearch }) },
+    ];
+    const toggles = applyFeatureToggles(bridgeFactories, readDisabledFeatures({ agentDir, env }));
+    return { extensionFactories: toggles.extensionFactories, disabledFeatures: toggles.disabled, unknownDisabledFeatures: toggles.unknown,
+      servers, toolSearch, serviceTier, settingsManager: settings, sessionClosing };
+  }
   const extensionFactories = [
     { name: "rubato-session-closing", factory: sessionClosing.extension },
     { name: "rubato-assets", factory: async () => validateRubatoBundleAssets() },

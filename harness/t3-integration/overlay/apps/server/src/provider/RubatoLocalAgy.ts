@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the agy home is prepared with plain file calls before the CLI starts.
+import { accessSync, constants as fsConstants } from "node:fs";
 import { access, copyFile, lstat, mkdir, readlink, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 
@@ -19,6 +20,25 @@ function plainValue(environment: InstanceEnvironment, name: string): string | un
   return typeof value === "string" ? value.trim() || undefined : undefined;
 }
 
+/** Prefer a plain Node executable over Electron (ELECTRON_RUN_AS_NODE) to save ~70MB RSS per thread. */
+export function resolveApprovalBridgeNode(
+  pathValue: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  if (!pathValue) return undefined;
+  const binary = platform === "win32" ? "node.exe" : "node";
+  const delimiter = platform === "win32" ? ";" : ":";
+  for (const dir of pathValue.split(delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, binary);
+    try {
+      accessSync(candidate, platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK);
+      return candidate;
+    } catch { /* try next PATH entry */ }
+  }
+  return undefined;
+}
+
 export function localAgyApprovalSpawn<T extends {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -27,8 +47,18 @@ export function localAgyApprovalSpawn<T extends {
   const bridge = plainValue(environment, LOCAL_AGY_APPROVAL_BRIDGE);
   if (!bridge || !path.isAbsolute(bridge)) return spawn;
   // The bridge also lands the GUI's rewinds and forks on agy's own store (RubatoAgyNative.ts).
-  return { ...spawn, command: process.execPath, args: [bridge, spawn.command, ...spawn.args],
-    env: { ...spawn.env, ELECTRON_RUN_AS_NODE: "1", [AGY_NATIVE_DIR_ENV]: agyNativeDir() } };
+  const pathValue = spawn.env?.PATH ?? spawn.env?.Path ?? process.env.PATH ?? process.env.Path;
+  const plainNode = process.versions.electron ? resolveApprovalBridgeNode(pathValue) : undefined;
+  return {
+    ...spawn,
+    command: plainNode ?? process.execPath,
+    args: [bridge, spawn.command, ...spawn.args],
+    env: {
+      ...spawn.env,
+      ...(plainNode ? {} : { ELECTRON_RUN_AS_NODE: "1" }),
+      [AGY_NATIVE_DIR_ENV]: agyNativeDir(),
+    },
+  };
 }
 
 export function localAgyAgent(environment: InstanceEnvironment) {
