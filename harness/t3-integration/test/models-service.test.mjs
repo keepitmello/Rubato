@@ -84,3 +84,17 @@ test("settings pages avoid missing imports and continuous scroll-lag triggers", 
   assert.match(layoutEdits, /scrollbar-gutter-both flex-1 overflow-y-auto/);
   assert.match(layoutEdits, /useMemo\([\s\S]*?targetId, highlightTarget, onTargetHandled/);
 });
+
+test("macOS permission checks use non-prompting Automation API and resolved CuaDriver binary", () => {
+  const desktopPerm = readFileSync(
+    join(TEST_DIR, "../overlay/apps/desktop/src/permissions/RubatoPermissions.ts"),
+    "utf8",
+  );
+  const onboardingSvc = readFileSync(join(TEST_DIR, "../src/onboarding/service.mjs"), "utf8");
+
+  assert.match(desktopPerm, /AEDeterminePermissionToAutomateTarget/);
+  assert.match(desktopPerm, /checkAutomationSilent/);
+  assert.match(desktopPerm, /cuaJson</);
+  assert.match(onboardingSvc, /resolveCuaDriverBin/);
+  assert.match(onboardingSvc, /\/Applications\/CuaDriver\.app\/Contents\/MacOS\/cua-driver/);
+});
