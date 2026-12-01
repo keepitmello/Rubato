@@ -272,3 +272,16 @@ test("stock AgentSession registers, activates, calls, shuts down, and restarts p
   await session.extensionRunner.emit({ type: "session_shutdown", reason: "exit" });
   assert.equal((await markerLines(input.markerPath)).filter((line) => line === "exit").length, 2);
 });
+
+test("an MCP server started with the packaged app's own Electron binary runs as Node", async () => {
+  const { mcpSpawnEnv } = await import("./service.mjs");
+  const electron = { execPath: "/Applications/Rubato.app/Contents/MacOS/Rubato", versions: { electron: "44.10.1" } };
+  const own = mcpSpawnEnv({ command: electron.execPath, env: { RUBATO_AST_GREP_PROJECT_CWD: "/w" } }, electron);
+  assert.equal(own.ELECTRON_RUN_AS_NODE, "1");
+  assert.equal(own.RUBATO_AST_GREP_PROJECT_CWD, "/w");
+  assert.equal(mcpSpawnEnv({ command: electron.execPath }, electron).ELECTRON_RUN_AS_NODE, "1");
+  // Other commands, and plain Node, keep the SDK default (undefined env) or their own env untouched.
+  assert.equal(mcpSpawnEnv({ command: "npx" }, electron), undefined);
+  assert.equal(mcpSpawnEnv({ command: "/usr/bin/node", env: { A: "1" } }, electron).ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(mcpSpawnEnv({ command: "/usr/bin/node" }, { execPath: "/usr/bin/node", versions: {} }), undefined);
+});

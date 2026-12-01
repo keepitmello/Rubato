@@ -53,6 +53,22 @@ function sandbox(t) {
   return { home, bin, env, launchctl: path.join(bin, 'launchctl'), launchctlCalls: () => read(launchctlLog), systemNodeCalls: () => read(nodeLog) };
 }
 
+/**
+ * Stands in for the running app's hold on its Electron profile. The engine only ever runs under
+ * the app, so a child that starts the app binary without ELECTRON_RUN_AS_NODE loses Electron's
+ * single-instance lock and quits at once. In a bare sandbox HOME nothing holds that lock: such a
+ * child boots a whole second Rubato there, which starts a second engine on the same ~/.rubato-pi
+ * and kills the first one ("Unable to update lock within the stale threshold"). A profile path
+ * that is a file makes the lock fail the same way, before the app touches anything.
+ * Known child of that kind until 0.1.7: the _ast_grep MCP server (command process.execPath), whose
+ * env lost ELECTRON_RUN_AS_NODE to the MCP SDK default (now mcpSpawnEnv in pi-runtime mcp/service.mjs).
+ */
+function occupyAppProfile(box) {
+  const appData = process.platform === 'darwin' ? path.join(box.home, 'Library', 'Application Support') : path.join(box.home, '.config');
+  mkdirSync(appData, { recursive: true });
+  writeFileSync(path.join(appData, 't3code-v2'), 'held by the running app (acceptance stand-in)\n');
+}
+
 // ---------------------------------------------------------------- the bundle
 
 const STAGER = path.join(integration, 'packaging', 'stage-rubato-bundle.mjs');
@@ -159,11 +175,11 @@ function descendants(pid) {
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 
 /** Starts `cli.mjs` the way the packaged app does: Electron's own Node, from the bundle. */
-function startPackagedEngine(t, box, dir, extraArgs = []) {
+function startPackagedEngine(t, box, dir, extraArgs = [], extraEnv = {}) {
   const cli = path.join(dir, 'harness/pi-server/src/cli.mjs');
   const child = spawn(ELECTRON, [cli, '--supervised', ...extraArgs], {
     cwd: box.home, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...box.env, ELECTRON_RUN_AS_NODE: '1', RUBATO_BUNDLE_DIR: dir, RUBATO_ENGINE_OWNER: 'app' },
+    env: { ...box.env, ELECTRON_RUN_AS_NODE: '1', RUBATO_BUNDLE_DIR: dir, RUBATO_ENGINE_OWNER: 'app', ...extraEnv },
   });
   let output = '';
   child.stdout.on('data', (chunk) => { output += chunk; });
@@ -238,9 +254,28 @@ test('the shipped bundle carries no .git, no links out and no build-machine path
 test('the engine boots from the shipped bundle alone', { skip: !posix && 'POSIX', timeout: 300_000 }, async (t) => {
   const { dir, engineStub } = await shippedBundle();
   const box = sandbox(t);
-  const engine = startPackagedEngine(t, box, dir);
+  // What the desktop app does before it starts its engine (RubatoEngineLifecycle.ts): sync the
+  // bundled prompts/skills into HOME and pass the packaged env, so the Pi engine is the bundle's
+  // engine/pi and not the sandbox HOME's.
+  const { resolveRuntimePaths, packagedRuntimeEnv, syncBundledAssets } = await import(pathToFileURL(path.join(dir, 'harness/rubato-pi/src/runtime-paths.mjs')).href);
+  const appPaths = resolveRuntimePaths({ env: { ...box.env, RUBATO_BUNDLE_DIR: dir } });
+  await syncBundledAssets(appPaths);
+  const appEnv = packagedRuntimeEnv(appPaths);
+  occupyAppProfile(box);
+  const engine = startPackagedEngine(t, box, dir, [], appEnv);
   const descriptor = await engine.ready;
   assert.ok(descriptor, `engine did not come up from the shipped bundle${engineStub ? ' (stand-in Pi engine; set RUBATO_ACCEPT_ENGINE_DIR for a built one)' : ''}\n${engine.output().slice(-3000)}`);
+  if (!engineStub) {
+    // pi-server can come up while the Pi engine it loads per folder cannot: v0.1.5/0.1.6 shipped
+    // yaml without dist/doc, the descriptor still appeared, and every model list failed with
+    // "Cannot find module '../doc/directives.js'". The catalogue is the first call that loads it.
+    const { SessionClient } = await import(pathToFileURL(path.join(dir, 'harness/pi-server/src/client.mjs')).href);
+    const client = await new SessionClient({ socketPath: descriptor.socketPath, serverId: descriptor.serverId, timeoutMs: 120_000 }).connect();
+    try {
+      const catalogue = await client.catalogue(box.home).catch((error) => assert.fail(`catalogue failed from the shipped bundle: ${error.message}\n${engine.output().slice(-3000)}`));
+      assert.ok(Array.isArray(catalogue?.models), `catalogue has a model list: ${JSON.stringify(catalogue).slice(0, 500)}`);
+    } finally { await client.close(); }
+  }
   engine.child.kill('SIGTERM');
   assert.equal((await engine.exited).code, 0);
 });

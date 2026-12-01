@@ -222,6 +222,13 @@ jobs:
             --version "${{ steps.meta.outputs.version }}" \
             --artifacts-dir "${OUT_DIR}"
 
+          # The packaged engine must serve a model catalogue (v0.1.5/0.1.6 started but could not:
+          # a stripped yaml/dist/doc failed every catalogue). Runs in a temporary HOME.
+          RUBATO_ACCEPT_BUNDLE_DIR="${OUT_DIR}/mac-arm64/Rubato.app/Contents/Resources/rubato" \
+          RUBATO_ACCEPT_ELECTRON="${OUT_DIR}/mac-arm64/Rubato.app/Contents/MacOS/Rubato" \
+            node --test --test-name-pattern="engine boots from the shipped bundle" \
+            harness/t3-integration/test/release-acceptance-runtime.test.mjs
+
       - name: Upload macOS release artifacts
         uses: actions/upload-artifact@v4
         with:
