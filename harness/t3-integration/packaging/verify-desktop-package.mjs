@@ -4,11 +4,13 @@
 // app-update.yml feed, zero "T3 Code" branding leaks, and zero wrong-platform binaries.
 
 import { execFileSync } from "node:child_process";
-import { access, open, readdir, readFile } from "node:fs/promises";
+import { access, mkdtemp, open, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { RUBATO_APP_ID, RUBATO_PRODUCT_NAME, RUBATO_PUBLISH_CONFIG } from "./electron-builder.rubato.mjs";
 import { parseTarget, readEngineReceiptProtectedPaths, shouldStripPath } from "./stage-rubato-bundle.mjs";
+import { validateCandidateStage } from "../../pi-runtime/features/rubato-components/validate-stage.mjs";
 
 const REQUIRED_BUNDLE_FIELDS = ["version", "commit", "t3Commit", "platform", "arch", "builtAt"];
 const REQUIRED_RUBATO_DIRS = [
@@ -345,6 +347,68 @@ export async function verifyDesktopPackage({
     );
   } else {
     checks.push(`Resources/rubato clean (${bundledFiles.length} files, zero forbidden/wrong-platform files)`);
+  }
+
+  // On macOS, non-ASCII filenames in Resources/rubato break HFS+ DMG codesign (NFC vs NFD normalization)
+  if (parsed.platform === "darwin") {
+    const nonAscii = bundledFiles.filter((rel) => /[^\x00-\x7F]/.test(rel));
+    if (nonAscii.length > 0) {
+      errors.push(
+        `Found ${nonAscii.length} non-ASCII path(s) in macOS Resources/rubato (breaks HFS+ DMG codesign): ${nonAscii.slice(0, 5).join(", ")}`,
+      );
+    } else {
+      checks.push("Resources/rubato has zero non-ASCII filenames (DMG NFC/NFD safe)");
+    }
+  }
+
+  // Run validateCandidateStage() on engine/pi (catches post-codesign hash mismatches or missing receipt files)
+  const stageReceiptPath = path.join(rubatoDir, "engine", "pi", "rubato-pi-stage.json");
+  if (await exists(stageReceiptPath)) {
+    try {
+      const stageReceipt = JSON.parse(await readFile(stageReceiptPath, "utf8"));
+      if (stageReceipt?.state === "ready" && Array.isArray(stageReceipt.files) && Array.isArray(stageReceipt.binShims)) {
+        await validateCandidateStage(path.join(rubatoDir, "engine", "pi"), stageReceipt);
+        checks.push("engine/pi validateCandidateStage passed (post-sign compatible)");
+      }
+    } catch (err) {
+      errors.push(`engine/pi validateCandidateStage failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // On macOS host, verify Developer ID codesign integrity on the app (and inside .dmg when artifactsDir is provided)
+  if (parsed.platform === "darwin" && process.platform === "darwin") {
+    let isDevIdSigned = false;
+    try {
+      const info = execFileSync("codesign", ["-dvv", resolvedApp], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      isDevIdSigned = /Developer ID Application/.test(info);
+    } catch (err) {
+      const stderr = String(err?.stderr || "");
+      isDevIdSigned = /Developer ID Application/.test(stderr);
+    }
+    if (isDevIdSigned) {
+      try {
+        execFileSync("codesign", ["--verify", "--deep", "--strict", resolvedApp], { stdio: ["ignore", "pipe", "pipe"] });
+        checks.push("macOS Rubato.app codesign --verify --deep --strict passed");
+      } catch (err) {
+        errors.push(`macOS Rubato.app codesign verification failed: ${String(err?.stderr || err?.message || err).trim()}`);
+      }
+      if (artifactsDir && (await exists(path.resolve(artifactsDir)))) {
+        const dmgName = (await readdir(path.resolve(artifactsDir))).find((f) => /\.dmg$/i.test(f));
+        if (dmgName) {
+          const mnt = await mkdtemp(path.join(tmpdir(), "rubato-verify-dmg-"));
+          try {
+            execFileSync("hdiutil", ["attach", path.join(path.resolve(artifactsDir), dmgName), "-nobrowse", "-readonly", "-mountpoint", mnt], { stdio: "ignore" });
+            execFileSync("codesign", ["--verify", "--deep", "--strict", path.join(mnt, `${RUBATO_PRODUCT_NAME}.app`)], { stdio: ["ignore", "pipe", "pipe"] });
+            checks.push(`macOS DMG ${dmgName} codesign --verify --deep --strict passed`);
+          } catch (err) {
+            errors.push(`macOS DMG ${dmgName} codesign verification failed: ${String(err?.stderr || err?.message || err).trim()}`);
+          } finally {
+            try { execFileSync("hdiutil", ["detach", mnt], { stdio: "ignore" }); } catch {}
+            await rm(mnt, { recursive: true, force: true }).catch(() => {});
+          }
+        }
+      }
+    }
   }
 
   // Optional artifacts directory verification

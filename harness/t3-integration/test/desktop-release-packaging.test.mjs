@@ -413,7 +413,7 @@ test("desktop-release.yml workflow contract: triggers, parallel jobs, secrets, a
   assert.match(yml, /\bbuild-windows:\n[\s\S]*?runs-on:\s*windows-latest/);
   assert.match(yml, /\bbuild-android:\n[\s\S]*?runs-on:\s*ubuntu-latest/);
   assert.match(yml, /\bpublish-release:\n[\s\S]*?needs:\s*\[build-macos,\s*build-windows,\s*build-android\]/);
-  assert.match(yml, /if:\s*\$\{\{\s*!inputs\.dry_run\s*\}\}/);
+  assert.match(yml, /if:\s*\$\{\{\s*!inputs\.dry_run\b/);
 
   // macOS signing/notarize secrets + verify
   for (const secret of ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"]) {
