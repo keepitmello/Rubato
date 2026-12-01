@@ -2,17 +2,29 @@
 // (Thinking effort, Browser agent worker, Rubato Guide, Titles & summaries, Memory Dream, plus
 // quick links to Companions, Default thread model, and Voice transcription).
 import { useAtomValue } from "@effect/atom-react";
+import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
+import { createModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import {
+  applyProviderInstanceSettings,
+  deriveProviderInstanceEntries,
+  resolveDefaultProviderModelSelection,
+  sortProviderInstanceEntries,
+} from "../../providerInstances";
+import { useEnvironments } from "../../state/environments";
 import {
   rubatoBrowserAgentSettings,
+  type BrowserAgentSettingsPatch,
   type BrowserAgentSettingsStatus,
   type BrowserAgentThinking,
   type BrowserAgentTier,
 } from "../../state/rubatoBrowserAgentSettings";
 import {
   rubatoComputerUseSettings,
+  type ComputerUseSettingsPatch,
   type ComputerUseSettingsStatus,
   type ComputerUseThinking,
   type ComputerUseTier,
@@ -20,7 +32,9 @@ import {
 import { rubatoGuideSettings, type RubatoGuideModelStatus } from "../../state/rubatoGuideSettings";
 import { rubatoMemory, type DreamModel } from "../../state/rubatoMemory";
 import { primaryServerProvidersAtom } from "../../state/server";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
+import { TraitsPicker } from "../chat/TraitsPicker";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
@@ -30,8 +44,20 @@ import { DEFAULT_CHOICES, EFFORT_LABEL, offeredLevels } from "./RubatoEffortSett
 import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { RubatoTitleModelsSection } from "./RubatoTitleModels";
 import { RubatoWorkerModelCompare } from "./RubatoWorkerModelCompare";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { useSettingsScope } from "./SettingsScopeContext";
+import {
+  SETTINGS_PICKER_TRIGGER_CLASSNAME,
+  SettingResetButton,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useScopedSettingSource,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 
 const AUTO_MODEL = "__auto__";
 
@@ -77,10 +103,43 @@ export function RubatoModelsPage() {
   const navigate = useNavigate();
   const environmentId = useReadyEnvironmentId();
   const effort = useEffortSettings(environmentId);
+  const { scope, target, targets, connectedEnvironments } = useSettingsScope();
   const scopedSettings = useScopedSettings();
   const updateScopedSettings = useUpdateScopedSettings();
-  const defaultModelSlug = scopedSettings.defaultModelSelection?.model ?? "";
-  const providers = useAtomValue(primaryServerProvidersAtom);
+  const { environments } = useEnvironments();
+  const primaryProviders = useAtomValue(primaryServerProvidersAtom);
+  const representative = target
+    ? environments.find((environment) => environment.environmentId === target.environmentId)
+    : undefined;
+  const providers = representative?.serverConfig?.providers ?? primaryProviders;
+  const defaultSelection = resolveDefaultProviderModelSelection(
+    providers,
+    scopedSettings.defaultModelSelection,
+  );
+  const providerEntries = useMemo(
+    () =>
+      sortProviderInstanceEntries(
+        applyProviderInstanceSettings(deriveProviderInstanceEntries(providers), scopedSettings),
+      ),
+    [providers, scopedSettings],
+  );
+  const defaultModelOptionsByInstance = useMemo(
+    () =>
+      getCustomModelOptionsByInstance(
+        scopedSettings,
+        providers,
+        defaultSelection?.instanceId,
+        defaultSelection?.model,
+      ),
+    [scopedSettings, providers, defaultSelection?.instanceId, defaultSelection?.model],
+  );
+  const activeDefaultEntry = providerEntries.find(
+    (entry) => entry.instanceId === defaultSelection?.instanceId,
+  );
+  const mixedModel = useScopedSettingsMixed(["defaultModelSelection"]);
+  const modelSource = useScopedSettingSource(["defaultModelSelection"]);
+  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+  const unavailable = connectedEnvironments.length === 0;
   const catalogue = useMemo(
     () => providers.find((provider) => provider.driver === "rubato-pi")?.models ?? [],
     [providers],
@@ -113,13 +172,22 @@ export function RubatoModelsPage() {
 
   const modelOptions = useMemo(() => {
     const items = catalogue.map((model) => ({ slug: model.slug, name: model.name }));
-    for (const extra of [defaultModelSlug, browserStatus?.egoModel, guideStatus?.model]) {
+    const extras = [
+      browserStatus?.egoModel,
+      ...Object.values(browserStatus?.egoModels ?? {}),
+      ...Object.values(browserStatus?.resolvedAutoModels ?? {}),
+      ...Object.values(computerUseStatus?.models ?? {}),
+      ...Object.values(computerUseStatus?.resolvedAutoModels ?? {}),
+      guideStatus?.model,
+      guideStatus?.defaultModel,
+    ];
+    for (const extra of extras) {
       if (extra && !items.some((item) => item.slug === extra)) {
         items.unshift({ slug: extra, name: extra });
       }
     }
     return items;
-  }, [catalogue, defaultModelSlug, browserStatus?.egoModel, guideStatus?.model]);
+  }, [catalogue, browserStatus, computerUseStatus, guideStatus]);
 
   const nameOf = (slug: string) => modelOptions.find((item) => item.slug === slug)?.name ?? slug;
 
@@ -130,12 +198,23 @@ export function RubatoModelsPage() {
     return offeredLevels(model.capabilities);
   };
 
-  const updateBrowser = async (patch: { egoModel?: string | null; egoThinking?: BrowserAgentThinking }) => {
+  const updateBrowser = async (patch: BrowserAgentSettingsPatch) => {
     setSaving(true);
     try {
       setBrowserStatus(await rubatoBrowserAgentSettings.update(environmentId, patch));
     } catch (error) {
       reportError("Failed to save browser worker model", error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateComputerUse = async (patch: ComputerUseSettingsPatch) => {
+    setSaving(true);
+    try {
+      setComputerUseStatus(await rubatoComputerUseSettings.update(environmentId, patch));
+    } catch (error) {
+      reportError("Failed to save computer use worker model", error);
     } finally {
       setSaving(false);
     }
@@ -167,8 +246,42 @@ export function RubatoModelsPage() {
     }
   };
 
-  const defaultModelConnected = Boolean(defaultModelSlug && catalogue.some((m) => m.slug === defaultModelSlug));
-  const selectedDefaultModel = defaultModelConnected ? defaultModelSlug : (catalogue[0]?.slug ?? defaultModelSlug);
+  const modelDisabledReason = (instanceId: ProviderInstanceId, model: string): string | null => {
+    const sourceEntry = providerEntries.find((entry) => entry.instanceId === instanceId);
+    for (const candidate of targets) {
+      const environment = environments.find(
+        (entry) => entry.environmentId === candidate.environmentId,
+      );
+      const config = environment?.serverConfig;
+      if (!config) continue;
+      const entry = applyProviderInstanceSettings(
+        deriveProviderInstanceEntries(config.providers),
+        candidate.settings,
+      ).find((option) => option.instanceId === instanceId);
+      const options = getCustomModelOptionsByInstance(
+        { ...scopedSettings, ...candidate.settings },
+        config.providers,
+      ).get(instanceId);
+      if (
+        !entry?.enabled ||
+        !entry.isAvailable ||
+        entry.driverKind !== sourceEntry?.driverKind ||
+        !options?.some((option) => option.slug === model && !option.isUnavailable)
+      ) {
+        return `This model is unavailable on ${environment?.label ?? "a selected environment"}. Select that environment to choose its model separately.`;
+      }
+    }
+    return null;
+  };
+
+  const setDefaultModel = (value: ModelSelection | null) => {
+    const reason = value ? modelDisabledReason(value.instanceId, value.model) : null;
+    if (reason) {
+      toastManager.add({ type: "error", title: "Default model not saved", description: reason });
+      return;
+    }
+    updateScopedSettings({ defaultModelSelection: value });
+  };
 
   return (
     <SettingsPageContainer>
@@ -178,43 +291,76 @@ export function RubatoModelsPage() {
         description="Model used when starting a new thread. Automatically follows your connected providers."
       >
         <SettingsRow
+          serverScoped
+          settingKeys={["defaultModelSelection"]}
+          mixed={mixedModel}
           title="Default thread model"
           description={
-            !defaultModelConnected && defaultModelSlug && catalogue.length > 0
-              ? `Current setting (${defaultModelSlug}) is not in your connected providers. Pick a connected model.`
-              : "Choose your primary model from connected providers."
+            isProjectScope
+              ? "Model for new threads in this project."
+              : "Choose your primary model and reasoning effort from connected providers."
+          }
+          status={
+            unavailable || mixedModel || modelSource === "project"
+              ? undefined
+              : scopedSettings.defaultModelSelection === null
+                ? "Automatic"
+                : undefined
+          }
+          resetAction={
+            scopedSettings.defaultModelSelection !== null ? (
+              <SettingResetButton label="default model" onClick={() => setDefaultModel(null)} />
+            ) : null
           }
           control={
-            catalogue.length > 0 ? (
-              <Select
-                value={selectedDefaultModel}
-                onValueChange={(next) => {
-                  if (typeof next === "string" && next) {
-                    updateScopedSettings({
-                      defaultModelSelection: { instanceId: "rubato", model: next },
-                    });
+            defaultSelection && activeDefaultEntry ? (
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                <ProviderModelPicker
+                  activeInstanceId={defaultSelection.instanceId}
+                  model={defaultSelection.model}
+                  lockedProvider={null}
+                  instanceEntries={providerEntries}
+                  modelOptionsByInstance={defaultModelOptionsByInstance}
+                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                  {...(mixedModel ? { triggerLabel: "Mixed" } : {})}
+                  getModelDisabledReason={modelDisabledReason}
+                  onOpenProviderSetup={(instanceId) => {
+                    if (representative) {
+                      void navigate({
+                        to: "/settings/providers",
+                        search: { environmentId: representative.environmentId, instanceId },
+                      });
+                    } else {
+                      void navigate({ to: "/settings/providers" });
+                    }
+                  }}
+                  onInstanceModelChange={(instanceId, model) =>
+                    setDefaultModel(createModelSelection(instanceId, model))
                   }
-                }}
-              >
-                <SelectTrigger size="sm" className="w-60">
-                  <SelectValue>
-                    <span className="flex items-center gap-2 truncate">
-                      <ModelIcon slug={selectedDefaultModel} />
-                      <span className="truncate">{nameOf(selectedDefaultModel)}</span>
-                    </span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {catalogue.map((item) => (
-                    <SelectItem key={item.slug} value={item.slug}>
-                      <span className="flex items-center gap-2">
-                        <ModelIcon slug={item.slug} />
-                        <span>{item.name}</span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+                />
+                {!mixedModel ? (
+                  <TraitsPicker
+                    provider={activeDefaultEntry.driverKind}
+                    models={activeDefaultEntry.models}
+                    model={defaultSelection.model}
+                    prompt=""
+                    onPromptChange={() => {}}
+                    modelOptions={defaultSelection.options ?? []}
+                    allowPromptInjectedEffort={false}
+                    planModeEnabled={scopedSettings.planModeEnabled}
+                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                    onModelOptionsChange={(options) =>
+                      setDefaultModel(
+                        createModelSelection(
+                          defaultSelection.instanceId,
+                          defaultSelection.model,
+                          options,
+                        ),
+                      )
+                    }
+                  />
+                ) : null}
+              </div>
             ) : (
               <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/providers" })}>
                 Connect provider
@@ -400,12 +546,19 @@ export function RubatoModelsPage() {
                               <span className="truncate">{nameOf(selected)}</span>
                             </span>
                           ) : (
-                            <span className="truncate">Auto</span>
+                            <span className="flex items-center gap-2 truncate">
+                              {autoSlug ? <ModelIcon slug={autoSlug} /> : null}
+                              <span className="truncate">
+                                {autoSlug ? `Auto · ${nameOf(autoSlug)}` : "Auto"}
+                              </span>
+                            </span>
                           )}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectPopup>
-                        <SelectItem value={AUTO_MODEL}>Auto</SelectItem>
+                        <SelectItem value={AUTO_MODEL}>
+                          {autoSlug ? `Auto (${nameOf(autoSlug)})` : "Auto"}
+                        </SelectItem>
                         {modelOptions.map((item) => (
                           <SelectItem key={item.slug} value={item.slug}>
                             <span className="flex items-center gap-2">
@@ -475,7 +628,9 @@ export function RubatoModelsPage() {
                 <SelectTrigger size="sm" className="w-60">
                   <SelectValue>
                     <span className="flex items-center gap-2 truncate">
-                      {guideStatus.model ? <ModelIcon slug={guideStatus.model} /> : null}
+                      {guideStatus.model || guideStatus.defaultModel ? (
+                        <ModelIcon slug={guideStatus.model ?? guideStatus.defaultModel} />
+                      ) : null}
                       <span className="truncate">
                         {guideStatus.model ? nameOf(guideStatus.model) : `Auto (${nameOf(guideStatus.defaultModel)})`}
                       </span>
