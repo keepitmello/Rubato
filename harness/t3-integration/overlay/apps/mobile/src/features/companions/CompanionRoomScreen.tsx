@@ -8,7 +8,7 @@ import { CommonActions, useIsFocused, useNavigation, useRoute, type RouteProp, t
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Alert, Keyboard, Platform, Pressable, ScrollView, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -243,7 +243,11 @@ function BubbleTail(props: { readonly mine: boolean; readonly color: string }) {
   );
 }
 
-function RoomRow(props: {
+const EMPTY_ID_SET: ReadonlySet<string> = new Set();
+const ROOM_LIST_CONTENT_STYLE = { paddingHorizontal: ROOM_SIDE } as const;
+const roomItemKey = (item: RoomItem) => item.id;
+
+const RoomRow = memo(function RoomRow(props: {
   readonly item: RoomItem;
   readonly companion: CompanionEntry | null;
   readonly title: string;
@@ -317,7 +321,7 @@ function RoomRow(props: {
       {item.part === 0 ? <RowTime at={item.at} /> : null}
     </Animated.View>
   );
-}
+});
 
 /** A message's time, just past the room's right edge: the drag to the left brings it in. */
 function RowTime(props: { readonly at: number }) {
@@ -806,10 +810,12 @@ function RoomBody(props: {
   const threadKey = scopedThreadKey(props.environmentId, props.threadId);
   const editedId = useEditedMessageId(threadKey);
   // While a sent message is edited, it and everything after it go when the edit is sent.
-  const dropped = useMemo(() => {
-    const at = editedId === null ? -1 : items.findIndex((item) => item.id === editedId);
-    return new Set(at < 0 ? [] : items.slice(at).map((item) => item.id));
+  const dropped = useMemo<ReadonlySet<string>>(() => {
+    if (editedId === null) return EMPTY_ID_SET;
+    const at = items.findIndex((item) => item.id === editedId);
+    return at < 0 ? EMPTY_ID_SET : new Set(items.slice(at).map((item) => item.id));
   }, [items, editedId]);
+  const listExtraData = useMemo(() => ({ dropped, busyProposal }), [dropped, busyProposal]);
   const theme = useUniwindTheme();
   const accent = theme["--color-primary"];
   const colors = useMemo<BubbleColors>(
@@ -854,6 +860,30 @@ function RoomBody(props: {
     [reveal],
   );
   const headerHeight = STATUS_TOP + HEADER_DEPTH + props.topInset;
+  const scrollIndicatorInsets = useMemo(
+    () => ({ top: composerHeight, bottom: headerHeight }),
+    [composerHeight, headerHeight],
+  );
+  const renderRoomItem = useCallback(
+    ({ item }: { readonly item: RoomItem }) => (
+      <RoomRow
+        item={item}
+        companion={props.companion}
+        title={title}
+        environmentId={props.environmentId}
+        body={body}
+        colors={colors}
+        media={media}
+        fresh={seen.current !== null && !seen.current.has(item.id)}
+        threadKey={threadKey}
+        dropped={dropped.has(item.id)}
+        reveal={reveal}
+        busyProposal={busyProposal}
+        onProposal={onProposal}
+      />
+    ),
+    [body, busyProposal, colors, dropped, media, onProposal, props.companion, props.environmentId, reveal, threadKey, title],
+  );
   return (
     <>
       <GestureDetector gesture={timeDrag}>
@@ -868,25 +898,9 @@ function RoomBody(props: {
             onScroll={onScroll}
             scrollEventThrottle={32}
             data={reversed}
-            extraData={[dropped, busyProposal]}
-            keyExtractor={(item) => item.id}
-            renderItem={({ item }) => (
-              <RoomRow
-                item={item}
-                companion={props.companion}
-                title={title}
-                environmentId={props.environmentId}
-                body={body}
-                colors={colors}
-                media={media}
-                fresh={seen.current !== null && !seen.current.has(item.id)}
-                threadKey={threadKey}
-                dropped={dropped.has(item.id)}
-                reveal={reveal}
-                busyProposal={busyProposal}
-                onProposal={onProposal}
-              />
-            )}
+            extraData={listExtraData}
+            keyExtractor={roomItemKey}
+            renderItem={renderRoomItem}
             ListHeaderComponent={
               <View style={{ paddingBottom: composerHeight + 8 }}>
                 {writing ? <CompanionTypingBubble work={liveWork} startedAt={turnStart} bubbleColor={colors.received} dotColor={theme["--color-foreground-muted"]} penColor={theme["--color-foreground"]} /> : null}
@@ -915,11 +929,11 @@ function RoomBody(props: {
                 )}
               </View>
             }
-            contentContainerStyle={{ paddingHorizontal: ROOM_SIDE }}
+            contentContainerStyle={ROOM_LIST_CONTENT_STYLE}
             contentInsetAdjustmentBehavior="never"
             automaticallyAdjustContentInsets={false}
             renderScrollComponent={renderRoomScrollView}
-            scrollIndicatorInsets={{ top: composerHeight, bottom: headerHeight }}
+            scrollIndicatorInsets={scrollIndicatorInsets}
             keyboardDismissMode="interactive"
             keyboardShouldPersistTaps="handled"
           />
