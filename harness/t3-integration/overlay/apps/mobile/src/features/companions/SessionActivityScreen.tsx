@@ -4,6 +4,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, Switch, View, Pressable } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   readMobileThreadCache,
   rubatoCacheIsCold,
@@ -13,6 +14,7 @@ import {
 } from "../rubato-cache/coldCacheGuard";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentThread } from "../../state/threads";
 import { startOpeningDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -277,13 +279,20 @@ function CompanionWork({ params }: { params: SessionActivityParams & { companion
 function AgentWork({ params }: { params: SessionActivityParams }) {
   const snapshot = useSessionActivity(params.environmentId, params.threadId);
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const newest = [...(snapshot?.agents ?? [])].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   const groups = [
     { title: l("지금 작업 중", "In progress"), agents: newest.filter(agentInProgress) },
     { title: l("최근 내역", "Recent"), agents: newest.filter((agent) => !agentInProgress(agent)) },
   ];
   return (
-    <ScrollView contentContainerClassName="px-4 pb-8 pt-2" contentInsetAdjustmentBehavior="automatic">
+    <ScrollView
+      nestedScrollEnabled
+      className="flex-1"
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerClassName="px-4 pt-2"
+      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
+    >
       <ContextSummary {...params} />
       {snapshot?.failed || !newest.length ? <Text className="py-3 text-foreground-muted">
         {snapshot?.failed ? l("세션 활동을 불러오지 못했어.", "Could not load session activity.")
@@ -316,8 +325,10 @@ function AgentWork({ params }: { params: SessionActivityParams }) {
 export function SessionActivityScreen(_props: StaticScreenProps<SessionActivityParams>) {
   const { params } = useRoute<RouteProp<Record<string, SessionActivityParams>>>();
   const navigation = useNavigation();
-  return <View collapsable={false} className="flex-1 bg-screen">
-    <SheetHeader title={l("세션 활동", "Session activity")} presentation="inline" onClose={() => navigation.goBack()} />
-    {params.companionId ? <CompanionWork params={{ ...params, companionId: params.companionId }} /> : <AgentWork params={params} />}
+  return <View collapsable={false} className="flex-1 bg-sheet">
+    <SheetHeader title={l("세션 활동", "Session activity")} onClose={() => navigation.goBack()} />
+    <ScreenContent>
+      {params.companionId ? <CompanionWork params={{ ...params, companionId: params.companionId }} /> : <AgentWork params={params} />}
+    </ScreenContent>
   </View>;
 }

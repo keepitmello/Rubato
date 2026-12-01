@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Pressable } from "react-native";
+import { Pressable, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -22,6 +22,7 @@ const COLD_TRACK_COLOR = "rgba(239, 68, 68, 0.35)";
 export function RubatoContextRingButton(props: {
   readonly environmentId: string;
   readonly threadId: string;
+  readonly cold?: boolean;
   readonly cache?: RubatoCacheSnapshot | null;
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
@@ -49,24 +50,25 @@ export function RubatoContextRingButton(props: {
     clampedPercent > 0 ? Math.max(3, clampedPercent) : 0;
   const dashOffset = CIRCUMFERENCE * (1 - displayPercent / 100);
 
-  const cold = rubatoCacheIsCold(props.cache, Date.now());
+  const cold = props.cold ?? rubatoCacheIsCold(props.cache, Date.now());
   const theme = useUniwindTheme();
   const ringColor = cold ? COLD_RING_COLOR : theme["--color-foreground"];
   const trackColor = cold ? COLD_TRACK_COLOR : theme["--color-border"];
 
   const button = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={
-        clampedPercent > 0
-          ? `${props.accessibilityLabel}, ${Math.round(clampedPercent)}%`
-          : props.accessibilityLabel
-      }
-      disabled={props.disabled}
-      onPress={props.onPress}
-      className="size-9 items-center justify-center active:opacity-60"
-    >
-      <Svg width={20} height={20} viewBox="0 0 24 24">
+    <View className="size-9 items-center justify-center">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          clampedPercent > 0
+            ? `${props.accessibilityLabel}, ${Math.round(clampedPercent)}%`
+            : props.accessibilityLabel
+        }
+        disabled={props.disabled}
+        onPress={props.onPress}
+        className="size-9 items-center justify-center active:opacity-60"
+      >
+        <Svg width={20} height={20} viewBox="0 0 24 24">
         <Circle
           cx={12}
           cy={12}
@@ -89,8 +91,9 @@ export function RubatoContextRingButton(props: {
             transform="rotate(-90 12 12)"
           />
         ) : null}
-      </Svg>
-    </Pressable>
+        </Svg>
+      </Pressable>
+    </View>
   );
 
   return button;
