@@ -323,6 +323,21 @@ export async function verifyDesktopPackage({
     checks.push(`engine/pi receipt integrity complete (${engineReceiptFiles.size} sealed files present)`);
   }
 
+  // Verify companion-dream dynamic import and call-agent openai/resources/evals survived staging
+  const dreamChildEnv = path.join(rubatoDir, "packages", "rubato-runtime", "src", "dream", "child-env.ts");
+  if (!(await exists(dreamChildEnv))) {
+    errors.push("Missing companion-dream helper: rubato/packages/rubato-runtime/src/dream/child-env.ts");
+  }
+  const callOpenaiDir = path.join(rubatoDir, "harness", "companion", "call-agent", "node_modules", "openai");
+  if (await exists(callOpenaiDir)) {
+    const evalsEntry = path.join(callOpenaiDir, "resources", "evals", "evals.mjs");
+    if (!(await exists(evalsEntry))) {
+      errors.push("call-agent openai/resources/evals/evals.mjs was stripped (breaks voice calls)");
+    } else {
+      checks.push("call-agent openai/resources/evals intact");
+    }
+  }
+
   // Verify top-level rubato/node_modules survived electron-builder extraResources copy
   if (await exists(path.join(rubatoDir, "harness", "pi-runtime", "features", "session-title", "session-title.mjs"))) {
     const jsoncPkg = path.join(rubatoDir, "node_modules", "jsonc-parser", "package.json");
