@@ -257,10 +257,19 @@ export async function installLeadMcp(
     : {};
   const previous = servers[MCP_SERVER_NAME];
   const disabled = Boolean(previous && typeof previous === 'object' && previous.disabled === true);
+  const baseName = path.basename(nodePath).toLowerCase();
+  const isElectronBinary = baseName !== 'node' && baseName !== 'node.exe';
+  const previousEnv = previous && typeof previous === 'object' && previous.env && typeof previous.env === 'object' && !Array.isArray(previous.env)
+    ? { ...previous.env }
+    : undefined;
+  const env = isElectronBinary
+    ? { ...(previousEnv ?? {}), ELECTRON_RUN_AS_NODE: '1' }
+    : previousEnv;
   servers[MCP_SERVER_NAME] = {
     ...(previous && typeof previous === 'object' ? previous : {}),
     command: nodePath,
     args: [path.resolve(serverPath)],
+    ...(env ? { env } : {}),
     disabled,
   };
   const nextRaw = `${JSON.stringify({ ...config, mcpServers: servers }, null, 2)}\n`;
