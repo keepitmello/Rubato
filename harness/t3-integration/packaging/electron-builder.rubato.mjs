@@ -203,6 +203,7 @@ export function createRubatoBuilderConfig({
     config.dmg = {
       title: "Rubato ${version}",
       icon: macIcon,
+      format: "ULFO",
       contents: [
         { x: 166, y: 214, type: "file" },
         { x: 474, y: 214, type: "link", path: "/Applications" },
