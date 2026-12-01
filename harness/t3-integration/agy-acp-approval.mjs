@@ -16,6 +16,29 @@ import { validExternalOrigin } from '../pi-server/src/external-follow.mjs';
 const AGY_FAST_NAME = 'agy_fast';
 const AGY_FAST_TOOLS = 'batch_search,quick_outline,read_slices';
 const SESSION_OPEN_METHODS = new Set(['session/new', 'session/load', 'session/resume', 'session/fork']);
+const RUBATO_LEAD_AGENT = 'rubato-lead';
+const RUBATO_TOOLS_NAME = 'rubato-tools';
+
+function argValue(args, flag) {
+  const eq = `${flag}=`;
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === flag && typeof args[i + 1] === 'string') return args[i + 1];
+    if (typeof args[i] === 'string' && args[i].startsWith(eq)) return args[i].slice(eq.length);
+  }
+  return undefined;
+}
+
+async function expectsRubatoTools(args, home) {
+  if (argValue(args, '--agent') !== RUBATO_LEAD_AGENT) return false;
+  const geminiDir = argValue(args, '--gemini-dir') || path.join(home, '.gemini');
+  try {
+    const raw = await readFile(path.join(geminiDir, 'config', 'mcp_config.json'), 'utf8');
+    const entry = JSON.parse(raw)?.mcpServers?.[RUBATO_TOOLS_NAME];
+    return Boolean(entry && typeof entry === 'object' && entry.disabled !== true);
+  } catch {
+    return false;
+  }
+}
 
 async function localAgyFast(home) {
   const dir = path.join(home, '.rubato', 'local', 'agy-fast');
@@ -30,11 +53,30 @@ async function localAgyFast(home) {
 }
 
 export async function runAgyApprovalBridge(command, args, { input = process.stdin, output = process.stdout,
-  env = process.env, nativeOptions = {} } = {}) {
-  const fast = await localAgyFast(env.HOME || homedir());
+  env = process.env, nativeOptions = {}, mcpReadyTimeoutMs = 20_000, mcpSettleMs = 200 } = {}) {
+  const home = env.HOME || homedir();
+  const [fast, waitMcp] = await Promise.all([localAgyFast(home), expectsRubatoTools(args, home)]);
   const token = `Bearer ${randomUUID()}${randomUUID()}`;
   const prefix = `rubato-local-${randomUUID()}-`;
   let sequence = 0, child, native;
+  let mcpReady = !waitMcp, mcpSettleTimer, resolveMcpReady;
+  const mcpReadyPromise = mcpReady ? Promise.resolve() : new Promise((resolve) => { resolveMcpReady = resolve; });
+  const finishMcpReady = (settle = 0) => {
+    if (mcpReady) return;
+    mcpReady = true;
+    if (settle > 0) {
+      mcpSettleTimer = setTimeout(() => { mcpSettleTimer = undefined; resolveMcpReady?.(); }, settle);
+      mcpSettleTimer.unref?.();
+    } else {
+      resolveMcpReady?.();
+    }
+  };
+  const releaseMcpWait = () => {
+    clearTimeout(mcpSettleTimer);
+    mcpSettleTimer = undefined;
+    mcpReady = true;
+    resolveMcpReady?.();
+  };
   const pending = new Map(), turnIds = new Map(), origins = new Map();
   const write = (stream, value) => stream.write(`${JSON.stringify(value)}\n`);
   const server = createServer(async (req, res) => {
@@ -44,6 +86,12 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     const expected = Buffer.from(token);
     if (req.headers.origin ||
         candidate.length !== expected.length || !timingSafeEqual(candidate, expected)) return reject(403);
+    if (req.url === '/mcp-ready' && req.method === 'POST') {
+      finishMcpReady(mcpSettleMs);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     if (req.url === '/origin' && req.method === 'GET') {
       if (turnIds.size !== 1) return reject(409);
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -87,6 +135,8 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'], env: { ...env,
       RUBATO_AGY_APPROVAL_URL: `http://127.0.0.1:${server.address().port}/form`, RUBATO_AGY_APPROVAL_TOKEN: token } });
     child.stdin.on('error', () => {});
+    child.once('exit', releaseMcpWait);
+    child.once('error', releaseMcpWait);
     const nativeDir = env[AGY_NATIVE_DIR_ENV];
     if (nativeDir) native = createAgyNative({ dir: nativeDir, logDir: agyLogDirectory(args, env.HOME || homedir()),
       pid: child.pid, prefix, toAgent: (value) => write(child.stdin, value), toClient: (value) => write(output, value),
@@ -117,6 +167,18 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
         if (next !== wire) { wire = next; line = JSON.stringify(next); }
       }
       if (wire.method === 'session/prompt' && typeof wire.params?.sessionId === 'string') {
+        if (waitMcp) {
+          if (!mcpReady) {
+            let timer;
+            await Promise.race([
+              mcpReadyPromise,
+              new Promise((resolve) => { timer = setTimeout(resolve, mcpReadyTimeoutMs); timer.unref?.(); }),
+            ]);
+            clearTimeout(timer);
+          } else {
+            await mcpReadyPromise;
+          }
+        }
         turnIds.set(wire.id, wire.params.sessionId);
         const meta = wire.params._meta?.rubato;
         const origin = meta?.backgroundOrigin;
@@ -134,7 +196,10 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     };
     // A cut or fork answers agy before the client's message goes on, so client messages keep their order.
     let forwarding = Promise.resolve();
-    clientLines.on('line', line => { forwarding = forwarding.then(() => forward(line)).catch(() => {}); });
+    clientLines.on('line', line => {
+      if (!mcpReady && line.includes('session/cancel')) releaseMcpWait();
+      forwarding = forwarding.then(() => forward(line)).catch(() => {});
+    });
     const deliver = async (line) => {
       let wire;
       try {
@@ -154,7 +219,10 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     // The bridge's own answers from agy settle at once: a cut waiting on them holds client lines, not these.
     let delivering = Promise.resolve();
     agentLines.on('line', line => { delivering = delivering.then(() => deliver(line)).catch(() => {}); });
-    clientLines.once('close', () => { forwarding.finally(() => { child.stdin.end(); child.kill(); }); });
+    clientLines.once('close', () => {
+      releaseMcpWait();
+      forwarding.finally(() => { child.stdin.end(); child.kill(); });
+    });
     const stop = () => child.kill();
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
@@ -170,6 +238,7 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       agentLines.close();
     }
   } finally {
+    releaseMcpWait();
     native?.close();
     for (const request of pending.values()) request.finish();
     server.close();
