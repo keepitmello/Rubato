@@ -11,6 +11,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 // Imported sessions may use either path syntax, independently of the server OS.
 // @effect-diagnostics-next-line nodeBuiltinImport:off
 import * as NodePath from "node:path";
@@ -227,6 +228,16 @@ export interface PiBridge {
   prepareSessionPrompt(threadId: string, choice: {id: string} | {text: string; label?: string}): Promise<PiSessionPromptSummary>;
   /** What the session runs on instead of Rubato's prompt, or null. */
   sessionPrompt(sessionId: string): Promise<PiSessionPromptSummary | null>;
+  /** Stops or messages a running Rubato child agent. */
+  controlAgent?(threadId: string, taskId: string, action: string, message?: string): Promise<unknown>;
+  /** Stateless one-shot text generation (titles, commit messages, PRs, branch names). */
+  generateText?(input: {
+    readonly model: string;
+    readonly prompt: string;
+    readonly systemPrompt?: string;
+    readonly reasoning?: string;
+    readonly timeoutMs?: number;
+  }): Promise<string>;
   /**
    * `threadId` is the T3 thread the history goes to; a session message's id names it. `companion`:
    * the session is Segno's, whose thread is a chat log of the person's messages and reply/say (bridge said-echo.mjs).
@@ -273,6 +284,8 @@ export const RUBATO_CAPABILITIES_V2: OrchestrationV2ProviderCapabilities = {
   turns: { ...PI_CAPABILITIES_V2.turns, supportsNativeResume: true },
   tools: { ...PI_CAPABILITIES_V2.tools, supportsMcpTools: false },
   approvals: { ...PI_CAPABILITIES_V2.approvals, supportsCommandApproval: false, supportsFileChangeApproval: false },
+  planning: { ...PI_CAPABILITIES_V2.planning, emitsPlanUpdated: true, emitsTodoList: true },
+  subagents: { ...PI_CAPABILITIES_V2.subagents, exposesSubagentThreadIds: true, canCloseSubagents: true },
 };
 const piSettings = Schema.decodeSync(PiSettings);
 /** Turn items the V1 importer wrote (LegacyV1ThreadImporter IMPORT_EVENT_PREFIX). */
@@ -388,13 +401,22 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
         try: () => bridge.forkForThread({ source: input.sourceNativeId, beforeEntryId: input.beforeEntryId }),
         catch: (cause) => new PiRpcError({ operation: "fork", detail: detail(cause), cause }),
       }),
+      ...(bridge.controlAgent === undefined
+        ? {}
+        : {
+            stopSubagent: ({ threadId, taskId }) =>
+              Effect.tryPromise({
+                try: () => bridge.controlAgent!(threadId, taskId, "stop").then(() => undefined),
+                catch: (cause) => new PiRpcError({ operation: "stopSubagent", detail: detail(cause), cause }),
+              }),
+          }),
     });
     let current = decodeSnapshot({instanceId, driver:kind, enabled, installed:false, version:null,
       status:enabled ? "warning" : "disabled", auth:{status:"unknown"},
       checkedAt:DateTime.formatIso(yield* DateTime.now), models:[], displayName:displayName ?? "Rubato",
       ...(accentColor ? {accentColor} : {}), continuation:{groupKey:continuationIdentity.continuationKey},
       showInteractionModeToggle:false, supportedRuntimeModes:["full-access"],
-      reportsContextWindow:true, supportsConversationRollback:true, supportsTextGeneration:false,
+      reportsContextWindow:true, supportsConversationRollback:true, supportsTextGeneration:Boolean(bridge.generateText),
       requiresNewThreadForModelChange:false, setup:{canAuthenticate:false,canInstall:false},
       message:"Start the external Rubato server; T3 connects without owning its process.",
     });
@@ -431,6 +453,45 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
     });
     const unsupported = (operation: string) =>
       Effect.fail(new TextGenerationError({operation, detail:"Use another T3 provider for background text generation"}));
+    const textGeneration: ProviderInstance["textGeneration"] = bridge.generateText
+      ? TextGenerationOperations.fromRunner(
+          "rubato-pi",
+          TextGenerationOperations.withoutInvestigation("Rubato", (genRequest) => {
+            const reasoningOption = genRequest.modelSelection.options?.find(
+              (option) => option.id === "reasoningEffort",
+            );
+            const reasoning =
+              reasoningOption && typeof reasoningOption.value === "string"
+                ? reasoningOption.value
+                : undefined;
+            return Effect.tryPromise({
+              try: () =>
+                bridge.generateText!({
+                  model: genRequest.modelSelection.model,
+                  prompt: genRequest.prompt,
+                  ...(reasoning ? { reasoning } : {}),
+                }),
+              catch: (cause) =>
+                new TextGenerationError({
+                  operation: genRequest.operation,
+                  detail: `Rubato text generation failed: ${detail(cause)}`,
+                  cause,
+                }),
+            }).pipe(
+              Effect.flatMap((raw) =>
+                TextGenerationOperations.decodeJsonReply(genRequest, "Rubato", raw),
+              ),
+            );
+          }),
+        )
+      : {
+          generateTranscriptionPostProcessing: () => unsupported("generateTranscriptionPostProcessing"),
+          generateCommitMessage: () => unsupported("generateCommitMessage"),
+          generatePrContent: () => unsupported("generatePrContent"),
+          generateBranchName: () => unsupported("generateBranchName"),
+          generateThreadTitle: () => unsupported("generateThreadTitle"),
+          generateReviewGuide: () => unsupported("generateReviewGuide"),
+        };
     const instance: ProviderInstance = {
       instanceId,driverKind:kind,continuationIdentity,displayName,accentColor,enabled,orchestrationAdapter,
       snapshot:{resolveMaintenance:() => Effect.succeed({provider:kind,packageName:null,update:null}),
@@ -438,10 +499,7 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
         streamChanges:Stream.fromPubSub(updates),applyUsageLimits:() => Effect.void},
       snapshotForCwd,
       refreshModels:() => refreshFor(config.catalogueCwd).pipe(Effect.asVoid),
-      textGeneration:{generateTranscriptionPostProcessing:() => unsupported("generateTranscriptionPostProcessing"),
-        generateCommitMessage:() => unsupported("generateCommitMessage"),generatePrContent:() => unsupported("generatePrContent"),
-        generateBranchName:() => unsupported("generateBranchName"),generateThreadTitle:() => unsupported("generateThreadTitle"),
-        generateReviewGuide:() => unsupported("generateReviewGuide")},
+      textGeneration,
     };
     bridges.set(instance,bridge);
     yield* refreshFor(config.catalogueCwd);

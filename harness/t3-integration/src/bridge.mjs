@@ -16,6 +16,8 @@ import { normalizeAutoCompactSettings } from '../../pi-runtime/features/compacti
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { runPrint, stockEngineLaunch } from './stats/stories.mjs';
 function t3BridgeLog(message, extra) {
   try {
     const dir = path.join(os.homedir(), '.rubato-pi', 'logs');
@@ -28,6 +30,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
 import { RUBATO_VOICE_MARK } from './voice/submit.mjs';
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 // 소켓이 끊기면 pi-client 는 이 문구들로 던진다. 서버가 다시 떠도 이미 만들어 둔
 // 클라이언트는 되살아나지 않으니, 붙잡고 있던 것을 버리고 새 연결로 한 번 더 친다.
@@ -1772,6 +1775,19 @@ export class RubatoPiBridge {
       const answer = await client.command({ type: 'task_live_message', taskId });
       return answer?.message && typeof answer.message === 'object' ? answer.message : null;
     } catch { return null; }
+  }
+  /**
+   * One-shot text generation for T3's thread titles, commit messages, PR descriptions, and
+   * branch names (RubatoPiDriver.ts textGeneration). Runs the stock engine in print mode
+   * with no session, tools, or extensions so it leaves no history and finishes quickly.
+   */
+  async generateText({ model, prompt, systemPrompt = 'Follow the user instructions and return only the requested output.', reasoning, timeoutMs = 45_000 }) {
+    this.printLaunch ??= stockEngineLaunch(REPO_ROOT, process.env).catch((error) => {
+      this.printLaunch = undefined;
+      throw error;
+    });
+    const launch = await this.printLaunch;
+    return runPrint({ launch, env: process.env, model, reasoning, systemPrompt, prompt, timeoutMs });
   }
   async stopSession(threadId) {
     await this.openings.get(threadId)?.catch(() => {});

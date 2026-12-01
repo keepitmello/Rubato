@@ -9,6 +9,7 @@ import { sameWords } from './backfill.mjs';
 import { isBookkeepingTool } from './activity.mjs';
 import { channelItem, createSaidEcho, saidEchoes } from './said-echo.mjs';
 import { createCompanionStream } from './companion-thread.mjs';
+import { readChildTranscript, TASK_ID } from './agents/transcript.mjs';
 
 /**
  * One Pi RPC stream for upstream T3's Pi adapter (orchestrator V2), served by the shared
@@ -180,6 +181,9 @@ export class RubatoRpcConnection {
     this.inbound = Promise.resolve();
     // Session messages handed to T3 on this connection (sessionMessage).
     this.sessionMessages = new Set();
+    // Last published snapshot per Rubato subagent (for T3's native subagent card & child threads).
+    this.publishedSubagents = new Map();
+    this.subagentTranscriptVersions = new Map();
     this.hold = null;
     this.waits = 0;
     this.strandedNotices = 0;
@@ -280,6 +284,78 @@ export class RubatoRpcConnection {
     try { data = await this.command({ type: 'get_task_snapshot' }); } catch { return; } // an older engine: the next change tells
     if (this.closed || this.sessionId !== asked || !Array.isArray(data?.tasks)) return;
     this.fold?.feed({ type: 'extension_event', name: 'rubato.task.updated', data });
+    this.publishSubagents();
+  }
+  /**
+   * Emits `rubato_subagent` records for changed Rubato agents/team members so T3's V2
+   * adapter projects them as native subagent cards and clickable child threads on PC & mobile.
+   */
+  publishSubagents() {
+    if (this.closed || !this.fold) return;
+    for (const row of this.fold.agents.values()) {
+      if (!row || typeof row.taskId !== 'string' || row.taskType === 'local_workflow') continue;
+      const progress = nonempty(row.activity) ?? (nonempty(row.lastToolName) ? `▸ ${row.lastToolName.trim()}` : undefined);
+      const fingerprint = JSON.stringify([
+        row.status, row.title ?? row.label ?? null, row.memberName ?? null, row.model ?? null,
+        row.effort ?? null, progress ?? null, row.result ?? null, row.error ?? null, row.completedAt ?? null,
+      ]);
+      if (this.publishedSubagents.get(row.taskId) === fingerprint) continue;
+      this.publishedSubagents.set(row.taskId, fingerprint);
+      const record = {
+        type: 'rubato_subagent',
+        taskId: row.taskId,
+        ...(row.spawnToolCallId ? { spawnToolCallId: row.spawnToolCallId } : {}),
+        ...(row.title ? { title: row.title } : {}),
+        ...(row.label ? { label: row.label } : {}),
+        ...(row.memberName ? { memberName: row.memberName } : {}),
+        ...(row.role ? { role: row.role } : {}),
+        ...(row.parentAgentId ? { parentAgentId: row.parentAgentId } : {}),
+        ...(row.workflowName ? { workflowName: row.workflowName } : {}),
+        ...(row.model ? { model: row.model } : {}),
+        ...(row.effort ? { effort: row.effort } : {}),
+        status: row.status ?? 'running',
+        ...(progress ? { progress } : {}),
+        ...(row.result ? { result: row.result } : {}),
+        ...(row.error ? { error: row.error } : {}),
+        ...(row.startedAt ? { startedAt: row.startedAt } : {}),
+        ...(row.completedAt ? { completedAt: row.completedAt } : {}),
+      };
+      this.emit(record);
+      if (TASK_ID.test(row.taskId)) {
+        void this.publishSubagentTranscript(record);
+      }
+    }
+  }
+  async publishSubagentTranscript(baseRecord) {
+    if (this.closed || !this.cwd) return;
+    try {
+      const prevVersion = this.subagentTranscriptVersions.get(baseRecord.taskId);
+      const data = await readChildTranscript({ cwd: this.cwd, taskId: baseRecord.taskId, version: prevVersion });
+      if (this.closed || !data || data.unchanged || !Array.isArray(data.items) || data.items.length === 0) return;
+      if (data.version) this.subagentTranscriptVersions.set(baseRecord.taskId, data.version);
+      const transcript = [];
+      let index = 0;
+      for (const item of data.items) {
+        const id = `${baseRecord.taskId}:t:${index++}`;
+        if (item.kind === 'user' || item.kind === 'assistant') {
+          if (typeof item.text === 'string' && item.text.trim()) {
+            transcript.push({ kind: item.kind, id, text: item.text });
+          }
+        } else if (item.kind === 'tool') {
+          transcript.push({
+            kind: 'tool',
+            id: item.callId ? `${baseRecord.taskId}:tool:${item.callId}` : id,
+            toolName: item.name ?? item.title ?? 'tool',
+            ...(item.input !== undefined ? { input: item.input } : {}),
+            ...(typeof item.output === 'string' ? { output: item.output } : {}),
+            ...(item.isError ? { isError: true } : {}),
+          });
+        }
+      }
+      if (transcript.length > 0 && !this.closed) {
+        this.emit({ ...baseRecord, transcript });
+      }
+    } catch { /* child session file may not exist yet or belong to an in-memory test */ }
   }
   onState(state) {
     if (this.closed || !state) return;
@@ -534,6 +610,7 @@ export class RubatoRpcConnection {
     // The Agents panel, Speed Index and cache read the engine's own records, not the
     // rows this stream turns them into.
     this.fold?.feed(event);
+    this.publishSubagents();
     this.sessionMessage(event);
     this.saidMessage(event);
     if (cacheMoved(event)) void this.refreshCache();
@@ -588,6 +665,11 @@ export class RubatoRpcConnection {
       return;
     }
     if (event?.type === 'agent_start' && this.hold) this.endHold(false);
+    // Surface Rubato's `todo` checklist as a dedicated record so T3 updates its native plan UI
+    // while keeping `todo` out of the ordinary tool work log.
+    if (event?.type === 'tool_execution_end' && event.toolName === 'todo' && !event.isError && Array.isArray(event.result?.details?.phases)) {
+      this.emit({ type: 'rubato_todo', toolCallId: event.toolCallId, result: event.result });
+    }
     // The agent's own records (context notes, task list, tool search) are not work the person
     // asked for: the turn's work summary leaves them out, as V1's work log did.
     if (/^tool_execution_(start|update|end)$/.test(event?.type ?? '') && isBookkeepingTool(event.toolName)) return;
