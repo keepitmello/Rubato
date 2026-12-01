@@ -260,7 +260,7 @@ export const localAgyEdits = {
       'import { agyThreadPrompt, AgyPromptFileError } from "../RubatoAgyThreadPrompt.ts";\n' +
       'import { installPromptAgent, verifyProfileAgent } from "../agyPrompt.mjs";\n' +
       'import { hasLocalAgyAgent, linkLocalAgyProfileConfig, localAgyAgent, localAgyApprovalSpawn, localAgyIsolated, localAgyLoginOwner, localAgyModels, localAgySpawn, localAgyWithAgentArgs } from "../RubatoLocalAgy.ts";\n' +
-      'import { checkAgyLogin, joinAgyLogin, recheckAgyLoginSiblings, renewAgyLogin } from "../RubatoAgyLogin.ts";\n',
+      'import { checkAgyLogin, forgetAgyProfileToken, joinAgyLogin, keepAgyProfileToken, recheckAgyLoginSiblings, renewAgyLogin } from "../RubatoAgyLogin.ts";\n',
     ],
     [
       '    const settings = { ...config, enabled } satisfies AntigravitySettings;\n',
@@ -363,6 +363,15 @@ export const localAgyEdits = {
         yield* Effect.promise(() =>
           linkLocalAgyProfileConfig(profile.geminiHome, userHome, profile.platform),
         );
+        // A launch keeps the profile's sign-in and puts back one an outside agy lost (RubatoAgyLogin.ts).
+        const keptSignIn = yield* Effect.promise(() =>
+          keepAgyProfileToken(profile.acpDirectory).catch(() => "none" as const),
+        );
+        if (keptSignIn === "restored") {
+          yield* Effect.logWarning("Restored the Antigravity sign-in this profile had lost.", {
+            profile: profile.geminiHome,
+          });
+        }
         if (promptAgent) {
           yield* Effect.tryPromise({ try: () => verifyProfileAgent(userHome, profile.geminiHome, promptAgent), catch: agentMissing });
         }
@@ -523,6 +532,17 @@ export const localAgyEdits = {
     [
       '      auth: authFlow.controller,\n      refreshModels,\n',
       '      ...(localExistingLogin ? {} : { auth: authFlow.controller }),\n      refreshModels,\n',
+      'replace',
+    ],
+    // Only a sign-out through Rubato ends an isolated sign-in, so only it drops the kept copy.
+    [
+      '      onSignedOut: Effect.suspend(() => provider.onSignedOut),\n',
+      '      onSignedOut: (localIsolated\n' +
+      '        ? Effect.promise(() =>\n' +
+      '            forgetAgyProfileToken(path.join(profileDirectory, "antigravity-acp")).catch(() => undefined),\n' +
+      '          )\n' +
+      '        : Effect.void\n' +
+      '      ).pipe(Effect.andThen(Effect.suspend(() => provider.onSignedOut))),\n',
       'replace',
     ],
   ],
