@@ -445,16 +445,33 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
   const steeredIds = new Set();
   return {
     provider,
-    steer({ text, messageId } = {}) {
+    steer({ text, images, messageId, entryId } = {}) {
       if (disposed || !currentTurn || currentTurn.signal?.aborted || !connection || connection.closed) return false;
-      if (typeof text !== 'string' || !text.trim()) return false;
+      const blocks = [];
+      if (typeof text === 'string' && text.trim()) blocks.push({ type: 'text', text });
+      if (Array.isArray(images)) {
+        for (const image of images) {
+          if (image?.type === 'image' && typeof image.mimeType === 'string' && typeof image.data === 'string') {
+            blocks.push({ type: 'image', mimeType: image.mimeType, data: image.data });
+          }
+        }
+      }
+      if (!blocks.length) return false;
       if (typeof connection.steer !== 'function') return false;
-      const accepted = connection.steer([{ type: 'text', text }]);
-      if (accepted && typeof messageId === 'string' && messageId) {
-        steeredIds.add(messageId);
-        if (saved) save({ ...saved, steeredMessageIds: [...steeredIds].slice(-64) });
+      const accepted = connection.steer(blocks);
+      if (accepted) {
+        const trackId = (typeof messageId === 'string' && messageId) || (typeof entryId === 'string' && entryId) || '';
+        if (trackId) {
+          steeredIds.add(trackId);
+          if (saved) save({ ...saved, steeredMessageIds: [...steeredIds].slice(-64) });
+        }
       }
       return accepted;
+    },
+    markSteered(id) {
+      if (typeof id !== 'string' || !id) return;
+      steeredIds.add(id);
+      if (saved) save({ ...saved, steeredMessageIds: [...steeredIds].slice(-64) });
     },
     close() {
       disposed = true;
@@ -509,7 +526,8 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
           if (state?.key !== key) state = undefined;
           for (const id of state?.steeredMessageIds ?? []) steeredIds.add(id);
           const alreadySteered = entry =>
-            entry?.type === 'custom_message' && typeof entry.details?.messageId === 'string' && steeredIds.has(entry.details.messageId);
+            (typeof entry?.id === 'string' && steeredIds.has(entry.id)) ||
+            (entry?.type === 'custom_message' && typeof entry.details?.messageId === 'string' && steeredIds.has(entry.details.messageId));
           // Scheduled wakes and messenger notices are custom_message entries;
           // the runtime projects them as user-role input just like typed text.
           const userEntries = branch?.filter(entry => entry.type === 'custom_message' ||
