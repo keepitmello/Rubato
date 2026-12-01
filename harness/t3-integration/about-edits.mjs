@@ -1,11 +1,7 @@
-// Settings > General > About. T3's rows there report T3's own release and its
-// updater, which a source-built Rubato app does not use. The section shows the
-// Rubato checkout instead: its commit and pins, `rubato update` (through the
-// desktop updater, which confirms and reopens the app) and `rubato restart`.
-// The server half is /rubato/app (RubatoServiceRoute.ts, src/app/service.mjs).
-//
-// Keep Rubato's card at the top of General even though T3 now has a separate
-// About page. The update dot leads to the same card.
+// Settings > About (Rubato release, `rubato update`, `rubato restart`).
+// T3's version/updater rows report T3's own release, which a source-built Rubato
+// app does not use. The server half is /rubato/app (RubatoServiceRoute.ts,
+// src/app/service.mjs). The update dot marks Settings > About.
 export const aboutOverlays = [
   'apps/web/src/state/rubatoApp.ts',
   'apps/web/src/components/settings/RubatoAboutSection.tsx',
@@ -21,7 +17,7 @@ export const aboutEdits = {
         '  {',
         '    id: "rubato-companion-thread-notifications",',
         '    title: "Companion-created thread notifications",',
-        '    to: "/settings/general",',
+        '    to: "/settings/notifications",',
         '    searchTerms: ["companion work completion failure alerts 알림 컴패니언 작업 완료 실패"],',
         '  },',
         '',
@@ -48,6 +44,6 @@ export const aboutEdits = {
     ['import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";\n',
       'import { RubatoUpdateDot } from "./RubatoAboutSection";\n'],
     ['                                  </span>\n                                </SidebarMenuButton>\n',
-      '                                  {to === "/settings/general" ? <RubatoUpdateDot /> : null}\n'],
+      '                                  {to === "/settings/about" ? <RubatoUpdateDot /> : null}\n'],
   ],
 };

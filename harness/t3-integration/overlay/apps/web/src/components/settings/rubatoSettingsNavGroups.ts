@@ -1,7 +1,10 @@
-// The settings menu grouped and ordered as on Rubato v0.1.0 (user ba4754d0): App · Work · Tools,
-// then the pages without a heading. Only the menu moves; every page keeps the rows T3 v0.1.11 put
-// on it. The groups are built from T3's own list, so a page T3 adds or drops later needs no edit
-// here: one this list does not name joins the last group, one T3 dropped is left out.
+// Rubato's 4-group cognitive settings sidebar layout (15 tabs), built on top of
+// upstream T3's nav list via composite pages and section filters so upstream pin
+// bumps require minimal edits:
+// - Paths absorbed into Rubato composite pages are omitted from the sidebar
+//   (their routes stay alive for deep links, and search redirects to the new tab).
+// - Any brand-new page T3 adds in a future pin automatically lands in the last
+//   group so nothing silently disappears.
 import { msg } from "gt-react";
 
 import type { SettingsPath } from "./settingsSearch";
@@ -12,49 +15,82 @@ export interface SettingsNavGroup {
   readonly paths: ReadonlyArray<SettingsPath>;
 }
 
+/** Upstream T3 pages absorbed into Rubato's composite pages. */
+export const RUBATO_MERGED_UPSTREAM_PATHS: ReadonlySet<string> = new Set([
+  "/settings/general",
+  "/settings/threads",
+  "/settings/diffs",
+  "/settings/worktrees",
+  "/settings/devices",
+  "/settings/phone",
+  "/settings/access",
+  "/settings/secrets",
+  "/settings/snap-shot",
+  "/settings/labs",
+  "/settings/archived",
+  "/settings/stats",
+]);
+
+/** Sidebar label overrides for Rubato's reorganized tabs. */
+export const RUBATO_NAV_LABEL_OVERRIDES: Readonly<Partial<Record<SettingsPath, string>>> = {
+  "/settings/companion": msg("Companion (Segno)"),
+  "/settings/chat": msg("Chat & Threads"),
+  "/settings/permissions": msg("Permissions & Computer Use"),
+  "/settings/connections": msg("Connections & Devices"),
+  "/settings/appearance": msg("Display & Sidebar"),
+  "/settings/notifications": msg("Notifications & Confirmations"),
+  "/settings/source-control": msg("Git & Worktrees"),
+  "/settings/maintenance": msg("Advanced"),
+};
+
 const RUBATO_GROUPS: ReadonlyArray<{
   readonly heading: string;
   readonly headingHidden?: true;
   readonly paths: ReadonlyArray<string>;
 }> = [
   {
-    heading: msg("App"),
-    paths: ["/settings/onboarding", "/settings/general", "/settings/appearance", "/settings/keybindings", "/settings/voice"],
+    heading: msg("Getting started"),
+    headingHidden: true,
+    paths: ["/settings/onboarding"],
   },
   {
-    heading: msg("Work"),
+    heading: msg("AI"),
     paths: [
-      "/settings/companion",
       "/settings/providers",
       "/settings/models",
+      "/settings/companion",
       "/settings/chat",
-      "/settings/diffs",
-      "/settings/threads",
-      "/settings/projects",
-      "/settings/source-control",
-      "/settings/worktrees",
     ],
   },
   {
-    heading: msg("Tools"),
+    heading: msg("Tools & Permissions"),
     paths: [
       "/settings/browser",
-      "/settings/devices",
-      "/settings/snap-shot",
+      "/settings/permissions",
+      "/settings/voice",
       "/settings/connections",
-      "/settings/phone",
-      "/settings/access",
-      "/settings/secrets",
     ],
   },
   {
-    heading: msg("More"),
-    headingHidden: true,
-    paths: ["/settings/maintenance", "/settings/labs", "/settings/stats", "/settings/about", "/settings/archived"],
+    heading: msg("Appearance & Alerts"),
+    paths: [
+      "/settings/appearance",
+      "/settings/notifications",
+      "/settings/keybindings",
+    ],
+  },
+  {
+    heading: msg("Dev & System"),
+    paths: [
+      "/settings/projects",
+      "/settings/source-control",
+      "/settings/maintenance",
+      "/settings/about",
+    ],
   },
 ];
 
-/** T3's menu pages in Rubato's groups and order. */
+/** T3's menu pages in Rubato's 4-group cognitive layout. */
 export function rubatoSettingsNavGroups(upstream: ReadonlyArray<SettingsNavGroup>): ReadonlyArray<SettingsNavGroup> {
   const present = upstream.flatMap((group) => group.paths);
   const placed = new Set<string>();
@@ -64,7 +100,9 @@ export function rubatoSettingsNavGroups(upstream: ReadonlyArray<SettingsNavGroup
     for (const path of paths) placed.add(path);
     return { ...group, paths };
   });
-  const unplaced = present.filter((path) => !placed.has(path));
+  const unplaced = present.filter(
+    (path) => !placed.has(path) && !RUBATO_MERGED_UPSTREAM_PATHS.has(path),
+  );
   const last = groups.length - 1;
   groups[last] = { ...groups[last]!, paths: [...groups[last]!.paths, ...unplaced] };
   return groups.filter((group) => group.paths.length > 0);
