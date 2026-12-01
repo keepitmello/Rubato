@@ -14,6 +14,7 @@ import {
   isAgyAgentModel,
   minimalAgyEnv,
   resolveAgyUserHome,
+  resolveMainAgyProfileArgs,
 } from "./agy-models"
 
 const execFileAsync = promisify(execFile)
@@ -586,6 +587,16 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
 
       const home = resolveAgyUserHome(env, platform)
       const cleanEnv = minimalAgyEnv(env, home)
+      let profileArgs: readonly string[]
+      try {
+        profileArgs = resolveMainAgyProfileArgs(env, home)
+      } catch (error) {
+        throw new RunnerError({
+          kind: "session-create-failed",
+          message: error instanceof Error ? error.message : String(error),
+          cause: error,
+        })
+      }
       const preferredAgent = options.defaultAgent ?? env.RUBATO_AGY_AGENT?.trim() ?? DEFAULT_AGENT_NAME
       const agentArgs = await resolveAgentArg(binary, preferredAgent, spec.cwd, cleanEnv)
       const mcpReadyGate = (await hasEnabledRubatoTools(home, preferredAgent))
@@ -603,7 +614,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
 
       let child: ChildProcessWithoutNullStreams
       try {
-        child = spawn(binary, ["acp", "--sandbox", ...agentArgs], {
+        child = spawn(binary, ["acp", ...profileArgs, "--sandbox", ...agentArgs], {
           cwd: spec.cwd,
           env: spawnEnv,
           shell: false,
