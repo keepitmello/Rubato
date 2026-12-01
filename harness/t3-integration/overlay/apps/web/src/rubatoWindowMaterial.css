@@ -58,3 +58,23 @@
   [data-preview-panel-mode="inline"] {
   background: var(--rb-material-wash);
 }
+
+/* ---- GPU & compositor relief over native glass/vibrancy ---- */
+
+/* Continuous 60/120fps opacity pulses inside a transparent NSGlassEffectView
+   window force macOS WindowServer to re-composite the full native glass pass
+   every frame even while idle. Stepping the animation keeps the live status
+   cue while cutting repaints from 60fps to 1Hz. */
+:root:is([data-window-material="vibrancy"], [data-window-material="liquid-glass"])
+  :is(.animate-status-pulse, .animate-status-ping) {
+  animation-timing-function: steps(2, end);
+}
+
+/* The window already has a native blur/glass backdrop behind it; stacking CSS
+   backdrop-filter passes on top doubles GPU blur work without improving
+   legibility. Disable redundant web backdrop blurs in glass/vibrancy modes. */
+:root:is([data-window-material="vibrancy"], [data-window-material="liquid-glass"])
+  :is(.surface-glass, .dropdown-glass, .dialog-glass, .alert-glass, [data-thread-details-card]) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}

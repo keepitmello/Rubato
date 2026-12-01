@@ -34,9 +34,9 @@ const activeBranch = (entries) => {
   const seen = new Set();
   let entry = entries.at(-1);
   while (entry && !seen.has(entry.id)) {
-    seen.add(entry.id); branch.unshift(entry); entry = byId.get(entry.parentId);
+    seen.add(entry.id); branch.push(entry); entry = byId.get(entry.parentId);
   }
-  return branch;
+  return branch.reverse();
 };
 const branchMessages = (branch) => branch.flatMap((entry) => {
   if (entry.type === 'message') return [{ entryId: entry.id, ...entry.message }];
@@ -196,7 +196,7 @@ export class SessionFiles {
   #rootFiles = new Set();
   #recordsByFile = new Map();
   #lastRecords;
-  constructor(root, { indexPath, saveIntervalMs = 30000, fullScanIntervalMs = 60000, onError = () => {} } = {}) {
+  constructor(root, { indexPath, saveIntervalMs = 30000, fullScanIntervalMs = 600000, onError = () => {} } = {}) {
     if (!path.isAbsolute(root)) throw new TypeError('sessionsDir must be absolute');
     if (indexPath !== undefined && !path.isAbsolute(indexPath)) throw new TypeError('indexPath must be absolute');
     this.root = path.resolve(root);
@@ -222,14 +222,15 @@ export class SessionFiles {
       this.#canonicalRoot = canonicalRoot;
       const watcher = watch(canonicalRoot, { recursive: true }, (_eventType, filename) => {
         if (!filename || typeof filename !== 'string') { this.#needsFullScan = true; return; }
-        const first = filename.split(path.sep)[0];
+        const parts = filename.split(path.sep);
+        const first = parts[0];
         if (first && first.endsWith(ARTIFACTS_SUFFIX)) return;
+        if (parts.length > 2) return;
+        const base = parts[parts.length - 1];
+        if (base && base.startsWith('.')) return;
         if (filename.endsWith('.jsonl')) {
-          const depth = filename.split(path.sep).length;
-          if (depth <= 2) {
-            this.#dirtyFiles.add(path.join(canonicalRoot, filename));
-            if (this.#dirtyFiles.size > 200) this.#needsFullScan = true;
-          }
+          this.#dirtyFiles.add(path.join(canonicalRoot, filename));
+          if (this.#dirtyFiles.size > 200) this.#needsFullScan = true;
           return;
         }
         if (filename.endsWith('.tmp')) return;
