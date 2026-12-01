@@ -87,7 +87,7 @@ jobs:
         run: |
           npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund
           npm ci --prefix harness/pi-runtime --workspaces=false
-          npm ci --prefix harness/companion/call-agent --workspaces=false
+          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund
 
       - name: Apply Rubato overlay and install T3 dependencies
         shell: bash
@@ -116,6 +116,12 @@ jobs:
               echo "::error::macOS releases require CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER secrets (refusing to publish an unsigned macOS app)." >&2
               exit 1
             fi
+          fi
+          if [[ -n "${APPLE_API_KEY:-}" && ! -f "${APPLE_API_KEY}" ]]; then
+            ASC_P8="${RUNNER_TEMP}/AuthKey_${APPLE_API_KEY_ID:-key}.p8"
+            printf '%s' "${APPLE_API_KEY}" | base64 --decode > "${ASC_P8}"
+            chmod 600 "${ASC_P8}"
+            export APPLE_API_KEY="${ASC_P8}"
           fi
           node harness/t3-integration/packaging/build-desktop-release.mjs \
             --t3-dir "${T3_DIR}" \
@@ -197,7 +203,7 @@ jobs:
         run: |
           npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund
           npm ci --prefix harness/pi-runtime --workspaces=false
-          npm ci --prefix harness/companion/call-agent --workspaces=false
+          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund
 
       - name: Apply Rubato overlay and install T3 dependencies
         shell: bash
