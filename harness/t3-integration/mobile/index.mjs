@@ -31,6 +31,7 @@ import { mobilePerfEdits, mobilePerfOverlays } from './perf-edits.mjs';
 import { mobileAgyPickerEdits, mobileAgyPickerOverlays } from './agy-picker-edits.mjs';
 import { mobileTailscaleEdits, mobileTailscaleOverlays } from './tailscale-edits.mjs';
 import { mobileColdCacheEdits, mobileColdCacheOverlays } from './cold-cache-edits.mjs';
+import { mobileProviderBadgeEdits, mobileProviderBadgeOverlays } from './provider-badge-edits.mjs';
 
 const tables = [
   [shellEdits, shellOverlays],
@@ -47,6 +48,7 @@ const tables = [
   [mobileAgyPickerEdits, mobileAgyPickerOverlays],
   [mobileTailscaleEdits, mobileTailscaleOverlays],
   [mobileColdCacheEdits, mobileColdCacheOverlays],
+  [mobileProviderBadgeEdits, mobileProviderBadgeOverlays],
 ];
 
 export const mobileOverlays = tables.flatMap(([, overlays]) => overlays);
