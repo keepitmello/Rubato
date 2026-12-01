@@ -1,232 +1,126 @@
 # Rubato
 
-**A multi-model agent harness for every day. So that you are not the bottleneck.**
+**A multi-model agent app that runs coordinated teams on your own subscriptions and carries product context across weeks.**
 
-Run several agents and you become the manager. You read piles of text, judge it, set
-direction, push back when it goes wrong, and ask again. That cognitive load is the
-bottleneck.
+[한국어](README.md) · [Download Releases](https://github.com/keepitmello/Rubato/releases) · [Design Philosophy (Korean)](docs/philosophy/README.md)
 
-Rubato hands that chair to a lead. You talk about what you want and which choices matter.
-The lead turns it into a concrete goal, builds a taskforce only when one pays, and hands
-back what the team learned in terms you can judge.
+Run several coding agents at once and you quickly become the middle manager. You bounce between tabs, remember what each session knows, rewrite briefs, read walls of status reports, and stitch results together by hand. The more capable the models get, the more your own attention becomes the bottleneck.
 
-At the same time the harness is **obsessive about protecting the prompt cache.** It aims
-for a 98–99% prefix hit rate and keeps noise out of the context. That is what makes it
-fast, cheap, and still sharp after a long session.
+Rubato takes that coordination burden off your plate so you can stay focused on what to build and why. Connect the model subscriptions you already pay for in one app, work alongside **Segno** — an always-on Chief of Staff that tracks your projects — and let multi-model **taskforces** handle investigation, implementation, and independent verification when a job calls for it. Start at your desk on **macOS or Windows**, and stay in the loop from anywhere on **iOS and Android**.
 
-The name comes from *tempo rubato* — "stolen time". Instead of forcing a tempo, the harness
-lets the model choose how much time a problem deserves.
+The name comes from *tempo rubato* ("stolen time" in musical phrasing): rather than marching every task to a rigid beat, Rubato scales thinking time and team structure to match the weight of the problem.
 
-[한국어](README.md)
+## Getting Started
 
-## Why it exists — the human is the bottleneck
+The desktop app bundles the Rubato engine, system prompts, and built-in skills in a single installer — no Git, Node.js, pnpm, or local build required.
 
-Run several agents and one more job lands on you: splitting the work, remembering what each
-session knows, reading the results and reconciling them, deciding what to ask for next. The
-smarter the models, the more you get pushed into the manager's chair — with more text to
-read and more calls to make.
+1. **Install the desktop app** — Download the latest macOS (`.dmg`) or Windows (`.exe`) installer from [GitHub Releases](https://github.com/keepitmello/Rubato/releases).
+2. **Connect your providers** — Open **Settings → Providers** to sign in with your existing subscriptions or API keys (Claude, OpenAI Codex, Cursor, xAI, Kiro, Antigravity) and start a conversation right away.
+3. **Pair your phone (optional)** — Run [Tailscale](https://tailscale.com/download) on your desktop and phone, then scan the QR code under **Settings → Connections** from the Rubato iOS (TestFlight) or Android app to reach your desktop sessions from anywhere.
 
-So Rubato puts a **lead** in that chair and forms a **taskforce** when one is worth it. You
-agree on direction with the lead; the lead holds the goal and the still-open choices while
-the owners move their own work forward. Writing a brief per worker and reading their
-reports to decide the next move moves from you to the lead.
+Closing the window keeps Rubato running quietly in the macOS menu bar or Windows system tray so Segno, scheduled tasks, nightly memory consolidation, and mobile connections stay alive. Updates download in the background and wait for active tool calls to finish cleanly before restarting.
 
-What comes back to you is not progress. It is **the things that need a decision**.
+## How Work Flows — Segno, Lead, and Taskforce
 
-## A harness that protects the cache
-
-This is most of why Rubato is fast and cheap.
-
-Input cost on model APIs is mostly decided by the **prefix cache**. If the front of a
-request is byte-identical to the previous one, that part is not billed at full input price.
-Change one character near the front and everything after it is recomputed. So everything
-that touches the prefix becomes a design target.
+Rubato pairs a familiar high-level experience — a persistent companion orchestrating parallel multi-model sessions — with strict operating habits designed to prevent scope drift, rubber-stamp reviews, and noisy context windows.
 
 ```
-previous  [ system prompt | tool defs | turn 1 … turn N ]
-next      [ system prompt | tool defs | turn 1 … turn N | new turn ]  → prefix intact, cache hit
-other     [ system prompt | tool defs | a summary | new turn ]        → prefix changed, all recomputed
+You ◀──chat & voice──▶ Segno (Chief of Staff across projects, schedules & priorities)
+                         │
+                         ├──▶ Project Lead (aligns on goals, trade-offs & open choices)
+                         │        │
+                         │        ├──▶ Owner      owns one outcome end-to-end (investigate → build → check)
+                         │        ├──▶ Owner      advances an independent workstream in parallel
+                         │        └──▶ Verifier   starts alongside Owner · sets criteria · runs real checks
+                         │                 (Owners and Verifiers resolve issues directly peer-to-peer)
+                         └──▶ Another Project Lead …
 ```
 
-- **The hit rate is visible.** The status line shows `(CH: 98%)`, and a finished run records
-  its whole-run hit rate next to its spend. What you cannot see, you cannot protect.
-- **Crossing a window does not rewrite the prefix with a summary.** The model writes working
-  notes and moves to a new window instead. The new window carries only a window id and a
-  note listing; note bodies and past originals are read back with tools when the model needs
-  them. No generated summary is substituted for that. Today this mode is the default when
-  the starting model is Astra; other models default to a summary.
-- **What was already sent is never edited later.** Guidance is recorded once per window and
-  is not changed when token counts move. If its position cannot be restored, Rubato
-  **stops rather than move it and break the cache.**
-- **Tool output cannot push the context around.** A tool result over 16 KB is shown as 8 KB
-  with the rest left as a file path; originals are read back by range when needed. It is
-  never summarized — there is a rule against summarizing source code or inferring success.
+### Segno, an Always-On Chief of Staff
 
-Hit rates differ by provider. Prefix reuse is confirmed on the Anthropic direct path and
-the OpenAI Codex path, and on the Cursor path the same 53 KB fixture gives 98.7–99.1%
-prefix hits across turns 2–6. Some paths are still under investigation.
+Once you have several active workstreams, managing multiple project leads becomes tiring all over again. [Segno](docs/philosophy/segno.md) sits one level above your leads, holding the broader "why" across your repositories and weeks of work.
 
-## Context is performance
+- **One ongoing conversation across projects** — Talk or hop on a voice call with Segno instead of juggling half a dozen threads. Segno spins up project leads in the right folders, delegates briefs, and wakes you only when work finishes or a genuine decision needs your call.
+- **Proactive heartbeat** — On a configurable heartbeat and morning/evening check-ins, Segno wakes on its own to review schedules, check stalled runs, connect dots across past notes, and bring you prepared options.
+- **Brainstorming never silently mutates active work** — Tossing around a new idea with Segno ("what if we switched coupons to points?") won't quietly derail a lead that is fixing a checkout bug right now. Running tasks keep their agreed scope until you explicitly confirm a change.
 
-Today's frontier models treat tight rules as constraints, and noise in the context is a
-direct performance loss. So Rubato keeps what is always read small, states the goal clearly,
-and loads the rest only when the moment calls for it.
+### Leads and Taskforces That Finish Cleanly
 
-- **The always-on role prompt is about 6 KB.** It carries the goal, responsibilities and the
-  boundaries of a decision. It says which problem you own and how far you decide alone; it
-  does not say how to do the work.
-- **Skills load when they are needed.** The list shows only names and descriptions; a body
-  enters the context when that judgement is required. Discoverability and always-on weight
-  are tuned together.
-- **Knowledge worth keeping lives outside the conversation.** Instead of piling it into the
-  session, it goes to searchable memory (`msearch`) and is pulled back when needed. The
-  conversation keeps only what changes the next move.
-- **Judgement is not replaced by structure.** Gates and procedures are added only after an
-  observed failure of "was told to judge and did not". Absence never carries meaning.
+Inside a project, a **Lead** investigates the codebase first, proposes a concrete direction, and spins up a [taskforce](docs/philosophy/taskforce.md) only when parallel work or independent verification pays for itself. Everyday tasks finish in a single session without ceremony.
 
-## A taskforce is not a subagent
+- **Verifiers start concurrently and run the code** — When a reviewer reads a finished PR alongside the author's summary, it is easy to get talked into subtle blind spots. In Rubato, a Verifier (typically from a different model family) launches *at the same time* as the Owner, derives pass criteria from your agreed goal before seeing how the Owner built it, and executes the software directly.
+- **Direct peer collaboration keeps your chat clean** — Owners and Verifiers exchange reproduction steps, fixes, and re-checks directly with each other. The Lead receives batched milestone updates rather than waking on every message, so your main thread stays clear for product decisions.
+- **Two-sided brief contracts** — Delegation briefs separate binding user constraints from the Lead's provisional hypotheses about the codebase. If an Owner opens the code and finds a premise clashes with reality or blows past the expected scope, halting and reporting that conflict counts as a clean, valid completion rather than an excuse to ship a brittle hack.
+- **Preserved understanding** — The Owner session that tracks down a root cause stays on to implement the fix and regression check, avoiding the cost and context loss of handing off mid-problem.
 
-An ordinary subagent is spawned by a parent and returns a summary into the parent's context.
-The parent ends up reading every report — the bottleneck survives.
+## A Built-In Judgment Layer, Not an Empty Shell
 
-Rubato's lead, owners and verifier are independent sessions, and they talk to each other
-directly.
+Fast models make it effortless to ship well-written code for the wrong problem. Alongside execution, Rubato ships with a library of operational and thinking skills refined over dozens of real postmortems — kept lightweight as short descriptions until a task actually needs them.
 
-- **Peers talk to each other.** Owner and verifier exchange reproduction conditions,
-  observed results, fixes and re-verification directly, without routing through the lead.
-  When someone is stuck, the session that understands the problem best carries on.
-- **The lead wakes only when needed.** Only the lead's process raises team-wide
-  notifications, and those are batched. The lead is not woken per message, so the context it
-  reads and the number of replies are both saved.
-- **Verification comes from a different model family.** The verifier talks to the owner and
-  still judges independently. It does not just read the code — it **runs the thing**. An
-  absent finding is a valid result.
-- **A session that already understands is reused.** The owner who found the cause carries it
-  through the fix and the check. You do not buy the cost of understanding it twice.
-- **Not forming a team is a valid answer.** Small work ends with the lead alone, or with a
-  single plain session. A team appears only when splitting pays more than the explaining,
-  handover and integration it costs.
+- **Product eyes before writing code ([`thinking.md`](docs/philosophy/thinking.md))** — For open-ended work, `product-framing` clarifies the target user, current alternatives, comparative value, and experiment scope before implementation starts — and watches for value drift mid-build. When every idea looks trapped in the same assumptions, `product-reframing` researches outside patterns to open new options, and `metaframe` steps back when repeated local fixes keep missing a systemic issue.
+- **Research-grounded [`claude-prompting-lab`](harness/skills/claude-prompting-lab/README.md)** — Synthesizes official model guides, system cards, engineering posts, and papers into actionable workflows for system/tool prompt design, cross-generation model migration, effort calibration, and regression evaluation suites.
+- **Everyday specialist skills out of the box** — Includes anonymized cross-model critique (`discuss-blind`), deep codebase and web investigation (`insane-search`, `deep-dive`), quantitative anti-AI-slop Korean editing (`humanize-korean`), and desktop automation (`macos-computer-use`).
 
-## Product judgement stays in the room
+## Long-Term Memory That Doesn't Rot
 
-The deeper the implementation goes, the easier it is to lose why you are building it. So
-product judgement is available as skills too.
+Most agent harnesses now save memories or run background summaries. In practice, agent memory tends to degrade fast: status logs and stale code summaries pile up, old instructions collide with newer ones in search, or every saved fact gets stuffed into every system prompt until the model loses focus.
 
-- **product-framing** — before building, check users, today's alternatives, comparative
-  value, the outcome and the scope of the experiment, and freeze the frame. Check for value
-  drift while building.
-- **product-reframing** — when the frame has hardened and every candidate looks alike, build
-  candidates outside the frame through research.
-- **metaframe** — hold the first reading as provisional and look for a more useful
-  perspective that would change the next move.
+Rubato's [memory architecture](docs/philosophy/memory.md) keeps long-term context sharp over months by splitting history into three distinct responsibilities:
 
-## How a session goes
-
-```
-you ──conversation──▶ lead
-                      │  holds the goal and the still-open choices, investigates what it can
-                      │  shows you "here is how I read this, and the direction I recommend"
-                      │
-                      │  builds a team only when it pays
-                      ├──▶ owner      one result, end to end: investigate → build → debug → self-check
-                      ├──▶ owner      another result that can advance independently
-                      └──▶ verifier   judges the agreed criteria and the real result independently
-                      │
-you ◀──only what needs a decision──┘   (running work passes directly between owner and verifier)
-```
-
-## How it differs from other harnesses
-
-| | Center | What you do |
+| Axis | Question It Answers | How It Ages |
 |---|---|---|
-| Chat app | one conversation | Talk. Repo and tool access are limited |
-| Single-session CLI (Claude Code, Codex CLI, …) | everything in one conversation | Talk, and spawn subagents yourself to read their reports back |
-| Agent framework (LangGraph, CrewAI, …) | a graph you assemble | Define roles, flow and state in code, and operate and observe it yourself |
-| **Rubato** | **a lead that talks with you** | Talk about the goal and priorities. The lead and the team take the rest |
+| **Git history** | *What changed, and in what order?* | Preserved chronologically through commits and diffs. |
+| **Memory store (`msearch`)** | *Why do we judge it this way right now?* | Stores only rationale invisible from `git diff` (chosen trade-offs, rejected paths), overwritten **in place** as one current answer per question. |
+| **Intent records (`intent`)** | *What did the user ask for and agree to?* | Captures verbatim user goals, constraints, and verification proof per change — carrying still-valid constraints forward to future work with provenance. |
 
-It runs in a terminal, uses skills and tools, and lets you pick models — like the others.
-What differs is **where the responsibility for splitting work and stitching it back
-together sits.** A framework puts it in your code, a single session puts it in your hands,
-and Rubato puts it in a lead that holds the conversation.
+- **Nightly `dream` consolidation never reads source code** — Once a day per repository, lightweight tool-free model jobs read recent session turns and distill lasting rationale. Because `dream` is barred from reading source files, memory never bloats into outdated code walkthroughs or task boards.
+- **In-place updates and active forgetting** — When a decision changes, Rubato edits the existing answer instead of appending a contradiction (Git keeps the history). Records untouched for 60 days that can no longer name a future decision they would affect automatically retire to `archive/`, keeping search clean while remaining restorable anytime.
+- **Remembering is separate from prompt injection** — Casual one-off remarks stay scoped to the situation where you said them instead of hardening into global laws. Only the personal rules you explicitly toggle on in **Settings → Memory → About you** enter new session prompts (as single lines); everything else stays out of the prompt until retrieved on demand via hybrid BM25 + vector search (`msearch`).
+- **Deterministic landing gates and one-command revert** — Mechanical checks reject any `dream` edit that alters your verbatim quotes (`## Symptom`), drops a conclusion, exceeds size caps, or deletes too many entries at once — and any consolidation run can be reverted in a single commit.
 
-## Install
+## Every Screen & A Lean Runtime
 
-Assumes **macOS**. Requires Node 24+ and bun 1.4+.
+### Supported Platforms
+
+| Platform | Experience |
+|---|---|
+| **macOS** | **Rubato.app** (`.dmg`, Apple Silicon). Runs with its bundled engine, stays in the menu bar when closed, and preserves macOS screen/accessibility permissions across updates for computer-use workflows. |
+| **Windows** | **Rubato** (`.exe` NSIS installer, x64). Self-contained desktop app and engine with zero external toolchain setup; minimizes to the system tray to keep background work alive. |
+| **iOS** | **Rubato for iPhone** (TestFlight). Native Expo/React Native app that pairs via QR code over Tailscale for remote session control, push notifications (completions, approvals), and live voice calls with Segno. |
+| **Android** | **Rubato for Android** (signed `Rubato.apk`). Native mobile app with the same QR pairing, push alerts, and voice calls — plus automatic in-app APK updates served directly from your paired desktop. |
+
+### Fast, Cache-Preserving Execution
+
+Rubato builds on `@earendil-works/pi-coding-agent` for its core engine and layers its desktop/mobile experience atop [T3 Code](https://github.com/pingdotgg/t3code), connecting directly to six provider backends so you can mix the best model for each role (including multi-account load balancing for Claude).
+
+- **~6 KB always-on role prompts** — Role prompts define ownership and decision boundaries rather than micromanaging step-by-step procedures, leaving frontier models room to reason without instruction bloat.
+- **Lossless context handoffs ([`context-notes.md`](docs/context-notes.md))** — Instead of compacting long sessions into lossy summaries, working-notes mode carries forward live notes written by the model and lets the next window read exact original turns on demand.
+- **Strict prefix and context hygiene** — Tool outputs larger than 16 KB show a clean preview while keeping full output addressable on disk, and sent prompt prefixes are kept byte-stable so provider prompt caches stay warm over long runs.
+
+## Going Deeper
+
+*Note: Most internal design essays and operational guides are currently written in Korean.*
+
+- [What Rubato Pursues](docs/philosophy/README.md) — Core design priorities
+  - [Opening Thought and Carrying It to Outcomes](docs/philosophy/thinking.md) — Divergence, convergence, and product framing
+  - [How a Taskforce Works Together](docs/philosophy/taskforce.md) — Responsibilities across Lead, Owner, and Verifier
+  - [Working Memory and Three-Axis Long-Term Memory](docs/philosophy/memory.md) — Working notes, Git, memory store, and `intent`
+  - [Segno, Chief of Staff](docs/philosophy/segno.md) — Holding the "why" across multiple leads
+  - [A Lightweight Harness Built to Last](docs/philosophy/lightweight-harness.md) — Keeping token, latency, and maintenance costs low
+- [Harness Operations Guide](harness/README.md) — Provider auth, permissions, schedules, and `dream` administration
+- [Memory Search (`msearch`)](harness/msearch/README.md) — Hybrid search setup and diagnostics
+
+## Local Source Mode (For Contributors)
+
+End users only need the packaged installers from [Releases](https://github.com/keepitmello/Rubato/releases). If you are modifying Rubato's engine, prompts, skills, or desktop overlay locally, launch developer mode against your checkout (requires Node 24+, Bun 1.4+, and pnpm):
 
 ```bash
 git clone --branch rubato/base https://github.com/keepitmello/Rubato.git
 cd Rubato
 
-./install.sh                # show the plan only; not a single file is touched
-./install.sh --apply        # install, then verify a model round-trip
-./install.sh --apply --gui  # also install the official GUI (desktop app)
+# Apply the Rubato overlay to your local T3 checkout and launch Desktop in dev mode
+# (Runs isolated from any installed /Applications/Rubato.app or auto-updater)
+bash harness/t3-integration/dev-gui.sh --apply --build
 ```
 
-Read the plan first. `--apply` applies it without asking per item; only the GUI is asked
-about separately. When it finishes, open a new shell or re-read the rc file it names.
-
-### Official GUI
-
-**Without `--gui`, the GUI is not installed.** In an interactive shell, plain `--apply` will
-ask. Where stdin is not a terminal — an agent, a script — it does not ask and skips the GUI,
-and records that fact under "remaining work" in the install summary.
-
-The GUI takes [T3 Code](https://github.com/pingdotgg/t3code) at a pinned commit, applies the
-Rubato overlay, and makes the provider shown on screen read **Rubato**. The desktop bundle
-lands in `~/.rubato/t3-source`; on macOS the app is `/Applications/Rubato.app`. The build
-takes a few minutes and needs network access to fetch the T3 sources.
-
-Off macOS you get the desktop bundle instead of an app bundle; start it from a terminal with
-`sh harness/t3-integration/start-gui.sh`.
-
-### Credentials
-
-The installer never copies or creates credentials. Check connections with `rubato auth` and
-add the accounts you need there. Accounts may be shared, but tokens must be your own on each
-machine — two machines holding the same refresh token will silently kill one.
-
-## Everyday commands
-
-The terminal runner is the **Rubato CLI** (`rubato`). The official GUI is T3.
-
-```bash
-rubato                # Rubato CLI session
-rubato-gui            # official GUI (if installed with --gui)
-rubato auth           # connection status, login and accounts, arrow keys only
-rubato update         # review changes, then update
-rubato update --check # just report whether an update exists
-rubato restart        # bring running pieces onto new code (engine, remote hub, GUI)
-rubato build          # rebuild system prompts and engine artifacts
-rubato dispatch <name> [alias] < brief.md   # non-interactive worker. aliases and models: dispatch --help
-msearch "<query>"     # search memory
-```
-
-## Surfaces
-
-| | What you use |
-|---|---|
-| Terminal | Rubato CLI (`rubato`). Conversations start here |
-| Desktop | **Rubato.app** (macOS). Launches the same thing as `rubato-gui` |
-| iPhone | The [T3 Code](https://github.com/pingdotgg/t3code) app over T3 Connect, against a Mac environment opened with `rubato-gui` |
-
-The app periodically checks for new commits, tells you in-window, and running the update
-lets a one-off job outside the app reopen it and confirm the new window actually came up.
-That path exists on the desktop app only; on Windows, the web and mobile, use the terminal
-commands above.
-
-## Going deeper
-
-- [What Rubato pursues](docs/philosophy/README.md) — priorities, and the reference to return to when changing the design
-- [Harness guide](harness/README.md) — day-to-day operation
-- [Carrying context forward](docs/context-notes.md) — working notes and originals across windows
-- [Memory search](harness/msearch/README.md) — per-project memory
-- [iPhone remote use](scripts/remote-release/USER-TEST.md) — host hub install and doctor
-- [한국어 README](README.md)
-
-## Changing this repository
-
-Philosophy owns the direction we pursue, skills own the current operating promises, and the
-harness owns the machinery that makes those promises executable. Check a doc change against
-the [philosophy](docs/philosophy/README.md) first, and change operating rules at their
-source in `harness/skills/`. Verify real behaviour from code and run records, and settle
-changes in values and priorities with the user.
+Before changing operating rules or architecture docs, check them against the [design philosophy](docs/philosophy/README.md) and edit skill contracts at their source of truth under `harness/skills/`.
