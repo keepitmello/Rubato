@@ -15,6 +15,11 @@ on:
         required: false
         default: false
         type: boolean
+      skip_macos:
+        description: 'Skip the macOS arm64 build job (e.g. for mobile OTA or Windows-only hotfixes)'
+        required: false
+        default: false
+        type: boolean
       skip_windows:
         description: 'Skip the Windows NSIS build job (for macOS-only hotfixes)'
         required: false
@@ -89,6 +94,7 @@ jobs:
   build-macos:
     name: Build macOS (arm64)
     needs: [preflight]
+    if: ${{ !inputs.skip_macos }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:

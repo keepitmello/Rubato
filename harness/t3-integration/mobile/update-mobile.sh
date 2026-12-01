@@ -59,7 +59,7 @@ stamp=node_modules/.rubato-mobile-lock
 want="$(shasum -a 256 pnpm-lock.yaml | cut -d' ' -f1)"
 if [ "$(cat "$stamp" 2>/dev/null || true)" != "$want" ]; then
   corepack pnpm install --frozen-lockfile --prefer-offline --config.confirm-modules-purge=false \
-    --cpu="$(node -p process.arch)" --os=darwin
+    --cpu="$(node -p process.arch)" --os="$(node -p process.platform)"
   printf '%s\n' "$want" > "$stamp"
 fi
 cd apps/mobile
