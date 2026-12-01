@@ -74,7 +74,18 @@
    backdrop-filter passes on top doubles GPU blur work without improving
    legibility. Disable redundant web backdrop blurs in glass/vibrancy modes. */
 :root:is([data-window-material="vibrancy"], [data-window-material="liquid-glass"])
-  :is(.surface-glass, .dropdown-glass, .dialog-glass, .dialog-backdrop, .alert-glass, [data-thread-details-card]) {
+  :is(
+    .surface-glass,
+    .dropdown-glass,
+    .dialog-glass,
+    .dialog-backdrop,
+    .alert-glass,
+    .backdrop-blur-md,
+    [data-thread-details-card],
+    [data-rubato-popover-caret],
+    [data-rubato-segno-bubble],
+    [data-rubato-companion-onboarding] ul
+  ) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
