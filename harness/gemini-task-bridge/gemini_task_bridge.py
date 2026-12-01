@@ -166,8 +166,11 @@ _UI_NOISE_EXACT = frozenset({
     "显示思路",
     "Hide thinking",
     "隐藏思路",
+    "생각 과정 보기",
+    "생각 과정 숨기기",
     "Copy",
     "拷贝",
+    "복사",
     "Copy response",
     "Export to Docs",
     "Send feedback",
@@ -180,6 +183,23 @@ _UI_NOISE_EXACT = frozenset({
     "In progress",
     "进行中",
     "info",
+    "Rename this chat",
+    "Rename this task",
+    "重命名此对话",
+    "重命名此任务",
+    "이 채팅 이름 바꾸기",
+    "Share",
+    "More",
+    "공유",
+    "더보기",
+})
+
+_ACCORDION_MARKERS = frozenset({
+    "expand_more",
+    "expand_less",
+    "keyboard_arrow_down",
+    "keyboard_arrow_up",
+    "chevron_right",
 })
 
 # Gemini's "you stopped this response" bubble (CHAT_BUBBLE_STOPPED_RESPONSE in en / zh_CN / zh_TW).
@@ -504,11 +524,16 @@ def build_framed_prompt(
 ) -> str:
     """Build a prompt wrapped with split-literal sentinels so prompt echoes never trigger completion."""
     start_tag = f"{SENTINEL_START_PREFIX}{task_id}{SENTINEL_SUFFIX}"
-    if adapter == "local":
-        header = f"[Bridge->Gemini Auto-Dispatch] taskId={task_id} | pairId={pair_id} | adapter=local"
-    else:
-        header = f"[T3->Gemini Auto-Dispatch] taskId={task_id} | pairId={pair_id} | replyThreadId={reply_thread_id}"
     # Deliberately split done prefix and task_id suffix in instructions (Prompt-Echo Immunity).
+    if adapter == "local":
+        return (
+            f"{start_tag}\n"
+            f"End your reply with a standalone line formed by concatenating "
+            f"\"{SENTINEL_DONE_PREFIX}\" and \"{task_id}{SENTINEL_SUFFIX}\" with no spaces or quotes.\n"
+            f"--- TASK ---\n"
+            f"{message.rstrip()}\n"
+        )
+    header = f"[T3->Gemini Auto-Dispatch] taskId={task_id} | pairId={pair_id} | replyThreadId={reply_thread_id}"
     return (
         f"{start_tag}\n"
         f"{header}\n"
@@ -645,6 +670,11 @@ def extract_gemini_reply(
         if s in STOPPED_RESPONSE_TEXTS:
             if flags is not None:
                 flags["stopped"] = True
+            continue
+        if s in _ACCORDION_MARKERS:
+            # Drop the collapsed thinking/activity step summary line directly above `expand_more`.
+            if cleaned_lines and cleaned_lines[-1].strip():
+                cleaned_lines.pop()
             continue
         if s in _UI_NOISE_EXACT or s in bridge_ax.CHROME_TEXTS:
             continue
