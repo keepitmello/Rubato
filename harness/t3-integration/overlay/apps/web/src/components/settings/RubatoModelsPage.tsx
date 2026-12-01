@@ -22,6 +22,7 @@ import { EffortDefaultSection, useEffortSettings } from "./RubatoEffortSettings"
 import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { RubatoTitleModelsSection } from "./RubatoTitleModels";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 const AUTO_MODEL = "__auto__";
 
@@ -49,6 +50,9 @@ export function RubatoModelsPage() {
   const navigate = useNavigate();
   const environmentId = useReadyEnvironmentId();
   const effort = useEffortSettings(environmentId);
+  const scopedSettings = useScopedSettings();
+  const updateScopedSettings = useUpdateScopedSettings();
+  const defaultModelSlug = scopedSettings.defaultModelSelection?.model ?? "";
   const providers = useAtomValue(primaryServerProvidersAtom);
   const catalogue = useMemo(
     () => providers.find((provider) => provider.driver === "rubato-pi")?.models ?? [],
@@ -78,13 +82,13 @@ export function RubatoModelsPage() {
 
   const modelOptions = useMemo(() => {
     const items = catalogue.map((model) => ({ slug: model.slug, name: model.name }));
-    for (const extra of [browserStatus?.egoModel, guideStatus?.model]) {
+    for (const extra of [defaultModelSlug, browserStatus?.egoModel, guideStatus?.model]) {
       if (extra && !items.some((item) => item.slug === extra)) {
         items.unshift({ slug: extra, name: extra });
       }
     }
     return items;
-  }, [catalogue, browserStatus?.egoModel, guideStatus?.model]);
+  }, [catalogue, defaultModelSlug, browserStatus?.egoModel, guideStatus?.model]);
 
   const nameOf = (slug: string) => modelOptions.find((item) => item.slug === slug)?.name ?? slug;
 
@@ -125,8 +129,63 @@ export function RubatoModelsPage() {
     }
   };
 
+  const defaultModelConnected = Boolean(defaultModelSlug && catalogue.some((m) => m.slug === defaultModelSlug));
+  const selectedDefaultModel = defaultModelConnected ? defaultModelSlug : (catalogue[0]?.slug ?? defaultModelSlug);
+
   return (
     <SettingsPageContainer>
+      <SettingsSection
+        id="rubato-default-model"
+        title="Default model"
+        description="Model used when starting a new thread. Automatically follows your connected providers."
+      >
+        <SettingsRow
+          title="Default thread model"
+          description={
+            !defaultModelConnected && defaultModelSlug && catalogue.length > 0
+              ? `Current setting (${defaultModelSlug}) is not in your connected providers. Pick a connected model.`
+              : "Choose your primary model from connected providers."
+          }
+          control={
+            catalogue.length > 0 ? (
+              <Select
+                value={selectedDefaultModel}
+                onValueChange={(next) => {
+                  if (typeof next === "string" && next) {
+                    updateScopedSettings({
+                      defaultModelSelection: { instanceId: "rubato", model: next },
+                    });
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" className="w-60">
+                  <SelectValue>
+                    <span className="flex items-center gap-2 truncate">
+                      <ModelIcon slug={selectedDefaultModel} />
+                      <span className="truncate">{nameOf(selectedDefaultModel)}</span>
+                    </span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {catalogue.map((item) => (
+                    <SelectItem key={item.slug} value={item.slug}>
+                      <span className="flex items-center gap-2">
+                        <ModelIcon slug={item.slug} />
+                        <span>{item.name}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            ) : (
+              <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/providers" })}>
+                Connect provider
+              </Button>
+            )
+          }
+        />
+      </SettingsSection>
+
       <EffortDefaultSection effort={effort} />
 
       <SettingsSection

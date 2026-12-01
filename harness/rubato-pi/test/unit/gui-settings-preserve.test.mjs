@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PRODUCT_MODEL_ORDER, catalogSlugs } from "../../../../packages/model-core/src/product-model-catalog.mjs";
 
-// 설치기가 시드하는 기본 모델은 제품 카탈로그의 현재 xai 행이다.
-const DEFAULT_MODEL = `xai/${PRODUCT_MODEL_ORDER.xai[0]}`;
+// 로그인된 프로바이더가 없을 때 설치기가 시드하는 폴백 모델은 제품 카탈로그의 첫 모델이다.
+const DEFAULT_MODEL = catalogSlugs()[0];
 
 // `install-gui.sh --apply` runs on every `rubato restart` and every
 // `rubato update`, and write-gui-settings.mjs is the step inside it that
@@ -19,16 +19,20 @@ const DEFAULT_MODEL = `xai/${PRODUCT_MODEL_ORDER.xai[0]}`;
 // preferences belong to whoever is using the app.
 const script = fileURLToPath(new URL("../../../t3-integration/write-gui-settings.mjs", import.meta.url));
 
-function writeSettings(t, existing) {
+function writeSettings(t, existing, auth = null) {
   const root = mkdtempSync(join(tmpdir(), "rubato-gui-settings-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const userdata = join(root, "userdata");
   mkdirSync(userdata, { recursive: true });
   if (existing) writeFileSync(join(userdata, "settings.json"), JSON.stringify(existing, null, 2));
+  const agentDir = join(root, "agent");
+  mkdirSync(agentDir, { recursive: true });
+  if (auth) writeFileSync(join(agentDir, "auth.json"), JSON.stringify(auth, null, 2));
   const result = spawnSync(process.execPath, [script], {
     encoding: "utf8",
     env: {
       ...process.env,
+      PI_CODING_AGENT_DIR: agentDir,
       RUBATO_GUI_T3_HOME: root,
       RUBATO_GUI_BRIDGE: "/repo/harness/t3-integration/src/bridge.mjs",
       RUBATO_GUI_DESCRIPTOR: "/home/.rubato-pi/agent/server/connection.json",
@@ -170,4 +174,12 @@ test("client settings are not rewritten once the recommended set was applied", (
   assert.equal(after.fontSizeTerminal, 18);
   // Turned back on on purpose; an update does not turn it off again.
   assert.equal(after.legacySidebarEnabled, true);
+});
+
+test("a first install seeds defaultModelSelection from a connected provider in auth.json", (t) => {
+  const { settings } = writeSettings(t, null, {
+    anthropic: { access: "tok-test" },
+  });
+  assert.equal(settings.defaultModelSelection.instanceId, "rubato");
+  assert.equal(settings.defaultModelSelection.model, `anthropic/${PRODUCT_MODEL_ORDER.anthropic[0]}`);
 });

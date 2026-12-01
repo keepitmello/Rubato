@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import {
   agyHome as resolveAgyHome,
@@ -137,7 +138,25 @@ settings.providers = providers;
 // 뒤의 둘은 제목 짓기와 커밋 메시지 쓰기다. 기본 모델을 따라가게 하고 싶어지지만
 // 그러면 Opus 를 골라둔 사람이 제목 한 줄마다 Opus 값을 낸다. 잔일에는 싼 모델을
 // 둔다 — 사람이 그 자리를 직접 바꾼 적이 있으면 물론 그것을 지킨다.
-const modest = { instanceId: 'rubato', model: 'xai/grok-4.7' };
+async function pickSeedDefaultModel() {
+  const slugs = catalogSlugs();
+  const homeDir = process.env.HOME || process.env.USERPROFILE || homedir();
+  const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homeDir, '.rubato-pi', 'agent');
+  try {
+    const auth = JSON.parse(await readFile(path.join(agentDir, 'auth.json'), 'utf8'));
+    const connected = new Set(
+      Object.entries(auth || {})
+        .filter(([, cred]) => cred && typeof cred === 'object' && (cred.access || cred.key || cred.token || cred.refresh))
+        .map(([provider]) => provider),
+    );
+    if (connected.size > 0) {
+      const matched = slugs.find((slug) => connected.has(slug.split('/')[0]));
+      if (matched) return matched;
+    }
+  } catch { /* no auth.json yet */ }
+  return slugs[0] ?? 'xai/grok-4.7';
+}
+const modest = { instanceId: 'rubato', model: await pickSeedDefaultModel() };
 seedIfMissing(settings, 'defaultModelSelection', modest);
 seedIfMissing(settings, 'textGenerationModelSelection', modest);
 seedIfMissing(settings, 'sourceControlWriterModelSelection', modest);
