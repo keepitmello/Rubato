@@ -583,8 +583,8 @@
 }
 [data-rubato-segno-tool] > button {
   display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
+  align-items: center;
+  gap: 0.45rem;
   width: 100%;
   min-width: 0;
   text-align: start;
@@ -594,6 +594,12 @@
 }
 [data-rubato-segno-tool] > button:hover {
   background: color-mix(in oklab, var(--muted) 60%, transparent);
+}
+[data-rubato-segno-tool-icon] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: color-mix(in oklab, var(--primary) 62%, var(--muted-foreground));
 }
 [data-rubato-segno-tool-name] {
   flex: none;
