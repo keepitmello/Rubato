@@ -67,6 +67,7 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
 
   if (base === ".DS_Store" || base === "Thumbs.db") return true;
   if (DEV_ONLY_SCRIPT_NAMES.has(base)) return true;
+  if (rel === "harness/companion/skills/prompting-principles" || rel.startsWith("harness/companion/skills/prompting-principles/")) return true;
   if (SOURCE_MAP_RE.test(base)) return true;
   if (TEST_FILE_RE.test(base)) return true;
   if (DEV_ONLY_FILE_RE.test(base)) return true;
