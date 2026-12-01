@@ -7,6 +7,7 @@ import {
   hasLocalAgyAgent,
   linkLocalAgyProfileConfig,
   localAgyAgent,
+  localAgyApprovalSpawn,
   localAgyIsolated,
   localAgyLoginOwner,
   localAgyModels,
@@ -120,4 +121,10 @@ test('resolveApprovalBridgeNode finds an executable node in PATH and returns und
   const fakeNode = path.join(binDir, 'node');
   writeFileSync(fakeNode, '#!/bin/sh\n', { mode: 0o755 });
   assert.equal(resolveApprovalBridgeNode(`${emptyDir}:${binDir}`), fakeNode);
+
+  const wrapped = localAgyApprovalSpawn(
+    { command: '/usr/bin/agy', args: ['acp'], env: { PATH: binDir } },
+    [{ name: 'RUBATO_LOCAL_AGY_APPROVAL_BRIDGE', value: '/opt/bridge.mjs' }],
+  );
+  assert.equal(wrapped.env?.ELECTRON_RUN_AS_NODE, '1');
 });

@@ -264,6 +264,18 @@ test('installLeadMcp preserves other servers, user disabled state, and invalid J
   writeFileSync(configPath, '{ broken json');
   assert.equal(await installLeadMcp(home), 'invalid');
   assert.equal(readFileSync(configPath, 'utf8'), '{ broken json');
+
+  // Electron app binary requires ELECTRON_RUN_AS_NODE=1 explicitly in mcp_config.json.
+  writeFileSync(configPath, '{}');
+  assert.equal(
+    await installLeadMcp(home, {
+      serverPath: '/Applications/Rubato.app/Contents/Resources/rubato/harness/t3-integration/agy-mcp-server.mjs',
+      nodePath: '/Applications/Rubato.app/Contents/MacOS/Rubato',
+    }),
+    'written',
+  );
+  parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+  assert.equal(parsed.mcpServers[MCP_SERVER_NAME].env?.ELECTRON_RUN_AS_NODE, '1');
 });
 
 test('renderLeadAgent includes the skill catalog with paths and descriptions before voice', async () => {
