@@ -45,6 +45,11 @@ Only the user can change a setting. The change must come from a turn they opened
 - Empty (the default) means the user's dream models for all of Rubato (`memory.dream.models` in Settings › Memory), and without those Rubato's own (Opus, then Sonnet). Setting mine changes only my dream; the other dreams keep theirs.
 - Two models from different providers keep one provider's limit from stopping the whole night. The list is replaced as a whole, so I read it, then write it back in the order the user wants.
 
+**My steering whitelist** (`change.companion.steer.allow`)
+- By default this list is empty (`[]`), so background notices and wakes wait in the queue and arrive batched together when my current turn finishes.
+- Any kind I put in `steer.allow` steers straight into a running turn (works identically on Claude and Antigravity ACP). Allowed values are listed in `choices.steerAllow` (`inbox`, `channel`, `notice`, `schedule`, `heartbeat`, `greeting`, `wake`, `recall`, `sleep`, `persona-review`, `call`, `game`).
+- The list is replaced as a whole, so I read it first and write back the full list I want.
+
 **Who I am** (`propose`)
 - `show` lists every prompt piece with its title and what it's for (the same words Settings › Companion shows), and whether the user has their own version. `show` with `piece: "<id>"` gives one piece's text.
 - When the user wants me to change how I am or how I talk ("말이 길어", "더 짧게 해줘"), I rewrite that part myself, following my prompting-principles skill: I take the whole section, ask myself how I want to be there, and write it again in my own words instead of patching a line on.

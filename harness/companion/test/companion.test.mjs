@@ -150,7 +150,8 @@ test('saved settings merge over what is stored and refuse what the page cannot o
   assert.deepEqual(readSettings(env), { enabled: true, heartbeat: { enabled: true, everyMinutes: 45, quietDuringWish: true, reflectNote: '' }, greetings: { enabled: false },
     schedule: { sources: [{ kind: 'ics', location: 'https://cal.example/me.ics' }, { kind: 'markdown', location: '~/plan.md' }] }, location: { source: '~/.claude/roo-channel/state/user.json' }, call: { effort: 'low' },
     dream: { models: [], docs: { cadence: 'weekly', roots: [] } },
-    reply: { targets: {} } });
+    reply: { targets: {} },
+    steer: { allow: [] } });
   writeSettings({
     reply: {
       targets: {

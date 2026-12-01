@@ -440,3 +440,39 @@ test('installAgyLiveUserSteer routes mid-turn user steer directly to AGY without
   assert.deepEqual(sentPrompts[2], { kind: 'prompt', blocks: [{ type: 'text', text: 'Now summarize both' }] });
 });
 
+test('companion steer.allow whitelist validates kinds, persists via writeSettings, and steers whitelisted wake/notice deliveries', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const { readSettings, writeSettings, steerKeyForDelivery, STEER_ALLOW_KINDS } = await import('../../companion/companion.mjs');
+  const { parseDeliveryMode } = await import('../../pi-runtime/features/session-link/message.mjs');
+
+  const home = mkdtempSync(path.join(tmpdir(), 'segno-steer-wl-'));
+  const env = { RUBATO_COMPANION_HOME: home };
+  try {
+    assert.deepEqual(readSettings(env).steer, { allow: [] });
+    assert.ok(STEER_ALLOW_KINDS.includes('inbox'));
+    assert.ok(STEER_ALLOW_KINDS.includes('channel'));
+    assert.ok(STEER_ALLOW_KINDS.includes('notice'));
+
+    const saved = writeSettings({ steer: { allow: ['inbox', 'channel', 'inbox'] } }, env);
+    assert.deepEqual(saved.steer, { allow: ['inbox', 'channel'] });
+    assert.deepEqual(readSettings(env).steer, { allow: ['inbox', 'channel'] });
+
+    assert.throws(() => writeSettings({ steer: { allow: ['bogus'] } }, env), /steer\.allow entries must be one of/);
+    assert.throws(() => writeSettings({ steer: { allow: 'inbox' } }, env), /steer\.allow must be a list/);
+
+    assert.equal(steerKeyForDelivery({ kind: 'wake', what: 'inbox' }), 'inbox');
+    assert.equal(steerKeyForDelivery({ kind: 'notice' }), 'notice');
+    assert.equal(steerKeyForDelivery({ kind: 'channel' }), 'channel');
+    assert.equal(steerKeyForDelivery({ kind: 'message' }), undefined);
+
+    assert.equal(parseDeliveryMode({ kind: 'wake', what: 'inbox', mode: 'steer' }), 'steer');
+    assert.equal(parseDeliveryMode({ kind: 'notice', mode: 'steer' }), 'steer');
+    assert.equal(parseDeliveryMode({ kind: 'channel', mode: 'steer' }), 'steer');
+    assert.throws(() => parseDeliveryMode({ kind: 'create', mode: 'steer' }), /cannot steer/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
