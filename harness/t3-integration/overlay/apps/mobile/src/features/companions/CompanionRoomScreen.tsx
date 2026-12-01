@@ -9,7 +9,7 @@ import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { Alert, Platform, Pressable, ScrollView, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { Alert, Keyboard, Platform, Pressable, ScrollView, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   FadeInDown,
@@ -1069,7 +1069,7 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
               environmentId={environmentId as EnvironmentId}
               threadId={threadId as ThreadId}
               accessibilityLabel={gt("Work")}
-              onPress={() => navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }))}
+              onPress={() => { Keyboard.dismiss(); navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId })); }}
             />
           </Toolbar.Custom>
         ) : null}

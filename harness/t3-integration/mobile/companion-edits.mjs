@@ -121,7 +121,7 @@ export const mobileCompanionEdits = {
     ['import { isDraftThreadRoute } from "./features/threads/thread-route-state";\n',
       'import { SessionActivityScreen } from "./features/companions/SessionActivityScreen";\nimport { AgentConversationScreen } from "./features/companions/AgentConversationScreen";\n'],
     ['    ThreadTerminal: createNativeStackScreen({\n',
-      '    RubatoSessionActivity: createNativeStackScreen({\n      screen: SessionActivityScreen,\n      options: sheetRoute({ detent: 0.5, maxDetent: 0.95, header: "none" }),\n    }),\n    RubatoAgentConversation: createNativeStackScreen({\n      screen: AgentConversationScreen,\n      options: pageRoute(),\n    }),\n'],
+      '    RubatoSessionActivity: createNativeStackScreen({\n      screen: SessionActivityScreen,\n      options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),\n    }),\n    RubatoAgentConversation: createNativeStackScreen({\n      screen: AgentConversationScreen,\n      options: pageRoute(),\n    }),\n'],
   ],
   'apps/mobile/src/features/threads/ThreadRouteScreen.tsx': [
     ['                hasThreadCwd={selectedThreadCwd !== null}\n',
@@ -129,7 +129,7 @@ export const mobileCompanionEdits = {
   ],
   'apps/mobile/src/features/threads/ThreadHeader.tsx': [
     ['import { useGT, useMessages } from "gt-react-native";\n',
-      'import { Platform } from "react-native";\nimport { useNavigation } from "@react-navigation/native";\nimport { Toolbar } from "../../components/ui/Toolbar";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { RubatoContextRingButton } from "../rubato-cache/RubatoContextRingButton";\n'],
+      'import { Keyboard, Platform } from "react-native";\nimport { useNavigation } from "@react-navigation/native";\nimport { Toolbar } from "../../components/ui/Toolbar";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { rubatoCacheIsCold } from "../rubato-cache/coldCacheGuard";\nimport { RubatoContextRingButton } from "../rubato-cache/RubatoContextRingButton";\n'],
     ['  readonly hasThreadCwd: boolean;\n',
       '  readonly cwd?: string;\n'],
     ['  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);\n',
@@ -139,13 +139,17 @@ export const mobileCompanionEdits = {
   const activity = useSessionActivity(showActivity ? environmentId : undefined, showActivity ? threadId : undefined);
   const count = activity?.agents?.filter(agentInProgress).length ?? 0;
   const label = phoneLocale().startsWith("ko") ? "활동" : "Activity";
+  const cacheCold = rubatoCacheIsCold(activity?.cache, Date.now());
   const contextRingButton = showActivity ? (
     <RubatoContextRingButton
       environmentId={environmentId}
       threadId={threadId}
-      cache={activity?.cache}
+      cold={cacheCold}
       accessibilityLabel={count > 0 ? \`\${label}, \${count}\` : label}
-      onPress={() => navigation.dispatch(openSessionActivity({ environmentId, threadId, ...(props.cwd ? { cwd: props.cwd } : {}) }))}
+      onPress={() => {
+        Keyboard.dismiss();
+        navigation.dispatch(openSessionActivity({ environmentId, threadId, ...(props.cwd ? { cwd: props.cwd } : {}) }));
+      }}
     />
   ) : undefined;
   // iOS NativeHeaderToolbar inspects direct child elementTypeName === "NativeHeaderToolbarCustom".

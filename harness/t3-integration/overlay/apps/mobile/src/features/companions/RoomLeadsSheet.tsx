@@ -48,8 +48,10 @@ export function RoomWorkList(props: {
     sessionId && effort && !error ? [[sessionId, effort] as const] : [])), [props.launches]);
 
   return (
-      <GestureHandlerRootView className="flex-1 bg-screen" collapsable={false}>
+      <GestureHandlerRootView className="flex-1 bg-sheet" collapsable={false}>
         <FlatList
+          nestedScrollEnabled
+          contentInsetAdjustmentBehavior="automatic"
           data={rows}
           keyExtractor={(thread) => thread.id}
           initialNumToRender={10}
