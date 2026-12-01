@@ -1,4 +1,8 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { randomUUID, timingSafeEqual } from "node:crypto"
+import { readFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import path from "node:path"
 import { promisify } from "node:util"
 
 import type { ManagedChildEvent, ManagedChildHandle, ManagedChildListener, RunnerOutcome } from "../../manager/child-handle"
@@ -20,7 +24,10 @@ const DEFAULT_CLIENT_INFO = Object.freeze({
   version: "0.1.11",
 })
 const DEFAULT_AGENT_NAME = "rubato-lead"
+const RUBATO_TOOLS_NAME = "rubato-tools"
 const RPC_TIMEOUT_MS = 30_000
+const MCP_READY_TIMEOUT_MS = 20_000
+const MCP_SETTLE_MS = 200
 
 export type AgyRunnerOptions = {
   readonly env?: NodeJS.ProcessEnv
@@ -29,6 +36,8 @@ export type AgyRunnerOptions = {
   readonly clientInfo?: { readonly name: string; readonly title?: string; readonly version: string }
   readonly defaultAgent?: string
   readonly findBinary?: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string | undefined
+  readonly mcpReadyTimeoutMs?: number
+  readonly mcpSettleMs?: number
 }
 
 type JsonRpcRecord = Record<string, unknown>
@@ -116,6 +125,114 @@ async function resolveAgentArg(
       message: `AGY cannot load the Rubato agent ${preferredAgent}. Repair its agent configuration before starting this Agent call.` })
   }
   return ["--agent", preferredAgent]
+}
+
+async function hasEnabledRubatoTools(home: string, agent: string | undefined): Promise<boolean> {
+  if (agent !== DEFAULT_AGENT_NAME) return false
+  try {
+    const raw = await readFile(path.join(home, ".gemini", "config", "mcp_config.json"), "utf8")
+    const parsed = JSON.parse(raw) as { mcpServers?: Record<string, { disabled?: boolean }> }
+    const entry = parsed?.mcpServers?.[RUBATO_TOOLS_NAME]
+    return Boolean(entry && typeof entry === "object" && entry.disabled !== true)
+  } catch {
+    return false
+  }
+}
+
+async function createMcpReadyGate(settleMs: number, timeoutMs: number): Promise<{
+  readonly env: Record<string, string>
+  readonly wait: (child: ChildProcessWithoutNullStreams) => Promise<void>
+  readonly close: () => void
+}> {
+  const token = `Bearer ${randomUUID()}${randomUUID()}`
+  const expected = Buffer.from(token)
+  let ready = false
+  let settleTimer: ReturnType<typeof setTimeout> | undefined
+  let resolveReady!: () => void
+  const readyPromise = new Promise<void>((resolve) => {
+    resolveReady = resolve
+  })
+  const release = () => {
+    if (settleTimer !== undefined) {
+      clearTimeout(settleTimer)
+      settleTimer = undefined
+    }
+    ready = true
+    resolveReady()
+  }
+  const server = createServer((req, res) => {
+    const auth = req.headers.authorization ?? ""
+    const candidate = Buffer.from(auth)
+    if (
+      req.headers.origin ||
+      candidate.length !== expected.length ||
+      !timingSafeEqual(candidate, expected) ||
+      req.url !== "/mcp-ready" ||
+      req.method !== "POST"
+    ) {
+      res.writeHead(403)
+      res.end()
+      return
+    }
+    if (!ready) {
+      ready = true
+      if (settleMs > 0) {
+        settleTimer = setTimeout(() => {
+          settleTimer = undefined
+          resolveReady()
+        }, settleMs)
+        settleTimer.unref?.()
+      } else {
+        resolveReady()
+      }
+    }
+    res.writeHead(204)
+    res.end()
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => resolve())
+  })
+  const address = server.address()
+  if (!address || typeof address === "string") {
+    server.close()
+    throw new Error("Could not bind MCP readiness server")
+  }
+  const close = () => {
+    release()
+    server.close()
+    server.closeAllConnections?.()
+  }
+  return {
+    env: {
+      RUBATO_AGY_MCP_READY_URL: `http://127.0.0.1:${address.port}/mcp-ready`,
+      RUBATO_AGY_MCP_READY_TOKEN: token,
+    },
+    async wait(child: ChildProcessWithoutNullStreams): Promise<void> {
+      if (child.exitCode !== null || child.killed) return
+      child.once("exit", release)
+      child.once("error", release)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        if (!ready) {
+          await Promise.race([
+            readyPromise,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, timeoutMs)
+              timer.unref?.()
+            }),
+          ])
+        } else {
+          await readyPromise
+        }
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+        child.off("exit", release)
+        child.off("error", release)
+      }
+    },
+    close,
+  }
 }
 
 class AgyAcpChildHandle implements ManagedChildHandle {
@@ -471,6 +588,10 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       const cleanEnv = minimalAgyEnv(env, home)
       const preferredAgent = options.defaultAgent ?? env.RUBATO_AGY_AGENT?.trim() ?? DEFAULT_AGENT_NAME
       const agentArgs = await resolveAgentArg(binary, preferredAgent, spec.cwd, cleanEnv)
+      const mcpReadyGate = (await hasEnabledRubatoTools(home, preferredAgent))
+        ? await createMcpReadyGate(options.mcpSettleMs ?? MCP_SETTLE_MS, options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS)
+        : undefined
+      const spawnEnv = mcpReadyGate ? { ...cleanEnv, ...mcpReadyGate.env } : cleanEnv
 
       activeCount += 1
       let released = false
@@ -484,11 +605,12 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       try {
         child = spawn(binary, ["acp", "--sandbox", ...agentArgs], {
           cwd: spec.cwd,
-          env: cleanEnv,
+          env: spawnEnv,
           shell: false,
           stdio: ["pipe", "pipe", "pipe"],
         })
       } catch (error) {
+        mcpReadyGate?.close()
         releaseSlot()
         throw new RunnerError({
           kind: "session-create-failed",
@@ -557,9 +679,14 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
           }
         }
 
+        if (mcpReadyGate) {
+          await mcpReadyGate.wait(child)
+          mcpReadyGate.close()
+        }
         handle.startTurn(composeInitialPrompt(spec))
         return handle
       } catch (error) {
+        mcpReadyGate?.close()
         await handle.dispose()
         throw new RunnerError({
           kind: "session-create-failed",
