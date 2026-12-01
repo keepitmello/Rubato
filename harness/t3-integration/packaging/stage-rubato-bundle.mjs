@@ -52,6 +52,9 @@ const NODE_MODULES_STRIP_DIRS = new Set(["test", "tests", "__tests__", "__mocks_
 const NODE_MODULES_STRIP_EXT_RE = /\.(?:md|markdown|scss|sass|less|h|hpp|cc|cpp|tsbuildinfo|gyp|gypi|flow)$/i;
 const NODE_MODULES_STRIP_NAME_RE = /^(?:\.eslintrc.*|\.prettierrc.*|\.nycrc.*|\.npmignore|\.editorconfig|Makefile|CMakeLists\.txt|tsconfig(?:\.[^.]+)?\.json)$/i;
 const LICENSE_FILE_RE = /^(?:license|licence|notice)/i;
+/** Packages patched in-place by sub-package postinstall (e.g. pi-server Windows IPC) must not be deduped to root. */
+const DEDUPE_PROTECTED_PACKAGES = new Set(["@earendil-works/pi-client", "@earendil-works/pi-server"]);
+const DEDUPE_SUB_NODE_MODULES = ["harness/pi-server/node_modules", "harness/companion/call-agent/node_modules"];
 const DEV_ONLY_SCRIPT_NAMES = new Set(["measurement-rpc-smoke.mjs", "aside-cursor-cache-probe.mjs"]);
 const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 const SOURCE_MAP_RE = /\.map$/i;
@@ -134,6 +137,108 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
   }
 
   return false;
+}
+
+async function readPackageVersion(pkgDir) {
+  try {
+    const raw = await readFile(path.join(pkgDir, "package.json"), "utf8");
+    const pkg = JSON.parse(raw);
+    return typeof pkg?.name === "string" && typeof pkg?.version === "string" ? { name: pkg.name, version: pkg.version } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function countTree(dir) {
+  let files = 0;
+  let bytes = 0;
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const sub = await countTree(full);
+      files += sub.files;
+      bytes += sub.bytes;
+    } else if (entry.isFile()) {
+      const info = await stat(full).catch(() => null);
+      if (info) {
+        files += 1;
+        bytes += info.size;
+      }
+    }
+  }
+  return { files, bytes };
+}
+
+/**
+ * Removes packages inside sub-package node_modules (pi-server, call-agent) when an identical
+ * name+version already exists in Resources/rubato/node_modules, relying on standard Node upward
+ * module resolution. Skips packages with nested node_modules or postinstall patches.
+ */
+export async function dedupeSubNodeModules(resolvedOutput, stats = null) {
+  const rootNm = path.join(resolvedOutput, "node_modules");
+  if (!existsSync(rootNm)) return { packages: 0, files: 0, bytes: 0 };
+
+  const rootVersions = new Map();
+  const collectTopLevel = async (nmDir) => {
+    const result = [];
+    const entries = await readdir(nmDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      const full = path.join(nmDir, entry.name);
+      if (entry.name.startsWith("@")) {
+        const scoped = await readdir(full, { withFileTypes: true }).catch(() => []);
+        for (const sub of scoped) {
+          if (!sub.isDirectory()) continue;
+          result.push({ name: `${entry.name}/${sub.name}`, dir: path.join(full, sub.name), scopeDir: full });
+        }
+      } else {
+        result.push({ name: entry.name, dir: full, scopeDir: null });
+      }
+    }
+    return result;
+  };
+
+  for (const pkg of await collectTopLevel(rootNm)) {
+    const meta = await readPackageVersion(pkg.dir);
+    if (meta && meta.name === pkg.name) rootVersions.set(pkg.name, meta.version);
+  }
+
+  let packages = 0;
+  let files = 0;
+  let bytes = 0;
+
+  for (const relSubNm of DEDUPE_SUB_NODE_MODULES) {
+    const subNm = path.join(resolvedOutput, relSubNm);
+    if (!existsSync(subNm)) continue;
+    const touchedScopes = new Set();
+    for (const pkg of await collectTopLevel(subNm)) {
+      if (DEDUPE_PROTECTED_PACKAGES.has(pkg.name)) continue;
+      const rootVersion = rootVersions.get(pkg.name);
+      if (!rootVersion) continue;
+      // Preserve packages with their own nested node_modules to avoid altering resolution.
+      if (existsSync(path.join(pkg.dir, "node_modules"))) continue;
+      const meta = await readPackageVersion(pkg.dir);
+      if (!meta || meta.name !== pkg.name || meta.version !== rootVersion) continue;
+      const removed = await countTree(pkg.dir);
+      await rm(pkg.dir, { recursive: true, force: true });
+      packages += 1;
+      files += removed.files;
+      bytes += removed.bytes;
+      if (pkg.scopeDir) touchedScopes.add(pkg.scopeDir);
+    }
+    for (const scopeDir of touchedScopes) {
+      const remaining = await readdir(scopeDir).catch(() => []);
+      if (remaining.length === 0) await rm(scopeDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  if (stats) {
+    stats.dedupedPackages = (stats.dedupedPackages ?? 0) + packages;
+    stats.dedupedFiles = (stats.dedupedFiles ?? 0) + files;
+    stats.dedupedBytes = (stats.dedupedBytes ?? 0) + bytes;
+  }
+  return { packages, files, bytes };
 }
 
 /**
@@ -771,6 +876,7 @@ export async function stageRubatoBundle({
     targetArch: parsedTarget.arch,
     stats,
   });
+  await dedupeSubNodeModules(resolvedOutput, stats);
 
   // 3. Prompts: copy runtime prompt pieces (excluding evals/) and synthesize fresh .build/
   const promptsSrc = path.join(resolvedRepo, "harness/prompts");

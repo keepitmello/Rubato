@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
   buildPromptsInto,
+  dedupeSubNodeModules,
   parseTarget,
   shouldStripPath,
   stageRubatoBundle,
@@ -88,12 +90,6 @@ test("stage-rubato-bundle: parseTarget and shouldStripPath enforce platform stri
   assert.equal(shouldStripPath("node_modules/some-pkg/docs/guide.js", "darwin", "arm64"), true);
   assert.equal(shouldStripPath("node_modules/some-pkg/LICENSE.md", "darwin", "arm64"), false);
 
-  // Inside node_modules: strip docs/tests/READMEs and native tsc compiler, keep licenses and evals
-  assert.equal(shouldStripPath("harness/companion/call-agent/node_modules/@typescript/typescript-darwin-arm64/lib/tsc", "darwin", "arm64"), true);
-  assert.equal(shouldStripPath("node_modules/some-pkg/README.md", "darwin", "arm64"), true);
-  assert.equal(shouldStripPath("node_modules/some-pkg/docs/guide.js", "darwin", "arm64"), true);
-  assert.equal(shouldStripPath("node_modules/some-pkg/LICENSE.md", "darwin", "arm64"), false);
-
   // Prebuilds & native binaries stripped for wrong platform/arch, kept for target
   assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/darwin-arm64/x.node", "darwin", "arm64"), false);
   assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/darwin-arm64+x64/x.node", "darwin", "arm64"), false);
@@ -104,6 +100,37 @@ test("stage-rubato-bundle: parseTarget and shouldStripPath enforce platform stri
   assert.equal(shouldStripPath("engine/foo.dll", "darwin", "arm64"), true);
   assert.equal(shouldStripPath("engine/foo.dylib", "win32", "x64"), true);
   assert.equal(shouldStripPath("engine/foo.dylib", "darwin", "arm64"), false);
+});
+
+test("stage-rubato-bundle: dedupeSubNodeModules removes identical root versions while keeping patched, mismatched, or nested packages", async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "rubato-dedupe-test-"));
+  try {
+    const writePkg = async (rel, name, version) => {
+      const dir = path.join(scratch, rel);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "package.json"), JSON.stringify({ name, version }));
+      await writeFile(path.join(dir, "index.js"), "export default 1;\n");
+    };
+    await writePkg("node_modules/same-pkg", "same-pkg", "1.0.0");
+    await writePkg("node_modules/diff-pkg", "diff-pkg", "2.0.0");
+    await writePkg("node_modules/nested-pkg", "nested-pkg", "1.0.0");
+    await writePkg("node_modules/@earendil-works/pi-server", "@earendil-works/pi-server", "1.0.1");
+
+    await writePkg("harness/pi-server/node_modules/same-pkg", "same-pkg", "1.0.0");
+    await writePkg("harness/pi-server/node_modules/diff-pkg", "diff-pkg", "1.9.0");
+    await writePkg("harness/pi-server/node_modules/nested-pkg", "nested-pkg", "1.0.0");
+    await writePkg("harness/pi-server/node_modules/nested-pkg/node_modules/inner", "inner", "0.1.0");
+    await writePkg("harness/pi-server/node_modules/@earendil-works/pi-server", "@earendil-works/pi-server", "1.0.1");
+
+    const res = await dedupeSubNodeModules(scratch);
+    assert.equal(res.packages, 1);
+    assert.equal(existsSync(path.join(scratch, "harness/pi-server/node_modules/same-pkg")), false);
+    assert.equal(existsSync(path.join(scratch, "harness/pi-server/node_modules/diff-pkg")), true);
+    assert.equal(existsSync(path.join(scratch, "harness/pi-server/node_modules/nested-pkg")), true);
+    assert.equal(existsSync(path.join(scratch, "harness/pi-server/node_modules/@earendil-works/pi-server")), true);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 });
 
 test("stage-rubato-bundle: stages full Resources/rubato layout for darwin-arm64 and win32-x64", async () => {
