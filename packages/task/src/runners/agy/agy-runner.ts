@@ -28,7 +28,7 @@ const DEFAULT_AGENT_NAME = "rubato-lead"
 const RUBATO_TOOLS_NAME = "rubato-tools"
 const RPC_TIMEOUT_MS = 30_000
 const MCP_READY_TIMEOUT_MS = 20_000
-const MCP_SETTLE_MS = 200
+const MCP_SETTLE_MS = 300
 
 export type AgyRunnerOptions = {
   readonly env?: NodeJS.ProcessEnv
@@ -128,15 +128,48 @@ async function resolveAgentArg(
   return ["--agent", preferredAgent]
 }
 
-async function hasEnabledRubatoTools(home: string, agent: string | undefined): Promise<boolean> {
-  if (agent !== DEFAULT_AGENT_NAME) return false
+type AcpMcpServerSpec = {
+  readonly name: string
+  readonly command: string
+  readonly args: readonly string[]
+  readonly env: readonly { readonly name: string; readonly value: string }[]
+}
+
+function resolveGeminiDirFromArgs(profileArgs: readonly string[], home: string): string {
+  for (let i = 0; i < profileArgs.length; i += 1) {
+    if (profileArgs[i] === "--gemini-dir" && typeof profileArgs[i + 1] === "string") return profileArgs[i + 1]!
+    if (profileArgs[i]?.startsWith("--gemini-dir=")) return profileArgs[i]!.slice("--gemini-dir=".length)
+  }
+  return path.join(home, ".gemini")
+}
+
+async function readEnabledRubatoToolsMcp(
+  geminiDir: string,
+  agent: string | undefined,
+): Promise<AcpMcpServerSpec | undefined> {
+  if (agent !== DEFAULT_AGENT_NAME) return undefined
   try {
-    const raw = await readFile(path.join(home, ".gemini", "config", "mcp_config.json"), "utf8")
-    const parsed = JSON.parse(raw) as { mcpServers?: Record<string, { disabled?: boolean }> }
+    const raw = await readFile(path.join(geminiDir, "config", "mcp_config.json"), "utf8")
+    const parsed = JSON.parse(raw) as {
+      mcpServers?: Record<string, {
+        disabled?: boolean
+        command?: unknown
+        args?: unknown
+        env?: unknown
+      }>
+    }
     const entry = parsed?.mcpServers?.[RUBATO_TOOLS_NAME]
-    return Boolean(entry && typeof entry === "object" && entry.disabled !== true)
+    if (!entry || typeof entry !== "object" || entry.disabled === true) return undefined
+    if (typeof entry.command !== "string" || !entry.command.trim()) return undefined
+    const entryArgs = Array.isArray(entry.args) ? entry.args.filter((item): item is string => typeof item === "string") : []
+    const entryEnv = entry.env && typeof entry.env === "object" && !Array.isArray(entry.env)
+      ? Object.entries(entry.env as Record<string, unknown>)
+          .filter(([, value]): value is string => typeof value === "string")
+          .map(([name, value]) => ({ name, value }))
+      : []
+    return { name: RUBATO_TOOLS_NAME, command: entry.command, args: entryArgs, env: entryEnv }
   } catch {
-    return false
+    return undefined
   }
 }
 
@@ -599,7 +632,8 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       }
       const preferredAgent = options.defaultAgent ?? env.RUBATO_AGY_AGENT?.trim() ?? DEFAULT_AGENT_NAME
       const agentArgs = await resolveAgentArg(binary, preferredAgent, spec.cwd, cleanEnv)
-      const mcpReadyGate = (await hasEnabledRubatoTools(home, preferredAgent))
+      const rubatoToolsMcp = await readEnabledRubatoToolsMcp(resolveGeminiDirFromArgs(profileArgs, home), preferredAgent)
+      const mcpReadyGate = rubatoToolsMcp
         ? await createMcpReadyGate(options.mcpSettleMs ?? MCP_SETTLE_MS, options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS)
         : undefined
       const spawnEnv = mcpReadyGate ? { ...cleanEnv, ...mcpReadyGate.env } : cleanEnv
@@ -644,7 +678,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
 
         const sessionResult = await handle.request(
           "session/new",
-          { cwd: spec.cwd, mcpServers: [] },
+          { cwd: spec.cwd, mcpServers: rubatoToolsMcp ? [rubatoToolsMcp] : [] },
           RPC_TIMEOUT_MS,
         )
         if (!isRecord(sessionResult) || typeof sessionResult.sessionId !== "string" || !sessionResult.sessionId) {

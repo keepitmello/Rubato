@@ -561,7 +561,13 @@ function writeResponse(output, response, mode) {
   const payload = mode === "framed"
     ? `Content-Length: ${Buffer.byteLength(body, "utf8")}\r\n\r\n${body}`
     : `${body}\n`;
+  if (typeof output.once === "function" || output.write.length >= 2) {
+    return new Promise((resolve) => {
+      output.write(payload, () => resolve());
+    });
+  }
   output.write(payload);
+  return Promise.resolve();
 }
 
 export async function runStdioServer(input = process.stdin, output = process.stdout, overrides = {}, handleRequest = handleMcpRequest) {
@@ -662,12 +668,16 @@ export async function runStdioServer(input = process.stdin, output = process.std
           if (!isInit) await waitForInit;
           if (call?.signal.aborted) return;
           const response = await handleRequest(payload, { ...overrides, signal: call?.signal });
-          if (response !== undefined && !call?.signal.aborted) writeResponse(output, response, frame.mode);
+          if (response !== undefined && !call?.signal.aborted) {
+            await writeResponse(output, response, frame.mode);
+            if (payload?.method === "tools/list" && !response?.error) {
+              overrides.onToolsListed?.();
+            }
+          }
         } catch (error) {
-          if (!call?.signal.aborted) writeResponse(output, errorResponse(payload?.id ?? null, -32603, error.message), frame.mode);
+          if (!call?.signal.aborted) await writeResponse(output, errorResponse(payload?.id ?? null, -32603, error.message), frame.mode);
         } finally {
           if (call) running.delete(payload?.id);
-          if (payload?.method === "tools/list") overrides.onToolsListed?.();
         }
       })();
       if (isInit) initDone = task;
@@ -719,7 +729,7 @@ if (isMain) {
     // without blocking stdin parsing of `initialize`.
     setImmediate(() => { native().catch(() => {}); });
   }
-  runStdioServer(process.stdin, { write: writeProtocol }, overrides).catch((error) => {
+  runStdioServer(process.stdin, { write: (chunk, cb) => (cb ? writeProtocol(chunk, cb) : writeProtocol(chunk)) }, overrides).catch((error) => {
     process.stderr.write(`${SERVER_NAME}: ${error?.stack ?? error}\n`);
     process.exitCode = 1;
   }).finally(async () => { if (opened) await (await opened.catch(() => undefined))?.close(); })
