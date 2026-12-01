@@ -18,7 +18,8 @@ export const desktopReleaseEdits = {
   'apps/desktop/src/updates/DesktopUpdates.ts': [
     [
       'import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";',
-      'import {\n' +
+      'import { isPackagedRubato } from "../rubato/RubatoEngineLifecycle.ts";\n' +
+        'import {\n' +
         '  prepareForReleaseUpdateInstall,\n' +
         '  RUBATO_GITHUB_RELEASE_FEED,\n' +
         '} from "./RubatoReleaseUpdates.ts";\n',
@@ -55,6 +56,11 @@ export const desktopReleaseEdits = {
     [
       '      yield* electronUpdater.setAutoDownload(false);\n',
       '      yield* electronUpdater.setAutoDownload(environment.isPackaged);\n',
+      'replace',
+    ],
+    [
+      '    yield* Effect.sleep(AUTO_UPDATE_STARTUP_DELAY).pipe(\n',
+      '    yield* Effect.sleep("electron" in process.versions && isPackagedRubato() ? "45 seconds" : AUTO_UPDATE_STARTUP_DELAY).pipe(\n',
       'replace',
     ],
   ],

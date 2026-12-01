@@ -1,7 +1,7 @@
 // Everything a call needs, started together: the LiveKit server, the call worker and the control
 // surface with its call log. The engine starts it as a resident service (service.mjs); `run.mjs`
 // starts the same thing in a terminal.
-import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { accessSync, closeSync, constants as fsConstants, mkdirSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createControl, listen } from './control.mjs';
@@ -11,6 +11,28 @@ import { CALL_HOME, CONTROL_PORT, LIVEKIT_PORT, livekitConfig, livekitServerPath
 import { startTailnetExposure } from './remote.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * When pi-server runs on Electron (ELECTRON_RUN_AS_NODE=1), spawning agent.mjs with Electron
+ * loads Electron Framework's Chromium WebRTC ObjC classes alongside @livekit/rtc-ffi-bindings,
+ * causing duplicate-class conflicts and exits on macOS. Prefer a plain Node binary when present.
+ */
+function resolveCallAgentNode(env) {
+  if (!process.versions.electron) return { command: process.execPath, stripElectronNode: false };
+  const isExecutable = (p) => {
+    if (!p || p === process.execPath) return false;
+    try { accessSync(p, fsConstants.X_OK); return true; } catch { return false; }
+  };
+  const candidates = [
+    env.RUBATO_NODE_BIN,
+    ...(process.platform === "darwin" ? ["/opt/homebrew/bin/node", "/usr/local/bin/node"] : []),
+    ...String(env.PATH || "").split(path.delimiter).filter(Boolean).map((d) => path.join(d, process.platform === "win32" ? "node.exe" : "node")),
+  ];
+  for (const candidate of candidates) {
+    if (isExecutable(candidate)) return { command: candidate, stripElectronNode: true };
+  }
+  return { command: process.execPath, stripElectronNode: false };
+}
 
 /**
  * The person's phones ring through a VoIP push the push relay's Mac sender sends
@@ -60,7 +82,9 @@ export async function startCallStack({ spawn, onExit = () => {}, say = () => {},
     } finally { closeSync(fd); }
   }
   await start('livekit', server, ['--config', livekit.file], {}, server);
-  await start('agent', process.execPath, [path.join(here, 'agent.mjs'), 'start'], {
+  const agentNode = resolveCallAgentNode(env);
+  await start('agent', agentNode.command, [path.join(here, 'agent.mjs'), 'start'], {
+    ...(agentNode.stripElectronNode ? { ELECTRON_RUN_AS_NODE: undefined } : {}),
     LIVEKIT_URL: livekit.url, LIVEKIT_API_KEY: livekit.key, LIVEKIT_API_SECRET: livekit.secret,
     RUBATO_CALL_CONTROL: `http://127.0.0.1:${port}`,
   });

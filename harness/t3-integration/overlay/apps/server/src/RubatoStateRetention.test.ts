@@ -31,6 +31,8 @@ import { ServerActivation } from "./serverActivation.ts";
 import {
   RETENTION, THREAD_STATE_EVENTS, autoVacuumMode, compactEvents, compactOnce, pruneReceipts, releaseFreePages,
   rubatoStateRetentionLayer, runRetention,
+  defragmentIfBloated,
+  ensureRetentionTables,
 } from "./RubatoStateRetention.ts";
 
 const storesOver = <E, R>(database: Layer.Layer<SqlClient.SqlClient, E, R>) => {
@@ -348,3 +350,25 @@ it.live("an item update too young to go waits until a later pass finds it old, a
     assert.deepStrictEqual(after.map((row) => row.id), before.map((row) => row.id));
     assert.strictEqual(JSON.parse(after.find((row) => row.id === "tool-old")!.payload).output, "done");
   }).pipe(Effect.provide(layer)));
+
+it.live("defragmentIfBloated runs VACUUM once cumulative deletions cross the threshold and resets the counter", () => {
+  const folder = mkdtempSync(join(tmpdir(), "rubato-defrag-"));
+  const file = join(folder, "statev2.sqlite");
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* ensureRetentionTables;
+    // Below threshold: skipped
+    assert.isFalse(yield* defragmentIfBloated);
+    yield* sql`INSERT INTO rubato_retention_marks (name, value) VALUES ('deleted_since_vacuum', ${String(RETENTION.vacuumDeletedThreshold)})
+      ON CONFLICT (name) DO UPDATE SET value = excluded.value`;
+    // At threshold: runs VACUUM, resets counter to 0, records last_vacuum_at
+    assert.isTrue(yield* defragmentIfBloated);
+    const marks = yield* sql<{ readonly name: string; readonly value: string }>`SELECT name, value FROM rubato_retention_marks`;
+    const map = Object.fromEntries(marks.map((r) => [r.name, r.value]));
+    assert.strictEqual(map.deleted_since_vacuum, "0");
+    assert.isDefined(map.last_vacuum_at);
+    // Immediate second call: skipped
+    assert.isFalse(yield* defragmentIfBloated);
+  }).pipe(Effect.provide(storesOver(SqlitePersistence.layerFromPath(file).pipe(Layer.provide(NodeServices.layer)))),
+    Effect.ensuring(Effect.sync(() => rmSync(folder, { recursive: true, force: true }))));
+});
