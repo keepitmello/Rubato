@@ -345,8 +345,10 @@ export async function verifyDesktopPackage({
     errors.push("Missing companion-dream helper: rubato/packages/rubato-runtime/src/dream/child-env.ts");
   }
   const callOpenaiDir = path.join(rubatoDir, "harness", "companion", "call-agent", "node_modules", "openai");
-  if (await exists(callOpenaiDir)) {
-    const evalsEntry = path.join(callOpenaiDir, "resources", "evals", "evals.mjs");
+  const rootOpenaiDir = path.join(rubatoDir, "node_modules", "openai");
+  const openaiDir = (await exists(callOpenaiDir)) ? callOpenaiDir : rootOpenaiDir;
+  if (await exists(openaiDir)) {
+    const evalsEntry = path.join(openaiDir, "resources", "evals", "evals.mjs");
     if (!(await exists(evalsEntry))) {
       errors.push("call-agent openai/resources/evals/evals.mjs was stripped (breaks voice calls)");
     } else {
