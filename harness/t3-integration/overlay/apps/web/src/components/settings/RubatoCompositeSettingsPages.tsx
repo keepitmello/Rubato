@@ -10,13 +10,13 @@ import { ConnectionsSettings } from "./ConnectionsSettings";
 import { BrowserSettingsPanel, DevicesSettingsPanel } from "./IntegrationsSettings";
 import { LabsSettingsPanel } from "./LabsSettingsPanel";
 import { RubatoAboutSection } from "./RubatoAboutSection";
+import { RubatoAutoCompactSettingsRows } from "./RubatoAutoCompactSettings";
 import { RubatoBrowserAgentSettingsSection } from "./RubatoBrowserAgentSettings";
 import { RubatoPhoneSettingsPanel } from "./RubatoPhoneSettings";
 import { RubatoSectionScope } from "./rubatoSectionFilter";
 import { SecretsSettingsPanel } from "./SecretsSettings";
 import {
   AboutSettingsPanel,
-  ChatSettingsPanel,
   DiffsSettingsPanel,
   GeneralSettingsPanel,
   MaintenanceSettingsPanel,
@@ -27,13 +27,17 @@ import { SnapShotSettings } from "./SnapShotSettings";
 import { SourceControlSettingsPanel } from "./SourceControlSettings";
 import { WorktreesSettingsPanel } from "./WorktreesSettings";
 
-/** AI › Chat & Threads */
-export function RubatoChatAndThreadsPage() {
+/** AI › Sessions & Threads (Auto-compact promoted to top, followed by Threads settings) */
+export function RubatoSessionsAndThreadsPage() {
   return (
     <SettingsPageContainer>
-      <RubatoSectionScope>
-        <ChatSettingsPanel />
-      </RubatoSectionScope>
+      <SettingsSection
+        id="rubato-auto-compact"
+        title="Auto-compact"
+        description="Automatically compact long sessions before context limits or prompt-cache expiry."
+      >
+        <RubatoAutoCompactSettingsRows />
+      </SettingsSection>
       <RubatoSectionScope>
         <ThreadsSettingsPanel />
       </RubatoSectionScope>
@@ -102,18 +106,18 @@ export function RubatoNotificationsPage() {
   );
 }
 
-/** Dev & System › Git & Worktrees */
+/** Dev & System › Git & Worktrees (Diffs & PRs -> Worktrees -> Source control) */
 export function RubatoGitAndWorktreesPage() {
   return (
     <SettingsPageContainer>
-      <RubatoSectionScope>
-        <SourceControlSettingsPanel />
-      </RubatoSectionScope>
       <RubatoSectionScope>
         <DiffsSettingsPanel />
       </RubatoSectionScope>
       <RubatoSectionScope>
         <WorktreesSettingsPanel />
+      </RubatoSectionScope>
+      <RubatoSectionScope>
+        <SourceControlSettingsPanel />
       </RubatoSectionScope>
     </SettingsPageContainer>
   );

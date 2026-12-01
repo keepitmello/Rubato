@@ -18,7 +18,6 @@ export interface SettingsNavGroup {
 /** Upstream T3 pages absorbed into Rubato's composite pages. */
 export const RUBATO_MERGED_UPSTREAM_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
-  "/settings/threads",
   "/settings/diffs",
   "/settings/worktrees",
   "/settings/devices",
@@ -34,7 +33,7 @@ export const RUBATO_MERGED_UPSTREAM_PATHS: ReadonlySet<string> = new Set([
 /** Sidebar label overrides for Rubato's reorganized tabs. */
 export const RUBATO_NAV_LABEL_OVERRIDES: Readonly<Partial<Record<SettingsPath, string>>> = {
   "/settings/companion": msg("Companion (Segno)"),
-  "/settings/chat": msg("Chat & Threads"),
+  "/settings/threads": msg("Sessions & Threads"),
   "/settings/permissions": msg("Permissions & Computer Use"),
   "/settings/connections": msg("Connections & Devices"),
   "/settings/appearance": msg("Display & Sidebar"),
@@ -60,6 +59,7 @@ const RUBATO_GROUPS: ReadonlyArray<{
       "/settings/models",
       "/settings/companion",
       "/settings/chat",
+      "/settings/threads",
     ],
   },
   {
