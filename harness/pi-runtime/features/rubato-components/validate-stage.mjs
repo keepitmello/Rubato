@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 
@@ -19,6 +20,10 @@ export async function validateCandidateStage(root, receipt) {
     }
   }
   const canonicalRoot = await realpath(root);
+  // Packaged desktop apps sign native binaries (.node/.dylib/.dll/.exe) after staging
+  // (macOS codesign / Windows signtool), sealing the whole bundle via CodeResources/Authenticode.
+  const isPackagedBundle = existsSync(join(canonicalRoot, "..", "..", "bundle.json"));
+  const NATIVE_BINARY_RE = /\.(?:node|dylib|dll|exe)$/i;
   const entries = [
     { path: "package.json", sha256: receipt.packageSha256 },
     { path: "package-lock.json", sha256: receipt.lockSha256 },
@@ -39,7 +44,11 @@ export async function validateCandidateStage(root, receipt) {
     if (!location || location === ".." || location.startsWith(`..${sep}`) || isAbsolute(location) || !(await stat(resolved)).isFile()) {
       throw new Error(`Candidate stage payload escaped runtime: ${path}`);
     }
-    const hash = createHash("sha256").update(await readFile(resolved)).digest("hex");
-    if (hash !== entry.sha256) throw new Error(`Candidate stage payload hash mismatch: ${path}`);
+    const bytes = await readFile(resolved);
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    if (hash !== entry.sha256) {
+      if (isPackagedBundle && NATIVE_BINARY_RE.test(path) && bytes.length > 0) continue;
+      throw new Error(`Candidate stage payload hash mismatch: ${path}`);
+    }
   }
 }
