@@ -396,7 +396,7 @@ export function createHooksExtension(options = {}) {
     });
 
     pi.on("input", async (event, ctx) => {
-      if (event.source === "extension") return undefined;
+      if (event.source === "extension" || event.source === "external-boundary") return undefined;
       stopReentries = 0;
       promptContexts.splice(0);
       const input = lifecycleInput("UserPromptSubmit", ctx, {

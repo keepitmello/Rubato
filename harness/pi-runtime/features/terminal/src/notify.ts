@@ -39,7 +39,7 @@ export function getTerminalNotificationDelivery(
 	const mode = deps.getMode();
 	if (mode === "off") return undefined;
 	const ctx = deps.getContext();
-	if (!ctx || !ctx.model) return undefined;
+	if (!ctx || (!ctx.model && process.env.RUBATO_EXTERNAL_WAKE !== "1")) return undefined;
 	return {
 		send: (content, options) =>
 			deps.sendMessage(

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -49,11 +49,13 @@ function inferNoticeOutcome(message) {
     return 'completed';
   }
   if (customType === 'team-member-liveness') return 'failed';
+  if (customType === 'rubato.research.completion' && message?.details && message.details.ok === false) return 'failed';
   return 'completed';
 }
 
 function inferNoticeSummary(customType, outcome) {
   if (customType === 'rubato.task.completion') return `Background agent ${outcome}`;
+  if (customType === 'rubato.research.completion') return `Background research ${outcome}`;
   if (customType === 'senpi-terminal:notification') return 'Background terminal finished';
   if (customType === 'senpi-codemode:detached-eval') return 'Background eval finished';
   if (typeof customType === 'string' && /team/i.test(customType)) return 'Team update';
@@ -109,6 +111,106 @@ export function installAgyBackgroundNotifier({ session, getOrigin, notify, onErr
   };
 }
 
+function isReconnectableLinkError(error, client) {
+  if (client && client.client && !client.client.connected) return true;
+  const message = String(error?.message ?? error ?? '');
+  if (/aborted|invalid|another (thread|workspace)|no such conversation|not available/i.test(message)) return false;
+  return /disconnect|closed|econnrefused|enoent|epipe|econnreset|socket|not connected|serverid|unknown server|transport/i.test(message);
+}
+
+/**
+ * Re-read `connection.json` when the Rubato engine restarts (new serverId / socket),
+ * retrying one transport failure transparently without wedging a long-lived AGY session.
+ */
+export function createReconnectableLinkClient({
+  descriptorPath,
+  initialDescriptor,
+  readDescriptorFn = readDescriptor,
+  createClient = desc => new SessionClient(desc),
+}) {
+  let currentDescriptor = initialDescriptor ?? null;
+  let client = null;
+  async function ensure({ forceRefresh = false } = {}) {
+    if (forceRefresh) {
+      const prev = client;
+      client = null;
+      await prev?.close?.().catch(() => {});
+      currentDescriptor = await readDescriptorFn(descriptorPath);
+    }
+    if (!client) {
+      currentDescriptor ??= await readDescriptorFn(descriptorPath);
+      client = createClient(currentDescriptor);
+    }
+    if (!client.client?.connected) {
+      try {
+        await client.connect();
+      } catch (error) {
+        if (forceRefresh) throw error;
+        return await ensure({ forceRefresh: true });
+      }
+    }
+    return client;
+  }
+  async function run(fn) {
+    const activeClient = await ensure();
+    try {
+      return await fn(activeClient);
+    } catch (error) {
+      if (!isReconnectableLinkError(error, activeClient)) throw error;
+      const refreshed = await ensure({ forceRefresh: true });
+      return await fn(refreshed);
+    }
+  }
+  async function close() {
+    const prev = client;
+    client = null;
+    await prev?.close?.().catch(() => {});
+  }
+  return { ensure, run, close };
+}
+
+/**
+ * Persist bridge-only state (todos, async research jobs) in a private directory outside
+ * `sessions/` so resuming an AGY thread keeps its state without polluting Rubato's sidebar.
+ */
+export function openAgyBridgeSessionManager({ sdk, agentDir, workspace, threadId }) {
+  if (!threadId) return sdk.SessionManager.inMemory(workspace);
+  try {
+    const bridgeDir = path.join(agentDir, 'agy-bridge-sessions');
+    const safeId = threadId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || 'default';
+    const bridgeFile = path.join(bridgeDir, `${safeId}.jsonl`);
+    if (!existsSync(bridgeFile)) {
+      mkdirSync(bridgeDir, { recursive: true, mode: 0o700 });
+      const header = { type: 'session', version: 3, id: threadId, timestamp: new Date().toISOString(), cwd: workspace };
+      writeFileSync(bridgeFile, `${JSON.stringify(header)}\n`, { mode: 0o600 });
+    }
+    return sdk.SessionManager.open(bridgeFile, bridgeDir, workspace);
+  } catch {
+    return sdk.SessionManager.inMemory(workspace);
+  }
+}
+
+/**
+ * Notify extensions when AGY advances to a new app run so loop-guard counters and
+ * monitor wake budgets reset on turn boundaries without firing UserPromptSubmit hooks.
+ */
+export async function syncAgyTurnBoundary(session, previousRunId, nextRunId) {
+  if (!nextRunId || nextRunId === previousRunId) return previousRunId;
+  const runner = session?.extensionRunner;
+  if (!runner || typeof runner.emit !== 'function') return nextRunId;
+  if (previousRunId) {
+    await runner.emit({
+      type: 'turn_end',
+      turnIndex: 0,
+      message: { role: 'assistant', content: [], timestamp: Date.now() },
+      toolResults: [],
+    }).catch(() => {});
+  }
+  await runner.emit({ type: 'input', text: '', source: 'external-boundary' }).catch(() => {});
+  await runner.emit({ type: 'agent_start' }).catch(() => {});
+  return nextRunId;
+}
+
 /** The ACP bridge supplies the active app run. Tool arguments cannot choose the wake destination. */
 export async function readAgyOrigin(env) {
   if (!env.RUBATO_AGY_APPROVAL_URL) return null;
@@ -123,7 +225,13 @@ export async function readAgyOrigin(env) {
 }
 
 function normalizeAgyToolEnv(env, home) {
-  const base = { ...clearCompanionEnv(env), ...stockPiSupportEnv(), RUBATO_PI_ROLE: 'lead', PI_OFFLINE: '1' };
+  const base = {
+    ...clearCompanionEnv(env),
+    ...stockPiSupportEnv(),
+    RUBATO_PI_ROLE: 'lead',
+    RUBATO_EXTERNAL_WAKE: '1',
+    PI_OFFLINE: '1',
+  };
   if (process.platform !== 'win32') {
     if (!base.TMPDIR || !existsSync(base.TMPDIR)) base.TMPDIR = '/tmp';
     const extraDirs = [path.join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
@@ -167,9 +275,11 @@ export function createAgyToolUi(base, elicit, sessionSignal) {
 }
 
 export async function openAgyNativeTools({ cwd = process.cwd(), env = process.env, elicit } = {}) {
+  process.env.RUBATO_EXTERNAL_WAKE = '1';
   const home = env.HOME || homedir();
   const agentDir = await realpath(env.RUBATO_PI_CODING_AGENT_DIR || path.join(home, '.rubato-pi', 'agent'));
-  const descriptor = await readDescriptor(path.join(agentDir, 'server', 'connection.json'));
+  const descriptorPath = path.join(agentDir, 'server', 'connection.json');
+  const descriptor = await readDescriptor(descriptorPath);
   if (!descriptor.runtimeRoot) throw new Error('The Rubato engine does not advertise its installed runtime');
   const root = await realpath(descriptor.runtimeRoot);
   const workspace = await realpath(env.RUBATO_AGY_WORKSPACE || cwd);
@@ -185,23 +295,28 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   const settingsManager = sdk.SettingsManager.create(workspace, agentDir);
   const modelRuntime = await sdk.ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'),
     modelsPath: path.join(agentDir, 'models.json') });
-  let linkClient;
   let knownThreadId = envThreadId;
   let lastOrigin = null;
   let pendingOrigin = Promise.resolve(null);
-  const ensureLinkClient = async () => {
-    linkClient ??= new SessionClient(descriptor);
-    if (!linkClient.client.connected) await linkClient.connect();
-    return linkClient;
+  let activeRunId = null;
+  let boundaryChain = Promise.resolve();
+  let sessionRef = null;
+  const link = createReconnectableLinkClient({ descriptorPath, initialDescriptor: descriptor });
+  const noteOrigin = origin => {
+    if (!origin) return;
+    lastOrigin = origin;
+    knownThreadId = origin.threadId;
+    if (origin.runId && origin.runId !== activeRunId) {
+      const prev = activeRunId;
+      activeRunId = origin.runId;
+      boundaryChain = boundaryChain.then(() => syncAgyTurnBoundary(sessionRef, prev, origin.runId)).catch(() => {});
+    }
   };
   const captureOrigin = () => {
     if (!env.RUBATO_AGY_APPROVAL_URL) return Promise.resolve(lastOrigin);
     const request = readAgyOrigin(env)
       .then(origin => {
-        if (origin) {
-          lastOrigin = origin;
-          knownThreadId = origin.threadId;
-        }
+        if (origin) noteOrigin(origin);
         return lastOrigin;
       })
       .catch(() => lastOrigin);
@@ -217,16 +332,12 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     ? Object.fromEntries(ORDINARY_SESSION_LINK_METHODS.map(name => [name, async (args = {}) => {
       const { signal, ...wireArgs } = args;
       signal?.throwIfAborted();
-      const client = await ensureLinkClient();
       const startsWork = name === 'create' || name === 'send' || (name === 'fork' && wireArgs.text !== undefined);
       const origin = startsWork
         ? await readAgyOrigin(env)
         : (!knownThreadId && env.RUBATO_AGY_APPROVAL_URL ? await readAgyOrigin(env).catch(() => null) : null);
-      if (origin) {
-        lastOrigin = origin;
-        knownThreadId = origin.threadId;
-      }
-      return client.externalLeadTool(workspace, name, wireArgs, 135000, origin, knownThreadId);
+      if (origin) noteOrigin(origin);
+      return await link.run(client => client.externalLeadTool(workspace, name, wireArgs, 135000, origin, knownThreadId));
     }])) : undefined;
   const { extensionFactories } = createRubatoExtensionFactories({
     cwd: workspace, agentDir, settingsManager, modelRuntime, env: toolEnv, sessionLink,
@@ -236,7 +347,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     noPromptTemplates: true, noContextFiles: true, noThemes: true, extensionFactories,
   });
   await resourceLoader.reload();
-  const sessionManager = sdk.SessionManager.inMemory(workspace);
+  const sessionManager = openAgyBridgeSessionManager({ sdk, agentDir, workspace, threadId: envThreadId });
   if (envThreadId && typeof sessionManager?.sessionId === 'string') {
     try { sessionManager.sessionId = envThreadId; } catch { /* read-only in some SDK versions */ }
   }
@@ -244,11 +355,12 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     cwd: workspace, agentDir, settingsManager, modelRuntime, resourceLoader,
     sessionManager,
   });
+  sessionRef = session;
   const active = new AbortController();
   async function close() {
     active.abort();
     try { await emitSessionShutdownEvent(session.extensionRunner, { type: 'session_shutdown', reason: 'quit' }); }
-    finally { session.dispose(); await linkClient?.close(); }
+    finally { session.dispose(); await link.close(); }
   }
   try {
     const errors = extensionsResult.errors ?? [];
@@ -257,8 +369,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       session,
       getOrigin: getBackgroundOrigin,
       notify: async notice => {
-        const client = await ensureLinkClient();
-        await client.externalLeadNotify(workspace, notice);
+        await link.run(client => client.externalLeadNotify(workspace, notice));
       },
       onError: error => process.stderr.write(`rubato-tools background notify: ${error?.message ?? error}\n`),
     });

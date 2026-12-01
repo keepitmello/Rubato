@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { handleMcpRequest } from '../agy-mcp-server.mjs';
 import {
   agyLeadAlwaysLoadTools,
+  createReconnectableLinkClient,
   formatAgyBackgroundNotice,
   installAgyBackgroundNotifier,
   isSessionRecordTool,
+  openAgyBridgeSessionManager,
+  syncAgyTurnBoundary,
 } from '../agy-native-tools.mjs';
 import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from '../../pi-runtime/features/tool-search/tool.mjs';
@@ -387,4 +393,84 @@ test('formatAgyBackgroundNotice bounds oversized bodies and maps stopped agent s
   assert.ok(notice.text.length < 13_000);
   assert.match(notice.text, /\[Notification truncated\]/);
   assert.equal(formatAgyBackgroundNotice({ content: '   ' }, { threadId: 't1', runId: 'r1' }), null);
+});
+
+test('createReconnectableLinkClient refreshes connection.json and retries once after engine restart', async () => {
+  let generation = 1;
+  const closed = [];
+  const link = createReconnectableLinkClient({
+    descriptorPath: '/unused/connection.json',
+    initialDescriptor: { serverId: 'srv-1' },
+    readDescriptorFn: async () => ({ serverId: `srv-${++generation}` }),
+    createClient: (desc) => ({
+      serverId: desc.serverId,
+      client: { connected: false },
+      async connect() { this.client.connected = true; },
+      async close() { closed.push(this.serverId); this.client.connected = false; },
+    }),
+  });
+  const first = await link.run(async (c) => {
+    if (c.serverId === 'srv-1') {
+      c.client.connected = false;
+      throw new Error('socket disconnected');
+    }
+    return c.serverId;
+  });
+  assert.equal(first, 'srv-2');
+  assert.deepEqual(closed, ['srv-1']);
+
+  // Logical RPC errors must not trigger reconnect retries.
+  await assert.rejects(
+    () => link.run(async () => { throw new Error('This tool connection already belongs to another thread'); }),
+    /another thread/,
+  );
+  assert.equal(generation, 2);
+  await link.close();
+  assert.deepEqual(closed, ['srv-1', 'srv-2']);
+});
+
+test('openAgyBridgeSessionManager persists a private bridge session file only when threadId is present', () => {
+  const agentDir = mkdtempSync(path.join(tmpdir(), 'rb-agy-bridge-sm-'));
+  try {
+    const calls = [];
+    const sdk = {
+      SessionManager: {
+        open(file, dir, ws) { calls.push({ mode: 'open', file, dir, ws }); return { file }; },
+        inMemory(ws) { calls.push({ mode: 'memory', ws }); return { file: undefined }; },
+      },
+    };
+    openAgyBridgeSessionManager({ sdk, agentDir, workspace: '/tmp/ws', threadId: null });
+    assert.equal(calls[0].mode, 'memory');
+
+    openAgyBridgeSessionManager({ sdk, agentDir, workspace: '/tmp/ws', threadId: 'thread:abc/1' });
+    assert.equal(calls[1].mode, 'open');
+    assert.match(calls[1].file, /agy-bridge-sessions\/thread_abc_1\.jsonl$/);
+    assert.equal(existsSync(calls[1].file), true);
+    const header = JSON.parse(readFileSync(calls[1].file, 'utf8').trim());
+    assert.equal(header.type, 'session');
+    assert.equal(header.id, 'thread:abc/1');
+    assert.equal(header.cwd, '/tmp/ws');
+  } finally {
+    rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('syncAgyTurnBoundary emits turn_end, external-boundary input, and agent_start on new runId only', async () => {
+  const emitted = [];
+  const session = {
+    extensionRunner: {
+      async emit(event) { emitted.push(event); },
+    },
+  };
+  assert.equal(await syncAgyTurnBoundary(session, null, 'run-1'), 'run-1');
+  assert.deepEqual(emitted.map((e) => e.type), ['input', 'agent_start']);
+  assert.equal(emitted[0].source, 'external-boundary');
+
+  // Same runId is a no-op.
+  assert.equal(await syncAgyTurnBoundary(session, 'run-1', 'run-1'), 'run-1');
+  assert.equal(emitted.length, 2);
+
+  // Advancing runId emits turn_end for the prior run before starting the next.
+  assert.equal(await syncAgyTurnBoundary(session, 'run-1', 'run-2'), 'run-2');
+  assert.deepEqual(emitted.slice(2).map((e) => e.type), ['turn_end', 'input', 'agent_start']);
 });

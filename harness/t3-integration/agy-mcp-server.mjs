@@ -506,7 +506,8 @@ export async function runStdioServer(input = process.stdin, output = process.std
   let clientForms = false;
   let mode = "line";
   let nextOutgoing = 0;
-  let queue = Promise.resolve();
+  let initDone = Promise.resolve();
+  const inFlight = new Set();
   let disconnected = false;
   const pending = new Map();
   const running = new Map();
@@ -590,8 +591,11 @@ export async function runStdioServer(input = process.stdin, output = process.std
       const isTool = payload?.method === "tools/call";
       const call = isTool ? new AbortController() : undefined;
       if (call) running.set(payload?.id, call);
-      queue = queue.then(async () => {
+      const isInit = payload?.method === "initialize";
+      const waitForInit = initDone;
+      const task = (async () => {
         try {
+          if (!isInit) await waitForInit;
           if (call?.signal.aborted) return;
           const response = await handleRequest(payload, { ...overrides, signal: call?.signal });
           if (response !== undefined && !call?.signal.aborted) writeResponse(output, response, frame.mode);
@@ -601,12 +605,15 @@ export async function runStdioServer(input = process.stdin, output = process.std
           if (call) running.delete(payload?.id);
           if (payload?.method === "tools/list") overrides.onToolsListed?.();
         }
-      });
+      })();
+      if (isInit) initDone = task;
+      inFlight.add(task);
+      task.finally(() => inFlight.delete(task));
     }
   }
   disconnected = true;
   for (const finish of pending.values()) finish(undefined);
-  await queue;
+  await Promise.allSettled([...inFlight]);
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
