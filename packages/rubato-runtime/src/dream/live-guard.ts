@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 import { MEMORY_ROOT_ENV_VAR } from "@rubato/memory-core"
@@ -50,8 +50,12 @@ export function liveMemoryVerdict(options: {
   if (profile !== undefined && profile.trim() !== "" && real(profile) !== real(join(home, ".rubato-pi", "agent"))) {
     return { allowed: false, reason: `profile ${profile} is not the default one; set ${MEMORY_ROOT_ENV_VAR} to a memory root other than ~/.rubato/memory` }
   }
-  const installed = installedRoot(home)
   const code = real(codeRootOf(options.cliPath))
+  const bundleDir = env.RUBATO_BUNDLE_DIR?.trim()
+  if (env.RUBATO_ENGINE_OWNER === "app" && bundleDir && real(bundleDir) === code && existsSync(join(code, "bundle.json"))) {
+    return { allowed: true }
+  }
+  const installed = installedRoot(home)
   if (installed === undefined) {
     return { allowed: false, reason: `no installed Rubato at ~/${RUBATO_WRAPPER}; set ${MEMORY_ROOT_ENV_VAR} to a memory root other than ~/.rubato/memory to dream from ${code}` }
   }

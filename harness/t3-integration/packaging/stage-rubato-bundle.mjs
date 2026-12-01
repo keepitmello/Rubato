@@ -72,7 +72,9 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
   if (TEST_FILE_RE.test(base)) return true;
   if (DEV_ONLY_FILE_RE.test(base)) return true;
 
-  for (const seg of segments) {
+  const nmIndex = segments.indexOf("node_modules");
+  const repoSegments = nmIndex === -1 ? segments : segments.slice(0, nmIndex);
+  for (const seg of repoSegments) {
     if (TEST_DIR_NAMES.has(seg)) return true;
   }
 
@@ -271,6 +273,7 @@ const PATH_LOADED_RUNTIME_DIRS = [
 ];
 
 const PATH_LOADED_RUNTIME_FILES = [
+  "packages/rubato-runtime/src/dream/child-env.ts",
   "harness/t3-integration/write-gui-settings.mjs",
   "harness/t3-integration/agy-lead.mjs",
   "harness/t3-integration/agy-acp-approval.mjs",
