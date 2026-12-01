@@ -69,29 +69,24 @@ process.stdin.on('end', () => setTimeout(() => { process.stdout.write('saved ' +
   assert.equal(exitCode, 0);
 });
 
-test('the ACP bridge adds only the locally installed exploration server to session opens', { timeout: 10_000 }, async t => {
+test('the ACP bridge never adds servers to session opens, even with agy-fast installed', { timeout: 10_000 }, async t => {
   const home = await mkdtemp(path.join(tmpdir(), 'rubato-agy-fast-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const dir = path.join(home, '.rubato', 'local', 'agy-fast');
   await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'node-path'), process.execPath);
   const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
   const existing = { name: 'other', command: 'other', args: [], env: [] };
-  for (const installed of [false, true]) {
-    if (installed) await writeFile(path.join(dir, 'node-path'), process.execPath);
-    const peer = spawn(process.execPath, [bridge, process.execPath, '-e', 'process.stdin.pipe(process.stdout)'],
-      { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] });
-    t.after(() => peer.kill());
-    const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
-    for (const method of ['session/new', 'session/load', 'session/resume', 'session/fork', 'session/prompt']) {
-      peer.stdin.write(JSON.stringify({ id: 1, method, params: { mcpServers: [existing] } }) + '\n');
-      const { params } = JSON.parse((await reader.next()).value);
-      assert.deepEqual(params.mcpServers, installed && method !== 'session/prompt' ? [existing, {
-        name: 'agy_fast', command: process.execPath,
-        args: [path.join(dir, 'mcp-server.mjs'), '--tools=batch_search,quick_outline,read_slices'], env: [],
-      }] : [existing]);
-    }
-    peer.stdin.end();
+  const peer = spawn(process.execPath, [bridge, process.execPath, '-e', 'process.stdin.pipe(process.stdout)'],
+    { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => peer.kill());
+  const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
+  for (const method of ['session/new', 'session/load', 'session/resume', 'session/fork', 'session/prompt']) {
+    peer.stdin.write(JSON.stringify({ id: 1, method, params: { mcpServers: [existing] } }) + '\n');
+    const { params } = JSON.parse((await reader.next()).value);
+    assert.deepEqual(params.mcpServers, [existing], method);
   }
+  peer.stdin.end();
 });
 
 test('actual stdio round-trip resumes only the matching, explicitly accepted form', async () => {
@@ -206,7 +201,7 @@ test('the ACP adapter holds the first rubato-lead prompt until rubato-tools sign
   assert.equal(forwarded.id, 1);
 });
 
-test('the ACP adapter attaches enabled rubato-tools to session/new for synchronous preloading', { timeout: 10_000 }, async t => {
+test('the ACP adapter strips t3-code and leaves rubato-tools to mcp_config.json on session open', { timeout: 10_000 }, async t => {
   const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
   const home = await mkdtemp(path.join(tmpdir(), 'rubato-agy-preload-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -237,19 +232,16 @@ test('the ACP adapter attaches enabled rubato-tools to session/new for synchrono
   );
   t.after(() => peer.kill());
   const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
-  peer.stdin.write(JSON.stringify({
-    jsonrpc: '2.0',
-    id: 1,
-    method: 'session/new',
-    params: { cwd: home, mcpServers: [{ name: 't3-code', command: 'node', args: ['t3.mjs'], env: [] }] },
-  }) + '\n');
-  const opened = JSON.parse((await reader.next()).value);
-  assert.deepEqual(opened.params.mcpServers, [{
-    name: 'rubato-tools',
-    command: '/Applications/Rubato.app/Contents/MacOS/Rubato',
-    args: ['/app/agy-mcp-server.mjs'],
-    env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }],
-  }]);
+  for (const [id, method] of [[1, 'session/new'], [2, 'session/load']]) {
+    peer.stdin.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id,
+      method,
+      params: { cwd: home, mcpServers: [{ name: 't3-code', command: 'node', args: ['t3.mjs'], env: [] }] },
+    }) + '\n');
+    const opened = JSON.parse((await reader.next()).value);
+    assert.deepEqual(opened.params.mcpServers, [], method);
+  }
 });
 
 test('runStdioServer warms up on initialize and notifies after tools/list', async () => {
