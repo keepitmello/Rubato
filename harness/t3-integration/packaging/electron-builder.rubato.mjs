@@ -145,6 +145,11 @@ export function createRubatoBuilderConfig({
         to: "rubato",
         filter: ["**/*"],
       },
+      {
+        from: path.join(path.resolve(stagedRubatoDir), "node_modules"),
+        to: "rubato/node_modules",
+        filter: ["**/*"],
+      },
       ...windowsServerExtra,
       ...extraResources,
     ],
