@@ -307,7 +307,7 @@ export class McpService {
       command: server.command,
       args: server.args,
       cwd: server.cwd,
-      env: server.env ? { ...getDefaultEnvironment(), ...server.env } : undefined,
+      env: mcpSpawnEnv(server),
       stderr: server.stderr,
     });
     const client = new Client(this.#clientInfo, { capabilities: {} });
@@ -430,6 +430,17 @@ export class McpService {
       throw new AggregateError(errors, "One or more MCP stdio clients failed to close");
     }
   }
+}
+
+/**
+ * The environment for a stdio MCP server. The SDK passes only HOME/PATH/SHELL/TERM/USER, so a
+ * server started with the packaged app's own binary (process.execPath is Electron there) lost
+ * ELECTRON_RUN_AS_NODE and launched a second GUI app instead of the script; `_ast_grep` never
+ * came up in the packaged app.
+ */
+export function mcpSpawnEnv(server, proc = process) {
+  const electronNode = proc.versions?.electron && server.command === proc.execPath ? { ELECTRON_RUN_AS_NODE: "1" } : null;
+  return server.env || electronNode ? { ...getDefaultEnvironment(), ...server.env, ...electronNode } : undefined;
 }
 
 export function computeMcpExposurePolicy(tools, server, searchThreshold = DEFAULT_SEARCH_THRESHOLD) {
