@@ -264,6 +264,11 @@ export interface PiBridge {
 }
 /** 카탈로그 조회 결과. 기계 스냅샷 조립과 워크스페이스 조회가 같은 모양을 쓴다. */
 export type PiCatalogue = Awaited<ReturnType<PiBridge["catalogue"]>>;
+/** The bridge module to load: the packaged app's (RUBATO_BRIDGE_MODULE) when it set one, else the configured path. */
+export const resolveBridgeModule = (configured: string, env: NodeJS.ProcessEnv = process.env): string => {
+  const packaged = env.RUBATO_BRIDGE_MODULE?.trim();
+  return packaged ? packaged : configured;
+};
 const bridges = new WeakMap<ProviderInstance, PiBridge>();
 export const rubatoBridgeFor = (instance: ProviderInstance): PiBridge | undefined => bridges.get(instance);
 const detail = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
@@ -351,6 +356,9 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
   create: Effect.fn("RubatoPiDriver.create")(function* ({ instanceId, displayName, accentColor, environment, enabled, config }) {
     const fail = (cause: unknown) => new ProviderDriverError({ driver: kind, instanceId, detail: detail(cause), cause });
     if (environment.length !== 0) return yield* fail(new Error("Configure credentials in the external Rubato profile, not T3's child-process environment"));
+    // A packaged app names its bundled bridge (rubato-pi runtime-paths.mjs RUBATO_BRIDGE_MODULE): the
+    // saved path may still be a checkout's from before the person installed the app.
+    config = { ...config, bridgeModule: resolveBridgeModule(config.bridgeModule) };
     if (!isAbsoluteLocalPath(config.bridgeModule) && !config.bridgeModule.startsWith("file:///"))
       return yield* fail(new Error("bridgeModule must be an absolute local module path"));
     if (!isAbsoluteLocalPath(config.descriptorPath) || !isAbsoluteLocalPath(config.catalogueCwd))

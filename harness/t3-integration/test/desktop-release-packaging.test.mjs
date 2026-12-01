@@ -1,0 +1,377 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  buildPromptsInto,
+  parseTarget,
+  shouldStripPath,
+  stageRubatoBundle,
+} from "../packaging/stage-rubato-bundle.mjs";
+import {
+  createRubatoBuilderConfig,
+  resolveSigningOptions,
+  RUBATO_APP_ID,
+  RUBATO_PRODUCT_NAME,
+  RUBATO_PUBLISH_CONFIG,
+} from "../packaging/electron-builder.rubato.mjs";
+import { verifyDesktopPackage } from "../packaging/verify-desktop-package.mjs";
+import { buildDesktopRelease, sanitizeBuilderEnv } from "../packaging/build-desktop-release.mjs";
+import {
+  desktopReleaseEdits,
+  desktopReleaseOverlays,
+  desktopReleaseTargetHashes,
+} from "../desktop-release-edits.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const INTEGRATION_DIR = path.resolve(HERE, "..");
+const REPO_ROOT = path.resolve(INTEGRATION_DIR, "../..");
+const WORKFLOW_PATH = path.join(REPO_ROOT, ".github/workflows/desktop-release.yml");
+
+function makeMinimalAsar(filesTree) {
+  const jsonBuf = Buffer.from(JSON.stringify({ files: filesTree }), "utf8");
+  const pad = (4 - (jsonBuf.length % 4)) % 4;
+  const headerPayloadSize = 4 + jsonBuf.length + pad;
+  const headerPickleSize = 4 + headerPayloadSize;
+  const buf = Buffer.alloc(16 + jsonBuf.length + pad);
+  buf.writeUInt32LE(4, 0);
+  buf.writeUInt32LE(headerPickleSize, 4);
+  buf.writeUInt32LE(headerPayloadSize, 8);
+  buf.writeUInt32LE(jsonBuf.length, 12);
+  jsonBuf.copy(buf, 16);
+  return buf;
+}
+
+const FAKE_BACKEND_ASAR = makeMinimalAsar({
+  apps: { files: { server: { files: { dist: { files: { "bin.mjs": { size: 0, offset: "0" } } } } } } },
+});
+
+async function makeFakeEngine(engineDir) {
+  await mkdir(path.join(engineDir, "node_modules/native-pkg/prebuilds/darwin-arm64"), { recursive: true });
+  await mkdir(path.join(engineDir, "node_modules/native-pkg/prebuilds/win32-x64"), { recursive: true });
+  await mkdir(path.join(engineDir, "node_modules/native-pkg/prebuilds/linux-x64"), { recursive: true });
+  await mkdir(path.join(engineDir, "node_modules/native-pkg/prebuilds/darwin-x64"), { recursive: true });
+  await mkdir(path.join(engineDir, "node_modules/some-pkg/test"), { recursive: true });
+  await writeFile(path.join(engineDir, "rubato-install.json"), JSON.stringify({ state: "ready" }));
+  await writeFile(path.join(engineDir, "index.mjs"), "export const ok = true;\n");
+  await writeFile(path.join(engineDir, "index.mjs.map"), '{"version":3}');
+  await writeFile(path.join(engineDir, "node_modules/native-pkg/prebuilds/darwin-arm64/native.node"), "mac-arm64");
+  await writeFile(path.join(engineDir, "node_modules/native-pkg/prebuilds/win32-x64/native.node"), "win-x64");
+  await writeFile(path.join(engineDir, "node_modules/native-pkg/prebuilds/linux-x64/native.node"), "linux-x64");
+  await writeFile(path.join(engineDir, "node_modules/native-pkg/prebuilds/darwin-x64/native.node"), "mac-x64");
+  await writeFile(path.join(engineDir, "node_modules/some-pkg/test/unit.test.js"), "test()");
+  await writeFile(path.join(engineDir, "node_modules/some-pkg/extra.dll"), "win-dll");
+  await writeFile(path.join(engineDir, "node_modules/some-pkg/extra.dylib"), "mac-dylib");
+}
+
+test("stage-rubato-bundle: parseTarget and shouldStripPath enforce platform stripping", () => {
+  assert.deepEqual(parseTarget("darwin-arm64"), { platform: "darwin", arch: "arm64", key: "darwin-arm64" });
+  assert.deepEqual(parseTarget("mac-arm64"), { platform: "darwin", arch: "arm64", key: "darwin-arm64" });
+  assert.deepEqual(parseTarget("win-x64"), { platform: "win32", arch: "x64", key: "win32-x64" });
+  assert.throws(() => parseTarget("linux-x64"), /Unsupported target/);
+
+  // Source maps and tests always stripped
+  assert.equal(shouldStripPath("engine/index.js.map", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("harness/pi-server/test/foo.mjs", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("harness/pi-server/src/foo.test.mjs", "win32", "x64"), true);
+  assert.equal(shouldStripPath("harness/prompts/evals/run.mjs", "darwin", "arm64"), true);
+
+  // Prebuilds & native binaries stripped for wrong platform/arch, kept for target
+  assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/darwin-arm64/x.node", "darwin", "arm64"), false);
+  assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/darwin-arm64+x64/x.node", "darwin", "arm64"), false);
+  assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/darwin-x64/x.node", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/win32-x64/x.node", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/win32-x64/x.node", "win32", "x64"), false);
+  assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/darwin-arm64/x.node", "win32", "x64"), true);
+  assert.equal(shouldStripPath("engine/foo.dll", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("engine/foo.dylib", "win32", "x64"), true);
+  assert.equal(shouldStripPath("engine/foo.dylib", "darwin", "arm64"), false);
+});
+
+test("stage-rubato-bundle: stages full Resources/rubato layout for darwin-arm64 and win32-x64", async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "rubato-stage-test-"));
+  try {
+    const fakeEngine = path.join(scratch, "fake-engine");
+    await makeFakeEngine(fakeEngine);
+
+    for (const target of ["darwin-arm64", "win32-x64"]) {
+      const outDir = path.join(scratch, `staged-${target}`);
+      const res = await stageRubatoBundle({
+        outputDir: outDir,
+        target,
+        version: "0.2.0",
+        commit: "abc1234",
+        t3Commit: "def5678",
+        repoRoot: REPO_ROOT,
+        engineDir: fakeEngine,
+      });
+
+      const bundle = JSON.parse(await readFile(path.join(outDir, "bundle.json"), "utf8"));
+      assert.equal(bundle.version, "0.2.0");
+      assert.equal(bundle.commit, "abc1234");
+      assert.equal(bundle.t3Commit, "def5678");
+      assert.equal(bundle.platform, target.split("-")[0]);
+      assert.equal(bundle.arch, target.split("-")[1]);
+      assert.ok(bundle.builtAt);
+      assert.ok(res.stats.filesCopied > 10);
+      assert.ok(res.stats.filesStripped > 0);
+
+      // Verify built prompts exist
+      for (const role of ["lead", "teammate", "agent"]) {
+        const prompt = await readFile(path.join(outDir, `harness/prompts/.build/${role}.pi.md`), "utf8");
+        assert.ok(prompt.length > 100);
+      }
+
+      // Verify target-specific native binary kept under engine/pi and wrong-platform stripped
+      const keptPrebuild = path.join(outDir, `engine/pi/node_modules/native-pkg/prebuilds/${target}/native.node`);
+      assert.ok(await readFile(keptPrebuild, "utf8"));
+      assert.ok(await readFile(path.join(outDir, "engine/pi/rubato-install.json"), "utf8"));
+      assert.ok(await readFile(path.join(outDir, "engine/plugin/package.json"), "utf8"));
+      const otherTarget = target === "darwin-arm64" ? "win32-x64" : "darwin-arm64";
+      await assert.rejects(
+        readFile(path.join(outDir, `engine/pi/node_modules/native-pkg/prebuilds/${otherTarget}/native.node`)),
+      );
+      await assert.rejects(readFile(path.join(outDir, "engine/pi/index.mjs.map")));
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("electron-builder.rubato: configures Rubato identity, extraResources, GitHub publish, and signing", () => {
+  const macUnsigned = createRubatoBuilderConfig({
+    target: "darwin-arm64",
+    stagedRubatoDir: "/tmp/staged/rubato",
+    outputDir: "/tmp/out",
+    repoRoot: REPO_ROOT,
+    env: {},
+  });
+  assert.equal(macUnsigned.appId, RUBATO_APP_ID);
+  assert.equal(macUnsigned.productName, RUBATO_PRODUCT_NAME);
+  assert.deepEqual(macUnsigned.publish, [RUBATO_PUBLISH_CONFIG]);
+  assert.equal(macUnsigned.mac.identity, null);
+  assert.equal(macUnsigned.mac.notarize, false);
+  assert.equal(macUnsigned.mac.hardenedRuntime, false);
+  assert.deepEqual(
+    macUnsigned.mac.target.map((t) => t.target),
+    ["dmg", "zip"],
+  );
+  assert.ok(macUnsigned.extraResources.some((r) => r.to === "rubato"));
+  assert.equal(/T3\s*Code/i.test(JSON.stringify(macUnsigned)), false);
+
+  const macSigned = createRubatoBuilderConfig({
+    target: "darwin-arm64",
+    stagedRubatoDir: "/tmp/staged/rubato",
+    repoRoot: REPO_ROOT,
+    env: {
+      CSC_LINK: "base64-cert",
+      CSC_KEY_PASSWORD: "secret",
+      APPLE_API_KEY: "key",
+      APPLE_API_KEY_ID: "8KG4DJQ95B",
+      APPLE_API_ISSUER: "issuer-uuid",
+    },
+  });
+  assert.equal(macSigned.mac.hardenedRuntime, true);
+  assert.equal(macSigned.mac.notarize, true);
+  assert.equal("identity" in macSigned.mac, false);
+
+  const winUnsigned = createRubatoBuilderConfig({
+    target: "win32-x64",
+    stagedRubatoDir: "/tmp/staged/rubato",
+    repoRoot: REPO_ROOT,
+    env: {},
+  });
+  assert.equal(winUnsigned.appId, RUBATO_APP_ID);
+  assert.equal(winUnsigned.win.target[0].target, "nsis");
+  assert.equal(winUnsigned.win.target[0].arch[0], "x64");
+  assert.equal("azureSignOptions" in winUnsigned.win, false);
+  assert.equal(/T3\s*Code/i.test(JSON.stringify(winUnsigned)), false);
+
+  const winAzure = resolveSigningOptions("win32", {
+    AZURE_TRUSTED_SIGNING_ENDPOINT: "https://eus.codesigning.azure.net/",
+    AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: "rubato-acct",
+    AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: "rubato-profile",
+    AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: "CN=Rubato",
+  });
+  assert.equal(winAzure.signed, true);
+  assert.equal(winAzure.mode, "azure");
+  assert.equal(winAzure.azureSignOptions.publisherName, "CN=Rubato");
+});
+
+test("verify-desktop-package: validates macOS .app and Windows win-unpacked and catches defects", async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "rubato-verify-test-"));
+  try {
+    const fakeEngine = path.join(scratch, "fake-engine");
+    await makeFakeEngine(fakeEngine);
+
+    // 1. Valid macOS .app
+    const macApp = path.join(scratch, "dist-mac/mac-arm64/Rubato.app");
+    const macRes = path.join(macApp, "Contents/Resources");
+    await mkdir(macRes, { recursive: true });
+    await writeFile(
+      path.join(macApp, "Contents/Info.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>app.rubato.t3</string>
+  <key>CFBundleName</key><string>Rubato</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+</dict></plist>`,
+    );
+    await writeFile(path.join(macRes, "app-update.yml"), "provider: github\nowner: keepitmello\nrepo: Rubato\n");
+    await writeFile(path.join(macRes, "app.asar"), FAKE_BACKEND_ASAR);
+    await stageRubatoBundle({
+      outputDir: path.join(macRes, "rubato"),
+      target: "darwin-arm64",
+      version: "0.2.0",
+      repoRoot: REPO_ROOT,
+      engineDir: fakeEngine,
+    });
+    const macArtifacts = path.join(scratch, "dist-mac");
+    await writeFile(path.join(macArtifacts, "Rubato-0.2.0-arm64.dmg"), "dmg");
+    await writeFile(path.join(macArtifacts, "Rubato-0.2.0-arm64.zip"), "zip");
+    await writeFile(path.join(macArtifacts, "latest-mac.yml"), "version: 0.2.0\n");
+
+    const macPass = await verifyDesktopPackage({
+      appPath: macApp,
+      target: "darwin-arm64",
+      expectedVersion: "0.2.0",
+      artifactsDir: macArtifacts,
+    });
+    assert.equal(macPass.ok, true, `Expected macOS verify pass, got: ${macPass.errors.join("; ")}`);
+
+    // 2. Branding leak + wrong-platform binary caught
+    await writeFile(
+      path.join(macApp, "Contents/Info.plist"),
+      `<plist><dict><key>CFBundleIdentifier</key><string>com.t3tools.t3code</string><key>CFBundleName</key><string>T3 Code</string></dict></plist>`,
+    );
+    await writeFile(path.join(macRes, "rubato/engine/pi/leak.dll"), "bad");
+    const macFail = await verifyDesktopPackage({ appPath: macApp, target: "darwin-arm64" });
+    assert.equal(macFail.ok, false);
+    assert.ok(macFail.errors.some((e) => e.includes("CFBundleIdentifier")));
+    assert.ok(macFail.errors.some((e) => e.includes("Branding leak")));
+    assert.ok(macFail.errors.some((e) => e.includes("forbidden/wrong-platform")));
+
+    // 3. Valid Windows win-unpacked
+    const winApp = path.join(scratch, "dist-win/win-unpacked");
+    const winRes = path.join(winApp, "resources");
+    await mkdir(winRes, { recursive: true });
+    await writeFile(path.join(winApp, "Rubato.exe"), "exe");
+    await writeFile(path.join(winRes, "app-update.yml"), "provider: github\nowner: keepitmello\nrepo: Rubato\n");
+    await writeFile(path.join(winRes, "server.asar"), FAKE_BACKEND_ASAR);
+    await stageRubatoBundle({
+      outputDir: path.join(winRes, "rubato"),
+      target: "win32-x64",
+      version: "0.2.0",
+      repoRoot: REPO_ROOT,
+      engineDir: fakeEngine,
+    });
+    const winArtifacts = path.join(scratch, "dist-win");
+    await writeFile(path.join(winArtifacts, "Rubato-0.2.0-x64.exe"), "nsis");
+    await writeFile(path.join(winArtifacts, "latest.yml"), "version: 0.2.0\n");
+
+    const winPass = await verifyDesktopPackage({
+      appPath: winApp,
+      target: "win32-x64",
+      expectedVersion: "0.2.0",
+      artifactsDir: winArtifacts,
+    });
+    assert.equal(winPass.ok, true, `Expected Windows verify pass, got: ${winPass.errors.join("; ")}`);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("build-desktop-release: scrubs empty signing env vars and refuses live ~/.rubato/t3-source", async () => {
+  const cleaned = sanitizeBuilderEnv(
+    { CSC_LINK: "   ", WIN_CSC_LINK: "cert-win", WIN_CSC_KEY_PASSWORD: "pw", APPLE_API_KEY: "" },
+    "win32",
+  );
+  assert.equal(cleaned.CSC_LINK, "cert-win");
+  assert.equal(cleaned.CSC_KEY_PASSWORD, "pw");
+  assert.equal("APPLE_API_KEY" in cleaned, false);
+
+  await assert.rejects(
+    buildDesktopRelease({ t3Dir: path.join(homedir(), ".rubato", "t3-source") }),
+    /Refusing to package directly inside live/,
+  );
+});
+
+test("desktop-release-edits: overlay exists and all edits apply cleanly at pinned T3 commit", async () => {
+  for (const rel of desktopReleaseOverlays) {
+    const text = await readFile(path.join(INTEGRATION_DIR, "overlay", rel), "utf8");
+    assert.ok(text.includes("canRestartNow"), `${rel} must integrate canRestartNow()`);
+    assert.ok(text.includes("stopBundledEngine"), `${rel} must integrate stopBundledEngine()`);
+  }
+
+  const t3Source = process.env.T3_SOURCE || path.join(homedir(), ".rubato", "t3-source");
+  const pinned = JSON.parse(await readFile(path.join(INTEGRATION_DIR, "upstream.json"), "utf8"));
+  let hasT3Git = false;
+  try {
+    execFileSync("git", ["-C", t3Source, "cat-file", "-e", `${pinned.upstreamCommit}^{commit}`], { stdio: "ignore" });
+    hasT3Git = true;
+  } catch {
+    hasT3Git = false;
+  }
+  if (!hasT3Git) return;
+
+  for (const [relative, digest] of Object.entries(desktopReleaseTargetHashes)) {
+    const original = execFileSync("git", ["-C", t3Source, "show", `${pinned.upstreamCommit}:${relative}`], {
+      maxBuffer: 1 << 28,
+    });
+    assert.equal(createHash("sha256").update(original).digest("hex"), digest, `${relative} hash mismatch`);
+  }
+
+  for (const [relative, changes] of Object.entries(desktopReleaseEdits)) {
+    let text = execFileSync("git", ["-C", t3Source, "show", `${pinned.upstreamCommit}:${relative}`], {
+      encoding: "utf8",
+      maxBuffer: 1 << 28,
+    });
+    for (const [anchor, addition, mode] of changes) {
+      assert.equal(text.split(anchor).length, 2, `${relative}: anchor not unique -> ${anchor.slice(0, 60)}`);
+      text = mode === "replace" ? text.replace(anchor, addition) : text.replace(anchor, addition + anchor);
+    }
+  }
+});
+
+test("desktop-release.yml workflow contract: triggers, parallel jobs, secrets, and publish", async () => {
+  const yml = await readFile(WORKFLOW_PATH, "utf8");
+
+  // Triggers
+  assert.match(yml, /tags:\s*\n\s*-\s*'v\*\.\*\.\*'/);
+  assert.match(yml, /workflow_dispatch:/);
+  assert.match(yml, /\bversion:/);
+  assert.match(yml, /\bdry_run:/);
+
+  // Parallel jobs & runners
+  assert.match(yml, /\bbuild-macos:\n[\s\S]*?runs-on:\s*macos-15/);
+  assert.match(yml, /\bbuild-windows:\n[\s\S]*?runs-on:\s*windows-latest/);
+  assert.match(yml, /\bbuild-android:\n[\s\S]*?runs-on:\s*ubuntu-latest/);
+  assert.match(yml, /\bpublish-release:\n[\s\S]*?needs:\s*\[build-macos,\s*build-windows,\s*build-android\]/);
+  assert.match(yml, /if:\s*\$\{\{\s*!inputs\.dry_run\s*\}\}/);
+
+  // macOS signing/notarize secrets + verify
+  for (const secret of ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"]) {
+    assert.ok(yml.includes(`secrets.${secret}`), `Missing macOS secret ${secret}`);
+  }
+  assert.ok(yml.includes("latest-mac.yml"));
+  assert.ok(yml.includes("verify-desktop-package.mjs"));
+
+  // Windows signing secrets + latest.yml
+  assert.ok(yml.includes("secrets.WIN_CSC_LINK"));
+  assert.ok(yml.includes("secrets.AZURE_TRUSTED_SIGNING_ENDPOINT"));
+  assert.ok(yml.includes("latest.yml"));
+
+  // Android JDK 17 + SDK + signing secrets + arm64-v8a + build-android.sh --apk
+  assert.ok(yml.includes("java-version: '17'"));
+  assert.ok(yml.includes("secrets.ANDROID_KEYSTORE_BASE64"));
+  assert.ok(yml.includes("secrets.ANDROID_KEYSTORE_PROPERTIES_BASE64"));
+  assert.ok(yml.includes("RUBATO_ANDROID_ABIS: arm64-v8a"));
+  assert.ok(yml.includes("build-android.sh --apk"));
+  assert.ok(yml.includes("Rubato.apk"));
+  assert.ok(yml.includes("Rubato.json"));
+});

@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 import { useEffect, useState } from "react";
 
 import { APP_VERSION } from "../../branding";
+import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { rubatoApp, useRubatoUpdateCheck, type RubatoRestartStatus, type RubatoVersion } from "../../state/rubatoApp";
 import { usePreparedConnection } from "../../state/session";
@@ -148,6 +149,21 @@ export function RubatoUpdateDot() {
   return <span role="status" aria-label={label} className="ml-auto size-1.5 shrink-0 rounded-full bg-primary" />;
 }
 
+/** Packaged release info from Electron main; null in web/dev builds. */
+function usePackagedReleaseInfo() {
+  const [info, setInfo] = useState<{ isPackaged: boolean; version: string } | null>(null);
+  useEffect(() => {
+    const bridge = typeof window === "undefined" ? undefined : window.desktopBridge?.rubatoRelease;
+    if (!bridge) return;
+    let cancelled = false;
+    void bridge.getInfo().then((next) => {
+      if (!cancelled) setInfo(next);
+    }, () => undefined);
+    return () => { cancelled = true; };
+  }, []);
+  return info;
+}
+
 /**
  * Settings > General > About, the first section of General. The app is T3 built from source with Rubato on top,
  * so "the version" that matters is the Rubato checkout's commit, and updating
@@ -155,6 +171,8 @@ export function RubatoUpdateDot() {
  */
 export function RubatoAboutSection() {
   const environmentId = useRubatoEnvironment();
+  const packagedRelease = usePackagedReleaseInfo();
+  const desktopUpdateState = useDesktopUpdateState();
   const updater = useDesktopUpdater();
   const [version, setVersion] = useState<RubatoVersion | null>(null);
   const [versionError, setVersionError] = useState<string | null>(null);
@@ -162,6 +180,8 @@ export function RubatoAboutSection() {
   const [job, setJob] = useRubatoJob(environmentId);
   const [restartError, setRestartError] = useState<string | null>(null);
   const [hurrying, setHurrying] = useState(false);
+  const [packagedRestarting, setPackagedRestarting] = useState(false);
+  const [packagedChecking, setPackagedChecking] = useState(false);
   const [showChanges, setShowChanges] = useState(false);
 
   useEffect(() => {
@@ -174,6 +194,104 @@ export function RubatoAboutSection() {
       (error: unknown) => setVersionError(error instanceof Error ? error.message : String(error)),
     );
   }, [environmentId]);
+
+  if (packagedRelease?.isPackaged) {
+    const desktopBridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+    const handleCheckPackagedUpdate = async () => {
+      if (!desktopBridge?.checkForUpdate) return;
+      setPackagedChecking(true);
+      try {
+        await desktopBridge.checkForUpdate();
+      } catch (error) {
+        reportError("Could not check for updates", error);
+      } finally {
+        setPackagedChecking(false);
+      }
+    };
+    const handleInstallPackagedUpdate = async () => {
+      if (!desktopBridge?.installUpdate) return;
+      try {
+        const res = await desktopBridge.installUpdate(desktopUpdateState?.downloadedVersion ?? undefined);
+        if (!res.accepted && res.state.message) {
+          reportError("Could not install update", res.state.message);
+        }
+      } catch (error) {
+        reportError("Could not install update", error);
+      }
+    };
+    const handlePackagedRestart = async () => {
+      const bridge = desktopBridge?.rubatoRelease;
+      if (!bridge) return;
+      setRestartError(null);
+      setPackagedRestarting(true);
+      try {
+        const res = await bridge.restartApp();
+        if (!res.accepted) {
+          setRestartError(res.reason ?? "Could not restart Rubato right now.");
+          setPackagedRestarting(false);
+        }
+      } catch (error) {
+        reportError("Could not restart Rubato", error);
+        setPackagedRestarting(false);
+      }
+    };
+
+    const status = desktopUpdateState?.status ?? "idle";
+    const updateText =
+      status === "downloading"
+        ? `Downloading update${desktopUpdateState?.downloadPercent != null ? ` (${Math.round(desktopUpdateState.downloadPercent)}%)` : "…"}`
+        : status === "downloaded"
+          ? `Version ${desktopUpdateState?.downloadedVersion ?? ""} is ready to install.`
+          : status === "available"
+            ? `Version ${desktopUpdateState?.availableVersion ?? ""} is available.`
+            : status === "checking" || packagedChecking
+              ? "Checking for updates…"
+              : status === "error"
+                ? (desktopUpdateState?.message ?? "Update check failed.")
+                : "Up to date.";
+
+    return (
+      <>
+        <SettingsRow
+          title={
+            <span className="inline-flex items-center gap-2">
+              <RubatoIcon className="size-4" aria-hidden />
+              Rubato
+              <code className="text-[11px] font-medium text-muted-foreground">v{packagedRelease.version}</code>
+            </span>
+          }
+          description="Packaged desktop release with bundled Rubato engine."
+        />
+        <SettingsRow
+          title="Updates"
+          description={updateText}
+          control={
+            <span className="flex items-center gap-2">
+              <Button size="sm" variant="outline" disabled={status === "checking" || status === "downloading" || packagedChecking} onClick={() => void handleCheckPackagedUpdate()}>
+                {status === "checking" || packagedChecking ? <Spinner className="size-3.5" /> : null}
+                Check
+              </Button>
+              {status === "downloaded" ? (
+                <Button size="sm" onClick={() => void handleInstallPackagedUpdate()}>
+                  Restart to update
+                </Button>
+              ) : null}
+            </span>
+          }
+        />
+        <SettingsRow
+          title="Restart"
+          description={restartError ? <span className="text-destructive">{restartError}</span> : "Restart Rubato and its bundled engine."}
+          control={
+            <Button size="sm" variant="outline" disabled={packagedRestarting} onClick={() => void handlePackagedRestart()}>
+              {packagedRestarting ? <Spinner className="size-3.5" /> : null}
+              Restart
+            </Button>
+          }
+        />
+      </>
+    );
+  }
 
   const update = async () => {
     if (!updater?.bridge.checkNow) return;

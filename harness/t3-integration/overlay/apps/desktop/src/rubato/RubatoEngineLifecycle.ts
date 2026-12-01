@@ -1,0 +1,363 @@
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalFetch:off globalDate:off globalConsole:off -- A plain Electron-side helper, outside the Effect runtime.
+// The packaged Rubato app owns its engine. It starts the bundled pi-server on its own Electron in
+// Node mode, starts it again when it crashes, and stops it (draining running tool calls first)
+// when the person quits or an update installs. A source checkout keeps its own engine wiring: in
+// dev mode nothing here starts anything.
+//
+// Where things are is decided once, by harness/rubato-pi/src/runtime-paths.mjs inside the bundle;
+// this file only finds the bundle and loads that resolver from it.
+//
+// The engine runs with `--supervised` (pi-server cli.mjs): it waits for the profile lock while an
+// older engine still drains, and takes the stop over the IPC channel opened here, which works on
+// Windows too. If the app dies the channel closes and the engine drains and ends on its own.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+/** What runtime-paths.mjs answers for a bundle (only the parts used here). */
+export interface RubatoRuntimePaths {
+  readonly mode: "packaged" | "dev";
+  readonly bundleDir: string | null;
+  readonly manifest: { readonly version: string; readonly commit: string } | null;
+  readonly stateDir: string;
+  readonly harnessDir: string;
+  readonly piServerCli: string;
+  readonly bridgeModule: string;
+}
+
+export interface RubatoRuntimePathsModule {
+  readonly resolveRuntimePaths: (options: { env: NodeJS.ProcessEnv; resourcesPath?: string }) => RubatoRuntimePaths;
+  readonly packagedRuntimeEnv: (paths: RubatoRuntimePaths) => Record<string, string>;
+  readonly syncBundledAssets: (paths: RubatoRuntimePaths, options?: { platform?: NodeJS.Platform }) => Promise<unknown>;
+}
+
+export type EngineStatus = "dev" | "idle" | "starting" | "running" | "backoff" | "stopping" | "stopped" | "failed";
+
+export interface EngineState {
+  readonly status: EngineStatus;
+  readonly pid: number | null;
+  /** Consecutive starts that ended before they ran `stableMs`. */
+  readonly failures: number;
+  readonly lastExit: { readonly code: number | null; readonly signal: string | null } | null;
+}
+
+export interface StopOptions {
+  /** Wait for running tool calls to reach the drain gate (default true). False skips that wait. */
+  readonly drain?: boolean;
+  /** Kill the engine and everything in its process group now, without a drain. */
+  readonly force?: boolean;
+  /** How long a stop waits for the engine before it kills it (default: the engine's own stop limit + 10 s). */
+  readonly timeoutMs?: number;
+}
+
+export interface StopResult {
+  readonly stopped: boolean;
+  /** The engine had to be killed: it did not end within `timeoutMs`, or `force` asked for it. */
+  readonly killed: boolean;
+}
+
+export interface RestartReadiness {
+  readonly allowed: boolean;
+  /** Why not: a companion call is ringing or on (call-agent GET /live). */
+  readonly reason: "call" | null;
+  readonly calls: number;
+}
+
+export interface EngineLifecycleDeps {
+  readonly env: NodeJS.ProcessEnv;
+  readonly platform: NodeJS.Platform;
+  readonly execPath: string;
+  readonly resourcesPath: string | undefined;
+  readonly spawn: typeof NodeChildProcess.spawn;
+  readonly loadResolver: (bundleDir: string) => Promise<RubatoRuntimePathsModule>;
+  readonly fetch: typeof globalThis.fetch;
+  readonly killTree: (pid: number, platform: NodeJS.Platform) => void;
+  readonly log: (line: string) => void;
+  readonly backoff: { readonly initialMs: number; readonly maxMs: number; readonly maxFailures: number; readonly stableMs: number };
+  /** The engine's own stop limit (pi-server engine-stop.mjs STOP_LIMIT_MS) plus a margin. */
+  readonly stopTimeoutMs: number;
+  readonly callCheckTimeoutMs: number;
+}
+
+export const BUNDLE_DIR_ENV = "RUBATO_BUNDLE_DIR";
+export const ENGINE_STOP_MESSAGE = "rubato:engine-stop";
+export const DEFAULT_CALL_CONTROL = "http://127.0.0.1:18790";
+
+/** The bundle folder of a packaged app (RUBATO_BUNDLE_DIR, else `<resources>/rubato` with its bundle.json), or null. */
+export function findBundleDir(env: NodeJS.ProcessEnv, resourcesPath: string | undefined): string | null {
+  const pinned = env[BUNDLE_DIR_ENV];
+  if (typeof pinned === "string" && pinned.trim() !== "") return NodePath.resolve(pinned);
+  if (!resourcesPath) return null;
+  const candidate = NodePath.join(resourcesPath, "rubato");
+  return NodeFS.existsSync(NodePath.join(candidate, "bundle.json")) ? candidate : null;
+}
+
+/** Kills a process and its children: the process group on macOS and Linux, `taskkill /T` on Windows. */
+export function killProcessTree(pid: number, platform: NodeJS.Platform): void {
+  if (platform === "win32") {
+    NodeChildProcess.execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
+    return;
+  }
+  try { process.kill(-pid, "SIGKILL"); } catch { /* the group is gone */ }
+  try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+}
+
+/** Whether `done` settles within `ms`; the timer goes away either way, so it never holds the process up. */
+async function settlesWithin(done: Promise<void>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), ms); timer.unref?.(); });
+  try { return await Promise.race([done.then(() => true as const), timeout]); }
+  finally { clearTimeout(timer); }
+}
+
+export interface EngineLifecycle {
+  /** Packaged: resolves the bundle, syncs its prompts and skills, and puts the bundle's environment into `env`. Null in dev mode. */
+  readonly prepare: () => Promise<RubatoRuntimePaths | null>;
+  readonly start: () => Promise<EngineState>;
+  readonly stop: (options?: StopOptions) => Promise<StopResult>;
+  readonly restartReadiness: () => Promise<RestartReadiness>;
+  readonly canRestartNow: () => Promise<boolean>;
+  readonly state: () => EngineState;
+}
+
+export function createEngineLifecycle(deps: EngineLifecycleDeps): EngineLifecycle {
+  let preparing: Promise<RubatoRuntimePaths | null> | undefined;
+  let child: NodeChildProcess.ChildProcess | null = null;
+  let exited: Promise<void> = Promise.resolve();
+  let status: EngineStatus = "idle";
+  let failures = 0;
+  let lastExit: EngineState["lastExit"] = null;
+  let wanted = false;
+  let restartTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const state = (): EngineState => ({ status, pid: child?.pid ?? null, failures, lastExit });
+
+  const prepare = () => {
+    preparing ??= (async () => {
+      const bundleDir = findBundleDir(deps.env, deps.resourcesPath);
+      if (!bundleDir) { status = "dev"; return null; }
+      const resolver = await deps.loadResolver(bundleDir);
+      const resolved = resolver.resolveRuntimePaths({ env: { ...deps.env, [BUNDLE_DIR_ENV]: bundleDir } });
+      // Every process the app starts from here on (the T3 server, the engine, what they start)
+      // finds the bundle the same way.
+      Object.assign(deps.env, resolver.packagedRuntimeEnv(resolved));
+      try { await resolver.syncBundledAssets(resolved, { platform: deps.platform }); }
+      catch (error) { deps.log(`rubato engine: syncing bundled prompts and skills failed: ${String(error)}`); }
+      return resolved;
+    })();
+    return preparing;
+  };
+
+  const spawnEngine = (resolved: RubatoRuntimePaths) => {
+    const logDir = NodePath.join(resolved.stateDir, "agent", "logs");
+    NodeFS.mkdirSync(logDir, { recursive: true, mode: 0o700 });
+    const sink = NodeFS.openSync(NodePath.join(logDir, "pi-server.log"), "a", 0o600);
+    const startedAt = Date.now();
+    let spawned: NodeChildProcess.ChildProcess;
+    try {
+      spawned = deps.spawn(deps.execPath, [resolved.piServerCli, "--supervised"], {
+        cwd: resolved.stateDir,
+        // Its own process group off Windows, so a forced stop reaches what the engine started.
+        detached: deps.platform !== "win32",
+        windowsHide: true,
+        stdio: ["ignore", sink, sink, "ipc"],
+        env: { ...deps.env, ELECTRON_RUN_AS_NODE: "1",
+          NODE_OPTIONS: `${deps.env.NODE_OPTIONS ?? ""} --experimental-strip-types`.trim() },
+      });
+    } finally { NodeFS.closeSync(sink); }
+    child = spawned;
+    status = "running";
+    deps.log(`rubato engine: started pid ${spawned.pid ?? "?"} from ${resolved.piServerCli}`);
+    exited = new Promise<void>((resolve) => {
+      let done = false;
+      const finish = (code: number | null, signal: string | null) => {
+        if (done) return;
+        done = true;
+        if (child === spawned) child = null;
+        lastExit = { code, signal };
+        // Whatever the engine left in its group goes with it.
+        if (spawned.pid && deps.platform !== "win32") {
+          try { process.kill(-spawned.pid, "SIGKILL"); } catch { /* nothing left */ }
+        }
+        resolve();
+        if (!wanted) { status = "stopped"; return; }
+        failures = Date.now() - startedAt >= deps.backoff.stableMs ? 1 : failures + 1;
+        if (failures > deps.backoff.maxFailures) {
+          status = "failed";
+          deps.log(`rubato engine: ended ${failures} times in a row (last code ${code}, signal ${signal}); not starting it again`);
+          return;
+        }
+        const delay = Math.min(deps.backoff.maxMs, deps.backoff.initialMs * 2 ** (failures - 1));
+        status = "backoff";
+        deps.log(`rubato engine: ended unexpectedly (code ${code}, signal ${signal}); starting again in ${delay} ms`);
+        restartTimer = setTimeout(() => {
+          restartTimer = null;
+          if (wanted && !child) spawnEngine(resolved);
+        }, delay);
+      };
+      spawned.once("exit", finish);
+      spawned.once("error", (error) => { deps.log(`rubato engine: ${error.message}`); finish(null, null); });
+    });
+  };
+
+  const start = async (): Promise<EngineState> => {
+    const resolved = await prepare();
+    if (!resolved) return state();
+    wanted = true;
+    if (status === "failed") failures = 0;
+    if (!child && !restartTimer) { status = "starting"; spawnEngine(resolved); }
+    return state();
+  };
+
+  const stop = async (options: StopOptions = {}): Promise<StopResult> => {
+    wanted = false;
+    if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
+    const running = child;
+    if (!running || running.pid === undefined) {
+      if (status !== "dev") status = "stopped";
+      return { stopped: true, killed: false };
+    }
+    status = "stopping";
+    const pid = running.pid;
+    const kill = () => deps.killTree(pid, deps.platform);
+    if (options.force) {
+      kill();
+      await exited;
+      return { stopped: true, killed: true };
+    }
+    const now = options.drain === false;
+    let asked = false;
+    if (running.connected) {
+      try { asked = running.send({ type: ENGINE_STOP_MESSAGE, now }); } catch { asked = false; }
+    }
+    if (!asked && deps.platform !== "win32") {
+      running.kill("SIGTERM");
+      if (now) running.kill("SIGTERM");
+    } else if (!asked) {
+      kill();
+    }
+    const timeoutMs = options.timeoutMs ?? (now ? 15_000 : deps.stopTimeoutMs);
+    if (await settlesWithin(exited, timeoutMs)) return { stopped: true, killed: false };
+    deps.log(`rubato engine: did not stop within ${timeoutMs} ms; killing it`);
+    kill();
+    await settlesWithin(exited, 5_000);
+    return { stopped: child === null, killed: true };
+  };
+
+  const restartReadiness = async (): Promise<RestartReadiness> => {
+    const base = (deps.env.RUBATO_CALL_CONTROL ?? DEFAULT_CALL_CONTROL).replace(/\/+$/, "");
+    try {
+      const response = await deps.fetch(`${base}/live`, { signal: AbortSignal.timeout(deps.callCheckTimeoutMs) });
+      if (!response.ok) return { allowed: true, reason: null, calls: 0 };
+      const live: unknown = await response.json();
+      const calls = Array.isArray(live) ? live.length : 0;
+      return calls > 0 ? { allowed: false, reason: "call", calls } : { allowed: true, reason: null, calls: 0 };
+    } catch {
+      // No call service answering means no call is on: it runs inside the engine.
+      return { allowed: true, reason: null, calls: 0 };
+    }
+  };
+
+  return {
+    prepare,
+    start,
+    stop,
+    restartReadiness,
+    canRestartNow: async () => (await restartReadiness()).allowed,
+    state,
+  };
+}
+
+const ENGINE_STOP_LIMIT_MS = 180_000;
+
+let shared: EngineLifecycle | undefined;
+
+/** The app's own lifecycle (Electron main), created on first use. */
+export function rubatoEngineLifecycle(): EngineLifecycle {
+  shared ??= createEngineLifecycle({
+    env: process.env,
+    platform: process.platform,
+    execPath: process.execPath,
+    resourcesPath: (process as { resourcesPath?: string }).resourcesPath,
+    spawn: NodeChildProcess.spawn,
+    loadResolver: async (bundleDir) =>
+      (await import(/* @vite-ignore */ NodeURL.pathToFileURL(NodePath.join(bundleDir, "harness", "rubato-pi", "src", "runtime-paths.mjs")).href)) as RubatoRuntimePathsModule,
+    fetch: globalThis.fetch,
+    killTree: killProcessTree,
+    log: (line) => console.log(`${new Date().toISOString()} ${line}`),
+    backoff: { initialMs: 1_000, maxMs: 30_000, maxFailures: 6, stableMs: 60_000 },
+    stopTimeoutMs: ENGINE_STOP_LIMIT_MS + 10_000,
+    callCheckTimeoutMs: 1_500,
+  });
+  return shared;
+}
+
+/** Packaged app: prepares the bundle and starts its engine. Dev mode: does nothing and reports `dev`. */
+export const startBundledEngine = (): Promise<EngineState> => rubatoEngineLifecycle().start();
+/** Stops the bundled engine (drained by default) and waits until it ended. Safe to call when none runs. */
+export const stopBundledEngine = (options?: StopOptions): Promise<StopResult> => rubatoEngineLifecycle().stop(options);
+/** False while a companion call is ringing or on: no update or restart may take the engine down then. */
+export const canRestartNow = (): Promise<boolean> => rubatoEngineLifecycle().canRestartNow();
+/** Like canRestartNow, with the reason and how many calls hold it, for a message to the person. */
+export const restartReadiness = (): Promise<RestartReadiness> => rubatoEngineLifecycle().restartReadiness();
+/** Whether this app runs from a packaged bundle (and so owns its engine). */
+export const isPackagedRubato = (): boolean =>
+  findBundleDir(process.env, (process as { resourcesPath?: string }).resourcesPath) !== null;
+
+export interface PackagedBootOptions {
+  /** The T3 server's settings file (<t3 home>/userdata/settings.json). */
+  readonly serverSettingsPath: string;
+  readonly lifecycle?: EngineLifecycle;
+  /** Removes the checkout-era launchd jobs (RubatoLegacyMigration.ts); macOS account home only. */
+  readonly migrate?: () => Promise<unknown>;
+  /** Runs `node <script>` on the app's Electron with `env`; resolves with its exit code. */
+  readonly runNode?: (script: string, env: NodeJS.ProcessEnv) => Promise<number | null>;
+  readonly env?: NodeJS.ProcessEnv;
+}
+
+export interface PackagedBoot {
+  readonly mode: "packaged" | "dev";
+  /** Settles once the legacy jobs are gone and the engine was started. */
+  readonly engineStarted: Promise<EngineState | null>;
+}
+
+function runNodeScript(script: string, env: NodeJS.ProcessEnv): Promise<number | null> {
+  return new Promise((resolve) => {
+    const child = NodeChildProcess.spawn(process.execPath, [script], { env: { ...env, ELECTRON_RUN_AS_NODE: "1" },
+      stdio: "ignore", windowsHide: true });
+    const timer = setTimeout(() => { child.kill(); }, 60_000);
+    timer.unref?.();
+    child.once("exit", (code) => { clearTimeout(timer); resolve(code); });
+    child.once("error", () => { clearTimeout(timer); resolve(null); });
+  });
+}
+
+/**
+ * Before the T3 server starts: in a packaged app, resolve the bundle (its environment then reaches
+ * the server), and write the server's Rubato provider wiring to the bundle's bridge
+ * (write-gui-settings.mjs keeps the person's own choices). Then, without holding the window up,
+ * remove the checkout-era launchd jobs and start the bundled engine. Dev mode does nothing.
+ */
+export async function bootPackagedRubato(options: PackagedBootOptions): Promise<PackagedBoot> {
+  const lifecycle = options.lifecycle ?? rubatoEngineLifecycle();
+  const env = options.env ?? process.env;
+  const paths = await lifecycle.prepare();
+  if (!paths) return { mode: "dev", engineStarted: Promise.resolve(null) };
+  const t3Home = NodePath.dirname(NodePath.dirname(options.serverSettingsPath));
+  const settingsEnv: NodeJS.ProcessEnv = {
+    ...env,
+    RUBATO_GUI_T3_HOME: t3Home,
+    RUBATO_GUI_BRIDGE: paths.bridgeModule,
+    RUBATO_GUI_DESCRIPTOR: NodePath.join(paths.stateDir, "agent", "server", "connection.json"),
+    RUBATO_GUI_CATALOGUE: NodePath.dirname(paths.stateDir),
+  };
+  const code = await (options.runNode ?? runNodeScript)(
+    NodePath.join(paths.harnessDir, "t3-integration", "write-gui-settings.mjs"), settingsEnv);
+  if (code !== 0) console.error(`rubato: writing the app's Rubato provider settings failed (exit ${code})`);
+  const engineStarted = (async () => {
+    try { await options.migrate?.(); } catch (error) { console.error(`rubato migration: ${String(error)}`); }
+    return lifecycle.start();
+  })();
+  return { mode: "packaged", engineStarted };
+}

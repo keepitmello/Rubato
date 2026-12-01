@@ -1,0 +1,158 @@
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalConsole:off -- A plain vitest file for a plain Electron-side helper.
+import * as NodeEvents from "node:events";
+import { afterEach, describe, expect, it } from "vite-plus/test";
+
+import {
+  attachHideOnClose,
+  attachRubatoResidency,
+  markRubatoQuitting,
+  resetRubatoTrayForTest,
+  rubatoTrayIconPath,
+  RUBATO_TRAY_LABELS,
+  runRubatoUpdateCheck,
+  setRubatoUpdateCheck,
+  shouldHideOnClose,
+  type RubatoTrayElectron,
+} from "./RubatoTray.ts";
+
+class FakeWindow extends NodeEvents.EventEmitter {
+  hidden = false;
+  shown = 0;
+  destroyed = false;
+  hide() { this.hidden = true; }
+  show() { this.hidden = false; this.shown++; }
+  focus() {}
+  isDestroyed() { return this.destroyed; }
+  isMinimized() { return false; }
+  restore() {}
+  /** What Electron does on a close: listeners may prevent it. Returns whether it closed. */
+  close() {
+    let prevented = false;
+    this.emit("close", { preventDefault: () => { prevented = true; } });
+    if (!prevented) this.destroyed = true;
+    return !prevented;
+  }
+}
+
+interface MenuItem { label?: string; type?: string; click?: () => void }
+
+function fakeElectron() {
+  const app = new NodeEvents.EventEmitter() as NodeEvents.EventEmitter & { quit: () => void; focus: () => void; quits: number; dock: { show: () => void } };
+  app.quits = 0;
+  app.quit = () => { app.quits++; app.emit("before-quit"); };
+  app.focus = () => {};
+  app.dock = { show: () => {} };
+  const autoUpdater = new NodeEvents.EventEmitter();
+  const trays: { tooltip?: string; menu?: MenuItem[]; clicks: Array<() => void>; destroyed: boolean }[] = [];
+  class Tray {
+    state = { clicks: [] as Array<() => void>, destroyed: false } as (typeof trays)[number];
+    constructor() { trays.push(this.state); }
+    setToolTip(text: string) { this.state.tooltip = text; }
+    setContextMenu(menu: { items: MenuItem[] }) { this.state.menu = menu.items; }
+    on(_event: string, listener: () => void) { this.state.clicks.push(listener); return this; }
+    destroy() { this.state.destroyed = true; }
+    popUpContextMenu() {}
+  }
+  const electron = {
+    app, autoUpdater, Tray,
+    Menu: { buildFromTemplate: (items: MenuItem[]) => ({ items }) },
+    nativeImage: { createFromPath: (file: string) => ({ file }) },
+  } as unknown as RubatoTrayElectron;
+  return { electron, app, autoUpdater, trays };
+}
+
+const item = (menu: MenuItem[] | undefined, label: string) => menu?.find((entry) => entry.label === label);
+
+afterEach(() => resetRubatoTrayForTest());
+
+describe("closing the window keeps Rubato running", () => {
+  it("hides instead of closing, until the app quits", () => {
+    expect(shouldHideOnClose(false)).toBe(true);
+    expect(shouldHideOnClose(true)).toBe(false);
+    const window = new FakeWindow();
+    let quitting = false;
+    attachHideOnClose(window, () => quitting);
+    expect(window.close()).toBe(false);
+    expect(window.hidden).toBe(true);
+    quitting = true;
+    expect(window.close()).toBe(true);
+  });
+
+  it("makes one tray icon with Open, Check for Updates and Quit", () => {
+    const f = fakeElectron();
+    const window = new FakeWindow();
+    let checks = 0;
+    attachRubatoResidency(window, f.electron, { platform: "darwin", iconPath: "/icon.png", checkForUpdates: () => { checks++; } });
+    attachRubatoResidency(new FakeWindow(), f.electron, { platform: "darwin", iconPath: "/icon.png", checkForUpdates: () => {} });
+    expect(f.trays).toHaveLength(1);
+    const menu = f.trays[0]!.menu;
+    expect(menu?.filter((entry) => entry.label).map((entry) => entry.label)).toEqual(["Open Rubato", "Check for Updates…", "Quit Rubato"]);
+    item(menu, "Check for Updates…")!.click!();
+    expect(checks).toBe(1);
+  });
+
+  it("Open brings the newest window back, and asks the app for one when there is none", () => {
+    const f = fakeElectron();
+    const first = new FakeWindow();
+    attachRubatoResidency(first, f.electron, { platform: "darwin", iconPath: "/i", checkForUpdates: () => {} });
+    const second = new FakeWindow();
+    attachRubatoResidency(second, f.electron, { platform: "darwin", iconPath: "/i", checkForUpdates: () => {} });
+    second.close();
+    expect(second.hidden).toBe(true);
+    item(f.trays[0]!.menu, "Open Rubato")!.click!();
+    expect(second.hidden).toBe(false);
+    expect(first.shown).toBe(0);
+    let activated = 0;
+    f.app.on("activate", () => { activated++; });
+    second.destroyed = true;
+    item(f.trays[0]!.menu, "Open Rubato")!.click!();
+    expect(activated).toBe(1);
+  });
+
+  it("Quit Rubato quits for real: the window then closes", () => {
+    const f = fakeElectron();
+    const window = new FakeWindow();
+    attachRubatoResidency(window, f.electron, { platform: "win32", iconPath: "/i", checkForUpdates: () => {} });
+    expect(window.close()).toBe(false);
+    item(f.trays[0]!.menu, "Quit Rubato")!.click!();
+    expect(f.app.quits).toBe(1);
+    expect(window.close()).toBe(true);
+  });
+
+  it("Cmd-Q, an update install and an explicit relaunch let the window close", () => {
+    for (const quit of [
+      (f: ReturnType<typeof fakeElectron>) => f.app.emit("before-quit"),
+      (f: ReturnType<typeof fakeElectron>) => f.autoUpdater.emit("before-quit-for-update"),
+      () => markRubatoQuitting(),
+    ]) {
+      resetRubatoTrayForTest();
+      const f = fakeElectron();
+      const window = new FakeWindow();
+      attachRubatoResidency(window, f.electron, { platform: "darwin", iconPath: "/i", checkForUpdates: () => {} });
+      quit(f);
+      expect(window.close()).toBe(true);
+    }
+  });
+
+  it("a Windows tray icon opens the app on a click", () => {
+    const f = fakeElectron();
+    const window = new FakeWindow();
+    attachRubatoResidency(window, f.electron, { platform: "win32", iconPath: "/i", checkForUpdates: () => {} });
+    window.close();
+    f.trays[0]!.clicks[0]!();
+    expect(window.hidden).toBe(false);
+  });
+
+  it("uses the menu bar template image on macOS and the app icon on Windows, from the bundle", () => {
+    expect(rubatoTrayIconPath("darwin", "/B")).toBe("/B/harness/t3-integration/assets/tray/rubatoTrayTemplate.png");
+    expect(rubatoTrayIconPath("win32", "/B")).toMatch(/Rubato\.ico$/);
+    expect(RUBATO_TRAY_LABELS.ko.quit).toBe("Rubato 종료");
+  });
+
+  it("Check for Updates runs whatever updater the app set", () => {
+    let ran = 0;
+    setRubatoUpdateCheck(() => { ran++; });
+    runRubatoUpdateCheck();
+    expect(ran).toBe(1);
+  });
+});
