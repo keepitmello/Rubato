@@ -96,6 +96,7 @@ export type PiThreadRequest = {
   readonly runId: string;
   readonly text: string;
   readonly outcome: string;
+  readonly summary?: string;
 } | {
   readonly id: string;
   readonly sessionId: string;

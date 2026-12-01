@@ -14,7 +14,8 @@ const LIVE_ACTIONS = new Set(['send', 'stop']);
 const valid = (item) => item && typeof item.id === 'string' && typeof item.sessionId === 'string'
   && THREAD_ACTIONS.includes(item.action) && !LIVE_ACTIONS.has(item.action)
   && (item.action !== 'rename' || typeof item.title === 'string')
-  && (item.action !== 'notify' || ['threadId', 'runId', 'text', 'outcome'].every(key => typeof item[key] === 'string' && item[key]));
+  && (item.action !== 'notify' || (['threadId', 'runId', 'text', 'outcome'].every(key => typeof item[key] === 'string' && item[key])
+    && (item.summary === undefined || (typeof item.summary === 'string' && item.summary.trim().length > 0))));
 
 const validSettlement = (entry) => typeof entry === 'string'
   || (entry !== null && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.id === 'string' && entry.id.length > 0);
@@ -50,12 +51,14 @@ export function createThreadRequests({ file, now = Date.now, onError = () => {},
     try { onAdded?.(); } catch (error) { onError(error); }
   };
   return {
-    async add({ sessionId, action, title, id, threadId, runId, text, outcome, data, mode }) {
+    async add({ sessionId, action, title, id, threadId, runId, text, outcome, summary, data, mode }) {
       if (typeof sessionId !== 'string' || !sessionId) throw new TypeError('A thread request needs a session id');
       if (!THREAD_ACTIONS.includes(action)) throw new TypeError(`A thread request is one of ${THREAD_ACTIONS.join(', ')}`);
       if (action === 'rename' && (typeof title !== 'string' || !title.trim())) throw new TypeError('A rename needs a title');
       if (action === 'notify' && ![id, threadId, runId, text, outcome].every(value => typeof value === 'string' && value))
         throw new TypeError('A notice needs a stable id, origin thread/run, text and outcome');
+      if (action === 'notify' && summary !== undefined && (typeof summary !== 'string' || !summary.trim()))
+        throw new TypeError('A notice summary must be a non-empty string');
       if (action === 'send' && (!data || typeof data !== 'object'))
         throw new TypeError('A send request needs delivery data');
       await loaded;
@@ -73,7 +76,11 @@ export function createThreadRequests({ file, now = Date.now, onError = () => {},
         return { ...request };
       }
       const request = action === 'notify'
-        ? items.find(item => item.id === id) ?? { id, sessionId, action, threadId, runId, text, outcome, at: now() }
+        ? items.find(item => item.id === id) ?? {
+          id, sessionId, action, threadId, runId, text, outcome,
+          ...(typeof summary === 'string' && summary.trim() ? { summary: summary.trim() } : {}),
+          at: now(),
+        }
         : { id: randomUUID(), sessionId, action, ...(action === 'rename' ? { title: title.trim() } : {}), at: now() };
       items = [...items.filter((item) => action === 'notify' ? item.id !== id
         : !(item.sessionId === sessionId && item.action === action)), request];
