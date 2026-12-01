@@ -20,14 +20,18 @@ here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${
 export PYTHONUTF8=1
 py="${MSEARCH_PYTHON:-}"
 if [ -z "$py" ]; then
-  venv_py="$here/.venv/bin/python"
-  # Windows venvs keep the interpreter in Scripts/.
-  [ -f "$here/.venv/Scripts/python.exe" ] && venv_py="$here/.venv/Scripts/python.exe"
-  if [ -x "$venv_py" ] && "$venv_py" "$here/msearch_env.py" >/dev/null 2>&1; then
-    py="$venv_py"
-  else
-    py="python3"
-  fi
+  user_venv="${MSEARCH_VENV_DIR:-${HOME:-}/.rubato/msearch/.venv}"
+  for venv_dir in "$here/.venv" "$user_venv"; do
+    [ -n "$venv_dir" ] || continue
+    venv_py="$venv_dir/bin/python"
+    # Windows venvs keep the interpreter in Scripts/.
+    [ -f "$venv_dir/Scripts/python.exe" ] && venv_py="$venv_dir/Scripts/python.exe"
+    if [ -x "$venv_py" ] && "$venv_py" "$here/msearch_env.py" >/dev/null 2>&1; then
+      py="$venv_py"
+      break
+    fi
+  done
+  [ -n "$py" ] || py="python3"
 fi
 env_ok=0
 "$py" "$here/msearch_env.py" >/dev/null 2>&1 && env_ok=1
