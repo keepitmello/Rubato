@@ -1,49 +1,121 @@
-# Rubato Guide (Canonical Feature & Settings Map)
+# Rubato Guide (Canonical Feature, Settings & Troubleshooting Reference)
 
-Rubato is a multi-model agent app that combines the user's own model subscriptions (Claude, Codex/OpenAI, Gemini, xAI, DeepSeek, etc.) into one workspace with persistent memory, a companion (Segno), browser automation, computer use, and mobile pairing.
+Rubato is a multi-model agent app that combines the user's own model subscriptions (Claude, Codex/OpenAI, Gemini, xAI, DeepSeek, etc.) into one workspace with persistent memory, a companion (Segno), browser automation, computer use, voice dictation, and mobile pairing.
 
-## Settings Pages & Paths
-- **Getting started (Onboarding)**: `Settings › Getting started` (`/settings/onboarding`)
+---
+
+## 1. Settings Map (Exact UI Paths)
+
+### App
+- **Getting started (Onboarding)** — `Settings › Getting started` (`/settings/onboarding`)
   - 5-item non-blocking checklist: (1) Models, (2) Browser agent, (3) Computer use & permissions, (4) Memory search, (5) Segno.
-  - Until all 5 are complete, the left-rail Settings icon pulses/highlights and opening Settings lands here.
-  - Each incomplete/failed card has a **"Fix with AI" ("에이전트로 해결")** button that opens a troubleshooting thread with a chosen model.
-- **General**: `Settings › General` (`/settings/general`) — Sidebar layout, Recent thread limit, **Browser agent**, macOS Permissions link, About & Updates.
-- **Providers (Models & Auth)**: `Settings › Providers` (`/settings/providers`) — OAuth login for Claude, Codex, Gemini, xAI, etc.; per-model default reasoning effort.
-- **Browser agent**: `Settings › General › Browser agent`
-  - Config file: `~/.rubato/browser-agent.json` (`{ backend: "aside" | "ego", egoModel, egoThinking }`).
-  - **macOS**: Choose between `Aside` (built-in AI browser) and `ego (lite)` (lightweight local worker, no extra account).
-  - **Windows**: `ego (lite)` is default and required (`Aside` is macOS-only and shown dimmed/disabled).
-  - Worker model & reasoning effort (`minimal` / `low` / `medium` / `high`, default `xai/grok-4.7` `low`) apply to the next `browser_agent` call without restarting.
-- **Computer use & Permissions**:
-  - **macOS**: `Settings › macOS Permissions` (`/settings/permissions`) — installs/starts `/Applications/CuaDriver.app` and grants Screen Recording, Accessibility, Full Disk Access, and Automation. Skill: `macos-computer-use`.
-  - **Windows**: `cua-driver` (`winget install trycua.cua-driver`).
-- **Memory & Memory Search (`msearch`)**: `Memory` rail page (`/memory`) and `Settings › General`
-  - Uses hybrid BM25 + vector search over `~/.rubato/memory`.
-  - Dependencies:
-    - Redis 8.4.0 + Search 8.4.2 on port 6380 (macOS: Homebrew cask + launchd via `harness/msearch/redis-service.sh --apply`; Windows/Linux: Docker container `rubato-msearch-redis` running `redis:8.4.0`).
-    - Python 3.13.2 venv (`harness/msearch/.venv`, created with `uv`).
-    - JDK 17 for Korean morphological analysis (KoNLPy).
-    - `OPENAI_API_KEY` in `~/.rubato/msearch/.env` (or environment) for embeddings.
-  - Diagnostic CLI: `msearch --doctor`.
-  - Dream (background memory consolidation): configured in `~/.rubato/rubato.jsonc` (`memory.dream`) and managed in the Memory page.
-- **Companion (Segno)**: `Settings › Companion` (`/settings/companion`) — Chief of Staff companion that tracks cross-project flow, notifications, schedules, and voice calls.
-- **Voice input**: `Settings › Voice` (`/settings/voice`) — macOS dictation, OpenAI transcription key & model, iPhone Shortcut token. Config file: `~/.rubato/voice.json`.
-- **Threads & Titles**: `Settings › Threads` (`/settings/threads`) — session title/summary model ladder and language (`~/.rubato/rubato.jsonc`).
-- **Scheduled tasks**: `Scheduled tasks` rail page (`/scheduled`) — recurring or one-shot agent runs handled by the resident engine.
-- **Phone / Mobile**: `Settings › Phone` (`/settings/phone`) — pair iOS/Android Rubato app via Tailscale.
-- **Appearance / Keybindings**: `Settings › Appearance` & `Settings › Keybindings`.
-  - Common shortcuts: `Cmd/Ctrl+,` (Settings), `Cmd/Ctrl+G` (Project picker), `Cmd/Ctrl+K` (Command palette).
+  - While fewer than 5/5 are complete, the left-rail Settings icon pulses/highlights and opening Settings lands here.
+  - Any incomplete or failed card has a **"Fix with AI" ("에이전트로 해결")** button with a helper-model dropdown to open a pre-filled troubleshooting thread.
+- **General** — `Settings › General` (`/settings/general`)
+  - **About & Updates**: current Rubato version, check for updates, restart engine/app, Android APK download for paired phones.
+  - **Sidebar**: Recent thread count limit, Sidebar section order, Show/hide companion-created threads, Project grouping.
+  - **Behavior & Notifications**: Notification sound picker (macOS system/custom sounds), Companion-created thread notifications toggle.
+  - **Browser agent**: Choose between `Aside` (macOS only) and `ego (lite)` (macOS + Windows default; `Aside` is dimmed/disabled on Windows), plus ego worker model dropdown (default `xai/grok-4.7`) and reasoning effort (`minimal` / `low` / `medium` / `high`, default `low`). Applies immediately to the next task without restarting.
+  - **macOS Permissions link**: opens `Settings › macOS Permissions` (`/settings/permissions`).
+- **Appearance** — `Settings › Appearance` (`/settings/appearance`)
+  - Color scheme (Light/Dark/System), Themes, Sidebar material (vibrancy/transparency), Chat width, Thread details, Effort display, Render math, Panel animations, Typography.
+- **Keybindings** — `Settings › Keybindings` (`/settings/keybindings`)
+  - Customize keyboard shortcuts. Defaults: `Cmd/Ctrl+,` (Settings), `Cmd/Ctrl+G` (Projects picker), `Cmd/Ctrl+K` (Command palette).
+- **Voice** — `Settings › Voice` (`/settings/voice`)
+  - macOS live composer dictation: OpenAI transcription API key, transcription model (`gpt-transcribe`), dictation languages, and iPhone Shortcut token. Stored in `~/.rubato/voice.json`.
 
-## Key Config Files (Never print raw API keys or OAuth tokens)
-- `~/.rubato/rubato.jsonc` — main Rubato config (dream models, title models, language, etc.)
-- `~/.rubato/browser-agent.json` — browser agent backend, ego worker model & reasoning effort
-- `~/.rubato/voice.json` — voice dictation settings
+### Work
+- **Companion (Segno)** — `Settings › Companion` (`/settings/companion`)
+  - Enable/disable Segno (Chief of Staff companion), custom icon/picture, voice calls, cross-project notifications, and companion model settings.
+- **Providers (Models & Auth)** — `Settings › Providers` (`/settings/providers`)
+  - OAuth login/logout for Claude, Codex (OpenAI), Gemini (Antigravity/Vertex), xAI, DeepSeek, etc.
+  - Per-model **default reasoning effort** (so you don't have to change effort on every new thread).
+- **Chat** — `Settings › Chat` (`/settings/chat`)
+  - Composer behavior, send shortcut, auto-scroll, and chat display preferences.
+- **Diffs & Pull requests** — `Settings › Diffs & pull requests` (`/settings/diffs`)
+  - Diff colors, split/unified view, and PR integration preferences.
+- **Threads** — `Settings › Threads` (`/settings/threads`)
+  - Default model & fallback model, project defaults/overrides, tool permissions, and **Titles and summaries** (model ladder + **Language** setting: Auto / 한국어 / English / 日本語 — fixes thread titles appearing in the wrong language).
+- **Projects** — `Settings › Projects` (`/settings/projects`)
+  - Project list order, home project filter, project overview, and per-project settings.
+- **Source control & issues** — `Settings › Source control & issues` (`/settings/source-control`)
+  - Git client integration and PR/issue linking.
+- **Worktrees** — `Settings › Worktrees` (`/settings/worktrees`)
+  - Worktree location, automatic cleanup, and keeping worktrees with local changes.
+
+### Tools
+- **Browser / Devices / SnapShots** — `Settings › Browser`, `Devices`, `SnapShots`
+  - Built-in preview browser settings, connected devices, and snapshot options.
+- **Environments (Connections)** — `Settings › Environments` (`/settings/connections`)
+  - Linked remote environments (e.g., VPS or another Mac/PC).
+- **Phone (Mobile Pairing)** — `Settings › Phone` (`/settings/phone`)
+  - Pair iOS/Android Rubato companion app over Tailscale so you can chat and monitor runs from anywhere.
+- **Sharing & access / Secrets** — `Settings › Sharing & access`, `Secrets`
+  - Environment access scopes and secret management.
+
+### More (Bottom Group) & Rail Pages
+- **Labs** — `Settings › Labs` (`/settings/labs`)
+  - **Context ring & Auto-compact**: Auto-compact nudge threshold, pre-expiry auto-compact minimum context, and cache warming controls.
+- **Maintenance** — `Settings › Maintenance` (`/settings/maintenance`)
+  - Artifacts and logs cleanup (`Delete now`).
+- **About / Archive** — `Settings › About`, `Settings › Archive`
+  - App info, open-source licenses, archived threads.
+- **Rail pages** (left rail icons):
+  - **Scheduled tasks** (`/scheduled`): create/manage recurring or one-shot background agent runs (runs inside the resident engine even when the window is closed).
+  - **Memory** (`/memory`): browse project/user memory stores, search memory, inspect and run **Dream** (background memory consolidation), edit `soul.md`.
+  - **Pull requests** (`/pull-requests`): tracked PRs across projects.
+  - **Usage** (`/usage`) & **Stats** (`/stats`): provider quota/usage limits, speed index, and session stats.
+
+---
+
+## 2. Everyday "I Want to Change This" Quick Answers
+
+- **Thread titles are in English (want Korean/Japanese/etc.)**: `Settings › Threads › Titles and summaries` → change **Language** (stored in `~/.rubato/rubato.jsonc`).
+- **Sidebar is too cluttered / hide Segno-created threads**: `Settings › General › Sidebar` → adjust **Recent** limit, **Sidebar section order**, or turn off **Show companion-created threads**.
+- **Notification sound is loud or annoying**: `Settings › General › Behavior` → change or mute **Notification sound**, or turn off **Companion-created thread notifications**.
+- **Tired of changing reasoning effort every thread**: `Settings › Providers` → set per-model default effort.
+- **Auto-compaction triggers too early or too late**: `Settings › Labs` → adjust **Auto-compact nudge threshold** and **Pre-expiry auto-compact**; per-session toggle is also in the context ring menu.
+- **Undo a bad turn or try a different branch**: use **Step Rewind** on a message to roll back conversation/files, or **Thread Fork** to branch into a new thread from that point.
+- **Switch browser backend (Aside ↔ ego lite) or change ego worker model**: `Settings › General › Browser agent` (or edit `~/.rubato/browser-agent.json`).
+- **Chat column is too narrow/wide, or want to change theme/vibrancy**: `Settings › Appearance` → **Chat width**, **Themes**, **Sidebar material**.
+
+---
+
+## 3. Core Capabilities & Tools
+
+- **Multi-model Teams & Subagents**: `Agent` (single child), `team_create` (multi-agent team with owners + independent verifier). Guided by `agent-taskforce`, `dispatching`, and `model-guide` skills.
+- **Browser Agent (`browser_agent`)**: delegates web research and signed-in site work to `Aside` (macOS) or `ego (lite)` (macOS + Windows lightweight worker with zero thread-list clutter).
+- **Deep Research (`deep_research`)**: submits deep analysis/synthesis to ChatGPT Pro via `outpost`.
+- **Gemini Task (`gemini_task`)**: macOS-only async delegation to Gemini.app Task mode via `gemini-task-bridge`.
+- **Computer Use**: native OS GUI control via **Cua Driver** (`macos-computer-use` skill on macOS via `/Applications/CuaDriver.app`; `cua-driver` on Windows).
+- **Memory Search (`msearch`)**: hybrid BM25 + vector search over `~/.rubato/memory`.
+- **Image Creation & Editing**: `image_create` and `image_edit` (discovered via `tool_search`).
+- **Persistent Code Kernel (`eval`)**: stateful Python/JS execution with `tool.<name>()` and `parallel()`.
+
+---
+
+## 4. Config Files & CLI Commands
+
+### Config Files (Never print raw API keys or OAuth tokens)
+- `~/.rubato/rubato.jsonc` — dream models, title models, language, core preferences
+- `~/.rubato/browser-agent.json` — browser backend (`aside` | `ego`), `egoModel`, `egoThinking`
+- `~/.rubato/voice.json` — voice dictation key, model, languages, Shortcut token
 - `~/.rubato/msearch/.env` — `OPENAI_API_KEY` for memory search embeddings
-- `~/.rubato-pi/agent/auth.json` — provider OAuth credentials (check presence of provider keys only; never print tokens)
+- `~/.rubato-pi/agent/auth.json` — provider OAuth credentials (check presence only; never print tokens)
 
-## Key CLI Commands
+### CLI Commands
 - `rubato` — interactive CLI
 - `rubato update` / `rubato restart` — update or restart the resident engine
 - `rubato dispatch <name> < brief.md` — non-interactive worker dispatch
 - `msearch "<query>"` / `msearch --doctor` — search memory or diagnose memory search dependencies
 - `ego-browser nodejs` — local browser automation CLI for ego (lite)
+
+---
+
+## 5. Common Troubleshooting
+
+- **Memory search returns 0 results or fails**: Run `msearch --doctor`. Check 4 items: (1) Redis 8.4.0 + Search 8.4.2 on port 6380 (macOS: `harness/msearch/redis-service.sh --apply`; Windows/Linux: Docker container `rubato-msearch-redis` — make sure Docker Desktop is running), (2) Python 3.13.2 venv (`uv`), (3) JDK 17 (`brew install openjdk@17` / `winget install Microsoft.OpenJDK.17`), (4) `OPENAI_API_KEY` in `~/.rubato/msearch/.env`.
+- **`browser_agent` fails on Windows or with ego (lite)**: Make sure `ego (lite)` is installed and its first-run onboarding is finished so `ego-browser` is on PATH. Verify with `ego-browser nodejs -e "console.log('ready')"`. On Windows, `Aside` is unsupported; use `ego (lite)`.
+- **Cua Driver (Computer use) says daemon not running or socket stuck (macOS)**: Check `Settings › macOS Permissions` to grant Screen Recording + Accessibility + Automation, or restart `/Applications/CuaDriver.app`.
+- **Provider login expired / model unavailable**: Re-authenticate in `Settings › Providers`.
+- **App behaves stale after an update**: Restart via `Settings › General › About` or `rubato restart`.
