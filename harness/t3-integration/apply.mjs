@@ -76,6 +76,7 @@ import { agyNativeEdits, agyNativeOverlays } from './agy-native-edits.mjs';
 import { agyBackgroundEdits, agyBackgroundOverlays } from './agy-background-edits.mjs';
 import { bundledRuntimeEdits, bundledRuntimeOverlays } from './bundled-runtime-edits.mjs';
 import { desktopReleaseEdits, desktopReleaseOverlays } from './desktop-release-edits.mjs';
+import { providerBadgeEdits, providerBadgeOverlays } from './provider-badge-edits.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -1169,6 +1170,11 @@ for (const [relative, changes] of Object.entries(bundledRuntimeEdits)) {
 // Packaged desktop releases use T3's built-in electron-updater pointed at keepitmello/Rubato (desktop-release-edits.mjs).
 overlays.push(...desktopReleaseOverlays);
 for (const [relative, changes] of Object.entries(desktopReleaseEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// Keep provider account initials badges beside or below the logo instead of overlaying it (provider-badge-edits.mjs).
+overlays.push(...providerBadgeOverlays);
+for (const [relative, changes] of Object.entries(providerBadgeEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 /** The full edit and overlay tables, for checks that apply part of them. */
