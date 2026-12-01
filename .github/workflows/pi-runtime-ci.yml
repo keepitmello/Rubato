@@ -4,21 +4,46 @@ on:
   pull_request:
     paths:
       - '.github/workflows/pi-runtime-ci.yml'
-      - 'harness/**'
+      - 'harness/pi-runtime/**'
+      - 'harness/pi-server/**'
+      - 'harness/rubato-pi/**'
+      - 'harness/companion/**'
+      - 'harness/prompts/**'
+      - 'harness/skills/**'
       - 'packages/**'
       - 'package.json'
       - 'bun.lock'
   push:
     branches: [rubato/base]
+    paths:
+      - '.github/workflows/pi-runtime-ci.yml'
+      - 'harness/pi-runtime/**'
+      - 'harness/pi-server/**'
+      - 'harness/rubato-pi/**'
+      - 'harness/companion/**'
+      - 'harness/prompts/**'
+      - 'harness/skills/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'bun.lock'
   workflow_dispatch:
+
+concurrency:
+  group: pi-runtime-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   stock-pi:
+    name: Stock Pi (shard ${{ matrix.shard }}/4)
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -28,6 +53,7 @@ jobs:
         with:
           bun-version: '1.4.0'
       - name: Dependency-free migration regressions and delegation contracts
+        if: matrix.shard == 1
         run: |
           node --test harness/pi-runtime/test/migration-regressions.test.mjs
           node --test harness/rubato-pi/test/unit/role-prompt.test.mjs
@@ -53,8 +79,9 @@ jobs:
         # These exercise real child processes, PTYs and stdio servers. Four at a
         # time contend for a shared runner and fail a different one each run, so
         # the hosted job trades wall time for a deterministic result.
-        run: env -u NODE_OPTIONS -u NODE_COMPILE_CACHE npm --prefix harness/pi-runtime run test:ci --workspaces=false
+        run: env -u NODE_OPTIONS -u NODE_COMPILE_CACHE npm --prefix harness/pi-runtime run test:ci --workspaces=false -- --test-shard=${{ matrix.shard }}/4
       - name: Stock engine patch seams
         # Lives in harness/rubato-pi but reads the vendored engine installed
         # above, so this is the only lane where it can actually run.
+        if: matrix.shard == 1
         run: env -u NODE_OPTIONS node --test harness/rubato-pi/test/unit/stock-boot-handoff.test.mjs
