@@ -32,7 +32,7 @@ const geminiTaskParameters = Type.Object({
 		description: "The task brief for macOS Gemini.app Task mode. Runs on the user's Google AI Ultra (Gemini Apps) quota rather than Antigravity.",
 	}),
 	model: Type.Optional(choice("carbon", "neon", "hydrogen")),
-	workspace: optionalString("Local folder path already bookmarked in Gemini.app Folders (avoid iCloud Drive folders and folders with >100k files)."),
+	workspace: optionalString("Local folder path to connect in Gemini.app Folders; unbookmarked folders are auto-registered via Gemini.app's folder picker (avoid iCloud Drive folders and folders with >100k files)."),
 	pair: optionalString("Existing gemini-task-bridge pairId to reuse for follow-up work in the same Gemini Task conversation."),
 	title: optionalString("Optional Gemini Task conversation title when creating or matching a session."),
 }, { additionalProperties: false });

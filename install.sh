@@ -425,6 +425,70 @@ else
     ln -sf "$GEMINI_TASK_SRC" "$GEMINI_TASK_LINK"
     ok "gemini-task 를 PATH 에 놓았다 ($GEMINI_TASK_LINK)"
   fi
+  # macOS Gemini.app Task 브리지 번들(gemini-task-bridge).
+  # 파이썬 표준 라이브러리만 쓰므로 venv 없이 ~/.local/share/gemini-task-bridge 로 동기화한다.
+  if [ "$(uname -s)" = "Darwin" ] && [ -d "$HARNESS/gemini-task-bridge" ]; then
+    GEMINI_BRIDGE_SRC="$HARNESS/gemini-task-bridge"
+    GEMINI_BRIDGE_DIR="$HOME/.local/share/gemini-task-bridge"
+    GEMINI_BRIDGE_LINK="$HOME/.local/bin/gemini-task-bridge"
+    GEMINI_BRIDGE_PY=""
+    for _cand_py in \
+      /Library/Frameworks/Python.framework/Versions/3.13/bin/python3 \
+      /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 \
+      /opt/homebrew/bin/python3 \
+      "$(command -v python3 2>/dev/null || true)" \
+      /usr/bin/python3; do
+      [ -n "$_cand_py" ] && [ -x "$_cand_py" ] || continue
+      if "$_cand_py" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' 2>/dev/null; then
+        GEMINI_BRIDGE_PY="$_cand_py"
+        break
+      fi
+    done
+    if [ -n "$GEMINI_BRIDGE_PY" ]; then
+      mkdir -p "$GEMINI_BRIDGE_DIR"
+      GEMINI_BRIDGE_CHANGED=0
+      for _bf in gemini_task_bridge.py bridge_ax.py control_plane.py error_catalog.py mcp_server.py; do
+        [ -f "$GEMINI_BRIDGE_SRC/$_bf" ] || continue
+        if ! cmp -s "$GEMINI_BRIDGE_SRC/$_bf" "$GEMINI_BRIDGE_DIR/$_bf" 2>/dev/null; then
+          cp "$GEMINI_BRIDGE_SRC/$_bf" "$GEMINI_BRIDGE_DIR/$_bf"
+          chmod +x "$GEMINI_BRIDGE_DIR/$_bf"
+          GEMINI_BRIDGE_CHANGED=1
+        fi
+      done
+      GEMINI_BRIDGE_WRAP=$(printf '#!/bin/sh\n# Baked defaults sit behind either prefix; the bridge handles precedence.\nif [ "${T3_GEMINI_BRIDGE_ROOT+x}" != x ]; then export T3_GEMINI_BRIDGE_ROOT=%s; fi\nif [ "${T3_GEMINI_BRIDGE_LABEL+x}" != x ]; then export T3_GEMINI_BRIDGE_LABEL=io.gemini-task-bridge.daemon; fi\nexec %s -B %s/gemini_task_bridge.py "$@"\n' "$GEMINI_BRIDGE_DIR" "$GEMINI_BRIDGE_PY" "$GEMINI_BRIDGE_DIR")
+      if [ ! -f "$GEMINI_BRIDGE_LINK" ] || [ "$(cat "$GEMINI_BRIDGE_LINK" 2>/dev/null)" != "$GEMINI_BRIDGE_WRAP" ]; then
+        printf '%s\n' "$GEMINI_BRIDGE_WRAP" > "$GEMINI_BRIDGE_LINK"
+        chmod +x "$GEMINI_BRIDGE_LINK"
+        GEMINI_BRIDGE_CHANGED=1
+      fi
+      if [ "$GEMINI_BRIDGE_CHANGED" -eq 1 ]; then
+        ok "gemini-task-bridge 번들을 동기화했다 ($GEMINI_BRIDGE_DIR)"
+      else
+        ok "gemini-task-bridge 번들 이미 맞다"
+      fi
+      if [ -d "/Applications/Gemini.app" ] || [ -d "$HOME/Applications/Gemini.app" ]; then
+        GEMINI_BRIDGE_PLIST="$HOME/Library/LaunchAgents/io.gemini-task-bridge.daemon.plist"
+        if [ ! -f "$GEMINI_BRIDGE_PLIST" ]; then
+          if "$GEMINI_BRIDGE_LINK" service install >/dev/null 2>&1; then
+            ok "gemini-task-bridge LaunchAgent 를 등록했다"
+          else
+            warn "gemini-task-bridge LaunchAgent 등록 실패 — 손으로: gemini-task-bridge service install"
+          fi
+        elif [ "$GEMINI_BRIDGE_CHANGED" -eq 1 ]; then
+          if "$GEMINI_BRIDGE_LINK" service restart >/dev/null 2>&1; then
+            ok "gemini-task-bridge 데몬을 재시작했다"
+          else
+            warn "gemini-task-bridge 데몬 재시작 실패 — 손으로: gemini-task-bridge service restart"
+          fi
+        fi
+        if ! "$GEMINI_BRIDGE_LINK" doctor --json 2>/dev/null | grep -q '"axTrusted": true'; then
+          add_manual "Gemini Task 브리지 접근성 권한이 필요하다 (시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에 Python 허용)"
+        fi
+      fi
+    else
+      warn "Python 3.9+ 가 없어 gemini-task-bridge 를 설치하지 못했다"
+    fi
+  fi
   if [ -f "$OUTPOST_SRC" ]; then
     chmod +x "$OUTPOST_SRC" 2>/dev/null || true
     if [ "$(readlink "$OUTPOST_LINK" 2>/dev/null)" = "$OUTPOST_SRC" ]; then

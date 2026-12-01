@@ -226,7 +226,7 @@ echo "$CHANGED" | grep -Eq '^(package\.json$|bun\.lock$|harness/|packages/)' && 
 # 을 고치는 일이라 소스를 받는 것만으로는 반영되지 않는다.
 # install.sh 가 alias 목록을 들고 있고, scripts/ 에는 alias 가 가리키는 실체와
 # Vault 등록기가 있다. 둘 중 하나라도 바뀌면 다시 심는다.
-echo "$CHANGED" | grep -Eq '^(install\.sh$|harness/scripts/)' && need_shell=1
+echo "$CHANGED" | grep -Eq '^(install\.sh$|harness/scripts/|harness/gemini-task-bridge/)' && need_shell=1
 # Aside 면(aside-cursor 프록시)은 launchd 상주 프로세스라 소스를 받아도 옛 코드로
 # 계속 돈다. 그 코드가 Aside models.json 잠금(모델 행·maxTokens)을 소유하고
 # provider-direct 등 다른 모듈도 import 하므로, 업데이트마다 재시작한다.
