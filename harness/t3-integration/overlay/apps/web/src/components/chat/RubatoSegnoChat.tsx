@@ -511,7 +511,7 @@ function Writing(props: { readonly live?: SegnoLive; readonly startedAt?: number
           <i />
         </span>
         {mark ? (
-          <svg key={mark} data-rubato-segno-mark="" width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true">
+          <svg key={mark} data-rubato-segno-work-mark="" width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true">
             {WORK_MARKS[mark].map((d) => (
               <path key={d} d={d} />
             ))}
