@@ -4,25 +4,34 @@
 // Any incomplete or failed step can launch a pre-filled troubleshooting thread with a chosen model.
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { ModelSelection } from "@t3tools/contracts";
+import { createModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckCircle2Icon, CircleIcon, DownloadIcon, RefreshCwIcon, WrenchIcon } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import {
+  applyProviderInstanceSettings,
+  deriveProviderInstanceEntries,
+  resolveDefaultProviderModelSelection,
+  sortProviderInstanceEntries,
+} from "../../providerInstances";
 import { useProjects } from "../../state/entities";
 import { rubatoOnboarding, useRubatoOnboarding, type OnboardingStatus } from "../../state/rubatoOnboarding";
 import { primaryServerProvidersAtom } from "../../state/server";
-import { iconForProviderModel } from "../chat/rubatoModelIcons";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { TraitsPicker } from "../chat/TraitsPicker";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { RubatoBrowserAgentSettingsSection } from "./RubatoBrowserAgentSettings";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
-import { SettingsPageContainer } from "./settingsLayout";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsPageContainer } from "./settingsLayout";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 type StepKey = "browser" | "computerUse" | "memory" | "segno";
@@ -33,11 +42,6 @@ function reportError(title: string, error: unknown) {
     title,
     description: error instanceof Error ? error.message : String(error),
   });
-}
-
-function ModelIcon({ slug }: { readonly slug: string }) {
-  const Icon = iconForProviderModel("rubato-pi" as never, { slug });
-  return Icon ? <Icon className="size-4 shrink-0" aria-hidden /> : null;
 }
 
 function buildTroubleshootingPrompt(
@@ -142,38 +146,50 @@ export function RubatoOnboardingPage() {
   const projects = useProjects();
   const newThread = useNewThreadHandler();
   const providers = useAtomValue(primaryServerProvidersAtom);
-  const rubatoProvider = useMemo(
-    () => providers.find((provider) => provider.driver === "rubato-pi") ?? null,
-    [providers],
-  );
-  const helperModels = useMemo(() => rubatoProvider?.models ?? [], [rubatoProvider]);
 
   const { status, loading, refresh } = useRubatoOnboarding(environmentId);
   const [busy, setBusy] = useState<string | null>(null);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [stepErrors, setStepErrors] = useState<Partial<Record<StepKey, string>>>({});
-  const [helperModel, setHelperModel] = useState<string>("");
+  const [helperSelection, setHelperSelection] = useState<ModelSelection | null>(null);
   const scopedSettings = useScopedSettings();
   const updateScopedSettings = useUpdateScopedSettings();
 
-  const activeHelperModel = helperModel || helperModels[0]?.slug || "";
-  const currentDefaultSlug = scopedSettings.defaultModelSelection?.model ?? "";
-  const defaultMatchesConnected = Boolean(
-    currentDefaultSlug && helperModels.some((item) => item.slug === currentDefaultSlug),
+  const providerEntries = useMemo(
+    () =>
+      sortProviderInstanceEntries(
+        applyProviderInstanceSettings(deriveProviderInstanceEntries(providers), scopedSettings),
+      ),
+    [providers, scopedSettings],
   );
-  const activeDefaultModel = defaultMatchesConnected ? currentDefaultSlug : (helperModels[0]?.slug ?? "");
-  const activeDefaultModelName =
-    helperModels.find((item) => item.slug === activeDefaultModel)?.name ?? activeDefaultModel;
-
-  // Auto-align default thread model to a connected provider when the current seed is unconnected.
-  useEffect(() => {
-    if (!status?.steps.models.done || defaultMatchesConnected || !helperModels[0]?.slug) return;
-    updateScopedSettings({
-      defaultModelSelection: { instanceId: "rubato", model: helperModels[0].slug },
-    });
-  }, [status?.steps.models.done, defaultMatchesConnected, helperModels, updateScopedSettings]);
-  const activeHelperModelName =
-    helperModels.find((m) => m.slug === activeHelperModel)?.name ?? activeHelperModel;
+  const defaultSelection = resolveDefaultProviderModelSelection(
+    providers,
+    scopedSettings.defaultModelSelection,
+  );
+  const activeDefaultEntry = providerEntries.find(
+    (entry) => entry.instanceId === defaultSelection?.instanceId,
+  );
+  const defaultModelOptionsByInstance = useMemo(
+    () =>
+      getCustomModelOptionsByInstance(
+        scopedSettings,
+        providers,
+        defaultSelection?.instanceId,
+        defaultSelection?.model,
+      ),
+    [scopedSettings, providers, defaultSelection?.instanceId, defaultSelection?.model],
+  );
+  const activeHelperSelection = helperSelection ?? defaultSelection;
+  const helperModelOptionsByInstance = useMemo(
+    () =>
+      getCustomModelOptionsByInstance(
+        scopedSettings,
+        providers,
+        activeHelperSelection?.instanceId,
+        activeHelperSelection?.model,
+      ),
+    [scopedSettings, providers, activeHelperSelection?.instanceId, activeHelperSelection?.model],
+  );
 
   const runAction = async (
     key: string,
@@ -224,12 +240,11 @@ export function RubatoOnboardingPage() {
       opened.draftId,
       buildTroubleshootingPrompt(stepKey, stepTitle, status, stepErrors[stepKey]),
     );
-    if (rubatoProvider && activeHelperModel) {
-      draftStore.setModelSelection(
-        opened.draftId,
-        { instanceId: rubatoProvider.instanceId, model: activeHelperModel } as never,
-        { explicit: true },
-      );
+    if (activeHelperSelection) {
+      draftStore.setModelSelection(opened.draftId, activeHelperSelection, {
+        explicit: true,
+        replaceOptions: true,
+      });
     }
   };
 
@@ -319,34 +334,21 @@ export function RubatoOnboardingPage() {
             <span className="text-xs font-medium text-muted-foreground">
               {status.completedCount} / {status.totalCount} 완료
             </span>
-            {helperModels.length > 0 ? (
+            {activeHelperSelection ? (
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] text-muted-foreground">해결 도우미 모델</span>
-                <Select
-                  value={activeHelperModel}
-                  onValueChange={(next) => {
-                    if (typeof next === "string" && next) setHelperModel(next);
-                  }}
-                >
-                  <SelectTrigger size="sm" className="h-7 w-48 text-xs">
-                    <SelectValue>
-                      <span className="flex items-center gap-1.5 truncate">
-                        <ModelIcon slug={activeHelperModel} />
-                        <span className="truncate">{activeHelperModelName}</span>
-                      </span>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {helperModels.map((item) => (
-                      <SelectItem key={item.slug} value={item.slug}>
-                        <span className="flex items-center gap-2">
-                          <ModelIcon slug={item.slug} />
-                          <span>{item.name}</span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
+                <ProviderModelPicker
+                  activeInstanceId={activeHelperSelection.instanceId}
+                  model={activeHelperSelection.model}
+                  lockedProvider={null}
+                  instanceEntries={providerEntries}
+                  modelOptionsByInstance={helperModelOptionsByInstance}
+                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                  onOpenProviderSetup={() => void navigate({ to: "/settings/providers" })}
+                  onInstanceModelChange={(instanceId, model) =>
+                    setHelperSelection(createModelSelection(instanceId, model))
+                  }
+                />
               </div>
             ) : null}
           </div>
@@ -368,38 +370,43 @@ export function RubatoOnboardingPage() {
             </Button>
           }
         >
-          {models.done && helperModels.length > 0 ? (
+          {models.done && defaultSelection && activeDefaultEntry ? (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">기본 모델</span>
-              <Select
-                value={activeDefaultModel}
-                onValueChange={(next) => {
-                  if (typeof next === "string" && next) {
-                    updateScopedSettings({
-                      defaultModelSelection: { instanceId: "rubato", model: next },
-                    });
-                  }
-                }}
-              >
-                <SelectTrigger size="sm" className="h-8 w-56 text-xs">
-                  <SelectValue>
-                    <span className="flex items-center gap-1.5 truncate">
-                      <ModelIcon slug={activeDefaultModel} />
-                      <span className="truncate">{activeDefaultModelName}</span>
-                    </span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {helperModels.map((item) => (
-                    <SelectItem key={item.slug} value={item.slug}>
-                      <span className="flex items-center gap-2">
-                        <ModelIcon slug={item.slug} />
-                        <span>{item.name}</span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+              <ProviderModelPicker
+                activeInstanceId={defaultSelection.instanceId}
+                model={defaultSelection.model}
+                lockedProvider={null}
+                instanceEntries={providerEntries}
+                modelOptionsByInstance={defaultModelOptionsByInstance}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                onOpenProviderSetup={() => void navigate({ to: "/settings/providers" })}
+                onInstanceModelChange={(instanceId, model) =>
+                  updateScopedSettings({
+                    defaultModelSelection: createModelSelection(instanceId, model),
+                  })
+                }
+              />
+              <TraitsPicker
+                provider={activeDefaultEntry.driverKind}
+                models={activeDefaultEntry.models}
+                model={defaultSelection.model}
+                prompt=""
+                onPromptChange={() => {}}
+                modelOptions={defaultSelection.options ?? []}
+                allowPromptInjectedEffort={false}
+                planModeEnabled={scopedSettings.planModeEnabled}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                onModelOptionsChange={(options) =>
+                  updateScopedSettings({
+                    defaultModelSelection: createModelSelection(
+                      defaultSelection.instanceId,
+                      defaultSelection.model,
+                      options,
+                    ),
+                  })
+                }
+              />
             </div>
           ) : null}
         </StepCard>
