@@ -27,6 +27,7 @@ export const RUBATO_ROUTES = [
   '_chat.settings.onboarding.tsx',
   '_chat.settings.permissions.tsx',
   '_chat.settings.phone.tsx',
+  '_chat.settings.prompts.tsx',
   '_chat.settings.scheduled.tsx',
   '_chat.settings.stats.tsx',
 ];
@@ -101,6 +102,10 @@ export const ROUTE_TREE_EDITS = [
     "import { Route as ChatSettingsScheduledRouteImport } from './routes/_chat.settings.scheduled'\n"
   ],
   [
+    "import { Route as ChatSettingsProjectsRouteImport } from './routes/_chat.settings.projects'\n",
+    "import { Route as ChatSettingsPromptsRouteImport } from './routes/_chat.settings.prompts'\n"
+  ],
+  [
     "import { Route as ChatSettingsOpenSourceLicensesRouteImport } from './routes/_chat.settings.open-source-licenses'\n",
     "import { Route as ChatSettingsPhoneRouteImport } from './routes/_chat.settings.phone'\nimport { Route as ChatSettingsPermissionsRouteImport } from './routes/_chat.settings.permissions'\n"
   ],
@@ -127,6 +132,10 @@ export const ROUTE_TREE_EDITS = [
   [
     "const ChatSettingsProvidersRoute = ChatSettingsProvidersRouteImport.update({\n",
     "const ChatSettingsScheduledRoute = ChatSettingsScheduledRouteImport.update({\n  id: '/scheduled',\n  path: '/scheduled',\n  getParentRoute: () => ChatSettingsRoute,\n} as any)\n"
+  ],
+  [
+    "const ChatSettingsProjectsRoute = ChatSettingsProjectsRouteImport.update({\n",
+    "const ChatSettingsPromptsRoute = ChatSettingsPromptsRouteImport.update({\n  id: '/prompts',\n  path: '/prompts',\n  getParentRoute: () => ChatSettingsRoute,\n} as any)\n"
   ],
   [
     "const ChatSettingsOpenSourceLicensesRoute =\n",
@@ -166,8 +175,13 @@ export const ROUTE_TREE_EDITS = [
     "replace"
   ],
   [
-    "  '/settings/phone': typeof ChatSettingsPhoneRoute\n  '/settings/projects': typeof ChatSettingsProjectsRoute\n  '/settings/providers': typeof ChatSettingsProvidersRoute\n",
-    "  '/settings/phone': typeof ChatSettingsPhoneRoute\n  '/settings/projects': typeof ChatSettingsProjectsRoute\n  '/settings/providers': typeof ChatSettingsProvidersRoute\n  '/settings/scheduled': typeof ChatSettingsScheduledRoute\n",
+    "  '/settings/phone': typeof ChatSettingsPhoneRoute\n  '/settings/projects': typeof ChatSettingsProjectsRoute\n",
+    "  '/settings/phone': typeof ChatSettingsPhoneRoute\n  '/settings/projects': typeof ChatSettingsProjectsRoute\n  '/settings/prompts': typeof ChatSettingsPromptsRoute\n",
+    "replace"
+  ],
+  [
+    "  '/settings/prompts': typeof ChatSettingsPromptsRoute\n  '/settings/providers': typeof ChatSettingsProvidersRoute\n",
+    "  '/settings/prompts': typeof ChatSettingsPromptsRoute\n  '/settings/providers': typeof ChatSettingsProvidersRoute\n  '/settings/scheduled': typeof ChatSettingsScheduledRoute\n",
     "replace"
   ],
   [
@@ -194,9 +208,12 @@ export const ROUTE_TREE_EDITS = [
     "  '/settings/memory': typeof ChatSettingsMemoryRoute\n  '/settings/models': typeof ChatSettingsModelsRoute\n  '/settings/notifications': typeof ChatSettingsNotificationsRoute\n  '/settings/onboarding': typeof ChatSettingsOnboardingRoute\n"
   ],
   [
-    "  '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute\n  '/settings/projects': typeof ChatSettingsProjectsRoute\n",
-    "  '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute\n  '/settings/permissions': typeof ChatSettingsPermissionsRoute\n  '/settings/phone': typeof ChatSettingsPhoneRoute\n  '/settings/projects': typeof ChatSettingsProjectsRoute\n",
-    "replace"
+    "  '/settings/projects': typeof ChatSettingsProjectsRoute\n  '/settings/providers': typeof ChatSettingsProvidersRoute\n",
+    "  '/settings/permissions': typeof ChatSettingsPermissionsRoute\n  '/settings/phone': typeof ChatSettingsPhoneRoute\n"
+  ],
+  [
+    "  '/settings/providers': typeof ChatSettingsProvidersRoute\n  '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute\n",
+    "  '/settings/prompts': typeof ChatSettingsPromptsRoute\n"
   ],
   [
     "  '/settings/providers': typeof ChatSettingsProvidersRoute\n  '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute\n",
@@ -227,6 +244,10 @@ export const ROUTE_TREE_EDITS = [
   [
     "  '/_chat/settings/projects': typeof ChatSettingsProjectsRoute\n",
     "  '/_chat/settings/permissions': typeof ChatSettingsPermissionsRoute\n  '/_chat/settings/phone': typeof ChatSettingsPhoneRoute\n"
+  ],
+  [
+    "  '/_chat/settings/providers': typeof ChatSettingsProvidersRoute\n",
+    "  '/_chat/settings/prompts': typeof ChatSettingsPromptsRoute\n"
   ],
   [
     "  '/_chat/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute\n",
@@ -262,8 +283,13 @@ export const ROUTE_TREE_EDITS = [
     "replace"
   ],
   [
-    "    | '/settings/phone'\n    | '/settings/projects'\n    | '/settings/providers'\n",
-    "    | '/settings/phone'\n    | '/settings/projects'\n    | '/settings/providers'\n    | '/settings/scheduled'\n",
+    "    | '/settings/phone'\n    | '/settings/projects'\n",
+    "    | '/settings/phone'\n    | '/settings/projects'\n    | '/settings/prompts'\n",
+    "replace"
+  ],
+  [
+    "    | '/settings/prompts'\n    | '/settings/providers'\n",
+    "    | '/settings/prompts'\n    | '/settings/providers'\n    | '/settings/scheduled'\n",
     "replace"
   ],
   [
@@ -290,9 +316,12 @@ export const ROUTE_TREE_EDITS = [
     "    | '/settings/memory'\n    | '/settings/models'\n    | '/settings/notifications'\n    | '/settings/onboarding'\n"
   ],
   [
-    "    | '/settings/open-source-licenses'\n    | '/settings/projects'\n",
-    "    | '/settings/open-source-licenses'\n    | '/settings/permissions'\n    | '/settings/phone'\n    | '/settings/projects'\n",
-    "replace"
+    "    | '/settings/projects'\n    | '/settings/providers'\n",
+    "    | '/settings/permissions'\n    | '/settings/phone'\n"
+  ],
+  [
+    "    | '/settings/providers'\n    | '/settings/scheduled-tasks'\n",
+    "    | '/settings/prompts'\n"
   ],
   [
     "    | '/settings/providers'\n    | '/settings/scheduled-tasks'\n",
@@ -323,6 +352,10 @@ export const ROUTE_TREE_EDITS = [
   [
     "    | '/_chat/settings/projects'\n",
     "    | '/_chat/settings/permissions'\n    | '/_chat/settings/phone'\n"
+  ],
+  [
+    "    | '/_chat/settings/providers'\n",
+    "    | '/_chat/settings/prompts'\n"
   ],
   [
     "    | '/_chat/settings/scheduled-tasks'\n",
@@ -357,6 +390,10 @@ export const ROUTE_TREE_EDITS = [
     "    '/_chat/settings/scheduled': {\n      id: '/_chat/settings/scheduled'\n      path: '/scheduled'\n      fullPath: '/settings/scheduled'\n      preLoaderRoute: typeof ChatSettingsScheduledRouteImport\n      parentRoute: typeof ChatSettingsRoute\n    }\n"
   ],
   [
+    "    '/_chat/settings/projects': {\n",
+    "    '/_chat/settings/prompts': {\n      id: '/_chat/settings/prompts'\n      path: '/prompts'\n      fullPath: '/settings/prompts'\n      preLoaderRoute: typeof ChatSettingsPromptsRouteImport\n      parentRoute: typeof ChatSettingsRoute\n    }\n"
+  ],
+  [
     "    '/_chat/settings/open-source-licenses': {\n",
     "    '/_chat/settings/phone': {\n      id: '/_chat/settings/phone'\n      path: '/phone'\n      fullPath: '/settings/phone'\n      preLoaderRoute: typeof ChatSettingsPhoneRouteImport\n      parentRoute: typeof ChatSettingsRoute\n    }\n    '/_chat/settings/permissions': {\n      id: '/_chat/settings/permissions'\n      path: '/permissions'\n      fullPath: '/settings/permissions'\n      preLoaderRoute: typeof ChatSettingsPermissionsRouteImport\n      parentRoute: typeof ChatSettingsRoute\n    }\n"
   ],
@@ -381,6 +418,10 @@ export const ROUTE_TREE_EDITS = [
     "  ChatSettingsPermissionsRoute: typeof ChatSettingsPermissionsRoute\n  ChatSettingsPhoneRoute: typeof ChatSettingsPhoneRoute\n"
   ],
   [
+    "  ChatSettingsProvidersRoute: typeof ChatSettingsProvidersRoute\n",
+    "  ChatSettingsPromptsRoute: typeof ChatSettingsPromptsRoute\n"
+  ],
+  [
     "  ChatSettingsScheduledTasksRoute: typeof ChatSettingsScheduledTasksRoute\n",
     "  ChatSettingsScheduledRoute: typeof ChatSettingsScheduledRoute\n"
   ],
@@ -399,6 +440,10 @@ export const ROUTE_TREE_EDITS = [
   [
     "  ChatSettingsProjectsRoute: ChatSettingsProjectsRoute,\n",
     "  ChatSettingsPermissionsRoute: ChatSettingsPermissionsRoute,\n  ChatSettingsPhoneRoute: ChatSettingsPhoneRoute,\n"
+  ],
+  [
+    "  ChatSettingsProvidersRoute: ChatSettingsProvidersRoute,\n",
+    "  ChatSettingsPromptsRoute: ChatSettingsPromptsRoute,\n"
   ],
   [
     "  ChatSettingsScheduledTasksRoute: ChatSettingsScheduledTasksRoute,\n",

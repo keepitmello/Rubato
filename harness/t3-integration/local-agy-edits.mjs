@@ -257,8 +257,8 @@ export const localAgyEdits = {
       'import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";\n' +
       'import * as SqlClient from "effect/sql/SqlClient";\n' +
       'import * as Option from "effect/Option";\n' +
-      'import { agyThreadPrompt, AgyPromptFileError } from "../RubatoAgyThreadPrompt.ts";\n' +
-      'import { installPromptAgent, verifyProfileAgent } from "../agyPrompt.mjs";\n' +
+      'import { agyLeadPrompt, agyThreadPrompt, AgyPromptFileError } from "../RubatoAgyThreadPrompt.ts";\n' +
+      'import { installLeadSnapshotAgent, installPromptAgent, verifyProfileAgent } from "../agyPrompt.mjs";\n' +
       'import { hasLocalAgyAgent, linkLocalAgyProfileConfig, localAgyAgent, localAgyApprovalSpawn, localAgyIsolated, localAgyLoginOwner, localAgyModels, localAgySpawn, localAgyWithAgentArgs } from "../RubatoLocalAgy.ts";\n' +
       'import { checkAgyLogin, forgetAgyProfileToken, joinAgyLogin, keepAgyProfileToken, recheckAgyLoginSiblings, renewAgyLogin } from "../RubatoAgyLogin.ts";\n',
     ],
@@ -435,8 +435,14 @@ export const localAgyEdits = {
             Effect.mapError((cause) => new ProviderSetupError({ instanceId, operation: "start", detail: "Could not prepare the conversation's agy prompt.", cause })),
           )
         : undefined;
+      const leadSnapshotAgent = !promptAgent && localAgent === "rubato-lead" && promptSql && appThread
+        ? yield* agyLeadPrompt(promptSql, host.paths.stateDir, userHome, appThread).pipe(
+            Effect.flatMap((prompt) => prompt ? Effect.tryPromise({ try: () => installLeadSnapshotAgent(userHome, prompt.text), catch: (cause) => new AgyPromptFileError({ cause }) }) : Effect.undefined),
+            Effect.mapError((cause) => new ProviderSetupError({ instanceId, operation: "start", detail: "Could not prepare the conversation's lead prompt snapshot.", cause })),
+          )
+        : undefined;
 `],
-    ['          : { ...processEnvironment, ...threadEnvironment },\n', '          : { ...processEnvironment, ...threadEnvironment },\n        promptAgent,\n', 'replace'],
+    ['          : { ...processEnvironment, ...threadEnvironment },\n', '          : { ...processEnvironment, ...threadEnvironment },\n        promptAgent ?? leadSnapshotAgent,\n', 'replace'],
     [
       '      const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(\n',
       `      if (localAgent) {
