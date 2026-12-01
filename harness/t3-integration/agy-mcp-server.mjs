@@ -651,6 +651,9 @@ if (isMain) {
     overrides.onToolsListed = notifyReady;
     overrides.sessionTools = { list: async () => (await native()).list(),
       call: async (name, args, options) => (await native()).call(name, args, options) };
+    // Pre-warm the Rubato runtime on the next tick so startup overlaps with AGY's handshake
+    // without blocking stdin parsing of `initialize`.
+    setImmediate(() => { native().catch(() => {}); });
   }
   runStdioServer(process.stdin, { write: writeProtocol }, overrides).catch((error) => {
     process.stderr.write(`${SERVER_NAME}: ${error?.stack ?? error}\n`);

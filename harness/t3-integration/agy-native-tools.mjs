@@ -297,7 +297,9 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     modelsPath: path.join(agentDir, 'models.json') });
   let knownThreadId = envThreadId;
   let lastOrigin = null;
+  let lastOriginFetchedAt = 0;
   let pendingOrigin = Promise.resolve(null);
+  let inFlightOrigin = null;
   let activeRunId = null;
   let boundaryChain = Promise.resolve();
   let sessionRef = null;
@@ -314,12 +316,17 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   };
   const captureOrigin = () => {
     if (!env.RUBATO_AGY_APPROVAL_URL) return Promise.resolve(lastOrigin);
+    if (inFlightOrigin) return inFlightOrigin;
+    if (lastOrigin && Date.now() - lastOriginFetchedAt < 150) return Promise.resolve(lastOrigin);
     const request = readAgyOrigin(env)
       .then(origin => {
+        lastOriginFetchedAt = Date.now();
         if (origin) noteOrigin(origin);
         return lastOrigin;
       })
-      .catch(() => lastOrigin);
+      .catch(() => lastOrigin)
+      .finally(() => { if (inFlightOrigin === request) inFlightOrigin = null; });
+    inFlightOrigin = request;
     pendingOrigin = request;
     return request;
   };
@@ -340,7 +347,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       return await link.run(client => client.externalLeadTool(workspace, name, wireArgs, 135000, origin, knownThreadId));
     }])) : undefined;
   const { extensionFactories } = createRubatoExtensionFactories({
-    cwd: workspace, agentDir, settingsManager, modelRuntime, env: toolEnv, sessionLink,
+    cwd: workspace, agentDir, settingsManager, modelRuntime, env: toolEnv, sessionLink, externalBridge: true,
   });
   const resourceLoader = new sdk.DefaultResourceLoader({
     cwd: workspace, agentDir, settingsManager, noExtensions: true, noSkills: true,
