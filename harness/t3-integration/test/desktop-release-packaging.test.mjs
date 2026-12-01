@@ -80,6 +80,7 @@ test("stage-rubato-bundle: parseTarget and shouldStripPath enforce platform stri
   assert.equal(shouldStripPath("harness/pi-server/test/foo.mjs", "darwin", "arm64"), true);
   assert.equal(shouldStripPath("harness/pi-server/src/foo.test.mjs", "win32", "x64"), true);
   assert.equal(shouldStripPath("harness/prompts/evals/run.mjs", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("harness/companion/call-agent/node_modules/openai/resources/evals/evals.mjs", "darwin", "arm64"), false);
 
   // Prebuilds & native binaries stripped for wrong platform/arch, kept for target
   assert.equal(shouldStripPath("engine/node_modules/x/prebuilds/darwin-arm64/x.node", "darwin", "arm64"), false);
