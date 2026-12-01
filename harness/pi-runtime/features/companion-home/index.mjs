@@ -23,7 +23,7 @@
 // schedule.mjs). Those files are staged beside this one because the runtime build cannot reach
 // harness/companion.
 import { openInbox, INBOX_STATUSES } from "./inbox.mjs";
-import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
+import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, retainReplyMedia, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
 import { CALL_SAY_TOOL } from "./call.mjs";
 import { installRecentUserWords } from "./recent-user-words.mjs";
 import { installPromptPieceReminder } from "./prompt-piece-reminder.mjs";
@@ -277,6 +277,7 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
         parameters: replyParameters(media),
         async execute(_id, params, _signal, _onUpdate, ctx) {
           const files = attachableFiles(params.files);
+          retainReplyMedia({ text: params.text, files, env });
           let telegram;
           if (!media && (params.voice === true || params.voice === "only" || params.voice_text)) {
             throw new Error("No media messenger is connected to this companion.");

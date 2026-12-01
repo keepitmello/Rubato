@@ -16,6 +16,7 @@ import { sessionMessageEdits, sessionMessageOverlays } from './session-message-e
 import { phoneEdits, phoneOverlays } from './phone-edits.mjs';
 import { officeEdits, officeOverlays } from './office-edits.mjs';
 import { assetRevisionEdits, assetRevisionOverlays } from './asset-revision-edits.mjs';
+import { mediaRetainEdits, mediaRetainOverlays } from './media-retain-edits.mjs';
 import { surfaceMenuEdits, surfaceMenuOverlays } from './surface-menu-edits.mjs';
 import { agentSessionEdits, agentSessionOverlays } from './agent-session-edits.mjs';
 import { fileExplorerEdits, fileExplorerOverlays } from './file-explorer-edits.mjs';
@@ -894,6 +895,11 @@ for (const [relative, changes] of Object.entries(officeEdits)) {
 // A host file a session rewrites and shows again shows as it is now (asset-revision-edits.mjs).
 overlays.push(...assetRevisionOverlays);
 for (const [relative, changes] of Object.entries(assetRevisionEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// Retain local media referenced in companion rooms and general threads with 7-day vacuum (media-retain-edits.mjs).
+overlays.push(...mediaRetainOverlays);
+for (const [relative, changes] of Object.entries(mediaRetainEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // Grouped surface launcher and "+" menu (surface-menu-edits.mjs).
