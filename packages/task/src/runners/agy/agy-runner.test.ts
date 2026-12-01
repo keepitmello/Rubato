@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -15,7 +15,7 @@ afterEach(() => {
   }
 })
 
-function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean } = {}) {
+function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
   const home = path.join(root, "home")
@@ -41,7 +41,18 @@ writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({
   args,
   HOME: process.env.HOME,
   SECRET: process.env.ANTHROPIC_API_KEY ?? null,
+  MCP_READY_URL: process.env.RUBATO_AGY_MCP_READY_URL ?? null,
 }));
+
+if (${JSON.stringify(options.mcpReadyDelayMs ?? null)} !== null && process.env.RUBATO_AGY_MCP_READY_URL) {
+  setTimeout(() => {
+    appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ method: "mock/mcp-ready" }) + "\\n");
+    fetch(process.env.RUBATO_AGY_MCP_READY_URL, {
+      method: "POST",
+      headers: { authorization: process.env.RUBATO_AGY_MCP_READY_TOKEN ?? "" },
+    }).catch(() => {});
+  }, ${JSON.stringify(options.mcpReadyDelayMs ?? 0)});
+}
 
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
 const rl = readline.createInterface({ input: process.stdin });
@@ -327,5 +338,31 @@ describe("createAgyManagedRunner", () => {
     expect(calls).toEqual(["base:xai/grok-4.7", "agy:agy/gemini-4-neon"])
     expect(AGY_AGENT_MODELS.every((id) => isAgyAgentModel(id))).toBe(true)
     expect(isAgyAgentModel("google-vertex/gemini-4-argon")).toBe(false)
+  })
+
+  test("waits for rubato-tools readiness before sending the first prompt when configured", async () => {
+    const fake = makeFakeAgy({ mcpReadyDelayMs: 120 })
+    mkdirSync(path.join(fake.home, ".gemini", "config"), { recursive: true })
+    writeFileSync(
+      path.join(fake.home, ".gemini", "config", "mcp_config.json"),
+      JSON.stringify({ mcpServers: { "rubato-tools": { command: process.execPath, args: ["mcp.mjs"], disabled: false } } }),
+    )
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home },
+      findBinary: () => fake.binPath,
+      mcpSettleMs: 10,
+      mcpReadyTimeoutMs: 5_000,
+    })
+
+    const handle = await runner.start(makeSpec(fake.cwd, { taskId: "task-mcp-ready" }))
+    const outcome = await handle.waitForOutcome()
+    expect(outcome.status).toBe("completed")
+    await handle.dispose()
+
+    const envSnap = fake.readEnv()
+    expect(envSnap.MCP_READY_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp-ready$/)
+    const methods = fake.readLogs().map((entry) => entry.method)
+    expect(methods.indexOf("mock/mcp-ready")).toBeGreaterThan(-1)
+    expect(methods.indexOf("session/prompt")).toBeGreaterThan(methods.indexOf("mock/mcp-ready"))
   })
 })

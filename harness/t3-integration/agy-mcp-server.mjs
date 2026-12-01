@@ -576,6 +576,7 @@ export async function runStdioServer(input = process.stdin, output = process.std
         const options = payload.params?.capabilities?.elicitation;
         clientForms = isPlainRecord(options) && (isPlainRecord(options.form) || !Object.keys(options).length);
         mode = frame.mode;
+        overrides.onInitialize?.();
       }
       if (payload?.method === "notifications/cancelled") {
         running.get(payload.params?.requestId)?.abort();
@@ -596,7 +597,10 @@ export async function runStdioServer(input = process.stdin, output = process.std
           if (response !== undefined && !call?.signal.aborted) writeResponse(output, response, frame.mode);
         } catch (error) {
           if (!call?.signal.aborted) writeResponse(output, errorResponse(payload?.id ?? null, -32603, error.message), frame.mode);
-        } finally { if (call) running.delete(payload?.id); }
+        } finally {
+          if (call) running.delete(payload?.id);
+          if (payload?.method === "tools/list") overrides.onToolsListed?.();
+        }
       });
     }
   }
@@ -615,6 +619,18 @@ if (isMain) {
     // Start lazily after MCP initialize so a cold Rubato runtime cannot time out the handshake.
     const url = process.env.RUBATO_AGY_APPROVAL_URL;
     const token = process.env.RUBATO_AGY_APPROVAL_TOKEN;
+    const readyUrl = process.env.RUBATO_AGY_MCP_READY_URL
+      || (url && /^http:\/\/127\.0\.0\.1:\d+\/form$/.test(url) ? new URL("/mcp-ready", url).href : undefined);
+    const readyToken = process.env.RUBATO_AGY_MCP_READY_TOKEN || token;
+    const notifyReady = () => {
+      if (!readyUrl || !readyToken || !/^http:\/\/127\.0\.0\.1:\d+\/mcp-ready$/.test(readyUrl)) return;
+      fetch(readyUrl, {
+        method: "POST",
+        redirect: "error",
+        headers: { authorization: readyToken },
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => {});
+    };
     const native = () => opened ??= import("./agy-native-tools.mjs").then(({ openAgyNativeTools }) =>
       openAgyNativeTools({ elicit: url && token && /^http:\/\/127\.0\.0\.1:\d+\/form$/.test(url)
         ? async (message, requestedSchema, signal) => {
@@ -624,6 +640,8 @@ if (isMain) {
             return response?.ok ? await response.json() : undefined;
           }
         : overrides.elicit }));
+    overrides.onInitialize = () => { native().catch(() => {}); };
+    overrides.onToolsListed = notifyReady;
     overrides.sessionTools = { list: async () => (await native()).list(),
       call: async (name, args, options) => (await native()).call(name, args, options) };
   }
