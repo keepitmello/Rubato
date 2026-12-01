@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -79,9 +79,197 @@ export function formatAgyBackgroundNotice(message, origin, { id = `agy-bg:${rand
   return { id, threadId: origin.threadId, runId: origin.runId, outcome, summary, text };
 }
 
+export const BACKGROUND_WAIT_TOOL_NAME = 'background_wait';
+const MAX_MAILBOX_NOTICES = 50;
+// Gemini.app abandons an MCP tool call after 20 seconds, so one wait stays under that.
+const DEFAULT_BACKGROUND_WAIT_SECONDS = 15;
+const MAX_BACKGROUND_WAIT_SECONDS = 18;
+const AGENT_POLL_MS = 500;
+const TERMINAL_AGENT_STATUSES = new Set(['completed', 'failed', 'error', 'lost', 'cancelled', 'interrupted']);
+
+export const BACKGROUND_WAIT_TOOL_DEFINITION = {
+  name: BACKGROUND_WAIT_TOOL_NAME,
+  description: 'Wait for background work you started to finish and get its result. You do not receive completion '
+    + 'notifications, so use this instead of polling with read, bash or session tools. '
+    + 'For agents started with Agent, pass their ids (e.g. "st_...") in `agent_ids`: it returns each finished '
+    + 'agent\'s final result text, even if this server was restarted since the Agent call. '
+    + 'Without `agent_ids` it returns any other completion notices (browser_agent, deep_research, background bash or eval) '
+    + 'that arrived while this server stayed running. '
+    + `Each call waits at most \`timeout_seconds\` (default ${DEFAULT_BACKGROUND_WAIT_SECONDS}); `
+    + 'if it reports work still running, call it again.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      agent_ids: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Agent ids returned by Agent (e.g. "st_01a232bc").',
+      },
+      timeout_seconds: {
+        type: 'number',
+        description: `Seconds to wait in this call (default ${DEFAULT_BACKGROUND_WAIT_SECONDS}, max ${MAX_BACKGROUND_WAIT_SECONDS}).`,
+      },
+    },
+  },
+};
+
+// The runtime batches wakes into one `rubato-runtime:wake` message whose details are the
+// original messages, so agent completions can sit one level down.
+function taskCompletionDetails(message, depth = 0) {
+  const details = Array.isArray(message?.details) ? message.details : [];
+  if (message?.customType === 'rubato.task.completion') return details;
+  if (depth > 2) return [];
+  return details.flatMap(inner => (inner && typeof inner === 'object' && typeof inner.customType === 'string'
+    ? taskCompletionDetails(inner, depth + 1)
+    : []));
+}
+
+/** Text for a client that polls: the notice body plus each finished agent's result inline. */
+export function formatMailboxNotice(message) {
+  const raw = extractCustomMessageText(message?.content);
+  const results = taskCompletionDetails(message)
+    .filter(detail => typeof detail?.final_response === 'string' && detail.final_response.trim())
+    .map(detail => [
+      `--- Result of ${detail.agentId ?? 'agent'} ---`,
+      detail.final_response.trim(),
+      ...(detail.final_response_file ? [`(full text: ${detail.final_response_file})`] : []),
+    ].join('\n'));
+  const text = [raw, ...results].filter(Boolean).join('\n\n');
+  if (!text) return null;
+  return text.length > MAX_BACKGROUND_NOTICE_CHARS
+    ? `${text.slice(0, MAX_BACKGROUND_NOTICE_CHARS)}\n[Notice truncated]`
+    : text;
+}
+
+/** Holds background notices for a client without a push channel until it asks for them. */
+export function createBackgroundMailbox({ limit = MAX_MAILBOX_NOTICES } = {}) {
+  const notices = [];
+  const waiters = new Set();
+  return {
+    push(text) {
+      notices.push(text);
+      if (notices.length > limit) notices.splice(0, notices.length - limit);
+      for (const wake of waiters) wake();
+    },
+    async wait({ timeoutMs, signal } = {}) {
+      if (!notices.length) {
+        await new Promise(resolve => {
+          const done = () => {
+            clearTimeout(timer);
+            waiters.delete(done);
+            signal?.removeEventListener('abort', done);
+            resolve();
+          };
+          const timer = setTimeout(done, Math.max(0, timeoutMs ?? 0));
+          waiters.add(done);
+          signal?.addEventListener('abort', done, { once: true });
+        });
+      }
+      return notices.splice(0, notices.length);
+    },
+  };
+}
+
+/** The task store's state dir for a workspace, matching the task package's own resolution. */
+export function resolveTaskStateDir(workspace) {
+  const next = path.join(workspace, '.rubato', 'task');
+  const legacy = path.join(workspace, '.rubato', 'senpi-task');
+  return existsSync(legacy) && !existsSync(next) ? legacy : next;
+}
+
+function readAgentRecord(taskStateDir, id) {
+  if (!/^[A-Za-z0-9_.-]{1,128}$/.test(id)) return { id, status: 'unknown', error: 'not an agent id' };
+  try {
+    const record = JSON.parse(readFileSync(path.join(taskStateDir, 'tasks', `${id}.json`), 'utf8'));
+    return { id, status: String(record?.status ?? 'unknown'), record };
+  } catch {
+    return { id, status: 'unknown', error: 'no such agent in this workspace' };
+  }
+}
+
+function formatAgentRecord({ id, status, record, error }) {
+  if (error) return `--- ${id}: ${error} ---`;
+  if (!TERMINAL_AGENT_STATUSES.has(status)) return `--- ${id}: still ${status} ---`;
+  const body = String(record?.final_response ?? record?.error_message ?? '').trim();
+  const text = body.length > MAX_BACKGROUND_NOTICE_CHARS
+    ? `${body.slice(0, MAX_BACKGROUND_NOTICE_CHARS)}\n[Result truncated]`
+    : body;
+  return [`--- ${id}: ${status} ---`, text || '(no result text)'].join('\n');
+}
+
+/** Poll the on-disk task records until every listed agent is terminal or the time is up. */
+export async function waitForAgents(taskStateDir, ids, { timeoutMs, signal, pollMs = AGENT_POLL_MS } = {}) {
+  const deadline = Date.now() + Math.max(0, timeoutMs ?? 0);
+  while (true) {
+    const records = ids.map(id => readAgentRecord(taskStateDir, id));
+    const settled = records.every(item => item.error || TERMINAL_AGENT_STATUSES.has(item.status));
+    if (settled || signal?.aborted || Date.now() >= deadline) return records;
+    await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(0, deadline - Date.now()))));
+  }
+}
+
+// Tools that only look things up. A plain MCP client such as Gemini.app treats an unannotated
+// tool as destructive and asks the user before every new one; these say they change nothing.
+export const READ_ONLY_TOOL_NAMES = new Set([
+  BACKGROUND_WAIT_TOOL_NAME, 'tool_search', 'rubato_guide', 'memory_search', 'read', 'look_at', 'webfetch',
+  'lsp_diagnostics', 'lsp_find_references', 'lsp_goto_definition', 'lsp_prepare_rename', 'lsp_symbols',
+  'session_list', 'session_read', 'session_search', 'session_wait', 'bash_output',
+  'team_task_get', 'team_task_list', 'device_list',
+]);
+const withReadOnlyHint = tool => (READ_ONLY_TOOL_NAMES.has(tool.name)
+  ? { ...tool, annotations: { ...tool.annotations, readOnlyHint: true, destructiveHint: false } }
+  : tool);
+
+/**
+ * Add `background_wait` to a session MCP tool set for clients that cannot receive notifications.
+ * Agent results come from the task store on disk because Gemini.app starts a fresh server for
+ * calls and stops it between turns; the in-memory mailbox only serves a server that stays up.
+ */
+export function withBackgroundWait(tools, mailbox, { taskStateDir } = {}) {
+  return {
+    ...tools,
+    list: () => [...tools.list(), BACKGROUND_WAIT_TOOL_DEFINITION].map(withReadOnlyHint),
+    async call(name, args = {}, options = {}) {
+      if (name === 'Agent' || name === 'AgentSend') {
+        // The runtime's reply promises a completion notification this client never gets.
+        const result = await tools.call(name, args, options);
+        const ids = [...new Set(result?.content?.flatMap(item => (item?.type === 'text'
+          ? item.text.match(/\bst_[A-Za-z0-9]+\b/g) ?? []
+          : [])) ?? [])];
+        if (result?.isError || !ids.length) return result;
+        return { ...result, content: [...result.content, { type: 'text',
+          text: `To get the result, call ${BACKGROUND_WAIT_TOOL_NAME} with agent_ids ${JSON.stringify(ids)}.` }] };
+      }
+      if (name !== BACKGROUND_WAIT_TOOL_NAME) return await tools.call(name, args, options);
+      const requested = Number(args?.timeout_seconds);
+      const seconds = Number.isFinite(requested) && requested >= 0
+        ? Math.min(requested, MAX_BACKGROUND_WAIT_SECONDS)
+        : DEFAULT_BACKGROUND_WAIT_SECONDS;
+      const ids = Array.isArray(args?.agent_ids)
+        ? [...new Set(args.agent_ids.filter(id => typeof id === 'string' && id.trim()).map(id => id.trim()))]
+        : [];
+      if (ids.length && taskStateDir) {
+        const records = await waitForAgents(taskStateDir, ids, { timeoutMs: seconds * 1000, signal: options.signal });
+        const running = records.some(item => !item.error && !TERMINAL_AGENT_STATUSES.has(item.status));
+        const text = [
+          ...records.map(formatAgentRecord),
+          ...(running ? [`Some agents are still running; call ${BACKGROUND_WAIT_TOOL_NAME} again with their ids.`] : []),
+        ].join('\n\n');
+        return { content: [{ type: 'text', text }] };
+      }
+      const notices = await mailbox.wait({ timeoutMs: seconds * 1000, signal: options.signal });
+      const text = notices.length
+        ? notices.join('\n\n')
+        : `Nothing finished in the last ${seconds}s. Background work is still running; call ${BACKGROUND_WAIT_TOOL_NAME} again.`;
+      return { content: [{ type: 'text', text }] };
+    },
+  };
+}
+
 /**
  * Route background tool wake messages from the model-less in-memory bridge session into the
  * active AGY app thread instead of trying to run an in-memory model turn.
+ * With no AGY thread to route to, `onUnrouted` receives the message instead.
  */
 export function installAgyBackgroundNotifier({ session, getOrigin, notify, onUnrouted, signal, onError = () => {} }) {
   const originalSendCustomMessage = typeof session.sendCustomMessage === 'function'
@@ -128,7 +316,10 @@ export function installAgyBackgroundNotifier({ session, getOrigin, notify, onUnr
       } catch { /* in-memory session record is best-effort */ }
       try {
         const origin = await getOrigin();
-        if (!origin) return;
+        if (!origin) {
+          onUnrouted?.(message);
+          return;
+        }
         const notice = formatAgyBackgroundNotice(message, origin);
         if (!notice) return;
         await notify(notice);
@@ -404,6 +595,9 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   try {
     const errors = extensionsResult.errors ?? [];
     if (errors.length) throw new Error(`Rubato tools did not load: ${errors.map(error => error.error ?? error.message).join('; ')}`);
+    // Without AGY's approval channel there is no app thread to push wakes into (Gemini.app and
+    // other plain MCP clients), so completions wait in a mailbox that `background_wait` drains.
+    const mailbox = env.RUBATO_AGY_APPROVAL_URL ? null : createBackgroundMailbox();
     installAgyBackgroundNotifier({
       session,
       signal: active.signal,
@@ -411,6 +605,10 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       notify: async notice => {
         await link.run(client => client.externalLeadNotify(workspace, notice));
       },
+      onUnrouted: mailbox ? message => {
+        const text = formatMailboxNotice(message);
+        if (text) mailbox.push(text);
+      } : undefined,
       onError: error => process.stderr.write(`rubato-tools background notify: ${error?.message ?? error}\n`),
     });
     await session.bindExtensions({
@@ -426,7 +624,10 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       },
       alwaysLoad: agyLeadAlwaysLoadTools(session),
     });
-    return { ...tools, close };
+    return {
+      ...(mailbox ? withBackgroundWait(tools, mailbox, { taskStateDir: resolveTaskStateDir(workspace) }) : tools),
+      close,
+    };
   } catch (error) {
     await close();
     throw error;
