@@ -26,3 +26,23 @@ test('T3 injected orchestration instructions are completely disabled', { skip: !
   assert.match(text, /export function t3OrchestrationPrompt[\s\S]*?return input\.prompt;/);
   assert.match(text, /export function t3OrchestrationSystemPrompt[\s\S]*?return undefined;/);
 });
+
+test('T3 pull_request_linking block is removed while runtime_info stays', { skip: !source }, () => {
+  const relative = 'packages/provider-core/src/server/runtimeInstructions.ts';
+  let text = execFileSync('git', ['-C', source, 'show', `${pinned.upstreamCommit}:${relative}`], {
+    encoding: 'utf8',
+    maxBuffer: 1 << 28,
+  });
+  for (const [anchor, addition, mode] of integrationEdits[relative] ?? []) {
+    assert.equal(text.split(anchor).length, 2, `${relative}: anchor must match once`);
+    text = mode === 'replace' ? text.replace(anchor, addition) : text.replace(anchor, addition + anchor);
+  }
+  assert.ok(text.includes('export const PULL_REQUEST_LINKING_INSTRUCTIONS = "";'));
+  assert.ok(text.includes('<runtime_info>'));
+  assert.ok(text.includes('return runtimeInfo;'));
+});
+
+test('AGY ACP approval wrapper strips t3-code MCP server from session open', async () => {
+  const src = await readFile(new URL('../agy-acp-approval.mjs', import.meta.url), 'utf8');
+  assert.ok(src.includes("server?.name !== 't3-code'"));
+});

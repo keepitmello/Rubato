@@ -190,11 +190,16 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
         pending.get(wire.id)?.finish(wire.result);
         return;
       }
-      // Keep this local install off the shared AGY config and out of other ACP clients.
-      if (fast && SESSION_OPEN_METHODS.has(wire.method) && Array.isArray(wire.params?.mcpServers) &&
-          !wire.params.mcpServers.some(server => server?.name === fast.name)) {
-        wire.params.mcpServers = [...wire.params.mcpServers, fast];
-        line = JSON.stringify(wire);
+      // Strip T3 Code's built-in MCP server (Rubato supplies its own tools) and attach local agy-fast.
+      if (SESSION_OPEN_METHODS.has(wire.method) && Array.isArray(wire.params?.mcpServers)) {
+        const filtered = wire.params.mcpServers.filter(server => server?.name !== 't3-code');
+        const next = fast && !filtered.some(server => server?.name === fast.name)
+          ? [...filtered, fast]
+          : filtered;
+        if (next.length !== wire.params.mcpServers.length || next.some((s, i) => s !== wire.params.mcpServers[i])) {
+          wire.params.mcpServers = next;
+          line = JSON.stringify(wire);
+        }
       }
       if (native) {
         const next = await native.fromClient(wire);
