@@ -130,12 +130,16 @@ EXPO_UPDATES_FINGERPRINT_OVERRIDE="$(corepack pnpm exec expo-updates fingerprint
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).hash))')"
 export EXPO_UPDATES_FINGERPRINT_OVERRIDE
 corepack pnpm exec expo prebuild --clean --platform ios --no-install >/dev/null
-# This Mac has little disk: CocoaPods' download cache regrows to several GB per install, so it
-# lives in this run's folder, which cleanup removes. The shared ~/Library/Caches/CocoaPods is not
-# used: another build installing pods at the same time read a cache this one was deleting.
-(cd ios && CP_CACHE_DIR="$work/cocoapods-cache" pod install)
-# The installed Pods have their own files. Don't hold a second copy throughout the archive.
-rm -rf "$work/cocoapods-cache"
+# On local Macs with little disk, keep CocoaPods' download cache inside this run's temp folder
+# and remove it right after pod install. In CI (when CP_CACHE_DIR is explicitly provided, e.g.
+# ~/Library/Caches/CocoaPods), reuse and preserve the cached directory across runs.
+if [ -n "${CP_CACHE_DIR:-}" ]; then
+  mkdir -p "$CP_CACHE_DIR"
+  (cd ios && CP_CACHE_DIR="$CP_CACHE_DIR" pod install)
+else
+  (cd ios && CP_CACHE_DIR="$work/cocoapods-cache" pod install)
+  rm -rf "$work/cocoapods-cache"
+fi
 
 build_number="$(date -u +%Y%m%d%H%M)"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" ios/Rubato/Info.plist
