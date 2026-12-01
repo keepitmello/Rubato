@@ -1,0 +1,230 @@
+// Where Rubato's runtime files are, for the packaged desktop app and for a source checkout.
+//
+// The packaged app carries Rubato inside its resources (`<resourcesPath>/rubato`, or
+// RUBATO_BUNDLE_DIR). That folder mirrors the repository's relative layout — `harness/...`,
+// `packages/...` — so every relative import in pi-server, the T3 bridge and the engine features
+// resolves exactly as it does in a checkout, and the prebuilt engine sits beside it:
+//
+//   bundle.json      { version, commit, t3Commit, platform, arch, builtAt }
+//   engine/pi/       the Pi candidate (rubato-install.json), as `npm run build` makes ~/.rubato-pi/pi
+//   engine/plugin/   the Rubato runtime plugin, as ~/.rubato-pi/engine/plugin
+//   harness/         pi-server, rubato-pi, t3-integration/src, prompts, skills, companion, ...
+//   packages/        the workspace packages those import
+//
+// Packaged mode never needs a git checkout, ~/.rubato/t3-source or a system Node: the engine runs
+// on the app's own Electron in Node mode. A checkout (no bundle) resolves as it always did.
+//
+// The app hands the packaged answer to every process it starts through environment variables
+// (packagedRuntimeEnv), which the existing readers already honour: RUBATO_PI_ENGINE_DIR
+// (engine-selection.mjs), RUBATO_ENGINE_DIR (engine-paths.mjs), RUBATO_PROMPTS_DIR
+// (system-prompt.mjs). Importing this module has no side effects.
+import { existsSync, readFileSync } from "node:fs";
+import { cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir, userInfo } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
+
+export const BUNDLE_DIR_ENV = "RUBATO_BUNDLE_DIR";
+/** `app` when the desktop app owns the engine: nothing else starts one (pi-server discovery.mjs). */
+export const ENGINE_OWNER_ENV = "RUBATO_ENGINE_OWNER";
+/** The bridge module the T3 server loads; overrides the path saved in its settings (RubatoPiDriver.ts). */
+export const BRIDGE_MODULE_ENV = "RUBATO_BRIDGE_MODULE";
+export const BUNDLE_MANIFEST = "bundle.json";
+/** Under the state dir (~/.rubato-pi): the bundled prompts and skills as the running version left them. */
+export const SYNCED_BUNDLE_DIRNAME = "bundle";
+
+const here = dirname(fileURLToPath(import.meta.url));
+/** The checkout this file lives in (harness/rubato-pi/src -> repo). In a bundle, the bundle root. */
+export const sourceRoot = resolve(here, "..", "..", "..");
+
+const nonEmpty = (value) => typeof value === "string" && value.trim() !== "";
+
+function stateHome(env) {
+  if (nonEmpty(env.HOME)) return env.HOME;
+  if (nonEmpty(env.USERPROFILE)) return env.USERPROFILE;
+  try { return userInfo().homedir; } catch { return homedir(); }
+}
+
+/**
+ * The packaged bundle folder, or null for a source checkout. A non-empty RUBATO_BUNDLE_DIR is
+ * authoritative (a missing manifest there fails in readBundleManifest instead of falling back to
+ * a checkout); otherwise a packaged Electron's `<resourcesPath>/rubato` counts when it has its
+ * manifest.
+ */
+export function findBundleDir({ env = process.env, resourcesPath = process.resourcesPath, exists = existsSync } = {}) {
+  if (nonEmpty(env[BUNDLE_DIR_ENV])) return resolve(env[BUNDLE_DIR_ENV]);
+  if (nonEmpty(resourcesPath)) {
+    const candidate = join(resourcesPath, "rubato");
+    if (exists(join(candidate, BUNDLE_MANIFEST))) return candidate;
+  }
+  return null;
+}
+
+/** bundle.json, checked. Throws when it is missing or does not say which build it is. */
+export function readBundleManifest(bundleDir, { read = (file) => readFileSync(file, "utf8") } = {}) {
+  const file = join(bundleDir, BUNDLE_MANIFEST);
+  let value;
+  try { value = JSON.parse(read(file)); } catch (error) {
+    throw new Error(`rubato: packaged bundle manifest unreadable at ${file}: ${error.message}`);
+  }
+  for (const key of ["version", "commit"]) {
+    if (!nonEmpty(value?.[key])) throw new Error(`rubato: packaged bundle manifest ${file} has no ${key}`);
+  }
+  return {
+    version: value.version, commit: value.commit, t3Commit: value.t3Commit ?? null,
+    platform: value.platform ?? null, arch: value.arch ?? null, builtAt: value.builtAt ?? null,
+  };
+}
+
+/** What changes when the app is replaced by another build: the key the asset sync compares. */
+export const bundleFingerprint = (manifest) => `${manifest.version}+${manifest.commit}+${manifest.builtAt ?? ""}`;
+
+/** Paths both modes share once the root is known. */
+function layout(root) {
+  const harness = join(root, "harness");
+  return {
+    root,
+    harnessDir: harness,
+    piServerCli: join(harness, "pi-server", "src", "cli.mjs"),
+    bridgeModule: join(harness, "t3-integration", "src", "bridge.mjs"),
+    appServiceModule: join(harness, "t3-integration", "src", "app", "service.mjs"),
+    promptsDir: join(harness, "prompts"),
+    skillsDir: join(harness, "skills"),
+    companionDir: join(harness, "companion"),
+  };
+}
+
+/**
+ * The one answer to "where is Rubato's runtime". `mode` is `packaged` with a bundle, else `dev`.
+ * Packaged: everything from the bundle; the engine from `engine/pi` and `engine/plugin`, prompts
+ * from the synced copy under ~/.rubato-pi/bundle (syncBundledAssets). Dev: this checkout, and the
+ * engine where `npm run build` installs it (or where RUBATO_PI_ENGINE_DIR / RUBATO_ENGINE_DIR pin it).
+ */
+export function resolveRuntimePaths({ env = process.env, resourcesPath = process.resourcesPath,
+  exists = existsSync, read } = {}) {
+  const home = stateHome(env);
+  const stateDir = join(home, ".rubato-pi");
+  const bundleDir = findBundleDir({ env, resourcesPath, exists });
+  if (bundleDir) {
+    const manifest = readBundleManifest(bundleDir, read ? { read } : undefined);
+    const synced = join(stateDir, SYNCED_BUNDLE_DIRNAME, "current");
+    return {
+      mode: "packaged", bundleDir, manifest, home, stateDir, ...layout(bundleDir),
+      engine: { piRoot: join(bundleDir, "engine", "pi"), pluginDir: join(bundleDir, "engine", "plugin") },
+      synced: { root: synced, promptsDir: join(synced, "prompts"), skillsDir: join(synced, "skills") },
+    };
+  }
+  const pinnedPi = env.RUBATO_PI_ENGINE_DIR || env.RUBATO_STOCK_ENGINE_DIR;
+  return {
+    mode: "dev", bundleDir: null, manifest: null, home, stateDir, ...layout(sourceRoot),
+    engine: {
+      piRoot: nonEmpty(pinnedPi) ? pinnedPi : join(stateDir, "pi"),
+      pluginDir: nonEmpty(env.RUBATO_ENGINE_DIR) ? env.RUBATO_ENGINE_DIR : join(stateDir, "engine", "plugin"),
+    },
+    synced: null,
+  };
+}
+
+/**
+ * The environment a packaged app gives every process it starts (the engine, the T3 server and
+ * what they start), so each finds the bundle the same way. Empty in dev mode: a checkout keeps
+ * its own wiring.
+ */
+export function packagedRuntimeEnv(paths) {
+  if (paths.mode !== "packaged") return {};
+  return {
+    [BUNDLE_DIR_ENV]: paths.bundleDir,
+    RUBATO_PI_ENGINE_DIR: paths.engine.piRoot,
+    RUBATO_ENGINE_DIR: paths.engine.pluginDir,
+    RUBATO_PROMPTS_DIR: paths.synced.promptsDir,
+    [BRIDGE_MODULE_ENV]: paths.bridgeModule,
+    [ENGINE_OWNER_ENV]: "app",
+    // The app owns the engine; a launchd job would be a second one (pi-server launchd.mjs).
+    RUBATO_NO_ENGINE_LAUNCHD: "1",
+  };
+}
+
+/** Whether the desktop app owns this profile's engine, so no other caller may start one. */
+export const appOwnsEngine = (env = process.env) => env[ENGINE_OWNER_ENV] === "app";
+
+async function readJson(file) {
+  try { return JSON.parse(await readFile(file, "utf8")); } catch { return null; }
+}
+
+const inside = (parent, child) => {
+  const rel = relative(parent, child);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+};
+
+/**
+ * Links ~/.agents/skills/<name> to the synced copy of each bundled skill. A name the person (or a
+ * checkout's installer) already has stays theirs; only a missing entry, a dangling link, or a link
+ * this sync made earlier is (re)pointed. Windows uses a directory junction, which needs no
+ * developer mode.
+ */
+async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform }) {
+  let names = [];
+  try { names = (await readdir(skillsDir, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name); }
+  catch { return { linked: [], kept: [] }; }
+  await mkdir(agentsSkillsDir, { recursive: true });
+  const linked = [];
+  const kept = [];
+  for (const name of names.sort()) {
+    const target = join(skillsDir, name);
+    const at = join(agentsSkillsDir, name);
+    let info = null;
+    try { info = await lstat(at); } catch { /* missing */ }
+    if (info) {
+      if (!info.isSymbolicLink()) { kept.push(name); continue; }
+      const current = resolve(dirname(at), await readlink(at));
+      if (current === target) { kept.push(name); continue; }
+      const ours = inside(managedRoot, current);
+      if (!ours && existsSync(current)) { kept.push(name); continue; }
+      await rm(at, { force: true });
+    }
+    await symlink(target, at, platform === "win32" ? "junction" : "dir");
+    linked.push(name);
+  }
+  return { linked, kept };
+}
+
+/**
+ * Copies the bundle's prompts and skills into ~/.rubato-pi/bundle/current when the app build
+ * changed (bundle.json fingerprint), and links the skills where every Rubato reader looks
+ * (~/.agents/skills). The copy is staged beside `current` and swapped in by rename, so a reader
+ * never sees half of it. Nothing happens in dev mode or when the fingerprint matches.
+ */
+export async function syncBundledAssets(paths, { platform = process.platform, agentsSkillsDir } = {}) {
+  if (paths.mode !== "packaged") return { synced: false, reason: "dev" };
+  const base = join(paths.stateDir, SYNCED_BUNDLE_DIRNAME);
+  const receiptFile = join(base, "installed.json");
+  const fingerprint = bundleFingerprint(paths.manifest);
+  const skillsHome = agentsSkillsDir ?? join(paths.home, ".agents", "skills");
+  const receipt = await readJson(receiptFile);
+  const current = paths.synced.root;
+  if (receipt?.fingerprint === fingerprint && existsSync(current)) {
+    const links = await linkSkills({ skillsDir: paths.synced.skillsDir, agentsSkillsDir: skillsHome, managedRoot: base, platform });
+    return { synced: false, reason: "current", fingerprint, links };
+  }
+  await mkdir(base, { recursive: true, mode: 0o700 });
+  const stage = join(base, `.stage-${randomUUID()}`);
+  try {
+    for (const name of ["prompts", "skills"]) {
+      const from = join(paths.harnessDir, name);
+      if (existsSync(from)) await cp(from, join(stage, name), { recursive: true, dereference: true });
+    }
+    const previous = join(base, `.previous-${randomUUID()}`);
+    if (existsSync(current)) await rename(current, previous);
+    await rename(stage, current);
+    await rm(previous, { recursive: true, force: true });
+  } catch (error) {
+    await rm(stage, { recursive: true, force: true });
+    throw error;
+  }
+  await writeFile(receiptFile, `${JSON.stringify({ version: 1, fingerprint, bundleVersion: paths.manifest.version,
+    commit: paths.manifest.commit, syncedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
+  const links = await linkSkills({ skillsDir: paths.synced.skillsDir, agentsSkillsDir: skillsHome, managedRoot: base, platform });
+  return { synced: true, reason: receipt ? "changed" : "first", fingerprint, links };
+}
+

@@ -1,0 +1,102 @@
+// Packaged desktop release overlay edits for standard electron-updater (keepitmello/Rubato)
+// and clean packaged restart. Exported cleanly so integration into apply.mjs is a 2-line hook:
+//
+//   import { desktopReleaseEdits, desktopReleaseOverlays } from './desktop-release-edits.mjs';
+//   // merge desktopReleaseOverlays into overlays and desktopReleaseEdits into edits
+
+export const desktopReleaseOverlays = [
+  'apps/desktop/src/updates/RubatoReleaseUpdates.ts',
+];
+
+// Pin hash for new upstream targets not yet in upstream.json (at commit 59651c1761f6c63e9b6056839067066968e6a406).
+export const desktopReleaseTargetHashes = {
+  'apps/desktop/src/updates/DesktopUpdates.ts':
+    'b5636ccf29c11fadcd174f994f874a5465908b8e587efe4d0a4e7fc7d199a87f',
+};
+
+export const desktopReleaseEdits = {
+  'apps/desktop/src/updates/DesktopUpdates.ts': [
+    [
+      'import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";',
+      'import {\n' +
+        '  prepareForReleaseUpdateInstall,\n' +
+        '  RUBATO_GITHUB_RELEASE_FEED,\n' +
+        '} from "./RubatoReleaseUpdates.ts";\n',
+    ],
+    [
+      '          // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.\n',
+      '          const rubatoPrepared = yield* Effect.promise(() => prepareForReleaseUpdateInstall());\n' +
+        '          if (!rubatoPrepared.allowed) {\n' +
+        '            yield* recoverFailedInstall(rubatoPrepared.reason ?? "Cannot restart right now.");\n' +
+        '            return { accepted: false, completed: false, failed: true };\n' +
+        '          }\n',
+    ],
+    [
+      '      } else if (policy.feedUrl !== undefined) {\n' +
+        '        // The administrator\'s mirror replaces the GitHub feed baked into app-update.yml.\n' +
+        '        yield* electronUpdater.setFeedURL({\n' +
+        '          provider: "generic",\n' +
+        '          url: policy.feedUrl,\n' +
+        '        } as ElectronUpdater.ElectronUpdaterFeedUrl);\n' +
+        '      }\n',
+      '      } else if (policy.feedUrl !== undefined) {\n' +
+        '        // The administrator\'s mirror replaces the GitHub feed baked into app-update.yml.\n' +
+        '        yield* electronUpdater.setFeedURL({\n' +
+        '          provider: "generic",\n' +
+        '          url: policy.feedUrl,\n' +
+        '        } as ElectronUpdater.ElectronUpdaterFeedUrl);\n' +
+        '      } else if (environment.isPackaged && Option.isNone(appUpdateYmlConfig)) {\n' +
+        '        yield* electronUpdater.setFeedURL(\n' +
+        '          RUBATO_GITHUB_RELEASE_FEED as unknown as ElectronUpdater.ElectronUpdaterFeedUrl,\n' +
+        '        );\n' +
+        '      }\n',
+      'replace',
+    ],
+    [
+      '      yield* electronUpdater.setAutoDownload(false);\n',
+      '      yield* electronUpdater.setAutoDownload(environment.isPackaged);\n',
+      'replace',
+    ],
+  ],
+  'apps/desktop/src/window/DesktopWindow.ts': [
+    [
+      'import * as ElectronApp from "../electron/ElectronApp.ts";',
+      'import { attachRubatoReleaseIpc } from "../updates/RubatoReleaseUpdates.ts";\n',
+    ],
+    [
+      '    window.webContents.on("did-finish-load", () => {',
+      '    attachRubatoReleaseIpc(Electron);\n',
+    ],
+  ],
+  'apps/desktop/src/window/DesktopApplicationMenu.ts': [
+    [
+      'message: m(msg("T3 Code {version} is currently the newest version available."), {',
+      'message: m(msg("Rubato {version} is currently the newest version available."), {',
+      'replace',
+    ],
+  ],
+  'apps/desktop/src/preload.ts': [
+    [
+      '  installUpdate: (expectedVersion) =>',
+      [
+        '  rubatoRelease: {',
+        '    getInfo: () => ipcRenderer.invoke("rubato:release:info"),',
+        '    restartApp: () => ipcRenderer.invoke("rubato:release:restart"),',
+        '  },',
+        '',
+      ].join('\n'),
+    ],
+  ],
+  'packages/contracts/src/ipc.ts': [
+    [
+      '  installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;',
+      [
+        '  rubatoRelease?: {',
+        '    getInfo: () => Promise<{ isPackaged: boolean; version: string }>;',
+        '    restartApp: () => Promise<{ accepted: boolean; reason?: string }>;',
+        '  };',
+        '',
+      ].join('\n'),
+    ],
+  ],
+};

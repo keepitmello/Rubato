@@ -1,0 +1,341 @@
+// Independent acceptance (intent rubato-desktop-releases rev 2, verifier): the tag-triggered release
+// workflow, the electron-builder config, the post-package smoke check and the standard updater wiring.
+// Workflow steps run here for real under bash, with `${{ }}` expanded for a scenario and a recording
+// `node` on PATH, so "what does a tag push without secrets do" is observed, not read.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire, register } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const integration = fileURLToPath(new URL('..', import.meta.url));
+const repo = path.resolve(integration, '..', '..');
+const WORKFLOW = path.join(repo, '.github', 'workflows', 'desktop-release.yml');
+const BUILDER = path.join(integration, 'packaging', 'electron-builder.rubato.mjs');
+const VERIFY = path.join(integration, 'packaging', 'verify-desktop-package.mjs');
+const RELEASE_UPDATES = path.join(integration, 'overlay', 'apps', 'desktop', 'src', 'updates', 'RubatoReleaseUpdates.ts');
+const YAML = createRequire(path.join(repo, 'harness', 'pi-server', 'package.json'))('yaml');
+const posix = process.platform !== 'win32';
+
+function scratch(t, prefix) {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// ================================================================ workflow
+
+function workflow() {
+  assert.ok(existsSync(WORKFLOW), '.github/workflows/desktop-release.yml has not landed');
+  return YAML.parse(readFileSync(WORKFLOW, 'utf8'));
+}
+
+const jobOn = (wf, pattern) => Object.entries(wf.jobs).find(([, job]) => pattern.test(String(job['runs-on'])));
+const stepNamed = (job, pattern) => job.steps.find((step) => pattern.test(step.name ?? '') && step.run);
+
+/** `${{ expr }}` for a scenario: a tag push or a manual run, with or without secrets. */
+function expand(text, ctx) {
+  return String(text).replace(/\$\{\{\s*([^}]+?)\s*\}\}/g, (_, expr) => {
+    const secret = /^secrets\.(\w+)$/.exec(expr);
+    if (secret) return ctx.secrets?.[secret[1]] ?? '';
+    const known = {
+      'steps.meta.outputs.version': ctx.version, 'steps.meta.outputs.tag': `v${ctx.version}`, 'steps.meta.outputs.t3_pin': 'pin',
+      'inputs.version': ctx.inputsVersion ?? '', 'inputs.dry_run': ctx.dryRun ?? '', 'runner.temp': ctx.runnerTemp,
+      'github.ref': ctx.ref ?? `refs/tags/v${ctx.version}`,
+    };
+    if (expr in known) return known[expr];
+    if (expr === '!inputs.dry_run') return String(!(ctx.dryRun === 'true'));
+    throw new Error(`unexpanded expression in workflow: ${expr}`);
+  });
+}
+
+/** Runs one step's bash with a recording `node`/`pnpm` and returns its exit code and what node was asked to run. */
+function runStep(t, step, ctx) {
+  const home = scratch(t, 'rb-accept-ci-');
+  const bin = path.join(home, 'bin');
+  mkdirSync(bin);
+  const calls = path.join(home, 'calls.log');
+  for (const tool of ['node', 'pnpm']) {
+    writeFileSync(path.join(bin, tool), `#!/bin/sh\nprintf '%s|CSC_LINK=%s|APPLE_API_KEY=%s\\n' "${tool} $*" "\${CSC_LINK:+set}" "\${APPLE_API_KEY:+set}" >> '${calls}'\nexit 0\n`);
+    chmodSync(path.join(bin, tool), 0o755);
+  }
+  const runnerTemp = path.join(home, 'runner');
+  mkdirSync(runnerTemp);
+  const githubEnv = path.join(home, 'github.env');
+  writeFileSync(githubEnv, '');
+  const c = { ...ctx, runnerTemp };
+  const stepEnv = Object.fromEntries(Object.entries(step.env ?? {}).map(([key, value]) => [key, expand(value, c)]));
+  const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', expand(step.run, c)], {
+    cwd: repo, encoding: 'utf8',
+    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, RUNNER_TEMP: runnerTemp, GITHUB_ENV: githubEnv,
+      GITHUB_REF_TYPE: ctx.refType ?? 'tag', GITHUB_REF_NAME: `v${ctx.version}`, ...stepEnv },
+  });
+  const read = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+  return { status: result.status, output: result.stdout + result.stderr, calls: read(calls).trim().split('\n').filter(Boolean),
+    githubEnv: read(githubEnv), runnerTemp };
+}
+
+test('the release workflow runs on version tags and by hand, and builds macOS arm64, Windows x64 and Android before one publish', () => {
+  const wf = workflow();
+  const on = wf.on ?? wf[true];
+  assert.ok(on.push?.tags?.some((tag) => /^v\*\.\*\.\*$|^v\*$/.test(tag)), `tag trigger: ${JSON.stringify(on.push)}`);
+  assert.ok('workflow_dispatch' in on);
+  const [macName, mac] = jobOn(wf, /^macos/) ?? [];
+  const [winName, win] = jobOn(wf, /^windows/) ?? [];
+  assert.ok(mac && win, 'a macOS and a Windows job');
+  const android = Object.entries(wf.jobs).find(([, job]) => job.steps.some((step) => /build-android\.sh/.test(step.run ?? '')));
+  assert.ok(android, 'an Android job runs mobile/build-android.sh');
+  assert.match(JSON.stringify(mac.steps), /--target darwin-arm64/);
+  assert.match(JSON.stringify(win.steps), /--target win32-x64/);
+  const publish = Object.values(wf.jobs).find((job) => job.steps.some((step) => /gh release (create|upload)/.test(step.run ?? '')));
+  assert.ok(publish, 'a publish job');
+  assert.deepEqual([...publish.needs].sort(), [macName, winName, android[0]].sort(), 'publish waits for all three builds');
+});
+
+test('a tag release never publishes an unsigned macOS app (missing signing secrets fail the build)', { skip: !posix && 'bash' }, (t) => {
+  const [, mac] = jobOn(workflow(), /^macos/);
+  const build = stepNamed(mac, /build/i);
+  const run = runStep(t, build, { version: '0.1.1', refType: 'tag', secrets: {} });
+  const unsigned = run.calls.some((call) => /build-desktop-release\.mjs.*--unsigned/.test(call));
+  assert.ok(run.status !== 0 || !unsigned,
+    `a v0.1.1 tag push without CSC_LINK built an unsigned, unnotarized app and would publish it:\n${run.calls.join('\n')}`);
+});
+
+test('with signing secrets the macOS build signs and notarizes; a manual dry run may stay unsigned', { skip: !posix && 'bash' }, (t) => {
+  const [, mac] = jobOn(workflow(), /^macos/);
+  const build = stepNamed(mac, /build/i);
+  const secrets = { CSC_LINK: 'base64-p12', CSC_KEY_PASSWORD: 'pw', APPLE_API_KEY: 'key', APPLE_API_KEY_ID: 'id', APPLE_API_ISSUER: 'issuer' };
+  const signed = runStep(t, build, { version: '0.1.1', refType: 'tag', secrets });
+  assert.equal(signed.status, 0, signed.output);
+  const call = signed.calls.find((line) => /build-desktop-release\.mjs/.test(line));
+  assert.ok(call && !/--unsigned|--no-notarize/.test(call), `signed build call: ${call}`);
+  assert.match(call, /CSC_LINK=set\|APPLE_API_KEY=set/, 'signing and notarization secrets reach the build');
+  assert.ok(signed.calls.some((line) => /verify-desktop-package\.mjs.*--target darwin-arm64.*--version 0\.1\.1/.test(line)), 'post-package smoke check runs');
+  const dry = runStep(t, build, { version: '0.1.1', refType: 'branch', dryRun: 'true', secrets: {} });
+  assert.equal(dry.status, 0, `a dry run without secrets still builds: ${dry.output}`);
+});
+
+test('the Android build restores Rubato\'s release keystore from secrets and refuses a release without it', { skip: !posix && 'bash' }, (t) => {
+  const wf = workflow();
+  const [, job] = Object.entries(wf.jobs).find(([, j]) => j.steps.some((step) => /build-android\.sh/.test(step.run ?? '')));
+  const restore = job.steps.find((step) => /keystore|signing/i.test(step.name ?? '') && step.run);
+  assert.ok(restore, 'a keystore restore step');
+  const missing = runStep(t, restore, { version: '0.1.1', refType: 'tag', secrets: {} });
+  assert.notEqual(missing.status, 0, 'a tag release without the keystore fails instead of signing with a new key');
+  const b64 = (text) => Buffer.from(text).toString('base64');
+  const props = 'storeFile=rubato-release.jks\nstorePassword=x\nkeyAlias=rubato\nkeyPassword=x\n';
+  const restored = runStep(t, restore, { version: '0.1.1', refType: 'tag',
+    secrets: { ANDROID_KEYSTORE_BASE64: b64('JKS-BYTES'), ANDROID_KEYSTORE_PROPERTIES_BASE64: b64(props) } });
+  assert.equal(restored.status, 0, restored.output);
+  const signing = /^RUBATO_ANDROID_SIGNING=(.+)$/m.exec(restored.githubEnv)?.[1];
+  assert.ok(signing, 'RUBATO_ANDROID_SIGNING points build-android.sh at the restored folder');
+  assert.equal(readFileSync(path.join(signing, 'rubato-release.jks'), 'utf8'), 'JKS-BYTES');
+  assert.equal(readFileSync(path.join(signing, 'keystore.properties'), 'utf8'), props);
+  for (const file of ['rubato-release.jks', 'keystore.properties']) assert.equal(statSync(path.join(signing, file)).mode & 0o077, 0, `${file} is private`);
+  const build = job.steps.find((step) => /build-android\.sh/.test(step.run ?? ''));
+  assert.doesNotMatch(build.run, /RUBATO_ANDROID_SIGNING=/, 'the build does not override the restored keystore');
+});
+
+test('the published release carries the updater feeds, installers and the Android APK with its Rubato.json', () => {
+  const wf = workflow();
+  const uploads = Object.values(wf.jobs).flatMap((job) => job.steps.filter((step) => /upload-artifact/.test(step.uses ?? '')).map((step) => String(step.with?.path ?? ''))).join('\n');
+  for (const want of [/\*\.dmg/, /\*\.zip/, /latest-mac\.yml/, /\*\.exe/, /latest\.yml/, /\*\.blockmap/, /Rubato\.apk/, /Rubato\.json/])
+    assert.match(uploads, want, `release assets include ${want}`);
+  const publish = Object.values(wf.jobs).find((job) => job.steps.some((step) => /gh release (create|upload)/.test(step.run ?? '')));
+  const script = publish.steps.map((step) => step.run ?? '').join('\n');
+  assert.doesNotMatch(script, /--draft|--prerelease/, 'electron-updater (releaseType release) and the desktop APK fetch only see published releases');
+  assert.equal(wf.permissions?.contents ?? publish.permissions?.contents, 'write');
+});
+
+test('no workflow step prints secret material', () => {
+  const wf = workflow();
+  for (const [name, job] of Object.entries(wf.jobs)) for (const step of job.steps) {
+    const run = step.run ?? '';
+    assert.doesNotMatch(run, /set -x|echo[^\n]*secrets\.|printf[^\n]*secrets\./, `${name} / ${step.name}`);
+    assert.doesNotMatch(run, /\$\{\{\s*secrets\./, `${name} / ${step.name}: secrets go through env, not inline into the script`);
+  }
+});
+
+// ================================================================ electron-builder config
+
+async function builder() {
+  assert.ok(existsSync(BUILDER), 'packaging/electron-builder.rubato.mjs has not landed');
+  return import(pathToFileURL(BUILDER).href);
+}
+
+test('the macOS build is Rubato (app.rubato.t3), dmg + zip on arm64, ships Resources/rubato and publishes to keepitmello/Rubato', async (t) => {
+  const { createRubatoBuilderConfig } = await builder();
+  const staged = scratch(t, 'rb-accept-staged-');
+  const config = createRubatoBuilderConfig({ target: 'darwin-arm64', stagedRubatoDir: staged, outputDir: scratch(t, 'rb-accept-out-'), env: {} });
+  assert.equal(config.appId, 'app.rubato.t3');
+  assert.equal(config.productName, 'Rubato');
+  assert.deepEqual(config.publish, [{ provider: 'github', owner: 'keepitmello', repo: 'Rubato', releaseType: 'release' }]);
+  assert.deepEqual(config.mac.target.map((entry) => [entry.target, entry.arch]), [['dmg', ['arm64']], ['zip', ['arm64']]]);
+  assert.ok(config.extraResources.some((entry) => path.resolve(entry.from) === path.resolve(staged) && entry.to === 'rubato'), 'Resources/rubato');
+  assert.doesNotMatch(JSON.stringify(config), /T3[ -]?Code|t3code|com\.t3tools/i, 'no T3 Code branding in the build');
+  const unsigned = config.mac;
+  assert.equal(unsigned.hardenedRuntime, false);
+  const signed = createRubatoBuilderConfig({ target: 'darwin-arm64', stagedRubatoDir: staged, outputDir: scratch(t, 'rb-accept-out-'),
+    env: { CSC_LINK: 'x', CSC_KEY_PASSWORD: 'y', APPLE_API_KEY: 'k', APPLE_API_KEY_ID: 'i', APPLE_API_ISSUER: 'j' } }).mac;
+  assert.equal(signed.hardenedRuntime, true);
+  assert.ok(signed.notarize, 'notarized when Apple API key secrets are present');
+  const entitlements = readFileSync(signed.entitlements, 'utf8');
+  for (const key of ['com.apple.security.cs.allow-jit', 'com.apple.security.device.audio-input'])
+    assert.match(entitlements, new RegExp(key.replaceAll('.', '\\.')), `${key} (Electron JIT, voice input and companion calls)`);
+  assert.ok(signed.extendInfo?.NSMicrophoneUsageDescription, 'microphone usage description');
+});
+
+test('the Windows build is a Rubato NSIS installer on x64 with the same GitHub feed', async (t) => {
+  const { createRubatoBuilderConfig } = await builder();
+  const config = createRubatoBuilderConfig({ target: 'win32-x64', stagedRubatoDir: scratch(t, 'rb-accept-staged-'), outputDir: scratch(t, 'rb-accept-out-'), env: {} });
+  assert.equal(config.productName, 'Rubato');
+  assert.equal(config.appId, 'app.rubato.t3');
+  assert.deepEqual(config.win.target.map((entry) => [entry.target, entry.arch]), [['nsis', ['x64']]]);
+  assert.deepEqual(config.publish, [{ provider: 'github', owner: 'keepitmello', repo: 'Rubato', releaseType: 'release' }]);
+  assert.doesNotMatch(JSON.stringify(config), /T3[ -]?Code|t3code|com\.t3tools/i);
+});
+
+// T3's desktop starts its backend from <app>/apps/server/dist/bin.mjs (resources/server.asar on
+// Windows; DesktopEnvironment.ts at the pin). T3's own packaging assembles that staging app
+// (scripts/build-desktop-artifact.ts); a package without it opens a window with no server.
+test('the packaged app carries T3\'s backend where the desktop looks for it', async (t) => {
+  const { createRubatoBuilderConfig } = await builder();
+  for (const target of ['darwin-arm64', 'win32-x64']) {
+    const config = createRubatoBuilderConfig({ target, stagedRubatoDir: scratch(t, 'rb-accept-staged-'), outputDir: scratch(t, 'rb-accept-out-'), env: {} });
+    const text = JSON.stringify(config);
+    const viaStaging = /apps\/server\/dist|server\.asar/.test(text) || /build-desktop-artifact/.test(readFileSync(path.join(integration, 'packaging', 'build-desktop-release.mjs'), 'utf8'));
+    assert.ok(viaStaging, `${target}: nothing puts apps/server/dist/bin.mjs into the app (no files/extraResources for it, and T3's build-desktop-artifact staging is not used)`);
+  }
+});
+
+test('the post-package smoke check fails a package that has no T3 backend inside', async (t) => {
+  assert.ok(existsSync(VERIFY), 'packaging/verify-desktop-package.mjs has not landed');
+  const { verifyDesktopPackage } = await import(pathToFileURL(VERIFY).href);
+  // A Rubato.app that passes every identity, feed and bundle check, and has no app.asar.
+  const app = path.join(scratch(t, 'rb-accept-app-'), 'Rubato.app');
+  const resources = path.join(app, 'Contents', 'Resources');
+  mkdirSync(resources, { recursive: true });
+  writeFileSync(path.join(app, 'Contents', 'Info.plist'), '<plist><dict><key>CFBundleIdentifier</key><string>app.rubato.t3</string>'
+    + '<key>CFBundleName</key><string>Rubato</string><key>CFBundleShortVersionString</key><string>0.1.1</string></dict></plist>');
+  writeFileSync(path.join(resources, 'app-update.yml'), 'provider: github\nowner: keepitmello\nrepo: Rubato\n');
+  const rubato = path.join(resources, 'rubato');
+  for (const dir of ['engine', 'harness/pi-server', 'harness/rubato-pi', 'harness/t3-integration/src', 'harness/prompts/.build', 'harness/skills', 'harness/companion']) {
+    mkdirSync(path.join(rubato, dir), { recursive: true });
+    writeFileSync(path.join(rubato, dir, 'x.mjs'), '');
+  }
+  for (const role of ['lead', 'teammate', 'agent']) writeFileSync(path.join(rubato, 'harness/prompts/.build', `${role}.pi.md`), '#');
+  writeFileSync(path.join(rubato, 'bundle.json'), JSON.stringify({ version: '0.1.1', commit: 'c', t3Commit: 't', platform: 'darwin', arch: 'arm64', builtAt: 'now' }));
+  const result = await verifyDesktopPackage({ appPath: app, target: 'darwin-arm64', expectedVersion: '0.1.1' });
+  assert.equal(result.ok, false, `smoke check passed a package with no T3 backend (no app.asar / apps/server/dist/bin.mjs): ${result.checks.join('; ')}`);
+});
+
+// ================================================================ standard updater wiring
+
+// RubatoReleaseUpdates.ts imports electron-updater, which only the T3 tree has; a stand-in lets
+// its drain and call-guard logic run here.
+register(`data:text/javascript,${encodeURIComponent(`export async function resolve(specifier, context, next) {
+  if (specifier === 'electron-updater') return { url: 'data:text/javascript,export const autoUpdater = { on() {} };', shortCircuit: true };
+  return next(specifier, context);
+}`)}`);
+
+async function releaseUpdates() {
+  assert.ok(existsSync(RELEASE_UPDATES), 'RubatoReleaseUpdates.ts has not landed');
+  const mod = await import(pathToFileURL(RELEASE_UPDATES).href);
+  mod.resetRubatoReleaseUpdateStateForTests?.();
+  return mod;
+}
+
+function hooks(canRestart) {
+  const events = [];
+  return { events, hooks: {
+    canRestartNow: async () => { events.push('check'); return canRestart; },
+    stopBundledEngine: async (options) => { events.push(`stop:${JSON.stringify(options)}`); },
+  } };
+}
+
+test('the update feed is keepitmello/Rubato GitHub Releases', async () => {
+  const mod = await releaseUpdates();
+  assert.deepEqual({ ...mod.RUBATO_GITHUB_RELEASE_FEED }, { provider: 'github', owner: 'keepitmello', repo: 'Rubato', releaseType: 'release' });
+});
+
+test('installing an update waits out a companion call, and otherwise drains the engine first', async () => {
+  const mod = await releaseUpdates();
+  const blocked = hooks(false);
+  const refused = await mod.prepareForReleaseUpdateInstall(blocked.hooks);
+  assert.equal(refused.allowed, false);
+  assert.deepEqual(blocked.events, ['check'], 'no engine stop during a call');
+  const free = hooks(true);
+  assert.equal((await mod.prepareForReleaseUpdateInstall(free.hooks)).allowed, true);
+  assert.deepEqual(free.events, ['check', 'stop:{"drain":true}']);
+});
+
+test('Restart in a packaged app drains, then relaunches; it is refused during a call and outside a packaged app', async () => {
+  const mod = await releaseUpdates();
+  const order = [];
+  const app = (isPackaged) => ({ isPackaged, relaunch: () => order.push('relaunch'), quit: () => order.push('quit') });
+  assert.equal((await mod.restartPackagedRubatoApp(app(false), hooks(true).hooks)).accepted, false);
+  assert.deepEqual(order, []);
+  const call = hooks(false);
+  assert.equal((await mod.restartPackagedRubatoApp(app(true), call.hooks)).accepted, false);
+  assert.deepEqual(order, []);
+  assert.ok(!call.events.some((event) => event.startsWith('stop')));
+  const ok = hooks(true);
+  ok.hooks.stopBundledEngine = async (options) => { order.push(`stop:${options.drain}`); };
+  assert.equal((await mod.restartPackagedRubatoApp(app(true), ok.hooks)).accepted, true);
+  assert.deepEqual(order, ['stop:true', 'relaunch', 'quit'], 'the engine is drained before the app quits');
+});
+
+test('an install started elsewhere still drains the engine on before-quit-for-update', async () => {
+  const mod = await releaseUpdates();
+  const listeners = new Map();
+  const updater = { on: (event, listener) => listeners.set(event, listener) };
+  const stops = [];
+  mod.registerBeforeQuitForUpdateHook(updater, { stopBundledEngine: async (options) => { stops.push(options); } });
+  listeners.get('before-quit-for-update')();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(stops, [{ drain: true }]);
+});
+
+test('the release updater is wired into the applied desktop app', async () => {
+  const { integrationEdits, integrationOverlays } = await import(pathToFileURL(path.join(integration, 'apply.mjs')).href);
+  const pinned = JSON.parse(readFileSync(path.join(integration, 'upstream.json'), 'utf8'));
+  assert.ok(integrationOverlays.includes('apps/desktop/src/updates/RubatoReleaseUpdates.ts'), 'RubatoReleaseUpdates.ts is an overlay file');
+  for (const file of ['RubatoEngineLifecycle.ts', 'RubatoTray.ts', 'RubatoLegacyMigration.ts'])
+    assert.ok(integrationOverlays.includes(`apps/desktop/src/rubato/${file}`), `${file} is an overlay file`);
+  const updates = integrationEdits['apps/desktop/src/updates/DesktopUpdates.ts'] ?? [];
+  assert.ok(updates.some(([anchor, addition]) => /prepareForReleaseUpdateInstall/.test(addition)), 'DesktopUpdates drains through prepareForReleaseUpdateInstall before quitAndInstall');
+  assert.ok('apps/desktop/src/updates/DesktopUpdates.ts' in pinned.targets, 'upstream.json lists DesktopUpdates.ts with the pin hash');
+});
+
+test('packaged-mode desktop and server code never shells out through /bin/bash or /bin/sh', () => {
+  const files = [RELEASE_UPDATES, ...['RubatoEngineLifecycle.ts', 'RubatoTray.ts', 'RubatoLegacyMigration.ts'].map((file) => path.join(integration, 'overlay/apps/desktop/src/rubato', file)),
+    path.join(repo, 'harness/rubato-pi/src/runtime-paths.mjs'), path.join(integration, 'src/app/android-release.mjs')];
+  for (const file of files) {
+    assert.ok(existsSync(file), `${path.relative(repo, file)} has not landed`);
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /['"]\/bin\/(ba)?sh['"]/, path.relative(repo, file));
+  }
+});
+
+// ================================================================ Settings › About in a packaged app
+
+test('Settings › About in a packaged app shows the release from bundle.json and never runs the checkout updater', async (t) => {
+  const { createAppService } = await import(pathToFileURL(path.join(integration, 'src/app/service.mjs')).href);
+  const home = scratch(t, 'rb-accept-about-');
+  const bundle = path.join(home, 'rubato');
+  mkdirSync(bundle);
+  writeFileSync(path.join(bundle, 'bundle.json'), JSON.stringify({ version: '0.1.1', commit: 'a1b2c3d4e5f6a7b8', t3Commit: '59651c1761f6',
+    platform: process.platform, arch: process.arch, builtAt: '2026-12-01T00:00:00.000Z' }));
+  const ran = path.join(home, 'runner-ran');
+  mkdirSync(path.join(home, 'no-checkout'));
+  const service = createAppService({ root: path.join(home, 'no-checkout'), env: { HOME: home, PATH: '/usr/bin:/bin', RUBATO_BUNDLE_DIR: bundle },
+    runner: [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(ran)}, '1')`] });
+  const version = await service.handle('version');
+  assert.equal(version.release, '0.1.1');
+  assert.equal(version.revision, 'a1b2c3d4e5f6a7b8');
+  await service.handle('restart').catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(existsSync(ran), false, 'a packaged app restarts through the app (drain + relaunch), not the checkout updater (gui-update.sh)');
+});

@@ -1,0 +1,135 @@
+// One answer to "where is Rubato's runtime": the packaged app's bundle, or this checkout.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { lstat, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  BRIDGE_MODULE_ENV, BUNDLE_DIR_ENV, ENGINE_OWNER_ENV, appOwnsEngine, bundleFingerprint, findBundleDir,
+  packagedRuntimeEnv, readBundleManifest, resolveRuntimePaths, sourceRoot, syncBundledAssets,
+} from "../../src/runtime-paths.mjs";
+
+const manifest = { version: "0.1.1", commit: "abc1234def", t3Commit: "59651c17", platform: "darwin", arch: "arm64", builtAt: "2026-12-01T00:00:00Z" };
+
+async function bundle(t, extra = {}) {
+  const root = await mkdtemp(join(tmpdir(), "rb-paths-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const resources = join(root, "Resources");
+  const dir = join(resources, "rubato");
+  await mkdir(join(dir, "harness", "prompts", ".build"), { recursive: true });
+  await writeFile(join(dir, "harness", "prompts", ".build", "lead.pi.md"), "lead prompt\n");
+  await mkdir(join(dir, "harness", "skills", "dispatching"), { recursive: true });
+  await writeFile(join(dir, "harness", "skills", "dispatching", "SKILL.md"), "v1\n");
+  await mkdir(join(dir, "harness", "skills", "model-guide"), { recursive: true });
+  await writeFile(join(dir, "harness", "skills", "model-guide", "SKILL.md"), "guide\n");
+  await writeFile(join(dir, "bundle.json"), JSON.stringify({ ...manifest, ...extra }));
+  const home = join(root, "home");
+  await mkdir(home);
+  return { root, resources, dir, home };
+}
+
+test("a checkout without a bundle resolves to itself (dev mode)", () => {
+  const paths = resolveRuntimePaths({ env: { HOME: "/h" }, resourcesPath: undefined });
+  assert.equal(paths.mode, "dev");
+  assert.equal(paths.root, sourceRoot);
+  assert.equal(paths.piServerCli, join(sourceRoot, "harness", "pi-server", "src", "cli.mjs"));
+  assert.equal(paths.bridgeModule, join(sourceRoot, "harness", "t3-integration", "src", "bridge.mjs"));
+  assert.equal(paths.engine.piRoot, join("/h", ".rubato-pi", "pi"));
+  assert.equal(paths.engine.pluginDir, join("/h", ".rubato-pi", "engine", "plugin"));
+  assert.deepEqual(packagedRuntimeEnv(paths), {}, "dev mode hands nothing down");
+  // Pins still win in dev mode, as engine-selection.mjs and engine-paths.mjs read them.
+  const pinned = resolveRuntimePaths({ env: { HOME: "/h", RUBATO_PI_ENGINE_DIR: "/p", RUBATO_ENGINE_DIR: "/x" }, resourcesPath: undefined });
+  assert.deepEqual(pinned.engine, { piRoot: "/p", pluginDir: "/x" });
+  assert.ok(existsSync(paths.piServerCli), "the checkout's own pi-server is where dev mode says");
+});
+
+test("a packaged Electron's resources/rubato is the bundle, and everything resolves inside it", async (t) => {
+  const f = await bundle(t);
+  assert.equal(findBundleDir({ env: {}, resourcesPath: f.resources }), f.dir);
+  const paths = resolveRuntimePaths({ env: { HOME: f.home }, resourcesPath: f.resources });
+  assert.equal(paths.mode, "packaged");
+  assert.deepEqual(paths.manifest, manifest);
+  assert.equal(paths.piServerCli, join(f.dir, "harness", "pi-server", "src", "cli.mjs"));
+  assert.equal(paths.bridgeModule, join(f.dir, "harness", "t3-integration", "src", "bridge.mjs"));
+  assert.equal(paths.appServiceModule, join(f.dir, "harness", "t3-integration", "src", "app", "service.mjs"));
+  assert.equal(paths.skillsDir, join(f.dir, "harness", "skills"));
+  assert.equal(paths.companionDir, join(f.dir, "harness", "companion"));
+  assert.deepEqual(paths.engine, { piRoot: join(f.dir, "engine", "pi"), pluginDir: join(f.dir, "engine", "plugin") });
+  for (const value of [paths.piServerCli, paths.bridgeModule, paths.engine.piRoot, paths.promptsDir]) {
+    assert.ok(!value.startsWith(sourceRoot) || f.dir.startsWith(sourceRoot), `${value} leaks into the checkout`);
+    assert.doesNotMatch(value, /t3-source/);
+  }
+  const env = packagedRuntimeEnv(paths);
+  assert.equal(env[BUNDLE_DIR_ENV], f.dir);
+  assert.equal(env.RUBATO_PI_ENGINE_DIR, join(f.dir, "engine", "pi"));
+  assert.equal(env.RUBATO_ENGINE_DIR, join(f.dir, "engine", "plugin"));
+  assert.equal(env.RUBATO_PROMPTS_DIR, join(f.home, ".rubato-pi", "bundle", "current", "prompts"));
+  assert.equal(env[BRIDGE_MODULE_ENV], paths.bridgeModule);
+  assert.equal(env[ENGINE_OWNER_ENV], "app");
+  assert.equal(env.RUBATO_NO_ENGINE_LAUNCHD, "1");
+  assert.equal(appOwnsEngine(env), true);
+  assert.equal(appOwnsEngine({}), false);
+});
+
+test("RUBATO_BUNDLE_DIR is authoritative, and a bundle without a usable manifest fails instead of falling back", async (t) => {
+  const f = await bundle(t);
+  const paths = resolveRuntimePaths({ env: { HOME: f.home, [BUNDLE_DIR_ENV]: f.dir }, resourcesPath: undefined });
+  assert.equal(paths.bundleDir, f.dir);
+  const empty = join(f.root, "empty");
+  await mkdir(empty);
+  assert.throws(() => resolveRuntimePaths({ env: { HOME: f.home, [BUNDLE_DIR_ENV]: empty }, resourcesPath: undefined }), /manifest unreadable/);
+  await writeFile(join(empty, "bundle.json"), JSON.stringify({ version: "0.1.1" }));
+  assert.throws(() => readBundleManifest(empty), /has no commit/);
+  // Resources without bundle.json (a dev Electron) are not a bundle.
+  assert.equal(findBundleDir({ env: {}, resourcesPath: join(f.root, "nowhere") }), null);
+});
+
+test("bundled prompts and skills sync into ~/.rubato-pi once per build, and skills link where readers look", async (t) => {
+  const f = await bundle(t);
+  const agentsSkills = join(f.home, ".agents", "skills");
+  await mkdir(agentsSkills, { recursive: true });
+  // The person's own skill of the same name stays theirs.
+  await mkdir(join(agentsSkills, "model-guide"));
+  await writeFile(join(agentsSkills, "model-guide", "SKILL.md"), "mine\n");
+  // A dangling link (a deleted checkout) is repointed.
+  await symlink(join(f.root, "deleted-checkout", "dispatching"), join(agentsSkills, "dispatching"));
+  // Conversations and settings beside the sync are not touched.
+  await mkdir(join(f.home, ".rubato-pi", "agent", "sessions"), { recursive: true });
+  await writeFile(join(f.home, ".rubato-pi", "agent", "sessions", "keep.jsonl"), "conversation\n");
+
+  const paths = resolveRuntimePaths({ env: { HOME: f.home }, resourcesPath: f.resources });
+  const first = await syncBundledAssets(paths, { platform: "darwin" });
+  assert.equal(first.synced, true);
+  assert.equal(first.reason, "first");
+  assert.equal(await readFile(join(paths.synced.promptsDir, ".build", "lead.pi.md"), "utf8"), "lead prompt\n");
+  assert.deepEqual(first.links.linked, ["dispatching"]);
+  assert.deepEqual(first.links.kept, ["model-guide"]);
+  assert.equal(resolve(join(agentsSkills, "dispatching"), "..", await readlink(join(agentsSkills, "dispatching"))),
+    join(paths.synced.skillsDir, "dispatching"));
+  assert.equal(await readFile(join(agentsSkills, "dispatching", "SKILL.md"), "utf8"), "v1\n");
+  assert.equal(await readFile(join(agentsSkills, "model-guide", "SKILL.md"), "utf8"), "mine\n");
+  assert.ok((await lstat(join(agentsSkills, "model-guide"))).isDirectory());
+
+  const again = await syncBundledAssets(paths, { platform: "darwin" });
+  assert.equal(again.synced, false, "the same build syncs nothing");
+  assert.equal(again.reason, "current");
+
+  // A new build of the app: its prompts replace the old copy; the link keeps pointing at current.
+  await writeFile(join(f.dir, "harness", "skills", "dispatching", "SKILL.md"), "v2\n");
+  await writeFile(join(f.dir, "bundle.json"), JSON.stringify({ ...manifest, version: "0.1.2", commit: "fff0000" }));
+  const next = resolveRuntimePaths({ env: { HOME: f.home }, resourcesPath: f.resources });
+  const updated = await syncBundledAssets(next, { platform: "darwin" });
+  assert.equal(updated.synced, true);
+  assert.equal(updated.reason, "changed");
+  assert.equal(updated.fingerprint, bundleFingerprint(next.manifest));
+  assert.equal(await readFile(join(agentsSkills, "dispatching", "SKILL.md"), "utf8"), "v2\n");
+  const receipt = JSON.parse(await readFile(join(f.home, ".rubato-pi", "bundle", "installed.json"), "utf8"));
+  assert.equal(receipt.bundleVersion, "0.1.2");
+  assert.equal(await readFile(join(f.home, ".rubato-pi", "agent", "sessions", "keep.jsonl"), "utf8"), "conversation\n");
+});
+
+test("dev mode syncs nothing", async () => {
+  const result = await syncBundledAssets(resolveRuntimePaths({ env: { HOME: "/nonexistent-home" }, resourcesPath: undefined }));
+  assert.deepEqual(result, { synced: false, reason: "dev" });
+});

@@ -10,7 +10,7 @@ import type { RubatoUpdateState } from "@t3tools/contracts";
 
 type Prompt = { type: "info" | "error"; title: string; message: string; detail: string; buttons: string[] };
 type Notice = { type: "info" | "error"; message: string; detail?: string };
-type ElectronServices = Pick<typeof import("electron"), "ipcMain" | "dialog">;
+type ElectronServices = Pick<typeof import("electron"), "ipcMain" | "dialog"> & { app?: Pick<typeof import("electron").app, "isPackaged"> };
 type Update = { available: boolean; revision?: string; commits?: number };
 // kind: Settings > About runs `rubato restart` through the same one-shot job.
 type Result = { token: string; kind?: "update" | "restart"; status: string; pid?: number; message?: string };
@@ -300,7 +300,8 @@ export function authorizedUpdateWindow(event: IpcMainInvokeEvent) {
 }
 
 export function attachRubatoUpdates(window: BrowserWindow, electron: ElectronServices, settingsPath: string, applicationUrl: string) {
-  if (process.platform !== "darwin" || process.env.VITE_DEV_SERVER_URL) return;
+  // Packaged builds use T3's standard electron-updater (DesktopUpdates.ts) against keepitmello/Rubato.
+  if (electron.app?.isPackaged || process.platform !== "darwin" || process.env.VITE_DEV_SERVER_URL) return;
   const windowId = window.webContents.id;
   windows.set(windowId, window);
   applicationUrls.set(windowId, applicationUrl);

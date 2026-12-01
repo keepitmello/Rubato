@@ -1,0 +1,623 @@
+// Independent acceptance (intent rubato-desktop-releases rev 2, verifier): the packaged app runs its
+// bundled engine from RUBATO_BUNDLE_DIR with no git checkout, no system Node and no launchd; window
+// close keeps it; Quit drains and leaves no process behind; a live companion call blocks a restart;
+// first launch retires the legacy LaunchAgents without touching user data.
+//
+// Everything runs in a temporary HOME with a fake launchctl/node on PATH. The live ~/.rubato*,
+// /Applications/Rubato.app and the account's launchd are never reached.
+//
+// Which bundle: RUBATO_ACCEPT_BUNDLE_DIR (a bundle the release staging step already made) or
+// RUBATO_ACCEPT_STAGE_CMD (a shell command that stages one into $OUT). Without either, the engine
+// tests use a mirror copy of the repo paths (bundle root = repo root, runtime-owner's layout), and
+// the import-closure test fails, because only the real staging step can prove what ships.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { createServer } from 'node:http';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync, chmodSync, realpathSync } from 'node:fs';
+import { tmpdir, userInfo } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const integration = fileURLToPath(new URL('..', import.meta.url));
+const repo = path.resolve(integration, '..', '..');
+const ACCOUNT_HOME = realpathSync(userInfo().homedir);
+const LIFECYCLE = path.join(integration, 'overlay/apps/desktop/src/rubato/RubatoEngineLifecycle.ts');
+const TRAY = path.join(integration, 'overlay/apps/desktop/src/rubato/RubatoTray.ts');
+const MIGRATION = path.join(integration, 'overlay/apps/desktop/src/rubato/RubatoLegacyMigration.ts');
+const LEGACY_LABELS = ['com.keepitmello.rubato.engine', 'com.keepitmello.rubato.gui-update'];
+const posix = process.platform !== 'win32';
+// The engine runs on the app's Electron in node mode. RUBATO_ACCEPT_ELECTRON names a real Electron
+// binary to prove that; without it this Node stands in for it.
+const ELECTRON = process.env.RUBATO_ACCEPT_ELECTRON || process.execPath;
+
+// ---------------------------------------------------------------- isolation
+
+/** A temporary HOME whose PATH has a recording launchctl and a `node` that must never run. */
+function sandbox(t) {
+  const home = realpathSync(mkdtempSync(path.join(posix ? '/tmp' : tmpdir(), 'rb-accept-rt-')));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  assert.notEqual(home, ACCOUNT_HOME);
+  const bin = path.join(home, 'fakebin');
+  mkdirSync(bin, { recursive: true });
+  const launchctlLog = path.join(home, 'launchctl.log');
+  const nodeLog = path.join(home, 'system-node.log');
+  writeFileSync(path.join(bin, 'launchctl'), `#!/bin/sh\necho "$@" >> '${launchctlLog}'\nexit 0\n`);
+  writeFileSync(path.join(bin, 'node'), `#!/bin/sh\necho "$@" >> '${nodeLog}'\nexit 127\n`);
+  chmodSync(path.join(bin, 'launchctl'), 0o755); chmodSync(path.join(bin, 'node'), 0o755);
+  const env = { HOME: home, USERPROFILE: home, PATH: `${bin}${path.delimiter}/usr/bin${path.delimiter}/bin`, TMPDIR: tmpdir(), LANG: 'en_US.UTF-8' };
+  const read = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+  return { home, bin, env, launchctl: path.join(bin, 'launchctl'), launchctlCalls: () => read(launchctlLog), systemNodeCalls: () => read(nodeLog) };
+}
+
+// ---------------------------------------------------------------- the bundle
+
+const STAGER = path.join(integration, 'packaging', 'stage-rubato-bundle.mjs');
+const MIRROR = ['harness/pi-server', 'harness/rubato-pi', 'harness/t3-integration/src', 'harness/prompts', 'harness/skills',
+  'harness/companion', 'harness/pi-runtime', 'harness/scripts', 'harness/push-relay', 'packages',
+  'harness/t3-integration/overlay/apps/server/src/provider/session-prompts.mjs'];
+
+function scratch(prefix) {
+  const out = mkdtempSync(path.join(tmpdir(), prefix));
+  process.on('exit', () => rmSync(out, { recursive: true, force: true }));
+  return out;
+}
+
+/**
+ * The bundle the release ships: RUBATO_ACCEPT_BUNDLE_DIR (already staged, engine included), else the
+ * release staging step (packaging/stage-rubato-bundle.mjs) run here. Building the Pi engine takes
+ * minutes, so unless RUBATO_ACCEPT_ENGINE_DIR names a built one, the stager gets a stand-in engine
+ * shaped like installRubatoCandidate's output (rubato-install.json at its root).
+ */
+let shipped;
+async function shippedBundle() {
+  if (shipped) return shipped;
+  if (process.env.RUBATO_ACCEPT_BUNDLE_DIR) return (shipped = { dir: realpathSync(process.env.RUBATO_ACCEPT_BUNDLE_DIR), engineStub: false });
+  assert.ok(existsSync(STAGER), 'the release staging step (packaging/stage-rubato-bundle.mjs) has not landed');
+  const { stageRubatoBundle } = await import(pathToFileURL(STAGER).href);
+  const out = realpathSync(scratch('rb-accept-staged-'));
+  const engineDir = process.env.RUBATO_ACCEPT_ENGINE_DIR;
+  await stageRubatoBundle({ outputDir: out, version: '0.1.1', commit: 'acceptance', t3Commit: 'acceptance',
+    ...(engineDir ? { engineDir } : { buildEngine: async ({ outputRoot }) => {
+      mkdirSync(outputRoot, { recursive: true });
+      writeFileSync(path.join(outputRoot, 'rubato-install.json'), JSON.stringify({ standIn: true }));
+    } }) });
+  return (shipped = { dir: out, engineStub: !engineDir });
+}
+
+/** For the lifecycle mechanics: the shipped bundle when given, else a mirror copy of the repo paths. */
+let mirrored;
+function bundle() {
+  if (process.env.RUBATO_ACCEPT_BUNDLE_DIR) return { dir: path.resolve(process.env.RUBATO_ACCEPT_BUNDLE_DIR), how: 'RUBATO_ACCEPT_BUNDLE_DIR' };
+  if (mirrored) return mirrored;
+  const out = scratch('rb-accept-bundle-');
+  for (const relative of MIRROR) {
+    const target = path.join(out, relative);
+    mkdirSync(path.dirname(target), { recursive: true });
+    // APFS clones: a real copy, so nothing resolves back into this checkout.
+    execFileSync('cp', [...(process.platform === 'darwin' ? ['-c'] : []), '-R', path.join(repo, relative), target]);
+  }
+  writeFileSync(path.join(out, 'bundle.json'), JSON.stringify({ version: '0.1.1', commit: 'mirror', t3Commit: 'mirror',
+    platform: process.platform, arch: process.arch, builtAt: new Date().toISOString() }));
+  return (mirrored = { dir: out, how: 'mirror copy of repo paths' });
+}
+
+function walk(dir, visit) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.name === 'node_modules') { visit(file, entry); continue; }
+    visit(file, entry);
+    if (entry.isDirectory()) walk(file, visit);
+  }
+}
+
+/** Relative imports reachable from the entries that do not resolve to a file inside `root`. */
+function importLeaks(root, entries) {
+  const leaks = new Map();
+  const seen = new Set();
+  const stack = entries.map((entry) => path.join(root, entry));
+  const pattern = /(?:import|export)\s[^'"`]*?from\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s*['"]([^'"]+)['"]/gm;
+  while (stack.length) {
+    const file = stack.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!existsSync(file)) { leaks.set(path.relative(root, file), 'missing'); continue; }
+    if (!/\.(m?js|ts)$/.test(file) || file.includes(`${path.sep}node_modules${path.sep}`)) continue;
+    const text = readFileSync(file, 'utf8');
+    for (const match of text.matchAll(pattern)) {
+      const specifier = match[1] ?? match[2] ?? match[3];
+      if (!specifier?.startsWith('.')) continue;
+      const target = path.resolve(path.dirname(file), specifier);
+      if (!target.startsWith(root + path.sep)) { leaks.set(path.relative(root, target), `outside the bundle, from ${path.relative(root, file)}`); continue; }
+      if (!existsSync(target)) { leaks.set(path.relative(root, target), `missing, from ${path.relative(root, file)}`); continue; }
+      stack.push(target);
+    }
+  }
+  return Object.fromEntries(leaks);
+}
+
+// ---------------------------------------------------------------- processes
+
+function processTable() {
+  const out = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
+  return out.trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number));
+}
+function descendants(pid) {
+  const table = processTable();
+  const found = new Set([pid]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [child, parent] of table) if (found.has(parent) && !found.has(child)) { found.add(child); grew = true; }
+  }
+  found.delete(pid);
+  return [...found];
+}
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+
+/** Starts `cli.mjs` the way the packaged app does: Electron's own Node, from the bundle. */
+function startPackagedEngine(t, box, dir, extraArgs = []) {
+  const cli = path.join(dir, 'harness/pi-server/src/cli.mjs');
+  const child = spawn(ELECTRON, [cli, '--supervised', ...extraArgs], {
+    cwd: box.home, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...box.env, ELECTRON_RUN_AS_NODE: '1', RUBATO_BUNDLE_DIR: dir, RUBATO_ENGINE_OWNER: 'app' },
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  child.stderr.on('data', (chunk) => { output += chunk; });
+  const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
+  t.after(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} });
+  const ready = (async () => {
+    for (const deadline = Date.now() + 60_000; Date.now() < deadline;) {
+      for (const line of output.split('\n')) {
+        if (!line.startsWith('{')) continue;
+        try { const value = JSON.parse(line); if (value.socketPath || value.descriptorPath) return value; } catch {}
+      }
+      if (child.exitCode !== null) break;
+      await delay(100);
+    }
+    return null;
+  })();
+  return { child, ready, exited, output: () => output };
+}
+
+// ================================================================ contract
+
+test('one runtime path resolver honours RUBATO_BUNDLE_DIR', () => {
+  const found = spawnSync('grep', ['-rl', '--include=*.mjs', '--include=*.ts', 'RUBATO_BUNDLE_DIR', 'harness/rubato-pi/src', 'harness/pi-server/src',
+    'harness/t3-integration/src', 'harness/t3-integration/overlay'], { cwd: repo, encoding: 'utf8' });
+  const sources = found.stdout.trim().split('\n').filter((file) => file && !/\.test\./.test(file));
+  assert.ok(sources.length > 0, 'no production module reads RUBATO_BUNDLE_DIR yet');
+});
+
+const SHIPPED_ENTRIES = ['harness/pi-server/src/cli.mjs', 'harness/t3-integration/src/bridge.mjs', 'harness/t3-integration/src/app/service.mjs',
+  'harness/companion/settings.mjs', 'harness/rubato-pi/src/runtime-paths.mjs'];
+
+test('the shipped bundle is import-closed: every module the engine and bridge load ships with it', { timeout: 300_000 }, async () => {
+  const { dir } = await shippedBundle();
+  const info = JSON.parse(readFileSync(path.join(dir, 'bundle.json'), 'utf8'));
+  for (const key of ['version', 'commit', 't3Commit', 'platform', 'arch', 'builtAt']) assert.ok(info[key], `bundle.json.${key}`);
+  assert.deepEqual(importLeaks(dir, SHIPPED_ENTRIES), {}, 'relative imports that do not resolve inside the bundle');
+  // Found by path, not by import.
+  const byPath = ['packages/schedule-core/src/index.mjs', 'packages/rubato-config-core/package.json', 'harness/pi-runtime/pi-version.mjs',
+    'harness/pi-runtime/features/child-runtime/stock-rpc-runtime.mjs', 'harness/t3-integration/write-gui-settings.mjs'];
+  assert.deepEqual(byPath.filter((relative) => !existsSync(path.join(dir, relative))), [], 'modules found by path are missing');
+});
+
+test('the shipped bundle puts the engine where the runtime resolver looks for it', { timeout: 300_000 }, async () => {
+  const { dir } = await shippedBundle();
+  const { resolveRuntimePaths } = await import(pathToFileURL(path.join(repo, 'harness/rubato-pi/src/runtime-paths.mjs')).href);
+  const paths = resolveRuntimePaths({ env: { HOME: '/tmp/nobody', RUBATO_BUNDLE_DIR: dir } });
+  assert.equal(paths.mode, 'packaged');
+  assert.ok(existsSync(path.join(paths.engine.piRoot, 'rubato-install.json')), `the Pi candidate is at ${path.relative(dir, paths.engine.piRoot)}/ (rubato-install.json): ${readdirSync(path.join(dir, 'engine')).join(', ')}`);
+  assert.ok(existsSync(paths.engine.pluginDir) && readdirSync(paths.engine.pluginDir).length > 0, `the runtime plugin ships at ${path.relative(dir, paths.engine.pluginDir)}/`);
+  for (const key of ['piServerCli', 'bridgeModule']) assert.ok(existsSync(paths[key]), `${key} ships: ${paths[key]}`);
+});
+
+test('the shipped bundle carries no .git, no links out and no build-machine paths', { timeout: 300_000 }, async () => {
+  const { dir } = await shippedBundle();
+  const problems = [];
+  walk(dir, (file, entry) => {
+    if (entry.name === '.git') problems.push(`git metadata: ${path.relative(dir, file)}`);
+    if (lstatSync(file).isSymbolicLink()) {
+      const target = path.resolve(path.dirname(file), readlinkSync(file));
+      if (!target.startsWith(dir + path.sep)) problems.push(`link out of the bundle: ${path.relative(dir, file)} -> ${target}`);
+    }
+    if (entry.isFile() && /\.(m?js|json|sh|ts)$/.test(entry.name) && !file.includes(`${path.sep}node_modules${path.sep}`)) {
+      const text = readFileSync(file, 'utf8');
+      if (text.includes(repo)) problems.push(`build checkout path baked in: ${path.relative(dir, file)}`);
+      if (text.includes(path.join(ACCOUNT_HOME, '.rubato'))) problems.push(`account ~/.rubato path baked in: ${path.relative(dir, file)}`);
+    }
+  });
+  assert.deepEqual(problems, []);
+});
+
+test('the engine boots from the shipped bundle alone', { skip: !posix && 'POSIX', timeout: 300_000 }, async (t) => {
+  const { dir, engineStub } = await shippedBundle();
+  const box = sandbox(t);
+  const engine = startPackagedEngine(t, box, dir);
+  const descriptor = await engine.ready;
+  assert.ok(descriptor, `engine did not come up from the shipped bundle${engineStub ? ' (stand-in Pi engine; set RUBATO_ACCEPT_ENGINE_DIR for a built one)' : ''}\n${engine.output().slice(-3000)}`);
+  engine.child.kill('SIGTERM');
+  assert.equal((await engine.exited).code, 0);
+});
+
+// ================================================================ packaged engine
+
+test('the bundled engine starts from RUBATO_BUNDLE_DIR with Electron node mode, no system Node and no launchd, and a stop leaves nothing behind',
+  { skip: !posix && 'process-tree check is POSIX here; Windows runs it in CI', timeout: 180_000 }, async (t) => {
+    const box = sandbox(t);
+    const { dir, how } = bundle();
+    const engine = startPackagedEngine(t, box, dir);
+    const descriptor = await engine.ready;
+    assert.ok(descriptor, `engine (${how}) did not come up\n${engine.output().slice(-4000)}`);
+    const described = JSON.stringify(descriptor);
+    assert.ok(described.includes(box.home), `profile lives in the sandbox HOME: ${described}`);
+    assert.ok(!described.includes(path.join(ACCOUNT_HOME, '.rubato')), 'never the account\'s ~/.rubato*');
+    assert.equal(box.systemNodeCalls(), '', 'nothing ran `node` from PATH');
+    assert.equal(box.launchctlCalls(), '', 'nothing called launchctl');
+    assert.ok(!existsSync(path.join(box.home, 'Library', 'LaunchAgents')) ||
+      readdirSync(path.join(box.home, 'Library', 'LaunchAgents')).every((name) => !name.startsWith('com.keepitmello.rubato')), 'no LaunchAgent written');
+    await delay(2000); // let resident services spawn what they spawn
+    const tree = descendants(engine.child.pid);
+    engine.child.kill('SIGTERM');
+    const result = await Promise.race([engine.exited, delay(60_000).then(() => 'still running')]);
+    assert.notEqual(result, 'still running', `SIGTERM did not end the engine\n${engine.output().slice(-3000)}`);
+    assert.equal(result.code, 0, engine.output().slice(-3000));
+    await delay(1500);
+    assert.deepEqual(tree.filter(alive), [], 'no orphaned child processes');
+    const server = path.join(box.home, '.rubato-pi', 'agent', 'server');
+    assert.equal(existsSync(path.join(server, 'owner.lock')), false, 'profile lock released');
+    assert.equal(existsSync(path.join(server, 'pi.sock')), false, 'socket removed');
+  });
+
+// ================================================================ app-owned lifecycle (Electron main, run in Node with fakes)
+// RubatoEngineLifecycle.ts takes its Electron-side services as deps (createEngineLifecycle), so its
+// supervision, stop and call guard run here against real processes.
+
+async function load(file, names) {
+  assert.ok(existsSync(file), `${path.relative(repo, file)} has not landed`);
+  let module;
+  try { module = await import(pathToFileURL(file).href); }
+  catch (error) { assert.fail(`${path.basename(file)} must load without a running Electron (inject electron services): ${error.message}`); }
+  for (const name of names) assert.equal(typeof module[name], 'function', `${path.basename(file)} exports ${name}()`);
+  return module;
+}
+
+async function callControl(t, live) {
+  const server = createServer((request, response) => {
+    if (request.url === '/live') response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(live()));
+    else response.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(() => resolve())));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+/** createEngineLifecycle deps as the app makes them, with this sandbox's env and optional overrides. */
+function lifecycleDeps(mod, env, overrides = {}) {
+  const lines = [];
+  return { lines, deps: {
+    env, platform: process.platform, execPath: ELECTRON, resourcesPath: undefined, spawn,
+    loadResolver: async (bundleDir) => import(pathToFileURL(path.join(bundleDir, 'harness', 'rubato-pi', 'src', 'runtime-paths.mjs')).href),
+    fetch: globalThis.fetch, killTree: mod.killProcessTree, log: (line) => lines.push(line),
+    backoff: { initialMs: 1_000, maxMs: 30_000, maxFailures: 6, stableMs: 60_000 },
+    stopTimeoutMs: 190_000, callCheckTimeoutMs: 1_500, ...overrides } };
+}
+
+test('a live or ringing companion call blocks an automatic restart; no call, or no call service, allows it', async (t) => {
+  const mod = await load(LIFECYCLE, ['createEngineLifecycle', 'startBundledEngine', 'stopBundledEngine', 'canRestartNow', 'killProcessTree']);
+  let calls = [{ id: 'call-1', companion: 'roo', status: 'active' }];
+  const base = await callControl(t, () => calls);
+  const box = sandbox(t);
+  const ask = (control) => mod.createEngineLifecycle(lifecycleDeps(mod, { ...box.env, RUBATO_CALL_CONTROL: control }).deps).canRestartNow();
+  assert.equal(await ask(base), false, 'restart refused during an active call');
+  calls = [{ id: 'call-2', companion: 'roo', status: 'ringing' }];
+  assert.equal(await ask(base), false, 'restart refused while a call rings');
+  calls = [];
+  assert.equal(await ask(base), true, 'restart allowed with no call');
+  assert.equal(await ask('http://127.0.0.1:9'), true, 'no call service means no call');
+});
+
+test('Quit stops the app-owned bundled engine through a drain, without killing it, and leaves no process behind',
+  { skip: !posix && 'POSIX process tree', timeout: 240_000 }, async (t) => {
+    const mod = await load(LIFECYCLE, ['createEngineLifecycle', 'killProcessTree']);
+    const box = sandbox(t);
+    const { dir } = bundle();
+    const { deps, lines } = lifecycleDeps(mod, { ...box.env, RUBATO_BUNDLE_DIR: dir }, { stopTimeoutMs: 30_000 });
+    const lifecycle = mod.createEngineLifecycle(deps);
+    t.after(() => lifecycle.stop({ force: true }).catch(() => {}));
+    const started = await lifecycle.start();
+    assert.equal(started.status, 'running', `packaged mode from RUBATO_BUNDLE_DIR: ${JSON.stringify(started)}\n${lines.join('\n')}`);
+    const pid = started.pid;
+    const server = path.join(box.home, '.rubato-pi', 'agent', 'server');
+    const log = () => { try { return readFileSync(path.join(box.home, '.rubato-pi', 'agent', 'logs', 'pi-server.log'), 'utf8').slice(-4000); } catch { return lines.join('\n'); } };
+    for (const deadline = Date.now() + 90_000; Date.now() < deadline && !existsSync(path.join(server, 'pi.sock')) && alive(pid);) await delay(200);
+    assert.ok(existsSync(path.join(server, 'pi.sock')), `the engine serves its profile in the sandbox HOME\n${log()}`);
+    assert.equal(lifecycle.state().status, 'running');
+    await delay(2000);
+    const tree = [pid, ...descendants(pid)];
+    const result = await lifecycle.stop({ drain: true });
+    assert.deepEqual(result, { stopped: true, killed: false }, `a drained stop ends the engine on its own\n${log()}`);
+    await delay(1500);
+    assert.deepEqual(tree.filter(alive), [], 'engine and its children are gone after Quit');
+    assert.equal(existsSync(path.join(server, 'owner.lock')), false, 'profile lock released');
+    assert.equal(box.systemNodeCalls(), '', 'nothing ran node from PATH');
+    assert.equal(box.launchctlCalls(), '', 'nothing called launchctl');
+  });
+
+/** A stand-in engine: starts a grandchild, records each start, crashes or ignores a stop when asked to. */
+function stubEngine(box, { crash = false, stubborn = false } = {}) {
+  const dir = path.join(box.home, 'stub');
+  mkdirSync(dir, { recursive: true });
+  const starts = path.join(dir, 'starts.log');
+  const cli = path.join(dir, 'cli.mjs');
+  writeFileSync(cli, [
+    "import { appendFileSync } from 'node:fs'; import { spawn } from 'node:child_process';",
+    `appendFileSync(${JSON.stringify(starts)}, process.pid + '\\n');`,
+    crash ? 'process.exit(3);' : '',
+    "const grandchild = spawn('/bin/sleep', ['120'], { stdio: 'ignore' });",
+    stubborn ? "process.on('SIGTERM', () => {}); process.on('message', () => {});"
+      : "const end = () => { grandchild.kill(); process.exit(0); }; process.on('SIGTERM', end); process.on('message', end);",
+    'setInterval(() => {}, 1000);',
+  ].join('\n'));
+  const paths = { mode: 'packaged', bundleDir: dir, manifest: { version: '0.1.1', commit: 'stub' }, stateDir: path.join(box.home, '.rubato-pi'),
+    harnessDir: dir, piServerCli: cli, bridgeModule: path.join(dir, 'bridge.mjs') };
+  const resolver = { resolveRuntimePaths: () => paths, packagedRuntimeEnv: () => ({}), syncBundledAssets: async () => {} };
+  const count = () => (existsSync(starts) ? readFileSync(starts, 'utf8').trim().split('\n').filter(Boolean).length : 0);
+  return { dir, resolver, count };
+}
+
+test('an engine that keeps crashing is restarted with backoff, then left stopped', { timeout: 60_000 }, async (t) => {
+  const mod = await load(LIFECYCLE, ['createEngineLifecycle', 'killProcessTree']);
+  const box = sandbox(t);
+  const stub = stubEngine(box, { crash: true });
+  const { deps } = lifecycleDeps(mod, { ...box.env, RUBATO_BUNDLE_DIR: stub.dir }, {
+    loadResolver: async () => stub.resolver, backoff: { initialMs: 50, maxMs: 400, maxFailures: 3, stableMs: 60_000 } });
+  const lifecycle = mod.createEngineLifecycle(deps);
+  t.after(() => lifecycle.stop({ force: true }).catch(() => {}));
+  await lifecycle.start();
+  for (const deadline = Date.now() + 20_000; Date.now() < deadline && lifecycle.state().status !== 'failed';) await delay(50);
+  assert.equal(lifecycle.state().status, 'failed');
+  assert.equal(stub.count(), 4, 'first start plus maxFailures restarts, no more');
+  await delay(1500);
+  assert.equal(stub.count(), 4, 'no restart after giving up');
+});
+
+test('a stop the engine ignores ends in a kill of its whole process group within the limit',
+  { skip: !posix && 'POSIX process group', timeout: 60_000 }, async (t) => {
+    const mod = await load(LIFECYCLE, ['createEngineLifecycle', 'killProcessTree']);
+    const box = sandbox(t);
+    const stub = stubEngine(box, { stubborn: true });
+    const { deps } = lifecycleDeps(mod, { ...box.env, RUBATO_BUNDLE_DIR: stub.dir }, { loadResolver: async () => stub.resolver, stopTimeoutMs: 1_500 });
+    const lifecycle = mod.createEngineLifecycle(deps);
+    t.after(() => lifecycle.stop({ force: true }).catch(() => {}));
+    const { pid } = await lifecycle.start();
+    for (const deadline = Date.now() + 10_000; Date.now() < deadline && descendants(pid).length === 0;) await delay(50);
+    const tree = [pid, ...descendants(pid)];
+    assert.ok(tree.length >= 2, 'the stand-in engine started its child');
+    const t0 = Date.now();
+    const result = await lifecycle.stop({ drain: true });
+    assert.equal(result.killed, true);
+    assert.ok(Date.now() - t0 < 10_000, `stop took ${Date.now() - t0} ms`);
+    await delay(500);
+    assert.deepEqual(tree.filter(alive), [], 'no orphan: the grandchild went with the group');
+    assert.equal(stub.count(), 1, 'a stopped engine is not restarted');
+  });
+
+test('a cooperative engine stops on the drain request with its child, and is not restarted', { skip: !posix && 'POSIX', timeout: 60_000 }, async (t) => {
+  const mod = await load(LIFECYCLE, ['createEngineLifecycle', 'killProcessTree']);
+  const box = sandbox(t);
+  const stub = stubEngine(box);
+  const { deps } = lifecycleDeps(mod, { ...box.env, RUBATO_BUNDLE_DIR: stub.dir }, { loadResolver: async () => stub.resolver, stopTimeoutMs: 5_000 });
+  const lifecycle = mod.createEngineLifecycle(deps);
+  t.after(() => lifecycle.stop({ force: true }).catch(() => {}));
+  const { pid } = await lifecycle.start();
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline && descendants(pid).length === 0;) await delay(50);
+  const tree = [pid, ...descendants(pid)];
+  assert.deepEqual(await lifecycle.stop({ drain: true }), { stopped: true, killed: false });
+  await delay(500);
+  assert.deepEqual(tree.filter(alive), []);
+  assert.equal(lifecycle.state().status, 'stopped');
+  assert.equal(stub.count(), 1);
+});
+
+// ---------------------------------------------------------------- tray / menu bar residency
+
+const closeEvent = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+const menuItems = (menu) => (menu?.items ?? []).filter((item) => item && item.type !== 'separator');
+
+function fakeElectron() {
+  const trays = [];
+  const image = () => ({ isEmpty: () => false, resize() { return this; }, setTemplateImage() {} });
+  class Tray extends EventEmitter {
+    constructor() { super(); this.menu = null; this.destroyed = false; trays.push(this); }
+    setContextMenu(menu) { this.menu = menu; } setToolTip() {} popUpContextMenu() {} destroy() { this.destroyed = true; }
+  }
+  const app = new EventEmitter();
+  app.quitCalls = 0;
+  // Electron emits before-quit when quit() starts.
+  app.quit = () => { app.quitCalls += 1; app.emit('before-quit', closeEvent()); };
+  app.focus = () => {};
+  app.dock = { show() {} };
+  const autoUpdater = new EventEmitter();
+  return { trays, electron: { app, Tray, Menu: { buildFromTemplate: (items) => ({ items }) }, nativeImage: { createFromPath: image }, autoUpdater } };
+}
+
+function fakeWindow() {
+  const window = new EventEmitter();
+  window.hidden = 0; window.shown = 0;
+  window.hide = () => { window.hidden += 1; };
+  window.show = () => { window.shown += 1; };
+  window.focus = () => {}; window.restore = () => {};
+  window.isDestroyed = () => false; window.isMinimized = () => false;
+  return window;
+}
+
+async function resident(t, platform = 'darwin') {
+  const mod = await load(TRAY, ['attachRubatoResidency', 'resetRubatoTrayForTest']);
+  mod.resetRubatoTrayForTest();
+  t.after(() => mod.resetRubatoTrayForTest());
+  const { trays, electron } = fakeElectron();
+  const window = fakeWindow();
+  let checks = 0;
+  mod.attachRubatoResidency(window, electron, { platform, iconPath: '/nonexistent/trayTemplate.png', checkForUpdates: () => { checks += 1; } });
+  return { mod, trays, electron, window, checks: () => checks };
+}
+
+test('closing the window hides it to the menu bar and keeps the app; the menu opens, checks for updates and quits', async (t) => {
+  const r = await resident(t);
+  assert.equal(r.trays.length, 1, 'one menu bar icon');
+  const items = menuItems(r.trays[0].menu);
+  const item = (pattern) => items.find((entry) => pattern.test(String(entry.label ?? '')));
+  for (const want of [/open|열기/i, /update|업데이트/i, /quit|종료/i]) assert.ok(item(want), `menu has ${want}: ${items.map((i) => i.label)}`);
+  const close = closeEvent();
+  r.window.emit('close', close);
+  assert.equal(close.defaultPrevented, true, 'closing the window does not close the app');
+  assert.equal(r.window.hidden, 1);
+  assert.equal(r.electron.app.quitCalls, 0, 'the app (and its engine) keeps running');
+  item(/open|열기/i).click();
+  assert.ok(r.window.shown >= 1, 'Open brings the window back');
+  item(/update|업데이트/i).click();
+  assert.equal(r.checks(), 1, 'Check for Updates runs the updater check');
+  item(/quit|종료/i).click();
+  assert.equal(r.electron.app.quitCalls, 1, 'Quit quits');
+  const after = closeEvent();
+  r.window.emit('close', after);
+  assert.equal(after.defaultPrevented, false, 'once quitting, the window closes for real');
+});
+
+test('Cmd-Q and an update install also let the window close', async (t) => {
+  const cmdQ = await resident(t);
+  cmdQ.electron.app.emit('before-quit', closeEvent());
+  const close = closeEvent();
+  cmdQ.window.emit('close', close);
+  assert.equal(close.defaultPrevented, false, 'Cmd-Q closes the window');
+  const update = await resident(t);
+  update.electron.autoUpdater.emit('before-quit-for-update');
+  const closing = closeEvent();
+  update.window.emit('close', closing);
+  assert.equal(closing.defaultPrevented, false, 'an update install closes the window');
+});
+
+test('a Windows tray icon opens the window on click, and a second window adds no second icon', async (t) => {
+  const r = await resident(t, 'win32');
+  r.window.emit('close', closeEvent());
+  r.trays[0].emit('click');
+  assert.ok(r.window.shown >= 1);
+  r.mod.attachRubatoResidency(fakeWindow(), r.electron, { platform: 'win32', iconPath: '/x.ico', checkForUpdates: () => {} });
+  assert.equal(r.trays.length, 1);
+});
+
+// ---------------------------------------------------------------- legacy launchd migration
+
+const PLIST = (label) => `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>${label}</string></dict></plist>\n`;
+
+/** A checkout-era install in the sandbox: both legacy jobs loaded (per the fake launchctl), user data around them. */
+function legacyInstall(box) {
+  const agents = path.join(box.home, 'Library', 'LaunchAgents');
+  mkdirSync(agents, { recursive: true });
+  const loaded = path.join(box.home, 'loaded');
+  mkdirSync(loaded, { recursive: true });
+  for (const label of LEGACY_LABELS) { writeFileSync(path.join(agents, `${label}.plist`), PLIST(label)); writeFileSync(path.join(loaded, label), ''); }
+  writeFileSync(path.join(agents, 'com.example.unrelated.plist'), PLIST('com.example.unrelated'));
+  writeFileSync(path.join(loaded, 'com.example.unrelated'), '');
+  // print succeeds for a loaded job; bootout unloads it.
+  writeFileSync(box.launchctl, [
+    '#!/bin/sh',
+    `echo "$@" >> '${path.join(box.home, 'launchctl.log')}'`,
+    'label="${2##*/}"',
+    `case "$1" in print) [ -e '${loaded}/'"$label" ] ;; bootout) rm -f '${loaded}/'"$label" ;; *) exit 0 ;; esac`,
+  ].join('\n') + '\n');
+  const data = {
+    '.rubato-pi/agent/auth.json': '{"anthropic":{"type":"oauth"}}',
+    '.rubato-pi/agent/sessions/project/2026-12-01_s1.jsonl': '{"type":"message"}\n',
+    '.rubato-pi/agent/settings.json': '{"theme":"dark"}',
+    '.rubato/t3-home/userdata/state.sqlite': 'SQLITE-BYTES',
+    '.rubato/t3-home/userdata/settings.json': '{"providerInstances":{}}',
+    '.rubato/rubato.jsonc': '{ "memory": { "agent": "rubato" } }',
+    '.rubato/memory/agents/rubato/repo/decisions/x.md': '# x\n',
+    '.rubato/signing/android/keystore.properties': 'storeFile=rubato-release.jks\n',
+  };
+  for (const [relative, text] of Object.entries(data)) {
+    mkdirSync(path.dirname(path.join(box.home, relative)), { recursive: true });
+    writeFileSync(path.join(box.home, relative), text);
+  }
+  return { agents, loaded };
+}
+
+function digestTree(root, subdirs) {
+  const hash = createHash('sha256');
+  for (const sub of subdirs) {
+    const base = path.join(root, sub);
+    if (!existsSync(base)) continue;
+    const files = [];
+    walk(base, (file, entry) => { if (entry.isFile()) files.push(file); });
+    for (const file of files.sort()) hash.update(path.relative(root, file)).update(readFileSync(file));
+  }
+  return hash.digest('hex');
+}
+
+function migrationDeps(mod, box, overrides = {}) {
+  return { platform: 'darwin', home: box.home, accountHome: box.home, uid: 501,
+    launchctl: mod.runLaunchctl({ RUBATO_LAUNCHCTL_BIN: box.launchctl }),
+    exists: existsSync, remove: (file) => rmSync(file, { force: true }),
+    writeReceipt: (file, text) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); },
+    log: () => {}, ...overrides };
+}
+
+test('first packaged launch retires the legacy engine and updater jobs and keeps every byte of user data', async (t) => {
+  const mod = await load(MIGRATION, ['migrateLegacyLaunchAgents', 'runLaunchctl']);
+  const box = sandbox(t);
+  const { agents, loaded } = legacyInstall(box);
+  const userData = ['.rubato-pi/agent', '.rubato'];
+  const before = digestTree(box.home, userData);
+  const result = await mod.migrateLegacyLaunchAgents(migrationDeps(mod, box));
+  assert.deepEqual([...result.removed].sort(), [...LEGACY_LABELS].sort());
+  assert.deepEqual(result.failed, []);
+  for (const label of LEGACY_LABELS) {
+    assert.equal(existsSync(path.join(agents, `${label}.plist`)), false, `${label}.plist removed`);
+    assert.equal(existsSync(path.join(loaded, label)), false, `${label} booted out of launchd`);
+    assert.ok(box.launchctlCalls().includes(`bootout gui/501/${label}`));
+  }
+  assert.ok(existsSync(path.join(agents, 'com.example.unrelated.plist')), 'other LaunchAgents untouched');
+  assert.ok(existsSync(path.join(loaded, 'com.example.unrelated')));
+  assert.doesNotMatch(box.launchctlCalls(), /com\.example\.unrelated/);
+  assert.equal(digestTree(box.home, userData), before, 'conversations, settings, auth, memory and signing keys unchanged');
+  const again = await mod.migrateLegacyLaunchAgents(migrationDeps(mod, box));
+  assert.deepEqual(again.removed, [], 'a second launch finds nothing to do');
+  assert.equal(digestTree(box.home, userData), before);
+});
+
+test('a loaded legacy job whose plist is already gone is still booted out', async (t) => {
+  const mod = await load(MIGRATION, ['migrateLegacyLaunchAgents', 'runLaunchctl']);
+  const box = sandbox(t);
+  const { agents, loaded } = legacyInstall(box);
+  rmSync(path.join(agents, 'com.keepitmello.rubato.engine.plist'));
+  await mod.migrateLegacyLaunchAgents(migrationDeps(mod, box));
+  assert.equal(existsSync(path.join(loaded, 'com.keepitmello.rubato.engine')), false);
+});
+
+test('the legacy migration never reaches launchd off macOS or from a HOME that is not the account\'s', async (t) => {
+  const mod = await load(MIGRATION, ['migrateLegacyLaunchAgents', 'migrateLegacyLaunchAgentsForApp', 'runLaunchctl']);
+  const box = sandbox(t);
+  const { agents } = legacyInstall(box);
+  const windows = await mod.migrateLegacyLaunchAgents(migrationDeps(mod, box, { platform: 'win32' }));
+  assert.equal(windows.skipped, 'platform');
+  // The app's own entry, run from this sandbox HOME: the account's launchd must be out of reach.
+  const app = await mod.migrateLegacyLaunchAgentsForApp({ ...box.env, RUBATO_LAUNCHCTL_BIN: box.launchctl });
+  assert.equal(app.skipped, process.platform === 'darwin' ? 'not-account-home' : 'platform');
+  for (const label of LEGACY_LABELS) assert.ok(existsSync(path.join(agents, `${label}.plist`)));
+  assert.equal(box.launchctlCalls(), '');
+});
+
+// ================================================================ developer source mode
+
+test('developer source mode (no bundle) still resolves the checkout and its engine CLI', () => {
+  const result = spawnSync(process.execPath, [path.join(repo, 'harness/pi-server/src/cli.mjs'), '--help'],
+    { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: tmpdir() }, timeout: 30_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Usage/);
+});
