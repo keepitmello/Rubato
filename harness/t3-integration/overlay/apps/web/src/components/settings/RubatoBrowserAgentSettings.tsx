@@ -1,6 +1,7 @@
 // Settings > General > Browser agent: choose between Aside (macOS) and ego (lite)
 // (macOS + Windows), plus the lightweight worker model and reasoning effort for ego (lite).
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   rubatoBrowserAgentSettings,
@@ -8,9 +9,11 @@ import {
   type BrowserAgentSettingsStatus,
   type BrowserAgentThinking,
 } from "../../state/rubatoBrowserAgentSettings";
+import { primaryServerProvidersAtom } from "../../state/server";
+import { iconForProviderModel } from "../chat/rubatoModelIcons";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
@@ -31,19 +34,28 @@ function reportError(title: string, error: unknown) {
   });
 }
 
+function ModelIcon({ slug }: { slug: string }) {
+  const Icon = iconForProviderModel("rubato-pi" as never, { slug });
+  return Icon ? <Icon className="size-4 shrink-0" aria-hidden /> : null;
+}
+
 export function RubatoBrowserAgentSettingsSection() {
   const environmentId = useReadyEnvironmentId();
+  const providers = useAtomValue(primaryServerProvidersAtom);
+  const catalogue = useMemo(
+    () => providers.find((provider) => provider.driver === "rubato-pi")?.models ?? [],
+    [providers],
+  );
+
   const [status, setStatus] = useState<BrowserAgentSettingsStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [modelDraft, setModelDraft] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const next = await rubatoBrowserAgentSettings.status(environmentId);
       setStatus(next);
-      setModelDraft(next.egoModel);
     } catch (error) {
       reportError("Failed to load browser agent settings", error);
     } finally {
@@ -61,7 +73,6 @@ export function RubatoBrowserAgentSettingsSection() {
       try {
         const next = await rubatoBrowserAgentSettings.update(environmentId, patch);
         setStatus(next);
-        setModelDraft(next.egoModel);
       } catch (error) {
         reportError("Failed to save browser agent settings", error);
       } finally {
@@ -71,15 +82,14 @@ export function RubatoBrowserAgentSettingsSection() {
     [environmentId],
   );
 
-  const onSaveModel = useCallback(
-    (event: FormEvent) => {
-      event.preventDefault();
-      const trimmed = modelDraft.trim();
-      if (!trimmed) return;
-      void applyUpdate({ egoModel: trimmed });
-    },
-    [applyUpdate, modelDraft],
-  );
+  const modelOptions = useMemo(() => {
+    const items = catalogue.map((model) => ({ slug: model.slug, name: model.name }));
+    const current = status?.egoModel;
+    if (current && !items.some((item) => item.slug === current)) {
+      items.unshift({ slug: current, name: current });
+    }
+    return items;
+  }, [catalogue, status?.egoModel]);
 
   if (loading && !status) {
     return (
@@ -96,6 +106,8 @@ export function RubatoBrowserAgentSettingsSection() {
 
   const asideDisabled = !status.asideSupported || saving;
   const activeBackend = status.effectiveBackend;
+  const activeModelName =
+    modelOptions.find((item) => item.slug === status.egoModel)?.name ?? status.egoModel;
 
   return (
     <SettingsSection
@@ -157,23 +169,34 @@ export function RubatoBrowserAgentSettingsSection() {
             title="Worker model"
             description={`Model used by the lightweight ego (lite) browser worker (default: ${status.defaultEgoModel}).`}
             control={
-              <form className="flex items-center gap-2" onSubmit={onSaveModel}>
-                <Input
-                  value={modelDraft}
-                  onChange={(e) => setModelDraft(e.target.value)}
-                  placeholder={status.defaultEgoModel}
-                  className="h-8 w-52 text-xs"
-                  disabled={saving}
-                />
-                <Button
-                  type="submit"
-                  size="sm"
-                  variant="outline"
-                  disabled={saving || !modelDraft.trim() || modelDraft.trim() === status.egoModel}
-                >
-                  Save
-                </Button>
-              </form>
+              <Select
+                value={status.egoModel}
+                disabled={saving}
+                onValueChange={(next) => {
+                  if (typeof next === "string" && next && next !== status.egoModel) {
+                    void applyUpdate({ egoModel: next });
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" className="w-60">
+                  <SelectValue>
+                    <span className="flex items-center gap-2 truncate">
+                      <ModelIcon slug={status.egoModel} />
+                      <span className="truncate">{activeModelName}</span>
+                    </span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {modelOptions.map((item) => (
+                    <SelectItem key={item.slug} value={item.slug}>
+                      <span className="flex items-center gap-2">
+                        <ModelIcon slug={item.slug} />
+                        <span>{item.name}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
             }
           />
 
