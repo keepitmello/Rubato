@@ -100,6 +100,7 @@ export function unknownFields(patch, shape, prefix = '') {
     const name = `${prefix}${key}`;
     if (!shape || typeof shape !== 'object' || !(key in shape)) { out.push(name); continue; }
     const inner = shape[key];
+    if (name === 'reply.targets') continue;
     if (value && typeof value === 'object' && !Array.isArray(value) && inner && typeof inner === 'object' && !Array.isArray(inner))
       out.push(...unknownFields(value, inner, `${name}.`));
   }

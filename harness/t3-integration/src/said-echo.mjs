@@ -86,6 +86,7 @@ function itemFor(pending, message, threadId, telegramTexts) {
   pending.delete(message.toolCallId);
   if (message.isError === true || message.toolName !== call.name) return undefined;
   if (call.name === TELEGRAM_SEND && !sentToPerson(call, message)) return undefined;
+  if (call.name === REPLY_TOOL && ![undefined, null, '', 'user'].includes(call.args.to)) return undefined;
   const args = call.name === TELEGRAM_SEND ? { text: call.args.text || call.args.voice_text
     || (Array.isArray(call.args.files) ? call.args.files.map((file) => `첨부: ${file}`).join('\n') : '') } : call.args;
   const text = String(args.text ?? '').replace(/\s+/g, ' ').trim();
