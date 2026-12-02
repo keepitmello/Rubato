@@ -11,19 +11,17 @@ test('a card keeps three lines with the pin beside the time', skip, async () => 
   const row = await applied('apps/web/src/components/sidebar/SidebarThreadRow.tsx');
   const card = row.slice(row.lastIndexOf('data-testid="sidebar-row-card"'));
   // One height for every card; the empty third line still carries the model logo.
-  assert.match(card, /"relative z-10 h-\[4\.875rem\]/);
+  assert.match(card, /--sidebar-card-height/);
+  assert.match(row, /keepLines: props\.layout\.keepLines\.length > 0 \? props\.layout\.keepLines : \["bottom"\]/);
   assert.doesNotMatch(card, /metaLineEmpty && "h-auto"/);
-  assert.match(card, /\{rubatoCardMetaLine\}/);
-  assert.doesNotMatch(card, /\{titleLineIcons\}/);
-  assert.match(row, /const rubatoCardMetaLine = metaLine \?\? \(/);
-  // Project name first, then the pin, then the status slot.
-  const name = card.indexOf('{props.projectDisplayName}');
+  // Top line tokens first, then the pin, then the status slot.
+  const topLine = card.indexOf('{renderLine("top", topTokens.slice(leadingTopTokens))}');
   const pin = card.indexOf('{pinIndicator}');
   const status = card.indexOf('group/sidebar-status-slot');
-  assert.ok(name > 0 && name < pin && pin < status, 'project name, pin, status in that order');
-  assert.match(card, /shouldRecede \? "font-normal" : "font-medium"/);
+  assert.ok(topLine > 0 && topLine < pin && pin < status, 'top tokens, pin, status in that order');
+  assert.match(row, /shouldRecede \? "font-normal" : "font-medium"/);
   // The branch line is the faint gray.
-  assert.match(row, /<span className="flex min-w-0 flex-1 text-muted-foreground\/40">\n\s+<MiddleTruncate value=\{checkoutThread\.branch\}/);
+  assert.match(row, /<span className="flex min-w-0 text-muted-foreground\/40">\{branchName\}<\/span>/);
 });
 
 test('settled rows fade to 70% and the open row has no light-theme rim', skip, async () => {
