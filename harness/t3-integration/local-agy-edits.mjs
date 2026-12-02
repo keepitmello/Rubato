@@ -81,13 +81,6 @@ export const localAgyEdits = {
       'replace',
     ],
   ],
-  'apps/web/src/components/chat/WorkLog.tsx': [
-    [
-      '  return cn(\n    "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors",\n    grouped ? "py-0" : "py-0.5",\n    interactive && interactionClassName,\n  );\n',
-      '  return cn(\n    "group/timeline-row relative -mx-1.5 w-[calc(100%+0.75rem)] min-w-0 rounded-md px-1.5 text-left transition-colors",\n    grouped ? "py-0.5" : "py-0.5",\n    interactive && [interactionClassName, "hover:bg-muted/45"],\n  );\n',
-      'replace',
-    ],
-  ],
   'apps/web/src/components/chat/MessagesTimeline.logic.ts': [
     [
       'import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";\n',
@@ -117,11 +110,6 @@ export const localAgyEdits = {
   ],
   'apps/web/src/components/chat/TimelineWorkGroupRows.tsx': [
     [
-      '      className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"\n',
-      '      className={cn(\n        "relative min-h-6 max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed",\n        animated ? "w-full" : "w-fit",\n      )}\n',
-      'replace',
-    ],
-    [
       '        active={animated && !shimmer}\n      />\n',
       '        active={animated && !shimmer}\n        live={animated}\n      />\n',
       'replace',
@@ -144,11 +132,6 @@ export const localAgyEdits = {
     [
       '            muted={!highlighted}\n',
       '            muted={!highlighted && !live}\n',
-      'replace',
-    ],
-    [
-      '      trailing={\n        showTrailingFailureMark ? (\n          <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />\n        ) : null\n      }\n',
-      '      trailing={\n        showTrailingFailureMark ? (\n          <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />\n        ) : live && !highlighted ? (\n          <span\n            aria-hidden\n            className="mr-0.5 size-1.5 shrink-0 animate-pulse rounded-full bg-primary/85 shadow-[0_0_8px_color-mix(in_oklab,var(--primary)_70%,transparent)]"\n          />\n        ) : null\n      }\n',
       'replace',
     ],
     [
