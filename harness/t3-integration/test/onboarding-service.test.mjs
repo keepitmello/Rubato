@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { createOnboardingService, handleOnboardingRequest } from "../src/onboarding/service.mjs";
 import { shouldStripPath } from "../packaging/stage-rubato-bundle.mjs";
 
@@ -149,4 +150,82 @@ test("stage-rubato-bundle keeps harness/msearch runtime files and strips .venv a
   assert.equal(shouldStripPath("harness/msearch/msearch_env.py", "darwin", "arm64"), false);
   assert.equal(shouldStripPath("harness/msearch/.venv/bin/python", "darwin", "arm64"), true);
   assert.equal(shouldStripPath("harness/msearch/__pycache__/msearch_env.cpython-313.pyc", "darwin", "arm64"), true);
+  assert.equal(shouldStripPath("harness/prompts/browser-soul.md", "darwin", "arm64"), false);
+  assert.equal(shouldStripPath("harness/scripts/apply-browser-soul.mjs", "darwin", "arm64"), false);
+  assert.equal(shouldStripPath("harness/prompts/browser-soul.md", "win32", "x64"), false);
+  assert.equal(shouldStripPath("harness/scripts/apply-browser-soul.mjs", "win32", "x64"), false);
+});
+
+test("apply-browser-soul applies bundled browser-soul.md to Aside profiles with backup and is idempotent", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-onb-soul-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const home = join(root, "home");
+  const u0 = join(home, ".aside", "u", "0");
+  const u1 = join(home, ".aside", "u", "1");
+  mkdirSync(u0, { recursive: true });
+  mkdirSync(u1, { recursive: true });
+  writeFileSync(join(u0, "SOUL.md"), "# Old Soul\nold content\n");
+
+  const realHarnessDir = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+  const bundleContent = readFileSync(join(realHarnessDir, "prompts", "browser-soul.md"), "utf8");
+
+  const service = createOnboardingService({
+    platform: "darwin",
+    harnessDir: realHarnessDir,
+    env: { HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+    getAuthStatus: async () => ({ providers: [] }),
+    getBrowserStatus: async () => ({ effectiveBackend: "aside", asideSupported: true, installed: { aside: true, ego: false } }),
+    checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "darwin" }),
+    checkMemory: () => ({ done: false, redis: false, python: false, java: false, apiKey: false, expectedJava: "17", dockerAvailable: true, uvAvailable: false }),
+    getCompanionStatus: async () => ({ settings: { enabled: false } }),
+  });
+
+  const before = await service.handle("status");
+  assert.equal(before.steps.browser.soul.applied, false);
+
+  const first = await service.handle("apply-browser-soul", { target: "aside" });
+  assert.equal(first.ok, true);
+  assert.equal(first.applied.length, 2);
+  assert.equal(first.backups.length, 1);
+  assert.equal(existsSync(first.backups[0]), true);
+  assert.equal(readFileSync(first.backups[0], "utf8"), "# Old Soul\nold content\n");
+  assert.equal(readFileSync(join(u0, "SOUL.md"), "utf8"), bundleContent);
+  assert.equal(readFileSync(join(u1, "SOUL.md"), "utf8"), bundleContent);
+  assert.equal(first.status.steps.browser.soul.applied, true);
+
+  const second = await service.handle("apply-browser-soul", { target: "aside" });
+  assert.equal(second.applied.length, 0);
+  assert.equal(second.unchanged.length, 2);
+  assert.equal(second.backups.length, 0);
+});
+
+test("apply-browser-soul returns actionable error when Aside dir is missing or target is ego", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-onb-soul-err-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const home = join(root, "home");
+  mkdirSync(home, { recursive: true });
+  const realHarnessDir = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+
+  const service = createOnboardingService({
+    platform: "darwin",
+    harnessDir: realHarnessDir,
+    env: { HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+    getAuthStatus: async () => ({ providers: [] }),
+    getBrowserStatus: async () => ({ effectiveBackend: "ego", asideSupported: true, installed: { aside: false, ego: true } }),
+    checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "darwin" }),
+    checkMemory: () => ({ done: false, redis: false, python: false, java: false, apiKey: false, expectedJava: "17", dockerAvailable: true, uvAvailable: false }),
+    getCompanionStatus: async () => ({ settings: { enabled: false } }),
+  });
+
+  await assert.rejects(
+    () => service.handle("apply-browser-soul", { target: "aside" }),
+    (err) => err?.code === "browser-soul-failed" && /Aside 설정 폴더/.test(err.message),
+  );
+
+  await assert.rejects(
+    () => service.handle("apply-browser-soul", { target: "ego" }),
+    (err) => err?.code === "browser-soul-failed" && /ego \(lite\)/.test(err.message),
+  );
 });
