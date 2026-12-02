@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient } from "effect/http";
@@ -57,6 +58,8 @@ const minimalEnvironment = new Set([
   "LC_ALL",
   // The workspace Rubato's agy tools act in (localAgySpawn).
   "RUBATO_AGY_WORKSPACE",
+  // Optional Rubato agent dir forwarded when set in the host environment (localAgySpawn).
+  "RUBATO_PI_CODING_AGENT_DIR",
 ]);
 const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
@@ -110,6 +113,18 @@ const makeHarness = Effect.fn("makeLocalAgyHarness")(function* (
   const installationUses: Array<string> = [];
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
     managedDirectory: root,
+    state: Effect.succeed({
+      driver: ProviderDriverKind.make("antigravity"),
+      operationId: null,
+      phase: "idle",
+      downloadedBytes: 0,
+      totalBytes: null,
+      version: null,
+      installedVersion: null,
+      canRemove: false,
+      message: null,
+    }),
+    changes: Stream.empty,
     compatibility: (version) =>
       Effect.succeed(
         resolveProviderCompatibility(

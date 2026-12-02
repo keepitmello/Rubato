@@ -119,7 +119,7 @@ jobs:
       - name: Typecheck the complete T3 server
         run: |
           set -o pipefail
-          pnpm --dir "$T3_SOURCE" --filter t3 typecheck 2>&1 | tee "$RUNNER_TEMP/t3-server-types.log"
+          pnpm --dir "$T3_SOURCE" --filter t3 exec effect-tsgo tsrs --noEmit 2>&1 | tee "$RUNNER_TEMP/t3-server-types.log"
       - name: Build the complete T3 server bundle
         run: |
           set -o pipefail

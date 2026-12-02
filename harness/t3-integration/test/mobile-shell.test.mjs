@@ -66,7 +66,7 @@ test('the phone opens on companions, then threads and usage, with pull requests 
   assert.match(bar, /"companions" -> R\.drawable\.rubato_companions\n {6}"threads" -> R\.drawable\.rubato_threads/);
   // Android's workspace renders the Companions pane itself, and Back returns to it.
   const android = edited(`${workspace}WorkspaceRootScreen.android.tsx`);
-  assert.match(android, /tab === "companions" \? \(\n {20}<CompanionsPane \/>/);
+  assert.match(android, /tab === "companions" \? \(\n\s+<CompanionsPane \/>/);
   assert.match(android, /selectTab\("companions"\)/);
   for (const icon of ['rubato_companions', 'rubato_threads'])
     await readFile(new URL(`../overlay/apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/${icon}.xml`, import.meta.url));

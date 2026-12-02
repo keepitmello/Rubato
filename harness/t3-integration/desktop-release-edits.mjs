@@ -8,10 +8,10 @@ export const desktopReleaseOverlays = [
   'apps/desktop/src/updates/RubatoReleaseUpdates.ts',
 ];
 
-// Pin hash for new upstream targets not yet in upstream.json (at commit 59651c1761f6c63e9b6056839067066968e6a406).
+// Pin hash for new upstream targets not yet in upstream.json (at commit 1b59ab3b4be76d6e07592c164071d5e231dbfbf8).
 export const desktopReleaseTargetHashes = {
   'apps/desktop/src/updates/DesktopUpdates.ts':
-    'b5636ccf29c11fadcd174f994f874a5465908b8e587efe4d0a4e7fc7d199a87f',
+    '83537c2f0dc362b74db55c719583a4d1aea89d43212ad7b494e87a4a9cee8945',
 };
 
 export const desktopReleaseEdits = {

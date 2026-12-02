@@ -12,6 +12,7 @@ async function orchestratorRuntime() {
   const t3 = t3Modules(source);
   const src = (relative) => t3.source(`apps/server/src/${relative}`);
   const [Layer, Effect, ManagedRuntime] = await Promise.all(['Layer', 'Effect', 'ManagedRuntime'].map(t3.effect));
+  const NodeCrypto = await t3.platformNode('NodeCrypto');
   const [Orchestrator, ThreadManagementService, ProjectionStore, EventStore, EffectOutbox, ProviderAdapterRegistry,
     ProviderReplayHarness, CommandReceiptStore, SqlitePersistence, ServerSettings, Codex, Voice] = await Promise.all([
     'orchestration-v2/Orchestrator.ts', 'orchestration-v2/ThreadManagementService.ts', 'orchestration-v2/ProjectionStore.ts',
@@ -39,6 +40,7 @@ async function orchestratorRuntime() {
     )),
     Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(db))),
+    Layer.provideMerge(NodeCrypto.layer),
   );
   const runtime = ManagedRuntime.make(layer);
   const orchestrator = await runtime.runPromise(Effect.service(Orchestrator.OrchestratorV2));
