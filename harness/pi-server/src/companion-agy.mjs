@@ -703,7 +703,19 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
             closeText();
             if (Number.isFinite(connection.usage?.used)) {
               const used = connection.usage.used;
-              output.usage = { ...cost, input: used, totalTokens: used, cost: { ...cost, total: 0 } };
+              const size = Number.isFinite(connection.usage?.size) && connection.usage.size > 0
+                ? Math.trunc(connection.usage.size)
+                : undefined;
+              if (size) {
+                model.contextWindow = size;
+              }
+              output.usage = {
+                ...cost,
+                input: used,
+                totalTokens: used,
+                ...(size ? { contextWindow: size } : {}),
+                cost: { ...cost, total: 0 },
+              };
             }
             if (!output.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()))) {
               throw new Error('Antigravity ended the turn without a response or a Rubato tool call.');

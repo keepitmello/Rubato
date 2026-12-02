@@ -492,6 +492,8 @@ export class EventProjection {
   }
   usage(raw, message) {
     if (message?.stopReason === 'error' || message?.stopReason === 'aborted') return;
+    const rawWindow = asInt(raw?.contextWindow);
+    if (rawWindow > 0) this.maxTokens = rawWindow;
     const snapshot = tokenUsageFrom(raw, {
       maxTokens: this.maxTokens,
       compactsAutomatically: this.compactsAutomatically,
