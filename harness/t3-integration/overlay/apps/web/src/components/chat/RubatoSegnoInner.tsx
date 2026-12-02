@@ -76,9 +76,7 @@ function ToolRow({ item }: { item: Extract<SegnoInnerItem, { kind: "tool" }> }) 
         </span>
         <span data-rubato-segno-tool-trailing="">
           {duration ? <span data-rubato-segno-tool-duration="">{duration}</span> : null}
-          {state === "running" ? (
-            <span data-rubato-segno-tool-live-dot="" aria-label={state} />
-          ) : state === "failed" ? (
+          {state === "failed" ? (
             <span data-rubato-segno-tool-state="" aria-label={state} />
           ) : null}
           <svg

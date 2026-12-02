@@ -206,7 +206,6 @@
     "apps/web/src/components/chat/TimelineWorkEntryRow.tsx": "aab5080d4460c9da4262a8bf9c6626d943fbfd617a4bd6f9230a6dea4e8b5ae8",
     "apps/web/src/components/chat/TimelineWorkGroupRows.tsx": "f04b4148be8bd145eff6be11b29b3c37d50bd7d2d716f00bf51dec561e737d84",
     "apps/web/src/components/chat/V2LifecycleRow.tsx": "be8a26d6e867ad9e3a7cbd7eec482fd45ca8224c4a451b950fbe05f4ddba2422",
-    "apps/web/src/components/chat/WorkLog.tsx": "3e88c0968a662b113269f9a96c8ff38f5e56b03071ead6fb10ead18144a14083",
     "apps/web/src/components/chat/chatViewSend.ts": "ef365e77b15eaf4d69f8ed5dd71ca09558a638f9c6af42fdaa2beae7d6e9bdd4",
     "apps/web/src/components/chat/turnDetailAnnouncement.ts": "19f6b20b865bb0398857a6035a1d9019a7f67b0b599b21c4bbf3a8404c276fd8",
     "apps/web/src/components/chat/useApplyThreadModelPick.ts": "2e73244e7509c7e2654c2cfc460ea53f35a67d2f84e7ed3e57ee46d3b5a619f2",
