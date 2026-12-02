@@ -105,45 +105,52 @@ function parseSkillDescription(content) {
   return '';
 }
 
-// 사용자가 직접 깐 스킬(~/.agents/skills)도 Pi 리드처럼 agy 리드에 보인다. 같은 이름이면 루바토 것을 둔다.
+// 사용자 스킬 폴더(~/.agents/skills)는 Pi 리드가 읽는 자리다. agy 리드도 같은 판을 읽게
+// 루바토가 고른 스킬은 사용자 사본이 있으면 그걸 쓰고, 나머지 사용자 스킬도 함께 싣는다.
 function userSkillsDir(home) {
   return path.join(home, '.agents', 'skills');
 }
 
-/** Names of the user's own skills in `~/.agents/skills`, minus the ones Rubato already links. */
-export async function userSkillNames(home, skills = AGY_SKILLS) {
-  const dir = userSkillsDir(home);
-  let entries;
-  try { entries = await readdir(dir); } catch { return []; }
+/**
+ * `[name, dir]` for every skill the agy lead gets: Rubato's picks (the user's copy when one
+ * exists), then the user's other skills in `~/.agents/skills`.
+ */
+export async function leadSkillSources(home, { skillsDir = SKILLS, skills = AGY_SKILLS } = {}) {
   // macOS·Windows 는 대소문자를 안 가려서 metaFrame 과 metaframe 이 한 자리다.
-  const taken = new Set(skills.map((name) => name.toLowerCase()));
-  const names = [];
-  for (const name of entries.sort()) {
-    if (name.startsWith('.') || taken.has(name.toLowerCase())) continue;
-    try {
-      await access(path.join(dir, name, 'SKILL.md'), constants.R_OK);
-      names.push(name);
-    } catch { /* 스킬 아님 */ }
+  const user = new Map();
+  if (home) {
+    const dir = userSkillsDir(home);
+    let entries = [];
+    try { entries = await readdir(dir); } catch { /* 사용자 스킬 없음 */ }
+    for (const name of entries.sort()) {
+      if (name.startsWith('.')) continue;
+      try {
+        await access(path.join(dir, name, 'SKILL.md'), constants.R_OK);
+        user.set(name.toLowerCase(), path.join(dir, name));
+      } catch { /* 스킬 아님 */ }
+    }
   }
-  return names;
+  const sources = skills.map((name) => {
+    const own = user.get(name.toLowerCase());
+    user.delete(name.toLowerCase());
+    return [name, own ?? path.resolve(skillsDir, name)];
+  });
+  for (const dir of user.values()) sources.push([path.basename(dir), dir]);
+  return sources;
 }
 
 export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, { home } = {}) {
-  const sources = [[skillsDir, skills]];
-  if (home) sources.push([userSkillsDir(home), await userSkillNames(home, skills)]);
   const entries = [];
-  for (const [dir, names] of sources) {
-    for (const name of names) {
-      let content;
-      try {
-        content = await readFile(path.join(dir, name, 'SKILL.md'), 'utf8');
-      } catch {
-        continue;
-      }
-      const description = parseSkillDescription(content);
-      const skillPath = `~/.gemini/config/skills/${name}/SKILL.md`;
-      entries.push(description ? `- ${name} (\`${skillPath}\`): ${description}` : `- ${name} (\`${skillPath}\`)`);
+  for (const [name, dir] of await leadSkillSources(home, { skillsDir, skills })) {
+    let content;
+    try {
+      content = await readFile(path.join(dir, 'SKILL.md'), 'utf8');
+    } catch {
+      continue;
     }
+    const description = parseSkillDescription(content);
+    const skillPath = `~/.gemini/config/skills/${name}/SKILL.md`;
+    entries.push(description ? `- ${name} (\`${skillPath}\`): ${description}` : `- ${name} (\`${skillPath}\`)`);
   }
   if (entries.length === 0) return '';
   return [
@@ -268,8 +275,8 @@ function isRubatoSkillLink(target, skillName) {
 }
 
 /**
- * Symlinks Rubato's agy-compatible skills, then the user's own `~/.agents/skills`, into
- * `~/.gemini/config/skills/<name>`. Leaves user-owned directories and other symlinks untouched (`kept`).
+ * Symlinks the agy lead's skills (`leadSkillSources`) into `~/.gemini/config/skills/<name>`.
+ * Repoints links into Rubato or `~/.agents/skills`; leaves user-owned directories and other symlinks (`kept`).
  */
 export async function installLeadSkills(
   home,
@@ -280,11 +287,8 @@ export async function installLeadSkills(
   const linkType = platform === 'win32' ? 'junction' : 'dir';
   const results = { linked: [], updated: [], unchanged: [], kept: [], missing: [] };
 
-  const sources = [
-    ...skills.map((name) => [name, path.resolve(skillsDir, name)]),
-    ...(await userSkillNames(home, skills)).map((name) => [name, path.join(userSkillsDir(home), name)]),
-  ];
-  for (const [name, source] of sources) {
+  const userRoot = userSkillsDir(home) + path.sep;
+  for (const [name, source] of await leadSkillSources(home, { skillsDir, skills })) {
     try {
       await access(path.join(source, 'SKILL.md'), constants.R_OK);
     } catch {
@@ -309,7 +313,7 @@ export async function installLeadSkills(
       results.unchanged.push(name);
       continue;
     }
-    if (!isRubatoSkillLink(currentResolved, name)) {
+    if (!isRubatoSkillLink(currentResolved, name) && !currentResolved.startsWith(userRoot)) {
       results.kept.push(name);
       continue;
     }
