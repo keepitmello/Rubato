@@ -91,7 +91,7 @@ export function voiceOrchestrator(orchestrator: OrchestratorV2["Service"]) {
       return records.runs.find((run) => run.id === runId)?.status ?? null;
     })),
     listThreads: () => Effect.runPromise(
-      orchestrator.getShellSnapshot().pipe(Effect.map((snapshot) => snapshot.threads)),
+      orchestrator.getShellSnapshot({ location: "active" }).pipe(Effect.map((snapshot) => snapshot.threads)),
     ),
   };
 }
