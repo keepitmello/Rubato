@@ -78,7 +78,7 @@ export function hourLabel(hour: number): string {
   return hour < 12 ? `${hour} AM` : `${hour - 12} PM`;
 }
 
-const PROVIDER_PREFIX = /^(anthropic|openai-codex|xai|b-ai|opengateway|cursor|google-vertex|google-antigravity|google|nanogpt|kiro|opencode)\//;
+const PROVIDER_PREFIX = /^(anthropic|openai-codex|xai|b-ai|opengateway|cursor|google-vertex|google-antigravity|google|agy|nanogpt|kiro|opencode)\//;
 
 /**
  * A log or Agent model id ("claude-opus-5-5", "anthropic/claude-opus-5-5-sub",
@@ -86,7 +86,7 @@ const PROVIDER_PREFIX = /^(anthropic|openai-codex|xai|b-ai|opengateway|cursor|go
  */
 export function modelName(id: string, known: ReadonlyArray<KnownModel>): string {
   if (id.startsWith("preset:")) return id.slice("preset:".length);
-  const bare = id.replace(/-sub$/, "");
+  const bare = id.replace(/-sub\d*$/, "");
   const tail = bare.replace(PROVIDER_PREFIX, "");
   const via = bare === tail ? null : bare.slice(0, bare.indexOf("/"));
   const match =
