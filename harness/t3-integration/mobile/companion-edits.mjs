@@ -132,7 +132,7 @@ export const mobileCompanionEdits = {
   ],
   'apps/mobile/src/features/threads/ThreadHeader.tsx': [
     ['import { useGT, useMessages } from "gt-react-native";\n',
-      'import { Keyboard, Platform } from "react-native";\nimport { useNavigation } from "@react-navigation/native";\nimport { Toolbar } from "../../components/ui/Toolbar";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { rubatoCacheIsCold } from "../rubato-cache/coldCacheGuard";\nimport { RubatoContextRingButton } from "../rubato-cache/RubatoContextRingButton";\n'],
+      'import { Keyboard, Platform } from "react-native";\nimport { useNavigation } from "@react-navigation/native";\nimport { Toolbar } from "../../components/ui/Toolbar";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { rubatoCacheIsCold } from "../rubato-cache/coldCacheGuard";\nimport { RubatoContextRingButton, useRubatoContextRingIcon } from "../rubato-cache/RubatoContextRingButton";\n'],
     ['  readonly hasThreadCwd: boolean;\n',
       '  readonly cwd?: string;\n'],
     ['  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);\n',
@@ -143,26 +143,37 @@ export const mobileCompanionEdits = {
   const count = activity?.agents?.filter(agentInProgress).length ?? 0;
   const label = phoneLocale().startsWith("ko") ? "활동" : "Activity";
   const cacheCold = rubatoCacheIsCold(activity?.cache, Date.now());
-  const contextRingButton = showActivity ? (
-    <RubatoContextRingButton
-      environmentId={environmentId}
-      threadId={threadId}
-      cold={cacheCold}
-      accessibilityLabel={count > 0 ? \`\${label}, \${count}\` : label}
-      onPress={() => {
-        Keyboard.dismiss();
-        navigation.dispatch(openSessionActivity({ environmentId, threadId, ...(props.cwd ? { cwd: props.cwd } : {}) }));
-      }}
-    />
-  ) : undefined;
-  // iOS NativeHeaderToolbar inspects direct child elementTypeName === "NativeHeaderToolbarCustom".
-  // Android AppBar renders props.trailing directly (where NativeHeaderToolbarCustom returns null).
+  const ringLabel = count > 0 ? \`\${label}, \${count}\` : label;
+  const contextRingNative = useRubatoContextRingIcon({
+    environmentId: showActivity ? environmentId : null,
+    threadId: showActivity ? threadId : null,
+    cold: cacheCold,
+    accessibilityLabel: ringLabel,
+  });
+  const openActivity = () => {
+    if (!environmentId || !threadId) return;
+    Keyboard.dismiss();
+    navigation.dispatch(openSessionActivity({ environmentId, threadId, ...(props.cwd ? { cwd: props.cwd } : {}) }));
+  };
+  // iOS uses a native Toolbar.Button (UIBarButtonItem with primaryAction) so taps open the sheet
+  // directly instead of falling through UINavigationBar / scroll-to-top.
+  // Android AppBar renders props.trailing directly as a Pressable SVG ring.
   const contextRingTrailing =
-    contextRingButton && Platform.OS === "ios" ? (
-      <Toolbar.Custom>{contextRingButton}</Toolbar.Custom>
-    ) : (
-      contextRingButton
-    );
+    showActivity && Platform.OS === "ios" ? (
+      <Toolbar.Button
+        icon={contextRingNative.icon}
+        accessibilityLabel={contextRingNative.accessibilityLabel}
+        onPress={openActivity}
+      />
+    ) : showActivity ? (
+      <RubatoContextRingButton
+        environmentId={environmentId}
+        threadId={threadId}
+        cold={cacheCold}
+        accessibilityLabel={ringLabel}
+        onPress={openActivity}
+      />
+    ) : undefined;
   // Git remains one tap into the tools menu, without a second always-visible Git button.
   const tools = terminalMenu && gitMenu && showActivity
     ? { ...terminalMenu, items: [...terminalMenu.items, { id: "rubato-git", title: gitMenu.title, items: gitMenu.items }] }

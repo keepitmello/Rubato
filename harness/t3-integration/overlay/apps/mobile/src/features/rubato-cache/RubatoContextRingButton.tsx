@@ -7,29 +7,42 @@ import {
 } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { useMemo } from "react";
 import { Pressable, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useEnvironmentThread } from "../../state/threads";
 import { rubatoCacheIsCold, type RubatoCacheSnapshot } from "./coldCacheGuard";
+import {
+  getContextRingImageSource,
+  normalizeRingDisplayPercent,
+  type ContextRingImageSource,
+} from "./contextRingImage";
 
 const RADIUS = 9.25;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const COLD_RING_COLOR = "#ef4444";
 const COLD_TRACK_COLOR = "rgba(239, 68, 68, 0.35)";
 
-export function RubatoContextRingButton(props: {
-  readonly environmentId: string;
-  readonly threadId: string;
+export interface ContextRingNativeIcon {
+  readonly type: "image";
+  readonly source: ContextRingImageSource;
+  readonly tinted: false;
+}
+
+function useContextRingAppearance(input: {
+  readonly environmentId: string | null | undefined;
+  readonly threadId: string | null | undefined;
   readonly cold?: boolean;
   readonly cache?: RubatoCacheSnapshot | null;
   readonly accessibilityLabel: string;
-  readonly disabled?: boolean;
-  readonly onPress: () => void;
 }) {
   const projection = Option.getOrNull(
-    useEnvironmentThread(props.environmentId as EnvironmentId, props.threadId as ThreadId).data,
+    useEnvironmentThread(
+      (input.environmentId || null) as EnvironmentId | null,
+      (input.threadId || null) as ThreadId | null,
+    ).data,
   );
   const provider = projection?.providerThreads.find(
     ({ id }) => id === projection.thread.activeProviderThreadId,
@@ -46,24 +59,62 @@ export function RubatoContextRingButton(props: {
       : 0);
   const clampedPercent = Math.max(0, Math.min(100, Number.isFinite(rawPercent) ? rawPercent : 0));
   // Keep a small visible arc once tokens are non-zero so low-usage sessions do not look empty.
-  const displayPercent =
-    clampedPercent > 0 ? Math.max(3, clampedPercent) : 0;
-  const dashOffset = CIRCUMFERENCE * (1 - displayPercent / 100);
+  const displayPercent = normalizeRingDisplayPercent(clampedPercent);
 
-  const cold = props.cold ?? rubatoCacheIsCold(props.cache, Date.now());
+  const cold = input.cold ?? rubatoCacheIsCold(input.cache, Date.now());
   const theme = useUniwindTheme();
   const ringColor = cold ? COLD_RING_COLOR : theme["--color-foreground"];
   const trackColor = cold ? COLD_TRACK_COLOR : theme["--color-border"];
+  const accessibilityLabel =
+    clampedPercent > 0
+      ? `${input.accessibilityLabel}, ${Math.round(clampedPercent)}%`
+      : input.accessibilityLabel;
+
+  return { displayPercent, ringColor, trackColor, accessibilityLabel };
+}
+
+/**
+ * Returns a native Toolbar.Button image icon + label for iOS so the header context ring
+ * uses a real UIBarButtonItem(primaryAction:) instead of a Toolbar.Custom Pressable.
+ */
+export function useRubatoContextRingIcon(input: {
+  readonly environmentId: string | null | undefined;
+  readonly threadId: string | null | undefined;
+  readonly cold?: boolean;
+  readonly cache?: RubatoCacheSnapshot | null;
+  readonly accessibilityLabel: string;
+}): { readonly icon: ContextRingNativeIcon; readonly accessibilityLabel: string } {
+  const { displayPercent, ringColor, trackColor, accessibilityLabel } =
+    useContextRingAppearance(input);
+  const icon = useMemo<ContextRingNativeIcon>(
+    () => ({
+      type: "image",
+      source: getContextRingImageSource(displayPercent, ringColor, trackColor),
+      tinted: false,
+    }),
+    [displayPercent, ringColor, trackColor],
+  );
+  return { icon, accessibilityLabel };
+}
+
+export function RubatoContextRingButton(props: {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly cold?: boolean;
+  readonly cache?: RubatoCacheSnapshot | null;
+  readonly accessibilityLabel: string;
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+}) {
+  const { displayPercent, ringColor, trackColor, accessibilityLabel } =
+    useContextRingAppearance(props);
+  const dashOffset = CIRCUMFERENCE * (1 - displayPercent / 100);
 
   const button = (
     <View className="size-9 items-center justify-center">
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={
-          clampedPercent > 0
-            ? `${props.accessibilityLabel}, ${Math.round(clampedPercent)}%`
-            : props.accessibilityLabel
-        }
+        accessibilityLabel={accessibilityLabel}
         disabled={props.disabled}
         onPress={props.onPress}
         className="size-9 items-center justify-center active:opacity-60"
