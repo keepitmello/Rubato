@@ -11,7 +11,11 @@ import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 
 import { rubatoCompanion, type SegnoInnerItem, type SegnoSpanSummary } from "../../state/rubatoCompanion";
 import { ToolActivityIconView } from "./TimelineToolActivityIcon";
-import { resolveRubatoToolName, rubatoToolIconName } from "./rubatoToolPresentation";
+import {
+  formatCompanionToolDisplay,
+  formatToolDuration,
+  rubatoToolIconName,
+} from "./rubatoToolPresentation";
 import {
   NO_SEGNO_LIVE,
   OTHER_WAKE,
@@ -51,10 +55,9 @@ function Clamped({ text }: { text: string }) {
 function ToolRow({ item }: { item: Extract<SegnoInnerItem, { kind: "tool" }> }) {
   const [open, setOpen] = useState(false);
   const state = item.done === undefined ? "running" : item.isError ? "failed" : "done";
-  const displayName =
-    resolveRubatoToolName(item.name)?.name ??
-    item.name.replace(/^(?:Run(?:ning)?\s+)?(?:mcp_rubato[-_](?:tools|companion|session)_|rubato-tools\.)/i, "").replace(/\?$/, "");
+  const display = formatCompanionToolDisplay(item.name, item.summary);
   const iconName = rubatoToolIconName(item.name) ?? "wrench";
+  const duration = item.done !== undefined ? formatToolDuration(item.done - item.at) : undefined;
   return (
     <div data-rubato-segno-tool="" data-state={state}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -63,12 +66,34 @@ function ToolRow({ item }: { item: Extract<SegnoInnerItem, { kind: "tool" }> }) 
             icon={undefined}
             fallbackName={iconName}
             className="block size-3.5 shrink-0 stroke-2"
-            muted
+            muted={state !== "running"}
           />
         </span>
-        <span data-rubato-segno-tool-name="">{displayName}</span>
-        {item.summary ? <span data-rubato-segno-tool-summary="">{item.summary}</span> : null}
-        <span data-rubato-segno-tool-state="" aria-label={state} />
+        <span data-rubato-segno-tool-label="">
+          {display.verb ? <span data-rubato-segno-tool-verb="">{display.verb}</span> : null}
+          <span data-rubato-segno-tool-primary="">{display.primary}</span>
+          {display.secondary ? <span data-rubato-segno-tool-path="">{display.secondary}</span> : null}
+        </span>
+        <span data-rubato-segno-tool-trailing="">
+          {duration ? <span data-rubato-segno-tool-duration="">{duration}</span> : null}
+          {state === "running" ? (
+            <span data-rubato-segno-tool-live-dot="" aria-label={state} />
+          ) : state === "failed" ? (
+            <span data-rubato-segno-tool-state="" aria-label={state} />
+          ) : null}
+          <svg
+            data-rubato-segno-tool-chevron=""
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m9 18 6-6-6-6" />
+          </svg>
+        </span>
       </button>
       {open ? (
         <div data-rubato-segno-tool-detail="">

@@ -1,5 +1,6 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { formatReadToolLabel } from "@t3tools/shared/toolActivityCopy";
+import { DateTime } from "effect";
 import type { MessageResolver } from "../../i18n/messages";
 import type { TimelineWorkEntry } from "./timelineRowContext";
 import type { WorkEntryIconName } from "./TimelineToolActivityIcon";
@@ -130,7 +131,7 @@ export function rubatoToolIconName(toolName: string | null | undefined): WorkEnt
     case "browser_agent":
       return "browser";
     case "computer_use":
-      return "terminal";
+      return "computer";
     case "deep_research":
     case "webfetch":
     case "web_search":
@@ -157,6 +158,26 @@ export function rubatoWorkEntryIconName(
   return rubatoToolIconName(workEntry.toolTitle) ?? rubatoToolIconName(workEntry.label);
 }
 
+/**
+ * When a collapsed work group consists of Rubato dynamic tools that share one icon,
+ * return that icon instead of letting the group toggle fall back to a generic wrench.
+ */
+export function rubatoWorkGroupIconName(
+  entries: ReadonlyArray<Pick<TimelineWorkEntry, "structuredPayload" | "toolTitle" | "label">>,
+): WorkEntryIconName | undefined {
+  let shared: WorkEntryIconName | undefined;
+  for (const entry of entries) {
+    const icon = rubatoWorkEntryIconName(entry);
+    if (icon === undefined) return undefined;
+    if (shared === undefined) {
+      shared = icon;
+    } else if (shared !== icon) {
+      return undefined;
+    }
+  }
+  return shared;
+}
+
 function patchPathsFromInput(input: Record<string, unknown> | undefined): Array<string> {
   const raw = typeof input?.input === "string" ? input.input : undefined;
   if (!raw) return [];
@@ -172,14 +193,27 @@ function patchPathsFromInput(input: Record<string, unknown> | undefined): Array<
   return paths;
 }
 
+const LEGACY_MEMORY_SEARCH_KO = /^(.+?)에\s*대한\s*(?:Search\s+memory|Memory\s+search)$/iu;
+const LEGACY_MEMORY_SEARCH_EN = /^(?:Search\s+memory|Memory\s+search)\s+for\s+(.+)$/iu;
+const GENERIC_ENGLISH_SUMMARIES = new Set([
+  "search memory",
+  "memory search",
+  "tool search",
+  "search tools",
+  "find tools",
+]);
+
 function isGenericTitle(title: string | null | undefined, toolName: string): boolean {
   if (typeof title !== "string") return true;
   const trimmed = title.trim();
   if (trimmed.length === 0) return true;
-  if (trimmed.toLowerCase() === toolName.toLowerCase()) return true;
+  const lower = trimmed.toLowerCase();
+  if (lower === toolName.toLowerCase()) return true;
   if (RUBATO_MCP_PREFIX.test(trimmed)) return true;
-  if (trimmed.toLowerCase() === `rubato-tools.${toolName}`.toLowerCase()) return true;
-  if (trimmed.toLowerCase() === toolName.replace(/[_-]+/gu, " ").toLowerCase()) return true;
+  if (lower === `rubato-tools.${toolName}`.toLowerCase()) return true;
+  if (lower === toolName.replace(/[_-]+/gu, " ").toLowerCase()) return true;
+  if (GENERIC_ENGLISH_SUMMARIES.has(lower)) return true;
+  if (LEGACY_MEMORY_SEARCH_KO.test(trimmed) || LEGACY_MEMORY_SEARCH_EN.test(trimmed)) return true;
   return false;
 }
 
@@ -334,4 +368,185 @@ export function formatRubatoDynamicToolLabel(
     firstLine(input?.toolSummary);
   if (fallback) return fallback;
   return resolved.fromMcp ? name.replace(/[_-]+/gu, " ") : undefined;
+}
+
+/** Formats elapsed milliseconds into a quiet, compact duration label (`240ms`, `1.4s`, `1m 12s`). */
+export function formatToolDuration(ms: number | undefined): string | undefined {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 10) return undefined;
+  if (ms < 1_000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1_000).toFixed(1)}s`;
+  const totalSeconds = Math.round(ms / 1_000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
+
+function toEpochMillis(value: unknown): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  if (DateTime.isDateTime(value)) {
+    return DateTime.toEpochMillis(value);
+  }
+  return undefined;
+}
+
+export function workEntryDurationLabel(
+  workEntry: Pick<TimelineWorkEntry, "projectedItem" | "toolLifecycleStatus" | "itemType">,
+): string | undefined {
+  if (workEntry.itemType === "reasoning") return undefined;
+  if (workEntry.toolLifecycleStatus === "inProgress") return undefined;
+  const item = workEntry.projectedItem?.item;
+  if (
+    !item ||
+    item.status === "running" ||
+    item.status === "pending" ||
+    item.status === "waiting"
+  ) {
+    return undefined;
+  }
+  const startMs = toEpochMillis(item.startedAt);
+  const endMs = toEpochMillis(item.completedAt);
+  if (startMs === undefined || endMs === undefined) return undefined;
+  return formatToolDuration(endMs - startMs);
+}
+
+export interface ToolLabelHierarchy {
+  readonly verb?: string;
+  readonly primary: string;
+  readonly secondary?: string;
+}
+
+function splitPathPrimarySecondary(rawPath: string): { primary: string; secondary: string } | undefined {
+  const trimmed = rawPath.trim();
+  if (trimmed.length === 0) return undefined;
+  const normalized = trimmed.replaceAll("\\", "/");
+  const slash = normalized.lastIndexOf("/");
+  if (slash <= 0 || slash === normalized.length - 1) return undefined;
+  const primary = normalized.slice(slash + 1);
+  const secondary = normalized.slice(0, slash);
+  if (primary.length === 0 || secondary.length === 0) return undefined;
+  return { primary, secondary };
+}
+
+const FILE_VERB_PREFIX = /^(읽기|Read|Edited|Created|Deleted|편집|수정|생성|삭제)\s+(.+)$/u;
+const MIDDLE_DOT_VERB = /^([^·]{1,24})\s+·\s+(.+)$/u;
+
+/**
+ * Splits a tool row label into a quiet action verb, crisp primary target (filename or query),
+ * and optional dimmed directory path so rows scan cleanly at a glance.
+ */
+export function splitToolLabelHierarchy(label: string): ToolLabelHierarchy {
+  const trimmed = label.trim();
+  if (trimmed.length === 0) return { primary: label };
+
+  const legacyKo = LEGACY_MEMORY_SEARCH_KO.exec(trimmed);
+  if (legacyKo?.[1]) {
+    return { verb: "기억 검색", primary: legacyKo[1].trim() };
+  }
+  const legacyEn = LEGACY_MEMORY_SEARCH_EN.exec(trimmed);
+  if (legacyEn?.[1]) {
+    return { verb: "기억 검색", primary: legacyEn[1].trim() };
+  }
+
+  const fileMatch = FILE_VERB_PREFIX.exec(trimmed);
+  if (fileMatch?.[1] && fileMatch[2]) {
+    const verb = fileMatch[1];
+    const rest = fileMatch[2].trim();
+    const split = splitPathPrimarySecondary(rest);
+    if (split) {
+      return { verb, primary: split.primary, secondary: split.secondary };
+    }
+    return { verb, primary: rest };
+  }
+
+  const dotMatch = MIDDLE_DOT_VERB.exec(trimmed);
+  if (dotMatch?.[1] && dotMatch[2]) {
+    const verb = dotMatch[1].trim();
+    const rest = dotMatch[2].trim();
+    const split = splitPathPrimarySecondary(rest);
+    if (split) {
+      return { verb, primary: split.primary, secondary: split.secondary };
+    }
+    return { verb, primary: rest };
+  }
+
+  return { primary: trimmed };
+}
+
+const COMPANION_TOOL_VERBS: Readonly<Record<string, string>> = {
+  read: "읽기",
+  apply_patch: "편집",
+  edit: "편집",
+  write: "작성",
+  bash: "터미널",
+  powershell: "터미널",
+  bash_output: "터미널 출력",
+  bash_input: "터미널 입력",
+  bash_resize: "터미널 크기",
+  kill_bash: "터미널 종료",
+  memory_search: "기억 검색",
+  tool_search: "도구 찾기",
+  grep: "검색",
+  glob: "파일 찾기",
+  find: "파일 찾기",
+  rg: "검색",
+  ls: "목록",
+  monitor: "감시",
+  todo: "할 일",
+  browser_agent: "브라우저",
+  computer_use: "컴퓨터 제어",
+  deep_research: "딥 리서치",
+  webfetch: "웹 읽기",
+  web_search: "웹 검색",
+  session_search: "대화 검색",
+  session_list: "대화 목록",
+  session_read: "대화 읽기",
+  session_send: "대화 메시지",
+  session_create: "새 대화",
+  session_wait: "응답 대기",
+  session_fork: "대화 분기",
+  image_create: "이미지 생성",
+  image_edit: "이미지 편집",
+  Agent: "에이전트",
+  AgentSend: "에이전트 지시",
+  AgentCancel: "에이전트 중단",
+  AgentPause: "에이전트 일시정지",
+  AgentPeek: "에이전트 확인",
+};
+
+/** Formats a companion inner tool row into the same two-tone hierarchy as normal threads. */
+export function formatCompanionToolDisplay(
+  toolName: string,
+  summary: string | undefined,
+): ToolLabelHierarchy {
+  const resolved = resolveRubatoToolName(toolName);
+  const canonical =
+    resolved?.name ??
+    toolName
+      .replace(/^(?:Run(?:ning)?\s+)?(?:mcp_rubato[-_](?:tools|companion|session)_|rubato-tools\.)/i, "")
+      .replace(/\?$/, "");
+  const trimmedSummary = summary?.trim() ?? "";
+
+  if (canonical === "eval") {
+    return trimmedSummary.length > 0
+      ? splitToolLabelHierarchy(trimmedSummary)
+      : { primary: "코드 실행" };
+  }
+
+  const verb = COMPANION_TOOL_VERBS[canonical];
+  if (trimmedSummary.length > 0) {
+    if (canonical === "read" || canonical === "edit" || canonical === "write" || canonical === "apply_patch") {
+      const split = splitPathPrimarySecondary(trimmedSummary);
+      if (split) {
+        return { verb: verb ?? canonical, primary: split.primary, secondary: split.secondary };
+      }
+    }
+    return { verb: verb ?? canonical, primary: trimmedSummary };
+  }
+
+  return { primary: verb ?? canonical };
 }
