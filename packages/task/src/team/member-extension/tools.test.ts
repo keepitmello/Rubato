@@ -8,7 +8,7 @@ import { listUnreadMessages } from "@rubato/team-core/team-mailbox"
 
 import type { PersistedTaskEvent } from "../../store"
 import { MemberExtensionConfigError, parseMemberExtensionEnv } from "./index"
-import { createMemberTaskSendTool, runMemberTaskSend } from "./tools"
+import { MemberTaskSendParams, createMemberTaskSendTool, runMemberTaskSend } from "./tools"
 
 const TEAM_RUN_ID = "66666666-6666-4666-8666-666666666666"
 const roots: string[] = []
@@ -45,6 +45,10 @@ describe("member extension tools", () => {
       members: ["alice", "bob"],
     })
     expect(tool.name).toBe("team_send")
+    expect(MemberTaskSendParams.required).toContain("delivery")
+    const deliveryProp = MemberTaskSendParams.properties.delivery as { anyOf?: Array<{ const?: string }>; default?: unknown }
+    expect(deliveryProp.default).toBeUndefined()
+    expect(deliveryProp.anyOf?.map((v) => v.const)).toEqual(["queue", "steer"])
   })
 
   test("#given member and lead recipients #when team_send runs #then each durable inbox receives its unchanged message", async () => {
@@ -66,14 +70,16 @@ describe("member extension tools", () => {
     }
 
     // when
-    const memberResult = await runMemberTaskSend(deps, { to: "bob", message: "member note" })
-    const leadResult = await runMemberTaskSend(deps, { to: "lead", message: "lead note" })
+    const memberResult = await runMemberTaskSend(deps, { to: "bob", message: "member note", delivery: "queue" })
+    const leadResult = await runMemberTaskSend(deps, { to: "lead", message: "lead note", delivery: "steer" })
 
     // then
     expect(memberResult.details).toEqual({ kind: "team_message", message_id: "99999999-9999-4999-8999-999999999999", to: "bob" })
     expect(leadResult.details).toEqual({ kind: "team_message", message_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", to: "lead" })
-    expect((await listUnreadMessages(TEAM_RUN_ID, "bob", harness.config)).map((entry) => entry.body)).toEqual(["member note"])
-    expect((await listUnreadMessages(TEAM_RUN_ID, "lead", harness.config)).map((entry) => entry.body)).toEqual(["lead note"])
+    const bobUnread = await listUnreadMessages(TEAM_RUN_ID, "bob", harness.config)
+    const leadUnread = await listUnreadMessages(TEAM_RUN_ID, "lead", harness.config)
+    expect(bobUnread.map((entry) => ({ body: entry.body, delivery: entry.delivery }))).toEqual([{ body: "member note", delivery: "queue" }])
+    expect(leadUnread.map((entry) => ({ body: entry.body, delivery: entry.delivery }))).toEqual([{ body: "lead note", delivery: "steer" }])
     expect(harness.events.map((event) => event.type)).toEqual(["team_message_sent", "team_message_sent"])
   })
 
@@ -89,7 +95,7 @@ describe("member extension tools", () => {
     }
 
     // when / then
-    await expect(runMemberTaskSend(deps, { to: "nobody", message: "nope" })).rejects.toThrow("Unknown team recipient")
+    await expect(runMemberTaskSend(deps, { to: "nobody", message: "nope", delivery: "queue" })).rejects.toThrow("Unknown team recipient")
   })
 
   test("#given an unknown recipient #when team_send runs #then the error lists the valid recipients", async () => {
@@ -106,7 +112,7 @@ describe("member extension tools", () => {
     // when
     let caught: unknown
     try {
-      await runMemberTaskSend(deps, { to: "ghost", message: "hello" })
+      await runMemberTaskSend(deps, { to: "ghost", message: "hello", delivery: "queue" })
     } catch (error) {
       caught = error
     }

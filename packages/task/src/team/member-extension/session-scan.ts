@@ -40,5 +40,10 @@ function containsEnvelopeMarker(value: unknown, messageId: string): boolean {
   if (value === undefined || value === null) return false
   const text = typeof value === "string" ? value : JSON.stringify(value)
   if (!text.includes("<peer_message")) return false
-  return text.includes(`messageId="${messageId}"`) || text.includes(`"messageId":"${messageId}"`)
+  if (text.includes(`messageId="${messageId}"`) || text.includes(`"messageId":"${messageId}"`)) return true
+  if (typeof value === "object" && "details" in value) {
+    const details = (value as { details?: { messageIds?: unknown } }).details
+    if (Array.isArray(details?.messageIds) && details.messageIds.includes(messageId)) return true
+  }
+  return false
 }

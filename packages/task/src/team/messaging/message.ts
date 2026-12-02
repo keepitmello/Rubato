@@ -20,7 +20,7 @@ export type BuildTeamMessageOptions = {
  * (a member name, the "lead" sentinel, or "*"); `correlationId`/`references`/`color` are left unset.
  */
 export function buildTeamMessage(
-  input: Pick<SendTeamMessageInput, "from" | "to" | "body" | "summary">,
+  input: Pick<SendTeamMessageInput, "from" | "to" | "body" | "delivery" | "summary">,
   options: BuildTeamMessageOptions = {},
 ): Message {
   const timestamp = (options.now ?? Date.now)()
@@ -34,5 +34,9 @@ export function buildTeamMessage(
     body: input.body,
     timestamp,
   }
-  return input.summary === undefined ? base : { ...base, summary: input.summary }
+  return {
+    ...base,
+    ...(input.delivery !== undefined ? { delivery: input.delivery } : {}),
+    ...(input.summary !== undefined ? { summary: input.summary } : {}),
+  }
 }

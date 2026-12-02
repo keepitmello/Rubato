@@ -267,6 +267,160 @@ describe("member extension lifecycle", () => {
       restoreMemberEnv(previous)
     }
   })
+
+  test("#given queued and steered inbound team mail #when polled #then queue injects as followUp and steer injects as steer", async () => {
+    const root = mkdtempSync(join(tmpdir(), "senpi-member-delivery-"))
+    roots.push(root)
+    const stateDir = join(root, "state")
+    const sessionDir = join(root, "sessions")
+    const config = TeamModeConfigSchema.parse({ base_dir: join(stateDir, "teams") })
+    mkdirSync(sessionDir, { recursive: true })
+    const { runtimeDir } = resolveTeamRuntimeDirs({ project_dir: root, task: { state_dir: stateDir } }, TEAM_RUN_ID)
+    mkdirSync(runtimeDir, { recursive: true })
+    await writeMemberTaskMap(runtimeDir, { alice: "st_00000001" })
+
+    const qId = "11111111-1111-4111-8111-111111111111"
+    const sId = "22222222-2222-4222-8222-222222222222"
+    await sendMessage({
+      version: 1,
+      messageId: qId,
+      from: "bob",
+      to: "alice",
+      kind: "message",
+      body: "routine checkpoint",
+      delivery: "queue",
+      timestamp: 1,
+    }, TEAM_RUN_ID, config, { isLead: false, activeMembers: ["alice", "bob"] })
+    await sendMessage({
+      version: 1,
+      messageId: sId,
+      from: "bob",
+      to: "alice",
+      kind: "message",
+      body: "stop: wrong schema",
+      delivery: "steer",
+      timestamp: 2,
+    }, TEAM_RUN_ID, config, { isLead: false, activeMembers: ["alice", "bob"] })
+
+    const handlers = new Map<string, Array<() => unknown | Promise<unknown>>>()
+    const injected: Array<{ message: Record<string, unknown>; options: Record<string, unknown> | undefined }> = []
+    const api = {
+      on(event: string, handler: () => unknown | Promise<unknown>) {
+        const registered = handlers.get(event) ?? []
+        registered.push(handler)
+        handlers.set(event, registered)
+      },
+      registerTool() {},
+      sendMessage(message: Record<string, unknown>, options?: Record<string, unknown>) {
+        injected.push({ message, options })
+      },
+      sendUserMessage() {},
+    } as unknown as ExtensionAPI
+    const previous = captureMemberEnv()
+    Object.assign(process.env, {
+      SENPI_TASK_MEMBER: `${TEAM_RUN_ID}::alice`,
+      RUBATO_TASK_MEMBER_TASK_ID: "st_00000001",
+      RUBATO_TASK_TEAM_CONFIG: JSON.stringify({ ...config, stateDir, members: ["alice", "bob"] }),
+      SENPI_CODING_AGENT_SESSION_DIR: sessionDir,
+    })
+
+    try {
+      await registerMemberExtension(api)
+      await dispatch(handlers, "session_start")
+      const byId = new Map(injected.map((entry) => [(entry.message.details as { messageId: string }).messageId, entry.options]))
+      expect(byId.get(qId)).toEqual({ triggerTurn: true, deliverAs: "followUp" })
+      expect(byId.get(sId)).toEqual({ triggerTurn: true, deliverAs: "steer" })
+    } finally {
+      await dispatch(handlers, "session_shutdown")
+      restoreMemberEnv(previous)
+    }
+  })
+
+  test("#given multiple queued messages arriving mid-turn #when agent_settled fires #then all queued mail batches into one turn and commits cleanly", async () => {
+    const root = mkdtempSync(join(tmpdir(), "senpi-member-batch-"))
+    roots.push(root)
+    const stateDir = join(root, "state")
+    const sessionDir = join(root, "sessions")
+    const config = TeamModeConfigSchema.parse({ base_dir: join(stateDir, "teams") })
+    mkdirSync(sessionDir, { recursive: true })
+    const { runtimeDir } = resolveTeamRuntimeDirs({ project_dir: root, task: { state_dir: stateDir } }, TEAM_RUN_ID)
+    mkdirSync(runtimeDir, { recursive: true })
+    await writeMemberTaskMap(runtimeDir, { alice: "st_00000001" })
+
+    const handlers = new Map<string, Array<() => unknown | Promise<unknown>>>()
+    const injected: Array<{ message: Record<string, unknown>; options: Record<string, unknown> | undefined }> = []
+    const api = {
+      on(event: string, handler: () => unknown | Promise<unknown>) {
+        const registered = handlers.get(event) ?? []
+        registered.push(handler)
+        handlers.set(event, registered)
+      },
+      registerTool() {},
+      sendMessage(message: Record<string, unknown>, options?: Record<string, unknown>) {
+        injected.push({ message, options })
+        // Persist into session jsonl to verify batch ack commits all messageIds
+        const entry = { type: "custom_message", ...message }
+        writeFileSync(join(sessionDir, "session.jsonl"), `${JSON.stringify(entry)}\n`, { flag: "a" })
+      },
+      sendUserMessage() {},
+    } as unknown as ExtensionAPI
+    const previous = captureMemberEnv()
+    Object.assign(process.env, {
+      SENPI_TASK_MEMBER: `${TEAM_RUN_ID}::alice`,
+      RUBATO_TASK_MEMBER_TASK_ID: "st_00000001",
+      RUBATO_TASK_TEAM_CONFIG: JSON.stringify({ ...config, stateDir, members: ["alice", "bob", "carol"] }),
+      SENPI_CODING_AGENT_SESSION_DIR: sessionDir,
+    })
+
+    const q1 = "33333333-3333-4333-8333-333333333331"
+    const q2 = "33333333-3333-4333-8333-333333333332"
+    const q3 = "33333333-3333-4333-8333-333333333333"
+    const s1 = "44444444-4444-4444-8444-444444444441"
+
+    try {
+      await registerMemberExtension(api)
+      await dispatch(handlers, "session_start")
+      await dispatch(handlers, "agent_start")
+
+      // Three queued messages arrive while busy -> must NOT interrupt mid-turn
+      for (const [id, from, body, ts] of [
+        [q1, "bob", "first queued note", 1],
+        [q2, "carol", "second queued note", 2],
+        [q3, "bob", "third queued note", 3],
+      ] as const) {
+        await sendMessage({
+          version: 1, messageId: id, from, to: "alice", kind: "message", body, delivery: "queue", timestamp: ts,
+        }, TEAM_RUN_ID, config, { isLead: false, activeMembers: ["alice", "bob", "carol"] })
+      }
+      // Wait for at least one poll tick while busy
+      await Bun.sleep(600)
+      expect(injected).toEqual([])
+
+      // A steer message arrives while still busy -> interrupts immediately
+      await sendMessage({
+        version: 1, messageId: s1, from: "lead", to: "alice", kind: "message", body: "urgent redirect", delivery: "steer", timestamp: 4,
+      }, TEAM_RUN_ID, config, { isLead: true, activeMembers: ["alice", "bob", "carol"] })
+      const steerDeadline = Date.now() + 3_000
+      while (injected.length === 0 && Date.now() < steerDeadline) await Bun.sleep(50)
+      expect(injected).toHaveLength(1)
+      expect(injected[0]?.options).toEqual({ triggerTurn: true, deliverAs: "steer" })
+
+      // Turn settles -> all 3 queued messages batch into ONE single followUp injection
+      await dispatch(handlers, "agent_settled")
+      const batchDeadline = Date.now() + 3_000
+      while (injected.length < 2 && Date.now() < batchDeadline) await Bun.sleep(50)
+      expect(injected).toHaveLength(2)
+      expect(injected[1]?.options).toEqual({ triggerTurn: true, deliverAs: "followUp" })
+      const content = String(injected[1]?.message.content)
+      expect(content).toContain("first queued note")
+      expect(content).toContain("second queued note")
+      expect(content).toContain("third queued note")
+      expect(injected[1]?.message.details).toEqual({ messageId: q1, messageIds: [q1, q2, q3] })
+    } finally {
+      await dispatch(handlers, "session_shutdown")
+      restoreMemberEnv(previous)
+    }
+  })
 })
 
 const MEMBER_ENV_NAMES = [

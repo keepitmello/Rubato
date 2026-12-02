@@ -70,12 +70,13 @@ refuted approach. An approved larger model can be an initial owner.
 
 ## Verify and communicate
 
-Run checks appropriate to changed behavior at meaningful checkpoints. An approved
-verifier adds a separate judgment on top of your local checks. It usually starts
-with you and sets its own checks first; send it each checkpoint as it lands
-(revision, what changed, how to reproduce) rather than one package at the end, and
-take its defects and rechecks directly. Only a separate session's check counts as
-independent.
+Run local checks appropriate to the changed behavior before handoff. When a standing
+verifier is assigned on the roster, send substantive checkpoints (revision, what
+changed, how to reproduce) rather than every micro-edit, and address material defects
+directly. If a verifier's demands drift outside the approved intent or fail to converge
+within 2–3 rounds, stop looping and escalate the scope boundary to the lead. Without a
+standing verifier, your reproducible local evidence is the delivery proof (never label
+it independent).
 
 Send new findings and ready checkpoints to peers whose work or judgment needs them,
 not a separate message for each edit or check started. Keep ordinary progress on
