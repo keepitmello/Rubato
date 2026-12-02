@@ -52,6 +52,38 @@ export const localAgyEdits = {
       'replace',
     ],
   ],
+  'apps/web/src/components/chat/TimelineToolActivityIcon.tsx': [
+    [
+      '  CircleAlertIcon,\n  EyeIcon,\n',
+      '  CircleAlertIcon,\n  ClockIcon,\n  EyeIcon,\n',
+      'replace',
+    ],
+    [
+      '  HammerIcon,\n  WrenchIcon,\n',
+      '  HammerIcon,\n  ImageIcon,\n  WrenchIcon,\n',
+      'replace',
+    ],
+    [
+      '  | "circle-alert"\n  | "computer"\n',
+      '  | "circle-alert"\n  | "clock"\n  | "computer"\n',
+      'replace',
+    ],
+    [
+      '  | "hammer"\n  | "message-circle"\n',
+      '  | "hammer"\n  | "image"\n  | "message-circle"\n',
+      'replace',
+    ],
+    [
+      '    case "circle-alert":\n      return <CircleAlertIcon className={className} aria-hidden />;\n',
+      '    case "circle-alert":\n      return <CircleAlertIcon className={className} aria-hidden />;\n    case "clock":\n      return <ClockIcon className={className} aria-hidden />;\n',
+      'replace',
+    ],
+    [
+      '    case "hammer":\n      return <HammerIcon className={className} aria-hidden />;\n',
+      '    case "hammer":\n      return <HammerIcon className={className} aria-hidden />;\n    case "image":\n      return <ImageIcon className={className} aria-hidden />;\n',
+      'replace',
+    ],
+  ],
   'apps/web/src/components/chat/TimelineWorkEntryRow.logic.ts': [
     [
       'import { type WorkEntryIconName } from "./TimelineToolActivityIcon";\n',
@@ -84,7 +116,7 @@ export const localAgyEdits = {
   'apps/web/src/components/chat/MessagesTimeline.logic.ts': [
     [
       'import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";\n',
-      'import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";\nimport { rubatoWorkGroupIconName } from "./rubatoToolPresentation";\nimport type { WorkEntryIconName } from "./TimelineToolActivityIcon";\n',
+      'import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";\nimport { rubatoWorkGroupIconName } from "./rubatoToolPresentation";\nimport { workEntryIconName } from "./TimelineWorkEntryRow.logic";\nimport type { WorkEntryIconName } from "./TimelineToolActivityIcon";\n',
       'replace',
     ],
     [
@@ -94,7 +126,7 @@ export const localAgyEdits = {
     ],
     [
       '          const groupToolSurface =\n',
-      '          const groupRubatoIcon =\n            summaryKind === "other" ? rubatoWorkGroupIconName(visibleGroupedEntries) : undefined;\n          const groupToolSurface =\n',
+      '          const groupRubatoIcon =\n            summaryKind === "other" || summaryKind === "mixed"\n              ? rubatoWorkGroupIconName(visibleGroupedEntries, workEntryIconName)\n              : undefined;\n          const groupToolSurface =\n',
       'replace',
     ],
     [
