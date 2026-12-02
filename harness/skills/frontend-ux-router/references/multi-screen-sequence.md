@@ -60,7 +60,7 @@ the builder's own missing quality control.
 
 ## Origin of this guidance
 
-The earlier version compared Onjeon's frequent real-screen feedback with Toyrocket's long
+The earlier version compared one project's frequent real-screen feedback with another's long
 intervals of unseen work. Its useful lessons remain: preserve explicit constraints in
 execution, observe real artifacts and keep the user involved in consequential experience
 choices. That incident does not establish a universal first-render stop, fixed image
