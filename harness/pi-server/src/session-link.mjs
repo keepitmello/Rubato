@@ -41,6 +41,7 @@ export const COLD_SEND_TOKENS = 100_000;
 export const ORDINARY_SESSION_LINK_METHODS = Object.freeze(['list', 'read', 'search', 'wait', 'send', 'create', 'fork', 'cacheWarming']);
 const METHODS = [...ORDINARY_SESSION_LINK_METHODS, 'stop', 'rename', 'remove', 'channel', 'telegramSend', 'companionSettings'];
 const VIEWS = new Set(['messages', 'notes', 'board']);
+const LIVE_MAX_AGE_MS = 20 * 60_000;
 // A transcript is append-only (a branch appends too), so its newest lines are the
 // live branch. Bounded tails keep one screenshot-heavy session from costing a full read.
 // The last size is the ceiling: an entry larger than it is never parsed from a tail.
@@ -72,7 +73,7 @@ const timeOf = (entry) => typeof entry.message?.timestamp === 'number' ? entry.m
   : Number.isFinite(Date.parse(entry.timestamp)) ? Date.parse(entry.timestamp) : null;
 const isAssistant = (entry) => entry?.type === 'message' && entry.message?.role === 'assistant';
 /** A turn has ended at an assistant message that does not hand over to tools. */
-const isFinal = (entry) => isAssistant(entry) && entry.message.stopReason !== 'toolUse';
+const isFinal = (entry) => isAssistant(entry) && !entry._live && entry.message.stopReason !== 'toolUse';
 const isSessionMessage = (entry) => entry?.type === 'custom_message' && entry.customType === SESSION_MESSAGE;
 
 /** Newest `bytes` of a JSONL file, whole lines only. Read-only: never a SessionManager. */
@@ -259,7 +260,51 @@ function collapseEmptyToolSteps(summaries) {
   return out;
 }
 
-async function recentMessages(file, id, { count, chars, tools }) {
+async function readLiveEntries(file, nowMs = Date.now()) {
+  let raw;
+  try { raw = await readFile(`${file}.live.json`, 'utf8'); } catch { return null; }
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!Array.isArray(parsed?.entries) || !parsed.entries.length) return null;
+  const updatedAt = Number(parsed.updatedAt);
+  if (Number.isFinite(updatedAt) && nowMs - updatedAt >= LIVE_MAX_AGE_MS) return null;
+  return { entries: parsed.entries, updatedAt: Number.isFinite(updatedAt) ? updatedAt : null };
+}
+
+function mergeLiveEntries(branch, live) {
+  if (!live?.entries?.length) return { entries: branch, liveCount: 0, liveUpdatedAt: null };
+  const committedAssistantTs = new Set();
+  const committedToolIds = new Set();
+  for (const entry of branch) {
+    if (entry?.type !== 'message') continue;
+    const msg = entry.message;
+    if (msg?.role === 'assistant') {
+      if (Number.isFinite(msg.timestamp)) committedAssistantTs.add(msg.timestamp);
+      if (Array.isArray(msg.content)) {
+        for (const part of msg.content) {
+          if (part?.type === 'toolCall' && typeof part.id === 'string') committedToolIds.add(part.id);
+        }
+      }
+    } else if (msg?.role === 'toolResult' && typeof msg.toolCallId === 'string') {
+      committedToolIds.add(msg.toolCallId);
+    }
+  }
+  const liveAssistant = live.entries.find((e) => e?.type === 'message' && e.message?.role === 'assistant');
+  if (liveAssistant && Number.isFinite(liveAssistant.message?.timestamp) && committedAssistantTs.has(liveAssistant.message.timestamp)) {
+    return { entries: branch, liveCount: 0, liveUpdatedAt: null };
+  }
+  const appended = live.entries.filter((entry) => {
+    if (entry?.type !== 'message') return false;
+    if (entry.message?.role === 'toolResult' && typeof entry.message.toolCallId === 'string') {
+      return !committedToolIds.has(entry.message.toolCallId);
+    }
+    return true;
+  }).map((entry) => ({ ...entry, _live: true }));
+  if (!appended.length) return { entries: branch, liveCount: 0, liveUpdatedAt: null };
+  return { entries: [...branch, ...appended], liveCount: appended.length, liveUpdatedAt: live.updatedAt };
+}
+
+async function recentMessages(file, id, { count, chars, tools, includeLive = false, nowMs = Date.now() }) {
   const visible = (entry) => summarize(entry, chars, { tools });
   const project = (entries) => {
     const list = entries.map(visible).filter(Boolean);
@@ -267,8 +312,16 @@ async function recentMessages(file, id, { count, chars, tools }) {
   };
   const { branch, rooted, unreadable } = await readBranch(file, (entries) => project(entries).length > count);
   if (unreadable) throw fail('unreadable', `The newest entry of conversation ${id} is larger than ${TAIL_BYTES.at(-1) / 1024 / 1024} MiB, so its recent messages cannot be read`);
-  const summaries = project(branch);
-  return { model: modelOf(branch), messages: summaries.slice(-count), truncated: summaries.length > count || !rooted };
+  const live = includeLive ? await readLiveEntries(file, nowMs) : null;
+  const merged = mergeLiveEntries(branch, live);
+  const summaries = project(merged.entries);
+  return {
+    model: modelOf(branch),
+    messages: summaries.slice(-count),
+    truncated: summaries.length > count || !rooted,
+    liveCount: merged.liveCount,
+    liveUpdatedAt: merged.liveUpdatedAt,
+  };
 }
 
 /** The turn holding `entryId`, from the newest transcript file that has it. */
@@ -614,11 +667,15 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       return { ...rest, appStatus, appPending };
     }
     const stats = await stat(file).catch(() => undefined);
-    const key = stats ? `${file}:${stats.size}:${stats.mtimeMs}` : `${file}:absent`;
+    const isRunning = row(id)?.status === 'running';
+    const liveStats = isRunning ? await stat(`${file}.live.json`).catch(() => undefined) : undefined;
+    const key = `${stats ? `${file}:${stats.size}:${stats.mtimeMs}` : `${file}:absent`}|${liveStats ? `${liveStats.size}:${liveStats.mtimeMs}` : 'nolive'}`;
     let parsed = seen.get(id)?.key === key ? seen.get(id).progress : undefined;
     if (!parsed) {
       const { branch } = await readBranch(file, (entries) => entries.some(isFinal));
-      parsed = { leaf: branch.at(-1)?.id ?? null, ...progressOf(branch, following) };
+      const live = isRunning ? await readLiveEntries(file, now()) : null;
+      const merged = mergeLiveEntries(branch, live);
+      parsed = { leaf: branch.at(-1)?.id ?? null, ...progressOf(merged.entries, following) };
       seen.set(id, { key, progress: parsed });
     }
     return parsed;
@@ -756,11 +813,24 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         ...appList.filter((item) => !piIds.has(item.sessionId))
           .map((item, idx) => ({ kind: 'app', item, isLive: Boolean(item.live), updatedAt: item.updatedAt ?? 0, index: matches.length + idx })),
       ].sort((a, b) => (Number(b.isLive) - Number(a.isLive)) || (b.updatedAt - a.updatedAt) || (a.index - b.index));
-      return { sessions: await Promise.all(combined.slice(0, max).map(async (entry) => entry.kind === 'app' ? entry.item : ({
-        sessionId: entry.item.sessionId, title: entry.item.title, cwd: entry.item.cwd,
-        status: entry.item.status, live: entry.isLive, updatedAt: entry.item.modifiedAt ?? null, messageCount: entry.item.messageCount ?? 0,
-        ...await cacheFacts(entry.item.sessionId),
-      }))),
+      return { sessions: await Promise.all(combined.slice(0, max).map(async (entry) => {
+        if (entry.kind === 'app') return entry.item;
+        let liveCount = 0;
+        let liveUpdatedAt = null;
+        if (entry.item.status === 'running') {
+          const file = await locate(entry.item.sessionId).catch(() => null);
+          const live = file ? await readLiveEntries(file, now()) : null;
+          if (live) { liveCount = live.entries.length; liveUpdatedAt = live.updatedAt; }
+        }
+        const modifiedAt = entry.item.modifiedAt ?? null;
+        return {
+          sessionId: entry.item.sessionId, title: entry.item.title, cwd: entry.item.cwd,
+          status: entry.item.status, live: entry.isLive,
+          updatedAt: liveUpdatedAt ? Math.max(modifiedAt ?? 0, liveUpdatedAt) : modifiedAt,
+          messageCount: (entry.item.messageCount ?? 0) + liveCount,
+          ...await cacheFacts(entry.item.sessionId),
+        };
+      })),
       truncated: combined.length > max };
     },
     /**
@@ -808,12 +878,16 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       } else {
         const file = await locate(resolvedId);
         read = entryId === undefined
-          ? await recentMessages(file, resolvedId, { count, chars, tools })
+          ? await recentMessages(file, resolvedId, { count, chars, tools, includeLive: described.status === 'running', nowMs: now() })
           : await turnMessages([file], resolvedId, entryId, { count, chars, tools });
         cacheInfo = await cacheFacts(resolvedId);
       }
       const result = {
-        session: { ...session, model: read.model, updatedAt: described.updatedAt, messageCount: described.messageCount,
+        session: {
+          ...session,
+          model: read.model,
+          updatedAt: read.liveUpdatedAt ? Math.max(described.updatedAt ?? 0, read.liveUpdatedAt) : described.updatedAt,
+          messageCount: described.messageCount + (read.liveCount ?? 0),
           ...cacheInfo },
         messages: read.messages,
         ...(read.around ? { around: read.around } : {}),
