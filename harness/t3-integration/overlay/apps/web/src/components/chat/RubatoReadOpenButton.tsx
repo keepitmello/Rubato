@@ -6,7 +6,6 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { assetEnvironment } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { resolveMarkdownMediaPreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 
@@ -94,12 +93,14 @@ export function RubatoReadOpenButton(props: {
   };
 
   return (
-    <InlineButton
+    <button
+      type="button"
       aria-label={`Open ${target.path}`}
       onClick={open}
       onKeyDown={(event: KeyboardEvent) => event.stopPropagation()}
+      className="shrink-0 cursor-pointer rounded-md border border-border/50 bg-muted/35 px-2 py-0.5 text-[11.5px] font-medium leading-4 text-muted-foreground transition-colors group-hover/timeline-row:border-border/80 group-hover/timeline-row:bg-muted/70 group-hover/timeline-row:text-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       Open
-    </InlineButton>
+    </button>
   );
 }
