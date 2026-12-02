@@ -147,6 +147,7 @@ function resolveGeminiDirFromArgs(profileArgs: readonly string[], home: string):
 async function readEnabledRubatoToolsMcp(
   geminiDir: string,
   agent: string | undefined,
+  memberEnv?: Readonly<Record<string, string>>,
 ): Promise<AcpMcpServerSpec | undefined> {
   if (agent !== DEFAULT_AGENT_NAME) return undefined
   try {
@@ -168,7 +169,19 @@ async function readEnabledRubatoToolsMcp(
           .filter((pair): pair is [string, string] => typeof pair[1] === "string")
           .map(([name, value]) => ({ name, value }))
       : []
-    return { name: RUBATO_TOOLS_NAME, command: entry.command, args: entryArgs, env: entryEnv }
+    if (!memberEnv || Object.keys(memberEnv).length === 0) {
+      return { name: RUBATO_TOOLS_NAME, command: entry.command, args: entryArgs, env: entryEnv }
+    }
+    const merged = new Map(entryEnv.map(({ name, value }) => [name, value]))
+    for (const [name, value] of Object.entries(memberEnv)) {
+      merged.set(name, value)
+    }
+    return {
+      name: RUBATO_TOOLS_NAME,
+      command: entry.command,
+      args: entryArgs,
+      env: [...merged.entries()].map(([name, value]) => ({ name, value })),
+    }
   } catch {
     return undefined
   }
@@ -617,12 +630,6 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
 
   return {
     async start(spec: ManagedStartSpec): Promise<ManagedChildHandle> {
-      if (spec.memberEnv !== undefined) {
-        throw new RunnerError({
-          kind: "session-create-failed",
-          message: "agy models are for single Agent calls only, not team members.",
-        })
-      }
       if (activeCount >= maxConcurrent) {
         throw new RunnerError({
           kind: "session-create-failed",
@@ -651,11 +658,19 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       const cleanEnv = agyProfileEnv(minimalAgyEnv(env, home), profileArgs)
       const preferredAgent = options.defaultAgent ?? env.RUBATO_AGY_AGENT?.trim() ?? DEFAULT_AGENT_NAME
       const agentArgs = await resolveAgentArg(binary, preferredAgent, spec.cwd, cleanEnv)
-      const rubatoToolsMcp = await readEnabledRubatoToolsMcp(resolveGeminiDirFromArgs(profileArgs, home), preferredAgent)
+      const rubatoToolsMcp = await readEnabledRubatoToolsMcp(
+        resolveGeminiDirFromArgs(profileArgs, home),
+        preferredAgent,
+        spec.memberEnv,
+      )
       const mcpReadyGate = rubatoToolsMcp
         ? await createMcpReadyGate(options.mcpSettleMs ?? MCP_SETTLE_MS, options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS)
         : undefined
-      const spawnEnv = mcpReadyGate ? { ...cleanEnv, ...mcpReadyGate.env } : cleanEnv
+      const spawnEnv = {
+        ...cleanEnv,
+        ...(spec.memberEnv ?? {}),
+        ...(mcpReadyGate ? mcpReadyGate.env : {}),
+      }
 
       activeCount += 1
       let released = false

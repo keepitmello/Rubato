@@ -113,9 +113,9 @@ export function createTaskRunnerFactories(options: TaskRunnerFactoryOptions = {}
   const createInProcessSession = options.createInProcessSession === undefined
     ? undefined
     : createStockInProcessSessionAdapter(options.createInProcessSession, options.stockModelRuntime, childExtensionFactories, childAgentDir)
-  // One shared agy runner enforces the single-active-agy limit across both execution modes.
+  // One shared agy runner caps concurrent agy sessions across both execution modes while allowing team members.
   const agyEnv = options.env ?? options.rpcSpawnRuntime?.parentEnv
-  const agyRunner = createAgyManagedRunner({ maxConcurrent: 1, ...(agyEnv === undefined ? {} : { env: agyEnv }) })
+  const agyRunner = createAgyManagedRunner({ maxConcurrent: 4, ...(agyEnv === undefined ? {} : { env: agyEnv }) })
   return {
     inProcess: (build) => wrapRunnerWithAgy(buildInProcessRunner(build, createInProcessSession), agyRunner),
     process: (build) => wrapRunnerWithAgy(buildProcessRunner(build, options.rpcSpawnRuntime, rpcChildExtensions), agyRunner),
