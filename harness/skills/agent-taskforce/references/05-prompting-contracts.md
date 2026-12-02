@@ -1,65 +1,27 @@
 # Team prompting contracts
 
-*Lead and teammates.* What a continuing assignment adds to a normal brief.
+*Lead and teammates.* What a continuing team brief adds beyond `Skill(dispatching)`.
 
-General prompt design belongs to `claude-prompting-lab`; session continuity and
-brief authority belong to dispatching/dispatched. Model selection and permission
-belong to model-guide; configured model settings own default effort. This file
-does not create another routing or configuration layer.
+## Make the brief self-contained
 
-## Make the assignment self-contained
+Carry the outcome, `intent_ref`, canonical workspace, write ownership, acceptance evidence, affected peers, and scale (use `templates/task-brief.md` or compress for a focused assignment). Link upstream intent/spec rather than copying its text.
 
-A teammate needs its result, authority, write ownership, evidence, peers and scale.
-Use `templates/task-brief.md`, or compress those same commitments for a focused task.
-Name upstream intent/spec authority instead of duplicating its requirements.
+- Code coordinates, mechanisms, and causal claims in a brief are provisional until verified against actual files/runtime.
+- State quality concerns as observables, not invented mechanism prohibitions.
+- Scale describes the expected surface size so the owner can return if reality is much larger; do not put artificial call-count or clock quotas inside a brief (the lead monitors elapsed time and stalls directly).
+- Name who integrates combined outputs (an existing owner). Add a verifier only when its tier (1-pass review vs standing) matches the task's risk.
 
-Repository claims are provisional even when quoted or written forcefully. The
-recipient checks coordinates, call paths, mechanisms and causal explanations against
-code and runtime evidence. State the lead's own quality concerns as observables,
-not invented mechanism prohibitions. Preserve named user freezes and existing
-write boundaries.
+## Role compatibility
 
-For a team, identify who combines outputs and checks the integrated result. This
-normally belongs to an existing owner. Name an independent verifier only when
-its evidence serves a real acceptance decision; do not require every participant
-to create another reviewer.
-
-Scale states what the assignment is sized for, so the owner returns with the size
-when the surface proves larger. It is not a clock: time and spend are the lead's
-own checks, and a time limit in the brief trades depth for speed. A scale return
-does not predict competence, authorize extra spending or convert an unfinished
-mission into success. Explain which decisions stay local and which would alter
-user commitments.
-
-## Make roles compatible from the first turn
-
-The common teammate prompt applies to owners and verifiers. It must not universally
-tell both to implement. The runtime supplies concrete role identity; the matching
-role contract supplies behavior.
+Owners and verifiers share the neutral teammate system prompt; the runtime-assigned role and matching contract (`workstream-owner.md` vs `independent-verifier.md`) distinguish their behavior.
 
 | Role | Primary responsibility |
 |---|---|
-| Lead | Direct user conversation, intent/framing/direction and fulfillment discussion |
-| Owner | A bounded result, local judgment/subagents, technical integration when assigned |
-| Verifier | Independent evidence-backed judgment of the result and criterion |
-| Focused subagent | A bounded contribution; the sender retains the wider outcome |
+| Lead | User conversation, intent/direction, stall intervention, fulfillment |
+| Owner | Bounded outcome end to end, local subagents, technical integration when assigned |
+| Verifier (when assigned) | Proportional independent judgment within bounded rounds |
+| One-off subagent (`Agent`) | Bounded lookup, slice, or 1-pass fresh review; sender retains outcome |
 
-These are not model identities. The lead proposes supported assignments under
-model-guide and the existing combined approval path. A powerful owner can do its
-own execution; a subagent can reason inside a bounded assignment. No role implies
-a mandatory worker below it.
+## Keep instructions lean
 
-## Independence and identity
-
-Which models may verify independently, how to report the identity that actually
-ran and when approval carries over belong to Skill(model-guide). Use the active
-runtime's own model resolution; do not import another runtime's inheritance or
-effort rules.
-
-## Keep prompts small enough to use
-
-Write the responsibility and the decision boundary once at the right layer.
-Keep case histories and revision notes out of always-loaded prompts. A test should
-protect the actual contract, not force one sentence or a known contradiction to
-survive. Add hooks and automatic policies only for repeated, observable failures
-that the simpler agreement does not prevent.
+State each boundary once at the owning layer. Keep case histories out of always-loaded prompts, and move specialized verification techniques to `references/06-quality-and-evals.md` rather than bloating the default verifier contract.

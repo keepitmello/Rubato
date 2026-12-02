@@ -69,7 +69,7 @@ function endpoint(h: Harness, name: string, taskId: string) {
     send: (to: string, message: string) => runMemberTaskSend({
       teamRunId: h.teamRunId, memberName: name, taskId, config: h.config,
       members: ["owner", "verifier"], isCurrentMember,
-    }, { to, message }),
+    }, { to, message, delivery: "queue" }),
   }
 }
 

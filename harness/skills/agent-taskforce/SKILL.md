@@ -1,42 +1,26 @@
 ---
 name: agent-taskforce
-description: "Read when work splits into outcomes that can progress on their own, long execution would crowd the user conversation, an independent check could change acceptance, a second Agent is about to go toward the same goal, or the user asks for 클롱이 (a continuing companion reviewer). Chooses between direct work, subagents and a team (team_create), and confirms one readable intent/roster proposal with the user."
+description: "Read when work splits into outcomes that can progress on their own, long execution would crowd the user conversation, an independent check could change acceptance, a second Agent is about to go toward the same goal, or the user asks for 클롱이 (a continuing companion reviewer). Chooses between direct work, subagents, an owner-only team, or a team with a verifier, and confirms one readable intent/roster proposal with the user."
 ---
 
 # Agent Taskforce
 
-The lead's primary job is to work directly with the user on intent, framing and
-direction throughout the run. Owners carry bounded outcomes end to end, including
-local judgment, delegation and technical integration. Verifiers own independent
-evidence and verdicts. These are responsibility boundaries, not model tiers.
+The lead works directly with the user on intent, framing and direction. Owners carry bounded outcomes end to end, including local judgment, subagents and technical integration. Verifiers supply independent evidence when acceptance genuinely needs it. These are responsibility boundaries, not model tiers—and **a verifier is optional, not a default member of every team**.
 
-## Which role are you in?
+## Direct routes (read only your role)
 
-- Deciding on or operating a team: read `LEAD.md`.
-- Attaching 클롱이 to a session: read `references/02-team-patterns.md`
-  "A continuing companion: 클롱이".
-- Assigned as an owner or verifier: read `TEAMMATE.md` and its matching contract.
-- Revising this skill: start from `references/07-source-map.md` and preserve the
-  regression scenarios; do not turn observed incidents into a standing bureaucracy.
+- **Lead** deciding on or operating a team: `LEAD.md` + active runtime adapter below.
+- **Owner** teammate: `TEAMMATE.md` + `teammate/workstream-owner.md`.
+- **Verifier** teammate: `TEAMMATE.md` + `teammate/independent-verifier.md`.
+- **클롱이** companion reviewer: `teammate/klong.md` (and `references/02-team-patterns.md` for setup).
+- **Revising this skill**: `references/07-source-map.md` and `references/09-regression-scenarios.md`.
 
-## Runtime
-
-The active harness owns sessions, lifecycle, messaging, tool availability and
-actual role/model identity. Read its adapter before staffing:
+## Runtime adapter
 
 - rubato-pi: `runtimes/pi.md`
 - Claude Code: `runtimes/claude-code.md`
 - fx: `runtimes/fx.md`
 
-## Scope of this skill
+## Sibling boundaries
 
-This skill owns the choice of execution shape, team authority, approved staffing
-and the evidence path to acceptance. Skill(model-guide) owns model allocation and
-approval; configured model settings own default effort. Skill(dispatching) owns
-handoffs and continuity. General prompt/context guidance belongs to
-`claude-prompting-lab`; it does not override those runtime settings or model permissions.
-The user's optional product-value framing workflow belongs to `product-framing`.
-
-For continuing ownership, read the sibling `work-intent` and reuse existing
-user/frame/spec authority. Small direct work and subagents need no invented
-mission, board, interview or additional ceremony.
+Model selection and effort belong to `Skill(model-guide)`. Handoffs and continuity belong to `Skill(dispatching)`. Intent resolution belongs to `Skill(work-intent)`. Optional product framing belongs to `Skill(product-framing)`. General prompting design belongs to `Skill(claude-prompting-lab)`. Small direct work and one-off subagents need no invented mission, board or team ceremony.

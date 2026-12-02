@@ -17,7 +17,7 @@ describe("team messaging route", () => {
       sendMessage: async () => ({ kind: "to_lead", messageId: "m1" }),
     })
 
-    const result = await runTeamSend(service, "run-1", TEAM_LEAD_SENTINEL, { to: "lead", body: "hi" })
+    const result = await runTeamSend(service, "run-1", TEAM_LEAD_SENTINEL, { to: "lead", body: "hi", delivery: "queue" })
 
     expect(result.content).toEqual([{ type: "text", text: "Message enqueued to lead (id: m1)." }])
     expect(result.details).toEqual({ kind: "to_lead", message_id: "m1" })
@@ -31,7 +31,7 @@ describe("team messaging route", () => {
         recipients: ["beta"],
       }),
     })
-    const result = await runTeamSend(service, "run-1", TEAM_LEAD_SENTINEL, { to: "beta", body: "go" })
+    const result = await runTeamSend(service, "run-1", TEAM_LEAD_SENTINEL, { to: "beta", body: "go", delivery: "queue" })
     expect(result.content).toEqual([{ type: "text", text: "Message enqueued to 1 recipient(s): beta (id: m2)." }])
     expect(result.details).toEqual({ kind: "to_members", message_id: "m2", recipients: ["beta"] })
   })
@@ -45,7 +45,7 @@ describe("team messaging route", () => {
         notLive: [{ member: "beta", status: "completed", residency_state: "disposed", state: "disposed" }],
       }),
     })
-    const result = await runTeamSend(service, "run-1", TEAM_LEAD_SENTINEL, { to: "beta", body: "go" })
+    const result = await runTeamSend(service, "run-1", TEAM_LEAD_SENTINEL, { to: "beta", body: "go", delivery: "queue" })
     const text = result.content[0]?.type === "text" ? result.content[0].text : ""
     expect(text).toContain("Message enqueued to 1 recipient(s): beta (id: m3).")
     expect(text).toContain("Stored in beta's inbox. Last known execution state: completed/disposed.")
@@ -67,7 +67,7 @@ describe("team messaging route", () => {
         notLive: [{ member: "beta", status: "running", residency_state: "rpc_detached", state: "suspended" }],
       }),
     })
-    const result = await runTeamSend(service, "run-1", TEAM_LEAD_SENTINEL, { to: "beta", body: "go" })
+    const result = await runTeamSend(service, "run-1", TEAM_LEAD_SENTINEL, { to: "beta", body: "go", delivery: "queue" })
     const text = result.content[0]?.type === "text" ? result.content[0].text : ""
     expect(text).toContain("Last known execution state: running/rpc_detached.")
     expect(text).toContain("must be successfully resumed before it can process the message")
@@ -79,7 +79,7 @@ describe("team messaging route", () => {
         throw new NamedError("RecipientBackpressureError", "recipient inbox full (backpressure)")
       },
     })
-    const result = await runTeamSend(service, "run-1", TEAM_LEAD_SENTINEL, { to: "beta", body: "x" })
+    const result = await runTeamSend(service, "run-1", TEAM_LEAD_SENTINEL, { to: "beta", body: "x", delivery: "queue" })
     expect(result.details.kind).toBe("recipient_backpressure")
   })
 
@@ -89,7 +89,7 @@ describe("team messaging route", () => {
         throw new NamedError("BroadcastNotPermittedError", "broadcast requires lead role")
       },
     })
-    const result = await runTeamSend(service, "run-1", "alpha", { to: "*", body: "x" })
+    const result = await runTeamSend(service, "run-1", "alpha", { to: "*", body: "x", delivery: "steer" })
     expect(result.details.kind).toBe("broadcast_denied")
   })
 })
@@ -102,6 +102,14 @@ describe("lead team_send tool", () => {
     expect(tool.description).toContain("AgentSend")
   })
 
+  test("#given TeamSendParams #when inspected #then delivery is required with queue|steer and no default", () => {
+    expect(TeamSendParams.required).toContain("delivery")
+    const deliveryProp = TeamSendParams.properties.delivery as { anyOf?: Array<{ const?: string }>; default?: unknown }
+    expect(deliveryProp.default).toBeUndefined()
+    expect(deliveryProp.anyOf?.map((v) => v.const)).toEqual(["queue", "steer"])
+  })
+
+
   test("#given a lead team_send #when executed #then it writes durable mail from the lead sentinel", async () => {
     const service = createFakeTeamService({
       sendMessage: async () => ({ kind: "to_members", messageId: "msg-lead", recipients: ["beta"] }),
@@ -110,7 +118,7 @@ describe("lead team_send tool", () => {
 
     const result = await tool.execute(
       "call-1",
-      { team_run_id: "run-1", to: "beta", message: "please report", summary: "report" },
+      { team_run_id: "run-1", to: "beta", message: "please report", delivery: "queue", summary: "report" },
       undefined,
       undefined,
       {} as never,
@@ -119,7 +127,7 @@ describe("lead team_send tool", () => {
     expect(result.details).toEqual({ kind: "to_members", message_id: "msg-lead", recipients: ["beta"] })
     expect(service.calls[0]).toMatchObject({
       method: "sendMessage",
-      args: ["run-1", { from: TEAM_LEAD_SENTINEL, to: "beta", body: "please report", summary: "report" }],
+      args: ["run-1", { from: TEAM_LEAD_SENTINEL, to: "beta", body: "please report", delivery: "queue", summary: "report" }],
     })
   })
 })
@@ -131,7 +139,7 @@ describe("member-routed team messaging", () => {
         throw new NamedError("InvalidRecipientError", "unknown or inactive team recipient: ghost")
       },
     })
-    const result = await runTeamSend(service, "run-2", "alpha", { to: "ghost", body: "x" })
+    const result = await runTeamSend(service, "run-2", "alpha", { to: "ghost", body: "x", delivery: "queue" })
     expect(result.details).toMatchObject({ kind: "invalid_recipient", to: "ghost" })
   })
 })

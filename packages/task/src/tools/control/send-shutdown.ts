@@ -165,6 +165,7 @@ export async function runTransitionalSenpiSend(
     const teamResult = await runTeamSend(teamRouting.service, resolution.teamRunId, teamRouting.from, {
       to: recipient,
       body: message,
+      delivery: "steer",
       ...(params.summary !== undefined ? { summary: params.summary } : {}),
     })
     return toolResult(firstText(teamResult), { kind: "team_message", team: teamResult.details })
