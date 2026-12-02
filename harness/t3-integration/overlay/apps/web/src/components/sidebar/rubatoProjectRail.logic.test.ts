@@ -20,6 +20,8 @@ import {
   homeFilterProjects,
   withoutHiddenProjects,
   strongerSignal,
+  hasCompanionUnread,
+  projectsRailSignal,
   strongestUrgentSignal,
   urgentSignal,
 } from "./rubatoProjectRail.logic";
@@ -367,5 +369,32 @@ describe("the home filter", () => {
       thread("c1", "c", { archivedAt: ago(HOUR) }),
     ];
     expect(homeFilterProjects(groups, threads).map((g) => g.projectKey)).toEqual(["b", "a"]);
+  });
+});
+
+
+describe("projects rail button signal", () => {
+  it("ignores past failures so a red dot never sticks on the Projects button", () => {
+    expect(projectsRailSignal(new Map([["a", "failed"], ["b", "working"]]))).toBeNull();
+    expect(projectsRailSignal(new Map([["a", "failed"], ["b", "attention"]]))).toBe("attention");
+    expect(projectsRailSignal(new Map([["a", "done"]]))).toBeNull();
+  });
+});
+
+describe("companion unread badge", () => {
+  it("marks a companion unread when its room has an unseen message and clears once visited", () => {
+    const comp = { threadId: "room-1", conversationThreadIds: ["room-0"] };
+    const unseen = thread("room-1", "comp", { latestRun: run(ago(HOUR)), lastVisitedAt: ago(2 * HOUR) });
+    expect(hasCompanionUnread(comp, [unseen], {})).toBe(true);
+
+    const seen = thread("room-1", "comp", { latestRun: run(ago(HOUR)), lastVisitedAt: ago(0) });
+    expect(hasCompanionUnread(comp, [seen], {})).toBe(false);
+
+    // Local visit timestamp clears unread too.
+    expect(hasCompanionUnread(comp, [unseen], { "env-a:room-1": ago(0) })).toBe(false);
+
+    // Archived companion thread stays quiet.
+    const archived = thread("room-1", "comp", { latestRun: run(ago(HOUR)), archivedAt: ago(0) });
+    expect(hasCompanionUnread(comp, [archived], {})).toBe(false);
   });
 });

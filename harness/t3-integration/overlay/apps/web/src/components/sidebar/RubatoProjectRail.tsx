@@ -24,6 +24,7 @@ import { usePrimaryEnvironmentId, usePullRequestsSupported } from "../../state/e
 import { readLocalApi } from "../../localApi";
 import { acceptCompanionStatus, rubatoCompanion, selectCompanion, useRubatoCompanion, useReadyEnvironmentId } from "../../state/rubatoCompanion";
 import { useRubatoOnboarding, useRubatoOnboardingDismissed } from "../../state/rubatoOnboarding";
+import { useDesktopFocusSync } from "../../state/rubatoPush";
 import { rubatoSchedule } from "../../state/rubatoSchedule";
 import { useStatsWarmup } from "../../state/rubatoStats";
 import { useUiStateStore } from "../../uiStateStore";
@@ -49,7 +50,8 @@ import { useRubatoProjectList } from "./rubatoProjectList";
 import {
   RUBATO_SIGNAL_DOT,
   RUBATO_SIGNAL_LABEL,
-  strongestUrgentSignal,
+  hasCompanionUnread,
+  projectsRailSignal,
   type RubatoSignal,
 } from "./rubatoProjectRail.logic";
 
@@ -94,10 +96,15 @@ function RailButton(props: {
   label: string;
   active?: boolean;
   signal?: RubatoSignal | null;
+  unread?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
-  const tooltip = props.signal ? `${props.label} · ${RUBATO_SIGNAL_LABEL[props.signal]}` : props.label;
+  const tooltip = props.signal
+    ? `${props.label} · ${RUBATO_SIGNAL_LABEL[props.signal]}`
+    : props.unread
+      ? `${props.label} · New message`
+      : props.label;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -111,7 +118,15 @@ function RailButton(props: {
             className={cn(RAIL_BUTTON_CLASS, props.active && RAIL_ACTIVE_CLASS)}
           >
             {props.children}
-            <SignalDot signal={props.signal ?? null} className="top-1 right-1" />
+            {props.signal ? (
+              <SignalDot signal={props.signal} className="top-1 right-1" />
+            ) : props.unread ? (
+              <span
+                aria-hidden="true"
+                data-rubato-unread-dot=""
+                className="pointer-events-none absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
+              />
+            ) : null}
           </button>
         }
       />
@@ -180,12 +195,14 @@ export function RubatoProjectRail() {
   const setScopeKey = (key: string | null) => setScopeKeys(key === null ? [] : [key]);
   const pullRequestsSupported = usePullRequestsSupported();
   const scheduleSignal = useScheduleSignal();
-  const { list, signals, lastActivity, remove, add, move } = useRubatoProjectList();
+  const { threads, list, signals, lastActivity, remove, add, move } = useRubatoProjectList();
+  const localLastVisitedAt = useUiStateStore((store) => store.threadLastVisitedAtById);
   const [pickerOpen, setPickerOpen] = useState(false);
   const removeProject = useRubatoRemoveProject();
   const openProjectList = useOpenRubatoProjectList();
   const companion = useRubatoCompanion();
   const environmentId = useReadyEnvironmentId();
+  useDesktopFocusSync(environmentId, !isMobile);
   const { status: onboardingStatus } = useRubatoOnboarding(environmentId);
   const onboardingDismissed = useRubatoOnboardingDismissed();
   const onboardingPending = !onboardingDismissed && onboardingStatus !== null && !onboardingStatus.allDone;
@@ -210,7 +227,7 @@ export function RubatoProjectRail() {
     scopeKey === null
       ? null
       : ([...list.listed, ...list.quiet].find((group) => group.projectKey === scopeKey) ?? null);
-  const projectsSignal = strongestUrgentSignal(signals);
+  const projectsSignal = projectsRailSignal(signals);
   const scopedFolder =
     !scopedToProjects && folderScopeId !== null ? (threadFolders.byId.get(folderScopeId) ?? null) : null;
   const projectsLabel = scopedGroup
@@ -354,11 +371,15 @@ export function RubatoProjectRail() {
             />
           </PopoverPopup>
         </Popover>
-        {companion.companions.map(item => (
+        {companion.companions.map(item => {
+          const active = item.threadId !== null && (pathname.endsWith(`/${encodeURIComponent(item.threadId)}`) || pathname.endsWith(`/${item.threadId}`));
+          const unread = !active && hasCompanionUnread(item, threads, localLastVisitedAt);
+          return (
           <RailButton
             key={item.id}
             label={!item.settings.enabled ? `${item.title} (off) · turn on` : item.threadId === null ? `${item.title} (starting)` : item.title}
-            active={item.threadId !== null && (pathname.endsWith(`/${encodeURIComponent(item.threadId)}`) || pathname.endsWith(`/${item.threadId}`))}
+            active={active}
+            unread={unread}
             onClick={() => {
               selectCompanion(item.id);
               const action = companionRailAction(item, environmentId);
@@ -381,7 +402,8 @@ export function RubatoProjectRail() {
               <RubatoCompanionRailIcon companion={item} />
             </span>
           </RailButton>
-        ))}
+          );
+        })}
       </div>
       <div className="flex shrink-0 flex-col items-center gap-1 px-2 pt-2 pb-3">
         <RailSeparator />
