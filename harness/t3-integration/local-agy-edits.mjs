@@ -412,13 +412,33 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '    yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);\n    discoveredSkills.clear();\n',
-      '    yield* resetUsage;\n    yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);\n    discoveredSkills.clear();\n',
+      '  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {\n    if (!settings.enabled) return;\n',
+      '  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {\n    yield* resetUsage;\n    if (!settings.enabled) return;\n',
+      'replace',
+    ],
+    [
+      '          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,\n          supportsTextGeneration: false,\n        },\n      } satisfies AntigravityProviderState,\n    ]);\n',
+      '          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,\n          supportsTextGeneration: false,\n          usageLimits: undefined,\n        },\n      } satisfies AntigravityProviderState,\n    ]);\n',
       'replace',
     ],
     [
       '    onSignedOut: clearAccountMetadata(),\n',
-      '    onSignedIn: resetUsage,\n    onSignedOut: clearAccountMetadata(),\n',
+      '    onSignedIn: resetUsage.pipe(\n' +
+      '      Effect.andThen(\n' +
+      '        SubscriptionRef.update(metadata, (state) => {\n' +
+      '          const { usageLimits: _previousAccount, ...draft } = state.draft;\n' +
+      '          return { ...state, draft };\n' +
+      '        }),\n' +
+      '      ),\n' +
+      '      Effect.andThen(\n' +
+      '        Deferred.await(republish).pipe(\n' +
+      '          Effect.flatten,\n' +
+      '          Effect.provideService(PublishingUsage, true),\n' +
+      '        ),\n' +
+      '      ),\n' +
+      '      Effect.asVoid,\n' +
+      '    ),\n' +
+      '    onSignedOut: clearAccountMetadata(),\n',
       'replace',
     ],
   ],

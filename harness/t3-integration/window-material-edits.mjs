@@ -203,11 +203,11 @@ export const windowMaterialEdits = {
       ['  file-uri-to-path@1.0.0:', '    optional: true', '', ''].join('\n'),
     ],
   ],
-  // After the polish's import, which sits right above this line. Not anchored on
-  // that import itself: apply undoes edits first to last, and undoing the polish
-  // would take its line out from under this one.
+  // Right after @import "./rubatoPolish.css" and BEFORE @property --resizable-width
+  // (CSS spec ignores @import after any @property rule). Anchored on the @property
+  // comment rather than polish's import so apply --remove undoes cleanly.
   'apps/web/src/index.css': [
-    ['\n@custom-variant dark (&:is(.dark, .dark *));\n', '@import "./rubatoWindowMaterial.css";\n'],
+    ['\n/* Resizing changes this value every frame. Only width consumers opt into inheriting it. */\n', '@import "./rubatoWindowMaterial.css";\n'],
   ],
   'apps/web/src/routes/__root.tsx': [
     [

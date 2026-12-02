@@ -105,6 +105,7 @@ staged_build() {
     (cd apps/web && "$vp" build --outDir "dist$STAGE_SUFFIX" --emptyOutDir) || exit 1
     (cd apps/server && RUBATO_T3_OUT_SUFFIX="$STAGE_SUFFIX" "$NODE" scripts/cli.ts build) || exit 1
     (cd apps/desktop && "$NODE" scripts/build-browser-secret.mjs \
+      && "$NODE" scripts/build-apple-speech.mjs \
       && "$NODE" scripts/build-preview-annotation-css.mjs \
       && "$vp" pack --out-dir "dist-electron$STAGE_SUFFIX") || exit 1
     staged_complete

@@ -54,7 +54,7 @@ test('thread details stay hidden instead of covering the chat, and the button sa
 
 test('"Open a surface" fills the right panel with larger rows', { skip: !process.env.T3_SOURCE }, async () => {
   const tabs = await applied('apps/web/src/components/RightPanelTabs.tsx');
-  const launcher = tabs.slice(tabs.indexOf('aria-label={gt("Open a surface")}'), tabs.indexOf('function surfaceTitle('));
+  const launcher = tabs.slice(tabs.indexOf('aria-label={gt`Open a surface`}'), tabs.indexOf('function surfaceTitle('));
   assert.match(launcher, /max-w-md/);
   assert.doesNotMatch(launcher, /max-w-xs/);
   // Available and unavailable rows share one size.
@@ -78,13 +78,13 @@ test('sidebar cards stay readable over the see-through material', { skip: !proce
   // A read or background thread's title sits one step below an unread one, never at the
   // secondary label's gray: 80% against 90-100% (sidebar-look-edits.mjs; T3's own is 75%).
   const title = row.slice(row.indexOf('variant !== "slim"'), row.indexOf('dir={textDirection(thread.title)}'));
-  assert.match(title, /variant !== "slim"\n\s+\? cn\(\n\s+"truncate",\n\s+shouldRecede\n\s+\? "text-foreground\/80"\n/);
+  assert.match(title, /variant !== "slim"\n\s+\? cn\(\n\s+titleWraps \? "line-clamp-2 break-words whitespace-normal" : "truncate",\n\s+shouldRecede\n\s+\? "text-foreground\/80"\n/);
   assert.match(title, /: "text-foreground\/90",/);
   assert.doesNotMatch(title, /text-foreground\/75/);
   // A working row no longer fades as a whole.
   assert.doesNotMatch(row, /status === "working" &&\n\s+"opacity-70/);
   // The default branch goes unnamed; the third line and its model logo stay.
-  assert.match(row, /\{checkoutThread\.branch && !isDefaultBranchName\(checkoutThread\.branch\) \? \(\n\s+<>\n\s+<ThreadWorktreeIndicator/);
+  assert.match(row, /if \(!checkoutThread\.branch \|\| isDefaultBranchName\(checkoutThread\.branch\)\) return null;/);
   assert.match(row, /<SidebarProviderStack\n/);
   // The header carries the marker the New thread rule in rubatoPolish.css selects on.
   assert.match(sidebar, /<SidebarGroup className="z-\[1\]" data-rubato-thread-header>\n\s+<SidebarThreadHeader\n/);

@@ -6,5 +6,6 @@ export function t3Modules(source) {
   return {
     source:(relative)=>import(pathToFileURL(path.join(source,relative))),
     effect:(name)=>import(pathToFileURL(require.resolve(`effect/${name}`))),
+    platformNode:(name)=>import(pathToFileURL(require.resolve(`@effect/platform-node/${name}`))),
   };
 }

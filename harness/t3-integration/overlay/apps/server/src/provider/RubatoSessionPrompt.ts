@@ -1,3 +1,4 @@
+// @effect-diagnostics globalDate:off -- pure prompt-envelope TTL outside Effect runtime.
 const xmlAttr = (value: string): string =>
   value
     .replaceAll("&", "&amp;")

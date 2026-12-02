@@ -298,10 +298,10 @@ test('the staged build runs the same steps as T3\'s desktop build', { skip: !pro
   const server = readFileSync(path.join(t3, 'apps/server/vite.config.ts'), 'utf8');
   assert.match(server, /build: \{\n\s+command: "node scripts\/cli\.ts build",\n\s+dependsOn: \["@t3tools\/web#build"\]/);
   const desktop = readFileSync(path.join(t3, 'apps/desktop/vite.config.ts'), 'utf8');
-  assert.match(desktop, /build: \{\n\s+command:\n\s+"node scripts\/build-browser-secret\.mjs && node scripts\/build-preview-annotation-css\.mjs && vp pack",\n\s+dependsOn: \["t3#build"\]/);
+  assert.match(desktop, /build: \{\n\s+command:\n\s+"node scripts\/build-browser-secret\.mjs && node scripts\/build-apple-speech\.mjs && node scripts\/build-preview-annotation-css\.mjs && vp pack",\n\s+dependsOn: \["t3#build"\]/);
   const staged = src.slice(src.indexOf('staged_build() {'), src.indexOf('staged_complete() {'));
   for (const step of ['"$vp" build --outDir "dist$STAGE_SUFFIX"', 'RUBATO_T3_OUT_SUFFIX="$STAGE_SUFFIX" "$NODE" scripts/cli.ts build',
-    '"$NODE" scripts/build-browser-secret.mjs', '"$NODE" scripts/build-preview-annotation-css.mjs', '"$vp" pack --out-dir "dist-electron$STAGE_SUFFIX"'])
+    '"$NODE" scripts/build-browser-secret.mjs', '"$NODE" scripts/build-apple-speech.mjs', '"$NODE" scripts/build-preview-annotation-css.mjs', '"$vp" pack --out-dir "dist-electron$STAGE_SUFFIX"'])
     assert.ok(staged.includes(step), step);
 });
 

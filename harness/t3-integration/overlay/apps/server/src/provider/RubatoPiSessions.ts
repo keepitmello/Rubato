@@ -383,7 +383,7 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
       if (dispatchMode.type === "steer_active") {
         const steeredOk = yield* sendDispatch(dispatchMode).pipe(
           Effect.as(true),
-          Effect.catch(() => Effect.succeed(false)),
+          Effect.orElseSucceed(() => false),
         );
         if (!steeredOk) {
           dispatchMode = { type: "queue_after_active" as const };

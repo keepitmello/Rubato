@@ -17,7 +17,7 @@ test('T3 injected orchestration instructions are completely disabled', { skip: !
     assert.equal(text.split(anchor).length, 2, `${relative}: anchor must match once`);
     text = mode === 'replace' ? text.replace(anchor, addition) : text.replace(anchor, addition + anchor);
   }
-  assert.ok(text.includes('export const T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [];'));
+  assert.ok(text.includes('export const t3CodeOrchestrationSections = (_nativeSubagents = true): ReadonlyArray<string> => [];'));
   assert.ok(text.includes('export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = "";'));
   assert.ok(text.includes('export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = "";'));
   assert.ok(text.includes('export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS = "";'));
@@ -39,7 +39,7 @@ test('T3 pull_request_linking block is removed while runtime_info stays', { skip
   }
   assert.ok(text.includes('export const PULL_REQUEST_LINKING_INSTRUCTIONS = "";'));
   assert.ok(text.includes('<runtime_info>'));
-  assert.ok(text.includes('return runtimeInfo;'));
+  assert.ok(text.includes('const linked = runtimeInfo;'));
 });
 
 test('AGY ACP approval wrapper strips t3-code MCP server from session open', async () => {
