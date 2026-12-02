@@ -49,6 +49,7 @@ const NOTIFICATION_AND_CONFIRMATION_IDS: ReadonlySet<string> = new Set([
   "desktop-notifications",
   "notification-sound",
   "rubato-companion-thread-notifications",
+  "rubato-mute-mobile-when-desktop-focused",
   "confirmations",
   "confirm-thread-delete",
   "confirm-thread-archive",

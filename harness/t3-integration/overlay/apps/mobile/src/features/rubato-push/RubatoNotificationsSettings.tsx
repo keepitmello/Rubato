@@ -44,6 +44,7 @@ const SOUND_ROWS = [
 
 interface MacStatus {
   readonly preview?: "full" | "generic";
+  readonly suppressMobileWhenDesktopFocused?: boolean;
   readonly telegram?: { readonly enabled: boolean } | null;
 }
 
@@ -115,6 +116,11 @@ export function RubatoNotificationsSettings() {
   const changeShowNames = (on: boolean) => {
     setStatus((current) => ({ ...current, preview: on ? "full" : "generic" }));
     void Promise.all(connections.map((connection) => macRequest(connection, "settings", { preview: on ? "full" : "generic" }).catch(() => null)));
+  };
+
+  const changeMuteOnDesktopFocus = (on: boolean) => {
+    setStatus((current) => ({ ...current, suppressMobileWhenDesktopFocused: on }));
+    void Promise.all(connections.map((connection) => macRequest(connection, "settings", { suppressMobileWhenDesktopFocused: on }).catch(() => null)));
   };
 
   const changeTelegram = (on: boolean) => {
@@ -219,6 +225,14 @@ export function RubatoNotificationsSettings() {
             disabled={status === null || !(preferences.threads || preferences.companionThreads)}
             value={status?.preview !== "generic"}
             onValueChange={changeShowNames}
+          />
+          <SettingsSwitchRow
+            icon="desktopcomputer"
+            label="Mute While Desktop Focused"
+            subtitle="Skip phone alerts while the Rubato app on your Mac is focused."
+            disabled={status === null}
+            value={status?.suppressMobileWhenDesktopFocused !== false}
+            onValueChange={changeMuteOnDesktopFocus}
           />
         </SettingsSection>
         {status?.telegram ? (

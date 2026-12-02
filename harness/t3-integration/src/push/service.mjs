@@ -55,6 +55,8 @@ export const REPLY_PREVIEW = 180;
 export const ACTIVITY_SETTLE_MS = 1500;
 /** The relay dims a card after 10 minutes without news (ACTIVITY_STALE_S); while work runs it hears sooner. */
 export const ACTIVITY_REFRESH_MS = 8 * 60_000;
+/** How long a desktop focus heartbeat stays valid without a refresh. */
+export const DESKTOP_FOCUS_TTL_MS = 45_000;
 /** The card's rows: the lock screen shows up to five, the expanded Dynamic Island three. */
 export const ACTIVITY_ROWS = 5;
 /** A finished thread keeps its Done or Failed row this long while others still run. */
@@ -323,6 +325,8 @@ export function createPushService({ home = PUSH_HOME, log = pushLog, grants = cr
     return null;
   };
   const told = new Set();
+  const desktopFocus = { focused: false, updatedAt: 0 };
+  const isDesktopFocused = (at = now()) => desktopFocus.focused && at - desktopFocus.updatedAt <= DESKTOP_FOCUS_TTL_MS;
   const settingsFile = path.join(home, 'settings.json');
   const readSettings = () => {
     let settings;
@@ -330,8 +334,10 @@ export function createPushService({ home = PUSH_HOME, log = pushLog, grants = cr
     return {
       preview: settings?.preview === 'generic' ? 'generic' : 'full',
       desktopCompanionThreads: settings?.desktopCompanionThreads !== false,
+      suppressMobileWhenDesktopFocused: settings?.suppressMobileWhenDesktopFocused !== false,
     };
   };
+  const suppressMobile = (at = now()) => readSettings().suppressMobileWhenDesktopFocused && isDesktopFocused(at);
   const readPreview = () => readSettings().preview;
   const writeSettings = patch => {
     const settings = { ...readSettings(), ...patch };
@@ -363,9 +369,30 @@ export function createPushService({ home = PUSH_HOME, log = pushLog, grants = cr
       if (typeof enabled !== 'boolean') throw new PushRequestError(400, 'invalid', 'enabled must be true or false');
       return { telegram: telegram.write(enabled) };
     },
-    settings({ preview }) {
-      if (preview !== 'full' && preview !== 'generic') throw new PushRequestError(400, 'invalid', 'preview must be full or generic');
-      return { preview: writeSettings({ preview }).preview };
+    settings(body) {
+      const patch = {};
+      if ('preview' in body) {
+        if (body.preview !== 'full' && body.preview !== 'generic')
+          throw new PushRequestError(400, 'invalid', 'preview must be full or generic');
+        patch.preview = body.preview;
+      }
+      if ('suppressMobileWhenDesktopFocused' in body) {
+        if (typeof body.suppressMobileWhenDesktopFocused !== 'boolean')
+          throw new PushRequestError(400, 'invalid', 'suppressMobileWhenDesktopFocused must be true or false');
+        patch.suppressMobileWhenDesktopFocused = body.suppressMobileWhenDesktopFocused;
+      }
+      if (Object.keys(patch).length === 0)
+        throw new PushRequestError(400, 'invalid', 'preview or suppressMobileWhenDesktopFocused is required');
+      const saved = writeSettings(patch);
+      return { preview: saved.preview, suppressMobileWhenDesktopFocused: saved.suppressMobileWhenDesktopFocused };
+    },
+    'desktop-focus'({ focused }) {
+      if (typeof focused !== 'boolean')
+        throw new PushRequestError(400, 'invalid', 'focused must be true or false');
+      const at = now();
+      desktopFocus.focused = focused;
+      desktopFocus.updatedAt = at;
+      return { focused: isDesktopFocused(at) };
     },
     'desktop-companion-threads'({ enabled }) {
       if (typeof enabled !== 'boolean') throw new PushRequestError(400, 'invalid', 'enabled must be true or false');
@@ -404,7 +431,7 @@ export function createPushService({ home = PUSH_HOME, log = pushLog, grants = cr
         if (signature !== activity.sent || now() - activity.sentAt >= ACTIVITY_REFRESH_MS) {
           activity.sent = signature;
           activity.sentAt = now();
-          await grants.pushAll({ kind: 'activity', state: card, ...(urgent ? { urgent: true } : {}) }, { preference: 'liveActivity' });
+          await grants.pushAll({ kind: 'activity', state: card, ...(urgent && !suppressMobile() ? { urgent: true } : {}) }, { preference: 'liveActivity' });
         }
         activity.active = true;
         activity.timer = setTimer(sendActivity, ACTIVITY_REFRESH_MS);
@@ -444,6 +471,7 @@ export function createPushService({ home = PUSH_HOME, log = pushLog, grants = cr
       phases.set(threadId, state?.phase ?? null);
       const at = now();
       if (!isNews(state, previous, at)) return null;
+      if (suppressMobile(at)) return null;
       // Only routine outcomes are optional. An ask for approval or an answer still uses
       // the normal thread preference: only the person can give it.
       const companionOutcome = TERMINAL.has(state.phase)
@@ -506,6 +534,7 @@ export function createPushService({ home = PUSH_HOME, log = pushLog, grants = cr
       if (told.size > 500) told.delete(told.values().next().value);
       // The call card has what was said on a call.
       if (onCall(companionId, at)) return null;
+      if (suppressMobile(at)) return null;
       const alert = companionAlert({ companionId, title: title ?? companionTitle(companionId), text, threadId, environmentId });
       if (!alert) return null;
       const sound = phoneSoundFile(desktopSounds().companion) ?? 'default';

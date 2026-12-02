@@ -53,3 +53,48 @@ export function RubatoCompanionThreadNotifications() {
     />
   );
 }
+
+
+export function RubatoDesktopFocusNotifications() {
+  const gt = useGT();
+  const setting = useSearchableSetting()("rubato-mute-mobile-when-desktop-focused");
+  const env = usePrimaryEnvironmentId();
+  const ready = Option.isSome(usePreparedConnection(env));
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+
+  useEffect(() => {
+    setEnabled(null);
+    setUnavailable(false);
+    if (!env || !ready) return;
+    let current = true;
+    void rubatoPush.status(env).then(
+      (status) => { if (current) setEnabled(status.suppressMobileWhenDesktopFocused ?? true); },
+      () => { if (current) setUnavailable(true); },
+    );
+    return () => { current = false; };
+  }, [env, ready]);
+
+  return (
+    <SettingsRow
+      {...setting}
+      description={unavailable
+        ? <T>Could not load this Mac’s notification setting.</T>
+        : <T>Skip phone alerts while the Rubato desktop app is focused.</T>}
+      control={<Switch
+        aria-label={setting.title}
+        checked={enabled ?? false}
+        disabled={!env || enabled === null || saving}
+        onCheckedChange={(value) => {
+          if (!env) return;
+          setSaving(true);
+          void rubatoPush.setSuppressMobileWhenDesktopFocused(env, value).then(
+            (result) => setEnabled(result.suppressMobileWhenDesktopFocused),
+            () => toastManager.add({ type: "error", title: gt`Could not save notification setting` }),
+          ).finally(() => setSaving(false));
+        }}
+      />}
+    />
+  );
+}

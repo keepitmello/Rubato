@@ -20,14 +20,20 @@ export const aboutEdits = {
         '    to: "/settings/notifications",',
         '    searchTerms: ["companion work completion failure alerts 알림 컴패니언 작업 완료 실패"],',
         '  },',
+        '  {',
+        '    id: "rubato-mute-mobile-when-desktop-focused",',
+        '    title: "Mute mobile notifications while using desktop",',
+        '    to: "/settings/notifications",',
+        '    searchTerms: ["mobile phone mute desktop focus duplicate alerts 모바일 알림 중복 포커스"],',
+        '  },',
         '',
       ].join('\n')],
   ],
   'apps/web/src/components/settings/SettingsPanels.tsx': [
     ['import { useDesktopUpdateState } from "../../state/desktopUpdate";\n',
       'import { RubatoAboutSection } from "./RubatoAboutSection";\n'
-        + 'import { RubatoCompanionThreadNotifications } from "./RubatoCompanionThreadNotifications";\n'],
-    ['        <NotificationSettings />\n', '        <RubatoCompanionThreadNotifications />\n'],
+        + 'import { RubatoCompanionThreadNotifications, RubatoDesktopFocusNotifications } from "./RubatoCompanionThreadNotifications";\n'],
+    ['        <NotificationSettings />\n', '        <RubatoCompanionThreadNotifications />\n        <RubatoDesktopFocusNotifications />\n'],
     ['    <SettingsPageContainer>\n      <SettingsSection id="notifications" title={gt`Notifications`}>\n',
       [
         '    <SettingsPageContainer>',
