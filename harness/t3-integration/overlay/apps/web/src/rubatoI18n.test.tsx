@@ -29,6 +29,8 @@ const dictionary: UiDictionary = {
     ["Update Available: {0} {1}", "업데이트 가능: {0} {1}"],
     ["What should we build in {0}?", "{0}에서 무엇을 만들까요?"],
     ["Edit shortcut for {0}: {1}", "{0} 단축키 편집하기: {1}"],
+    ["{0} models", "모델 {0}개"],
+    ["{0} items", "{0}건"],
   ],
 };
 
@@ -72,6 +74,14 @@ describe("dictionary lookup", () => {
     expect(translator.lookup("This provider version is outside the supported range for this T3 Code release.")).toBeNull();
     // A long value that is itself interface text is still a value.
     expect(translator.lookup("Edit shortcut for Thread: Pin to top: ⌘P")).toBe("스레드: 맨 위에 고정하기 단축키 편집하기: ⌘P");
+  });
+
+  it("requires numeric values for Korean counter templates so English phrases are never mangled", () => {
+    expect(translator.lookup("3 models")).toBe("모델 3개");
+    expect(translator.lookup("5 items")).toBe("5건");
+    expect(translator.lookup("Computer use models")).toBeNull();
+    expect(translator.lookup("Worker models")).toBeNull();
+    expect(translator.lookup("Linked items")).toBeNull();
   });
 });
 
