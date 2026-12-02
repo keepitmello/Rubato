@@ -447,3 +447,43 @@ export function scopedNewThreadProjectRef<R extends ProjectRefLike>(input: {
     null
   );
 }
+
+
+/**
+ * Signal for the Projects rail button: only active requests waiting on the user
+ * (approval or input) light it up; past failed threads never stick a red dot on it.
+ */
+export function projectsRailSignal(
+  signals: ReadonlyMap<string, RubatoSignal>,
+): "attention" | null {
+  for (const signal of signals.values()) {
+    if (signal === "attention") return "attention";
+  }
+  return null;
+}
+
+/** Whether a companion's room has an unread message or an active request for the user. */
+export function hasCompanionUnread(
+  companion: {
+    readonly threadId: string | null;
+    readonly conversationThreadIds?: readonly string[];
+  },
+  threads: readonly ThreadShell[],
+  localLastVisitedAtByKey: Readonly<Record<string, string>>,
+): boolean {
+  const ids = new Set<string>();
+  if (companion.threadId) ids.add(companion.threadId);
+  for (const id of companion.conversationThreadIds ?? []) ids.add(id);
+  if (ids.size === 0) return false;
+  for (const thread of threads) {
+    if (thread.archivedAt !== null || !ids.has(thread.id)) continue;
+    const status = resolveSidebarThreadStatus(thread);
+    if (status === "approval" || status === "input") return true;
+    const lastVisitedAt = resolveThreadLastVisitedAt(
+      thread.lastVisitedAt,
+      localLastVisitedAtByKey[threadKeyOf(thread)],
+    );
+    if (hasUnseenCompletion({ ...thread, lastVisitedAt })) return true;
+  }
+  return false;
+}

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { ACTIVITY_REFRESH_MS, activityCard, alertFor, createPushService, createTelegramSwitch, FRESH_MS, handlePushRequest, phoneSoundFile, readDesktopSounds, replySummary, runLength, THREAD_STACK, threadCollapseId } from '../src/push/service.mjs';
+import { ACTIVITY_REFRESH_MS, DESKTOP_FOCUS_TTL_MS, activityCard, alertFor, createPushService, createTelegramSwitch, FRESH_MS, handlePushRequest, phoneSoundFile, readDesktopSounds, replySummary, runLength, THREAD_STACK, threadCollapseId } from '../src/push/service.mjs';
 import { RubatoPiBridge } from '../src/bridge.mjs';
 import { readMessengerSettings, writeMessengerSettings } from '../../companion/messenger/store.mjs';
 
@@ -388,4 +388,51 @@ test('with thread names hidden, the card says only that threads run', () => {
   const card = activityCard([row('a', 'running')], { now: NOW, preview: 'generic' });
   assert.equal(card.activities[0].threadTitle, 'A thread');
   assert.equal(card.activities[0].projectTitle, '');
+});
+
+
+test('desktop focus suppresses mobile thread and companion alerts while enabled, and resumes on blur or expiry', async t => {
+  let clock = NOW;
+  const { push, sent } = service(t, { now: () => clock });
+  const alerts = () => sent.filter(item => item.kind === 'alert');
+
+  const initial = await (await ask(push, 'status')).json();
+  assert.equal(initial.suppressMobileWhenDesktopFocused, true);
+
+  const focused = await (await ask(push, 'desktop-focus', { focused: true })).json();
+  assert.equal(focused.focused, true);
+  await push.threadChanged('t1', row('t1', 'waiting_for_approval'));
+  await push.companionSaid({ id: 'm1', threadId: 'room', companionId: 'segno', text: 'hi', at: clock });
+  assert.equal(alerts().length, 0);
+
+  await push.flushActivity();
+  const cards = sent.filter(item => item.kind === 'activity');
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].urgent, undefined);
+
+  const blurred = await (await ask(push, 'desktop-focus', { focused: false })).json();
+  assert.equal(blurred.focused, false);
+  await push.threadChanged('t2', row('t2', 'waiting_for_approval'));
+  await push.companionSaid({ id: 'm2', threadId: 'room', companionId: 'segno', text: 'hey', at: clock });
+  assert.equal(alerts().length, 2);
+
+  await ask(push, 'desktop-focus', { focused: true });
+  clock += DESKTOP_FOCUS_TTL_MS + 1;
+  await push.threadChanged('t3', row('t3', 'waiting_for_approval'));
+  assert.equal(alerts().length, 3);
+});
+
+test('turning off suppressMobileWhenDesktopFocused lets mobile alerts through while desktop is focused', async t => {
+  let clock = NOW;
+  const { push, sent } = service(t, { now: () => clock });
+  const alerts = () => sent.filter(item => item.kind === 'alert');
+
+  const saved = await (await ask(push, 'settings', { suppressMobileWhenDesktopFocused: false })).json();
+  assert.equal(saved.suppressMobileWhenDesktopFocused, false);
+  assert.equal((await (await ask(push, 'status')).json()).suppressMobileWhenDesktopFocused, false);
+
+  await ask(push, 'desktop-focus', { focused: true });
+  await push.threadChanged('t1', row('t1', 'waiting_for_approval'));
+  await push.companionSaid({ id: 'm1', threadId: 'room', companionId: 'segno', text: 'hi', at: clock });
+  assert.equal(alerts().length, 2);
 });
