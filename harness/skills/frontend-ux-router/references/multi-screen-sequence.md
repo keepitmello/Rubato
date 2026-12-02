@@ -1,39 +1,67 @@
 # Multi-screen sequence
 
-Read this when the work is three or more surfaces built over more than one session, with one user judging them. A single screen does not need it; `frontend-creation.md` covers that.
+Read for several connected surfaces or sessions when local choices may drift apart.
+A single screen uses `frontend-creation.md`. This extends that contract; it does not add
+an approval after every surface or prescribe a fixed sequence of generated images.
 
-The rule behind everything below:
+## Keep the experience connected
 
-> A surface only tunes fast after its role sentence has survived one user verdict. If it has
-> not, you are tuning a guess.
+Use the existing design record for the product's purpose, actual liked/disliked examples
+and explicit constraints. Do not force every new reaction into an old vocabulary or add
+lists of a fixed length. The user's new experience may change the interpretation.
 
-Measured on two projects with the same lead: the one that shipped put the user on the rendered screen almost every turn and kept locked values as code; the one that failed kept the same rules in documents and showed the product on 6 of 14 days.
+Before a material new surface, understand its role in the whole path. Keep that role in
+existing notes when needed, not a mandatory standalone sentence to approve. Show the
+context a person needs to judge it: a single view for local layout, connected states for
+flow, normal-speed motion for rhythm, an operable segment for control feel.
 
-## Before the first screen
+Reference examples should change the proposed relationship, not merely supply decorations.
+An unfamiliar task may need targeted research; a known one should not restart the whole
+research process. Existing images, UI, clips and disposable prototypes are all possible
+media. Use the one that exposes the current question with adequate quality.
 
-1. **Write the verdict vocabulary first.** In the design document, before any screen: five or six "good impressions" the product must give and five or six "failed impressions" it must never give, in the user's own words (for example: "feels like a bright desk", "feels like a review screen", "card inside a card"). Every later verdict from the user should map to one of these lines. When a verdict does not map, add the line before fixing the screen. If no design document exists, this is the first artifact of the project: write the two lists and get a one-line confirmation before the first screen.
-2. **Build the most uncertain thing first, in the form the user can judge fastest.** When the open question is look (mood, scale, whitespace), that form is usually generated images; how many and what varies follow the question (whole alternatives when the whole direction is open, one isolated variable when its effect is the question). When the open question is behavior (a transition, a camera, control feel), that form is a runnable slice the user can operate, and images are not a prerequisite. For the image case: Record the chosen direction as a sentence in the design document. Later code variants must not move the mood; if one does, that is the defect, not a new option. If you cannot generate images or cannot reach the user this turn, do not substitute code exploration: return one written mood sentence plus a reference and stop there.
-3. **Freeze as checks.** Anything the user locks (a number, a feel, a composition, a copy line) is protected at the strongest level available and marked with source and date at the definition site; see "Evidence and completion" in `SKILL.md`. When no check can be written, return the item as an unprotected gap. Documents do not protect frozen things; checks do.
+## Prepare and repair before handing off judgment
 
-## For each new surface
+The designer owns a coherent first candidate, relevant states, observation and ordinary
+in-scope corrections. A generated file or first render is not by itself a handoff point.
+If the promised scene is missing, repair it or return the actual scope/capability gap.
+Once meaningful user judgment is possible, bring the result and your recommendation
+rather than polishing indefinitely or claiming the user's taste in advance.
 
-4. **Write the surface's role sentence** before composing: what this surface is for, in the user's words, one line. ("This is where the user reads their own story back, not where they check 16 boxes.") `frontend-creation.md` §1 frames the product path; the role sentence covers this one surface.
-5. **Expect the first version of a new role to fail.** Build it at the normal quality bar but at the smallest scope that shows the role: one screen, one state, real content. Its job is to get the role sentence past the user, not to cover the surface. Do not tune a surface whose role sentence has not survived one user verdict; tuning a wrong role produces a polished wrong screen.
-6. **Once the role survives, only tune.** Do not re-derive the frame. If a later turn wants to change the role, that is a new surface with a new sentence, and the user decides.
-7. **Cut the judgment unit before showing.** One screenshot, one line, one tone, one spacing. Ask the user to point at the exact spot ("this line", "this gap"); fix only what was pointed at. A large judgment unit ("here is the whole flow, what do you think") produces a large, slow, and vague verdict.
+Continue across surfaces when that is already delegated and the direction remains sound.
+Pause only affected work for an explicit checkpoint, a consequential unresolved choice,
+a changed commitment, unavailable capability or the assigned budget. User stops remain
+binding; silence is not permission for a new direction. A useful partial preview can be
+shared without pretending it completes the assignment.
 
-## Between surfaces
+## Carry decisions without freezing methods
 
-8. **The user judges every surface before the next visual change to it.** This is a rhythm, not a final gate. Stop at the smallest runnable result the current judgment needs (a rendered screen, a running clip, or an operable segment; fixing your own errors to get there is part of the same turn) and show it. Continue only on the user's feedback or inside a scope the user opened beforehand; having sent the result, silence, and an automatic continue prompt are not approval. For a dispatched worker this means: return with the result and the points to judge; do not continue to "finish" the surface unseen. That return is a completed turn, not an empty one.
-9. **Two rejections on feel means suspect the layer.** "Cluttered", "messy", "feels copied", "feels like a feature": on the second one, do not make a third pass of the same kind. Name the cause (role sentence, implementation approach, or tool underneath) and fix there; when it is the role, go back to step 4. The count resets when the user accepts the fix at the named layer.
-10. **Nothing outside the agreed composition.** New surfaces or content added because they seemed helpful (banners, disclaimers, picker screens, explanations, states for flows the path cannot enter) are defects. Reachable states of the path are part of the composition. Report the idea; do not build it.
-11. **Comparison chooses parts, not winners.** Present variants so the user can take the body of one and the copy of another. Do not build one variant to completion in the hope of whole adoption.
+Frozen items and Open variables travel with `dispatching`. Protect checkable conditions
+with meaningful tests. A preserved reference version does not make every value in it a
+constraint on an authorized alternative. Do not alter product scope or explicit locks
+without their required approval.
 
-## Reporting to the user
+Coupled parts may need to change together to create one experience. Compare coherent
+compositions for an overall question and isolate details for a detail question. Neither
+whole-winner votes nor mixing favorite parts is mandatory. A new user opinion can open a
+previously settled choice; retain the unaffected agreements.
 
-12. **Screenshots with absolute paths, or a live URL, and the two or three points to judge.** No command logs, test counts, or file lists. Machine checks go in the dispatcher report with their scope written next to the PASS. With one output channel, use two headings in one return (`## For the dispatcher`, `## For the user`). The user report has one purpose: let the user judge in under a minute.
-13. **Say which state each thing is in**: connected, implemented, checked, deployed, or not yet known. Never blend them into "done".
+When repeated adjustments fail, inspect the role, composition, rendering approach or tool
+that is actually implicated. A rejection count alone does not prove a layer error. Keep
+known causes and their fixes in the existing record; do not make the user rediscover them.
 
-## Notes
+## Report what helps the next judgment
 
-Where the failed project broke: rules written in documents the worker never received, and a task in the brief that conflicted with a rule, so the task won. A frozen value left in a comment while the mechanism under it was replaced. A green contract check, an automated walkthrough, and a one-word `Ready` standing in for the user's verdict. Thirty-four sessions of worker briefs between six days of the user actually using the product.
+Give an accessible result, why you recommend it and the meaningful remaining difference.
+Keep machine logs in existing evidence; disclose limits that affect the choice. Distinguish
+implementation, actual checks and user adoption without an automatic status ladder or
+required report headings. Do not ask the user to review the artifact merely to activate
+the builder's own missing quality control.
+
+## Origin of this guidance
+
+The earlier version compared Onjeon's frequent real-screen feedback with Toyrocket's long
+intervals of unseen work. Its useful lessons remain: preserve explicit constraints in
+execution, observe real artifacts and keep the user involved in consequential experience
+choices. That incident does not establish a universal first-render stop, fixed image
+count, mandatory role-sentence approval or ban on coherent multi-element alternatives.
