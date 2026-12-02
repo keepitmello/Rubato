@@ -476,16 +476,19 @@ test('usage_update reports tokens, rubatoAgyCompact runs /compact and emits comp
   const out1 = await runTurn('first', p => ({ ...p, rubatoAgyCompact: { keep: 'keep task A' } }));
   assert.equal(out1.usage.input, 412_000);
   assert.equal(out1.usage.totalTokens, 412_000);
+  assert.equal(out1.usage.contextWindow, 1_048_576);
   assert.equal(prompts[0].text, '/compact keep task A');
   assert.ok(out1.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction' && b.raw?.type === 'compaction'));
 
   // new-window compaction must open a fresh AGY native session
   entries.push({ id: 'nw1', type: 'compaction', details: { source: 'new-window' } });
   entries.push({ id: 'u2', type: 'message', message: { role: 'user', content: 'wake' } });
-  currentUsage = { used: 3500, size: 1_048_576 };
+  currentUsage = { used: 3500, size: 524_288 };
   const out2 = await runTurn('wake');
   assert.equal(openedCount, 2);
   assert.equal(out2.usage.totalTokens, 3500);
+  assert.equal(out2.usage.contextWindow, 524_288);
+  assert.equal(route.config.models[0].contextWindow, 524_288);
   route.close();
 });
 

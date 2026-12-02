@@ -1583,6 +1583,10 @@ test('assistant usage becomes thread.token-usage.updated in the meter shape', as
     usage:{ input:1, output:1, cacheRead:0, cacheWrite:0, totalTokens:2 }}});
   p.project({type:'message_end', message:{role:'assistant', timestamp:3, stopReason:'stop'}});
   assert.equal(events.filter((event) => event.type==='thread.token-usage.updated').length, 1);
+  p.project({type:'message_end', message:{role:'assistant', timestamp:4, model:'fixture', stopReason:'stop',
+    content:[{type:'text', text:'ok'}],
+    usage:{ input:3500, totalTokens:3500, contextWindow:524_288 }}});
+  assert.equal(events.filter((event) => event.type==='thread.token-usage.updated').at(-1)?.payload.usage.maxTokens, 524_288);
 });
 
 test('attach replays last assistant usage and stays silent after compaction', () => {
