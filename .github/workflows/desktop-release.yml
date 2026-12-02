@@ -892,6 +892,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           CP_CACHE_DIR: ${{ runner.os == 'macOS' && '~/Library/Caches/CocoaPods' || '' }}
           RUBATO_XCODE_CACHE: '1'
+          RUBATO_IOS_SIGNING_MODE: manual
         run: |
           export CP_CACHE_DIR="${HOME}/Library/Caches/CocoaPods"
           export RUBATO_XCODE_CAS_PATH="${HOME}/Library/Caches/RubatoXcodeCAS"
