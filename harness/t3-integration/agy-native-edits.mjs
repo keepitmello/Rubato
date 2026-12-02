@@ -167,7 +167,7 @@ export const agyNativeEdits = {
       'import { localAgyRewindsNatively } from "../RubatoLocalAgy.ts";\n',
     ],
     [
-      '      profileDirectory,\n      onSessionStarted: (started, cwd) =>',
+      '      profileDirectory,\n      onSessionStarted: (started, cwd, session) =>',
       '      rubatoNativeRewind: localAgyRewindsNatively(environment),\n',
     ],
   ],

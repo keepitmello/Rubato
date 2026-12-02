@@ -48,7 +48,7 @@ export const threadForkEdits = {
     ['    readonly titleRegeneration: boolean;\n  };\n',
       '    readonly titleRegeneration: boolean;\n    /** The thread runs on Rubato, which can copy its conversation (rubatoThreadFork.ts). */\n    readonly fork?: boolean;\n  };\n',
       'replace'],
-    ['    { id: "mark-unread", label: resolve(msg("Mark unread")), icon: "mail-open" },\n',
+    ['    ...(state.hasCompletedRun && !state.isRunning\n      ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]\n      : []),\n',
       '    ...(state.supports.fork\n      ? [{ id: "fork" as const, label: uiText("Fork thread"), icon: "git-branch" }]\n      : []),\n'],
   ],
   'apps/web/src/components/Sidebar.tsx': [

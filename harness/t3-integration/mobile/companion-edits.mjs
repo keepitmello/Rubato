@@ -126,18 +126,12 @@ export const mobileCompanionEdits = {
     ['    ThreadTerminal: createNativeStackScreen({\n',
       '    RubatoSessionActivity: createNativeStackScreen({\n      screen: SessionActivityScreen,\n      options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),\n    }),\n    RubatoAgentConversation: createNativeStackScreen({\n      screen: AgentConversationScreen,\n      options: pageRoute(),\n    }),\n'],
   ],
-  'apps/mobile/src/features/threads/ThreadRouteScreen.tsx': [
-    ['                hasThreadCwd={selectedThreadCwd !== null}\n',
-      '                {...(selectedThreadCwd ? { cwd: selectedThreadCwd } : {})}\n'],
-  ],
   'apps/mobile/src/features/threads/ThreadHeader.tsx': [
     ['import { useGT, useMessages } from "gt-react-native";\n',
       'import { Keyboard, Platform } from "react-native";\nimport { useNavigation } from "@react-navigation/native";\nimport { Toolbar } from "../../components/ui/Toolbar";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { rubatoCacheIsCold } from "../rubato-cache/coldCacheGuard";\nimport { RubatoContextRingButton, useRubatoContextRingIcon } from "../rubato-cache/RubatoContextRingButton";\n'],
-    ['  readonly hasThreadCwd: boolean;\n',
-      '  readonly cwd?: string;\n'],
     ['  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);\n',
       `  const navigation = useNavigation();
-  const { environmentId, threadId } = props.gitControls;
+  const { threadId } = props.gitControls;
   const showActivity = !props.draft && Boolean(environmentId && threadId);
   const activity = useSessionActivity(showActivity ? environmentId : undefined, showActivity ? threadId : undefined);
   const count = activity?.agents?.filter(agentInProgress).length ?? 0;

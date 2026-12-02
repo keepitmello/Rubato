@@ -37,8 +37,8 @@ export const brandingEdits = {
   ],
   'apps/web/src/components/mcp/UseInAnotherAppDialog.tsx': [
     [
-      '  const title = `${gt("Use T3 Code in another app (MCP)")} · ${label ?? "T3 Code"}`;',
-      '  const title = `${gt("Use T3 Code in another app (MCP)")} · ${label ?? "Rubato"}`;',
+      '  const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;',
+      '  const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "Rubato"}`;',
       'replace',
     ],
   ],

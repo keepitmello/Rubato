@@ -68,7 +68,7 @@ import { RubatoTimelineRail } from "./RubatoTimelineRail";
 import { railDayTitle } from "./rubatoTimelineRail.logic";
 import {
   resolveTimelineMinimapHasPersistentGutter,
-  resolveTimelineMinimapHitStripWidth,
+  resolveTimelineMinimapHitStrip,
 } from "./MessagesTimeline.logic";
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import {
@@ -794,10 +794,11 @@ function RubatoSegnoRoom(props: {
     const element = scroller.current;
     if (!element) return;
     const measure = () => {
-      const viewportWidth = element.getBoundingClientRect().width;
-      const contentWidth = lane.current?.getBoundingClientRect().width ?? viewportWidth;
-      const persistent = resolveTimelineMinimapHasPersistentGutter(viewportWidth, contentWidth);
-      const hitStripWidth = resolveTimelineMinimapHitStripWidth(viewportWidth, contentWidth);
+      const sideGutter = lane.current
+        ? lane.current.getBoundingClientRect().left - element.getBoundingClientRect().left
+        : 0;
+      const persistent = resolveTimelineMinimapHasPersistentGutter(sideGutter);
+      const hitStripWidth = resolveTimelineMinimapHitStrip(sideGutter).width;
       setGutter((current) =>
         current.persistent === persistent && current.hitStripWidth === hitStripWidth ? current : { persistent, hitStripWidth },
       );

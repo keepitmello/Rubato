@@ -1,5 +1,5 @@
 import type { HwpDocument } from "@rhwp/core";
-import { msg, T, useGT } from "gt-react";
+import { msg, part, plural, T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
@@ -191,7 +191,7 @@ export default function HwpViewer(props: {
           <T>No preview for this file</T>
         </p>
         <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
-          {gt("{error} Save it or open it in another app.", { error })}
+          {gt`${{ error }} Save it or open it in another app.`}
         </p>
       </div>
     );
@@ -200,8 +200,14 @@ export default function HwpViewer(props: {
       {pageCount > 0 ? (
         <div className={FILE_SURFACE_SUBHEADER_CLASS}>
           <span className="text-xs text-muted-foreground" aria-live="polite">
-            {gt("{count, plural, one {{count} page} other {{count} pages}}", { count: pageCount })}
-            {` · ${gt("Fit to width")}`}
+            {gt`${plural(
+              { count: pageCount },
+              {
+                one: part`${{ count: pageCount }} page`,
+                other: part`${{ count: pageCount }} pages`,
+              },
+            )}`}
+            {` · ${gt`Fit to width`}`}
           </span>
         </div>
       ) : null}

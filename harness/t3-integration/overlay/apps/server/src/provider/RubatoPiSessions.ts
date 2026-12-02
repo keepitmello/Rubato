@@ -337,6 +337,7 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
       const fromTitle = typeof incomingFrom?.title === "string" && incomingFrom.title.trim()
         ? incomingFrom.title.trim()
         : "another conversation";
+      // @effect-diagnostics-next-line schemaSyncInEffect:off -- local literal structure validated synchronously.
       const context = Schema.decodeUnknownSync(OrchestrationMessageContext)({
         records: [{
           id: `rubato-session:${msgId}`,
@@ -382,7 +383,7 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
       if (dispatchMode.type === "steer_active") {
         const steeredOk = yield* sendDispatch(dispatchMode).pipe(
           Effect.as(true),
-          Effect.catchAll(() => Effect.succeed(false)),
+          Effect.catch(() => Effect.succeed(false)),
         );
         if (!steeredOk) {
           dispatchMode = { type: "queue_after_active" as const };

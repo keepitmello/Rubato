@@ -75,7 +75,7 @@ export const projectRailEdits = {
     ],
   ],
   'apps/web/src/components/AppSidebarLayout.tsx': [
-    ['import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";\n',
+    ['import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";\n',
       'import { RubatoProjectRail, RUBATO_RAIL_TITLEBAR_STYLE } from "./sidebar/RubatoProjectRail";\n'],
     // v0.1.11 keeps one sidebar (the legacy tree is gone), so the rail needs no
     // switch; it follows the sidebar itself.
@@ -95,8 +95,8 @@ export const projectRailEdits = {
   // repeat them. Phones have no rail, so their sheet keeps the row.
   'apps/web/src/components/sidebar/SidebarChrome.tsx': [
     [
-      '  const { isMobile, setOpenMobile } = useSidebar();\n',
-      '  const { isMobile, setOpenMobile } = useSidebar();\n  const rubatoRailShown = !isMobile; // the rail replaces this row (project-rail-edits.mjs)\n',
+      '  const { isMobile, setOpenMobile } = useSidebarMobile();\n',
+      '  const { isMobile, setOpenMobile } = useSidebarMobile();\n  const rubatoRailShown = !isMobile; // the rail replaces this row (project-rail-edits.mjs)\n',
       'replace',
     ],
     ['      {isOnUtilityPage ? (\n', '      {rubatoRailShown ? null : isOnUtilityPage ? (\n', 'replace'],
@@ -139,8 +139,8 @@ export const projectRailEdits = {
       'replace',
     ],
     [
-      '                </Combobox>\n              }\n              onNewProject={openAddProjectCommandPalette}\n',
-      '                </Combobox>\n                ) : scopedProjectGroup === null ? (\n                  <RubatoHomeProjectFilter groups={projectGroups} threads={threads} />\n                ) : null\n              }\n              onNewProject={openAddProjectCommandPalette}\n',
+      '                </Combobox>\n              }\n              onNewThread={handleNewThreadClick}\n',
+      '                </Combobox>\n                ) : scopedProjectGroup === null ? (\n                  <RubatoHomeProjectFilter groups={projectGroups} threads={threads} />\n                ) : null\n              }\n              onNewThread={handleNewThreadClick}\n',
       'replace',
     ],
     // Home's header filter: the projects the user unchecked leave the
@@ -216,7 +216,7 @@ export const projectRailEdits = {
         '        });',
         '',
       ].join('\n')],
-    ['          {!isSearchingThreads ? (\n            <TooltipProvider\n              key="sidebar-thread-tooltips-150"\n',
+    ['          {!isSearchingThreads ? (\n            <DndContext\n',
       [
         '          {/* Rubato: with no thread list to sit in, Recent and the title stand here (sidebar-blocks-edits.mjs). */}',
         '          {!isSearchingThreads && sidebarListItems.length === 0 ? (',

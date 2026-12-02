@@ -76,8 +76,8 @@ export const desktopReleaseEdits = {
   ],
   'apps/desktop/src/window/DesktopApplicationMenu.ts': [
     [
-      'message: m(msg("T3 Code {version} is currently the newest version available."), {',
-      'message: m(msg("Rubato {version} is currently the newest version available."), {',
+      'msg`T3 Code ${{ version: updateState.currentVersion }} is currently the newest version available.`',
+      'msg`Rubato ${{ version: updateState.currentVersion }} is currently the newest version available.`',
       'replace',
     ],
   ],

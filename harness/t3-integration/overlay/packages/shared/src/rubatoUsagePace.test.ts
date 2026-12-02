@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
-import { paceForecast, paceForecastText } from "./rubatoUsagePace";
+import { paceForecast, paceForecastText } from "./rubatoUsagePace.ts";
 
 const HOUR = 3_600_000;
 const NOW = Date.parse("2026-11-21T12:00:00.000Z");
@@ -12,6 +12,7 @@ function weekly(usedPercent: number, hoursUntilReset: number, minutes?: number) 
     kind: "weekly",
     label: "Weekly",
     usedPercent,
+    // @effect-diagnostics-next-line globalDate:off -- pure test fixture timestamp formatting.
     resetsAt: new Date(NOW + hoursUntilReset * HOUR).toISOString(),
     ...(minutes === undefined ? {} : { windowDurationMins: minutes }),
   } as ServerProviderUsageWindow;

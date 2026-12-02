@@ -3,6 +3,7 @@ import { it as effectIt } from "@effect/vitest";
 import { CommandId, MessageId, ProjectId, ProviderDriverKind, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -65,7 +66,9 @@ const adapter = {
 const database = SqlitePersistence.layerMemory;
 const layer = Layer.mergeAll(database, ProjectionStore.layer.pipe(Layer.provide(database)),
   ProviderReplayHarness.layerWithRegistry({ name: "background-notice" },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]), { databaseLayer: database, runEffectWorker: false }));
+    ProviderAdapterRegistry.layerFromAdapters([adapter]), { databaseLayer: database, runEffectWorker: false })).pipe(
+    Layer.provideMerge(NodeCrypto.layer),
+  );
 
 const createOrigin = Effect.fn("test.backgroundOrigin")(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;

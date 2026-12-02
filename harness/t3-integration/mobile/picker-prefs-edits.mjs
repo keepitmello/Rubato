@@ -27,12 +27,7 @@ export const mobilePickerPrefsEdits = {
   'apps/mobile/src/features/threads/ThreadSettingsSheet.tsx': [
     [
       'import { mobilePreferencesAtom } from "../../state/preferences";\n',
-      'import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";\nimport {\n  FAVORITES_SECTION_KEY,\n  collectFavoriteModels,\n  resolveSectionCollapsed,\n  type PickerSectionStates,\n} from "./rubatoPickerEnhancements";\n',
-      'replace',
-    ],
-    [
-      '      {props.nested ? null : (\n        <ProviderIcon iconUrl={props.iconUrl} provider={props.driver} size={15} />\n      )}',
-      '      {props.nested ? null : props.driver === FAVORITES_SECTION_KEY ? (\n        <SymbolView\n          name="star.fill"\n          size={14}\n          tintColorClassName="accent-icon"\n          type="monochrome"\n        />\n      ) : (\n        <ProviderIcon iconUrl={props.iconUrl} provider={props.driver} size={15} />\n      )}',
+      'import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";\nimport {\n  collectFavoriteModels,\n  resolveSectionCollapsed,\n  type PickerSectionStates,\n} from "./rubatoPickerEnhancements";\n',
       'replace',
     ],
     [
@@ -55,6 +50,11 @@ export const mobilePickerPrefsEdits = {
       'replace',
     ],
     [
+      '  const onToggle = () => session.toggleProvider(FAVORITES_SECTION_KEY);\n',
+      '  const onToggle = () => session.setProviderCollapsed(FAVORITES_SECTION_KEY, !props.item.collapsed);\n',
+      'replace',
+    ],
+    [
       '  const onToggle = () => session.toggleProvider(props.provider.key);\n',
       '  const onToggle = () => session.setProviderCollapsed(props.provider.key, !props.provider.collapsed);\n',
       'replace',
@@ -70,13 +70,13 @@ export const mobilePickerPrefsEdits = {
       'replace',
     ],
     [
-      '    const collapsed = providerSectionIsCollapsed({\n      defaultExpanded: isPrimary || containsAppliedSelection,\n      hasExpansionOverride: session.providerExpansionOverrides.has(group.providerKey),\n      isNarrowed,\n    });',
-      '    const collapsed = resolveSectionCollapsed({\n      key: group.providerKey,\n      defaultExpanded: isPrimary || containsAppliedSelection,\n      isNarrowed,\n      savedStates: session.pickerSectionStates,\n    });',
+      '  const favoriteModels = isUnfiltered\n    ? favoriteCatalogModels(session.providerGroups, session.favoriteKeys)\n    : [];\n  const favoritesCollapsed = providerSectionIsCollapsed({\n    defaultExpanded: true,\n    hasExpansionOverride: session.providerExpansionOverrides.has(FAVORITES_SECTION_KEY),\n    isNarrowed: false,\n  });',
+      '  const favoriteModels = isUnfiltered ? session.favoriteSectionModels : [];\n  const favoritesCollapsed = resolveSectionCollapsed({\n    key: FAVORITES_SECTION_KEY,\n    defaultExpanded: true,\n    isNarrowed: false,\n    savedStates: session.pickerSectionStates,\n  });',
       'replace',
     ],
     [
-      '  const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);\n',
-      '  const favoritesCollapsed = resolveSectionCollapsed({\n    key: FAVORITES_SECTION_KEY,\n    defaultExpanded: true,\n    isNarrowed: false,\n    savedStates: session.pickerSectionStates,\n  });\n  const favoriteSectionItems: ReadonlyArray<ThreadSettingsCatalogItem> =\n    session.providerFilter === null &&\n    session.searchQuery.trim().length === 0 &&\n    session.favoriteSectionModels.length > 0\n      ? [\n          {\n            kind: "provider" as const,\n            key: `provider:${FAVORITES_SECTION_KEY}`,\n            provider: {\n              key: FAVORITES_SECTION_KEY,\n              driver: FAVORITES_SECTION_KEY,\n              iconUrl: undefined,\n              label: gt("Favorites"),\n              collapsible: true,\n              collapsed: favoritesCollapsed,\n              modelCount: session.favoriteSectionModels.length,\n              models: favoritesCollapsed ? [] : session.favoriteSectionModels,\n            },\n          },\n          ...(favoritesCollapsed\n            ? []\n            : session.favoriteSectionModels.map((option, index) => ({\n                kind: "model" as const,\n                key: `favorite-model:${option.key}`,\n                option,\n                isFirst: index === 0,\n                isLast: index === session.favoriteSectionModels.length - 1,\n              }))),\n        ]\n      : [];\n  const catalogItems = [...favoriteSectionItems, ...buildThreadSettingsCatalogItems(session, m, locale)];\n',
+      '      const collapsed = providerSectionIsCollapsed({\n        defaultExpanded: isPrimary || containsAppliedSelection,\n        hasExpansionOverride: session.providerExpansionOverrides.has(group.providerKey),\n        isNarrowed,\n      });',
+      '      const collapsed = resolveSectionCollapsed({\n        key: group.providerKey,\n        defaultExpanded: isPrimary || containsAppliedSelection,\n        isNarrowed,\n        savedStates: session.pickerSectionStates,\n      });',
       'replace',
     ],
   ],

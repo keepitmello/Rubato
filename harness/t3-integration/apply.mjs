@@ -115,9 +115,10 @@ const edits = {
   // 없는 SSH 프로필만 옆에 ssh-environments.json 으로 둔다. 실패는 무시한다 — 이것 때문에
   // 카탈로그 저장이 실패하면 안 된다.
   'apps/desktop/src/app/DesktopConnectionCatalogStore.ts': [
-    ['      document: { version: 1, encryptedCatalog },\n      suffix,\n    });\n',
+    ['      catalogPath,\n      contents: `${encoded}\\n`,\n      suffix,\n    });\n',
       [
-        '      document: { version: 1, encryptedCatalog },',
+        '      catalogPath,',
+        '      contents: `${encoded}\\n`,',
         '      suffix,',
         '    });',
         '    yield* Schema.decodeEffect(RuntimeConnectionCatalogDocumentJson)(catalog).pipe(',
@@ -170,7 +171,7 @@ const edits = {
       '  // Rubato: native launches show progress even before the server is ready.\n  yield* desktopWindow.showConnectingSplash;', 'replace'],
   ],
   'apps/desktop/src/window/DesktopWindow.ts': [
-    ['<div class="label">Connecting to WSL…</div>', '<div class="label">Rubato를 여는 중…</div>', 'replace'],
+    ['    : "Connecting to WSL…";', '    : "Rubato를 여는 중…";', 'replace'],
     // macOS 권한 설정 화면(permission-edits.mjs)의 IPC 도 여기서 건다.
     ['import * as Electron from "electron";', 'import { attachRubatoUpdates } from "../updates/RubatoUpdates.ts";\nimport { attachRubatoPermissions } from "../permissions/RubatoPermissions.ts";\n'],
     ['    window.webContents.on("did-finish-load", () => {',
@@ -784,7 +785,7 @@ const edits = {
         '',
         '  it("returns to the half-written draft as the user left it", async () => {',
         '    testState.reset(investedDraft);',
-        '    testState.giveUserText("draft-existing");',
+        '    testState.draftStore.getComposerDraft.mockImplementationOnce(() => ({ draftId: "draft-existing", prompt: "half-written" }) as never);',
         '',
         '    const opened = await useNewThreadHandler()(projectRef);',
         '',
@@ -798,7 +799,7 @@ const edits = {
         '',
         '  it("still opens a fresh draft when the caller asks for a specific workspace", async () => {',
         '    testState.reset(investedDraft);',
-        '    testState.giveUserText("draft-existing");',
+        '    testState.draftStore.getComposerDraft.mockImplementationOnce(() => ({ draftId: "draft-existing", prompt: "half-written" }) as never);',
         '',
         '    const opened = await useNewThreadHandler()(projectRef, { envMode: "worktree" });',
         '',

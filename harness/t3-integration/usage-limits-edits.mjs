@@ -270,13 +270,8 @@ export const usageLimitsEdits = {
     ],
     ['} from "./UsageLimits";\n', '} from "./UsageLimits";\nimport { useRubatoUsageLayout } from "./rubatoUsageLayout";\nimport { UsageAccountNameControl, UsageWeightControl, useRubatoUsageAccountPrefs } from "./rubatoUsageWeights";\nimport { Menu, MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuPopup, MenuTrigger } from "../ui/menu";\n', 'replace'],
     [
-      'import { T, useGT, useMessages } from "gt-react";',
-      'import { T, useGT, useLocale, useMessages } from "gt-react";\nimport { paceForecast, paceForecastText, type PaceStage } from "@t3tools/shared/rubatoUsagePace";',
-      'replace',
-    ],
-    [
-      '  formatResetsIn,\n  resetCreditChoices,\n} from "@t3tools/shared/usageLimitsCopy";',
-      '  formatDuration,\n  formatResetsIn,\n  resetCreditChoices,\n} from "@t3tools/shared/usageLimitsCopy";',
+      'import { T, Var, useGT, useMessages, plural, part } from "gt-react";',
+      'import { T, Var, useGT, useLocale, useMessages, plural, part } from "gt-react";\nimport { paceForecast, paceForecastText, type PaceStage } from "@t3tools/shared/rubatoUsagePace";',
       'replace',
     ],
     [PACE_TICK_OLD, PACE_TICK_NEW, 'replace'],
@@ -408,8 +403,8 @@ export const usageLimitsEdits = {
   ],
   'packages/contracts/src/providerUsageLimits.ts': [
     [
-      'export const UsageLimitSourceSnapshot = Schema.Struct({\n  id: UsageLimitSourceId,\n  kind: Schema.Literal("cliproxy"),',
-      'export const UsageLimitSourceSnapshot = Schema.Struct({\n  id: UsageLimitSourceId,\n  kind: Schema.Literals(["cliproxy", "rubato"]),',
+      'export const UsageLimitSourceSnapshot = Schema.Struct({\n  id: UsageLimitSourceId,\n  kind: Schema.Literals(["cliproxy", "http"]),',
+      'export const UsageLimitSourceSnapshot = Schema.Struct({\n  id: UsageLimitSourceId,\n  kind: Schema.Literals(["cliproxy", "http", "rubato"]),',
       'replace',
     ],
   ],
@@ -439,15 +434,15 @@ export const usageLimitsEdits = {
       'replace'],
   ],
   'apps/server/src/usage/UsageService.ts': [
-    ['import { canonicalModelFilter, resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";',
+    ['import { grokUsageFormat } from "./grokTranscriptUsage.ts";',
       'import { splitRubatoVendorSources } from "./rubatoVendorUsage.ts";\n'],
     ['    const crossFileSessions = sharedSessions(filesByDir.flat());',
       '    // Rubato: a Pi directory reports one source per model vendor (rubatoVendorUsage.ts).\n'
       + '    const rubatoSources = splitRubatoVendorSources(scannedDirs, filesByDir);\n'],
     ['    ] of scannedDirs.entries()) {\n      let scannedFiles = 0;',
       '    ] of rubatoSources.dirs.entries()) {\n      let scannedFiles = 0;', 'replace'],
-    ['      for (const file of filesByDir[index] ?? []) {\n        malformedRecords += file.malformedRecords;',
-      '      for (const file of rubatoSources.files[index] ?? []) {\n        malformedRecords += file.malformedRecords;', 'replace'],
+    ['      for (const file of filesByDir[index] ?? []) {\n        malformedRecords += file.malformedRecords.length;',
+      '      for (const file of rubatoSources.files[index] ?? []) {\n        malformedRecords += file.malformedRecords.length;', 'replace'],
   ],
   // Gemini and DeepSeek as usage kinds, with their names, colours and marks on the page.
   'packages/contracts/src/usage.ts': [

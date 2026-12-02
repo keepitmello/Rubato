@@ -108,7 +108,7 @@ export const shellEdits = {
       + 'const RUBATO_WIDGETS = true;\n\n'],
     ['  slug: "t3-code",', '  slug: "rubato",', 'replace'],
     // Rubato's own version line; build-ios.sh stamps the build number.
-    ['  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.3.0",', '  version: "1.0.0",', 'replace'],
+    ['  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.0",', '  version: "1.0.0",', 'replace'],
     ['  icon: variant.assets.appIcon,\n  userInterfaceStyle', '  icon: RUBATO_ICON,\n  userInterfaceStyle', 'replace'],
     // T3's Expo project serves T3's JavaScript; a Rubato binary loads only Rubato's (EAS Update,
     // mobile/update-mobile.sh), from the production channel.
@@ -172,19 +172,20 @@ export const shellEdits = {
     ["  if (routeName === \"Issue\") return \"issues\";\n",
       "  // Rubato: a companion's room and call belong to the Companions tab.\n  if (routeName?.startsWith(\"Companion\")) return \"companions\";\n"],
   ],
-  // The Companions tab has no page beside its list on a wide window.
-  'apps/mobile/src/features/layout/workspace/workspace-tab-navigation.ts': [
-    ["    options.columns && tab !== \"usage\"\n",
-      "    options.columns && tab !== \"usage\" && tab !== \"companions\"\n", 'replace'],
-  ],
   // T3's tab tests start on Threads; Rubato opens on Companions and keeps a saved tab order.
   'apps/mobile/src/features/layout/workspace/workspace-tabs-state.test.ts': [
-    ["import {\n  initialWorkspaceTabsState,\n  workspaceTabsReducer,\n",
-      "import {\n  initialWorkspaceTabsState as initialRubatoWorkspaceTabsState,\n  workspaceTabsReducer,\n", 'replace'],
+    ["import {\n  initialWorkspaceTabsState,\n  pinnedWorkspaceTabsAtom,\n  workspaceTabsReducer,\n",
+      "import {\n  initialWorkspaceTabsState as initialRubatoWorkspaceTabsState,\n  pinnedWorkspaceTabsAtom,\n  workspaceTabsReducer,\n", 'replace'],
     ["} from \"./workspace-tabs-state\";\n",
       "} from \"./workspace-tabs-state\";\n\nconst initialWorkspaceTabsState = (selectedTab: WorkspaceTab = \"threads\") =>\n  initialRubatoWorkspaceTabsState(selectedTab);\n", 'replace'],
     ["  it(\"keeps the registered defaults while customization is unavailable\", () => {\n    expect(resolveWorkspaceTabOrder(undefined)).toEqual([\n      \"threads\",\n      \"pullRequests\",\n      \"issues\",\n      \"usage\",\n    ]);\n    expect(resolveWorkspaceTabOrder([\"home\", \"usage\", \"issues\", \"threads\"])).toEqual(\n      resolveWorkspaceTabOrder(undefined),\n    );\n  });",
       "  it(\"opens on Companions, which leads the default order, and keeps a saved order\", () => {\n    expect(initialRubatoWorkspaceTabsState().selectedTab).toBe(\"companions\");\n    expect(resolveWorkspaceTabOrder(undefined)).toEqual([\n      \"companions\",\n      \"threads\",\n      \"usage\",\n      \"pullRequests\",\n      \"issues\",\n    ]);\n    expect(resolveWorkspaceTabOrder([\"home\", \"usage\", \"issues\", \"threads\"])).toEqual([\n      \"usage\",\n      \"issues\",\n      \"threads\",\n      \"companions\",\n      \"pullRequests\",\n    ]);\n  });", 'replace'],
+    ['vi.mock("../../pull-requests/PullRequestsScreen", () => ({ PullRequestsScreen: () => null }));\n',
+      'vi.mock("../../rubato-shell/companionSurface", () => ({\n  CompanionListRouteScreen: () => null,\n  useCreateCompanion: () => ({ available: false, label: "", create: () => {} }),\n}));\nvi.mock("../../../components/ui/FloatingActionButton", () => ({ FloatingActionButton: () => null }));\n'],
+    ['  useEnabledNavigationTabs: () => ["threads", "pullRequests", "usage"],\n',
+      '  useEnabledNavigationTabs: () => ["companions", "threads", "pullRequests", "usage"],\n', 'replace'],
+    ['  expect(opened).toEqual(["threads"]);\n',
+      '  expect(opened).toEqual(["companions"]);\n', 'replace'],
   ],
   // T3's tab-order tests, with Companions first, Usage third, and pull requests and issues hidden by default.
   'apps/mobile/src/features/layout/workspace/navigation-tab-order.test.ts': [
@@ -192,10 +193,10 @@ export const shellEdits = {
       "    // Rubato hides some tabs by default, so its Navigation page is always there.\n    expect(navigationCustomizationAvailable()).toBe(true);\n", 'replace'],
     ["    ).toEqual([\"usage\", \"threads\", \"pullRequests\", \"issues\"]);",
       "    ).toEqual([\"usage\", \"companions\", \"threads\", \"pullRequests\", \"issues\"]);", 'replace'],
-    ["    expect(visibleNavigationTabs()).toEqual(NAVIGATION_TAB_ORDER);\n",
-      "    expect(visibleNavigationTabs()).toEqual([\"companions\", \"threads\", \"usage\"]);\n    expect(visibleNavigationTabs(undefined, [])).toEqual(NAVIGATION_TAB_ORDER.slice(0, 4));\n    expect(overflowNavigationTabs(undefined, [])).toEqual([\"issues\"]);\n", 'replace'],
-    ["    expect(selectedNavigationTab(undefined, \"usage\", false)).toBe(\"usage\");\n",
-      "    expect(selectedNavigationTab(undefined, \"usage\", false)).toBe(\"usage\");\n    expect(selectedNavigationTab(undefined, \"pullRequests\", false)).toBe(\"settings\");\n    expect(selectedNavigationTab(undefined, \"pullRequests\", false, [])).toBe(\"pullRequests\");\n    expect(selectedNavigationTab(undefined, \"issues\", false, [])).toBe(\"settings\");\n", 'replace'],
+    ["    expect(visibleNavigationTabs(undefined, absent)).toEqual(\n      NAVIGATION_TAB_ORDER.filter((tab) => tab !== \"issues\"),\n    );\n",
+      "    expect(visibleNavigationTabs()).toEqual([\"companions\", \"threads\", \"usage\"]);\n    expect(visibleNavigationTabs(undefined, [])).toEqual(NAVIGATION_TAB_ORDER.slice(0, 4));\n    expect(overflowNavigationTabs(undefined, [])).toEqual([\"issues\"]);\n    expect(visibleNavigationTabs(undefined, absent)).toEqual(\n      NAVIGATION_TAB_ORDER.filter((tab) => tab !== \"issues\"),\n    );\n", 'replace'],
+    ["    expect(selectedNavigationTab(undefined, \"usage\", false, absent)).toBe(\"usage\");\n",
+      "    expect(selectedNavigationTab(undefined, \"usage\", false, absent)).toBe(\"usage\");\n    expect(selectedNavigationTab(undefined, \"pullRequests\", false)).toBe(\"settings\");\n    expect(selectedNavigationTab(undefined, \"pullRequests\", false, [])).toBe(\"pullRequests\");\n    expect(selectedNavigationTab(undefined, \"issues\", false, [])).toBe(\"settings\");\n", 'replace'],
     ["    expect(enabledNavigationTabs(order, hidden)).toEqual([\"threads\", \"pullRequests\", \"issues\"]);",
       "    expect(enabledNavigationTabs(order, hidden)).toEqual([\n      \"companions\",\n      \"threads\",\n      \"pullRequests\",\n      \"issues\",\n    ]);", 'replace'],
     ["    expect(resolveSelectedNavigationTab(undefined, [\"threads\"], \"threads\")).toBe(\"pullRequests\");",
@@ -214,14 +215,14 @@ export const shellEdits = {
       "export const NAVIGATION_TAB_ORDER = [\n  \"companions\",\n  \"threads\",\n  \"usage\",\n  \"pullRequests\",\n  \"issues\",\n] as const;", 'replace'],
     ["  registeredSections: number = NAVIGATION_TAB_ORDER.length - 1,\n",
       "  // Rubato: some tabs start hidden (RUBATO_HIDDEN_TABS), so the page that shows them is always there.\n  registeredSections: number = NAVIGATION_TAB_ORDER.length,\n", 'replace'],
-    ["  threads: msg(\"Threads\", { $context: \"navigation tab, list of chat threads\" }),\n",
-      "  companions: msg(\"Companions\", { $context: \"navigation tab, rooms of the companions\" }),\n"],
+    ["  threads: msg({ context: \"navigation tab, list of chat threads\" })`Threads`,\n",
+      "  companions: msg({ context: \"navigation tab, rooms of the companions\" })`Companions`,\n"],
     ["export function resolveHiddenNavigationTabs(saved?: readonly unknown[]): readonly NavigationTab[] {\n  return [...new Set(saved?.filter(isNavigationTab) ?? [])];",
       "/** Rubato: the tabs a phone that never chose shows hidden. */\nconst RUBATO_HIDDEN_TABS: readonly NavigationTab[] = [\"pullRequests\", \"issues\"];\n\nexport function resolveHiddenNavigationTabs(saved?: readonly unknown[]): readonly NavigationTab[] {\n  return [...new Set(saved?.filter(isNavigationTab) ?? RUBATO_HIDDEN_TABS)];", 'replace'],
   ],
   // Threads keep their name (not "Chats", which reads as the companions) and a code glyph.
   'apps/mobile/src/features/layout/workspace/navigation-tabs.ts': [
-    ["        threads: msg(\"Chats\", { $context: \"navigation tab, list of chat threads\" }),\n",
+    ["        threads: msg({ context: \"navigation tab, list of chat threads\" })`Chats`,\n",
       "        // Rubato: Threads keep their name; \"Chats\" would read as the companions.\n", 'replace'],
     ["export const NAVIGATION_TAB_ICONS = {\n  threads: \"text.bubble\",",
       "export const NAVIGATION_TAB_ICONS = {\n  companions: \"bubble.left.and.bubble.right\",\n  threads: \"chevron.left.forwardslash.chevron.right\",", 'replace'],
@@ -259,10 +260,10 @@ export const shellEdits = {
   ],
   // The phone's floating tab picker draws its tabs natively, by name.
   'apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift': [
-    ["    let labels = [\"threads\": \"Chats\", \"pullRequests\": \"PRs\",",
-      "    let labels = [\"companions\": \"Companions\", \"threads\": \"Threads\", \"pullRequests\": \"PRs\",", 'replace'],
-    ["    let symbols = [\"threads\": \"text.bubble\",",
-      "    let symbols = [\"companions\": \"bubble.left.and.bubble.right\", \"threads\": \"chevron.left.forwardslash.chevron.right\",", 'replace'],
+    ["    let labels = [\n      \"threads\": \"Chats\", \"pullRequests\": \"PRs\",",
+      "    let labels = [\n      \"companions\": \"Companions\", \"threads\": \"Threads\", \"pullRequests\": \"PRs\",", 'replace'],
+    ["    let symbols = [\n      \"threads\": \"text.bubble\",",
+      "    let symbols = [\n      \"companions\": \"bubble.left.and.bubble.right\", \"threads\": \"chevron.left.forwardslash.chevron.right\",", 'replace'],
     ["      if tab == \"threads\" { item.selectedImage = tabIcon(UIImage(systemName: \"text.bubble.fill\")) }",
       "      if tab == \"companions\" { item.selectedImage = tabIcon(UIImage(systemName: \"bubble.left.and.bubble.right.fill\")) }", 'replace'],
   ],
@@ -287,13 +288,13 @@ export const shellEdits = {
   'apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.android.tsx': [
     ["import { PullRequestsScreen } from \"../../pull-requests/PullRequestsScreen\";\n",
       "import { CompanionListRouteScreen, useCreateCompanion } from \"../../rubato-shell/companionSurface\";\nimport { FloatingActionButton } from \"../../../components/ui/FloatingActionButton\";\n"],
-    ["                  tab === \"threads\" ? (\n                    <HomeRouteScreen />",
-      "                  tab === \"companions\" ? (\n                    <CompanionsPane />\n                  ) : tab === \"threads\" ? (\n                    <HomeRouteScreen />", 'replace'],
+    ["    tab === \"threads\" ? (\n      <HomeRouteScreen />",
+      "    tab === \"companions\" ? (\n      <CompanionsPane />\n    ) : tab === \"threads\" ? (\n      <HomeRouteScreen />", 'replace'],
     // Back returns to the tab the app opens on, Companions.
-    ["  useHardwareBack(\n    tab !== \"threads\" &&\n      enabled.includes(\"threads\") &&\n      workspace.state.tabs[tab].searchMode === \"resting\",\n    () => {\n      selectTab(\"threads\");",
-      "  useHardwareBack(\n    tab !== \"companions\" &&\n      enabled.includes(\"companions\") &&\n      workspace.state.tabs[tab].searchMode === \"resting\",\n    () => {\n      selectTab(\"companions\");", 'replace'],
+    ["  useHardwareBack(\n    tab !== \"threads\" && enabled.includes(\"threads\") && searchResting === true,\n    () => {\n      selectTab(\"threads\");",
+      "  useHardwareBack(\n    tab !== \"companions\" && enabled.includes(\"companions\") && searchResting === true,\n    () => {\n      selectTab(\"companions\");", 'replace'],
     ["// Hidden, the page sits in the narrower pane beside the list;",
-      "// Rubato: the Companions tab. The bar it shares with the other tabs holds only search and filter, so\n// a new companion is made from a floating button, as a new thread is on the Threads tab.\nfunction CompanionsPane() {\n  const gt = useGT();\n  const workspace = useWorkspaceTabs()!;\n  const insets = useSafeAreaInsets();\n  const newCompanion = useCreateCompanion();\n  return (\n    <View className=\"flex-1\">\n      <AppBar title={gt(\"Companions\", { $context: \"navigation tab, rooms of the companions\" })} />\n      {/* The bar takes the status bar, so the list starts at its edge. */}\n      <SafeAreaInsetsContext value={{ ...insets, top: 0 }}>\n        <CompanionListRouteScreen />\n      </SafeAreaInsetsContext>\n      {newCompanion.available ? (\n        <FloatingActionButton\n          label={newCompanion.label}\n          icon=\"plus\"\n          variant=\"extended\"\n          tone=\"primary\"\n          onPress={newCompanion.create}\n          style={{ position: \"absolute\", right: 16, bottom: workspace.bottomClearance }}\n        />\n      ) : null}\n    </View>\n  );\n}\n\n"],
+      "// Rubato: the Companions tab. The bar it shares with the other tabs holds only search and filter, so\n// a new companion is made from a floating button, as a new thread is on the Threads tab.\nfunction CompanionsPane() {\n  const gt = useGT();\n  const bottomClearance = useWorkspaceTabControls()!.bottomClearance;\n  const insets = useSafeAreaInsets();\n  const newCompanion = useCreateCompanion();\n  return (\n    <View className=\"flex-1\">\n      <AppBar title={gt({ context: \"navigation tab, rooms of the companions\" })`Companions`} />\n      {/* The bar takes the status bar, so the list starts at its edge. */}\n      <SafeAreaInsetsContext value={{ ...insets, top: 0 }}>\n        <CompanionListRouteScreen />\n      </SafeAreaInsetsContext>\n      {newCompanion.available ? (\n        <FloatingActionButton\n          label={newCompanion.label}\n          icon=\"plus\"\n          variant=\"extended\"\n          tone=\"primary\"\n          onPress={newCompanion.create}\n          style={{ position: \"absolute\", right: 16, bottom: bottomClearance }}\n        />\n      ) : null}\n    </View>\n  );\n}\n\n"],
   ],
   'apps/mobile/src/features/layout/workspace/WorkspaceNativeTabs.ios.tsx': [
     ["                    !settings && tab === \"threads\"\n                      ? { type: \"sfSymbol\", name: \"text.bubble.fill\" }",
@@ -302,8 +303,8 @@ export const shellEdits = {
   'apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.tsx': [
     ["import { HomeRouteScreen } from \"../../home/HomeRouteScreen\";\n",
       "import { CompanionListRouteScreen } from \"../../rubato-shell/companionSurface\";\nimport { WorkspaceTabSwipe } from \"../../rubato-shell/WorkspaceTabSwipe\";\n"],
-    ["gt(\"{product}, {title}\", { product: \"T3 Code\", title: tabTitle })",
-      "gt(\"{product}, {title}\", { product: \"Rubato\", title: tabTitle })", 'replace'],
+    ["gt`${{ product: \"T3 Code\" }}, ${{ title: tabTitle }}`",
+      "gt`${{ product: \"Rubato\" }}, ${{ title: tabTitle }}`", 'replace'],
     // The Companions tab's title leaves out the thread sync (rubato-shell/companionTabStatus.ts).
     ["        maxWidth={maxWidth}\n        onPress={props.onOpenEnvironments}\n",
       "        threadSync={settingsOpen || state.selectedTab !== \"companions\"}\n"],
@@ -367,10 +368,10 @@ export const shellEdits = {
       'import { ProjectVisibilityPill } from "../rubato-shell/threadListVisibility";\n'],
   ],
   'apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx': [
-    ['import { useThreadListV2 } from "./useThreadListV2";\n',
+    ['import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";\n',
       'import { useThreadListVisibility, useProjectVisibilityMenu } from "../rubato-shell/threadListVisibility";\nimport { useWithoutCompanionThreads } from "../rubato-shell/companionThreads";\n'],
-    ['  const threads = useAtomValue(steadyNavigationThreadShellsAtom);\n',
-      '  const threads = useWithoutCompanionThreads(useAtomValue(steadyNavigationThreadShellsAtom));\n  const visibility = useThreadListVisibility(props.visible);\n', 'replace'],
+    ['  const threads = useAtomValueWhileVisible(\n    steadyNavigationThreadShellsAtom,\n    use(NativeWorkspaceTabActivityContext)?.active ?? true,\n  );\n',
+      '  const threads = useWithoutCompanionThreads(\n    useAtomValueWhileVisible(\n      steadyNavigationThreadShellsAtom,\n      use(NativeWorkspaceTabActivityContext)?.active ?? true,\n    ),\n  );\n  const visibility = useThreadListVisibility(props.visible);\n', 'replace'],
     ['  const projectFilterOptions = pickableProjectGroups(\n',
       '  const projectVisibility = useProjectVisibilityMenu(pickableProjectGroups(projectScopes), visibility, setSelectedProjectKey);\n'],
     ['      scopes: projectScopes,\n      threads,',
@@ -423,8 +424,8 @@ export const shellEdits = {
   ],
   // The companion list has nothing to search.
   'apps/mobile/src/features/layout/workspace/WorkspaceToolbar.tsx': [
-    ["  const searchLabel = m(SEARCH_LABELS[selectedTab === \"usage\" ? \"threads\" : selectedTab]);",
-      "  const searchLabel = m(\n    SEARCH_LABELS[selectedTab === \"usage\" || selectedTab === \"companions\" ? \"threads\" : selectedTab],\n  );", 'replace'],
+    ["  const searchLabel = m(\n    SEARCH_LABELS[selectedTab === \"usage\" || selectedTab === \"workflows\" ? \"threads\" : selectedTab],\n  );",
+      "  const searchLabel = m(\n    SEARCH_LABELS[\n      selectedTab === \"usage\" || selectedTab === \"workflows\" || selectedTab === \"companions\"\n        ? \"threads\"\n        : selectedTab\n    ],\n  );", 'replace'],
     ["  const searchVisible = foldedSearch\n    ? tab.searchMode !== \"resting\"\n    : deviceType !== \"duo-unfolded\" || primaryColumn?.presented !== false;",
       "  const searchVisible =\n    selectedTab !== \"companions\" &&\n    (foldedSearch\n      ? tab.searchMode !== \"resting\"\n      : deviceType !== \"duo-unfolded\" || primaryColumn?.presented !== false);", 'replace'],
   ],
@@ -457,8 +458,8 @@ export const shellEdits = {
   // same overlay the desktop loads (packages/shared rubatoWording.ts, i18n-edits.mjs), so the phone
   // and the desktop use one set of terms.
   'apps/mobile/src/i18n/I18nProvider.tsx': [
-    ["import { setActiveLocale } from \"./messages\";\n",
-      "import { setActiveLocale } from \"./messages\";\nimport { brandRubatoCatalog, withRubatoWording } from \"@t3tools/shared/rubatoWording\";\n", 'replace'],
+    ["import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from \"./locales\";\n",
+      "import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from \"./locales\";\nimport { brandRubatoCatalog, withRubatoWording } from \"@t3tools/shared/rubatoWording\";\n", 'replace'],
     ["  ko: () => require(\"./translations/ko.json\"),\n",
       "  ko: () =>\n    withRubatoWording(\n      require(\"./translations/ko.json\"),\n      require(\"./translations/en.json\"),\n      require(\"@t3tools/shared/rubatoI18n.ko.json\"),\n    ),\n", 'replace'],
     ["  loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},\n",
@@ -498,7 +499,7 @@ export const shellEdits = {
   ],
   // Brand: Rubato's name where T3 drew its wordmark.
   'apps/mobile/src/components/CompactBrandTitle.tsx': [
-    ["      accessibilityLabel={props.accessibilityLabel ?? gt(\"T3 Code, Threads\")}",
+    ["      accessibilityLabel={props.accessibilityLabel ?? gt`T3 Code, Threads`}",
       "      accessibilityLabel={props.accessibilityLabel ?? \"Rubato\"}", 'replace'],
     ["      <T3Wordmark colorClassName=\"accent-icon\" height={Math.round(15 * scale)} />\n      {/* A logo beside a fixed-size wordmark: it may grow with Dynamic Type, not crowd the bar. */}\n      <Text\n        allowFontScaling={props.allowFontScaling}\n        maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}\n        className=\"font-t3-medium text-foreground-muted\"\n        style={{ fontSize: 21 * scale, letterSpacing: -0.5 * scale }}\n      >\n        {WORDMARK_SUFFIX}\n      </Text>",
       "      <Text\n        allowFontScaling={props.allowFontScaling}\n        maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}\n        className=\"font-t3-bold text-foreground\"\n        style={{ fontSize: 21 * scale, letterSpacing: -0.5 * scale }}\n      >\n        Rubato\n      </Text>", 'replace'],
@@ -520,17 +521,23 @@ export const shellEdits = {
     ['const DEFAULT_MARKETING_SITE_URL = "https://t3.codes";', 'const DEFAULT_MARKETING_SITE_URL = "https://rubato-app.pages.dev";', 'replace'],
   ],
   'apps/mobile/src/features/settings/SettingsRouteScreen.tsx': [
-    ['        serverPage("SettingsThreads", "text.bubble", gt("Threads")),',
-      '        page("SettingsThreads", "text.bubble", gt("Threads")),', 'replace'],
+    ['        serverPage("SettingsThreads", "text.bubble", gt`Threads`),',
+      '        page("SettingsThreads", "text.bubble", gt`Threads`),', 'replace'],
     // Without T3's cloud this is the list that shows; Rubato's notifications live there too.
-    ["      connections={[environmentsRow(gt(\"Environments\"), Object.keys(savedConnectionsById).length)]}",
-      "      connections={[\n        environmentsRow(gt(\"Environments\"), Object.keys(savedConnectionsById).length),\n        {\n          id: \"SettingsNotifications\",\n          icon: \"bell.badge\",\n          label: gt(\"Notifications\"),\n          target: \"SettingsNotifications\",\n        },\n      ]}", 'replace'],
-    ["        page(\"SettingsAppearance\", \"paintbrush\", gt(\"Appearance\")),\n",
-      "        page(\"SettingsCompanions\", \"person.2\", gt(\"Companions\")),\n"],
+    ["      connections={[environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length)]}",
+      "      connections={[\n        environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),\n        {\n          id: \"SettingsNotifications\",\n          icon: \"bell.badge\",\n          label: gt`Notifications`,\n          target: \"SettingsNotifications\",\n        },\n      ]}", 'replace'],
+    ["        page(\"SettingsAppearance\", \"paintbrush\", gt`Appearance`),\n",
+      "        page(\"SettingsCompanions\", \"person.2\", gt`Companions`),\n"],
   ],
   'apps/mobile/src/features/settings/components/settings-page-targets.ts': [
     ["  \"SettingsLanguage\",\n",
       "  \"SettingsCompanions\",\n"],
+  ],
+  // Adding SettingsCompanions brings SETTINGS_PAGE_TARGETS from 25 to 26, past TS's 50-tuple
+  // expansion limit on React Navigation's distributive `navigate(screen)` overload.
+  'apps/mobile/src/features/settings/components/SettingsRow.tsx': [
+    ['      else navigation.navigate(props.target);\n',
+      '      else (navigation.navigate as (screen: SettingsPageTarget) => void)(props.target);\n', 'replace'],
   ],
   'apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx': [
     ['import { SettingsScreen } from "./components/SettingsScreen";\n',
@@ -551,8 +558,8 @@ export const shellEdits = {
 
   // Model logos: a Rubato model shows its vendor, not T3's OpenAI fallback.
   'apps/mobile/src/components/ProviderIcon.tsx': [
-    ['import { getProviderClient, openRouterIcon } from "@t3tools/client-runtime/provider-clients";\n',
-      'import { getProviderClient, openRouterIcon } from "@t3tools/client-runtime/provider-clients";\nimport { resolveRubatoGlyph } from "./rubatoModelGlyph";\nimport { RubatoVendorMark } from "./RubatoVendorMark";\n', 'replace'],
+    ['import {\n  getProviderClient,\n  openRouterIcon,\n  xaiIcon,\n} from "@t3tools/client-runtime/provider-clients";\n',
+      'import {\n  getProviderClient,\n  openRouterIcon,\n  xaiIcon,\n} from "@t3tools/client-runtime/provider-clients";\nimport { resolveRubatoGlyph } from "./rubatoModelGlyph";\nimport { RubatoVendorMark } from "./RubatoVendorMark";\n', 'replace'],
     ['  readonly iconUrl?: string | null | undefined;\n  readonly size?: number;\n};',
       '  readonly iconUrl?: string | null | undefined;\n  /** Rubato: the model slug, when the icon stands for one model of a multi-vendor provider. */\n  readonly model?: string | null | undefined;\n  readonly size?: number;\n};', 'replace'],
     ['export function ProviderIcon(props: ProviderIconProps) {',
@@ -579,7 +586,9 @@ export const shellEdits = {
       "            iconUrl={props.modelOption?.providerIconUrl}\n            model={props.selection?.model}\n            provider={props.modelOption?.providerDriver}\n            size={size}", 'replace'],
   ],
   'apps/mobile/src/features/threads/thread-list-v2-items.tsx': [
-    ['provider={providerInstance.driverKind}\n', 'model={thread.modelSelection.model}\n              '],
+    ['    readonly instance: ThreadRowProviderInstance;\n', '    readonly model?: string | undefined;\n'],
+    ['          instance: providerInstance,\n', '          model: thread.modelSelection.model,\n'],
+    ['            provider={agents.instance.driverKind}\n', '            model={agents.model}\n'],
   ],
   // Rubato stays expanded by default in Thread settings, alongside the built-in harnesses.
   'apps/mobile/src/features/threads/ThreadSettingsSheet.tsx': [

@@ -116,11 +116,7 @@ export function RubatoBrowserAgentSettingsSection({
     (status.egoModel ? (modelOptions.find((item) => item.slug === status.egoModel)?.name ?? status.egoModel) : "Auto");
 
   return (
-    <SettingsSection
-      id="rubato-browser-agent"
-      title="Browser agent"
-      description="Choose which browser runs browser_agent tasks. Changes apply to the next task without restarting."
-    >
+    <SettingsSection id="rubato-browser-agent" title="Browser agent">
       <SettingsRow
         title="Backend"
         description={
@@ -199,7 +195,7 @@ export function RubatoBrowserAgentSettingsSection({
                 <SelectTrigger size="sm" className="w-60">
                   <SelectValue>
                     <span className="flex items-center gap-2 truncate">
-                      <ModelIcon slug={status.egoModel} />
+                      {status.egoModel ? <ModelIcon slug={status.egoModel} /> : null}
                       <span className="truncate">{activeModelName}</span>
                     </span>
                   </SelectValue>

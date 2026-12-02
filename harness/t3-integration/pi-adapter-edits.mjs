@@ -440,8 +440,8 @@ export const piAdapterEdits = {
       'replace',
     ],
     [
-      '              } else if (stopRequested) {\n                yield* updateProviderSession("stopped", null);\n',
-      '              } else if (stopRequested || closedQuietly) {\n                yield* updateProviderSession("stopped", null);\n',
+      '              } else if (stopRequested || idle) {\n                yield* updateProviderSession("stopped", null);\n',
+      '              } else if (stopRequested || idle || closedQuietly) {\n                yield* updateProviderSession("stopped", null);\n',
       'replace',
     ],
     [
@@ -485,19 +485,19 @@ export const piAdapterEdits = {
       'replace',
     ],
     [
-      '        backgroundTasksEndWithProcess: true,\n        hasPendingBackgroundWork:',
+      '        backgroundTasksEndWithProcess: true,\n        // An async pi-subagents run dies with the Pi process, so the session stays loaded for it.\n        hasPendingBackgroundWork:',
       '        ...(options.injectHistory === undefined ? {} : { injectHistory: options.injectHistory }),\n'
         + '        ...(options.resumeRecord === undefined\n'
         + '          ? {}\n'
         + '          : { resumeTurn: (resumeInput) => runtime.startTurn(ProviderAdapter.resumeTurnInput(resumeInput)) }),\n',
     ],
     [
-      '        hasPendingBackgroundWork: Effect.sync(() => pendingWake !== null),\n',
-      '        hasPendingBackgroundWork: Effect.sync(() => pendingWake !== null || rubatoExt.hasActiveSubagents()),\n',
+      '        hasPendingBackgroundWork: Effect.sync(() => pendingWake !== null || piAsyncRuns.size > 0),\n',
+      '        hasPendingBackgroundWork: Effect.sync(() => pendingWake !== null || piAsyncRuns.size > 0 || rubatoExt.hasActiveSubagents()),\n',
       'replace',
     ],
     [
-      '        hasPendingBackgroundWorkForThread: (providerThread) =>\n',
+      '        hasPendingBackgroundWorkForThread: (providerThread, probe) =>\n',
       [
         '        ...(options.keepsLoadedWhileIdle === undefined',
         '          ? {}',
@@ -520,8 +520,8 @@ export const piAdapterEdits = {
       ].join('\n'),
     ],
     [
-      '          Effect.sync(\n            () => pendingWake !== null && pendingWake.state.providerThread.id === providerThread.id,\n          ),\n',
-      '          Effect.sync(\n            () =>\n              (pendingWake !== null && pendingWake.state.providerThread.id === providerThread.id) ||\n              (threadState?.providerThread.id === providerThread.id && rubatoExt.hasActiveSubagents()),\n          ),\n',
+      '          Effect.sync(\n            () =>\n              (pendingWake !== null && pendingWake.state.providerThread.id === providerThread.id) ||\n              (probe?.includeSubagents === true &&\n                [...piAsyncRuns.values()].some(\n                  (run) => run.turn.turnInput.providerThread.id === providerThread.id,\n                )),\n          ),\n',
+      '          Effect.sync(\n            () =>\n              (pendingWake !== null && pendingWake.state.providerThread.id === providerThread.id) ||\n              (probe?.includeSubagents === true &&\n                [...piAsyncRuns.values()].some(\n                  (run) => run.turn.turnInput.providerThread.id === providerThread.id,\n                )) ||\n              (threadState?.providerThread.id === providerThread.id && rubatoExt.hasActiveSubagents()),\n          ),\n',
       'replace',
     ],
   ],
@@ -647,7 +647,7 @@ export const piAdapterEdits = {
         '                  Effect.catchCause(() => Effect.succeed(false)),',
         '                );',
         '          if (keepsLoaded) {',
-        '            yield* Effect.sleep(Duration.millis(idleTimeoutMs));',
+        '            yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));',
         '            return yield* releaseIfStillIdle(input);',
         '          }',
         '          const hasPendingWork =',

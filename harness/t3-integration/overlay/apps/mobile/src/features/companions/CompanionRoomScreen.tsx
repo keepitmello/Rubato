@@ -982,8 +982,8 @@ function RoomBody(props: {
                           });
                       }
                     }}>
-                    <Text className="text-sm text-primary">{history.loading ? gt("Loading…") :
-                      history.error ? gt("Try again") : gt("Load earlier messages")}</Text>
+                    <Text className="text-sm text-primary">{history.loading ? gt`Loading…` :
+                      history.error ? gt`Try again` : gt`Load earlier messages`}</Text>
                   </Pressable>
                 )}
               </View>
@@ -1107,7 +1107,7 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
   const contextRingNative = useRubatoContextRingIcon({
     environmentId,
     threadId,
-    accessibilityLabel: gt("Work"),
+    accessibilityLabel: gt`Work`,
   });
   return (
     <RoomFrame>

@@ -12,9 +12,7 @@ export function RubatoTailscaleSetup({ hint }: { readonly hint: string }) {
     <span className="block space-y-1">
       <span className="block">{hint}</span>
       <span className="block">
-        {gt(
-          "Phones reach this desktop from anywhere through Tailscale. Install it here and on your phone, and sign in to both with the same account.",
-        )}
+        {gt`Phones reach this desktop from anywhere through Tailscale. Install it here and on your phone, and sign in to both with the same account.`}
       </span>
       <a
         href={DOWNLOAD_URL}
@@ -22,7 +20,7 @@ export function RubatoTailscaleSetup({ hint }: { readonly hint: string }) {
         rel="noreferrer"
         className="font-medium text-foreground underline underline-offset-2"
       >
-        {gt("Download Tailscale")}
+        {gt`Download Tailscale`}
       </a>
     </span>
   );

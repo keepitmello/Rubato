@@ -18,7 +18,7 @@ const drivers = (list: ReadonlyArray<{ readonly driver: string }>) => list.map((
 
 const window = (id: string, kind: LimitPoolWindow["kind"]): LimitPoolWindow => ({
   id, kind, label: id, members: [], columns: [], remainingPercent: 0, usedPercent: 100,
-  pace: null, resets: [],
+  paceRemainingPercent: null, pace: null, resets: [],
 });
 const ids = (list: ReadonlyArray<{ readonly id: string }>) => list.map((entry) => entry.id);
 

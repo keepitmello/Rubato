@@ -420,7 +420,7 @@ export function RubatoProjectRail() {
               : "Settings"
           }
           active={onPage("/settings")}
-          signal={onboardingPending ? "active" : undefined}
+          signal={onboardingPending ? "attention" : null}
           onClick={() => void navigate({ to: "/settings" })}
         >
           <SettingsIcon className={onboardingPending ? "text-primary" : undefined} />

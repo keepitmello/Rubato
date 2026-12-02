@@ -6,18 +6,18 @@ export const t3InstructionsOverlays = [];
 export const t3InstructionsEdits = {
   'packages/provider-core/src/server/orchestrationInstructions.ts': [
     [
-      'export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `\n\n${T3_CODE_ORCHESTRATION_SECTIONS.join("\\n\\n")}\n`;',
+      'export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `\n\n${t3CodeOrchestrationSections().join("\\n\\n")}\n`;',
       'export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = "";',
       'replace',
     ],
     [
-      'export const T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [',
-      'const _UNUSED_T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [',
+      'export const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [',
+      'const _UNUSED_t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [',
       'replace',
     ],
     [
       'export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = "";',
-      'void _UNUSED_T3_CODE_ORCHESTRATION_SECTIONS;\nexport const T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [];\nexport const T3_CODE_ORCHESTRATION_INSTRUCTIONS = "";',
+      'void _UNUSED_t3CodeOrchestrationSections;\nexport const t3CodeOrchestrationSections = (_nativeSubagents = true): ReadonlyArray<string> => [];\nexport const T3_CODE_ORCHESTRATION_INSTRUCTIONS = "";',
       'replace',
     ],
     [
@@ -31,13 +31,13 @@ export const t3InstructionsEdits = {
       'replace',
     ],
     [
-      'export function t3AcpPromptWithInstructions(input: {\n  readonly prompt: string;\n  readonly state: T3AcpInstructionState;\n  readonly previousState?: T3AcpInstructionState;\n}): string {\n  // Native slash commands must remain at the start of the prompt.\n  if (input.prompt.trimStart().startsWith("/")) return input.prompt;\n  if (\n    input.previousState?.interactionMode === input.state.interactionMode &&\n    input.previousState.hasT3Mcp === input.state.hasT3Mcp &&\n    input.previousState.hasDeviceTools === input.state.hasDeviceTools\n  ) {\n    return input.prompt;\n  }\n  const instructions = [\n    input.state.interactionMode === "plan"\n      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS\n      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,\n    ...(input.state.hasT3Mcp\n      ? [\n          T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),\n          ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),\n          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),\n          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,\n        ]\n      : []),\n  ];\n  return `<t3_code_instructions>\\n${instructions.join("\\n\\n")}\\n</t3_code_instructions>\\n\\n<user_request>\\n${input.prompt}\\n</user_request>`;\n}',
-      'export function t3AcpPromptWithInstructions(input: {\n  readonly prompt: string;\n  readonly state: T3AcpInstructionState;\n  readonly previousState?: T3AcpInstructionState;\n}): string {\n  void [T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS, T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS, T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS];\n  return input.prompt;\n}',
+      'export function t3AcpPromptWithInstructions(input: {\n  readonly prompt: string;\n  readonly state: T3AcpInstructionState;\n  readonly previousState?: T3AcpInstructionState;\n}): string {\n  // Native slash commands must remain at the start of the prompt.\n  if (input.prompt.trimStart().startsWith("/")) return input.prompt;\n  if (\n    input.previousState?.interactionMode === input.state.interactionMode &&\n    input.previousState.hasT3Mcp === input.state.hasT3Mcp &&\n    input.previousState.hasDeviceTools === input.state.hasDeviceTools &&\n    input.previousState.toolExposure === input.state.toolExposure\n  ) {\n    return input.prompt;\n  }\n  const instructions = [\n    input.state.interactionMode === "plan"\n      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS\n      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,\n    ...(input.state.hasT3Mcp\n      ? [\n          T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),\n          ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),\n          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),\n          ...(input.state.toolExposure === "deferred-proxy"\n            ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]\n            : []),\n          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,\n        ]\n      : []),\n  ];\n  return `<t3_code_instructions>\\n${instructions.join("\\n\\n")}\\n</t3_code_instructions>\\n\\n<user_request>\\n${input.prompt}\\n</user_request>`;\n}',
+      'export function t3AcpPromptWithInstructions(input: {\n  readonly prompt: string;\n  readonly state: T3AcpInstructionState;\n  readonly previousState?: T3AcpInstructionState;\n}): string {\n  void [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS, T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS, T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS, T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS];\n  return input.prompt;\n}',
       'replace',
     ],
     [
-      'export function t3OrchestrationPrompt(input: {\n  readonly prompt: string;\n  readonly hasT3Mcp: boolean;\n  readonly hasDeviceTools: boolean;\n  readonly orchestrationDelivered: boolean;\n  readonly deviceInstructionsDelivered: boolean;\n}): string {\n  if (!input.hasT3Mcp) return input.prompt;\n  if (!input.orchestrationDelivered) {\n    return prependT3OrchestrationInstructions(\n      input.prompt,\n      orchestrationInstructions(input.hasDeviceTools),\n    );\n  }\n  return input.hasDeviceTools && !input.deviceInstructionsDelivered\n    ? prependT3OrchestrationInstructions(input.prompt, T3_CODE_DEVICE_TOOL_INSTRUCTIONS)\n    : input.prompt;\n}',
-      'export function t3OrchestrationPrompt(input: {\n  readonly prompt: string;\n  readonly hasT3Mcp: boolean;\n  readonly hasDeviceTools: boolean;\n  readonly orchestrationDelivered: boolean;\n  readonly deviceInstructionsDelivered: boolean;\n}): string {\n  void [orchestrationInstructions, prependT3OrchestrationInstructions];\n  return input.prompt;\n}',
+      'export function t3OrchestrationPrompt(input: {\n  readonly prompt: string;\n  readonly hasT3Mcp: boolean;\n  readonly hasDeviceTools: boolean;\n  readonly orchestrationDelivered: boolean;\n  readonly deviceInstructionsDelivered: boolean;\n  /** Guidance for this provider\'s own tools, sent until `providerInstructionsDelivered`. */\n  readonly providerInstructions?: string;\n  readonly providerInstructionsDelivered?: boolean;\n}): string {\n  if (!input.hasT3Mcp) return input.prompt;\n  const instructions = [\n    !input.orchestrationDelivered\n      ? orchestrationInstructions(input.hasDeviceTools)\n      : input.hasDeviceTools && !input.deviceInstructionsDelivered\n        ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS\n        : undefined,\n    input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,\n  ].flatMap((part) => (part === undefined ? [] : [part.trim()]));\n  return instructions.length === 0\n    ? input.prompt\n    : prependT3OrchestrationInstructions(input.prompt, instructions.join("\\n\\n"));\n}',
+      'export function t3OrchestrationPrompt(input: {\n  readonly prompt: string;\n  readonly hasT3Mcp: boolean;\n  readonly hasDeviceTools: boolean;\n  readonly orchestrationDelivered: boolean;\n  readonly deviceInstructionsDelivered: boolean;\n  readonly providerInstructions?: string;\n  readonly providerInstructionsDelivered?: boolean;\n}): string {\n  void [orchestrationInstructions, prependT3OrchestrationInstructions];\n  return input.prompt;\n}',
       'replace',
     ],
     [
@@ -53,8 +53,8 @@ export const t3InstructionsEdits = {
       'replace',
     ],
     [
-      '  return runtime.pullRequestLinking === false\n    ? runtimeInfo\n    : `${runtimeInfo}\\n\\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;',
-      '  void runtime.pullRequestLinking;\n  return runtimeInfo;',
+      '  const linked =\n    runtime.pullRequestLinking === false\n      ? runtimeInfo\n      : `${runtimeInfo}\\n\\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;',
+      '  void runtime.pullRequestLinking;\n  const linked = runtimeInfo;',
       'replace',
     ],
   ],

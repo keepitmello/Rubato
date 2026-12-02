@@ -89,8 +89,8 @@ export const settingsLayoutEdits = {
       '  // Rubato: without the rows Rubato hides, and sent to where Rubato keeps a setting (settings-layout-edits.mjs).\n'
         + '  return rubatoSettingsSearchItems(filterAvailableSettingsSearchItems({\n',
       'replace'],
-    ['    hasPrimaryEnvironment: primaryEnvironmentId !== null,\n  });\n}\n',
-      '    hasPrimaryEnvironment: primaryEnvironmentId !== null,\n  }));\n}\n',
+    ['    hasSecretProvidersEnvironment,\n  });\n}\n',
+      '    hasSecretProvidersEnvironment,\n  }));\n}\n',
       'replace'],
   ],
   'apps/web/src/components/settings/settingsSearch.ts': [
@@ -99,6 +99,9 @@ export const settingsLayoutEdits = {
       'replace'],
     ['  "/settings/general": msg("General"),\n',
       '  "/settings/onboarding": msg("Getting started"),\n  "/settings/models": msg("Models"),\n  "/settings/notifications": msg("Notifications & Confirmations"),\n  "/settings/general": msg("General"),\n',
+      'replace'],
+    ['  "/settings/general": null,\n',
+      '  "/settings/onboarding": null,\n  "/settings/models": null,\n  "/settings/notifications": null,\n  "/settings/general": null,\n',
       'replace'],
     ['      "/settings/general",\n      "/settings/appearance",\n',
       '      "/settings/onboarding",\n      "/settings/general",\n      "/settings/appearance",\n      "/settings/notifications",\n',
@@ -111,8 +114,8 @@ export const settingsLayoutEdits = {
     ['      "/settings/providers",\n      "/settings/threads",\n',
       '      "/settings/companion",\n      "/settings/providers",\n      "/settings/models",\n      "/settings/threads",\n      "/settings/permissions",\n',
       'replace'],
-    ['      "/settings/connections",\n      "/settings/access",\n',
-      '      "/settings/connections",\n      "/settings/phone",\n      "/settings/access",\n',
+    ['    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],\n',
+      '    paths: ["/settings/connections", "/settings/phone", "/settings/access", "/settings/secrets"],\n',
       'replace'],
     ['  {\n    id: "project-grouping",\n',
       [
@@ -152,7 +155,7 @@ export const settingsLayoutEdits = {
   'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
     ['  BotIcon,\n', '  BellIcon,\n  BotIcon,\n', 'replace'],
     ['  Settings2Icon,\n', '  Settings2Icon,\n  SlidersHorizontalIcon,\n  SparklesIcon,\n', 'replace'],
-    ['import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";\n',
+    ['import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";\n',
       'import { rubatoProjectListSearch } from "./RubatoProjectListSettings";\n'
         + 'import { RubatoOnboardingDot } from "./RubatoOnboardingPage";\n'
         + 'import { useRubatoOnboardingDismissed } from "../../state/rubatoOnboarding";\n'
@@ -160,11 +163,11 @@ export const settingsLayoutEdits = {
     ['  const handleSectionClick = (to: SettingsPath) => {\n',
       '  const onboardingDismissed = useRubatoOnboardingDismissed();\n'
         + '  const visibleNavGroups = onboardingDismissed\n'
-        + '    ? SETTINGS_NAV_GROUPS.filter((group) => !group.paths.every((to) => to === "/settings/onboarding"))\n'
-        + '    : SETTINGS_NAV_GROUPS;\n'
+        + '    ? navGroups.filter((group) => !group.paths.every((to) => to === "/settings/onboarding"))\n'
+        + '    : navGroups;\n'
         + '  const handleSectionClick = (to: SettingsPath) => {\n',
       'replace'],
-    ['                  {SETTINGS_NAV_GROUPS.map((group, index) => (\n',
+    ['                  {navGroups.map((group, index) => (\n',
       '                  {visibleNavGroups.map((group, index) => (\n',
       'replace'],
     ['  "/settings/general": Settings2Icon,\n',
@@ -194,8 +197,8 @@ export const settingsLayoutEdits = {
     ['import { CliCommandSettingsRow } from "./CliCommandSettingsRow";\n',
       'import { RubatoSidebarSectionsSettingsRows } from "./RubatoSidebarSectionsSetting";\n'],
     // General > Sidebar.
-    ['              aria-label={gt("Working section")}\n            />\n          }\n        />\n      </SettingsSection>\n',
-      '              aria-label={gt("Working section")}\n            />\n          }\n        />\n'
+    ['              aria-label={gt`Working section`}\n            />\n          }\n        />\n      </SettingsSection>\n',
+      '              aria-label={gt`Working section`}\n            />\n          }\n        />\n'
         + '        {/* Rubato: Recent\'s length and the section order (settings-layout-edits.mjs). */}\n'
         + '        <RubatoSidebarSectionsSettingsRows />\n'
         + '      </SettingsSection>\n',

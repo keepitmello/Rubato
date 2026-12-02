@@ -202,9 +202,9 @@ export const themeEdits = {
       'replace',
     ],
     [
-      '        {STANDARD_THEME_CARDS.map((standardTheme) => (\n',
-      "        {/* Rubato: Ocean stands in for T3's standard look, so none is offered (theme-edits.mjs). */}\n"
-        + '        {([] as typeof STANDARD_THEME_CARDS).map((standardTheme) => (\n',
+      '      {STANDARD_THEME_CARDS.map((standardTheme) => (\n',
+      "      {/* Rubato: Ocean stands in for T3's standard look, so none is offered (theme-edits.mjs). */}\n"
+        + '      {([] as typeof STANDARD_THEME_CARDS).map((standardTheme) => (\n',
       'replace',
     ],
   ],

@@ -20,7 +20,7 @@ export const mobileNavbarEdits = {
   ],
   "apps/mobile/src/features/layout/workspace/WorkspaceNativeTabs.ios.tsx": [
     ["import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from \"react-native-screens\";",
-      "import {\n  Tabs,\n  type TabSelectedEvent,\n  type TabSelectionPreventedEvent,\n  type TabSelectionRejectedEvent,\n} from \"react-native-screens\";", 'replace'],
+      "import {\n  Tabs,\n  type TabSelectedEvent,\n  type TabSelectionPreventedEvent,\n  type TabSelectionRejectedEvent,\n} from \"react-native-screens\";\nimport { useWorkspaceCompose } from \"./useWorkspaceCompose\";", 'replace'],
     ["const ISSUE_ICON = require(\"../../../../assets/icons/issue.png\");\n",
       "const ISSUE_ICON = require(\"../../../../assets/icons/issue.png\");\n// Rubato: on the iPhone, compose is UIKit's own search-role tab, detached beside the tab bar as it\n// was before v0.1.11; it never becomes selected and starts a new chat instead.\nconst RUBATO_COMPOSE_TAB = \"compose\";\n", 'replace'],
     ["  const request = { selectedScreenKey, baseProvenance: provenance };",
@@ -42,8 +42,8 @@ export const mobileNavbarEdits = {
     ["  const compose = useWorkspaceCompose();",
       "  const compose = useWorkspaceCompose();\n  // Rubato: the iPhone opens Settings from a gear here and comes back with the chevron; compose sits\n  // beside its tab bar (WorkspaceNativeTabs), as before v0.1.11.\n  const phoneHeader = deviceType === \"phone\" && !floatingTabs;\n  const selectTab = useSelectWorkspaceTab();\n  // Rubato: a new companion is rare, so it is a small \"+\" beside the gear on the Companions tab.\n  const newCompanion = useCreateCompanion();", 'replace'],
     ["      {workspace.settingsOpen ? (\n        <Toolbar placement=\"right\">",
-      "      {phoneHeader && workspace.settingsOpen ? (\n        <Toolbar placement=\"left\">\n          <Toolbar.Button\n            accessibilityLabel={gt(\"Back\")}\n            icon=\"chevron.left\"\n            onPress={() => selectTab(workspace.state.selectedTab)}\n          />\n        </Toolbar>\n      ) : null}\n      {workspace.settingsOpen ? (\n        <Toolbar placement=\"right\">", 'replace'],
+      "      {phoneHeader && workspace.settingsOpen ? (\n        <Toolbar placement=\"left\">\n          <Toolbar.Button\n            accessibilityLabel={gt`Back`}\n            icon=\"chevron.left\"\n            onPress={() => selectTab(workspace.state.selectedTab)}\n          />\n        </Toolbar>\n      ) : null}\n      {workspace.settingsOpen ? (\n        <Toolbar placement=\"right\">", 'replace'],
     ["          {compose === null ||\n          isDuoDevice(deviceType) ||",
-      "          {phoneHeader ? (\n            <Toolbar.Button\n              accessibilityLabel={gt(\"Settings\")}\n              icon=\"gearshape\"\n              onPress={() => selectTab(\"settings\")}\n            />\n          ) : null}\n          {phoneHeader && selectedTab === \"companions\" && newCompanion.available ? (\n            <Toolbar.Button\n              accessibilityLabel={newCompanion.label}\n              icon=\"plus\"\n              onPress={newCompanion.create}\n            />\n          ) : null}\n          {compose === null ||\n          phoneHeader ||\n          isDuoDevice(deviceType) ||", 'replace'],
+      "          {phoneHeader ? (\n            <Toolbar.Button\n              accessibilityLabel={gt`Settings`}\n              icon=\"gearshape\"\n              onPress={() => selectTab(\"settings\")}\n            />\n          ) : null}\n          {phoneHeader && selectedTab === \"companions\" && newCompanion.available ? (\n            <Toolbar.Button\n              accessibilityLabel={newCompanion.label}\n              icon=\"plus\"\n              onPress={newCompanion.create}\n            />\n          ) : null}\n          {compose === null ||\n          phoneHeader ||\n          isDuoDevice(deviceType) ||", 'replace'],
   ],
 };

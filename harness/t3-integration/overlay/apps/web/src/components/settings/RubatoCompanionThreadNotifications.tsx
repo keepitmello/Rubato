@@ -46,7 +46,7 @@ export function RubatoCompanionThreadNotifications() {
           setSaving(true);
           void rubatoPush.setDesktopCompanionThreads(env, value).then(
             (result) => setEnabled(result.enabled),
-            () => toastManager.add({ type: "error", title: gt("Could not save notification setting") }),
+            () => toastManager.add({ type: "error", title: gt`Could not save notification setting` }),
           ).finally(() => setSaving(false));
         }}
       />}

@@ -38,6 +38,7 @@ describe("Fork thread", () => {
       canSnoozeNow: true,
       isRegeneratingTitle: false,
       isRunning: false,
+      hasCompletedRun: true,
       supports: { settlement: false, autoSettleOptOut: false, snooze: false, pinning: false, titleRegeneration: true, fork },
       snoozePresets: [],
     });

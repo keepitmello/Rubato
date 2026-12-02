@@ -1,6 +1,7 @@
 // legacy-import-edits.mjs: a V1 bridge bug stored a reply's thinking as an assistant
 // message whose id ends `:reasoning`; it must not come back as an answer.
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,7 +24,7 @@ const layerTest = Layer.mergeAll(
   layerStores,
   layerEventSink,
   LegacyV1ThreadImporter.layer.pipe(Layer.provide(Layer.mergeAll(layerStores, layerEventSink))),
-);
+).pipe(Layer.provideMerge(NodeCrypto.layer));
 
 it.layer(layerTest)("Rubato legacy import", (it) => {
   it.effect("leaves V1 thinking stored as an assistant message out of the thread", () =>

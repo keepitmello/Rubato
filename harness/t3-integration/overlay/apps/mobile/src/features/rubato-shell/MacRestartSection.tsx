@@ -63,12 +63,12 @@ export function MacRestartSection(props: {
 
   function start() {
     Alert.alert(
-      gt("Restart Rubato on {mac}?", { mac: props.label }),
-      gt("Rubato waits for running work to finish before reopening on your Mac."),
+      gt`Restart Rubato on ${{ mac: props.label }}?`,
+      gt`Rubato waits for running work to finish before reopening on your Mac.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Restart"),
+          text: gt`Restart`,
           onPress: () => {
             setStarting(true);
             postRubato<{ token: string }>(props.environmentId, APP_ROUTE, "restart-app")
@@ -81,12 +81,12 @@ export function MacRestartSection(props: {
               .catch((error: unknown) => {
                 if (!mounted.current) return;
                 const message = !isRubatoRequestError(error)
-                  ? gt("The Mac did not take the restart.")
+                  ? gt`The Mac did not take the restart.`
                   : error.status === 404
-                    ? gt("Update Rubato on this Mac to restart it from the phone.")
+                    ? gt`Update Rubato on this Mac to restart it from the phone.`
                     : error.message;
                 Alert.alert(
-                  gt("Could not restart"),
+                  gt`Could not restart`,
                   message,
                 );
               })
@@ -98,15 +98,15 @@ export function MacRestartSection(props: {
   }
 
   function restartNow() {
-    Alert.alert(gt("Restart now?"), gt("Work still running on the Mac will be interrupted."), [
-      { text: gt("Keep waiting"), style: "cancel" },
+    Alert.alert(gt`Restart now?`, gt`Work still running on the Mac will be interrupted.`, [
+      { text: gt`Keep waiting`, style: "cancel" },
       {
-        text: gt("Restart now"),
+        text: gt`Restart now`,
         style: "destructive",
         onPress: () =>
           void postRubato(props.environmentId, APP_ROUTE, "restart-now").catch((error: unknown) => {
             if (mounted.current)
-              Alert.alert(gt("Could not restart now"), error instanceof Error ? error.message : String(error));
+              Alert.alert(gt`Could not restart now`, error instanceof Error ? error.message : String(error));
           }),
       },
     ]);
@@ -118,26 +118,26 @@ export function MacRestartSection(props: {
   const description = !settled
     ? null
     : !props.connected
-      ? gt("Connect to this Mac to restart Rubato.")
+      ? gt`Connect to this Mac to restart Rubato.`
       : !canMaintain
-        ? gt("This connection does not have permission to restart Rubato.")
+        ? gt`This connection does not have permission to restart Rubato.`
         : null;
   return (
     <SettingsSection
       title="Rubato"
-      footer={gt("This phone reconnects automatically when Rubato is back on your Mac.")}
+      footer={gt`This phone reconnects automatically when Rubato is back on your Mac.`}
     >
       <View>
         <ListActionRow
           icon="arrow.clockwise"
-          label={gt("Restart Rubato")}
+          label={gt`Restart Rubato`}
           {...(description === null ? {} : { description })}
           loading={starting || !settled}
           disabled={!canRestart || starting || !settled}
           onPress={start}
         />
         {canRestart && view.phase === "draining" && !view.now ? (
-          <ListActionRow icon="bolt.circle" label={gt("Restart now")} tone="danger" onPress={restartNow} />
+          <ListActionRow icon="bolt.circle" label={gt`Restart now`} tone="danger" onPress={restartNow} />
         ) : null}
         {line ? (
           <Text className="px-4 pb-3 text-sm text-foreground-muted" selectable={view.phase === "failed"}>

@@ -17,6 +17,8 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, resolveAsset } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
+import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
+import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 
 // Rubato: Hangul documents and macro-enabled workbooks join upstream's office table, so the
 // asset server issues them the way it issues upstream's office documents: one exact file.
@@ -38,6 +40,8 @@ const testLayer = Layer.mergeAll(
   AssetSigner.layer.pipe(
     Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(configLayer))),
   ),
+  WorkspacePreviewRevisions.layer,
+  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const tokenOf = (relativeUrl: string) => {

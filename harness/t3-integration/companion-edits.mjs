@@ -116,7 +116,7 @@ export const companionEdits = {
       ].join('\n')],
   ],
   'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
-    ['import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";\n',
+    ['import { scrollToSettingsTarget } from "./settingsLayout";\n',
       'import { RubatoSegnoIcon } from "../sidebar/RubatoSegnoIcon";\n'],
     ['  "/settings/chat": MessageSquareTextIcon,\n', '  "/settings/companion": RubatoSegnoIcon,\n'],
   ],
@@ -174,11 +174,9 @@ export const companionEdits = {
         '        toastManager.add(',
         '          stackedThreadToast({',
         '            type: "error",',
-        '            title: m(msg("Could not apply model selection")),',
+        '            title: m(msg`Could not apply model selection`),',
         '            description: m(',
-        '              msg("This model pick was not saved. {detail}", {',
-        '                detail: thrownErrorMessage(error, m) ?? m(msg("Try again.")),',
-        '              }),',
+        '              msg`This model pick was not saved. ${{ detail: thrownErrorMessage(error, m) ?? m(msg`Try again.`) }}`,',
         '            ),',
         '          }),',
         '        );',
@@ -237,26 +235,11 @@ export const companionEdits = {
   // chatViewSend.ts's rewindToMessage.
   'apps/web/src/components/chat/chatViewSend.ts': [
     ['    const commandId = CommandId.make(randomUUID());\n'
-        + '    await waitForRevertedMessage(input.routeThreadRef, input.turnCount, commandId, async () => {\n'
-        + '      const result = await input.revertThreadCheckpoint({\n'
-        + '        environmentId,\n'
-        + '        input: {\n'
-        + '          commandId,\n'
-        + '          threadId: input.threadId,\n'
-        + '          turnCount: input.turnCount,\n'
-        + '          restoreFiles: input.restoreFiles,\n'
-        + '          ...(input.checkpoint === undefined\n'
-        + '            ? {}\n'
-        + '            : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),\n'
-        + '        },\n'
-        + '      });\n'
-        + '      if (result._tag === "Failure") throw squashAtomCommandFailure(result);\n'
-        + '    });\n',
-      '    if (isCompanionThread(input.threadId)) {\n'
-        + '      await rewindCompanionMessage(environmentId, input.threadId, input.message.id);\n'
-        + '    } else {\n'
-        + '      const commandId = CommandId.make(randomUUID());\n'
-        + '      await waitForRevertedMessage(input.routeThreadRef, input.turnCount, commandId, async () => {\n'
+        + '    const unrestored = await waitForRevertedMessage(\n'
+        + '      input.routeThreadRef,\n'
+        + '      input.turnCount,\n'
+        + '      commandId,\n'
+        + '      async () => {\n'
         + '        const result = await input.revertThreadCheckpoint({\n'
         + '          environmentId,\n'
         + '          input: {\n'
@@ -270,7 +253,33 @@ export const companionEdits = {
         + '          },\n'
         + '        });\n'
         + '        if (result._tag === "Failure") throw squashAtomCommandFailure(result);\n'
-        + '      });\n'
+        + '      },\n'
+        + '    );\n',
+      '    let unrestored: ReadonlyArray<string> = [];\n'
+        + '    if (isCompanionThread(input.threadId)) {\n'
+        + '      await rewindCompanionMessage(environmentId, input.threadId, input.message.id);\n'
+        + '    } else {\n'
+        + '      const commandId = CommandId.make(randomUUID());\n'
+        + '      unrestored = await waitForRevertedMessage(\n'
+        + '        input.routeThreadRef,\n'
+        + '        input.turnCount,\n'
+        + '        commandId,\n'
+        + '        async () => {\n'
+        + '          const result = await input.revertThreadCheckpoint({\n'
+        + '            environmentId,\n'
+        + '            input: {\n'
+        + '              commandId,\n'
+        + '              threadId: input.threadId,\n'
+        + '              turnCount: input.turnCount,\n'
+        + '              restoreFiles: input.restoreFiles,\n'
+        + '              ...(input.checkpoint === undefined\n'
+        + '                ? {}\n'
+        + '                : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),\n'
+        + '            },\n'
+        + '          });\n'
+        + '          if (result._tag === "Failure") throw squashAtomCommandFailure(result);\n'
+        + '        },\n'
+        + '      );\n'
         + '    }\n',
       'replace'],
     ['import { recallComposerMessage } from "./composerPromptHistory";\n',
@@ -334,6 +343,7 @@ export const companionEdits = {
         + '      animationsActive={panelAnimationsActive}\n'
         + '      maximized={rightPanelMaximized}\n'
         + '      onToggleMaximized={toggleRightPanelMaximizedStable}\n'
+        + '      maximizeShortcutLabel={rightPanelMaximizeShortcutLabel}\n'
         + '    >\n'
         + '      {panelToggleControls}\n'
         + '    </WorkspaceTitlebarControls>\n'
@@ -345,13 +355,14 @@ export const companionEdits = {
         + '      animationsActive={panelAnimationsActive}\n'
         + '      maximized={rightPanelMaximized}\n'
         + '      onToggleMaximized={toggleRightPanelMaximizedStable}\n'
+        + '      maximizeShortcutLabel={rightPanelMaximizeShortcutLabel}\n'
         + '    >\n'
         + '      {panelToggleControls}\n'
         + '    </WorkspaceTitlebarControls>\n'
         + '  );\n',
       'replace'],
-    ['        <ChatRightPanel\n          sheet={shouldUsePlanSidebarSheet}\n',
-      '        <ChatRightPanel\n          sheet={shouldUsePlanSidebarSheet}\n          companionOverlay={rubatoCompanionOverlay}\n',
+    ['        <ChatRightPanel\n          ref={rightPanelTabsRef}\n          sheet={shouldUsePlanSidebarSheet}\n',
+      '        <ChatRightPanel\n          ref={rightPanelTabsRef}\n          sheet={shouldUsePlanSidebarSheet}\n          companionOverlay={rubatoCompanionOverlay}\n',
       'replace'],
     // Segno's thread is a chat room (chat/RubatoSegnoChat.tsx, user f38c36a6): it reads the same
     // timeline as the ordinary one and draws it as bubbles. Every other thread keeps the timeline.
@@ -440,10 +451,10 @@ export const companionEdits = {
     ['  mode: PreviewPanelMode;\n  maximized?: boolean;\n  open?: boolean;\n',
       '  mode: PreviewPanelMode;\n  maximized?: boolean;\n  open?: boolean;\n  hideAddSurface?: boolean;\n',
       'replace'],
-    ['            {props.open !== false ? (\n'
-        + '              <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>',
-      '            {props.open !== false && !props.hideAddSurface ? (\n'
-        + '              <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>',
+    ['              {props.open !== false && canAddSurface ? (\n'
+        + '                <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>',
+      '              {props.open !== false && canAddSurface && !props.hideAddSurface ? (\n'
+        + '                <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>',
       'replace'],
   ],
   // The room in place of the timeline, from the same entries (see the ChatView block above).
@@ -640,8 +651,10 @@ export const companionEdits = {
     ['import { environmentPresentations } from "../state/presentation";\n',
       'import { isCompanionThread } from "../state/rubatoCompanion";\n'
         + 'import { useSidebarCompanionWork } from "../state/rubatoSidebarCompanionWork";\n'],
-    ['        activeThread: newThreadContext.activeThread ?? undefined,\n',
-      '        activeThread:\n'
+    ['        activeDraftThread: newThreadContext.activeDraftThread,\n'
+        + '        activeThread: newThreadContext.activeThread ?? undefined,\n',
+      '        activeDraftThread: newThreadContext.activeDraftThread,\n'
+        + '        activeThread:\n'
         + '          newThreadContext.activeThread && !isCompanionThread(newThreadContext.activeThread.id)\n'
         + '            ? newThreadContext.activeThread\n'
         + '            : undefined,\n',

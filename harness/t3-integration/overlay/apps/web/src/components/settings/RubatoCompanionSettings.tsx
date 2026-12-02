@@ -511,7 +511,7 @@ function CompanionModelCard({
                 </optgroup>
               ) : null}
               {geminiAccounts.map((account) => (
-                <optgroup key={account.instanceId} label={`Gemini · ${account.name}`}>
+                <optgroup key={account.instanceId} label={`Gemini · ${account.label}`}>
                   {account.models.map((model) => (
                     <option key={`${account.instanceId}:${model.slug}`} value={`${account.instanceId}\u0000${model.slug}`}>
                       {model.name}

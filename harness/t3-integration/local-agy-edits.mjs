@@ -21,6 +21,8 @@ export const localAgyOverlays = [
   'apps/server/src/provider/RubatoAgyTools.ts',
   'apps/server/src/provider/RubatoAgyTools.test.ts',
   'apps/server/src/provider/Drivers/RubatoLocalAgyDriver.test.ts',
+  'apps/server/src/provider/antigravityUsageLimits.ts',
+  'apps/server/src/provider/antigravityUsageLimits.test.ts',
   'apps/server/src/preview/RubatoPortScannerFilter.ts',
   'apps/server/src/preview/RubatoPortScannerFilter.test.ts',
   'apps/web/src/components/chat/rubatoToolPresentation.ts',
@@ -48,8 +50,8 @@ export const localAgyEdits = {
   ],
   'packages/provider-acp/src/server/adapter.ts': [
     [
-      '                  turnItem = {\n                    ...base,\n                    type: "dynamic_tool",\n                    toolName: toolCall.title ?? toolCall.kind ?? null,\n',
-      '                  turnItem = {\n                    ...base,\n                    type: "dynamic_tool",\n                    toolName:\n                      (typeof toolCall.data.rubatoToolName === "string" &&\n                      toolCall.data.rubatoToolName.length > 0\n                        ? toolCall.data.rubatoToolName\n                        : undefined) ??\n                      toolCall.title ??\n                      toolCall.kind ??\n                      null,\n',
+      '      return {\n        ...base,\n        type: "dynamic_tool",\n        toolName: toolCall.title ?? toolCall.kind ?? null,\n',
+      '      return {\n        ...base,\n        type: "dynamic_tool",\n        toolName:\n          (typeof toolCall.data.rubatoToolName === "string" &&\n          toolCall.data.rubatoToolName.length > 0\n            ? toolCall.data.rubatoToolName\n            : undefined) ??\n          toolCall.title ??\n          toolCall.kind ??\n          null,\n',
       'replace',
     ],
   ],
@@ -99,8 +101,8 @@ export const localAgyEdits = {
   ],
   'apps/web/src/components/chat/TimelineWorkEntryRow.tsx': [
     [
-      '  THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,\n} from "./TimelineWorkEntryRow.logic";\n',
-      '  THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,\n} from "./TimelineWorkEntryRow.logic";\nimport { workEntryDurationLabel } from "./rubatoToolPresentation";\nimport { RubatoToolLabel } from "./RubatoToolLabel";\n',
+      '  thoughtPreviewMarkdown,\n} from "./TimelineWorkEntryRow.logic";\n',
+      '  thoughtPreviewMarkdown,\n} from "./TimelineWorkEntryRow.logic";\nimport { workEntryDurationLabel } from "./rubatoToolPresentation";\nimport { RubatoToolLabel } from "./RubatoToolLabel";\n',
       'replace',
     ],
     [
@@ -109,15 +111,15 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '          {canExpandProjectedItem ? (\n            <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>\n              <ChevronRightIcon\n                className={cn(\n                  "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",\n                  expanded && "rotate-90",\n                )}\n              />\n            </span>\n          ) : null}\n',
-      '          {(() => {\n            const durationLabel = workEntryDurationLabel(workEntry);\n            return durationLabel ? (\n              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/65">\n                {durationLabel}\n              </span>\n            ) : null;\n          })()}\n          {canExpandProjectedItem ? (\n            <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>\n              <ChevronRightIcon\n                className={cn(\n                  "size-3 shrink-0 text-icon-muted transition-[transform,opacity] duration-200",\n                  expanded\n                    ? "rotate-90 opacity-70"\n                    : "opacity-25 group-hover/timeline-row:opacity-75",\n                )}\n              />\n            </span>\n          ) : null}\n',
+      '          {canExpandProjectedItem ? (\n            <span\n              className={cn(\n                "flex size-4 shrink-0 items-center justify-center",\n                wrapLabel && "mt-1",\n              )}\n              aria-hidden\n            >\n              <ChevronRightIcon\n                className={cn(\n                  "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",\n                  expanded && "rotate-90",\n                )}\n              />\n            </span>\n          ) : null}\n',
+      '          {(() => {\n            const durationLabel = workEntryDurationLabel(workEntry);\n            return durationLabel ? (\n              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/65">\n                {durationLabel}\n              </span>\n            ) : null;\n          })()}\n          {canExpandProjectedItem ? (\n            <span\n              className={cn(\n                "flex size-4 shrink-0 items-center justify-center",\n                wrapLabel && "mt-1",\n              )}\n              aria-hidden\n            >\n              <ChevronRightIcon\n                className={cn(\n                  "size-3 shrink-0 text-icon-muted transition-[transform,opacity] duration-200",\n                  expanded\n                    ? "rotate-90 opacity-70"\n                    : "opacity-25 group-hover/timeline-row:opacity-75",\n                )}\n              />\n            </span>\n          ) : null}\n',
       'replace',
     ],
   ],
   'apps/web/src/components/chat/MessagesTimeline.logic.ts': [
     [
-      'import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";\n',
-      'import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";\nimport { rubatoWorkGroupIconName } from "./rubatoToolPresentation";\nimport { workEntryIconName } from "./TimelineWorkEntryRow.logic";\nimport type { WorkEntryIconName } from "./TimelineToolActivityIcon";\n',
+      'import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";\n',
+      'import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";\nimport { rubatoWorkGroupIconName } from "./rubatoToolPresentation";\nimport { workEntryIconName } from "./TimelineWorkEntryRow.logic";\nimport type { WorkEntryIconName } from "./TimelineToolActivityIcon";\n',
       'replace',
     ],
     [
@@ -180,8 +182,8 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '    case "dynamic_tool": {\n      const classified = classifyToolActivity({\n        itemType: "dynamic_tool_call",\n        data: { toolName: item.toolName ?? undefined, input: item.input },\n      });\n      const [readPath] = collectToolFilePaths({ input: item.input });\n      return {\n        ...common,\n        label:\n          title ??\n          (classified === "read"\n            ? formatReadToolLabel(readPath ?? "", 0, resolve)\n            : classified === "search"\n              ? (formatSearchToolLabel({ input: item.input }, resolve) ??\n                item.toolName ??\n                resolve(msg("Tool call", { $context: "noun" })))\n              : (item.toolName ?? resolve(msg("Tool call", { $context: "noun" })))),\n        toolTitle:\n          title ?? item.toolName ?? resolve(msg("Tool", { $context: "noun, a tool title" })),\n        toolData: { input: item.input, output: item.output },\n      };\n    }\n',
-      '    case "dynamic_tool": {\n      const rubatoLabel = formatRubatoDynamicToolLabel(item, resolve);\n      const classified = classifyToolActivity({\n        itemType: "dynamic_tool_call",\n        data: { toolName: item.toolName ?? undefined, input: item.input },\n      });\n      const [readPath] = collectToolFilePaths({ input: item.input });\n      return {\n        ...common,\n        label:\n          rubatoLabel ??\n          title ??\n          (classified === "read"\n            ? formatReadToolLabel(readPath ?? "", 0, resolve)\n            : classified === "search"\n              ? (formatSearchToolLabel({ input: item.input }, resolve) ??\n                item.toolName ??\n                resolve(msg("Tool call", { $context: "noun" })))\n              : (item.toolName ?? resolve(msg("Tool call", { $context: "noun" })))),\n        toolTitle:\n          rubatoLabel ??\n          title ??\n          item.toolName ??\n          resolve(msg("Tool", { $context: "noun, a tool title" })),\n        toolData: { input: item.input, output: item.output },\n      };\n    }\n',
+      '    case "dynamic_tool": {\n      const classified = classifyToolActivity({\n        itemType: "dynamic_tool_call",\n        data: { toolName: item.toolName ?? undefined, input: item.input },\n      });\n      const [readPath] = collectToolFilePaths({ input: item.input });\n      return {\n        ...common,\n        label:\n          title ??\n          (classified === "read"\n            ? formatReadToolLabel(readPath ?? "", 0, resolve)\n            : classified === "search"\n              ? (formatSearchToolLabel({ input: item.input }, resolve) ??\n                item.toolName ??\n                resolve(msg({ context: "noun" })`Tool call`))\n              : (item.toolName ?? resolve(msg({ context: "noun" })`Tool call`))),\n        toolTitle: title ?? item.toolName ?? resolve(msg({ context: "noun, a tool title" })`Tool`),\n        toolData: { input: item.input, output: item.output },\n      };\n    }\n',
+      '    case "dynamic_tool": {\n      const rubatoLabel = formatRubatoDynamicToolLabel(item, resolve);\n      const classified = classifyToolActivity({\n        itemType: "dynamic_tool_call",\n        data: { toolName: item.toolName ?? undefined, input: item.input },\n      });\n      const [readPath] = collectToolFilePaths({ input: item.input });\n      return {\n        ...common,\n        label:\n          rubatoLabel ??\n          title ??\n          (classified === "read"\n            ? formatReadToolLabel(readPath ?? "", 0, resolve)\n            : classified === "search"\n              ? (formatSearchToolLabel({ input: item.input }, resolve) ??\n                item.toolName ??\n                resolve(msg({ context: "noun" })`Tool call`))\n              : (item.toolName ?? resolve(msg({ context: "noun" })`Tool call`))),\n        toolTitle:\n          rubatoLabel ??\n          title ??\n          item.toolName ??\n          resolve(msg({ context: "noun, a tool title" })`Tool`),\n        toolData: { input: item.input, output: item.output },\n      };\n    }\n',
       'replace',
     ],
   ],
@@ -281,13 +283,13 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '      value ? { threadId: ThreadId.make(value), isAgentCli: Number(match[2]) === serverPid } : null,\n',
-      '      value\n        ? {\n            threadId: ThreadId.make(value),\n            isAgentCli: Number(match[2]) === serverPid || isInternalAgentProcess(match[3]!),\n          }\n        : null,\n',
+      '            isAgentCli: isServerSpawnedChild(Number(match[2]), serverPid, launcherPid),\n',
+      '            isAgentCli:\n              isServerSpawnedChild(Number(match[2]), serverPid, launcherPid) ||\n              isInternalAgentProcess(match[3]!),\n',
       'replace',
     ],
     [
-      '      const parent = yield* fileSystem.readFileString(`/proc/${pid}/stat`).pipe(\n        Effect.map(parseProcStatParent),\n        Effect.orElseSucceed(() => null),\n      );\n      return [pid, { threadId, isAgentCli: parent === process.pid }] as const;\n',
-      '      const parent = yield* fileSystem.readFileString(`/proc/${pid}/stat`).pipe(\n        Effect.map(parseProcStatParent),\n        Effect.orElseSucceed(() => null),\n      );\n      const cmdline = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(\n        Effect.orElseSucceed(() => ""),\n      );\n      return [pid, { threadId, isAgentCli: parent === process.pid || isInternalAgentProcess(cmdline) }] as const;\n',
+      '      return [\n        pid,\n        { threadId, isAgentCli: isServerSpawnedChild(parent, process.pid, launcherPid) },\n      ] as const;\n',
+      '      const cmdline = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(\n        Effect.orElseSucceed(() => ""),\n      );\n      return [\n        pid,\n        {\n          threadId,\n          isAgentCli:\n            isServerSpawnedChild(parent, process.pid, launcherPid) ||\n            isInternalAgentProcess(cmdline),\n        },\n      ] as const;\n',
       'replace',
     ],
   ],
@@ -319,88 +321,139 @@ export const localAgyEdits = {
       'replace',
     ],
   ],
-  'apps/server/src/provider/antigravityUsageLimits.ts': [
+  // Upstream removed Antigravity usage-limit probing in 96423cb5e2 (#43026). Rubato ships
+  // antigravityUsageLimits.ts as an overlay and restores its provider/driver wiring here so
+  // local Antigravity subscription bars stay visible on the Usage Limits page.
+  'apps/server/src/provider/AntigravityProvider.ts': [
     [
-      'import * as NodeModule from "node:module";',
-      '// @effect-diagnostics-next-line nodeBuiltinImport:off -- the keyring read runs Apple\'s security tool with a timeout.\nimport { execFile } from "node:child_process";\nimport * as NodeModule from "node:module";',
+      '  type ServerProviderSlashCommand,\n} from "@t3tools/contracts";\n',
+      '  type ServerProviderSlashCommand,\n  type ServerProviderUsageLimits,\n} from "@t3tools/contracts";\n',
       'replace',
     ],
     [
-      '        platform === "win32"\n          ? readWindowsCliCredential(architecture)',
-      `        platform === "darwin"
-          // go-keyring trusts Apple's security tool, not the Electron server. Keep
-          // this read out of the server's worker pool and bound the wait.
-          ? await new Promise<Buffer | undefined>((resolve) => {
-              execFile(
-                "/usr/bin/security",
-                ["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"],
-                { encoding: "buffer", timeout: 2000, maxBuffer: 65536, killSignal: "SIGKILL" },
-                (error, stdout) => resolve(error ? undefined : Buffer.from(stdout.toString().trim())),
-              );
-            })
-          : platform === "win32"
-          ? readWindowsCliCredential(architecture)`,
+      'import * as DateTime from "effect/DateTime";\n',
+      'import * as Context from "effect/Context";\nimport * as DateTime from "effect/DateTime";\nimport * as Deferred from "effect/Deferred";\nimport * as FiberHandle from "effect/FiberHandle";\n',
       'replace',
     ],
     [
-      '  readonly readKeyringSecret?: Effect.Effect<string | undefined, AntigravityKeyringError>;',
-      '  readonly useLocalAgyLogin?: boolean;\n' +
-      '  /** Rubato: renews the lapsed sign-in a Google account instance stored (RubatoAgyLogin.ts). */\n' +
-      '  readonly renewSignIn?: Effect.Effect<void>;\n' +
-      '  readonly readKeyringSecret?: Effect.Effect<string | undefined, AntigravityKeyringError>;',
+      'import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";\n',
+      'import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";\nimport { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";\n',
       'replace',
     ],
     [
-      '    if (!(yield* fs.exists(tokenPath))) {',
-      '    if (input.useLocalAgyLogin || !(yield* fs.exists(tokenPath))) {',
+      'const AUTH_UNCHECKED_MESSAGE =\n  "Antigravity is installed. Google account access is not checked yet.";\n',
+      'const AUTH_UNCHECKED_MESSAGE =\n  "Antigravity is installed. Google account access is not checked yet.";\nconst PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {\n  defaultValue: () => false,\n});\n',
       'replace',
     ],
     [
-      '      const stored = (yield* fs.exists(cliTokenPath))\n        ? yield* fs.readFileString(cliTokenPath)\n        : input.authMethod === "oauth-business"',
-      '      const stored = !input.useLocalAgyLogin && (yield* fs.exists(cliTokenPath))\n' +
-      '        ? yield* fs.readFileString(cliTokenPath)\n' +
-      '        : input.useLocalAgyLogin || input.authMethod === "oauth-business"',
+      '  readonly supportsTextGeneration: Effect.Effect<boolean>;\n',
+      '  readonly supportsTextGeneration: Effect.Effect<boolean>;\n  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;\n  readonly clearUsage?: Effect.Effect<void>;\n',
       'replace',
     ],
-    // Only a running agy renews the stored sign-in, so it lapses after an idle hour while the
-    // login itself still holds. Renew it before calling it expired.
     [
-      '      const { token } = yield* decodeCliToken(stored);\n      if (!(Date.parse(token.expiry ?? "") > now + 60_000)) {',
-      '      let { token } = yield* decodeCliToken(stored);\n' +
-      '      if (!(Date.parse(token.expiry ?? "") > now + 60_000) && input.renewSignIn && !input.useLocalAgyLogin) {\n' +
-      '        yield* input.renewSignIn;\n' +
-      '        if (yield* fs.exists(cliTokenPath)) {\n' +
-      '          ({ token } = yield* fs.readFileString(cliTokenPath).pipe(Effect.flatMap(decodeCliToken)));\n' +
-      '        }\n' +
-      '      }\n' +
-      '      if (!(Date.parse(token.expiry ?? "") > now + 60_000)) {',
+      '  const getSnapshot = SubscriptionRef.get(metadata).pipe(\n    Effect.flatMap((state) => options.stampIdentity(state.draft)),\n  );\n',
+      '  const getSnapshot = SubscriptionRef.get(metadata).pipe(\n    Effect.flatMap((state) => options.stampIdentity(state.draft)),\n  );\n\n' +
+      '  const usageRead = yield* FiberHandle.make();\n' +
+      '  const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();\n' +
+      '  const scope = yield* Effect.scope;\n' +
+      '  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* () {\n' +
+      '    if (!options.probeUsage || (yield* PublishingUsage)) return;\n' +
+      '    yield* FiberHandle.run(\n' +
+      '      usageRead,\n' +
+      '      options.probeUsage.pipe(\n' +
+      '        Effect.flatMap((probed) =>\n' +
+      '          SubscriptionRef.update(metadata, (state) => ({\n' +
+      '            ...state,\n' +
+      '            draft: {\n' +
+      '              ...state.draft,\n' +
+      '              usageLimits: resolveUsageLimitsAfterProbe({\n' +
+      '                published: state.draft.usageLimits,\n' +
+      '                probed,\n' +
+      '              }),\n' +
+      '            },\n' +
+      '          })),\n' +
+      '        ),\n' +
+      '        Effect.andThen(\n' +
+      '          Deferred.await(republish).pipe(\n' +
+      '            Effect.flatten,\n' +
+      '            Effect.provideService(PublishingUsage, true),\n' +
+      '            Effect.ignoreCause({ log: true }),\n' +
+      '            Effect.forkIn(scope),\n' +
+      '          ),\n' +
+      '        ),\n' +
+      '      ),\n' +
+      '      { onlyIfMissing: true, startImmediately: false },\n' +
+      '    );\n' +
+      '  });\n' +
+      '  const resetUsage = Effect.gen(function* () {\n' +
+      '    yield* FiberHandle.clear(usageRead);\n' +
+      '    if (options.clearUsage) yield* options.clearUsage;\n' +
+      '  });\n',
+      'replace',
+    ],
+    [
+      '          checkedAt: updatedAt,\n          ...(missingInstallation\n',
+      '          checkedAt: updatedAt,\n          usageLimits: missingInstallation ? undefined : draft.usageLimits,\n          ...(missingInstallation\n',
+      'replace',
+    ],
+    [
+      '    return yield* options.stampIdentity(next.draft);\n  });\n',
+      '    if (initialized !== undefined) yield* refreshUsage();\n    return yield* options.stampIdentity(next.draft);\n  });\n',
+      'replace',
+    ],
+    [
+      '  const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (\n',
+      '  yield* Deferred.succeed(republish, managed.refresh);\n\n  const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (\n',
+      'replace',
+    ],
+    [
+      '    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);\n  });\n',
+      '    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);\n    if (!(yield* SubscriptionRef.get(metadata)).draft.usageLimits) yield* refreshUsage();\n  });\n',
+      'replace',
+    ],
+    [
+      '    yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);\n    discoveredSkills.clear();\n',
+      '    yield* resetUsage;\n    yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);\n    discoveredSkills.clear();\n',
+      'replace',
+    ],
+    [
+      '    onSignedOut: clearAccountMetadata(),\n',
+      '    onSignedIn: resetUsage,\n    onSignedOut: clearAccountMetadata(),\n',
       'replace',
     ],
   ],
-  'apps/server/src/provider/antigravityUsageLimits.test.ts': [
+  'packages/shared/src/usageLimits.ts': [
     [
-      '  it.effect("reads the native CLI\'s stored sign-in when acp_token.json is absent", () =>',
-      '  it.effect("uses the existing agy login for a local personal account", () =>\n' +
-      '    Effect.gen(function* () {\n' +
-      '      const { probe, requests } = yield* fixture({\n' +
-      '        useLocalAgyLogin: true, missingToken: true,\n' +
-      '        keyringSecret: JSON.stringify({ token: { access_token: "access-token", expiry: "2099-01-01T00:00:00Z" } }),\n' +
+      '    case "codex": {\n',
+      '    case "antigravity": {\n' +
+      '      const family = model.match(/^(gemini|claude|gpt)-/)?.[1];\n' +
+      '      return exhausted.find((window) => {\n' +
+      '        const pool = window.id.match(/^(gemini|claude|gpt|3p)-/)?.[1];\n' +
+      '        return (\n' +
+      '          pool === undefined ||\n' +
+      '          family === undefined ||\n' +
+      '          pool === family ||\n' +
+      '          (pool === "3p" && (family === "claude" || family === "gpt"))\n' +
+      '        );\n' +
       '      });\n' +
-      '      expect((yield* probe).unavailable?.reason).not.toBe("unsupported");\n' +
-      '      expect(requests.length).toBeGreaterThan(0);\n' +
-      '    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),\n' +
-      '  );\n\n' +
-      '  it.effect("reads the native CLI\'s stored sign-in when acp_token.json is absent", () =>',
+      '    }\n' +
+      '    case "codex": {\n',
       'replace',
     ],
     [
-      '    keyringSecret?: string;',
-      '    useLocalAgyLogin?: boolean;\n    keyringSecret?: string;',
-      'replace',
-    ],
-    [
-      '    authMethod: options.authMethod ?? "oauth-personal",',
-      '    authMethod: options.authMethod ?? "oauth-personal",\n    ...(options.useLocalAgyLogin === undefined ? {} : { useLocalAgyLogin: options.useLocalAgyLogin }),',
+      'export function displayLimitWindows(pool: LimitPool) {\n  if (pool.driver !== "cursor") return pool.windows;\n',
+      'export function displayLimitWindows(pool: LimitPool) {\n' +
+      '  if (pool.driver === "antigravity") {\n' +
+      '    return [...pool.windows].sort(\n' +
+      '      (left, right) =>\n' +
+      '        Number(!left.id.startsWith("gemini-")) - Number(!right.id.startsWith("gemini-")) ||\n' +
+      '        left.id\n' +
+      '          .replace(/-(5h|weekly|quota)$/, "")\n' +
+      '          .localeCompare(right.id.replace(/-(5h|weekly|quota)$/, "")) ||\n' +
+      '        WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind],\n' +
+      '    );\n' +
+      '  }\n' +
+      '  if (pool.driver !== "cursor") return pool.windows;\n',
       'replace',
     ],
   ],
@@ -409,9 +462,7 @@ export const localAgyEdits = {
       '  readonly authMethod?: AntigravityAuthMethod;\n',
       '  readonly authMethod?: AntigravityAuthMethod;\n' +
       '  /** Rely on the login the agy CLI already holds: no eager or on-demand authenticate. */\n' +
-      '  readonly useExistingLogin?: boolean;\n' +
-      '  /** Always identify as `t3-code` even when runtimeVersion is unknown before initialize. */\n' +
-      '  readonly preferT3ClientInfo?: boolean;\n',
+      '  readonly useExistingLogin?: boolean;\n',
       'replace',
     ],
     [
@@ -420,26 +471,23 @@ export const localAgyEdits = {
       '      ...(input.useExistingLogin ? { authenticateOnAuthRequired: false } : {}),',
       'replace',
     ],
-    [
-      '      clientInfo: antigravityClientInfo(input.runtimeVersion),',
-      '      clientInfo: antigravityClientInfo(\n' +
-      '        input.useExistingLogin || input.preferT3ClientInfo\n' +
-      '          ? OPEN_MODEL_ACCESS_RELEASE.join(".")\n' +
-      '          : input.runtimeVersion,\n' +
-      '      ),',
-      'replace',
-    ],
   ],
   [driver]: [
     [
       'import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";\n',
+      'import { HttpClient } from "effect/http";\n' +
+      'import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";\n' +
       'import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";\n' +
       'import * as SqlClient from "effect/sql/SqlClient";\n' +
-      'import * as Option from "effect/Option";\n' +
       'import { agyLeadPrompt, agyThreadPrompt, AgyPromptFileError } from "../RubatoAgyThreadPrompt.ts";\n' +
       'import { installLeadSnapshotAgent, installPromptAgent, verifyProfileAgent } from "../agyPrompt.mjs";\n' +
       'import { hasLocalAgyAgent, linkLocalAgyProfileConfig, localAgyAgent, localAgyApprovalSpawn, localAgyIsolated, localAgyLoginOwner, localAgyModels, localAgySpawn, localAgyWithAgentArgs } from "../RubatoLocalAgy.ts";\n' +
       'import { checkAgyLogin, forgetAgyProfileToken, joinAgyLogin, keepAgyProfileToken, recheckAgyLoginSiblings, renewAgyLogin } from "../RubatoAgyLogin.ts";\n',
+    ],
+    [
+      '    const fileSystem = yield* FileSystem.FileSystem;\n',
+      '    const fileSystem = yield* FileSystem.FileSystem;\n    const httpClientOption = yield* Effect.serviceOption(HttpClient.HttpClient);\n',
+      'replace',
     ],
     [
       '    const settings = { ...config, enabled } satisfies AntigravitySettings;\n',
@@ -463,15 +511,15 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '        Effect.map((catalog) => stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog))),',
-      `        Effect.map((catalog) => {
-          const classified = ModelCatalog.applyModelCatalog(draft, catalog);
-          return stampIdentity(
-            localAgent
-              ? { ...classified, models: localAgyModels(classified.models, displayName ?? localAgent) }
-              : classified,
-          );
-        }),`,
+      '            stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog)),',
+      `            (() => {
+              const classified = ModelCatalog.applyModelCatalog(draft, catalog);
+              return stampIdentity(
+                localAgent
+                  ? { ...classified, models: localAgyModels(classified.models, displayName ?? localAgent) }
+                  : classified,
+              );
+            })(),`,
       'replace',
     ],
     // The spawn is the only difference for sessions: upstream's runtime wrapper still maps
@@ -523,7 +571,6 @@ export const localAgyEdits = {
           baseEnv: processEnvironment,
           auth,
           userHome,
-          tempDirectory: directories.runtimeTemp,
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
@@ -554,27 +601,6 @@ export const localAgyEdits = {
         if (promptAgent) {
           yield* Effect.tryPromise({ try: () => verifyProfileAgent(userHome, profile.geminiHome, promptAgent), catch: agentMissing });
         }
-        const runtimeTempDirectory = yield* Effect.acquireRelease(
-          fileSystem.makeTempDirectory({ directory: profile.tempDirectory, prefix: "run-" }).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderSetupError({
-                  instanceId,
-                  operation: "start",
-                  detail: "Could not create an Antigravity runtime temp directory.",
-                  cause,
-                }),
-            ),
-          ),
-          (directory) =>
-            fileSystem
-              .remove(directory, { recursive: true, force: true })
-              .pipe(
-                Effect.catch(() =>
-                  Effect.logWarning("Could not remove an Antigravity runtime temp directory."),
-                ),
-              ),
-        );
         const isolatedSpawn = localAgyWithAgentArgs(
           buildAntigravityAcpSpawnInput({
             installation: executable,
@@ -582,7 +608,6 @@ export const localAgyEdits = {
             cwd,
             baseEnv,
             auth,
-            runtimeTempDirectory,
           }),
           agent,
         );
@@ -591,13 +616,9 @@ export const localAgyEdits = {
 `,
     ],
     [
-      '        runtimeVersion: executable.version,\n',
-      '        runtimeVersion: executable.version,\n' +
-      '        ...(localExistingLogin\n' +
-      '          ? { useExistingLogin: true }\n' +
-      '          : localIsolated\n' +
-      '            ? { preferT3ClientInfo: true }\n' +
-      '            : {}),\n',
+      '        authMethod: auth.authMethod,\n        childProcessSpawner: spawner,\n',
+      '        ...(localExistingLogin ? { useExistingLogin: true } : {}),\n' +
+      '        authMethod: auth.authMethod,\n        childProcessSpawner: spawner,\n',
       'replace',
     ],
     ['      baseEnv: NodeJS.ProcessEnv,\n', '      baseEnv: NodeJS.ProcessEnv,\n      promptAgent?: string,\n', 'replace'],
@@ -645,9 +666,22 @@ export const localAgyEdits = {
 `,
     ],
     [
-      '    const usage = yield* makeAntigravityUsageProbe({\n      profileDirectory,',
-      '    const usage = yield* makeAntigravityUsageProbe({\n      profileDirectory,\n      useLocalAgyLogin: localExistingLogin,\n' +
-      '      ...(localIsolated ? { renewSignIn: Effect.suspend(() => renewLocalLogin) } : {}),',
+      '    const provider = yield* makeAntigravityProvider(settings, {\n',
+      '    const usage = Option.isSome(httpClientOption)\n' +
+      '      ? yield* makeAntigravityUsageProbe({\n' +
+      '          profileDirectory,\n' +
+      '          authMethod: auth.authMethod,\n' +
+      '          useLocalAgyLogin: localExistingLogin,\n' +
+      '          ...(localIsolated ? { renewSignIn: Effect.suspend(() => renewLocalLogin) } : {}),\n' +
+      '        }).pipe(\n' +
+      '          Effect.provideService(FileSystem.FileSystem, fileSystem),\n' +
+      '          Effect.provideService(Path.Path, path),\n' +
+      '          Effect.provideService(Digest.Digest, digest),\n' +
+      '          Effect.provideService(HttpClient.HttpClient, httpClientOption.value),\n' +
+      '        )\n' +
+      '      : undefined;\n' +
+      '    const provider = yield* makeAntigravityProvider(settings, {\n' +
+      '      ...(usage ? { probeUsage: usage.probe, clearUsage: usage.clear } : {}),\n',
       'replace',
     ],
     [
@@ -674,13 +708,13 @@ export const localAgyEdits = {
     ],
     // A sign-in, or a session that started, on an isolated login speaks for the other agents on it.
     [
-      '      onAuthenticated: (started, runtime) =>\n        Effect.suspend(() => provider.onSignedIn).pipe(\n          Effect.andThen(publishCatalog(started, runtime)),\n',
-      '      onAuthenticated: (started, runtime) =>\n        Effect.suspend(() => provider.onSignedIn).pipe(\n          Effect.andThen(publishCatalog(started, runtime)),\n          Effect.andThen(recheckLocalLogin),\n',
+      '      onAuthenticated: publishCatalog,\n',
+      '      onAuthenticated: (started, runtime) =>\n        Effect.suspend(() => provider.onSignedIn).pipe(\n          Effect.andThen(publishCatalog(started, runtime)),\n          Effect.andThen(recheckLocalLogin),\n        ),\n',
       'replace',
     ],
     [
-      '        provider.onSessionStarted(started, cwd).pipe(Effect.andThen(authFlow.onSignedInElsewhere)),\n',
-      '        provider.onSessionStarted(started, cwd).pipe(\n          Effect.andThen(authFlow.onSignedInElsewhere),\n          Effect.andThen(recheckLocalLogin),\n        ),\n',
+      '        provider\n          .onSessionStarted(started, cwd, session)\n          .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),\n',
+      '        provider\n          .onSessionStarted(started, cwd, session)\n          .pipe(\n            Effect.andThen(authFlow.onSignedInElsewhere),\n            Effect.andThen(recheckLocalLogin),\n          ),\n',
       'replace',
     ],
     [
@@ -715,8 +749,8 @@ export const localAgyEdits = {
     // Without the controller nothing can start agy's sign-in or sign it out of its own login.
     // Isolated accounts use their own per-instance profile, so they keep the sign-in controller.
     [
-      '      auth: authFlow.controller,\n      refreshModels,\n',
-      '      ...(localExistingLogin ? {} : { auth: authFlow.controller }),\n      refreshModels,\n',
+      '      auth: authFlow.controller,\n      invalidateCaches: installation.invalidateUpdateCheck,\n      refreshModels,\n',
+      '      ...(localExistingLogin ? {} : { auth: authFlow.controller }),\n      invalidateCaches: installation.invalidateUpdateCheck,\n      refreshModels,\n',
       'replace',
     ],
     // Only a sign-out through Rubato ends an isolated sign-in, so only it drops the kept copy.

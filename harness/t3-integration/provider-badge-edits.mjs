@@ -27,8 +27,8 @@ export const providerBadgeEdits = {
   ],
   'apps/web/src/components/chat/ModelPickerSidebar.tsx': [
     [
-      '                  showBadge={showInstanceBadge}\n                  className="size-6 z-30"\n                  iconClassName="size-5"',
-      '                  showBadge={showInstanceBadge}\n                  badgePlacement="bottom"\n                  className={cn("z-30", showInstanceBadge ? "w-full px-0.5" : "size-6")}\n                  iconClassName={showInstanceBadge ? "size-4" : "size-5"}',
+      '        showBadge={showInstanceBadge}\n        className="size-6 z-30"\n        iconClassName="size-5"',
+      '        showBadge={showInstanceBadge}\n        badgePlacement="bottom"\n        className={cn("z-30", showInstanceBadge ? "w-full px-0.5" : "size-6")}\n        iconClassName={showInstanceBadge ? "size-4" : "size-5"}',
       'replace',
     ],
   ],

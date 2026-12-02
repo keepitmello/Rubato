@@ -71,18 +71,18 @@ export const rightPanelEdits = {
     ],
     [
       [
-        '            const surfaces = current.surfaces.filter((surface) => surface.id !== surfaceId);',
-        '            const next = {',
+        '            return {',
         '              ...current,',
         '              isOpen: surfaces.length > 0 && current.isOpen,',
         '              surfaces,',
+        '              activeSurfaceId,',
         '            };',
       ].join('\n'),
       [
-        '            const surfaces = current.surfaces.filter((surface) => surface.id !== surfaceId);',
-        '            const next = {',
+        '            return {',
         '              ...current,',
         '              surfaces,',
+        '              activeSurfaceId,',
         '            };',
       ].join('\n'),
       'replace',

@@ -91,6 +91,7 @@ describe("rubatoAccountPrefs usage weights", () => {
           columns: members,
           usedPercent: 65,
           remainingPercent: 35,
+          paceRemainingPercent: null,
           pace: "ahead",
           resets: [
             { member: members[0]!, at: Date.parse(sub2Window.resetsAt), restoresPercent: 33 },

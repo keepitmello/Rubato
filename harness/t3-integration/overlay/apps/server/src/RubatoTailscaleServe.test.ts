@@ -86,6 +86,7 @@ const makeTailnet = (initial: { running: boolean; root?: string; live?: number[]
     Layer.succeed(NetService.NetService, {
       hasListenerOnHost: (port) => Effect.succeed(world.live.includes(port)),
       canListenOnHost: unused,
+      probeListenOnHost: unused,
       isPortAvailableOnLoopback: unused,
       reserveLoopbackPort: unused,
       findAvailablePort: unused,

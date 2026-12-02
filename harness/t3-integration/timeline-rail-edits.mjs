@@ -29,8 +29,9 @@ export const timelineRailEdits = {
         + '  // Rubato: each mark\'s time, so the rail names the days (timeline-rail-edits.mjs).\n'
         + '  const rubatoMinimapTimes = rubatoTimelineItemTimes(rows, minimapItems);\n',
       'replace'],
-    ['            <TimelineMinimap\n              items={minimapItems}\n',
-      '            <RubatoTimelineRail\n              items={minimapItems}\n              times={rubatoMinimapTimes}\n',
+    [
+      '            <TimelineMinimap\n              items={minimapItems}\n              hasPersistentGutter={minimapHasPersistentGutter}\n              hitStrip={minimapHitStrip}\n',
+      '            <RubatoTimelineRail\n              items={minimapItems}\n              times={rubatoMinimapTimes}\n              hasPersistentGutter={minimapHasPersistentGutter}\n              hitStripWidth={minimapHitStrip.width}\n',
       'replace'],
   ],
 };

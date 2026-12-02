@@ -21,10 +21,11 @@ import {
 } from "../ui/number-field";
 import { SettingsRow } from "./settingsLayout";
 import { Switch } from "../ui/switch";
-import { searchableSetting, useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 
 export function RubatoSidebarSectionsSettingsRows() {
-  const setting = useSearchableSetting()("rubato-show-companion-leads");
+  const searchableSetting = useSearchableSetting();
+  const setting = searchableSetting("rubato-show-companion-leads");
   const showCompanionLeads = useClientSettings((settings) => settings.rubatoShowCompanionLeads);
   const recentLimit = useClientSettings((settings) => settings.rubatoRecentLimit);
   const stored = useClientSettings((settings) => settings.rubatoSidebarBlocks);

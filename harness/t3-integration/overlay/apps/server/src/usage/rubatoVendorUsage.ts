@@ -75,7 +75,7 @@ const TOOLS_MODEL = "Tools/summaries";
 interface SourceFile {
   readonly path: string;
   readonly records: readonly UsageRecord[];
-  readonly malformedRecords: number;
+  readonly malformedRecords: readonly unknown[] | number;
 }
 
 /**
@@ -124,7 +124,11 @@ export function splitRubatoVendorSources<
       for (const [kind, list] of records) {
         if (kind === "pi") continue;
         const kindFiles = byKind.get(kind) ?? [];
-        kindFiles.push({ ...file, records: list, malformedRecords: 0 });
+        kindFiles.push({
+          ...file,
+          records: list,
+          malformedRecords: Array.isArray(file.malformedRecords) ? [] : 0,
+        });
         byKind.set(kind, kindFiles);
       }
     }

@@ -122,7 +122,7 @@ export const stepRewindUiEdits = {
       '      data-work-entry-id={workEntry.id}',
       '      data-v2-item-type={workEntry.projectedItem?.item.type}',
       ''), 'replace'],
-    ['          <TimelineRowTimestamp createdAt={workEntry.createdAt} timestampFormat={timestampFormat} />\n', lines(
+    ['          {/* Notices skip the timestamp so hovering never moves Sign in. */}\n', lines(
       '          <RubatoStepRewindButton',
       '            threadKey={ctx.routeThreadKey}',
       '            threadRef={threadRef}',

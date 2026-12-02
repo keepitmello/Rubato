@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
 import type { ServerSettings } from "@t3tools/contracts";
 import {
   AGY_CLI_ACCOUNT_LABEL,
@@ -18,7 +18,7 @@ const provider = {
   instanceId, driver: "antigravity" as const, enabled: true, installed: true,
   status: "ready" as const, availability: "available" as const,
   models: [{ slug: neon, name: "Neon" }, { slug: medium, name: "Hydrogen Medium" }],
-} as Parameters<typeof companionModelAccounts>[0][number];
+} as unknown as Parameters<typeof companionModelAccounts>[0][number];
 
 it("prefers Hydrogen Medium without changing the native default or an explicit model pick", () => {
   const accounts = companionModelAccounts([provider], settings);

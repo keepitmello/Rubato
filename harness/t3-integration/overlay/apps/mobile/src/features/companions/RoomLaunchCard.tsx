@@ -14,8 +14,8 @@ export function RoomLaunchCard({ environmentId, launch }: { environmentId: Envir
   const selectDetail = useSelectWorkspaceDetail();
   const [opening, setOpening] = useState(false);
   const canOpen = launch.sessionId !== null && !launch.error;
-  const status = launch.error ? gt("Couldn’t start") : opening ? gt("Opening…") :
-    canOpen ? gt("Open thread") : launch.done == null ? gt("Starting…") : gt("Thread unavailable");
+  const status = launch.error ? gt`Couldn’t start` : opening ? gt`Opening…` :
+    canOpen ? gt`Open thread` : launch.done == null ? gt`Starting…` : gt`Thread unavailable`;
   async function open() {
     if (opening || !canOpen) return;
     setOpening(true);
@@ -24,9 +24,9 @@ export function RoomLaunchCard({ environmentId, launch }: { environmentId: Envir
         environmentId, "/rubato/companion", "thread", { sessionId: launch.sessionId },
       );
       if (threadId) selectDetail({ name: "Thread", params: { environmentId, threadId } });
-      else Alert.alert(gt("Thread isn’t ready yet"), gt("Try opening it again in a moment."));
+      else Alert.alert(gt`Thread isn’t ready yet`, gt`Try opening it again in a moment.`);
     } catch {
-      Alert.alert(gt("Couldn’t open the thread"), gt("Check the connection to your Mac and try again."));
+      Alert.alert(gt`Couldn’t open the thread`, gt`Check the connection to your Mac and try again.`);
     } finally {
       setOpening(false);
     }
@@ -41,7 +41,7 @@ export function RoomLaunchCard({ environmentId, launch }: { environmentId: Envir
     >
       <SymbolView name="arrow.branch" tintColorClassName="text-foreground-muted" size={16} />
       <View className="shrink">
-        <Text className="font-semibold text-foreground" numberOfLines={2}>{launch.title || gt("Lead thread")}</Text>
+        <Text className="font-semibold text-foreground" numberOfLines={2}>{launch.title || gt`Lead thread`}</Text>
         <Text className="text-sm text-foreground-muted">{status}</Text>
       </View>
       {canOpen ? <SymbolView name="chevron.right" tintColorClassName="text-foreground-muted" size={12} /> : null}

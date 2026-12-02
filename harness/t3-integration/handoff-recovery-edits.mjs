@@ -241,7 +241,12 @@ const PI_READ_CONTEXT_TOKENS_ANCHOR = `        ensureThread: (threadInput) =>
 
 const PI_READ_CONTEXT_TOKENS = `        // Rubato (handoff-recovery-edits.mjs): Pi's own count, from the session stats.
         readContextTokens: DateTime.now.pipe(
-          Effect.flatMap((now) => readTokenUsage(null, now)),
+          Effect.flatMap((now) =>
+            request({ type: "get_session_stats" }, 2_000).pipe(
+              Effect.map((stats) => tokenUsageFromStats(stats, null, undefined, now)),
+              Effect.orElseSucceed(() => undefined),
+            ),
+          ),
           Effect.map((usage) => usage?.usedTokens),
         ),
 `;

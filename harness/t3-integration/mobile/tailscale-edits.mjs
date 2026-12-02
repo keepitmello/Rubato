@@ -7,15 +7,15 @@ export const mobileTailscaleEdits = {
   'apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx': [
     ['                placeholder="192.168.1.100:3773"\n',
       '                placeholder="desktop.tail1234.ts.net"\n', 'replace'],
-    ['                gt(\n                  "For machines on your local network or tailnet. The machine keeps its own provider credentials.",\n                )}\n            </Text>\n',
-      '                gt(\n                  "Install Tailscale on this phone and sign in with the same account as your desktop. Then this phone reaches it from anywhere.",\n                )}\n            </Text>\n'
+    ['                  : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}\n            </Text>\n',
+      '                  : gt`Install Tailscale on this phone and sign in with the same account as your desktop. Then this phone reaches it from anywhere.`)}\n            </Text>\n'
         + '            {/* Rubato: phones pair through Tailscale (mobile/tailscale-edits.mjs). */}\n'
         + '            <Pressable\n'
         + '              accessibilityRole="link"\n'
         + '              onPress={() => void Linking.openURL("https://tailscale.com/download")}\n'
         + '              className="self-start px-4 py-1"\n'
         + '            >\n'
-        + '              <Text className="text-sm font-t3-medium text-foreground underline">{gt("Get Tailscale")}</Text>\n'
+        + '              <Text className="text-sm font-t3-medium text-foreground underline">{gt`Get Tailscale`}</Text>\n'
         + '            </Pressable>\n', 'replace'],
   ],
 };

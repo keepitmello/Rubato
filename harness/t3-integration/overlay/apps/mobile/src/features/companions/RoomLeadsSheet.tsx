@@ -62,8 +62,8 @@ export function RoomWorkList(props: {
               <View className="mb-3 size-12 items-center justify-center" style={{ borderRadius: BUBBLE_RADIUS, backgroundColor: theme["--color-grouped-card"] }}>
                 <SymbolView name="checkmark.circle" size={21} tintColorClassName="text-foreground-muted" />
               </View>
-              <Text className="font-semibold text-foreground">{gt("No work to pick up")}</Text>
-              <Text className="mt-1 text-center text-sm text-foreground-muted">{gt("Past work stays in your chat.")}</Text>
+              <Text className="font-semibold text-foreground">{gt`No work to pick up`}</Text>
+              <Text className="mt-1 text-center text-sm text-foreground-muted">{gt`Past work stays in your chat.`}</Text>
             </View>
           }
           renderItem={({ item, index }) => {
@@ -74,7 +74,7 @@ export function RoomWorkList(props: {
             const last = !next || isUnderWay(next) !== active;
             return <>
             {first ? <Text accessibilityRole="header" className="mb-1 mt-2 text-sm font-semibold text-foreground-muted">
-              {active ? gt("In progress") : gt("Recent")}
+              {active ? gt`In progress` : gt`Recent`}
             </Text> : null}
             <WorkRow
               thread={item}
@@ -90,7 +90,10 @@ export function RoomWorkList(props: {
             </>;
           }}
         />
-        <ThreadUndoNotice visible />
+        <ThreadUndoNotice
+          visible
+          onOpenThread={({ environmentId, threadId }) => props.onOpen(`${environmentId}:${threadId}`)}
+        />
       </GestureHandlerRootView>
   );
 }
@@ -111,14 +114,14 @@ function WorkRow(props: {
   const status = resolveThreadListV2Status(thread);
   const ended = roomLeadEndStatus(thread.latestRun?.status);
   const label =
-    status === "approval" ? gt("Needs approval") : status === "input" || status === "request" ? gt("Needs input") :
-    thread.runtime?.status === "starting" ? gt("Starting…") : status === "working" ? gt("Working") :
-    thread.blockedOnThreadWait ? gt("Waiting") :
-    status === "failed" || status === "limited" || ended === "failed" ? gt("Failed") :
-    ended === "stopped" ? gt("Stopped") : ended === "completed" ? gt("Completed") : gt("Idle work");
+    status === "approval" ? gt`Needs approval` : status === "input" || status === "request" ? gt`Needs input` :
+    thread.runtime?.status === "starting" ? gt`Starting…` : status === "working" ? gt`Working` :
+    thread.blockedOnThreadWait ? gt`Waiting` :
+    status === "failed" || status === "limited" || ended === "failed" ? gt`Failed` :
+    ended === "stopped" ? gt`Stopped` : ended === "completed" ? gt`Completed` : gt`Idle work`;
   const accent = priority(thread) < 2;
   const ink = accent ? theme["--color-primary"] : theme["--color-foreground-muted"];
-  const actionLabel = gt("Settle");
+  const actionLabel = gt`Settle`;
   return (
     <View style={{
       overflow: "hidden",
