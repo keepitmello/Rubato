@@ -5,8 +5,9 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
+import { getI18nSnapshot, subscribeI18n } from "../../i18n/runtime";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import {
   providerInstanceEntriesFor,
@@ -101,6 +102,9 @@ function ModelIcon({ slug }: { readonly slug: string }) {
 export function RubatoModelsPage() {
   const navigate = useNavigate();
   const environmentId = useReadyEnvironmentId();
+  const locale = useSyncExternalStore(subscribeI18n, getI18nSnapshot, getI18nSnapshot).locale;
+  const tierTitle = (tier: { readonly id: string; readonly label: string }) =>
+    tier.id === "fast" && locale === "ko" ? "빠름" : tier.label;
   const noopSaved = useCallback(() => {}, []);
   const effort = useEffortSettings(environmentId, noopSaved);
   const { scope, target, connectedEnvironments } = useSettingsScope();
@@ -352,7 +356,7 @@ export function RubatoModelsPage() {
         description="Per-task models and reasoning effort when browser_agent runs on ego (lite). Auto picks defaults when left untouched."
         headerAction={
           <Button size="xs" variant="outline" onClick={() => setShowCompare((open) => !open)}>
-            {showCompare ? "비교표 닫기" : "모델 비교표"}
+            {showCompare ? "Close comparison" : "Compare models"}
           </Button>
         }
       >
@@ -374,7 +378,7 @@ export function RubatoModelsPage() {
               return (
                 <SettingsRow
                   key={tier.id}
-                  title={tier.label}
+                  title={tierTitle(tier)}
                   description={tier.description}
                   control={
                     <div className="flex items-center gap-2">
@@ -474,7 +478,7 @@ export function RubatoModelsPage() {
           description="Per-task models and reasoning effort for the isolated Cua Driver desktop worker. Auto picks defaults when left untouched."
           headerAction={
             <Button size="xs" variant="outline" onClick={() => setShowCompare((open) => !open)}>
-              {showCompare ? "비교표 닫기" : "모델 비교표"}
+              {showCompare ? "Close comparison" : "Compare models"}
             </Button>
           }
         >
@@ -493,7 +497,7 @@ export function RubatoModelsPage() {
             return (
               <SettingsRow
                 key={tier.id}
-                title={tier.label}
+                title={tierTitle(tier)}
                 description={tier.description}
                 control={
                   <div className="flex items-center gap-2">

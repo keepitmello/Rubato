@@ -49,6 +49,9 @@ export function normalizeUiText(text: string): string {
 
 const PLACEHOLDER = /\{(\d+)\}/g;
 const MARKER = /<(\d+)\/>/g;
+/** Placeholder followed immediately by a Korean count/measure unit expects a number, not English words. */
+const NUMERIC_COUNTER = /(?<!\})\{(\d+)\}(?:개|건|회|명|번|일|분|초|시간|가지|줄|쪽)/g;
+const NUMERIC_VALUE = /^[\s\d,.:+~/%–—-]*\d[\s\d,.:+~/%–—-]*([kKmMbB]|ms|px)?$/;
 
 interface CompiledTemplate {
   readonly pattern: RegExp;
@@ -56,6 +59,8 @@ interface CompiledTemplate {
   readonly greedy: RegExp | null;
   /** Placeholder number of each capture group, in order. */
   readonly slots: ReadonlyArray<number>;
+  /** Capture group indices (0-based into match.slice(1)) whose Korean unit requires a numeric value. */
+  readonly numericGroups: ReadonlyArray<number>;
   readonly korean: string;
   /** Letters of its own, outside values. */
   readonly specificity: number;
@@ -82,10 +87,19 @@ function compileTemplate(english: string, korean: string): CompiledTemplate | nu
   }
   source += escapeRegExp(english.slice(last));
   greedy += escapeRegExp(english.slice(last));
+  const numericSlotSet = new Set<number>();
+  for (const m of korean.matchAll(NUMERIC_COUNTER)) {
+    numericSlotSet.add(Number(m[1]));
+  }
+  const numericGroups: number[] = [];
+  slots.forEach((slot, index) => {
+    if (numericSlotSet.has(slot)) numericGroups.push(index);
+  });
   return {
     pattern: new RegExp(`^${source}$`, "su"),
     greedy: slots.length > 1 ? new RegExp(`^${greedy}$`, "su") : null,
     slots,
+    numericGroups,
     korean,
     specificity: (literal.match(/\p{L}/gu) ?? []).length,
   };
@@ -104,8 +118,13 @@ function plausible(
   key: string,
   match: RegExpExecArray,
   known: (value: string) => boolean,
+  numericGroups: ReadonlyArray<number>,
 ): boolean {
   const values = match.slice(1);
+  for (const groupIndex of numericGroups) {
+    const value = values[groupIndex] ?? "";
+    if (!NUMERIC_VALUE.test(value)) return false;
+  }
   // A phrase that is itself interface text ("Edit shortcut for Thread: Pin") is a value.
   const phrase = values.some((value) => value.trim().split(/\s+/).length >= 3 && !known(value));
   if (!phrase) return true;
@@ -158,7 +177,10 @@ export function createUiTranslator(dictionary: UiDictionary): UiTranslator {
       // template, preferring the split whose values are interface text.
       const readings = [template.pattern, template.greedy]
         .map((pattern) => pattern?.exec(key) ?? null)
-        .filter((found): found is RegExpExecArray => found !== null && plausible(key, found, known));
+        .filter(
+          (found): found is RegExpExecArray =>
+            found !== null && plausible(key, found, known, template.numericGroups),
+        );
       const score = (found: RegExpExecArray) => found.slice(1).filter(known).length;
       const match = readings.reduce<RegExpExecArray | null>(
         (best, found) => (best === null || score(found) > score(best) ? found : best),
