@@ -67,6 +67,20 @@ function buildTroubleshootingPrompt(
   return lines.join("\n");
 }
 
+function buildBrowserSoulFixPrompt(status: OnboardingStatus, errorMessage: string): string {
+  const browser = status.steps.browser;
+  const lines = [
+    "루바토 번들 브라우저 말투 지침 적용이 스크립트에서 실패했어. 직접 적용해 줘.",
+    `- OS: ${status.platform}`,
+    `- 활성 브라우저 백엔드: ${browser.backend}`,
+    `- 번들 말투 지침 파일: ${browser.soul?.bundlePath ?? "harness/prompts/browser-soul.md"}`,
+    `- 적용 스크립트: ${browser.soul?.scriptPath ?? "harness/scripts/apply-browser-soul.mjs"}`,
+    `- 발생한 오류: ${errorMessage}`,
+    "번들 말투 지침 파일을 읽고 현재 브라우저 에이전트(Aside면 ~/.aside/u/*/SOUL.md 백업 후 반영, ego면 설정 파일이나 앱 설정에 직접 적용)에 적용한 뒤 결과를 알려 줘.",
+  ];
+  return lines.join("\n");
+}
+
 function StepCard({
   index,
   title,
@@ -214,7 +228,7 @@ export function RubatoOnboardingPage() {
     }
   };
 
-  const openFixThread = async (stepKey: StepKey, stepTitle: string) => {
+  const openFixThread = async (stepKey: StepKey, stepTitle: string, customPrompt?: string) => {
     if (!status || !environmentId) return;
     if (!status.steps.models.done) {
       toastManager.add({
@@ -241,13 +255,38 @@ export function RubatoOnboardingPage() {
     const draftStore = useComposerDraftStore.getState();
     draftStore.setPrompt(
       opened.draftId,
-      buildTroubleshootingPrompt(stepKey, stepTitle, status, stepErrors[stepKey]),
+      customPrompt ?? buildTroubleshootingPrompt(stepKey, stepTitle, status, stepErrors[stepKey]),
     );
     if (activeHelperSelection) {
       draftStore.setModelSelection(opened.draftId, activeHelperSelection, {
         explicit: true,
         replaceOptions: true,
       });
+    }
+  };
+
+  const onApplyBrowserSoul = async () => {
+    if (!status) return;
+    setBusy("apply-browser-soul");
+    setStepErrors((prev) => ({ ...prev, browser: undefined }));
+    try {
+      const res = await rubatoOnboarding.applyBrowserSoul(environmentId, status.steps.browser.backend);
+      const backupNote = res.backups.length > 0 ? ` (기존 파일 ${res.backups.length}개 백업됨)` : "";
+      toastManager.add({
+        type: "success",
+        title: `브라우저 말투 지침을 적용했습니다${backupNote}`,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setStepErrors((prev) => ({ ...prev, browser: message }));
+      reportError("말투 지침 스크립트 적용 실패 — 에이전트 해결 세션을 엽니다", error);
+      await openFixThread(
+        "browser",
+        "브라우저 말투 지침 적용",
+        buildBrowserSoulFixPrompt(status, message),
+      );
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -469,10 +508,28 @@ export function RubatoOnboardingPage() {
                   {busy === "install-ego" ? "다운로드 중…" : "ego (lite) 설치"}
                 </Button>
               ) : null}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy !== null}
+                onClick={() => void onApplyBrowserSoul()}
+              >
+                {busy === "apply-browser-soul"
+                  ? "적용 중…"
+                  : browser.soul?.applied
+                    ? "말투 지침 다시 적용"
+                    : "말투 지침 적용"}
+              </Button>
               {renderFixButton("browser", "브라우저 에이전트", !browser.done || Boolean(stepErrors.browser))}
             </>
           }
         >
+          <div className="mb-3 flex flex-wrap items-center gap-1.5">
+            <SubStatusBadge
+              label={browser.soul?.applied ? "말투 지침 적용됨" : "말투 지침 미적용 (선택)"}
+              ok={Boolean(browser.soul?.applied)}
+            />
+          </div>
           <RubatoBrowserAgentSettingsSection />
         </StepCard>
 

@@ -26,6 +26,12 @@ export interface OnboardingStatus {
         readonly ego: boolean;
       };
       readonly egoModel: string;
+      readonly soul?: {
+        readonly applied: boolean;
+        readonly bundlePath: string;
+        readonly scriptPath: string;
+        readonly targets: ReadonlyArray<string>;
+      };
     };
     readonly computerUse: {
       readonly done: boolean;
@@ -146,6 +152,28 @@ export const rubatoOnboarding = {
   },
   async installEgo(env: EnvironmentId | null): Promise<{ launched: boolean; status: OnboardingStatus }> {
     const res = await call<{ launched: boolean; status: OnboardingStatus }>(env, "install-ego");
+    if (res.status) publish(res.status);
+    return res;
+  },
+  async applyBrowserSoul(
+    env: EnvironmentId | null,
+    target?: "aside" | "ego" | "auto",
+  ): Promise<{
+    ok: boolean;
+    applied: ReadonlyArray<string>;
+    unchanged: ReadonlyArray<string>;
+    backups: ReadonlyArray<string>;
+    sourcePath: string;
+    status: OnboardingStatus;
+  }> {
+    const res = await call<{
+      ok: boolean;
+      applied: ReadonlyArray<string>;
+      unchanged: ReadonlyArray<string>;
+      backups: ReadonlyArray<string>;
+      sourcePath: string;
+      status: OnboardingStatus;
+    }>(env, "apply-browser-soul", target ? { target } : {});
     if (res.status) publish(res.status);
     return res;
   },

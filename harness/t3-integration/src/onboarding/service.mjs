@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { authService } from '../auth/service.mjs';
 import { browserAgentService } from '../browser-agent/service.mjs';
 import { companionService } from '../companion/service.mjs';
+import { findAsideSoulTargets } from '../../../scripts/apply-browser-soul.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HARNESS_DIR = path.resolve(HERE, '../../..');
@@ -99,6 +100,22 @@ function envFileHasOpenAiKey(filePath) {
   } catch {
     return false;
   }
+}
+
+function probeBrowserSoul({ env = process.env, harnessDir = HARNESS_DIR } = {}) {
+  const bundlePath = path.join(harnessDir, 'prompts', 'browser-soul.md');
+  const scriptPath = path.join(harnessDir, 'scripts', 'apply-browser-soul.mjs');
+  const { targets } = findAsideSoulTargets({ env });
+  let applied = false;
+  if (existsSync(bundlePath) && targets.length > 0) {
+    try {
+      const expected = readFileSync(bundlePath, 'utf8');
+      applied = targets.some((dest) => existsSync(dest) && readFileSync(dest, 'utf8') === expected);
+    } catch {
+      applied = false;
+    }
+  }
+  return { applied, bundlePath, scriptPath, targets };
 }
 
 function probeComputerUse({ platform = process.platform, env = process.env } = {}) {
@@ -324,6 +341,7 @@ export function createOnboardingService({
         ego: Boolean(browser?.installed?.ego),
       },
       egoModel: browser?.egoModel ?? 'xai/grok-4.7',
+      soul: probeBrowserSoul({ env, harnessDir }),
     };
 
     const computerUseStep = await Promise.resolve().then(readCua);
@@ -366,6 +384,26 @@ export function createOnboardingService({
       if (action === 'install-ego') {
         const result = await runInstallEgo();
         return { ...result, status: await buildStatus() };
+      }
+      if (action === 'apply-browser-soul') {
+        const scriptPath = path.join(harnessDir, 'scripts', 'apply-browser-soul.mjs');
+        const bundlePath = path.join(harnessDir, 'prompts', 'browser-soul.md');
+        if (!existsSync(scriptPath)) {
+          throw new OnboardingError('browser-soul-script-missing', `말투 지침 적용 스크립트를 찾지 못했습니다: ${scriptPath}`, 500);
+        }
+        const target = typeof input?.target === 'string' && input.target.trim() ? input.target.trim() : 'auto';
+        const out = spawnSync(
+          process.execPath,
+          [scriptPath, '--target', target, '--source', bundlePath, '--json'],
+          { encoding: 'utf8', timeout: 15_000, env },
+        );
+        let parsed = null;
+        try { parsed = JSON.parse((out.stdout || '').trim()); } catch { /* ignore */ }
+        if (out.status !== 0 || !parsed?.ok) {
+          const message = parsed?.error || (out.stderr || out.stdout || '말투 지침 적용에 실패했습니다.').trim();
+          throw new OnboardingError('browser-soul-failed', message, 500);
+        }
+        return { ...parsed, status: await buildStatus() };
       }
       if (action === 'save-memory-key') {
         saveMemoryApiKey(input?.apiKey, { env });
