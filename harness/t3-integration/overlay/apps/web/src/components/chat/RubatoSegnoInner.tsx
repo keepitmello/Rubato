@@ -57,7 +57,11 @@ function ToolRow({ item }: { item: Extract<SegnoInnerItem, { kind: "tool" }> }) 
   const state = item.done === undefined ? "running" : item.isError ? "failed" : "done";
   const display = formatCompanionToolDisplay(item.name, item.summary);
   const iconName =
-    rubatoToolIconName(item.name, { code: item.input, summary: item.summary }) ?? "wrench";
+    rubatoToolIconName(item.name, {
+      code: item.input,
+      command: item.input,
+      summary: item.summary,
+    }) ?? "wrench";
   const duration = item.done !== undefined ? formatToolDuration(item.done - item.at) : undefined;
   return (
     <div data-rubato-segno-tool="" data-state={state}>

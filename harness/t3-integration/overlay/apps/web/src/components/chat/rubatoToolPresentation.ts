@@ -149,9 +149,73 @@ export function classifyEvalIcon(
   return "code";
 }
 
+export function classifyBashIcon(
+  command: string | undefined,
+  summary?: string | undefined,
+): WorkEntryIconName {
+  const cmd = typeof command === "string" ? command.trim() : "";
+  const hint = typeof summary === "string" ? summary : "";
+  if (cmd.length === 0 && hint.length === 0) return "terminal";
+
+  // Mutating / build / test / VCS-write commands always stay terminal.
+  if (
+    /\b(?:git\s+(?:add|commit|push|pull|merge|rebase|checkout|tag|reset|worktree|cherry-pick)|pnpm|npm|yarn|bun|vp\s+(?:test|build|check|exec)|vitest|jest|pytest|cargo|go\s+(?:test|build)|tsc|tsgo|chmod|chown|mkdir|rm\s+|cp\s+|mv\s+|touch\s+|tee\s+|sed\s+-i|gh\s+|apply\.mjs|node\s+--test|xcodebuild|pod\s+|gradle|swift\s+build)\b/u.test(
+      cmd,
+    )
+  ) {
+    return "terminal";
+  }
+
+  if (
+    /\b(?:rg|grep|ag|ack|fd|find|mdfind)\b/u.test(cmd) ||
+    /(?:검색|찾기|필터링|\bsearch\b|\bgrep\b|\bfind\b)/iu.test(hint)
+  ) {
+    return "search";
+  }
+
+  if (/\b(?:curl|wget|http)\b/u.test(cmd)) {
+    return "globe";
+  }
+
+  if (
+    /\b(?:cat|head|tail|ls|pwd|wc|shasum|sha256sum|stat|file|diff|which|readlink|git\s+(?:status|log|diff|show|branch|rev-parse|tag))\b/u.test(
+      cmd,
+    ) ||
+    /(?:읽기|확인|조회|목록|상태|\bread\b|\binspect\b|\blist\b)/iu.test(hint)
+  ) {
+    return "eye";
+  }
+
+  return "terminal";
+}
+
+function unwrapMcpProxyCall(
+  toolName: string | null | undefined,
+  input: Record<string, unknown> | undefined,
+): { readonly toolName: string | null | undefined; readonly input: Record<string, unknown> | undefined } {
+  if (typeof toolName !== "string") return { toolName, input };
+  const normalized = toolName.trim().replace(/^Run(?:ning)?\s+/i, "").replace(/\?$/, "");
+  if (normalized !== "call_mcp_tool") return { toolName, input };
+  const innerName =
+    firstLine(input?.ToolName) ??
+    firstLine(input?.toolName) ??
+    firstLine(input?.tool);
+  if (!innerName) return { toolName, input };
+  const innerArgs =
+    asRecord(input?.Arguments) ??
+    asRecord(input?.arguments) ??
+    asRecord(input?.args) ??
+    input;
+  return { toolName: innerName, input: innerArgs };
+}
+
 export function rubatoToolIconName(
   toolName: string | null | undefined,
-  context?: { readonly code?: string | undefined; readonly summary?: string | undefined },
+  context?: {
+    readonly code?: string | undefined;
+    readonly command?: string | undefined;
+    readonly summary?: string | undefined;
+  },
 ): WorkEntryIconName | undefined {
   const resolved = resolveRubatoToolName(toolName);
   if (resolved === undefined) return undefined;
@@ -173,6 +237,9 @@ export function rubatoToolIconName(
       return "search";
     case "bash":
     case "powershell":
+      return context && (context.command || context.summary)
+        ? classifyBashIcon(context.command, context.summary)
+        : "terminal";
     case "bash_output":
     case "bash_input":
     case "bash_resize":
@@ -197,53 +264,95 @@ export function rubatoToolIconName(
       return "globe";
     case "image_create":
     case "image_edit":
-      return "zap";
+      return "image";
   }
   if (name.startsWith("Agent") || name.startsWith("team_")) return "bot";
   if (name.startsWith("session_")) return "message-circle";
-  if (name.startsWith("schedule_")) return "zap";
+  if (name.startsWith("schedule_")) return "clock";
   return undefined;
 }
 
 export function rubatoWorkEntryIconName(
-  workEntry: Pick<TimelineWorkEntry, "structuredPayload" | "toolTitle" | "label">,
+  workEntry: Pick<TimelineWorkEntry, "structuredPayload" | "toolTitle" | "label" | "command" | "itemType">,
 ): WorkEntryIconName | undefined {
+  if (workEntry.itemType === "command_execution" || workEntry.structuredPayload?.type === "command_execution") {
+    const cmd =
+      workEntry.command ??
+      (workEntry.structuredPayload?.type === "command_execution"
+        ? workEntry.structuredPayload.input
+        : undefined);
+    if (typeof cmd === "string" && cmd.trim().length > 0) {
+      return classifyBashIcon(cmd, workEntry.toolTitle ?? workEntry.label);
+    }
+  }
   if (workEntry.structuredPayload?.type === "dynamic_tool") {
-    const input = asRecord(workEntry.structuredPayload.input);
-    const evalContext = {
+    const rawInput = asRecord(workEntry.structuredPayload.input);
+    const unwrapped = unwrapMcpProxyCall(workEntry.structuredPayload.toolName, rawInput);
+    const input = unwrapped.input;
+    const context = {
       code: typeof input?.code === "string" ? input.code : undefined,
+      command: typeof input?.command === "string" ? input.command : undefined,
       summary:
         firstLine(input?.summary) ??
+        firstLine(input?.description) ??
         firstLine(input?.toolSummary) ??
         firstLine(workEntry.structuredPayload.title) ??
         firstLine(workEntry.label),
     };
-    const byName = rubatoToolIconName(workEntry.structuredPayload.toolName, evalContext);
+    const byName = rubatoToolIconName(unwrapped.toolName, context);
     if (byName !== undefined) return byName;
-    const byTitle = rubatoToolIconName(workEntry.structuredPayload.title, evalContext);
+    const byTitle = rubatoToolIconName(workEntry.structuredPayload.title, context);
     if (byTitle !== undefined) return byTitle;
   }
   return rubatoToolIconName(workEntry.toolTitle) ?? rubatoToolIconName(workEntry.label);
 }
 
+const GROUP_ICON_PRIORITY: Readonly<Partial<Record<WorkEntryIconName, number>>> = {
+  "square-pen": 10,
+  terminal: 9,
+  globe: 8,
+  browser: 8,
+  computer: 8,
+  bot: 7,
+  image: 7,
+  clock: 7,
+  "message-circle": 6,
+  "list-todo": 6,
+  search: 5,
+  eye: 4,
+  brain: 3,
+  code: 2,
+};
+
 /**
- * When a collapsed work group consists of Rubato dynamic tools that share one icon,
- * return that icon instead of letting the group toggle fall back to a generic wrench.
+ * Picks the most frequently used tool icon in a collapsed work group (skipping reasoning
+ * entries and breaking ties by action weight) so "Used N tools" reflects what the turn did most.
  */
-export function rubatoWorkGroupIconName(
-  entries: ReadonlyArray<Pick<TimelineWorkEntry, "structuredPayload" | "toolTitle" | "label">>,
+export function rubatoWorkGroupIconName<
+  T extends Pick<TimelineWorkEntry, "structuredPayload" | "toolTitle" | "label" | "command" | "itemType">,
+>(
+  entries: ReadonlyArray<T>,
+  resolveEntryIcon?: (entry: T) => WorkEntryIconName,
 ): WorkEntryIconName | undefined {
-  let shared: WorkEntryIconName | undefined;
+  const counts = new Map<WorkEntryIconName, number>();
   for (const entry of entries) {
-    const icon = rubatoWorkEntryIconName(entry);
-    if (icon === undefined) return undefined;
-    if (shared === undefined) {
-      shared = icon;
-    } else if (shared !== icon) {
-      return undefined;
+    if (entry.itemType === "reasoning") continue;
+    const icon = resolveEntryIcon ? resolveEntryIcon(entry) : rubatoWorkEntryIconName(entry);
+    if (!icon || icon === "wrench" || icon === "hammer") continue;
+    counts.set(icon, (counts.get(icon) ?? 0) + 1);
+  }
+  let bestIcon: WorkEntryIconName | undefined;
+  let bestCount = 0;
+  let bestWeight = -1;
+  for (const [icon, count] of counts.entries()) {
+    const weight = GROUP_ICON_PRIORITY[icon] ?? 1;
+    if (count > bestCount || (count === bestCount && weight > bestWeight)) {
+      bestIcon = icon;
+      bestCount = count;
+      bestWeight = weight;
     }
   }
-  return shared;
+  return bestIcon;
 }
 
 function patchPathsFromInput(input: Record<string, unknown> | undefined): Array<string> {
@@ -264,6 +373,7 @@ function patchPathsFromInput(input: Record<string, unknown> | undefined): Array<
 const LEGACY_MEMORY_SEARCH_KO = /^(.+?)에\s*대한\s*(?:Search\s+memory|Memory\s+search)$/iu;
 const LEGACY_MEMORY_SEARCH_EN = /^(?:Search\s+memory|Memory\s+search)\s+for\s+(.+)$/iu;
 const GENERIC_ENGLISH_SUMMARIES = new Set([
+  "call_mcp_tool",
   "search memory",
   "memory search",
   "tool search",
@@ -294,12 +404,14 @@ export function formatRubatoDynamicToolLabel(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
   resolve?: MessageResolver,
 ): string | undefined {
+  const rawInput = asRecord(item.input);
+  const unwrapped = unwrapMcpProxyCall(item.toolName, rawInput);
   const resolved =
-    resolveRubatoToolName(item.toolName) ?? resolveRubatoToolName(item.title);
+    resolveRubatoToolName(unwrapped.toolName) ?? resolveRubatoToolName(item.title);
   if (resolved === undefined) return undefined;
 
   const name = resolved.name;
-  const input = asRecord(item.input);
+  const input = unwrapped.input;
 
   // If the server already attached a specific human-written title (e.g. eval summary), keep it.
   if (!isGenericTitle(item.title, name)) {

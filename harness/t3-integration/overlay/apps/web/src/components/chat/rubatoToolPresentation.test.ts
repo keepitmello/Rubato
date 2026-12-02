@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 
 import {
+  classifyBashIcon,
   classifyEvalIcon,
   formatCompanionToolDisplay,
   formatRubatoDynamicToolLabel,
@@ -70,7 +71,8 @@ describe("rubatoToolPresentation", () => {
     expect(rubatoToolIconName("computer_use")).toBe("computer");
     expect(rubatoToolIconName("deep_research")).toBe("globe");
     expect(rubatoToolIconName("rubato-tools.session_send")).toBe("message-circle");
-    expect(rubatoToolIconName("image_create")).toBe("zap");
+    expect(rubatoToolIconName("image_create")).toBe("image");
+    expect(rubatoToolIconName("schedule_create")).toBe("clock");
   });
 
   it("formats native and legacy AGY eval, memory_search, todo, and monitor rows cleanly", () => {
@@ -196,7 +198,34 @@ describe("rubatoToolPresentation", () => {
       structuredPayload: makeDynamicTool({ toolName: "memory_search", title: "Search memory" }),
     };
     expect(workEntryIconName(memEntry as never)).toBe("brain");
-    expect(rubatoWorkGroupIconName([evalEntry as never, memEntry as never])).toBeUndefined();
+    expect(
+      rubatoWorkGroupIconName([evalEntry as never, memEntry as never, memEntry as never]),
+    ).toBe("brain");
+    expect(
+      rubatoWorkGroupIconName([evalEntry as never, memEntry as never]),
+    ).toBe("brain");
+
+    const mcpProxyEntry = {
+      ...evalEntry,
+      structuredPayload: makeDynamicTool({
+        toolName: "call_mcp_tool",
+        title: "call_mcp_tool",
+        input: {
+          ServerName: "rubato-tools",
+          ToolName: "session_search",
+          Arguments: { query: "release notes" },
+        },
+      }),
+    };
+    expect(workEntryIconName(mcpProxyEntry as never)).toBe("search");
+    expect(formatRubatoDynamicToolLabel(mcpProxyEntry.structuredPayload)).toBe(
+      "대화 검색 · release notes",
+    );
+
+    expect(classifyBashIcon("rg -n 'foo' src/", "코드 검색")).toBe("search");
+    expect(classifyBashIcon("git status -sb", "상태 확인")).toBe("eye");
+    expect(classifyBashIcon("pnpm test", "테스트")).toBe("terminal");
+    expect(classifyBashIcon("curl https://example.com")).toBe("globe");
   });
 
   it("formats elapsed durations cleanly for completed tools only", () => {
