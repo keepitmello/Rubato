@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 
 import {
+  classifyEvalIcon,
   formatCompanionToolDisplay,
   formatRubatoDynamicToolLabel,
   formatToolDuration,
@@ -162,13 +163,33 @@ describe("rubatoToolPresentation", () => {
       itemType: "dynamic_tool" as const,
       structuredPayload: makeDynamicTool({
         toolName: "eval",
-        title: "작업 폴더와 세뇨 관련 경로 구조 확인",
+        title: "순수 계산 실행",
         status: "running",
         completedAt: null,
+        input: { code: "const x = 1 + 2; return x;", summary: "순수 계산 실행" },
       }),
     };
     expect(workEntryIconName(evalEntry as never)).toBe("code");
     expect(rubatoWorkGroupIconName([evalEntry as never])).toBe("code");
+
+    expect(
+      classifyEvalIcon('await tool.apply_patch({ input: "*** Begin Patch" })', "코드 수정"),
+    ).toBe("square-pen");
+    expect(
+      classifyEvalIcon('await tool.bash({ command: "pnpm test" })', "테스트 실행"),
+    ).toBe("terminal");
+    expect(
+      classifyEvalIcon('await tool.bash({ command: "rg foo src/" })', "문자열 검색"),
+    ).toBe("search");
+    expect(
+      classifyEvalIcon('const txt = await read("package.json", 1, 20); return txt;', "버전 확인"),
+    ).toBe("eye");
+    expect(
+      classifyEvalIcon('const res = await fetch("https://example.com");', "웹 응답"),
+    ).toBe("globe");
+    expect(
+      classifyEvalIcon('const sum = [1,2,3].reduce((a,b) => a+b, 0); return sum;', "합계 계산"),
+    ).toBe("code");
 
     const memEntry = {
       ...evalEntry,
