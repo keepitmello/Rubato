@@ -20,6 +20,8 @@ export const localAgyOverlays = [
   'apps/server/src/provider/RubatoAgyLogin.test.ts',
   'apps/server/src/provider/RubatoAgyTools.ts',
   'apps/server/src/provider/RubatoAgyTools.test.ts',
+  'apps/server/src/provider/RubatoAgySkills.ts',
+  'apps/server/src/provider/RubatoAgySkills.test.ts',
   'apps/server/src/provider/Drivers/RubatoLocalAgyDriver.test.ts',
   'apps/server/src/provider/antigravityUsageLimits.ts',
   'apps/server/src/provider/antigravityUsageLimits.test.ts',
@@ -40,6 +42,16 @@ export const localAgyEdits = {
     [
       '  normalizeAntigravityToolCall,\n} from "../../provider/acp/AntigravityProtocol.ts";\n',
       '  normalizeAntigravityToolCall,\n} from "../../provider/acp/AntigravityProtocol.ts";\nimport { normalizeRubatoAgyToolCall } from "../../provider/RubatoAgyTools.ts";\n',
+      'replace',
+    ],
+    [
+      '  readonly onSessionEvent?: AcpAdapterV2Flavor["onSessionEvent"];\n',
+      '  readonly onSessionEvent?: AcpAdapterV2Flavor["onSessionEvent"];\n  readonly rewriteUserText?: AcpAdapterV2Flavor["rewriteUserText"];\n',
+      'replace',
+    ],
+    [
+      '    ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),\n',
+      '    ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),\n    ...(options.rewriteUserText === undefined ? {} : { rewriteUserText: options.rewriteUserText }),\n',
       'replace',
     ],
     [
@@ -502,7 +514,7 @@ export const localAgyEdits = {
       'import { agyLeadPrompt, agyThreadPrompt, AgyPromptFileError } from "../RubatoAgyThreadPrompt.ts";\n' +
       'import { installLeadSnapshotAgent, installPromptAgent, verifyProfileAgent } from "../agyPrompt.mjs";\n' +
       'import { hasLocalAgyAgent, linkLocalAgyProfileConfig, localAgyAgent, localAgyApprovalSpawn, localAgyIsolated, localAgyLoginOwner, localAgyModels, localAgySpawn, localAgyWithAgentArgs } from "../RubatoLocalAgy.ts";\n' +
-      'import { checkAgyLogin, forgetAgyProfileToken, joinAgyLogin, keepAgyProfileToken, recheckAgyLoginSiblings, renewAgyLogin } from "../RubatoAgyLogin.ts";\n',
+      'import { checkAgyLogin, forgetAgyProfileToken, joinAgyLogin, keepAgyProfileToken, recheckAgyLoginSiblings, renewAgyLogin } from "../RubatoAgyLogin.ts";\nimport { expandAgySkillMentions } from "../RubatoAgySkills.ts";\n',
     ],
     [
       '    const fileSystem = yield* FileSystem.FileSystem;\n',
@@ -736,6 +748,20 @@ export const localAgyEdits = {
       '        provider\n          .onSessionStarted(started, cwd, session)\n          .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),\n',
       '        provider\n          .onSessionStarted(started, cwd, session)\n          .pipe(\n            Effect.andThen(authFlow.onSignedInElsewhere),\n            Effect.andThen(recheckLocalLogin),\n          ),\n',
       'replace',
+    ],
+    [
+      '      onSessionEvent: (event, cwd) => {\n',
+      '      rewriteUserText: (text, turnInput) =>\n' +
+      '        expandAgySkillMentions({\n' +
+      '          text,\n' +
+      '          ...(turnInput.inlineContextLength === undefined ? {} : { inlineContextLength: turnInput.inlineContextLength }),\n' +
+      '          cwd: turnInput.runtimePolicy.cwd ?? process.cwd(),\n' +
+      '          userHome,\n' +
+      '          profileDirectory,\n' +
+      '        }).pipe(\n' +
+      '          Effect.provideService(FileSystem.FileSystem, fileSystem),\n' +
+      '          Effect.provideService(Path.Path, path),\n' +
+      '        ),\n',
     ],
     [
       '    return {\n      instanceId,\n      driverKind: DRIVER,\n      continuationIdentity,\n',
