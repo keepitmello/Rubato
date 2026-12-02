@@ -5,6 +5,8 @@ export const mobileColdCacheOverlays = [
   'apps/mobile/src/features/rubato-cache/beforeSend.ts',
   'apps/mobile/src/features/rubato-cache/coldCacheGuard.ts',
   'apps/mobile/src/features/rubato-cache/coldCacheGuard.test.ts',
+  'apps/mobile/src/features/rubato-cache/contextRingImage.ts',
+  'apps/mobile/src/features/rubato-cache/contextRingImage.test.ts',
   'apps/mobile/src/features/rubato-cache/RubatoContextRingButton.tsx',
 ];
 

@@ -32,6 +32,7 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -97,6 +98,7 @@ import { callPlacement, withoutCallSpeech } from "./rubatoCallRoom";
 import { useRoomCalls } from "../../state/rubatoCall";
 import { proposalPlacement, shownProposals } from "../../state/rubatoCompanionModel";
 import { RubatoOnboardingChips, RubatoProposalCard, useCompanionProposals } from "./RubatoCompanionProposals";
+import { HiddenThreadContext } from "./backgroundThread";
 
 /** Spoken words: a light line in the bubble's own ink, the way ChatGPT marks a dictation. */
 const VOICE_UNDERLINE = {
@@ -675,6 +677,11 @@ function RubatoSegnoRoom(props: {
   const lane = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const opened = useRef(false);
+  const hidden = use(HiddenThreadContext);
+  const needsSnapOnVisible = useRef(false);
+  const lastScrollTop = useRef(0);
+  const lastScrollHeight = useRef(0);
+  const lastClientHeight = useRef(0);
   // Until this time the room's own smooth scroll to the end is under way. A reader's gesture ends it.
   const glideUntil = useRef(0);
   const pillTimer = useRef<number | undefined>(undefined);
@@ -804,21 +811,6 @@ function RubatoSegnoRoom(props: {
     return () => observer.disconnect();
   }, [schedulePlaceMarks]);
 
-  // Work lines, pictures and work cards fill in after the room first draws; while the room is at its
-  // end it stays at its end as the lane grows, so opening never stops part of the way up.
-  useEffect(() => {
-    const element = scroller.current;
-    const content = lane.current;
-    if (!element || !content || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (!opened.current || !atEnd.current) return;
-      if (element.scrollHeight - element.scrollTop - element.clientHeight < 1) return;
-      element.scrollTo({ top: element.scrollHeight, behavior: performance.now() < glideUntil.current ? "smooth" : "instant" });
-    });
-    observer.observe(content);
-    return () => observer.disconnect();
-  }, []);
-
   const settlePill = useCallback(() => {
     if (atEnd.current) {
       window.clearTimeout(pillTimer.current);
@@ -833,26 +825,112 @@ function RubatoSegnoRoom(props: {
     }
   }, []);
   useEffect(() => () => window.clearTimeout(pillTimer.current), []);
+  const snapToEnd = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    glideUntil.current = 0;
+    atEnd.current = true;
+    settlePill();
+    element.scrollTo({ top: element.scrollHeight, behavior: "instant" });
+    lastScrollHeight.current = element.scrollHeight;
+    lastClientHeight.current = element.clientHeight;
+    lastScrollTop.current = element.scrollTop;
+  }, [settlePill]);
+  // Work lines, pictures and work cards fill in after the room first draws; while the room is at its
+  // end it stays at its end as the lane or viewport grows, so opening never stops part of the way up.
+  useEffect(() => {
+    const element = scroller.current;
+    const content = lane.current;
+    if (!element || !content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (element.clientHeight === 0) return;
+      if (needsSnapOnVisible.current && atEnd.current) {
+        needsSnapOnVisible.current = false;
+        snapToEnd();
+        return;
+      }
+      if (!opened.current || !atEnd.current) return;
+      const gap = element.scrollHeight - element.scrollTop - element.clientHeight;
+      if (gap < 1) {
+        lastScrollHeight.current = element.scrollHeight;
+        lastClientHeight.current = element.clientHeight;
+        lastScrollTop.current = element.scrollTop;
+        return;
+      }
+      if (performance.now() < glideUntil.current) {
+        if (element.scrollHeight !== lastScrollHeight.current) {
+          glideUntil.current = performance.now() + GLIDE_MS;
+          lastScrollHeight.current = element.scrollHeight;
+          lastClientHeight.current = element.clientHeight;
+          element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+        }
+        return;
+      }
+      snapToEnd();
+    });
+    observer.observe(content);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [snapToEnd]);
+  // Returning from Settings/Usage where the room stayed mounted out of sight snaps back to the end.
+  useLayoutEffect(() => {
+    if (hidden) {
+      if (atEnd.current) needsSnapOnVisible.current = true;
+      return;
+    }
+    if (needsSnapOnVisible.current && atEnd.current) {
+      const element = scroller.current;
+      if (element && element.clientHeight > 0) {
+        needsSnapOnVisible.current = false;
+        snapToEnd();
+      }
+    }
+  }, [hidden, snapToEnd]);
   const onScroll = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
-    const near = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_PX;
+    if (element.clientHeight === 0) return;
+    const maxTop = Math.max(0, element.scrollHeight - element.clientHeight);
+    const near = maxTop - element.scrollTop < FOLLOW_PX;
+    if (needsSnapOnVisible.current && atEnd.current && element.scrollTop === 0) {
+      needsSnapOnVisible.current = false;
+      snapToEnd();
+      schedulePlaceMarks();
+      return;
+    }
+    const hadLayout = lastScrollHeight.current > 0 && lastClientHeight.current > 0;
+    const layoutGrew =
+      element.scrollHeight > lastScrollHeight.current ||
+      element.clientHeight < lastClientHeight.current;
+    const movedUp = element.scrollTop < lastScrollTop.current;
+    if (atEnd.current && !near && hadLayout && layoutGrew && !movedUp && performance.now() >= glideUntil.current) {
+      snapToEnd();
+      schedulePlaceMarks();
+      return;
+    }
+    lastScrollHeight.current = element.scrollHeight;
+    lastClientHeight.current = element.clientHeight;
+    lastScrollTop.current = element.scrollTop;
     if (near) glideUntil.current = 0;
     atEnd.current = near || performance.now() < glideUntil.current;
     settlePill();
     schedulePlaceMarks();
     if (opened.current && element.scrollTop < EARLIER_PX && element.scrollHeight > element.clientHeight)
       drawEarlierRef.current();
-  }, [settlePill, schedulePlaceMarks]);
+  }, [settlePill, schedulePlaceMarks, snapToEnd]);
   const readerMoves = useCallback(() => {
     glideUntil.current = 0;
+    needsSnapOnVisible.current = false;
   }, []);
   const glideToEnd = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
     glideUntil.current = performance.now() + GLIDE_MS;
     atEnd.current = true;
+    needsSnapOnVisible.current = false;
     settlePill();
+    lastScrollHeight.current = element.scrollHeight;
+    lastClientHeight.current = element.clientHeight;
     element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
   }, [settlePill]);
   // What just arrived: the person's own message brings the room to the end, as sending does in any
@@ -959,13 +1037,19 @@ function RubatoSegnoRoom(props: {
       return;
     }
     if (!opened.current || atEnd.current) {
-      if (opened.current) glideToEnd();
-      else element.scrollTo({ top: element.scrollHeight, behavior: "instant" });
-      atEnd.current = true;
+      if (hidden || (element.clientHeight === 0 && element.scrollHeight > 0)) {
+        needsSnapOnVisible.current = true;
+      } else if (opened.current && fresh.current.length > 0) {
+        const gap = element.scrollHeight - element.scrollTop - element.clientHeight;
+        if (element.clientHeight > 0 && gap > element.clientHeight) snapToEnd();
+        else glideToEnd();
+      } else {
+        snapToEnd();
+      }
     }
     // A room whose history has not arrived is not open yet: its first bubbles open it at the end.
     if (items.length > 0) opened.current = true;
-  }, [items, writing, props.bottomInset, glideToEnd, drawStart]);
+  }, [items, writing, props.bottomInset, glideToEnd, snapToEnd, drawStart, hidden]);
 
   return (
     <div data-rubato-segno-room="" className="relative flex min-h-0 flex-1 flex-col">
