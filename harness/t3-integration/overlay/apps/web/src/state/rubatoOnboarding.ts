@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { postRubato } from "./rubatoHttp";
 
 const ONBOARDING_ROUTE = "/rubato/onboarding";
+const ONBOARDING_DISMISSED_KEY = "rubato:onboarding-dismissed";
 
 export interface OnboardingStatus {
   readonly platform: string;
@@ -56,6 +57,46 @@ let lastFetchedAt = 0;
 let inFlightStatus: Promise<OnboardingStatus> | null = null;
 const STATUS_TTL_MS = 5_000;
 const listeners = new Set<() => void>();
+const dismissedListeners = new Set<() => void>();
+
+function readDismissed(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(ONBOARDING_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+let cachedDismissed = readDismissed();
+
+export function isRubatoOnboardingDismissed(): boolean {
+  return cachedDismissed;
+}
+
+export function setRubatoOnboardingDismissed(dismissed: boolean): void {
+  if (cachedDismissed === dismissed) return;
+  cachedDismissed = dismissed;
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (dismissed) localStorage.setItem(ONBOARDING_DISMISSED_KEY, "1");
+      else localStorage.removeItem(ONBOARDING_DISMISSED_KEY);
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  for (const listener of dismissedListeners) listener();
+}
+
+function subscribeDismissed(listener: () => void) {
+  dismissedListeners.add(listener);
+  return () => {
+    dismissedListeners.delete(listener);
+  };
+}
+
+export function useRubatoOnboardingDismissed(): boolean {
+  return useSyncExternalStore(subscribeDismissed, isRubatoOnboardingDismissed, () => false);
+}
 
 function publish(next: OnboardingStatus) {
   const serialized = JSON.stringify(next);
@@ -75,7 +116,7 @@ function subscribe(listener: () => void) {
 
 /** Whether onboarding has been fetched and still has incomplete items (< 5/5). */
 export function isRubatoOnboardingIncomplete(): boolean {
-  return cachedStatus !== null && !cachedStatus.allDone;
+  return !cachedDismissed && cachedStatus !== null && !cachedStatus.allDone;
 }
 
 export function cachedRubatoOnboardingStatus(): OnboardingStatus | null {

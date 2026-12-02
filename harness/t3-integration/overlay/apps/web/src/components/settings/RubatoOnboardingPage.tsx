@@ -18,7 +18,13 @@ import {
   resolveDefaultProviderModelSelection,
 } from "../../providerInstances";
 import { useProjects } from "../../state/entities";
-import { rubatoOnboarding, useRubatoOnboarding, type OnboardingStatus } from "../../state/rubatoOnboarding";
+import {
+  rubatoOnboarding,
+  setRubatoOnboardingDismissed,
+  useRubatoOnboarding,
+  useRubatoOnboardingDismissed,
+  type OnboardingStatus,
+} from "../../state/rubatoOnboarding";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -123,7 +129,8 @@ function SubStatusBadge({ label, ok }: { readonly label: string; readonly ok: bo
 export function RubatoOnboardingDot() {
   const environmentId = useReadyEnvironmentId();
   const { status } = useRubatoOnboarding(environmentId);
-  if (!status || status.allDone) return null;
+  const dismissed = useRubatoOnboardingDismissed();
+  if (dismissed || !status || status.allDone) return null;
   return (
     <span
       role="status"
@@ -146,6 +153,7 @@ export function RubatoOnboardingPage() {
   const providers = useAtomValue(primaryServerProvidersAtom);
 
   const { status, loading, refresh } = useRubatoOnboarding(environmentId);
+  const dismissed = useRubatoOnboardingDismissed();
   const [busy, setBusy] = useState<string | null>(null);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [stepErrors, setStepErrors] = useState<Partial<Record<StepKey, string>>>({});
@@ -200,7 +208,7 @@ export function RubatoOnboardingPage() {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setStepErrors((prev) => ({ ...prev, [stepKey]: message }));
-      reportError("설정을 적용하지 못했어", error);
+      reportError("설정을 적용하지 못했습니다", error);
     } finally {
       setBusy(null);
     }
@@ -211,8 +219,8 @@ export function RubatoOnboardingPage() {
     if (!status.steps.models.done) {
       toastManager.add({
         type: "error",
-        title: "먼저 1번에서 모델을 연결해 줘",
-        description: "모델 로그인 후 에이전트가 문제를 직접 해결해 줄 수 있어.",
+        title: "먼저 1번에서 모델을 연결해 주세요",
+        description: "모델에 로그인한 뒤 에이전트가 문제를 직접 해결할 수 있습니다.",
       });
       return;
     }
@@ -220,14 +228,14 @@ export function RubatoOnboardingPage() {
     if (!project) {
       toastManager.add({
         type: "error",
-        title: "먼저 프로젝트를 하나 추가해 줘",
-        description: "세션을 열 프로젝트가 아직 없어. 아무 폴더나 추가한 뒤 다시 눌러 줘.",
+        title: "먼저 프로젝트를 하나 추가해 주세요",
+        description: "세션을 열 프로젝트가 아직 없습니다. 폴더를 하나 추가한 뒤 다시 눌러 주세요.",
       });
       return;
     }
     const opened = await newThread(scopeProjectRef(project.environmentId, project.id)).catch(() => null);
     if (!opened) {
-      toastManager.add({ type: "error", title: "세션을 열지 못했어" });
+      toastManager.add({ type: "error", title: "세션을 열지 못했습니다" });
       return;
     }
     const draftStore = useComposerDraftStore.getState();
@@ -253,7 +261,7 @@ export function RubatoOnboardingPage() {
         await rubatoOnboarding.saveMemoryKey(environmentId, apiKeyDraft.trim());
         setApiKeyDraft("");
       },
-      "OpenAI 임베딩 키를 저장했어",
+      "OpenAI 임베딩 키를 저장했습니다",
     );
   };
 
@@ -271,7 +279,7 @@ export function RubatoOnboardingPage() {
   if (!status) {
     return (
       <SettingsPageContainer>
-        <p className="text-xs text-muted-foreground">온보딩 상태를 불러오지 못했어.</p>
+        <p className="text-xs text-muted-foreground">온보딩 상태를 불러오지 못했습니다.</p>
       </SettingsPageContainer>
     );
   }
@@ -287,7 +295,7 @@ export function RubatoOnboardingPage() {
         size="sm"
         variant="ghost"
         disabled={!models.done || busy !== null}
-        title={!models.done ? "먼저 1번에서 모델을 연결해 줘" : "선택한 모델로 해결 세션 열기"}
+        title={!models.done ? "먼저 1번에서 모델을 연결해 주세요" : "선택한 모델로 해결 세션 열기"}
         onClick={() => void openFixThread(stepKey, stepTitle)}
       >
         <WrenchIcon className="mr-1 size-3.5" />
@@ -305,19 +313,41 @@ export function RubatoOnboardingPage() {
             <div>
               <h2 className="text-base font-semibold">Rubato 시작하기</h2>
               <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
-                내 모델 구독으로 팀을 꾸려 프로젝트의 맥락을 끝까지 이어가는 멀티모델 에이전트 앱이야.
-                필요한 항목부터 차근차근 켜면 돼 — 5개를 모두 마치면 설정 아이콘 강조가 꺼져.
+                보유한 모델 구독으로 팀을 꾸려 프로젝트의 맥락을 끝까지 이어가는 멀티모델 에이전트 앱입니다.
+                필요한 항목부터 차근차근 설정하세요 — 5개를 모두 마치면 설정 아이콘 강조가 꺼집니다.
               </p>
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={loading || busy !== null}
-              onClick={() => void refresh()}
-            >
-              <RefreshCwIcon className="mr-1.5 size-3.5" />
-              다시 확인
-            </Button>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  if (dismissed) {
+                    setRubatoOnboardingDismissed(false);
+                    toastManager.add({ type: "success", title: "시작하기 탭을 다시 표시했습니다" });
+                  } else {
+                    setRubatoOnboardingDismissed(true);
+                    toastManager.add({
+                      type: "success",
+                      title: "시작하기 탭을 숨겼습니다",
+                      description: "설정 › 정보에서 언제든 다시 켤 수 있습니다.",
+                    });
+                    void navigate({ to: "/settings/providers", replace: true });
+                  }
+                }}
+              >
+                {dismissed ? "시작하기 다시 표시" : "시작하기 숨기기"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={loading || busy !== null}
+                onClick={() => void refresh()}
+              >
+                <RefreshCwIcon className="mr-1.5 size-3.5" />
+                다시 확인
+              </Button>
+            </div>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <div className="h-1.5 min-w-32 flex-1 overflow-hidden rounded-full bg-border">
@@ -356,8 +386,8 @@ export function RubatoOnboardingPage() {
           title="모델 연결 & 기본 모델"
           summary={
             models.done
-              ? `${models.connectedCount}개 프로바이더 연결됨 (${models.connectedProviders.join(", ")}) — 아래에서 기본 모델을 바로 바꿀 수 있어.`
-              : "Claude, Codex, Gemini, xAI 등 보유한 구독을 연결해. 먼저 앱을 둘러보고 나중에 로그인해도 돼."
+              ? `${models.connectedCount}개 프로바이더 연결됨 (${models.connectedProviders.join(", ")}) — 아래에서 기본 모델을 바로 바꿀 수 있습니다.`
+              : "Claude, Codex, Gemini, xAI 등 보유한 구독을 연결하세요. 먼저 앱을 둘러보고 나중에 로그인해도 됩니다."
           }
           done={models.done}
           action={
@@ -412,10 +442,10 @@ export function RubatoOnboardingPage() {
           title="브라우저 에이전트"
           summary={
             browser.done
-              ? `${browser.backend === "ego" ? "ego (lite)" : "Aside"} 준비 완료 — 최신 웹 조사와 로그인된 사이트 작업을 전담해.`
+              ? `${browser.backend === "ego" ? "ego (lite)" : "Aside"} 준비 완료 — 최신 웹 조사와 로그인된 사이트 작업을 전담합니다.`
               : isWin
-                ? "Windows에서는 ego (lite)를 기본 브라우저로 써. 버튼 한 번으로 설치하고 완료 후 다시 확인해 줘."
-                : "ego (lite) 또는 Aside 중 원하는 브라우저를 고르고 설치해."
+                ? "Windows에서는 ego (lite)를 기본 브라우저로 사용합니다. 아래 버튼으로 설치한 뒤 다시 확인해 주세요."
+                : "ego (lite) 또는 Aside 중 원하는 브라우저를 선택해 설치하세요."
           }
           done={browser.done}
           error={stepErrors.browser}
@@ -431,7 +461,7 @@ export function RubatoOnboardingPage() {
                       "install-ego",
                       "browser",
                       () => rubatoOnboarding.installEgo(environmentId),
-                      "ego (lite) 설치 파일을 열었어. 설치 후 '다시 확인'을 눌러 줘.",
+                      "ego (lite) 설치 파일을 열었습니다. 설치 후 '다시 확인'을 눌러 주세요.",
                     )
                   }
                 >
@@ -449,13 +479,13 @@ export function RubatoOnboardingPage() {
         {/* 3. Computer use & permissions */}
         <StepCard
           index={3}
-          title="컴퓨터 유즈 & 권한"
+          title="컴퓨터 사용 및 권한"
           summary={
             computerUse.done
-              ? "Cua Driver와 화면 제어 권한이 준비됐어."
+              ? "Cua Driver와 화면 제어 권한이 준비되었습니다."
               : isWin
-                ? "Windows 데스크톱 앱을 제어하려면 Cua Driver를 설치하고 실행해 줘."
-                : "Cua Driver 설치와 macOS 화면 기록·손쉬운 사용·자동화 권한을 켜면 네이티브 앱을 제어할 수 있어."
+                ? "Windows 데스크톱 앱을 제어하려면 Cua Driver를 설치하고 실행해 주세요."
+                : "Cua Driver를 설치하고 macOS 화면 기록·손쉬운 사용·자동화 권한을 허용하면 네이티브 앱을 제어할 수 있습니다."
           }
           done={computerUse.done}
           error={stepErrors.computerUse}
@@ -470,7 +500,7 @@ export function RubatoOnboardingPage() {
                   권한 설정 열기
                 </Button>
               ) : null}
-              {renderFixButton("computerUse", "컴퓨터 유즈 & 권한", !computerUse.done || Boolean(stepErrors.computerUse))}
+              {renderFixButton("computerUse", "컴퓨터 사용 및 권한", !computerUse.done || Boolean(stepErrors.computerUse))}
             </>
           }
         >
@@ -481,7 +511,7 @@ export function RubatoOnboardingPage() {
           </div>
           {isWin && !computerUse.done ? (
             <p className="mt-2 text-[11px] text-muted-foreground">
-              PowerShell에서 <code className="rounded bg-muted px-1 py-0.5">winget install trycua.cua-driver</code> 또는 공식 설치기를 실행한 뒤 <strong>다시 확인</strong>을 눌러 줘.
+              PowerShell에서 <code className="rounded bg-muted px-1 py-0.5">winget install trycua.cua-driver</code> 또는 공식 설치기를 실행한 뒤 <strong>다시 확인</strong>을 눌러 주세요.
             </p>
           ) : null}
         </StepCard>
@@ -492,10 +522,10 @@ export function RubatoOnboardingPage() {
           title="기억 검색"
           summary={
             memory.done
-              ? "세션이 바뀌어도 과거 결정과 맥락을 하이브리드 검색으로 찾아와."
+              ? "세션이 바뀌어도 과거 결정과 맥락을 하이브리드 검색으로 찾아옵니다."
               : isWin
-                ? "Windows에서는 Docker 컨테이너(Redis) · Python(uv) · JDK 17 · OpenAI 키가 필요해."
-                : "Redis · Python(uv) · JDK 17 · OpenAI 임베딩 키가 준비되면 기억 검색이 켜져."
+                ? "Windows에서는 Docker 컨테이너(Redis) · Python(uv) · JDK 17 · OpenAI 키가 필요합니다."
+                : "Redis · Python(uv) · JDK 17 · OpenAI 임베딩 키가 준비되면 기억 검색이 활성화됩니다."
           }
           done={memory.done}
           error={stepErrors.memory}
@@ -511,7 +541,7 @@ export function RubatoOnboardingPage() {
                       "setup-redis",
                       "memory",
                       () => rubatoOnboarding.setupMsearchRedis(environmentId),
-                      "기억 검색용 Redis를 띄웠어.",
+                      "기억 검색용 Redis를 시작했습니다.",
                     )
                   }
                 >
@@ -559,8 +589,8 @@ export function RubatoOnboardingPage() {
           title="세뇨 (컴패니언)"
           summary={
             segno.done
-              ? "세뇨가 켜져 있어. 여러 프로젝트의 흐름을 챙기고 알림과 일정을 함께 관리해."
-              : "프로젝트 전반을 챙기는 동반자 세뇨를 켜고 첫 인사를 나눠 봐."
+              ? "세뇨가 활성화되어 있습니다. 여러 프로젝트의 흐름을 챙기고 알림과 일정을 함께 관리합니다."
+              : "프로젝트 전반을 챙기는 동반자 세뇨를 켜고 첫 인사를 나눠 보세요."
           }
           done={segno.done}
           error={stepErrors.segno}
@@ -580,7 +610,7 @@ export function RubatoOnboardingPage() {
                       "enable-segno",
                       "segno",
                       () => rubatoOnboarding.enableSegno(environmentId),
-                      "세뇨를 켰어!",
+                      "세뇨를 켰습니다.",
                     )
                   }
                 >

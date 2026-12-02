@@ -109,6 +109,40 @@ test("onboarding memory probe detects user-home ~/.rubato/msearch/.venv and redi
   assert.equal(status.steps.memory.done, true);
 });
 
+test("onboarding memory probe detects OPENAI_API_KEY in msearch-state/.env (including export syntax) and saves there", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-onb-msearch-key-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const home = join(root, "home");
+  const harnessDir = join(root, "bundled-harness");
+  const msearchDir = join(harnessDir, "msearch");
+  const stateDir = join(home, ".rubato", "memory", "msearch-state");
+  mkdirSync(msearchDir, { recursive: true });
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(join(msearchDir, "runtime.lock"), "JAVA_MAJOR=17\n");
+
+  const service = createOnboardingService({
+    platform: "darwin",
+    harnessDir,
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+    getAuthStatus: async () => ({ providers: [] }),
+    getBrowserStatus: async () => ({ effectiveBackend: "aside", asideSupported: true, installed: { aside: false, ego: false } }),
+    checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "darwin" }),
+    getCompanionStatus: async () => ({ settings: { enabled: false } }),
+  });
+
+  // Initially no key
+  assert.equal((await service.handle("status")).steps.memory.apiKey, false);
+
+  // Shell export syntax in ~/.rubato/memory/msearch-state/.env is detected
+  writeFileSync(join(stateDir, ".env"), "export OPENAI_API_KEY='sk-from-state'\n");
+  assert.equal((await service.handle("status")).steps.memory.apiKey, true);
+
+  // Saving via onboarding overwrites the key in msearch-state/.env
+  const saved = await service.handle("save-memory-key", { apiKey: "sk-updated" });
+  assert.equal(saved.steps.memory.apiKey, true);
+});
+
 test("stage-rubato-bundle keeps harness/msearch runtime files and strips .venv and __pycache__", () => {
   assert.equal(shouldStripPath("harness/msearch/msearch", "darwin", "arm64"), false);
   assert.equal(shouldStripPath("harness/msearch/redis-service.sh", "darwin", "arm64"), false);
