@@ -21,6 +21,7 @@ const KNOWN = [
   { slug: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" },
   { slug: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", name: "DeepSeek V4.1 Flash Ultrafast" },
   { slug: "kiro/gpt-5.6-sol", name: "GPT-5.6 Sol" },
+  { slug: "agy/gemini-4-neon", name: "Gemini 4 Neon" },
 ];
 
 function period(overrides: Partial<StatsPeriod> = {}): StatsPeriod {
@@ -85,6 +86,9 @@ describe("rubatoStatsFormat", () => {
   it("names a logged model id with the picker's name, through prefixes and -sub", () => {
     expect(modelName("claude-opus-5-5", KNOWN)).toBe("Claude Opus 5.5");
     expect(modelName("anthropic/claude-opus-5-5-sub", KNOWN)).toBe("Claude Opus 5.5");
+    expect(modelName("anthropic/claude-opus-5-5-sub2", KNOWN)).toBe("Claude Opus 5.5");
+    expect(modelName("agy/gemini-4-neon", KNOWN)).toBe("Gemini 4 Neon");
+    expect(modelName("gemini-4-neon", KNOWN)).toBe("Gemini 4 Neon");
     expect(modelName("deepseek/deepseek-v4.1-flash-ultrafast", KNOWN)).toBe("DeepSeek V4.1 Flash Ultrafast");
     expect(modelName("kiro/gpt-5.6-sol", KNOWN)).toBe("GPT-5.6 Sol · Kiro");
     expect(modelName("grok-9", KNOWN)).toBe("Grok 9");
