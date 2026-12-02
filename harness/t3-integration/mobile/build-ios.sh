@@ -32,6 +32,8 @@ asc_auth() {
   : "${ASC_KEY_ID:?set ASC_KEY_ID}" "${ASC_ISSUER_ID:?set ASC_ISSUER_ID}" "${ASC_KEY_PATH:?set ASC_KEY_PATH}"
   auth=(-allowProvisioningUpdates -authenticationKeyPath "${ASC_KEY_PATH/#\~/$HOME}"
     -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+  auth_no_prov=(-authenticationKeyPath "${ASC_KEY_PATH/#\~/$HOME}"
+    -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 }
 
 # Exports the archive for App Store Connect and uploads it; the export folder is not kept.
@@ -42,7 +44,41 @@ upload() {
   version="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$plist")"
   asc_auth
   local tmp; tmp="$(mktemp -d)"
-  cat > "$tmp/export.plist" <<PLIST
+  local export_auth=("${auth[@]}")
+  if [ "${RUBATO_IOS_SIGNING_MODE:-automatic}" = manual ]; then
+    local profiles_json="$out/ios-profiles.json"
+    if [ ! -f "$profiles_json" ]; then
+      node "$HERE/fetch-ios-profiles.mjs" --team-id "$TEAM_ID" --out "$profiles_json"
+    fi
+    local profile_entries
+    profile_entries="$(node -e '
+      const fs = require("fs");
+      const map = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      const esc = (s) => s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+      for (const [bid, info] of Object.entries(map)) {
+        console.log(`    <key>${esc(bid)}</key><string>${esc(info.name)}</string>`);
+      }
+    ' "$profiles_json")"
+    cat > "$tmp/export.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>method</key><string>app-store-connect</string>
+  <key>destination</key><string>upload</string>
+  <key>teamID</key><string>$TEAM_ID</string>
+  <key>signingStyle</key><string>manual</string>
+  <key>signingCertificate</key><string>Apple Distribution</string>
+  <key>provisioningProfiles</key>
+  <dict>
+$profile_entries
+  </dict>
+  <key>manageAppVersionAndBuildNumber</key><false/>
+  <key>testFlightInternalTestingOnly</key><false/>
+</dict></plist>
+PLIST
+    export_auth=("${auth_no_prov[@]}")
+  else
+    cat > "$tmp/export.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -54,9 +90,10 @@ upload() {
   <key>testFlightInternalTestingOnly</key><false/>
 </dict></plist>
 PLIST
+  fi
   mkdir -p "$out"
   xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$tmp/export.plist" \
-    -exportPath "$tmp/export" "${auth[@]}" > "$out/export.log" 2>&1 \
+    -exportPath "$tmp/export" "${export_auth[@]}" > "$out/export.log" 2>&1 \
     || { rm -rf "$tmp"; grep -iE 'error|EXPORT FAILED' "$out/export.log" | tail -20; exit 1; }
   rm -rf "$tmp"
   printf 'uploaded %s (%s)\n' "$version" "$build"
@@ -205,13 +242,23 @@ fi
 asc_auth
 archive="$out/Rubato-$build_number.xcarchive"
 t_archive_start="$(date +%s)"
+archive_signing_args=(DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic)
+archive_auth_args=("${auth[@]}")
+if [ "${RUBATO_IOS_SIGNING_MODE:-automatic}" = manual ]; then
+  node "$HERE/fetch-ios-profiles.mjs" \
+    --team-id "$TEAM_ID" \
+    --pbxproj ios/Rubato.xcodeproj/project.pbxproj \
+    --out "$out/ios-profiles.json"
+  archive_signing_args=(DEVELOPMENT_TEAM="$TEAM_ID")
+  archive_auth_args=()
+fi
 xcodebuild -workspace ios/Rubato.xcworkspace -scheme Rubato -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$out/device" \
   ${xcode_cache_args[@]+"${xcode_cache_args[@]}"} \
-  DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION="$build_number" \
+  "${archive_signing_args[@]}" CURRENT_PROJECT_VERSION="$build_number" \
   MARKETING_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ios/Rubato/Info.plist)" \
-  "${auth[@]}" archive > "$out/archive.log" 2>&1 \
-  || { print_xcode_cache_stats "$out/archive.log"; grep -E ' error: |^error:|ARCHIVE FAILED' "$out/archive.log" | tail -30; printf '--- archive.log tail ---\n' >&2; tail -n 50 "$out/archive.log" >&2; exit 1; }
+  ${archive_auth_args[@]+"${archive_auth_args[@]}"} archive > "$out/archive.log" 2>&1 \
+  || { print_xcode_cache_stats "$out/archive.log"; grep -E ' error: |^error:|ARCHIVE FAILED' "$out/archive.log" | tail -30; printf '%s\n' '--- archive.log tail ---' >&2; tail -n 50 "$out/archive.log" >&2; exit 1; }
 printf '[build-ios] xcodebuild archive finished in %ss\n' "$(( $(date +%s) - t_archive_start ))" >&2
 print_xcode_cache_stats "$out/archive.log"
 # Keep the archive (symbols for crash reports) of the last two builds only; cleanup removes
