@@ -63,6 +63,7 @@ export function createStatsService(options = {}) {
   const scanFiles = options.scan ?? (() => runWorker({ agentDir, cacheFile: path.join(cacheDir, 'scan-v1.json'), t3DbPath }, progress));
 
   let result = null;
+  let lastScan = null;
   let scanning = null;
   let stories = null;
   const queue = [];
@@ -84,6 +85,7 @@ export function createStatsService(options = {}) {
   const scan = () => {
     scanning ??= scanFiles()
       .then(({ sessions, speed }) => {
+        lastScan = { sessions, speed };
         result = aggregateStats(sessions, speed, { now: now(), home });
         return result;
       })
@@ -147,13 +149,24 @@ export function createStatsService(options = {}) {
 
   return {
     agentDir,
-    async handle(action) {
+    async handle(action, input = {}) {
       if (action === 'warm') {
         // Read the logs ahead of the first visit; no model calls happen here.
         scan().catch(() => {});
         return { status: result ? 'ready' : 'scanning' };
       }
       if (action !== 'summary') throw new StatsRequestError(404, 'unknown-action', `Unknown stats action: ${action}`);
+      const weekOffset = Math.max(0, Math.floor(Number(input?.weekOffset ?? 0) || 0));
+      const monthOffset = Math.max(0, Math.floor(Number(input?.monthOffset ?? 0) || 0));
+      const hasOffset = weekOffset > 0 || monthOffset > 0;
+      if (hasOffset && lastScan) {
+        const shifted = aggregateStats(lastScan.sessions, lastScan.speed, {
+          now: now(),
+          home,
+          offsets: { week: weekOffset, month: monthOffset },
+        });
+        return { status: 'ready', refreshing: false, ...(await withStories(shifted)) };
+      }
       let fresh = null;
       let failure = null;
       await Promise.race([
@@ -163,6 +176,14 @@ export function createStatsService(options = {}) {
       if (!fresh && !result) {
         if (failure) throw new StatsRequestError(500, 'scan-failed', failure instanceof Error ? failure.message : String(failure));
         return { status: 'scanning', progress: { ...progress } };
+      }
+      if (hasOffset && lastScan) {
+        const shifted = aggregateStats(lastScan.sessions, lastScan.speed, {
+          now: now(),
+          home,
+          offsets: { week: weekOffset, month: monthOffset },
+        });
+        return { status: 'ready', refreshing: !fresh, ...(await withStories(shifted)) };
       }
       return { status: 'ready', refreshing: !fresh, ...(await withStories(fresh ?? result)) };
     },
@@ -189,8 +210,14 @@ function runWorker(workerData, progress) {
 export async function handleStatsRequest(service, request) {
   if (request.method !== 'GET' && request.method !== 'POST') return Response.json({ error: { code: 'method', message: 'Use GET or POST.' } }, { status: 405 });
   const action = new URL(request.url).pathname.split('/').filter(Boolean).at(-1) ?? '';
+  let input = {};
+  if (request.method === 'POST') {
+    try { input = (await request.json()) ?? {}; } catch { input = {}; }
+  } else {
+    input = Object.fromEntries(new URL(request.url).searchParams);
+  }
   try {
-    return Response.json(await service.handle(action));
+    return Response.json(await service.handle(action, input));
   } catch (error) {
     const status = error instanceof StatsRequestError ? error.status : 500;
     const code = error instanceof StatsRequestError ? error.code : 'failed';

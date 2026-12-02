@@ -159,3 +159,57 @@ test('scanAntigravitySessions aggregates AGY ACP models, non-double-counted cach
 test('scanAntigravitySessions returns empty object when sqlite file is missing', () => {
   assert.deepEqual(scanAntigravitySessions('/nonexistent/statev2.sqlite'), {});
 });
+
+test('aggregateStats splits work intervals across hour boundaries into hourlyByDay', () => {
+  const t0 = new Date('2026-12-01T14:30:00').getTime();
+  const t1 = new Date('2026-12-01T15:20:00').getTime();
+  const agg = aggregateStats(
+    {
+      s1: {
+        v: 4,
+        cwd: '/Users/me/project',
+        title: 't',
+        start: t0,
+        end: t1,
+        turns: [t0, t1],
+        levels: ['high', 'high'],
+        usage: {},
+        agents: [],
+        teams: [],
+        minds: {},
+        costs: {},
+        outages: {},
+        runs: {},
+        firstText: 'hi',
+        work: [[t0, t1]],
+      },
+    },
+    [],
+    { now: t1 + 1000, home: '/Users/me' },
+  );
+  const buckets = agg.periods.all.hourlyByDay['2026-12-01'];
+  assert.ok(Array.isArray(buckets) && buckets.length === 24);
+  assert.deepEqual(buckets[14], [1800, 1]); // 14:30~15:00 = 30m (1800s), 1 message
+  assert.deepEqual(buckets[15], [1200, 1]); // 15:00~15:20 = 20m (1200s), 1 message
+  assert.deepEqual(buckets[16], [0, 0]);
+});
+
+test('aggregateStats shifts week window cleanly when week offset is given', () => {
+  const oldDay = new Date('2026-11-20T10:00:00').getTime();
+  const recentDay = new Date('2026-12-01T10:00:00').getTime();
+  const now = new Date('2026-12-02T12:00:00').getTime();
+  const mk = (at) => ({
+    v: 4, cwd: '/Users/me/project', title: 't', start: at, end: at + 60_000,
+    turns: [at], levels: ['medium'], usage: {}, agents: [], teams: [],
+    minds: {}, costs: {}, outages: {}, runs: {}, firstText: 'hi', work: [[at, at + 60_000]],
+  });
+  const current = aggregateStats({ a: mk(oldDay), b: mk(recentDay) }, [], { now, home: '/Users/me' });
+  assert.equal(current.periods.week.turns, 1);
+  assert.equal(current.periods.week.startDay, '2026-11-26');
+  assert.equal(current.periods.week.endDay, '2026-12-02');
+
+  const prev = aggregateStats({ a: mk(oldDay), b: mk(recentDay) }, [], { now, home: '/Users/me', offsets: { week: 1 } });
+  assert.equal(prev.periods.week.turns, 1);
+  assert.equal(prev.periods.week.startDay, '2026-11-19');
+  assert.equal(prev.periods.week.endDay, '2026-11-25');
+});

@@ -5065,7 +5065,17 @@
     "second-guesses": "회 재고",
     "one turn": "단일 턴",
     "Mishaps": "장애·오류",
-    "Milestones": "주요 기록"
+    "Milestones": "주요 기록",
+    "Click any day bar to inspect hourly activity": "날짜 막대를 누르면 시간대별 작업 내역을 볼 수 있습니다",
+    "Previous day": "이전 날",
+    "Next day": "다음 날",
+    "Close hourly breakdown": "시간대별 상세 닫기",
+    "7d": "7일",
+    "30d": "30일",
+    "Previous period": "이전 기간",
+    "Next period": "다음 기간",
+    "Expand": "펼치기",
+    "Collapse": "접기"
   },
   "templates": [
     [

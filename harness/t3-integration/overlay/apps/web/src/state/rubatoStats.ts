@@ -48,12 +48,16 @@ export interface StatsEpisode {
 
 export interface StatsPeriod {
   readonly days: number | null;
+  readonly startDay?: string;
+  readonly endDay?: string;
   readonly sessions: number;
   readonly turns: number;
   readonly calls: number;
   readonly tokens: { readonly input: number; readonly cacheRead: number; readonly cacheWrite: number; readonly output: number };
   /** [day, messages], every calendar day of the period. */
   readonly daily: ReadonlyArray<readonly [string, number]>;
+  /** Per active day (YYYY-MM-DD), 24 hourly buckets of [wallSeconds, messages] for 0..23. */
+  readonly hourlyByDay?: Readonly<Record<string, ReadonlyArray<readonly [number, number]>>>;
   /** Messages by weekday (Monday first) and hour. */
   readonly heat: ReadonlyArray<ReadonlyArray<number>>;
   readonly hourly: ReadonlyArray<number>;
@@ -119,7 +123,8 @@ export interface StatsScanning {
 export type StatsAnswer = StatsReady | StatsScanning;
 
 export const rubatoStats = {
-  summary: (env: EnvironmentId | null) => postRubato<StatsAnswer>(env, STATS_ROUTE, "summary", {}, "stats"),
+  summary: (env: EnvironmentId | null, offsets?: { readonly weekOffset?: number; readonly monthOffset?: number }) =>
+    postRubato<StatsAnswer>(env, STATS_ROUTE, "summary", offsets ?? {}, "stats"),
   /** Reads the logs ahead of the first visit; writes no stories. */
   warm: (env: EnvironmentId | null) => postRubato<{ status: string }>(env, STATS_ROUTE, "warm", {}, "stats"),
 };
