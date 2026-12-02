@@ -114,7 +114,7 @@ export const rubatoPushLayer = Layer.unwrap(
       const module = yield* pushModule;
       if (module === null) return;
       const environmentId = yield* environment.getEnvironmentId;
-      const [projectSnapshot, shellSnapshot] = yield* Effect.all([projects.snapshot, threads.getShellSnapshot()]);
+      const [projectSnapshot, shellSnapshot] = yield* Effect.all([projects.snapshot, threads.getShellSnapshot({ location: "active" })]);
       const projectById = new Map(projectSnapshot.projects.map((project) => [project.id, project]));
       for (const thread of shellSnapshot.threads) {
         const project = projectById.get(thread.projectId);

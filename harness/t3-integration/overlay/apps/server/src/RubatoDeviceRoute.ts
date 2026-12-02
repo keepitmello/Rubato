@@ -65,7 +65,7 @@ const resolveThreadId = Effect.fn("RubatoDeviceRoute.resolveThreadId")(function*
     return requested.trim() as ThreadId;
   }
   const orchestrator = yield* OrchestratorV2.OrchestratorV2;
-  const snapshot = yield* orchestrator.getShellSnapshot();
+  const snapshot = yield* orchestrator.getShellSnapshot({ location: "active" });
   const sorted = [...snapshot.threads].sort((a, b) =>
     String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")),
   );
