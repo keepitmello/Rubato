@@ -3,6 +3,7 @@
 // and counting; this file only draws, and moves things when the numbers change.
 import { useAtomValue } from "@effect/atom-react";
 import {
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CircleDollarSignIcon,
@@ -13,6 +14,7 @@ import {
   NetworkIcon,
   SproutIcon,
   UnplugIcon,
+  XIcon,
 } from "lucide-react";
 import {
   type CSSProperties,
@@ -65,10 +67,27 @@ import {
 } from "./rubatoStatsFormat";
 
 const PERIODS: ReadonlyArray<{ value: StatsPeriodName; label: string; caption: string }> = [
-  { value: "week", label: "Last 7 days", caption: "Last 7 days" },
-  { value: "month", label: "Last 30 days", caption: "Last 30 days" },
-  { value: "all", label: "All time", caption: "All time" },
+  { value: "week", label: "7d", caption: "7 days" },
+  { value: "month", label: "30d", caption: "30 days" },
+  { value: "all", label: "All", caption: "All time" },
 ];
+const PERIOD_STORAGE_KEY = "rubato:stats-period";
+const EPISODES_COLLAPSED_KEY = "rubato:stats-episodes-collapsed";
+
+function loadStoredPeriod(): StatsPeriodName {
+  try {
+    const saved = typeof localStorage !== "undefined" ? localStorage.getItem(PERIOD_STORAGE_KEY) : null;
+    if (saved === "week" || saved === "month" || saved === "all") return saved;
+  } catch { /* ignore */ }
+  return "month";
+}
+
+function loadEpisodesCollapsed(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(EPISODES_COLLAPSED_KEY) === "1";
+  } catch { /* ignore */ }
+  return false;
+}
 const EASE = "cubic-bezier(.22,1,.36,1)";
 const HIGHLIGHT_MS = 6000;
 const LEVEL_ORDER = ["max", "xhigh", "high", "medium", "low", "minimal", "off"] as const;
@@ -94,7 +113,7 @@ const KEYFRAMES = `
 
 /* ------------------------------------------------------------------ data */
 
-function useStats() {
+function useStats(offsets: { readonly weekOffset: number; readonly monthOffset: number }) {
   const environmentId = useReadyEnvironmentId();
   const [answer, setAnswer] = useState<StatsAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -103,7 +122,7 @@ function useStats() {
     if (environmentId === null) return;
     let cancelled = false;
     rubatoStats
-      .summary(environmentId)
+      .summary(environmentId, offsets)
       .then((next) => {
         if (cancelled) return;
         setAnswer(next);
@@ -115,7 +134,7 @@ function useStats() {
     return () => {
       cancelled = true;
     };
-  }, [environmentId, tick]);
+  }, [environmentId, tick, offsets.weekOffset, offsets.monthOffset]);
   // Ask again while the server is still reading logs or writing a card.
   useEffect(() => {
     if (!answer) return;
@@ -506,11 +525,15 @@ function TickerCard(props: { item: Highlight; active: boolean }) {
 
 /* ---------------------------------------------------------------- rhythm */
 
-type RhythmMode = "day" | "work" | "hour";
+type RhythmMode = "day" | "hour";
 
 function Rhythm(props: { period: StatsPeriod; mode: RhythmMode; tip: ShowTip }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  useEffect(() => {
+    setSelectedDay(null);
+  }, [props.period.days, props.mode]);
   useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
@@ -519,60 +542,83 @@ function Rhythm(props: { period: StatsPeriod; mode: RhythmMode; tip: ShowTip }) 
     setWidth(element.clientWidth);
     return () => observer.disconnect();
   }, []);
+  const series = useMemo(() => unifiedDaySeries(props.period), [props.period]);
   const cell = Math.min((width - 26) / 24, 40);
   const height = props.mode !== "hour" ? 230 : 74 + 7 * cell + 22;
+  const selectedIndex = selectedDay ? series.rows.findIndex(([day]) => day === selectedDay) : -1;
   return (
-    <div ref={box} className="relative mt-4" style={{ height: width ? height : 230, transition: `height .6s ${EASE}` }}>
-      {width > 0 ? (
-        props.mode !== "hour" ? (
-          <DayBars
-            key={`${props.period.days}-${props.mode}`}
-            series={props.mode === "work" ? workSeries(props.period) : messageSeries(props.period)}
-            width={width}
-            tip={props.tip}
-          />
-        ) : (
-          <HourGrid key={`${props.period.days}-hour`} period={props.period} width={width} cell={cell} tip={props.tip} />
-        )
+    <div className="mt-4">
+      <div ref={box} className="relative" style={{ height: width ? height : 230, transition: `height .6s ${EASE}` }}>
+        {width > 0 ? (
+          props.mode !== "hour" ? (
+            <DayBars
+              key={`${props.period.days}-day`}
+              series={series}
+              width={width}
+              selectedDay={selectedDay}
+              onSelectDay={(day) => setSelectedDay((prev) => (prev === day ? null : day))}
+              tip={props.tip}
+            />
+          ) : (
+            <HourGrid key={`${props.period.days}-hour`} period={props.period} width={width} cell={cell} tip={props.tip} />
+          )
+        ) : null}
+      </div>
+      {props.mode === "day" && !selectedDay ? (
+        <p className="mt-2 text-right text-[11px] text-muted-foreground/65">
+          Click any day bar to inspect hourly activity
+        </p>
+      ) : null}
+      {props.mode === "day" && selectedDay && selectedIndex >= 0 ? (
+        <DayHourlyDrawer
+          day={selectedDay}
+          row={series.rows[selectedIndex]!}
+          buckets={props.period.hourlyByDay?.[selectedDay] ?? null}
+          canPrev={selectedIndex > 0}
+          canNext={selectedIndex < series.rows.length - 1}
+          onPrev={() => setSelectedDay(series.rows[selectedIndex - 1]![0])}
+          onNext={() => setSelectedDay(series.rows[selectedIndex + 1]![0])}
+          onClose={() => setSelectedDay(null)}
+          tip={props.tip}
+        />
       ) : null}
     </div>
   );
 }
 
+type UnifiedDayRow = readonly [day: string, wallSeconds: number, agentSeconds: number, messages: number];
+
 interface DaySeries {
-  /** [day, value, value behind it] — the second bar is drawn lighter, behind the first. */
-  readonly rows: ReadonlyArray<readonly [string, number, number?]>;
+  readonly rows: ReadonlyArray<UnifiedDayRow>;
   readonly format: (value: number) => string;
-  readonly unit: string;
   readonly colors: readonly [string, string];
   readonly highlight: string | null;
-  readonly behindLabel?: string;
 }
 
-/** Messages per day, from the period. */
-function messageSeries(period: StatsPeriod): DaySeries {
+/** Unified daily series: worked hours in front, parallel agent hours behind, with message count attached. */
+function unifiedDaySeries(period: StatsPeriod): DaySeries {
+  const msgByDay = new Map(period.daily);
+  const rows: UnifiedDayRow[] = period.work.daily.map(([day, wallSec, agentSec]) => [
+    day,
+    wallSec,
+    agentSec,
+    msgByDay.get(day) ?? 0,
+  ]);
   return {
-    rows: period.daily,
-    format: (value) => wholeNumber(value),
-    unit: "messages",
-    colors: ["#ffb86b", "#ff7a59"],
-    highlight: period.busiest?.day ?? null,
-  };
-}
-
-/** Hours worked per day: on the clock in front, all sessions added up behind. */
-function workSeries(period: StatsPeriod): DaySeries {
-  return {
-    rows: period.work.daily,
+    rows,
     format: (value) => hours(value),
-    unit: "worked",
     colors: ["#5fe0d0", "#3f9fd0"],
     highlight: period.work.longestDay?.day ?? null,
-    behindLabel: "all sessions added",
   };
 }
 
-function DayBars(props: { series: DaySeries; width: number; tip: ShowTip }) {
+function DayBars(props: {
+  series: DaySeries;
+  width: number;
+  selectedDay: string | null;
+  onSelectDay: (day: string) => void;
+  tip: ShowTip;
+}) {
   const entered = useEntered();
   const { rows, format, colors, highlight } = props.series;
   const gradient = `rubato-stats-bar-${colors[0].slice(1)}`;
@@ -600,41 +646,49 @@ function DayBars(props: { series: DaySeries; width: number; tip: ShowTip }) {
       <text x={2} y={averageY - 5} className="fill-muted-foreground/70 text-[10.5px]">
         avg {format(average)}
       </text>
-      {rows.map(([day, value, behind], index) => {
+      {rows.map(([day, value, behind, messages], index) => {
         const barHeight = value > 0 ? Math.max(2, (value / max) * (base - 10)) : 0;
         const behindHeight = behind ? Math.max(2, (behind / max) * (base - 10)) : 0;
+        const isSelected = props.selectedDay === day;
+        const dimmed = props.selectedDay !== null && !isSelected;
+        const x = index * (barWidth + gap);
         return (
           <g
             key={day}
+            className="cursor-pointer"
+            onClick={() => props.onSelectDay(day)}
             onMouseMove={(event) =>
               props.tip(
                 event,
                 <>
-                  {weekday(day).slice(0, 3)}, {shortDate(day)} · <b>{format(value)}</b> {props.series.unit}
-                  {behind && behind > value ? <> · {format(behind)} {props.series.behindLabel}</> : null}
+                  {weekday(day).slice(0, 3)}, {shortDate(day)} · <b>{format(value)}</b>
+                  {messages > 0 ? <> · {wholeNumber(messages)} messages</> : null}
+                  {behind > value * 1.05 ? <> · {format(behind)} parallel</> : null}
                 </>,
               )
             }
           >
+            <rect x={x} y={0} width={barWidth} height={base} fill="transparent" />
             {behindHeight > 0 ? (
               <rect
-                x={index * (barWidth + gap)}
+                x={x}
                 y={entered ? base - behindHeight : base}
                 width={barWidth}
                 height={entered ? behindHeight : 0}
                 rx={Math.min(3, barWidth / 2)}
                 fill={colors[1]}
-                opacity={0.22}
+                opacity={dimmed ? 0.1 : 0.22}
                 style={{ transition: grow(index) }}
               />
             ) : null}
             <rect
-              x={index * (barWidth + gap)}
+              x={x}
               y={entered ? base - barHeight : base}
               width={barWidth}
               height={entered ? barHeight : 0}
               rx={Math.min(3, barWidth / 2)}
-              fill={highlight === day ? "#ffd29a" : `url(#${gradient})`}
+              fill={isSelected ? "#ffd29a" : highlight === day ? "#9cf3e8" : `url(#${gradient})`}
+              opacity={dimmed ? 0.42 : 1}
               style={{ transition: grow(index) }}
             />
           </g>
@@ -651,6 +705,158 @@ function DayBars(props: { series: DaySeries; width: number; tip: ShowTip }) {
   );
 }
 
+/** Apple Screen Time–style 24-hour breakdown for a single clicked day. */
+function DayHourlyDrawer(props: {
+  day: string;
+  row: UnifiedDayRow;
+  buckets: ReadonlyArray<readonly [number, number]> | null;
+  canPrev: boolean;
+  canNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  onClose: () => void;
+  tip: ShowTip;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry?.contentRect.width ?? 0));
+    observer.observe(element);
+    setWidth(element.clientWidth);
+    return () => observer.disconnect();
+  }, []);
+
+  const [, wallSec, agentSec, totalMessages] = props.row;
+  const buckets = props.buckets ?? Array.from({ length: 24 }, () => [0, 0] as const);
+  const peakHour = buckets.reduce((best, [sec], h) => (sec > buckets[best]![0] ? h : best), 0);
+  const peakSec = buckets[peakHour]?.[0] ?? 0;
+
+  const height = 136;
+  const topPad = 14;
+  const base = height - 22;
+  const plotH = base - topPad;
+  const maxSec = 3600;
+  const gap = 5;
+  const barW = width > 0 ? Math.max(4, (width - gap * 23) / 24) : 0;
+
+  return (
+    <div className="mt-3 rounded-xl border border-border/70 bg-muted/25 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+          <span className="text-sm font-semibold text-foreground">
+            {weekday(props.day).slice(0, 3)}, {shortDate(props.day)}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            <b className="font-medium text-foreground">{hours(wallSec)}</b>
+            {agentSec > wallSec * 1.05 ? <> ({hours(agentSec)} parallel)</> : null}
+            <span className="mx-1.5">·</span>
+            <b className="font-medium text-foreground">{wholeNumber(totalMessages)}</b> messages
+            {peakSec >= 60 ? (
+              <>
+                <span className="mx-1.5">·</span>
+                Peak {hourLabel(peakHour)} ({Math.round(peakSec / 60)}m)
+              </>
+            ) : null}
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={!props.canPrev}
+            onClick={props.onPrev}
+            aria-label="Previous day"
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+          >
+            <ChevronLeftIcon className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!props.canNext}
+            onClick={props.onNext}
+            aria-label="Next day"
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+          >
+            <ChevronRightIcon className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={props.onClose}
+            aria-label="Close hourly breakdown"
+            className="ml-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <XIcon className="size-3.5" />
+          </button>
+        </div>
+      </div>
+      <div ref={box} className="relative mt-3" style={{ height }}>
+        {width > 0 ? (
+          <svg className="absolute inset-0 overflow-visible" width={width} height={height}>
+            <defs>
+              <linearGradient id="rubato-stats-hourly-bar" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stopColor="#5fe0d0" />
+                <stop offset="1" stopColor="#3f9fd0" />
+              </linearGradient>
+            </defs>
+            <line x1={0} x2={width} y1={topPad + 0.5} y2={topPad + 0.5} stroke="currentColor" strokeOpacity={0.12} strokeDasharray="3 4" />
+            <line x1={0} x2={width} y1={topPad + plotH / 2 + 0.5} y2={topPad + plotH / 2 + 0.5} stroke="currentColor" strokeOpacity={0.12} strokeDasharray="3 4" />
+            <line x1={0} x2={width} y1={base + 0.5} y2={base + 0.5} className="stroke-border" />
+            <text x={width} y={topPad - 3} textAnchor="end" className="fill-muted-foreground/60 text-[10px]">60m</text>
+            <text x={width} y={topPad + plotH / 2 - 3} textAnchor="end" className="fill-muted-foreground/60 text-[10px]">30m</text>
+            {[6, 12, 18].map((h) => {
+              const gx = h * (barW + gap) - gap / 2;
+              return <line key={h} x1={gx} x2={gx} y1={topPad} y2={base} stroke="currentColor" strokeOpacity={0.1} strokeDasharray="2 3" />;
+            })}
+            {buckets.map(([sec, msgs], hour) => {
+              const clamped = Math.min(maxSec, sec);
+              const barH = clamped > 0 ? Math.max(3, (clamped / maxSec) * plotH) : msgs > 0 ? 3 : 0;
+              const x = hour * (barW + gap);
+              const mins = Math.round(sec / 60);
+              return (
+                <g
+                  key={hour}
+                  onMouseMove={(event) =>
+                    props.tip(
+                      event,
+                      <>
+                        {hourLabel(hour)}–{hourLabel((hour + 1) % 24)} · <b>{mins > 0 ? `${mins}m` : sec > 0 ? "<1m" : "0m"}</b>
+                        {msgs > 0 ? <> · {wholeNumber(msgs)} messages</> : null}
+                      </>,
+                    )
+                  }
+                >
+                  <rect x={x} y={topPad} width={barW} height={plotH} fill="transparent" />
+                  {barH > 0 ? (
+                    <rect
+                      x={x}
+                      y={base - barH}
+                      width={barW}
+                      height={barH}
+                      rx={Math.min(3, barW / 2)}
+                      fill={hour === peakHour && sec > 0 ? "#ffd29a" : "url(#rubato-stats-hourly-bar)"}
+                    />
+                  ) : null}
+                </g>
+              );
+            })}
+            {[0, 6, 12, 18].map((h) => (
+              <text
+                key={`lbl-${h}`}
+                x={h * (barW + gap) + barW / 2}
+                y={height - 4}
+                textAnchor={h === 0 ? "start" : "middle"}
+                className="fill-muted-foreground/70 text-[10.5px]"
+              >
+                {hourLabel(h)}
+              </text>
+            ))}
+          </svg>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 function heatColor(level: number): string {
   const stops = [
     [44, 58, 92],
@@ -743,7 +949,7 @@ function HourGrid(props: { period: StatsPeriod; width: number; cell: number; tip
 }
 
 function rhythmCaption(period: StatsPeriod, mode: RhythmMode): ReactNode {
-  if (mode === "work") {
+  if (mode === "day") {
     const { work } = period;
     if (!work.longestDay) return null;
     return (
@@ -751,16 +957,6 @@ function rhythmCaption(period: StatsPeriod, mode: RhythmMode): ReactNode {
         Longest <b className="font-semibold text-foreground">{weekday(work.longestDay.day).slice(0, 3)}, {shortDate(work.longestDay.day)} · {hours(work.longestDay.seconds)}</b>
         <span className="mx-2">·</span>Daily average <b className="font-semibold text-foreground">{hours(work.averageSeconds)}</b>
         <span className="mx-2">·</span>Total <b className="font-semibold text-foreground">{hours(work.seconds)}</b>
-      </>
-    );
-  }
-  if (mode === "day") {
-    if (!period.busiest) return null;
-    const activeDays = period.daily.filter(([, count]) => count > 0).length || 1;
-    return (
-      <>
-        Busiest <b className="font-semibold text-foreground">{weekday(period.busiest.day).slice(0, 3)}, {shortDate(period.busiest.day)} · {wholeNumber(period.busiest.turns)}</b>
-        <span className="mx-2">·</span>Daily average <b className="font-semibold text-foreground">{Math.round(period.turns / activeDays)}</b>
       </>
     );
   }
@@ -1072,9 +1268,25 @@ function Columns(props: { children: ReactNode; wide?: boolean }) {
 }
 
 export function RubatoStatsPanel() {
-  const { answer, error } = useStats();
+  const [periodName, setPeriodNameState] = useState<StatsPeriodName>(loadStoredPeriod);
+  const [offsets, setOffsets] = useState<{ week: number; month: number }>({ week: 0, month: 0 });
+  const [episodesCollapsed, setEpisodesCollapsedState] = useState<boolean>(loadEpisodesCollapsed);
+  const setPeriodName = useCallback((next: StatsPeriodName) => {
+    setPeriodNameState(next);
+    try { localStorage.setItem(PERIOD_STORAGE_KEY, next); } catch { /* ignore */ }
+  }, []);
+  const toggleEpisodesCollapsed = useCallback(() => {
+    setEpisodesCollapsedState((prev) => {
+      const next = !prev;
+      try {
+        if (next) localStorage.setItem(EPISODES_COLLAPSED_KEY, "1");
+        else localStorage.removeItem(EPISODES_COLLAPSED_KEY);
+      } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
+  const { answer, error } = useStats({ weekOffset: offsets.week, monthOffset: offsets.month });
   const known = useKnownModels();
-  const [periodName, setPeriodName] = useState<StatsPeriodName>("month");
   const [mode, setMode] = useState<RhythmMode>("day");
   const [group, setGroup] = useState<EpisodeGroup | "All">("All");
   const [tip, setTip] = useState<TipState | null>(null);
@@ -1082,34 +1294,73 @@ export function RubatoStatsPanel() {
   const stats = answer?.status === "ready" ? answer : null;
   const period = stats?.periods[periodName] ?? null;
   const items = useMemo(() => (period ? highlights(period, known) : []), [period, known]);
+  const activeOffset = periodName === "week" ? offsets.week : periodName === "month" ? offsets.month : 0;
+  const rangeLabel = period?.startDay && period?.endDay ? `${shortDate(period.startDay)} – ${shortDate(period.endDay)}` : null;
+  const canShiftPrev = periodName !== "all" && Boolean(stats?.firstDay && period?.startDay && period.startDay > stats.firstDay);
+  const canShiftNext = periodName !== "all" && activeOffset > 0;
+  const shiftPeriod = (delta: number) => {
+    if (periodName !== "week" && periodName !== "month") return;
+    setOffsets((prev) => ({
+      ...prev,
+      [periodName]: Math.max(0, prev[periodName] + delta),
+    }));
+  };
 
   return (
     <div className="rubato-stats min-h-0 flex-1 overflow-y-auto" onMouseLeave={() => setTip(null)}>
       <style>{KEYFRAMES}</style>
       <div className="mx-auto w-full max-w-[1120px] px-8 pb-16 max-sm:px-4" onMouseMove={(event) => { if (!(event.target as Element).closest("rect,i,[class*='grid-cols']")) setTip(null); }}>
-        <div className="sticky top-0 z-10 flex items-end gap-3 bg-background/85 pb-3 pt-5 backdrop-blur-md">
+        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 bg-background/85 pb-3 pt-5 backdrop-blur-md">
           <div className="text-[12.5px] text-muted-foreground">
             {stats && periodName === "all" && stats.firstDay
               ? `Since ${shortDate(stats.firstDay)} · from your local session logs`
-              : `${PERIODS.find((p) => p.value === periodName)!.caption} · from your local session logs`}
+              : rangeLabel
+                ? `${rangeLabel} · from your local session logs`
+                : `${PERIODS.find((p) => p.value === periodName)!.caption} · from your local session logs`}
             {stats?.refreshing ? <span className="ms-2 text-muted-foreground/60">Updating…</span> : null}
           </div>
-          <ToggleGroup
-            className="ms-auto"
-            aria-label="Stats period"
-            variant="segmented"
-            value={[periodName]}
-            onValueChange={(next) => {
-              const value = next[0] as StatsPeriodName | undefined;
-              if (value) setPeriodName(value);
-            }}
-          >
-            {PERIODS.map((option) => (
-              <Toggle key={option.value} value={option.value}>
-                {option.label}
-              </Toggle>
-            ))}
-          </ToggleGroup>
+          <div className="ms-auto flex items-center gap-2">
+            {periodName !== "all" ? (
+              <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/30 p-0.5 text-xs">
+                <button
+                  type="button"
+                  disabled={!canShiftPrev}
+                  onClick={() => shiftPeriod(1)}
+                  aria-label="Previous period"
+                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                >
+                  <ChevronLeftIcon className="size-3.5" />
+                </button>
+                {rangeLabel ? (
+                  <span className="px-2 text-[11.5px] font-medium tabular-nums text-foreground/85">{rangeLabel}</span>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={!canShiftNext}
+                  onClick={() => shiftPeriod(-1)}
+                  aria-label="Next period"
+                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                >
+                  <ChevronRightIcon className="size-3.5" />
+                </button>
+              </div>
+            ) : null}
+            <ToggleGroup
+              aria-label="Stats period"
+              variant="segmented"
+              value={[periodName]}
+              onValueChange={(next) => {
+                const value = next[0] as StatsPeriodName | undefined;
+                if (value) setPeriodName(value);
+              }}
+            >
+              {PERIODS.map((option) => (
+                <Toggle key={option.value} value={option.value}>
+                  {option.label}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+          </div>
         </div>
 
         {error && !stats ? <p className="mt-10 text-sm text-destructive">{error}</p> : null}
@@ -1137,7 +1388,6 @@ export function RubatoStatsPanel() {
                   }}
                 >
                   <Toggle value="day">By day</Toggle>
-                  <Toggle value="work">Work hours</Toggle>
                   <Toggle value="hour">By hour</Toggle>
                 </ToggleGroup>
               }
@@ -1151,10 +1401,26 @@ export function RubatoStatsPanel() {
               caption="Moments worth retelling from this period"
               delay={0.23}
               aside={
-                <EpisodeFilter episodes={period.episodes} value={group} onChange={setGroup} />
+                <div className="flex items-center gap-2">
+                  {!episodesCollapsed ? (
+                    <EpisodeFilter episodes={period.episodes} value={group} onChange={setGroup} />
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={toggleEpisodesCollapsed}
+                    aria-expanded={!episodesCollapsed}
+                    className="inline-flex items-center gap-1 rounded-md border border-border/70 px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    {episodesCollapsed ? <ChevronRightIcon className="size-3.5" /> : <ChevronDownIcon className="size-3.5" />}
+                    <span>{episodesCollapsed ? "Expand" : "Collapse"}</span>
+                    {episodesCollapsed && period.episodes.length > 0 ? (
+                      <span className="ms-0.5 text-[11px] text-muted-foreground/70">{period.episodes.length}</span>
+                    ) : null}
+                  </button>
+                </div>
               }
             >
-              <Episodes episodes={period.episodes} known={known} group={group} />
+              {!episodesCollapsed ? <Episodes episodes={period.episodes} known={known} group={group} /> : null}
             </Section>
 
             <Section title="Models" caption="Who you worked with, and how fast they were" delay={0.26}>

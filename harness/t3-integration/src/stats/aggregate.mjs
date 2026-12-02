@@ -23,6 +23,12 @@ function startOfDay(ms) {
   return d.getTime();
 }
 
+function endOfDay(ms) {
+  const d = new Date(ms);
+  d.setHours(23, 59, 59, 999);
+  return d.getTime();
+}
+
 function addDays(ms, days) {
   const d = new Date(ms);
   d.setDate(d.getDate() + days);
@@ -63,6 +69,28 @@ function secondsByDay(intervals, into) {
   return into;
 }
 
+/** Seconds per local (day, hour 0..23) of merged [start, end) intervals, split on hour boundaries. */
+function secondsByDayHour(intervals) {
+  const into = new Map();
+  for (const [start, end] of intervals) {
+    let cursor = start;
+    while (cursor < end) {
+      const d = new Date(cursor);
+      const nextHour = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1, 0, 0, 0).getTime();
+      const stop = Math.min(end, nextHour);
+      const day = dayKey(cursor);
+      let hoursArr = into.get(day);
+      if (!hoursArr) {
+        hoursArr = new Array(24).fill(0);
+        into.set(day, hoursArr);
+      }
+      hoursArr[d.getHours()] += (stop - cursor) / 1000;
+      cursor = stop;
+    }
+  }
+  return into;
+}
+
 /** Overlapping intervals merged, so time two sessions shared counts once. */
 export function unionIntervals(intervals) {
   const sorted = intervals.toSorted((a, b) => a[0] - b[0]);
@@ -87,8 +115,10 @@ function workTime(sessions, fromMs, now, days) {
     const b = Math.min(end, now);
     if (b > a) clipped.push([a, b]);
   }
-  const wall = secondsByDay(unionIntervals(clipped), new Map());
+  const merged = unionIntervals(clipped);
+  const wall = secondsByDay(merged, new Map());
   const agent = secondsByDay(clipped, new Map());
+  const wallByDayHour = secondsByDayHour(merged);
   const daily = days.map((day) => [day, Math.round(wall.get(day) ?? 0), Math.round(agent.get(day) ?? 0)]);
   const seconds = daily.reduce((sum, row) => sum + row[1], 0);
   const agentSeconds = daily.reduce((sum, row) => sum + row[2], 0);
@@ -101,6 +131,7 @@ function workTime(sessions, fromMs, now, days) {
     averageSeconds: worked.length ? Math.round(seconds / worked.length) : 0,
     longestDay: longest ? { day: longest[0], seconds: longest[1] } : null,
     daily,
+    wallByDayHour,
   };
 }
 
@@ -180,21 +211,26 @@ export function writingLanguage(sessions) {
   return null;
 }
 
-function aggregatePeriod(sessions, speed, { days, now, home, language }) {
-  const today = dayKey(now);
-  const fromMs = days ? startOfDay(addDays(now, -(days - 1))) : -Infinity;
+function aggregatePeriod(sessions, speed, { days, now, toMs = now, home, language }) {
+  const endMs = Math.min(now, toMs);
+  const endDay = dayKey(endMs);
+  const fromMs = days ? startOfDay(addDays(endMs, -(days - 1))) : -Infinity;
   const from = days ? dayKey(fromMs) : null;
-  const inDay = (day) => from === null || day >= from;
+  const inDay = (day) => (from === null || day >= from) && day <= endDay;
   const out = {
     days,
     sessions: 0,
     turns: 0,
     calls: 0,
     tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+    startDay: from,
+    endDay,
+    hourlyByDay: {},
     heat: Array.from({ length: 7 }, () => Array(24).fill(0)),
     levels: {},
   };
   const daily = new Map();
+  const turnsByDayHour = new Map();
   const models = new Map();
   const projects = new Map();
   const agentModels = new Map();
@@ -214,17 +250,17 @@ function aggregatePeriod(sessions, speed, { days, now, home, language }) {
     const meta = { title: s.title, project: project.name };
     const projectRow = projects.get(project.path) ?? { name: project.name, sessions: 0, turns: 0, tokens: 0, models: new Map() };
     let touched = false;
-    if (s.start >= fromMs) {
+    if (s.start >= fromMs && s.start <= endMs) {
       out.sessions += 1;
       projectRow.sessions += 1;
       touched = true;
       if (s.turns.length > 0 && (!longest || s.turns.length > longest.turns)) {
         longest = { turns: s.turns.length, seconds: Math.round((s.end - s.start) / 1000), at: new Date(s.start).toISOString(), ...meta };
       }
-      teams += s.teams.length;
+      teams += s.teams.filter((at) => at >= fromMs && at <= endMs).length;
     }
     s.turns.forEach((at, index) => {
-      if (at < fromMs) return;
+      if (at < fromMs || at > endMs) return;
       const day = dayKey(at);
       firstDay = firstDay === null || day < firstDay ? day : firstDay;
       out.turns += 1;
@@ -232,6 +268,12 @@ function aggregatePeriod(sessions, speed, { days, now, home, language }) {
       touched = true;
       daily.set(day, (daily.get(day) ?? 0) + 1);
       const d = new Date(at);
+      let dayTurns = turnsByDayHour.get(day);
+      if (!dayTurns) {
+        dayTurns = new Array(24).fill(0);
+        turnsByDayHour.set(day, dayTurns);
+      }
+      dayTurns[d.getHours()] += 1;
       out.heat[(d.getDay() + 6) % 7][d.getHours()] += 1;
       const level = s.levels[index];
       if (level) out.levels[level] = (out.levels[level] ?? 0) + 1;
@@ -257,7 +299,7 @@ function aggregatePeriod(sessions, speed, { days, now, home, language }) {
       touched = true;
     }
     for (const [at, model] of s.agents) {
-      if (at < fromMs) continue;
+      if (at < fromMs || at > endMs) continue;
       agents += 1;
       agentModels.set(model, (agentModels.get(model) ?? 0) + 1);
     }
@@ -275,11 +317,11 @@ function aggregatePeriod(sessions, speed, { days, now, home, language }) {
     for (const [day, [failures, start, end, error]] of Object.entries(s.outages ?? {})) {
       if (inDay(day)) offer('outage', failures, start, s, name, { failures, seconds: Math.round((end - start) / 1000), error });
     }
-    const delegated = s.agents.filter(([at]) => at >= fromMs);
-    if (delegated.length) offer('swarm', delegated.length, delegated[0][0], s, name, { agents: delegated.length, teams: s.teams.filter((at) => at >= fromMs).length });
+    const delegated = s.agents.filter(([at]) => at >= fromMs && at <= endMs);
+    if (delegated.length) offer('swarm', delegated.length, delegated[0][0], s, name, { agents: delegated.length, teams: s.teams.filter((at) => at >= fromMs && at <= endMs).length });
     const nights = new Map();
     for (const at of s.turns) {
-      if (at < fromMs || new Date(at).getHours() >= 6) continue;
+      if (at < fromMs || at > endMs || new Date(at).getHours() >= 6) continue;
       const night = dayKey(at);
       const held = nights.get(night) ?? { messages: 0, at };
       held.messages += 1;
@@ -291,12 +333,27 @@ function aggregatePeriod(sessions, speed, { days, now, home, language }) {
 
   const firstWork = sessions.reduce((first, [, s]) => {
     const at = s.work?.[0]?.[0];
-    return at !== undefined && at >= fromMs && (first === null || at < first) ? at : first;
+    return at !== undefined && at >= fromMs && at <= endMs && (first === null || at < first) ? at : first;
   }, null);
-  const start = from ?? [firstDay, firstWork === null ? null : dayKey(firstWork)].filter(Boolean).toSorted()[0] ?? today;
-  const periodDays = daysBetween(start, today);
+  const start = from ?? [firstDay, firstWork === null ? null : dayKey(firstWork)].filter(Boolean).toSorted()[0] ?? endDay;
+  const periodDays = daysBetween(start, endDay);
+  out.startDay = start;
+  out.endDay = endDay;
   out.daily = periodDays.map((day) => [day, daily.get(day) ?? 0]);
-  out.work = workTime(sessions, fromMs, now, periodDays);
+  const work = workTime(sessions, fromMs, endMs, periodDays);
+  const { wallByDayHour, ...workOut } = work;
+  out.work = workOut;
+  const hourlyByDay = {};
+  for (const day of periodDays) {
+    const secs = wallByDayHour.get(day);
+    const msgs = turnsByDayHour.get(day);
+    if (!secs && !msgs) continue;
+    hourlyByDay[day] = Array.from({ length: 24 }, (_, h) => [
+      Math.round(secs?.[h] ?? 0),
+      msgs?.[h] ?? 0,
+    ]);
+  }
+  out.hourlyByDay = hourlyByDay;
   out.hourly = out.heat[0].map((_, hour) => out.heat.reduce((sum, row) => sum + row[hour], 0));
   out.nightShare = out.turns ? out.hourly.slice(0, 6).reduce((a, b) => a + b, 0) / out.turns : 0;
   const busiest = [...daily.entries()].reduce((best, entry) => (!best || entry[1] > best[1] ? entry : best), null);
@@ -332,8 +389,8 @@ function aggregatePeriod(sessions, speed, { days, now, home, language }) {
     .toSorted((a, b) => b.samples - a.samples)
     .slice(0, TOP_MODELS);
   const first = firstTurn(sessions);
-  if (first && first.at >= fromMs) {
-    best.first = { kind: 'first', value: daysBetween(dayKey(first.at), today).length, at: first.at, session: first.session, name: first.name, facts: { message: first.session.firstText } };
+  if (first && first.at >= fromMs && first.at <= endMs) {
+    best.first = { kind: 'first', value: daysBetween(dayKey(first.at), endDay).length, at: first.at, session: first.session, name: first.name, facts: { message: first.session.firstText } };
   }
   out.run = run;
   out.longestSession = longest;
@@ -344,9 +401,9 @@ function aggregatePeriod(sessions, speed, { days, now, home, language }) {
 /**
  * @param {Record<string, object>} summaries  file name → summarizeSession() result
  * @param {Array<[string, string, number]>} speed  summarizeSpeedSamples() rows
- * @param {{ now: number, home: string }} context
+ * @param {{ now: number, home: string, offsets?: { week?: number, month?: number } }} context
  */
-export function aggregateStats(summaries, speed, { now, home }) {
+export function aggregateStats(summaries, speed, { now, home, offsets = {} }) {
   const sessions = Object.entries(summaries).filter(([, s]) => s && !isScratchFolder(s.cwd));
   const attendance = {};
   for (const [, s] of sessions) for (const at of s.turns) {
@@ -360,7 +417,11 @@ export function aggregateStats(summaries, speed, { now, home }) {
   while (attendance[dayKey(cursor)]) { currentStreak += 1; cursor = addDays(cursor, -1); }
   const periods = {};
   const language = writingLanguage(sessions);
-  for (const [name, days] of Object.entries(PERIODS)) periods[name] = aggregatePeriod(sessions, speed, { days, now, home, language });
+  for (const [name, days] of Object.entries(PERIODS)) {
+    const offset = days ? Math.max(0, Math.floor(Number(offsets?.[name] ?? 0) || 0)) : 0;
+    const toMs = offset > 0 ? endOfDay(addDays(now, -offset * days)) : now;
+    periods[name] = aggregatePeriod(sessions, speed, { days, now, toMs, home, language });
+  }
   return {
     generatedAt: new Date(now).toISOString(),
     today,
