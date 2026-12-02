@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import type { TimelineEntry } from "../../session-logic";
+import { HiddenThreadContext } from "./backgroundThread";
 
 vi.mock("../../state/rubatoCompanion", () => ({
   useRubatoCompanion: () => ({ companions: [{ id: "segno", threadId: "segno-thread" }] }),
@@ -353,4 +354,58 @@ it("never hides turn-start user bubbles behind the orbit work-mark CSS selector"
   const css = readFileSync(resolve(process.cwd(), "src/components/chat/RubatoSegnoChat.css"), "utf8");
   expect(css).not.toContain("[data-rubato-segno-mark]");
   expect(css).toContain("[data-rubato-segno-work-mark]");
+});
+
+it("snaps instantly instead of gliding when bottomInset changes after open", () => {
+  act(() => root.render(<RubatoSegnoChat entries={entries} working={false} cwd={undefined} bottomInset={0} threadId="segno-thread" />));
+  const scroller = host.querySelector<HTMLElement>("[data-rubato-segno-scroller]")!;
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2400 });
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 500 });
+  scroller.scrollTo = vi.fn();
+
+  act(() => root.render(<RubatoSegnoChat entries={entries} working={false} cwd={undefined} bottomInset={120} threadId="segno-thread" />));
+  expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 2400, behavior: "instant" });
+});
+
+it("keeps sticking to the end when a scroll event fires after content grows before ResizeObserver", () => {
+  render(entries);
+  const scroller = host.querySelector<HTMLElement>("[data-rubato-segno-scroller]")!;
+  // Room settles at the end (scrollTop = 1500 out of 2000 - 500).
+  scrollTo(scroller, 1500);
+  // Images or work cards expand scrollHeight before ResizeObserver runs, and a scroll event fires.
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 3200 });
+  scroller.scrollTo = vi.fn();
+  act(() => {
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  act(() => {
+    vi.advanceTimersByTime(200);
+  });
+  expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 3200, behavior: "instant" });
+  expect(pillText()).toBeNull();
+});
+
+it("snaps to the end when a room mounted hidden becomes visible", () => {
+  act(() =>
+    root.render(
+      <HiddenThreadContext value={true}>
+        <RubatoSegnoChat entries={entries} working={false} cwd={undefined} bottomInset={80} threadId="segno-thread" />
+      </HiddenThreadContext>,
+    ),
+  );
+  const scroller = host.querySelector<HTMLElement>("[data-rubato-segno-scroller]")!;
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2600 });
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 500 });
+  scroller.scrollTop = 0;
+  scroller.scrollTo = vi.fn();
+
+  act(() =>
+    root.render(
+      <HiddenThreadContext value={false}>
+        <RubatoSegnoChat entries={entries} working={false} cwd={undefined} bottomInset={80} threadId="segno-thread" />
+      </HiddenThreadContext>,
+    ),
+  );
+  expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 2600, behavior: "instant" });
+  expect(pillText()).toBeNull();
 });
