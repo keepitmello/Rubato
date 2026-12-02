@@ -2,10 +2,16 @@ import { describe, expect, it } from "vite-plus/test";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 
 import {
+  formatCompanionToolDisplay,
   formatRubatoDynamicToolLabel,
+  formatToolDuration,
   resolveRubatoToolName,
   rubatoToolIconName,
+  rubatoWorkGroupIconName,
+  splitToolLabelHierarchy,
+  workEntryDurationLabel,
 } from "./rubatoToolPresentation";
+import { workEntryIconName } from "./TimelineWorkEntryRow.logic";
 
 function makeDynamicTool(
   overrides: Partial<Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>>,
@@ -60,6 +66,7 @@ describe("rubatoToolPresentation", () => {
     expect(rubatoToolIconName("bash_output")).toBe("terminal");
     expect(rubatoToolIconName("AgentSend")).toBe("bot");
     expect(rubatoToolIconName("browser_agent")).toBe("browser");
+    expect(rubatoToolIconName("computer_use")).toBe("computer");
     expect(rubatoToolIconName("deep_research")).toBe("globe");
     expect(rubatoToolIconName("rubato-tools.session_send")).toBe("message-circle");
     expect(rubatoToolIconName("image_create")).toBe("zap");
@@ -127,5 +134,96 @@ describe("rubatoToolPresentation", () => {
         }),
       ),
     ).toBe("서버 타입체크 실행");
+  });
+
+  it("normalizes generic or mixed-language memory_search titles", () => {
+    expect(
+      formatRubatoDynamicToolLabel(
+        makeDynamicTool({
+          toolName: "memory_search",
+          title: "Search memory",
+          input: { query: "Seno setup" },
+        }),
+      ),
+    ).toBe("기억 검색 · Seno setup");
+
+    expect(splitToolLabelHierarchy("Seno setup에 대한 Search memory")).toEqual({
+      verb: "기억 검색",
+      primary: "Seno setup",
+    });
+  });
+
+  it("resolves dedicated icons through workEntryIconName (live and completed rows) instead of wrench", () => {
+    const evalEntry = {
+      id: "work-1",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      label: "작업 폴더와 세뇨 관련 경로 구조 확인",
+      tone: "tool" as const,
+      itemType: "dynamic_tool" as const,
+      structuredPayload: makeDynamicTool({
+        toolName: "eval",
+        title: "작업 폴더와 세뇨 관련 경로 구조 확인",
+        status: "running",
+        completedAt: null,
+      }),
+    };
+    expect(workEntryIconName(evalEntry as never)).toBe("code");
+    expect(rubatoWorkGroupIconName([evalEntry as never])).toBe("code");
+
+    const memEntry = {
+      ...evalEntry,
+      structuredPayload: makeDynamicTool({ toolName: "memory_search", title: "Search memory" }),
+    };
+    expect(workEntryIconName(memEntry as never)).toBe("brain");
+    expect(rubatoWorkGroupIconName([evalEntry as never, memEntry as never])).toBeUndefined();
+  });
+
+  it("formats elapsed durations cleanly for completed tools only", () => {
+    expect(formatToolDuration(undefined)).toBeUndefined();
+    expect(formatToolDuration(5)).toBeUndefined();
+    expect(formatToolDuration(240)).toBe("240ms");
+    expect(formatToolDuration(1420)).toBe("1.4s");
+    expect(formatToolDuration(60_000)).toBe("1m");
+    expect(formatToolDuration(72_000)).toBe("1m 12s");
+
+    expect(
+      workEntryDurationLabel({
+        itemType: "dynamic_tool",
+        toolLifecycleStatus: "completed",
+        projectedItem: { item: makeDynamicTool({}) } as never,
+      }),
+    ).toBe("1.0s");
+
+    expect(
+      workEntryDurationLabel({
+        itemType: "dynamic_tool",
+        toolLifecycleStatus: "inProgress",
+        projectedItem: { item: makeDynamicTool({ status: "running", completedAt: null }) } as never,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("splits read paths and companion tool rows into two-tone hierarchy", () => {
+    expect(splitToolLabelHierarchy("읽기 ~/.gemini/config/skills/claude-prompting-lab/SKILL.md")).toEqual({
+      verb: "읽기",
+      primary: "SKILL.md",
+      secondary: "~/.gemini/config/skills/claude-prompting-lab",
+    });
+    expect(splitToolLabelHierarchy("기억 검색 · Seno setup")).toEqual({
+      verb: "기억 검색",
+      primary: "Seno setup",
+    });
+    expect(formatCompanionToolDisplay("read", "companion/notes/lbt-request-replay/REPORT.md")).toEqual({
+      verb: "읽기",
+      primary: "REPORT.md",
+      secondary: "companion/notes/lbt-request-replay",
+    });
+    expect(formatCompanionToolDisplay("Run mcp_rubato-tools_memory_search", "Seno setup")).toEqual({
+      verb: "기억 검색",
+      primary: "Seno setup",
+    });
+    expect(formatCompanionToolDisplay("eval", "작업 폴더와 세뇨 관련 경로 구조 확인")).toEqual({
+      primary: "작업 폴더와 세뇨 관련 경로 구조 확인",
+    });
   });
 });

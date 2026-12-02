@@ -25,6 +25,7 @@ export const localAgyOverlays = [
   'apps/server/src/preview/RubatoPortScannerFilter.test.ts',
   'apps/web/src/components/chat/rubatoToolPresentation.ts',
   'apps/web/src/components/chat/rubatoToolPresentation.test.ts',
+  'apps/web/src/components/chat/RubatoToolLabel.tsx',
   'apps/mobile/src/lib/rubatoToolPresentation.ts',
   'apps/mobile/src/lib/rubatoToolPresentation.test.ts',
 ];
@@ -51,15 +52,108 @@ export const localAgyEdits = {
       'replace',
     ],
   ],
-  'apps/web/src/components/chat/TimelineWorkEntryRow.tsx': [
+  'apps/web/src/components/chat/TimelineWorkEntryRow.logic.ts': [
     [
-      '  THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,\n} from "./TimelineWorkEntryRow.logic";\n',
-      '  THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,\n} from "./TimelineWorkEntryRow.logic";\nimport { rubatoWorkEntryIconName } from "./rubatoToolPresentation";\n',
+      'import { type WorkEntryIconName } from "./TimelineToolActivityIcon";\n',
+      'import { type WorkEntryIconName } from "./TimelineToolActivityIcon";\nimport { rubatoWorkEntryIconName } from "./rubatoToolPresentation";\n',
       'replace',
     ],
     [
-      '  const entryIconName =\n    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);\n',
-      '  const entryIconName =\n    showWarningIndicator || showDestructiveRowStyle\n      ? "circle-alert"\n      : (rubatoWorkEntryIconName(workEntry) ?? workEntryIconName(workEntry));\n',
+      '  if (workEntry.toolSurface) return workEntry.toolSurface;\n',
+      '  if (workEntry.toolSurface) return workEntry.toolSurface;\n  const rubatoIcon = rubatoWorkEntryIconName(workEntry);\n  if (rubatoIcon) return rubatoIcon;\n',
+      'replace',
+    ],
+  ],
+  'apps/web/src/components/chat/TimelineWorkEntryRow.tsx': [
+    [
+      '  THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,\n} from "./TimelineWorkEntryRow.logic";\n',
+      '  THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,\n} from "./TimelineWorkEntryRow.logic";\nimport { workEntryDurationLabel } from "./rubatoToolPresentation";\nimport { RubatoToolLabel } from "./RubatoToolLabel";\n',
+      'replace',
+    ],
+    [
+      '              ) : (\n                previewText\n              )}\n',
+      '              ) : (\n                <RubatoToolLabel text={previewText} />\n              )}\n',
+      'replace',
+    ],
+    [
+      '          {canExpandProjectedItem ? (\n            <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>\n              <ChevronRightIcon\n                className={cn(\n                  "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",\n                  expanded && "rotate-90",\n                )}\n              />\n            </span>\n          ) : null}\n',
+      '          {(() => {\n            const durationLabel = workEntryDurationLabel(workEntry);\n            return durationLabel ? (\n              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/65">\n                {durationLabel}\n              </span>\n            ) : null;\n          })()}\n          {canExpandProjectedItem ? (\n            <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>\n              <ChevronRightIcon\n                className={cn(\n                  "size-3 shrink-0 text-icon-muted transition-[transform,opacity] duration-200",\n                  expanded\n                    ? "rotate-90 opacity-70"\n                    : "opacity-25 group-hover/timeline-row:opacity-75",\n                )}\n              />\n            </span>\n          ) : null}\n',
+      'replace',
+    ],
+  ],
+  'apps/web/src/components/chat/WorkLog.tsx': [
+    [
+      '  return cn(\n    "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors",\n    grouped ? "py-0" : "py-0.5",\n    interactive && interactionClassName,\n  );\n',
+      '  return cn(\n    "group/timeline-row relative -mx-1.5 w-[calc(100%+0.75rem)] min-w-0 rounded-md px-1.5 text-left transition-colors",\n    grouped ? "py-0.5" : "py-0.5",\n    interactive && [interactionClassName, "hover:bg-muted/45"],\n  );\n',
+      'replace',
+    ],
+  ],
+  'apps/web/src/components/chat/MessagesTimeline.logic.ts': [
+    [
+      'import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";\n',
+      'import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";\nimport { rubatoWorkGroupIconName } from "./rubatoToolPresentation";\nimport type { WorkEntryIconName } from "./TimelineToolActivityIcon";\n',
+      'replace',
+    ],
+    [
+      '      toolSurface?: WorkLogEntry["toolSurface"];\n      toolIcon?: WorkLogEntry["toolIcon"];\n',
+      '      toolSurface?: WorkLogEntry["toolSurface"];\n      rubatoIconName?: WorkEntryIconName;\n      toolIcon?: WorkLogEntry["toolIcon"];\n',
+      'replace',
+    ],
+    [
+      '          const groupToolSurface =\n',
+      '          const groupRubatoIcon =\n            summaryKind === "other" ? rubatoWorkGroupIconName(visibleGroupedEntries) : undefined;\n          const groupToolSurface =\n',
+      'replace',
+    ],
+    [
+      '            ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),\n',
+      '            ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),\n            ...(groupRubatoIcon ? { rubatoIconName: groupRubatoIcon } : {}),\n',
+      'replace',
+    ],
+    [
+      '        a.toolSurface === bw.toolSurface &&\n',
+      '        a.toolSurface === bw.toolSurface &&\n        a.rubatoIconName === bw.rubatoIconName &&\n',
+      'replace',
+    ],
+  ],
+  'apps/web/src/components/chat/TimelineWorkGroupRows.tsx': [
+    [
+      '      className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"\n',
+      '      className={cn(\n        "relative min-h-6 max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed",\n        animated\n          ? "w-full bg-gradient-to-r from-primary/[0.08] via-primary/[0.02] to-transparent"\n          : "w-fit",\n      )}\n',
+      'replace',
+    ],
+    [
+      '        active={animated && !shimmer}\n      />\n',
+      '        active={animated && !shimmer}\n        live={animated}\n      />\n',
+      'replace',
+    ],
+    [
+      '  active = false,\n  highlighted = false,\n}: {\n',
+      '  active = false,\n  live = false,\n  highlighted = false,\n}: {\n',
+      'replace',
+    ],
+    [
+      '  active?: boolean;\n  highlighted?: boolean;\n}) {\n',
+      '  active?: boolean;\n  live?: boolean;\n  highlighted?: boolean;\n}) {\n',
+      'replace',
+    ],
+    [
+      '              failed\n                ? failedToolIconClassName\n                : highlighted\n                  ? "text-foreground"\n                  : "text-icon-muted",\n',
+      '              failed\n                ? failedToolIconClassName\n                : live || highlighted\n                  ? "text-primary"\n                  : "text-icon-muted",\n',
+      'replace',
+    ],
+    [
+      '            muted={!highlighted}\n',
+      '            muted={!highlighted && !live}\n',
+      'replace',
+    ],
+    [
+      '      trailing={\n        showTrailingFailureMark ? (\n          <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />\n        ) : null\n      }\n',
+      '      trailing={\n        showTrailingFailureMark ? (\n          <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />\n        ) : live && !highlighted ? (\n          <span\n            aria-hidden\n            className="mr-0.5 size-1.5 shrink-0 animate-pulse rounded-full bg-primary/85 shadow-[0_0_8px_color-mix(in_oklab,var(--primary)_70%,transparent)]"\n          />\n        ) : null\n      }\n',
+      'replace',
+    ],
+    [
+      '      iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}\n',
+      '      iconName={row.toolSurface ?? row.rubatoIconName ?? toolGroupSummaryIconName(row.summaryKind)}\n',
       'replace',
     ],
   ],
