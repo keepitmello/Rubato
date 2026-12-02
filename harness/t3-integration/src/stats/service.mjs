@@ -47,6 +47,8 @@ export function createStatsService(options = {}) {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
   const agentDir = options.agentDir ?? resolveSpeedIndexAgentDir(env, home) ?? path.join(home, '.rubato-pi', 'agent');
   const cacheDir = path.join(agentDir, 'cache', 'stats');
+  const t3Home = options.t3Home ?? env.T3CODE_HOME ?? path.join(home, '.rubato', 't3-home');
+  const t3DbPath = options.t3DbPath ?? path.join(t3Home, 'userdata', 'statev2.sqlite');
   const storiesFile = path.join(cacheDir, 'stories-v1.json');
   const now = options.now ?? (() => Date.now());
   const childEnv = { ...env, PATH: [
@@ -58,7 +60,7 @@ export function createStatsService(options = {}) {
     models: () => loadTitleModels({ home }),
   });
   const progress = { done: 0, total: 0 };
-  const scanFiles = options.scan ?? (() => runWorker({ agentDir, cacheFile: path.join(cacheDir, 'scan-v1.json') }, progress));
+  const scanFiles = options.scan ?? (() => runWorker({ agentDir, cacheFile: path.join(cacheDir, 'scan-v1.json'), t3DbPath }, progress));
 
   let result = null;
   let scanning = null;

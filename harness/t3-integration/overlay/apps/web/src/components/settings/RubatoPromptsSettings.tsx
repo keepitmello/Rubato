@@ -109,7 +109,7 @@ export function RubatoPromptsSettingsPanel() {
         title: updated.agents.exists
           ? (ko ? "AGENTS.md 저장 완료" : "Saved AGENTS.md")
           : (ko ? "AGENTS.md 비움" : "Cleared AGENTS.md"),
-        description: ko ? "새 세션부터 시스템프롬프트 끝에 추가돼." : "Will be appended to the system prompt in new sessions.",
+        description: ko ? "새 세션부터 시스템 프롬프트 끝에 추가됩니다." : "Will be appended to the system prompt in new sessions.",
       });
     } catch (error) {
       reportError(ko ? "AGENTS.md 저장 실패" : "Could not save AGENTS.md", error);
@@ -136,11 +136,11 @@ export function RubatoPromptsSettingsPanel() {
       setLeadDraft(updated.lead.text);
       toastManager.add({
         type: "success",
-        title: ko ? "리드 시스템프롬프트 저장 완료" : "Saved lead system prompt",
-        description: ko ? "새 세션부터 바뀐 프롬프트로 시작해." : "New sessions will use the updated prompt.",
+        title: ko ? "리드 시스템 프롬프트 저장 완료" : "Saved lead system prompt",
+        description: ko ? "새 세션부터 변경된 프롬프트가 적용됩니다." : "New sessions will use the updated prompt.",
       });
     } catch (error) {
-      reportError(ko ? "리드 시스템프롬프트 저장 실패" : "Could not save lead system prompt", error);
+      reportError(ko ? "리드 시스템 프롬프트 저장 실패" : "Could not save lead system prompt", error);
     } finally {
       setLeadSaving(false);
     }
@@ -156,8 +156,8 @@ export function RubatoPromptsSettingsPanel() {
       setShowDefault(false);
       toastManager.add({
         type: "success",
-        title: ko ? "기본값으로 되돌렸어" : "Reset to default",
-        description: ko ? "새 세션부터 기본 리드 시스템프롬프트를 써." : "New sessions will use Rubato's built-in lead prompt.",
+        title: ko ? "기본값으로 되돌렸습니다" : "Reset to default",
+        description: ko ? "새 세션부터 기본 리드 시스템 프롬프트를 사용합니다." : "New sessions will use Rubato's built-in lead prompt.",
       });
     } catch (error) {
       reportError(ko ? "기본값 복원 실패" : "Could not reset lead system prompt", error);
@@ -173,7 +173,7 @@ export function RubatoPromptsSettingsPanel() {
         title={ko ? "사용자 지침 (AGENTS.md)" : "User instructions (AGENTS.md)"}
         description={
           ko
-            ? "새 세션의 시스템프롬프트 끝에 자동으로 추가되는 개인 지침이야. 진행 중인 대화는 캐시를 유지하려고 바꾸지 않아."
+            ? "새 세션의 시스템 프롬프트 끝에 자동으로 추가되는 개인 지침입니다. 진행 중인 대화는 캐시 유지를 위해 변경하지 않습니다."
             : "Personal instructions appended to the end of the system prompt in new sessions. Active sessions keep their cached prompt."
         }
       >
@@ -219,7 +219,7 @@ export function RubatoPromptsSettingsPanel() {
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-muted-foreground text-xs">
-                {ko ? "네이티브 루바토와 Antigravity(AGY) 리드 대화에 모두 적용돼." : "Applies to new Native Rubato and Antigravity (AGY) lead sessions."}
+                {ko ? "네이티브 Rubato와 Antigravity(AGY) 리드 대화에 모두 적용됩니다." : "Applies to new Native Rubato and Antigravity (AGY) lead sessions."}
               </span>
               <div className="flex items-center gap-2">
                 {data.agents.exists ? (
@@ -256,10 +256,10 @@ export function RubatoPromptsSettingsPanel() {
 
       <SettingsSection
         id="rubato-lead-system-prompt"
-        title={ko ? "리드 시스템프롬프트" : "Lead system prompt"}
+        title={ko ? "리드 시스템 프롬프트" : "Lead system prompt"}
         description={
           ko
-            ? "현재 설정된 리드 시스템프롬프트를 확인하고 직접 고쳐 저장하거나 기본값으로 되돌릴 수 있어. 바꾼 내용은 새 세션부터 적용돼."
+            ? "현재 설정된 리드 시스템 프롬프트를 확인하고 직접 수정하거나 기본값으로 되돌릴 수 있습니다. 변경 내용은 새 세션부터 적용됩니다."
             : "Inspect and customize Rubato lead's system prompt, or return to the built-in default. Changes apply to new sessions."
         }
       >
@@ -298,7 +298,7 @@ export function RubatoPromptsSettingsPanel() {
               <Textarea
                 className="min-h-80 font-mono text-xs leading-relaxed"
                 value={leadDraft}
-                aria-label={ko ? "리드 시스템프롬프트" : "Lead system prompt"}
+                aria-label={ko ? "리드 시스템 프롬프트" : "Lead system prompt"}
                 spellCheck={false}
                 onChange={(event) => setLeadDraft(event.target.value)}
                 onKeyDown={(event) => {
@@ -322,7 +322,7 @@ export function RubatoPromptsSettingsPanel() {
                     </Button>
                   ) : (
                     <span className="text-muted-foreground text-xs">
-                      {ko ? "수정해서 저장하면 개인 사본이 생기고, 언제든 기본값으로 되돌릴 수 있어." : "Saving creates your own override; you can return to default anytime."}
+                      {ko ? "수정해 저장하면 개인 사본이 생성되며, 언제든 기본값으로 되돌릴 수 있습니다." : "Saving creates your own override; you can return to default anytime."}
                     </span>
                   )}
                 </div>
@@ -353,13 +353,13 @@ export function RubatoPromptsSettingsPanel() {
               </div>
               {leadEmpty ? (
                 <p className="text-destructive text-xs">
-                  {ko ? "리드 시스템프롬프트는 비워 둘 수 없어. 기본값으로 되돌리기를 눌러 줘." : "Lead system prompt cannot be empty. Use Back to default instead."}
+                  {ko ? "리드 시스템 프롬프트는 비워 둘 수 없습니다. '기본값으로 되돌리기'를 눌러 주세요." : "Lead system prompt cannot be empty. Use Back to default instead."}
                 </p>
               ) : null}
               {showDefault && data.lead.isCustom ? (
                 <div className="mt-2 flex flex-col gap-1.5 rounded-xl border border-border bg-muted/40 p-3">
                   <span className="font-medium text-muted-foreground text-xs">
-                    {ko ? "루바토 기본 리드 시스템프롬프트 (읽기 전용)" : "Rubato built-in lead system prompt (read-only)"}
+                    {ko ? "Rubato 기본 리드 시스템 프롬프트 (읽기 전용)" : "Rubato built-in lead system prompt (read-only)"}
                   </span>
                   <Textarea
                     className="min-h-56 bg-background/60 font-mono text-xs leading-relaxed"

@@ -23,7 +23,7 @@ import { cn } from "../../lib/utils";
 import { usePrimaryEnvironmentId, usePullRequestsSupported } from "../../state/environments";
 import { readLocalApi } from "../../localApi";
 import { acceptCompanionStatus, rubatoCompanion, selectCompanion, useRubatoCompanion, useReadyEnvironmentId } from "../../state/rubatoCompanion";
-import { useRubatoOnboarding } from "../../state/rubatoOnboarding";
+import { useRubatoOnboarding, useRubatoOnboardingDismissed } from "../../state/rubatoOnboarding";
 import { rubatoSchedule } from "../../state/rubatoSchedule";
 import { useStatsWarmup } from "../../state/rubatoStats";
 import { useUiStateStore } from "../../uiStateStore";
@@ -187,7 +187,8 @@ export function RubatoProjectRail() {
   const companion = useRubatoCompanion();
   const environmentId = useReadyEnvironmentId();
   const { status: onboardingStatus } = useRubatoOnboarding(environmentId);
-  const onboardingPending = onboardingStatus !== null && !onboardingStatus.allDone;
+  const onboardingDismissed = useRubatoOnboardingDismissed();
+  const onboardingPending = !onboardingDismissed && onboardingStatus !== null && !onboardingStatus.allDone;
   // Thread folders sit above the projects in the same window (rubatoThreadFolders.tsx).
   const threadFolders = useRubatoThreadFolders();
   const folderActions = useRubatoFolderActions(threadFolders);

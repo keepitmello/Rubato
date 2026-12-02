@@ -155,7 +155,18 @@ export const settingsLayoutEdits = {
     ['import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";\n',
       'import { rubatoProjectListSearch } from "./RubatoProjectListSettings";\n'
         + 'import { RubatoOnboardingDot } from "./RubatoOnboardingPage";\n'
+        + 'import { useRubatoOnboardingDismissed } from "../../state/rubatoOnboarding";\n'
         + 'import { rubatoOpensProjectList } from "./rubatoSettingsSurface";\n'],
+    ['  const handleSectionClick = (to: SettingsPath) => {\n',
+      '  const onboardingDismissed = useRubatoOnboardingDismissed();\n'
+        + '  const visibleNavGroups = onboardingDismissed\n'
+        + '    ? SETTINGS_NAV_GROUPS.filter((group) => !group.paths.every((to) => to === "/settings/onboarding"))\n'
+        + '    : SETTINGS_NAV_GROUPS;\n'
+        + '  const handleSectionClick = (to: SettingsPath) => {\n',
+      'replace'],
+    ['                  {SETTINGS_NAV_GROUPS.map((group, index) => (\n',
+      '                  {visibleNavGroups.map((group, index) => (\n',
+      'replace'],
     ['  "/settings/general": Settings2Icon,\n',
       '  "/settings/onboarding": SparklesIcon,\n  "/settings/models": SlidersHorizontalIcon,\n  "/settings/notifications": BellIcon,\n  "/settings/general": Settings2Icon,\n',
       'replace'],

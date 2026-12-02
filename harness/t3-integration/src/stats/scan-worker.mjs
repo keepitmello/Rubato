@@ -11,6 +11,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { parentPort, workerData } from 'node:worker_threads';
 import { SUMMARY_VERSION, createSessionSummarizer, summarizeSpeedSamples } from './scan.mjs';
+import { scanAntigravitySessions } from './scan-sqlite.mjs';
 import * as speedIndex from '../../../rubato-pi/src/speed-index.mjs';
 
 const CACHE_VERSION = `${SUMMARY_VERSION}.${speedIndex.SPEED_INDEX_METRIC_VERSION}`;
@@ -60,7 +61,7 @@ async function refresh(dir, held, onFile, read) {
 }
 
 async function main() {
-  const { agentDir, cacheFile } = workerData;
+  const { agentDir, cacheFile, t3DbPath } = workerData;
   const sessionsDir = path.join(agentDir, 'sessions');
   const samplesDir = path.join(agentDir, 'speed-index', 'samples');
   const cache = await loadCache(cacheFile);
@@ -80,6 +81,7 @@ async function main() {
   await rename(tmp, cacheFile);
   const sessions = {};
   for (const [name, entry] of Object.entries(cache.sessions)) if (entry.value) sessions[name] = entry.value;
+  for (const [name, value] of Object.entries(scanAntigravitySessions(t3DbPath))) sessions[name] = value;
   const speed = [];
   for (const entry of Object.values(cache.speed)) for (const row of entry.value ?? []) speed.push(row);
   parentPort.postMessage({ type: 'done', sessions, speed });

@@ -3,7 +3,9 @@
 import { useNavigate } from "@tanstack/react-router";
 
 import { isSecretsFeatureEnabled } from "../../env";
+import { setRubatoOnboardingDismissed, useRubatoOnboardingDismissed } from "../../state/rubatoOnboarding";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
 import { AppearanceSettingsPanel } from "./AppearanceSettingsPanel";
 import { ArchivedThreadsPanel } from "./ArchivedThreadsPanel";
 import { ConnectionsSettings } from "./ConnectionsSettings";
@@ -151,10 +153,23 @@ export function RubatoAdvancedSettingsPage() {
 /** Dev & System › About */
 export function RubatoAboutPage() {
   const navigate = useNavigate();
+  const onboardingDismissed = useRubatoOnboardingDismissed();
   return (
     <SettingsPageContainer>
       <SettingsSection id="rubato-about" title="About">
         <RubatoAboutSection />
+        <SettingsRow
+          id="rubato-onboarding-visibility"
+          title="Show Getting started in settings"
+          description="Show the onboarding checklist tab in the settings sidebar."
+          control={
+            <Switch
+              checked={!onboardingDismissed}
+              onCheckedChange={(checked) => setRubatoOnboardingDismissed(!checked)}
+              aria-label="Show Getting started in settings"
+            />
+          }
+        />
       </SettingsSection>
       <SettingsSection id="rubato-stats-link" title="Usage stats">
         <SettingsRow
