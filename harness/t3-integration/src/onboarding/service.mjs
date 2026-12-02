@@ -73,6 +73,34 @@ function readRuntimeLock(harnessDir) {
   return values;
 }
 
+function expandHome(value, home) {
+  if (value === '~') return home;
+  if (value.startsWith('~/') || value.startsWith('~\\')) {
+    return path.join(home, value.slice(2));
+  }
+  return value;
+}
+
+/** Matches msearch_config.py STATE_DIR resolution: MSEARCH_STATE_DIR > ROO_MEMORY_STATE_DIR > <root>/../msearch-state. */
+export function resolveMsearchStateDir({ env = process.env } = {}) {
+  const home = env.HOME ?? env.USERPROFILE ?? homedir();
+  const explicit = env.MSEARCH_STATE_DIR?.trim() || env.ROO_MEMORY_STATE_DIR?.trim();
+  if (explicit) return expandHome(explicit, home);
+  const rootRaw = env.MSEARCH_ROOT?.trim() || env.ROO_MEMORY_ROOT?.trim();
+  const memoryRoot = rootRaw ? expandHome(rootRaw, home) : path.join(home, '.rubato', 'memory', 'agents');
+  return path.join(path.dirname(memoryRoot), 'msearch-state');
+}
+
+function envFileHasOpenAiKey(filePath) {
+  if (!existsSync(filePath)) return false;
+  try {
+    const content = readFileSync(filePath, 'utf8');
+    return /^\s*(?:export\s+)?OPENAI_API_KEY\s*=\s*["']?[^\s"'#]+/m.test(content);
+  } catch {
+    return false;
+  }
+}
+
 function probeComputerUse({ platform = process.platform, env = process.env } = {}) {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
   const cuaBin = resolveCuaDriverBin({ platform, env });
@@ -179,13 +207,11 @@ function probeMemorySearch({ platform = process.platform, env = process.env, har
   }
 
   // 4. OpenAI API key for embeddings
-  const envFile = path.join(home, '.rubato', 'msearch', '.env');
+  const stateEnvFile = path.join(resolveMsearchStateDir({ env }), '.env');
+  const legacyEnvFile = path.join(home, '.rubato', 'msearch', '.env');
   let apiKey = Boolean(env.OPENAI_API_KEY && env.OPENAI_API_KEY.trim());
-  if (!apiKey && existsSync(envFile)) {
-    try {
-      const content = readFileSync(envFile, 'utf8');
-      apiKey = /^OPENAI_API_KEY=.+/m.test(content);
-    } catch { /* ignore */ }
+  if (!apiKey) {
+    apiKey = envFileHasOpenAiKey(stateEnvFile) || envFileHasOpenAiKey(legacyEnvFile);
   }
 
   const dockerAvailable = platform === 'win32' ? hasExecutable('docker', { platform, env }) : true;
@@ -207,14 +233,15 @@ function saveMemoryApiKey(apiKey, { env = process.env } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) {
     throw new OnboardingError('invalid-key', 'OpenAI API key is required.');
   }
-  const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  const dir = path.join(home, '.rubato', 'msearch');
+  const dir = resolveMsearchStateDir({ env });
   const envFile = path.join(dir, '.env');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   let lines = [];
   if (existsSync(envFile)) {
     try {
-      lines = readFileSync(envFile, 'utf8').split(/\r?\n/).filter((line) => !line.startsWith('OPENAI_API_KEY='));
+      lines = readFileSync(envFile, 'utf8')
+        .split(/\r?\n/)
+        .filter((line) => !/^\s*(?:export\s+)?OPENAI_API_KEY\s*=/.test(line));
     } catch { lines = []; }
   }
   lines.push(`OPENAI_API_KEY=${apiKey.trim()}`);
