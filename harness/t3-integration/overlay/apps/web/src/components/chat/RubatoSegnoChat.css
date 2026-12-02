@@ -596,14 +596,6 @@
 [data-rubato-segno-tool] > button:hover {
   background: color-mix(in oklab, var(--muted) 52%, transparent);
 }
-[data-rubato-segno-tool][data-state="running"] > button {
-  background: linear-gradient(
-    90deg,
-    color-mix(in oklab, var(--primary) 10%, transparent) 0%,
-    color-mix(in oklab, var(--primary) 2%, transparent) 60%,
-    transparent 100%
-  );
-}
 [data-rubato-segno-tool-icon] {
   flex: none;
   display: inline-flex;
