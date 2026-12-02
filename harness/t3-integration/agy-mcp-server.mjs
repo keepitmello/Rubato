@@ -764,7 +764,10 @@ if (isMain) {
         : overrides.elicit }));
     overrides.onInitialize = () => { native().catch(() => {}); };
     overrides.onToolsListed = notifyReady;
-    overrides.sessionTools = { list: () => listToolsWithCache(async () => (await native()).list()),
+    // Team member sessions expose team_send/team_task_* instead of lead tools, so bypass the lead tool cache.
+    overrides.sessionTools = { list: () => process.env.RUBATO_TASK_MEMBER
+        ? native().then((tools) => tools.list())
+        : listToolsWithCache(async () => (await native()).list()),
       call: async (name, args, options) => (await native()).call(name, args, options) };
     // Pre-warm the Rubato runtime on the next tick so startup overlaps with AGY's handshake
     // without blocking stdin parsing of `initialize`.

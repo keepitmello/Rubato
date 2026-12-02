@@ -44,6 +44,8 @@ writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({
   SECRET: process.env.ANTHROPIC_API_KEY ?? null,
   MCP_READY_URL: process.env.RUBATO_AGY_MCP_READY_URL ?? null,
   FILE_TOKEN_STORAGE: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? null,
+  TASK_MEMBER: process.env.RUBATO_TASK_MEMBER ?? null,
+  PI_ROLE: process.env.RUBATO_PI_ROLE ?? null,
 }));
 
 if (${JSON.stringify(options.mcpReadyDelayMs ?? null)} !== null && process.env.RUBATO_AGY_MCP_READY_URL) {
@@ -355,18 +357,13 @@ describe("createAgyManagedRunner", () => {
     await handle.dispose()
   })
 
-  test("enforces single-active-agy concurrency limit and rejects team members", async () => {
+  test("enforces configured concurrency limit and releases slots after abort", async () => {
     const fake = makeFakeAgy({ delayPromptMs: 120 })
     const runner = createAgyManagedRunner({
       env: { HOME: fake.home, PATH: process.env.PATH },
       findBinary: () => fake.binPath,
       maxConcurrent: 1,
     })
-
-    // Team member spawn is rejected immediately.
-    await expect(
-      runner.start(makeSpec(fake.cwd, { memberEnv: { RUBATO_TASK_MEMBER: "team::reviewer" } })),
-    ).rejects.toThrow(/not team members/i)
 
     const first = await runner.start(makeSpec(fake.cwd, { taskId: "task-1" }))
     await expect(runner.start(makeSpec(fake.cwd, { taskId: "task-2" }))).rejects.toThrow(/Only 1 agy agent/i)
@@ -379,6 +376,64 @@ describe("createAgyManagedRunner", () => {
     const outcome = await next.waitForOutcome()
     expect(outcome.status).toBe("completed")
     await next.dispose()
+  })
+
+  test("passes team memberEnv to agy process and rubato-tools MCP server", async () => {
+    const fake = makeFakeAgy({ mcpReadyDelayMs: 20 })
+    mkdirSync(path.join(fake.home, ".gemini", "config"), { recursive: true })
+    writeFileSync(
+      path.join(fake.home, ".gemini", "config", "mcp_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          "rubato-tools": {
+            command: process.execPath,
+            args: ["mcp.mjs"],
+            env: { ELECTRON_RUN_AS_NODE: "1" },
+            disabled: false,
+          },
+        },
+      }),
+    )
+
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+      maxConcurrent: 2,
+      mcpSettleMs: 10,
+      mcpReadyTimeoutMs: 2000,
+    })
+
+    const handle = await runner.start(
+      makeSpec(fake.cwd, {
+        taskId: "team-member-1",
+        memberEnv: {
+          RUBATO_TASK_MEMBER: "team-1::verifier",
+          RUBATO_PI_ROLE: "verifier",
+        },
+      }),
+    )
+    const outcome = await handle.waitForOutcome()
+    expect(outcome.status).toBe("completed")
+
+    const envCaptured = fake.readEnv()
+    expect(envCaptured.TASK_MEMBER).toBe("team-1::verifier")
+    expect(envCaptured.PI_ROLE).toBe("verifier")
+
+    const log = fake.readLogs()
+    const sessionNew = log.find((entry) => entry.method === "session/new")
+    expect(sessionNew.params.mcpServers).toEqual([
+      {
+        name: "rubato-tools",
+        command: process.execPath,
+        args: ["mcp.mjs"],
+        env: [
+          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+          { name: "RUBATO_TASK_MEMBER", value: "team-1::verifier" },
+          { name: "RUBATO_PI_ROLE", value: "verifier" },
+        ],
+      },
+    ])
+    await handle.dispose()
   })
 
   test("wrapRunnerWithAgy routes only agy/* models to the agy runner", async () => {
