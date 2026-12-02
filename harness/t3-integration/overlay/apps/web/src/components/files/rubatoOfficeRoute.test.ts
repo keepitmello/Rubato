@@ -74,7 +74,8 @@ describe("which office viewer opens a file", () => {
   it("prepares a macro-enabled workbook the way upstream prepares an xlsx", async () => {
     const prepared = await prepareOffice(await macroWorkbook(), "xlsx");
     expect(prepared.truncated).toBe(false);
-    expect(prepared.view?.hiddenGridlines).toEqual([]);
+    expect(prepared.view?.themeFonts).toEqual({ major: "Calibri Light", minor: "Calibri" });
+    expect(prepared.view?.digitWidth).toBeGreaterThan(0);
     const archive = await JSZip.loadAsync(prepared.bytes);
     expect(await archive.file("xl/worksheets/sheet1.xml")?.async("string")).toContain("품목");
   });

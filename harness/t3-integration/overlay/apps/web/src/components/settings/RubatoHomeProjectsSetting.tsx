@@ -3,9 +3,10 @@
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 
 export function RubatoHomeProjectsSettingsRow() {
+  const searchableSetting = useSearchableSetting();
   const enabled = useClientSettings((settings) => settings.rubatoHomeProjects);
   return (
     <SettingsRow

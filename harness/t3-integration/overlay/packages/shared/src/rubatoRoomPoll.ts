@@ -10,6 +10,7 @@ export function startRoomPoll(delay: number, ask: (signal: AbortSignal) => Promi
     } catch {
       // The Mac may be offline. Keep the last answer and retry only while still on screen.
     }
+    // @effect-diagnostics-next-line globalTimers:off -- browser/mobile UI polling loop outside Effect runtime.
     if (!controller.signal.aborted && again !== false) timer = setTimeout(tick, typeof again === "number" ? again : delay);
   }
   void tick();

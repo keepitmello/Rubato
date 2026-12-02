@@ -88,14 +88,14 @@ export const cacheEdits = {
         '  return (',
         '    <SettingsRow',
         '      {...searchableSetting("legacy-context-window-indicator")}',
-        '      description={gt("Shows context window usage as a circular indicator in the composer.")}',
+        '      description={gt`Shows context window usage as a circular indicator in the composer.`}',
         '      control={',
         '        <Switch',
         '          checked={settings.contextWindowMeterEnabled}',
         '          onCheckedChange={(checked) =>',
         '            updateSettings({ contextWindowMeterEnabled: Boolean(checked) })',
         '          }',
-        '          aria-label={gt("Context window indicator (legacy)")}',
+        '          aria-label={gt`Context window indicator (legacy)`}',
         '        />',
         '      }',
         '    />',
@@ -132,14 +132,14 @@ export const cacheEdits = {
   // Restore defaults turns the ring off again, as on v0.1.0.
   'apps/web/src/components/settings/SettingsPanels.tsx': [
     ['    ...(settings.enableAgentBrowserAccess !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess\n',
-      '    ...(settings.contextWindowMeterEnabled !== DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled\n      ? [gt("Context window indicator")]\n      : []),\n'],
+      '    ...(settings.contextWindowMeterEnabled !== DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled\n      ? [gt`Context window indicator`]\n      : []),\n'],
     ['      autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,\n',
       '      contextWindowMeterEnabled: DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled,\n'],
   ],
   'apps/web/src/components/ChatView.tsx': [
     ['import {\n  BranchRestoreConfirmHost,\n',
       'import { RubatoColdCacheConfirmHost } from "./chat/RubatoColdCacheConfirm";\n'],
-    ['  const compactDisabled = compactThreadUnavailable;\n',
+    ['  const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;\n',
       [
         '  const rubatoCompactDisabledReason = compactThreadUnavailable',
         '    ? !canOperateThread',
@@ -178,9 +178,12 @@ export const cacheEdits = {
       '  readonly rubatoCache?: RubatoCacheSnapshot | null;\n  readonly rubatoContextWindow?: ContextWindowSnapshot | null;\n'],
     ['    resumeCompactionTokens,\n    usageLimitsKey,\n',
       '    rubatoCache,\n    rubatoContextWindow,\n'],
-    ['    if (composerRef.current?.validateProviderInput(outgoingMessageText) === false) {\n      return;\n    }\n',
+    ['    if (\n      isCurrentRouteThread() &&\n      composerRef.current?.validateProviderInput(outgoingMessageText) === false\n    ) {\n      return;\n    }\n',
       [
-        '    if (composerRef.current?.validateProviderInput(outgoingMessageText) === false) {',
+        '    if (',
+        '      isCurrentRouteThread() &&',
+        '      composerRef.current?.validateProviderInput(outgoingMessageText) === false',
+        '    ) {',
         '      return;',
         '    }',
         '    if (',
@@ -207,8 +210,8 @@ export const cacheEdits = {
   // own, or that it has expired (RubatoCacheHoverRow).
   'apps/web/src/components/sidebar/SidebarThreadRow.tsx': [
     [
-      'import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";\n',
-      'import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";\nimport { RubatoCacheHoverRow } from "./RubatoCacheCapsule";\n',
+      'import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";\n',
+      'import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";\nimport { RubatoCacheHoverRow } from "./RubatoCacheCapsule";\n',
       'replace',
     ],
     [

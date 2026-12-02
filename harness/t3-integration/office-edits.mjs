@@ -95,8 +95,8 @@ export const officeEdits = {
   ],
   'pnpm-lock.yaml': [
     // importers: apps/web
-    ["(react@19.3.0)(shiki@4.2.0)\n      '@t3tools/client-runtime':\n",
-      "(react@19.3.0)(shiki@4.2.0)\n      '@rhwp/core':\n        specifier: 0.8.6\n        version: 0.8.6\n      '@t3tools/client-runtime':\n",
+    ["(@pierre/highlights@0.5.1)(react@19.3.0)\n      '@t3tools/client-runtime':\n",
+      "(@pierre/highlights@0.5.1)(react@19.3.0)\n      '@rhwp/core':\n        specifier: 0.8.6\n        version: 0.8.6\n      '@t3tools/client-runtime':\n",
       'replace'],
     // packages
     ["  '@rolldown/binding-android-arm-eabi@1.2.13':\n    resolution:",

@@ -42,7 +42,8 @@ export const sessionMessageEdits = {
   // The user row moved into its own file, so the session bubble is built beside it.
   'apps/web/src/components/chat/TimelineUserMessageRow.tsx': [
     ['import { MessageCopyButton } from "./MessageCopyButton";\n',
-      'import { RubatoSessionMessageBubble, rubatoSessionMessageOf } from "./RubatoSessionMessage";\n'],
+      'import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";\n'
+      + 'import { RubatoSessionMessageBubble, rubatoSessionMessageOf } from "./RubatoSessionMessage";\n'],
     ['const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(props: {\n',
       [
         '// Rubato: a message another conversation sent into this one (RubatoSessionMessage.tsx).',

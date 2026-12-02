@@ -136,7 +136,7 @@ export const projectOrderEdits = {
         + 'const RUBATO_OTHER_PROJECTS_GROUP = "other-projects";\n',
       'replace'],
     [
-      '      groups: [{ value: NEW_THREAD_IN_GROUP, label: gt("Projects"), items: projectThreadItems }],\n',
+      '      groups: [{ value: NEW_THREAD_IN_GROUP, label: gt`Projects`, items: projectThreadItems }],\n',
       '      groups: rubatoProjectThreadGroups,\n',
       'replace',
     ],
@@ -145,7 +145,7 @@ export const projectOrderEdits = {
         '          ? [',
         '              {',
         '                value: NEW_THREAD_IN_GROUP,',
-        '                label: gt("Projects"),',
+        '                label: gt`Projects`,',
         '                // Every project archived and no "No project" home leaves only adding one.',
         '                items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],',
         '              },',
@@ -159,7 +159,7 @@ export const projectOrderEdits = {
         '            : [',
         '                {',
         '                  value: NEW_THREAD_IN_GROUP,',
-        '                  label: gt("Projects"),',
+        '                  label: gt`Projects`,',
         '                  // Every project archived and no "No project" home leaves only adding one.',
         '                  items: [addProjectAction],',
         '                },',
@@ -265,8 +265,8 @@ export const projectOrderEdits = {
         + 'const EDIT_PROJECTS_VALUE = "rubato-edit-projects";\n', 'replace'],
     ['  const { environments } = useEnvironments();\n',
       '  const rubatoOpenProjectList = useOpenRubatoProjectList();\n'],
-    ['      { value: ADD_PROJECT_VALUE, label: gt("Add project") },\n',
-      '      { value: ADD_PROJECT_VALUE, label: gt("Add project") },\n'
+    ['      { value: ADD_PROJECT_VALUE, label: gt`Add project` },\n',
+      '      { value: ADD_PROJECT_VALUE, label: gt`Add project` },\n'
         + '      { value: EDIT_PROJECTS_VALUE, label: "Edit projects" },\n', 'replace'],
     ['        item.value !== ADD_PROJECT_VALUE &&\n',
       '        item.value !== ADD_PROJECT_VALUE &&\n        item.value !== EDIT_PROJECTS_VALUE &&\n', 'replace'],
@@ -282,7 +282,7 @@ export const projectOrderEdits = {
         + '                  <PencilIcon className="size-4 shrink-0" />\n', 'replace'],
   ],
   'apps/web/src/hooks/useHandleNewThread.ts': [
-    ['import { getClientSettings } from "./useSettings";\n',
+    ['import { getClientSettings, useClientSettings } from "./useSettings";\n',
       'import { useSidebarProjectGroups } from "./useSidebarProjectGroups";\n'
         + 'import { defaultProjectOrderKeys } from "../components/sidebar/rubatoProjectOrder";\n'],
     // T3's project used last still decides first; when none, the shared order replaces T3's
@@ -317,12 +317,20 @@ export const projectOrderEdits = {
   // Before a project is chosen, Settings > Projects is the project list
   // (settings/RubatoProjectListSettings.tsx), with the new-thread screen's project row.
   'apps/web/src/components/settings/ProjectsSettings.tsx': [
-    ['import { T, useGT } from "gt-react";\n', 'import { T } from "gt-react";\n', 'replace'],
+    ['import { ProjectActionsSettings } from "./ProjectActionsSettings";\n',
+      '// Rubato: ProjectActionsSettings stays in ProjectSettingsPanel; unselected view shows RubatoProjectListSettings.\n', 'replace'],
     ['import { SettingsScopeNotice } from "./SettingsScopeNotice";\n',
       'import { RubatoProjectListSettings } from "./RubatoProjectListSettings";\n', 'replace'],
-    ['  const gt = useGT();\n', '  // Rubato: no translated strings left on this page (project-order-edits.mjs).\n', 'replace'],
     [
-      '        <SettingsScopeNotice target="project">\n          {gt("Choose a project to manage its name, icon, checkouts and actions.")}\n        </SettingsScopeNotice>\n',
+      [
+        '        <SettingsPageContainer className="gap-6">',
+        '          <ProjectActionsSettings />',
+        '          <SettingsScopeNotice inline target="project">',
+        '            {gt`Choose a project to manage its name, icon, checkouts and actions.`}',
+        '          </SettingsScopeNotice>',
+        '        </SettingsPageContainer>',
+        '',
+      ].join('\n'),
       '        // Rubato: the project list and its order (project-order-edits.mjs).\n        <RubatoProjectListSettings />\n',
       'replace',
     ],

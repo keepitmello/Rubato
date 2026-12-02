@@ -39,12 +39,12 @@ export const sectionScaleEdits = {
   // The thread list and the search results: each <li> is a row whose content
   // zooms, so dnd-kit's translate on the <li> stays in window pixels.
   'apps/web/src/components/Sidebar.tsx': [
-    ['import { TooltipProvider } from "./ui/tooltip";\n',
+    ['import { attachSidebarTree } from "../lib/sidebarTree";\n',
       'import { readSectionScales } from "./sidebar/rubatoSectionScale.logic";\n'],
     ['                  id="sidebar-thread-search-results"\n',
       '                  data-rubato-section="cards"\n'],
-    ['                    role="presentation"\n                    className={cn(\n                      "relative flex flex-col gap-px",\n',
-      '                    data-rubato-section="cards"\n'],
+    ['                  role="presentation"\n                  className={cn(\n                    "relative flex flex-col gap-px",\n',
+      '                  data-rubato-section="cards"\n'],
     // The pinned label zooms with the cards; the drag stop under it follows.
     ['SIDEBAR_DRAG_LABEL_HEIGHT * scale;',
       'SIDEBAR_DRAG_LABEL_HEIGHT * scale * (readSectionScales(window.localStorage).cards / 100);',

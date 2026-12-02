@@ -29,7 +29,7 @@ const svgFigureBranch = `    if (language === "svg") {
             title={fenceTitle}
             onExpand={(src) =>
               expandMedia({
-                images: [{ src, name: fenceTitle ?? gt("Diagram"), mimeType: "image/svg+xml" }],
+                images: [{ src, name: fenceTitle ?? gt\`Diagram\`, mimeType: "image/svg+xml" }],
                 index: 0,
               })
             }
@@ -76,9 +76,10 @@ export const replyVisualsEdits = {
   'apps/web/src/index.css': [
     ['/* Markdown assumes inline images — GitHub comments lay button images out in a row — and the', replyVisualsCss],
   ],
-  'packages/shared/src/markdownPipeline.ts': [
-    ['    blockquote: [...(defaultSchema.attributes?.blockquote ?? []), "dataAlert"],\n',
-      '    // Rubato: a cell\'s words coloured by tone (reply-visuals-edits.mjs).\n    span: [["dataTone", "good", "warn", "bad"]],\n'],
+  'packages/shared/src/markdownHast.ts': [
+    ['    span: [...(defaultSchema.attributes?.span ?? []), "dataLeadingWhitespace"],\n',
+      '    // Rubato: a cell\'s words coloured by tone (reply-visuals-edits.mjs).\n    span: [\n      ...(defaultSchema.attributes?.span ?? []),\n      "dataLeadingWhitespace",\n      ["dataTone", "good", "warn", "bad"],\n    ],\n',
+      'replace'],
   ],
   'apps/mobile/src/lib/markdownDocument.ts': [
     ['import { isWindowsAbsolutePath } from "@t3tools/shared/path";\n',

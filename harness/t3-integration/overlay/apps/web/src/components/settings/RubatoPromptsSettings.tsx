@@ -171,11 +171,6 @@ export function RubatoPromptsSettingsPanel() {
       <SettingsSection
         id="rubato-user-agents"
         title={ko ? "사용자 지침 (AGENTS.md)" : "User instructions (AGENTS.md)"}
-        description={
-          ko
-            ? "새 세션의 시스템 프롬프트 끝에 자동으로 추가되는 개인 지침입니다. 진행 중인 대화는 캐시 유지를 위해 변경하지 않습니다."
-            : "Personal instructions appended to the end of the system prompt in new sessions. Active sessions keep their cached prompt."
-        }
       >
         <SettingsRow
           id="rubato-user-agents-editor"
@@ -257,11 +252,6 @@ export function RubatoPromptsSettingsPanel() {
       <SettingsSection
         id="rubato-lead-system-prompt"
         title={ko ? "리드 시스템 프롬프트" : "Lead system prompt"}
-        description={
-          ko
-            ? "현재 설정된 리드 시스템 프롬프트를 확인하고 직접 수정하거나 기본값으로 되돌릴 수 있습니다. 변경 내용은 새 세션부터 적용됩니다."
-            : "Inspect and customize Rubato lead's system prompt, or return to the built-in default. Changes apply to new sessions."
-        }
       >
         <SettingsRow
           id="rubato-lead-system-prompt-editor"

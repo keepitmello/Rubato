@@ -68,11 +68,11 @@ const ROW_OLD = [
   '                    updateSettings({ chatWidth: value });',
   '                }}',
   '              >',
-  '                <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt("Chat width")}>',
+  '                <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Chat width`}>',
   '                  <SelectValue>{m(CHAT_WIDTH_LABELS[settings.chatWidth])}</SelectValue>',
   '                </SelectTrigger>',
   '                <SelectPopup align="end" alignItemWithTrigger={false}>',
-  '                  <SelectItem value="comfortable">{gt("Comfortable (default)")}</SelectItem>',
+  '                  <SelectItem value="comfortable">{gt`Comfortable (default)`}</SelectItem>',
   '                  <SelectItem value="wide">{m(CHAT_WIDTH_LABELS.wide)}</SelectItem>',
   '                  <SelectItem value="full">{m(CHAT_WIDTH_LABELS.full)}</SelectItem>',
   '                </SelectPopup>',
@@ -92,7 +92,7 @@ const ROW_NEW = [
   '                {settings.chatWidthPercent}%',
   '              </output>',
   '              <input',
-  '                aria-label={gt("Chat width")}',
+  '                aria-label={gt`Chat width`}',
   '                className="settings-slider min-w-0 flex-1"',
   '                id="chat-width"',
   '                max={MAX_CHAT_WIDTH_PERCENT}',
@@ -205,8 +205,8 @@ export const chatWidthEdits = {
   // entry where the list is, and the default reset where the settings are reset.
   'apps/web/src/components/settings/SettingsPanels.tsx': [
     [
-      '    ...(settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? [gt("Chat width")] : []),\n',
-      '    ...(settings.chatWidthPercent !== DEFAULT_UNIFIED_SETTINGS.chatWidthPercent\n      ? [gt("Chat width")]\n      : []),\n',
+      '    ...(settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? [gt`Chat width`] : []),\n',
+      '    ...(settings.chatWidthPercent !== DEFAULT_UNIFIED_SETTINGS.chatWidthPercent\n      ? [gt`Chat width`]\n      : []),\n',
       'replace',
     ],
     [
@@ -218,8 +218,8 @@ export const chatWidthEdits = {
   // v0.1.11 holds the Appearance page, including the chat width row, in its own panel.
   'apps/web/src/components/settings/AppearanceSettingsPanel.tsx': [
     [
-      '  DEFAULT_UNIFIED_SETTINGS,\n  type ChatWidth,\n  type EffortDisplay,\n',
-      '  DEFAULT_UNIFIED_SETTINGS,\n  type EffortDisplay,\n',
+      '  DEFAULT_UNIFIED_SETTINGS,\n  type ChatWidth,\n  type HtmlPreviewWidth,\n  type EffortDisplay,\n',
+      '  DEFAULT_UNIFIED_SETTINGS,\n  type HtmlPreviewWidth,\n  type EffortDisplay,\n',
       'replace',
     ],
     [
@@ -233,8 +233,8 @@ export const chatWidthEdits = {
       'replace',
     ],
     [
-      'const CHAT_WIDTH_LABELS: Record<ChatWidth, string> = {\n  comfortable: msg("Comfortable"),\n  wide: msg("Wide"),\n  full: msg("Full", { $context: "chat width" }),\n};\n\nconst EFFORT_DISPLAY_LABELS',
-      '// Chat width is a percentage slider (chat-width-edits.mjs), so it has no labels.\n\nconst EFFORT_DISPLAY_LABELS',
+      'const CHAT_WIDTH_LABELS: Record<ChatWidth, string | Msg> = {\n  comfortable: msg("Comfortable"),\n  wide: msg("Wide"),\n  full: msg({ context: "chat width" })`Full`,\n};\n\nconst HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, string | Msg> = {\n  chat: msg({ context: "HTML preview width" })`Match chat`,\n  wide: CHAT_WIDTH_LABELS.wide,\n  full: CHAT_WIDTH_LABELS.full,\n};',
+      '// Chat width is a percentage slider (chat-width-edits.mjs), so it has no labels.\n\nconst HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, string | Msg> = {\n  chat: msg({ context: "HTML preview width" })`Match chat`,\n  wide: msg("Wide"),\n  full: msg({ context: "chat width" })`Full`,\n};',
       'replace',
     ],
     [
@@ -251,14 +251,14 @@ export const chatWidthEdits = {
       ].join('\n'),
     ],
     [
-      '            settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? (\n              <SettingResetButton\n                ariaLabel={gt("Reset chat width to default")}\n                onClick={() => updateSettings({ chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth })}\n              />',
-      '            settings.chatWidthPercent !== DEFAULT_UNIFIED_SETTINGS.chatWidthPercent ? (\n              <SettingResetButton\n                ariaLabel={gt("Reset chat width to default")}\n                onClick={() =>\n                  updateSettings({ chatWidthPercent: DEFAULT_UNIFIED_SETTINGS.chatWidthPercent })\n                }\n              />',
+      '            settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? (\n              <SettingResetButton\n                ariaLabel={gt`Reset chat width to default`}\n                onClick={() => updateSettings({ chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth })}\n              />',
+      '            settings.chatWidthPercent !== DEFAULT_UNIFIED_SETTINGS.chatWidthPercent ? (\n              <SettingResetButton\n                ariaLabel={gt`Reset chat width to default`}\n                onClick={() =>\n                  updateSettings({ chatWidthPercent: DEFAULT_UNIFIED_SETTINGS.chatWidthPercent })\n                }\n              />',
       'replace',
     ],
     [ROW_OLD, ROW_NEW, 'replace'],
     [
-      '          description={gt("Set how wide messages and the composer can grow on large screens.")}\n',
-      '          description={gt("Set how wide messages and the composer grow. The width scales with the window; smaller windows get a larger share.")}\n',
+      '          description={gt`Set how wide messages and the composer can grow on large screens.`}\n',
+      '          description={gt`Set how wide messages and the composer grow. The width scales with the window; smaller windows get a larger share.`}\n',
       'replace',
     ],
   ],

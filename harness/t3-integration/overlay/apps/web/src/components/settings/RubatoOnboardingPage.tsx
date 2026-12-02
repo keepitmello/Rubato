@@ -94,7 +94,7 @@ function StepCard({
   readonly title: string;
   readonly summary: string;
   readonly done: boolean;
-  readonly error?: string;
+  readonly error?: string | undefined;
   readonly action?: ReactNode;
   readonly children?: ReactNode;
 }) {
@@ -170,7 +170,7 @@ export function RubatoOnboardingPage() {
   const dismissed = useRubatoOnboardingDismissed();
   const [busy, setBusy] = useState<string | null>(null);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
-  const [stepErrors, setStepErrors] = useState<Partial<Record<StepKey, string>>>({});
+  const [stepErrors, setStepErrors] = useState<Partial<Record<StepKey, string | undefined>>>({});
   const [helperSelection, setHelperSelection] = useState<ModelSelection | null>(null);
   const scopedSettings = useScopedSettings();
   const updateScopedSettings = useUpdateScopedSettings();

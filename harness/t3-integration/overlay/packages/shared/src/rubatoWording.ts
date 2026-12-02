@@ -323,8 +323,9 @@ function prTermEntry(value: unknown): unknown {
 // "Rubato" (루바토) both end in an open syllable, so every attached particle stays natural.
 
 /** Replaces upstream product mentions ("T3 Code") with "Rubato" in user-facing text. */
-export function brandRubatoText(text: string): string {
-  return text.includes("T3 Code") ? text.replaceAll("T3 Code", "Rubato") : text;
+export function brandRubatoText<T>(text: T): T {
+  if (typeof text !== "string") return text;
+  return (text.includes("T3 Code") ? text.replaceAll("T3 Code", "Rubato") : text) as T;
 }
 
 function brandCatalogValue(value: unknown): unknown {

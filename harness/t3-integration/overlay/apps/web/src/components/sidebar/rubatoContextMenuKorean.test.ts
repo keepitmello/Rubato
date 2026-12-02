@@ -71,6 +71,7 @@ describe("Rubato's labels in a thread's right-click menu, Korean interface", () 
       canSnoozeNow: true,
       isRegeneratingTitle: false,
       isRunning: false,
+      hasCompletedRun: true,
       supports: { settlement: true, autoSettleOptOut: true, snooze: true, pinning: true, titleRegeneration: true, fork: true },
       snoozePresets: [],
     });
