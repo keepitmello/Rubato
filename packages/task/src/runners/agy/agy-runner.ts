@@ -623,7 +623,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
 export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedRunner {
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
-  const maxConcurrent = Math.max(1, options.maxConcurrent ?? 1)
+  const maxConcurrent = options.maxConcurrent === undefined ? Number.POSITIVE_INFINITY : Math.max(1, options.maxConcurrent)
   const clientInfo = options.clientInfo ?? DEFAULT_CLIENT_INFO
   const findBinary = options.findBinary ?? findLocalAgySync
   let activeCount = 0
