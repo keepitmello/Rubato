@@ -12,6 +12,8 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { AGY_NATIVE_DIR_ENV, agyLogDirectory, createAgyNative } from './agy-native.mjs';
 import { validExternalOrigin } from '../pi-server/src/external-follow.mjs';
+import { createSpeedIndexStore } from '../rubato-pi/src/speed-index-store.mjs';
+import { createAgySpeedTracker, defaultAgySpeedStateDir } from './src/agy-speed.mjs';
 
 const SESSION_OPEN_METHODS = new Set(['session/new', 'session/load', 'session/resume', 'session/fork']);
 const RUBATO_LEAD_AGENT = 'rubato-lead';
@@ -162,6 +164,12 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     if (nativeDir) native = createAgyNative({ dir: nativeDir, logDir: agyLogDirectory(args, env.HOME || homedir()),
       pid: child.pid, prefix, toAgent: (value) => write(child.stdin, value), toClient: (value) => write(output, value),
       ...nativeOptions });
+    const speed = env.RUBATO_SPEED_INDEX !== '0' && !process.env.NODE_TEST_CONTEXT
+      ? createAgySpeedTracker({
+          store: createSpeedIndexStore({ autostartProbes: false, probesEnabled: false }),
+          stateDir: defaultAgySpeedStateDir(env, env.HOME || homedir()),
+        })
+      : null;
     const clientLines = createInterface({ input });
     const agentLines = createInterface({ input: child.stdout });
     const cancel = (turnId) => {
@@ -200,6 +208,7 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
         if (next === null) return;
         if (next !== wire) { wire = next; line = JSON.stringify(next); }
       }
+      speed?.fromClient(wire);
       if (wire.method === 'session/prompt' && typeof wire.params?.sessionId === 'string') {
         if (waitMcp) {
           if (!mcpReady) {
@@ -237,7 +246,8 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     const deliver = async (line) => {
       // Fast-path streaming notifications (e.g. session/update) when native rewind/fork is not active
       // and no turn response can match, avoiding per-chunk JSON.parse overhead.
-      if (!native && (turnIds.size === 0 || line.includes('"method":"session/update"'))) {
+      const isTextChunk = line.includes('"agent_message_chunk"') || line.includes('"agent_thought_chunk"');
+      if (!native && (isTextChunk || (!speed && (turnIds.size === 0 || line.includes('"method":"session/update"'))))) {
         output.write(`${line}\n`);
         return;
       }
@@ -251,6 +261,7 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
         if (next !== wire) { wire = next; line = JSON.stringify(next); }
       }
       if (wire) {
+        speed?.fromAgent(wire);
         if (!wire.method && turnIds.has(wire.id)) cancel(wire.id);
       }
       output.write(`${line}\n`);

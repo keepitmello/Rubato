@@ -9,6 +9,7 @@
 // on the team. Rather than restate them, a headless projection is fed
 // the same engine records and its task events are folded into rows.
 import { EventProjection, cacheFrom } from './events.mjs';
+import { defaultAgySpeedStateDir, readAgyThreadSpeed } from './agy-speed.mjs';
 
 // T3's `waiting` is work that needs the person, so the panel draws it as working; a member
 // resting until its mail is `idle`.
@@ -140,12 +141,17 @@ export const cacheMoved = (event) => event?.type === 'agent_settled'
 export { cacheFrom };
 
 /** GET /rubato/session-state?threadId=… (RubatoServiceRoute.ts hands authenticated requests here). */
-export function createSessionStateService({ bridge }) {
+export function createSessionStateService({ bridge, agySpeedDir = defaultAgySpeedStateDir() }) {
   return {
     read(threadId) {
       const live = bridge();
-      if (!live) return null;
-      return live.sessionState(threadId);
+      const state = live ? live.sessionState(threadId) : null;
+      if (state && state.speedIndex !== null) return state;
+      const agySpeed = readAgyThreadSpeed(agySpeedDir, threadId);
+      if (agySpeed === null) return state;
+      return state
+        ? { ...state, speedIndex: agySpeed }
+        : { speedIndex: agySpeed, agents: [], teams: [], cache: null };
     },
   };
 }
