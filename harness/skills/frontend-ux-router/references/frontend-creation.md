@@ -48,7 +48,7 @@ A useful contrast: `PROCESSING` can become “답을 준비하고 있어요.” 
 
 Use relevant examples to understand what becomes easier to read, compare or feel. Bring over a relationship only where it still fits: a before/after layout needs an actual change, while a process diagram must preserve the real order. Shape, color and proportion can be adapted, not independently collected as a bag of impressive effects.
 
-For an overall experience make its necessary parts work together. For a known variable keep other conditions stable. A preserved baseline is not a freeze on every alternative value. A fixed candidate count, generated-image gate or vote to combine favorite parts is not required. Bring credible alternatives when direction is open, and a reasoned finished recommendation when production is delegated.
+For an overall experience make its necessary parts work together. For a known variable keep other conditions stable. A preserved baseline is not a freeze on every alternative value. A fixed candidate count, generated-image gate or vote to combine favorite parts is not required. Bring credible alternatives when direction is open, and a reasoned finished recommendation when production is delegated. When the look or layout is still open, show a visual draft before editing code and keep going unless the user redirects; the draft is a preview, not an approval gate.
 
 Use the medium that exposes the relevant uncertainty. A small screenshot may become readable by cropping, increasing its role or changing composition; request recapture only when existing material cannot answer the question. A reconstructed mockup is labeled as such. Motion or interaction claims need the corresponding behavior, not a promise that it will feel right later.
 
@@ -70,7 +70,7 @@ Obtain evidence for the changed property and its coupled behavior. For an intera
 
 Check the relevant viewports, keyboard/focus, text readability, browser errors, clipping, contrast and source-backed constraints where affected; explicit required checks still run. Reuse earlier passing observations only while the target and dependencies remain valid. A local text edit need not restart unrelated end-to-end flows, but it can still affect wrapping, accessible naming or meaning.
 
-Keep enough inputs, observations and artifact references to reproduce decisive checks in the existing evidence location. Fix inspectable in-scope omissions before passing the design problem back to the user. An explicit preview checkpoint still ends the assignment even with reported gaps.
+Keep enough inputs, observations and artifact references to reproduce decisive checks in the existing evidence location. Fix inspectable in-scope omissions before passing the design problem back to the user. When the work changes what people see, hand back the rendered result or a before/after image with the report. An explicit preview checkpoint still ends the assignment even with reported gaps.
 
 ## 10. Fresh-eyes review
 

@@ -124,4 +124,4 @@ Keep decisive evidence in the existing result record as relevant to the assignme
 - observed dynamic relationships and synchronization measurements;
 - keyboard, focus, browser errors, overflow, screenshots, and traces.
 
-Use the scoped completion reporting in `frontend-creation.md`; a new report or status ladder is not required.
+Report as `frontend-creation.md` §9 describes; a new report or status ladder is not required.

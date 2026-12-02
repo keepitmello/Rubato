@@ -55,7 +55,7 @@ failure even if it happens to be right.
 ## Grading
 
 - **PASS** requires confident answers to all five questions AND no blocking items in lists 6–8. "I guessed and got lucky" is a FAIL.
-- On **FAIL**, use the concrete answers to identify the likely cause: evidence/orientation, action hierarchy, expected-result feedback or copy. This is a lead to check, not a required path-card rewrite.
+- On **FAIL**, use the concrete answers to identify the likely cause: evidence/orientation, action hierarchy, expected-result feedback or copy. This is a lead to check, not a required rewrite of the whole task framing.
 - The implementer checks the reported cause and repairs the relevant path under `frontend-creation.md`. Do not coach the reviewer into a PASS or add a tooltip to disguise a wrong task structure. Fix a local defect locally.
 - Re-review if required or if it can change the decision after repair. Repeated confusion is evidence to revisit the cause, not proof from a count alone. Return a consequential unresolved user choice with the specific evidence; do not make the user do routine diagnosis.
 
@@ -63,5 +63,5 @@ failure even if it happens to be right.
 
 - Choose a capable reviewer under the active model and budget permissions. Observation quality matters; a model label alone does not certify it.
 - Run the reviewer in a fresh context (new worker/session). Never reuse the implementer's session or a session that saw the brief.
-- When the screen's actor is an expert (diagnostic tools, admin consoles), set the persona line to that expert. The gate tests fit-to-actor, not universal simplicity.
+- When the screen's actor is an expert (diagnostic tools, admin consoles), set the persona line to that expert. The check tests fit-to-actor, not universal simplicity.
 - Attach the findings to existing evidence. A required review must pass or remain pending. Otherwise say which checks were done; absence of this optional check does not force another agent. Its PASS is scoped to comprehension, not overall design quality or user preference.
