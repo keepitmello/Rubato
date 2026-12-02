@@ -1451,3 +1451,79 @@ test('create writes SCHEDULED_AGY_ENTRY for Antigravity Neon models and returns 
     { code: 'invalid' },
   );
 });
+
+test('read and list include in-flight .live.json progress while a session is running and ignore it once idle', async (t) => {
+  const env = await setup(t);
+  const lead = await env.make('Neon lead');
+  const client = await env.client();
+  await client.attach(lead.id);
+  await client.command({ type: 'prompt', message: 'background' });
+  await until(() => env.row(lead.id).status === 'running');
+
+  const resolved = await env.host.resolveSession(lead.id);
+  const beforeRead = await env.api.read({ sessionId: lead.id });
+  const baseCount = beforeRead.session.messageCount;
+  const turnTs = Date.now();
+  const liveSnapshot = {
+    updatedAt: turnTs,
+    entries: [
+      {
+        type: 'message',
+        timestamp: turnTs,
+        message: {
+          role: 'assistant',
+          timestamp: turnTs,
+          content: [
+            { type: 'text', text: 'Checking Flex88 account status now.' },
+            { type: 'toolCall', id: 'agy-call-1', name: 'bash', arguments: { command: 'vo-account stop-deposits Flex88' } },
+          ],
+        },
+      },
+      {
+        type: 'message',
+        timestamp: turnTs + 50,
+        message: {
+          role: 'toolResult',
+          toolCallId: 'agy-call-1',
+          toolName: 'bash',
+          content: [{ type: 'text', text: 'status=withdrawn' }],
+          isError: false,
+          timestamp: turnTs + 50,
+        },
+      },
+    ],
+  };
+  await writeFile(`${resolved.file}.live.json`, JSON.stringify(liveSnapshot), 'utf8');
+
+  const liveRead = await env.api.read({ sessionId: lead.id });
+  assert.equal(liveRead.session.status, 'running');
+  assert.equal(liveRead.session.messageCount, baseCount + 2);
+  const liveAssistant = liveRead.messages.at(-1);
+  assert.equal(liveAssistant.role, 'assistant');
+  assert.equal(liveAssistant.isFinal, false);
+  assert.match(liveAssistant.text, /Checking Flex88 account status now/);
+  assert.deepEqual(liveAssistant.toolCalls, ['bash']);
+
+  const liveWithTools = await env.api.read({ sessionId: lead.id, includeTools: true });
+  const liveTool = liveWithTools.messages.at(-1);
+  assert.equal(liveTool.role, 'tool');
+  assert.equal(liveTool.name, 'bash');
+  assert.match(liveTool.text, /status=withdrawn/);
+
+  const listed = await env.api.list({ query: 'Neon lead' });
+  const listedLead = listed.sessions.find((s) => s.sessionId === lead.id);
+  assert.equal(listedLead.messageCount, baseCount + 2);
+
+  // Stale live files (older than 20 min) are ignored even while running.
+  await writeFile(`${resolved.file}.live.json`, JSON.stringify({ ...liveSnapshot, updatedAt: Date.now() - 25 * 60_000 }), 'utf8');
+  const staleRead = await env.api.read({ sessionId: lead.id });
+  assert.equal(staleRead.session.messageCount, baseCount);
+  assert.ok(!staleRead.messages.some((m) => /Checking Flex88/.test(m.text ?? '')));
+
+  // Restore fresh live file, then stop the turn: idle sessions must not show leftover .live.json.
+  await writeFile(`${resolved.file}.live.json`, JSON.stringify(liveSnapshot), 'utf8');
+  await client.command({ type: 'abort' });
+  await until(() => env.row(lead.id).status === 'idle');
+  const idleRead = await env.api.read({ sessionId: lead.id });
+  assert.ok(!idleRead.messages.some((m) => /Checking Flex88/.test(m.text ?? '')));
+});
