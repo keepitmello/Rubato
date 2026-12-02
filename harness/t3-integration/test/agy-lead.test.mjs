@@ -234,6 +234,34 @@ test('installLeadSkills symlinks Rubato skills and never overwrites user-owned e
   assert.equal(second.unchanged.length, AGY_SKILLS.length - 2);
 });
 
+test('installLeadSkills and the lead prompt also carry the user\'s own ~/.agents/skills', { skip: process.platform === 'win32' }, async (t) => {
+  const home = scratch(t);
+  const userSkills = path.join(home, '.agents', 'skills');
+  const writeSkill = (name, description) => {
+    mkdirSync(path.join(userSkills, name), { recursive: true });
+    writeFileSync(path.join(userSkills, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n`);
+  };
+  writeSkill('interview-me', 'Ask one question at a time.');
+  writeSkill('aside', 'User copy of a skill Rubato ships.');
+  writeSkill('metaFrame', 'User copy under a different letter case.');
+  mkdirSync(path.join(userSkills, 'not-a-skill'), { recursive: true });
+
+  const result = await installLeadSkills(home);
+  const destSkills = path.join(home, '.gemini', 'config', 'skills');
+  assert.ok(result.linked.includes('interview-me'));
+  assert.equal(readlinkSync(path.join(destSkills, 'interview-me')), path.join(userSkills, 'interview-me'));
+  assert.ok(readlinkSync(path.join(destSkills, 'aside')).endsWith(path.join('harness', 'skills', 'aside')));
+  assert.equal(existsSync(path.join(destSkills, 'not-a-skill')), false);
+  assert.equal((await installLeadSkills(home)).unchanged.includes('interview-me'), true);
+
+  assert.equal(await installLeadAgent(home), 'written');
+  const text = readFileSync(agentFile(home), 'utf8');
+  assert.ok(text.includes('- interview-me (`~/.gemini/config/skills/interview-me/SKILL.md`): Ask one question at a time.'));
+  assert.equal(text.includes('User copy of a skill Rubato ships.'), false);
+  assert.equal(text.includes('User copy under a different letter case.'), false);
+  assert.equal(result.kept.includes('metaFrame'), false);
+});
+
 test('installLeadMcp preserves other servers, user disabled state, and invalid JSON files', async (t) => {
   const home = scratch(t);
   const configPath = path.join(home, '.gemini', 'config', 'mcp_config.json');

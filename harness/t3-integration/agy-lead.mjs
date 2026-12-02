@@ -9,7 +9,7 @@
 // 사람 것은 건드리지 않는다. 표식 줄이 없는 에이전트 파일은 사용자가 쓴 것이라 그대로
 // 두고, 같은 id 의 인스턴스가 이미 있으면 그대로 둔다. 인스턴스는 한 번만 넣는다 —
 // 사용자가 지운 것을 업데이트마다 되살리지 않는다.
-import { access, constants, lstat, mkdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
+import { access, constants, lstat, mkdir, readdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentHeader, GENERATED_MARK } from './overlay/apps/server/src/provider/agyPrompt.mjs';
@@ -105,18 +105,45 @@ function parseSkillDescription(content) {
   return '';
 }
 
-export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS) {
-  const entries = [];
-  for (const name of skills) {
-    let content;
+// 사용자가 직접 깐 스킬(~/.agents/skills)도 Pi 리드처럼 agy 리드에 보인다. 같은 이름이면 루바토 것을 둔다.
+function userSkillsDir(home) {
+  return path.join(home, '.agents', 'skills');
+}
+
+/** Names of the user's own skills in `~/.agents/skills`, minus the ones Rubato already links. */
+export async function userSkillNames(home, skills = AGY_SKILLS) {
+  const dir = userSkillsDir(home);
+  let entries;
+  try { entries = await readdir(dir); } catch { return []; }
+  // macOS·Windows 는 대소문자를 안 가려서 metaFrame 과 metaframe 이 한 자리다.
+  const taken = new Set(skills.map((name) => name.toLowerCase()));
+  const names = [];
+  for (const name of entries.sort()) {
+    if (name.startsWith('.') || taken.has(name.toLowerCase())) continue;
     try {
-      content = await readFile(path.join(skillsDir, name, 'SKILL.md'), 'utf8');
-    } catch {
-      continue;
+      await access(path.join(dir, name, 'SKILL.md'), constants.R_OK);
+      names.push(name);
+    } catch { /* 스킬 아님 */ }
+  }
+  return names;
+}
+
+export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, { home } = {}) {
+  const sources = [[skillsDir, skills]];
+  if (home) sources.push([userSkillsDir(home), await userSkillNames(home, skills)]);
+  const entries = [];
+  for (const [dir, names] of sources) {
+    for (const name of names) {
+      let content;
+      try {
+        content = await readFile(path.join(dir, name, 'SKILL.md'), 'utf8');
+      } catch {
+        continue;
+      }
+      const description = parseSkillDescription(content);
+      const skillPath = `~/.gemini/config/skills/${name}/SKILL.md`;
+      entries.push(description ? `- ${name} (\`${skillPath}\`): ${description}` : `- ${name} (\`${skillPath}\`)`);
     }
-    const description = parseSkillDescription(content);
-    const skillPath = `~/.gemini/config/skills/${name}/SKILL.md`;
-    entries.push(description ? `- ${name} (\`${skillPath}\`): ${description}` : `- ${name} (\`${skillPath}\`)`);
   }
   if (entries.length === 0) return '';
   return [
@@ -151,8 +178,9 @@ export async function renderLeadAgent(promptsDir = PROMPTS, {
   skillsDir = SKILLS,
   leadOverride = null,
   userAgents = '',
+  home,
 } = {}) {
-  const skillsSection = await renderLeadSkills(skillsDir);
+  const skillsSection = await renderLeadSkills(skillsDir, AGY_SKILLS, { home });
   const customLead = typeof leadOverride === 'string' ? leadOverride.trim() : '';
   const pieces = customLead
     ? [
@@ -226,6 +254,7 @@ export async function installLeadAgent(home, promptsDir = PROMPTS, {
     skillsDir,
     leadOverride: leadOverride || null,
     userAgents,
+    home,
   });
   if (current === next) return 'unchanged';
   await mkdir(path.dirname(file), { recursive: true });
@@ -239,8 +268,8 @@ function isRubatoSkillLink(target, skillName) {
 }
 
 /**
- * Symlinks Rubato's agy-compatible skills into `~/.gemini/config/skills/<name>`.
- * Leaves user-owned directories and non-Rubato symlinks untouched (`kept`).
+ * Symlinks Rubato's agy-compatible skills, then the user's own `~/.agents/skills`, into
+ * `~/.gemini/config/skills/<name>`. Leaves user-owned directories and other symlinks untouched (`kept`).
  */
 export async function installLeadSkills(
   home,
@@ -251,8 +280,11 @@ export async function installLeadSkills(
   const linkType = platform === 'win32' ? 'junction' : 'dir';
   const results = { linked: [], updated: [], unchanged: [], kept: [], missing: [] };
 
-  for (const name of skills) {
-    const source = path.resolve(skillsDir, name);
+  const sources = [
+    ...skills.map((name) => [name, path.resolve(skillsDir, name)]),
+    ...(await userSkillNames(home, skills)).map((name) => [name, path.join(userSkillsDir(home), name)]),
+  ];
+  for (const [name, source] of sources) {
     try {
       await access(path.join(source, 'SKILL.md'), constants.R_OK);
     } catch {
