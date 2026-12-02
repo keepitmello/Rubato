@@ -5,6 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { createAgySpeedTracker, parseAgyModelEffort, readAgyThreadSpeed } from '../src/agy-speed.mjs';
 import { createSessionStateService } from '../src/session-state.mjs';
+import { summarizeSpeedSamples } from '../src/stats/scan.mjs';
+import * as speedIndex from '../../rubato-pi/src/speed-index.mjs';
 
 test('parseAgyModelEffort splits trailing effort suffix from model id', () => {
   assert.deepEqual(parseAgyModelEffort('gemini-4-neon-high'), { model: 'gemini-4-neon', effort: 'high' });
@@ -37,10 +39,12 @@ test('createAgySpeedTracker skips cold turn 1, excludes tool execution time, and
 
     // Turn 2 with a tool call: 1500ms LLM -> 5000ms tool (excluded) -> 2000ms LLM
     tracker.fromClient({ id: 3, method: 'session/prompt', params: { sessionId: 's1', _meta: { rubato: { backgroundOrigin: { threadId: 't-agy-1' } } } } });
+    tracker.fromAgent({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'a'.repeat(400) } } } });
     clock += 1500;
     tracker.fromAgent({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'tool_call', toolCallId: 'c1' } } });
     clock += 5000;
     tracker.fromAgent({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed' } } });
+    tracker.fromAgent({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'b'.repeat(800) } } } });
     clock += 2000;
     tracker.fromAgent({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'usage_update', used: 45_000, size: 1_048_576 } } });
     const score = tracker.fromAgent({ id: 3, result: { stopReason: 'end_turn' } });
@@ -48,11 +52,28 @@ test('createAgySpeedTracker skips cold turn 1, excludes tool execution time, and
     assert.equal(score, 125);
     assert.equal(recorded.length, 2);
     assert.deepEqual(recorded.map(r => r.clientDurationMs), [1500, 2000]);
+    assert.deepEqual(recorded.map(r => r.outputTokens), [100, 200]);
     assert.equal(recorded[0].provider, 'agy-acp');
     assert.equal(recorded[0].model, 'gemini-4-neon');
     assert.equal(recorded[0].effort, 'high');
     assert.equal(recorded[0].fullInputTokens, 45_000);
+    assert.equal(recorded[0].streamKind, 'main');
     assert.equal(readAgyThreadSpeed(dir, 't-agy-1'), 125);
+
+    // Recorded sample is scoreable and picked up directly by the stats page scanner
+    const fullSample = {
+      schemaVersion: speedIndex.SPEED_INDEX_SCHEMA_VERSION,
+      epoch: speedIndex.SPEED_INDEX_EPOCH,
+      at: '2026-12-02T09:00:00.000Z',
+      networkStatus: 'unknown',
+      networkSource: 'undeclared',
+      ...recorded[0],
+    };
+    assert.equal(speedIndex.isScoreableSample(fullSample), true);
+    const statsRows = summarizeSpeedSamples([JSON.stringify(fullSample)], speedIndex);
+    assert.equal(statsRows.length, 1);
+    assert.equal(statsRows[0][1], 'gemini-4-neon');
+    assert.ok(statsRows[0][2] > 0);
 
     // Session state service surfaces agy-acp speed when bridge has no Pi session for the thread
     const service = createSessionStateService({ bridge: () => ({ sessionState: () => null }), agySpeedDir: dir });

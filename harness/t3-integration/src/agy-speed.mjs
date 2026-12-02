@@ -131,6 +131,7 @@ export function createAgySpeedTracker({ store, stateDir, now = Date.now } = {}) 
           turnIndex: s.turnIndex,
           segmentStart: now(),
           durations: [],
+          segmentChars: 0,
           inFlightTools: new Set(),
           aborted: false,
         };
@@ -172,10 +173,22 @@ export function createAgySpeedTracker({ store, stateDir, now = Date.now } = {}) 
           applyConfigOptions(s, update.configOptions);
         } else if (update.sessionUpdate === 'usage_update' && Number.isFinite(update.used) && update.used > 0) {
           s.latestUsedTokens = Math.trunc(update.used);
+        } else if (
+          (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk')
+          && s.activeTurn && !s.activeTurn.aborted
+          && typeof update.content?.text === 'string'
+        ) {
+          s.activeTurn.segmentChars += update.content.text.length;
         } else if (update.sessionUpdate === 'tool_call' && s.activeTurn && !s.activeTurn.aborted) {
           if (s.activeTurn.segmentStart !== null) {
             const elapsed = now() - s.activeTurn.segmentStart;
-            if (elapsed >= MIN_SEGMENT_MS) s.activeTurn.durations.push(elapsed);
+            if (elapsed >= MIN_SEGMENT_MS) {
+              s.activeTurn.durations.push({
+                durationMs: elapsed,
+                outputTokens: Math.max(1, Math.ceil(s.activeTurn.segmentChars / 4)),
+              });
+            }
+            s.activeTurn.segmentChars = 0;
             s.activeTurn.segmentStart = null;
           }
           const callId = update.toolCallId ?? update.id;
@@ -202,27 +215,32 @@ export function createAgySpeedTracker({ store, stateDir, now = Date.now } = {}) 
         const endedAt = now();
         if (turn.segmentStart !== null && !turn.aborted && !wire.error) {
           const elapsed = endedAt - turn.segmentStart;
-          if (elapsed >= MIN_SEGMENT_MS) turn.durations.push(elapsed);
+          if (elapsed >= MIN_SEGMENT_MS) {
+            turn.durations.push({
+              durationMs: elapsed,
+              outputTokens: Math.max(1, Math.ceil(turn.segmentChars / 4)),
+            });
+          }
         }
         // Skip turn 1 (cold cache) so cache-miss latency does not skew the warm-cache baseline.
         if (turn.aborted || wire.error || turn.turnIndex < 2 || !s.model || s.latestUsedTokens <= 0 || !store) {
           return null;
         }
         let recorded = false;
-        for (const durationMs of turn.durations) {
+        for (const { durationMs, outputTokens } of turn.durations) {
           store.record({
             provider: 'agy-acp',
             model: s.model,
             effort: s.effort || 'unknown',
             effortSource: 'agy-acp',
             reasoning: s.effort !== 'unknown',
-            streamKind: 'agy-acp-approx',
+            streamKind: 'main',
             clientDurationMs: durationMs,
             serverDurationMs: durationMs,
             newInputTokens: 0,
             cacheReadTokens: s.latestUsedTokens,
             cacheWriteTokens: 0,
-            outputTokens: 0,
+            outputTokens,
             reasoningTokens: 0,
             fullInputTokens: s.latestUsedTokens,
             cacheHitRate: 1,

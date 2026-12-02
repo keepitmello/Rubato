@@ -246,8 +246,7 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     const deliver = async (line) => {
       // Fast-path streaming notifications (e.g. session/update) when native rewind/fork is not active
       // and no turn response can match, avoiding per-chunk JSON.parse overhead.
-      const isTextChunk = line.includes('"agent_message_chunk"') || line.includes('"agent_thought_chunk"');
-      if (!native && (isTextChunk || (!speed && (turnIds.size === 0 || line.includes('"method":"session/update"'))))) {
+      if (!native && !speed && (turnIds.size === 0 || line.includes('"method":"session/update"'))) {
         output.write(`${line}\n`);
         return;
       }
