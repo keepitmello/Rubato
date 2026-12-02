@@ -118,7 +118,7 @@ export const localAgyEdits = {
   'apps/web/src/components/chat/TimelineWorkGroupRows.tsx': [
     [
       '      className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"\n',
-      '      className={cn(\n        "relative min-h-6 max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed",\n        animated\n          ? "w-full bg-gradient-to-r from-primary/[0.08] via-primary/[0.02] to-transparent"\n          : "w-fit",\n      )}\n',
+      '      className={cn(\n        "relative min-h-6 max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed",\n        animated ? "w-full" : "w-fit",\n      )}\n',
       'replace',
     ],
     [
