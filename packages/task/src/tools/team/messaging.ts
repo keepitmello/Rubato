@@ -1,6 +1,7 @@
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent"
 import { Type, type Static } from "typebox"
 
+import type { MessageDelivery } from "@rubato/team-core/types"
 import { TEAM_LEAD_SENTINEL } from "../../team"
 import { toolResult } from "../control"
 import { classifyMailboxError, type MailboxErrorKind } from "./classify-error"
@@ -27,19 +28,24 @@ export type TeamSendDetails =
     }
   | { readonly kind: MailboxErrorKind; readonly to: string; readonly reason: string }
 
-export type TeamSendInput = { readonly to: string; readonly body: string; readonly summary?: string }
+export type TeamSendInput = { readonly to: string; readonly body: string; readonly delivery: MessageDelivery; readonly summary?: string }
+
+const DELIVERY_DESCRIPTION =
+  "Required (no default). Use 'queue' for checkpoints, reviews, answers, and follow-up asks so the recipient finishes its current turn first (wakes immediately if idle). Use 'steer' only when failing to interrupt mid-turn would waste work or cause harm (user direction change/stop, wrong premise/file/DB, or retracting a prior checkpoint)."
 
 export const TeamSendParams = Type.Object({
   team_run_id: Type.String({ description: "Team run id (returned by team_create)." }),
   to: Type.String({ description: "Recipient member name, 'lead', or '*' for a lead-only broadcast." }),
   message: Type.String({ description: "Durable mailbox message body." }),
+  delivery: Type.Union([Type.Literal("queue"), Type.Literal("steer")], { description: DELIVERY_DESCRIPTION }),
   summary: Type.Optional(Type.String({ description: "Optional short summary." })),
 })
 
 export type TeamSendToolInput = Static<typeof TeamSendParams>
 
 const SEND_DESCRIPTION = [
-  "Send a durable team mailbox message to a member, the lead, or '*' (lead-only broadcast). It enters the recipient's work at the next tool-batch boundary, or wakes it if idle; this is not passive status.",
+  "Send a durable team mailbox message to a member, the lead, or '*' (lead-only broadcast). Always choose delivery explicitly ('queue' or 'steer'): 'queue' waits for the recipient's current turn to finish (or wakes it if idle); 'steer' interrupts at the next tool boundary.",
+  "Default to 'queue' for routine updates, checkpoints, and follow-ups; use 'steer' only for urgent direction changes, stops, or preventing wasted/harmful work.",
   "Send only what the recipient must act on, in a few lines; do not acknowledge or thank a message that asks nothing.",
   "This is team mail, not an Agent session: use AgentSend to continue a spawned Agent.",
 ].join(" ")
@@ -55,6 +61,7 @@ export async function runTeamSend(
       from,
       to: input.to,
       body: input.body,
+      delivery: input.delivery,
       ...(input.summary !== undefined ? { summary: input.summary } : {}),
     })
     switch (result.kind) {
@@ -107,6 +114,7 @@ export function createTeamSendTool(deps: TeamToolDeps): ToolDefinition {
       runTeamSend(deps.service, params.team_run_id, TEAM_LEAD_SENTINEL, {
         to: params.to,
         body: params.message,
+        delivery: params.delivery,
         ...(params.summary !== undefined ? { summary: params.summary } : {}),
       }),
   }

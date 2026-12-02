@@ -61,9 +61,10 @@ A team lead and an owner read the result artifact or board rather than replaying
 child's transcript; a completion carries its result file path. A teammate's normal
 turn end does not wake the lead — one aggregate wake arrives when the run's assigned
 board work is closed and its members are parked. Do not duplicate that notice with
-individual completion messages to the lead. `team_send` is active delivery, not a
-passive status entry: it wakes an idle recipient or enters its work at the next
-tool-batch boundary. Follow the role's communication contract to choose recipients.
+individual completion messages to the lead. `team_send` requires explicit `delivery: "queue" | "steer"` (no default): `queue`
+wakes an idle recipient or waits for its current turn to finish (use for checkpoints,
+reviews, answers, and handoffs); `steer` interrupts at the next tool boundary (use
+only for urgent stops, direction changes, wrong premises, or retracted checkpoints). Follow the role's communication contract to choose recipients.
 A quiet artifact/board update does not trigger a reporting reminder. The lead's own
 discovery subagent is distinct from a continuing owner.
 

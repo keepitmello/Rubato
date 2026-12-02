@@ -13,7 +13,7 @@ import {
 } from "@rubato/team-core/team-mailbox"
 import type { TeamModeConfig } from "@rubato/team-core/config"
 import { getInboxDir } from "@rubato/team-core/team-registry"
-import { MessageSchema, type Message } from "@rubato/team-core/types"
+import { MessageSchema, type Message, type MessageDelivery } from "@rubato/team-core/types"
 
 import type { PersistedTaskEvent } from "../../store"
 import { buildPeerMessageEnvelope } from "../messaging/message"
@@ -30,7 +30,8 @@ export type MemberSelfPollerDeps = {
   readonly memberName: string
   readonly config: TeamModeConfig
   readonly sessionDir: string
-  readonly inject: (content: string, messageId: string) => void
+  readonly inject: (content: string, messageId: string, delivery?: MessageDelivery, messageIds?: readonly string[]) => void
+  readonly isBusy?: () => boolean
   readonly appendEvent?: (event: PersistedTaskEvent) => void
   readonly afterInject?: (message: Message) => Promise<void>
   readonly isCurrentMember?: () => Promise<boolean>
@@ -97,10 +98,19 @@ export function createMemberSelfPoller(deps: MemberSelfPollerDeps): MemberSelfPo
           recovered = true
         }
         await checkPendingUnderLease()
-        const messages = await listUnreadMessages(deps.teamRunId, deps.memberName, deps.config)
+        const messages = (await listUnreadMessages(deps.teamRunId, deps.memberName, deps.config))
+          .filter((message) => filter.from === undefined || message.from === filter.from)
+        const immediate: Message[] = []
+        const queued: Message[] = []
         for (const message of messages) {
-          if (filter.from !== undefined && message.from !== filter.from) continue
+          if (message.delivery === "queue") queued.push(message)
+          else immediate.push(message)
+        }
+        for (const message of immediate) {
           await processMessage(deps, message, state)
+        }
+        if (queued.length > 0 && !(deps.isBusy?.() ?? false)) {
+          await processQueuedBatch(deps, queued, state)
         }
       })
     },
@@ -155,8 +165,50 @@ async function processMessage(
   }
 
   state.pending.set(message.messageId, { message, reservation })
-  deps.inject(buildPeerMessageEnvelope(message), message.messageId)
+  deps.inject(buildPeerMessageEnvelope(message), message.messageId, message.delivery)
   await deps.afterInject?.(message)
+}
+
+async function processQueuedBatch(
+  deps: MemberSelfPollerDeps,
+  messages: readonly Message[],
+  state: MemberPollState,
+): Promise<void> {
+  const ready: PendingDelivery[] = []
+  for (const message of messages) {
+    if (await isMessageConsumed(deps.teamRunId, deps.memberName, message.messageId, deps.config)) {
+      await ackMessages(deps.teamRunId, deps.memberName, [message.messageId], deps.config)
+      continue
+    }
+    const reservation = await reserveMessageForDelivery(
+      deps.teamRunId,
+      deps.memberName,
+      message.messageId,
+      deps.config,
+    )
+    if (reservation === null) continue
+    if (state.isStopped()) {
+      await releaseDeliveryReservation(reservation)
+      continue
+    }
+    if (await sessionJsonlContainsMessage(deps.sessionDir, message.messageId)) {
+      await commitDeliveryReservation(reservation)
+      appendDeliveredEvent(deps, message)
+      continue
+    }
+    ready.push({ message, reservation })
+  }
+  if (ready.length === 0) return
+
+  for (const item of ready) {
+    state.pending.set(item.message.messageId, item)
+  }
+  const combined = ready.map((item) => buildPeerMessageEnvelope(item.message)).join("\n\n")
+  const ids = ready.map((item) => item.message.messageId)
+  deps.inject(combined, ids[0]!, "queue", ids)
+  for (const item of ready) {
+    await deps.afterInject?.(item.message)
+  }
 }
 
 async function recoverReservations(deps: MemberSelfPollerDeps): Promise<void> {

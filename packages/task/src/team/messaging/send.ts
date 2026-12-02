@@ -51,6 +51,7 @@ export async function sendTeamMessage(
       from: message.from,
       to: message.to,
       kind: message.kind,
+      ...(message.delivery !== undefined ? { delivery: message.delivery } : {}),
     },
   }
   if (deps.appendEvent !== undefined) {

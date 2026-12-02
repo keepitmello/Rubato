@@ -1,4 +1,4 @@
-import type { Message } from "@rubato/team-core/types"
+import type { Message, MessageDelivery } from "@rubato/team-core/types"
 
 import type { ResidencyState, TaskStatus } from "../../state"
 import type { PersistedTaskEvent, StateDirConfig } from "../../store"
@@ -10,6 +10,7 @@ export type SendTeamMessageInput = {
   // A member name, the reserved lead sentinel "lead", or "*" for a lead broadcast to every member.
   readonly to: string
   readonly body: string
+  readonly delivery?: MessageDelivery
   readonly summary?: string
 }
 
@@ -55,4 +56,4 @@ export type SendTeamMessageResult =
       readonly notLive?: readonly NotLiveRecipient[]
     }
 
-export type { Message, MemberTaskMap }
+export type { Message, MessageDelivery, MemberTaskMap }

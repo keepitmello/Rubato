@@ -1,6 +1,10 @@
 import * as z from "zod"
 import { createParseMember } from "./member-parser"
 
+export const MESSAGE_DELIVERIES = ["queue", "steer"] as const
+
+export type MessageDelivery = (typeof MESSAGE_DELIVERIES)[number]
+
 export const MESSAGE_KINDS = [
   "message",
   "shutdown_request",
@@ -72,6 +76,7 @@ export const MessageSchema = z.object({
   to: z.string(),
   kind: z.enum(MESSAGE_KINDS),
   body: z.string().max(32 * 1024),
+  delivery: z.enum(MESSAGE_DELIVERIES).optional(),
   summary: z.string().optional(),
   references: z.array(TeamReferenceSchema).optional(),
   timestamp: z.number().int().positive(),

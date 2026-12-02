@@ -150,6 +150,7 @@ export default async function registerMemberExtension(pi: ExtensionAPI): Promise
     store.appendEvent(parsed.taskId, event)
   }
   const runtime: ActiveRuntime = { poller: undefined as never, started: false }
+  let busy = false
   const isCurrentMember = async (): Promise<boolean> => {
     const { runtimeDir } = resolveTeamRuntimeDirs(
       { project_dir: parsed.stateDir, task: { state_dir: parsed.stateDir } },
@@ -163,15 +164,19 @@ export default async function registerMemberExtension(pi: ExtensionAPI): Promise
     config: parsed.config,
     sessionDir: parsed.sessionDir,
     isCurrentMember,
-    inject: (content, messageId) => {
+    isBusy: () => busy,
+    inject: (content, messageId, delivery, messageIds) => {
+      const details = messageIds !== undefined && messageIds.length > 1
+        ? { messageId, messageIds }
+        : { messageId }
       pi.sendMessage(
         {
           customType: TEAM_MESSAGE_CUSTOM_TYPE,
           content,
           display: false,
-          details: { messageId },
+          details,
         },
-        { triggerTurn: true, deliverAs: "steer" },
+        { triggerTurn: true, deliverAs: delivery === "queue" ? "followUp" : "steer" },
       )
     },
     appendEvent,
@@ -193,7 +198,15 @@ export default async function registerMemberExtension(pi: ExtensionAPI): Promise
     pi.registerTool(tool)
   }
   pi.on("session_start", () => startRuntime(runtime))
-  pi.on("session_shutdown", () => stopRuntime(pi, runtime))
+  pi.on("agent_start", () => { busy = true })
+  pi.on("agent_settled", () => {
+    busy = false
+    if (runtime.started) runSafely("poll", runtime.poller.pollOnce())
+  })
+  pi.on("session_shutdown", () => {
+    busy = false
+    stopRuntime(pi, runtime)
+  })
 }
 
 async function startRuntime(runtime: ActiveRuntime): Promise<void> {

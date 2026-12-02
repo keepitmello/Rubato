@@ -70,7 +70,7 @@ function endpoint(h: Harness, name: string, taskId: string, spawnRoster: readonl
       teamRunId: h.teamRunId, memberName: name, taskId, config: h.config,
       members: spawnRoster, isCurrentMember,
       currentMembers: async () => liveMemberNames(await loadRuntimeState(h.teamRunId, h.config)),
-    }, { to, message }),
+    }, { to, message, delivery: "queue" }),
   }
 }
 
