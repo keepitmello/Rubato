@@ -5,6 +5,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { generateKeyPairSync } from 'node:crypto';
+import {
+  createAscJwt,
+  patchPbxprojManualSigning,
+  selectActiveProfilesByBundleId,
+} from '../mobile/fetch-ios-profiles.mjs';
 
 const buildIos = fileURLToPath(new URL('../mobile/build-ios.sh', import.meta.url));
 const pin = JSON.parse(readFileSync(fileURLToPath(new URL('../upstream.json', import.meta.url)), 'utf8')).upstreamCommit;
@@ -151,4 +157,85 @@ test('the build scripts stay executable', () => {
     const mode = statSync(fileURLToPath(new URL(`../mobile/${script}`, import.meta.url))).mode;
     assert.ok(mode & 0o100, `${script} is executable`);
   }
+});
+
+test('fetch-ios-profiles selects latest active IOS_APP_STORE profile per bundle ID and patches pbxproj for Manual Distribution signing', () => {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const jwt = createAscJwt({ keyId: 'KEY123', issuerId: 'ISS456', privateKeyPem: pem, nowSeconds: 1_700_000_000 });
+  assert.equal(jwt.split('.').length, 3);
+
+  const chosen = selectActiveProfilesByBundleId(
+    {
+      data: [
+        {
+          id: 'p-old',
+          attributes: {
+            profileState: 'ACTIVE',
+            profileType: 'IOS_APP_STORE',
+            uuid: 'uuid-old',
+            name: 'Old Profile',
+            profileContent: Buffer.from('old').toString('base64'),
+            expirationDate: '2026-06-01T00:00:00Z',
+          },
+          relationships: { bundleId: { data: { id: 'b-main' } } },
+        },
+        {
+          id: 'p-new',
+          attributes: {
+            profileState: 'ACTIVE',
+            profileType: 'IOS_APP_STORE',
+            uuid: 'uuid-new',
+            name: 'Rubato AppStore Main',
+            profileContent: Buffer.from('new').toString('base64'),
+            expirationDate: '2027-06-01T00:00:00Z',
+          },
+          relationships: { bundleId: { data: { id: 'b-main' } } },
+        },
+        {
+          id: 'p-dev',
+          attributes: {
+            profileState: 'ACTIVE',
+            profileType: 'IOS_APP_DEVELOPMENT',
+            uuid: 'uuid-dev',
+            name: 'Dev Profile',
+            profileContent: Buffer.from('dev').toString('base64'),
+            expirationDate: '2028-06-01T00:00:00Z',
+          },
+          relationships: { bundleId: { data: { id: 'b-main' } } },
+        },
+      ],
+      included: [
+        { id: 'b-main', type: 'bundleIds', attributes: { identifier: 'com.keepitmello.rubato' } },
+      ],
+    },
+    ['com.keepitmello.rubato'],
+  );
+  assert.equal(chosen.get('com.keepitmello.rubato')?.name, 'Rubato AppStore Main');
+
+  const samplePbx = `
+    TargetAttributes = {
+      AAA = { ProvisioningStyle = Automatic; };
+    };
+    111 /* Release */ = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        CODE_SIGN_STYLE = Automatic;
+        PRODUCT_BUNDLE_IDENTIFIER = com.keepitmello.rubato;
+      };
+    };
+    222 /* Pods */ = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        PRODUCT_BUNDLE_IDENTIFIER = org.cocoapods.Something;
+      };
+    };
+  `;
+  const { text, patchedCount } = patchPbxprojManualSigning(samplePbx, chosen, '5WGZKZGPQS');
+  assert.equal(patchedCount, 1);
+  assert.match(text, /ProvisioningStyle = Manual;/);
+  assert.match(text, /CODE_SIGN_STYLE = Manual;/);
+  assert.match(text, /CODE_SIGN_IDENTITY = "Apple Distribution";/);
+  assert.match(text, /PROVISIONING_PROFILE_SPECIFIER = "Rubato AppStore Main";/);
+  assert.ok(!text.includes('org.cocoapods.Something;\n\t\t\t\tCODE_SIGN_STYLE'));
 });
