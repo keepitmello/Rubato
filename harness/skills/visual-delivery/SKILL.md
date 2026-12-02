@@ -9,7 +9,7 @@ description: "Read right before you draw a table, diagram, chart or ```svg/```me
 
 ## 표와 색 칸
 
-표는 열 3~5개로, 칸엔 숫자, 이름, 짧은 구절만 넣어. 평가 칸은 `<span data-tone="good">매우 큼</span>`처럼 good(좋음), warn(비슷·주의), bad(나쁨)로 칠해. 앱에선 색 글자로, 폰과 텔레그램에선 🟢🟡🔴 점으로 보여.
+표는 열 3~5개로, 칸엔 숫자, 이름, 짧은 구절만 넣어. 평가 칸은 `<span data-tone="good">매우 큼</span>`처럼 good(좋음), warn(비슷·주의), bad(나쁨)로 칠해. 맥 앱과 아이폰 표에선 색 글자로, 본문 문장(폰)과 텔레그램에선 🟢🟡🔴 점으로 보여.
 
 ## 그림
 
@@ -23,6 +23,12 @@ description: "Read right before you draw a table, diagram, chart or ```svg/```me
 
 상자와 화살표 흐름은 ```mermaid 블록으로 써. 앱이 그대로 그려 줘.
 
+## 인터랙티브 HTML
+
+단순 도식·정적 차트는 ```svg 로 충분해. 탭·슬라이더·필터·계산기처럼 눌러서 만져 봐야 하거나 SVG만으로 벅찬 시각화는 ```html preview title="…" 블록에 써.
+- 일반 ```html 블록은 코드로만 보이니, 미리보기로 띄울 때만 여는 줄에 `preview`를 붙여.
+- 외부 CDN이나 네트워크 요청 없이 한 문서 안에 CSS·JS를 모두 넣고, 라이트·다크에서 다 읽히게 `color-scheme: light dark`나 적절한 대비를 써.
+
 ## 접기와 출처
 
 긴 근거는 `<details><summary>자세히</summary>` … `</details>`로 접어. 출처는 `[사이트 이름](URL)` 링크로 끝에 모아. 앱이 사이트 아이콘을 달아 보여 줘.
@@ -33,9 +39,10 @@ description: "Read right before you draw a table, diagram, chart or ```svg/```me
 |---|---|---|---|
 | svg 블록 | 그 자리 그림, 캡션, 눌러 확대 | 그 자리 그림, 캡션 | 캡션 단 PNG 사진 |
 | mermaid 블록 | 다이어그램 | 다이어그램 | 코드 글자 |
-| data-tone 칸 | 색 글자 | 🟢🟡🔴 점 | 🟢🟡🔴 점 |
-| 표 | 표 | 표 | 행마다 한 줄 |
-| `<details>` | 접힘 | 펼쳐짐, 제목 굵게 | 펼쳐짐, 제목 "▸ …" |
+| html preview 블록 | 라이브 미리보기, 크게 보기, 코드 전환 | 코드 글자 | 코드 글자 |
+| data-tone 칸 | 색 글자 | 표 안 색 글자 (본문은 🟢🟡🔴 점) | 🟢🟡🔴 점 |
+| 표 | 표 | 2~4열 폭 맞춤 표, 5열+ 첫 열 고정 + 카드 전환 | 행마다 한 줄 |
+| `<details>` | 접힘 | 접힘 | 펼쳐짐, 제목 "▸ …" |
 | 링크 | 사이트 아이콘 달린 링크 | 링크 | 링크 |
 
 컴패니언은 이 모든 걸 `reply`의 text에 그대로 쓰면 돼. 그림 파일을 따로 만들 필요 없어.

@@ -1,21 +1,31 @@
-// A reply can show a picture it drew and colour a table cell, on the Mac and the phone (user,
-// 2026-11-25: ChatGPT-style answers, "자유 그림이 되는 게 가장 표현하기 좋을 거 같은데 유연하고").
+// A reply can show a picture it drew, an interactive HTML preview, and colour a table cell, on the
+// Mac and the phone (user, 2026-11-25: ChatGPT-style answers; 2026-12-03: responsive mobile tables
+// with coloured tone text, native <details> collapse, and inline web HTML preview).
 //
 // - A ```svg fence is drawn as its picture, the fence title (```svg title="…") as its caption. The
 //   web chat inlines DOMPurify's output so `currentColor` and the font follow the theme; the phone
 //   draws it with react-native-svg in the text colour. Markup that is not one <svg> stays code.
+// - A ```html preview (or ```html-preview) fence renders inline in an isolated sandboxed iframe on
+//   the web chat with code toggle and expanded modal; plain ```html fences stay highlighted code.
 // - <span data-tone="good|warn|bad"> colours a cell's words on the web chat (success, warning and
-//   destructive foregrounds, light and dark); the phone, which flattens HTML into Markdown, puts
-//   🟢 🟡 🔴 before them instead.
+//   destructive foregrounds, light and dark) and inside mobile tables via RubatoTableBlock; prose
+//   outside tables on the phone falls back to 🟢 🟡 🔴.
+// - On mobile, 2..4 column tables fit the screen width without horizontal scroll; 5+ column tables
+//   pin the first column with horizontal scroll and a toggle to card view; <details> collapses.
 //
 // Telegram, which shows plain text, gets the same reply through harness/companion/messenger
 // (svg-figures.mjs: the picture as a PNG photo; reply-text.mjs: dots, table rows as lines).
 export const replyVisualsOverlays = [
   'apps/web/src/components/chat/RubatoSvgFigure.tsx',
   'apps/web/src/components/chat/RubatoSvgFigure.browser.test.tsx',
+  'apps/web/src/components/chat/RubatoHtmlPreview.tsx',
+  'apps/web/src/components/chat/RubatoHtmlPreview.browser.test.tsx',
   'apps/mobile/src/lib/rubatoSvgFigure.ts',
   'apps/mobile/src/lib/rubatoSvgFigure.test.ts',
+  'apps/mobile/src/lib/rubatoMarkdownSegments.ts',
+  'apps/mobile/src/lib/rubatoMarkdownSegments.test.ts',
   'apps/mobile/src/native/RubatoSvgBlock.tsx',
+  'apps/mobile/src/native/RubatoTableBlock.tsx',
 ];
 
 const svgFigureBranch = `    if (language === "svg") {
@@ -36,6 +46,19 @@ const svgFigureBranch = `    if (language === "svg") {
           />
         );
       }
+    }
+    if (isRubatoHtmlPreviewFence(language, extractPreCodeMeta(node))) {
+      // Rubato: an interactive inline HTML preview in a sandboxed iframe (reply-visuals-edits.mjs).
+      const htmlStreaming = isStreaming && !isClosedCodeFence(node, text, codeBlock.code);
+      return (
+        <RubatoHtmlPreview
+          code={codeBlock.code}
+          title={fenceTitle}
+          isStreaming={htmlStreaming}
+        >
+          {highlightedCode}
+        </RubatoHtmlPreview>
+      );
     }
 `;
 
@@ -70,7 +93,8 @@ const replyVisualsCss = `/* Rubato: a reply's own drawing and its coloured words
 export const replyVisualsEdits = {
   'apps/web/src/components/ChatMarkdown.tsx': [
     ['import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";\n',
-      'import { RubatoSvgFigure, rubatoSvgFigureMarkup } from "./chat/RubatoSvgFigure";\n'],
+      'import { RubatoSvgFigure, rubatoSvgFigureMarkup } from "./chat/RubatoSvgFigure";\n' +
+      'import { isRubatoHtmlPreviewFence, RubatoHtmlPreview } from "./chat/RubatoHtmlPreview";\n'],
     ['    if (language === "mermaid") {\n      return (\n        <MarkdownMermaidCodeBlock', svgFigureBranch],
   ],
   'apps/web/src/index.css': [
@@ -89,7 +113,72 @@ export const replyVisualsEdits = {
   ],
   'apps/mobile/src/native/EnrichedMarkdownText.tsx': [
     ['import { MermaidCodeBlock } from "./MermaidCodeBlock";\n',
-      'import { rubatoSvgBlock } from "./RubatoSvgBlock";\nimport { svgFenceTitles } from "../lib/rubatoSvgFigure";\n'],
+      'import { rubatoSvgBlock } from "./RubatoSvgBlock";\n' +
+      'import { RubatoDetailsBlock, RubatoTableBlock } from "./RubatoTableBlock";\n' +
+      'import { hasRubatoBlockSegments, splitRubatoMarkdownSegments } from "../lib/rubatoMarkdownSegments";\n' +
+      'import { svgFenceTitles } from "../lib/rubatoSvgFigure";\n'],
+    ['export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {\n',
+      'export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {\n' +
+      '  const segments = useMemo(\n' +
+      '    () => (hasRubatoBlockSegments(props.markdown) ? splitRubatoMarkdownSegments(props.markdown) : null),\n' +
+      '    [props.markdown],\n' +
+      '  );\n' +
+      '  if (!segments || (segments.length === 1 && segments[0]?.kind === "markdown")) {\n' +
+      '    return <MobileEnrichedMarkdownSegment {...props} />;\n' +
+      '  }\n' +
+      '  return (\n' +
+      '    <View\n' +
+      '      style={{\n' +
+      '        flexShrink: 1,\n' +
+      '        minWidth: 0,\n' +
+      '        gap: 6,\n' +
+      '        marginTop: props.marginTop,\n' +
+      '        marginBottom: props.marginBottom,\n' +
+      '      }}\n' +
+      '    >\n' +
+      '      {segments.map((segment) => {\n' +
+      '        if (segment.kind === "table") {\n' +
+      '          return (\n' +
+      '            <RubatoTableBlock\n' +
+      '              key={segment.key}\n' +
+      '              segment={segment}\n' +
+      '              textStyle={props.textStyle}\n' +
+      '              onLinkPress={props.onLinkPress}\n' +
+      '            />\n' +
+      '          );\n' +
+      '        }\n' +
+      '        if (segment.kind === "details") {\n' +
+      '          return (\n' +
+      '            <RubatoDetailsBlock\n' +
+      '              key={segment.key}\n' +
+      '              segment={segment}\n' +
+      '              textStyle={props.textStyle}\n' +
+      '              renderBody={(body) => (\n' +
+      '                <MobileEnrichedMarkdownText\n' +
+      '                  {...props}\n' +
+      '                  markdown={body}\n' +
+      '                  marginTop={0}\n' +
+      '                  marginBottom={0}\n' +
+      '                />\n' +
+      '              )}\n' +
+      '            />\n' +
+      '          );\n' +
+      '        }\n' +
+      '        return (\n' +
+      '          <MobileEnrichedMarkdownSegment\n' +
+      '            key={segment.key}\n' +
+      '            {...props}\n' +
+      '            markdown={segment.content}\n' +
+      '            marginTop={0}\n' +
+      '            marginBottom={0}\n' +
+      '          />\n' +
+      '        );\n' +
+      '      })}\n' +
+      '    </View>\n' +
+      '  );\n' +
+      '}\n\n' +
+      'function MobileEnrichedMarkdownSegment(props: SelectableMarkdownTextProps) {\n',
+      'replace'],
     ['    code: (block: MarkdownCodeBlock) =>\n      codeBlockElement(',
       '    code: (block: MarkdownCodeBlock) =>\n      // Rubato: a complete ```svg fence draws its picture (reply-visuals-edits.mjs).\n      (block.language.toLowerCase() === "svg" && block.isComplete\n        ? rubatoSvgBlock(block.code, svgFenceTitles(props.markdown).get(block.code.trim()), props.textStyle)\n        : undefined) ??\n      codeBlockElement(', 'replace'],
   ],

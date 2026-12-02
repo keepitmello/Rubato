@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  computeMobileTableLayout,
+  hasRubatoBlockSegments,
+  parseTableCell,
+  splitRubatoMarkdownSegments,
+} from "./rubatoMarkdownSegments";
+
+describe("splitRubatoMarkdownSegments", () => {
+  it("extracts GFM tables with data-tone spans and preserves surrounding prose", () => {
+    const md = [
+      "12일 치인데 **체감 차이가 꽤 커.**",
+      "",
+      "| 영역 | 패치 수 | 체감 변화 | 핵심 내용 |",
+      "|---|---:|---|---|",
+      '| 서버·Git·메모리 | 46개 | <span data-tone="good">매우 큼</span> | 턴 종료 즉시 완료 |',
+      '| 모바일 | 11개 | <span data-tone="warn">모바일 한정</span> | 목록 스크롤 버벅임 제거 |',
+      "",
+      "일상 사용에서 제일 크게 느껴질 4가지",
+    ].join("\n");
+
+    expect(hasRubatoBlockSegments(md)).toBe(true);
+    const segments = splitRubatoMarkdownSegments(md);
+    expect(segments.map((s) => s.kind)).toEqual(["markdown", "table", "markdown"]);
+
+    const table = segments[1]!;
+    expect(table.kind).toBe("table");
+    if (table.kind !== "table") return;
+    expect(table.headers.map((h) => h.plainText)).toEqual([
+      "영역",
+      "패치 수",
+      "체감 변화",
+      "핵심 내용",
+    ]);
+    expect(table.alignments).toEqual(["left", "right", "left", "left"]);
+    expect(table.rows).toHaveLength(2);
+    expect(table.rows[0]![2]).toMatchObject({
+      plainText: "매우 큼",
+      tone: "good",
+      runs: [{ text: "매우 큼", tone: "good", bold: true }],
+    });
+    expect(table.rows[1]![2]).toMatchObject({
+      plainText: "모바일 한정",
+      tone: "warn",
+    });
+  });
+
+  it("ignores tables and <details> inside fenced code blocks", () => {
+    const md = [
+      "예시:",
+      "```markdown",
+      "| a | b |",
+      "|---|---|",
+      "| 1 | 2 |",
+      "<details><summary>안쪽</summary>본문</details>",
+      "```",
+    ].join("\n");
+
+    const segments = splitRubatoMarkdownSegments(md);
+    expect(segments).toHaveLength(1);
+    expect(segments[0]?.kind).toBe("markdown");
+  });
+
+  it("extracts <details> blocks with summary, body, and open state", () => {
+    const md = [
+      "결론 한 줄.",
+      "",
+      "<details>",
+      "<summary>자세히 보기</summary>",
+      "",
+      "- 첫 번째 근거",
+      "- 두 번째 근거",
+      "</details>",
+      "",
+      "<details open><summary>펼친 항목</summary>내용</details>",
+    ].join("\n");
+
+    const segments = splitRubatoMarkdownSegments(md);
+    expect(segments.map((s) => s.kind)).toEqual(["markdown", "details", "details"]);
+    expect(segments[1]).toMatchObject({
+      kind: "details",
+      summary: "자세히 보기",
+      defaultOpen: false,
+    });
+    expect(segments[2]).toMatchObject({
+      kind: "details",
+      summary: "펼친 항목",
+      body: "내용",
+      defaultOpen: true,
+    });
+  });
+});
+
+describe("parseTableCell", () => {
+  it("parses inline code, bold, links, line breaks, and tone spans", () => {
+    const cell = parseTableCell(
+      '**굵게** `code` <span data-tone="bad">퇴보</span> [링크](https://example.com)<br>다음줄',
+    );
+    expect(cell.tone).toBe("bad");
+    expect(cell.runs).toEqual([
+      { text: "굵게", bold: true },
+      { text: " " },
+      { text: "code", code: true },
+      { text: " " },
+      { text: "퇴보", tone: "bad", bold: true },
+      { text: " " },
+      { text: "링크", href: "https://example.com" },
+      { text: "\n" },
+      { text: "다음줄" },
+    ]);
+  });
+});
+
+describe("computeMobileTableLayout", () => {
+  it("uses fit mode (zero horizontal scroll) for 2..4 column tables on a 358pt phone width", () => {
+    const headers = ["영역", "패치 수", "체감 변화", "핵심 내용"].map(parseTableCell);
+    const rows = [
+      ["서버·Git·메모리", "46개", "매우 큼", "턴 종료 즉시 완료, Git 호출 대폭 축소"].map(
+        parseTableCell,
+      ),
+      ["모바일", "11개", "모바일 한정", "목록 스크롤 버벅임 제거"].map(parseTableCell),
+    ];
+    const layout = computeMobileTableLayout(headers, rows, 358, 12);
+    expect(layout.mode).toBe("fit");
+    if (layout.mode !== "fit") return;
+    const sum = layout.columnWidths.reduce((a, b) => a + b, 0);
+    expect(sum).toBe(358);
+    // Description column gets the widest share.
+    expect(layout.columnWidths[3]!).toBeGreaterThan(layout.columnWidths[1]!);
+  });
+
+  it("uses sticky first-column mode for 5+ column tables", () => {
+    const headers = ["모델", "입력", "출력", "속도", "컨텍스트", "체감"].map(parseTableCell);
+    const rows = [
+      ["Claude Opus", "$15", "$75", "보통", "200K", "최상"].map(parseTableCell),
+      ["Gemini Neon", "$1.25", "$5", "매우 빠름", "1M", "가성비"].map(parseTableCell),
+    ];
+    const layout = computeMobileTableLayout(headers, rows, 358, 12);
+    expect(layout.mode).toBe("sticky");
+    if (layout.mode !== "sticky") return;
+    expect(layout.firstColumnWidth).toBeGreaterThanOrEqual(84);
+    expect(layout.firstColumnWidth).toBeLessThanOrEqual(132);
+    expect(layout.otherColumnWidths).toHaveLength(5);
+  });
+});
