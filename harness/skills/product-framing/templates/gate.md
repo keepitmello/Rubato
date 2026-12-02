@@ -48,7 +48,7 @@ approved_by:         # 사람. LOCKED 전이는 이 기록 없이는 불가
 사용자가 얻을 진전/아웃컴:
 관측 지표:
 기준선 또는 대리지표:
-성공 기준:
+성공 기준:  # discovery에서 아직 형성 중이면 그 사실과 §6 관찰 계획을 적는다
 피해·안전 기준 지표:
 ## 4. 왜 이게 나은가
 실제 비교 대상:
@@ -79,20 +79,32 @@ approved_by:         # 사람. LOCKED 전이는 이 기록 없이는 불가
 근거 및 확인 상태:
 ## 6. 가장 위험한 가정 (실험 계약 — 학습 주기마다 이 섹션만 갱신)
 learning_cycle: 1
-experiment_kind: validation | discovery   # validation: 아래 PASS/FAIL을 결과 보기 전에 고정 / discovery: PASS/FAIL 대신 탐색 질문·비교할 장면·관찰 방법을 적고, 아직 모르는 제품 성공 기준은 "형성 중"으로 둔다
+experiment_kind: validation | discovery
 리스크 유형: VALUE | USABILITY | FEASIBILITY | VIABILITY
-핵심 가정 (하나):
-이것이 가장 위험한 이유:
-경쟁 가설 — 같은 결과가 나올 수 있는 다른 이유:
-두 가설을 구별하는 가장 싼 실험:
-PASS 기준:
-FAIL 기준:
-결과가 애매할 때의 결정:
-실험 기한:
-결과에 따른 결정 (사전 약속):
+핵심 주장 또는 탐색 질문:
+이 불확실성을 먼저 살필 이유:
+현재 상태 또는 비교할 경험:
+만들고 관찰할 수 있는지:
+확인 실험인 경우:
+  경쟁 가설 — 같은 결과가 나올 수 있는 다른 이유:
+  설명을 구별할 가장 싼 실험:
+  PASS 기준:
+  FAIL 기준:
+탐색 실험인 경우:
+  아직 형성 중인 판단 기준:
+  누가 어떤 장면과 차이를 경험하는가:
+  무엇을 어떻게 관찰하고 남길 것인가:
+두 경우 모두:
+  유지할 합의와 안전·데이터·쓰기 경계:
+  중단 조건과 시간·비용 상한:  # §7을 참조해도 된다
+  결과가 애매할 때의 결정:
+  실험 기한:
+  결과가 바꿀 다음 선택:
+# 해당하지 않는 실험 종류의 블록은 지워도 된다. 탐색을 제품 PASS로 판정하지 않는다.
 --- 결과 기록 (실험 후 작성 — cycle을 올릴 때 이전 기록을 덮어쓰지 않는다) ---
 observed_result:
 result_evidence_ref:
+new_criteria_and_remaining_questions:  # 필요한 경우. 기존 결과를 소급해 PASS로 바꾸지 않는다
 decision_taken:
 prior_cycle_ref:     # 이전 learning_cycle 기록의 위치
 ## 7. 범위와 약속
