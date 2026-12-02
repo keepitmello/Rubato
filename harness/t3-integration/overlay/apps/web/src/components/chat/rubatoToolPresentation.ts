@@ -95,13 +95,72 @@ export function resolveRubatoToolName(
   return undefined;
 }
 
-export function rubatoToolIconName(toolName: string | null | undefined): WorkEntryIconName | undefined {
+export function classifyEvalIcon(
+  code: string | undefined,
+  summary?: string | undefined,
+): WorkEntryIconName {
+  const src = typeof code === "string" ? code : "";
+  const hint = typeof summary === "string" ? summary : "";
+
+  if (
+    /\b(?:apply_patch|writeFile(?:Sync)?|appendFile(?:Sync)?|tool\.(?:apply_patch|write|edit))\s*\(/u.test(src) ||
+    /(?:^|[^\w.])write\s*\(/m.test(src)
+  ) {
+    return "square-pen";
+  }
+
+  if (/\btool\.(?:Agent\w*|team_\w+)\s*\(/u.test(src)) return "bot";
+  if (/\btool\.session_\w+\s*\(/u.test(src)) return "message-circle";
+
+  const hasBash =
+    /\b(?:tool\.bash|execSync|execFileSync|spawnSync|spawn|subprocess\.(?:run|Popen)|os\.system)\s*\(/u.test(src);
+  if (
+    hasBash &&
+    /\b(?:git\s+(?:add|commit|push|pull|merge|rebase|checkout|tag|reset|worktree)|pnpm|npm|yarn|bun|vp\s+(?:test|build|check|exec)|vitest|jest|pytest|cargo|tsc|tsgo|chmod|mkdir|rm\s+-|cp\s+|mv\s+|gh\s+|apply\.mjs|node\s+--test)\b/u.test(
+      src,
+    )
+  ) {
+    return "terminal";
+  }
+
+  if (/\b(?:fetch|tool\.(?:browser_agent|webfetch|web_search|deep_research))\s*\(/u.test(src)) {
+    return "globe";
+  }
+
+  if (
+    /\b(?:rg|grep|ag|ack|fd|find|glob|tool\.(?:tool_search|memory_search|grep|glob|find|session_search))\b/u.test(src) ||
+    /(?:검색|찾기|필터링|\bsearch\b|\bgrep\b|\bfind\b)/iu.test(hint)
+  ) {
+    return "search";
+  }
+
+  if (
+    /(?:^|[^\w.])read\s*\(/m.test(src) ||
+    /\b(?:readFile(?:Sync)?|readdir(?:Sync)?|stat(?:Sync)?|open\s*\(|tool\.read)\b/u.test(src) ||
+    (hasBash &&
+      /\b(?:cat|head|tail|ls|pwd|wc|shasum|diff|git\s+(?:status|log|diff|show|branch|rev-parse))\b/u.test(src)) ||
+    /(?:읽기|확인|조회|목록|구조|상태|\bread\b|\binspect\b|\blist\b|\bcheck\b)/iu.test(hint)
+  ) {
+    return "eye";
+  }
+
+  if (hasBash) return "terminal";
+
+  return "code";
+}
+
+export function rubatoToolIconName(
+  toolName: string | null | undefined,
+  context?: { readonly code?: string | undefined; readonly summary?: string | undefined },
+): WorkEntryIconName | undefined {
   const resolved = resolveRubatoToolName(toolName);
   if (resolved === undefined) return undefined;
   const name = resolved.name;
   switch (name) {
     case "eval":
-      return "code";
+      return context && (context.code || context.summary)
+        ? classifyEvalIcon(context.code, context.summary)
+        : "code";
     case "memory_search":
       return "brain";
     case "tool_search":
@@ -150,9 +209,18 @@ export function rubatoWorkEntryIconName(
   workEntry: Pick<TimelineWorkEntry, "structuredPayload" | "toolTitle" | "label">,
 ): WorkEntryIconName | undefined {
   if (workEntry.structuredPayload?.type === "dynamic_tool") {
-    const byName = rubatoToolIconName(workEntry.structuredPayload.toolName);
+    const input = asRecord(workEntry.structuredPayload.input);
+    const evalContext = {
+      code: typeof input?.code === "string" ? input.code : undefined,
+      summary:
+        firstLine(input?.summary) ??
+        firstLine(input?.toolSummary) ??
+        firstLine(workEntry.structuredPayload.title) ??
+        firstLine(workEntry.label),
+    };
+    const byName = rubatoToolIconName(workEntry.structuredPayload.toolName, evalContext);
     if (byName !== undefined) return byName;
-    const byTitle = rubatoToolIconName(workEntry.structuredPayload.title);
+    const byTitle = rubatoToolIconName(workEntry.structuredPayload.title, evalContext);
     if (byTitle !== undefined) return byTitle;
   }
   return rubatoToolIconName(workEntry.toolTitle) ?? rubatoToolIconName(workEntry.label);
