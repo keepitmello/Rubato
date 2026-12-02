@@ -251,7 +251,6 @@ export function RubatoAgentSession({
             runs={NO_RUNS}
             supportsConversationRollback={false}
             isRevertingCheckpoint={false}
-            onOpenTurnDiff={ignore}
             onOpenThread={ignore}
             onForkFromRun={ignoreAsync}
             onRevertToTurnCount={ignore}

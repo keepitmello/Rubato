@@ -264,11 +264,7 @@ export function RubatoModelsPage() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection
-        id="rubato-default-model"
-        title="Default model"
-        description="Model used when starting a new thread. Automatically follows your connected providers."
-      >
+      <SettingsSection id="rubato-default-model" title="Default model">
         <SettingsRow
           serverScoped
           settingKeys={["defaultModelSelection"]}
@@ -353,7 +349,6 @@ export function RubatoModelsPage() {
       <SettingsSection
         id="rubato-browser-task-models"
         title="Browser agent models (ego lite)"
-        description="Per-task models and reasoning effort when browser_agent runs on ego (lite). Auto picks defaults when left untouched."
         headerAction={
           <Button size="xs" variant="outline" onClick={() => setShowCompare((open) => !open)}>
             {showCompare ? "Close comparison" : "Compare models"}
@@ -475,7 +470,6 @@ export function RubatoModelsPage() {
         <SettingsSection
           id="rubato-computer-use-models"
           title="Computer use models (macOS)"
-          description="Per-task models and reasoning effort for the isolated Cua Driver desktop worker. Auto picks defaults when left untouched."
           headerAction={
             <Button size="xs" variant="outline" onClick={() => setShowCompare((open) => !open)}>
               {showCompare ? "Close comparison" : "Compare models"}
@@ -587,7 +581,6 @@ export function RubatoModelsPage() {
       <SettingsSection
         id="rubato-worker-models"
         title="Helper workers"
-        description="Lightweight background models for Rubato Guide queries."
       >
 
         {guideStatus ? (
@@ -639,7 +632,6 @@ export function RubatoModelsPage() {
       <SettingsSection
         id="rubato-dream-models"
         title="Memory dream"
-        description="Ordered fallback ladder for nightly memory consolidation and memory summaries."
       >
         {dreamModels ? (
           <DreamModelsEditor
@@ -659,7 +651,6 @@ export function RubatoModelsPage() {
       <SettingsSection
         id="rubato-other-models"
         title="Other specialized models"
-        description="Per-companion models, default thread routing, and audio transcription models."
       >
         <SettingsRow
           title="Companions (Segno)"

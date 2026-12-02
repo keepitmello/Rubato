@@ -18,8 +18,8 @@ export const agyBackgroundEdits = {
       'replace',
     ],
     [
-      '{ prompt: [{ type: "text", text }, ...attachmentBlocks] },',
-      `{ prompt: [{ type: "text", text }, ...attachmentBlocks],
+      '{ prompt: steerPrompt },',
+      `{ prompt: steerPrompt,
                               ...(flavor.nativeRollback === undefined ? {} : { _meta: { rubato: {
                                 backgroundOrigin: { threadId: turnInput.threadId, runId: turnInput.runId },
                               } } }),

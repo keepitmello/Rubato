@@ -3,6 +3,7 @@
 // rows after it, that freed space reaches the disk, and that the server's layer runs it at
 // startup and every interval.
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EventId, MessageId, NodeId, OrchestrationV2AppThread, OrchestrationV2DomainEvent, ProjectId, ProviderDriverKind,
@@ -39,7 +40,9 @@ const storesOver = <E, R>(database: Layer.Layer<SqlClient.SqlClient, E, R>) => {
   const stores = Layer.mergeAll(database, EventStore.layer.pipe(Layer.provideMerge(database)),
     ProjectionStore.layer.pipe(Layer.provideMerge(database)));
   return Layer.mergeAll(stores, EventSink.layer.pipe(Layer.provide(stores)), IdAllocator.layer,
-    ProjectionMaintenance.layer.pipe(Layer.provide(stores)));
+    ProjectionMaintenance.layer.pipe(Layer.provide(stores))).pipe(
+    Layer.provideMerge(NodeCrypto.layer),
+  );
 };
 const layer = storesOver(SqlitePersistence.layerMemory);
 

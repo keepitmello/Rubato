@@ -71,7 +71,7 @@ export function rootPathnameFromState(state: NavigationState): string {
   const unchanged = options?.cache?.feedBuild;
   if (unchanged && anchoredMessages.length === 0 && unchanged.rows === visibleTurnItems &&
       unchanged.locale === locale && unchanged.nodes === options?.nodes &&
-      unchanged.attempts === options?.attempts && unchanged.checkpointSummaries === options?.checkpointSummaries) {
+      unchanged.attempts === options?.attempts) {
     return unchanged.feed;
   }
 `,

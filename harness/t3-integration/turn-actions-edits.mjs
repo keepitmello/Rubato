@@ -193,10 +193,12 @@ export const turnActionsEdits = {
     // The user's own message row, not the folded automation prompt above it: the last line
     // of the row's setup tells the two apart.
     [lines(
-      '  const previewImages = userImages.filter((image) => image.name.startsWith("preview-annotation-"));',
+      '  const isAnnotationScreenshot = (image: { readonly id: string }) =>',
+      '    annotationScreenshotIds.has(image.id);',
       '  const revertTurnCount = row.revertTurnCount;',
       ''), lines(
-      '  const previewImages = userImages.filter((image) => image.name.startsWith("preview-annotation-"));',
+      '  const isAnnotationScreenshot = (image: { readonly id: string }) =>',
+      '    annotationScreenshotIds.has(image.id);',
       '  const revertTurnCount = row.revertTurnCount;',
       '  // Rubato: the pencil in the actions opens an editor in place (RubatoMessageEdit.tsx).',
       '  const rubatoEditActivity = use(TimelineRowActivityCtx);',
@@ -207,7 +209,7 @@ export const turnActionsEdits = {
       '        {promptLink !== null && (',
       '          <MessageCopyButton',
       '            text={promptLink}',
-      '            label={gt("Copy prompt link")}',
+      '            label={gt`Copy prompt link`}',
       '            icon={LinkIcon}',
       '            variant="ghost"',
       '          />',

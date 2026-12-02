@@ -2,7 +2,6 @@
 // into a 4-group cognitive layout without splitting upstream panel source files.
 import { useNavigate } from "@tanstack/react-router";
 
-import { isSecretsFeatureEnabled } from "../../env";
 import { setRubatoOnboardingDismissed, useRubatoOnboardingDismissed } from "../../state/rubatoOnboarding";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -27,17 +26,14 @@ import {
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { SnapShotSettings } from "./SnapShotSettings";
 import { SourceControlSettingsPanel } from "./SourceControlSettings";
+import { useHasSecretProvidersEnvironment } from "./useAvailableSettingsSearchItems";
 import { WorktreesSettingsPanel } from "./WorktreesSettings";
 
 /** AI › Sessions & Threads (Auto-compact promoted to top, followed by Threads settings) */
 export function RubatoSessionsAndThreadsPage() {
   return (
     <SettingsPageContainer>
-      <SettingsSection
-        id="rubato-auto-compact"
-        title="Auto-compact"
-        description="Automatically compact long sessions before context limits or prompt-cache expiry."
-      >
+      <SettingsSection id="rubato-auto-compact" title="Auto-compact">
         <RubatoAutoCompactSettingsRows />
       </SettingsSection>
       <RubatoSectionScope>
@@ -127,6 +123,7 @@ export function RubatoGitAndWorktreesPage() {
 
 /** Dev & System › Advanced */
 export function RubatoAdvancedSettingsPage() {
+  const hasSecretProviders = useHasSecretProvidersEnvironment();
   return (
     <SettingsPageContainer>
       <RubatoSectionScope>
@@ -135,7 +132,7 @@ export function RubatoAdvancedSettingsPage() {
       <RubatoSectionScope>
         <LabsSettingsPanel />
       </RubatoSectionScope>
-      {isSecretsFeatureEnabled ? (
+      {hasSecretProviders ? (
         <RubatoSectionScope>
           <SecretsSettingsPanel />
         </RubatoSectionScope>

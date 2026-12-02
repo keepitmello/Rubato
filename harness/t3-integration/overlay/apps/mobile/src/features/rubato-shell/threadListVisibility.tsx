@@ -32,11 +32,11 @@ export function ThreadListVisibilitySettings() {
   const gt = useGT();
   const { preferences, save, loaded } = useVisibilityPreferences();
   return (
-    <SettingsSection title={gt("List display")}>
+    <SettingsSection title={gt`List display`}>
       <SettingsSwitchRow
         icon="text.bubble"
-        label={gt("Show companion-created threads")}
-        subtitle={gt("When hidden, you can still open them from a companion chat. Notifications are separate.")}
+        label={gt`Show companion-created threads`}
+        subtitle={gt`When hidden, you can still open them from a companion chat. Notifications are separate.`}
         value={preferences?.rubatoShowCompanionLeads === true}
         disabled={!loaded}
         onValueChange={(value) => void save({ transform: () => ({ rubatoShowCompanionLeads: value }) })}
@@ -129,7 +129,7 @@ export function useProjectVisibilityMenu<T extends { key: string; title: string;
   const visibleKeys = new Set(visibleScopes.map((scope) => scope.key));
   const items: AppBarMenuItem[] = scopes.length === 0 ? [] : [{
     id: "rubato-project-visibility",
-    title: gt("Projects shown in list"),
+    title: gt`Projects shown in list`,
     items: [
       ...scopes.map((scope) => ({
         id: `rubato-project-visibility:${scope.key}`,
@@ -140,7 +140,7 @@ export function useProjectVisibilityMenu<T extends { key: string; title: string;
           if (visibleKeys.has(scope.key)) selectProject(null);
         },
       })),
-      ...(active ? [{ id: "rubato-project-visibility:reset", title: gt("Show all projects"), onPress: visibility.reset }] : []),
+      ...(active ? [{ id: "rubato-project-visibility:reset", title: gt`Show all projects`, onPress: visibility.reset }] : []),
     ],
   }];
   return { items, active, visibleScopes, visibleKeys };
@@ -154,7 +154,7 @@ export function ProjectVisibilityPill({ items, active }: { items: readonly AppBa
     id: item.id, title: item.title, ...(item.selected === undefined ? {} : { state: item.selected ? "on" as const : "off" as const }),
   }] : []);
   return (
-    <ListFilterMenu label={gt("Projects shown")} accessibilityLabel={gt("Projects shown in list")} active={active}
+    <ListFilterMenu label={gt`Projects shown`} accessibilityLabel={gt`Projects shown in list`} active={active}
       actions={actions} onSelect={(id) => {
         const item = group.items.find((candidate) => candidate.id === id);
         if (item && "onPress" in item) item.onPress();

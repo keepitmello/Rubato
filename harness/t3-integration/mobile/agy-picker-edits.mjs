@@ -38,7 +38,7 @@ export const mobileAgyPickerEdits = {
         '    pickerOrder: settings?.rubatoPickerOrder,',
         '    picked: agyPicked,',
         '    displayedInstanceId: (pendingModel?.selection ?? props.selectedModel)?.instanceId,',
-        '    narrowed: searchQuery.trim().length > 0 || providerFilter === FAVORITES_PROVIDER_FILTER,',
+        '    narrowed: searchQuery.trim().length > 0 || favoritesOnly,',
         '  });',
         '  const pickAgyAgent = (railId: string, instanceId: string) => {',
         '    void Haptics.selectionAsync();',
@@ -61,7 +61,7 @@ export const mobileAgyPickerEdits = {
       '      readonly railId: string;\n' +
       '      readonly choice: AgyLoginChoice;\n' +
       '    }\n'],
-    ['const modelItems = (models: ReadonlyArray<ModelOption>) =>\n',
+    ['const modelItems = (\n',
       [
         '/** Rubato: the agents on one Antigravity login, as the desktop picker\'s choice above its models. */',
         'function ThreadSettingsAgyAgentChoice(props: {',
@@ -102,8 +102,8 @@ export const mobileAgyPickerEdits = {
         '',
         '',
       ].join('\n')],
-    ['      {\n        kind: "provider" as const,\n        key: `provider:${group.providerKey}`,\n        provider,\n      },\n',
-      '      {\n        kind: "provider" as const,\n        key: `provider:${group.providerKey}`,\n        provider,\n      },\n' +
+    ['        {\n          kind: "provider" as const,\n          key: `provider:${group.providerKey}`,\n          provider,\n        },\n',
+      '        {\n          kind: "provider" as const,\n          key: `provider:${group.providerKey}`,\n          provider,\n        },\n' +
       '      ...(collapsed || (session.agyChoices.get(group.providerKey)?.agents.length ?? 0) < 2\n' +
       '        ? []\n' +
       '        : [\n' +
@@ -115,7 +115,7 @@ export const mobileAgyPickerEdits = {
       '            },\n' +
       '          ]),\n',
       'replace'],
-    ['    } else if (item.kind === "notice") {\n',
-      '    } else if (item.kind === "agyAgents") {\n      content = <ThreadSettingsAgyAgentChoice item={item} />;\n'],
+    ['    if (item.kind === "notice") {\n',
+      '    if (item.kind === "agyAgents") {\n      return <ThreadSettingsAgyAgentChoice item={item} />;\n    }\n'],
   ],
 };

@@ -28,7 +28,7 @@ export function RubatoAndroidUpdateHost() {
         // Back from the install setting, the app asks again at once.
         if ((await installAndroidOffer(offer)) === "needs-permission") checkedAt = 0;
       } catch (cause) {
-        Alert.alert(gt("The update could not be installed"), cause instanceof Error ? cause.message : String(cause));
+        Alert.alert(gt`The update could not be installed`, cause instanceof Error ? cause.message : String(cause));
       }
     };
     const check = async () => {
@@ -39,11 +39,11 @@ export function RubatoAndroidUpdateHost() {
         const offer = await findAndroidOffer(Application.nativeBuildVersion, undefined, environments);
         if (!offer || declined.has(offer.build.versionCode)) return;
         Alert.alert(
-          gt("A new version of Rubato"),
-          gt("Your desktop has a newer build of this app. It downloads, then Android asks you to install it."),
+          gt`A new version of Rubato`,
+          gt`Your desktop has a newer build of this app. It downloads, then Android asks you to install it.`,
           [
-            { text: gt("Later"), style: "cancel", onPress: () => declined.add(offer.build.versionCode) },
-            { text: gt("Update"), onPress: () => void install(offer) },
+            { text: gt`Later`, style: "cancel", onPress: () => declined.add(offer.build.versionCode) },
+            { text: gt`Update`, onPress: () => void install(offer) },
           ],
         );
       } finally {

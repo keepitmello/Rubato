@@ -4,9 +4,9 @@
 import { useMemo } from "react";
 import { useWindowDimensions } from "react-native";
 
-import { FONT_FAMILIES } from "../../lib/fontFamilies";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { MarkdownImageAvailableWidthContext } from "../threads/ThreadMarkdownImage";
 import { SENT_FOREGROUND } from "./roomColors";
 import { BUBBLE_MAX_WIDTH, BUBBLE_PADDING_X } from "./roomLayout";
@@ -24,8 +24,9 @@ export function BubbleMarkdown(props: {
   readonly media?: RoomMedia;
 }) {
   const theme = useUniwindTheme();
-  const regular = FONT_FAMILIES.regular;
-  const bold = FONT_FAMILIES.bold;
+  const { fontFamilies, monoFontFamily } = useAppearancePreferences();
+  const regular = fontFamilies.regular;
+  const bold = fontFamilies.bold;
   const { width } = useWindowDimensions();
   const mine = props.mine === true;
   const textStyle = useMemo(() => {
@@ -50,8 +51,9 @@ export function BubbleMarkdown(props: {
       fontFamily: regular,
       headingFontFamily: bold,
       boldFontFamily: bold,
+      monoFontFamily,
     };
-  }, [theme, regular, bold, mine, props.body.fontSize, props.body.lineHeight]);
+  }, [theme, regular, bold, monoFontFamily, mine, props.body.fontSize, props.body.lineHeight]);
   const media = props.media;
   return (
     <MarkdownImageAvailableWidthContext value={bubbleContentWidth(width)}>

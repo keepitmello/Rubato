@@ -25,7 +25,7 @@ import {
   SelectValue,
 } from "../ui/select";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 // Settings > General > Behavior, under Thread notifications: which sound plays
@@ -64,6 +64,7 @@ function NotificationSoundRow({
   macSounds: ReadonlyArray<MacSound>;
   onOpen: () => void;
 }) {
+  const searchableSetting = useSearchableSetting();
   const key = NOTIFICATION_SOUND_SETTING[kind];
   const value = useScopedSettings((settings) => settings[key]);
   const updateSettings = useUpdateScopedSettings();

@@ -26,12 +26,14 @@ export const providerOverlays = [
   'apps/web/src/components/chat/RubatoEffortScope.tsx',
 ];
 
-const t3Route = [
+const t3RouteImports = [
   'import { useGT } from "gt-react";',
   '',
   'import { ProviderSettingsPanel } from "../components/settings/ProviderSettingsPanel";',
   'import { useSettingsScope } from "../components/settings/SettingsScopeContext";',
-  '',
+].join('\n');
+
+const t3RouteBody = [
   'function SettingsProvidersRoute() {',
   '  const target = Route.useSearch();',
   '  const { environment, scope } = useSettingsScope();',
@@ -40,8 +42,8 @@ const t3Route = [
   '    return (',
   '      <p className="p-8 text-sm text-muted-foreground">',
   '        {scope.kind === "environment"',
-  '          ? gt("Reconnect {label} to set up its providers.", { label: scope.label })',
-  '          : gt("Connect an environment to set up its providers.")}',
+  '          ? gt`Reconnect ${{ label: scope.label }} to set up its providers.`',
+  '          : gt`Connect an environment to set up its providers.`}',
   '      </p>',
   '    );',
   '  }',
@@ -88,8 +90,8 @@ export const providerEdits = {
       'replace',
     ],
     [
-      "        next === \"favorites\" ? gt(\"Favorites\") : (entryByInstanceId.get(next)?.displayName ?? next),",
-      "        next === \"favorites\"\n          ? gt(\"Favorites\")\n          : (railEntries.find((entry) => entry.instanceId === next)?.displayName ?? next),",
+      "        next === \"favorites\" ? gt`Favorites` : (entryByInstanceId.get(next)?.displayName ?? next),",
+      "        next === \"favorites\"\n          ? gt`Favorites`\n          : (railEntries.find((entry) => entry.instanceId === next)?.displayName ?? next),",
       'replace',
     ],
     [
@@ -117,7 +119,8 @@ export const providerEdits = {
       '    "./rubatoAgyAccounts": {\n      "types": "./src/rubatoAgyAccounts.ts",\n      "import": "./src/rubatoAgyAccounts.ts"\n    },\n'],
   ],
   'apps/web/src/routes/_chat.settings.providers.tsx': [
-    [t3Route, 'import { RubatoProvidersSettingsPanel } from "../components/settings/RubatoProvidersSettings";\n', 'replace'],
+    [t3RouteImports, 'import { RubatoProvidersSettingsPanel } from "../components/settings/RubatoProvidersSettings";', 'replace'],
+    [t3RouteBody, '', 'replace'],
     ['  component: SettingsProvidersRoute,\n', '  component: RubatoProvidersSettingsPanel,\n', 'replace'],
   ],
   // Under the picker's levels: a level picked here stays in this conversation; the default is on this page.

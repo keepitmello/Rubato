@@ -9,7 +9,7 @@ import { updateClientSettings, useClientSettings } from "../../hooks/useSettings
 import { windowMaterialState } from "../../rubatoWindowMaterial";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 
 const SIDEBAR_MATERIAL_LABELS: Record<SidebarMaterial, string> = {
   opaque: "Opaque",
@@ -18,6 +18,7 @@ const SIDEBAR_MATERIAL_LABELS: Record<SidebarMaterial, string> = {
 };
 
 export function SidebarMaterialSettingsRow() {
+  const searchableSetting = useSearchableSetting();
   const saved = useClientSettings((settings) => settings.sidebarMaterial);
   const machine = windowMaterialState;
   if (machine === null || machine.available.length < 2) return null;

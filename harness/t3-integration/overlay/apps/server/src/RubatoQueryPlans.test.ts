@@ -6,6 +6,7 @@
 // it would run each one: a plan that walks a large table from end to end fails, whichever code
 // sent it.
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   EventId, ProjectId, ProviderInstanceId, ThreadId, TurnItemId,
   type OrchestrationV2AppThread, type OrchestrationV2DomainEvent,
@@ -88,7 +89,9 @@ const layer = (() => {
   const database = SqlitePersistence.layerMemory;
   const stores = Layer.mergeAll(database, EventStore.layer.pipe(Layer.provideMerge(database)),
     ProjectionStore.layer.pipe(Layer.provideMerge(database)));
-  return Layer.mergeAll(stores, EventSink.layer.pipe(Layer.provide(stores)), IdAllocator.layer);
+  return Layer.mergeAll(stores, EventSink.layer.pipe(Layer.provide(stores)), IdAllocator.layer).pipe(
+    Layer.provideMerge(NodeCrypto.layer),
+  );
 })();
 
 const DAY = 24 * 60 * 60 * 1000;

@@ -59,7 +59,7 @@ const panelProps = (indent) => lines(
 
 export const agentsSurfaceEdits = {
   'apps/web/src/rightPanelStore.ts': [
-    ['  "side-chat",\n] as const;', '  "side-chat",\n  "agents",\n] as const;', 'replace'],
+    ['  "workflow-run",\n] as const;', '  "workflow-run",\n  "agents",\n] as const;', 'replace'],
     ['  | { id: "pull-requests"; kind: "pull-requests" }\n', lines(
       '  | { id: "pull-requests"; kind: "pull-requests" }',
       '  /** Rubato: the thread\'s agents and taskforces (RubatoAgentsPanel.tsx). */',
@@ -67,12 +67,6 @@ export const agentsSurfaceEdits = {
       ''), 'replace'],
     ['    case "device":\n      return { id: "device", kind };\n',
       '    case "agents":\n      return { id: "agents", kind };\n'],
-    [lines(
-      '                    const kind = (surface as { kind?: string }).kind;',
-      '                    if (kind === "plan" || kind === "agents") return [];'), lines(
-      '                    // Removed surfaces: plans render inline. Rubato keeps agents.',
-      '                    const kind = (surface as { kind?: string }).kind;',
-      '                    if (kind === "plan") return [];'), 'replace'],
   ],
   // Upstream's migration test drops a stored Agents tab; Rubato keeps it.
   'apps/web/src/rightPanelStore.test.ts': [
@@ -97,7 +91,6 @@ export const agentsSurfaceEdits = {
       '')],
   ],
   'apps/web/src/components/RightPanelTabs.tsx': [
-    ['  Smartphone,\n  ChevronDown,\n', '  Bot,\n'],
     ['  pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;\n  children: ReactNode;\n', lines(
       '  pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;',
       '  /** Rubato: the Agents surface; panels other than a thread\'s leave these out. */',
@@ -248,7 +241,7 @@ export const agentsSurfaceEdits = {
   ],
   'apps/web/src/components/chat/RightPanelSurfaceContent.tsx': [
     ['  ScopedThreadRef,\n', '  ScopedThreadRef,\n  ThreadId,\n', 'replace'],
-    ['import SideChatPane from "./SideChatPane";\n', lines(
+    ['import SideThreadPane from "./SideThreadPane";\n', lines(
       'import { RubatoAgentsPanel } from "../RubatoAgentsPanel";',
       'import type { AgentPanelModel } from "../rubatoAgentPanelModel";',
       '')],
