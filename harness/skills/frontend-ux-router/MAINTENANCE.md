@@ -24,7 +24,7 @@
 
 이 스킬의 정본은 Rubato 저장소의 `harness/skills/frontend-ux-router/`다. `~/.agents/skills/frontend-ux-router/`는 설치기가 풀어 둔 설치본이고, 개인 오버레이를 쓰는 기기에서는 그 오버레이가 설치본을 덮는다. 설치본을 직접 고쳐 정본을 대신하지 않는다.
 
-`~/.claude/skills`는 `~/.agents/skills`를 가리키는 심링크다. Codex의 `~/.codex/skills/frontend-ux-router/`는 별도 사본이며 Rubato 설치로 갱신되지 않는다. 다른 실행 경로도 실제 연결을 확인하기 전에는 같은 본문을 받는다고 가정하지 않는다.
+`~/.claude/skills`가 `~/.agents/skills`를 가리키는지는 기기마다 다르다. Codex의 `~/.codex/skills/frontend-ux-router/`는 별도 사본이며 Rubato 설치로 갱신되지 않는다. 다른 실행 경로도 실제 연결을 확인하기 전에는 같은 본문을 받는다고 가정하지 않는다.
 
 공유 레포에 올릴 때는 정본 폴더에서 보낸다. README.md는 레포에만 있다(rsync에서 exclude). 정본 수정·설치·공유 저장소 반영은 현재 요청의 쓰기·배포 권한을 따른다.
 
@@ -32,7 +32,7 @@
 cd $(mktemp -d) && gh repo clone keepitmello/frontend-ux-router repo && cd repo
 rsync -a --delete --exclude .git --exclude README.md <Rubato 저장소>/harness/skills/frontend-ux-router/ .
 git add -A && git commit -m "<what failure this addresses>"
-git push
+git push  # 이 레포에 쓰기 권한이 있는 계정으로
 ```
 
 하위 참조 디렉토리의 진입점은 `guide.md`다 — `SKILL.md`로 되돌리지 마라. 중첩 `SKILL.md`가 없어야 Claude 스킬 로더가 최상위 하나만 스킬로 잡는다. SKILL.md 라우트 표가 `references/<name>/guide.md`로 직접 부르므로 이름을 바꾸면 링크가 깨진다.

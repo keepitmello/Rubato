@@ -9,7 +9,7 @@ If an old explanation shows a fixed conversation stage or a prior product PASS r
 
 # Why this structure looks this way — a methodology map
 
-Full text of the original research report (author-kept raw material): if it is local, at `~/.claude/roo-channel/.consult/product-framing/response.md` (including source·evidence levels marked [A]–[D]).
+The full original research report (with source·evidence levels marked [A]–[D]) is the author's raw material and is not part of this repository.
 
 ## The methodologies are not substitutes but different layers
 
