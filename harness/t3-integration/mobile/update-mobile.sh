@@ -55,17 +55,28 @@ case "$applied" in
 esac
 
 cd "$T3_MOBILE"
+run_pnpm() {
+  local want_pm
+  want_pm="$(node -p "(require('$T3_MOBILE/package.json').packageManager || '').replace(/^pnpm@/, '').split('+')[0]" 2>/dev/null || true)"
+  if [ -n "$want_pm" ] && [ -x "$HOME/.local/share/vite-plus/package_manager/pnpm/$want_pm/pnpm/bin/pnpm" ]; then
+    "$HOME/.local/share/vite-plus/package_manager/pnpm/$want_pm/pnpm/bin/pnpm" "$@"
+  elif command -v pnpm >/dev/null 2>&1 && { [ -z "$want_pm" ] || [ "$(pnpm --version 2>/dev/null || true)" = "$want_pm" ]; }; then
+    pnpm "$@"
+  else
+    corepack pnpm "$@"
+  fi
+}
 stamp=node_modules/.rubato-mobile-lock
 want="$(shasum -a 256 pnpm-lock.yaml | cut -d' ' -f1)"
 if [ "$(cat "$stamp" 2>/dev/null || true)" != "$want" ]; then
-  corepack pnpm install --frozen-lockfile --prefer-offline --config.confirm-modules-purge=false \
+  run_pnpm install --frozen-lockfile --prefer-offline --config.confirm-modules-purge=false \
     --cpu="$(node -p process.arch)" --os="$(node -p process.platform)"
   printf '%s\n' "$want" > "$stamp"
 fi
 cd apps/mobile
 source "$HERE/generate-icon.sh"
 place_mobile_icons "$source_dir"
-corepack pnpm run generate >/dev/null
+run_pnpm run generate >/dev/null
 message="${1:-$(git -C "$INTEGRATION" log -1 --format=%s | cut -c1-120)}"
 publish() { npx -y eas-cli@27 update --branch production --environment production --platform "$1" --message "$message" --non-interactive; }
 if [ "$platform" != android ]; then
@@ -74,7 +85,7 @@ fi
 if [ "$platform" != ios ]; then
   export RUBATO_ANDROID=1
   unset RUBATO_ANDROID_RUNTIME
-  runtime="$(corepack pnpm exec expo-updates fingerprint:generate --platform android 2>/dev/null | node "$HERE/android-runtime.mjs")"
+  runtime="$(run_pnpm exec expo-updates fingerprint:generate --platform android 2>/dev/null | node "$HERE/android-runtime.mjs")"
   [ -n "$runtime" ] || { printf 'Could not work out the Android runtime version (expo-updates fingerprint).\n' >&2; exit 1; }
   printf 'Android runtime %s\n' "$runtime"
   RUBATO_ANDROID_RUNTIME="$runtime" publish android

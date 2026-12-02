@@ -87,6 +87,7 @@
     "apps/mobile/src/features/threads/ThreadSettingsSheet.tsx": "f2176972a9031df1345dea2ec1c882b1923b044b0f057edb9f9da29b612653c7",
     "apps/mobile/src/features/threads/thread-list-v2-items.tsx": "31165e1fa2cd5490f50072d2e9da7d073047cbf7e2a3c6d36b8a492892950dce",
     "apps/mobile/src/features/threads/thread-subagent-group.tsx": "714c7cb2ef68da2d025ae64e12526d72c99c9ac4bbd5c9290b92f42d86e79f86",
+    "apps/mobile/src/features/threads/thread-work-log.tsx": "6cd34d1531fa8dda41709475347f07e8d8023a500f7c0794d24457e9e46f9c79",
     "apps/mobile/src/features/updates/app-updates.ts": "6aec278bdce19c2178a9a534dbe2d3db80ddd9bbb0b2d16312de588241d53f51",
     "apps/mobile/src/features/usage/UsageLimitsPooled.tsx": "dc5af483d074e8cf24c79a778aaef8d990eae46b8f143033fcdd71047c010303",
     "apps/mobile/src/features/usage/providerColors.ts": "535397c2262cdfed5518ad93958acdb38f203efc25d3a6ef7a9c215c5bbd4406",

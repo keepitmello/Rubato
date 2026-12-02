@@ -28,6 +28,7 @@ export const localAgyOverlays = [
   'apps/web/src/components/chat/RubatoToolLabel.tsx',
   'apps/mobile/src/lib/rubatoToolPresentation.ts',
   'apps/mobile/src/lib/rubatoToolPresentation.test.ts',
+  'apps/mobile/src/features/threads/RubatoMobileToolLabel.tsx',
 ];
 
 export const localAgyEdits = {
@@ -187,17 +188,86 @@ export const localAgyEdits = {
   'apps/mobile/src/lib/threadActivity.ts': [
     [
       '  formatSearchToolLabel,\n} from "@t3tools/shared/toolActivityCopy";\n',
-      '  formatSearchToolLabel,\n} from "@t3tools/shared/toolActivityCopy";\nimport { formatRubatoMobileDynamicToolLabel, rubatoMobileToolIconName } from "./rubatoToolPresentation";\n',
+      '  formatSearchToolLabel,\n} from "@t3tools/shared/toolActivityCopy";\nimport { formatRubatoMobileDynamicToolLabel, rubatoMobileTurnItemIconName, rubatoMobileWorkGroupIconName } from "./rubatoToolPresentation";\n',
+      'replace',
+    ],
+    [
+      '    | "agent"\n    | "alert"\n    | "browser"\n',
+      '    | "agent"\n    | "alert"\n    | "brain"\n    | "browser"\n    | "clock"\n',
+      'replace',
+    ],
+    [
+      '    | "hammer"\n    | "lock"\n',
+      '    | "hammer"\n    | "image"\n    | "lock"\n',
+      'replace',
+    ],
+    [
+      '      readonly toolSurface?: WorkLogPresentationEntry["toolSurface"];\n      readonly toolIcon?: WorkLogPresentationEntry["toolIcon"];\n',
+      '      readonly toolSurface?: WorkLogPresentationEntry["toolSurface"];\n      readonly rubatoIcon?: ThreadFeedActivity["icon"];\n      readonly toolIcon?: WorkLogPresentationEntry["toolIcon"];\n',
       'replace',
     ],
     [
       '  if (item.type === "dynamic_tool") {\n    const classified = classifyToolActivity({',
-      '  if (item.type === "dynamic_tool") {\n    const rubatoIcon = rubatoMobileToolIconName(item.toolName) ?? rubatoMobileToolIconName(item.title);\n    if (rubatoIcon) return rubatoIcon;\n    const classified = classifyToolActivity({',
+      '  if (item.type === "command_execution" || item.type === "dynamic_tool") {\n    const rubatoIcon = rubatoMobileTurnItemIconName(item);\n    if (rubatoIcon) return rubatoIcon;\n  }\n  if (item.type === "dynamic_tool") {\n    const classified = classifyToolActivity({',
       'replace',
     ],
     [
       '  const title =\n    (item.type === "dynamic_tool"\n      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)\n      : undefined) ?? item.title?.trim();\n',
       '  const rubatoMobileLabel =\n    item.type === "dynamic_tool" ? formatRubatoMobileDynamicToolLabel(item, resolve) : undefined;\n  if (rubatoMobileLabel) return rubatoMobileLabel;\n  const title =\n    (item.type === "dynamic_tool"\n      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)\n      : undefined) ?? item.title?.trim();\n',
+      'replace',
+    ],
+    [
+      '    summaryKind: toolGroupSummaryKind(\n      (live ? [latestActivity] : activities).map((activity) => activity.workEntry),\n    ),\n    ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),\n',
+      '    ...(() => {\n      const groupSummaryKind = toolGroupSummaryKind(\n        (live ? [latestActivity] : activities).map((activity) => activity.workEntry),\n      );\n      const groupRubatoIcon =\n        groupSummaryKind === "other" ||\n        groupSummaryKind === "mixed" ||\n        groupSummaryKind === "dynamic-tool"\n          ? rubatoMobileWorkGroupIconName(live ? [latestActivity] : activities)\n          : undefined;\n      return {\n        summaryKind: groupSummaryKind,\n        ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),\n        ...(groupRubatoIcon ? { rubatoIcon: groupRubatoIcon } : {}),\n      };\n    })(),\n',
+      'replace',
+    ],
+  ],
+  'apps/mobile/src/features/threads/ThreadFeed.tsx': [
+    [
+      '        toolSurface={entry.toolSurface}\n        toolIcon={entry.toolIcon}\n',
+      '        toolSurface={entry.toolSurface}\n        rubatoIcon={entry.rubatoIcon}\n        toolIcon={entry.toolIcon}\n',
+      'replace',
+    ],
+  ],
+  'apps/mobile/src/features/threads/thread-work-log.tsx': [
+    [
+      'import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";\n',
+      'import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";\nimport { mobileActivityDurationLabel } from "../../lib/rubatoToolPresentation";\nimport { RubatoMobileToolLabel } from "./RubatoMobileToolLabel";\n',
+      'replace',
+    ],
+    [
+      '    case "alert":\n      return { ios: "exclamationmark.triangle", android: "error" };\n',
+      '    case "alert":\n      return { ios: "exclamationmark.triangle", android: "error" };\n    case "brain":\n      return "brain";\n',
+      'replace',
+    ],
+    [
+      '    case "check":\n      return { ios: "checkmark", android: "check" };\n',
+      '    case "check":\n      return { ios: "checkmark", android: "check" };\n    case "clock":\n      return "clock";\n',
+      'replace',
+    ],
+    [
+      '    case "hammer":\n      return { ios: "hammer", android: "construction" };\n',
+      '    case "hammer":\n      return { ios: "hammer", android: "construction" };\n    case "image":\n      return "photo";\n',
+      'replace',
+    ],
+    [
+      '            <WorkLogLabel\n              tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n            >\n              {displayText}\n',
+      '            <WorkLogLabel\n              tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n            >\n              <RubatoMobileToolLabel\n                text={displayText}\n                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n              />\n',
+      'replace',
+    ],
+    [
+      '          <View className="h-4 w-4 items-center justify-center">\n            {canExpand ? (\n',
+      '          {(() => {\n            const durationLabel = mobileActivityDurationLabel(row);\n            return durationLabel ? (\n              <Text\n                selectable={false}\n                className="pr-1 text-2xs text-foreground-muted/65"\n                style={{ fontVariant: ["tabular-nums"] }}\n              >\n                {durationLabel}\n              </Text>\n            ) : null;\n          })()}\n          <View className="h-4 w-4 items-center justify-center">\n            {canExpand ? (\n',
+      'replace',
+    ],
+    [
+      '  readonly toolSurface?: import("@t3tools/contracts").ToolActivitySurface;\n  readonly toolIcon?: ToolActivityIcon;\n',
+      '  readonly toolSurface?: import("@t3tools/contracts").ToolActivitySurface;\n  readonly rubatoIcon?: ThreadFeedActivity["icon"];\n  readonly toolIcon?: ToolActivityIcon;\n',
+      'replace',
+    ],
+    [
+      '  const icon =\n    props.summaryToolIcon ??\n    (props.toolSurface\n      ? workRowSymbolName(props.toolSurface)\n      : toolGroupSummarySymbolName(props.summaryKind));\n',
+      '  const icon =\n    props.summaryToolIcon ??\n    (props.toolSurface\n      ? workRowSymbolName(props.toolSurface)\n      : props.rubatoIcon\n        ? workRowSymbolName(props.rubatoIcon)\n        : toolGroupSummarySymbolName(props.summaryKind));\n',
       'replace',
     ],
   ],
