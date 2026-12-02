@@ -1,0 +1,520 @@
+/**
+ * Splits a markdown reply into native-rendered markdown runs, GFM tables, and `<details>` blocks
+ * so the mobile app can render tables with responsive column sizing + `data-tone` text colours and
+ * native collapsible `<details>` accordions (reply-visuals-edits.mjs).
+ */
+
+export type RubatoTone = "good" | "warn" | "bad";
+export type TableAlignment = "left" | "center" | "right";
+
+export interface TableCellRun {
+  readonly text: string;
+  readonly tone?: RubatoTone;
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+  readonly code?: boolean;
+  readonly href?: string;
+}
+
+export interface TableCell {
+  readonly raw: string;
+  readonly plainText: string;
+  readonly runs: ReadonlyArray<TableCellRun>;
+  readonly tone?: RubatoTone;
+}
+
+export interface RubatoTableSegment {
+  readonly kind: "table";
+  readonly key: string;
+  readonly headers: ReadonlyArray<TableCell>;
+  readonly rows: ReadonlyArray<ReadonlyArray<TableCell>>;
+  readonly alignments: ReadonlyArray<TableAlignment>;
+}
+
+export interface RubatoDetailsSegment {
+  readonly kind: "details";
+  readonly key: string;
+  readonly summary: string;
+  readonly body: string;
+  readonly defaultOpen: boolean;
+}
+
+export interface RubatoMarkdownTextSegment {
+  readonly kind: "markdown";
+  readonly key: string;
+  readonly content: string;
+}
+
+export type RubatoMarkdownSegment =
+  | RubatoMarkdownTextSegment
+  | RubatoTableSegment
+  | RubatoDetailsSegment;
+
+export type MobileTableLayout =
+  | {
+      readonly mode: "fit";
+      readonly columnWidths: ReadonlyArray<number>;
+      readonly totalWidth: number;
+    }
+  | {
+      readonly mode: "sticky";
+      readonly firstColumnWidth: number;
+      readonly otherColumnWidths: ReadonlyArray<number>;
+      readonly scrollContentWidth: number;
+    };
+
+const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const TABLE_DELIMITER_CELL = /^:?-{1,}:?$/;
+const DETAILS_OPEN_LINE = /^[ \t]{0,3}<details\b([^>]*)>/i;
+const DETAILS_CLOSE_TAG = /<\/details\s*>/i;
+const SUMMARY_BLOCK = /<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i;
+
+function decodeEntities(value: string): string {
+  return value.replace(
+    /&(?:#(\d+)|#x([0-9a-f]+)|amp|apos|gt|lt|nbsp|quot);/gi,
+    (entity, dec: string | undefined, hex: string | undefined) => {
+      if (dec) {
+        const cp = Number.parseInt(dec, 10);
+        return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff
+          ? String.fromCodePoint(cp)
+          : entity;
+      }
+      if (hex) {
+        const cp = Number.parseInt(hex, 16);
+        return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff
+          ? String.fromCodePoint(cp)
+          : entity;
+      }
+      switch (entity.toLowerCase()) {
+        case "&amp;":
+          return "&";
+        case "&apos;":
+          return "'";
+        case "&gt;":
+          return ">";
+        case "&lt;":
+          return "<";
+        case "&nbsp;":
+          return " ";
+        case "&quot;":
+          return '"';
+        default:
+          return entity;
+      }
+    },
+  );
+}
+
+/** Fast pre-check so messages without tables or `<details>` skip segmentation entirely. */
+export function hasRubatoBlockSegments(markdown: string): boolean {
+  if (/<details\b/i.test(markdown)) return true;
+  if (!markdown.includes("|") || !markdown.includes("-")) return false;
+  return /^[ \t]*\|?[ \t]*:?-{1,}:?[ \t]*\|/m.test(markdown);
+}
+
+/** Splits a single GFM table row into raw cell strings, respecting `\|` escapes and `code`. */
+export function splitTableRow(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|")) return null;
+  let body = trimmed;
+  if (body.startsWith("|")) body = body.slice(1);
+  if (body.endsWith("|") && !body.endsWith("\\|")) body = body.slice(0, -1);
+
+  const cells: string[] = [];
+  let current = "";
+  let inCode = false;
+  let codeTicks = 0;
+
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i]!;
+    if (ch === "\\" && !inCode && i + 1 < body.length && body[i + 1] === "|") {
+      current += "|";
+      i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      let ticks = 1;
+      while (body[i + ticks] === "`") ticks += 1;
+      if (!inCode) {
+        inCode = true;
+        codeTicks = ticks;
+      } else if (ticks === codeTicks) {
+        inCode = false;
+        codeTicks = 0;
+      }
+      current += body.slice(i, i + ticks);
+      i += ticks - 1;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseDelimiterRow(line: string): TableAlignment[] | null {
+  const cells = splitTableRow(line);
+  if (!cells || cells.length < 2) return null;
+  const alignments: TableAlignment[] = [];
+  for (const cell of cells) {
+    const c = cell.trim();
+    if (!TABLE_DELIMITER_CELL.test(c)) return null;
+    if (c.startsWith(":") && c.endsWith(":")) alignments.push("center");
+    else if (c.endsWith(":")) alignments.push("right");
+    else alignments.push("left");
+  }
+  return alignments;
+}
+
+const INLINE_TOKEN =
+  /<span\b[^>]*\bdata-tone\s*=\s*(?:"(good|warn|bad)"|'(good|warn|bad)'|(good|warn|bad))[^>]*>([\s\S]*?)<\/span\s*>|<br\s*\/?>|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)|\*([^*]+)\*|<\/?[a-z][^>]*>/gi;
+
+function parseInlineRuns(
+  raw: string,
+  inheritedTone?: RubatoTone,
+  inheritedBold?: boolean,
+): TableCellRun[] {
+  const normalized = raw.replace(/&#10;/gi, "\n");
+  const runs: TableCellRun[] = [];
+  let cursor = 0;
+
+  for (const match of normalized.matchAll(INLINE_TOKEN)) {
+    const start = match.index ?? 0;
+    if (start > cursor) {
+      const plain = decodeEntities(normalized.slice(cursor, start));
+      if (plain.length > 0) {
+        runs.push({
+          text: plain,
+          ...(inheritedTone ? { tone: inheritedTone } : {}),
+          ...(inheritedBold ? { bold: true } : {}),
+        });
+      }
+    }
+
+    const full = match[0];
+    const toneVal = (match[1] ?? match[2] ?? match[3])?.toLowerCase() as RubatoTone | undefined;
+    const toneInner = match[4];
+    const codeInner = match[5];
+    const boldInner = match[6] ?? match[7];
+    const linkLabel = match[8];
+    const linkHref = match[9];
+    const italicInner = match[10];
+
+    if (toneVal && toneInner !== undefined) {
+      runs.push(...parseInlineRuns(toneInner, toneVal, true));
+    } else if (/^<br\b/i.test(full)) {
+      runs.push({ text: "\n" });
+    } else if (codeInner !== undefined) {
+      runs.push({
+        text: decodeEntities(codeInner),
+        code: true,
+        ...(inheritedTone ? { tone: inheritedTone } : {}),
+      });
+    } else if (boldInner !== undefined) {
+      runs.push(...parseInlineRuns(boldInner, inheritedTone, true));
+    } else if (linkLabel !== undefined && linkHref !== undefined) {
+      runs.push({
+        text: decodeEntities(linkLabel),
+        href: linkHref,
+        ...(inheritedTone ? { tone: inheritedTone } : {}),
+        ...(inheritedBold ? { bold: true } : {}),
+      });
+    } else if (italicInner !== undefined) {
+      runs.push({
+        text: decodeEntities(italicInner),
+        italic: true,
+        ...(inheritedTone ? { tone: inheritedTone } : {}),
+        ...(inheritedBold ? { bold: true } : {}),
+      });
+    }
+    // Any other bare HTML tag is stripped while leaving surrounding text intact.
+    cursor = start + full.length;
+  }
+
+  if (cursor < normalized.length) {
+    const tail = decodeEntities(normalized.slice(cursor));
+    if (tail.length > 0) {
+      runs.push({
+        text: tail,
+        ...(inheritedTone ? { tone: inheritedTone } : {}),
+        ...(inheritedBold ? { bold: true } : {}),
+      });
+    }
+  }
+
+  return runs;
+}
+
+export function parseTableCell(raw: string): TableCell {
+  const runs = parseInlineRuns(raw.trim());
+  const plainText = runs
+    .map((r) => r.text)
+    .join("")
+    .trim();
+  const tone = runs.find((r) => r.tone !== undefined)?.tone;
+  return { raw, plainText, runs, ...(tone ? { tone } : {}) };
+}
+
+function normalizeRowCells(rawCells: string[], colCount: number): TableCell[] {
+  const result: TableCell[] = [];
+  for (let i = 0; i < colCount; i += 1) {
+    result.push(parseTableCell(rawCells[i] ?? ""));
+  }
+  return result;
+}
+
+function cleanSummaryText(raw: string): string {
+  return decodeEntities(raw.replace(/<[^>]+>/g, ""))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function splitRubatoMarkdownSegments(markdown: string): RubatoMarkdownSegment[] {
+  if (!hasRubatoBlockSegments(markdown)) {
+    return markdown.length > 0 ? [{ kind: "markdown", key: "md:0", content: markdown }] : [];
+  }
+
+  const lines = markdown.split("\n");
+  const segments: RubatoMarkdownSegment[] = [];
+  let mdBuffer: string[] = [];
+  let segIdx = 0;
+
+  const flushMarkdown = () => {
+    const content = mdBuffer.join("\n").replace(/^\n+|\n+$/g, "");
+    if (content.length > 0) {
+      segments.push({ kind: "markdown", key: `md:${segIdx++}`, content });
+    }
+    mdBuffer = [];
+  };
+
+  let activeFenceChar: string | null = null;
+  let activeFenceLen = 0;
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+
+    // Track fenced code blocks so tables or <details> inside code examples stay untouched.
+    if (activeFenceChar !== null) {
+      mdBuffer.push(line);
+      const closeRe = new RegExp(`^[ \\t]{0,3}${activeFenceChar}{${activeFenceLen},}[ \\t]*$`);
+      if (closeRe.test(line)) {
+        activeFenceChar = null;
+        activeFenceLen = 0;
+      }
+      i += 1;
+      continue;
+    }
+
+    const fenceMatch = FENCE_OPEN.exec(line);
+    if (fenceMatch) {
+      activeFenceChar = fenceMatch[1]![0]!;
+      activeFenceLen = fenceMatch[1]!.length;
+      mdBuffer.push(line);
+      i += 1;
+      continue;
+    }
+
+    // Check for <details> block (must have a matching </details> outside fences).
+    const detailsOpen = DETAILS_OPEN_LINE.exec(line);
+    if (detailsOpen) {
+      let depth = 0;
+      let endIdx = -1;
+      let innerFenceChar: string | null = null;
+      let innerFenceLen = 0;
+
+      for (let j = i; j < lines.length; j += 1) {
+        const candidate = lines[j]!;
+        if (innerFenceChar !== null) {
+          const innerClose = new RegExp(`^[ \\t]{0,3}${innerFenceChar}{${innerFenceLen},}[ \\t]*$`);
+          if (innerClose.test(candidate)) {
+            innerFenceChar = null;
+            innerFenceLen = 0;
+          }
+          continue;
+        }
+        const innerFence = FENCE_OPEN.exec(candidate);
+        if (innerFence) {
+          innerFenceChar = innerFence[1]![0]!;
+          innerFenceLen = innerFence[1]!.length;
+          continue;
+        }
+        const opens = (candidate.match(/<details\b/gi) ?? []).length;
+        const closes = (candidate.match(/<\/details\s*>/gi) ?? []).length;
+        depth += opens - closes;
+        if (depth <= 0 && DETAILS_CLOSE_TAG.test(candidate)) {
+          endIdx = j;
+          break;
+        }
+      }
+
+      if (endIdx !== -1) {
+        const rawBlock = lines.slice(i, endIdx + 1).join("\n");
+        const inner = rawBlock
+          .replace(/^[ \t]{0,3}<details\b[^>]*>/i, "")
+          .replace(/<\/details\s*>[ \t]*$/i, "");
+        const summaryMatch = SUMMARY_BLOCK.exec(inner);
+        const summary = summaryMatch ? cleanSummaryText(summaryMatch[1] ?? "") : "";
+        const body = (
+          summaryMatch
+            ? inner.slice(0, summaryMatch.index) +
+              inner.slice(summaryMatch.index + summaryMatch[0].length)
+            : inner
+        ).trim();
+        const defaultOpen = /\bopen\b/i.test(detailsOpen[1] ?? "");
+
+        flushMarkdown();
+        segments.push({
+          kind: "details",
+          key: `details:${segIdx++}`,
+          summary,
+          body,
+          defaultOpen,
+        });
+        i = endIdx + 1;
+        continue;
+      }
+    }
+
+    // Check for GFM table: header row + delimiter row.
+    if (i + 1 < lines.length) {
+      const alignments = parseDelimiterRow(lines[i + 1]!);
+      if (alignments) {
+        const headerRaw = splitTableRow(line);
+        if (headerRaw && headerRaw.length === alignments.length) {
+          const colCount = alignments.length;
+          const headers = normalizeRowCells(headerRaw, colCount);
+          const rows: TableCell[][] = [];
+          let j = i + 2;
+          while (j < lines.length) {
+            const rowLine = lines[j]!;
+            if (rowLine.trim().length === 0 || FENCE_OPEN.test(rowLine)) break;
+            const rawCells = splitTableRow(rowLine);
+            if (!rawCells) break;
+            rows.push(normalizeRowCells(rawCells, colCount));
+            j += 1;
+          }
+
+          flushMarkdown();
+          segments.push({
+            kind: "table",
+            key: `table:${segIdx++}`,
+            headers,
+            rows,
+            alignments,
+          });
+          i = j;
+          continue;
+        }
+      }
+    }
+
+    mdBuffer.push(line);
+    i += 1;
+  }
+
+  flushMarkdown();
+  return segments;
+}
+
+/** Estimates rendered single-line width of text in points for Korean + Latin text. */
+function estimateTextWidth(text: string, fontSize: number): number {
+  let units = 0;
+  for (const ch of text) {
+    if (ch === "\n") continue;
+    const code = ch.codePointAt(0) ?? 0;
+    // CJK / Hangul / fullwidth characters take ~1.0em; Latin/digits ~0.58em.
+    units += code >= 0x1100 ? 1.0 : ch === " " ? 0.32 : 0.58;
+  }
+  return units * fontSize;
+}
+
+/**
+ * Computes mobile table column layout:
+ * - 2..4 columns that fit comfortably in `availableWidth` -> "fit" mode (zero horizontal scroll).
+ * - 5+ columns or overly wide tables -> "sticky" mode (pinned first column + horizontal scroll,
+ *   toggleable to card view).
+ */
+export function computeMobileTableLayout(
+  headers: ReadonlyArray<TableCell>,
+  rows: ReadonlyArray<ReadonlyArray<TableCell>>,
+  availableWidth: number,
+  fontSize = 12,
+): MobileTableLayout {
+  const colCount = headers.length;
+  const safeWidth = Math.max(240, Math.floor(availableWidth));
+  const cellPad = 14;
+
+  const maxLineWidths = headers.map((header, colIdx) => {
+    let maxW = estimateTextWidth(header.plainText, fontSize);
+    for (const row of rows) {
+      const cell = row[colIdx];
+      if (!cell) continue;
+      for (const part of cell.plainText.split("\n")) {
+        maxW = Math.max(maxW, estimateTextWidth(part, fontSize));
+      }
+    }
+    return Math.ceil(maxW + cellPad);
+  });
+
+  // Natural minimum width per column so short columns never break awkwardly.
+  const minWidths = maxLineWidths.map((w, idx) => {
+    const headerW = Math.ceil(estimateTextWidth(headers[idx]?.plainText ?? "", fontSize) + cellPad);
+    return Math.max(42, Math.min(w, Math.max(headerW, 74)));
+  });
+
+  const minTotal = minWidths.reduce((sum, w) => sum + w, 0);
+
+  // 2..4 columns: fit into screen width whenever readable.
+  if (colCount <= 4 && minTotal <= safeWidth) {
+    const naturalTotal = maxLineWidths.reduce((sum, w) => sum + w, 0);
+    if (naturalTotal <= safeWidth) {
+      const extra = safeWidth - naturalTotal;
+      const baseAdd = Math.floor(extra / colCount);
+      const widths = maxLineWidths.map((w, idx) =>
+        idx === colCount - 1 ? w + (extra - baseAdd * (colCount - 1)) : w + baseAdd,
+      );
+      return { mode: "fit", columnWidths: widths, totalWidth: safeWidth };
+    }
+
+    const surplusNeeded = maxLineWidths.map((w, idx) => Math.max(0, w - minWidths[idx]!));
+    const totalSurplus = surplusNeeded.reduce((sum, s) => sum + s, 0);
+    const distributable = safeWidth - minTotal;
+
+    const widths = minWidths.map((minW, idx) => {
+      if (totalSurplus <= 0) return minW;
+      const share = Math.floor((surplusNeeded[idx]! / totalSurplus) * distributable);
+      return minW + share;
+    });
+    const assigned = widths.reduce((sum, w) => sum + w, 0);
+    if (assigned < safeWidth && widths.length > 0) {
+      let widestIdx = 0;
+      for (let idx = 1; idx < widths.length; idx += 1) {
+        if (maxLineWidths[idx]! > maxLineWidths[widestIdx]!) widestIdx = idx;
+      }
+      widths[widestIdx] = widths[widestIdx]! + (safeWidth - assigned);
+    }
+
+    return { mode: "fit", columnWidths: widths, totalWidth: safeWidth };
+  }
+
+  // 5+ columns (or too wide to fit): pin column 0 on the left, scroll remaining columns horizontally.
+  const firstColumnWidth = Math.max(
+    84,
+    Math.min(Math.round(safeWidth * 0.32), Math.min(maxLineWidths[0] ?? 104, 132)),
+  );
+  const otherColumnWidths = maxLineWidths.slice(1).map((w) => Math.max(66, Math.min(w + 6, 180)));
+  const scrollContentWidth = otherColumnWidths.reduce((sum, w) => sum + w, 0);
+
+  return {
+    mode: "sticky",
+    firstColumnWidth,
+    otherColumnWidths,
+    scrollContentWidth,
+  };
+}
