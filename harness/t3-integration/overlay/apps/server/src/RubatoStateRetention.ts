@@ -55,16 +55,16 @@ export const RETENTION = {
   receiptDays: 3,
   interval: Duration.hours(6),
   /** Let the initial window and its history load before competing for the writer connection. */
-  startupDelay: Duration.seconds(30),
+  startupDelay: Duration.minutes(3),
   /** Rows one statement may touch. */
-  chunk: 500,
+  chunk: 200,
   /** Free pages one incremental_vacuum transaction returns to the disk. */
   vacuumPages: 2000,
   /** Cumulative deleted rows before a startup VACUUM defragments sparse B-tree pages. */
   vacuumDeletedThreshold: 250_000,
   /** One-time upgrade defrag threshold for legacy heavily-compacted DBs (1.5 GiB). */
   initialDefragBytes: 1536 * 1024 * 1024,
-  pause: Duration.millis(5),
+  pause: Duration.millis(25),
 } as const;
 
 const DAY_MS = 24 * 60 * 60 * 1000;

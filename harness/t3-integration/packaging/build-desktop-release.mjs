@@ -129,6 +129,24 @@ export async function applyRubatoBrandIcons(repoRoot, t3Dir) {
     }
   }
 }
+
+/**
+ * Re-apply Rubato's web icons onto `apps/server/dist/client` after `build:desktop`,
+ * because upstream `apps/server/scripts/cli.ts` runs `applyDevelopmentIconOverrides`
+ * when copying `apps/web/dist` into `apps/server/dist/client` and overwrites
+ * `apple-touch-icon.png` with T3's development icon.
+ */
+export async function applyRubatoBuiltClientIcons(repoRoot, t3Dir) {
+  const webIconsDir = path.join(repoRoot, "harness/t3-integration/assets/web");
+  const clientDir = path.join(t3Dir, "apps/server/dist/client");
+  if (!existsSync(webIconsDir) || !existsSync(clientDir)) return;
+  for (const file of await readdir(webIconsDir)) {
+    const src = path.join(webIconsDir, file);
+    if ((await stat(src)).isFile()) {
+      await copyFile(src, path.join(clientDir, file));
+    }
+  }
+}
 function resolveUnpackedAppPath(outputDir, platform, arch) {
   if (platform === "darwin") {
     const dirName = arch === "x64" ? "mac" : `mac-${arch}`;
@@ -322,7 +340,6 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
   await copyDir("apps/desktop/dist-electron");
   await copyDir("apps/desktop/prod-resources");
   await copyDir("apps/server/dist");
-  await copyDir("apps/web/dist");
 
   const serverEntry = path.join(appRootDir, "apps/server/dist/bin.mjs");
   if (!existsSync(serverEntry)) {
@@ -438,6 +455,8 @@ export async function buildDesktopRelease({
       env: cleanEnv,
     });
   }
+
+  await applyRubatoBuiltClientIcons(resolvedRepo, resolvedT3);
 
   await rm(resolvedOutput, { recursive: true, force: true });
   await mkdir(resolvedStage, { recursive: true });
