@@ -136,6 +136,13 @@ export function createRubatoBuilderConfig({
                   to: "server.asar.unpacked",
                   filter: ["**/*"],
                 },
+                // electron-builder's createFilter() drops top-level `node_modules` under any
+                // extraResources `from` dir; copy server.asar.unpacked/node_modules explicitly.
+                {
+                  from: path.join(resolvedServerAsarUnpacked, "node_modules"),
+                  to: "server.asar.unpacked/node_modules",
+                  filter: ["**/*"],
+                },
               ]
             : []),
         ]
