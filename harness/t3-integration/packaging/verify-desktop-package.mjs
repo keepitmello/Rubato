@@ -84,22 +84,52 @@ async function verifyT3Backend(resourcesDir, platform, checks, errors) {
   const unpackedBackend = path.join(resourcesDir, "app", "apps", "server", "dist", "bin.mjs");
   const serverAsar = path.join(resourcesDir, "server.asar");
 
+  const verifyClientAssetsInAsar = async (asarPath, asarLabel) => {
+    if (!(await asarHasEntry(asarPath, "apps/server/dist/client/index.html"))) {
+      errors.push(`${asarLabel} is missing packaged web client apps/server/dist/client/index.html (${asarPath})`);
+    } else {
+      checks.push(`Packaged web client present in ${asarLabel} (apps/server/dist/client/index.html)`);
+    }
+    const splashEntry = await readAsarEntry(asarPath, "apps/server/dist/client/apple-touch-icon.png");
+    const expectedIconPath = path.join(
+      resourcesDir,
+      "rubato",
+      "harness",
+      "t3-integration",
+      "assets",
+      "web",
+      "apple-touch-icon.png",
+    );
+    if (!splashEntry) {
+      errors.push(`${asarLabel} is missing packaged web splash icon apps/server/dist/client/apple-touch-icon.png`);
+    } else if (!(await exists(expectedIconPath))) {
+      errors.push(`Missing reference Rubato splash icon at ${expectedIconPath}`);
+    } else {
+      const expectedSha = createHash("sha256").update(await readFile(expectedIconPath)).digest("hex");
+      const actualSha = splashEntry.integrity?.hash;
+      if (!actualSha) {
+        errors.push(
+          `Packaged web splash icon in ${asarLabel} (apps/server/dist/client/apple-touch-icon.png) is missing ASAR integrity hash`,
+        );
+      } else if (actualSha !== expectedSha) {
+        errors.push(
+          `Packaged web splash icon in ${asarLabel} (apps/server/dist/client/apple-touch-icon.png) does not match Rubato icon (expected ${expectedSha.slice(0, 12)}, got ${actualSha.slice(0, 12)})`,
+        );
+      } else {
+        checks.push(`Packaged web splash icon in ${asarLabel} matches Rubato apple-touch-icon.png`);
+      }
+    }
+  };
+
   if (platform === "darwin") {
     if (await exists(appAsar)) {
       try {
         if (await asarHasEntry(appAsar, "apps/server/dist/bin.mjs")) {
           checks.push("T3 backend present in app.asar (apps/server/dist/bin.mjs)");
-          const splashEntry = await readAsarEntry(appAsar, "apps/web/dist/apple-touch-icon.png");
-          const expectedIconPath = path.join(resourcesDir, "rubato", "harness", "t3-integration", "assets", "web", "apple-touch-icon.png");
-          if (splashEntry && (await exists(expectedIconPath))) {
-            const expectedSha = createHash("sha256").update(await readFile(expectedIconPath)).digest("hex");
-            const actualSha = splashEntry.integrity?.hash;
-            if (actualSha && actualSha !== expectedSha) {
-              errors.push(`Packaged web splash icon (apps/web/dist/apple-touch-icon.png) does not match Rubato icon (expected ${expectedSha.slice(0, 12)}, got ${actualSha.slice(0, 12)})`);
-            } else {
-              checks.push("Packaged web splash icon matches Rubato apple-touch-icon.png");
-            }
+          if (await asarHasEntry(appAsar, "apps/web/dist/index.html")) {
+            errors.push("app.asar duplicates apps/web/dist alongside apps/server/dist/client (~200MB bloat)");
           }
+          await verifyClientAssetsInAsar(appAsar, "app.asar");
           return;
         }
         errors.push(`app.asar is missing T3 backend entry apps/server/dist/bin.mjs (${appAsar})`);
@@ -120,6 +150,7 @@ async function verifyT3Backend(resourcesDir, platform, checks, errors) {
     try {
       if (await asarHasEntry(serverAsar, "apps/server/dist/bin.mjs")) {
         checks.push("T3 backend present in server.asar (apps/server/dist/bin.mjs)");
+        await verifyClientAssetsInAsar(serverAsar, "server.asar");
         return;
       }
       errors.push(`server.asar is missing T3 backend entry apps/server/dist/bin.mjs (${serverAsar})`);
