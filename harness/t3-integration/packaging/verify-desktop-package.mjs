@@ -48,7 +48,7 @@ export async function asarHasEntry(asarPath, relPosixPath) {
   return (await readAsarEntry(asarPath, relPosixPath)) !== null;
 }
 
-export async function readAsarEntry(asarPath, relPosixPath) {
+export async function readAsarHeader(asarPath) {
   const fh = await open(asarPath, "r");
   try {
     const prefix = Buffer.alloc(16);
@@ -65,18 +65,43 @@ export async function readAsarEntry(asarPath, relPosixPath) {
     if (readJson.bytesRead < stringLen) {
       throw new Error(`Truncated ASAR header in ${asarPath}`);
     }
-    const header = JSON.parse(jsonBuf.toString("utf8"));
-    let node = header;
-    for (const part of relPosixPath.replace(/\\/g, "/").replace(/^\/+/, "").split("/")) {
-      if (!node || typeof node !== "object" || !node.files || !(part in node.files)) {
-        return null;
-      }
-      node = node.files[part];
-    }
-    return node && typeof node === "object" ? node : null;
+    return JSON.parse(jsonBuf.toString("utf8"));
   } finally {
     await fh.close();
   }
+}
+
+export async function readAsarEntry(asarPath, relPosixPath) {
+  const header = await readAsarHeader(asarPath);
+  let node = header;
+  for (const part of relPosixPath.replace(/\\/g, "/").replace(/^\/+/, "").split("/")) {
+    if (!node || typeof node !== "object" || !node.files || !(part in node.files)) {
+      return null;
+    }
+    node = node.files[part];
+  }
+  return node && typeof node === "object" ? node : null;
+}
+
+export async function inspectAsarHeader(asarPath) {
+  const header = await readAsarHeader(asarPath);
+  const backslashLinks = [];
+  const unpackedFiles = [];
+  const walk = (node, rel) => {
+    if (!node || typeof node !== "object") return;
+    if (typeof node.link === "string" && node.link.includes("\\")) {
+      backslashLinks.push({ path: rel, link: node.link });
+    }
+    if (node.files && typeof node.files === "object") {
+      for (const [name, child] of Object.entries(node.files)) {
+        walk(child, rel ? `${rel}/${name}` : name);
+      }
+    } else if (node.unpacked === true && rel) {
+      unpackedFiles.push(rel);
+    }
+  };
+  walk(header, "");
+  return { backslashLinks, unpackedFiles };
 }
 
 async function verifyT3Backend(resourcesDir, platform, checks, errors) {
@@ -151,6 +176,48 @@ async function verifyT3Backend(resourcesDir, platform, checks, errors) {
       if (await asarHasEntry(serverAsar, "apps/server/dist/bin.mjs")) {
         checks.push("T3 backend present in server.asar (apps/server/dist/bin.mjs)");
         await verifyClientAssetsInAsar(serverAsar, "server.asar");
+        const serverAudit = await inspectAsarHeader(serverAsar);
+        if (serverAudit.backslashLinks.length > 0) {
+          const sample = serverAudit.backslashLinks
+            .slice(0, 5)
+            .map((item) => `${item.path} -> ${item.link}`)
+            .join(", ");
+          errors.push(
+            `server.asar contains ${serverAudit.backslashLinks.length} Windows backslash symlink(s) that Electron cannot resolve (e.g. ${sample})`,
+          );
+        } else {
+          checks.push("server.asar header has zero backslash symlinks");
+        }
+        if (serverAudit.unpackedFiles.length > 0) {
+          const unpackedRoot = `${serverAsar}.unpacked`;
+          const missingUnpacked = [];
+          for (const rel of serverAudit.unpackedFiles) {
+            if (!(await exists(path.join(unpackedRoot, ...rel.split("/"))))) {
+              missingUnpacked.push(rel);
+            }
+          }
+          if (missingUnpacked.length > 0) {
+            errors.push(
+              `server.asar.unpacked is missing ${missingUnpacked.length} unpacked native file(s) (e.g. ${missingUnpacked.slice(0, 5).join(", ")})`,
+            );
+          } else {
+            checks.push(`server.asar.unpacked carries all ${serverAudit.unpackedFiles.length} unpacked file(s)`);
+          }
+        }
+        if (await exists(appAsar)) {
+          const appAudit = await inspectAsarHeader(appAsar);
+          if (appAudit.backslashLinks.length > 0) {
+            const sample = appAudit.backslashLinks
+              .slice(0, 5)
+              .map((item) => `${item.path} -> ${item.link}`)
+              .join(", ");
+            errors.push(
+              `app.asar contains ${appAudit.backslashLinks.length} Windows backslash symlink(s) (e.g. ${sample})`,
+            );
+          } else {
+            checks.push("app.asar header has zero backslash symlinks");
+          }
+        }
         return;
       }
       errors.push(`server.asar is missing T3 backend entry apps/server/dist/bin.mjs (${serverAsar})`);

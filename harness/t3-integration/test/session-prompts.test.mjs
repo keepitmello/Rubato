@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  INLINE_PROMPT_LABEL, listSessionPrompts, openSessionPromptFolder, resolveSessionPrompt, SESSION_PROMPT_LIMIT,
+  INLINE_PROMPT_LABEL, listSessionPrompts, openFolderInOs, openSessionPromptFolder, resolveSessionPrompt, SESSION_PROMPT_LIMIT,
 } from '../src/session-prompts.mjs';
 import { SYSTEM_PROMPT_LIMIT } from '../../pi-server/src/session-files.mjs';
 
@@ -57,4 +57,8 @@ test('opening the folder creates it first', async (t) => {
   assert.deepEqual(await openSessionPromptFolder(where, { open: async (folder) => { opened.push(folder); } }), { folder: where.folder });
   assert.deepEqual(opened, [where.folder]);
   assert.deepEqual(await listSessionPrompts(where), []);
+});
+
+test('openFolderInOs exports a cross-platform helper', () => {
+  assert.equal(typeof openFolderInOs, 'function');
 });

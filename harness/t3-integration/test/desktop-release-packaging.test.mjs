@@ -28,6 +28,7 @@ import { verifyDesktopPackage } from "../packaging/verify-desktop-package.mjs";
 import {
   applyRubatoBuiltClientIcons,
   buildDesktopRelease,
+  normalizeAsarHeaderLinks,
   sanitizeBuilderEnv,
 } from "../packaging/build-desktop-release.mjs";
 import {
@@ -947,4 +948,130 @@ test("findStrippedImportTargets flags shipped code that imports a stripped file"
   // Once staged the target is gone, and the import is still reported.
   await rm(path.join(root, "node_modules/odd/docs"), { recursive: true });
   assert.deepEqual(await findStrippedImportTargets(root, "darwin", "arm64"), ["node_modules/odd/index.js -> ./docs/runtime.js"]);
+});
+
+test("normalizeAsarHeaderLinks rewrites Windows backslash links to POSIX slashes without corrupting payload", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "rb-asar-links-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const asarPath = path.join(root, "server.asar");
+  const payload = Buffer.from("console.log('rubato');\n", "utf8");
+  const headerBuf = makeMinimalAsar({
+    apps: {
+      files: {
+        server: {
+          files: {
+            dist: {
+              files: {
+                "bin.mjs": { size: payload.length, offset: "0" },
+              },
+            },
+          },
+        },
+      },
+    },
+    node_modules: {
+      files: {
+        "ffi-rs": { link: "node_modules\\.pnpm\\ffi-rs@1.0.0\\node_modules\\ffi-rs" },
+      },
+    },
+  });
+  await writeFile(asarPath, Buffer.concat([headerBuf, payload]));
+
+  const result = await normalizeAsarHeaderLinks(asarPath);
+  assert.equal(result.fixedLinks, 1);
+
+  const second = await normalizeAsarHeaderLinks(asarPath);
+  assert.equal(second.fixedLinks, 0);
+
+  const raw = await readFile(asarPath);
+  const headerBufSize = raw.readUInt32LE(4);
+  const stringLen = raw.readUInt32LE(12);
+  const parsed = JSON.parse(raw.subarray(16, 16 + stringLen).toString("utf8"));
+  assert.equal(parsed.files.node_modules.files["ffi-rs"].link, "node_modules/.pnpm/ffi-rs@1.0.0/node_modules/ffi-rs");
+  assert.deepEqual(raw.subarray(8 + headerBufSize), payload);
+});
+
+test("Windows builder config ships server.asar.unpacked and unpacks .exe binaries", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "rb-win-cfg-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const staged = path.join(root, "staged");
+  const serverAsar = path.join(root, "server.asar");
+  const serverUnpacked = `${serverAsar}.unpacked`;
+  await mkdir(staged, { recursive: true });
+  await mkdir(serverUnpacked, { recursive: true });
+  await writeFile(serverAsar, "asar");
+
+  const config = createRubatoBuilderConfig({
+    target: "win32-x64",
+    stagedRubatoDir: staged,
+    serverAsarPath: serverAsar,
+    serverAsarUnpackedPath: serverUnpacked,
+    outputDir: path.join(root, "out"),
+    env: {},
+  });
+  assert.ok(config.extraResources.some((entry) => entry.to === "server.asar"));
+  assert.ok(
+    config.extraResources.some(
+      (entry) => entry.to === "server.asar.unpacked" && path.resolve(entry.from) === path.resolve(serverUnpacked),
+    ),
+    "Windows build must ship server.asar.unpacked beside server.asar",
+  );
+  assert.ok(config.asarUnpack.includes("**/*.exe"), "Windows app.asar unpacks .exe helpers");
+});
+
+test("verifyDesktopPackage rejects Windows server.asar with backslash links or missing server.asar.unpacked files", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "rb-win-verify-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const appDir = path.join(root, "win-unpacked");
+  const resourcesDir = path.join(appDir, "resources");
+  await mkdir(resourcesDir, { recursive: true });
+  await writeFile(path.join(appDir, "Rubato.exe"), "MZ");
+
+  const iconBytes = await readFile(path.join(INTEGRATION_DIR, "assets/web/apple-touch-icon.png"));
+  const iconSha = createHash("sha256").update(iconBytes).digest("hex");
+  const iconDest = path.join(resourcesDir, "rubato/harness/t3-integration/assets/web/apple-touch-icon.png");
+  await mkdir(path.dirname(iconDest), { recursive: true });
+  await writeFile(iconDest, iconBytes);
+
+  const badAsar = makeMinimalAsar({
+    apps: {
+      files: {
+        server: {
+          files: {
+            dist: {
+              files: {
+                "bin.mjs": { size: 0, offset: "0" },
+                client: {
+                  files: {
+                    "index.html": { size: 0, offset: "0" },
+                    "apple-touch-icon.png": { size: iconBytes.length, offset: "0", integrity: { hash: iconSha } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    node_modules: {
+      files: {
+        "ffi-rs": { link: "node_modules\\.pnpm\\ffi-rs\\node_modules\\ffi-rs" },
+        "node-pty": {
+          files: {
+            "pty.node": { size: 4, unpacked: true },
+          },
+        },
+      },
+    },
+  });
+  await writeFile(path.join(resourcesDir, "server.asar"), badAsar);
+
+  const res = await verifyDesktopPackage({
+    appPath: appDir,
+    target: "win32-x64",
+    expectUpdater: false,
+  });
+  assert.equal(res.ok, false);
+  assert.ok(res.errors.some((e) => /backslash symlink/i.test(e)), `expected backslash symlink error, got: ${res.errors.join("; ")}`);
+  assert.ok(res.errors.some((e) => /server\.asar\.unpacked is missing/i.test(e)), `expected missing unpacked error, got: ${res.errors.join("; ")}`);
 });

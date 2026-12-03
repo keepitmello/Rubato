@@ -501,6 +501,22 @@ jobs:
             --version "${{ steps.meta.outputs.version }}" \
             --artifacts-dir "${OUT_DIR}"
 
+          # Runtime smoke check: load native externals from packaged server.asar via Rubato.exe
+          OUT_DIR_WIN="$(cygpath -w "${OUT_DIR}")"
+          ELECTRON_RUN_AS_NODE=1 "${OUT_DIR}/win-unpacked/Rubato.exe" --input-type=module -e '
+            import { createRequire } from "node:module";
+            import path from "node:path";
+            const serverAsar = path.join(process.argv[1], "win-unpacked", "resources", "server.asar");
+            const req = createRequire(path.join(serverAsar, "package.json"));
+            const pkg = req("./package.json");
+            const deps = Object.keys(pkg.dependencies ?? {});
+            for (const name of ["ffi-rs", "node-pty", "@ff-labs/fff-node"]) {
+              if (!deps.includes(name)) continue;
+              req(name);
+              console.log(`[smoke] loaded ${name} from server.asar`);
+            }
+          ' "${OUT_DIR_WIN}"
+
       - name: Prune pnpm store before save (default branch only)
         if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-pnpm.outputs.cache-hit != 'true' }}
         shell: bash

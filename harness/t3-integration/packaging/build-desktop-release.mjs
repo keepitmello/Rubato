@@ -6,7 +6,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, cp, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, open, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -215,6 +215,72 @@ export function resolveT3AsarModule(resolvedT3) {
   throw new Error(`Could not resolve @electron/asar from T3 tree at ${resolvedT3}`);
 }
 
+/**
+ * Rewrite any Windows backslash (`\`) symlink targets inside an ASAR header to POSIX `/`.
+ * `@electron/asar`'s `resolveLink()` returns `path.relative(...)` verbatim, which embeds
+ * backslashes on Windows and causes Electron's POSIX ASAR loader to fail resolving modules.
+ */
+export async function normalizeAsarHeaderLinks(asarPath) {
+  const fh = await open(asarPath, "r");
+  let header;
+  let oldPayloadOffset;
+  try {
+    const prefix = Buffer.alloc(16);
+    const { bytesRead } = await fh.read(prefix, 0, 16, 0);
+    if (bytesRead < 16 || prefix.readUInt32LE(0) !== 4) {
+      throw new Error(`Invalid ASAR pickle header in ${asarPath}`);
+    }
+    const headerBufSize = prefix.readUInt32LE(4);
+    const stringLen = prefix.readUInt32LE(12);
+    if (stringLen === 0 || stringLen > 64 * 1024 * 1024) {
+      throw new Error(`Invalid ASAR header length (${stringLen}) in ${asarPath}`);
+    }
+    const jsonBuf = Buffer.alloc(stringLen);
+    const readJson = await fh.read(jsonBuf, 0, stringLen, 16);
+    if (readJson.bytesRead < stringLen) {
+      throw new Error(`Truncated ASAR header in ${asarPath}`);
+    }
+    header = JSON.parse(jsonBuf.toString("utf8"));
+    oldPayloadOffset = 8 + headerBufSize;
+  } finally {
+    await fh.close();
+  }
+
+  let fixedLinks = 0;
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (typeof node.link === "string" && node.link.includes("\\")) {
+      node.link = node.link.replace(/\\/g, "/");
+      fixedLinks += 1;
+    }
+    if (node.files && typeof node.files === "object") {
+      for (const child of Object.values(node.files)) {
+        walk(child);
+      }
+    }
+  };
+  walk(header);
+
+  if (fixedLinks === 0) {
+    return { fixedLinks: 0 };
+  }
+
+  const raw = await readFile(asarPath);
+  const newJsonBuf = Buffer.from(JSON.stringify(header), "utf8");
+  const padLen = (4 - (newJsonBuf.length % 4)) % 4;
+  const alignedStringSize = newJsonBuf.length + padLen;
+  const newHeaderBufSize = alignedStringSize + 8;
+  const newPrefix = Buffer.alloc(16);
+  newPrefix.writeUInt32LE(4, 0);
+  newPrefix.writeUInt32LE(newHeaderBufSize, 4);
+  newPrefix.writeUInt32LE(alignedStringSize + 4, 8);
+  newPrefix.writeUInt32LE(newJsonBuf.length, 12);
+  const padBuf = Buffer.alloc(padLen);
+  const payload = raw.subarray(oldPayloadOffset);
+  await writeFile(asarPath, Buffer.concat([newPrefix, newJsonBuf, padBuf, payload]));
+  return { fixedLinks };
+}
+
 function extractAllowBuildsBlock(yamlText) {
   const lines = yamlText.split(/\r?\n/);
   const out = [];
@@ -300,17 +366,21 @@ async function installHoistedProdDeps(
   targetDir,
   { pnpmBin, cleanEnv, allowBuildsYaml = "", platform, arch },
 ) {
+  // pnpm 12+ reads nodeLinker/shamefullyHoist from pnpm-workspace.yaml and ignores .npmrc;
+  // keep .npmrc as well for older pnpm versions.
   await writeFile(path.join(targetDir, ".npmrc"), "node-linker=hoisted\nshamefully-hoist=true\n", "utf8");
   const archBlock =
     platform && arch
       ? `supportedArchitectures:\n  os:\n    - ${platform}\n  cpu:\n    - ${arch}\n`
       : "";
-  const wsYaml = `packages: []\nstrictDepBuilds: false\n${archBlock}${allowBuildsYaml}`;
+  const wsYaml = `packages: []\nnodeLinker: hoisted\nshamefullyHoist: true\nstrictDepBuilds: false\n${archBlock}${allowBuildsYaml}`;
   await writeFile(path.join(targetDir, "pnpm-workspace.yaml"), wsYaml, "utf8");
   runCommand(pnpmBin, ["install", "--prod", "--no-frozen-lockfile", "--prefer-offline"], {
     cwd: targetDir,
     env: cleanEnv,
   });
+  // Remove .bin symlinks which are unused at runtime and break ASAR symlink resolution on Windows.
+  await rm(path.join(targetDir, "node_modules", ".bin"), { recursive: true, force: true });
   if (platform && arch) {
     await pruneStagedNodeModules(path.join(targetDir, "node_modules"), {
       targetPlatform: platform,
@@ -377,6 +447,7 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
   await installHoistedProdDeps(appRootDir, { pnpmBin, cleanEnv, allowBuildsYaml, platform, arch });
 
   let serverAsarPath;
+  let serverAsarUnpackedPath;
   if (platform === "win32") {
     const serverStageDir = path.join(path.dirname(appRootDir), "server-stage");
     await rm(serverStageDir, { recursive: true, force: true });
@@ -393,14 +464,23 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
     );
     await installHoistedProdDeps(serverStageDir, { pnpmBin, cleanEnv, allowBuildsYaml, platform, arch });
     serverAsarPath = path.join(path.dirname(appRootDir), "server.asar");
+    await rm(`${serverAsarPath}.unpacked`, { recursive: true, force: true });
     const { createPackageWithOptions } = resolveT3AsarModule(resolvedT3);
     await createPackageWithOptions(serverStageDir, serverAsarPath, {
       dot: true,
-      unpack: "*.{node,dll}",
+      unpack: "*.{node,dll,exe}",
+      globOptions: {
+        cwd: serverStageDir,
+        ignore: ["**/node_modules/.bin", "**/node_modules/.bin/**", "**/*.map"],
+      },
     });
+    await normalizeAsarHeaderLinks(serverAsarPath);
+    if (existsSync(`${serverAsarPath}.unpacked`)) {
+      serverAsarUnpackedPath = `${serverAsarPath}.unpacked`;
+    }
   }
 
-  return { appRootDir, serverAsarPath };
+  return { appRootDir, serverAsarPath, serverAsarUnpackedPath };
 }
 
 export async function buildDesktopRelease({
@@ -470,7 +550,7 @@ export async function buildDesktopRelease({
   });
 
   const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-  const { appRootDir, serverAsarPath } = await stageElectronAppRoot({
+  const { appRootDir, serverAsarPath, serverAsarUnpackedPath } = await stageElectronAppRoot({
     resolvedT3,
     appRootDir: path.join(resolvedStage, "app-root"),
     version: resolvedVersion,
@@ -485,6 +565,7 @@ export async function buildDesktopRelease({
     target: parsed.key,
     stagedRubatoDir,
     serverAsarPath,
+    serverAsarUnpackedPath,
     outputDir: resolvedOutput,
     repoRoot: resolvedRepo,
     signed,
@@ -512,6 +593,12 @@ export async function buildDesktopRelease({
   );
 
   const unpackedAppPath = resolveUnpackedAppPath(resolvedOutput, parsed.platform, parsed.arch);
+  if (parsed.platform === "win32") {
+    const packagedAppAsar = path.join(unpackedAppPath, "resources", "app.asar");
+    if (existsSync(packagedAppAsar)) {
+      await normalizeAsarHeaderLinks(packagedAppAsar);
+    }
+  }
   let verification = null;
   if (!skipVerify) {
     verification = await verifyDesktopPackage({
