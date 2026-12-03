@@ -3,6 +3,7 @@
 // Supports macOS arm64 (dmg + zip) and Windows x64 (nsis .exe) with GitHub Releases
 // auto-updater metadata (keepitmello/Rubato).
 
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,6 +73,7 @@ export function createRubatoBuilderConfig({
   target = `${process.platform}-${process.arch}`,
   stagedRubatoDir,
   serverAsarPath,
+  serverAsarUnpackedPath,
   outputDir = "dist-release",
   repoRoot = DEFAULT_REPO_ROOT,
   signed,
@@ -114,13 +116,28 @@ export function createRubatoBuilderConfig({
           "!**/*.d.ts",
         ];
 
+  const resolvedServerAsar = serverAsarPath ? path.resolve(serverAsarPath) : "server.asar";
+  const resolvedServerAsarUnpacked = serverAsarUnpackedPath
+    ? path.resolve(serverAsarUnpackedPath)
+    : `${resolvedServerAsar}.unpacked`;
+  const includeServerUnpacked =
+    Boolean(serverAsarUnpackedPath) || !serverAsarPath || existsSync(resolvedServerAsarUnpacked);
   const windowsServerExtra =
     parsed.platform === "win32"
       ? [
           {
-            from: serverAsarPath ? path.resolve(serverAsarPath) : "server.asar",
+            from: resolvedServerAsar,
             to: "server.asar",
           },
+          ...(includeServerUnpacked
+            ? [
+                {
+                  from: resolvedServerAsarUnpacked,
+                  to: "server.asar.unpacked",
+                  filter: ["**/*"],
+                },
+              ]
+            : []),
         ]
       : [];
 
@@ -133,7 +150,7 @@ export function createRubatoBuilderConfig({
     asar: parsed.platform === "win32" ? { smartUnpack: false } : true,
     asarUnpack:
       parsed.platform === "win32"
-        ? ["**/*.node", "**/*.dll"]
+        ? ["**/*.node", "**/*.dll", "**/*.exe"]
         : ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"],
     directories: {
       output: path.resolve(outputDir),

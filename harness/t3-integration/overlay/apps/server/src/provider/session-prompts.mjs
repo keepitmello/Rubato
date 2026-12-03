@@ -6,7 +6,7 @@
 // (rubato-soul's file) when it exists. An id names only a file this listing returns, so a
 // request reaches nothing else on disk. Text written in the app for one conversation comes
 // as text and is never stored here.
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -86,10 +86,25 @@ export async function resolveSessionPrompt(choice, places = sessionPromptPlaces(
   return { text, label };
 }
 
-/** Creates the prompt folder when missing and shows it in Finder. */
-export async function openSessionPromptFolder(places = sessionPromptPlaces(), { open = (folder) => new Promise((resolve, reject) => {
-  execFile('open', [folder], (error) => (error ? reject(error) : resolve()));
-}) } = {}) {
+/** Creates the prompt folder when missing and shows it in the OS file manager. */
+export function openFolderInOs(folder, platform = process.platform) {
+  if (platform === 'win32') {
+    return new Promise((resolve, reject) => {
+      const child = spawn('explorer.exe', [folder], { detached: true, stdio: 'ignore' });
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        resolve();
+      });
+    });
+  }
+  const cmd = platform === 'linux' ? 'xdg-open' : 'open';
+  return new Promise((resolve, reject) => {
+    execFile(cmd, [folder], (error) => (error ? reject(error) : resolve()));
+  });
+}
+
+export async function openSessionPromptFolder(places = sessionPromptPlaces(), { open = (folder) => openFolderInOs(folder) } = {}) {
   await mkdir(places.folder, { recursive: true });
   await open(places.folder);
   return { folder: places.folder };
