@@ -89,3 +89,12 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+
+/* The material sits behind the page, not behind these: menus, dialogs, alerts,
+   the composer's glass row and the thread details card float over the page's
+   own text. With their blur gone that text read sharply through the tint, so
+   they paint as T3 does at Glass opacity 100%: solid, theme color and tint kept. */
+:root:is([data-window-material="vibrancy"], [data-window-material="liquid-glass"])
+  :is(.surface-glass, .dropdown-glass, .dialog-glass, .alert-glass, [data-rubato-popover-caret]) {
+  --glass-opacity: 100%;
+}
