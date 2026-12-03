@@ -125,4 +125,17 @@ test("T3's stock themes are gone from every list the app reads", { skip: !proces
   const reserved = literal('RESERVED_THEME_IDS');
   for (const id of ids) assert.ok(reserved.includes(id), `${id} is not reserved at boot`);
   for (const id of T3_STOCK_IDS) assert.ok(!reserved.includes(id) && !(id in boot), `${id} is still a boot theme`);
+
+  // Regular-thread B-1 hierarchy: assistant headings, list markers, inline code, and mobile idle send tint.
+  const webCss = await read('apps/web/src/index.css');
+  assert.match(webCss, /\.chat-markdown:not\(\.user-message-markdown\) :is\(h1, h2, h3, h4\)/);
+  assert.match(webCss, /\.chat-markdown:not\(\.user-message-markdown\) :is\(ul, ol\) > li::marker/);
+  const enriched = await read('apps/mobile/src/native/EnrichedMarkdownText.tsx');
+  assert.match(enriched, /color: style\.headingColor \?\? style\.strongColor/);
+  assert.match(enriched, /bulletColor: style\.listMarkerColor \?\? style\.mutedColor/);
+  const threadFeed = await read('apps/mobile/src/features/threads/ThreadFeed.tsx');
+  assert.match(threadFeed, /headingColor: markdownLinkColor/);
+  assert.match(threadFeed, /listMarkerColor: theme\["--color-focus"\]/);
+  const toolbar = await read('apps/mobile/src/components/ComposerToolbar.tsx');
+  assert.match(toolbar, /\? "bg-primary\/20"/);
 });

@@ -148,7 +148,28 @@ const PERSISTED_PREFERENCE_TEST = [
   "",
 ].join('\n');
 
+const THREAD_TYPOGRAPHY_CSS = [
+  '/* Rubato: give regular-thread assistant markdown quiet structural color without',
+  '   turning the user bubble into the companion accent bubble (theme-edits.mjs). */',
+  'html[data-theme-id]:not([data-theme-id=""]) .chat-markdown:not(.user-message-markdown) :is(h1, h2, h3, h4) {',
+  '  color: var(--app-theme-message-action);',
+  '}',
+  '',
+  'html[data-theme-id]:not([data-theme-id=""]) .chat-markdown:not(.user-message-markdown) :is(ul, ol) > li::marker {',
+  '  color: var(--app-theme-accent);',
+  '}',
+  '',
+  'html[data-theme-id]:not([data-theme-id=""]) .chat-markdown:not(.user-message-markdown) :not(pre) > code {',
+  '  background: var(--app-theme-accent-surface);',
+  '  color: var(--app-theme-accent-surface-foreground);',
+  '}',
+  '',
+].join('\n');
+
 export const themeEdits = {
+  'apps/web/src/index.css': [
+    ['.chat-markdown.user-message-markdown :not(pre) > code {\n', THREAD_TYPOGRAPHY_CSS],
+  ],
   'apps/web/src/themePalette.ts': [
     [
       'function themeIdFromPreference(theme: ThemePreference): string {\n  return normalizeThemeId(theme);\n}\n',

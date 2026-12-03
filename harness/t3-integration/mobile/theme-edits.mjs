@@ -38,4 +38,51 @@ export const mobileThemeEdits = {
     ["['light', 'dark', 't3-chat-light', 't3-chat-dark', 'grove-light', 'grove-dark', 'ocean-light', 'ocean-dark', 'ember-light', 'ember-dark', 'iris-light', 'iris-dark']",
       "['light', 'dark', 'ocean-light', 'ocean-dark', 'ink-light', 'ink-dark', 'ocean-reverse-light', 'ocean-reverse-dark', 'nocturne-light', 'nocturne-dark', 'manuscript-light', 'manuscript-dark', 'studio-light', 'studio-dark', 'dusk-light', 'dusk-dark', 'moss-light', 'moss-dark', 'garnet-light', 'garnet-dark']", 'replace'],
   ],
+  // Regular-thread typographic hierarchy (B-1): keep user bubbles quiet and distinct from
+  // companion rooms, while assistant headings, list markers, and inline code carry theme color.
+  'apps/mobile/src/native/SelectableMarkdownText.types.ts': [
+    [
+      '  readonly strongColor: string;\n  readonly mutedColor: string;\n  readonly linkColor: string;\n  readonly inlineCodeColor: string;\n',
+      '  readonly strongColor: string;\n  readonly headingColor?: string;\n  readonly mutedColor: string;\n  readonly listMarkerColor?: string;\n  readonly linkColor: string;\n  readonly inlineCodeColor: string;\n  readonly inlineCodeBackgroundColor?: string;\n',
+      'replace',
+    ],
+  ],
+  'apps/mobile/src/native/EnrichedMarkdownText.tsx': [
+    [
+      '    return {\n      ...body,\n      color: style.strongColor,\n      fontFamily: style.headingFontFamily,\n',
+      '    return {\n      ...body,\n      color: style.headingColor ?? style.strongColor,\n      fontFamily: style.headingFontFamily,\n',
+      'replace',
+    ],
+    [
+      '    code: {\n      fontFamily: monospace,\n      color: style.inlineCodeColor,\n      backgroundColor: "transparent",\n',
+      '    code: {\n      fontFamily: monospace,\n      color: style.inlineCodeColor,\n      backgroundColor: style.inlineCodeBackgroundColor ?? "transparent",\n',
+      'replace',
+    ],
+    [
+      '    list: {\n      ...body,\n      bulletColor: style.mutedColor,\n      markerColor: style.mutedColor,\n',
+      '    list: {\n      ...body,\n      bulletColor: style.listMarkerColor ?? style.mutedColor,\n      markerColor: style.listMarkerColor ?? style.mutedColor,\n',
+      'replace',
+    ],
+  ],
+  'apps/mobile/src/features/threads/ThreadFeed.tsx': [
+    [
+      '    assistant: {\n      nativeTextStyle: {\n        color: markdownBodyColor,\n        strongColor: markdownStrongColor,\n        mutedColor: markdownBodyColor,\n        linkColor: markdownLinkColor,\n        inlineCodeColor: markdownInlineCodeText,\n',
+      '    assistant: {\n      nativeTextStyle: {\n        color: markdownBodyColor,\n        strongColor: markdownStrongColor,\n        headingColor: markdownLinkColor,\n        mutedColor: markdownBodyColor,\n        listMarkerColor: theme["--color-focus"],\n        linkColor: markdownLinkColor,\n        inlineCodeColor: theme["--color-inline-skill-foreground"],\n        inlineCodeBackgroundColor: theme["--color-inline-skill-background"],\n',
+      'replace',
+    ],
+  ],
+  // Idle primary send button wears a soft theme tint instead of flat grey so the composer
+  // keeps theme presence before typing begins.
+  'apps/mobile/src/components/ComposerToolbar.tsx': [
+    [
+      '            : props.disabled\n              ? "bg-foreground/12"\n              : "bg-primary",',
+      '            : props.disabled\n              ? "bg-primary/20"\n              : "bg-primary",',
+      'replace',
+    ],
+    [
+      '        <View\n          className={fadeIcon ? "opacity-38" : undefined}\n          needsOffscreenAlphaCompositing={fadeIcon}\n        >\n          <SymbolView\n            name={props.icon}\n            size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}\n            weight="semibold"\n            tintColorClassName={\n              props.variant === "danger"\n                ? "accent-danger-foreground"\n                : props.disabled\n                  ? "accent-foreground"\n                  : "accent-primary-foreground"\n            }',
+      '        <View\n          className={fadeIcon ? "opacity-75" : undefined}\n          needsOffscreenAlphaCompositing={fadeIcon}\n        >\n          <SymbolView\n            name={props.icon}\n            size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}\n            weight="semibold"\n            tintColorClassName={\n              props.variant === "danger"\n                ? "accent-danger-foreground"\n                : props.disabled\n                  ? "accent-primary-text"\n                  : "accent-primary-foreground"\n            }',
+      'replace',
+    ],
+  ],
 };
