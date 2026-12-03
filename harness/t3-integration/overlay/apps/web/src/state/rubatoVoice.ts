@@ -26,6 +26,8 @@ declare global {
 
 /** The route on this Mac that mints the one-time key for live dictation (src/voice/live.mjs). */
 const LIVE_ROUTE = "/rubato/voice/live";
+/** Where a composer cleans up obvious misrecognitions after stop (src/voice/cleanup.mjs). */
+const CLEANUP_ROUTE = "/rubato/voice/cleanup";
 /** Where a composer reports a dictation the person changed before sending (src/voice/vocabulary.mjs). */
 const CORRECTIONS_ROUTE = "/rubato/voice/corrections";
 
@@ -201,6 +203,33 @@ export function createRubatoLiveDictation(
  * What the person dictated and what they sent instead, so the Mac keeps the words they fixed and the
  * user dream can teach dictation those words. Nothing leaves the Mac; a failure here only loses the hint.
  */
+export async function cleanupDictationTranscript(
+  environmentId: EnvironmentId | null,
+  input: {
+    readonly transcript: string;
+    readonly draft?: { readonly before: string; readonly after: string };
+  },
+  signal?: AbortSignal,
+): Promise<string> {
+  if (input.transcript.trim().length <= 1) return input.transcript;
+  try {
+    const connection = await resolveVoiceConnection(environmentId);
+    const response = await fetch(`${connection.baseUrl}${CLEANUP_ROUTE}`, {
+      method: "POST",
+      credentials: connection.credentials,
+      // Only headers T3's CORS allows.
+      headers: { ...connection.headers, "content-type": "application/json" },
+      body: JSON.stringify(input),
+      signal,
+    });
+    if (!response.ok) return input.transcript;
+    const payload = (await response.json().catch(() => null)) as { readonly text?: unknown } | null;
+    return typeof payload?.text === "string" && payload.text.trim().length > 0 ? payload.text : input.transcript;
+  } catch {
+    return input.transcript;
+  }
+}
+
 export function reportDictationEdits(
   environmentId: EnvironmentId | null,
   edits: { readonly heard: ReadonlyArray<string>; readonly sent: string },
