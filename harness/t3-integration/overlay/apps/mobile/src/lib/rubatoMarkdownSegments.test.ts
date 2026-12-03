@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildMobileHtmlPreviewDocument,
   computeMobileTableLayout,
   hasRubatoBlockSegments,
   parseTableCell,
@@ -142,5 +143,73 @@ describe("computeMobileTableLayout", () => {
     expect(layout.firstColumnWidth).toBeGreaterThanOrEqual(84);
     expect(layout.firstColumnWidth).toBeLessThanOrEqual(132);
     expect(layout.otherColumnWidths).toHaveLength(5);
+  });
+});
+
+describe("html preview segments", () => {
+  it("splits ```html preview and ```html-preview fences while keeping plain ```html as markdown", () => {
+    const md = [
+      "앞 설명",
+      "",
+      '```html preview title="프레임리스 PIP 시안"',
+      "<div><button>확인</button></div>",
+      "```",
+      "",
+      "```html",
+      "<p>plain code</p>",
+      "```",
+      "",
+      "~~~html-preview title='두 번째 시안'",
+      "<!doctype html><html><body>Hi</body></html>",
+      "~~~",
+    ].join("\n");
+
+    expect(hasRubatoBlockSegments(md)).toBe(true);
+    const segments = splitRubatoMarkdownSegments(md);
+    expect(segments.map((s) => s.kind)).toEqual(["markdown", "html-preview", "markdown", "html-preview"]);
+    const first = segments[1]!;
+    expect(first.kind).toBe("html-preview");
+    if (first.kind === "html-preview") {
+      expect(first.title).toBe("프레임리스 PIP 시안");
+      expect(first.isComplete).toBe(true);
+      expect(first.code).toBe("<div><button>확인</button></div>");
+    }
+    const middle = segments[2]!;
+    expect(middle.kind).toBe("markdown");
+    if (middle.kind === "markdown") {
+      expect(middle.content).toContain("```html\n<p>plain code</p>\n```");
+    }
+    const second = segments[3]!;
+    expect(second.kind).toBe("html-preview");
+    if (second.kind === "html-preview") {
+      expect(second.title).toBe("두 번째 시안");
+      expect(second.isComplete).toBe(true);
+    }
+  });
+
+  it("marks an unclosed html preview fence as streaming (isComplete: false)", () => {
+    const md = '```html preview title="스트리밍"\n<div>loading';
+    const segments = splitRubatoMarkdownSegments(md);
+    expect(segments).toHaveLength(1);
+    const seg = segments[0]!;
+    expect(seg.kind).toBe("html-preview");
+    if (seg.kind === "html-preview") {
+      expect(seg.isComplete).toBe(false);
+      expect(seg.title).toBe("스트리밍");
+    }
+  });
+
+  it("wraps html preview documents with strict CSP and ReactNativeWebView height reporter", () => {
+    const wrapped = buildMobileHtmlPreviewDocument("<div>Hello</div>", true);
+    expect(wrapped).toContain("Content-Security-Policy");
+    expect(wrapped).toContain("default-src 'none'");
+    expect(wrapped).toContain("color-scheme:dark");
+    expect(wrapped).toContain("ReactNativeWebView");
+    expect(wrapped).toContain("<div>Hello</div>");
+
+    const fullDoc = buildMobileHtmlPreviewDocument("<!doctype html><html><head><title>T</title></head><body><p>A</p></body></html>", false);
+    expect(fullDoc).toContain("Content-Security-Policy");
+    expect(fullDoc).toContain("color-scheme:light");
+    expect(fullDoc).toContain("rubato-html-height");
   });
 });

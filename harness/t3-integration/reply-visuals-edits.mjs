@@ -26,6 +26,7 @@ export const replyVisualsOverlays = [
   'apps/mobile/src/lib/rubatoMarkdownSegments.test.ts',
   'apps/mobile/src/native/RubatoSvgBlock.tsx',
   'apps/mobile/src/native/RubatoTableBlock.tsx',
+  'apps/mobile/src/native/RubatoHtmlPreviewBlock.tsx',
 ];
 
 const svgFigureBranch = `    if (language === "svg") {
@@ -114,6 +115,7 @@ export const replyVisualsEdits = {
   'apps/mobile/src/native/EnrichedMarkdownText.tsx': [
     ['import { MermaidCodeBlock } from "./MermaidCodeBlock";\n',
       'import { rubatoSvgBlock } from "./RubatoSvgBlock";\n' +
+      'import { RubatoHtmlPreviewBlock } from "./RubatoHtmlPreviewBlock";\n' +
       'import { RubatoDetailsBlock, RubatoTableBlock } from "./RubatoTableBlock";\n' +
       'import { hasRubatoBlockSegments, splitRubatoMarkdownSegments } from "../lib/rubatoMarkdownSegments";\n' +
       'import { svgFenceTitles } from "../lib/rubatoSvgFigure";\n'],
@@ -144,6 +146,15 @@ export const replyVisualsEdits = {
       '              segment={segment}\n' +
       '              textStyle={props.textStyle}\n' +
       '              onLinkPress={props.onLinkPress}\n' +
+      '            />\n' +
+      '          );\n' +
+      '        }\n' +
+      '        if (segment.kind === "html-preview") {\n' +
+      '          return (\n' +
+      '            <RubatoHtmlPreviewBlock\n' +
+      '              key={segment.key}\n' +
+      '              segment={segment}\n' +
+      '              textStyle={props.textStyle}\n' +
       '            />\n' +
       '          );\n' +
       '        }\n' +
