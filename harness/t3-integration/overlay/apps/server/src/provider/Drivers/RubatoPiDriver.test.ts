@@ -6,10 +6,20 @@
 // adapter sends.
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { NodeId, ProviderInstanceId, ProviderSessionId, RunAttemptId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  type ProviderInstanceConfigMap,
+} from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -19,7 +29,8 @@ import * as Stream from "effect/Stream";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RubatoPiDriver } from "./RubatoPiDriver.ts";
+import { makeProviderInstanceRegistry } from "../ProviderInstanceRegistry.ts";
+import { RubatoPiDriver, rubatoBridgeFor } from "./RubatoPiDriver.ts";
 
 const BRIDGE = `
 const model = { provider: "stub", id: "model", name: "Stub", reasoning: true, contextWindow: 100000 };
@@ -193,3 +204,52 @@ export function createBridge() {
   assert.deepStrictEqual(published.value.models.map((m) => m.slug), ["stub/slow-model"]);
   assert.isFalse(yield* instance.snapshot.isAwaitingFirstCheck!);
 }).pipe(Effect.scoped, Effect.provide(layer)));
+
+it.live("rubatoBridgeFor resolves through ProviderInstanceRegistry wrapping, survives rebuild, and cleans up on removal", () => Effect.gen(function* () {
+  const folder = mkdtempSync(join(tmpdir(), "rubato-driver-registry-"));
+  const bridgeModule = join(folder, "bridge.mjs");
+  writeFileSync(bridgeModule, BRIDGE);
+  const id = ProviderInstanceId.make("rubato-registry-test");
+  const configFor = (overrides: { displayName?: string; descriptorPath?: string } = {}): ProviderInstanceConfigMap => ({
+    [id]: {
+      driver: ProviderDriverKind.make("rubato-pi"),
+      enabled: true,
+      displayName: overrides.displayName ?? "Rubato",
+      environment: [],
+      config: {
+        bridgeModule,
+        descriptorPath: overrides.descriptorPath ?? join(folder, "descriptor-1.json"),
+        catalogueCwd: folder,
+      },
+    },
+  });
+  const { registry, mutator } = yield* makeProviderInstanceRegistry({
+    drivers: [RubatoPiDriver],
+    configMap: configFor(),
+  });
+  const initial = (yield* registry.listInstances).find((item) => item.instanceId === id);
+  assert.isDefined(initial);
+  const firstBridge = rubatoBridgeFor(initial!);
+  assert.isDefined(firstBridge);
+  // Non-Rubato driver with the same instanceId must never resolve this bridge.
+  assert.isUndefined(rubatoBridgeFor({ ...initial!, driverKind: ProviderDriverKind.make("pi") }));
+
+  // Presentation-only reconcile keeps the same bridge live.
+  yield* mutator.reconcile(configFor({ displayName: "Rubato Renamed" }));
+  const renamed = (yield* registry.listInstances).find((item) => item.instanceId === id);
+  assert.strictEqual(rubatoBridgeFor(renamed!), firstBridge);
+
+  // Runtime config change rebuilds the instance; old finalizer must not clear the new bridge.
+  yield* mutator.reconcile(configFor({ descriptorPath: join(folder, "descriptor-2.json") }));
+  const rebuilt = (yield* registry.listInstances).find((item) => item.instanceId === id);
+  const secondBridge = rubatoBridgeFor(rebuilt!);
+  assert.isDefined(secondBridge);
+  assert.notStrictEqual(secondBridge, firstBridge);
+
+  // Removing the instance closes its scope and clears the bridge entry.
+  yield* mutator.reconcile({});
+  assert.isUndefined(rubatoBridgeFor(rebuilt!));
+}).pipe(
+  Effect.scoped,
+  Effect.provide(Layer.mergeAll(layer, Layer.mock(SecretResolver.SecretResolver)({}))),
+));
