@@ -2,12 +2,13 @@
 // Supports both `ego` (ego-browser nodejs) and `aside` (aside repl / aside session).
 import { execFile as execFileCb } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { readBrowserAgentSettings } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
-import { stopWorker } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
+import { readWorkerProgressSteps, stopWorker, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
 
 const execFileDefault = promisify(execFileCb);
 const MARKER = "RUBATO_MIRROR_JSON:";
@@ -192,8 +193,8 @@ if (!Array.isArray(spaces) || spaces.length === 0) {
 `.trim();
 }
 
-export function buildAsideCaptureScript({ targetId = null } = {}) {
-  const optsJson = JSON.stringify({ targetId });
+export function buildAsideCaptureScript({ targetId = null, excludeTargetIds = [] } = {}) {
+  const optsJson = JSON.stringify({ targetId, excludeTargetIds });
   return `
 const opts = ${optsJson};
 const rawTabs = await listBrowserTabs();
@@ -204,14 +205,18 @@ const tabs = list.map((t) => ({
   url: String(t.url ?? ""),
   active: Boolean(t.active),
 }));
-const httpTabs = list.filter((t) => typeof t.url === "string" && /^https?:/i.test(t.url));
+const excluded = new Set(Array.isArray(opts.excludeTargetIds) ? opts.excludeTargetIds.map(String) : []);
+const workerList = opts.targetId
+  ? list
+  : list.filter((t) => !excluded.has(String(t.targetId ?? t.id ?? "")));
+const httpTabs = workerList.filter((t) => typeof t.url === "string" && /^https?:/i.test(t.url));
 const ordered = opts.targetId
   ? list.filter((t) => String(t.targetId ?? t.id ?? "") === opts.targetId)
   : [
       ...httpTabs.filter((t) => t.active && t.focusedWindow),
       ...httpTabs.filter((t) => t.active && !t.focusedWindow),
       ...httpTabs.filter((t) => !t.active).reverse(),
-      ...list.filter((t) => !httpTabs.includes(t)).reverse(),
+      ...workerList.filter((t) => !httpTabs.includes(t)).reverse(),
     ];
 const seen = new Set();
 const candidates = ordered.filter((t) => {
@@ -221,7 +226,7 @@ const candidates = ordered.filter((t) => {
   return true;
 }).slice(0, 6);
 if (candidates.length === 0) {
-  console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, tabs: [], error: "No open tab in Aside Browser." }));
+  console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, tabs: [], error: excluded.size > 0 ? "워커가 연 Aside 탭을 기다리는 중..." : "No open tab in Aside Browser." }));
 } else {
   const withTimeout = (promise, ms) => Promise.race([
     promise,
@@ -333,6 +338,60 @@ export function createBrowserMirrorService({
   let captureInFlight = null;
   let lastCaptureError = null;
 
+  function isPidAlive(pid) {
+    if (!Number.isSafeInteger(pid) || pid < 1) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return error?.code === "EPERM";
+    }
+  }
+
+  function reapStaleActiveSession() {
+    const active = activeSessionId ? sessions.get(activeSessionId) : null;
+    if (!active || active.status !== "running") return;
+    const ts = now();
+    const hasResult = Boolean(
+      active.workerDir && (
+        existsSync(workerFiles(active.workerDir).result)
+        || existsSync(path.join(active.workerDir, "final.json"))
+      ),
+    );
+    // Aside exec may exit while jobs.mjs inspects the still-running remote session; only reap ego/cua on PID exit.
+    const pidDead = active.backend !== "aside" && typeof active.workerPid === "number" && !isPidAlive(active.workerPid);
+    const expired = ts - (active.updatedAt ?? active.startedAt ?? ts) > 45 * 60_000;
+    if (hasResult || pidDead || expired) {
+      active.status = "completed";
+      active.updatedAt = ts;
+      active.finishedAt = ts;
+      activeSessionId = null;
+    }
+  }
+
+  function snapshotAsidePersonalTabs(entry) {
+    if (entry.backend !== "aside") return;
+    entry.snapshotState = "pending";
+    const script = `const list = await listBrowserTabs(); console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ids: Array.isArray(list) ? list.map((t) => String(t.targetId ?? t.id ?? "")).filter(Boolean) : [] }));`;
+    void execFile("aside", ["repl", "--", script], {
+      env: withLocalBinEnv(env),
+      timeout: 3_500,
+      maxBuffer: 2 * 1024 * 1024,
+    })
+      .then((res) => {
+        const parsed = parseMarkedJson([res?.stdout ?? "", res?.stderr ?? ""].filter(Boolean).join("\n"));
+        if (Array.isArray(parsed?.ids)) {
+          entry.excludeTargetIds = parsed.ids.map(String);
+          entry.snapshotState = "ready";
+        } else {
+          entry.snapshotState = "failed";
+        }
+      })
+      .catch(() => {
+        entry.snapshotState = "failed";
+      });
+  }
+
   const recording = {
     active: false,
     id: null,
@@ -397,6 +456,9 @@ export function createBrowserMirrorService({
         ? input.asideSessionId.trim()
         : null,
       workerDir: typeof input.workerDir === "string" && path.isAbsolute(input.workerDir) ? input.workerDir : null,
+      workerPid: Number.isSafeInteger(input.workerPid) && input.workerPid > 0 ? input.workerPid : null,
+      excludeTargetIds: Array.isArray(input.excludeTargetIds) ? input.excludeTargetIds.map(String) : [],
+      snapshotState: Array.isArray(input.excludeTargetIds) ? "ready" : (input.snapshotTabs === true ? "pending" : "untracked"),
       status: "running",
       startedAt: ts,
       updatedAt: ts,
@@ -409,6 +471,7 @@ export function createBrowserMirrorService({
     autoOpenSeq += 1;
     latestFrame = null;
     trimSessions();
+    if (input.snapshotTabs === true && entry.excludeTargetIds.length === 0) snapshotAsidePersonalTabs(entry);
     return { ok: true, session: entry, autoOpenSeq };
   }
 
@@ -451,13 +514,18 @@ export function createBrowserMirrorService({
   }
 
   function getStatus() {
+    reapStaleActiveSession();
     const activeSession = activeSessionId ? sessions.get(activeSessionId) ?? null : null;
     const recentSessions = [...sessions.values()]
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
       .slice(0, 8);
+    const activeSteps = activeSession?.workerDir
+      ? readWorkerProgressSteps(activeSession.workerDir, 8)
+      : [];
     return {
       ok: true,
       activeSession,
+      activeSteps,
       recentSessions,
       defaultBackend: resolveDefaultBackend(),
       effectiveBackend: resolveEffectiveBackend(),
@@ -489,7 +557,65 @@ export function createBrowserMirrorService({
     };
   }
 
-  async function runCaptureOnce(backend) {
+  function getWorkerProgress(input = {}) {
+    const rawPath = typeof input.progressPath === "string" ? input.progressPath.trim() : "";
+    if (!rawPath || !path.isAbsolute(rawPath) || path.basename(rawPath) !== "progress.jsonl") {
+      return { ok: false, steps: [], done: false, error: "Invalid progress path." };
+    }
+    if (!existsSync(rawPath)) {
+      return { ok: false, steps: [], done: false, error: "Progress file not found." };
+    }
+    let canonicalFile;
+    try {
+      if (lstatSync(rawPath).isSymbolicLink()) {
+        return { ok: false, steps: [], done: false, error: "Symlink progress paths are not allowed." };
+      }
+      canonicalFile = realpathSync(rawPath);
+    } catch {
+      return { ok: false, steps: [], done: false, error: "Unreadable progress path." };
+    }
+    const resolvedDir = path.dirname(canonicalFile);
+    const home = os.homedir();
+    const registeredDirs = new Set(
+      [...sessions.values()]
+        .map((s) => s.workerDir)
+        .filter((d) => typeof d === "string" && existsSync(d))
+        .map((d) => { try { return realpathSync(d); } catch { return null; } })
+        .filter(Boolean),
+    );
+    const allowedRoots = [path.join(home, ".rubato"), path.join(home, ".rubato-pi")]
+      .filter((r) => existsSync(r))
+      .map((r) => { try { return realpathSync(r); } catch { return path.resolve(r); } });
+    const isAllowed = registeredDirs.has(resolvedDir)
+      || allowedRoots.some((root) => resolvedDir === root || resolvedDir.startsWith(root + path.sep));
+    if (!isAllowed) {
+      return { ok: false, steps: [], done: false, error: "Progress path outside allowed directories." };
+    }
+    const steps = readWorkerProgressSteps(resolvedDir, 24);
+    const resultPath = workerFiles(resolvedDir).result;
+    const finalPath = path.join(resolvedDir, "final.json");
+    let result = null;
+    for (const candidate of [resultPath, finalPath]) {
+      if (existsSync(candidate)) {
+        try {
+          if (!lstatSync(candidate).isSymbolicLink()) {
+            result = JSON.parse(readFileSync(candidate, "utf8"));
+            break;
+          }
+        } catch { /* ignore */ }
+      }
+    }
+    return {
+      ok: true,
+      steps,
+      done: Boolean(result),
+      succeeded: result ? result.ok === true : null,
+      model: typeof result?.model === "string" ? result.model : null,
+      error: typeof result?.error === "string" ? result.error : null,
+    };
+  }
+
+  async function runCaptureOnce(backend, excludeTargetIds = []) {
     const runEnv = withLocalBinEnv(env);
     let stdout = "";
     if (backend === "ego") {
@@ -501,7 +627,7 @@ export function createBrowserMirrorService({
       });
       stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
     } else {
-      const script = buildAsideCaptureScript({ targetId: selectedTargetId });
+      const script = buildAsideCaptureScript({ targetId: selectedTargetId, excludeTargetIds });
       const res = await execFile("aside", ["repl", "--", script], {
         env: runEnv,
         timeout: CAPTURE_TIMEOUT_MS,
@@ -556,6 +682,7 @@ export function createBrowserMirrorService({
   }
 
   async function captureFrame(input = {}) {
+    reapStaleActiveSession();
     const backend = resolveEffectiveBackend(input.backend);
     if (typeof input.targetId === "string" && input.targetId.trim()) {
       selectedTargetId = input.targetId.trim();
@@ -563,12 +690,36 @@ export function createBrowserMirrorService({
     if (input.backend === "ego" || input.backend === "aside") {
       selectedBackendOverride = input.backend;
     }
+    const active = activeSessionId ? sessions.get(activeSessionId) : null;
+    if (backend === "aside" && input.workerOnly === true && (!active || active.status !== "running")) {
+      return {
+        ok: false,
+        empty: true,
+        backend: "aside",
+        tabs: [],
+        error: "실행 중인 Aside 워커가 없어.",
+      };
+    }
+    if (backend === "aside" && input.workerOnly === true && !selectedTargetId && active?.snapshotState !== "ready") {
+      return {
+        ok: false,
+        empty: true,
+        backend: "aside",
+        tabs: [],
+        error: active?.snapshotState === "failed"
+          ? "개인 Aside 탭과 구분할 수 없어 미러링을 보류했어."
+          : "워커가 연 Aside 탭을 확인하는 중...",
+      };
+    }
+    const excludeTargetIds = backend === "aside" && active?.status === "running" && Array.isArray(active.excludeTargetIds)
+      ? active.excludeTargetIds
+      : [];
     const force = input.force === true;
     if (!force && latestFrame && latestFrame.backend === backend && now() - latestFrame.capturedAt < FRAME_CACHE_MS) {
       return latestFrame;
     }
     if (captureInFlight) return captureInFlight;
-    captureInFlight = runCaptureOnce(backend)
+    captureInFlight = runCaptureOnce(backend, excludeTargetIds)
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
         lastCaptureError = message;
@@ -681,10 +832,11 @@ export function createBrowserMirrorService({
     recording.lastError = null;
 
     const backend = resolveEffectiveBackend(input.backend);
-    void captureFrame({ backend, force: true });
+    const workerOnly = backend === "aside" && input.workerOnly !== false;
+    void captureFrame({ backend, force: true, workerOnly });
     recording.timer = setInterval(() => {
       if (!recording.active) return;
-      void captureFrame({ backend, force: true });
+      void captureFrame({ backend, force: true, workerOnly });
     }, RECORD_INTERVAL_MS);
     recording.timer.unref?.();
 
@@ -767,6 +919,7 @@ export function createBrowserMirrorService({
     sessionStart,
     sessionStop,
     getStatus,
+    getWorkerProgress,
     captureFrame,
     sendInput,
     startRecording,

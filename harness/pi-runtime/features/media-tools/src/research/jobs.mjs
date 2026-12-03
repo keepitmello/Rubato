@@ -6,13 +6,14 @@ import {
 } from "node:fs";
 import { copyFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
 	DEFAULT_BROWSER_TIER,
 	normalizeBrowserTier,
 	readBrowserAgentSettings,
+	resolveEgoModelCandidatesForTier,
 	resolveEgoModelForTier,
 	resolveEgoThinkingForTier,
 	resolveWorkerNode,
@@ -34,10 +35,11 @@ import {
 	computerUseSupportedOnPlatform,
 	normalizeComputerUseTier,
 	readComputerUseSettings,
+	resolveComputerUseModelCandidatesForTier,
 	resolveComputerUseModelForTier,
 	resolveComputerUseThinkingForTier,
 } from "./computer-use-config.mjs";
-import { stopWorker, workerFiles } from "./worker-control.mjs";
+import { parseAsideStderrToProgress, stopWorker, workerFiles } from "./worker-control.mjs";
 
 export const BROWSER_AGENT = "browser_agent";
 export const COMPUTER_USE = "computer_use";
@@ -79,6 +81,25 @@ function file(cwd, value) {
 }
 const opt = (name, value) => value ? [`--${name}=${value}`] : [];
 
+function readContinueContext(run, continueId, expectedBackend) {
+	if (typeof continueId !== "string" || !isId(continueId.trim())) return null;
+	const prevDir = join(dirname(run), continueId.trim());
+	const prevResult = json(workerFiles(prevDir).result);
+	// Never attach to a still-running worker or a worker of a different backend.
+	if (!prevResult || typeof prevResult !== "object") return null;
+	if (expectedBackend && prevResult.backend && prevResult.backend !== expectedBackend) return null;
+	const prevSessionFile = workerFiles(prevDir).session;
+	return {
+		prevDir,
+		sessionFile: prevResult?.sessionFile && existsSync(prevResult.sessionFile)
+			? prevResult.sessionFile
+			: existsSync(prevSessionFile) ? prevSessionFile : "",
+		agySessionId: typeof prevResult?.agySessionId === "string" ? prevResult.agySessionId : "",
+		cuaSession: typeof prevResult?.session === "string" ? prevResult.session : "",
+		model: typeof prevResult?.model === "string" ? prevResult.model : "",
+	};
+}
+
 const exec = promisify(execFile);
 async function packEvidence(run, attachments) {
 	if (!attachments.length) return [];
@@ -110,11 +131,21 @@ export async function prepareResearch(name, params, cwd, run) {
 		const browserSettings = readBrowserAgentSettings();
 		const tier = normalizeBrowserTier(params.tier, DEFAULT_BROWSER_TIER);
 		if (browserSettings.effectiveBackend === "ego") {
+			const resumed = readContinueContext(run, params.continue_id, "ego");
+			if (typeof params.continue_id === "string" && params.continue_id.trim() && !resumed) {
+				throw new Error(`Cannot continue browser_agent worker "${params.continue_id.trim()}": finished ego worker session not found.`);
+			}
 			const promptFile = join(run, "prompt.md");
 			writeFileSync(promptFile, prompt, { mode: 0o600 });
 			writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 			const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
-			const model = explicitModel || resolveEgoModelForTier(browserSettings, tier) || undefined;
+			const candidates = explicitModel
+				? [explicitModel]
+				: resumed?.model
+					? [resumed.model, ...resolveEgoModelCandidatesForTier(browserSettings, tier).filter((m) => m !== resumed.model)]
+					: resolveEgoModelCandidatesForTier(browserSettings, tier);
+			const model = candidates[0] || resolveEgoModelForTier(browserSettings, tier) || undefined;
+			const fallbackModels = !explicitModel && candidates.length > 1 ? candidates.slice(1).join(",") : "";
 			const effort = resolveEgoThinkingForTier(browserSettings, tier, params.effort);
 			const workerNode = resolveWorkerNode();
 			return {
@@ -125,6 +156,9 @@ export async function prepareResearch(name, params, cwd, run) {
 					"--prompt-file", promptFile,
 					"--tier", tier,
 					...opt("model", model),
+					...opt("fallback-models", fallbackModels),
+					...opt("session-file", resumed?.sessionFile),
+					...opt("agy-session-id", resumed?.agySessionId),
 					...opt("effort", effort),
 				],
 				recovery: { backend: "ego", tier, model, effort },
@@ -134,6 +168,10 @@ export async function prepareResearch(name, params, cwd, run) {
 		if (["openai/gpt-5.6-sol", "cursor/gpt-5.6-sol"].includes(params.model)) {
 			throw new Error("That model is not available on the configured Aside account.");
 		}
+		if (typeof params.continue_id === "string" && params.continue_id.trim()) {
+			throw new Error("continue_id is only supported on the ego browser worker backend, not Aside.");
+		}
+		writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 		const asideEffort = params.effort || (tier === "deep" ? "high" : undefined);
 		return {
 			command: "aside",
@@ -151,13 +189,23 @@ export async function prepareResearch(name, params, cwd, run) {
 		if (!prompt) throw new Error("A computer-use task is required.");
 		const cuaSettings = readComputerUseSettings();
 		const tier = normalizeComputerUseTier(params.tier, DEFAULT_COMPUTER_USE_TIER);
+		const resumed = readContinueContext(run, params.continue_id, "cua");
+		if (typeof params.continue_id === "string" && params.continue_id.trim() && !resumed) {
+			throw new Error(`Cannot continue computer_use worker "${params.continue_id.trim()}": finished computer_use worker session not found.`);
+		}
 		const promptFile = join(run, "prompt.md");
 		writeFileSync(promptFile, prompt, { mode: 0o600 });
 		writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 		const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
-		const model = explicitModel || resolveComputerUseModelForTier(cuaSettings, tier) || undefined;
+		const candidates = explicitModel
+			? [explicitModel]
+			: resumed?.model
+				? [resumed.model, ...resolveComputerUseModelCandidatesForTier(cuaSettings, tier).filter((m) => m !== resumed.model)]
+				: resolveComputerUseModelCandidatesForTier(cuaSettings, tier);
+		const model = candidates[0] || resolveComputerUseModelForTier(cuaSettings, tier) || undefined;
+		const fallbackModels = !explicitModel && candidates.length > 1 ? candidates.slice(1).join(",") : "";
 		const effort = resolveComputerUseThinkingForTier(cuaSettings, tier, params.effort);
-		const session = `cua-${basename(run).replace(/[^\w-]/g, "").slice(0, 12) || randomUUID().slice(0, 8)}`;
+		const session = resumed?.cuaSession || `cua-${basename(run).replace(/[^\w-]/g, "").slice(0, 12) || randomUUID().slice(0, 8)}`;
 		const workerNode = resolveWorkerNode();
 		return {
 			command: workerNode.command,
@@ -168,6 +216,9 @@ export async function prepareResearch(name, params, cwd, run) {
 				"--session", session,
 				"--tier", tier,
 				...opt("model", model),
+				...opt("fallback-models", fallbackModels),
+				...opt("session-file", resumed?.sessionFile),
+				...opt("agy-session-id", resumed?.agySessionId),
 				...opt("effort", effort),
 			],
 			recovery: { backend: "cua", tier, session, model, effort },
@@ -297,6 +348,7 @@ function egoBrowserResult(path, acceptAnswer = () => true) {
 			effortSetting: result.effortSetting,
 			turns: result.turns,
 			usage: result.usage,
+			...(result.failedOverFrom ? { failedOverFrom: result.failedOverFrom } : {}),
 		};
 	}
 	return {
@@ -307,6 +359,8 @@ function egoBrowserResult(path, acceptAnswer = () => true) {
 		effortSetting: result?.effortSetting,
 		error: result?.error,
 		stopped: result?.stopped,
+		...(result?.partialSteps ? { partialSteps: result.partialSteps } : {}),
+		...(result?.attemptedModels ? { attemptedModels: result.attemptedModels } : {}),
 	};
 }
 
@@ -323,6 +377,7 @@ function cuaWorkerResult(path, acceptAnswer = () => true) {
 			effortSetting: result.effortSetting,
 			turns: result.turns,
 			usage: result.usage,
+			...(result.failedOverFrom ? { failedOverFrom: result.failedOverFrom } : {}),
 		};
 	}
 	return {
@@ -334,6 +389,8 @@ function cuaWorkerResult(path, acceptAnswer = () => true) {
 		effortSetting: result?.effortSetting,
 		error: result?.error,
 		stopped: result?.stopped,
+		...(result?.partialSteps ? { partialSteps: result.partialSteps } : {}),
+		...(result?.attemptedModels ? { attemptedModels: result.attemptedModels } : {}),
 	};
 }
 
@@ -381,6 +438,19 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 
 	function advance(job) {
 		const ended = json(exit(job));
+		if (job.backend === "aside" && job.dir) {
+			const parsedSteps = parseAsideStderrToProgress(text(stderr(job)));
+			if (parsedSteps.length > (job.asideStepCount ?? 0)) {
+				const nextSteps = parsedSteps.slice(job.asideStepCount ?? 0);
+				job.asideStepCount = parsedSteps.length;
+				const lines = nextSteps.map((s) => `${JSON.stringify({ time: new Date(now()).toISOString(), ...s })}\n`).join("");
+				try {
+					const progressPath = workerFiles(job.dir).progress;
+					const prev = text(progressPath);
+					writeFileSync(progressPath, prev + lines, { mode: 0o600 });
+				} catch { /* best-effort */ }
+			}
+		}
 		if (!ended && (isAlive(job.pid) || (job.pid === null && now() - job.started < 5_000))) return;
 		if (job.name === DEEP_RESEARCH) {
 			const result = outpostResult(job);
@@ -430,6 +500,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					effortSetting: result.effortSetting ?? job.effort,
 					turns: result.turns,
 					usage: result.usage,
+					...(result.failedOverFrom ? { failedOverFrom: result.failedOverFrom } : {}),
 				};
 			}
 			return {
@@ -442,6 +513,8 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				diagnostic: stderr(job),
 				error: result.error ?? ended?.error ?? "computer_use worker did not return a final answer.",
 				stopped: result.stopped,
+				...(result.partialSteps ? { partialSteps: result.partialSteps } : {}),
+				...(result.attemptedModels ? { attemptedModels: result.attemptedModels } : {}),
 			};
 		}
 		if (job.backend === "ego") {
@@ -458,6 +531,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					effortSetting: result.effortSetting ?? job.effort,
 					turns: result.turns,
 					usage: result.usage,
+					...(result.failedOverFrom ? { failedOverFrom: result.failedOverFrom } : {}),
 				};
 			}
 			return {
@@ -469,6 +543,8 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				diagnostic: stderr(job),
 				error: result.error ?? ended?.error ?? "ego (lite) browser worker did not return a final answer.",
 				stopped: result.stopped,
+				...(result.partialSteps ? { partialSteps: result.partialSteps } : {}),
+				...(result.attemptedModels ? { attemptedModels: result.attemptedModels } : {}),
 			};
 		}
 		const result = asideResult(stdout(job), () => ended?.code === 0 || !ended);
@@ -603,13 +679,15 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					id,
 					backend: job.backend ?? "aside",
 					prompt: typeof params?.prompt === "string" ? params.prompt : "",
-					...(job.backend === "ego" ? { workerDir: dir } : {}),
+					workerDir: dir,
+					...(job.pid ? { workerPid: job.pid } : {}),
+					...(job.backend === "aside" ? { snapshotTabs: true } : {}),
 				});
 			}
 			jobs.set(id, job);
 			watch();
 			return { id, ...(job.run ? { run: job.run } : {}),
-				...(["ego", "cua"].includes(job.backend) ? { progress: workerFiles(dir).progress } : {}) };
+				...(["ego", "cua", "aside"].includes(job.backend) ? { progress: workerFiles(dir).progress } : {}) };
 		},
 		// For a session without a transcript: run the job and resolve with { job, result }.
 		async run(name, params, cwd, signal) {
@@ -640,7 +718,9 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					id,
 					backend: job.backend ?? "aside",
 					prompt: typeof params?.prompt === "string" ? params.prompt : "",
-					...(job.backend === "ego" ? { workerDir: dir } : {}),
+					workerDir: dir,
+					...(job.pid ? { workerPid: job.pid } : {}),
+					...(job.backend === "aside" ? { snapshotTabs: true } : {}),
 				});
 			}
 			jobs.set(id, job);
