@@ -6,14 +6,17 @@ import { RUBATO_THEMES } from '../overlay/packages/shared/src/rubatoThemes.ts';
 
 // Rubato's themes replace T3's built-in themes (theme-edits.mjs). Ocean and
 // Ocean Reverse keep Ocean's own colors and only place them again; the other
-// three are new palettes on the same placement.
+// seven themes share the soft luminance envelope and glass ladder.
 const byId = Object.fromEntries(RUBATO_THEMES.map((theme) => [theme.id, theme]));
 const lightness = (color) => Number(/^oklch\(([\d.]+) /.exec(color)[1]);
 const T3_STOCK_IDS = ['t3-chat', 'grove', 'ember', 'iris'];
+const SOFT_LADDER_IDS = ['ink', 'nocturne', 'manuscript', 'studio', 'dusk', 'moss', 'garnet'];
 
-test('the library is Ocean, Ink, Ocean Reverse, Nocturne and Manuscript, each light and dark', () => {
+test('the library contains all nine Rubato themes, each light and dark', () => {
   // Ocean is the default look and comes first; Ink sits beside it.
-  assert.deepEqual(RUBATO_THEMES.map((theme) => theme.label), ['Ocean', 'Ink', 'Ocean Reverse', 'Nocturne', 'Manuscript']);
+  assert.deepEqual(RUBATO_THEMES.map((theme) => theme.label), [
+    'Ocean', 'Ink', 'Ocean Reverse', 'Nocturne', 'Manuscript', 'Studio', 'Dusk', 'Moss', 'Garnet',
+  ]);
   // Ocean keeps its id so a saved Ocean preference lands on Rubato's Ocean.
   assert.equal(byId.ocean.label, 'Ocean');
   for (const theme of RUBATO_THEMES) {
@@ -23,11 +26,14 @@ test('the library is Ocean, Ink, Ocean Reverse, Nocturne and Manuscript, each li
   }
 });
 
-test('every theme has one accent: the send button, the accent and the terminal cursor share it', () => {
+test('every theme wires focus and terminal cursor to its accent, and Ink stays monochrome', () => {
   for (const theme of RUBATO_THEMES) {
     for (const colors of [theme.colors, theme.variants.dark]) {
-      assert.equal(colors.messageAction, colors.accent, theme.id);
+      assert.equal(colors.focus, colors.accent, theme.id);
       assert.equal(colors.terminalCursor, colors.accent, theme.id);
+      if (theme.id === 'ink') {
+        assert.equal(colors.messageAction, colors.text, 'ink light/dark action matches text');
+      }
     }
   }
 });
@@ -47,8 +53,8 @@ test('Ocean raises the sidebar over a deep canvas; Ocean Reverse swaps the two i
   assert.deepEqual(byId['ocean-reverse'].colors, byId.ocean.colors);
 });
 
-test('Nocturne, Ink and Manuscript keep the sidebar behind the canvas and climb one ladder', () => {
-  for (const id of ['nocturne', 'ink', 'manuscript']) {
+test('all soft-envelope themes keep the sidebar behind the canvas and climb one ladder', () => {
+  for (const id of SOFT_LADDER_IDS) {
     const { colors: light, variants: { dark } } = byId[id];
     assert.ok(lightness(light.sidebar) < lightness(light.canvas), `${id} light`);
     assert.ok(lightness(light.canvas) <= lightness(light.surfaceRaised), `${id} light`);

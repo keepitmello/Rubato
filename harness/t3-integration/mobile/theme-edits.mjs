@@ -1,8 +1,8 @@
-// The phone's themes: the five Rubato library themes the desktop offers (packages/shared
+// The phone's themes: the Rubato library themes the desktop offers (packages/shared
 // rubatoThemes.ts through theme-edits.mjs), Ocean first and by default.
 //
 // T3's mobile theme tests name T3's palettes (grove, iris, t3-chat), which the Rubato library
-// replaced; theme-tests.json moves them onto Rubato's five. Generated with lock-diff.mjs from
+// replaced; theme-tests.json moves them onto Rubato's library. Generated with lock-diff.mjs from
 // the pin's files and their edited copies.
 import { readFileSync } from 'node:fs';
 
@@ -12,7 +12,7 @@ export const mobileThemeOverlays = [];
 
 export const mobileThemeEdits = {
   ...themeTests,
-  // Themes: the five Rubato library themes the desktop offers (packages/shared rubatoThemes.ts,
+  // Themes: the Rubato library themes the desktop offers (packages/shared rubatoThemes.ts,
   // reached through BUILT_IN_THEMES), Ocean first and by default; T3's standard palette is not offered.
   'apps/mobile/src/lib/mobileTheme.ts': [
     ['export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;\n',
@@ -32,10 +32,10 @@ export const mobileThemeEdits = {
     ['    themeId === "t3-chat" && appearance === "dark"\n      ? [colors.messageActionForeground, colors.messageAction]\n      : themeId !== DEFAULT_MOBILE_THEME_ID && themeId !== "t3-chat"\n        ? [colors.messageAction, colors.messageActionForeground]\n        : undefined,',
       '    themeId !== DEFAULT_MOBILE_THEME_ID\n      ? [colors.messageAction, colors.messageActionForeground]\n      : undefined,', 'replace'],
   ],
-  // Uniwind's generated type list names the themes the phone's CSS defines; Rubato's are the
-  // five library themes (generated-uniwind-theme-names.json).
+  // Uniwind's generated type list names the themes the phone's CSS defines; Rubato's are its
+  // library themes (generated-uniwind-theme-names.json).
   'apps/mobile/uniwind-types.d.ts': [
     ["['light', 'dark', 't3-chat-light', 't3-chat-dark', 'grove-light', 'grove-dark', 'ocean-light', 'ocean-dark', 'ember-light', 'ember-dark', 'iris-light', 'iris-dark']",
-      "['light', 'dark', 'ocean-light', 'ocean-dark', 'ink-light', 'ink-dark', 'ocean-reverse-light', 'ocean-reverse-dark', 'nocturne-light', 'nocturne-dark', 'manuscript-light', 'manuscript-dark']", 'replace'],
+      "['light', 'dark', 'ocean-light', 'ocean-dark', 'ink-light', 'ink-dark', 'ocean-reverse-light', 'ocean-reverse-dark', 'nocturne-light', 'nocturne-dark', 'manuscript-light', 'manuscript-dark', 'studio-light', 'studio-dark', 'dusk-light', 'dusk-dark', 'moss-light', 'moss-dark', 'garnet-light', 'garnet-dark']", 'replace'],
   ],
 };
