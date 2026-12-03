@@ -1,7 +1,7 @@
 // Rubato's theme library replaces T3's built-in themes (T3 Chat, Grove, Ocean,
-// Ember, Iris) with Ocean, Ocean Reverse, Nocturne, Ink and Manuscript. The
-// palettes are one overlay file, overlay/packages/shared/src/rubatoThemes.ts;
-// these edits point every list at it.
+// Ember, Iris) with Ocean, Ink, Ocean Reverse, Nocturne, Manuscript, Studio,
+// Dusk, Moss and Garnet. The palettes are one overlay file,
+// overlay/packages/shared/src/rubatoThemes.ts; these edits point every list at it.
 //
 // T3's own palette constants stay defined. Tests and the theme-file defaults
 // (getDefaultThemeColors) name them, and replacing their definitions would make
