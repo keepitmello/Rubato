@@ -228,3 +228,77 @@ test("AGY MCP browser_agent respects ego backend setting and notifies browser mi
   assert.equal(mirrorEvents[1].action, "session-stop");
   assert.equal(mirrorEvents[1].payload.status, "completed");
 });
+
+test("workerOnly blocks idle personal Aside capture, excludes personal tabs, reaps stale sessions, and reads worker progress", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "rubato-mirror-guard-"));
+  try {
+    const seenScripts = [];
+    const svc = createBrowserMirrorService({
+      readSettings: () => ({ effectiveBackend: "aside" }),
+      execFile: async (_cmd, args) => {
+        seenScripts.push(args[2] ?? "");
+        return {
+          stdout:
+            MARKER +
+            JSON.stringify({
+              ok: true,
+              backend: "aside",
+              targetId: "worker-tab-2",
+              url: "https://worker.example",
+              title: "Worker Tab",
+              width: 1280,
+              height: 800,
+              mimeType: "image/jpeg",
+              base64: TINY_PNG_B64,
+              tabs: [],
+            }),
+        };
+      },
+    });
+
+    // Without an active worker session, workerOnly refuses to capture personal Aside tabs.
+    const idle = await svc.captureFrame({ backend: "aside", workerOnly: true, force: true });
+    assert.equal(idle.ok, false);
+    assert.equal(idle.empty, true);
+    assert.equal(seenScripts.length, 0);
+
+    // Starting a worker session with pre-existing personal tabs excludes them from capture.
+    svc.sessionStart({
+      id: "aside-worker-1",
+      backend: "aside",
+      workerDir: dir,
+      excludeTargetIds: ["personal-tab-1"],
+    });
+    const activeFrame = await svc.captureFrame({ backend: "aside", workerOnly: true, force: true });
+    assert.equal(activeFrame.ok, true);
+    assert.equal(seenScripts.length, 1);
+    assert.match(seenScripts[0], /personal-tab-1/);
+
+    // Writing progress.jsonl exposes steps via getWorkerProgress and getStatus().activeSteps.
+    const progressPath = path.join(dir, "progress.jsonl");
+    writeFileSync(
+      progressPath,
+      `${JSON.stringify({ time: "2026-12-03T00:00:00Z", event: "aside_step", tool: "navigate", summary: "navigate: https://worker.example" })}\n`,
+    );
+    const prog = svc.getWorkerProgress({ progressPath });
+    assert.equal(prog.ok, true);
+    assert.equal(prog.done, false);
+    assert.equal(prog.steps[0]?.summary, "navigate: https://worker.example");
+    assert.equal(svc.getStatus().activeSteps?.[0]?.summary, "navigate: https://worker.example");
+
+    // Once worker-result.json appears on disk, stale running sessions are automatically reaped.
+    writeFileSync(path.join(dir, "worker-result.json"), JSON.stringify({ ok: true, model: "agy/gemini-4-neon" }));
+    const after = svc.getStatus();
+    assert.equal(after.activeSession, null);
+    const progDone = svc.getWorkerProgress({ progressPath });
+    assert.equal(progDone.done, true);
+    assert.equal(progDone.succeeded, true);
+    assert.equal(progDone.model, "agy/gemini-4-neon");
+
+    // Paths outside allowed directories are rejected.
+    const rejected = svc.getWorkerProgress({ progressPath: "/etc/progress.jsonl" });
+    assert.equal(rejected.ok, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

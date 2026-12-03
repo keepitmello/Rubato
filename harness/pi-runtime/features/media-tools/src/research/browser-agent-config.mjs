@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { resolveModelChain, resolvePreferredCandidates } from "./worker-models.mjs";
 
 export const DEFAULT_EGO_MODEL = null;
 export const DEFAULT_EGO_THINKING = "low";
@@ -52,27 +53,8 @@ export function normalizeBrowserTier(tier, fallback = DEFAULT_BROWSER_TIER) {
 }
 
 export function resolveDefaultEgoModel(env = process.env, tier = DEFAULT_BROWSER_TIER) {
-	const home = env.HOME ?? env.USERPROFILE ?? homedir();
-	const agentDir = env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent");
-	const authPath = join(agentDir, "auth.json");
-	if (!existsSync(authPath)) return null;
-	const connected = new Set();
-	try {
-		const auth = JSON.parse(readFileSync(authPath, "utf8"));
-		for (const [provider, cred] of Object.entries(auth || {})) {
-			if (cred && typeof cred === "object" && (cred.access || cred.key || cred.token || cred.refresh)) {
-				connected.add(provider);
-			}
-		}
-	} catch {
-		return null;
-	}
 	const normalized = normalizeBrowserTier(tier, DEFAULT_BROWSER_TIER);
-	const candidates = PREFERRED_EGO_MODELS_BY_TIER[normalized] ?? PREFERRED_EGO_MODELS_BY_TIER.standard;
-	for (const candidate of candidates) {
-		if (connected.has(candidate.provider)) return candidate.model;
-	}
-	return null;
+	return resolvePreferredCandidates(PREFERRED_EGO_MODELS_BY_TIER, normalized, env)[0] ?? null;
 }
 
 export function resolveEgoModelForTier(settings, tier = DEFAULT_BROWSER_TIER, env = process.env) {
@@ -86,6 +68,19 @@ export function resolveEgoModelForTier(settings, tier = DEFAULT_BROWSER_TIER, en
 		return settings.egoModel.trim();
 	}
 	return resolveDefaultEgoModel(env, normalized);
+}
+
+export function resolveEgoModelCandidatesForTier(settings, tier = DEFAULT_BROWSER_TIER, env = process.env, explicitModel = undefined) {
+	const normalized = normalizeBrowserTier(tier, DEFAULT_BROWSER_TIER);
+	const configured = settings?.egoModels?.[normalized]
+		|| (normalized !== DEFAULT_BROWSER_TIER ? (settings?.egoModels?.standard ?? settings?.egoModel) : settings?.egoModel);
+	return resolveModelChain({
+		preferredByTier: PREFERRED_EGO_MODELS_BY_TIER,
+		configuredModel: configured,
+		explicitModel,
+		tier: normalized,
+		env,
+	});
 }
 
 export function autoEgoThinkingForTier(tier = DEFAULT_BROWSER_TIER, fallback = DEFAULT_EGO_THINKING) {

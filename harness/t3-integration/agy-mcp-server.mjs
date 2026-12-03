@@ -383,7 +383,7 @@ async function runBrowserAgent(args, deps) {
     "--",
     prompt,
   ];
-  void notifyMirror("session-start", { id: mirrorId, backend: "aside", prompt });
+  void notifyMirror("session-start", { id: mirrorId, backend: "aside", prompt, snapshotTabs: true });
   let status = "failed";
   let asideSessionId;
   let errorMessage;

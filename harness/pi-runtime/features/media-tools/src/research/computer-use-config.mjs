@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveModelChain, resolvePreferredCandidates } from "./worker-models.mjs";
 
 export const DEFAULT_COMPUTER_USE_THINKING = "low";
 export const VALID_THINKING_LEVELS = Object.freeze(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -54,27 +55,8 @@ export function computerUseSupportedOnPlatform(platform = process.platform) {
 }
 
 export function resolveDefaultComputerUseModel(env = process.env, tier = DEFAULT_COMPUTER_USE_TIER) {
-	const home = env.HOME ?? env.USERPROFILE ?? homedir();
-	const agentDir = env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent");
-	const authPath = join(agentDir, "auth.json");
-	if (!existsSync(authPath)) return null;
-	const connected = new Set();
-	try {
-		const auth = JSON.parse(readFileSync(authPath, "utf8"));
-		for (const [provider, cred] of Object.entries(auth || {})) {
-			if (cred && typeof cred === "object" && (cred.access || cred.key || cred.token || cred.refresh)) {
-				connected.add(provider);
-			}
-		}
-	} catch {
-		return null;
-	}
 	const normalized = normalizeComputerUseTier(tier, DEFAULT_COMPUTER_USE_TIER);
-	const candidates = PREFERRED_COMPUTER_USE_MODELS_BY_TIER[normalized] ?? PREFERRED_COMPUTER_USE_MODELS_BY_TIER.standard;
-	for (const candidate of candidates) {
-		if (connected.has(candidate.provider)) return candidate.model;
-	}
-	return null;
+	return resolvePreferredCandidates(PREFERRED_COMPUTER_USE_MODELS_BY_TIER, normalized, env)[0] ?? null;
 }
 
 export function resolveComputerUseModelForTier(settings, tier = DEFAULT_COMPUTER_USE_TIER, env = process.env) {
@@ -86,6 +68,19 @@ export function resolveComputerUseModelForTier(settings, tier = DEFAULT_COMPUTER
 		if (typeof standard === "string" && standard.trim()) return standard.trim();
 	}
 	return resolveDefaultComputerUseModel(env, normalized);
+}
+
+export function resolveComputerUseModelCandidatesForTier(settings, tier = DEFAULT_COMPUTER_USE_TIER, env = process.env, explicitModel = undefined) {
+	const normalized = normalizeComputerUseTier(tier, DEFAULT_COMPUTER_USE_TIER);
+	const configured = settings?.models?.[normalized]
+		|| (normalized !== DEFAULT_COMPUTER_USE_TIER ? settings?.models?.standard : undefined);
+	return resolveModelChain({
+		preferredByTier: PREFERRED_COMPUTER_USE_MODELS_BY_TIER,
+		configuredModel: configured,
+		explicitModel,
+		tier: normalized,
+		env,
+	});
 }
 
 export function autoComputerUseThinkingForTier(tier = DEFAULT_COMPUTER_USE_TIER, fallback = DEFAULT_COMPUTER_USE_THINKING) {

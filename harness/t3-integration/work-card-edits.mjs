@@ -14,31 +14,35 @@ export const workCardOverlays = [
   'apps/web/src/components/chat/rubatoWorkCardModel.test.ts',
   'apps/web/src/components/chat/RubatoWorkCard.tsx',
   'apps/web/src/components/chat/RubatoWorkCard.test.tsx',
+  'apps/web/src/components/chat/RubatoWorkerCard.tsx',
 ];
 
 export const workCardEdits = {
   'apps/web/src/session-logic.ts': [
     ['import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";\n',
-      'import { isRubatoLaunchItem } from "./components/chat/rubatoWorkCardModel";\n'],
+      'import { isRubatoLaunchItem } from "./components/chat/rubatoWorkCardModel";\nimport { isRubatoWorkerItem } from "./components/chat/RubatoWorkerCard";\n'],
     ['    entry.kind === "event" && PERSISTENT_RESOURCE_V2_ITEM_TYPES.has(entry.projectedItem.item.type)\n',
       '    entry.kind === "event" &&\n'
         + '    (PERSISTENT_RESOURCE_V2_ITEM_TYPES.has(entry.projectedItem.item.type) ||\n'
         + '      // Rubato: a work card outlives its launching turn (work-card-edits.mjs).\n'
-        + '      isRubatoLaunchItem(entry.projectedItem.item))\n',
+        + '      isRubatoLaunchItem(entry.projectedItem.item) ||\n'
+        + '      isRubatoWorkerItem(entry.projectedItem.item))\n',
       'replace'],
     ['    if (STANDALONE_V2_ITEM_TYPES.has(item.type)) {\n',
       '    // Rubato: session_create / session_fork stand alone as work cards (work-card-edits.mjs).\n'
-        + '    if (STANDALONE_V2_ITEM_TYPES.has(item.type) || isRubatoLaunchItem(item)) {\n',
+        + '    if (STANDALONE_V2_ITEM_TYPES.has(item.type) || isRubatoLaunchItem(item) || isRubatoWorkerItem(item)) {\n',
       'replace'],
   ],
   'apps/web/src/components/chat/TimelineV2EventRow.tsx': [
     ['import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";\n',
-      'import { RubatoTimelineWorkCard } from "./RubatoWorkCard";\nimport { isRubatoLaunchItem } from "./rubatoWorkCardModel";\n'],
+      'import { RubatoTimelineWorkCard } from "./RubatoWorkCard";\nimport { isRubatoLaunchItem } from "./rubatoWorkCardModel";\nimport { RubatoTimelineWorkerCard, isRubatoWorkerItem } from "./RubatoWorkerCard";\n'],
     ['  const { item, visibility } = row.projectedItem;\n',
       '  const { item, visibility } = row.projectedItem;\n'
         + '  // Rubato: a launched conversation\'s card (work-card-edits.mjs).\n'
         + '  if (isRubatoLaunchItem(item))\n'
-        + '    return <RubatoTimelineWorkCard projectedItem={row.projectedItem} environmentId={ctx.activeThreadEnvironmentId} />;\n',
+        + '    return <RubatoTimelineWorkCard projectedItem={row.projectedItem} environmentId={ctx.activeThreadEnvironmentId} />;\n'
+        + '  if (isRubatoWorkerItem(item))\n'
+        + '    return <RubatoTimelineWorkerCard projectedItem={row.projectedItem} environmentId={ctx.activeThreadEnvironmentId} />;\n',
       'replace'],
   ],
 };

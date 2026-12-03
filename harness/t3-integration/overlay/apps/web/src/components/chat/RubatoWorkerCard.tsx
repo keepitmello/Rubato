@@ -1,0 +1,232 @@
+// Clean inline progress card for `computer_use` and `browser_agent` tool calls.
+// Displays live step progress in the human UI without polluting the main AI context.
+import { turnItemDetailRevision, turnItemNeedsDetailFetch } from "@t3tools/client-runtime/work-log/item-detail";
+import type { EnvironmentId, OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { Check, ChevronDown, ChevronUp, Globe, Monitor, XCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { cn } from "~/lib/utils";
+import { useTurnItemDetail } from "../../state/queries";
+import {
+  openBrowserMirrorOverlay,
+  postBrowserMirror,
+  type BrowserMirrorStep,
+} from "../../state/rubatoBrowserMirror";
+import { toolOutputText, workCardModelLabel } from "./rubatoWorkCardModel";
+
+const WORKER_TOOL_NAMES = new Set(["computer_use", "browser_agent"]);
+const POLL_MS = 1_400;
+
+interface WorkerProgressResponse {
+  readonly ok: boolean;
+  readonly steps: ReadonlyArray<BrowserMirrorStep>;
+  readonly done: boolean;
+  readonly succeeded: boolean | null;
+  readonly model: string | null;
+  readonly error: string | null;
+}
+
+export function isRubatoWorkerItem(
+  item: Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null },
+): boolean {
+  return item.type === "dynamic_tool" && typeof item.toolName === "string" && WORKER_TOOL_NAMES.has(item.toolName);
+}
+
+function parseProgressPath(outputText: string): string | null {
+  const match = outputText.match(/^Progress:\s*(.+?progress\.jsonl)\s*$/m);
+  return match?.[1]?.trim() || null;
+}
+
+function extractTaskSnippet(input: unknown): string {
+  if (!input || typeof input !== "object") return "";
+  const prompt = (input as Record<string, unknown>).prompt;
+  if (typeof prompt !== "string") return "";
+  const first = prompt.trim().split(/\r?\n/, 1)[0] ?? "";
+  return first.length > 72 ? `${first.slice(0, 72)}…` : first;
+}
+
+function formatStepTime(iso: string | null, baseMs: number | null): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  if (baseMs !== null && Number.isFinite(baseMs)) {
+    const sec = Math.max(0, Math.floor((ms - baseMs) / 1000));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+}
+
+export function RubatoTimelineWorkerCard({
+  projectedItem,
+  environmentId,
+}: {
+  projectedItem: OrchestrationV2ProjectedTurnItem;
+  environmentId: EnvironmentId | null | undefined;
+}) {
+  const needsDetail = turnItemNeedsDetailFetch(projectedItem.item);
+  const detail = useTurnItemDetail(
+    needsDetail && environmentId
+      ? {
+          environmentId,
+          threadId: projectedItem.sourceThreadId,
+          itemId: projectedItem.sourceItemId,
+          revision: turnItemDetailRevision(projectedItem.item),
+        }
+      : null,
+  );
+  const fetched = detail.data?.item;
+  const item = fetched?.type === projectedItem.item.type ? fetched : projectedItem.item;
+  const isBrowser = item.toolName === "browser_agent";
+  const outputText = toolOutputText(item.output);
+  const progressPath = parseProgressPath(outputText);
+  const snippet = extractTaskSnippet(item.input);
+  const inputTier =
+    item.input && typeof item.input === "object" && typeof (item.input as Record<string, unknown>).tier === "string"
+      ? String((item.input as Record<string, unknown>).tier)
+      : null;
+
+  const [expanded, setExpanded] = useState(false);
+  const [progress, setProgress] = useState<WorkerProgressResponse | null>(null);
+
+  const callFailed = item.status === "failed" || item.status === "interrupted" || item.status === "cancelled";
+  const isDone = callFailed || progress?.done === true;
+  const succeeded = callFailed ? false : progress?.succeeded ?? null;
+
+  useEffect(() => {
+    if (!environmentId || !progressPath) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = async () => {
+      try {
+        const res = await postBrowserMirror<WorkerProgressResponse>(
+          environmentId,
+          "worker-progress",
+          { progressPath },
+        );
+        if (cancelled) return;
+        if (res?.ok) setProgress(res);
+        if (!res?.done) {
+          timer = setTimeout(() => void poll(), POLL_MS);
+        }
+      } catch {
+        if (!cancelled) timer = setTimeout(() => void poll(), POLL_MS * 2);
+      }
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [environmentId, progressPath]);
+
+  const steps = progress?.steps ?? [];
+  const latestStep = steps.at(-1)?.summary ?? "";
+  const firstTimeMs = steps[0]?.time ? Date.parse(steps[0].time) : null;
+  const modelLabel = workCardModelLabel(progress?.model ?? null);
+  const metaParts = [
+    modelLabel,
+    !modelLabel && inputTier ? inputTier : null,
+    isDone ? (succeeded === false ? "실패" : "완료") : "진행 중",
+  ].filter(Boolean);
+
+  return (
+    <div className="my-1.5 overflow-hidden rounded-lg border border-border/70 bg-card text-foreground">
+      {!isDone ? (
+        <div className="h-[1.5px] w-full overflow-hidden bg-border/40">
+          <div className="h-full w-1/3 animate-pulse bg-foreground/50" />
+        </div>
+      ) : null}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => steps.length > 0 && setExpanded((v) => !v)}
+        onKeyDown={(e) => {
+          if ((e.key === "Enter" || e.key === " ") && steps.length > 0) {
+            e.preventDefault();
+            setExpanded((v) => !v);
+          }
+        }}
+        className={cn(
+          "flex items-center justify-between gap-3 px-3 py-2.5",
+          steps.length > 0 && "cursor-pointer hover:bg-muted/40",
+        )}
+      >
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="mt-0.5 shrink-0 text-muted-foreground">
+            {isDone && succeeded === true ? (
+              <Check className="size-3.5" />
+            ) : isDone && succeeded === false ? (
+              <XCircle className="size-3.5 text-destructive" />
+            ) : isBrowser ? (
+              <Globe className="size-3.5" />
+            ) : (
+              <Monitor className="size-3.5" />
+            )}
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-1.5">
+              <span className="text-[12.5px] font-semibold">
+                {isBrowser ? "브라우저" : "컴퓨터 제어"}
+              </span>
+              {metaParts.length > 0 ? (
+                <span className="text-[11px] text-muted-foreground tabular-nums">
+                  {metaParts.join(" · ")}
+                </span>
+              ) : null}
+            </div>
+            <div className="mt-0.5 truncate text-[12px] text-muted-foreground">
+              {progress?.error || latestStep || snippet || (isBrowser ? "브라우저 작업 준비 중" : "화면 제어 준비 중")}
+            </div>
+          </div>
+        </div>
+
+        <div
+          className="flex shrink-0 items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {isBrowser && !isDone ? (
+            <button
+              type="button"
+              onClick={openBrowserMirrorOverlay}
+              className="rounded px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              화면
+            </button>
+          ) : null}
+          {steps.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="inline-flex items-center gap-0.5 rounded px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <span>단계 {steps.length}</span>
+              {expanded ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {expanded && steps.length > 0 ? (
+        <div className="border-t border-border/60 bg-muted/25 px-3.5 py-2.5">
+          <div className="ml-1.5 flex flex-col gap-1.5 border-l border-border pl-3">
+            {steps.map((step, idx) => (
+              <div
+                key={`${step.time ?? idx}-${idx}`}
+                className={cn(
+                  "flex items-baseline gap-2.5 text-[11.5px]",
+                  idx === steps.length - 1 && !isDone ? "font-medium text-foreground" : "text-muted-foreground",
+                )}
+              >
+                <span className="w-9 shrink-0 font-mono text-[10.5px] text-muted-foreground/70 tabular-nums">
+                  {formatStepTime(step.time, firstTimeMs)}
+                </span>
+                <span className="min-w-0 truncate">{step.summary}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

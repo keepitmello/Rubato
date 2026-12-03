@@ -125,7 +125,7 @@ export function RubatoBrowserMirrorOverlay({
         const nextFrame = await postBrowserMirror<BrowserMirrorFrame>(
           environmentId,
           "frame",
-          { backend: backendRef.current, force: forceFrame },
+          { backend: backendRef.current, force: forceFrame, workerOnly: true },
           signal,
         );
         if (signal?.aborted) return;
@@ -366,29 +366,25 @@ export function RubatoBrowserMirrorOverlay({
     frame?.ok && frame.base64
       ? `data:${frame.mimeType === "image/png" ? "image/png" : "image/jpeg"};base64,${frame.base64}`
       : null;
+  const latestStep = status?.activeSteps?.at(-1)?.summary ?? "";
+  const runElapsedMs =
+    isRunning && status?.activeSession?.startedAt
+      ? Math.max(0, Date.now() - status.activeSession.startedAt)
+      : 0;
 
-  // Minimized floating PiP pill
+  // Minimized floating PiP chip (clean hairline, no pulsing LEDs)
   if (overlay.minimized) {
     return (
-      <div className="fixed right-5 bottom-5 z-50 flex items-center gap-1.5 rounded-full border border-border/80 bg-background/95 px-3 py-1.5 text-xs shadow-xl backdrop-blur-md">
+      <div className="fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-lg border border-border/70 bg-background/95 px-2.5 py-1.5 text-xs shadow-lg backdrop-blur-md">
         <button
           type="button"
           onClick={toggleBrowserMirrorMinimized}
           className="flex items-center gap-2 text-foreground hover:opacity-90"
         >
-          <span
-            className={cn(
-              "size-2 rounded-full",
-              isRecording
-                ? "animate-pulse bg-red-500"
-                : isRunning
-                  ? "animate-pulse bg-emerald-500"
-                  : "bg-muted-foreground/50",
-            )}
-          />
+          <Globe className="size-3.5 text-muted-foreground" />
           <span className="font-medium">{backend === "aside" ? "Aside" : "Ego"}</span>
           {isRecording ? (
-            <span className="tabular-nums text-red-400">{formatDuration(recordElapsedMs)}</span>
+            <span className="tabular-nums text-destructive">REC {formatDuration(recordElapsedMs)}</span>
           ) : hostLabel ? (
             <span className="max-w-[140px] truncate text-muted-foreground">{hostLabel}</span>
           ) : null}
@@ -396,7 +392,7 @@ export function RubatoBrowserMirrorOverlay({
         <button
           type="button"
           onClick={closeBrowserMirrorOverlay}
-          className="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
           title="닫기"
         >
           <X className="size-3" />
@@ -413,153 +409,10 @@ export function RubatoBrowserMirrorOverlay({
           ? { left: pos.x, top: pos.y, width: size.width, height: size.height }
           : { right: 20, bottom: 20, width: size.width, height: size.height }
       }
-      className="fixed z-50 flex flex-col overflow-hidden rounded-xl border border-border/80 bg-background/95 text-foreground shadow-2xl backdrop-blur-md"
+      className="group fixed z-50 overflow-hidden rounded-xl border border-black/15 bg-neutral-950 text-white shadow-[0_20px_50px_rgba(0,0,0,0.34)] dark:border-white/15"
     >
-      {/* Slim 1-line draggable PiP header */}
-      <div
-        onPointerDown={handleHeaderPointerDown}
-        className="flex h-8 shrink-0 cursor-grab select-none items-center justify-between gap-2 border-b border-border/50 bg-muted/35 px-2.5 active:cursor-grabbing"
-      >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            className={cn(
-              "size-1.5 shrink-0 rounded-full",
-              isRecording
-                ? "animate-pulse bg-red-500"
-                : isRunning
-                  ? "animate-pulse bg-emerald-500"
-                  : "bg-muted-foreground/40",
-            )}
-          />
-          <button
-            type="button"
-            onClick={handleToggleBackend}
-            title="클릭해서 Aside / Ego 전환"
-            className="shrink-0 rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-foreground hover:bg-background"
-          >
-            {backend === "aside" ? "Aside" : "Ego"}
-          </button>
-          <span className="truncate text-[11px] text-muted-foreground">
-            {hostLabel || "Browser Agent"}
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => setInteractive((v) => !v)}
-            title={interactive ? "직접 조작 켜짐 (클릭·스크롤)" : "보기 전용"}
-            className={cn(
-              "rounded p-1 transition-colors",
-              interactive
-                ? "bg-primary/15 text-primary"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-          >
-            <Hand className="size-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowControls((v) => !v)}
-            title="URL 이동 · 키보드 입력 열기/닫기"
-            className={cn(
-              "rounded p-1 transition-colors",
-              showControls
-                ? "bg-muted text-foreground"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-          >
-            <Keyboard className="size-3" />
-          </button>
-          <button
-            type="button"
-            disabled={busyAction === "record"}
-            onClick={() => void handleToggleRecord()}
-            title={isRecording ? "녹화 중지 및 MP4 저장" : "녹화 시작"}
-            className={cn(
-              "inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] font-medium transition-colors",
-              isRecording
-                ? "bg-destructive/15 text-destructive"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-          >
-            {isRecording ? (
-              <>
-                <Square className="size-2.5 fill-current" />
-                <span className="tabular-nums">{formatDuration(recordElapsedMs)}</span>
-              </>
-            ) : (
-              <Circle className="size-2.5 fill-red-500 text-red-500" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => void sendInput("reload")}
-            title="새로고침"
-            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <RefreshCw className={cn("size-3", busyAction === "reload" && "animate-spin")} />
-          </button>
-          <button
-            type="button"
-            onClick={handleToggleExpand}
-            title={isExpanded ? "PiP 크기로 줄이기" : "크게 보기"}
-            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            {isExpanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
-          </button>
-          <button
-            type="button"
-            onClick={toggleBrowserMirrorMinimized}
-            title="최소화"
-            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <Minus className="size-3" />
-          </button>
-          <button
-            type="button"
-            onClick={closeBrowserMirrorOverlay}
-            title="닫기"
-            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <X className="size-3" />
-          </button>
-        </div>
-      </div>
-
-      {/* Optional collapsible 1-line input bar (hidden by default for clean PiP look) */}
-      {showControls ? (
-        <form
-          onSubmit={(e) => void handleSubmitControl(e)}
-          className="flex shrink-0 items-center gap-1 border-b border-border/50 bg-muted/20 px-2 py-1"
-        >
-          <input
-            type="text"
-            value={typeInput}
-            onChange={(e) => setTypeInput(e.target.value)}
-            placeholder="URL(https://...) 또는 입력할 텍스트..."
-            className="min-w-0 flex-1 rounded border border-border/60 bg-background/80 px-2 py-0.5 text-[11px] outline-none focus:border-primary/60"
-          />
-          <button
-            type="button"
-            onClick={() => void sendInput("press", { key: "Enter" })}
-            className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
-            title="Enter"
-          >
-            ⏎
-          </button>
-          <button
-            type="submit"
-            disabled={!typeInput.trim() || busyAction !== null}
-            className="rounded bg-primary px-1.5 py-0.5 text-primary-foreground disabled:opacity-40"
-          >
-            <Send className="size-2.5" />
-          </button>
-        </form>
-      ) : null}
-
-      {/* Clean PiP viewport */}
-      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
+      {/* Full-bleed clean PiP viewport */}
+      <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-neutral-950">
         {dataUrl ? (
           <div className="relative flex h-full w-full items-center justify-center">
             <img
@@ -570,7 +423,7 @@ export function RubatoBrowserMirrorOverlay({
               onWheel={handleImageWheel}
               draggable={false}
               className={cn(
-                "max-h-full max-w-full select-none object-contain",
+                "h-full w-full select-none object-contain",
                 interactive ? "cursor-crosshair" : "cursor-default",
               )}
             />
@@ -583,15 +436,173 @@ export function RubatoBrowserMirrorOverlay({
             ) : null}
           </div>
         ) : (
-          <div className="flex flex-col items-center gap-1.5 px-4 text-center text-[11px] text-muted-foreground">
+          <div className="flex flex-col items-center gap-1.5 px-4 text-center text-[11px] text-white/55">
             <Globe className="size-5 opacity-40" />
             <span>{frame?.error || `${backend === "ego" ? "Ego" : "Aside"} 화면 대기 중`}</span>
           </div>
         )}
 
+        {/* Edge-to-edge quiet macOS glass toolbar — visible on hover, focus, or when input bar is open */}
+        <div
+          className={cn(
+            "absolute inset-x-0 top-0 z-10 transition-opacity duration-150",
+            showControls || !dataUrl
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+          )}
+        >
+          <div
+            onPointerDown={handleHeaderPointerDown}
+            className="flex h-8 cursor-grab select-none items-center justify-between gap-2 border-b border-white/10 bg-neutral-950/80 px-2.5 backdrop-blur-md active:cursor-grabbing"
+          >
+            <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
+              <span className="truncate font-medium text-white/90">
+                {hostLabel || "브라우저 워커"}
+              </span>
+              <button
+                type="button"
+                onClick={handleToggleBackend}
+                title="클릭해서 Aside / Ego 전환"
+                className="shrink-0 text-white/45 transition-colors hover:text-white/85"
+              >
+                · {backend === "aside" ? "Aside" : "Ego"}
+              </button>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setInteractive((v) => !v)}
+                title={interactive ? "직접 조작 켜짐 (클릭·스크롤)" : "보기 전용"}
+                className={cn(
+                  "rounded px-1.5 py-1 text-[10.5px] transition-colors",
+                  interactive
+                    ? "bg-white/15 text-white"
+                    : "text-white/65 hover:bg-white/10 hover:text-white",
+                )}
+              >
+                <Hand className="size-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowControls((v) => !v)}
+                title="URL 이동 · 키보드 입력"
+                className={cn(
+                  "rounded p-1 transition-colors",
+                  showControls
+                    ? "bg-white/15 text-white"
+                    : "text-white/65 hover:bg-white/10 hover:text-white",
+                )}
+              >
+                <Keyboard className="size-3" />
+              </button>
+              <button
+                type="button"
+                disabled={busyAction === "record"}
+                onClick={() => void handleToggleRecord()}
+                title={isRecording ? "녹화 중지 및 MP4 저장" : "녹화 시작"}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] font-medium transition-colors",
+                  isRecording
+                    ? "bg-red-500/20 text-red-300"
+                    : "text-white/65 hover:bg-white/10 hover:text-white",
+                )}
+              >
+                {isRecording ? (
+                  <>
+                    <Square className="size-2.5 fill-current" />
+                    <span className="tabular-nums">{formatDuration(recordElapsedMs)}</span>
+                  </>
+                ) : (
+                  <Circle className="size-2.5 fill-red-400 text-red-400" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void sendInput("reload")}
+                title="새로고침"
+                className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <RefreshCw className={cn("size-3", busyAction === "reload" && "animate-spin")} />
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleExpand}
+                title={isExpanded ? "PiP 크기로 줄이기" : "크게 보기"}
+                className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                {isExpanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
+              </button>
+              <button
+                type="button"
+                onClick={toggleBrowserMirrorMinimized}
+                title="최소화"
+                className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <Minus className="size-3" />
+              </button>
+              <button
+                type="button"
+                onClick={closeBrowserMirrorOverlay}
+                title="닫기"
+                className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          </div>
+
+          {showControls ? (
+            <form
+              onSubmit={(e) => void handleSubmitControl(e)}
+              className="flex items-center gap-1 border-b border-white/10 bg-neutral-950/85 px-2 py-1 backdrop-blur-md"
+            >
+              <input
+                type="text"
+                value={typeInput}
+                onChange={(e) => setTypeInput(e.target.value)}
+                placeholder="URL(https://...) 또는 입력할 텍스트..."
+                className="min-w-0 flex-1 rounded border border-white/15 bg-black/50 px-2 py-0.5 text-[11px] text-white outline-none placeholder:text-white/40 focus:border-white/40"
+              />
+              <button
+                type="button"
+                onClick={() => void sendInput("press", { key: "Enter" })}
+                className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-white/75 hover:bg-white/10 hover:text-white"
+                title="Enter"
+              >
+                ⏎
+              </button>
+              <button
+                type="submit"
+                disabled={!typeInput.trim() || busyAction !== null}
+                className="rounded bg-white/15 px-1.5 py-0.5 text-white hover:bg-white/25 disabled:opacity-40"
+              >
+                <Send className="size-2.5" />
+              </button>
+            </form>
+          ) : null}
+        </div>
+
+        {/* Hover-only bottom status strip showing the latest worker step */}
+        {(latestStep || isRunning) && !toast ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-center justify-between gap-2 bg-gradient-to-t from-black/80 to-transparent px-3 pt-4 pb-2 text-[11px] text-white/85 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+            <span className="truncate">{latestStep || "브라우저 작업 진행 중"}</span>
+            {runElapsedMs > 0 ? (
+              <span className="shrink-0 tabular-nums text-white/55">{formatDuration(runElapsedMs)}</span>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Quiet 1.5px bottom hairline while running (no blinking dots) */}
+        {isRunning ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] bg-white/15">
+            <div className="h-full w-1/3 animate-pulse bg-white/60" />
+          </div>
+        ) : null}
+
         {/* Subtle floating toast for saved recordings or errors */}
         {toast ? (
-          <div className="absolute right-2 bottom-2 left-2 flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/80 px-2.5 py-1.5 text-[11px] text-white backdrop-blur-md">
+          <div className="absolute right-2 bottom-2 left-2 z-20 flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/85 px-2.5 py-1.5 text-[11px] text-white backdrop-blur-md">
             <span className="truncate">{toast.copyPath ? `${toast.text}: ${toast.copyPath}` : toast.text}</span>
             <div className="flex shrink-0 items-center gap-1">
               {toast.copyPath ? (
@@ -619,7 +630,7 @@ export function RubatoBrowserMirrorOverlay({
         <div
           onPointerDown={handleResizePointerDown}
           title="드래그해서 크기 조절"
-          className="absolute right-0 bottom-0 size-4 cursor-nwse-resize"
+          className="absolute right-0 bottom-0 z-20 size-4 cursor-nwse-resize opacity-0 transition-opacity group-hover:opacity-100"
         >
           <svg
             viewBox="0 0 12 12"
