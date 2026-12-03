@@ -20,6 +20,8 @@ import { macFetch } from "../rubato-push/sync";
 import { macVoiceFailureMessage } from "./macVoiceFailures";
 
 const LIVE_ROUTE = "/rubato/voice/live";
+/** Where the phone asks the Mac to clean up obvious misrecognitions after stop (src/voice/cleanup.mjs). */
+const CLEANUP_ROUTE = "/rubato/voice/cleanup";
 /** Where a composer reports a dictation the person changed before sending (src/voice/vocabulary.mjs). */
 const CORRECTIONS_ROUTE = "/rubato/voice/corrections";
 
@@ -54,6 +56,24 @@ export function reportDictationEdits(edits: { readonly heard: ReadonlyArray<stri
     headers: { "content-type": "application/json" },
     body: JSON.stringify(edits),
   }).catch(() => {});
+}
+
+async function cleanupWithMac(transcript: string, signal?: AbortSignal): Promise<string> {
+  if (transcript.trim().length <= 1) return transcript;
+  const mac = connectionsReader ? pickMac(connectionsReader()) : null;
+  if (!mac) return transcript;
+  try {
+    const response = await macFetch(fetch, mac.access, `${mac.baseUrl}${CLEANUP_ROUTE}`, {
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ transcript }),
+      signal,
+    });
+    if (!response.ok) return transcript;
+    const payload = (await response.json().catch(() => null)) as { readonly text?: unknown } | null;
+    return typeof payload?.text === "string" && payload.text.trim().length > 0 ? payload.text : transcript;
+  } catch {
+    return transcript;
+  }
 }
 
 type MacConnection = {
@@ -209,11 +229,23 @@ export function createMacLiveDictation(
       connectionFailed: (message) => failed(message),
     },
     onRecorderStatus,
-    (text) => {
-      for (const listener of dictatedListeners) listener(text);
-    },
   );
-  const transcriber: VoiceTranscriber = live.transcriber;
+  const transcriber: VoiceTranscriber = {
+    prepare: async (options) => {
+      const prepared = await live.transcriber.prepare(options);
+      return {
+        get locale() {
+          return prepared.locale;
+        },
+        transcribe: async (uri, transcribeOptions) => {
+          const raw = await prepared.transcribe(uri, transcribeOptions);
+          const cleaned = await cleanupWithMac(raw, transcribeOptions.signal);
+          for (const listener of dictatedListeners) listener(cleaned);
+          return cleaned;
+        },
+      };
+    },
+  };
   warmCurrent = live.warm;
   return { recorder: live.recorder, transcriber, deleteRecording: live.deleteRecording, warm: live.warm };
 }
