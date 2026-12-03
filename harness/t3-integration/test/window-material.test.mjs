@@ -169,6 +169,15 @@ test('the material CSS steps status pulses and drops redundant web backdrop blur
   );
 });
 
+test('glass that loses its blur over a material paints solid, so the page text under a menu does not read through', async () => {
+  const css = (await overlay('apps/web/src/rubatoWindowMaterial.css')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = css.match(/:root:is\(\[data-window-material="vibrancy"\], \[data-window-material="liquid-glass"\]\)\s*:is\(([^)]*)\)\s*\{\s*--glass-opacity:\s*100%;\s*\}/);
+  assert.ok(rule, 'material mode sets the glass surfaces to Glass opacity 100%');
+  for (const surface of ['.surface-glass', '.dropdown-glass', '.dialog-glass', '.alert-glass', '[data-rubato-popover-caret]']) {
+    assert.ok(rule[1].includes(surface), `${surface} is solid over the material`);
+  }
+});
+
 test('the setting is a client setting the desktop window is made from', { skip: !process.env.T3_SOURCE }, async () => {
   const { source, effect } = t3Modules(process.env.T3_SOURCE);
   const Schema = await effect('Schema');
