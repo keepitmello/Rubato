@@ -69,3 +69,10 @@ test('the narrow-window drawer and project picker keep v0.1.0\'s size and gear',
   const header = await applied('apps/web/src/components/sidebar/SidebarThreadHeader.tsx');
   assert.match(header, /<div ref=\{searchFieldRef\} className="flex h-8 min-w-0 flex-1/);
 });
+
+test('thread cards hide the execution environment badge by default on desktop and mobile', skip, async () => {
+  const layout = await applied('packages/client-runtime/src/threadRowLayout.ts');
+  assert.match(layout, /hidden: \["environment:wide", "branch:wide"\],/);
+  assert.match(layout, /hidden: \["environment:wide", "projectName", "branch:wide", "terminals", "subagents", "issues"\],/);
+  assert.doesNotMatch(layout, /bottom: \[\s*"environment:wide"/);
+});
