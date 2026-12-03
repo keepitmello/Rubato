@@ -34,9 +34,18 @@ export interface BrowserMirrorRecording {
   readonly lastError: string | null;
 }
 
+export interface BrowserMirrorStep {
+  readonly time: string | null;
+  readonly tool: string;
+  readonly summary: string;
+  readonly done?: boolean;
+  readonly failed?: boolean;
+}
+
 export interface BrowserMirrorStatus {
   readonly ok: boolean;
   readonly activeSession: BrowserMirrorSession | null;
+  readonly activeSteps?: ReadonlyArray<BrowserMirrorStep>;
   readonly recentSessions: ReadonlyArray<BrowserMirrorSession>;
   readonly defaultBackend: BrowserMirrorBackend;
   readonly effectiveBackend: BrowserMirrorBackend;
@@ -175,7 +184,7 @@ export function useBrowserMirrorAutoOpen(
               minimized: running ? false : prev.minimized,
             };
           }
-          if (seq > prev.lastHandledSeq) {
+          if (seq > prev.lastHandledSeq && running) {
             return {
               ...prev,
               lastHandledSeq: seq,

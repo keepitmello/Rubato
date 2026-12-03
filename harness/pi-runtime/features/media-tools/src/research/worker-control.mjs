@@ -10,6 +10,7 @@ export const workerFiles = (dir) => ({
 	progress: join(dir, "progress.jsonl"),
 	stop: join(dir, "worker-stop"),
 	result: join(dir, "worker-result.json"),
+	session: join(dir, "worker-session.jsonl"),
 });
 
 export function saveWorkerResult(dir, result) {
@@ -71,7 +72,7 @@ export function workerProcessCleanup(child) {
 // or whole agent_end message arrays (which repeat the entire worker conversation).
 export function workerProgress(dir) {
 	const path = workerFiles(dir).progress;
-	writeFileSync(path, "", { mode: 0o600 });
+	if (!existsSync(path)) writeFileSync(path, "", { mode: 0o600 });
 	const decoder = new StringDecoder("utf8");
 	let pending = "";
 	const record = (event) => {
@@ -98,4 +99,73 @@ export function workerProgress(dir) {
 			record(event);
 		}
 	};
+}
+
+export function summarizeWorkerAction(entry) {
+	if (!entry || typeof entry !== "object") return "";
+	if (typeof entry.summary === "string" && entry.summary.trim()) return entry.summary.trim();
+	const tool = typeof entry.tool === "string" ? entry.tool : "";
+	const args = entry.args;
+	if (tool === "bash" && args && typeof args === "object" && typeof args.command === "string") {
+		const cmd = args.command.trim();
+		const cuaMatch = cmd.match(/cua-driver\s+call\s+([a-z0-9_-]+)/i);
+		if (cuaMatch) return `cua-driver ${cuaMatch[1]}`;
+		const egoMatch = cmd.match(/ego-browser\s+([a-z0-9_-]+)/i);
+		if (egoMatch) return `ego-browser ${egoMatch[1]}`;
+		return cmd.split(/\r?\n/, 1)[0].slice(0, 96);
+	}
+	if (tool === "read" && args && typeof args === "object" && typeof args.path === "string") {
+		return `read ${args.path.split("/").pop()}`;
+	}
+	if (tool) return tool;
+	return "";
+}
+
+export function readWorkerProgressSteps(dir, limit = 12) {
+	if (!dir) return [];
+	const progressPath = workerFiles(dir).progress;
+	if (!existsSync(progressPath)) return [];
+	let raw = "";
+	try { raw = readFileSync(progressPath, "utf8"); } catch { return []; }
+	const steps = [];
+	for (const line of raw.split(/\r?\n/)) {
+		if (!line.trim()) continue;
+		let entry;
+		try { entry = JSON.parse(line); } catch { continue; }
+		if (entry.event === "tool_execution_start" || entry.event === "aside_step") {
+			const summary = summarizeWorkerAction(entry);
+			if (summary) {
+				steps.push({
+					time: typeof entry.time === "string" ? entry.time : null,
+					tool: typeof entry.tool === "string" ? entry.tool : "step",
+					summary,
+				});
+			}
+		} else if (entry.event === "tool_execution_end" && steps.length > 0) {
+			steps[steps.length - 1].done = true;
+			if (entry.failed) steps[steps.length - 1].failed = true;
+		}
+	}
+	return limit > 0 ? steps.slice(-limit) : steps;
+}
+
+export function parseAsideStderrToProgress(stderrText) {
+	if (typeof stderrText !== "string" || !stderrText.trim()) return [];
+	const clean = stderrText.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+	const steps = [];
+	for (const rawLine of clean.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		if (/^(?:aside\s+)?session(?:\s+id)?\s*[:= ]/i.test(line)) continue;
+		const toolMatch = line.match(/^(?:▸|•|-|tool(?:_call)?[:\s]+|→)?\s*([a-z_][a-z0-9_.-]{1,40})\s*(?:\((.*)\)|[:\s]+(.*))?$/i);
+		if (toolMatch && /^(?:navigate|goto|open|click|type|fill|scroll|search|fetch|screenshot|snapshot|read|eval|browser|page|tab|wait|extract|bash)/i.test(toolMatch[1])) {
+			const detail = (toolMatch[2] || toolMatch[3] || "").trim().slice(0, 96);
+			steps.push({
+				event: "aside_step",
+				tool: toolMatch[1],
+				summary: detail ? `${toolMatch[1]}: ${detail}` : toolMatch[1],
+			});
+		}
+	}
+	return steps;
 }
