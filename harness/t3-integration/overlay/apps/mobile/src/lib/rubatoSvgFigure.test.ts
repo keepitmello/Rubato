@@ -2,7 +2,7 @@ import type { XmlAST } from "react-native-svg";
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownForNativeParsing } from "./markdownDocument";
-import { safeSvgTree, svgFenceTitles } from "./rubatoSvgFigure";
+import { resolveMobileSvgDisplaySize, safeSvgTree, svgFenceTitles } from "./rubatoSvgFigure";
 
 const svg = '<svg viewBox="0 0 120 60"><circle cx="30" cy="30" r="20" stroke="currentColor"/></svg>';
 
@@ -76,5 +76,35 @@ describe("toned cells", () => {
     expect(parsed).toContain("🟢 매우 큼");
     expect(parsed).toContain("🔴 소폭 퇴보");
     expect(parsed).not.toContain("<span");
+  });
+});
+
+describe("resolveMobileSvgDisplaySize", () => {
+  it("fills the full available width on mobile even when source width is smaller than viewport", () => {
+    expect(resolveMobileSvgDisplaySize({ sourceWidth: 200, sourceHeight: 100, availableWidth: 358 })).toEqual({
+      width: 358,
+      height: 179,
+    });
+  });
+
+  it("scales wide SVGs down cleanly to available width", () => {
+    expect(resolveMobileSvgDisplaySize({ sourceWidth: 680, sourceHeight: 280, availableWidth: 340 })).toEqual({
+      width: 340,
+      height: 140,
+    });
+  });
+
+  it("bounds very tall SVGs to the max height while keeping aspect ratio", () => {
+    const size = resolveMobileSvgDisplaySize({ sourceWidth: 300, sourceHeight: 900, availableWidth: 350 });
+    expect(size).not.toBeNull();
+    expect(size!.height).toBeLessThanOrEqual(508);
+    expect(size!.width).toBeLessThan(350);
+  });
+
+  it("keeps tiny icon-sized SVGs at their intrinsic size", () => {
+    expect(resolveMobileSvgDisplaySize({ sourceWidth: 24, sourceHeight: 24, availableWidth: 358 })).toEqual({
+      width: 24,
+      height: 24,
+    });
   });
 });
