@@ -291,6 +291,8 @@
     "packages/client-runtime/src/connection/wakeups.ts": "96c0ee15856c4f75e3374eb9ccf62b5ccd5e0b9e423fe6270f5c363fff512b22",
     "packages/client-runtime/src/operations/threadTitle.ts": "f7e819359f11c5ad5cf43d4c70e1b809c11da31efcfd41fd960b2aac7d146367",
     "packages/client-runtime/src/state/projectCommands.ts": "697de2229e26ce53fa28bf5696db4359147c4bb2406d1592e060e37a39a40073",
+    "packages/client-runtime/src/threadRowLayout.test.ts": "834f15ecfb2fe7c504ac885e4e405a7face4cf98760b99124cb336401d44d9de",
+    "packages/client-runtime/src/threadRowLayout.ts": "23e8ba8225bd342d377f7ee020463b8b3b3c44a9d854604bda027ffdb6c70e41",
     "packages/client-runtime/src/voice-input/index.ts": "addf4602ca82115ed7977b43640bbb44d9ec22d285e95fa7411e818129ee989c",
     "packages/contracts/src/ipc.ts": "240e84799cfa8eeae228461f498a1256276408205d8962e967eeb2dc4ff46b8f",
     "packages/contracts/src/managedPolicy.ts": "8a1185697f43427ef015541db094df454db10bc82a7a339cc3db9d08a63d9600",

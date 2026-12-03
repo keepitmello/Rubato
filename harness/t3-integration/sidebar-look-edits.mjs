@@ -22,6 +22,8 @@
 //   gear in view (T3 v0.1.11: 18rem under the button, gear and pin on the highlighted row).
 // - The narrow-window drawer is as wide as its content, at most the window (T3 v0.1.11: the
 //   window less 12px). v0.1.0 set an invalid width there, which the browser drops to auto.
+// - Thread cards hide the execution environment badge by default (both desktop and mobile);
+//   users who want it can still enable Environment in Settings -> Appearance -> Thread cards.
 export const sidebarLookOverlays = [
   'apps/web/src/components/sidebar/RubatoThreadUndoNotice.tsx',
 ];
@@ -252,5 +254,65 @@ export const sidebarLookEdits = {
     ['    ...pickableProjectGroups(projectGroups).map((project) => ({\n',
       '    // Rubato: the projects in Rubato\'s order, pinned ones not lifted (sidebar-look-edits.mjs).\n    ...projectGroups.filter((group) => !group.archived).map((project) => ({\n',
       'replace'],
+  ],
+  'packages/client-runtime/src/threadRowLayout.ts': [
+    [
+      [
+        '  bottom: [',
+        '    "environment:wide",',
+        '    "spacer",',
+        '    "terminals",',
+        '    "subagents",',
+        '    "pullRequest",',
+        '    "issues",',
+        '    "agents",',
+        '  ],',
+        '  hidden: ["branch:wide"],',
+        '',
+      ].join('\n'),
+      [
+        '  // Rubato: hide the execution environment badge on thread cards by default (sidebar-look-edits.mjs).',
+        '  bottom: [',
+        '    "spacer",',
+        '    "terminals",',
+        '    "subagents",',
+        '    "pullRequest",',
+        '    "issues",',
+        '    "agents",',
+        '  ],',
+        '  hidden: ["environment:wide", "branch:wide"],',
+        '',
+      ].join('\n'),
+      'replace',
+    ],
+    [
+      [
+        '  bottom: ["environment:wide", "spacer", "pullRequest", "agents"],',
+        '  hidden: ["projectName", "branch:wide", "terminals", "subagents", "issues"],',
+        '',
+      ].join('\n'),
+      [
+        '  // Rubato: hide the execution environment badge on mobile thread cards by default (sidebar-look-edits.mjs).',
+        '  bottom: ["spacer", "pullRequest", "agents"],',
+        '  hidden: ["environment:wide", "projectName", "branch:wide", "terminals", "subagents", "issues"],',
+        '',
+      ].join('\n'),
+      'replace',
+    ],
+  ],
+  'packages/client-runtime/src/threadRowLayout.test.ts': [
+    [
+      [
+        '    expect(stored.bottom?.[0]).toBe("environment:compact");',
+        '    expect(resolveSidebarRowLayout(stored).bottom[0]?.form).toBe("compact");',
+        '',
+      ].join('\n'),
+      [
+        '    expect(stored.hidden?.[0]).toBe("environment:compact");',
+        '    expect(resolveSidebarRowLayout(stored).hidden[0]?.form).toBe("compact");',
+        '',
+      ].join('\n'),
+      'replace',
+    ],
   ],
 };
