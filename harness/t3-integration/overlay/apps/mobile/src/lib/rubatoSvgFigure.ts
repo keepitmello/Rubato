@@ -65,3 +65,34 @@ export const RUBATO_TONE_DOTS: Readonly<Record<string, string>> = {
   warn: "🟡 ",
   bad: "🔴 ",
 };
+
+/**
+ * Sizes an inline SVG figure for a single full-width mobile row.
+ * Scales the vector to fill `availableWidth` (instead of capping at 1x intrinsic width) so diagrams
+ * stay readable on narrow phone screens, while keeping very tall drawings bounded.
+ */
+export function resolveMobileSvgDisplaySize(input: {
+  readonly sourceWidth: number;
+  readonly sourceHeight: number;
+  readonly availableWidth: number;
+}): { readonly width: number; readonly height: number } | null {
+  const { sourceWidth, sourceHeight, availableWidth } = input;
+  if (
+    !Number.isFinite(sourceWidth) ||
+    !Number.isFinite(sourceHeight) ||
+    !Number.isFinite(availableWidth) ||
+    sourceWidth <= 0 ||
+    sourceHeight <= 0 ||
+    availableWidth <= 0
+  ) {
+    return null;
+  }
+  const maxHeight = Math.max(480, Math.round(availableWidth * 1.45));
+  // Keep tiny icon-sized SVGs from blowing up into giant blurs, but fill width for diagrams/charts.
+  const fillWidth = sourceWidth >= 48 || sourceHeight >= 48 ? availableWidth : sourceWidth;
+  const scale = Math.min(fillWidth / sourceWidth, maxHeight / sourceHeight);
+  return {
+    width: Math.round(sourceWidth * scale),
+    height: Math.round(sourceHeight * scale),
+  };
+}

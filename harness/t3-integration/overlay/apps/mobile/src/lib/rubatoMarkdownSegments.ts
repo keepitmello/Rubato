@@ -1,7 +1,7 @@
 /**
- * Splits a markdown reply into native-rendered markdown runs, GFM tables, and `<details>` blocks
- * so the mobile app can render tables with responsive column sizing + `data-tone` text colours and
- * native collapsible `<details>` accordions (reply-visuals-edits.mjs).
+ * Splits a markdown reply into native-rendered markdown runs, GFM tables, `<details>` blocks, and
+ * interactive `html preview` fences so the mobile app can render tables with responsive column
+ * sizing + `data-tone` text colours, collapsible `<details>`, and live HTML previews (reply-visuals-edits.mjs).
  */
 
 export type RubatoTone = "good" | "warn" | "bad";
@@ -39,6 +39,14 @@ export interface RubatoDetailsSegment {
   readonly defaultOpen: boolean;
 }
 
+export interface RubatoHtmlPreviewSegment {
+  readonly kind: "html-preview";
+  readonly key: string;
+  readonly code: string;
+  readonly title: string | null;
+  readonly isComplete: boolean;
+}
+
 export interface RubatoMarkdownTextSegment {
   readonly kind: "markdown";
   readonly key: string;
@@ -48,7 +56,8 @@ export interface RubatoMarkdownTextSegment {
 export type RubatoMarkdownSegment =
   | RubatoMarkdownTextSegment
   | RubatoTableSegment
-  | RubatoDetailsSegment;
+  | RubatoDetailsSegment
+  | RubatoHtmlPreviewSegment;
 
 export type MobileTableLayout =
   | {
@@ -64,10 +73,86 @@ export type MobileTableLayout =
     };
 
 const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const HTML_PREVIEW_FENCE_OPEN =
+  /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*(?:html-preview\b([^\n]*)|html[ \t]+([^\n]*\bpreview\b[^\n]*))$/i;
+const FENCE_TITLE = /(?:^|\s)(?:title|file(?:name)?)=(?:"([^"]+)"|'([^']+)'|(\S+))/i;
 const TABLE_DELIMITER_CELL = /^:?-{1,}:?$/;
 const DETAILS_OPEN_LINE = /^[ \t]{0,3}<details\b([^>]*)>/i;
 const DETAILS_CLOSE_TAG = /<\/details\s*>/i;
 const SUMMARY_BLOCK = /<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i;
+
+const MOBILE_HTML_PREVIEW_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;";
+
+function extractFenceTitle(meta: string | undefined): string | null {
+  if (!meta) return null;
+  const match = FENCE_TITLE.exec(meta);
+  const value = match?.[1] ?? match?.[2] ?? match?.[3];
+  return value && value.trim().length > 0 ? value.trim() : null;
+}
+
+/**
+ * Wraps an inline `html preview` snippet into a self-contained HTML document with a strict CSP
+ * (no network requests or external navigation) and a height reporter for React Native WebView.
+ */
+export function buildMobileHtmlPreviewDocument(source: string, dark: boolean): string {
+  const trimmed = source.trim();
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${MOBILE_HTML_PREVIEW_CSP}" />`;
+  const themeStyle = `<style data-rubato-theme>:root{color-scheme:${dark ? "dark" : "light"};}</style>`;
+  const resizeScript = `<script>
+(function(){
+  function report(){
+    var h = Math.max(
+      document.documentElement ? document.documentElement.scrollHeight : 0,
+      document.body ? document.body.scrollHeight : 0
+    );
+    if (h > 0 && window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "rubato-html-height", height: h }));
+    }
+  }
+  window.addEventListener("load", report);
+  document.addEventListener("DOMContentLoaded", report);
+  if (typeof ResizeObserver !== "undefined" && document.documentElement) {
+    new ResizeObserver(report).observe(document.documentElement);
+  }
+  setTimeout(report, 80);
+  setTimeout(report, 300);
+})();
+</script>`;
+
+  if (/<html[\s>]/i.test(trimmed)) {
+    let doc = trimmed;
+    if (/<head[\s>]/i.test(doc)) {
+      doc = doc.replace(/<head([^>]*)>/i, `<head$1>${cspMeta}${themeStyle}`);
+    } else {
+      doc = doc.replace(/<html([^>]*)>/i, `<html$1><head>${cspMeta}${themeStyle}</head>`);
+    }
+    return /<\/body\s*>/i.test(doc)
+      ? doc.replace(/<\/body\s*>/i, `${resizeScript}</body>`)
+      : `${doc}${resizeScript}`;
+  }
+
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+${cspMeta}
+${themeStyle}
+<style>
+  html, body {
+    margin: 0;
+    padding: 12px;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+    box-sizing: border-box;
+    background: ${dark ? "#16161a" : "#ffffff"};
+    color: ${dark ? "#f4f4f5" : "#18181b"};
+  }
+</style>
+</head>
+<body>${trimmed}${resizeScript}</body>
+</html>`;
+}
 
 function decodeEntities(value: string): string {
   return value.replace(
@@ -105,8 +190,9 @@ function decodeEntities(value: string): string {
   );
 }
 
-/** Fast pre-check so messages without tables or `<details>` skip segmentation entirely. */
+/** Fast pre-check so messages without tables, `<details>`, or `html preview` skip segmentation entirely. */
 export function hasRubatoBlockSegments(markdown: string): boolean {
+  if (/^[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*html(?:-preview\b|[ \t]+[^\n]*\bpreview\b)/im.test(markdown)) return true;
   if (/<details\b/i.test(markdown)) return true;
   if (!markdown.includes("|") || !markdown.includes("-")) return false;
   return /^[ \t]*\|?[ \t]*:?-{1,}:?[ \t]*\|/m.test(markdown);
@@ -308,6 +394,34 @@ export function splitRubatoMarkdownSegments(markdown: string): RubatoMarkdownSeg
         activeFenceLen = 0;
       }
       i += 1;
+      continue;
+    }
+
+    const htmlPreviewMatch = HTML_PREVIEW_FENCE_OPEN.exec(line);
+    if (htmlPreviewMatch) {
+      const fenceChar = htmlPreviewMatch[1]![0]!;
+      const fenceLen = htmlPreviewMatch[1]!.length;
+      const meta = htmlPreviewMatch[2] ?? htmlPreviewMatch[3];
+      const title = extractFenceTitle(meta);
+      const closeRe = new RegExp(`^[ \\t]{0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+      const codeLines: string[] = [];
+      let endIdx = -1;
+      for (let j = i + 1; j < lines.length; j += 1) {
+        if (closeRe.test(lines[j]!)) {
+          endIdx = j;
+          break;
+        }
+        codeLines.push(lines[j]!);
+      }
+      flushMarkdown();
+      segments.push({
+        kind: "html-preview",
+        key: `html:${segIdx++}`,
+        code: codeLines.join("\n"),
+        title,
+        isComplete: endIdx !== -1,
+      });
+      i = endIdx !== -1 ? endIdx + 1 : lines.length;
       continue;
     }
 

@@ -1,13 +1,20 @@
+import { useGT } from "gt-react-native";
 import { useContext, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useColorScheme,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { parse, SvgAst } from "react-native-svg";
 
 import { MarkdownImageAvailableWidthContext } from "../features/threads/ThreadMarkdownImage";
-import {
-  resolveMarkdownImageDisplaySize,
-  resolveSvgImageSize,
-} from "../features/threads/markdownImageSize";
-import { safeSvgTree } from "../lib/rubatoSvgFigure";
+import { resolveSvgImageSize } from "../features/threads/markdownImageSize";
+import { resolveMobileSvgDisplaySize, safeSvgTree } from "../lib/rubatoSvgFigure";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
 type ParsedSvg = { readonly ast: ReturnType<typeof parse>; readonly width: number; readonly height: number };
@@ -43,14 +50,22 @@ function RubatoSvgFigure(props: {
   readonly textStyle: NativeMarkdownTextStyle;
 }) {
   const { figure, title, textStyle } = props;
+  const gt = useGT();
+  const dark = useColorScheme() === "dark";
+  const window = useWindowDimensions();
   const contextWidth = useContext(MarkdownImageAvailableWidthContext);
   const [measuredWidth, setMeasuredWidth] = useState(0);
+  const [expanded, setExpanded] = useState(false);
   const availableWidth =
     measuredWidth > 0 && contextWidth > 0 ? Math.min(contextWidth, measuredWidth) : contextWidth || measuredWidth;
+  const viewBox =
+    typeof figure.ast?.props.viewBox === "string"
+      ? figure.ast.props.viewBox
+      : `0 0 ${figure.width} ${figure.height}`;
   const size = useMemo(
     () =>
       availableWidth > 0
-        ? resolveMarkdownImageDisplaySize({
+        ? resolveMobileSvgDisplaySize({
             sourceWidth: figure.width,
             sourceHeight: figure.height,
             availableWidth,
@@ -58,43 +73,143 @@ function RubatoSvgFigure(props: {
         : null,
     [availableWidth, figure.width, figure.height],
   );
+  const expandedSize = useMemo(() => {
+    const targetWidth = Math.max(320, Math.floor(window.width - 24));
+    const ratio = figure.height / figure.width;
+    return {
+      width: targetWidth,
+      height: Math.max(120, Math.round(targetWidth * ratio)),
+    };
+  }, [window.width, figure.width, figure.height]);
+
   return (
-    <View
-      style={styles.figure}
-      onLayout={(event) => setMeasuredWidth(Math.floor(event.nativeEvent.layout.width))}
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={title}
-    >
-      {size ? (
-        <SvgAst
-          ast={figure.ast}
-          override={{
-            width: size.width,
-            height: size.height,
-            color: textStyle.color,
-            viewBox:
-              typeof figure.ast?.props.viewBox === "string"
-                ? figure.ast.props.viewBox
-                : `0 0 ${figure.width} ${figure.height}`,
-          }}
-        />
-      ) : null}
-      {title ? (
-        <Text
-          style={[
-            styles.caption,
-            { color: textStyle.mutedColor, fontFamily: textStyle.fontFamily, fontSize: textStyle.fontSize * 0.8 },
-          ]}
+    <>
+      <View
+        style={styles.figure}
+        onLayout={(event) => setMeasuredWidth(Math.floor(event.nativeEvent.layout.width))}
+      >
+        <Pressable
+          onPress={() => setExpanded(true)}
+          accessible
+          accessibilityRole="imagebutton"
+          accessibilityLabel={title ?? gt`Diagram`}
+          accessibilityHint={gt`Opens the diagram full screen`}
+          style={styles.pressable}
         >
-          {title}
-        </Text>
-      ) : null}
-    </View>
+          {size ? (
+            <SvgAst
+              ast={figure.ast}
+              override={{
+                width: size.width,
+                height: size.height,
+                color: textStyle.color,
+                viewBox,
+              }}
+            />
+          ) : null}
+        </Pressable>
+        {title ? (
+          <Text
+            style={[
+              styles.caption,
+              { color: textStyle.mutedColor, fontFamily: textStyle.fontFamily, fontSize: textStyle.fontSize * 0.8 },
+            ]}
+          >
+            {title}
+          </Text>
+        ) : null}
+      </View>
+
+      <Modal
+        visible={expanded}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setExpanded(false)}
+      >
+        <View style={[styles.modalRoot, { backgroundColor: dark ? "#141418" : "#ffffff" }]}>
+          <View
+            style={[
+              styles.modalHeader,
+              {
+                borderBottomColor: textStyle.dividerColor,
+                backgroundColor: textStyle.codeBlockBackgroundColor,
+              },
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.modalTitle,
+                { color: textStyle.strongColor, fontFamily: textStyle.boldFontFamily },
+              ]}
+            >
+              {title ?? gt`Diagram`}
+            </Text>
+            <Pressable
+              onPress={() => setExpanded(false)}
+              hitSlop={10}
+              style={[styles.closeButton, { borderColor: textStyle.dividerColor }]}
+            >
+              <Text
+                style={[
+                  styles.closeButtonText,
+                  { color: textStyle.color, fontFamily: textStyle.boldFontFamily },
+                ]}
+              >
+                {gt`닫기`}
+              </Text>
+            </Pressable>
+          </View>
+          <ScrollView
+            style={styles.modalScroll}
+            contentContainerStyle={styles.modalContent}
+            maximumZoomScale={4}
+            minimumZoomScale={1}
+            centerContent
+          >
+            <SvgAst
+              ast={figure.ast}
+              override={{
+                width: expandedSize.width,
+                height: expandedSize.height,
+                color: textStyle.color,
+                viewBox,
+              }}
+            />
+          </ScrollView>
+        </View>
+      </Modal>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  figure: { alignSelf: "stretch", marginVertical: 6 },
+  figure: { width: "100%", alignSelf: "stretch", marginVertical: 8 },
+  pressable: { width: "100%", alignItems: "center" },
   caption: { marginTop: 6 },
+  modalRoot: { flex: 1 },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  modalTitle: { flex: 1, fontSize: 15 },
+  closeButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  closeButtonText: { fontSize: 13 },
+  modalScroll: { flex: 1 },
+  modalContent: {
+    flexGrow: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 12,
+  },
 });
