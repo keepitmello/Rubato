@@ -3,8 +3,9 @@ import { createSessionStore } from './sessions.mjs';
 import { createSubmitter } from './submit.mjs';
 import { createVoiceService } from './service.mjs';
 import { DEFAULT_HINTS, transcribeAudio } from './transcribe.mjs';
-import { dictationTerms, learnTerms, recordCorrections } from './vocabulary.mjs';
+import { dictationHints, dictationTerms, frequentCorrections, learnTerms, recordCorrections } from './vocabulary.mjs';
 import { createTermClassifier } from './term-classifier.mjs';
+import { cleanupTranscript, DEFAULT_CLEANUP_MODEL } from './cleanup.mjs';
 import { mintLiveTranscription } from './live.mjs';
 import { handleVoiceRequest, bearerMatches } from './http.mjs';
 import {
@@ -19,8 +20,8 @@ import {
  * Without a usable file the routes answer 503 and only `/settings/*` works.
  * A fixed `config` is the older call shape (an app built before `configPath`).
  */
-/** The hints every dictation gets: the built-in names, then this person's own (vocabulary.mjs). */
-const hintsFor = (env) => [...DEFAULT_HINTS, ...dictationTerms(env)];
+/** 1차 음성 인식 힌트: 개인 용어(최근 우선) + 기본 힌트를 희석되지 않는 40개 선으로 묶는다. */
+const hintsFor = (env) => dictationHints(env, DEFAULT_HINTS);
 
 export function createVoiceRuntime({ config, configPath, statePath, env = process.env, classifyTerm, ...t3 }) {
   // A fix the person made teaches its term at once (vocabulary.mjs learnTerms), one fix after another.
@@ -65,8 +66,18 @@ export function createVoiceRuntime({ config, configPath, statePath, env = proces
       if (!settings) return Promise.resolve(notConfigured());
       const live = () => mintLiveTranscription({ apiKey: voiceApiKey(settings, env),
         languages: voiceLanguages(settings), hints: hintsFor(env) });
+      const cleanup = (input) => cleanupTranscript({
+        apiKey: voiceApiKey(settings, env),
+        model: typeof settings.cleanupModel === 'string' && settings.cleanupModel.trim()
+          ? settings.cleanupModel.trim() : DEFAULT_CLEANUP_MODEL,
+        transcript: input?.transcript,
+        draft: input?.draft,
+        terms: dictationTerms(env),
+        corrections: frequentCorrections(env),
+        languages: voiceLanguages(settings),
+      });
       const corrections = (input) => ({ recorded: recordCorrections(input, { env, onRecorded: learn }) });
-      return handleVoiceRequest(request, { service, token: settings.token, live, corrections, desktopAuthenticated });
+      return handleVoiceRequest(request, { service, token: settings.token, live, cleanup, corrections, desktopAuthenticated });
     },
     /** Settings › Chat › Voice input. The caller has checked the desktop session. */
     handleSettings(request) {

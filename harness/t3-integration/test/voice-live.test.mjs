@@ -32,9 +32,9 @@ test('the Mac asks OpenAI for a short-lived transcription key and hands back onl
   assert.equal(transcription.prompt, transcriptionInstructions(['ko', 'en']));
   assert.match(transcription.prompt, /They speak Korean and English\./);
   assert.deepEqual(transcription.languages, ['ko', 'en']);
-  // Words reach the screen about 0.4 s after they are said instead of about 1 s (live.mjs).
+  // Low delay gives mixed Korean/English speech a bit more audio context than minimal (live.mjs).
   assert.equal(transcription.delay, LIVE_TRANSCRIPTION_DELAY);
-  assert.equal(LIVE_TRANSCRIPTION_DELAY, 'minimal');
+  assert.equal(LIVE_TRANSCRIPTION_DELAY, 'low');
   assert.deepEqual(transcription.keywords, ['Rubato', '루바토', 'INFINOX']);
   // A live-only model takes no server turn detection; it streams words as they are heard.
   assert.equal(body.session.audio.input.turn_detection, undefined);

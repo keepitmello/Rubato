@@ -17,8 +17,13 @@ import path from 'node:path';
 
 /** 힌트로 보낼 용어의 상한. 너무 많으면 비슷한 소리를 그 낱말로 끌어당긴다. */
 export const DICTATION_TERMS_MAX = 80;
+/** 실시간 1차 전사에 실을 힌트 상한. 80~100개까지 늘리면 희석되므로 핵심·최근 40개만 보낸다. */
+export const DICTATION_HINTS_MAX = 40;
 /** 고친 기록 파일이 이 줄 수를 넘으면 오래된 쪽을 덜어 낸다. */
 const CORRECTIONS_MAX_LINES = 2000;
+/** 후처리에 넘길 오인식 짝 상한. */
+export const FREQUENT_CORRECTIONS_MAX = 30;
+const RECENT_CORRECTION_DAYS = 7;
 /** 최근 용어가 힌트에 머무는 날수. 사용자 꿈이 하루 한 번 같은 고친 기록을 본 목록에 합친다. */
 export const RECENT_TERM_DAYS = 3;
 const RECENT_TERMS_MAX = 40;
@@ -79,6 +84,66 @@ export function dictationTerms(env = process.env, now = Date.now) {
   let kept = [];
   try { kept = parseDictationTerms(readFileSync(dictationTermsPath(env), 'utf8')); } catch { /* 목록 없음 */ }
   return [...new Set([...recentTerms(env, now), ...kept])].slice(0, DICTATION_TERMS_MAX);
+}
+
+/**
+ * 1차 음성 인식에 보낼 힌트: 개인 용어(최근 용어 최우선)를 앞에 두고 기본 힌트를 채워
+ * DICTATION_HINTS_MAX 까지만 자른다. 나머지 개인 용어는 후처리 단계가 전부 본다.
+ */
+export function dictationHints(env = process.env, defaults = [], now = Date.now) {
+  return [...new Set([...dictationTerms(env, now), ...(defaults ?? [])])].slice(0, DICTATION_HINTS_MAX);
+}
+
+/**
+ * 고친 기록과 최근 용어에서 자주 반복되거나 최근 잡힌 `from → to` 오인식 짝을 추린다.
+ * 2회 이상 반복된 짝과 최근 7일 내 고친 짝을 빈도·최신순으로 돌려주어, 후처리 모델이 문맥에 맞게
+ * 교정하는 참고표로 쓴다.
+ */
+export function frequentCorrections(env = process.env, { maxPairs = FREQUENT_CORRECTIONS_MAX, now = Date.now } = {}) {
+  const counts = new Map();
+  const add = (from, to, atMs, weight = 1) => {
+    const f = String(from ?? '').trim();
+    const t = String(to ?? '').trim();
+    if (!f || !t || f === t || f.length > 60 || t.length > 60 || /[<>\r\n]/.test(f) || /[<>\r\n]/.test(t)) return;
+    const key = `${f}\0${t}`;
+    const prev = counts.get(key);
+    if (prev) {
+      prev.count += weight;
+      if (atMs > prev.lastAt) prev.lastAt = atMs;
+    } else {
+      counts.set(key, { from: f, to: t, count: weight, lastAt: atMs });
+    }
+  };
+  const recentSince = now() - RECENT_TERM_DAYS * 24 * 60 * 60_000;
+  for (const entry of readRecent(env)) {
+    const atMs = Date.parse(entry.at);
+    if (Number.isFinite(atMs) && atMs >= recentSince && typeof entry.heard === 'string') {
+      add(entry.heard, entry.term, atMs, 2);
+    }
+  }
+  try {
+    const raw = readFileSync(correctionsPath(env), 'utf8').split('\n').filter(Boolean);
+    // 같은 전송에서 연속 중복 기록된 줄(5초 이내 동일 from/to)은 1건으로 센다.
+    let prevKey = '';
+    let prevMs = 0;
+    for (const line of raw) {
+      let entry;
+      try { entry = JSON.parse(line); } catch { continue; }
+      const atMs = Date.parse(entry?.at);
+      const ms = Number.isFinite(atMs) ? atMs : 0;
+      const key = `${entry?.from}\0${entry?.to}`;
+      if (key === prevKey && Math.abs(ms - prevMs) < 5_000) continue;
+      prevKey = key;
+      prevMs = ms;
+      add(entry?.from, entry?.to, ms, 1);
+    }
+  } catch { /* 기록 없음 */ }
+  const cutoff = now() - RECENT_CORRECTION_DAYS * 24 * 60 * 60_000;
+  return [...counts.values()]
+    .filter((item) => item.count >= 2 || item.lastAt >= cutoff)
+    .sort((a, b) => (b.count - a.count) || (b.lastAt - a.lastAt))
+    .slice(0, maxPairs)
+    .map(({ from, to, count }) => ({ from, to, count }));
 }
 
 /**

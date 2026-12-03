@@ -155,7 +155,8 @@ export function RubatoVoiceControl(props: {
   }
 
   // The spinner stands for the final text on its way; while connecting, stop shows (disabled).
-  const transcribing = state.phase === "transcribing" || props.stage === "settling";
+  const transcribing =
+    state.phase === "transcribing" || state.phase === "post-processing" || props.stage === "settling";
   return (
     <div className={cn("rubato-voice-strip flex min-w-0 items-center gap-1", props.stage === "settling" && "is-leaving")}>
       <Tooltip>
