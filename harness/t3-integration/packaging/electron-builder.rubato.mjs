@@ -109,7 +109,6 @@ export function createRubatoBuilderConfig({
           "apps/desktop/node_modules/**/*",
           "apps/server/dist/**/*",
           "apps/server/node_modules/**/*",
-          "apps/web/dist/**/*",
           "node_modules/**/*",
           "!**/*.map",
           "!**/*.d.ts",

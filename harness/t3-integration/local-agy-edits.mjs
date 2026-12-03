@@ -514,7 +514,8 @@ export const localAgyEdits = {
       'import { agyLeadPrompt, agyThreadPrompt, AgyPromptFileError } from "../RubatoAgyThreadPrompt.ts";\n' +
       'import { installLeadSnapshotAgent, installPromptAgent, verifyProfileAgent } from "../agyPrompt.mjs";\n' +
       'import { hasLocalAgyAgent, linkLocalAgyProfileConfig, localAgyAgent, localAgyApprovalSpawn, localAgyIsolated, localAgyLoginOwner, localAgyModels, localAgySpawn, localAgyWithAgentArgs } from "../RubatoLocalAgy.ts";\n' +
-      'import { checkAgyLogin, forgetAgyProfileToken, joinAgyLogin, keepAgyProfileToken, recheckAgyLoginSiblings, renewAgyLogin } from "../RubatoAgyLogin.ts";\nimport { expandAgySkillMentions } from "../RubatoAgySkills.ts";\n',
+      'import { forkParked } from "../../serverActivation.ts";\n' +
+      'import { checkAgyLoginAtStartup, forgetAgyProfileToken, gateAgyStartupRefresh, joinAgyLogin, keepAgyProfileToken, recheckAgyLoginSiblings, renewAgyLogin } from "../RubatoAgyLogin.ts";\nimport { expandAgySkillMentions } from "../RubatoAgySkills.ts";\n',
     ],
     [
       '    const fileSystem = yield* FileSystem.FileSystem;\n',
@@ -779,14 +780,16 @@ export const localAgyEdits = {
         ),
       });
       renewLocalLogin = renewAgyLogin(profileDirectory, instanceId);
-      yield* checkAgyLogin(profileDirectory, instanceId).pipe(Effect.forkScoped);
+      // Park startup login checks behind ServerActivation and serialize across profiles.
+      yield* forkParked(checkAgyLoginAtStartup(profileDirectory, instanceId));
     }
 
     // Read the account's actual model list at start, without sending a prompt.
     if (enabled && localExistingLogin) {
-      yield* refreshModels().pipe(
-        Effect.catch((cause) => Effect.logWarning(cause.detail)),
-        Effect.forkScoped,
+      yield* forkParked(
+        gateAgyStartupRefresh(
+          refreshModels().pipe(Effect.catch((cause) => Effect.logWarning(cause.detail))),
+        ),
       );
     }
 

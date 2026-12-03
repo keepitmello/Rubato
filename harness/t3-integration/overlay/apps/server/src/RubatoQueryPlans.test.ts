@@ -164,6 +164,30 @@ it.live("the server's hot reads and the state retention read no large table from
     for (const kind of ["queued-runs", "unread-steers", "delegated-completions", "subagent-results", "restart-continuations", "runtime"] as const) {
       yield* run(projections.getRecoveryThreadIds(kind));
     }
+    // Verify unread-steers specifically hits the pending user-message partial index rather than
+    // scanning every historical user_message row through orchestration_v2_projection_turn_items_user_message_idx.
+    const unreadSteersRecorded: Array<{ readonly query: string; readonly params: ReadonlyArray<unknown> }> = [];
+    yield* run(
+      projections.getRecoveryThreadIds("unread-steers").pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query, params] = statement.compile();
+          unreadSteersRecorded.push({ query, params });
+          return Effect.succeed(statement);
+        }),
+      ),
+    );
+    assert.isAbove(unreadSteersRecorded.length, 0, "unread-steers ran a query");
+    const unreadSteersPlan = (yield* Effect.forEach(unreadSteersRecorded, ({ query, params }) =>
+      sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params),
+    )).flat().map((row) => row.detail);
+    assert.isTrue(
+      unreadSteersPlan.some((detail) => detail.includes("rubato_turn_items_open_status_idx")),
+      `expected unread-steers to use rubato_turn_items_open_status_idx, got:\n${unreadSteersPlan.join("\n")}`,
+    );
+    assert.isFalse(
+      unreadSteersPlan.some((detail) => detail.includes("orchestration_v2_projection_turn_items_user_message_idx")),
+      `unread-steers must not scan all user_message rows, got:\n${unreadSteersPlan.join("\n")}`,
+    );
     yield* run(compactEvents(nowMs));
     yield* run(runRetention);
     yield* run(threadOfPiSession("session-without-a-thread"));

@@ -53,8 +53,13 @@ const NODE_MODULES_STRIP_EXT_RE = /\.(?:md|markdown|scss|sass|less|h|hpp|cc|cpp|
 const NODE_MODULES_STRIP_NAME_RE = /^(?:\.eslintrc.*|\.prettierrc.*|\.nycrc.*|\.npmignore|\.editorconfig|Makefile|CMakeLists\.txt|tsconfig(?:\.[^.]+)?\.json)$/i;
 const LICENSE_FILE_RE = /^(?:license|licence|notice)/i;
 /** Packages patched in-place by sub-package postinstall (e.g. pi-server Windows IPC) must not be deduped to root. */
+const DEDUPE_PROTECTED_PREFIXES = ["@earendil-works/"];
 const DEDUPE_PROTECTED_PACKAGES = new Set(["@earendil-works/pi-client", "@earendil-works/pi-server"]);
-const DEDUPE_SUB_NODE_MODULES = ["harness/pi-server/node_modules", "harness/companion/call-agent/node_modules"];
+const DEDUPE_SUB_NODE_MODULES = [
+  "engine/pi/node_modules",
+  "harness/pi-server/node_modules",
+  "harness/companion/call-agent/node_modules",
+];
 const DEV_ONLY_SCRIPT_NAMES = new Set(["measurement-rpc-smoke.mjs", "aside-cursor-cache-probe.mjs"]);
 const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 const SOURCE_MAP_RE = /\.map$/i;
@@ -236,12 +241,13 @@ async function countTree(dir) {
 }
 
 /**
- * Removes packages inside sub-package node_modules (pi-server, call-agent) when an identical
- * name+version already exists in Resources/rubato/node_modules, relying on standard Node upward
- * module resolution. Skips packages with nested node_modules or postinstall patches, and any package
- * whose dependency chain reaches a sub-package version that stays in the sub node_modules.
+ * Removes packages inside sub-package node_modules (engine/pi, pi-server, call-agent) when an
+ * identical name+version already exists in Resources/rubato/node_modules, relying on standard
+ * Node upward module resolution. Skips packages that are patched (@earendil-works/*), sealed by
+ * rubato-pi-stage.json, carry nested node_modules, or depend on a sub-package version that does
+ * not match Resources/rubato/node_modules.
  */
-export async function dedupeSubNodeModules(resolvedOutput, stats = null) {
+export async function dedupeSubNodeModules(resolvedOutput, stats = null, protectedPaths = null) {
   const rootNm = path.join(resolvedOutput, "node_modules");
   if (!existsSync(rootNm)) return { packages: 0, files: 0, bytes: 0 };
 
@@ -267,7 +273,9 @@ export async function dedupeSubNodeModules(resolvedOutput, stats = null) {
 
   for (const pkg of await collectTopLevel(rootNm)) {
     const meta = await readPackageMeta(pkg.dir);
-    if (meta && meta.name === pkg.name) rootVersions.set(pkg.name, meta.version);
+    if (meta && meta.name === pkg.name && !existsSync(path.join(pkg.dir, "node_modules"))) {
+      rootVersions.set(pkg.name, meta.version);
+    }
   }
 
   let packages = 0;
@@ -290,7 +298,14 @@ export async function dedupeSubNodeModules(resolvedOutput, stats = null) {
     // (v0.1.12: @livekit/protocol hoisted onto root @bufbuild/protobuf 2.x and crashed the call agent).
     const removable = new Set();
     for (const pkg of subPkgs) {
-      if (DEDUPE_PROTECTED_PACKAGES.has(pkg.name)) continue;
+      if (
+        DEDUPE_PROTECTED_PACKAGES.has(pkg.name) ||
+        DEDUPE_PROTECTED_PREFIXES.some((prefix) => pkg.name.startsWith(prefix))
+      ) {
+        continue;
+      }
+      const pkgBundleRel = `${relSubNm}/${pkg.name}`;
+      if (protectedPaths?.has(pkgBundleRel)) continue;
       const rootVersion = rootVersions.get(pkg.name);
       if (!rootVersion) continue;
       // Preserve packages with their own nested node_modules to avoid altering resolution.
@@ -1002,7 +1017,8 @@ export async function stageRubatoBundle({
     targetArch: parsedTarget.arch,
     stats,
   });
-  await dedupeSubNodeModules(resolvedOutput, stats);
+  const engineProtected = await readEngineReceiptProtectedPaths(path.join(resolvedOutput, "engine/pi"));
+  await dedupeSubNodeModules(resolvedOutput, stats, engineProtected.withAncestors);
 
   // 3. Prompts: copy runtime prompt pieces (excluding evals/) and synthesize fresh .build/
   const promptsSrc = path.join(resolvedRepo, "harness/prompts");

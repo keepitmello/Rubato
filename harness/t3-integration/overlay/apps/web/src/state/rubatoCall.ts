@@ -14,6 +14,17 @@ import { useReadyEnvironmentId } from "./rubatoCompanion";
 const CALL_ROUTE = "/rubato/call";
 /** How often the app asks whether a companion is calling. */
 export const RING_POLL_MS = 1500;
+/** Backoff when the call service is unavailable; capped at 15s (well under the 40s ring expiry). */
+const RING_POLL_BACKOFF_MS = [5_000, 10_000, 15_000] as const;
+/** Maximum time a single ring poll request may remain in flight before aborting and retrying. */
+export const RING_POLL_TIMEOUT_MS = 8_000;
+
+/** Returns the next ringing-poll delay; backs off when the call service is unavailable (e.g. 503). */
+export function nextRingPollDelayMs(consecutiveFailures: number): number {
+  if (consecutiveFailures <= 0) return RING_POLL_MS;
+  const index = Math.min(consecutiveFailures - 1, RING_POLL_BACKOFF_MS.length - 1);
+  return RING_POLL_BACKOFF_MS[index]!;
+}
 
 export type CallStatus = "ringing" | "active" | "ended" | "missed" | "declined";
 export interface CallLine {
@@ -43,7 +54,7 @@ const act = <T>(env: EnvironmentId | null, action: string, body: Record<string, 
   postRubato<T>(env, CALL_ROUTE, action, body, "voice calls", signal);
 
 export const rubatoCall = {
-  live: (env: EnvironmentId | null) => act<CallRecord[]>(env, "live"),
+  live: (env: EnvironmentId | null, signal?: AbortSignal) => act<CallRecord[]>(env, "live", {}, signal),
   calls: (env: EnvironmentId | null, companion: string, signal?: AbortSignal) => act<CallRecord[]>(env, "calls", { companion }, signal),
   dial: (env: EnvironmentId | null, companion: string) => act<Joined>(env, "dial", { companion }),
   answer: (env: EnvironmentId | null, callId: string) => act<Joined>(env, "answer", { callId }),
@@ -116,19 +127,118 @@ function notify(call: CallRecord | null, title: string | null) {
   if (!call && notice) { notice.close(); notice = null; }
 }
 
-let polling: number | null = null;
 let titleOf: (companion: string) => string = (companion) => companion;
-async function poll(env: EnvironmentId) {
-  try {
-    const live = await rubatoCall.live(env);
-    const ringing = live.find((call) => call.status === "ringing") ?? null;
-    const shown = view.current ? null : ringing;
-    if (shown?.id !== view.ringing?.id) publish({ ringing: shown });
-    ringtone(shown !== null);
-    notify(shown, shown ? `${titleOf(shown.companion)} · ${uiText("is calling")}` : null);
-  } catch {
-    // The call service is not running: nothing rings.
-  }
+function applyLiveCalls(live: readonly CallRecord[]) {
+  const ringing = live.find((call) => call.status === "ringing") ?? null;
+  const shown = view.current ? null : ringing;
+  if (shown?.id !== view.ringing?.id) publish({ ringing: shown });
+  ringtone(shown !== null);
+  notify(shown, shown ? `${titleOf(shown.companion)} · ${uiText("is calling")}` : null);
+}
+
+export interface RingPollLoopOptions {
+  readonly fetchLive: (signal: AbortSignal) => Promise<readonly CallRecord[]>;
+  readonly onLive: (calls: readonly CallRecord[]) => void;
+  readonly requestTimeoutMs?: number;
+  readonly isHidden?: () => boolean;
+  readonly subscribeWake?: (wake: () => void) => () => void;
+}
+
+/**
+ * Single-flight, cancellable ringing poll loop with bounded per-request timeout,
+ * sub-expiry failure backoff, and coalesced wake events.
+ */
+export function startRingPollLoop(options: RingPollLoopOptions): () => void {
+  const requestTimeoutMs = options.requestTimeoutMs ?? RING_POLL_TIMEOUT_MS;
+  const isHidden = options.isHidden ?? (() => false);
+  let stopped = false;
+  let failures = 0;
+  let wakePending = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let inFlight: AbortController | null = null;
+
+  const clearScheduled = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const schedule = (delayMs: number) => {
+    if (stopped) return;
+    clearScheduled();
+    timer = setTimeout(() => {
+      timer = null;
+      void run();
+    }, delayMs);
+  };
+
+  const run = async () => {
+    if (stopped || inFlight !== null) return;
+    const controller = new AbortController();
+    inFlight = controller;
+    const TIMEOUT_SENTINEL = Symbol("ring-poll-timeout");
+    let deadline: ReturnType<typeof setTimeout> | null = null;
+    let ok = false;
+    try {
+      const fetchPromise = options.fetchLive(controller.signal);
+      // Prevent unhandled rejection if a transport rejects after timeout settles the race.
+      fetchPromise.catch(() => undefined);
+      const timeoutPromise = new Promise<typeof TIMEOUT_SENTINEL>((resolve) => {
+        deadline = setTimeout(() => {
+          controller.abort();
+          resolve(TIMEOUT_SENTINEL);
+        }, requestTimeoutMs);
+      });
+      const settled = await Promise.race([fetchPromise, timeoutPromise]);
+      if (stopped) return;
+      if (settled !== TIMEOUT_SENTINEL && !controller.signal.aborted) {
+        options.onLive(settled);
+        ok = true;
+      }
+    } catch {
+      // The call service is not running or timed out: nothing rings.
+      ok = false;
+    } finally {
+      if (deadline !== null) clearTimeout(deadline);
+      if (inFlight === controller) inFlight = null;
+    }
+    if (stopped) return;
+    failures = ok ? 0 : failures + 1;
+    if (wakePending) {
+      wakePending = false;
+      if (!ok) {
+        failures = 0;
+        schedule(0);
+        return;
+      }
+    }
+    schedule(nextRingPollDelayMs(failures));
+  };
+
+  const wake = () => {
+    if (stopped || isHidden()) return;
+    if (inFlight !== null) {
+      if (failures > 0) wakePending = true;
+      return;
+    }
+    if (failures === 0) return;
+    failures = 0;
+    schedule(0);
+  };
+
+  const unsubWake = options.subscribeWake ? options.subscribeWake(wake) : () => undefined;
+  void run();
+
+  return () => {
+    stopped = true;
+    unsubWake();
+    clearScheduled();
+    if (inFlight !== null) {
+      inFlight.abort();
+      inFlight = null;
+    }
+  };
 }
 
 /** Keeps this window listening for a companion's call while the app is connected. */
@@ -137,9 +247,24 @@ export function useRubatoCallRinging(companionTitle: (companion: string) => stri
   titleOf = companionTitle;
   useEffect(() => {
     if (env === null) return;
-    void poll(env);
-    polling = window.setInterval(() => void poll(env), RING_POLL_MS);
-    return () => { if (polling !== null) window.clearInterval(polling); polling = null; ringtone(false); notify(null, null); };
+    const stop = startRingPollLoop({
+      fetchLive: (signal) => rubatoCall.live(env, signal),
+      onLive: applyLiveCalls,
+      isHidden: () => document.hidden,
+      subscribeWake: (wake) => {
+        document.addEventListener("visibilitychange", wake);
+        window.addEventListener("focus", wake);
+        return () => {
+          document.removeEventListener("visibilitychange", wake);
+          window.removeEventListener("focus", wake);
+        };
+      },
+    });
+    return () => {
+      stop();
+      ringtone(false);
+      notify(null, null);
+    };
   }, [env]);
 }
 

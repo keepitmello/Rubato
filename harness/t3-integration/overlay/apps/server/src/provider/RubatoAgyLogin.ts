@@ -30,6 +30,9 @@ interface Login {
 export const AGY_LOGIN_RENEW_INTERVAL_MS = 10 * 60_000;
 
 const logins = new Map<string, Login>();
+// Serializes background startup login/model probes across all Antigravity profiles so
+// multiple 1GB PyInstaller agy bundles do not unpack simultaneously during server boot.
+const startupProbeGate = Semaphore.makeUnsafe(1);
 
 const TOKEN_FILE = "antigravity-oauth-token";
 const KEPT_TOKEN_FILE = ".rubato-kept-oauth-token";
@@ -130,6 +133,14 @@ export const checkAgyLogin = Effect.fn("checkAgyLogin")(function* (
   if (signedIn) yield* recheckAgyLoginSiblings(profileDirectory, instanceId);
   return signedIn;
 });
+
+/** Startup variant of checkAgyLogin: serialized globally across all profiles so boot stays calm. */
+export const checkAgyLoginAtStartup = (profileDirectory: string, instanceId: string) =>
+  startupProbeGate.withPermits(1)(checkAgyLogin(profileDirectory, instanceId));
+
+/** Serializes an existing-login startup model refresh behind the same global startup probe gate. */
+export const gateAgyStartupRefresh = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  startupProbeGate.withPermits(1)(effect);
 
 /**
  * Renews the login's stored sign-in through this instance's check. Callers that arrive during a

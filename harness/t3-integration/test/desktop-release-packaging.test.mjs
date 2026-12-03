@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -24,7 +25,11 @@ import {
   RUBATO_PUBLISH_CONFIG,
 } from "../packaging/electron-builder.rubato.mjs";
 import { verifyDesktopPackage } from "../packaging/verify-desktop-package.mjs";
-import { buildDesktopRelease, sanitizeBuilderEnv } from "../packaging/build-desktop-release.mjs";
+import {
+  applyRubatoBuiltClientIcons,
+  buildDesktopRelease,
+  sanitizeBuilderEnv,
+} from "../packaging/build-desktop-release.mjs";
 import {
   desktopReleaseEdits,
   desktopReleaseOverlays,
@@ -50,8 +55,34 @@ function makeMinimalAsar(filesTree) {
   return buf;
 }
 
+const EXPECTED_SPLASH_ICON_SHA = createHash("sha256")
+  .update(readFileSync(path.join(REPO_ROOT, "harness/t3-integration/assets/web/apple-touch-icon.png")))
+  .digest("hex");
+
 const FAKE_BACKEND_ASAR = makeMinimalAsar({
-  apps: { files: { server: { files: { dist: { files: { "bin.mjs": { size: 0, offset: "0" } } } } } } },
+  apps: {
+    files: {
+      server: {
+        files: {
+          dist: {
+            files: {
+              "bin.mjs": { size: 0, offset: "0" },
+              client: {
+                files: {
+                  "index.html": { size: 0, offset: "0" },
+                  "apple-touch-icon.png": {
+                    size: 16,
+                    offset: "0",
+                    integrity: { algorithm: "SHA256", hash: EXPECTED_SPLASH_ICON_SHA },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
 });
 
 async function makeFakeEngine(engineDir) {
@@ -138,6 +169,184 @@ test("stage-rubato-bundle: dedupeSubNodeModules removes identical root versions 
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+});
+
+test("stage-rubato-bundle: dedupeSubNodeModules deduplicates engine/pi/node_modules while protecting @earendil-works and sub-only deps", async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "rubato-dedupe-engine-test-"));
+  try {
+    const writePkg = async (rel, name, version, dependencies = undefined) => {
+      const dir = path.join(scratch, rel);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        path.join(dir, "package.json"),
+        JSON.stringify({ name, version, ...(dependencies ? { dependencies } : {}) }),
+      );
+      await writeFile(path.join(dir, "index.js"), "export default 1;\n");
+    };
+    await writePkg("node_modules/shared-sdk", "shared-sdk", "2.0.0", { "shared-dep": "1.0.0" });
+    await writePkg("node_modules/shared-dep", "shared-dep", "1.0.0");
+    await writePkg("node_modules/needs-sub-only", "needs-sub-only", "1.0.0", { "sub-only-dep": "1.0.0" });
+    await writePkg("node_modules/chain-a", "chain-a", "1.0.0", { "chain-b": "1.0.0" });
+    await writePkg("node_modules/chain-b", "chain-b", "1.0.0", { "chain-c": "1.0.0" });
+    await writePkg("node_modules/chain-c", "chain-c", "2.0.0");
+    await writePkg("node_modules/root-nested", "root-nested", "1.0.0");
+    await writePkg("node_modules/root-nested/node_modules/inner", "inner", "2.0.0");
+    await writePkg("node_modules/@earendil-works/pi-ai", "@earendil-works/pi-ai", "1.0.1");
+
+    await writePkg("engine/pi/node_modules/shared-sdk", "shared-sdk", "2.0.0", { "shared-dep": "1.0.0" });
+    await writePkg("engine/pi/node_modules/shared-dep", "shared-dep", "1.0.0");
+    await writePkg("engine/pi/node_modules/needs-sub-only", "needs-sub-only", "1.0.0", { "sub-only-dep": "1.0.0" });
+    await writePkg("engine/pi/node_modules/sub-only-dep", "sub-only-dep", "1.0.0");
+    await writePkg("engine/pi/node_modules/chain-a", "chain-a", "1.0.0", { "chain-b": "1.0.0" });
+    await writePkg("engine/pi/node_modules/chain-b", "chain-b", "1.0.0", { "chain-c": "1.0.0" });
+    await writePkg("engine/pi/node_modules/chain-c", "chain-c", "1.0.0");
+    await writePkg("engine/pi/node_modules/root-nested", "root-nested", "1.0.0");
+    await writePkg("engine/pi/node_modules/@earendil-works/pi-ai", "@earendil-works/pi-ai", "1.0.1");
+
+    const res = await dedupeSubNodeModules(scratch);
+    assert.equal(res.packages, 2);
+    assert.equal(existsSync(path.join(scratch, "engine/pi/node_modules/shared-sdk")), false);
+    assert.equal(existsSync(path.join(scratch, "engine/pi/node_modules/shared-dep")), false);
+    assert.equal(existsSync(path.join(scratch, "engine/pi/node_modules/needs-sub-only")), true);
+    // 3-level transitive mismatch (chain-a@1 -> chain-b@1 -> chain-c@1 vs root chain-c@2) keeps whole chain.
+    assert.equal(existsSync(path.join(scratch, "engine/pi/node_modules/chain-a")), true);
+    assert.equal(existsSync(path.join(scratch, "engine/pi/node_modules/chain-b")), true);
+    assert.equal(existsSync(path.join(scratch, "engine/pi/node_modules/chain-c")), true);
+    // Root package with nested node_modules is never hoisted onto.
+    assert.equal(existsSync(path.join(scratch, "engine/pi/node_modules/root-nested")), true);
+    assert.equal(existsSync(path.join(scratch, "engine/pi/node_modules/@earendil-works/pi-ai")), true);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("build-desktop-release & verify: brands apps/server/dist/client icons and requires dist/client/index.html on macOS & Windows", async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "rubato-client-icon-test-"));
+  try {
+    const fakeT3 = path.join(scratch, "t3");
+    const clientDir = path.join(fakeT3, "apps/server/dist/client");
+    await mkdir(clientDir, { recursive: true });
+    await writeFile(path.join(clientDir, "apple-touch-icon.png"), Buffer.from("upstream-dev-icon"));
+    await applyRubatoBuiltClientIcons(REPO_ROOT, fakeT3);
+
+    const expectedIcon = await readFile(
+      path.join(REPO_ROOT, "harness/t3-integration/assets/web/apple-touch-icon.png"),
+    );
+    const actualIcon = await readFile(path.join(clientDir, "apple-touch-icon.png"));
+    assert.equal(Buffer.compare(actualIcon, expectedIcon), 0);
+
+    // Verify missing dist/client/index.html and bad icon hash fail on both macOS and Windows.
+    const fakeEngine = path.join(scratch, "fake-engine");
+    await makeFakeEngine(fakeEngine);
+    const missingClientAsar = makeMinimalAsar({
+      apps: { files: { server: { files: { dist: { files: { "bin.mjs": { size: 0, offset: "0" } } } } } } },
+    });
+    const wrongIconAsar = makeMinimalAsar({
+      apps: {
+        files: {
+          server: {
+            files: {
+              dist: {
+                files: {
+                  "bin.mjs": { size: 0, offset: "0" },
+                  client: {
+                    files: {
+                      "index.html": { size: 0, offset: "0" },
+                      "apple-touch-icon.png": {
+                        size: 16,
+                        offset: "0",
+                        integrity: { algorithm: "SHA256", hash: "0".repeat(64) },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const macApp = path.join(scratch, "Rubato.app");
+    const macRes = path.join(macApp, "Contents/Resources");
+    await mkdir(macRes, { recursive: true });
+    await writeFile(
+      path.join(macApp, "Contents/Info.plist"),
+      `<plist><dict><key>CFBundleIdentifier</key><string>app.rubato.t3</string><key>CFBundleName</key><string>Rubato</string><key>CFBundleShortVersionString</key><string>0.2.0</string></dict></plist>`,
+    );
+    await writeFile(path.join(macRes, "app-update.yml"), "provider: github\nowner: keepitmello\nrepo: Rubato\n");
+    await stageRubatoBundle({
+      outputDir: path.join(macRes, "rubato"),
+      target: "darwin-arm64",
+      version: "0.2.0",
+      repoRoot: REPO_ROOT,
+      engineDir: fakeEngine,
+    });
+    await writeFile(path.join(macRes, "app.asar"), missingClientAsar);
+    const macMissing = await verifyDesktopPackage({ appPath: macApp, target: "darwin-arm64" });
+    assert.equal(macMissing.ok, false);
+    assert.ok(macMissing.errors.some((e) => e.includes("apps/server/dist/client/index.html")));
+
+    await writeFile(path.join(macRes, "app.asar"), wrongIconAsar);
+    const macBadIcon = await verifyDesktopPackage({ appPath: macApp, target: "darwin-arm64" });
+    assert.equal(macBadIcon.ok, false);
+    assert.ok(macBadIcon.errors.some((e) => e.includes("does not match Rubato icon")));
+
+    const hashlessIconAsar = makeMinimalAsar({
+      apps: {
+        files: {
+          server: {
+            files: {
+              dist: {
+                files: {
+                  "bin.mjs": { size: 0, offset: "0" },
+                  client: {
+                    files: {
+                      "index.html": { size: 0, offset: "0" },
+                      "apple-touch-icon.png": { size: 0, offset: "0" },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    await writeFile(path.join(macRes, "app.asar"), hashlessIconAsar);
+    const macHashless = await verifyDesktopPackage({ appPath: macApp, target: "darwin-arm64" });
+    assert.equal(macHashless.ok, false);
+    assert.ok(macHashless.errors.some((e) => e.includes("missing ASAR integrity hash")));
+
+    const winApp = path.join(scratch, "win-unpacked");
+    const winRes = path.join(winApp, "resources");
+    await mkdir(winRes, { recursive: true });
+    await writeFile(path.join(winApp, "Rubato.exe"), "exe");
+    await writeFile(path.join(winRes, "app-update.yml"), "provider: github\nowner: keepitmello\nrepo: Rubato\n");
+    await stageRubatoBundle({
+      outputDir: path.join(winRes, "rubato"),
+      target: "win32-x64",
+      version: "0.2.0",
+      repoRoot: REPO_ROOT,
+      engineDir: fakeEngine,
+    });
+    await writeFile(path.join(winRes, "server.asar"), missingClientAsar);
+    const winMissing = await verifyDesktopPackage({ appPath: winApp, target: "win32-x64" });
+    assert.equal(winMissing.ok, false);
+    assert.ok(winMissing.errors.some((e) => e.includes("apps/server/dist/client/index.html")));
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("electron-builder.rubato: macOS files exclude duplicate apps/web/dist (served from apps/server/dist/client)", () => {
+  const config = createRubatoBuilderConfig({
+    target: "darwin-arm64",
+    stagedRubatoDir: "/tmp/staged-rubato",
+    repoRoot: REPO_ROOT,
+  });
+  assert.ok(config.files.includes("apps/server/dist/**/*"));
+  assert.equal(config.files.includes("apps/web/dist/**/*"), false);
 });
 
 test("stage-rubato-bundle: stages full Resources/rubato layout for darwin-arm64 and win32-x64", async () => {
