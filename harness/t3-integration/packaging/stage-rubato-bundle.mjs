@@ -198,11 +198,17 @@ export async function findStrippedImportTargets(rootDir, targetPlatform, targetA
   return hits;
 }
 
-async function readPackageVersion(pkgDir) {
+async function readPackageMeta(pkgDir) {
   try {
     const raw = await readFile(path.join(pkgDir, "package.json"), "utf8");
     const pkg = JSON.parse(raw);
-    return typeof pkg?.name === "string" && typeof pkg?.version === "string" ? { name: pkg.name, version: pkg.version } : null;
+    if (typeof pkg?.name !== "string" || typeof pkg?.version !== "string") return null;
+    const deps = [
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...Object.keys(pkg.optionalDependencies ?? {}),
+      ...Object.keys(pkg.peerDependencies ?? {}),
+    ];
+    return { name: pkg.name, version: pkg.version, deps };
   } catch {
     return null;
   }
@@ -232,7 +238,8 @@ async function countTree(dir) {
 /**
  * Removes packages inside sub-package node_modules (pi-server, call-agent) when an identical
  * name+version already exists in Resources/rubato/node_modules, relying on standard Node upward
- * module resolution. Skips packages with nested node_modules or postinstall patches.
+ * module resolution. Skips packages with nested node_modules or postinstall patches, and any package
+ * whose dependency chain reaches a sub-package version that stays in the sub node_modules.
  */
 export async function dedupeSubNodeModules(resolvedOutput, stats = null) {
   const rootNm = path.join(resolvedOutput, "node_modules");
@@ -259,7 +266,7 @@ export async function dedupeSubNodeModules(resolvedOutput, stats = null) {
   };
 
   for (const pkg of await collectTopLevel(rootNm)) {
-    const meta = await readPackageVersion(pkg.dir);
+    const meta = await readPackageMeta(pkg.dir);
     if (meta && meta.name === pkg.name) rootVersions.set(pkg.name, meta.version);
   }
 
@@ -270,15 +277,39 @@ export async function dedupeSubNodeModules(resolvedOutput, stats = null) {
   for (const relSubNm of DEDUPE_SUB_NODE_MODULES) {
     const subNm = path.join(resolvedOutput, relSubNm);
     if (!existsSync(subNm)) continue;
+    const subPkgs = await collectTopLevel(subNm);
+    const subMetas = new Map();
+    for (const pkg of subPkgs) {
+      const meta = await readPackageMeta(pkg.dir);
+      if (meta && meta.name === pkg.name) subMetas.set(pkg.name, meta);
+    }
     const touchedScopes = new Set();
-    for (const pkg of await collectTopLevel(subNm)) {
+    // Removable = identical name+version at root, no nested node_modules, not protected; then drop,
+    // until stable, any package whose dependency stays in subNm (version-mismatched or itself kept):
+    // after hoisting, the root copy would resolve the root dependency instead of the sub one
+    // (v0.1.12: @livekit/protocol hoisted onto root @bufbuild/protobuf 2.x and crashed the call agent).
+    const removable = new Set();
+    for (const pkg of subPkgs) {
       if (DEDUPE_PROTECTED_PACKAGES.has(pkg.name)) continue;
       const rootVersion = rootVersions.get(pkg.name);
       if (!rootVersion) continue;
       // Preserve packages with their own nested node_modules to avoid altering resolution.
       if (existsSync(path.join(pkg.dir, "node_modules"))) continue;
-      const meta = await readPackageVersion(pkg.dir);
+      const meta = subMetas.get(pkg.name);
       if (!meta || meta.name !== pkg.name || meta.version !== rootVersion) continue;
+      removable.add(pkg.name);
+    }
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const name of removable) {
+        if (subMetas.get(name).deps.some((dep) => subMetas.has(dep) && !removable.has(dep))) {
+          removable.delete(name);
+          changed = true;
+        }
+      }
+    }
+    for (const pkg of subPkgs) {
+      if (!removable.has(pkg.name)) continue;
       const removed = await countTree(pkg.dir);
       await rm(pkg.dir, { recursive: true, force: true });
       packages += 1;

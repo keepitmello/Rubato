@@ -190,6 +190,40 @@ test("stage-rubato-bundle: stages full Resources/rubato layout for darwin-arm64 
   }
 });
 
+test("stage-rubato-bundle: dedupeSubNodeModules keeps the whole dependency chain over a sub-only version (call-agent protobuf v1)", async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "rubato-dedupe-chain-test-"));
+  try {
+    const writePkg = async (rel, name, version, dependencies = undefined) => {
+      const dir = path.join(scratch, rel);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        path.join(dir, "package.json"),
+        JSON.stringify({ name, version, ...(dependencies ? { dependencies } : {}) }),
+      );
+      await writeFile(path.join(dir, "index.js"), "export default 1;\n");
+    };
+    const sub = "harness/companion/call-agent/node_modules";
+    await writePkg("node_modules/@bufbuild/protobuf", "@bufbuild/protobuf", "2.14.0");
+    await writePkg("node_modules/@livekit/protocol", "@livekit/protocol", "1.55.0", { "@bufbuild/protobuf": "^1.10.0" });
+    await writePkg("node_modules/livekit-server-sdk", "livekit-server-sdk", "2.19.3", { "@livekit/protocol": "^1.55.0" });
+    await writePkg("node_modules/jose", "jose", "5.0.0");
+
+    await writePkg(`${sub}/@bufbuild/protobuf`, "@bufbuild/protobuf", "1.10.1");
+    await writePkg(`${sub}/@livekit/protocol`, "@livekit/protocol", "1.55.0", { "@bufbuild/protobuf": "^1.10.0" });
+    await writePkg(`${sub}/livekit-server-sdk`, "livekit-server-sdk", "2.19.3", { "@livekit/protocol": "^1.55.0", jose: "^5.0.0" });
+    await writePkg(`${sub}/jose`, "jose", "5.0.0");
+
+    const res = await dedupeSubNodeModules(scratch);
+    assert.equal(res.packages, 1);
+    assert.equal(existsSync(path.join(scratch, sub, "jose")), false);
+    assert.equal(existsSync(path.join(scratch, sub, "@bufbuild/protobuf")), true);
+    assert.equal(existsSync(path.join(scratch, sub, "@livekit/protocol")), true);
+    assert.equal(existsSync(path.join(scratch, sub, "livekit-server-sdk")), true);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
 test("electron-builder.rubato: configures Rubato identity, extraResources, GitHub publish, and signing", () => {
   const macUnsigned = createRubatoBuilderConfig({
     target: "darwin-arm64",
