@@ -115,7 +115,11 @@ function RailButton(props: {
             aria-current={props.active ? "true" : undefined}
             data-rubato-rail-item=""
             onClick={props.onClick}
-            className={cn(RAIL_BUTTON_CLASS, props.active && RAIL_ACTIVE_CLASS)}
+            className={cn(
+              RAIL_BUTTON_CLASS,
+              props.active && RAIL_ACTIVE_CLASS,
+              !props.active && props.unread && "text-sidebar-foreground/90",
+            )}
           >
             {props.children}
             {props.signal ? (
@@ -124,7 +128,7 @@ function RailButton(props: {
               <span
                 aria-hidden="true"
                 data-rubato-unread-dot=""
-                className="pointer-events-none absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
+                className="pointer-events-none absolute top-1/2 -left-[8px] h-2.5 w-[3px] -translate-y-1/2 rounded-r-full bg-primary"
               />
             ) : null}
           </button>

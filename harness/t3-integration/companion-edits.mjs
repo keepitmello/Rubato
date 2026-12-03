@@ -660,4 +660,22 @@ export const companionEdits = {
         + '            : undefined,\n',
       'replace'],
   ],
+  // When a finished run's completedAt is later than thread.updatedAt (e.g. provider-sourced
+  // companion turns), visiting the thread must still advance the watermark to completedAt so
+  // hasUnseenCompletion clears and stays cleared after leaving or restarting.
+  'packages/client-runtime/src/state/threadVisits.ts': [
+    [
+      '        const visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;\n'
+        + '        const updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;\n',
+      '        const latestCompletedAt = shell.latestRun?.completedAt ?? null;\n'
+        + '        const latestCompletedAtMs = latestCompletedAt ? Date.parse(latestCompletedAt) : NaN;\n'
+        + '        let visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;\n'
+        + '        let updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;\n'
+        + '        if (latestCompletedAt && latestCompletedAtMs > updatedAtMs) {\n'
+        + '          visitedAt = latestCompletedAt;\n'
+        + '          updatedAtMs = latestCompletedAtMs;\n'
+        + '        }\n',
+      'replace',
+    ],
+  ],
 };
