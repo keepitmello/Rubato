@@ -1016,6 +1016,14 @@ test("Windows builder config ships server.asar.unpacked and unpacks .exe binarie
     ),
     "Windows build must ship server.asar.unpacked beside server.asar",
   );
+  assert.ok(
+    config.extraResources.some(
+      (entry) =>
+        entry.to === "server.asar.unpacked/node_modules" &&
+        path.resolve(entry.from) === path.resolve(path.join(serverUnpacked, "node_modules")),
+    ),
+    "Windows build must explicitly copy server.asar.unpacked/node_modules past electron-builder's root node_modules filter",
+  );
   assert.ok(config.asarUnpack.includes("**/*.exe"), "Windows app.asar unpacks .exe helpers");
 });
 
