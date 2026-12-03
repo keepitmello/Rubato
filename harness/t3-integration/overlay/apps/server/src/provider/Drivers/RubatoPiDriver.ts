@@ -271,8 +271,11 @@ export const resolveBridgeModule = (configured: string, env: NodeJS.ProcessEnv =
   const packaged = env.RUBATO_BRIDGE_MODULE?.trim();
   return packaged ? packaged : configured;
 };
-const bridges = new WeakMap<ProviderInstance, PiBridge>();
-export const rubatoBridgeFor = (instance: ProviderInstance): PiBridge | undefined => bridges.get(instance);
+// ProviderInstanceRegistry wraps instances in presentation proxies, so key by public identity
+// (driverKind + instanceId) and tie cleanup to the driver's own scope finalizer instead of object identity.
+const bridges = new Map<string, PiBridge>();
+export const rubatoBridgeFor = (instance: ProviderInstance): PiBridge | undefined =>
+  instance.driverKind === kind ? bridges.get(instance.instanceId) : undefined;
 const detail = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const decodeSnapshot = Schema.decodeUnknownSync(ServerProvider);
 
@@ -384,7 +387,16 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
     const request = <A>(method: string, action: () => Promise<A>) => Effect.tryPromise({
       try: action, catch: (cause) => fail(new Error(`${method}: ${detail(cause)}`)),
     });
-    yield* Effect.addFinalizer(() => request("dispose", () => bridge.close()).pipe(Effect.catch((error) => Effect.logWarning(error.message))));
+    bridges.set(instanceId, bridge);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (bridges.get(instanceId) === bridge) bridges.delete(instanceId);
+      }).pipe(
+        Effect.andThen(
+          request("dispose", () => bridge.close()).pipe(Effect.catch((error) => Effect.logWarning(error.message))),
+        ),
+      ),
+    );
     const continuationIdentity = defaultProviderContinuationIdentity({driverKind:kind, instanceId});
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const orchestrationAdapter = yield* makePiAdapterV2({
@@ -514,7 +526,6 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
       refreshModels:() => refreshFor(config.catalogueCwd).pipe(Effect.asVoid),
       textGeneration,
     };
-    bridges.set(instance,bridge);
     // Fast-path: when the engine is already warm (or in tests), initial catalogue finishes in a few ms
     // and create() returns populated. On a cold packaged app boot where pi-server is starting in
     // parallel, cap the wait at 400ms so the T3 HTTP server opens immediately while refreshFor
