@@ -5,6 +5,7 @@ import { ScheduleError } from './errors.mjs';
 // or words lives here so the settings page, the session tool and the CLI say the same thing.
 
 export const SCHEDULE_KINDS = Object.freeze(['daily', 'weekdays', 'weekly', 'interval', 'once']);
+export const INTERVAL_MINUTES = Object.freeze([5, 10, 15, 30]);
 export const INTERVAL_HOURS = Object.freeze([1, 2, 3, 4, 6, 12]);
 export const DAY_NAMES = Object.freeze(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
 const DAY_LABEL = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
@@ -33,6 +34,12 @@ function nearestHours(value) {
   return INTERVAL_HOURS.reduce((best, h) => (Math.abs(h - n) < Math.abs(best - n) ? h : best), INTERVAL_HOURS[0]);
 }
 
+function nearestMinutes(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return INTERVAL_MINUTES[0];
+  return INTERVAL_MINUTES.reduce((best, m) => (Math.abs(m - n) < Math.abs(best - n) ? m : best), INTERVAL_MINUTES[0]);
+}
+
 /**
  * Checks and normalizes a schedule. Unknown kinds, cron text and values outside the picker
  * are refused with `schedule-unsupported` and, where one exists, the closest representable
@@ -40,11 +47,11 @@ function nearestHours(value) {
  */
 export function validateSchedule(input, { now = new Date() } = {}) {
   if (typeof input === 'string') {
-    throw unsupported('Schedules are picked, not typed: choose daily, weekdays, weekly, every N hours or once.');
+    throw unsupported('Schedules are picked, not typed: choose daily, weekdays, weekly, every N minutes/hours or once.');
   }
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid('A schedule is required.', 'schedule');
   if ('cron' in input || 'expression' in input) {
-    throw unsupported('Cron expressions are not supported. Choose daily, weekdays, weekly, every N hours or once.');
+    throw unsupported('Cron expressions are not supported. Choose daily, weekdays, weekly, every N minutes/hours or once.');
   }
   switch (input.kind) {
     case 'daily':
@@ -59,6 +66,22 @@ export function validateSchedule(input, { now = new Date() } = {}) {
       return { kind: 'weekly', days: DAY_NAMES.filter((day) => days.includes(day)), time };
     }
     case 'interval': {
+      const hasMinutes = input.everyMinutes !== undefined && input.everyMinutes !== null;
+      const hasHours = input.everyHours !== undefined && input.everyHours !== null;
+      if (hasMinutes && hasHours) {
+        throw invalid('Choose either everyMinutes or everyHours, not both.', 'schedule');
+      }
+      let base;
+      if (hasMinutes) {
+        const everyMinutes = Number(input.everyMinutes);
+        if (!INTERVAL_MINUTES.includes(everyMinutes)) {
+          const closest = { kind: 'interval', everyMinutes: nearestMinutes(input.everyMinutes),
+            ...(input.window ? { window: input.window } : {}) };
+          throw unsupported(`Every ${input.everyMinutes ?? '?'} minutes is not available. Choose every 5, 10, 15 or 30 minutes.`,
+            closest, 'schedule.everyMinutes');
+        }
+        base = { kind: 'interval', everyMinutes };
+      } else {
       const everyHours = Number(input.everyHours);
       if (!INTERVAL_HOURS.includes(everyHours)) {
         const closest = { kind: 'interval', everyHours: nearestHours(input.everyHours),
@@ -66,14 +89,16 @@ export function validateSchedule(input, { now = new Date() } = {}) {
         throw unsupported(`Every ${input.everyHours ?? '?'} hours is not available. Choose every 1, 2, 3, 4, 6 or 12 hours.`,
           closest, 'schedule.everyHours');
       }
-      if (input.window === undefined || input.window === null) return { kind: 'interval', everyHours };
+        base = { kind: 'interval', everyHours };
+      }
+      if (input.window === undefined || input.window === null) return base;
       const start = parseTime(input.window?.start, 'schedule.window');
       const end = parseTime(input.window?.end, 'schedule.window');
       if (minutesOf(start) >= minutesOf(end)) {
         throw unsupported('The active hours must start and end on the same day (start before end).',
-          { kind: 'interval', everyHours }, 'schedule.window');
+          base, 'schedule.window');
       }
-      return { kind: 'interval', everyHours, window: { start, end } };
+      return { ...base, window: { start, end } };
     }
     case 'once': {
       const time = parseTime(input.time, 'schedule.time');
@@ -90,7 +115,7 @@ export function validateSchedule(input, { now = new Date() } = {}) {
       return schedule;
     }
     default:
-      throw unsupported(`Unknown schedule kind "${input.kind}". Choose daily, weekdays, weekly, interval (every N hours) or once.`);
+      throw unsupported(`Unknown schedule kind "${input.kind}". Choose daily, weekdays, weekly, interval (every N minutes or hours) or once.`);
   }
 }
 
@@ -111,8 +136,9 @@ function minutesOnDay(schedule, dayOfWeek) {
     case 'interval': {
       const start = schedule.window ? minutesOf(schedule.window.start) : 0;
       const end = schedule.window ? minutesOf(schedule.window.end) : 24 * 60 - 1;
+      const step = schedule.everyMinutes ?? schedule.everyHours * 60;
       const result = [];
-      for (let minutes = start; minutes <= end; minutes += schedule.everyHours * 60) result.push(minutes);
+      for (let minutes = start; minutes <= end; minutes += step) result.push(minutes);
       return result;
     }
     default: return [];
@@ -152,7 +178,8 @@ export function nextRunAfter(schedule, after = new Date()) {
     return at.getTime() > after.getTime() ? at : null;
   }
   // Every recurring kind fires at least once in any 8 local days.
-  const horizon = new Date(after.getFullYear(), after.getMonth(), after.getDate() + 9);
+  const daysAhead = schedule.kind === 'interval' ? 2 : 9;
+  const horizon = new Date(after.getFullYear(), after.getMonth(), after.getDate() + daysAhead);
   return occurrencesBetween(schedule, after, horizon)[0] ?? null;
 }
 
@@ -176,7 +203,9 @@ export function describeSchedule(schedule, { now = new Date() } = {}) {
       return `Every ${label} at ${formatClock(minutesOf(schedule.time))}`;
     }
     case 'interval': {
-      const every = schedule.everyHours === 1 ? 'Every hour' : `Every ${schedule.everyHours} hours`;
+      const every = schedule.everyMinutes !== undefined
+        ? `Every ${schedule.everyMinutes} minutes`
+        : schedule.everyHours === 1 ? 'Every hour' : `Every ${schedule.everyHours} hours`;
       return schedule.window ? `${every} (${schedule.window.start}–${schedule.window.end})` : every;
     }
     case 'once': return `Once on ${monthDay(onceAt(schedule), now)} at ${formatClock(minutesOf(schedule.time))}`;

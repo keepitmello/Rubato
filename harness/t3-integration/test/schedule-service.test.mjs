@@ -113,3 +113,57 @@ test('the banner button starts the scheduler through the launchd module, and rep
   assert.equal(bad.status, 500);
   assert.deepEqual((await bad.json()).error, { code: 'scheduler-start-failed', message: 'The scheduler did not start.', detail: 'launchctl: bootstrap failed: 5' });
 });
+
+test('everyMinutes, conditions, and test-condition work through the schedule service', async (t) => {
+  const { root, call } = await fixture(t);
+  const interval = { kind: 'interval', everyMinutes: 15, window: { start: '09:00', end: '18:00' } };
+  const preview = await call('preview', { schedule: interval });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.body.summary, 'Every 15 minutes (09:00–18:00)');
+
+  const created = await call('create', {
+    task: {
+      name: 'PR Gate',
+      cwd: root,
+      prompt: 'Review PRs',
+      schedule: interval,
+      condition: { command: 'echo "PR #42"', summary: '3+ open PRs', mode: 'on_change', timeoutSec: 20 },
+    },
+  });
+  assert.equal(created.status, 200);
+  assert.deepEqual(created.body.condition, {
+    command: 'echo "PR #42"',
+    summary: '3+ open PRs',
+    mode: 'on_change',
+    timeoutSec: 20,
+    passOutput: true,
+  });
+
+  const testedTask = await call('test-condition', { taskId: created.body.id });
+  assert.equal(testedTask.status, 200);
+  assert.equal(testedTask.body.matched, true);
+  assert.equal(testedTask.body.exitCode, 0);
+  assert.equal(testedTask.body.output, 'PR #42');
+  assert.equal(testedTask.body.wouldTrigger, true);
+
+  const testedInline = await call('test-condition', {
+    condition: { command: 'echo "nope" >&2; exit 1', mode: 'on_change' },
+    cwd: root,
+  });
+  assert.equal(testedInline.status, 200);
+  assert.equal(testedInline.body.matched, false);
+  assert.equal(testedInline.body.exitCode, 1);
+  assert.equal(testedInline.body.stderr, 'nope');
+
+  const invalidCond = await call('test-condition', { condition: { command: '   ' } });
+  assert.equal(invalidCond.status, 400);
+  assert.equal(invalidCond.body.error.field, 'condition.command');
+
+  const cleared = await call('update', { taskId: created.body.id, patch: { condition: null } });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.body.condition, null);
+
+  const noCond = await call('test-condition', { taskId: created.body.id });
+  assert.equal(noCond.status, 400);
+  assert.equal(noCond.body.error.field, 'condition');
+});

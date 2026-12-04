@@ -5,6 +5,7 @@ import path from 'node:path';
 import { ScheduleError } from './errors.mjs';
 import { describeSchedule, formatNextRun, nextRunAfter, previewSchedule, validateSchedule } from './schedule.mjs';
 import { pruneRuns } from './judge.mjs';
+import { validateCondition } from './condition.mjs';
 
 // One JSON file holds tasks, run rows and pending run-now requests. Every writer (the
 // settings route in the T3 server, the session tool inside the engine, the CLI and the
@@ -135,6 +136,8 @@ export function validateTaskFields(input, { partial = false, now = new Date(), c
     } else if (!partial) out.thinking = null;
   }
   if (has('schedule') || !partial) out.schedule = validateSchedule(input.schedule, { now });
+  if (has('condition')) out.condition = validateCondition(input.condition);
+  else if (!partial) out.condition = null;
   if (has('enabled')) {
     if (typeof input.enabled !== 'boolean') throw invalid('enabled must be true or false.', 'enabled');
     out.enabled = input.enabled;
@@ -241,7 +244,8 @@ export function createScheduleStore(options = {}) {
     const { evaluatedThrough: _cursor, ...fields } = task;
     const next = task.enabled ? nextRunAfter(task.schedule, now) : null;
     const lastRun = state.runs.findLast((run) => run.taskId === task.id) ?? null;
-    return { ...fields, sendTo: task.sendTo ?? null, summary: describeSchedule(task.schedule, { now }), nextRunAt: next?.toISOString() ?? null,
+    return { ...fields, sendTo: task.sendTo ?? null, condition: task.condition ?? null, conditionState: task.conditionState ?? null,
+      summary: describeSchedule(task.schedule, { now }), nextRunAt: next?.toISOString() ?? null,
       nextRunLabel: formatNextRun(next, now), lastRun, running: isRunning(state, task.id) };
   }
 
@@ -275,7 +279,8 @@ export function createScheduleStore(options = {}) {
       return mutate((state) => {
         const at = now.toISOString();
         const task = { id: randomUUID(), name: fields.name, sendTo: fields.sendTo, cwd: fields.cwd, prompt: fields.prompt,
-          model: fields.model, thinking: fields.thinking, schedule: fields.schedule, enabled: fields.enabled ?? true,
+          model: fields.model, thinking: fields.thinking, schedule: fields.schedule, condition: fields.condition ?? null,
+          conditionState: null, enabled: fields.enabled ?? true,
           createdAt: at, updatedAt: at, evaluatedThrough: at };
         state.tasks.push(task);
         return view(state, task, now);
@@ -297,7 +302,13 @@ export function createScheduleStore(options = {}) {
         const fields = validateTaskFields(input, { partial: true, now, current: task });
         const reenabled = fields.enabled === true && !task.enabled;
         if (reenabled && !fields.schedule && task.schedule.kind === 'once') validateSchedule(task.schedule, { now });
+        const prevCommand = task.condition?.command ?? null;
         Object.assign(task, fields, { updatedAt: now.toISOString() });
+        if ('condition' in fields) {
+          if (fields.condition === null || fields.condition.command !== prevCommand) {
+            task.conditionState = null;
+          }
+        }
         // Editing the schedule or switching a task back on never reaches into the past.
         if (fields.schedule || reenabled) task.evaluatedThrough = now.toISOString();
         return view(state, task, now);

@@ -50,6 +50,13 @@ describe('judging a due time', () => {
     expect(result.skips.map((skip) => skip.scheduledFor.getHours())).toEqual([6, 7]);
   });
 
+  test('everyMinutes: 5 classifies a missed earlier slot as sleep rather than overlap', () => {
+    const result = judgeTask(task({ kind: 'interval', everyMinutes: 5 }, local(2026, 9, 29, 9, 50)),
+      { now: local(2026, 9, 29, 10, 0), schedulerStartedAt: local(2026, 9, 28) });
+    expect(result.fire).toEqual(local(2026, 9, 29, 10, 0));
+    expect(result.skips).toEqual([{ scheduledFor: local(2026, 9, 29, 9, 55), reason: 'sleep' }]);
+  });
+
   test('a due time while the previous run is still going is an overlap skip', () => {
     const result = judgeTask(task({ kind: 'interval', everyHours: 1 }, local(2026, 9, 29, 8, 59)),
       { now: local(2026, 9, 29, 9, 0, 10), schedulerStartedAt: local(2026, 9, 28), running: true });

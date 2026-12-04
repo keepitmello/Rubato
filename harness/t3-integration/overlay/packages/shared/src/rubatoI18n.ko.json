@@ -5075,7 +5075,64 @@
     "Previous period": "이전 기간",
     "Next period": "다음 기간",
     "Expand": "펼치기",
-    "Collapse": "접기"
+    "Collapse": "접기",
+    "Pre-run condition": "실행 전 조건",
+    "Optional local check before starting a run. Non-zero exit skips quietly with zero tokens.": "실행 전에 로컬에서 조건을 먼저 확인합니다. 조건이 맞지 않으면 토큰을 쓰지 않고 조용히 건너뜁니다.",
+    "3+ open PRs or 1 older than 24h": "열린 PR 3개 이상 또는 24시간 넘은 PR",
+    "Trigger mode": "실행 방식",
+    "Only when changed": "상태 바뀔 때만",
+    "Every match": "맞을 때마다",
+    "Shell command": "확인 명령어",
+    "Exit 0 means met; non-zero skips quietly. Stdout is checked for changes.": "종료 코드 0이면 조건 충족, 그 외에는 조용히 건너뜁니다. 표준 출력으로 변화 여부를 판단합니다.",
+    "Timeout (sec)": "제한 시간 (초)",
+    "Pass output to prompt": "결과를 프롬프트에 전달",
+    "Test condition": "조건 시험",
+    "Testing…": "확인 중…",
+    "Condition gate": "실행 전 조건",
+    "Matched": "조건 충족",
+    "Not met": "조건 미충족",
+    "Check failed": "확인 오류",
+    "Would run": "실행 예정",
+    "Would skip": "건너뛸 예정",
+    "Show command": "명령어 보기",
+    "Hide command": "명령어 숨기기",
+    "Could not test condition": "조건을 시험할 수 없습니다",
+    "Check condition": "조건 확인",
+    "Condition not met": "조건 미충족",
+    "Condition unchanged since last run": "이전 실행과 조건 결과 동일",
+    "Condition check failed": "조건 확인 실패",
+    "Write a shell command to check the condition.": "조건을 확인할 셸 명령어를 입력하세요.",
+    "Keep the summary under 160 characters.": "조건 요약은 160자 이내로 입력하세요.",
+    "Enter a timeout between 1 and 60 seconds.": "제한 시간은 1~60초 사이로 입력하세요.",
+    "5 minutes": "5분",
+    "10 minutes": "10분",
+    "15 minutes": "15분",
+    "30 minutes": "30분",
+    "Every 5 minutes": "5분마다",
+    "Every 10 minutes": "10분마다",
+    "Every 15 minutes": "15분마다",
+    "Every 30 minutes": "30분마다",
+    "Unchanged · Would skip": "변화 없음 · 건너뛸 예정",
+    "Repeat": "반복",
+    "Succeeded": "성공",
+    "No new session": "기존 대화로 전달",
+    "Personal": "개인 자동화",
+    "Personal automations": "개인 자동화",
+    "Project threads": "프로젝트 스레드",
+    "Companion automations": "컴패니언 자동화",
+    "Existing conversations": "기존 대화로 전달",
+    "Conditional": "조건부",
+    "Off & Done": "꺼짐·완료",
+    "Grouped": "그룹",
+    "List": "목록",
+    "Recent failure": "최근 실패",
+    "Edit model & settings": "모델 · 설정 편집",
+    "Search name, project, model…": "이름, 프로젝트, 모델 검색…",
+    "No matching automations": "조건에 맞는 작업이 없습니다",
+    "Try clearing the search query or switching the status filter.": "검색어를 지우거나 상태 필터를 바꿔 보세요.",
+    "Reset filters": "필터 초기화",
+    "Companion conversation": "컴패니언 대화",
+    "Existing conversation": "기존 대화"
   },
   "templates": [
     [
@@ -8969,6 +9026,50 @@
     [
       "{0}, {1}: busy for {2}",
       "{0}, {1}: {2} 동안 작업"
+    ],
+    [
+      "Every {0} minutes ({1}–{2})",
+      "{0}분마다 ({1}–{2})"
+    ],
+    [
+      "Checked {0} · Matched",
+      "확인 {0} · 조건 충족"
+    ],
+    [
+      "Checked {0} · Not met",
+      "확인 {0} · 조건 미충족"
+    ],
+    [
+      "Checked {0} · Not met ×{1}",
+      "확인 {0} · 조건 미충족 ×{1}"
+    ],
+    [
+      "Checked {0} · Check failed",
+      "확인 {0} · 확인 오류"
+    ],
+    [
+      "Off & done · {0}",
+      "꺼짐 · 완료된 작업 {0}개"
+    ],
+    [
+      "Every day at {0}",
+      "매일 {0}"
+    ],
+    [
+      "Weekdays (Mon–Fri) at {0}",
+      "평일(월–금) {0}"
+    ],
+    [
+      "Today at {0}",
+      "오늘 {0}"
+    ],
+    [
+      "Tomorrow at {0}",
+      "내일 {0}"
+    ],
+    [
+      "Once on {0} at {1}",
+      "{0} {1} (1회)"
     ]
   ]
 }

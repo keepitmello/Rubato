@@ -1,15 +1,62 @@
 export type DayName = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun"
+export type IntervalMinutes = 5 | 10 | 15 | 30
+export type IntervalHours = 1 | 2 | 3 | 4 | 6 | 12
 export type Schedule =
   | { kind: "daily"; time: string }
   | { kind: "weekdays"; time: string }
   | { kind: "weekly"; days: DayName[]; time: string }
-  | { kind: "interval"; everyHours: 1 | 2 | 3 | 4 | 6 | 12; window?: { start: string; end: string } }
+  | { kind: "interval"; everyHours: IntervalHours; everyMinutes?: undefined; window?: { start: string; end: string } }
+  | { kind: "interval"; everyMinutes: IntervalMinutes; everyHours?: undefined; window?: { start: string; end: string } }
   | { kind: "once"; date: string; time: string }
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-export type SkipReason = "sleep" | "not-running" | "overlap"
+export type SkipReason = "sleep" | "not-running" | "overlap" | "condition-unmet" | "condition-unchanged"
 export type FailureReason = "cwd-missing" | "engine-unavailable" | "start-failed" | "model" | "turn-error" | "aborted" | "interrupted"
-  | "no-target" | "delivery-failed"
+  | "no-target" | "delivery-failed" | "condition-error"
+
+export type ConditionMode = "on_change" | "every_match"
+
+export interface TaskCondition {
+  command: string
+  summary: string | null
+  mode: ConditionMode
+  timeoutSec: number
+  passOutput: boolean
+}
+
+export interface TaskConditionInput {
+  command: string
+  summary?: string | null
+  mode?: ConditionMode
+  timeoutSec?: number
+  passOutput?: boolean
+}
+
+export interface ConditionState {
+  lastCheckedAt: string | null
+  lastMatched: boolean | null
+  lastFingerprint: string | null
+  lastTriggeredFingerprint: string | null
+  lastOutputPreview: string | null
+  lastError: string | null
+  unmetCount: number
+}
+
+export interface ConditionEvaluation {
+  matched: boolean
+  exitCode: number | null
+  output: string
+  outputPreview: string | null
+  stderr: string
+  truncated: boolean
+  fingerprint: string
+  changed: boolean
+  wouldTrigger: boolean
+  timedOut: boolean
+  aborted: boolean
+  error: string | null
+  durationMs: number
+}
 
 /** "companion" (Segno, whichever conversation is its own at the time) or a conversation id. */
 export type SendTo = "companion" | (string & {})
@@ -25,6 +72,8 @@ export interface Task {
   model: string | null
   thinking: ThinkingLevel | null
   schedule: Schedule
+  condition: TaskCondition | null
+  conditionState: ConditionState | null
   enabled: boolean
   createdAt: string
   updatedAt: string
@@ -74,6 +123,7 @@ export interface TaskInput {
   cwd?: string | null
   prompt: string
   schedule: Schedule
+  condition?: TaskConditionInput | null
   model?: string | null
   thinking?: ThinkingLevel | null
   enabled?: boolean
@@ -113,10 +163,34 @@ export interface ScheduleStore {
 
 export declare const SCHEDULE_KINDS: readonly Schedule["kind"][]
 export declare const INTERVAL_HOURS: readonly number[]
+export declare const INTERVAL_MINUTES: readonly number[]
 export declare const DAY_NAMES: readonly DayName[]
 export declare const THINKING_LEVELS: readonly ThinkingLevel[]
+export declare const CONDITION_MODES: readonly ConditionMode[]
+export declare const CONDITION_DEFAULT_TIMEOUT_SEC: number
+export declare const CONDITION_MIN_TIMEOUT_SEC: number
+export declare const CONDITION_MAX_TIMEOUT_SEC: number
+export declare const CONDITION_COMMAND_CHARS: number
+export declare const CONDITION_SUMMARY_CHARS: number
+export declare const CONDITION_OUTPUT_BYTES: number
+export declare const CONDITION_PREVIEW_CHARS: number
+export declare const EMPTY_CONDITION_FINGERPRINT: string
 export declare const COMPANION_TARGET: "companion"
 export declare const MESSAGE_CHARS: number
+export declare function validateCondition(value: unknown): TaskCondition | null
+export declare function conditionSpawnSpec(command: string, options?: {
+  platform?: NodeJS.Platform; env?: Record<string, string | undefined>
+}): {
+  file: string
+  args: string[]
+  options: { detached: boolean; windowsHide: boolean; windowsVerbatimArguments?: boolean }
+}
+export declare function fingerprintConditionOutput(output: unknown): string
+export declare function previewConditionOutput(text: unknown, maxChars?: number): string | null
+export declare function appendConditionOutput(baseText: string, output: unknown, options?: { maxTotalChars?: number | null; truncated?: boolean }): string
+export declare function evaluateCondition(condition: TaskConditionInput, options?: {
+  cwd?: string | null; env?: Record<string, string | undefined>; signal?: AbortSignal; previousFingerprint?: string | null
+}): Promise<ConditionEvaluation>
 export declare function validateSendTo(value: unknown): SendTo | null
 export declare function validateMessageText(value: unknown): string
 export declare const GRACE_MS: number

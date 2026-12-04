@@ -99,6 +99,29 @@ export function createScheduleService(options = {}) {
       case 'preview':
         if (!input.schedule || typeof input.schedule !== 'object') throw bad('schedule is missing.', 'schedule');
         return store.preview(input.schedule);
+      case 'test-condition': {
+        const { evaluateCondition, validateCondition } = await core();
+        let existingTask = null;
+        if (typeof input.taskId === 'string' && input.taskId.trim()) {
+          existingTask = await store.get(input.taskId.trim());
+        }
+        let condition;
+        if (input.condition !== undefined && input.condition !== null) {
+          condition = validateCondition(input.condition);
+        } else if (existingTask) {
+          if (!existingTask.condition) throw bad('This task has no condition.', 'condition');
+          condition = existingTask.condition;
+        } else {
+          throw bad('Provide taskId or condition.', 'condition');
+        }
+        const cwd = typeof input.cwd === 'string' && input.cwd.trim()
+          ? input.cwd.trim()
+          : (existingTask?.cwd ?? home);
+        const previousFingerprint = existingTask && existingTask.condition?.command === condition.command
+          ? (existingTask.conditionState?.lastTriggeredFingerprint ?? null)
+          : null;
+        return evaluateCondition(condition, { cwd, env, previousFingerprint });
+      }
       default:
         throw new ScheduleRequestError(404, 'unknown-action', `Unknown action: ${action}`);
     }

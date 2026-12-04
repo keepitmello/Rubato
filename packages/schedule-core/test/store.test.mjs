@@ -152,6 +152,65 @@ describe('message tasks', () => {
     expect((await store().get(task.id)).sendTo).toBeNull();
   });
 
+  test('conditions work on both session tasks and message tasks, and stay backward-compatible', async () => {
+    const sessionTask = await store().create(input({
+      schedule: { kind: 'interval', everyMinutes: 15 },
+      condition: { command: 'echo ready', summary: 'Ready check' },
+    }));
+    expect(sessionTask.condition).toEqual({
+      command: 'echo ready',
+      summary: 'Ready check',
+      mode: 'on_change',
+      timeoutSec: 15,
+      passOutput: true,
+    });
+    expect(sessionTask.conditionState).toBeNull();
+    expect(sessionTask.summary).toBe('Every 15 minutes');
+
+    const msgTask = await store().create(message({
+      condition: { command: 'test -f /tmp/x', mode: 'every_match', timeoutSec: 30, passOutput: false },
+    }));
+    expect(msgTask.condition).toEqual({
+      command: 'test -f /tmp/x',
+      summary: null,
+      mode: 'every_match',
+      timeoutSec: 30,
+      passOutput: false,
+    });
+
+    // Simulate conditionState stored by scheduler; changing summary keeps conditionState, changing command resets it.
+    await store().mutate((state) => {
+      state.tasks[0].conditionState = {
+        lastCheckedAt: now.toISOString(),
+        lastMatched: true,
+        lastFingerprint: 'abc',
+        lastTriggeredFingerprint: 'abc',
+        lastOutputPreview: 'ready',
+        lastError: null,
+        unmetCount: 0,
+      };
+    });
+    const sameCmd = await store().update(sessionTask.id, { condition: { command: 'echo ready', summary: 'Updated summary' } });
+    expect(sameCmd.conditionState?.lastTriggeredFingerprint).toBe('abc');
+
+    const newCmd = await store().update(sessionTask.id, { condition: { command: 'echo different', summary: 'New cmd' } });
+    expect(newCmd.conditionState).toBeNull();
+
+    // Clearing condition with null removes condition and conditionState.
+    const cleared = await store().update(sessionTask.id, { condition: null });
+    expect(cleared.condition).toBeNull();
+    expect(cleared.conditionState).toBeNull();
+
+    // Legacy tasks.json without condition / conditionState fields still read cleanly as null.
+    await store().mutate((state) => {
+      delete state.tasks[0].condition;
+      delete state.tasks[0].conditionState;
+    });
+    const legacy = await store().get(sessionTask.id);
+    expect(legacy.condition).toBeNull();
+    expect(legacy.conditionState).toBeNull();
+  });
+
   test('a folder, model or thinking level on a message task is refused, as is a bad target or a long message', async () => {
     expect((await refusal(store().create(message({ cwd: project })))).field).toBe('cwd');
     expect((await refusal(store().create(message({ model: 'xai/grok-4.7' })))).field).toBe('model');
