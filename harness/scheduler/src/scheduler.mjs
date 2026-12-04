@@ -91,7 +91,8 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
     let discarded = false;
     const ready = await store.mutate((state) => {
       const liveTask = state.tasks.find((item) => item.id === task.id);
-      if (!liveTask || !liveTask.enabled || liveTask.condition?.command !== task.condition?.command) {
+      if (!liveTask || !liveTask.enabled || liveTask.condition?.command !== task.condition?.command
+          || (liveTask.cwd ?? null) !== (task.cwd ?? null)) {
         discarded = true;
         return null;
       }
@@ -257,7 +258,8 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
           const failed = runThrew || (persistedRow && persistedRow.status !== 'success' && persistedRow.status !== 'running');
           if (!failed) return;
           const currentTask = state.tasks.find((item) => item.id === liveTask.id);
-          if (!currentTask || currentTask.condition?.command !== task.condition?.command) return;
+          if (!currentTask || currentTask.condition?.command !== task.condition?.command
+              || (currentTask.cwd ?? null) !== (task.cwd ?? null)) return;
           if (currentTask.conditionState?.lastTriggeredFingerprint !== appliedFingerprint) return;
           currentTask.conditionState.lastTriggeredFingerprint = previousTriggeredFingerprint;
         }).catch((error) => log('condition fingerprint rollback failed', { taskId: liveTask.id, error: String(error?.message ?? error) }));
