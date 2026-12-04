@@ -251,6 +251,50 @@ test('a conditional one-off records its result once, then switches off', async (
   for (const { id } of [met, unmet]) assert.equal((await env.store.runs(id)).runs.length, 1);
 });
 
+test('an interrupted one-off condition is retried within grace or recorded as missed', async (t) => {
+  for (const [name, restartTime, status, reason] of [
+    ['within grace', '06:02:00', 'success', null],
+    ['after grace', '06:07:00', 'skipped', 'not-running'],
+  ]) {
+    await t.test(name, async (t) => {
+      const env = await setup(t);
+      env.clock.value = new Date('2026-09-29T05:00:00Z');
+      const task = await env.store.create({
+        name: 'Once', cwd: env.project, prompt: 'hi',
+        schedule: { kind: 'once', date: '2026-09-29', time: '15:00' },
+        condition: { command: 'fixture' },
+      });
+      let checks = 0;
+      const before = env.scheduler({
+        checkCondition: (_condition, { signal }) => new Promise((resolve) => {
+          checks++;
+          signal.addEventListener('abort', () => resolve({ aborted: true }), { once: true });
+        }),
+      });
+      env.clock.value = new Date('2026-09-29T06:00:00Z');
+      await before.tick();
+      await before.tick();
+      assert.equal(checks, 1);
+      await before.stop();
+      assert.deepEqual((await env.store.runs(task.id)).runs, []);
+
+      env.clock.value = new Date(`2026-09-29T${restartTime}Z`);
+      const after = env.scheduler({
+        checkCondition: async () => {
+          checks++;
+          return { matched: true, exitCode: 0, output: '', outputPreview: null, fingerprint: 'fixture' };
+        },
+      });
+      await after.tick();
+      await until(() => after.inflight.size === 0);
+      const { runs } = await env.store.runs(task.id);
+      assert.deepEqual(runs.map((row) => [row.status, row.reason]), [[status, reason]]);
+      assert.equal(checks, status === 'success' ? 2 : 1);
+      assert.equal((await env.store.get(task.id)).enabled, false);
+    });
+  }
+});
+
 test('a restarted scheduler finishes watching a run the previous one started', async (t) => {
   const env = await setup(t);
   env.clock.value = new Date('2026-09-28T23:59:00Z');
