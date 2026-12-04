@@ -323,6 +323,7 @@ if (!preferred) {
 export function createBrowserMirrorService({
   execFile = execFileDefault,
   env = process.env,
+  platform = process.platform,
   now = () => Date.now(),
   readSettings = readBrowserAgentSettings,
   recordingsDir,
@@ -371,7 +372,7 @@ export function createBrowserMirrorService({
 
   function snapshotAsidePersonalTabs(entry) {
     if (entry.backend !== "aside") return;
-    if (process.platform !== "darwin") {
+    if (platform !== "darwin") {
       entry.snapshotState = "failed";
       return;
     }
@@ -634,7 +635,7 @@ export function createBrowserMirrorService({
       });
       stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
     } else {
-      if (process.platform !== "darwin") {
+      if (platform !== "darwin") {
         return { ok: false, empty: true, backend, tabs: [], error: "Aside is only available on macOS." };
       }
       const script = buildAsideCaptureScript({ targetId: selectedTargetId, excludeTargetIds });
@@ -809,7 +810,7 @@ export function createBrowserMirrorService({
         });
         stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
       } else {
-        if (process.platform !== "darwin") {
+        if (platform !== "darwin") {
           return { ok: false, error: "Aside is only available on macOS." };
         }
         const script = buildAsideInputScript(action, input, { targetId: selectedTargetId });

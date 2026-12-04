@@ -61,6 +61,7 @@ test("captureFrame and sendInput dispatch to ego-browser and aside cleanly", asy
   const calls = [];
   let clock = 10_000;
   const svc = createBrowserMirrorService({
+    platform: "darwin",
     now: () => (clock += 1000),
     readSettings: () => ({ effectiveBackend: "aside" }),
     execFile: async (cmd, args) => {
@@ -133,6 +134,28 @@ test("captureFrame and sendInput dispatch to ego-browser and aside cleanly", asy
   assert.match(buildAsideCaptureScript(), /listBrowserTabs/);
   assert.match(buildAsideInputScript("press", { key: "Enter" }), /keyboard\.press/);
   svc.dispose();
+});
+
+test("Aside capture and click stay disabled outside macOS", async () => {
+  for (const platform of ["linux", "win32"]) {
+    const calls = [];
+    const svc = createBrowserMirrorService({
+      platform,
+      readSettings: () => ({ effectiveBackend: "aside" }),
+      execFile: async (...args) => { calls.push(args); },
+    });
+    try {
+      const capture = await svc.captureFrame({ backend: "aside", force: true });
+      assert.equal(capture.ok, false);
+      assert.match(capture.error, /only available on macOS/);
+      const click = await svc.sendInput({ action: "click", x: 1, y: 2 });
+      assert.equal(click.ok, false);
+      assert.match(click.error, /only available on macOS/);
+      assert.deepEqual(calls, []);
+    } finally {
+      svc.dispose();
+    }
+  }
 });
 
 test("recording captures frames and encodes mp4 via ffmpeg", async () => {
@@ -234,6 +257,7 @@ test("workerOnly blocks idle personal Aside capture, excludes personal tabs, rea
   try {
     const seenScripts = [];
     const svc = createBrowserMirrorService({
+      platform: "darwin",
       readSettings: () => ({ effectiveBackend: "aside" }),
       execFile: async (_cmd, args) => {
         seenScripts.push(args[2] ?? "");
