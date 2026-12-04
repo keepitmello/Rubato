@@ -42,10 +42,12 @@ import {
   type MemoryView,
   type NeedsYou,
 } from "./RubatoMemoryPage.logic";
-import { AnswerBox, ago, Dots, MemoryCard, MemoryRow, Muted, namedInInterface, reportError, Tag, useDismissed, ViewHeading } from "./RubatoMemoryParts";
+import { AnswerBox, ago, Dots, MemoryCard, MemoryRow, Muted, namedInInterface, reportError, useDismissed, ViewHeading } from "./RubatoMemoryParts";
 import { ProjectsView, type ProjectTarget } from "./RubatoMemoryProjects";
 import { SegnoView, type SegnoTarget } from "./RubatoMemorySegno";
+import { RubatoPageTabs, RubatoStatusTag } from "./RubatoSettingsPatterns";
 import { overlapKey, PersonalitySection, UserMemoryPanel } from "./RubatoUserMemory";
+import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPageContainer } from "./settingsLayout";
 
 type EnvironmentId = ReturnType<typeof useReadyEnvironmentId>;
@@ -194,12 +196,17 @@ export function RubatoMemoryPage() {
   const counts = meCounts(data.user, segno);
 
   const navCount = (entry: MemoryView): ReactNode => {
-    if (entry === "home") return needs.length > 0 ? <span className="rounded-full bg-amber-600 px-1.5 text-[11px] leading-5 text-white tabular-nums">{needs.length}</span> : null;
+    if (entry === "home") return needs.length > 0 ? <small className="text-xs font-medium text-foreground/80 tabular-nums">{needs.length}</small> : null;
     if (entry === "me") return data.user ? <small className="text-xs text-muted-foreground tabular-nums">{segno ? `${counts.shared} + ${segno.title} ${counts.companion}` : counts.shared}</small> : null;
     if (entry === "projects") return listed ? <small className="text-xs text-muted-foreground tabular-nums">{`${listed.length} places`}</small> : null;
     if (entry === "segno") return segno ? <small className="text-xs text-muted-foreground tabular-nums">{`${openItems(segno)} open`}</small> : null;
     return null;
   };
+
+  // The sidebar and the narrow-width tabs open a view the same way: Projects and Segno start at their lists.
+  const open = (entry: MemoryView) =>
+    go(entry, entry === "projects" ? { project: null } : entry === "segno" ? { segno: null } : undefined);
+  const navLabel = (entry: MemoryView, label: string) => (entry === "segno" && segno ? segno.title : label);
 
   return (
     <div ref={scrollRef} className="flex min-h-0 min-w-0 flex-1">
@@ -212,14 +219,14 @@ export function RubatoMemoryPage() {
               type="button"
               aria-current={view === entry.view ? "page" : undefined}
               className={cn(
-                "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm",
+                "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px]",
                 view === entry.view ? "bg-background font-medium shadow-xs" : "text-foreground/80 hover:bg-accent/50",
               )}
-              onClick={() => go(entry.view, entry.view === "projects" ? { project: null } : entry.view === "segno" ? { segno: null } : undefined)}
+              onClick={() => open(entry.view)}
             >
               <span className="flex min-w-0 items-center gap-2">
-                <entry.icon className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{entry.view === "segno" && segno ? segno.title : entry.label}</span>
+                <entry.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="truncate">{navLabel(entry.view, entry.label)}</span>
               </span>
               {navCount(entry.view)}
             </button>
@@ -227,13 +234,13 @@ export function RubatoMemoryPage() {
         ))}
       </nav>
       <SettingsPageContainer width="wide" className="gap-5">
-        <div className="flex gap-1 overflow-x-auto md:hidden" role="tablist" aria-label="Memory">
-          {NAV.map((entry) => (
-            <Button key={entry.view} size="xs" variant={view === entry.view ? "secondary" : "ghost"} onClick={() => go(entry.view)}>
-              {entry.view === "segno" && segno ? segno.title : entry.label}
-            </Button>
-          ))}
-        </div>
+        <RubatoPageTabs
+          className="md:hidden"
+          ariaLabel="Memory"
+          items={NAV.map((entry) => ({ value: entry.view, label: navLabel(entry.view, entry.label) }))}
+          value={view}
+          onValueChange={open}
+        />
         {view === "home" ? (
           <GlanceView data={data} needs={needs} counts={counts} onGo={go} onDismiss={dismiss} />
         ) : view === "me" ? (
@@ -276,7 +283,7 @@ function GlanceView({
       <div className="grid gap-3 sm:grid-cols-3">
         <Tile
           onClick={() => onGo("me")}
-          tag={<Tag tone="all">Every agent reads</Tag>}
+          caption="Every agent reads"
           title={
             <>
               <span>Me</span>
@@ -293,7 +300,7 @@ function GlanceView({
         </Tile>
         <Tile
           onClick={() => onGo("projects", { project: null })}
-          tag={<Tag tone="decision">That project's lead reads</Tag>}
+          caption="That project's lead reads"
           title={
             <>
               <span>Projects</span>
@@ -306,7 +313,7 @@ function GlanceView({
         </Tile>
         <Tile
           onClick={() => onGo("segno", { segno: null })}
-          tag={<Tag tone="companion">{segno ? `Only ${segno.title} reads` : "Only Segno reads"}</Tag>}
+          caption={segno ? `Only ${segno.title} reads` : "Only Segno reads"}
           title={
             segno ? (
               <>
@@ -408,13 +415,19 @@ function GlanceView({
   );
 }
 
-function Tile({ tag, title, children, onClick }: { tag: ReactNode; title: ReactNode; children: ReactNode; onClick: () => void }) {
+function Tile({ caption, title, children, onClick }: { caption: string; title: ReactNode; children: ReactNode; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="rounded-xl border border-border/70 bg-card px-4 py-3 text-left hover:bg-accent/30">
-      <div>{tag}</div>
-      <div className="my-1 text-lg font-semibold">{title}</div>
-      <div className="text-xs leading-relaxed text-muted-foreground">{children}</div>
-    </button>
+    <SettingsGroup className="overflow-hidden">
+      <button
+        type="button"
+        onClick={onClick}
+        className="flex h-full w-full flex-col justify-start px-4 py-2.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <div className="text-[11px] text-muted-foreground">{caption}</div>
+        <div className="mt-0.5 text-[13px] font-semibold text-foreground tabular-nums">{title}</div>
+        <div className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{children}</div>
+      </button>
+    </SettingsGroup>
   );
 }
 
@@ -454,9 +467,9 @@ function NeedsYouCard({
                 )
               }
             >
-              <div className="flex items-start gap-2">
-                <Tag tone="companion">{`${segnoTitle} asks`}</Tag>
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-2">
+                <RubatoStatusTag>{`${segnoTitle} asks`}</RubatoStatusTag>
+                <div className="min-w-0 flex-1 self-stretch sm:self-auto">
                   <span translate="no">{item.text}</span>
                   <Muted>
                     <span>{`${segnoTitle} · questions`}</span>
@@ -481,9 +494,9 @@ function NeedsYouCard({
         if (item.kind === "proposal")
           return (
             <MemoryRow key={item.id} actions={<Button size="xs" variant="outline" onClick={() => onGo("segno", { segno: null })}>View</Button>}>
-              <div className="flex items-start gap-2">
-                <Tag tone="attention">Proposal</Tag>
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-2">
+                <RubatoStatusTag>Proposal</RubatoStatusTag>
+                <div className="min-w-0 flex-1 self-stretch sm:self-auto">
                   <span translate="no">{item.text}</span>
                   <Muted>
                     <span>{`${segnoTitle} suggests a line for its prompt`}</span>
@@ -503,9 +516,9 @@ function NeedsYouCard({
                 </Button>
               }
             >
-              <div className="flex items-start gap-2">
-                <Tag tone="attention">{item.overlap.relation === "conflict" ? "Conflict" : "Overlap"}</Tag>
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-2">
+                {item.overlap.relation === "conflict" ? <RubatoStatusTag tone="warning">Conflict</RubatoStatusTag> : <RubatoStatusTag>Overlap</RubatoStatusTag>}
+                <div className="min-w-0 flex-1 self-stretch sm:self-auto">
                   <span>{`${segnoTitle} only:`}</span> <span translate="no">“{item.line}”</span>
                   <Muted>
                     <span>Every agent:</span> <span translate="no">“{item.shared}”</span>
@@ -522,9 +535,9 @@ function NeedsYouCard({
         if (item.kind === "dream-failed")
           return (
             <MemoryRow key={item.id} actions={<Button size="xs" variant="outline" onClick={() => onGo("dream")}>See why</Button>}>
-              <div className="flex items-start gap-2">
-                <Tag tone="attention">Dream failed</Tag>
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-2">
+                <RubatoStatusTag tone="warning">Dream failed</RubatoStatusTag>
+                <div className="min-w-0 flex-1 self-stretch sm:self-auto">
                   <span translate="no">{item.store}</span>
                   {item.reason ? (
                     <Muted>
@@ -537,9 +550,9 @@ function NeedsYouCard({
           );
         return (
           <MemoryRow key={item.id} actions={<Button size="xs" variant="ghost" onClick={() => onDismiss(item.id)}>Got it</Button>}>
-            <div className="flex items-start gap-2">
-              <Tag tone="quiet">Empty</Tag>
-              <div className="min-w-0 flex-1">
+            <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-2">
+              <RubatoStatusTag tone="outline">Empty</RubatoStatusTag>
+              <div className="min-w-0 flex-1 self-stretch sm:self-auto">
                 <span translate="no">{item.stores.join(", ")}</span>
                 <Muted>Opened by an agent but nothing was ever saved, so they are not listed as memory.</Muted>
               </div>
@@ -626,7 +639,7 @@ function GlanceSearch({
               }
             >
               <div className="flex items-baseline gap-2">
-                {hit.store === USER_STORE ? <Tag tone="all">Me</Tag> : <Tag tone="decision">{hit.store}</Tag>}
+                {hit.store === USER_STORE ? <RubatoStatusTag tone="outline">Me</RubatoStatusTag> : <RubatoStatusTag tone="outline"><span translate="no">{hit.store}</span></RubatoStatusTag>}
                 <span translate="no" className="truncate">
                   {hit.description ?? hit.path}
                 </span>
@@ -639,7 +652,7 @@ function GlanceSearch({
           {results.segno.map((hit) => (
             <MemoryRow key={`segno:${hit.path}:${hit.line}`} onClick={() => onGo("segno", { segno: { path: hit.path } })}>
               <div className="flex items-baseline gap-2">
-                <Tag tone="companion">{segnoTitle}</Tag>
+                <RubatoStatusTag tone="outline">{segnoTitle}</RubatoStatusTag>
                 <span translate="no" className="truncate">
                   {hit.text}
                 </span>
@@ -680,12 +693,12 @@ function MeView({
       <ViewHeading title="Me" sub="What agents know about you. Every line says who reads it." />
       <div className="flex flex-wrap gap-x-5 gap-y-1 px-1 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5">
-          <Tag tone="all">All agents</Tag>
+          <RubatoStatusTag tone="outline">All agents</RubatoStatusTag>
           <span>Any agent can look it up</span>
         </span>
         {segno ? (
           <span className="flex items-center gap-1.5">
-            <Tag tone="companion">{`${segno.title} only`}</Tag>
+            <RubatoStatusTag>{`${segno.title} only`}</RubatoStatusTag>
             <span>{`What ${segno.title} learned on its own; only ${segno.title} reads it`}</span>
           </span>
         ) : null}

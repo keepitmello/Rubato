@@ -3,7 +3,7 @@ import { deriveLatestContextWindowSnapshot, latestProviderTurnTokenUsage } from 
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useEffect, useRef, useState } from "react";
-import { ScrollView, Switch, View, Pressable } from "react-native";
+import { Platform, ScrollView, Switch, View, Pressable } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   readMobileThreadCache,
@@ -15,6 +15,7 @@ import {
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentThread } from "../../state/threads";
 import { startOpeningDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -165,7 +166,10 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
   };
 
   return (
-    <View className="mb-4 gap-2 rounded-2xl bg-grouped-card p-4">
+    <View
+      className="mb-4 gap-2 overflow-hidden border-continuous bg-grouped-card p-4"
+      style={{ borderRadius: Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios }}
+    >
       <View className="flex-row justify-between gap-2">
         <Text className="font-semibold text-foreground">{l("컨텍스트", "Context")}{percent !== null ? ` ${percent}%` : ""}</Text>
         <Text className="text-foreground-muted">{usage?.usedTokens != null
@@ -174,15 +178,15 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
       </View>
       {percent !== null ? <View className="h-1 overflow-hidden rounded-full bg-border">
         <View
-          className={cold ? "h-full rounded-full bg-destructive" : "h-full rounded-full bg-primary"}
+          className={cold ? "h-full rounded-full bg-danger-foreground" : "h-full rounded-full bg-primary"}
           style={{ width: `${Math.max(0, Math.min(100, percent))}%` }}
         />
       </View> : null}
       {cache ? (
-        <View className="mt-2 gap-2.5 border-t border-border/60 pt-2.5">
+        <View className="mt-2 gap-2.5 border-t-[0.5px] border-border/60 pt-2.5">
           <View className="flex-row items-center justify-between gap-2">
             <Text className="font-medium text-foreground">{l("프롬프트 캐시", "Prompt Cache")}</Text>
-            <Text className={cold ? "font-medium text-destructive text-xs" : "text-foreground-muted text-xs"}>
+            <Text className={cold ? "font-medium text-danger-foreground text-xs" : "text-foreground-muted text-xs"}>
               {cacheStatusText}
             </Text>
           </View>
@@ -211,7 +215,7 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
                 <View className="flex-row items-center justify-between gap-2 pl-2">
                   <Text className="text-foreground-muted text-xs">{l("유지 시간", "Duration")}</Text>
                   <View className="flex-row items-center gap-2">
-                    <View className="flex-row items-center rounded-lg bg-background/70">
+                    <View className="flex-row items-center rounded-lg bg-screen">
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={l("1시간 줄이기", "One hour less")}
@@ -256,7 +260,7 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
               <Switch value={autoCompact} disabled={savingAutoCompact} onValueChange={toggleAutoCompact} />
             </View>
           ) : null}
-          {cacheError ? <Text className="text-destructive text-xs">{cacheError}</Text> : null}
+          {cacheError ? <Text className="text-danger-foreground text-xs">{cacheError}</Text> : null}
         </View>
       ) : null}
     </View>
@@ -308,7 +312,7 @@ function AgentWork({ params }: { params: SessionActivityParams }) {
             onPress={() => navigation.dispatch(openActivityConversation({
               name: "RubatoAgentConversation",
               params: { ...params, taskId: agent.taskId, title: name, model, live: agentInProgress(agent) },
-            }))} className="min-h-14 gap-1 border-b border-border py-2.5 active:opacity-70">
+            }))} className="min-h-14 gap-1 border-b-[0.5px] border-border py-2.5 active:opacity-70">
             <View className="flex-row items-center gap-2">
               <Text numberOfLines={1} className="flex-1 font-semibold text-foreground">{name}</Text>
               <Text className="text-xs text-foreground-muted">{l(...stateText[agent.status])}　›</Text>

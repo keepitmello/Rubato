@@ -19,7 +19,7 @@ const FORECAST = [
   '// Rubato: the tick\'s colour and the line under a bar, from rubatoUsagePace.ts.',
   'const PACE_TICK: Record<PaceStage, string> = {',
   '  deficit: "absolute top-0.5 bottom-0.5 w-0.5 rounded-full bg-danger-foreground",',
-  '  reserve: "absolute top-0.5 bottom-0.5 w-0.5 rounded-full bg-emerald-500",',
+  '  reserve: "absolute top-0.5 bottom-0.5 w-0.5 rounded-full bg-adaptive-emerald-600-400",',
   '  on: "absolute top-0.5 bottom-0.5 w-0.5 rounded-full bg-foreground",',
   '};',
   '',

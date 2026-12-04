@@ -13,16 +13,9 @@ import { listedStores } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
 import { ago, Dots, MemoryCard, MemoryRow, Muted, reportError, shortStamp, ViewHeading } from "./RubatoMemoryParts";
 import { DreamModelsEditor, RunView } from "./RubatoMemorySettings";
+import { RubatoStatusTag } from "./RubatoSettingsPatterns";
 
 type Health = "ok" | "failed" | "off" | "running" | "never";
-
-const DOT: Record<Health, string> = {
-  ok: "bg-teal-600",
-  failed: "bg-amber-600",
-  off: "bg-muted-foreground/40",
-  running: "bg-blue-500 animate-pulse",
-  never: "bg-muted-foreground/30",
-};
 
 function healthOf(store: MemoryStoreSummary): Health {
   if (store.running) return "running";
@@ -85,14 +78,12 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
             </span>
           </MemoryRow>
         ) : (
-          <div className="px-1 pb-1">
-            <DreamModelsEditor
-              models={data.status.models}
-              onChange={(models) => void setModels(models)}
-              title="Dream models"
-              description="It uses the first one that answers. Rubato's own memory requests (asking, summaries, overlaps) use the same list."
-            />
-          </div>
+          <DreamModelsEditor
+            models={data.status.models}
+            onChange={(models) => void setModels(models)}
+            title="Dream models"
+            description="It uses the first one that answers. Rubato's own memory requests (asking, summaries, overlaps) use the same list."
+          />
         )}
       </MemoryCard>
 
@@ -132,42 +123,44 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
                   </>
                 }
               >
-                <div className="flex items-start gap-2.5">
-                  <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", DOT[health])} aria-hidden />
-                  <div className="min-w-0 flex-1">
-                    <button type="button" className="font-semibold hover:underline" onClick={() => onOpenStore(store.store)}>
-                      <span translate="no">{store.store}</span>
-                    </button>
-                    <span className="text-muted-foreground">
-                      {" · "}
-                      <span>{store.enabled ? "On" : "Off"}</span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span>
+                      <button type="button" className="font-semibold hover:underline" onClick={() => onOpenStore(store.store)}>
+                        <span translate="no">{store.store}</span>
+                      </button>
+                      <span className="text-muted-foreground">
+                        {" · "}
+                        <span>{store.enabled ? "On" : "Off"}</span>
+                      </span>
                     </span>
-                    <Muted>
-                      {store.running ? (
-                        <span>{`Dreaming now${store.running.startedAt ? `, started ${ago(store.running.startedAt)}` : ""}`}</span>
-                      ) : last ? (
-                        <Dots
-                          parts={[
-                            { keep: shortStamp(last.finishedAt ?? last.startedAt) },
-                            `Read ${last.sessions ?? 0} sessions`,
-                            failed ? "Failed" : last.landed ? `Changed ${last.changed ?? 0} questions` : "Changed nothing",
-                            last.model ? { keep: last.model } : null,
-                          ]}
-                        />
-                      ) : (
-                        <span>No dream has run here yet</span>
-                      )}
-                    </Muted>
-                    {failed && last?.reason ? (
-                      <Muted className="text-warning-foreground">
-                        <span translate="no">{last.reason.split("\n")[0]}</span>
-                      </Muted>
-                    ) : null}
+                    {failed ? <RubatoStatusTag tone="warning">Failed</RubatoStatusTag> : null}
                   </div>
+                  <Muted>
+                    {store.running ? (
+                      <span>{`Dreaming now${store.running.startedAt ? `, started ${ago(store.running.startedAt)}` : ""}`}</span>
+                    ) : last ? (
+                      <Dots
+                        parts={[
+                          { keep: shortStamp(last.finishedAt ?? last.startedAt) },
+                          `Read ${last.sessions ?? 0} sessions`,
+                          failed ? null : last.landed ? `Changed ${last.changed ?? 0} questions` : "Changed nothing",
+                          last.model ? { keep: last.model } : null,
+                        ]}
+                      />
+                    ) : (
+                      <span>No dream has run here yet</span>
+                    )}
+                  </Muted>
+                  {failed && last?.reason ? (
+                    <Muted className="text-warning-foreground">
+                      <span translate="no">{last.reason.split("\n")[0]}</span>
+                    </Muted>
+                  ) : null}
                 </div>
               </MemoryRow>
               {expanded && last ? (
-                <div className="px-4 pb-4 ps-9">
+                <div className="px-4 pb-4">
                   {failed ? (
                     <Attempts attempts={last.attempts} />
                   ) : (
@@ -189,33 +182,35 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
                 ) : undefined
               }
             >
-              <div className="flex items-start gap-2.5">
-                <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", DOT[segnoDream.lastStatus === "failed" ? "failed" : segnoDream.lastRunAt ? "ok" : "never"])} aria-hidden />
-                <div className="min-w-0 flex-1">
-                  <span className="font-semibold" translate="no">
-                    {segno.title}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>
+                    <span className="font-semibold" translate="no">
+                      {segno.title}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {" · "}
+                      <span>Its own nightly dream</span>
+                    </span>
                   </span>
-                  <span className="text-muted-foreground">
-                    {" · "}
-                    <span>Its own nightly dream</span>
-                  </span>
-                  <Muted>
-                    {segnoDream.lastRunAt ? (
-                      <Dots parts={[{ keep: shortStamp(segnoDream.lastRunAt) }, segnoDream.lastStatus === "failed" ? "Failed" : segnoDream.lastStatus ? { keep: segnoDream.lastStatus } : null]} />
-                    ) : (
-                      <span>No dream has run yet</span>
-                    )}
-                  </Muted>
-                  {segnoDream.lastStatus === "failed" && segnoDream.reason ? (
-                    <Muted className="text-warning-foreground">
-                      <span translate="no">{segnoDream.reason}</span>
-                    </Muted>
-                  ) : null}
+                  {segnoDream.lastStatus === "failed" ? <RubatoStatusTag tone="warning">Failed</RubatoStatusTag> : null}
                 </div>
+                <Muted>
+                  {segnoDream.lastRunAt ? (
+                    <Dots parts={[{ keep: shortStamp(segnoDream.lastRunAt) }, segnoDream.lastStatus === "failed" ? null : segnoDream.lastStatus ? { keep: segnoDream.lastStatus } : null]} />
+                  ) : (
+                    <span>No dream has run yet</span>
+                  )}
+                </Muted>
+                {segnoDream.lastStatus === "failed" && segnoDream.reason ? (
+                  <Muted className="text-warning-foreground">
+                    <span translate="no">{segnoDream.reason}</span>
+                  </Muted>
+                ) : null}
               </div>
             </MemoryRow>
             {open === "__companion" ? (
-              <div className="px-4 pb-4 ps-9">
+              <div className="px-4 pb-4">
                 <Attempts attempts={segnoDream.attempts} />
               </div>
             ) : null}

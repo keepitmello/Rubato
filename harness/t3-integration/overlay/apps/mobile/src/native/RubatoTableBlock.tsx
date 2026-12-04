@@ -1,6 +1,7 @@
-import { useGT } from "gt-react-native";
+import { useLocale } from "gt-react-native";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, useColorScheme, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useResolveClassNames } from "uniwind";
 
 import {
   computeMobileTableLayout,
@@ -10,6 +11,7 @@ import {
   type TableAlignment,
   type TableCell,
 } from "../lib/rubatoMarkdownSegments";
+import { useUniwindTheme } from "../lib/useUniwindTheme";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
 const MONO_FONT = Platform.select({
@@ -18,25 +20,31 @@ const MONO_FONT = Platform.select({
   default: "monospace",
 });
 
-function toneColors(tone: RubatoTone, dark: boolean): { fg: string; bg: string } {
-  if (dark) {
-    switch (tone) {
-      case "good":
-        return { fg: "#34d399", bg: "rgba(52, 211, 153, 0.14)" };
-      case "warn":
-        return { fg: "#fbbf24", bg: "rgba(245, 158, 11, 0.14)" };
-      case "bad":
-        return { fg: "#f87171", bg: "rgba(248, 113, 113, 0.14)" };
-    }
-  }
-  switch (tone) {
-    case "good":
-      return { fg: "#15803d", bg: "rgba(21, 128, 61, 0.10)" };
-    case "warn":
-      return { fg: "#b45309", bg: "rgba(180, 83, 9, 0.10)" };
-    case "bad":
-      return { fg: "#dc2626", bg: "rgba(220, 38, 38, 0.10)" };
-  }
+type TonePalette = Readonly<Record<RubatoTone, { readonly fg: string; readonly bg: string }>>;
+
+const colorOf = (style: ReturnType<typeof useResolveClassNames>, key: "color" | "backgroundColor") =>
+  (StyleSheet.flatten(style) as Record<string, unknown> | undefined)?.[key];
+
+/**
+ * Status tones from the active theme: warn and bad are the theme's warning and danger, good is T3
+ * mobile's own success green (the adaptive emerald its thread feed uses), since the themes carry no
+ * success colour of their own.
+ */
+function useTonePalette(): TonePalette {
+  const theme = useUniwindTheme();
+  const goodFg = colorOf(useResolveClassNames("text-adaptive-emerald-700-300"), "color");
+  const goodBg = colorOf(useResolveClassNames("bg-adaptive-emerald-500-a12-a16"), "backgroundColor");
+  return useMemo(
+    () => ({
+      good: {
+        fg: typeof goodFg === "string" ? goodFg : theme["--color-foreground"],
+        bg: typeof goodBg === "string" ? goodBg : theme["--color-subtle"],
+      },
+      warn: { fg: theme["--color-warning-foreground"], bg: theme["--color-warning"] },
+      bad: { fg: theme["--color-danger-foreground"], bg: theme["--color-danger"] },
+    }),
+    [goodFg, goodBg, theme],
+  );
 }
 
 function textAlignFrom(align: TableAlignment | undefined): "left" | "center" | "right" {
@@ -63,14 +71,14 @@ function keyedRuns(runs: ReadonlyArray<TableCell["runs"][number]>) {
 function TableCellText(props: {
   readonly cell: TableCell;
   readonly textStyle: NativeMarkdownTextStyle;
-  readonly dark: boolean;
+  readonly tones: TonePalette;
   readonly fontSize: number;
   readonly lineHeight: number;
   readonly isHeader?: boolean;
   readonly align?: TableAlignment;
   readonly onLinkPress?: (href: string) => void;
 }) {
-  const { cell, textStyle, dark, fontSize, lineHeight, isHeader, align, onLinkPress } = props;
+  const { cell, textStyle, tones, fontSize, lineHeight, isHeader, align, onLinkPress } = props;
   const baseColor = isHeader ? textStyle.strongColor : textStyle.color;
   const baseFont = isHeader ? textStyle.boldFontFamily : textStyle.fontFamily;
 
@@ -89,7 +97,7 @@ function TableCellText(props: {
         ? " "
         : keyedRuns(cell.runs).map(({ key, run }) => {
             const color = run.tone
-              ? toneColors(run.tone, dark).fg
+              ? tones[run.tone].fg
               : run.href
                 ? textStyle.linkColor
                 : run.code
@@ -126,8 +134,9 @@ export function RubatoTableBlock(props: {
   readonly onLinkPress?: (href: string) => void;
 }) {
   const { segment, textStyle, onLinkPress } = props;
-  const gt = useGT();
-  const dark = useColorScheme() === "dark";
+  const ko = useLocale().startsWith("ko");
+  const tones = useTonePalette();
+  const theme = useUniwindTheme();
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [rowHeights, setRowHeights] = useState<Record<number, { left: number; right: number }>>({});
@@ -164,14 +173,18 @@ export function RubatoTableBlock(props: {
     return max > 0 ? max : undefined;
   };
 
-  const toggleButtonBg = dark ? "rgba(59, 130, 246, 0.14)" : "rgba(37, 99, 235, 0.10)";
-  const toggleButtonBorder = dark ? "rgba(59, 130, 246, 0.28)" : "rgba(37, 99, 235, 0.22)";
-  const toggleButtonText = dark ? "#93c5fd" : "#1d4ed8";
-  const toggleLabel = viewMode === "table" ? gt("카드로 보기") : gt("표로 보기");
+  const toggleButtonBg = theme["--color-secondary"];
+  const toggleButtonBorder = theme["--color-secondary-border"];
+  const toggleButtonText = theme["--color-primary-text"];
+  const toggleLabel = viewMode === "table" ? (ko ? "카드로 보기" : "Show as cards") : ko ? "표로 보기" : "Show as table";
   const toolbarStatus =
     viewMode === "table"
-      ? gt("{count}열 표 · 좌우로 밀기", { count: segment.headers.length })
-      : gt("{count}개 항목 · 카드 보기", { count: segment.rows.length });
+      ? ko
+        ? `${segment.headers.length}열 표 · 좌우로 밀기`
+        : `${segment.headers.length} columns · swipe sideways`
+      : ko
+        ? `${segment.rows.length}개 항목 · 카드 보기`
+        : `${segment.rows.length} rows · cards`;
 
   return (
     <View
@@ -249,7 +262,7 @@ export function RubatoTableBlock(props: {
                 <TableCellText
                   cell={cell}
                   textStyle={textStyle}
-                  dark={dark}
+                  tones={tones}
                   fontSize={Math.max(11, fontSize - 0.5)}
                   lineHeight={lineHeight}
                   isHeader
@@ -286,7 +299,7 @@ export function RubatoTableBlock(props: {
                   <TableCellText
                     cell={cell}
                     textStyle={textStyle}
-                    dark={dark}
+                    tones={tones}
                     fontSize={fontSize}
                     lineHeight={lineHeight}
                     isHeader={colIdx === 0}
@@ -312,7 +325,7 @@ export function RubatoTableBlock(props: {
             style={{
               width: layout.firstColumnWidth,
               borderRightColor: textStyle.dividerColor,
-              borderRightWidth: 1,
+              borderRightWidth: StyleSheet.hairlineWidth,
               backgroundColor: textStyle.codeBlockBackgroundColor,
             }}
           >
@@ -330,7 +343,7 @@ export function RubatoTableBlock(props: {
               <TableCellText
                 cell={segment.headers[0]!}
                 textStyle={textStyle}
-                dark={dark}
+                tones={tones}
                 fontSize={Math.max(11, fontSize - 0.5)}
                 lineHeight={lineHeight}
                 isHeader
@@ -354,7 +367,7 @@ export function RubatoTableBlock(props: {
                 <TableCellText
                   cell={row[0]!}
                   textStyle={textStyle}
-                  dark={dark}
+                  tones={tones}
                   fontSize={fontSize}
                   lineHeight={lineHeight}
                   isHeader
@@ -400,7 +413,7 @@ export function RubatoTableBlock(props: {
                     <TableCellText
                       cell={cell}
                       textStyle={textStyle}
-                      dark={dark}
+                      tones={tones}
                       fontSize={Math.max(11, fontSize - 0.5)}
                       lineHeight={lineHeight}
                       isHeader
@@ -439,7 +452,7 @@ export function RubatoTableBlock(props: {
                       <TableCellText
                         cell={cell}
                         textStyle={textStyle}
-                        dark={dark}
+                        tones={tones}
                         fontSize={fontSize}
                         lineHeight={lineHeight}
                         align={segment.alignments[idx + 1]}
@@ -458,7 +471,7 @@ export function RubatoTableBlock(props: {
             const titleCell = row[0]!;
             const toneIdx = row.findIndex((c, idx) => idx > 0 && c.tone !== undefined);
             const toneCell = toneIdx > 0 ? row[toneIdx] : undefined;
-            const tonePalette = toneCell?.tone ? toneColors(toneCell.tone, dark) : null;
+            const tonePalette = toneCell?.tone ? tones[toneCell.tone] : null;
 
             return (
               <View
@@ -476,7 +489,7 @@ export function RubatoTableBlock(props: {
                     <TableCellText
                       cell={titleCell}
                       textStyle={textStyle}
-                      dark={dark}
+                      tones={tones}
                       fontSize={fontSize + 1}
                       lineHeight={lineHeight + 2}
                       isHeader
@@ -523,7 +536,7 @@ export function RubatoTableBlock(props: {
                         <TableCellText
                           cell={cell}
                           textStyle={textStyle}
-                          dark={dark}
+                          tones={tones}
                           fontSize={fontSize}
                           lineHeight={lineHeight}
                           onLinkPress={onLinkPress}
@@ -548,9 +561,9 @@ export function RubatoDetailsBlock(props: {
   readonly renderBody: (markdown: string) => ReactNode;
 }) {
   const { segment, textStyle, renderBody } = props;
-  const gt = useGT();
+  const ko = useLocale().startsWith("ko");
   const [open, setOpen] = useState(segment.defaultOpen);
-  const summaryLabel = segment.summary || gt("자세히");
+  const summaryLabel = segment.summary || (ko ? "자세히" : "Details");
 
   return (
     <View
@@ -613,7 +626,7 @@ const styles = StyleSheet.create({
   toggleButton: {
     paddingHorizontal: 9,
     paddingVertical: 3,
-    borderRadius: 7,
+    borderRadius: 6,
     borderWidth: StyleSheet.hairlineWidth,
   },
   tableBox: {
@@ -650,7 +663,7 @@ const styles = StyleSheet.create({
   toneBadge: {
     paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 6,
+    borderRadius: 5,
   },
   cardBody: {
     flexDirection: "row",

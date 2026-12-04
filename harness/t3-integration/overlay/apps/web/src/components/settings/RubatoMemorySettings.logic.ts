@@ -53,5 +53,3 @@ export function addedContent(diff: string): string {
     .join("\n");
   return text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
 }
-
-export type BadgeVariant = "success" | "warning" | "error" | "info" | "secondary" | "outline";

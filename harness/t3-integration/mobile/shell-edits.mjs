@@ -566,10 +566,10 @@ export const shellEdits = {
       '/** Rubato: a rubato-pi model draws its vendor (rubatoModelGlyph.ts); every other driver is T3\'s. */\n'
       + 'export function ProviderIcon(props: ProviderIconProps) {\n'
       + '  const glyph = resolveRubatoGlyph(props.provider, props.model);\n'
-      + '  const { themeAppearance } = useAppearancePreferences();\n'
+      + '  const { themeVariables } = useAppearancePreferences();\n'
       + '  if (glyph === null) return <T3ProviderIcon {...props} />;\n'
       + '  if (glyph.kind === "driver") return <T3ProviderIcon provider={glyph.driver} size={props.size} />;\n'
-      + '  const mono = themeAppearance === "dark" ? "#e5e5e5" : "#171717";\n'
+      + '  const mono = themeVariables["--color-foreground"];\n'
       + '  return <RubatoVendorMark color={mono} mark={glyph.mark} size={props.size ?? 16} />;\n'
       + '}\n\n'
       + 'function T3ProviderIcon(props: ProviderIconProps) {', 'replace'],

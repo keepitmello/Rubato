@@ -20,7 +20,7 @@ function CardButton(props: {
     props.kind === "primary"
       ? "rounded-full bg-primary px-4 py-2 active:opacity-80"
       : props.kind === "secondary"
-        ? "rounded-full border border-border px-4 py-2 active:opacity-70"
+        ? "rounded-full border-[0.5px] border-border px-4 py-2 active:opacity-70"
         : "px-2 py-2 active:opacity-60";
   const text =
     props.kind === "primary"
@@ -52,7 +52,7 @@ export function ProposalCard(props: {
   const open = proposal.status === "open";
   return (
     <View
-      className="mt-2.5 self-stretch rounded-[18px] border border-border bg-grouped-card px-3.5 py-3"
+      className="mt-2.5 self-stretch rounded-[18px] border-[0.5px] border-border bg-grouped-card px-3.5 py-3"
       style={{ opacity: proposal.status === "declined" || proposal.status === "stale" ? 0.7 : 1 }}
     >
       {proposal.label ? (

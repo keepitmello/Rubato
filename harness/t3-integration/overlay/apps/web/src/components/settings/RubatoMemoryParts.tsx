@@ -1,5 +1,5 @@
-// Small pieces the memory page's views share: a card with a header line, a row, the tag that says who
-// reads a line, relative times in the interface language, and what the person put away on this device.
+// Small pieces the memory page's views share: a grouped card with its section header, a row,
+// relative times in the interface language, and what the person put away on this device.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
@@ -11,6 +11,7 @@ import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import type { SegnoMemoryView } from "../../state/rubatoSegnoMemory";
+import { SettingsGroup } from "./SettingsGroup";
 
 export function MemoryCard({
   title,
@@ -25,15 +26,17 @@ export function MemoryCard({
   className?: string;
   id?: string;
 }) {
+  // The section header sits outside the card on the 16px axis, as SettingsSection draws it; the rows
+  // are a SettingsGroup so the settings polish gives them the card radius, hairline and inset dividers.
   return (
-    <section id={id} className={cn("overflow-hidden rounded-xl border border-border/70 bg-card", className)}>
+    <section id={id} className={cn("min-w-0", title !== undefined && "space-y-2.5")}>
       {title !== undefined ? (
-        <header className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
-          <h2 className="min-w-0 truncate text-sm font-semibold">{title}</h2>
-          {aside !== undefined ? <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">{aside}</div> : null}
-        </header>
+        <div data-settings-scroll-target="" className="flex min-h-7 items-center justify-between gap-x-4 gap-y-1 px-4">
+          <h2 className="min-w-0 truncate text-[13px] font-semibold text-foreground">{title}</h2>
+          {aside !== undefined ? <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">{aside}</div> : null}
+        </div>
       ) : null}
-      <div className="divide-y divide-border/60">{children}</div>
+      <SettingsGroup className={cn("overflow-hidden", className)}>{children}</SettingsGroup>
     </section>
   );
 }
@@ -59,7 +62,7 @@ export function MemoryRow({
     </>
   );
   const classes = cn(
-    "group/row flex items-start gap-3 px-4 py-2.5 text-sm",
+    "group/row flex items-start gap-3 px-4 py-2.5 text-[13px]",
     onClick && "cursor-pointer hover:bg-accent/40",
     selected && "bg-accent/60",
     className,
@@ -85,24 +88,6 @@ export function MemoryRow({
     <div {...rest} className={classes}>
       {body}
     </div>
-  );
-}
-
-export type TagTone = "all" | "companion" | "decision" | "reference" | "attention" | "quiet";
-const TAG_TONE: Record<TagTone, string> = {
-  all: "bg-teal-600/10 text-teal-700 dark:text-teal-300",
-  companion: "bg-violet-500/12 text-violet-700 dark:text-violet-300",
-  decision: "bg-blue-500/10 text-blue-700 dark:text-blue-300",
-  reference: "bg-muted text-muted-foreground",
-  attention: "bg-amber-500/12 text-amber-700 dark:text-amber-300",
-  quiet: "bg-muted/60 text-muted-foreground",
-};
-
-export function Tag({ tone, children, className }: { tone: TagTone; children: ReactNode; className?: string }) {
-  return (
-    <span className={cn("inline-flex shrink-0 items-center rounded-full px-2 py-px text-[11px] leading-5 whitespace-nowrap", TAG_TONE[tone], className)}>
-      {children}
-    </span>
   );
 }
 
@@ -166,9 +151,9 @@ export function useDismissed(): { readonly dismissed: ReadonlySet<string>; reado
 
 export function ViewHeading({ title, sub }: { title: ReactNode; sub: ReactNode }) {
   return (
-    <div className="space-y-1 px-1">
-      <h2 className="text-xl font-semibold">{title}</h2>
-      <p className="text-sm text-muted-foreground">{sub}</p>
+    <div className="space-y-0.5 px-1">
+      <h2 className="text-[15px] font-semibold text-foreground">{title}</h2>
+      <p className="text-xs text-muted-foreground">{sub}</p>
     </div>
   );
 }

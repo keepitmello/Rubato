@@ -94,7 +94,7 @@ function SectionSizesPreview() {
     <div
       aria-hidden="true"
       data-rubato-section-preview=""
-      className="pointer-events-none overflow-hidden rounded-lg border border-border/70 select-none"
+      className="pointer-events-none overflow-hidden rounded-xl shadow-[0_0_0_0.5px_var(--rb-hairline-strong)] select-none"
     >
       <div className="flex h-[460px] bg-background" style={{ zoom: 0.7 }}>
         <div
@@ -142,6 +142,7 @@ function SectionSizesPreview() {
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 overflow-hidden px-6 pt-5">
             <div className="flex flex-col gap-3" style={zoomOf("messages")}>
+              {/* The bubble keeps the chat's own 16px user-message rounding (TimelineUserMessageRow). */}
               <div className="ml-auto max-w-[75%] rounded-2xl bg-secondary px-3.5 py-2 text-sm text-foreground">
                 Can Recent be a little larger?
               </div>
@@ -151,7 +152,8 @@ function SectionSizesPreview() {
             </div>
           </div>
           <div className="px-6 pb-5">
-            <div className="mb-4 flex h-16 items-start rounded-2xl border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
+            {/* Rubato's composer shell: 24px rounding, 0.5px outline (rubatoPolish.css). */}
+            <div className="mb-4 flex h-16 items-start rounded-3xl bg-card px-4 py-3 text-sm text-muted-foreground shadow-[0_0_0_0.5px_var(--rb-hairline-strong)]">
               Ask anything…
             </div>
             <div className="flex h-8 items-center gap-0.5" style={zoomOf("homeTabs")}>
@@ -198,7 +200,7 @@ export function RubatoSectionSizesSection() {
         ) : null
       }
     >
-      <div className="space-y-3 px-4 py-4 sm:px-5">
+      <div className="space-y-3 px-4 py-3">
         <p className="text-xs text-muted-foreground">
           Each part grows on top of the interface font size. Hover a part and press{" "}
           {isMacPlatform(navigator.platform) ? "Ctrl + / Ctrl − / Ctrl 0" : "Ctrl+Alt + / − / 0"} to

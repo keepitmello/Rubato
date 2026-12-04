@@ -28,6 +28,7 @@
 export const polishOverlays = [
   'apps/web/src/rubatoPolish.css',
   'apps/web/src/components/chat/rubatoDetailsCaret.ts',
+  'apps/web/src/components/settings/RubatoSettingsPatterns.tsx',
   'apps/web/src/components/sidebar/rubatoDefaultBranch.ts',
   'apps/web/src/components/sidebar/rubatoDefaultBranch.test.ts',
 ];
