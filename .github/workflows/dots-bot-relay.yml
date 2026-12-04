@@ -1,0 +1,230 @@
+name: Dots Bot Relay (rubato-review[bot])
+
+on:
+  push:
+    branches:
+      - 'dots-staging/**'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Relay action (issue)'
+        required: true
+        default: 'issue'
+        type: choice
+        options:
+          - issue
+      title:
+        description: 'Issue title'
+        required: true
+        type: string
+      body:
+        description: 'Issue body (Markdown)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  relay:
+    if: >-
+      github.repository == 'keepitmello/Rubato' &&
+      (github.actor == 'keepitmello' || github.actor == 'rubato-review[bot]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mint rubato-review[bot] installation token
+        id: app_token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.RUBATO_REVIEW_APP_ID }}
+          private-key: ${{ secrets.RUBATO_REVIEW_APP_PRIVATE_KEY }}
+          owner: keepitmello
+          repositories: Rubato
+
+      - name: Checkout staging branch (push event)
+        if: github.event_name == 'push'
+        uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app_token.outputs.token }}
+          fetch-depth: 0
+
+      - name: Relay PR or Issue as rubato-review[bot]
+        env:
+          BOT_TOKEN: ${{ steps.app_token.outputs.token }}
+          APP_SLUG: ${{ steps.app_token.outputs.app-slug }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_ACTION: ${{ inputs.action }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_BODY: ${{ inputs.body }}
+        run: |
+          node <<'EOF'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+
+          const OWNER = 'keepitmello';
+          const REPO = 'Rubato';
+          const BASE = 'rubato/base';
+          const TOKEN = process.env.BOT_TOKEN;
+          if (!TOKEN) throw new Error('Missing BOT_TOKEN');
+
+          async function gh(method, apiPath, body) {
+            const res = await fetch(`https://api.github.com${apiPath}`, {
+              method,
+              headers: {
+                Authorization: `Bearer ${TOKEN}`,
+                Accept: 'application/vnd.github+json',
+                'X-GitHub-Api-Version': '2022-11-28',
+                'User-Agent': 'rubato-review-relay',
+                ...(body ? { 'Content-Type': 'application/json' } : {}),
+              },
+              ...(body ? { body: JSON.stringify(body) } : {}),
+            });
+            const text = await res.text();
+            const data = text ? JSON.parse(text) : null;
+            if (!res.ok) throw new Error(`GitHub ${method} ${apiPath} -> ${res.status}: ${text}`);
+            return data;
+          }
+
+          function git(args, opts = {}) {
+            return execFileSync('git', args, { encoding: 'utf8', ...opts }).trim();
+          }
+
+          async function getBotIdentity() {
+            const candidates = [process.env.APP_SLUG, 'rubato-review', 'rubato-review-bot'].filter(Boolean);
+            for (const slug of candidates) {
+              try {
+                const user = await gh('GET', `/users/${encodeURIComponent(slug + '[bot]')}`);
+                return {
+                  login: user.login,
+                  name: user.login,
+                  email: `${user.id}+${user.login}@users.noreply.github.com`,
+                };
+              } catch {}
+            }
+            return {
+              login: 'rubato-review[bot]',
+              name: 'rubato-review[bot]',
+              email: 'rubato-review[bot]@users.noreply.github.com',
+            };
+          }
+
+          async function deleteStagingRef(refName) {
+            if (!refName.startsWith('dots-staging/')) return;
+            const encoded = refName.split('/').map(encodeURIComponent).join('/');
+            try {
+              await gh('DELETE', `/repos/${OWNER}/${REPO}/git/refs/heads/${encoded}`);
+              console.log(`Deleted staging branch ${refName}`);
+            } catch (err) {
+              console.warn(`Could not delete staging branch ${refName}:`, err.message);
+            }
+          }
+
+          async function main() {
+            if (process.env.EVENT_NAME === 'workflow_dispatch') {
+              if (process.env.INPUT_ACTION === 'issue') {
+                const issue = await gh('POST', `/repos/${OWNER}/${REPO}/issues`, {
+                  title: process.env.INPUT_TITLE,
+                  body: process.env.INPUT_BODY,
+                  labels: ['dots-review'],
+                });
+                console.log(`Created issue #${issue.number}: ${issue.html_url}`);
+                return;
+              }
+              throw new Error(`Unsupported dispatch action: ${process.env.INPUT_ACTION}`);
+            }
+
+            const refName = process.env.REF_NAME || '';
+            if (!refName.startsWith('dots-staging/') || !/^[a-zA-Z0-9._/-]+$/.test(refName)) {
+              throw new Error(`Invalid staging branch name: ${refName}`);
+            }
+            const suffix = refName.slice('dots-staging/'.length);
+
+            try {
+              const subject = git(['log', '-1', '--pretty=%s']);
+              const commitBody = git(['log', '-1', '--pretty=%b']);
+
+              // Case 1: Issue relay via dots-staging/issue-<slug>
+              if (suffix.startsWith('issue-')) {
+                let title = subject;
+                let body = commitBody;
+                let labels = ['dots-review'];
+                if (fs.existsSync('.dots-issue.json')) {
+                  const meta = JSON.parse(fs.readFileSync('.dots-issue.json', 'utf8'));
+                  if (meta.title) title = String(meta.title);
+                  if (meta.body) body = String(meta.body);
+                  if (Array.isArray(meta.labels)) labels = [...new Set(['dots-review', ...meta.labels.map(String)])];
+                }
+                const issue = await gh('POST', `/repos/${OWNER}/${REPO}/issues`, { title, body, labels });
+                console.log(`Created issue #${issue.number}: ${issue.html_url}`);
+                return;
+              }
+
+              // Case 2: Draft PR relay via dots-staging/<slug> -> dots/fix-<slug>
+              const targetBranch = suffix.startsWith('fix-') ? `dots/${suffix}` : `dots/fix-${suffix}`;
+              let prTitle = subject;
+              let prBody = commitBody;
+              if (fs.existsSync('.dots-pr.json')) {
+                const meta = JSON.parse(fs.readFileSync('.dots-pr.json', 'utf8'));
+                if (meta.title) prTitle = String(meta.title);
+                if (meta.body) prBody = String(meta.body);
+              }
+
+              git(['fetch', 'origin', BASE]);
+              const stagingSha = git(['rev-parse', 'HEAD']);
+              const mergeBase = git(['merge-base', `origin/${BASE}`, stagingSha]);
+              const changedFiles = git(['diff', '--name-only', mergeBase, stagingSha])
+                .split('\n')
+                .map((s) => s.trim())
+                .filter((f) => f && f !== '.dots-pr.json' && f !== '.dots-issue.json');
+
+              if (changedFiles.length === 0) {
+                throw new Error('Staging branch has no product file changes to relay.');
+              }
+
+              const bot = await getBotIdentity();
+              git(['config', 'user.name', bot.name]);
+              git(['config', 'user.email', bot.email]);
+
+              // Build a clean bot-authored commit directly on mergeBase (or existing target branch's base).
+              const patch = execFileSync('git', ['diff', '--binary', mergeBase, stagingSha, '--', ...changedFiles]);
+              git(['checkout', '-B', targetBranch, mergeBase]);
+              execFileSync('git', ['apply', '--index', '--whitespace=nowarn'], { input: patch });
+              const commitMsg = prBody ? `${prTitle}\n\n${prBody}` : prTitle;
+              git(['commit', '-m', commitMsg]);
+              git(['push', '--force', 'origin', `HEAD:refs/heads/${targetBranch}`]);
+
+              const existing = await gh(
+                'GET',
+                `/repos/${OWNER}/${REPO}/pulls?state=open&head=${encodeURIComponent(`${OWNER}:${targetBranch}`)}&base=${encodeURIComponent(BASE)}`,
+              );
+              if (Array.isArray(existing) && existing.length > 0) {
+                const pr = existing[0];
+                await gh('PATCH', `/repos/${OWNER}/${REPO}/pulls/${pr.number}`, {
+                  title: prTitle,
+                  body: prBody || pr.body,
+                });
+                console.log(`Updated Draft PR #${pr.number}: ${pr.html_url}`);
+              } else {
+                const pr = await gh('POST', `/repos/${OWNER}/${REPO}/pulls`, {
+                  title: prTitle,
+                  head: targetBranch,
+                  base: BASE,
+                  body: prBody,
+                  draft: true,
+                });
+                await gh('POST', `/repos/${OWNER}/${REPO}/issues/${pr.number}/labels`, {
+                  labels: ['dots-review'],
+                });
+                console.log(`Created Draft PR #${pr.number}: ${pr.html_url}`);
+              }
+            } finally {
+              await deleteStagingRef(refName);
+            }
+          }
+
+          main().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
