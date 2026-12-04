@@ -58,14 +58,32 @@ export function vendorForModel(model: Pick<ModelEsque, "slug" | "subProvider">):
   return provider && VENDOR_ICONS[provider] ? provider : undefined;
 }
 
+/** Resolves the model maker's glyph from the model slug itself, regardless of harness/gateway. */
+export function modelFamilyIcon(slug: string): Icon | null {
+  const normalized = slug.trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized.includes("deepseek")) return DeepSeekIcon;
+  if (normalized.includes("gemini")) return GeminiIcon;
+  if (normalized.includes("claude")) return ClaudeAI;
+  if (normalized.includes("grok")) return GrokIcon;
+  if (/(?:^|[/\-_])glm(?:$|[\-._0-9])/.test(normalized)) return ZhipuIcon;
+  if (
+    /(?:^|[/\-_])(?:gpt|chatgpt|o1|o3|o4)(?:$|[\-._0-9])/.test(normalized) ||
+    normalized.includes("codex")
+  ) {
+    return OpenAI;
+  }
+  return null;
+}
+
 /** The model's vendor glyph; a Rubato model of no known vendor gets the Rubato mark. */
 export function iconForProviderModel(
   driverKind: ProviderDriverKind,
   model: Pick<ModelEsque, "slug" | "subProvider">,
 ): Icon | null {
-  // 게이트웨이(b.ai·OpenGateway)는 길일 뿐이라 DeepSeek 모델에는 DeepSeek 로고를 쓴다.
-  if (model.slug.toLowerCase().includes("deepseek")) return DeepSeekIcon;
-  if (model.slug.toLowerCase().includes("gemini")) return GeminiIcon;
+  // 하네스·게이트웨이는 길일 뿐이라 모델 자체의 회사 로고를 우선 쓴다.
+  const familyIcon = modelFamilyIcon(model.slug);
+  if (familyIcon) return familyIcon;
   const vendor = vendorForModel(model);
   return (vendor ? VENDOR_ICONS[vendor] : undefined) ?? (driverKind === "rubato-pi" ? RubatoIcon : null);
 }
