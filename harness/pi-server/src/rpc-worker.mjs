@@ -31,7 +31,7 @@ export class RpcWorker extends EventEmitter {
     const { cliPath, env, args } = this.options;
     this.child = spawn(process.execPath, ['--import', guard, cliPath, '--mode', 'rpc', ...args,
       '--session', this.metadata.file, '--session-dir', path.dirname(this.metadata.file)], {
-      cwd: this.metadata.cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
+      cwd: this.metadata.cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe', 'ipc'], windowsHide: true,
     });
     let buffer = '';
     const decoder = new StringDecoder('utf8');

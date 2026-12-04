@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parsePiJsonOutput, resolvePiCliPath } from "../research/ego-browser-run.mjs";
+import { resolveRubatoProviderOverlayPath } from "../research/worker-models.mjs";
 import { readGuideSettings } from "./guide-config.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -112,10 +113,15 @@ export function runRubatoGuide(question, {
 		if (!workerEnv.PI_CODING_AGENT_DIR) {
 			workerEnv.PI_CODING_AGENT_DIR = join(home, ".rubato-pi", "agent");
 		}
+		if (process.versions?.electron) {
+			workerEnv.ELECTRON_RUN_AS_NODE = "1";
+		}
 
+		const providerOverlay = resolveRubatoProviderOverlayPath();
 		const args = [
 			piCli,
 			"--no-extensions",
+			...(providerOverlay ? ["-e", providerOverlay] : []),
 			"--no-skills",
 			"--no-prompt-templates",
 			"--no-session",
@@ -130,6 +136,7 @@ export function runRubatoGuide(question, {
 		const child = spawn(process.execPath, args, {
 			env: workerEnv,
 			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
 		});
 
 		let stdout = "";

@@ -37,25 +37,50 @@ function need(value, pattern, name) {
   return value;
 }
 
+export function buildAuthChildEnv(env, { runAsNode = false, platform = process.platform } = {}) {
+  const home = env.HOME ?? env.USERPROFILE ?? homedir();
+  const next = { ...env };
+  if (platform === 'win32') {
+    const pathKey = Object.keys(next).find((k) => k.toLowerCase() === 'path') ?? 'Path';
+    const currentPath = next[pathKey] ?? '';
+    const extra = [path.join(home, '.bun', 'bin'), path.join(home, '.local', 'bin')].filter(Boolean);
+    next[pathKey] = [...extra, ...(currentPath ? [currentPath] : [])].join(path.delimiter);
+  } else {
+    next.PATH = [
+      path.join(home, '.bun', 'bin'),
+      path.join(home, '.local', 'share', 'vite-plus', 'bin'),
+      path.join(home, '.local', 'bin'),
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      env.PATH ?? '/usr/bin:/bin',
+    ].join(path.delimiter);
+  }
+  if (runAsNode) next.ELECTRON_RUN_AS_NODE = '1';
+  return next;
+}
+
 /**
  * @param {{ env?: NodeJS.ProcessEnv, auth?: readonly string[], effort?: ReturnType<typeof createEffortSettings> }} [options]
  *   `auth` is the argv prefix that runs `rubato auth`; default: this checkout's script.
  */
 export function createAuthService(options = {}) {
   const env = options.env ?? process.env;
-  const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  const auth = options.auth ?? ['/bin/sh', path.join(repoRoot, 'harness', 'scripts', 'rubato-auth.sh')];
+  const usesDefaultAuth = !options.auth;
+  const auth = options.auth ?? [process.execPath, path.join(repoRoot, 'harness', 'scripts', 'rubato-auth.mjs')];
   const effort = options.effort ?? createEffortSettings({ env });
-  // The app is often launched from the Dock with a PATH of /usr/bin:/bin.
-  const childEnv = { ...env, PATH: [
-    path.join(home, '.bun', 'bin'), path.join(home, '.local', 'share', 'vite-plus', 'bin'), path.join(home, '.local', 'bin'),
-    '/opt/homebrew/bin', '/usr/local/bin', env.PATH ?? '/usr/bin:/bin',
-  ].join(path.delimiter) };
+  // The app is often launched from the Dock/Start menu with a minimal PATH.
+  // Running rubato-auth.mjs directly on process.execPath avoids /bin/sh (missing on Windows)
+  // and works inside packaged Electron apps via ELECTRON_RUN_AS_NODE=1.
+  const childEnv = buildAuthChildEnv(env, { runAsNode: usesDefaultAuth && Boolean(process.versions.electron) });
   const jobs = new Map();
 
   function runJson(args, timeoutMs = 60_000) {
     return new Promise((resolve, reject) => {
-      const child = spawn(auth[0], [...auth.slice(1), ...args, '--json'], { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(auth[0], [...auth.slice(1), ...args, '--json'], {
+        env: childEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
       let stdout = '';
       let stderr = '';
       const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
@@ -123,7 +148,11 @@ export function createAuthService(options = {}) {
   function startLogin(provider, method) {
     // One login at a time: a second one would race the first for the same callback port.
     for (const job of jobs.values()) if (job.status === 'running') cancelJob(job);
-    const child = spawn(auth[0], [...auth.slice(1), 'login', provider, method, '--json'], { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(auth[0], [...auth.slice(1), 'login', provider, method, '--json'], {
+      env: childEnv,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
     const job = {
       id: randomUUID(), provider, method, status: 'running',
       authUrl: null, deviceCode: null, info: [], prompt: null, message: null,

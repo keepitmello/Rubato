@@ -19,7 +19,7 @@ import {
 } from "./computer-use-config.mjs";
 import { normalizeThinkingLevel, parsePiJsonOutput, resolvePiCliPath } from "./ego-browser-run.mjs";
 import { saveWorkerResult, watchWorkerStop, workerFiles, workerProgress, workerProcessCleanup } from "./worker-control.mjs";
-import { isAgyModel, runAgyWorker, runWorkerWithFailover } from "./worker-models.mjs";
+import { isAgyModel, resolveRubatoProviderOverlayPath, runAgyWorker, runWorkerWithFailover } from "./worker-models.mjs";
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 
@@ -123,9 +123,11 @@ function runPiCuaAttempt({
 	progress,
 }) {
 	return new Promise((resolveAttempt) => {
+		const providerOverlay = resolveRubatoProviderOverlayPath();
 		const args = [
 			piCli,
 			"--no-extensions",
+			...(providerOverlay ? ["-e", providerOverlay] : []),
 			"--no-skills",
 			"--no-prompt-templates",
 			...(sessionFile ? ["--session", sessionFile] : ["--no-session"]),

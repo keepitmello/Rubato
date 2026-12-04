@@ -693,3 +693,18 @@ test("a loop-guard notice is appended after the latest tool result and never rew
     assert.deepEqual(next.slice(0, previous.length), previous, `request ${index} keeps request ${index - 1} as its prefix`);
   }
 });
+
+test("apply_patch preserves CRLF line endings and UTF-8 BOM on Windows-style files", async (t) => {
+  const { replaceChunks } = await import("./patch-format.mjs");
+  const crlfInput = "\uFEFFA\r\nSECOND: change-me\r\nTHIRD\r\n";
+  const patched = replaceChunks(crlfInput, "win.bat", [
+    { changeContexts: [], oldLines: ["A", "SECOND: change-me", "THIRD"], newLines: ["A", "SECOND: changed", "THIRD"], isEndOfFile: false },
+  ]);
+  assert.equal(patched.content, "\uFEFFA\r\nSECOND: changed\r\nTHIRD\r\n");
+
+  const lfInput = "A\nSECOND: change-me\nTHIRD\n";
+  const patchedLf = replaceChunks(lfInput, "unix.txt", [
+    { changeContexts: [], oldLines: ["A", "SECOND: change-me", "THIRD"], newLines: ["A", "SECOND: changed", "THIRD"], isEndOfFile: false },
+  ]);
+  assert.equal(patchedLf.content, "A\nSECOND: changed\nTHIRD\n");
+});

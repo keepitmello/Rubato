@@ -519,6 +519,13 @@ const edits = {
       '    displayName: APP_BASE_NAME,',
       'replace',
     ],
+    // Windows 작업 표시줄 그룹핑과 알림 ID 를 T3 Code 와 분리하고
+    // electron-builder.rubato.mjs 의 RUBATO_APP_ID / installer.nsh 와 맞춘다.
+    [
+      '      isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code",',
+      '      isDevelopment ? "app.rubato.t3.dev" : "app.rubato.t3",',
+      'replace',
+    ],
     // 서버 프로세스의 cwd 다. 서버는 이 값을 워크스페이스 루트로 삼아서 그 밖의
     // 경로는 리뷰 diff 를 거부한다 (ReviewService.assertWorkspaceBoundCwd).
     // upstream 은 packaged 일 때만 홈을 쓰는데, 우리는 소스 트리에서 실행하므로
@@ -527,6 +534,30 @@ const edits = {
     [
       '    backendCwd: input.isPackaged ? homeDirectory : appRoot,',
       '    backendCwd: homeDirectory,',
+      'replace',
+    ],
+  ],
+  // Electron 단일 인스턴스 잠금은 userData 디렉토리에 걸린다.
+  // T3 Code 와 같은 t3code-v2 / t3code-dev 를 쓰면 둘을 동시에 켤 수 없으므로
+  // Rubato 전용 userData 디렉토리(rubato-desktop)로 분리한다.
+  // Windows 에서는 기존 v0.1.x 가 t3code-v2 에 남긴 safeStorage Local State 만
+  // 최초 1회 복사해 호환성을 지킨다.
+  'apps/desktop/src/app/DesktopUserData.ts': [
+    [
+      '    const names = input.isDevelopment\n      ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }\n      : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };',
+      '    const names = input.isDevelopment\n      ? { current: "rubato-desktop-dev", legacy: "Rubato (Dev)" }\n      : { current: "rubato-desktop", legacy: "Rubato (Alpha)" };',
+      'replace',
+    ],
+    [
+      '    const legacyState = path.join(legacyPath, "Local State");\n    const sourceState = (yield* inspect(legacyState))\n      ? legacyState\n      : path.join(input.appDataDirectory, "t3code", "Local State");',
+      '    const legacyState = path.join(legacyPath, "Local State");\n    const previousRubatoState = path.join(input.appDataDirectory, "t3code-v2", "Local State");\n    const sourceState = (yield* inspect(legacyState))\n      ? legacyState\n      : (yield* inspect(previousRubatoState))\n        ? previousRubatoState\n        : path.join(input.appDataDirectory, "t3code", "Local State");',
+      'replace',
+    ],
+  ],
+  'apps/desktop/src/app/DesktopEarlyElectronStartup.ts': [
+    [
+      '  isDevelopment ? "com.t3tools.T3Code.Development.desktop" : "com.t3tools.T3Code.desktop";',
+      '  isDevelopment ? "app.rubato.t3.Development.desktop" : "app.rubato.t3.desktop";',
       'replace',
     ],
   ],

@@ -19,9 +19,12 @@ function hasExecutable(name, { platform = process.platform, env = process.env } 
   if (platform !== 'win32') {
     const localBin = path.join(home, '.local', 'bin', name);
     if (existsSync(localBin)) return true;
+  } else {
+    const localBinExe = path.join(home, '.local', 'bin', `${name}.exe`);
+    if (existsSync(localBinExe)) return true;
   }
   const checker = platform === 'win32' ? 'where' : 'which';
-  const result = spawnSync(checker, [name], { stdio: 'ignore', timeout: 3_000, env });
+  const result = spawnSync(checker, [name], { stdio: 'ignore', timeout: 3_000, env, windowsHide: true });
   return result.status === 0;
 }
 

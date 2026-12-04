@@ -257,3 +257,24 @@ test("prepareResearch carries continue_id worker session context and parseAsideS
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("detectConnectedProviders recognizes Claude setup-token file and zero-turn failover covers invalid_grant and missing API key", async () => {
+	const { detectConnectedProviders, resolveRubatoProviderOverlayPath } = await import("./src/research/worker-models.mjs");
+	const root = mkdtempSync(join(tmpdir(), "rubato-worker-setup-token-"));
+	try {
+		const tokenDir = join(root, ".claude", "auth");
+		mkdirSync(tokenDir, { recursive: true });
+		writeFileSync(join(tokenDir, "setup-token-sub"), "sk-ant-oat01-test-token\n", "utf8");
+		const { connected } = detectConnectedProviders({
+			HOME: root,
+			PI_CODING_AGENT_DIR: join(root, ".rubato-pi", "agent"),
+		}, "win32");
+		assert.equal(connected.has("anthropic"), true);
+		assert.ok(resolveRubatoProviderOverlayPath()?.endsWith("provider-overlay.mjs"));
+		assert.equal(isZeroTurnFailoverError("OAuth token refresh failed: invalid_grant", 0), true);
+		assert.equal(isZeroTurnFailoverError("No API key found for anthropic", 0), true);
+		assert.equal(isZeroTurnFailoverError("invalid_grant", 1), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

@@ -429,6 +429,7 @@ export function RubatoOnboardingPage() {
               : "Claude, Codex, Gemini, xAI 등 보유한 구독을 연결하세요. 먼저 앱을 둘러보고 나중에 로그인해도 됩니다."
           }
           done={models.done}
+          error={models.authError}
           action={
             <Button size="sm" variant={models.done ? "outline" : "default"} onClick={() => void navigate({ to: "/settings/providers" })}>
               {models.done ? "계정 관리" : "로그인하기"}

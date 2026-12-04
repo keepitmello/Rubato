@@ -29,6 +29,7 @@ import { randomUUID } from 'node:crypto';
 import { TITLE_MODELS, languageName, titleLadder } from '../../../pi-runtime/features/session-title/session-title.mjs';
 import { createCompanionMemory, CompanionMemoryError } from './companion.mjs';
 import { createInsights } from './insights.mjs';
+import { resolveMsearchExec } from '../../../msearch/msearch.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
@@ -67,6 +68,36 @@ export class MemoryRequestError extends Error {
 }
 const bad = (message) => new MemoryRequestError(400, 'bad-request', message);
 
+function buildMemoryChildEnv(env, { home, platform = process.platform, runAsNode = false } = {}) {
+  const next = { ...env };
+  if (platform === 'win32') {
+    const pathKey = Object.keys(next).find((key) => key.toUpperCase() === 'PATH') ?? 'Path';
+    const current = String(next[pathKey] ?? '');
+    const extra = [
+      path.join(home, '.bun', 'bin'),
+      path.join(home, '.rubato', 'bin'),
+      path.join(home, '.local', 'bin'),
+    ];
+    const parts = current.split(path.delimiter).filter(Boolean);
+    const seen = new Set(parts.map((entry) => entry.toLowerCase()));
+    for (const dir of extra) {
+      if (!seen.has(dir.toLowerCase())) parts.push(dir);
+    }
+    next[pathKey] = parts.join(path.delimiter);
+  } else {
+    next.PATH = [
+      path.join(home, '.bun', 'bin'),
+      path.join(home, '.local', 'share', 'vite-plus', 'bin'),
+      path.join(home, '.local', 'bin'),
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      env.PATH ?? '/usr/bin:/bin',
+    ].join(path.delimiter);
+  }
+  if (runAsNode) next.ELECTRON_RUN_AS_NODE = '1';
+  return next;
+}
+
 /**
  * @param {{ env?: NodeJS.ProcessEnv, rubato?: readonly string[], msearch?: string }} [options]
  *   `rubato` is the argv prefix that runs the CLI; default: this checkout's launcher.
@@ -79,14 +110,12 @@ export function createMemoryService(options = {}) {
   const env = options.env ?? process.env;
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
   const memoryRoot = env.RUBATO_MEMORY_HOME?.trim() ? path.resolve(home, env.RUBATO_MEMORY_HOME) : path.join(home, '.rubato', 'memory');
-  const rubato = options.rubato ?? ['/bin/sh', path.join(repoRoot, 'harness', 'scripts', 'rubato-pi.sh')];
-  const msearchBin = options.msearch ?? path.join(repoRoot, 'harness', 'msearch', 'msearch');
+  const usesDefaultRubato = !options.rubato;
+  const rubato = options.rubato ?? [process.execPath, path.join(repoRoot, 'harness', 'scripts', 'rubato-memory-cli.mjs')];
+  const msearchBin = options.msearch ?? path.join(repoRoot, 'harness', 'msearch', 'msearch.mjs');
   // The app is often launched from the Dock with a PATH of /usr/bin:/bin, and
   // `rubato dream` execs bun from PATH. Put the usual install places first.
-  const childEnv = { ...env, PATH: [
-    path.join(home, '.bun', 'bin'), path.join(home, '.local', 'share', 'vite-plus', 'bin'), path.join(home, '.local', 'bin'),
-    '/opt/homebrew/bin', '/usr/local/bin', env.PATH ?? '/usr/bin:/bin',
-  ].join(path.delimiter) };
+  const childEnv = buildMemoryChildEnv(env, { home, runAsNode: usesDefaultRubato && Boolean(process.versions.electron) });
   const running = new Map();
   // One page load asks for the same slow read from several places at once, and each ask is its own
   // process. Reads that overlap share one run. A write starts a new generation, so nobody joins a
@@ -117,9 +146,16 @@ export function createMemoryService(options = {}) {
     return !existsSync(jsoncPath) && existsSync(jsonPath) ? jsonPath : jsoncPath;
   };
 
-  function run(argv, { cwd, timeoutMs = 120_000, maxBuffer = 16 * 1024 * 1024 } = {}) {
+  function run(argv, { cwd, env: overrideEnv, shell = false, timeoutMs = 120_000, maxBuffer = 16 * 1024 * 1024 } = {}) {
     return new Promise((resolve) => {
-      execFile(argv[0], argv.slice(1), { cwd, env: childEnv, timeout: timeoutMs, maxBuffer }, (error, stdout, stderr) => {
+      execFile(argv[0], argv.slice(1), {
+        cwd,
+        env: overrideEnv ?? childEnv,
+        timeout: timeoutMs,
+        maxBuffer,
+        windowsHide: true,
+        ...(shell ? { shell: true } : {}),
+      }, (error, stdout, stderr) => {
         resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout: String(stdout), stderr: String(stderr), error });
       });
     });
@@ -353,7 +389,7 @@ export function createMemoryService(options = {}) {
     try {
       // Detached into its own group: closing the app must not end a dream mid-edit.
       child = spawn(rubato[0], [...rubato.slice(1), 'dream', store, '--json'], {
-        cwd: home, env: childEnv, detached: true, stdio: ['ignore', out, err],
+        cwd: home, env: childEnv, detached: true, stdio: ['ignore', out, err], windowsHide: true,
       });
     } finally {
       closeSync(out);
@@ -553,7 +589,7 @@ export function createMemoryService(options = {}) {
     let child;
     try {
       // Detached: closing the app must not cut a change in half.
-      child = spawn(rubato[0], [...rubato.slice(1), 'memory', 'ask', id, '--json'], { cwd: home, env: childEnv, detached: true, stdio: ['ignore', out, err] });
+      child = spawn(rubato[0], [...rubato.slice(1), 'memory', 'ask', id, '--json'], { cwd: home, env: childEnv, detached: true, stdio: ['ignore', out, err], windowsHide: true });
     } finally {
       closeSync(out);
       closeSync(err);
@@ -679,7 +715,8 @@ export function createMemoryService(options = {}) {
   // Without it (not installed, index down) the page falls back to matching names, descriptions and text.
   async function search({ query }) {
     if (typeof query !== 'string' || query.trim() === '' || query.length > 200) throw bad('Type something to search for.');
-    const msearch = await run([msearchBin, '-a', '--json', '-k', String(SEARCH_MAX), query.trim()], { cwd: home, timeoutMs: 30_000 });
+    const execSpec = resolveMsearchExec(msearchBin, ['-a', '--json', '-k', String(SEARCH_MAX), query.trim()], { env: childEnv });
+    const msearch = await run([execSpec.command, ...execSpec.args], { cwd: home, env: execSpec.env, shell: execSpec.shell, timeoutMs: 30_000 });
     if (msearch.code === 0) {
       try {
         const results = JSON.parse(msearch.stdout).flatMap((hit) => {

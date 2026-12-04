@@ -108,7 +108,7 @@ export async function ensureProfileEngine({ descriptorPath, nodeBin = process.ex
           try {
             child = spawn(nodeBin, [serverCli, '--agent-dir', agentDir,
               ...(runtimeRoot ? ['--runtime-root', runtimeRoot] : [])], {
-              cwd: agentDir, detached: true, stdio: ['ignore', sink.fd, sink.fd],
+              cwd: agentDir, detached: true, stdio: ['ignore', sink.fd, sink.fd], windowsHide: true,
               env: { ...env, ELECTRON_RUN_AS_NODE: '1',
                 NODE_OPTIONS: `${env.NODE_OPTIONS ?? ''} --experimental-strip-types`.trim() },
             });

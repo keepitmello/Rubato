@@ -30,6 +30,7 @@ const MAX_FETCH_BYTES = 5 * 1024 * 1024;
 const MAX_TOOL_TEXT_CHARS = 24_000;
 const BLOCKED_ASIDE_MODELS = new Set(["openai/gpt-5.6-sol", "cursor/gpt-5.6-sol"]);
 const REPO_MSEARCH_SCRIPT = fileURLToPath(new URL("../msearch/memory-search.py", import.meta.url));
+const REPO_MSEARCH_MJS = fileURLToPath(new URL("../msearch/msearch.mjs", import.meta.url));
 
 export const TOOLS = Object.freeze([
   {
@@ -248,24 +249,50 @@ async function runMemorySearch(args, deps) {
   const envCli = deps.env.RUBATO_MSEARCH_CLI?.trim();
   let command = envCli || (await deps.findExecutable("msearch", deps.env));
   let cliArgs = [...flag, "--", query];
+  let childEnv = { ...deps.env, PYTHONUTF8: "1" };
+  let useShell = false;
+
+  if (command && /\.mjs$/i.test(command)) {
+    cliArgs = [command, ...cliArgs];
+    command = process.execPath;
+    if (process.versions?.electron) childEnv.ELECTRON_RUN_AS_NODE = "1";
+  } else if (command && !/\.(exe|cmd|bat|com|ps1)$/i.test(command)) {
+    try {
+      await access(`${command}.mjs`, constants.R_OK);
+      cliArgs = [`${command}.mjs`, ...cliArgs];
+      command = process.execPath;
+      if (process.versions?.electron) childEnv.ELECTRON_RUN_AS_NODE = "1";
+    } catch { /* fall through */ }
+  } else if (process.platform === "win32" && command && /\.(cmd|bat)$/i.test(command)) {
+    useShell = true;
+  }
 
   if (!command) {
     try {
-      await access(REPO_MSEARCH_SCRIPT, constants.R_OK);
-      command = "python3";
-      cliArgs = [REPO_MSEARCH_SCRIPT, ...cliArgs];
+      await access(REPO_MSEARCH_MJS, constants.R_OK);
+      command = process.execPath;
+      cliArgs = [REPO_MSEARCH_MJS, ...cliArgs];
+      if (process.versions?.electron) childEnv.ELECTRON_RUN_AS_NODE = "1";
     } catch {
-      return toolResult("memory_search: msearch CLI is not installed on PATH or ~/.local/bin.", true);
+      try {
+        await access(REPO_MSEARCH_SCRIPT, constants.R_OK);
+        command = process.platform === "win32" ? "python" : "python3";
+        cliArgs = [REPO_MSEARCH_SCRIPT, ...cliArgs];
+      } catch {
+        return toolResult("memory_search: msearch CLI is not installed on PATH or ~/.local/bin.", true);
+      }
     }
   }
 
   try {
     const { stdout, stderr } = await deps.execFile(command, cliArgs, {
       cwd,
-      env: deps.env,
+      env: childEnv,
       timeout: 120_000,
       maxBuffer: MAX_OUTPUT_BYTES,
       encoding: "utf8",
+      windowsHide: true,
+      ...(useShell ? { shell: true } : {}),
     });
     const combined = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
     return toolResult(combined ? truncate(combined) : "NO RELEVANT MEMORY");

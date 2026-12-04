@@ -19,7 +19,7 @@
 // (engine-selection.mjs), RUBATO_ENGINE_DIR (engine-paths.mjs), RUBATO_PROMPTS_DIR
 // (system-prompt.mjs). Importing this module has no side effects.
 import { existsSync, readFileSync } from "node:fs";
-import { cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -152,18 +152,26 @@ async function readJson(file) {
   try { return JSON.parse(await readFile(file, "utf8")); } catch { return null; }
 }
 
-const inside = (parent, child) => {
-  const rel = relative(parent, child);
+const MANAGED_SKILL_MARKER = ".rubato-managed.json";
+
+const inside = (parent, child, platform = process.platform) => {
+  const a = platform === "win32" ? resolve(parent).toLowerCase() : resolve(parent);
+  const b = platform === "win32" ? resolve(child).toLowerCase() : resolve(child);
+  const rel = relative(a, b);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 };
 
 /**
  * Links ~/.agents/skills/<name> to the synced copy of each bundled skill. A name the person (or a
  * checkout's installer) already has stays theirs; only a missing entry, a dangling link, or a link
- * this sync made earlier is (re)pointed. Windows uses a directory junction, which needs no
- * developer mode.
+ * this sync made earlier is (re)pointed.
+ *
+ * On Windows, junctions created by packaged Electron processes trigger Windows 11 RedirectionGuard
+ * (ERROR_UNTRUSTED_MOUNT_POINT), making linked skills unreadable by other processes. Instead,
+ * Windows copies each managed skill directory with a `.rubato-managed.json` marker (migrating any
+ * legacy Rubato junction in place) while still preserving user-owned skill directories untouched.
  */
-async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform }) {
+async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform, fingerprint = null }) {
   let names = [];
   try { names = (await readdir(skillsDir, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name); }
   catch { return { linked: [], kept: [] }; }
@@ -175,18 +183,99 @@ async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform })
     const at = join(agentsSkillsDir, name);
     let info = null;
     try { info = await lstat(at); } catch { /* missing */ }
+    if (platform === "win32") {
+      if (info) {
+        if (info.isSymbolicLink()) {
+          let current = null;
+          try { current = resolve(dirname(at), await readlink(at)); } catch { /* broken */ }
+          const ours = current !== null && inside(managedRoot, current, platform);
+          if (!ours && current !== null && existsSync(current)) { kept.push(name); continue; }
+          await rm(at, { recursive: true, force: true });
+        } else if (info.isDirectory()) {
+          const markerPath = join(at, MANAGED_SKILL_MARKER);
+          if (!existsSync(markerPath)) { kept.push(name); continue; }
+          const marker = await readJson(markerPath);
+          if (fingerprint && marker?.fingerprint === fingerprint && marker?.source === target) {
+            continue;
+          }
+          await rm(at, { recursive: true, force: true });
+        } else {
+          kept.push(name);
+          continue;
+        }
+      }
+      await cp(target, at, { recursive: true });
+      await writeFile(
+        join(at, MANAGED_SKILL_MARKER),
+        `${JSON.stringify({ managedBy: "rubato", source: target, ...(fingerprint ? { fingerprint } : {}) }, null, 2)}\n`,
+        "utf8",
+      );
+      linked.push(name);
+      continue;
+    }
     if (info) {
       if (!info.isSymbolicLink()) { kept.push(name); continue; }
       const current = resolve(dirname(at), await readlink(at));
       if (current === target) { kept.push(name); continue; }
-      const ours = inside(managedRoot, current);
+      const ours = inside(managedRoot, current, platform);
       if (!ours && existsSync(current)) { kept.push(name); continue; }
       await rm(at, { force: true });
     }
-    await symlink(target, at, platform === "win32" ? "junction" : "dir");
+    await symlink(target, at, "dir");
     linked.push(name);
   }
   return { linked, kept };
+}
+
+/**
+ * Writes lightweight CLI wrappers under ~/.rubato/bin/ pointing at the packaged app's
+ * own Electron binary (ELECTRON_RUN_AS_NODE=1) and bundled scripts so external agents
+ * (Claude Code, Codex, Antigravity, Cursor, etc.) can run onboarding and auth headlessly
+ * on Windows and macOS without needing a separate global Node install or GUI clicks.
+ */
+export async function syncCliShims({
+  home,
+  harnessDir,
+  execPath = process.execPath,
+  platform = process.platform,
+  binDir = join(home, ".rubato", "bin"),
+} = {}) {
+  const entries = [
+    { name: "rubato-onboard", script: join(harnessDir, "scripts", "rubato-onboard.mjs") },
+    { name: "rubato-auth", script: join(harnessDir, "scripts", "rubato-auth.mjs") },
+    { name: "msearch", script: join(harnessDir, "msearch", "msearch.mjs") },
+  ];
+  const existing = entries.filter((entry) => existsSync(entry.script));
+  if (existing.length === 0 || !execPath) return { written: [], binDir };
+  await mkdir(binDir, { recursive: true });
+  const written = [];
+  for (const entry of existing) {
+    if (platform === "win32") {
+      const dest = join(binDir, `${entry.name}.cmd`);
+      const content = [
+        "@echo off",
+        "setlocal",
+        "set ELECTRON_RUN_AS_NODE=1",
+        `"${execPath}" "${entry.script}" %*`,
+        "exit /b %ERRORLEVEL%",
+        "",
+      ].join("\r\n");
+      await writeFile(dest, content, "utf8");
+      written.push(dest);
+    } else {
+      const dest = join(binDir, entry.name);
+      const q = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
+      const content = [
+        "#!/bin/sh",
+        `ELECTRON_RUN_AS_NODE=1 exec ${q(execPath)} ${q(entry.script)} "$@"`,
+        "",
+      ].join("\n");
+      await writeFile(dest, content, { encoding: "utf8", mode: 0o755 });
+      await chmod(dest, 0o755).catch(() => {});
+      written.push(dest);
+    }
+  }
+  return { written, binDir };
 }
 
 /**
@@ -195,7 +284,7 @@ async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform })
  * (~/.agents/skills). The copy is staged beside `current` and swapped in by rename, so a reader
  * never sees half of it. Nothing happens in dev mode or when the fingerprint matches.
  */
-export async function syncBundledAssets(paths, { platform = process.platform, agentsSkillsDir } = {}) {
+export async function syncBundledAssets(paths, { platform = process.platform, agentsSkillsDir, execPath = process.execPath, binDir } = {}) {
   if (paths.mode !== "packaged") return { synced: false, reason: "dev" };
   const base = join(paths.stateDir, SYNCED_BUNDLE_DIRNAME);
   const receiptFile = join(base, "installed.json");
@@ -204,8 +293,9 @@ export async function syncBundledAssets(paths, { platform = process.platform, ag
   const receipt = await readJson(receiptFile);
   const current = paths.synced.root;
   if (receipt?.fingerprint === fingerprint && existsSync(current)) {
-    const links = await linkSkills({ skillsDir: paths.synced.skillsDir, agentsSkillsDir: skillsHome, managedRoot: base, platform });
-    return { synced: false, reason: "current", fingerprint, links };
+    const links = await linkSkills({ skillsDir: paths.synced.skillsDir, agentsSkillsDir: skillsHome, managedRoot: base, platform, fingerprint });
+    const shims = await syncCliShims({ home: paths.home, harnessDir: paths.harnessDir, execPath, platform, binDir });
+    return { synced: false, reason: "current", fingerprint, links, shims };
   }
   await mkdir(base, { recursive: true, mode: 0o700 });
   const stage = join(base, `.stage-${randomUUID()}`);
@@ -224,7 +314,8 @@ export async function syncBundledAssets(paths, { platform = process.platform, ag
   }
   await writeFile(receiptFile, `${JSON.stringify({ version: 1, fingerprint, bundleVersion: paths.manifest.version,
     commit: paths.manifest.commit, syncedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
-  const links = await linkSkills({ skillsDir: paths.synced.skillsDir, agentsSkillsDir: skillsHome, managedRoot: base, platform });
-  return { synced: true, reason: receipt ? "changed" : "first", fingerprint, links };
+  const links = await linkSkills({ skillsDir: paths.synced.skillsDir, agentsSkillsDir: skillsHome, managedRoot: base, platform, fingerprint });
+  const shims = await syncCliShims({ home: paths.home, harnessDir: paths.harnessDir, execPath, platform, binDir });
+  return { synced: true, reason: receipt ? "changed" : "first", fingerprint, links, shims };
 }
 

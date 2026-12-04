@@ -54,19 +54,31 @@ export function createAppService(options = {}) {
   const env = options.env ?? process.env;
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
   const root = options.root ?? repoRoot;
+  const usesDefaultRunner = !options.runner;
   const runner = options.runner ?? ['/bin/bash', path.join(integration, 'gui-update.sh')];
   // The desktop app starts this server as Electron in Node mode. That is the app
   // the restart replaces; anywhere else (a remote server) there is none.
   const appPid = options.appPid ?? (env.ELECTRON_RUN_AS_NODE === '1' ? process.ppid : 0);
-  // The app is often launched from the Dock with a PATH of /usr/bin:/bin.
-  const childEnv = { ...env, PATH: [
-    path.join(home, '.bun', 'bin'), path.join(home, '.local', 'share', 'vite-plus', 'bin'), path.join(home, '.local', 'bin'),
-    '/opt/homebrew/bin', '/usr/local/bin', env.PATH ?? '/usr/bin:/bin',
-  ].join(path.delimiter) };
+  // The app is often launched from the Dock/Start menu with a minimal PATH.
+  const childEnv = { ...env };
+  if (process.platform === 'win32') {
+    const pathKey = Object.keys(childEnv).find((key) => key.toUpperCase() === 'PATH') ?? 'Path';
+    const parts = String(childEnv[pathKey] ?? '').split(path.delimiter).filter(Boolean);
+    const seen = new Set(parts.map((entry) => entry.toLowerCase()));
+    for (const dir of [path.join(home, '.bun', 'bin'), path.join(home, '.rubato', 'bin'), path.join(home, '.local', 'bin')]) {
+      if (!seen.has(dir.toLowerCase())) parts.push(dir);
+    }
+    childEnv[pathKey] = parts.join(path.delimiter);
+  } else {
+    childEnv.PATH = [
+      path.join(home, '.bun', 'bin'), path.join(home, '.local', 'share', 'vite-plus', 'bin'), path.join(home, '.local', 'bin'),
+      '/opt/homebrew/bin', '/usr/local/bin', env.PATH ?? '/usr/bin:/bin',
+    ].join(path.delimiter);
+  }
 
   function git(args, timeout = 5000) {
     return new Promise((resolve) => {
-      execFile('git', ['-C', root, ...args], { env: childEnv, timeout, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+      execFile('git', ['-C', root, ...args], { env: childEnv, timeout, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout) => {
         resolve(error ? null : String(stdout).trim());
       });
     });
@@ -140,6 +152,8 @@ export function createAppService(options = {}) {
   // guard against a second restart or an update at the same time; checking it
   // here only turns the common case into an answer instead of a silent no-op.
   async function restart(reopenApp = false) {
+    if (usesDefaultRunner && process.platform !== 'darwin')
+      throw new AppRequestError(501, 'unsupported-platform', 'In-place source restart is only available on macOS.');
     if (reopenApp && (process.platform !== 'darwin' || appPid < 2))
       throw new AppRequestError(409, 'no-desktop-app', 'This connection is not managed by Rubato on a Mac.');
     const { stateDirectory, readJson, alive } = await updater();
@@ -157,8 +171,9 @@ export function createAppService(options = {}) {
     const fd = openSync(log, 'a', 0o600);
     try {
       const child = spawn(runner[0], [...runner.slice(1), 'restart', token, String(appPid)], {
-        cwd: root, env: restartEnv, detached: true, stdio: ['ignore', fd, fd],
+        cwd: root, env: restartEnv, detached: true, stdio: ['ignore', fd, fd], windowsHide: true,
       });
+      child.once('error', () => {});
       child.unref();
     } finally { closeSync(fd); }
     return { token, startedAt: new Date().toISOString(), log };

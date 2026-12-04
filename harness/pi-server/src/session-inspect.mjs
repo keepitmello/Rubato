@@ -202,8 +202,9 @@ export function matchEntry(entry, terms, { tools = false } = {}) {
 
 /** ripgrep from PATH or the runtime's own tool folder (<agentDir>/bin); null when neither has it. */
 export function findRipgrep(agentDir) {
-  const candidates = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, 'rg')),
-    ...(agentDir ? [path.join(agentDir, 'bin', 'rg')] : [])];
+  const bin = process.platform === 'win32' ? 'rg.exe' : 'rg';
+  const candidates = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, bin)),
+    ...(agentDir ? [path.join(agentDir, 'bin', bin)] : [])];
   return candidates.find((file) => existsSync(file)) ?? null;
 }
 
@@ -216,7 +217,7 @@ async function candidateLines(rg, term, roots) {
   const args = ['--null', '--no-heading', '--line-number', '--byte-offset', '--only-matching', '--ignore-case', '--fixed-strings',
     '--no-ignore', '--hidden', '--max-count', String(INSPECT_LIMITS.linesPerFile), '--glob', '*.jsonl', '--regexp', term, '--', ...roots];
   const output = await new Promise((resolve) => {
-    execFile(rg, args, { maxBuffer: 64 * 1024 * 1024, encoding: 'buffer' }, (error, stdout) => {
+    execFile(rg, args, { maxBuffer: 64 * 1024 * 1024, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
       // 1 = no match, which is an answer; anything else without output is a failure.
       if (error && error.code !== 1 && !stdout?.length) resolve(undefined);
       else resolve(stdout ?? Buffer.alloc(0));

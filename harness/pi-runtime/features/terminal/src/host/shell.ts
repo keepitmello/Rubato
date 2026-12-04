@@ -200,10 +200,19 @@ export function getShellEnv(): NodeJS.ProcessEnv {
 	const hasBinDir = pathEntries.includes(binDir);
 	const updatedPath = hasBinDir ? currentPath : [binDir, currentPath].filter(Boolean).join(delimiter);
 
-	return {
+	const nextEnv: NodeJS.ProcessEnv = {
 		...process.env,
 		[pathKey]: updatedPath,
 	};
+	// Prevent Git Bash (MSYS2) from rewriting Windows flags like `cmd.exe /c` or `taskkill /F`
+	// into drive paths (`C:/`) while leaving POSIX builtins (`cd /c/...`, `ls /tmp`) intact.
+	if (
+		process.platform === "win32" &&
+		!Object.keys(nextEnv).some((key) => key.toLowerCase() === "msys_no_pathconv")
+	) {
+		nextEnv.MSYS_NO_PATHCONV = "1";
+	}
+	return nextEnv;
 }
 
 /**

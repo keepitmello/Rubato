@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process"
+import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 
 import { Type, type Static } from "typebox"
 
@@ -59,7 +61,7 @@ export function msearchChildEnv(
   env: Record<string, string | undefined> = process.env,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const merged: NodeJS.ProcessEnv = { ...process.env, ...env }
+  const merged: NodeJS.ProcessEnv = { ...process.env, ...env, PYTHONUTF8: "1" }
   if (platform !== "win32") {
     const home = merged.HOME || homedir()
     const extraDirs = [
@@ -76,6 +78,28 @@ export function msearchChildEnv(
   return merged
 }
 
+const REPO_MSEARCH_MJS = fileURLToPath(new URL("../../../../../harness/msearch/msearch.mjs", import.meta.url))
+
+export function resolveMsearchSpawn(
+  file: string,
+  args: readonly string[],
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): { readonly command: string; readonly args: string[]; readonly env: NodeJS.ProcessEnv; readonly shell: boolean } {
+  const childEnv = msearchChildEnv(env, platform)
+  const runNode = (script: string) => ({
+    command: process.execPath,
+    args: [script, ...args],
+    env: process.versions?.electron ? { ...childEnv, ELECTRON_RUN_AS_NODE: "1" } : childEnv,
+    shell: false,
+  })
+  if (/\.mjs$/i.test(file)) return runNode(file)
+  if (file === "msearch" && existsSync(REPO_MSEARCH_MJS)) return runNode(REPO_MSEARCH_MJS)
+  if (!/\.(exe|cmd|bat|com|ps1)$/i.test(file) && existsSync(`${file}.mjs`)) return runNode(`${file}.mjs`)
+  if (platform === "win32" && /\.(cmd|bat)$/i.test(file)) return { command: file, args: [...args], env: childEnv, shell: true }
+  return { command: file, args: [...args], env: childEnv, shell: false }
+}
+
 export function runMsearch(
   file: string,
   args: readonly string[],
@@ -83,12 +107,15 @@ export function runMsearch(
   env: Record<string, string | undefined> = process.env,
 ): Promise<MsearchRun> {
   return new Promise((resolve) => {
-    execFile(file, [...args], {
+    const spec = resolveMsearchSpawn(file, args, env)
+    execFile(spec.command, spec.args, {
       cwd,
-      env: msearchChildEnv(env),
+      env: spec.env,
       timeout: SEARCH_TIMEOUT_MS,
       maxBuffer: MAX_OUTPUT_BYTES,
       encoding: "utf8",
+      windowsHide: true,
+      ...(spec.shell ? { shell: true } : {}),
     }, (err, stdout = "", stderr = "") => {
       resolve({
         stdout,

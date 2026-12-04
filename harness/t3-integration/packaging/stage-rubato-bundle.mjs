@@ -13,7 +13,7 @@
 //   harness/companion/
 //   (+ full transitive local import closure & path-loaded runtime modules)
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { builtinModules } from "node:module";
 import { existsSync } from "node:fs";
@@ -539,6 +539,59 @@ const PATH_LOADED_RUNTIME_FILES = [
   "harness/t3-integration/agy-mcp-server.mjs",
 ];
 
+const MEMORY_CLI_BUNDLES = [
+  { dir: "packages/rubato-runtime/src/dream", entry: "cli.ts", out: "cli.bundled.mjs" },
+  { dir: "packages/rubato-runtime/src/user-memory", entry: "cli.ts", out: "cli.bundled.mjs" },
+];
+
+function findStagingBun(env = process.env, platform = process.platform) {
+  const binName = platform === "win32" ? "bun.exe" : "bun";
+  const home = env.HOME || env.USERPROFILE || "";
+  const candidates = [];
+  if (env.BUN_INSTALL?.trim()) candidates.push(path.join(env.BUN_INSTALL.trim(), "bin", binName));
+  if (home) candidates.push(path.join(home, ".bun", "bin", binName));
+  if (platform !== "win32") candidates.push("/opt/homebrew/bin/bun", "/usr/local/bin/bun");
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate;
+  }
+  return binName;
+}
+
+async function bundleMemoryClis({ resolvedRepo, resolvedOutput, stats }) {
+  const bunBin = findStagingBun();
+  for (const spec of MEMORY_CLI_BUNDLES) {
+    const srcDir = path.join(resolvedRepo, spec.dir);
+    const srcEntry = path.join(srcDir, spec.entry);
+    if (!existsSync(srcEntry)) continue;
+    const destDir = path.join(resolvedOutput, spec.dir);
+    const destFile = path.join(destDir, spec.out);
+    await mkdir(destDir, { recursive: true });
+    const build = spawnSync(
+      bunBin,
+      ["build", srcEntry, "--outfile", destFile, "--target=node", "--format=esm"],
+      { cwd: resolvedRepo, encoding: "utf8", timeout: 60_000, windowsHide: true },
+    );
+    if (build.status !== 0 || !existsSync(destFile)) {
+      const detail = (build.stderr || build.stdout || build.error?.message || "unknown error").trim();
+      throw new Error(`Failed to bundle ${spec.dir}/${spec.entry}: ${detail}`);
+    }
+    const outInfo = await stat(destFile);
+    stats.filesCopied += 1;
+    stats.bytes += outInfo.size;
+    const entries = await readdir(srcDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isFile() || !/\.(md|py)$/i.test(entry.name)) continue;
+      const srcAsset = path.join(srcDir, entry.name);
+      const destAsset = path.join(destDir, entry.name);
+      const info = await stat(srcAsset);
+      await copyFile(srcAsset, destAsset);
+      await chmod(destAsset, (info.mode & 0o777) | 0o600).catch(() => {});
+      stats.filesCopied += 1;
+      stats.bytes += info.size;
+    }
+  }
+}
+
 async function collectCodeFiles(dir) {
   const out = [];
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -1001,6 +1054,10 @@ export async function stageRubatoBundle({
     stats.filesCopied += 1;
     stats.bytes += info.size;
   }
+
+  // 2b2. Bundle Dream & User Memory CLIs as standalone Node ESM so Settings > Memory
+  // works in packaged apps on Windows and macOS without requiring Bun at runtime.
+  await bundleMemoryClis({ resolvedRepo, resolvedOutput, stats });
 
   // 2c. Pull full transitive local import closure + required runtime npm packages
   await pullTransitiveLocalImports({

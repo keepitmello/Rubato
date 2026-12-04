@@ -500,7 +500,7 @@ export function createCompanionMemory(options) {
 /** git through execFile, for the service's default. */
 export function execRun(argv, { cwd, env, timeoutMs = 30_000, maxBuffer = 64 * 1024 * 1024 } = {}) {
   return new Promise((resolve) => {
-    execFile(argv[0], argv.slice(1), { cwd, env, timeout: timeoutMs, maxBuffer }, (error, stdout, stderr) => {
+    execFile(argv[0], argv.slice(1), { cwd, env, timeout: timeoutMs, maxBuffer, windowsHide: true }, (error, stdout, stderr) => {
       resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout: String(stdout), stderr: String(stderr) });
     });
   });

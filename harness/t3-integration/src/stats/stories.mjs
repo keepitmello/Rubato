@@ -142,7 +142,7 @@ export function runPrint({ launch, env, model, reasoning, systemPrompt, prompt, 
       '--system-prompt', systemPrompt, '--model', model,
       ...(reasoning ? ['--thinking', reasoning] : []),
     ];
-    const child = spawn(launch.command, args, { env: { ...env, ...launch.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(launch.command, args, { env: { ...env, ...launch.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);

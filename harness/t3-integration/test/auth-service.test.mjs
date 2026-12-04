@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createAuthService, handleAuthRequest } from '../src/auth/service.mjs';
+import { buildAuthChildEnv, createAuthService, handleAuthRequest } from '../src/auth/service.mjs';
 
 async function fixture(t) {
   const home = await mkdtemp(path.join(tmpdir(), 'rb-auth-'));
@@ -110,4 +110,15 @@ test('account load balancing persists through the real CLI and is off by default
   assert.equal(provider(await f.service.handle('status'), 'anthropic').loadBalancing, false);
   await assert.rejects(f.service.handle('load-balancing', { provider: 'anthropic', enabled: 'yes' }), /enabled must be true or false/);
   await assert.rejects(f.service.handle('load-balancing', { provider: 'cursor', enabled: true }), /supported for Anthropic/);
+});
+
+test('buildAuthChildEnv preserves Windows Path casing, avoids Unix PATH entries, and sets ELECTRON_RUN_AS_NODE', () => {
+  const winEnv = buildAuthChildEnv(
+    { USERPROFILE: 'C:\\Users\\wy', Path: 'C:\\Windows\\System32' },
+    { runAsNode: true, platform: 'win32' },
+  );
+  assert.equal(winEnv.ELECTRON_RUN_AS_NODE, '1');
+  assert.ok(winEnv.Path.includes('C:\\Windows\\System32'));
+  assert.equal(winEnv.Path.includes('/opt/homebrew/bin'), false);
+  assert.equal(winEnv.PATH, undefined);
 });
