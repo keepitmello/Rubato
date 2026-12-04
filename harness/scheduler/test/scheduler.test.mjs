@@ -648,6 +648,52 @@ test('disabling a task or editing its condition command mid-evaluation discards 
   assert.equal((await env.store.get(editedMidCheck.id)).conditionState, null);
 });
 
+test('editing the project folder discards earlier condition output and resets its fingerprint', async (t) => {
+  const env = await setup(t);
+  const nextProject = path.join(env.root, 'next-project');
+  await mkdir(nextProject);
+  const task = await env.store.create({
+    name: 'Project check', cwd: env.project, prompt: 'Do work',
+    schedule: { kind: 'interval', everyMinutes: 15 }, condition: { command: 'same check' },
+  });
+  const checks = [];
+  let release;
+  const matched = { matched: true, exitCode: 0, output: 'old or new', outputPreview: 'old or new', fingerprint: 'same' };
+  const scheduler = env.scheduler({
+    checkCondition: async (_condition, options) => {
+      checks.push([options.cwd, options.previousFingerprint]);
+      if (checks.length === 2) await new Promise((resolve) => { release = resolve; });
+      return matched;
+    },
+  });
+  await scheduler.start();
+
+  env.clock.value = new Date('2026-09-29T00:15:05Z');
+  await scheduler.tick();
+  await until(() => scheduler.inflight.size === 0);
+  assert.equal((await env.store.get(task.id)).conditionState.lastTriggeredFingerprint, 'same');
+
+  env.clock.value = new Date('2026-09-29T00:30:05Z');
+  await scheduler.tick();
+  await until(() => release);
+  try {
+    await env.store.update(task.id, { cwd: nextProject });
+  } finally {
+    release();
+  }
+  await until(() => scheduler.inflight.size === 0);
+  assert.equal((await env.store.runs(task.id)).runs.length, 1);
+  assert.equal((await env.store.get(task.id)).conditionState, null);
+
+  env.clock.value = new Date('2026-09-29T00:45:05Z');
+  await scheduler.tick();
+  await until(() => scheduler.inflight.size === 0);
+  const { runs } = await env.store.runs(task.id);
+  assert.equal(runs.filter((run) => run.status === 'success').length, 2);
+  assert.ok(runs.some((run) => run.cwd === nextProject));
+  assert.deepEqual(checks, [[env.project, null], [env.project, 'same'], [nextProject, null]]);
+});
+
 test('manual run_now queued during an in-flight condition check is preserved and runs promptly when check finishes', async (t) => {
   const env = await setup(t);
   env.clock.value = new Date('2026-09-29T00:00:00Z');

@@ -303,11 +303,11 @@ export function createScheduleStore(options = {}) {
         const reenabled = fields.enabled === true && !task.enabled;
         if (reenabled && !fields.schedule && task.schedule.kind === 'once') validateSchedule(task.schedule, { now });
         const prevCommand = task.condition?.command ?? null;
+        const prevCwd = task.cwd ?? null;
         Object.assign(task, fields, { updatedAt: now.toISOString() });
-        if ('condition' in fields) {
-          if (fields.condition === null || fields.condition.command !== prevCommand) {
-            task.conditionState = null;
-          }
+        if (('condition' in fields && (fields.condition === null || fields.condition.command !== prevCommand))
+            || (task.cwd ?? null) !== prevCwd) {
+          task.conditionState = null;
         }
         // Editing the schedule or switching a task back on never reaches into the past.
         if (fields.schedule || reenabled) task.evaluatedThrough = now.toISOString();
