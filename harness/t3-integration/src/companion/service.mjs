@@ -141,16 +141,16 @@ export function createCompanionService(options = {}) {
   // closed yet. Segno's inbox is Segno's own worklist and stays out of this panel.
   function panel(companion, messenger) {
     const { leads, finished } = companion.readPanel(env);
-    const open = companion.withoutDismissed(finished, env);
+    const { open, dismissed } = companion.splitDismissed(finished, env);
     // A held message the person already answered leaves the panel now; the messenger applies the
     // answer on its next pass.
-    if (!telegramOn(messenger)) return { leads, finished: open, held: [] };
+    if (!telegramOn(messenger)) return { leads, finished: open, dismissed, held: [] };
     const answered = new Set(messenger.listDecisions(env).map((row) => row.id));
     const held = messenger.listOutbox(env).filter((row) => row.state === 'held' && !answered.has(row.id))
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
       .map((row) => ({ id: row.id, text: row.text, createdAt: row.createdAt,
         to: row.target === 'user' ? null : { chatId: row.target.chatId, name: row.target.name ?? null } }));
-    return { leads, finished: open, held };
+    return { leads, finished: open, dismissed, held };
   }
 
   /** The engine's session list, from this profile's engine (pi-server descriptor.mjs). */
@@ -272,6 +272,10 @@ export function createCompanionService(options = {}) {
       // The person closes finished work in the panel; the conversations themselves stay.
       case 'dismiss':
         invalid(() => companion.dismissFinished(input.endings, env));
+        return panel(companion, messenger);
+      // Restores closed endings back into the finished list.
+      case 'restore':
+        invalid(() => companion.restoreFinished(input.endings, env));
         return panel(companion, messenger);
       // Segno's art for one expression of its space, as a data URL (the route answers JSON to
       // authenticated calls).

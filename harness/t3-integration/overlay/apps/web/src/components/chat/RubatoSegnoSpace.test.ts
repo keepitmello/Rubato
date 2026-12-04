@@ -10,13 +10,19 @@ import {
   ART_VISIBLE_MIN,
   CHAT_MIN_PX,
   NIGHT_HOURS,
+  clockTime,
+  durationLabel,
   elapsed,
+  endedClockLabel,
   endingKey,
   endingStatus,
+  filterDismissed,
   leadStatus,
   leadsInOrder,
+  relativeAgo,
   segnoStageLayout,
   stageStateOf,
+  startedAtLabel,
 } from "./RubatoSegnoSpace";
 
 const lead = (state: SegnoLead["state"]): SegnoLead => ({
@@ -106,6 +112,43 @@ describe("the task panel's rows", () => {
 
   it("close one ending, not every ending of the same conversation", () => {
     expect(endingKey(ending("completed", 1))).not.toBe(endingKey(ending("completed", 2)));
+  });
+
+  it("formats exact completion timestamps, durations, and quiet relative ages in Korean too", () => {
+    const now = new Date(2026, 11, 4, 17, 52).getTime();
+    const today = new Date(2026, 11, 4, 14, 31).getTime();
+    const yesterday = new Date(2026, 11, 3, 11, 38).getTime();
+    const older = new Date(2026, 11, 2, 14, 46).getTime();
+
+    expect(clockTime(today)).toBe("14:31");
+    expect(ko.lookup(startedAtLabel(today))).toBe("14:31에 시작됨");
+
+    const todayLabel = endedClockLabel(today, now);
+    expect(todayLabel).toEqual({ text: "Today 14:31", raw: false });
+    expect(ko.lookup(todayLabel.text)).toBe("오늘 14:31");
+
+    const yesterdayLabel = endedClockLabel(yesterday, now);
+    expect(yesterdayLabel).toEqual({ text: "Yesterday 11:38", raw: false });
+    expect(ko.lookup(yesterdayLabel.text)).toBe("어제 11:38");
+
+    expect(endedClockLabel(older, now)).toEqual({ text: "12/02 14:46", raw: true });
+
+    expect(ko.lookup(relativeAgo(now - 20_000, now))).toBe("방금");
+    expect(ko.lookup(relativeAgo(now - 3 * 60 * MIN, now))).toBe("3시간 전");
+    expect(ko.lookup(durationLabel(today - 4 * MIN, today)!)).toBe("4분 소요");
+    expect(ko.lookup(durationLabel(today - 20_000, today)!)).toBe("1분 미만");
+    expect(durationLabel(null, today)).toBeNull();
+  });
+
+  it("filters dismissed history by title or project folder", () => {
+    const items: SegnoFinished[] = [
+      { sessionId: "1", title: "TxGame 정품알 확인", cwd: "/w/hash-game", outcome: "completed", at: 3 },
+      { sessionId: "2", title: "랜딩 레포 분리", cwd: "/w/vaultone", outcome: "completed", at: 2 },
+    ];
+    expect(filterDismissed(items, "").map((x) => x.sessionId)).toEqual(["1", "2"]);
+    expect(filterDismissed(items, "txgame").map((x) => x.sessionId)).toEqual(["1"]);
+    expect(filterDismissed(items, "vaultone").map((x) => x.sessionId)).toEqual(["2"]);
+    expect(filterDismissed(items, "nothing")).toEqual([]);
   });
 });
 
