@@ -245,6 +245,7 @@ jobs:
         shell: bash
         run: |
           T0="$(date +%s)"
+          bun install --frozen-lockfile --ignore-scripts
           npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
           npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
           npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-offline
@@ -453,6 +454,7 @@ jobs:
         shell: bash
         run: |
           T0="$(date +%s)"
+          bun install --frozen-lockfile --ignore-scripts
           npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
           npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
           npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-offline
