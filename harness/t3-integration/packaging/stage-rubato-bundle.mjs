@@ -559,6 +559,18 @@ function findStagingBun(env = process.env, platform = process.platform) {
 
 async function bundleMemoryClis({ resolvedRepo, resolvedOutput, stats }) {
   const bunBin = findStagingBun();
+  const workspaceMarker = path.join(resolvedRepo, "node_modules", "@rubato", "config-core");
+  if (!existsSync(workspaceMarker) && existsSync(path.join(resolvedRepo, "bun.lock"))) {
+    const install = spawnSync(
+      bunBin,
+      ["install", "--frozen-lockfile", "--ignore-scripts"],
+      { cwd: resolvedRepo, encoding: "utf8", timeout: 120_000, windowsHide: true },
+    );
+    if (install.status !== 0) {
+      const detail = (install.stderr || install.stdout || install.error?.message || "unknown error").trim();
+      throw new Error(`Failed to install Rubato workspace dependencies for memory CLI bundling: ${detail}`);
+    }
+  }
   for (const spec of MEMORY_CLI_BUNDLES) {
     const srcDir = path.join(resolvedRepo, spec.dir);
     const srcEntry = path.join(srcDir, spec.entry);
