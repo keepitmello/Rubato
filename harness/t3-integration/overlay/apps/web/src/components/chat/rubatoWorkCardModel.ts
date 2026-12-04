@@ -17,6 +17,16 @@ export const LAUNCH_TOOL_KINDS: Readonly<Record<string, "create" | "fork">> = {
   session_fork: "fork",
 };
 
+const RUBATO_MCP_TOOL_RE = /^(?:Run(?:ning)?\s+)?(?:mcp_rubato-tools_|rubato-tools\.)(?<tool>[A-Za-z0-9_.-]+)\??$/i;
+
+function normalizedLaunchToolName(toolName: string | null | undefined): string | null {
+  if (typeof toolName !== "string") return null;
+  const trimmed = toolName.trim();
+  if (!trimmed) return null;
+  const stripped = RUBATO_MCP_TOOL_RE.exec(trimmed)?.groups?.tool ?? trimmed;
+  return stripped in LAUNCH_TOOL_KINDS ? stripped : null;
+}
+
 /** What the call says about the conversation it launched. */
 export interface RubatoLaunch {
   readonly tool: "create" | "fork";
@@ -87,7 +97,7 @@ const stringField = (value: unknown, key: string): string | null => {
 
 /** Whether a turn item is a launch call; the timeline shows it as a card (session-logic.ts). */
 export function isRubatoLaunchItem(item: Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null }): boolean {
-  return item.type === "dynamic_tool" && typeof item.toolName === "string" && item.toolName in LAUNCH_TOOL_KINDS;
+  return item.type === "dynamic_tool" && normalizedLaunchToolName(item.toolName) !== null;
 }
 
 /**
@@ -96,8 +106,10 @@ export function isRubatoLaunchItem(item: Pick<OrchestrationV2TurnItem, "type"> &
  * still out, so a finished call reads as starting until its result names the conversation.
  */
 export function rubatoLaunchOfItem(item: OrchestrationV2TurnItem, options: { outputPending?: boolean } = {}): RubatoLaunch | null {
-  if (item.type !== "dynamic_tool" || item.toolName === null || !(item.toolName in LAUNCH_TOOL_KINDS)) return null;
-  const tool = LAUNCH_TOOL_KINDS[item.toolName]!;
+  if (item.type !== "dynamic_tool") return null;
+  const normalized = normalizedLaunchToolName(item.toolName);
+  if (normalized === null) return null;
+  const tool = LAUNCH_TOOL_KINDS[normalized]!;
   const input = item.input;
   const text = toolOutputText(item.output);
   const failed = item.status === "failed" || item.status === "interrupted" || item.status === "cancelled";

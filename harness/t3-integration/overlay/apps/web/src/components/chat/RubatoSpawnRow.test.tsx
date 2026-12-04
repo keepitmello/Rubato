@@ -6,7 +6,7 @@ import type { RubatoSessionState } from "../../state/rubatoSessionState";
 // The panel module pulls in the thread's timeline, which a node test cannot load.
 vi.mock("./MessagesTimeline", () => ({ MessagesTimeline: () => null }));
 
-import { RubatoSpawnRow, rubatoSpawnFor, spawnCallId } from "./RubatoSpawnRow";
+import { RubatoSpawnRow, isRubatoSpawnItem, rubatoSpawnFor, spawnCallId } from "./RubatoSpawnRow";
 
 const AT = "2026-10-16T10:00:00.000Z";
 const state: RubatoSessionState = {
@@ -66,5 +66,51 @@ describe("Rubato spawn rows in the conversation", () => {
 
   it("leaves a call the roster does not know to the plain tool row", () => {
     expect(rubatoSpawnFor(state, "call-unknown")).toBeNull();
+  });
+
+  it("recognizes AGY MCP spawn tools, matches by teamRunId/name, and shows member model/effort/role", () => {
+    const agyItem = {
+      type: "dynamic_tool",
+      toolName: "Run mcp_rubato-tools_team_create",
+      status: "completed",
+      nativeItemRef: { driver: "antigravity", nativeId: "acp-call-99", strength: "strong" },
+      input: {
+        inline_spec: {
+          name: "t3-v2-port",
+          members: [
+            { name: "ui", kind: "owner", model: "agy/gemini-4-neon", effort: "high" },
+          ],
+        },
+      },
+      output: JSON.stringify({ teamRunId: "team-1", name: "t3-v2-port" }),
+    } as never;
+    expect(isRubatoSpawnItem(agyItem)).toBe(true);
+    expect(spawnCallId(agyItem)).toBe("acp-call-99");
+    const spawn = rubatoSpawnFor(state, "acp-call-99", agyItem);
+    expect(spawn?.kind).toBe("team");
+
+    const fallbackItem = {
+      type: "dynamic_tool",
+      toolName: "mcp_rubato-tools_team_create",
+      status: "running",
+      nativeItemRef: { driver: "antigravity", nativeId: "acp-call-100", strength: "strong" },
+      input: {
+        inline_spec: {
+          name: "windows-e2e-hardening",
+          members: [
+            { name: "windows-e2e-owner", kind: "owner", model: "agy/gemini-4-neon", effort: "high" },
+            { name: "windows-e2e-verifier", kind: "verifier", model: "anthropic/claude-opus-5-5", effort: "high" },
+          ],
+        },
+      },
+    } as never;
+    const emptyState: RubatoSessionState = { cache: null, speedIndex: null, agents: [], teams: [] };
+    const fallback = rubatoSpawnFor(emptyState, "acp-call-100", fallbackItem)!;
+    const html = renderToStaticMarkup(<RubatoSpawnRow spawn={fallback} />);
+    expect(html).toContain("Taskforce · windows-e2e-hardening");
+    expect(html).toContain("windows-e2e-owner");
+    expect(html).toContain("windows-e2e-verifier");
+    expect(html).toContain("Owner");
+    expect(html).toContain("Verifier");
   });
 });

@@ -6,7 +6,13 @@
  * roster records (state/rubatoSessionState.ts). Clicking opens that agent in the Agents surface.
  */
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { OrchestrationV2TurnItem, ScopedThreadRef } from "@t3tools/contracts";
+import { turnItemDetailRevision, turnItemNeedsDetailFetch } from "@t3tools/client-runtime/work-log/item-detail";
+import type {
+  EnvironmentId,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import { BotIcon, ChevronRightIcon, UsersIcon } from "lucide-react";
@@ -15,12 +21,36 @@ import { type KeyboardEvent, type SyntheticEvent, useMemo, useState } from "reac
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { setOpenedInPanel } from "../../rubatoPanelViews";
+import { useTurnItemDetail } from "../../state/queries";
 import { type RubatoSessionState, usePublishedRubatoSessionState } from "../../state/rubatoSessionState";
 import { agentMetaParts, agentTaskLabel, teamCountsLabel } from "../RubatoAgentsPanel";
-import { type RubatoSubagent, rubatoAgentsFromSessionState } from "../rubatoAgentPanelModel";
+import {
+  type RubatoSubagent,
+  formatSubagentModelLabel,
+  rubatoAgentsFromSessionState,
+} from "../rubatoAgentPanelModel";
 import { AgentElapsed } from "../rubatoAgentStatus";
+import { toolOutputText } from "./rubatoWorkCardModel";
 
 const SPAWN_TOOLS = new Set(["Agent", "task", "team_create"]);
+const RUBATO_MCP_PREFIX = /^(?:Run(?:ning)?\s+)?(?:mcp_rubato-tools_|rubato-tools\.)(?<tool>[A-Za-z0-9_.-]+)\??$/i;
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/i;
+const TASK_ID_RE = /\bst_[a-zA-Z0-9]+\b/;
+
+export function normalizeSpawnToolName(toolName: string | null | undefined): string | null {
+  if (typeof toolName !== "string") return null;
+  const trimmed = toolName.trim();
+  if (!trimmed) return null;
+  const stripped = RUBATO_MCP_PREFIX.exec(trimmed)?.groups?.tool ?? trimmed;
+  return SPAWN_TOOLS.has(stripped) ? stripped : null;
+}
+
+/** Whether a turn item is an Agent, task, or team_create call (native or AGY MCP). */
+export function isRubatoSpawnItem(
+  item: Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null },
+): boolean {
+  return item.type === "dynamic_tool" && normalizeSpawnToolName(item.toolName) !== null;
+}
 
 const STATUS_WORD: Record<RubatoSubagent["status"], string> = {
   pending: "Working",
@@ -50,31 +80,232 @@ export type RubatoSpawn =
 
 /** The spawn call a tool row is, by its Pi call id; null for any other row. */
 export function spawnCallId(item: OrchestrationV2TurnItem | undefined): string | null {
-  return item?.type === "dynamic_tool" && item.toolName !== null && SPAWN_TOOLS.has(item.toolName)
+  return item?.type === "dynamic_tool" && normalizeSpawnToolName(item.toolName) !== null
     ? (item.nativeItemRef?.nativeId ?? null)
     : null;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function parseInlineSpec(input: Record<string, unknown> | null): Record<string, unknown> | null {
+  const raw = input?.inline_spec;
+  if (typeof raw === "string") {
+    try {
+      return asRecord(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+  return asRecord(raw);
+}
+
+function extractTeamIdentity(item: OrchestrationV2TurnItem): {
+  readonly teamRunId: string | null;
+  readonly teamName: string | null;
+  readonly spec: Record<string, unknown> | null;
+} {
+  if (item.type !== "dynamic_tool") return { teamRunId: null, teamName: null, spec: null };
+  const input = asRecord(item.input);
+  const spec = parseInlineSpec(input);
+  const outputText = toolOutputText(item.output);
+  let teamRunId: string | null = null;
+  let outputName: string | null = null;
+  if (outputText) {
+    try {
+      const parsed = asRecord(JSON.parse(outputText));
+      if (typeof parsed?.teamRunId === "string") teamRunId = parsed.teamRunId;
+      else if (typeof parsed?.team_run_id === "string") teamRunId = parsed.team_run_id;
+      if (typeof parsed?.teamName === "string") outputName = parsed.teamName;
+      else if (typeof parsed?.name === "string") outputName = parsed.name;
+    } catch {
+      const match = outputText.match(UUID_RE);
+      if (match) teamRunId = match[0];
+    }
+  }
+  const teamName =
+    outputName ??
+    (typeof spec?.name === "string" && spec.name.trim() ? spec.name.trim() : null) ??
+    (typeof input?.team_name === "string" && input.team_name.trim() ? input.team_name.trim() : null);
+  return { teamRunId, teamName, spec };
+}
+
+function extractAgentIdentity(item: OrchestrationV2TurnItem): {
+  readonly taskId: string | null;
+  readonly summary: string | null;
+  readonly model: string | null;
+  readonly effort: string | null;
+} {
+  if (item.type !== "dynamic_tool") return { taskId: null, summary: null, model: null, effort: null };
+  const input = asRecord(item.input);
+  const outputText = toolOutputText(item.output);
+  let taskId: string | null = null;
+  if (outputText) {
+    const match = outputText.match(TASK_ID_RE);
+    if (match) taskId = match[0];
+  }
+  const summary =
+    typeof input?.summary === "string" && input.summary.trim()
+      ? input.summary.trim()
+      : typeof input?.description === "string" && input.description.trim()
+        ? input.description.trim()
+        : null;
+  const model = typeof input?.model === "string" && input.model.trim() ? input.model.trim() : null;
+  const effort = typeof input?.effort === "string" && input.effort.trim() ? input.effort.trim() : null;
+  return { taskId, summary, model, effort };
+}
+
+function fallbackSpawnFromItem(item: OrchestrationV2TurnItem): RubatoSpawn | null {
+  if (item.type !== "dynamic_tool") return null;
+  const normalized = normalizeSpawnToolName(item.toolName);
+  if (normalized === null) return null;
+  const nowIso = item.startedAt ? String(item.startedAt) : new Date().toISOString();
+  const failed = item.status === "failed" || item.status === "interrupted" || item.status === "cancelled";
+  const status: RubatoSubagent["status"] = failed ? "failed" : "running";
+
+  if (normalized === "team_create") {
+    const { teamRunId, teamName, spec } = extractTeamIdentity(item);
+    const rawMembers = Array.isArray(spec?.members) ? spec.members : [];
+    const teamId = teamRunId ?? item.nativeItemRef?.nativeId ?? "team-pending";
+    const members: RubatoSubagent[] = rawMembers
+      .map((entry, index): RubatoSubagent | null => {
+        const rec = asRecord(entry);
+        if (!rec) return null;
+        const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : `member-${index + 1}`;
+        const model = typeof rec.model === "string" && rec.model.trim() ? rec.model.trim() : null;
+        const effort = typeof rec.effort === "string" && rec.effort.trim() ? rec.effort.trim() : null;
+        const role =
+          typeof rec.kind === "string" && rec.kind.trim()
+            ? rec.kind.trim()
+            : typeof rec.role === "string" && rec.role.trim()
+              ? rec.role.trim()
+              : null;
+        const modelLabel = formatSubagentModelLabel(model, effort);
+        return {
+          id: `${teamId}:${name}`,
+          parentAgentId: teamId,
+          title: name,
+          memberName: name,
+          role,
+          model,
+          effort,
+          modelLabel,
+          status,
+          startedAt: nowIso,
+          updatedAt: nowIso,
+        };
+      })
+      .filter((entry): entry is RubatoSubagent => entry !== null);
+    const team: RubatoSubagent = {
+      id: teamId,
+      title: teamName ?? "Team",
+      taskType: "local_workflow",
+      status,
+      startedAt: nowIso,
+      updatedAt: nowIso,
+    };
+    return { kind: "team", team, members };
+  }
+
+  const { taskId, summary, model, effort } = extractAgentIdentity(item);
+  const modelLabel = formatSubagentModelLabel(model, effort);
+  return {
+    kind: "agent",
+    agent: {
+      id: taskId ?? item.nativeItemRef?.nativeId ?? "agent-pending",
+      title: summary ?? "Subagent task",
+      label: summary,
+      model,
+      effort,
+      modelLabel,
+      status,
+      startedAt: nowIso,
+      updatedAt: nowIso,
+    },
+  };
+}
+
 /** The agent or taskforce a spawn call started, once the roster knows it. */
-export function rubatoSpawnFor(state: RubatoSessionState, callId: string): RubatoSpawn | null {
-  const team = state.teams.find((entry) => entry.spawnToolCallId === callId);
-  const agent = state.agents.find((entry) => entry.spawnToolCallId === callId);
-  if (!team && !agent) return null;
+export function rubatoSpawnFor(
+  state: RubatoSessionState,
+  callId: string,
+  item?: OrchestrationV2TurnItem,
+): RubatoSpawn | null {
+  let team = state.teams.find((entry) => entry.spawnToolCallId === callId);
+  let agent = state.agents.find((entry) => entry.spawnToolCallId === callId);
+
+  if (!team && !agent && item && item.type === "dynamic_tool") {
+    const normalized = normalizeSpawnToolName(item.toolName);
+    if (normalized === "team_create") {
+      const { teamRunId, teamName } = extractTeamIdentity(item);
+      team =
+        (teamRunId ? state.teams.find((entry) => entry.teamRunId === teamRunId) : undefined) ??
+        (teamName ? state.teams.find((entry) => entry.name === teamName) : undefined) ??
+        (state.teams.length === 1 ? state.teams[0] : undefined);
+    } else if (normalized === "Agent" || normalized === "task") {
+      const { taskId, summary } = extractAgentIdentity(item);
+      agent =
+        (taskId ? state.agents.find((entry) => entry.taskId === taskId) : undefined) ??
+        (summary ? state.agents.find((entry) => entry.label === summary || entry.title === summary) : undefined);
+    }
+  }
+
+  if (!team && !agent) return item ? fallbackSpawnFromItem(item) : null;
   const rows = rubatoAgentsFromSessionState(state);
   if (team) {
     const teamRow = rows.find((row) => row.id === team.teamRunId);
     return teamRow
       ? { kind: "team", team: teamRow, members: rows.filter((row) => row.parentAgentId === team.teamRunId) }
-      : null;
+      : (item ? fallbackSpawnFromItem(item) : null);
   }
   const row = rows.find((entry) => entry.id === agent!.taskId);
-  return row ? { kind: "agent", agent: row } : null;
+  return row ? { kind: "agent", agent: row } : (item ? fallbackSpawnFromItem(item) : null);
 }
 
 export function useRubatoSpawn(threadKey: string, item: OrchestrationV2TurnItem | undefined): RubatoSpawn | null {
   const callId = spawnCallId(item);
-  const state = usePublishedRubatoSessionState(callId === null ? null : threadKey);
-  return useMemo(() => (callId === null ? null : rubatoSpawnFor(state, callId)), [callId, state]);
+  const isSpawn = item !== undefined && isRubatoSpawnItem(item);
+  const state = usePublishedRubatoSessionState(isSpawn ? threadKey : null);
+  return useMemo(
+    () => (isSpawn ? rubatoSpawnFor(state, callId ?? "", item) : null),
+    [callId, isSpawn, item, state],
+  );
+}
+
+export function RubatoTimelineSpawnCard({
+  projectedItem,
+  threadKey,
+  threadRef,
+  environmentId,
+}: {
+  projectedItem: OrchestrationV2ProjectedTurnItem;
+  threadKey: string;
+  threadRef?: ScopedThreadRef | null;
+  environmentId: EnvironmentId | null | undefined;
+}) {
+  const needsDetail = turnItemNeedsDetailFetch(projectedItem.item);
+  const detail = useTurnItemDetail(
+    needsDetail && environmentId
+      ? {
+          environmentId,
+          threadId: projectedItem.sourceThreadId,
+          itemId: projectedItem.sourceItemId,
+          revision: turnItemDetailRevision(projectedItem.item),
+        }
+      : null,
+  );
+  const fetched = detail.data?.item;
+  const item = fetched?.type === projectedItem.item.type ? fetched : projectedItem.item;
+  const spawn = useRubatoSpawn(threadKey, item);
+  if (!spawn) return null;
+  return (
+    <div className="my-1.5 rounded-lg border border-border/70 bg-card/80 px-1 py-1">
+      <RubatoSpawnRow spawn={spawn} threadRef={threadRef} />
+    </div>
+  );
 }
 
 const stop = (event: SyntheticEvent) => event.stopPropagation();
@@ -201,6 +432,34 @@ export function RubatoSpawnRow({
       {open ? (
         <div className="mt-1 cursor-default rounded-md bg-muted/40 px-3 py-2" onClick={stop} onPointerDown={stop}>
           <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">{body}</pre>
+        </div>
+      ) : null}
+      {spawn.kind === "team" && spawn.members.length > 0 ? (
+        <div className="mt-1 flex flex-col gap-1 border-t border-border/50 px-2 pt-1.5 pb-1">
+          {spawn.members.map((member) => {
+            const memberMeta = agentMetaParts(member).join(" · ");
+            return (
+              <div
+                key={member.id}
+                className="flex min-w-0 items-baseline justify-between gap-2 text-2xs"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    aria-hidden
+                    className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT_CLASS[member.status])}
+                  />
+                  <span className="truncate font-medium text-foreground/90">
+                    {member.memberName ?? member.title}
+                  </span>
+                </span>
+                {memberMeta ? (
+                  <span className="truncate font-mono text-[.68rem] text-muted-foreground/80">
+                    {memberMeta}
+                  </span>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </div>

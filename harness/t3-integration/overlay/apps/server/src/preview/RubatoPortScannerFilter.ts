@@ -23,6 +23,9 @@ const INTERNAL_BASENAMES = new Set([
 const INTERNAL_SCRIPT_BASENAMES = new Set([
   "agy-acp-approval.mjs",
   "agy-mcp-server.mjs",
+  "child-rpc-entry.mjs",
+  "rpc-worker.mjs",
+  "rubato-memory-mcp.js",
 ]);
 
 const INTERNAL_ARG_TOKENS = new Set([

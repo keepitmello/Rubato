@@ -13,6 +13,7 @@ import { writeMemberTaskMap } from "../member-map"
 import { resolveTeamRuntimeDirs } from "../storage"
 
 import registerMemberExtension, { createMemberBoardService, parseMemberExtensionEnv } from "./index"
+import { MEMBER_TOOLS_ONLY_ENV } from "./index"
 import { TEAM_MESSAGE_CUSTOM_TYPE } from "../messaging/message"
 
 const TEAM_RUN_ID = "77777777-7777-4777-8777-777777777777"
@@ -428,6 +429,7 @@ const MEMBER_ENV_NAMES = [
   "RUBATO_TASK_MEMBER_TASK_ID",
   "RUBATO_TASK_TEAM_CONFIG",
   "PI_CODING_AGENT_SESSION_DIR",
+  MEMBER_TOOLS_ONLY_ENV,
 ] as const
 
 type MemberEnvName = typeof MEMBER_ENV_NAMES[number]
@@ -453,3 +455,41 @@ async function dispatch(
 ): Promise<void> {
   for (const handler of handlers.get(event) ?? []) await handler()
 }
+
+describe("member extension tools-only mode", () => {
+  test("#given RUBATO_MEMBER_TOOLS_ONLY=1 without sessionDir #when registered #then team_send and board tools register without starting inbox polling", async () => {
+    const root = mkdtempSync(join(tmpdir(), "senpi-member-tools-only-"))
+    roots.push(root)
+    const stateDir = join(root, "state")
+    const config = TeamModeConfigSchema.parse({ base_dir: join(stateDir, "teams") })
+    const snapshot = captureMemberEnv()
+    try {
+      process.env.SENPI_TASK_MEMBER = `${TEAM_RUN_ID}::alice`
+      process.env.RUBATO_TASK_MEMBER_TASK_ID = "st_00000009"
+      process.env.RUBATO_TASK_TEAM_CONFIG = JSON.stringify({ ...config, stateDir, members: ["alice", "bob"] })
+      delete process.env.PI_CODING_AGENT_SESSION_DIR
+      process.env[MEMBER_TOOLS_ONLY_ENV] = "1"
+
+      const tools: string[] = []
+      const handlers = new Map<string, Array<() => unknown>>()
+      const sent: unknown[] = []
+      const pi = {
+        registerTool(tool: { name: string }) { tools.push(tool.name) },
+        on(event: string, fn: () => unknown) {
+          handlers.set(event, [...(handlers.get(event) ?? []), fn])
+        },
+        sendMessage(msg: unknown) { sent.push(msg) },
+      } as unknown as ExtensionAPI
+
+      await registerMemberExtension(pi)
+      expect(tools).toContain("team_send")
+      for (const boardTool of TEAM_BOARD_TOOL_NAMES) {
+        expect(tools).toContain(boardTool)
+      }
+      expect(handlers.size).toBe(0)
+      expect(sent.length).toBe(0)
+    } finally {
+      restoreMemberEnv(snapshot)
+    }
+  })
+})

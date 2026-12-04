@@ -16,6 +16,8 @@ import { agentHeader, GENERATED_MARK } from './overlay/apps/server/src/provider/
 export { GENERATED_MARK };
 
 export const LEAD_AGENT = 'rubato-lead';
+export const TEAMMATE_AGENT = 'rubato-teammate';
+export const WORKER_AGENT = 'rubato-agent';
 export const LEAD_INSTANCE_ID = 'agy-rubato-lead';
 export const MCP_SERVER_NAME = 'rubato-tools';
 /** The locally installed exploration server (`~/.rubato/local/agy-fast`); only these three tools. */
@@ -68,6 +70,8 @@ export const AGY_SKILLS = Object.freeze([
 ]);
 
 const FRONTMATTER = agentHeader(LEAD_AGENT, '루바토 리드 — 방향을 같이 잡고, 맡긴 작업을 확인까지 마무리하는 메인 에이전트');
+const TEAMMATE_FRONTMATTER = agentHeader(TEAMMATE_AGENT, '루바토 팀원 — 태스크포스 오너·검증 담당으로 공유 작업판과 팀 메시지로 협업하는 에이전트');
+const WORKER_FRONTMATTER = agentHeader(WORKER_AGENT, '루바토 워커 — 리드가 위임한 단일 작업을 끝까지 수행하고 결과만 돌려주는 서브에이전트');
 
 // agy 안에서 일한다는 것. 리드 프롬프트 정본에서 유일하게 갈라지는 문단이다.
 // T3 는 agy 대화에만 자기 MCP(t3-code)를 붙인다(Rubato 엔진 대화는 받지 않는다). 그 도구는
@@ -77,6 +81,16 @@ const AGY_ENVIRONMENT = [
   '# Here',
   'I run inside the official agy CLI. Rubato\'s core workspace tools (`read`, `apply_patch`, `bash`, `memory_search`, `Agent`, `team_create`, `tool_search`, etc.) are already loaded from the `rubato-tools` MCP server; deferred Rubato tools are discovered with `tool_search` and called via `call_mcp_tool` (`ServerName: "rubato-tools"`, `ToolName`, `Arguments`), not treated as missing when absent from the top-level tool list. The app may also attach its own `t3-code` tools. When a Rubato tool or skill covers the work, I use the Rubato one: `memory_search` for project and user memory, `session_search` / `session_list` / `session_read` / `session_send` / `session_create` / `session_wait` for finding, reading, or messaging other Rubato or Antigravity conversations (rather than `t3-code` thread tools), `browser_agent` for browser tasks, `Agent` or a team for delegation, and `computer_use` (backed by Cua Driver; see the `macos-computer-use` skill for edge cases) for native macOS app screens rather than my own AppleScript or accessibility scripts. For UI mockups and visual deliverables, render an image (e.g. local HTML-to-PNG or `image_create`) and embed it inline as `![](path)`, or draw directly with ```` ```svg ```` / ```` ```mermaid ```` blocks. I edit only within what the user handed me and respect both AGY\'s approval prompts and Rubato\'s tool policy.',
   'Keep replies short and plain: answer the question directly, describe behavior in everyday words instead of internal symbol names (functions, variables, config keys) unless the user asks or needs to edit them, and stop once the point is clear instead of explaining every detail up front.',
+].join('\n\n');
+
+const AGY_TEAMMATE_ENVIRONMENT = [
+  '# Here',
+  'I run inside the official agy CLI as a Rubato taskforce teammate (NOT the lead). Rubato\'s workspace and team tools (`read`, `apply_patch`, `bash`, `eval`, `memory_search`, `team_send`, `team_task_create`, `team_task_list`, `team_task_get`, `team_task_update`, `tool_search`, etc.) are loaded from the `rubato-tools` MCP server; deferred Rubato tools are discovered with `tool_search` and called via `call_mcp_tool` (`ServerName: "rubato-tools"`, `ToolName`, `Arguments`). Use `team_task_*` for the shared board and `team_send` to coordinate with peers or report to the lead. I stay inside my assigned brief, write ownership, and done criteria.',
+].join('\n\n');
+
+const AGY_WORKER_ENVIRONMENT = [
+  '# Here',
+  'I run inside the official agy CLI as a delegated Rubato worker (NOT the lead). Rubato\'s workspace tools (`read`, `apply_patch`, `bash`, `eval`, `memory_search`, `tool_search`, etc.) are loaded from the `rubato-tools` MCP server; deferred Rubato tools are discovered with `tool_search` and called via `call_mcp_tool` (`ServerName: "rubato-tools"`, `ToolName`, `Arguments`). I execute only the delegated brief and return a concise, verified result.',
 ].join('\n\n');
 
 // agy 커스텀 에이전트는 excludeDefaultComponents: true 로 기본 프롬프트 조각을 끄기 때문에
@@ -164,6 +178,10 @@ export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, 
 // 이유도 build.sh 와 같다.
 export const LEAD_PIECES = Object.freeze(['preamble.pi.md', 'base.pi.md', 'brief-exchange.pi.md',
   'core-lead.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
+export const TEAMMATE_PIECES = Object.freeze(['preamble.pi.md', 'base.pi.md', 'brief-exchange.pi.md',
+  'core-teammate.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
+export const WORKER_PIECES = Object.freeze(['preamble.pi.md', 'base.pi.md', 'brief-exchange.pi.md',
+  'core-agent.pi.md', 'calm.pi.md', 'voice.md']);
 
 export function formatUserAgentsBlock(text) {
   const trimmed = typeof text === 'string' ? text.trim() : '';
@@ -211,6 +229,61 @@ export async function renderLeadAgent(promptsDir = PROMPTS, {
   return `${FRONTMATTER}\n\n${GENERATED_MARK}\n\n${sections.join('\n\n')}\n`;
 }
 
+async function renderRoleAgent(promptsDir, {
+  frontmatter,
+  pieceList,
+  environmentSection,
+  skillsDir = SKILLS,
+  userAgents = '',
+  home,
+}) {
+  const skillsSection = await renderLeadSkills(skillsDir, AGY_SKILLS, { home });
+  const pieces = [
+    ...pieceList.slice(0, 4),
+    environmentSection,
+    ...(skillsSection ? [skillsSection] : []),
+    ...pieceList.slice(4),
+  ];
+  const sections = [];
+  for (const piece of pieces) {
+    const text = pieceList.includes(piece) ? await readFile(path.join(promptsDir, piece), 'utf8') : piece;
+    sections.push(text.trim());
+  }
+  const agentsBlock = formatUserAgentsBlock(userAgents);
+  if (agentsBlock) sections.push(agentsBlock);
+  return `${frontmatter}\n\n${GENERATED_MARK}\n\n${sections.join('\n\n')}\n`;
+}
+
+export async function renderTeammateAgent(promptsDir = PROMPTS, {
+  skillsDir = SKILLS,
+  userAgents = '',
+  home,
+} = {}) {
+  return renderRoleAgent(promptsDir, {
+    frontmatter: TEAMMATE_FRONTMATTER,
+    pieceList: TEAMMATE_PIECES,
+    environmentSection: AGY_TEAMMATE_ENVIRONMENT,
+    skillsDir,
+    userAgents,
+    home,
+  });
+}
+
+export async function renderWorkerAgent(promptsDir = PROMPTS, {
+  skillsDir = SKILLS,
+  userAgents = '',
+  home,
+} = {}) {
+  return renderRoleAgent(promptsDir, {
+    frontmatter: WORKER_FRONTMATTER,
+    pieceList: WORKER_PIECES,
+    environmentSection: AGY_WORKER_ENVIRONMENT,
+    skillsDir,
+    userAgents,
+    home,
+  });
+}
+
 // PATH 먼저, 그다음 공식 설치기가 두는 ~/.local/bin. launchd 로 도는 업데이트는 PATH 가
 // 짧아서 뒤쪽이 없으면 못 찾는다. 인스턴스에는 절대경로가 들어가야 한다.
 /**
@@ -241,15 +314,47 @@ export function agyHome(env, platform = process.platform) {
   return env.HOME || (platform === 'win32' ? env.USERPROFILE : undefined) || undefined;
 }
 
+async function installGeneratedAgentFile(file, render) {
+  let current = null;
+  try { current = await readFile(file, 'utf8'); } catch { /* 처음 */ }
+  if (current !== null && !current.includes(GENERATED_MARK)) return 'kept';
+  const next = await render();
+  if (current === next) return 'unchanged';
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, next);
+  return 'written';
+}
+
+export async function installTeammateAgent(home, promptsDir = PROMPTS, {
+  env = process.env,
+  rubatoHome,
+  skillsDir = SKILLS,
+} = {}) {
+  const file = path.join(home, '.gemini', 'config', 'agents', `${TEAMMATE_AGENT}.md`);
+  const userRoot = rubatoHome || (env?.RUBATO_HOME?.trim() ? env.RUBATO_HOME.trim() : path.join(home, '.rubato'));
+  const agentsFile = env?.RUBATO_USER_AGENTS_FILE?.trim() || path.join(userRoot, 'AGENTS.md');
+  const userAgents = await readOptionalTrimmed(agentsFile);
+  return installGeneratedAgentFile(file, () => renderTeammateAgent(promptsDir, { skillsDir, userAgents, home }));
+}
+
+export async function installWorkerAgent(home, promptsDir = PROMPTS, {
+  env = process.env,
+  rubatoHome,
+  skillsDir = SKILLS,
+} = {}) {
+  const file = path.join(home, '.gemini', 'config', 'agents', `${WORKER_AGENT}.md`);
+  const userRoot = rubatoHome || (env?.RUBATO_HOME?.trim() ? env.RUBATO_HOME.trim() : path.join(home, '.rubato'));
+  const agentsFile = env?.RUBATO_USER_AGENTS_FILE?.trim() || path.join(userRoot, 'AGENTS.md');
+  const userAgents = await readOptionalTrimmed(agentsFile);
+  return installGeneratedAgentFile(file, () => renderWorkerAgent(promptsDir, { skillsDir, userAgents, home }));
+}
+
 export async function installLeadAgent(home, promptsDir = PROMPTS, {
   env = process.env,
   rubatoHome,
   skillsDir = SKILLS,
 } = {}) {
   const file = path.join(home, '.gemini', 'config', 'agents', `${LEAD_AGENT}.md`);
-  let current = null;
-  try { current = await readFile(file, 'utf8'); } catch { /* 처음 */ }
-  if (current !== null && !current.includes(GENERATED_MARK)) return 'kept';
   const userRoot = rubatoHome || (env?.RUBATO_HOME?.trim() ? env.RUBATO_HOME.trim() : path.join(home, '.rubato'));
   const leadFile = env?.RUBATO_LEAD_PROMPT_FILE?.trim() || path.join(userRoot, 'lead-system-prompt.md');
   const agentsFile = env?.RUBATO_USER_AGENTS_FILE?.trim() || path.join(userRoot, 'AGENTS.md');
@@ -257,16 +362,28 @@ export async function installLeadAgent(home, promptsDir = PROMPTS, {
     readOptionalTrimmed(leadFile),
     readOptionalTrimmed(agentsFile),
   ]);
-  const next = await renderLeadAgent(promptsDir, {
+  const leadResult = await installGeneratedAgentFile(file, () => renderLeadAgent(promptsDir, {
     skillsDir,
     leadOverride: leadOverride || null,
     userAgents,
     home,
-  });
-  if (current === next) return 'unchanged';
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, next);
-  return 'written';
+  }));
+  // Also install the non-lead teammate and worker agents whenever their prompt pieces exist.
+  for (const [agentName, pieceFile, renderFn] of [
+    [TEAMMATE_AGENT, 'core-teammate.pi.md', renderTeammateAgent],
+    [WORKER_AGENT, 'core-agent.pi.md', renderWorkerAgent],
+  ]) {
+    try {
+      await access(path.join(promptsDir, pieceFile), constants.R_OK);
+    } catch {
+      continue;
+    }
+    await installGeneratedAgentFile(
+      path.join(home, '.gemini', 'config', 'agents', `${agentName}.md`),
+      () => renderFn(promptsDir, { skillsDir, userAgents, home }),
+    );
+  }
+  return leadResult;
 }
 
 function isRubatoSkillLink(target, skillName) {
