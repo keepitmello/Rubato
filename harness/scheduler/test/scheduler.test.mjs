@@ -12,6 +12,7 @@ import { createScheduleStore } from '../../../packages/schedule-core/src/index.m
 import { createEngineConnector } from '../src/engine.mjs';
 import { createScheduler } from '../src/scheduler.mjs';
 import { resolveTarget } from '../src/runner.mjs';
+import { main as runCli } from '../src/cli.mjs';
 
 // End to end below the model: a real Pi server on a Unix socket, its session router and
 // JSONL files, the real engine connector reading a real descriptor, the real store and
@@ -369,4 +370,336 @@ test('a one-off message is delivered without a task or a run row; a message row 
   const [left] = await settled(env.store, task.id);
   assert.deepEqual([left.status, left.reason], ['failed', 'interrupted']);
   assert.equal((await env.store.runs(task.id)).runs.length, 1, 'the message made no run row');
+});
+
+test('conditional task: unmet skips quietly without a session, met passes output, on_change deduplicates, and manual run_now bypasses', async (t) => {
+  const env = await setup(t);
+  const flagFile = path.join(env.project, 'prs.txt');
+  env.clock.value = new Date('2026-09-29T00:00:00Z'); // 09:00 Seoul
+  const task = await env.store.create({
+    name: 'PR Watch',
+    cwd: env.project,
+    prompt: 'Review matching PRs.',
+    schedule: { kind: 'interval', everyMinutes: 15 },
+    condition: {
+      command: `test -s "${flagFile}" && cat "${flagFile}"`,
+      summary: 'Matching PRs exist',
+      mode: 'on_change',
+    },
+  });
+  const scheduler = env.scheduler();
+  await scheduler.start();
+
+  // 09:15 and 09:30: flag missing → exit != 0 → zero sessions, collapsed quiet skip, unmetCount increments.
+  env.clock.value = new Date('2026-09-29T00:15:05Z');
+  await scheduler.tick();
+  await until(() => scheduler.inflight.size === 0);
+  env.clock.value = new Date('2026-09-29T00:30:05Z');
+  await scheduler.tick();
+  await until(() => scheduler.inflight.size === 0);
+
+  let runs = (await env.store.runs(task.id)).runs;
+  assert.equal(runs.length, 1);
+  assert.deepEqual([runs[0].status, runs[0].reason, runs[0].skipCount, runs[0].sessionId], ['skipped', 'condition-unmet', 2, null]);
+  let view = await env.store.get(task.id);
+  assert.deepEqual([view.conditionState.lastMatched, view.conditionState.lastError, view.conditionState.unmetCount], [false, null, 2]);
+  const client = await env.engine.connect();
+  try { assert.deepEqual(await client.list(), [], 'unmet condition creates zero sessions'); } finally { await client.close(); }
+
+  // Manual run_now bypasses the unmet condition and starts a session directly.
+  await env.store.runNow(task.id);
+  await scheduler.tick();
+  await until(async () => (await env.store.runs(task.id)).runs.length === 2 && (await env.store.runs(task.id)).runs.every((r) => r.status !== 'running'));
+  runs = (await env.store.runs(task.id)).runs;
+  assert.deepEqual([runs[0].trigger, runs[0].status], ['manual', 'success']);
+  assert.ok(runs[0].sessionId);
+
+  // 09:45: flag appears → condition met → launches session with [Condition output] appended.
+  await writeFile(flagFile, 'PR #101\nPR #102\nPR #103\n');
+  env.clock.value = new Date('2026-09-29T00:45:05Z');
+  await scheduler.tick();
+  await until(async () => (await env.store.runs(task.id)).runs.length === 3 && (await env.store.runs(task.id)).runs.every((r) => r.status !== 'running'));
+  runs = (await env.store.runs(task.id)).runs;
+  assert.deepEqual([runs[0].trigger, runs[0].status], ['schedule', 'success']);
+  const entries = await sessionEntries(env.service, runs[0].sessionId);
+  const userMsg = entries.find((e) => e.type === 'message' && e.message.role === 'user')?.message?.content;
+  const promptText = typeof userMsg === 'string' ? userMsg : JSON.stringify(userMsg);
+  assert.match(promptText, /Review matching PRs\./);
+  assert.match(promptText, /\[Condition output\]/);
+  assert.match(promptText, /PR #101/);
+
+  // 10:00: same output → on_change skips quietly as condition-unchanged (no duplicate session).
+  env.clock.value = new Date('2026-09-29T01:00:05Z');
+  await scheduler.tick();
+  await until(() => scheduler.inflight.size === 0);
+  runs = (await env.store.runs(task.id)).runs;
+  assert.deepEqual([runs[0].status, runs[0].reason, runs[0].skipCount, runs[0].sessionId], ['skipped', 'condition-unchanged', 1, null]);
+
+  // 10:15: output changes → triggers a new session.
+  await writeFile(flagFile, 'PR #101\nPR #102\nPR #103\nPR #104\n');
+  env.clock.value = new Date('2026-09-29T01:15:05Z');
+  await scheduler.tick();
+  await until(async () => (await env.store.runs(task.id)).runs.length === 5 && (await env.store.runs(task.id)).runs.every((r) => r.status !== 'running'));
+  runs = (await env.store.runs(task.id)).runs;
+  assert.deepEqual([runs[0].trigger, runs[0].status], ['schedule', 'success']);
+  assert.ok(runs[0].sessionId);
+});
+
+test('conditional task: every_match triggers on unchanged output, passOutput:false omits output, and sendTo works with conditions', async (t) => {
+  const env = await setup(t);
+  const { engine, woken } = wakingEngine(env);
+  env.clock.value = new Date('2026-09-29T00:00:00Z');
+  const everyTask = await env.store.create({
+    name: 'Always Run',
+    cwd: env.project,
+    prompt: 'Do work.',
+    schedule: { kind: 'interval', everyMinutes: 15 },
+    condition: { command: 'echo SAME', mode: 'every_match', passOutput: false },
+  });
+  const msgTask = await env.store.create({
+    name: 'Alert Segno',
+    sendTo: 'companion',
+    prompt: 'Alert fired.',
+    schedule: { kind: 'interval', everyMinutes: 15 },
+    condition: { command: 'echo "3 items ready"', mode: 'on_change', passOutput: true },
+  });
+  const scheduler = env.scheduler({ engine, env: await companionHome(env, 'segno-conv-9') });
+  await scheduler.start();
+
+  env.clock.value = new Date('2026-09-29T00:15:05Z');
+  await scheduler.tick();
+  await until(() => scheduler.inflight.size === 0 && woken.length === 1);
+  assert.match(woken[0].text, /Alert fired\./);
+  assert.match(woken[0].text, /\[Condition output\]\n3 items ready/);
+
+  const firstRun = (await env.store.runs(everyTask.id)).runs[0];
+  const firstEntries = await sessionEntries(env.service, firstRun.sessionId);
+  const firstPrompt = JSON.stringify(firstEntries.find((e) => e.type === 'message' && e.message.role === 'user')?.message?.content);
+  assert.doesNotMatch(firstPrompt, /\[Condition output\]/);
+
+  // Next tick: every_match fires again, while sendTo on_change skips quietly.
+  env.clock.value = new Date('2026-09-29T00:30:05Z');
+  await scheduler.tick();
+  await until(() => scheduler.inflight.size === 0);
+  assert.equal((await env.store.runs(everyTask.id)).runs.filter((r) => r.status === 'success').length, 2);
+  assert.equal(woken.length, 1, 'unchanged sendTo condition does not resend');
+  assert.equal((await env.store.runs(msgTask.id)).runs[0].reason, 'condition-unchanged');
+});
+
+test('condition timeout records condition-error without stalling other tasks, and CLI test command works', async (t) => {
+  const env = await setup(t);
+  env.clock.value = new Date('2026-09-29T00:00:00Z');
+  const slow = await env.store.create({
+    name: 'Slow Cond',
+    cwd: env.project,
+    prompt: 'never',
+    schedule: { kind: 'interval', everyMinutes: 15 },
+    condition: { command: 'sleep 10', summary: 'Slow check', timeoutSec: 1 },
+  });
+  const fast = await env.store.create({
+    name: 'Fast Task',
+    cwd: env.project,
+    prompt: 'hello',
+    schedule: { kind: 'interval', everyMinutes: 15 },
+  });
+  const scheduler = env.scheduler();
+  await scheduler.start();
+
+  env.clock.value = new Date('2026-09-29T00:15:05Z');
+  await scheduler.tick();
+  // Fast task settles even while slow condition is still timing out.
+  const [fastRun] = await settled(env.store, fast.id);
+  assert.equal(fastRun.status, 'success');
+  await until(() => scheduler.inflight.size === 0);
+  const [slowRun] = (await env.store.runs(slow.id)).runs;
+  assert.deepEqual([slowRun.status, slowRun.reason, slowRun.sessionId], ['failed', 'condition-error', null]);
+  assert.match(slowRun.detail, /timed out/i);
+  const slowView = await env.store.get(slow.id);
+  assert.match(slowView.conditionState.lastError, /timed out/i);
+
+  // CLI `test` and `list` commands
+  const okTask = await env.store.create({
+    name: 'CLI Cond',
+    cwd: env.project,
+    prompt: 'hi',
+    schedule: { kind: 'interval', everyMinutes: 10 },
+    condition: { command: 'echo "ready-item"', summary: 'Has ready item' },
+  });
+  let out = '';
+  const code = await runCli(['test', okTask.name, '--json'], { store: env.store, out: (s) => { out += s; } });
+  assert.equal(code, 0);
+  const parsed = JSON.parse(out);
+  assert.equal(parsed.matched, true);
+  assert.equal(parsed.output, 'ready-item');
+  assert.equal(parsed.wouldTrigger, true);
+
+  let listOut = '';
+  await runCli(['list'], { store: env.store, out: (s) => { listOut += s; } });
+  assert.match(listOut, /condition: Has ready item/);
+});
+
+test('failed condition-triggered run rolls back lastTriggeredFingerprint so on_change retries on next tick', async (t) => {
+  const env = await setup(t);
+  env.clock.value = new Date('2026-09-29T00:00:00Z');
+  const task = await env.store.create({
+    name: 'Retryable PR Watch',
+    cwd: env.project,
+    prompt: 'Review PRs',
+    schedule: { kind: 'interval', everyMinutes: 5 },
+    condition: { command: 'echo "PR #101\nPR #102\nPR #103"', mode: 'on_change' },
+  });
+  let engineDown = true;
+  const scheduler = env.scheduler({
+    engine: {
+      ...env.engine,
+      connect: async () => {
+        if (engineDown) throw new Error('connect ECONNREFUSED');
+        return env.engine.connect();
+      },
+    },
+  });
+  await scheduler.start();
+
+  // 09:05: condition matches, but engine is unavailable -> fails and restores lastTriggeredFingerprint to null.
+  env.clock.value = new Date('2026-09-29T00:05:05Z');
+  await scheduler.tick();
+  await until(() => scheduler.inflight.size === 0);
+  let runs = (await env.store.runs(task.id)).runs;
+  assert.equal(runs.length, 1);
+  assert.deepEqual([runs[0].status, runs[0].reason], ['failed', 'engine-unavailable']);
+  assert.equal((await env.store.get(task.id)).conditionState.lastTriggeredFingerprint, null);
+
+  // 09:10: engine is back, same condition output -> retries and succeeds instead of skipping as condition-unchanged.
+  engineDown = false;
+  env.clock.value = new Date('2026-09-29T00:10:05Z');
+  await scheduler.tick();
+  await until(() => scheduler.inflight.size === 0);
+  runs = (await env.store.runs(task.id)).runs;
+  assert.equal(runs.length, 2);
+  assert.deepEqual([runs[0].status, runs[0].reason], ['success', null]);
+  assert.ok((await env.store.get(task.id)).conditionState.lastTriggeredFingerprint);
+
+  // 09:15: now that it succeeded, same output skips quietly as condition-unchanged.
+  env.clock.value = new Date('2026-09-29T00:15:05Z');
+  await scheduler.tick();
+  await until(() => scheduler.inflight.size === 0);
+  runs = (await env.store.runs(task.id)).runs;
+  assert.deepEqual([runs[0].status, runs[0].reason], ['skipped', 'condition-unchanged']);
+});
+
+test('disabling a task or editing its condition command mid-evaluation discards stale results', async (t) => {
+  const env = await setup(t);
+  env.clock.value = new Date('2026-09-29T00:00:00Z');
+  const disabledMidCheck = await env.store.create({
+    name: 'Disable Mid Check',
+    cwd: env.project,
+    prompt: 'should not run',
+    schedule: { kind: 'interval', everyMinutes: 15 },
+    condition: { command: 'echo old-disabled' },
+  });
+  const editedMidCheck = await env.store.create({
+    name: 'Edit Mid Check',
+    cwd: env.project,
+    prompt: 'should not run with stale command',
+    schedule: { kind: 'interval', everyMinutes: 15 },
+    condition: { command: 'echo old-cmd' },
+  });
+  const gates = new Map();
+  const release = (cmd) => gates.get(cmd)?.resolve();
+  const scheduler = env.scheduler({
+    checkCondition: (cond) => new Promise((resolve) => {
+      let done;
+      const ready = new Promise((r) => { done = r; });
+      gates.set(cond.command, { resolve: done });
+      void ready.then(() => resolve({
+        matched: true,
+        exitCode: 0,
+        output: cond.command,
+        outputPreview: cond.command,
+        stderr: '',
+        truncated: false,
+        fingerprint: `fp:${cond.command}`,
+        changed: true,
+        wouldTrigger: true,
+        timedOut: false,
+        aborted: false,
+        error: null,
+        durationMs: 10,
+      }));
+    }),
+  });
+  await scheduler.start();
+
+  env.clock.value = new Date('2026-09-29T00:15:05Z');
+  await scheduler.tick();
+  await until(() => gates.has('echo old-disabled') && gates.has('echo old-cmd'));
+
+  // Mutate both tasks while their condition evaluations are still in flight.
+  await env.store.setEnabled(disabledMidCheck.id, false);
+  await env.store.update(editedMidCheck.id, { condition: { command: 'echo new-cmd' } });
+
+  release('echo old-disabled');
+  release('echo old-cmd');
+  await until(() => scheduler.inflight.size === 0);
+
+  assert.deepEqual((await env.store.runs(disabledMidCheck.id)).runs, []);
+  assert.equal((await env.store.get(disabledMidCheck.id)).conditionState, null);
+  assert.deepEqual((await env.store.runs(editedMidCheck.id)).runs, []);
+  assert.equal((await env.store.get(editedMidCheck.id)).conditionState, null);
+});
+
+test('manual run_now queued during an in-flight condition check is preserved and runs promptly when check finishes', async (t) => {
+  const env = await setup(t);
+  env.clock.value = new Date('2026-09-29T00:00:00Z');
+  const task = await env.store.create({
+    name: 'Slow Gate Manual Run',
+    cwd: env.project,
+    prompt: 'hi',
+    schedule: { kind: 'interval', everyMinutes: 15 },
+    condition: { command: 'echo slow' },
+  });
+  let finishCheck;
+  let checkStarted = false;
+  const scheduler = env.scheduler({
+    checkCondition: () => new Promise((resolve) => {
+      checkStarted = true;
+      finishCheck = () => resolve({
+        matched: false,
+        exitCode: 1,
+        output: '',
+        outputPreview: null,
+        stderr: '',
+        truncated: false,
+        fingerprint: 'empty',
+        changed: false,
+        wouldTrigger: false,
+        timedOut: false,
+        aborted: false,
+        error: null,
+        durationMs: 20,
+      });
+    }),
+  });
+  await scheduler.start();
+
+  // Start condition check at 09:15.
+  env.clock.value = new Date('2026-09-29T00:15:05Z');
+  await scheduler.tick();
+  await until(() => checkStarted);
+
+  // Queue manual run_now while condition check is still running, and run a tick during the check.
+  await env.store.runNow(task.id);
+  await scheduler.tick();
+  assert.equal(env.store.read().requests.length, 1, 'manual run_now request must be preserved while condition is checking');
+
+  // Release the condition check (unmet); scheduler immediately picks up the preserved manual run_now.
+  finishCheck();
+  await until(async () => {
+    const { runs } = await env.store.runs(task.id);
+    return runs.some((r) => r.trigger === 'manual' && r.status === 'success');
+  });
+  const runs = (await env.store.runs(task.id)).runs;
+  assert.equal(runs[0].trigger, 'manual');
+  assert.equal(runs[0].status, 'success');
+  assert.equal(env.store.read().requests.length, 0);
 });

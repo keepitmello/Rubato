@@ -5,11 +5,26 @@
 // used, so the CLI, the session tool and the app's settings page keep working unchanged.
 // A message task reaches its conversation through the engine's own `wake` (session-link), the
 // way Segno's heartbeat does, so it starts no session.
-import { createScheduleStore } from '../../../packages/schedule-core/src/index.mjs';
+import { ScheduleError, createScheduleStore, evaluateCondition, findTask } from '../../../packages/schedule-core/src/index.mjs';
 import { createScheduler } from './scheduler.mjs';
 import { releaseLock, tryLock } from './lock.mjs';
 
 export const LOCK_RETRY_MS = 30_000;
+
+/** Evaluate an existing task's condition immediately without creating a run or session. */
+export async function testTaskCondition(store, taskQuery, { env = process.env, signal } = {}) {
+  const task = findTask((await store.list()).tasks, taskQuery);
+  if (!task.condition) {
+    throw new ScheduleError('invalid', `Task "${task.name}" has no condition configured.`, { field: 'condition' });
+  }
+  const result = await evaluateCondition(task.condition, {
+    cwd: task.cwd ?? undefined,
+    env,
+    signal,
+    previousFingerprint: task.conditionState?.lastTriggeredFingerprint ?? null,
+  });
+  return { task, result };
+}
 
 export async function start(ctx) {
   const { options = {} } = ctx;
@@ -39,6 +54,7 @@ export async function start(ctx) {
   await scheduler.start();
   return {
     tick: () => scheduler.tick(),
+    testCondition: (taskQuery) => testTaskCondition(store, taskQuery, { env: ctx.env ?? process.env, signal: ctx.signal }),
     async close() {
       try { await scheduler.stop(); } finally { releaseLock(root); }
     },

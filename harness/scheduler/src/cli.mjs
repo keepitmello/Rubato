@@ -6,15 +6,23 @@
 // session started.
 import { COMPANION_TARGET, createScheduleStore, findTask, formatNextRun, ScheduleError } from '../../../packages/schedule-core/src/index.mjs';
 import { engineLaunchAgentLoaded, startScheduler } from './launchd.mjs';
+import { testTaskCondition } from './service.mjs';
 
 const USAGE = `usage: rubato schedule [list] [--json]
        rubato schedule run <task>          start a task now (name, id or id prefix)
+       rubato schedule test <task> [--json] test a task's pre-run condition without launching it
        rubato schedule runs <task> [--json] a task's recent runs
        rubato schedule send <to> <text…>   send a message now to "companion" (the default companion), "companion:<id>" or a conversation id
        rubato schedule status              is the scheduler running on this Mac
        rubato schedule install             make sure it runs: the Rubato engine, kept by launchd, runs it`;
 
-const SKIP_LABEL = { sleep: 'Mac was asleep', 'not-running': "didn't run (Mac off or scheduler not running)", overlap: 'previous run still going' };
+const SKIP_LABEL = {
+  sleep: 'Mac was asleep',
+  'not-running': "didn't run (Mac off or scheduler not running)",
+  overlap: 'previous run still going',
+  'condition-unmet': 'condition not met',
+  'condition-unchanged': 'condition unchanged',
+};
 const pad = (value) => String(value).padStart(2, '0');
 const stamp = (iso) => { const at = new Date(iso); return `${at.getMonth() + 1}/${at.getDate()} ${pad(at.getHours())}:${pad(at.getMinutes())}`; };
 
@@ -44,10 +52,24 @@ export async function main(argv, { env = process.env, out = (text) => process.st
         `${task.enabled ? '●' : '○'} ${task.name}  [${task.id.slice(0, 8)}]`,
         `    ${task.summary} · ${task.enabled ? `next: ${task.nextRunLabel ?? '—'}` : 'off'} · ${task.sendTo ? 'message, no session' : task.model ?? 'default model'}`,
         `    ${task.sendTo ? `→ ${targetLabel(task.sendTo)}` : task.cwd}`,
+        ...(task.condition ? [`    condition: ${task.condition.summary ?? task.condition.command} (${task.condition.mode}${task.conditionState?.lastCheckedAt ? `, checked ${stamp(task.conditionState.lastCheckedAt)}: ${task.conditionState.lastError ? `error: ${task.conditionState.lastError}` : task.conditionState.lastMatched ? 'matched' : 'unmet'}` : ''})`] : []),
         `    last: ${task.running ? 'running now' : describeRun(task.lastRun)}`,
       ].join('\n'));
       const banner = listing.scheduler.running ? '' : '\nThe scheduler is not running on this Mac — tasks will not run. Start it: rubato schedule install\n';
       print(listing, `${lines.length ? lines.join('\n\n') : 'No scheduled tasks. Ask any Rubato session, or use Settings > Scheduled tasks in the app.'}\n${banner}`);
+      return 0;
+    }
+    case 'test': {
+      const { task, result } = await testTaskCondition(store, target, { env });
+      const status = result.error ? `error (${result.error})` : result.matched
+        ? (result.wouldTrigger ? 'matched (would run)' : 'matched (unchanged, would skip)')
+        : `not met (exit ${result.exitCode})`;
+      const lines = [
+        `${task.name}: ${status} · ${result.durationMs}ms`,
+        ...(result.output ? [`output:\n${result.output}`] : []),
+        ...(!result.output && result.stderr ? [`stderr:\n${result.stderr}`] : []),
+      ];
+      print({ taskId: task.id, ...result }, `${lines.join('\n')}\n`);
       return 0;
     }
     case 'run': {

@@ -3,19 +3,38 @@ import { describe, expect, it } from "@effect/vitest";
 import type { ScheduledTask, ScheduleRun } from "../../state/rubatoSchedule";
 import {
   COPY,
+  COPY_KO,
+  classifyTask,
+  conditionInputFromForm,
+  conditionStatusText,
   durationLabel,
   emptyForm,
+  filterTasks,
+  folderBasename,
   formFieldOf,
   formFromTask,
+  formatNextRunLocalized,
+  formatScheduleSummary,
   inputFromForm,
+  intervalFromPreset,
+  intervalPresetValue,
+  isCompletedOnceTask,
+  isQuietConditionSkip,
+  lastRunCompactLabel,
+  partitionAndGroup,
   reasonLabel,
   runActions,
+  runBadgeVariant,
   runTimeLabel,
   scheduleFromForm,
   scheduleModels,
+  scopeCounts,
   statusLabel,
   targetLabel,
+  taskHasRecentFailure,
+  taskNextLabel,
   validateForm,
+  whenLabel,
   type TaskForm,
 } from "./RubatoScheduleSettings.logic";
 
@@ -122,6 +141,7 @@ describe("schedule form", () => {
       model: null,
       thinking: null,
       schedule: { kind: "daily", time: "09:00" },
+      condition: null,
     });
     expect(inputFromForm(filled({ model: "anthropic/claude-opus-5-5", thinking: "high" }))?.thinking).toBe("high");
   });
@@ -136,6 +156,8 @@ describe("schedule form", () => {
       model: "openai-codex/gpt-6-sol",
       thinking: "high",
       schedule: { kind: "interval", everyHours: 6, window: { start: "08:00", end: "20:00" } },
+      condition: null,
+      conditionState: null,
       enabled: true,
       summary: "Every 6 hours (08:00–20:00)",
       nextRunAt: null,
@@ -156,6 +178,10 @@ describe("schedule form", () => {
     expect(formFieldOf("schedule.time")).toBe("time");
     expect(formFieldOf("schedule.days")).toBe("days");
     expect(formFieldOf("schedule.everyHours")).toBe("schedule");
+    expect(formFieldOf("schedule.everyMinutes")).toBe("schedule");
+    expect(formFieldOf("condition.command")).toBe("conditionCommand");
+    expect(formFieldOf("condition.summary")).toBe("conditionSummary");
+    expect(formFieldOf("condition.timeoutSec")).toBe("conditionTimeout");
     expect(formFieldOf("cwd")).toBe("cwd");
     expect(formFieldOf("sendTo")).toBe("conversation");
     expect(formFieldOf(undefined)).toBeNull();
@@ -174,6 +200,7 @@ describe("message tasks", () => {
       model: null,
       thinking: null,
       schedule: { kind: "daily", time: "09:00" },
+      condition: null,
     });
     // A folder is not asked for when no session starts.
     expect(validateForm({ ...form, cwd: "" })).toEqual({});
@@ -195,6 +222,8 @@ describe("message tasks", () => {
       model: null,
       thinking: null,
       schedule: { kind: "daily", time: "20:00" },
+      condition: null,
+      conditionState: null,
       enabled: true,
       summary: "Every day at 8:00 PM",
       nextRunAt: null,
@@ -271,5 +300,357 @@ describe("run history", () => {
     expect(durationLabel(run({ startedAt, finishedAt: new Date(2026, 8, 29, 9, 2, 13).toISOString() }), 0)).toBe("2m 13s");
     expect(durationLabel(run({ status: "running", startedAt }), new Date(2026, 8, 29, 9, 0, 42).getTime())).toBe("42s");
     expect(durationLabel(run({ startedAt: null }), 0)).toBeNull();
+  });
+});
+
+describe("minute intervals and pre-run conditions", () => {
+  it("handles 5/10/15/30 minute presets without cron expressions", () => {
+    expect(COPY.kinds.interval).toBe("Repeat");
+    const preset = intervalFromPreset("m:15");
+    expect(preset).toEqual({ everyMinutes: 15, everyHours: 1 });
+    const form = filled({ kind: "interval", ...preset!, windowOn: true, windowStart: "09:00", windowEnd: "18:00" });
+    expect(intervalPresetValue(form)).toBe("m:15");
+    expect(scheduleFromForm(form)).toEqual({
+      kind: "interval",
+      everyMinutes: 15,
+      window: { start: "09:00", end: "18:00" },
+    });
+
+    const task: ScheduledTask = {
+      id: "t3",
+      name: "PR Watch",
+      sendTo: null,
+      cwd: "/code/repo",
+      prompt: "Review PRs",
+      model: null,
+      thinking: null,
+      schedule: { kind: "interval", everyMinutes: 5 },
+      condition: {
+        command: "gh pr list",
+        summary: "3+ open PRs",
+        mode: "on_change",
+        timeoutSec: 30,
+        passOutput: true,
+      },
+      conditionState: null,
+      enabled: true,
+      summary: "Every 5 minutes",
+      nextRunAt: null,
+      nextRunLabel: null,
+      lastRun: null,
+      running: false,
+    };
+    const roundTrip = formFromTask(task, now);
+    expect(roundTrip).toMatchObject({
+      kind: "interval",
+      everyMinutes: 5,
+      conditionOn: true,
+      conditionSummary: "3+ open PRs",
+      conditionCommand: "gh pr list",
+      conditionMode: "on_change",
+      conditionTimeoutSec: "30",
+      conditionPassOutput: true,
+    });
+    expect(inputFromForm(roundTrip)?.condition).toEqual(task.condition);
+    expect(inputFromForm(roundTrip)?.schedule).toEqual({ kind: "interval", everyMinutes: 5 });
+  });
+
+  it("validates condition inputs when enabled and clears condition when disabled", () => {
+    const bad = filled({ conditionOn: true, conditionCommand: " ", conditionTimeoutSec: "90" });
+    expect(validateForm(bad)).toMatchObject({
+      conditionCommand: COPY.errors.conditionCommand,
+      conditionTimeout: COPY.errors.conditionTimeout,
+    });
+    expect(conditionInputFromForm(bad)).toBeNull();
+    expect(inputFromForm(bad)).toBeNull();
+
+    const good = filled({
+      conditionOn: true,
+      conditionSummary: "  New files  ",
+      conditionCommand: "  ls /tmp/in  ",
+      conditionMode: "every_match",
+      conditionTimeoutSec: "25",
+      conditionPassOutput: false,
+    });
+    expect(validateForm(good)).toEqual({});
+    expect(conditionInputFromForm(good)).toEqual({
+      command: "ls /tmp/in",
+      summary: "New files",
+      mode: "every_match",
+      timeoutSec: 25,
+      passOutput: false,
+    });
+    expect(inputFromForm({ ...good, conditionOn: false })?.condition).toBeNull();
+  });
+
+  it("treats condition-unmet and condition-unchanged skips quietly and formats last-check status", () => {
+    const unmetRun = run({ status: "skipped", reason: "condition-unmet", skipCount: 4 });
+    expect(isQuietConditionSkip(unmetRun)).toBe(true);
+    expect(runBadgeVariant(unmetRun)).toBe("secondary");
+    expect(runActions(unmetRun)).toEqual({ openThread: false, rerun: null });
+    expect(reasonLabel(unmetRun)).toBe(COPY.reasons["condition-unmet"]);
+
+    const checkedAt = new Date(2026, 8, 29, 10, 0).toISOString();
+    expect(conditionStatusText({
+      lastCheckedAt: checkedAt,
+      lastMatched: false,
+      lastFingerprint: null,
+      lastTriggeredFingerprint: null,
+      lastOutputPreview: null,
+      lastError: null,
+      unmetCount: 3,
+    }, now)).toEqual({ label: "Checked Today 10:00 AM · Not met ×3", tone: "muted" });
+
+    expect(conditionStatusText({
+      lastCheckedAt: checkedAt,
+      lastMatched: true,
+      lastFingerprint: "abc",
+      lastTriggeredFingerprint: "abc",
+      lastOutputPreview: "PR #1",
+      lastError: null,
+      unmetCount: 0,
+    }, now)).toEqual({ label: "Checked Today 10:00 AM · Matched", tone: "success" });
+
+    expect(conditionStatusText({
+      lastCheckedAt: checkedAt,
+      lastMatched: false,
+      lastFingerprint: null,
+      lastTriggeredFingerprint: null,
+      lastOutputPreview: null,
+      lastError: "Condition timed out after 15s",
+      unmetCount: 1,
+    }, now)).toEqual({ label: "Checked Today 10:00 AM · Check failed", tone: "error" });
+  });
+});
+
+function makeTask(patch: Partial<ScheduledTask> = {}): ScheduledTask {
+  return {
+    id: "t-default",
+    name: "Task",
+    sendTo: null,
+    cwd: "/Users/wy/Github-repos/rubato-lab/rubato",
+    prompt: "Do work",
+    model: "openai-codex/gpt-6-sol",
+    thinking: null,
+    schedule: { kind: "daily", time: "09:00" },
+    condition: null,
+    conditionState: null,
+    enabled: true,
+    summary: "Every day at 9:00 AM",
+    nextRunAt: new Date(2026, 8, 30, 9, 0).toISOString(),
+    nextRunLabel: "Tomorrow at 9:00 AM",
+    lastRun: null,
+    running: false,
+    ...patch,
+  };
+}
+
+describe("two-tier classification, grouping, filtering and inactive split", () => {
+  const home = "/Users/wy";
+  const personalActive = makeTask({
+    id: "p1",
+    name: "Dots PR Review",
+    cwd: "/Users/wy/Github-repos/rubato-lab/rubato",
+    model: "anthropic/claude-opus-5-5",
+    condition: { command: "gh pr list", summary: "3+ open PRs or 1 older than 24h", mode: "on_change", timeoutSec: 30, passOutput: true },
+    nextRunAt: new Date(2026, 8, 29, 11, 0).toISOString(),
+  });
+  const personalInactiveDone = makeTask({
+    id: "p2",
+    name: "One-off Release Audit",
+    cwd: "/Users/wy/Github-repos/app-alpha",
+    schedule: { kind: "once", date: "2026-09-28", time: "18:00" },
+    enabled: false,
+    nextRunAt: null,
+    lastRun: run({ id: "r-done", taskId: "p2", status: "success" }),
+  });
+  const companionActive = makeTask({
+    id: "c1",
+    name: "Evening Segno Check-in",
+    sendTo: "companion",
+    cwd: null,
+    model: null,
+    nextRunAt: new Date(2026, 8, 29, 20, 0).toISOString(),
+    lastRun: run({ id: "r-fail", taskId: "c1", status: "failed", reason: "delivery-failed" }),
+  });
+  const companionOff = makeTask({
+    id: "c2",
+    name: "Roo Digest",
+    sendTo: "companion:roo",
+    cwd: null,
+    model: null,
+    enabled: false,
+    nextRunAt: null,
+  });
+  const allTasks = [personalActive, personalInactiveDone, companionActive, companionOff];
+  const modelNameOf = (slug: string | null) => (slug === "anthropic/claude-opus-5-5" ? "Claude Opus 5.5" : "Default model");
+
+  it("classifies Personal vs Companion tasks and computes plain tab counts", () => {
+    expect(classifyTask(personalActive)).toBe("personal");
+    expect(classifyTask(companionActive)).toBe("companion");
+    expect(scopeCounts(allTasks)).toEqual({ all: 4, personal: 2, companion: 2 });
+    expect(isCompletedOnceTask(personalInactiveDone)).toBe(true);
+    expect(isCompletedOnceTask(companionOff)).toBe(false);
+    expect(taskHasRecentFailure(companionActive)).toBe(true);
+    expect(taskHasRecentFailure(personalActive)).toBe(false);
+    expect(folderBasename("/Users/wy/Github-repos/rubato-lab/rubato/")).toBe("rubato");
+  });
+
+  it("splits inactive tasks into the bottom drawer under the default Active filter", () => {
+    const activeView = filterTasks(allTasks, {
+      scope: "all",
+      status: "active",
+      search: "",
+      modelNameOf,
+      home,
+      lang: "ko",
+    });
+    expect(activeView.primary.map((t) => t.id)).toEqual(["p1", "c1"]);
+    expect(activeView.inactive.map((t) => t.id)).toEqual(["p2", "c2"]);
+
+    const personalOnly = filterTasks(allTasks, {
+      scope: "personal",
+      status: "active",
+      search: "",
+      modelNameOf,
+      home,
+      lang: "ko",
+    });
+    expect(personalOnly.primary.map((t) => t.id)).toEqual(["p1"]);
+    expect(personalOnly.inactive.map((t) => t.id)).toEqual(["p2"]);
+
+    const conditionalView = filterTasks(allTasks, {
+      scope: "all",
+      status: "conditional",
+      search: "",
+      modelNameOf,
+      home,
+      lang: "ko",
+    });
+    expect(conditionalView.primary.map((t) => t.id)).toEqual(["p1"]);
+    expect(conditionalView.inactive).toEqual([]);
+
+    const inactiveView = filterTasks(allTasks, {
+      scope: "all",
+      status: "inactive",
+      search: "",
+      modelNameOf,
+      home,
+      lang: "ko",
+    });
+    expect(inactiveView.primary.map((t) => t.id)).toEqual(["p2", "c2"]);
+    expect(inactiveView.inactive).toEqual([]);
+  });
+
+  it("filters by search across name, project path, companion target, model name and condition summary", () => {
+    const search = (q: string) =>
+      filterTasks(allTasks, { scope: "all", status: "all", search: q, modelNameOf, home, lang: "ko" }).primary.map(
+        (t) => t.id,
+      );
+    expect(search("opus")).toEqual(["p1"]);
+    expect(search("older than 24h")).toEqual(["p1"]);
+    expect(search("~/Github-repos/app-alpha")).toEqual(["p2"]);
+    expect(search("세뇨")).toEqual(["c1"]);
+    expect(search("roo")).toEqual(["c2"]);
+  });
+
+  it("groups personal tasks by project folder and companion tasks by destination, and supports flat list mode", () => {
+    const grouped = partitionAndGroup(allTasks, {
+      groupMode: "grouped",
+      home,
+      projectTitleOf: (cwd) => (cwd.endsWith("/rubato") ? "Rubato" : undefined),
+      lang: "ko",
+    });
+    expect(grouped.personalCount).toBe(2);
+    expect(grouped.companionCount).toBe(2);
+    expect(grouped.personal.map((g) => ({ title: g.title, subtitle: g.subtitle, count: g.tasks.length }))).toEqual([
+      { title: "app-alpha", subtitle: "~/Github-repos/app-alpha", count: 1 },
+      { title: "Rubato", subtitle: "~/Github-repos/rubato-lab/rubato", count: 1 },
+    ]);
+    expect(grouped.companion.map((g) => ({ title: g.title, subtitle: g.subtitle, count: g.tasks.length }))).toEqual([
+      { title: "세뇨", subtitle: COPY_KO.companionConversation, count: 1 },
+      { title: "컴패니언 roo", subtitle: COPY_KO.companionConversation, count: 1 },
+    ]);
+
+    const flat = partitionAndGroup(allTasks, { groupMode: "list", home, lang: "ko" });
+    expect(flat.personal).toHaveLength(1);
+    expect(flat.personal[0]?.tasks).toHaveLength(2);
+    expect(flat.companion).toHaveLength(1);
+    expect(flat.companion[0]?.tasks).toHaveLength(2);
+  });
+});
+
+describe("Korean and English localization with zero mixed copy", () => {
+  it("formats schedule sentences cleanly in Korean and English", () => {
+    expect(formatScheduleSummary({ kind: "daily", time: "01:00" }, now, "ko")).toBe("매일 오전 1:00");
+    expect(formatScheduleSummary({ kind: "daily", time: "01:00" }, now, "en")).toBe("Every day at 1:00 AM");
+    expect(formatScheduleSummary({ kind: "weekdays", time: "09:00" }, now, "ko")).toBe("평일(월–금) 오전 9:00");
+    expect(formatScheduleSummary({ kind: "weekly", days: ["mon", "wed", "fri"], time: "18:30" }, now, "ko")).toBe(
+      "매주 월·수·금 오후 6:30",
+    );
+    expect(
+      formatScheduleSummary({ kind: "interval", everyMinutes: 15, window: { start: "09:00", end: "18:00" } }, now, "ko"),
+    ).toBe("15분마다 (09:00–18:00)");
+    expect(formatScheduleSummary({ kind: "once", date: "2026-11-06", time: "18:00" }, now, "ko")).toBe(
+      "11월 6일 오후 6:00 (1회)",
+    );
+    expect(formatScheduleSummary({ kind: "once", date: "2026-11-06", time: "18:00" }, now, "en")).toBe(
+      "Once on Nov 6 at 6:00 PM",
+    );
+  });
+
+  it("formats next run, timestamps, status labels and compact last-run without English leaks in Korean", () => {
+    const tomorrow1am = new Date(2026, 8, 30, 1, 0).toISOString();
+    const dec1At8pm = new Date(2026, 11, 1, 20, 0).toISOString();
+    expect(formatNextRunLocalized(tomorrow1am, now, "ko")).toBe("내일 오전 1:00");
+    expect(formatNextRunLocalized(tomorrow1am, now, "en")).toBe("Tomorrow at 1:00 AM");
+    expect(whenLabel(dec1At8pm, now, "ko")).toBe("12월 1일(화) 오후 8:00");
+    expect(statusLabel(run({ status: "success" }), "ko")).toBe("성공");
+    expect(statusLabel(run({ status: "skipped", skipCount: 3 }), "ko")).toBe("건너뜀 ×3");
+    expect(reasonLabel(run({ status: "skipped", reason: "condition-unmet" }), "ko")).toBe("조건 미충족");
+    expect(targetLabel("companion", "ko")).toBe("세뇨");
+    expect(targetLabel("companion:roo", "ko")).toBe("컴패니언 roo");
+    expect(durationLabel(run({ startedAt: new Date(2026, 8, 29, 9, 0, 0).toISOString(), finishedAt: new Date(2026, 8, 29, 9, 2, 13).toISOString() }), 0, "ko")).toBe("2분 13초");
+
+    const doneOnce = makeTask({
+      enabled: false,
+      schedule: { kind: "once", date: "2026-09-28", time: "18:00" },
+      nextRunAt: null,
+      lastRun: run({ status: "success", scheduledFor: dec1At8pm }),
+    });
+    expect(taskNextLabel(doneOnce, now, "ko")).toEqual({ text: "완료", tone: "muted" });
+    expect(taskNextLabel(makeTask({ enabled: false, nextRunAt: null }), now, "ko")).toEqual({ text: "꺼짐", tone: "muted" });
+    expect(taskNextLabel(makeTask({ enabled: true, nextRunAt: tomorrow1am }), now, "ko")).toEqual({
+      text: "내일 오전 1:00",
+      tone: "active",
+    });
+
+    // Dimmed inactive task uses neutral muted tone instead of loud green success tone.
+    expect(lastRunCompactLabel(doneOnce.lastRun, now, "ko", true)).toEqual({
+      text: "성공 · 12월 1일(화) 오후 8:00",
+      tone: "muted",
+    });
+    expect(lastRunCompactLabel(doneOnce.lastRun, now, "ko", false)).toEqual({
+      text: "성공 · 12월 1일(화) 오후 8:00",
+      tone: "success",
+    });
+
+    const checkedAt = new Date(2026, 8, 29, 10, 0).toISOString();
+    expect(
+      conditionStatusText(
+        {
+          lastCheckedAt: checkedAt,
+          lastMatched: false,
+          lastFingerprint: null,
+          lastTriggeredFingerprint: null,
+          lastOutputPreview: null,
+          lastError: null,
+          unmetCount: 3,
+        },
+        now,
+        "ko",
+      ),
+    ).toEqual({ label: "확인 오늘 오전 10:00 · 조건 미충족 ×3", tone: "muted" });
+    expect(runTimeLabel(run({ scheduledFor: dec1At8pm }), now, "ko")).toBe("12월 1일(화) 오후 8:00");
   });
 });

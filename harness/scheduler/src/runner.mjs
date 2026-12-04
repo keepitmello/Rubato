@@ -1,8 +1,10 @@
 import { statSync } from 'node:fs';
 import { SCHEDULED_ACCOUNT_ERROR, scheduledAgy } from '../../pi-server/src/scheduled-agy.mjs';
-import { COMPANION_TARGET } from '../../../packages/schedule-core/src/index.mjs';
+import { COMPANION_TARGET, appendConditionOutput, evaluateCondition } from '../../../packages/schedule-core/src/index.mjs';
 import { readState as readCompanionState } from '../../companion/companion.mjs';
 import { companionEnv } from '../../companion/registry.mjs';
+
+export { evaluateCondition };
 
 // One run = one ordinary session in the profile engine, created, prompted and watched to the
 // end of its first turn. The engine keeps the conversation (JSONL) and T3 projects it into a
@@ -51,8 +53,12 @@ export async function deliverMessage({ to, text, messageId, engine, env }) {
 }
 
 /** A message task's run: the row names the conversation it reached and how the delivery went. */
-export async function executeMessageRun({ task, row, engine, update, log = () => {}, env }) {
-  const { target, ...verdict } = await deliverMessage({ to: task.sendTo, text: messageText(task.name, task.prompt),
+export async function executeMessageRun({ task, row, engine, update, log = () => {}, env, conditionOutput = null, conditionTruncated = false }) {
+  const baseText = messageText(task.name, task.prompt);
+  const text = conditionOutput
+    ? appendConditionOutput(baseText, conditionOutput, { maxTotalChars: 7600, truncated: conditionTruncated })
+    : baseText;
+  const { target, ...verdict } = await deliverMessage({ to: task.sendTo, text,
     messageId: `schedule:${row.id}`, engine, env });
   log('message sent', { runId: row.id, taskId: task.id, to: target, status: verdict.status, ...(verdict.detail ? { detail: verdict.detail } : {}) });
   return update({ ...verdict, sessionId: target, finishedAt: new Date().toISOString() });
