@@ -189,7 +189,12 @@ export function seekSequenceWithFuzz(lines, pattern, start, eof) {
 }
 
 export function replaceChunks(content, filePath, chunks) {
-  const originalLines = normalizePatchText(content).split("\n");
+  const hasBom = content.startsWith("\uFEFF");
+  const body = hasBom ? content.slice(1) : content;
+  const crlfCount = (body.match(/\r\n/g) ?? []).length;
+  const lfOnlyCount = (body.match(/(?<!\r)\n/g) ?? []).length;
+  const eol = crlfCount > 0 && crlfCount >= lfOnlyCount ? "\r\n" : "\n";
+  const originalLines = normalizePatchText(body).split("\n");
   if (originalLines.at(-1) === "") originalLines.pop();
   const replacements = [];
   let lineIndex = 0;
@@ -223,5 +228,5 @@ export function replaceChunks(content, filePath, chunks) {
     nextLines.splice(replacement.start, replacement.oldLength, ...replacement.newLines);
   }
   nextLines.push("");
-  return { content: nextLines.join("\n"), fuzz };
+  return { content: `${hasBom ? "\uFEFF" : ""}${nextLines.join(eol)}`, fuzz };
 }

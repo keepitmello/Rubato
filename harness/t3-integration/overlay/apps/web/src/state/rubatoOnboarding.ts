@@ -16,6 +16,7 @@ export interface OnboardingStatus {
       readonly done: boolean;
       readonly connectedCount: number;
       readonly connectedProviders: ReadonlyArray<string>;
+      readonly authError?: string;
     };
     readonly browser: {
       readonly done: boolean;

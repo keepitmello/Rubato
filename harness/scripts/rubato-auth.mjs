@@ -6,10 +6,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveLaunchAgentDir } from "../rubato-pi/src/launch.mjs";
 import { resolveLaunchEngine } from "../rubato-pi/src/engine-selection.mjs";
 import {
@@ -136,14 +136,14 @@ export function providerSpec(id) {
   return PROVIDERS.find((provider) => provider.id === id);
 }
 
-export function authJsonPath(env = process.env, home = env.HOME || homedir()) {
+export function authJsonPath(env = process.env, home = env.HOME || env.USERPROFILE || homedir()) {
   const explicit = env.RUBATO_AUTH_PATH || env.SENPI_AUTH_PATH;
   if (explicit) return explicit;
   const agent = resolveLaunchAgentDir(env, home);
   return join(agent, "auth.json");
 }
 
-export function poolStatePath(env = process.env, home = env.HOME || homedir()) {
+export function poolStatePath(env = process.env, home = env.HOME || env.USERPROFILE || homedir()) {
   const explicit = env.RUBATO_AUTH_POOL_STATE;
   if (explicit) return explicit;
   return join(dirname(authJsonPath(env, home)), "credential-pool-state.json");
@@ -254,7 +254,7 @@ export function createFileCredentials(authPath) {
   };
 }
 
-export function setupTokenPresent({ env = process.env, home = env.HOME || homedir() } = {}) {
+export function setupTokenPresent({ env = process.env, home = env.HOME || env.USERPROFILE || homedir() } = {}) {
   const path = claudeSetupTokenPath(env, home);
   try {
     const head = existsSync(path) ? readFileSync(path, "utf8").slice(0, CLAUDE_SETUP_TOKEN_PREFIX.length) : "";
@@ -264,7 +264,7 @@ export function setupTokenPresent({ env = process.env, home = env.HOME || homedi
   }
 }
 
-export function writeSetupToken(token, { env = process.env, home = env.HOME || homedir() } = {}) {
+export function writeSetupToken(token, { env = process.env, home = env.HOME || env.USERPROFILE || homedir() } = {}) {
   const trimmed = typeof token === "string" ? token.trim() : "";
   if (!trimmed.startsWith(CLAUDE_SETUP_TOKEN_PREFIX) || trimmed.length <= CLAUDE_SETUP_TOKEN_PREFIX.length) {
     throw new Error(`setup-token must start with ${CLAUDE_SETUP_TOKEN_PREFIX}`);
@@ -322,7 +322,7 @@ function methodHint(id) {
  */
 /** 사용자 설정 자리의 홈. 테스트는 ctx.home 으로 격리한다. */
 function homeOf(ctx) {
-  return ctx.home ?? ctx.env?.HOME ?? homedir();
+  return ctx.home ?? ctx.env?.HOME ?? ctx.env?.USERPROFILE ?? homedir();
 }
 
 export async function collectStatus(ctx) {
@@ -378,6 +378,8 @@ export async function printStatus(ctx = {}) {
 export function printUsage(stdout = process.stdout) {
   stdout.write("usage: rubato auth\n");
   stdout.write("       rubato auth login <provider> [oauth|token|key]\n");
+  stdout.write("       rubato auth set-key <provider> (--key <v> | --key-env <VAR> | --key-stdin)\n");
+  stdout.write("       rubato auth set-setup-token (--token <v> | --token-env <VAR> | --token-stdin)\n");
   stdout.write("       rubato auth list [provider]\n");
   stdout.write("       rubato auth pin <provider> <name>\n");
   stdout.write("       rubato auth unpin <provider>\n");
@@ -386,7 +388,7 @@ export function printUsage(stdout = process.stdout) {
   stdout.write("       rubato auth usage                      quota left per account, and Codex reset passes\n");
   stdout.write("       rubato auth disable|enable <provider>   hide or show its models; the login stays\n");
   stdout.write("       rubato auth balance anthropic on|off   automatic quota-aware account allocation\n");
-  stdout.write("       add --json to status, usage, login, check, pin, unpin, remove, disable, enable, balance for the GUI contract\n");
+  stdout.write("       add --json to status, usage, login, set-key, set-setup-token, check, pin, unpin, remove, disable, enable, balance for the GUI contract\n");
   stdout.write(`providers: ${PROVIDERS.map((provider) => provider.id).join(", ")}\n`);
   stdout.write("Anthropic: oauth or token (sk-ant-oat setup-token). Token stays in ~/.claude, not auth.json.\n");
 }
@@ -767,10 +769,78 @@ async function resolveProviderArg(name, ctx) {
   return resolved.id;
 }
 
+async function readAllStream(stream) {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+  return chunks.join("");
+}
+
+async function resolveSecretOption(args, { valueFlag, envFlag, stdinFlag, env = process.env, stdin = process.stdin }) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === valueFlag && i + 1 < args.length) return args[i + 1].trim();
+    if (arg.startsWith(`${valueFlag}=`)) return arg.slice(valueFlag.length + 1).trim();
+    if (arg === envFlag && i + 1 < args.length) {
+      const name = args[i + 1];
+      const val = env[name];
+      if (typeof val !== "string" || !val.trim()) throw new Error(`Environment variable ${name} is empty or unset.`);
+      return val.trim();
+    }
+    if (arg.startsWith(`${envFlag}=`)) {
+      const name = arg.slice(envFlag.length + 1);
+      const val = env[name];
+      if (typeof val !== "string" || !val.trim()) throw new Error(`Environment variable ${name} is empty or unset.`);
+      return val.trim();
+    }
+    if (arg === stdinFlag) return (await readAllStream(stdin)).trim();
+  }
+  return null;
+}
+
+export async function runSetKeyDirect(providerId, args, ctx) {
+  const method = resolveLoginMethod(providerId, "api_key");
+  if (method.error) throw new Error(`${providerId} does not accept an API key (methods: ${method.methods.join(", ")})`);
+  const secret = await resolveSecretOption(args, {
+    valueFlag: "--key",
+    envFlag: "--key-env",
+    stdinFlag: "--key-stdin",
+    env: ctx.env,
+    stdin: ctx.stdin,
+  });
+  if (!secret) throw new Error("Provide the API key with --key <value>, --key-env <VAR>, or --key-stdin.");
+  await saveProviderKey(providerId, secret, ctx);
+  return { ok: true, provider: providerId, method: "api_key" };
+}
+
+export async function runSetSetupTokenDirect(args, ctx) {
+  const token = await resolveSecretOption(args, {
+    valueFlag: "--token",
+    envFlag: "--token-env",
+    stdinFlag: "--token-stdin",
+    env: ctx.env,
+    stdin: ctx.stdin,
+  });
+  if (!token) throw new Error("Provide the setup-token with --token <value>, --token-env <VAR>, or --token-stdin.");
+  const savedPath = writeSetupToken(token, ctx);
+  return { ok: true, provider: "anthropic", method: "setup-token", path: savedPath };
+}
+
 export async function handleAuthArgs(argv, ctx) {
   const [cmd, ...rest] = argv;
   try {
     if (cmd === "login" || cmd === "add") return runLoginCommand(rest, ctx);
+    if (cmd === "set-key") {
+      const id = await resolveProviderArg(rest[0], ctx);
+      if (!id) return "usage";
+      await runSetKeyDirect(id, rest.slice(1), ctx);
+      (ctx.stdout ?? process.stdout).write(`${LOGIN_LABELS[id] ?? id} API 키를 저장했습니다.\n`);
+      return "ok";
+    }
+    if (cmd === "set-setup-token") {
+      const saved = await runSetSetupTokenDirect(rest, ctx);
+      (ctx.stdout ?? process.stdout).write(`setup-token 을 저장했습니다: ${saved.path}\n`);
+      return "ok";
+    }
     if (cmd === "list") {
       if (!rest[0]) {
         await printStatus(ctx);
@@ -1083,7 +1153,7 @@ export async function handleJsonArgs(argv, ctx) {
     return code === "usage" ? "usage" : "error";
   };
   const [cmd, ...rest] = argv;
-  const commands = new Set(["status", "list", "usage", "login", "add", "check", "pin", "unpin", "remove", "disable", "enable", "balance"]);
+  const commands = new Set(["status", "list", "usage", "login", "add", "set-key", "set-setup-token", "check", "pin", "unpin", "remove", "disable", "enable", "balance"]);
   if (cmd !== undefined && !commands.has(cmd)) return fail("usage", `Unknown command: ${cmd}`);
   try {
     if (cmd === "status" || cmd === "list" || cmd === undefined) {
@@ -1094,9 +1164,17 @@ export async function handleJsonArgs(argv, ctx) {
       reply(await usageJson(ctx));
       return "ok";
     }
+    if (cmd === "set-setup-token") {
+      reply(await runSetSetupTokenDirect(rest, ctx));
+      return "ok";
+    }
     const resolved = resolveLoginProvider(rest[0]);
     if (!resolved?.id) return fail("usage", `Unknown provider: ${rest[0] ?? ""}`);
     const id = resolved.id;
+    if (cmd === "set-key") {
+      reply(await runSetKeyDirect(id, rest.slice(1), ctx));
+      return "ok";
+    }
     if (cmd === "login" || cmd === "add") {
       const method = resolveLoginMethod(id, rest[1]);
       if (method.error) return fail("usage", `Unknown method for ${id}: ${rest[1] ?? ""}`);
@@ -1354,7 +1432,7 @@ function withIo(io = {}) {
     stderr: io.stderr ?? process.stderr,
     stdin: io.stdin ?? process.stdin,
     env,
-    home: io.home ?? env.HOME ?? homedir(),
+    home: io.home ?? env.HOME ?? env.USERPROFILE ?? homedir(),
     interactive: io.interactive,
     readLine: io.readLine,
     keys: io.keys,
@@ -1411,7 +1489,15 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   }
 }
 
-const invoked = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
+function isDirectEntrypoint(argv1, moduleUrl, platform = process.platform) {
+  if (!argv1) return false;
+  const resolvedArg = resolve(argv1);
+  const resolvedMod = resolve(fileURLToPath(moduleUrl));
+  return platform === "win32"
+    ? resolvedArg.toLowerCase() === resolvedMod.toLowerCase()
+    : resolvedArg === resolvedMod || pathToFileURL(resolvedArg).href === moduleUrl;
+}
+const invoked = isDirectEntrypoint(process.argv[1], import.meta.url);
 if (invoked) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : error);

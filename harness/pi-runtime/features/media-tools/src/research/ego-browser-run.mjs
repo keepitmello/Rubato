@@ -19,7 +19,7 @@ import {
 	resolveEgoModelCandidatesForTier,
 	resolveWorkerNode,
 } from "./browser-agent-config.mjs";
-import { isAgyModel, runAgyWorker, runWorkerWithFailover } from "./worker-models.mjs";
+import { isAgyModel, resolveRubatoProviderOverlayPath, runAgyWorker, runWorkerWithFailover } from "./worker-models.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_TIMEOUT_MS = 45 * 60_000;
@@ -199,9 +199,11 @@ function runPiEgoAttempt({
 	progress,
 }) {
 	return new Promise((resolveAttempt) => {
+		const providerOverlay = resolveRubatoProviderOverlayPath();
 		const args = [
 			piCli,
 			"--no-extensions",
+			...(providerOverlay ? ["-e", providerOverlay] : []),
 			"--no-skills",
 			"--no-prompt-templates",
 			...(sessionFile ? ["--session", sessionFile] : ["--no-session"]),

@@ -34,6 +34,7 @@ import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
 import { COMPANION_ENTRY, memoryPiecePath, readPieces, readProfile, readState, renderProfile } from '../companion.mjs';
 import { usesProductTexts } from '../registry.mjs';
 import { REPLY_TOOL, SAY_TOOL, commitOwned, landsInside, ensureHomeRepo, localDate, searchSegnoMemory, segnoPaths, segnoSearchEnv } from '../home.mjs';
+import { resolveMsearchExec } from '../../msearch/msearch.mjs';
 
 /** Re-indexes Segno's memory for its search (home.mjs searchSegnoMemory); the engine's service passes it. */
 export const reindexSegnoMemory = (env) => searchSegnoMemory('', { index: true, env });
@@ -46,9 +47,12 @@ export const SEARCH_CASES = 'memory/search-golden.json';
  * (Roo's golden check sets ROO_RECALL_LOG=0: a test is not a recall).
  */
 export function searchSegnoJson(query, limit, env) {
-  const out = execFileSync(env.MSEARCH_BIN || 'msearch', ['--json', '-a', '-k', String(limit), query], {
-    cwd: segnoPaths(env).memory, env: { ...segnoSearchEnv(env), ROO_RECALL_LOG: '0' }, encoding: 'utf8', timeout: 120_000,
-    stdio: ['ignore', 'pipe', 'pipe'] });
+  const spec = resolveMsearchExec(env.MSEARCH_BIN || 'msearch', ['--json', '-a', '-k', String(limit), query], {
+    env: { ...segnoSearchEnv(env), ROO_RECALL_LOG: '0' },
+  });
+  const out = execFileSync(spec.command, spec.args, {
+    cwd: segnoPaths(env).memory, env: spec.env, encoding: 'utf8', timeout: 120_000,
+    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...(spec.shell ? { shell: true } : {}) });
   const parsed = JSON.parse(out);
   return Array.isArray(parsed) ? parsed : [];
 }

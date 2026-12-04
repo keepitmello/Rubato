@@ -222,3 +222,21 @@ test('verify tells an installed tree from one the install left half-done', async
   await writeFile(path.join(root,launcher),upstream);
   assert.throws(()=>execFileSync(process.execPath,[cli,'--t3',root,'--verify'],{stdio:'pipe'}),(error)=>error.status===1);
 });
+
+test('Rubato desktop identity separates userData, AUMID, and Linux desktop entry from T3 Code so both can run together', () => {
+  const userDataEdits = integrationEdits['apps/desktop/src/app/DesktopUserData.ts'];
+  assert.ok(Array.isArray(userDataEdits) && userDataEdits.length >= 1);
+  const userDataReplacement = userDataEdits.map(([, replacement]) => replacement).join('\n');
+  assert.match(userDataReplacement, /"rubato-desktop"/);
+  assert.match(userDataReplacement, /"rubato-desktop-dev"/);
+  assert.equal(userDataReplacement.includes('current: "t3code-v2"'), false);
+
+  const envEdits = integrationEdits['apps/desktop/src/app/DesktopEnvironment.ts'];
+  const envReplacement = envEdits.map(([, replacement]) => replacement).join('\n');
+  assert.match(envReplacement, /"app\.rubato\.t3"/);
+  assert.match(envReplacement, /"app\.rubato\.t3\.dev"/);
+
+  const earlyEdits = integrationEdits['apps/desktop/src/app/DesktopEarlyElectronStartup.ts'];
+  const earlyReplacement = earlyEdits.map(([, replacement]) => replacement).join('\n');
+  assert.match(earlyReplacement, /"app\.rubato\.t3\.desktop"/);
+});

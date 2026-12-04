@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   BRIDGE_MODULE_ENV, BUNDLE_DIR_ENV, ENGINE_OWNER_ENV, appOwnsEngine, bundleFingerprint, findBundleDir,
-  packagedRuntimeEnv, readBundleManifest, resolveRuntimePaths, sourceRoot, syncBundledAssets,
+  packagedRuntimeEnv, readBundleManifest, resolveRuntimePaths, sourceRoot, syncBundledAssets, syncCliShims,
 } from "../../src/runtime-paths.mjs";
 
 const manifest = { version: "0.1.1", commit: "abc1234def", t3Commit: "59651c17", platform: "darwin", arch: "arm64", builtAt: "2026-12-01T00:00:00Z" };
@@ -129,7 +129,79 @@ test("bundled prompts and skills sync into ~/.rubato-pi once per build, and skil
   assert.equal(await readFile(join(f.home, ".rubato-pi", "agent", "sessions", "keep.jsonl"), "utf8"), "conversation\n");
 });
 
+test("Windows syncBundledAssets copies managed skills as plain directories, migrates legacy junctions, and preserves user skills", async (t) => {
+  const manifest = { version: "0.1.18", commit: "abc1234", platform: "win32", arch: "x64", builtAt: "2026-12-04T00:00:00Z" };
+  const f = await bundle(t, { manifest });
+  await mkdir(join(f.dir, "harness", "skills", "rubato-onboarding"), { recursive: true });
+  await mkdir(join(f.dir, "harness", "skills", "user-owned"), { recursive: true });
+  await writeFile(join(f.dir, "harness", "skills", "rubato-onboarding", "SKILL.md"), "win-v1\n");
+  await writeFile(join(f.dir, "harness", "skills", "user-owned", "SKILL.md"), "bundled\n");
+
+  const agentsSkills = join(f.home, ".agents", "skills");
+  await mkdir(join(agentsSkills, "user-owned"), { recursive: true });
+  await writeFile(join(agentsSkills, "user-owned", "SKILL.md"), "mine\n");
+
+  const paths = resolveRuntimePaths({ env: { HOME: f.home }, resourcesPath: f.resources });
+  const first = await syncBundledAssets(paths, { platform: "win32" });
+  assert.equal(first.synced, true);
+  assert.deepEqual(first.links.linked, ["dispatching", "model-guide", "rubato-onboarding"]);
+  assert.deepEqual(first.links.kept, ["user-owned"]);
+  const onbStat = await lstat(join(agentsSkills, "rubato-onboarding"));
+  assert.ok(onbStat.isDirectory() && !onbStat.isSymbolicLink(), "Windows skill must be a real directory, not a junction");
+  assert.equal(await readFile(join(agentsSkills, "rubato-onboarding", "SKILL.md"), "utf8"), "win-v1\n");
+  assert.equal(await readFile(join(agentsSkills, "user-owned", "SKILL.md"), "utf8"), "mine\n");
+
+  // Upgrading the bundle refreshes the managed skill copy while still preserving the user-owned skill.
+  await writeFile(join(f.dir, "harness", "skills", "rubato-onboarding", "SKILL.md"), "win-v2\n");
+  await writeFile(join(f.dir, "bundle.json"), JSON.stringify({ ...manifest, version: "0.1.19", commit: "def5678" }));
+  const next = resolveRuntimePaths({ env: { HOME: f.home }, resourcesPath: f.resources });
+  const updated = await syncBundledAssets(next, { platform: "win32" });
+  assert.equal(updated.synced, true);
+  assert.equal(await readFile(join(agentsSkills, "rubato-onboarding", "SKILL.md"), "utf8"), "win-v2\n");
+  assert.equal(await readFile(join(agentsSkills, "user-owned", "SKILL.md"), "utf8"), "mine\n");
+
+  // Same fingerprint on repeat start skips delete+recopy (linked is empty, no missing-file window).
+  const repeat = await syncBundledAssets(next, { platform: "win32" });
+  assert.equal(repeat.synced, false);
+  assert.deepEqual(repeat.links.linked, []);
+  assert.equal(await readFile(join(agentsSkills, "rubato-onboarding", "SKILL.md"), "utf8"), "win-v2\n");
+});
+
 test("dev mode syncs nothing", async () => {
   const result = await syncBundledAssets(resolveRuntimePaths({ env: { HOME: "/nonexistent-home" }, resourcesPath: undefined }));
   assert.deepEqual(result, { synced: false, reason: "dev" });
+});
+
+test("syncCliShims writes cross-platform ELECTRON_RUN_AS_NODE wrappers for onboarding and auth", async (t) => {
+  const f = await bundle(t);
+  await mkdir(join(f.dir, "harness", "scripts"), { recursive: true });
+  await writeFile(join(f.dir, "harness", "scripts", "rubato-onboard.mjs"), "// onboard\n");
+  await writeFile(join(f.dir, "harness", "scripts", "rubato-auth.mjs"), "// auth\n");
+
+  const winBin = join(f.root, "win-bin");
+  const winRes = await syncCliShims({
+    home: f.home,
+    harnessDir: join(f.dir, "harness"),
+    execPath: "C:\\Users\\wy\\AppData\\Local\\Programs\\Rubato\\Rubato.exe",
+    platform: "win32",
+    binDir: winBin,
+  });
+  assert.equal(winRes.written.length, 2);
+  const winCmd = await readFile(join(winBin, "rubato-onboard.cmd"), "utf8");
+  assert.match(winCmd, /set ELECTRON_RUN_AS_NODE=1/);
+  assert.match(winCmd, /Rubato\.exe/);
+  assert.match(winCmd, /rubato-onboard\.mjs/);
+
+  const macBin = join(f.root, "mac-bin");
+  const macRes = await syncCliShims({
+    home: f.home,
+    harnessDir: join(f.dir, "harness"),
+    execPath: "/Applications/Rubato.app/Contents/MacOS/Rubato",
+    platform: "darwin",
+    binDir: macBin,
+  });
+  assert.equal(macRes.written.length, 2);
+  const macSh = await readFile(join(macBin, "rubato-onboard"), "utf8");
+  assert.match(macSh, /ELECTRON_RUN_AS_NODE=1 exec/);
+  assert.match(macSh, /rubato-onboard\.mjs/);
 });

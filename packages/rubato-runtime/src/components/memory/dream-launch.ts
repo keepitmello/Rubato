@@ -59,9 +59,16 @@ export function createDreamLauncher(options: {
         const memoryRoot = override ? resolve(home, override) : join(home, ".rubato", "memory")
         mkdirSync(memoryRoot, { recursive: true })
         logFd = openSync(join(memoryRoot, DREAM_LOG_NAME), "a")
-        const child = spawnChild("bun", [cli, "--due"], {
+        const isBundledNode = /\.mjs$/i.test(cli)
+        const command = isBundledNode ? process.execPath : (process.platform === "win32" ? "bun.exe" : "bun")
+        const childEnv: NodeJS.ProcessEnv = {
+          ...options.env,
+          RUBATO_DREAM_TRIGGER: reason,
+          ...(isBundledNode && process.versions?.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+        }
+        const child = spawnChild(command, [cli, "--due"], {
           cwd: homedir(),
-          env: { ...options.env, RUBATO_DREAM_TRIGGER: reason },
+          env: childEnv,
           detached: true,
           stdio: ["ignore", logFd, logFd],
           windowsHide: true,

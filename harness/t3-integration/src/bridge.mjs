@@ -55,7 +55,17 @@ const temporaryRoots = () => {
   try { roots.push(realpathSync(os.tmpdir())); } catch { /* 없으면 그대로 */ }
   return [...new Set(roots)];
 };
-const insideTemporary = (cwd) => temporaryRoots().some((root) => cwd === root || cwd.startsWith(`${root}/`));
+const insideTemporary = (cwd) => {
+  const norm = (value) => {
+    const cleaned = path.resolve(value).replace(/[\\/]+$/, '');
+    return process.platform === 'win32' ? cleaned.toLowerCase() : cleaned;
+  };
+  const target = norm(cwd);
+  return temporaryRoots().some((root) => {
+    const prefix = norm(root);
+    return target === prefix || target.startsWith(`${prefix}${path.sep}`);
+  });
+};
 export function userStartedSession(entry) {
   if (entry?.runtimeId && LIVE_STATUS.has(entry.status)) return true;
   const cwd = entry?.cwd;
@@ -66,7 +76,7 @@ export function userStartedSession(entry) {
   try { return statSync(cwd).isDirectory(); } catch { return false; }
 }
 function nodeMajor(bin) {
-  try { return Number(String(execFileSync(bin, ['-v'], { encoding: 'utf8' })).replace(/^v/, '').split('.')[0]); }
+  try { return Number(String(execFileSync(bin, ['-v'], { encoding: 'utf8', windowsHide: true })).replace(/^v/, '').split('.')[0]); }
   catch { return 0; }
 }
 // Pi 서버는 진짜 Node 로 띄워야 한다. 이 코드가 Electron 안에서 돌 때

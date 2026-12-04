@@ -16,8 +16,19 @@ export { codaLast };
 export function loadConfirmedRules({ env, cwd = process.cwd() }) {
   const root = env.RUBATO_MEMORY_HOME?.trim() ? resolve(cwd, env.RUBATO_MEMORY_HOME) : join(homedir(), ".rubato", "memory");
   if (!existsSync(join(root, "agents/user.shared/runtime/rule-choices.json"))) return "";
+  const bundled = fileURLToPath(new URL("../../../packages/rubato-runtime/src/user-memory/cli.bundled.mjs", import.meta.url));
+  if (existsSync(bundled)) {
+    const childEnv = { ...process.env, ...env, RUBATO_MEMORY_HOME: root, ...(process.versions?.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}) };
+    const result = spawnSync(process.execPath, [bundled, "rule-block"], { cwd, env: childEnv, encoding: "utf8", timeout: 15_000, windowsHide: true });
+    if (result.status !== 0) {
+      console.warn("Rubato could not load confirmed memory rules:", result.error?.message ?? result.stderr.trim());
+      return "";
+    }
+    return result.stdout;
+  }
   const cli = fileURLToPath(new URL("../../../packages/rubato-runtime/src/user-memory/cli.ts", import.meta.url));
-  const result = spawnSync("bun", [cli, "rule-block"], { cwd, env: { ...process.env, ...env, RUBATO_MEMORY_HOME: root }, encoding: "utf8", timeout: 15_000 });
+  const bunBin = process.platform === "win32" ? "bun.exe" : "bun";
+  const result = spawnSync(bunBin, [cli, "rule-block"], { cwd, env: { ...process.env, ...env, RUBATO_MEMORY_HOME: root }, encoding: "utf8", timeout: 15_000, windowsHide: true });
   if (result.status !== 0) {
     console.warn("Rubato could not load confirmed memory rules:", result.error?.message ?? result.stderr.trim());
     return "";
