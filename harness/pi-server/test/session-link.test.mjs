@@ -1029,6 +1029,14 @@ test("the follower folds bare handoff acks and identifies only the current turn'
 
 test("two companions that each sent the other a message hear each answer once and do not wake each other with every later end", async (t) => {
   const env = await setup(t);
+  // Completion notices read the recipient's settings, so the second companion needs a profile.
+  const registry = path.join(env.root, 'companions.json');
+  await writeFile(registry, JSON.stringify({ companions: [
+    { id: 'roo', title: 'Roo', home: path.join(env.root, 'roo'), memoryAgent: 'roo' },
+  ] }));
+  const previous = process.env.RUBATO_COMPANIONS_FILE;
+  process.env.RUBATO_COMPANIONS_FILE = registry;
+  t.after(() => { if (previous === undefined) delete process.env.RUBATO_COMPANIONS_FILE; else process.env.RUBATO_COMPANIONS_FILE = previous; });
   const segno = await env.make('Segno', { companion: true });
   const roo = await env.make('Roo', { companion: true, companionId: 'roo' });
   const notices = async (id) => env.host.getSessionWorker(id) ? (await env.deliveries(id)).filter((item) => item.data.kind === 'notice') : [];
