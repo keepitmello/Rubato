@@ -20,7 +20,9 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { oldestRef, openItems } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
-import { AnswerBox, ago, Dots, MemoryCard, MemoryRow, monthDay, Muted, namedInInterface, Tag, ViewHeading } from "./RubatoMemoryParts";
+import { AnswerBox, ago, Dots, MemoryCard, MemoryRow, monthDay, Muted, namedInInterface, ViewHeading } from "./RubatoMemoryParts";
+import { RubatoStatusTag } from "./RubatoSettingsPatterns";
+import { SettingsGroup } from "./SettingsGroup";
 import { DiffView } from "./RubatoMemorySettings";
 
 export type SegnoTarget = { readonly path: string };
@@ -243,11 +245,11 @@ function SegnoBody({
 
 function Stat({ label, value, sub }: { label: string; value: string; sub: ReactNode }) {
   return (
-    <div className="rounded-xl border border-border/70 bg-card px-4 py-3">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="my-0.5 text-lg font-semibold">{value}</div>
-      <div className="text-xs text-muted-foreground">{sub}</div>
-    </div>
+    <SettingsGroup className="px-4 py-2.5">
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="mt-0.5 text-[13px] font-semibold text-foreground tabular-nums">{value}</div>
+      <div className="mt-0.5 text-xs text-muted-foreground">{sub}</div>
+    </SettingsGroup>
   );
 }
 
@@ -286,7 +288,7 @@ function LineRow({
       }
     >
       <div className="flex items-start gap-2">
-        {proposal ? <Tag tone="attention">Proposal</Tag> : null}
+        {proposal ? <RubatoStatusTag>Proposal</RubatoStatusTag> : null}
         <div className="min-w-0 flex-1">
           <span translate="no">{item.text}</span>
           <Muted>
@@ -368,7 +370,7 @@ function RecordReader({ data, companionId, path, onClose }: { data: MemoryPageDa
         </>
       }
     >
-      <div className="max-h-[32rem] overflow-y-auto px-5 py-3 text-sm">
+      <div className="max-h-[32rem] overflow-y-auto px-4 py-2.5 text-[13px]">
         {error ? <p className="text-destructive-foreground">{error}</p> : null}
         {!file && !error ? (
           <p className="flex items-center gap-2 text-muted-foreground">

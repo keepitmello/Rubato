@@ -14,16 +14,22 @@ const fake = vi.hoisted(() => ({
   created: false,
 }));
 vi.mock("../../state/environments", () => ({ usePrimaryEnvironmentId: () => "local" }));
-vi.mock("../../state/session", async () => {
+vi.mock("../../state/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/session")>();
   const Option = await import("effect/Option");
   const ready = Option.some({});
-  return { usePreparedConnection: () => ready };
+  return { ...actual, usePreparedConnection: () => ready };
 });
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => fake.navigate }));
 vi.mock("gt-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("gt-react")>()),
-  useGT: () => (text: string, values: Record<string, unknown> = {}) =>
-    text.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key])),
+  useGT: () => (text: string | TemplateStringsArray, ...rest: unknown[]) => {
+    if (Array.isArray(text)) {
+      return text.reduce((acc, part, idx) => acc + part + (idx < rest.length ? String(rest[idx]) : ""), "");
+    }
+    const values = (rest[0] as Record<string, unknown> | undefined) ?? {};
+    return String(text).replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
+  },
   useMessages: () => (text: string) => text,
   T: ({ children }: { children: ReactNode }) => children,
 }));

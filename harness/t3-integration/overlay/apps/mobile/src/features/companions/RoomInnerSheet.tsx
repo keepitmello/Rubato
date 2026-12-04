@@ -161,6 +161,7 @@ export const RoomSpanLine = memo(function RoomSpanLine(props: {
   readonly onOpen: (place: RoomSpanPlace, summary: RoomSpanSummary | null) => void;
 }) {
   const isKorean = phoneLocale().startsWith("ko");
+  const theme = useUniwindTheme();
   const live = props.place.placement === "live";
   const parts = useMemo(
     () => spanSummaryParts(props.summary, { live, isKorean }),
@@ -197,7 +198,7 @@ export const RoomSpanLine = memo(function RoomSpanLine(props: {
         tintColorClassName="text-foreground-muted"
       />
       {live ? (
-        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#10b981" }} />
+        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme["--color-primary"] }} />
       ) : null}
       <Text
         className="text-foreground-muted"
@@ -359,7 +360,6 @@ function ToolRow(props: { readonly item: Extract<RoomInnerItem, { kind: "tool" }
   const [open, setOpen] = useState(false);
   const theme = useUniwindTheme();
   const state = item.done === undefined ? "running" : item.isError ? "failed" : "done";
-  const dotColor = state === "running" ? "#3b82f6" : state === "failed" ? "#ef4444" : "#10b981";
   const hasDetail = Boolean(item.input || item.output);
   const name = toolDisplayName(item.name);
 
@@ -383,13 +383,27 @@ function ToolRow(props: { readonly item: Extract<RoomInnerItem, { kind: "tool" }
           opacity: pressed ? 0.7 : 1,
         })}
       >
-        <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: dotColor }} />
+        {/* As on the desktop: a running tool keeps the theme's live dot, a failed one a danger ✕ by its
+            time, a finished one nothing. The slot stays so every row's name starts on one line. */}
+        <View
+          style={{
+            width: 7,
+            height: 7,
+            borderRadius: 3.5,
+            backgroundColor: state === "running" ? theme["--color-primary"] : "transparent",
+          }}
+        />
         <View style={{ flex: 1, gap: 2 }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <Text className="font-semibold text-foreground" style={{ fontSize: 13.5, flexShrink: 1 }} numberOfLines={1}>
               {name}
             </Text>
-            <Text className="text-foreground-muted" style={{ fontSize: 11.5 }}>
+            <Text className="text-foreground-muted" style={{ fontSize: 11.5, fontVariant: ["tabular-nums"] }}>
+              {state === "failed" ? (
+                <Text style={{ color: theme["--color-danger-foreground"] }} accessibilityLabel={props.isKorean ? "실패" : "Failed"}>
+                  {"✕  "}
+                </Text>
+              ) : null}
               {clockFormatter.format(item.at)}
             </Text>
           </View>

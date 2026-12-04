@@ -7,9 +7,9 @@
 // - Once the text fills it, an expand control appears at the top of the column on its right, above
 //   the composer's own buttons (`trailing`), and opens the draft full screen with its own send.
 // - While live dictation runs for this composer, the editor shows the draft with the words heard
-//   so far where the final text will land, grey, each new word fading in blue and fading to grey a
-//   moment later on its own clock, the caret after them; once the final text lands it all turns
-//   from grey to ink (ChatGPT's dictation, measured from the user's recording). It stays the draft's editor, read-only, so the keyboard stays up; the final text goes
+//   so far where the final text will land in the theme's muted ink, each new word fading in from the
+//   theme's accent and back a moment later on its own clock, the caret after them; once the final
+//   text lands it all turns from muted to full ink (ChatGPT's dictation, measured from the user's recording). It stays the draft's editor, read-only, so the keyboard stays up; the final text goes
 //   into the draft through T3's controller at stop (client-runtime rubatoLiveDictationDisplay.ts).
 import { liveDictationDisplay } from "@t3tools/client-runtime/voice-input";
 import { createDictationEdits, liveDictationPieces, liveDictationStore } from "@t3tools/shared/rubatoLiveDictation";
@@ -22,6 +22,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { ComposerEditor, type ComposerEditorProps } from "../../components/ComposerEditor";
 import { ComposerActionButton } from "../../components/ComposerToolbar";
 import type { ComposerEditorProps as NativeEditorProps, ComposerEditorSelection } from "../../native/T3ComposerEditor.types";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { composerFieldHeight } from "./composerFieldLayout";
 import { onDictated, reportDictationEdits, warmMacDictation } from "./macLiveDictation";
 
@@ -43,9 +44,6 @@ export type RubatoComposerFieldProps = ComposerEditorProps & {
 
 const EXPAND_LABELS = { open: "Expand", close: "Collapse" } as const;
 type Rgba = readonly [number, number, number, number];
-/** iOS's grey and blue, as ChatGPT's dictation draws its words. */
-const DICTATION_GREY: Rgba = [142 / 255, 142 / 255, 147 / 255, 1];
-const DICTATION_BLUE: Rgba = [10 / 255, 132 / 255, 255 / 255, 1];
 /** How long the committed text takes to turn from grey to ink. */
 const SETTLE_MS = 160;
 /** At most this often the colours are sent while words move (about 30 frames a second). */
@@ -99,7 +97,7 @@ export function useLiveDictationValue(
 
 /**
  * What the field shows while dictation runs, and for a moment after: the draft with the heard
- * words placed where the final text lands, every word fading in blue and fading to grey on its own
+ * words placed where the final text lands, every word fading in from the theme's accent and fading to its muted ink on its own
  * clock, and once the final text is in the draft, all of it turning from grey to ink.
  */
 function useLiveDictationDisplay(
@@ -107,6 +105,7 @@ function useLiveDictationDisplay(
   draft: string,
   selection: ComposerEditorSelection | undefined,
   ink: Rgba,
+  heard: { readonly grey: Rgba; readonly blue: Rgba },
 ): FieldDisplay | null {
   const snapshot = useSyncExternalStore(liveDictationStore.subscribe, liveDictationStore.snapshot);
   const [now, setNow] = useState(() => Date.now());
@@ -136,11 +135,11 @@ function useLiveDictationDisplay(
       value: live.value,
       selection: live.selection,
       dictation: {
-        base: DICTATION_GREY,
+        base: heard.grey,
         runs: live.runs.map((run) => ({
           start: run.start,
           end: run.end,
-          color: mix(DICTATION_GREY, DICTATION_BLUE, run.blue, run.visible),
+          color: mix(heard.grey, heard.blue, run.blue, run.visible),
         })),
       },
     };
@@ -149,7 +148,7 @@ function useLiveDictationDisplay(
     return {
       value: draft,
       selection: selection ?? { start: draft.length, end: draft.length },
-      dictation: { base: mix(DICTATION_GREY, ink, Math.min(1, Math.max(0, (now - settledAt) / SETTLE_MS))), runs: [] },
+      dictation: { base: mix(heard.grey, ink, Math.min(1, Math.max(0, (now - settledAt) / SETTLE_MS))), runs: [] },
     };
   }
   return null;
@@ -165,8 +164,15 @@ export function RubatoComposerField({
   style,
   ...props
 }: RubatoComposerFieldProps) {
-  const ink = rgbaOf(StyleSheet.flatten(props.textStyle)?.color) ?? [0, 0, 0, 1];
-  const live = useLiveDictationDisplay(dictating, props.value, props.selection, ink);
+  const theme = useUniwindTheme();
+  const ink = rgbaOf(StyleSheet.flatten(props.textStyle)?.color) ?? rgbaOf(theme["--color-foreground"]) ?? [0, 0, 0, 1];
+  // Heard words: the theme's muted ink, each new word fading in from its accent (as ChatGPT's
+  // dictation fades grey and blue, in the active theme's colours).
+  const heard = {
+    grey: rgbaOf(theme["--color-foreground-muted"]) ?? ink,
+    blue: rgbaOf(theme["--color-primary-text"]) ?? ink,
+  };
+  const live = useLiveDictationDisplay(dictating, props.value, props.selection, ink, heard);
   const inset = props.contentInsetVertical ?? 0;
   const [contentHeight, setContentHeight] = useState(0);
   const { height, overflows } = composerFieldHeight({ contentHeight, lineHeight, inset, minLines, maxLines });

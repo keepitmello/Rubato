@@ -8,13 +8,13 @@ import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { CallRecord } from "./callTypes";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { CompanionAvatar } from "./CompanionAvatar";
 import { copy, dateFormat } from "./copy";
 import { callHeadline, callPreviewLines } from "./roomModel";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
 
 export const clock = { format: (at: number) => dateFormat({ hour: "numeric", minute: "2-digit" }).format(at) };
-export const MISSED_RED = "#FF3B30";
 
 export function callIcon(call: CallRecord): string {
   if (call.status === "missed") return "phone.arrow.down.left";
@@ -34,6 +34,8 @@ export function CallSummary(props: { readonly call: CallRecord; readonly iconSur
   const { call } = props;
   const headline = useCallHeadline(call);
   const missed = call.status === "missed" || call.status === "declined";
+  // A missed or declined call reads in the theme's danger colour, as the Phone app marks it red.
+  const missedColor = useUniwindTheme()["--color-danger-foreground"];
   return (
     <View className="flex-row items-center gap-3">
       <View
@@ -42,11 +44,11 @@ export function CallSummary(props: { readonly call: CallRecord; readonly iconSur
         <SymbolView
           name={{ ios: callIcon(call) as never, android: "smartphone" }}
           size={18}
-          {...(missed ? { tintColor: MISSED_RED } : { tintColorClassName: "accent-foreground" })}
+          {...(missed ? { tintColor: missedColor } : { tintColorClassName: "accent-foreground" })}
         />
       </View>
       <View className="min-w-0 flex-1">
-        <Text numberOfLines={1} className="font-t3-bold text-[16px] text-foreground" style={missed ? { color: MISSED_RED } : undefined}>
+        <Text numberOfLines={1} className="font-t3-bold text-[16px] text-foreground" style={missed ? { color: missedColor } : undefined}>
           {copy[headline.key]}
         </Text>
         <Text numberOfLines={1} className="mt-0.5 text-[13px] text-foreground-muted">

@@ -17,10 +17,11 @@ import {
 } from "@t3tools/shared/rubatoAccountPrefs";
 import type { LimitAccount, LimitPool } from "@t3tools/shared/usageLimits";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { Platform, Pressable, TextInput, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -129,7 +130,10 @@ export function MobileUsageWeightPicker({
   };
 
   return (
-    <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+    <View
+      className="gap-3 border-continuous bg-grouped-card p-4"
+      style={{ borderRadius: Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios }}
+    >
       <View className="flex-row items-center justify-between">
         <Text className="text-sm font-t3-medium text-foreground">Capacity</Text>
         <Text className="text-sm font-t3-medium tabular-nums text-foreground-muted">
@@ -147,7 +151,7 @@ export function MobileUsageWeightPicker({
               disabled={!canWrite}
               onPress={() => onChange(account, preset)}
               className={cn(
-                "min-h-10 flex-1 items-center justify-center rounded-xl border active:opacity-60",
+                "min-h-10 flex-1 items-center justify-center rounded-xl border-[0.5px] active:opacity-60",
                 active ? "border-focus bg-focus/15" : "border-border-subtle bg-transparent",
               )}
             >
@@ -171,7 +175,7 @@ export function MobileUsageWeightPicker({
           onSubmitEditing={commitDraft}
           placeholder="x"
           accessibilityLabel="Custom capacity multiplier"
-          className="min-h-10 w-16 rounded-xl border border-border-subtle px-2 text-center text-sm tabular-nums text-foreground"
+          className="min-h-10 w-16 rounded-xl border-[0.5px] border-border-subtle px-2 text-center text-sm tabular-nums text-foreground"
         />
       </View>
     </View>

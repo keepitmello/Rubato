@@ -2,7 +2,7 @@
 // (macOS + Windows), plus the lightweight worker model and reasoning effort for ego (lite).
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
   rubatoBrowserAgentSettings,
@@ -42,8 +42,11 @@ function ModelIcon({ slug }: { slug: string }) {
 
 export function RubatoBrowserAgentSettingsSection({
   showModelControls = true,
+  embedded = false,
 }: {
   readonly showModelControls?: boolean;
+  /** Rows only, for a card that already has its own title (the Getting started step). */
+  readonly embedded?: boolean;
 } = {}) {
   const navigate = useNavigate();
   const environmentId = useReadyEnvironmentId();
@@ -97,14 +100,21 @@ export function RubatoBrowserAgentSettingsSection({
     return items;
   }, [catalogue, status?.egoModel]);
 
+  const wrap = (rows: ReactNode) =>
+    embedded ? rows : (
+      <SettingsSection id="rubato-browser-agent" title="Browser agent">
+        {rows}
+      </SettingsSection>
+    );
+
   if (loading && !status) {
     return (
-      <SettingsSection id="rubato-browser-agent" title="Browser agent">
-        <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+      wrap(
+        <div className="flex items-center gap-2 px-4 py-2.5 text-xs text-muted-foreground">
           <Spinner className="size-3.5" />
           <span>Loading browser agent settings…</span>
-        </div>
-      </SettingsSection>
+        </div>,
+      )
     );
   }
 
@@ -115,8 +125,8 @@ export function RubatoBrowserAgentSettingsSection({
   const activeModelName =
     (status.egoModel ? (modelOptions.find((item) => item.slug === status.egoModel)?.name ?? status.egoModel) : "Auto");
 
-  return (
-    <SettingsSection id="rubato-browser-agent" title="Browser agent">
+  return wrap(
+    <>
       <SettingsRow
         title="Backend"
         description={
@@ -131,7 +141,6 @@ export function RubatoBrowserAgentSettingsSection({
               size="sm"
               variant={activeBackend === "aside" ? "default" : "outline"}
               disabled={asideDisabled}
-              className={!status.asideSupported ? "opacity-50 cursor-not-allowed" : undefined}
               title={!status.asideSupported ? "Aside is only available on macOS" : undefined}
               onClick={() => void applyUpdate({ backend: "aside" })}
             >
@@ -236,6 +245,6 @@ export function RubatoBrowserAgentSettingsSection({
           />
         </>
       ) : null}
-    </SettingsSection>
+    </>,
   );
 }

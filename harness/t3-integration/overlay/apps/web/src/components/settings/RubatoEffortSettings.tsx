@@ -87,6 +87,7 @@ export function EffortDefaultSection({ effort }: { effort: EffortState }) {
           <ToggleGroup
             aria-label="New conversations think at"
             variant="segmented"
+            className="max-w-full overflow-x-auto"
             disabled={effort.settings === null || effort.saving}
             value={current ? [current] : []}
             onValueChange={(next) => {
@@ -95,7 +96,7 @@ export function EffortDefaultSection({ effort }: { effort: EffortState }) {
             }}
           >
             {DEFAULT_CHOICES.map((level) => (
-              <Toggle key={level} value={level} className="px-3">
+              <Toggle key={level} value={level} className="px-2 sm:px-3">
                 {EFFORT_LABEL[level]}
               </Toggle>
             ))}

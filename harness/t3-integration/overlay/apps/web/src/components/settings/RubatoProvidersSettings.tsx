@@ -34,13 +34,13 @@ import { usePrimaryEnvironmentId } from "../../state/environments";
 import { usePreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { rubatoAccountLabel, rubatoAccountOrder } from "../../rubatoAccountLabel";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { RubatoStatusTag, type RubatoStatusTone } from "./RubatoSettingsPatterns";
 import { SettingsGroup } from "./SettingsGroup";
 import { agyAccounts, agyAccountsSummary, agySignInView, type AgyAccount, type AgyAccountState } from "@t3tools/shared/rubatoAgyAccounts";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
@@ -87,12 +87,38 @@ const DISPLAY_ORDER = [
   "opencode",
 ];
 
-const STATE_VIEW: Record<ConnectionState, { label: string; dot: string; badge: "success" | "warning" | "outline" }> = {
-  connected: { label: "Connected", dot: "bg-success", badge: "success" },
-  stale: { label: "Sign in again", dot: "bg-warning", badge: "warning" },
-  blocked: { label: "Blocked · sign in again", dot: "bg-warning", badge: "warning" },
-  absent: { label: "Not connected", dot: "bg-muted-foreground/40", badge: "outline" },
+const STATE_VIEW: Record<ConnectionState, { label: string; tone: RubatoStatusTone }> = {
+  connected: { label: "Connected", tone: "success" },
+  stale: { label: "Sign in again", tone: "warning" },
+  blocked: { label: "Blocked · sign in again", tone: "warning" },
+  absent: { label: "Not connected", tone: "outline" },
 };
+
+/** Detail-pane headings and captions sit on the nested cards' 16px text axis. */
+const DETAIL_HEADING_CLASS = "px-4 text-[13px] font-semibold text-foreground";
+const DETAIL_CAPTION_CLASS = "px-4 text-xs text-muted-foreground";
+
+/** Secondary status text: muted, except a sign-in that needs the person. */
+function stateTextClass(tone: RubatoStatusTone): string | undefined {
+  return tone === "warning" ? "text-warning-foreground" : undefined;
+}
+
+/** Status pieces as their own spans, so each reads in the interface language on its own. */
+function StatusParts({ parts }: { readonly parts: ReadonlyArray<{ readonly text: string; readonly className?: string | undefined; readonly name?: boolean }> }) {
+  // The separator trails its part, so a wrapped line starts with words rather than a dot.
+  return (
+    <>
+      {parts.map((part, index) => (
+        <span key={`${index}-${part.text}`} className="inline-flex min-w-0 items-center gap-1">
+          <span className={cn("truncate", part.className)} translate={part.name ? "no" : undefined}>
+            {part.text}
+          </span>
+          {index < parts.length - 1 ? <span aria-hidden>·</span> : null}
+        </span>
+      ))}
+    </>
+  );
+}
 
 const TYPE_LABEL: Record<string, string> = {
   oauth: "OAuth",
@@ -142,11 +168,17 @@ function useReadyEnvironmentId(): EnvironmentId {
   return Option.isSome(prepared) ? environmentId : null;
 }
 
-function summary(provider: ProviderStatus): string {
-  const parts = [STATE_VIEW[provider.state].label];
-  if (provider.disabled) parts.push("Off");
-  if (provider.accounts.length > 1) parts.push(`${provider.accounts.length} accounts`);
-  return parts.join(" · ");
+interface SummaryPart {
+  readonly text: string;
+  readonly className?: string | undefined;
+}
+
+function summaryParts(state: ConnectionState, off: boolean, accounts: number): SummaryPart[] {
+  const view = STATE_VIEW[state];
+  const parts: SummaryPart[] = [{ text: view.label, className: off ? undefined : stateTextClass(view.tone) }];
+  if (off) parts.push({ text: "Off" });
+  if (accounts > 1) parts.push({ text: `${accounts} accounts` });
+  return parts;
 }
 
 export function RubatoProvidersSettingsPanel() {
@@ -199,14 +231,11 @@ export function RubatoProvidersSettingsPanel() {
     [settings.providerInstances],
   );
 
-  const agySummary = useMemo((): { state: ConnectionState; text: string; disabled: boolean } => {
+  const agySummary = useMemo((): { parts: SummaryPart[]; disabled: boolean } => {
     const liveById = new Map<string, ServerProvider>(serverProviders.map((provider) => [provider.instanceId, provider]));
     const { connected, total, off } = agyAccountsSummary(agyAccounts(agyEntries, liveById));
     const state: ConnectionState = connected > 0 ? "connected" : "absent";
-    const parts = [STATE_VIEW[state].label];
-    if (off) parts.push("Off");
-    if (total > 1) parts.push(`${total} accounts`);
-    return { state, text: parts.join(" · "), disabled: off };
+    return { parts: summaryParts(state, off, total), disabled: off };
   }, [agyEntries, serverProviders]);
 
   const navItems = useMemo(() => {
@@ -261,33 +290,41 @@ export function RubatoProvidersSettingsPanel() {
           <SettingsGroup divided={false} className="overflow-hidden md:grid md:grid-cols-[15rem_minmax(0,1fr)]">
             <nav
               aria-label="Providers"
-              className="divide-y divide-border/50 border-b border-border/60 bg-muted/10 md:border-r md:border-b-0"
+              className="border-b-[0.5px] border-(--rb-hairline-strong) bg-muted/10 py-1 md:border-r-[0.5px] md:border-b-0"
             >
               {navItems.map((item) => {
                 const isSelected = item.id === selectedItem.id;
                 const isAgy = item.kind === "antigravity-acp";
                 const label = isAgy ? "Antigravity ACP" : displayName(item.provider);
-                const sub = isAgy ? agySummary.text : summary(item.provider);
-                const dot = isAgy ? STATE_VIEW[agySummary.state].dot : STATE_VIEW[item.provider.state].dot;
-                const dimmed = isAgy ? agySummary.disabled : item.provider.disabled;
+                const parts = isAgy
+                  ? agySummary.parts
+                  : summaryParts(item.provider.state, item.provider.disabled === true, item.provider.accounts.length);
+                const off = isAgy ? agySummary.disabled : item.provider.disabled === true;
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setSelectedId(item.id)}
                     aria-current={isSelected ? "true" : undefined}
+                    data-rubato-inactive-row={off ? "" : undefined}
                     className={cn(
-                      "flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/40",
+                      "flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       isSelected && "bg-accent/60",
-                      dimmed && "opacity-60",
                     )}
                   >
                     <ProviderIcon id={item.id} className="size-5" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{label}</span>
-                      <span className="block truncate text-xs text-muted-foreground">{sub}</span>
+                      <span
+                        data-rubato-inactive-title={off ? "" : undefined}
+                        className={cn("block truncate text-[13px]", off ? "text-muted-foreground" : "font-medium text-foreground")}
+                        translate="no"
+                      >
+                        {label}
+                      </span>
+                      <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                        <StatusParts parts={parts} />
+                      </span>
                     </span>
-                    <span className={cn("size-2 shrink-0 rounded-full", dot)} aria-hidden />
                   </button>
                 );
               })}
@@ -301,7 +338,7 @@ export function RubatoProvidersSettingsPanel() {
                   onChanged={refreshModels}
                 />
               ) : (
-                <div className="min-w-0 p-4 text-sm text-muted-foreground">Connecting to environment…</div>
+                <div className="min-w-0 p-4 text-[13px] text-muted-foreground">Connecting to environment…</div>
               )
             ) : (
               <ProviderDetail
@@ -376,10 +413,12 @@ function ProviderDetail({
 
   return (
     <div className="min-w-0 space-y-6 p-4">
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 px-4">
         <ProviderIcon id={provider.id} className="size-6" />
-        <h3 className="flex-1 text-base font-medium">{name}</h3>
-        <Badge variant={STATE_VIEW[provider.state].badge}>{STATE_VIEW[provider.state].label}</Badge>
+        <h3 className="flex-1 truncate text-[15px] font-semibold" translate="no">
+          {name}
+        </h3>
+        <RubatoStatusTag tone={STATE_VIEW[provider.state].tone}>{STATE_VIEW[provider.state].label}</RubatoStatusTag>
       </div>
 
       <SettingsGroup>
@@ -419,7 +458,7 @@ function ProviderDetail({
       ) : null}
 
       <div className="space-y-2">
-        <h4 className="px-1 text-sm text-foreground/70">Accounts</h4>
+        <h4 className={DETAIL_HEADING_CLASS}>Accounts</h4>
         <SettingsGroup>
           {provider.accounts.length === 0 ? (
             <SettingsRow title="No account yet" description={`Connect ${name} below to use its models in Rubato.`} />
@@ -436,7 +475,7 @@ function ProviderDetail({
           )}
         </SettingsGroup>
         {provider.accounts.length > 1 ? (
-          <p className="px-1 text-xs text-muted-foreground">
+          <p className={DETAIL_CAPTION_CLASS}>
             {provider.id === "anthropic"
               ? "To use another account, pick a [sub] model or pin an account before starting a new session."
               : "Pick a [sub] model for another account, or pin an account to use only that one."}
@@ -445,7 +484,7 @@ function ProviderDetail({
       </div>
 
       <div className="space-y-2">
-        <h4 className="px-1 text-sm text-foreground/70">Connect</h4>
+        <h4 className={DETAIL_HEADING_CLASS}>Connect</h4>
         {job ? (
           <LoginFlow
             environmentId={environmentId}
@@ -462,7 +501,7 @@ function ProviderDetail({
           />
         ) : (
           <SettingsGroup>
-            <div className="flex flex-wrap gap-2 p-4">
+            <div className="flex flex-wrap gap-2 px-4 py-3">
               {provider.methods.map((method) => (
                 <Button key={method} size="sm" variant={method === provider.methods[0] ? "default" : "outline"} onClick={() => void start(method)}>
                   {METHOD_LABEL[method]}
@@ -683,17 +722,25 @@ function AccountRow({
               onChanged();
             }}
           />
-          {account.modelSuffix ? <Badge variant="outline">[{account.modelSuffix.slice(1)}]</Badge> : null}
-          {account.type ? <Badge variant="outline">{TYPE_LABEL[account.type] ?? account.type}</Badge> : null}
-          {account.pinned ? <Badge variant="info">Pinned</Badge> : null}
+          {account.modelSuffix ? (
+            <RubatoStatusTag tone="outline">
+              <span translate="no">[{account.modelSuffix.slice(1)}]</span>
+            </RubatoStatusTag>
+          ) : null}
+          {account.pinned ? <RubatoStatusTag tone="info">Pinned</RubatoStatusTag> : null}
         </span>
       }
       description={
-        <span className="inline-flex items-center gap-1.5">
-          <span className={cn("size-1.5 rounded-full", state.dot)} aria-hidden />
-          {label ? `${account.name} · ` : null}{state.label}
-          {account.source === "setup-token" ? " · replace it by pasting a new token" : null}
-          {account.source === "env" ? " · from an environment variable" : null}
+        <span className="inline-flex flex-wrap items-center gap-x-1">
+          <StatusParts
+            parts={[
+              ...(label ? [{ text: account.name, name: true }] : []),
+              ...(account.type ? [{ text: TYPE_LABEL[account.type] ?? account.type, name: account.type === "oauth" }] : []),
+              { text: state.label, className: stateTextClass(state.tone) },
+              ...(account.source === "setup-token" ? [{ text: "replace it by pasting a new token" }] : []),
+              ...(account.source === "env" ? [{ text: "from an environment variable" }] : []),
+            ]}
+          />
         </span>
       }
       control={
@@ -895,7 +942,7 @@ function LoginFlow({
         ) : null}
 
         {!running && job.status !== "done" ? (
-          <p className={cn("text-sm", job.status === "error" ? "text-destructive" : "text-muted-foreground")}>
+          <p className={cn("text-[13px]", job.status === "error" ? "text-destructive-foreground" : "text-muted-foreground")}>
             {job.status === "cancelled" ? "Sign-in cancelled." : (job.message ?? "Sign-in failed.")}
           </p>
         ) : null}
@@ -941,7 +988,7 @@ function ProviderModels({ providerId, name, effort }: { providerId: string; name
 
   return (
     <div className="space-y-2">
-      <h4 className="px-1 text-sm text-foreground/70">Models in the picker</h4>
+      <h4 className={DETAIL_HEADING_CLASS}>Models in the picker</h4>
       <SettingsGroup>
         {models.length === 0 ? (
           <SettingsRow
@@ -972,12 +1019,13 @@ function ProviderModels({ providerId, name, effort }: { providerId: string; name
   );
 }
 
-const AGY_STATE_VIEW: Record<AgyAccountState, { badge: ConnectionState; text: string }> = {
-  connected: { badge: "connected", text: "Connected" },
-  checking: { badge: "stale", text: "Checking…" },
-  signin: { badge: "stale", text: "Sign in" },
-  absent: { badge: "absent", text: "Not connected" },
-  off: { badge: "absent", text: "Off" },
+// Checking is a running state, not a risk: it stays neutral; only a needed sign-in warns.
+const AGY_STATE_VIEW: Record<AgyAccountState, { tone: RubatoStatusTone; text: string }> = {
+  connected: { tone: "success", text: "Connected" },
+  checking: { tone: "neutral", text: "Checking…" },
+  signin: { tone: "warning", text: "Sign in" },
+  absent: { tone: "outline", text: "Not connected" },
+  off: { tone: "outline", text: "Off" },
 };
 
 function agyBinaryPathOf(entries: ReadonlyArray<readonly [string, ProviderInstanceConfig]>): string {
@@ -1222,14 +1270,16 @@ function AntigravityAcpDetail({
 
   return (
     <div className="min-w-0 space-y-6 p-4">
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 px-4">
         <ProviderIcon id={ANTIGRAVITY_ACP_NAV_ID} className="size-6" />
-        <h3 className="flex-1 text-base font-medium">Antigravity ACP</h3>
-        <Badge variant={STATE_VIEW[headerBadge].badge}>{STATE_VIEW[headerBadge].label}</Badge>
+        <h3 className="flex-1 truncate text-[15px] font-semibold" translate="no">
+          Antigravity ACP
+        </h3>
+        <RubatoStatusTag tone={STATE_VIEW[headerBadge].tone}>{STATE_VIEW[headerBadge].label}</RubatoStatusTag>
       </div>
 
-      <div className="space-y-3">
-        <h4 className="px-1 text-sm text-foreground/70">Accounts</h4>
+      <div className="space-y-2.5">
+        <h4 className={DETAIL_HEADING_CLASS}>Accounts</h4>
         {accounts.length === 0 ? (
           <SettingsGroup>
             <SettingsRow
@@ -1272,8 +1322,10 @@ function AntigravityAcpDetail({
                         disabled={busyId === isolatedId}
                         onSave={renameAgyAccount}
                       />
-                      <Badge variant="outline">{account.isolated ? "Google OAuth" : "agy CLI"}</Badge>
-                      <Badge variant={STATE_VIEW[view.badge].badge}>{view.text}</Badge>
+                      <RubatoStatusTag tone="outline">
+                        <span translate="no">{account.isolated ? "Google OAuth" : "agy CLI"}</span>
+                      </RubatoStatusTag>
+                      <RubatoStatusTag tone={view.tone}>{view.text}</RubatoStatusTag>
                     </span>
                   }
                   description={
@@ -1341,16 +1393,16 @@ function AntigravityAcpDetail({
           })
         )}
         {promptCount > 1 ? (
-          <p className="px-1 text-xs text-muted-foreground">
+          <p className={DETAIL_CAPTION_CLASS}>
             The composer&apos;s model picker shows each account once and lets you pick its system prompt there before starting a new thread.
           </p>
         ) : null}
       </div>
 
       <div className="space-y-2">
-        <h4 className="px-1 text-sm text-foreground/70">Add account</h4>
+        <h4 className={DETAIL_HEADING_CLASS}>Add account</h4>
         <SettingsGroup>
-          <form onSubmit={(event) => void addAccount(event)} className="space-y-3 p-4">
+          <form onSubmit={(event) => void addAccount(event)} className="space-y-3 px-4 py-3">
             <div className="space-y-1.5">
               <label htmlFor="agy-account-label" className="text-xs font-medium text-foreground/80">
                 Account name (optional)

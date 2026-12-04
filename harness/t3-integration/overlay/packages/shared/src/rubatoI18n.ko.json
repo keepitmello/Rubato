@@ -65,11 +65,9 @@
     "· API estimate": "· API 추정치",
     "· Disabled": "· 비활성화됨",
     "· found automatically": "· 자동 검색됨",
-    "· from an environment variable": "· 환경 변수에서 가져옴",
     "· Open comment on host": "· 호스트에서 댓글 열기",
     "· Open profile": "· 프로필 열기",
     "· paused": "· 일시정지됨",
-    "· replace it by pasting a new token": "· 새 토큰을 붙여넣어 교체",
     "· Required": "· 필수",
     "· Unavailable": "· 사용할 수 없음",
     "(default)": "(기본값)",
@@ -5144,7 +5142,75 @@
     "Try clearing the search query or switching the status filter.": "검색어를 지우거나 상태 필터를 바꿔 보세요.",
     "Reset filters": "필터 초기화",
     "Companion conversation": "컴패니언 대화",
-    "Existing conversation": "기존 대화"
+    "Existing conversation": "기존 대화",
+    "Value map: cheaper to the left, more accurate higher up (circle size = speed)": "가성비 맵 — 왼쪽이 싸고 위쪽이 정확함 (원 크기 = 속도)",
+    "Value zone": "가성비 구간",
+    "Accuracy (OSWorld)": "정확도 (OSWorld)",
+    "Speed (tok/s)": "속도 (tok/s)",
+    "Price (1M in/out)": "단가 (1M 입/출)",
+    "Couldn't apply the setting": "설정을 적용하지 못했습니다",
+    "Connect a model in step 1 first": "먼저 1번에서 모델을 연결해 주세요",
+    "Once you sign in to a model, an agent can fix the problem for you.": "모델에 로그인한 뒤 에이전트가 문제를 직접 해결할 수 있습니다.",
+    "Add a project first": "먼저 프로젝트를 하나 추가해 주세요",
+    "There's no project to open a session in yet. Add a folder, then press again.": "세션을 열 프로젝트가 아직 없습니다. 폴더를 하나 추가한 뒤 다시 눌러 주세요.",
+    "Couldn't open a session": "세션을 열지 못했습니다",
+    "Applied the browser tone guide": "브라우저 말투 지침을 적용했습니다",
+    "The tone guide script failed. Opening a session for an agent to fix it": "말투 지침 스크립트 적용 실패 — 에이전트 해결 세션을 엽니다",
+    "Saved the OpenAI embedding key": "OpenAI 임베딩 키를 저장했습니다",
+    "Checking onboarding status…": "온보딩 상태를 확인하는 중…",
+    "Couldn't load onboarding status.": "온보딩 상태를 불러오지 못했습니다.",
+    "Open a fix session with the chosen model": "선택한 모델로 해결 세션 열기",
+    "Fix with agent": "에이전트로 해결",
+    "Get started with Rubato": "Rubato 시작하기",
+    "A multi-model agent app that builds a team from the model subscriptions you already have and carries your project's context all the way through. Set up what you need, one step at a time. Finishing all 5 turns off the Settings icon highlight.": "보유한 모델 구독으로 팀을 꾸려 프로젝트의 맥락을 끝까지 이어가는 멀티모델 에이전트 앱입니다. 필요한 항목부터 차근차근 설정하세요 — 5개를 모두 마치면 설정 아이콘 강조가 꺼집니다.",
+    "Showed the Getting started tab again": "시작하기 탭을 다시 표시했습니다",
+    "Hid the Getting started tab": "시작하기 탭을 숨겼습니다",
+    "You can turn it back on anytime in Settings › About.": "설정 › 정보에서 언제든 다시 켤 수 있습니다.",
+    "Show Getting started again": "시작하기 다시 표시",
+    "Hide Getting started": "시작하기 숨기기",
+    "Fix helper model": "해결 도우미 모델",
+    "Models & default model": "모델 연결 & 기본 모델",
+    "Connect the subscriptions you have, such as Claude, Codex, Gemini or xAI. You can look around the app first and sign in later.": "Claude, Codex, Gemini, xAI 등 보유한 구독을 연결하세요. 먼저 앱을 둘러보고 나중에 로그인해도 됩니다.",
+    "Manage accounts": "계정 관리",
+    "On Windows, ego (lite) is the default browser. Install it with the button below, then check again.": "Windows에서는 ego (lite)를 기본 브라우저로 사용합니다. 아래 버튼으로 설치한 뒤 다시 확인해 주세요.",
+    "Choose and install the browser you want: ego (lite) or Aside.": "ego (lite) 또는 Aside 중 원하는 브라우저를 선택해 설치하세요.",
+    "Opened the ego (lite) installer. Press Check again after installing.": "ego (lite) 설치 파일을 열었습니다. 설치 후 '다시 확인'을 눌러 주세요.",
+    "Downloading…": "다운로드 중…",
+    "Install ego (lite)": "ego (lite) 설치",
+    "Reapply tone guide": "말투 지침 다시 적용",
+    "Apply tone guide": "말투 지침 적용",
+    "Tone guide applied": "말투 지침 적용됨",
+    "Tone guide not applied (optional)": "말투 지침 미적용 (선택)",
+    "Computer use & permissions": "컴퓨터 사용 및 권한",
+    "Cua Driver and screen control permissions are ready.": "Cua Driver와 화면 제어 권한이 준비되었습니다.",
+    "Install and run Cua Driver to control Windows desktop apps.": "Windows 데스크톱 앱을 제어하려면 Cua Driver를 설치하고 실행해 주세요.",
+    "Install Cua Driver and allow macOS Screen Recording, Accessibility and Automation to control native apps.": "Cua Driver를 설치하고 macOS 화면 기록·손쉬운 사용·자동화 권한을 허용하면 네이티브 앱을 제어할 수 있습니다.",
+    "Open permission settings": "권한 설정 열기",
+    "Cua Driver installed": "Cua Driver 설치",
+    "Daemon running": "데몬 실행",
+    "Not ready": "준비 안 됨",
+    "In PowerShell, run <0/> or the official installer, then press <1/>.": "PowerShell에서 <0/> 또는 공식 설치기를 실행한 뒤 <1/>를 눌러 주세요.",
+    "Finds past decisions and context with hybrid search, even across sessions.": "세션이 바뀌어도 과거 결정과 맥락을 하이브리드 검색으로 찾아옵니다.",
+    "On Windows this needs a Docker container (Redis), Python (uv), JDK 17 and an OpenAI key.": "Windows에서는 Docker 컨테이너(Redis) · Python(uv) · JDK 17 · OpenAI 키가 필요합니다.",
+    "Memory search turns on once Redis, Python (uv), JDK 17 and an OpenAI embedding key are ready.": "Redis · Python(uv) · JDK 17 · OpenAI 임베딩 키가 준비되면 기억 검색이 활성화됩니다.",
+    "Started Redis for memory search.": "기억 검색용 Redis를 시작했습니다.",
+    "Setting up…": "설정 중…",
+    "Start Docker Redis": "Docker Redis 띄우기",
+    "Set up Redis": "Redis 설정",
+    "OpenAI embedding key": "OpenAI 임베딩 키",
+    "Save key": "키 저장",
+    "Segno (companion)": "세뇨 (컴패니언)",
+    "Segno is on. It keeps track of work across your projects and helps with notifications and schedules.": "세뇨가 활성화되어 있습니다. 여러 프로젝트의 흐름을 챙기고 알림과 일정을 함께 관리합니다.",
+    "Turn on Segno, the companion that looks after your projects as a whole, and say hello.": "프로젝트 전반을 챙기는 동반자 세뇨를 켜고 첫 인사를 나눠 보세요.",
+    "Segno settings": "세뇨 설정",
+    "Turned Segno on.": "세뇨를 켰습니다.",
+    "Turning on…": "켜는 중…",
+    "replace it by pasting a new token": "새 토큰을 붙여넣어 교체",
+    "from an environment variable": "환경 변수에서 가져옴",
+    "API key": "API 키",
+    "Setup token": "설정 토큰",
+    "Period": "기간",
+    "Show questions": "질문 보기"
   },
   "templates": [
     [
@@ -9110,6 +9176,34 @@
     [
       "Once on {0} at {1}",
       "{0} {1} (1회)"
+    ],
+    [
+      "Applied the browser tone guide (backed up {0} existing files)",
+      "브라우저 말투 지침을 적용했습니다 (기존 파일 {0}개 백업됨)"
+    ],
+    [
+      "Providers connected: {0} ({1}). You can change the default model right below.",
+      "{0}개 프로바이더 연결됨 ({1}) — 아래에서 기본 모델을 바로 바꿀 수 있습니다."
+    ],
+    [
+      "{0} is ready. It handles fresh web research and work on sites you're signed in to.",
+      "{0} 준비 완료 — 최신 웹 조사와 로그인된 사이트 작업을 전담합니다."
+    ],
+    [
+      "JDK {0} (Korean)",
+      "JDK {0} (한국어)"
+    ],
+    [
+      "Install JDK {0}: <0/>",
+      "JDK {0} 설치: <0/>"
+    ],
+    [
+      "Error: {0}",
+      "오류: {0}"
+    ],
+    [
+      "{0} accounts",
+      "계정 {0}개"
     ]
   ]
 }

@@ -100,7 +100,6 @@ const MOON_RX = 11.5;
 const MOON_RY = 7;
 const MOON_MS = 2_100;
 const MOON_SIZE = 3.8;
-const MOON_COLOR = "#9d82c6";
 
 const SAMPLES = 24;
 const LOOP_INPUT = Array.from({ length: SAMPLES + 1 }, (_, index) => index / SAMPLES);
@@ -192,6 +191,8 @@ export function CompanionTypingBubble(props: {
   readonly dotColor: string;
   /** Full ink: the dots, the mark of the work and the line running now. */
   readonly penColor: string;
+  /** The theme's accent, for the small moon that circles the work while a tool runs. */
+  readonly moonColor: string;
 }) {
   const appIsActive = useAppActive();
   const screenIsFocused = useIsFocused();
@@ -289,7 +290,7 @@ export function CompanionTypingBubble(props: {
                 width: MOON_SIZE,
                 height: MOON_SIZE,
                 borderRadius: MOON_SIZE / 2,
-                backgroundColor: MOON_COLOR,
+                backgroundColor: props.moonColor,
                 opacity: moon.interpolate({ inputRange: LOOP_INPUT, outputRange: MOON_PATH.opacity }),
                 transform: [
                   { translateX: moon.interpolate({ inputRange: LOOP_INPUT, outputRange: MOON_PATH.x }) },

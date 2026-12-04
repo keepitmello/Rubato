@@ -6,6 +6,7 @@ import { RubatoCompanionRailIcon } from "../sidebar/RubatoSegnoIcon";
 import { svgIconDataUrl } from "../sidebar/companionSvgIcon";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { SettingsGroup } from "./SettingsGroup";
 
 async function encodeIcon(file: File): Promise<string> {
   if (file.size > 2 * 1024 * 1024 || !["image/svg+xml", "image/png", "image/jpeg", "image/webp"].includes(file.type))
@@ -60,34 +61,36 @@ export function RubatoCompanionIconSetting({ companion, environmentId, onAsk }: 
     finally { setBusy(false); }
   };
   return (
-    <section className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3">
-      <div className="grid size-9 shrink-0 place-items-center rounded-md bg-muted" aria-label={preview ? "Sidebar icon preview" : undefined}>
-        <RubatoCompanionRailIcon companion={companion} {...(preview ? { preview } : {})} />
-      </div>
-      <div className="min-w-0 flex-1">
-        <h3 className="font-medium text-sm">Sidebar icon</h3>
-        <p className="text-muted-foreground text-xs">Separate from the profile picture.</p>
-      </div>
-      <input ref={input} type="file" accept="image/svg+xml,image/png,image/jpeg,image/webp" hidden
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          if (file) void choose(file);
-        }} />
-      {preview ? (
-        <>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => setPreview(undefined)}>Cancel</Button>
-          <Button size="sm" disabled={busy || !environmentId} onClick={() => void save(preview)}>Save icon</Button>
-        </>
-      ) : (
-        <>
-          {companion.iconVersion != null && (
-            <Button size="sm" variant="ghost" disabled={busy || !environmentId} onClick={() => void save(null)}>Restore default</Button>
-          )}
-          <Button size="sm" variant="outline" disabled={busy || !environmentId} onClick={() => input.current?.click()}>Upload icon</Button>
-          <Button size="sm" variant="outline" disabled={busy || !environmentId || !onAsk} onClick={onAsk}>Ask to draw an icon</Button>
-        </>
-      )}
-    </section>
+    <SettingsGroup divided={false}>
+      <section className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+        <div className="grid size-9 shrink-0 place-items-center rounded-md bg-muted" aria-label={preview ? "Sidebar icon preview" : undefined}>
+          <RubatoCompanionRailIcon companion={companion} {...(preview ? { preview } : {})} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[13px] font-medium">Sidebar icon</h3>
+          <p className="text-muted-foreground text-xs">Separate from the profile picture.</p>
+        </div>
+        <input ref={input} type="file" accept="image/svg+xml,image/png,image/jpeg,image/webp" hidden
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) void choose(file);
+          }} />
+        {preview ? (
+          <>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setPreview(undefined)}>Cancel</Button>
+            <Button size="sm" disabled={busy || !environmentId} onClick={() => void save(preview)}>Save icon</Button>
+          </>
+        ) : (
+          <>
+            {companion.iconVersion != null && (
+              <Button size="sm" variant="ghost" disabled={busy || !environmentId} onClick={() => void save(null)}>Restore default</Button>
+            )}
+            <Button size="sm" variant="outline" disabled={busy || !environmentId} onClick={() => input.current?.click()}>Upload icon</Button>
+            <Button size="sm" variant="outline" disabled={busy || !environmentId || !onAsk} onClick={onAsk}>Ask to draw an icon</Button>
+          </>
+        )}
+      </section>
+    </SettingsGroup>
   );
 }

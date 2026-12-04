@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { useLocale } from "gt-react-native";
 import { useContext, useMemo, useState } from "react";
 import {
   Modal,
@@ -6,7 +6,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useColorScheme,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -15,6 +14,7 @@ import { parse, SvgAst } from "react-native-svg";
 import { MarkdownImageAvailableWidthContext } from "../features/threads/ThreadMarkdownImage";
 import { resolveSvgImageSize } from "../features/threads/markdownImageSize";
 import { resolveMobileSvgDisplaySize, safeSvgTree } from "../lib/rubatoSvgFigure";
+import { useUniwindTheme } from "../lib/useUniwindTheme";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
 type ParsedSvg = { readonly ast: ReturnType<typeof parse>; readonly width: number; readonly height: number };
@@ -50,8 +50,8 @@ function RubatoSvgFigure(props: {
   readonly textStyle: NativeMarkdownTextStyle;
 }) {
   const { figure, title, textStyle } = props;
-  const gt = useGT();
-  const dark = useColorScheme() === "dark";
+  const ko = useLocale().startsWith("ko");
+  const theme = useUniwindTheme();
   const window = useWindowDimensions();
   const contextWidth = useContext(MarkdownImageAvailableWidthContext);
   const [measuredWidth, setMeasuredWidth] = useState(0);
@@ -92,8 +92,8 @@ function RubatoSvgFigure(props: {
           onPress={() => setExpanded(true)}
           accessible
           accessibilityRole="imagebutton"
-          accessibilityLabel={title ?? gt`Diagram`}
-          accessibilityHint={gt`Opens the diagram full screen`}
+          accessibilityLabel={title ?? (ko ? "도식" : "Diagram")}
+          accessibilityHint={ko ? "도식을 전체 화면으로 엽니다" : "Opens the diagram full screen"}
           style={styles.pressable}
         >
           {size ? (
@@ -126,7 +126,7 @@ function RubatoSvgFigure(props: {
         presentationStyle="pageSheet"
         onRequestClose={() => setExpanded(false)}
       >
-        <View style={[styles.modalRoot, { backgroundColor: dark ? "#141418" : "#ffffff" }]}>
+        <View style={[styles.modalRoot, { backgroundColor: theme["--color-sheet-solid"] }]}>
           <View
             style={[
               styles.modalHeader,
@@ -143,7 +143,7 @@ function RubatoSvgFigure(props: {
                 { color: textStyle.strongColor, fontFamily: textStyle.boldFontFamily },
               ]}
             >
-              {title ?? gt`Diagram`}
+              {title ?? (ko ? "도식" : "Diagram")}
             </Text>
             <Pressable
               onPress={() => setExpanded(false)}
@@ -156,7 +156,7 @@ function RubatoSvgFigure(props: {
                   { color: textStyle.color, fontFamily: textStyle.boldFontFamily },
                 ]}
               >
-                {gt`닫기`}
+                {ko ? "닫기" : "Close"}
               </Text>
             </Pressable>
           </View>

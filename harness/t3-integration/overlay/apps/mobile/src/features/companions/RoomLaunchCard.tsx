@@ -33,7 +33,7 @@ export function RoomLaunchCard({ environmentId, launch }: { environmentId: Envir
   }
   return (
     <Pressable
-      className="flex-row items-center gap-3 self-start rounded-2xl border border-border bg-card px-3.5 py-2.5"
+      className="flex-row items-center gap-3 self-start rounded-2xl border-[0.5px] border-border bg-card px-3.5 py-2.5"
       style={{ maxWidth: "85%" }}
       disabled={!canOpen || opening}
       accessibilityRole={canOpen ? "button" : undefined}

@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+
+import { cn } from "../../lib/utils";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
 
 interface ModelBenchmark {
@@ -37,12 +39,27 @@ const MODEL_BENCHMARKS: readonly ModelBenchmark[] = [
   { match: "grok-4.7", label: "Grok 4.7", family: "xai", osworld: null, speed: 77, inputPrice: 2, outputPrice: 6 },
 ];
 
-const FAMILY_COLOR: Readonly<Record<ModelBenchmark["family"], { fill: string; stroke: string }>> = {
-  claude: { fill: "rgba(232,155,109,0.28)", stroke: "#e89b6d" },
-  codex: { fill: "rgba(52,211,153,0.24)", stroke: "#34d399" },
-  gemini: { fill: "rgba(96,165,250,0.28)", stroke: "#60a5fa" },
-  xai: { fill: "rgba(212,212,216,0.22)", stroke: "#d4d4d8" },
+// Families read apart by theme role (plus the legend and the labels), so every theme in
+// light and dark keeps the same contrast.
+const FAMILY_MARK: Readonly<Record<ModelBenchmark["family"], string>> = {
+  claude: "fill-foreground/20 stroke-foreground",
+  codex: "fill-success/20 stroke-success",
+  gemini: "fill-info/20 stroke-info",
+  xai: "fill-muted-foreground/15 stroke-muted-foreground",
 };
+
+const LEGEND: ReadonlyArray<{ readonly family: ModelBenchmark["family"]; readonly label: string }> = [
+  { family: "claude", label: "Claude" },
+  { family: "codex", label: "Codex" },
+  { family: "gemini", label: "Gemini" },
+];
+
+const SORT_COLUMNS: ReadonlyArray<{ readonly key: SortKey; readonly label: string }> = [
+  { key: "name", label: "Model" },
+  { key: "osworld", label: "Accuracy (OSWorld)" },
+  { key: "speed", label: "Speed (tok/s)" },
+  { key: "price", label: "Price (1M in/out)" },
+];
 
 function formatPrice(value: number) {
   return value < 1 ? `$${value.toFixed(2)}` : Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
@@ -71,6 +88,14 @@ function compareNullable(a: number | null, b: number | null, dir: SortDir) {
   if (a === null) return 1;
   if (b === null) return -1;
   return dir === "asc" ? a - b : b - a;
+}
+
+function FamilySwatch({ family }: { readonly family: ModelBenchmark["family"] }) {
+  return (
+    <svg viewBox="0 0 8 8" className="size-2 shrink-0" aria-hidden>
+      <circle cx="4" cy="4" r="3.25" strokeWidth="1.5" className={FAMILY_MARK[family]} />
+    </svg>
+  );
 }
 
 function ModelIcon({ slug }: { readonly slug: string }) {
@@ -141,148 +166,159 @@ export function RubatoWorkerModelCompare({
       <button
         type="button"
         onClick={() => toggleSort(key)}
-        className={`inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground ${active ? "text-foreground" : "text-muted-foreground"}`}
+        className={cn(
+          "inline-flex cursor-pointer items-center gap-1 rounded-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          active ? "text-foreground" : "text-muted-foreground",
+        )}
       >
         <span>{label}</span>
-        <span className="text-[10px] opacity-80">{active ? (sortDir === "desc" ? "↓" : "↑") : "↕"}</span>
+        <span aria-hidden className="text-[10px] text-muted-foreground">
+          {active ? (sortDir === "desc" ? "↓" : "↑") : "↕"}
+        </span>
       </button>
     );
   };
 
   return (
-    <div className="mt-2 overflow-hidden rounded-xl border border-border/70 bg-card/50">
+    <div className="overflow-hidden" data-rubato-model-compare="">
       {plotted.length >= 2 ? (
-        <div className="border-b border-border/60 px-4 pt-3 pb-2">
-          <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>가성비 맵 — 왼쪽이 싸고 위쪽이 정확함 (원 크기 = 속도)</span>
-            <div className="flex items-center gap-3">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-[#e89b6d]" />
-                Claude
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-[#34d399]" />
-                Codex
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-[#60a5fa]" />
-                Gemini
-              </span>
+        <div className="border-b-[0.5px] border-(--rb-hairline) px-4 pt-2.5 pb-2">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+            <span>Value map: cheaper to the left, more accurate higher up (circle size = speed)</span>
+            <div className="flex items-center gap-3" translate="no">
+              {LEGEND.map((entry) => (
+                <span key={entry.family} className="inline-flex items-center gap-1.5">
+                  <FamilySwatch family={entry.family} />
+                  {entry.label}
+                </span>
+              ))}
             </div>
           </div>
 
-          <svg viewBox="0 0 680 176" className="block h-[176px] w-full">
-            <rect
-              x="70"
-              y="18"
-              width="335"
-              height="88"
-              rx="10"
-              fill="rgba(52,211,153,0.06)"
-              stroke="rgba(52,211,153,0.22)"
-              strokeDasharray="4 4"
-            />
-            <text x="82" y="34" fill="#6ee7b7" fontSize="10.5" fontWeight="600">
-              가성비 구간
-            </text>
-
-            {[90, 75, 60, 45].map((tick) => {
-              const y = scoreY(tick);
-              return (
-                <g key={tick}>
-                  <line x1="60" y1={y} x2="650" y2={y} stroke="currentColor" strokeOpacity="0.08" />
-                  <text x="52" y={y + 3.5} textAnchor="end" fill="currentColor" fillOpacity="0.45" fontSize="10">
-                    {tick}%
-                  </text>
-                </g>
-              );
-            })}
-
-            {[
-              { price: 0.1, label: "$0.10" },
-              { price: 1.5, label: "$1.50" },
-              { price: 2, label: "$2" },
-              { price: 4, label: "$4" },
-              { price: 8, label: "$8" },
-            ].map((tick) => (
-              <text
-                key={tick.label}
-                x={logX(tick.price)}
-                y="168"
-                textAnchor="middle"
-                fill="currentColor"
-                fillOpacity="0.45"
-                fontSize="10"
-              >
-                {tick.label}
+          {/* The map keeps a readable size and scrolls sideways in a narrow window. */}
+          <div className="overflow-x-auto">
+            <svg viewBox="0 0 680 176" className="block h-[176px] w-full min-w-[560px] text-foreground">
+              <rect
+                x="70"
+                y="18"
+                width="335"
+                height="88"
+                rx="10"
+                className="fill-foreground/[0.03] stroke-foreground/20"
+                strokeDasharray="4 4"
+              />
+              <text x="82" y="34" className="fill-muted-foreground" fontSize="10.5" fontWeight="600">
+                Value zone
               </text>
-            ))}
 
-            {plotted.map(({ bench }) => {
-              const cx = logX(bench.inputPrice);
-              const cy = scoreY(bench.osworld!);
-              const r = speedRadius(bench.speed);
-              const colors = FAMILY_COLOR[bench.family];
-              const alignLeft = bench.match === "gemini-4-hydrogen" || cx > 540;
-              const tx = alignLeft ? cx - r - 6 : cx + r + 6;
-              const anchor = alignLeft ? "end" : "start";
-              return (
-                <g key={bench.match}>
-                  <circle cx={cx} cy={cy} r={r} fill={colors.fill} stroke={colors.stroke} strokeWidth="1.8" />
-                  <text
-                    x={tx}
-                    y={cy - 1}
-                    textAnchor={anchor}
-                    fill="currentColor"
-                    fillOpacity="0.92"
-                    fontSize="10.5"
-                    fontWeight="600"
-                  >
-                    {bench.label.replace(/^(Claude|Gemini 4) /, "")}
-                  </text>
-                  <text
-                    x={tx}
-                    y={cy + 11}
-                    textAnchor={anchor}
-                    fill="currentColor"
-                    fillOpacity="0.55"
-                    fontSize="9.5"
-                  >
-                    {bench.osworld}%{bench.speed ? ` · ${bench.speed} t/s` : ""}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
+              {[90, 75, 60, 45].map((tick) => {
+                const y = scoreY(tick);
+                return (
+                  <g key={tick}>
+                    <line x1="60" y1={y} x2="650" y2={y} stroke="currentColor" strokeOpacity="0.08" />
+                    <text x="52" y={y + 3.5} textAnchor="end" fill="currentColor" fillOpacity="0.45" fontSize="10">
+                      {tick}%
+                    </text>
+                  </g>
+                );
+              })}
+
+              {[
+                { price: 0.1, label: "$0.10" },
+                { price: 1.5, label: "$1.50" },
+                { price: 2, label: "$2" },
+                { price: 4, label: "$4" },
+                { price: 8, label: "$8" },
+              ].map((tick) => (
+                <text
+                  key={tick.label}
+                  x={logX(tick.price)}
+                  y="168"
+                  textAnchor="middle"
+                  fill="currentColor"
+                  fillOpacity="0.45"
+                  fontSize="10"
+                >
+                  {tick.label}
+                </text>
+              ))}
+
+              {plotted.map(({ bench }, _index, all) => {
+                const cx = logX(bench.inputPrice);
+                const cy = scoreY(bench.osworld!);
+                const r = speedRadius(bench.speed);
+                // A label reads to the right unless that would run into a neighbouring point.
+                const crowdedRight = all.some(({ bench: other }) => {
+                  if (other === bench) return false;
+                  const dx = logX(other.inputPrice) - cx;
+                  return dx > 0 && dx < 120 && Math.abs(scoreY(other.osworld!) - cy) < 22;
+                });
+                const alignLeft = bench.match === "gemini-4-hydrogen" || cx > 540 || crowdedRight;
+                const tx = alignLeft ? cx - r - 6 : cx + r + 6;
+                const anchor = alignLeft ? "end" : "start";
+                return (
+                  <g key={bench.match}>
+                    <circle cx={cx} cy={cy} r={r} strokeWidth="1.8" className={FAMILY_MARK[bench.family]} />
+                    <text
+                      x={tx}
+                      y={cy - 1}
+                      textAnchor={anchor}
+                      fill="currentColor"
+                      fillOpacity="0.92"
+                      fontSize="10.5"
+                      fontWeight="600"
+                    >
+                      {bench.label.replace(/^(Claude|Gemini 4) /, "")}
+                    </text>
+                    <text
+                      x={tx}
+                      y={cy + 11}
+                      textAnchor={anchor}
+                      fill="currentColor"
+                      fillOpacity="0.55"
+                      fontSize="9.5"
+                    >
+                      {bench.osworld}%{bench.speed ? ` · ${bench.speed} t/s` : ""}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
         </div>
       ) : null}
 
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
-            <tr className="border-b border-border/60 text-[11px]">
-              <th className="px-3.5 py-2 font-medium">{sortHeader("name", "모델")}</th>
-              <th className="px-3.5 py-2 font-medium">{sortHeader("osworld", "정확도 (OSWorld)")}</th>
-              <th className="px-3.5 py-2 font-medium">{sortHeader("speed", "속도 (tok/s)")}</th>
-              <th className="px-3.5 py-2 font-medium">{sortHeader("price", "단가 (1M 입/출)")}</th>
+            <tr className="border-b-[0.5px] border-(--rb-hairline) text-[11px]">
+              {SORT_COLUMNS.map((column) => (
+                <th
+                  key={column.key}
+                  aria-sort={sortKey === column.key ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
+                  className="px-3 py-2 font-medium first:ps-4 last:pe-4"
+                >
+                  {sortHeader(column.key, column.label)}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {sortedRows.map(({ slug, name, bench }) => (
-              <tr key={bench.match} className="border-b border-border/40 last:border-b-0">
-                <td className="px-3.5 py-2 font-medium text-foreground">
-                  <span className="inline-flex items-center gap-2">
+              <tr key={bench.match} className="border-b-[0.5px] border-(--rb-hairline) last:border-b-0">
+                <td className="py-2 ps-4 pe-3 font-medium text-foreground">
+                  <span className="inline-flex items-center gap-2" translate="no">
                     <ModelIcon slug={slug} />
                     <span>{name}</span>
                   </span>
                 </td>
-                <td className="w-36 px-3.5 py-2 tabular-nums">
+                <td className="w-36 px-3 py-2 tabular-nums">
                   {bench.osworld !== null ? (
                     <div>
                       <div className="mb-1 text-[11px] text-foreground">{bench.osworld}%</div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted/60">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                         <div
-                          className="h-full rounded-full bg-emerald-400/85"
+                          className="h-full rounded-full bg-foreground/70"
                           style={{ width: `${Math.min(100, Math.round((bench.osworld / 92) * 100))}%` }}
                         />
                       </div>
@@ -291,13 +327,13 @@ export function RubatoWorkerModelCompare({
                     <span className="text-muted-foreground">—</span>
                   )}
                 </td>
-                <td className="w-32 px-3.5 py-2 tabular-nums">
+                <td className="w-32 px-3 py-2 tabular-nums">
                   {bench.speed !== null ? (
                     <div>
                       <div className="mb-1 text-[11px] text-foreground">{bench.speed} t/s</div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted/60">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                         <div
-                          className="h-full rounded-full bg-sky-400/85"
+                          className="h-full rounded-full bg-muted-foreground/60"
                           style={{ width: `${Math.min(100, Math.round((bench.speed / 260) * 100))}%` }}
                         />
                       </div>
@@ -306,7 +342,7 @@ export function RubatoWorkerModelCompare({
                     <span className="text-muted-foreground">—</span>
                   )}
                 </td>
-                <td className="px-3.5 py-2 tabular-nums text-foreground">
+                <td className="py-2 ps-3 pe-4 tabular-nums text-foreground">
                   {formatPrice(bench.inputPrice)} / {formatPrice(bench.outputPrice)}
                 </td>
               </tr>

@@ -59,24 +59,28 @@ function NameRow(props: { readonly companion: CompanionEntry; readonly separated
   const macName = companion.macTitle ?? companion.title;
   const fallback = DEFAULT_COMPANION_NAMES[companion.id] ?? macName;
   return (
-    <View className={props.separated ? "flex-row items-center gap-3 border-t border-border px-4 py-3" : "flex-row items-center gap-3 px-4 py-3"}>
-      <CompanionAvatar companionId={companion.id} art={companion.art} title={companion.title} size={40} />
-      <View className="min-w-0 flex-1">
-        <TextInput
-          accessibilityLabel={`${macName} ${copy.nameLabel}`}
-          value={draft}
-          onChangeText={setDraft}
-          onEndEditing={() => renameCompanion(companion.id, draft)}
-          onSubmitEditing={() => renameCompanion(companion.id, draft)}
-          placeholder={fallback}
-          placeholderTextColorClassName="accent-foreground-muted"
-          returnKeyType="done"
-          autoCorrect={false}
-          className="font-sans text-base text-foreground"
-        />
-        <Text className="mt-0.5 text-xs text-foreground-muted">
-          {copy.onTheMac} {macName}
-        </Text>
+    <View>
+      {/* iOS's inset separator: a hairline from where the name starts (16 inset + 40 avatar + 12 gap). */}
+      {props.separated ? <View className="h-[0.5px] bg-border" style={{ marginLeft: 68 }} /> : null}
+      <View className="flex-row items-center gap-3 px-4 py-3">
+        <CompanionAvatar companionId={companion.id} art={companion.art} title={companion.title} size={40} />
+        <View className="min-w-0 flex-1">
+          <TextInput
+            accessibilityLabel={`${macName} ${copy.nameLabel}`}
+            value={draft}
+            onChangeText={setDraft}
+            onEndEditing={() => renameCompanion(companion.id, draft)}
+            onSubmitEditing={() => renameCompanion(companion.id, draft)}
+            placeholder={fallback}
+            placeholderTextColorClassName="accent-foreground-muted"
+            returnKeyType="done"
+            autoCorrect={false}
+            className="font-sans text-base text-foreground"
+          />
+          <Text className="mt-0.5 text-xs text-foreground-muted">
+            {copy.onTheMac} {macName}
+          </Text>
+        </View>
       </View>
     </View>
   );
@@ -96,12 +100,11 @@ export function CompanionNamesSettingsScreen() {
         contentContainerClassName="gap-3 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        {/* SettingsSection is T3's grouped card already; the rows sit on it directly. */}
         <SettingsSection title={copy.names} footer={copy.namesFooter}>
-          <View className="overflow-hidden rounded-[22px] bg-card">
-            {companions.map((companion, index) => (
-              <NameRow key={`${companion.environmentId}:${companion.id}`} companion={companion} separated={index > 0} />
-            ))}
-          </View>
+          {companions.map((companion, index) => (
+            <NameRow key={`${companion.environmentId}:${companion.id}`} companion={companion} separated={index > 0} />
+          ))}
         </SettingsSection>
         {callers.map((companion) => (
           <CallThinkingSection
