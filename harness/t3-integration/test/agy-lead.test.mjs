@@ -399,3 +399,16 @@ test('installLeadAgent picks up ~/.rubato/AGENTS.md and ~/.rubato/lead-system-pr
   assert.ok(installed.includes('# Override Lead'));
   assert.ok(installed.includes('<user_instructions source="~/.rubato/AGENTS.md">\nPersonal rule 42\n</user_instructions>'));
 });
+
+test('installLeadAgent also installs non-lead rubato-teammate and rubato-agent files', async (t) => {
+  const home = scratch(t);
+  assert.equal(await installLeadAgent(home), 'written');
+  const teammate = readFileSync(path.join(home, '.gemini', 'config', 'agents', 'rubato-teammate.md'), 'utf8');
+  const worker = readFileSync(path.join(home, '.gemini', 'config', 'agents', 'rubato-agent.md'), 'utf8');
+  assert.ok(teammate.includes('name: rubato-teammate'));
+  assert.ok(teammate.includes('team_send'));
+  assert.ok(teammate.includes('team_task_create'));
+  assert.equal(teammate.includes('<Lead>'), false);
+  assert.ok(worker.includes('name: rubato-agent'));
+  assert.equal(worker.includes('<Lead>'), false);
+});

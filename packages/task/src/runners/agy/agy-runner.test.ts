@@ -4,7 +4,12 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os"
 import path from "node:path"
 
+import { TeamModeConfigSchema } from "@rubato/team-core/config"
+import { sendMessage } from "@rubato/team-core/team-mailbox"
 import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
+import { writeMemberTaskMap } from "../../team/member-map"
+import { TEAM_MESSAGE_CUSTOM_TYPE } from "../../team/messaging/message"
+import { resolveTeamRuntimeDirs } from "../../team/storage"
 import { AGY_AGENT_MODELS, createAgyManagedRunner, isAgyAgentModel, wrapRunnerWithAgy } from "./index"
 
 const tempDirs: string[] = []
@@ -34,7 +39,7 @@ import readline from "node:readline";
 
 const args = process.argv.slice(2);
 if (args[0] === "agents") {
-  process.stdout.write(${JSON.stringify(options.agents ?? "Available agents:\nrubato-lead\n")});
+  process.stdout.write(${JSON.stringify(options.agents ?? "Available agents:\nrubato-lead\nrubato-teammate\nrubato-agent\n")});
   process.exit(${options.failAgentList ? 1 : 0});
 }
 
@@ -46,6 +51,7 @@ writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({
   FILE_TOKEN_STORAGE: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? null,
   TASK_MEMBER: process.env.RUBATO_TASK_MEMBER ?? null,
   PI_ROLE: process.env.RUBATO_PI_ROLE ?? null,
+  MEMBER_TOOLS_ONLY: process.env.RUBATO_MEMBER_TOOLS_ONLY ?? null,
 }));
 
 if (${JSON.stringify(options.mcpReadyDelayMs ?? null)} !== null && process.env.RUBATO_AGY_MCP_READY_URL) {
@@ -334,7 +340,7 @@ describe("createAgyManagedRunner", () => {
     const envInfo = fake.readEnv()
     expect(envInfo.HOME).toBe(fake.home)
     expect(envInfo.SECRET).toBeNull()
-    expect(envInfo.args).toEqual(["acp", "--sandbox", "--agent", "rubato-lead"])
+    expect(envInfo.args).toEqual(["acp", "--sandbox", "--agent", "rubato-agent"])
 
     const logs = fake.readLogs()
     const init = logs.find((entry) => entry.method === "initialize")
@@ -430,6 +436,7 @@ describe("createAgyManagedRunner", () => {
           { name: "ELECTRON_RUN_AS_NODE", value: "1" },
           { name: "RUBATO_TASK_MEMBER", value: "team-1::verifier" },
           { name: "RUBATO_PI_ROLE", value: "verifier" },
+          { name: "RUBATO_MEMBER_TOOLS_ONLY", value: "1" },
         ],
       },
     ])
@@ -554,7 +561,7 @@ describe("createAgyManagedRunner", () => {
       "antigravity-acp",
       "--sandbox",
       "--agent",
-      "rubato-lead",
+      "rubato-agent",
     ])
     // Without file token storage agy signs in from the shared keychain and the profile loses its own.
     expect(fake.readEnv().FILE_TOKEN_STORAGE).toBe("1")
@@ -587,5 +594,134 @@ describe("createAgyManagedRunner", () => {
     await expect(runner.start(makeSpec(fake.cwd, { taskId: "task-no-main" }))).rejects.toThrow(
       "No 'main' Antigravity ACP account is configured in T3 settings",
     )
+  })
+
+  test("runs team members with rubato-teammate (never rubato-lead) and refuses to fall back to rubato-lead", async () => {
+    const onlyLead = makeFakeAgy({ agents: "Available agents:\nrubato-lead\n" })
+    const leadOnlyRunner = createAgyManagedRunner({
+      env: { HOME: onlyLead.home, PATH: process.env.PATH },
+      findBinary: () => onlyLead.binPath,
+    })
+    await expect(
+      leadOnlyRunner.start(
+        makeSpec(onlyLead.cwd, {
+          taskId: "st_00000011",
+          memberEnv: {
+            RUBATO_TASK_MEMBER: "11111111-1111-4111-8111-111111111111::owner",
+            RUBATO_PI_ROLE: "owner",
+          },
+        }),
+      ),
+    ).rejects.toThrow(/rubato-teammate/)
+
+    const fake = makeFakeAgy()
+    const geminiConfigDir = path.join(fake.home, ".gemini", "config")
+    mkdirSync(geminiConfigDir, { recursive: true })
+    writeFileSync(
+      path.join(geminiConfigDir, "mcp_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          "rubato-tools": {
+            command: process.execPath,
+            args: ["/tmp/agy-mcp-server.mjs"],
+          },
+        },
+      }),
+    )
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+      mcpReadyTimeoutMs: 50,
+      mcpSettleMs: 0,
+    })
+    const handle = await runner.start(
+      makeSpec(fake.cwd, {
+        taskId: "st_00000012",
+        memberEnv: {
+          RUBATO_TASK_MEMBER: "11111111-1111-4111-8111-111111111111::owner",
+          RUBATO_PI_ROLE: "owner",
+        },
+      }),
+    )
+    await handle.waitForOutcome()
+    const envInfo = fake.readEnv()
+    expect(envInfo.args).toEqual(["acp", "--sandbox", "--agent", "rubato-teammate"])
+    expect(envInfo.PI_ROLE).toBe("owner")
+    expect(envInfo.MEMBER_TOOLS_ONLY).toBe("1")
+    const sessionNew = fake.readLogs().find((entry) => entry.method === "session/new")
+    const mcpEnv = sessionNew.params.mcpServers[0].env as Array<{ name: string; value: string }>
+    expect(mcpEnv).toContainEqual({ name: "RUBATO_TASK_MEMBER", value: "11111111-1111-4111-8111-111111111111::owner" })
+    expect(mcpEnv).toContainEqual({ name: "RUBATO_MEMBER_TOOLS_ONLY", value: "1" })
+    await handle.dispose()
+  })
+
+  test("delivers peer team inbox messages to an idle AGY team member and wakes a new turn", async () => {
+    const fake = makeFakeAgy()
+    const teamRunId = "22222222-2222-4222-8222-222222222222"
+    const taskId = "st_00000022"
+    const stateDir = path.join(fake.cwd, ".rubato", "senpi-task")
+    const config = TeamModeConfigSchema.parse({ base_dir: path.join(stateDir, "teams") })
+    const { runtimeDir } = resolveTeamRuntimeDirs(
+      { project_dir: fake.cwd, task: { state_dir: stateDir } },
+      teamRunId,
+    )
+    mkdirSync(runtimeDir, { recursive: true })
+    await writeMemberTaskMap(runtimeDir, { owner: taskId })
+
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+      memberInboxPollMs: 30,
+    })
+    const handle = await runner.start(
+      makeSpec(fake.cwd, {
+        taskId,
+        memberEnv: {
+          RUBATO_TASK_MEMBER: `${teamRunId}::owner`,
+          RUBATO_TASK_MEMBER_TASK_ID: taskId,
+          RUBATO_PI_ROLE: "owner",
+          RUBATO_TASK_TEAM_CONFIG: JSON.stringify({
+            ...config,
+            stateDir,
+            members: ["owner", "verifier"],
+          }),
+        },
+      }),
+    )
+    const receivedCustom: Array<unknown> = []
+    handle.subscribe((event) => {
+      if (event.type === "message_start") receivedCustom.push(event.message)
+    })
+    expect((await handle.waitForOutcome()).status).toBe("completed")
+
+    await sendMessage(
+      {
+        version: 1,
+        messageId: "33333333-3333-4333-8333-333333333333",
+        from: "verifier",
+        to: "owner",
+        kind: "message",
+        body: "Please inspect S1 crash in service.mjs",
+        timestamp: Date.now(),
+        delivery: "queue",
+      },
+      teamRunId,
+      config,
+      { isLead: false, activeMembers: ["owner", "verifier"] },
+    )
+
+    const deadline = Date.now() + 3_000
+    while (Date.now() < deadline) {
+      const prompts = fake.readLogs().filter((entry) => entry.method === "session/prompt")
+      if (prompts.length >= 2) break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+
+    const prompts = fake.readLogs().filter((entry) => entry.method === "session/prompt")
+    expect(prompts.length).toBeGreaterThanOrEqual(2)
+    const inboxPromptText = prompts[1].params.prompt[0].text as string
+    expect(inboxPromptText).toContain("Please inspect S1 crash in service.mjs")
+    expect(receivedCustom.some((m: any) => m?.customType === TEAM_MESSAGE_CUSTOM_TYPE)).toBe(true)
+    await handle.dispose()
   })
 })

@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { handleMcpRequest, listToolsWithCache } from '../agy-mcp-server.mjs';
 import {
   agyLeadAlwaysLoadTools,
+  agyMemberAlwaysLoadTools,
   BACKGROUND_WAIT_TOOL_NAME,
   createBackgroundMailbox,
   createReconnectableLinkClient,
@@ -14,8 +15,12 @@ import {
   withBackgroundWait,
   formatAgyBackgroundNotice,
   installAgyBackgroundNotifier,
+  isAgyTeamMemberEnv,
   isSessionRecordTool,
+  normalizeAgyToolEnv,
   openAgyBridgeSessionManager,
+  readPersistedAgyOrigin,
+  savePersistedAgyOrigin,
   syncAgyTurnBoundary,
 } from '../agy-native-tools.mjs';
 import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
@@ -599,4 +604,80 @@ test('Agent replies point plain clients at background_wait with the new agent id
   const result = await tools.call('Agent', { value: 'x' });
   assert.equal(result.content.length, 2);
   assert.equal(result.content[1].text, 'To get the result, call background_wait with agent_ids ["st_01a232c5"].');
+});
+
+test('normalizeAgyToolEnv preserves team member role and sets RUBATO_MEMBER_TOOLS_ONLY', () => {
+  const memberEnv = normalizeAgyToolEnv(
+    { RUBATO_TASK_MEMBER: 'run-1::owner', RUBATO_PI_ROLE: 'verifier' },
+    '/tmp/home',
+    '/tmp/agent',
+  );
+  assert.equal(isAgyTeamMemberEnv(memberEnv), true);
+  assert.equal(memberEnv.RUBATO_PI_ROLE, 'verifier');
+  assert.equal(memberEnv.RUBATO_MEMBER_TOOLS_ONLY, '1');
+
+  const defaultMember = normalizeAgyToolEnv(
+    { RUBATO_TASK_MEMBER: 'run-1::owner' },
+    '/tmp/home',
+    '/tmp/agent',
+  );
+  assert.equal(defaultMember.RUBATO_PI_ROLE, 'owner');
+
+  const leadEnv = normalizeAgyToolEnv({}, '/tmp/home', '/tmp/agent');
+  assert.equal(isAgyTeamMemberEnv(leadEnv), false);
+  assert.equal(leadEnv.RUBATO_PI_ROLE, 'lead');
+  assert.equal(leadEnv.RUBATO_MEMBER_TOOLS_ONLY, undefined);
+});
+
+test('installAgyBackgroundNotifier retries team wakes and records session entry only after delivery succeeds', async () => {
+  const appended = [];
+  const delivered = [];
+  const errors = [];
+  let attempts = 0;
+  const session = {
+    sessionManager: {
+      appendCustomMessageEntry(customType, content, display, details) {
+        appended.push({ customType, content, display, details });
+      },
+    },
+    async sendCustomMessage() {},
+  };
+  installAgyBackgroundNotifier({
+    session,
+    getOrigin: async () => ({ threadId: 't-agy-1', runId: 'run-9' }),
+    notify: async (notice) => {
+      attempts += 1;
+      if (attempts < 2) throw new Error('transient socket error');
+      delivered.push(notice);
+    },
+    onError: (err) => errors.push(err.message),
+    retryMs: 10,
+    maxRetries: 5,
+  });
+  await session.sendCustomMessage(
+    {
+      customType: 'rubato.team.message',
+      content: [{ type: 'text', text: 'Team batch ready' }],
+      display: false,
+      details: { messageId: 'msg-42' },
+    },
+    { triggerTurn: true },
+  );
+  assert.equal(attempts, 2);
+  assert.equal(errors.length, 1);
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].id, 'agy-team:msg-42');
+  assert.equal(appended.length, 1);
+  assert.equal(appended[0].details.messageId, 'msg-42');
+});
+
+test('persisted AGY origin round-trips across restarts', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'agy-origin-'));
+  try {
+    assert.equal(readPersistedAgyOrigin(dir, 'thread-1'), null);
+    assert.equal(savePersistedAgyOrigin(dir, { threadId: 'thread-1', runId: 'run-7' }), true);
+    assert.deepEqual(readPersistedAgyOrigin(dir, 'thread-1'), { threadId: 'thread-1', runId: 'run-7' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

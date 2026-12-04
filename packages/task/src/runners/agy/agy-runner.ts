@@ -7,7 +7,15 @@ import { promisify } from "node:util"
 
 import type { ManagedChildEvent, ManagedChildHandle, ManagedChildListener, RunnerOutcome } from "../../manager/child-handle"
 import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
+import type { ChildTurnFacts } from "../types"
 import { RunnerError } from "../in-process"
+import { isTeamMemberProcess, MEMBER_TOOLS_ONLY_ENV } from "../../team/member-extension"
+import { TEAM_MESSAGE_CUSTOM_TYPE } from "../../team/messaging/message"
+import {
+  parseAgyMemberInboxEnv,
+  startAgyMemberInboxPoller,
+  type AgyMemberInboxPoller,
+} from "./agy-member-inbox"
 import {
   agyModelSlug,
   agyProfileEnv,
@@ -26,6 +34,9 @@ const DEFAULT_CLIENT_INFO = Object.freeze({
   version: "0.1.11",
 })
 const DEFAULT_AGENT_NAME = "rubato-lead"
+const TEAMMATE_AGENT_NAME = "rubato-teammate"
+const WORKER_AGENT_NAME = "rubato-agent"
+const RUBATO_AGENT_NAMES = new Set([DEFAULT_AGENT_NAME, TEAMMATE_AGENT_NAME, WORKER_AGENT_NAME])
 const RUBATO_TOOLS_NAME = "rubato-tools"
 const RPC_TIMEOUT_MS = 30_000
 const MCP_READY_TIMEOUT_MS = 20_000
@@ -40,6 +51,7 @@ export type AgyRunnerOptions = {
   readonly findBinary?: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string | undefined
   readonly mcpReadyTimeoutMs?: number
   readonly mcpSettleMs?: number
+  readonly memberInboxPollMs?: number
 }
 
 type JsonRpcRecord = Record<string, unknown>
@@ -149,7 +161,7 @@ async function readEnabledRubatoToolsMcp(
   agent: string | undefined,
   memberEnv?: Readonly<Record<string, string>>,
 ): Promise<AcpMcpServerSpec | undefined> {
-  if (agent !== DEFAULT_AGENT_NAME) return undefined
+  if (agent === undefined || !RUBATO_AGENT_NAMES.has(agent)) return undefined
   try {
     const raw = await readFile(path.join(geminiDir, "config", "mcp_config.json"), "utf8")
     const parsed = JSON.parse(raw) as {
@@ -303,6 +315,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #released = false
   #currentOutcome: Promise<RunnerOutcome> | undefined
   #steeredPrompts: Promise<unknown>[] = []
+  #inboxPoller: AgyMemberInboxPoller | undefined
 
   constructor(
     taskId: string,
@@ -329,6 +342,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       if (this.#stderr.length < 4096) this.#stderr += text
     })
     child.once("exit", (code, signal) => {
+      this.#inboxPoller?.shutdown()
       this.#release()
       const detail = this.#stderr.trim()
       const message = detail
@@ -505,6 +519,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     this.#aborted = false
     this.#runActive = true
     this.#steeredPrompts = []
+    this.#emit({ type: "agent_start" })
 
     const run = this.request("session/prompt", {
       sessionId: this.sessionId,
@@ -542,6 +557,12 @@ class AgyAcpChildHandle implements ManagedChildHandle {
           failure: { kind: "child-turn-failed", message, cause: error },
         }
       })
+      .finally(() => {
+        this.#emit({ type: "agent_end" })
+        if (!this.#disposed && !this.#aborted) {
+          void this.#inboxPoller?.pollOnce()
+        }
+      })
 
     this.#currentOutcome = run
     return run
@@ -549,6 +570,55 @@ class AgyAcpChildHandle implements ManagedChildHandle {
 
   isRunActive(): boolean {
     return this.#runActive
+  }
+
+  adoptRun(): void {
+    // startTurn already refreshes #currentOutcome and #runActive before emitting agent_start.
+  }
+
+  readTurnFacts(): Promise<ChildTurnFacts> {
+    return Promise.resolve({
+      streaming: this.#runActive,
+      ...(this.#lastText !== undefined && this.#lastText.trim().length > 0
+        ? { lastAssistantText: this.#lastText }
+        : {}),
+    })
+  }
+
+  attachMemberInbox(poller: AgyMemberInboxPoller): void {
+    this.#inboxPoller = poller
+  }
+
+  async deliverInboxMessage(
+    content: string,
+    delivery: "steer" | "queue" | undefined,
+    messageIds: readonly string[],
+  ): Promise<void> {
+    if (this.#disposed || this.sessionId === undefined) {
+      throw new Error("agy acp session is not active")
+    }
+    const details = messageIds.length > 1
+      ? { messageId: messageIds[0], messageIds }
+      : { messageId: messageIds[0] }
+    this.#emit({
+      type: "message_start",
+      message: {
+        role: "custom",
+        customType: TEAM_MESSAGE_CUSTOM_TYPE,
+        content,
+        display: false,
+        details,
+      },
+    })
+    if (this.#runActive) {
+      if (delivery === "queue") {
+        void this.followUp(content)
+      } else {
+        await this.steer(content)
+      }
+      return
+    }
+    this.startTurn(content)
   }
 
   async steer(text: string): Promise<void> {
@@ -598,6 +668,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   }
 
   async dispose(): Promise<void> {
+    this.#inboxPoller?.shutdown()
     if (this.#disposed) {
       this.#release()
       return
@@ -656,19 +727,26 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         })
       }
       const cleanEnv = agyProfileEnv(minimalAgyEnv(env, home), profileArgs)
-      const preferredAgent = options.defaultAgent ?? env.RUBATO_AGY_AGENT?.trim() ?? DEFAULT_AGENT_NAME
+      const isMember = isTeamMemberProcess(spec.memberEnv)
+      const preferredAgent =
+        options.defaultAgent ??
+        env.RUBATO_AGY_AGENT?.trim() ??
+        (isMember ? TEAMMATE_AGENT_NAME : WORKER_AGENT_NAME)
       const agentArgs = await resolveAgentArg(binary, preferredAgent, spec.cwd, cleanEnv)
+      const effectiveMemberEnv = isMember
+        ? { ...(spec.memberEnv ?? {}), [MEMBER_TOOLS_ONLY_ENV]: "1" }
+        : spec.memberEnv
       const rubatoToolsMcp = await readEnabledRubatoToolsMcp(
         resolveGeminiDirFromArgs(profileArgs, home),
         preferredAgent,
-        spec.memberEnv,
+        effectiveMemberEnv,
       )
       const mcpReadyGate = rubatoToolsMcp
         ? await createMcpReadyGate(options.mcpSettleMs ?? MCP_SETTLE_MS, options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS)
         : undefined
       const spawnEnv = {
         ...cleanEnv,
-        ...(spec.memberEnv ?? {}),
+        ...(effectiveMemberEnv ?? {}),
         ...(mcpReadyGate ? mcpReadyGate.env : {}),
       }
 
@@ -761,6 +839,19 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         if (mcpReadyGate) {
           await mcpReadyGate.wait(child)
           mcpReadyGate.close()
+        }
+        const parsedMemberInbox = parseAgyMemberInboxEnv(effectiveMemberEnv)
+        if (parsedMemberInbox !== undefined) {
+          handle.attachMemberInbox(
+            startAgyMemberInboxPoller({
+              parsed: parsedMemberInbox,
+              isBusy: () => handle.isRunActive(),
+              isDisposed: () => child.exitCode !== null || child.killed,
+              deliver: (content, delivery, messageIds) =>
+                handle.deliverInboxMessage(content, delivery, messageIds),
+              ...(options.memberInboxPollMs === undefined ? {} : { pollIntervalMs: options.memberInboxPollMs }),
+            }),
+          )
         }
         handle.startTurn(composeInitialPrompt(spec))
         return handle
