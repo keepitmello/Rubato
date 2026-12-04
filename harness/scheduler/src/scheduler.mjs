@@ -218,8 +218,7 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
       return;
     }
 
-    const entry = inflight.get(id);
-    if (entry) entry.kind = 'run';
+    // Keep the condition's slot until its run ends so a deferred manual request survives intervening ticks.
     const { liveTask, row, previousTriggeredFingerprint, appliedFingerprint } = ready;
     const passOutput = liveTask.condition?.passOutput !== false && Boolean(result.output);
     log('run due', { runId: row.id, taskId: liveTask.id, trigger: row.trigger, scheduledFor: row.scheduledFor });
@@ -304,12 +303,13 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
           }
         }
       }
+      const checkingThisTick = new Set(conditionChecks.map(({ task }) => task.id));
       const deferred = [];
       for (const request of state.requests.splice(0)) {
         if (request.message) { messages.push(request); continue; }
         const task = state.tasks.find((item) => item.id === request.taskId);
         if (!task) continue;
-        if (busyCondition(task.id) && !busyRun(task.id)) {
+        if (checkingThisTick.has(task.id) || busyCondition(task.id)) {
           deferred.push(request);
           continue;
         }
