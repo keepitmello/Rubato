@@ -823,3 +823,52 @@ test('manual run_now queued during an in-flight condition check is preserved and
   assert.equal(runs[0].status, 'success');
   assert.equal(env.store.read().requests.length, 0);
 });
+
+test('a due condition and a queued run_now for the same task run in order', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sched-condition-manual-'));
+  let at = new Date('2026-09-29T05:59:00Z');
+  const store = createScheduleStore({ root, now: () => at });
+  let finishCheck;
+  let finishWake;
+  let wakeCount = 0;
+  const scheduler = createScheduler({
+    store, now: () => at, tickMs: 60_000,
+    checkCondition: () => new Promise((resolve) => { finishCheck = resolve; }),
+    engine: {
+      wake: async () => {
+        if (++wakeCount === 1) await new Promise((resolve) => { finishWake = resolve; });
+      },
+    },
+  });
+  const matched = { matched: true, exitCode: 0, output: '', outputPreview: null, fingerprint: 'fixture' };
+  t.after(async () => {
+    finishCheck?.(matched);
+    // The pre-fix scheduler may have started the manual delivery first.
+    finishWake?.();
+    await scheduler.stop();
+    await rm(root, { recursive: true, force: true });
+  });
+  const task = await store.create({
+    name: 'Due while running now', prompt: 'hello', sendTo: 'conversation-id',
+    schedule: { kind: 'once', date: '2026-09-29', time: '15:00' },
+    condition: { command: 'fixture' },
+  });
+  await scheduler.start();
+  at = new Date('2026-09-29T06:00:00Z');
+  await store.runNow(task.id);
+  await scheduler.tick();
+  assert.equal(wakeCount, 0, 'the queued manual delivery must not start beside the scheduled condition');
+  assert.equal(store.read().requests.length, 1);
+
+  finishCheck(matched);
+  await until(() => finishWake);
+  await scheduler.tick();
+  assert.equal(wakeCount, 1, 'the scheduled delivery is still running');
+  assert.equal(store.read().requests.length, 1, 'another tick must not discard the accepted manual request');
+
+  finishWake();
+  await until(() => wakeCount === 2 && scheduler.inflight.size === 0);
+  assert.deepEqual(store.read().runs.map(({ trigger, status }) => [trigger, status]),
+    [['schedule', 'success'], ['manual', 'success']]);
+  assert.equal(store.read().requests.length, 0);
+});
