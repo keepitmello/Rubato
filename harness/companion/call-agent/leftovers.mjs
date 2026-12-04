@@ -12,6 +12,7 @@ function alive(pid) {
 }
 
 export function commandOf(pid) {
+  if (process.platform === 'win32') return Promise.resolve('');
   return new Promise(resolve => execFile('/bin/ps', ['-o', 'command=', '-p', String(pid)], { timeout: 5_000 },
     (error, stdout) => resolve(error ? '' : stdout.trim())));
 }

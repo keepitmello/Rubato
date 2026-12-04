@@ -28,8 +28,32 @@ import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const execFileAsync = promisify(execFile);
+const HOME_HERE = path.dirname(fileURLToPath(import.meta.url));
+
+function resolveSegnoMsearchInvocation(args, env, { platform = process.platform } = {}) {
+  const searchEnv = { ...segnoSearchEnv(env), PYTHONUTF8: '1' };
+  const rawBin = (env.MSEARCH_BIN || env.RUBATO_MSEARCH_CLI || 'msearch').trim();
+  const runNode = (script) => ({
+    command: process.execPath,
+    args: [script, ...args],
+    env: process.versions?.electron ? { ...searchEnv, ELECTRON_RUN_AS_NODE: '1' } : searchEnv,
+    shell: false,
+  });
+  if (/\.mjs$/i.test(rawBin)) return runNode(rawBin);
+  if (rawBin === 'msearch') {
+    const bundled = path.resolve(HOME_HERE, '..', 'msearch', 'msearch.mjs');
+    if (existsSync(bundled)) return runNode(bundled);
+  } else if (!/\.(exe|cmd|bat|com|ps1)$/i.test(rawBin) && existsSync(`${rawBin}.mjs`)) {
+    return runNode(`${rawBin}.mjs`);
+  }
+  if (platform === 'win32' && /\.(cmd|bat)$/i.test(rawBin)) {
+    return { command: rawBin, args, env: searchEnv, shell: true };
+  }
+  return { command: rawBin, args, env: searchEnv, shell: false };
+}
 
 /** The store this folder writes to (memory.agent); the leads keep their own "rubato" store. */
 export const SEGNO_MEMORY_AGENT = 'segno';
@@ -533,8 +557,9 @@ export function searchSegnoMemory(query, { index = false, env = process.env, run
   const args = index ? ['--index'] : ['-a', String(query ?? '').trim()];
   if (!index && !args[1]) return '무엇을 찾을지 한두 마디로 줘.';
   try {
-    return String(run(env.MSEARCH_BIN || 'msearch', args, { cwd: segnoPaths(env).memory, env: segnoSearchEnv(env), encoding: 'utf8',
-      timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] })).trim() || 'NO RELEVANT MEMORY';
+    const spec = resolveSegnoMsearchInvocation(args, env);
+    return String(run(spec.command, spec.args, { cwd: segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
+      timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...(spec.shell ? { shell: true } : {}) })).trim() || 'NO RELEVANT MEMORY';
   } catch (error) {
     if (error?.code === 'ENOENT') return '기억 검색(msearch)이 이 기계에 없어. 설치는 Rubato install.sh, 상태는 `msearch --doctor`.';
     const out = `${error?.stdout ?? ''}`.trim();
@@ -550,8 +575,9 @@ export async function searchSegnoMemoryAsync(query, { index = false, env = proce
   const args = index ? ['--index'] : ['-a', String(query ?? '').trim()];
   if (!index && !args[1]) return '무엇을 찾을지 한두 마디로 줘.';
   try {
-    const result = await run(env.MSEARCH_BIN || 'msearch', args, { cwd: segnoPaths(env).memory, env: segnoSearchEnv(env), encoding: 'utf8',
-      timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+    const spec = resolveSegnoMsearchInvocation(args, env);
+    const result = await run(spec.command, spec.args, { cwd: segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
+      timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, ...(spec.shell ? { shell: true } : {}) });
     const out = typeof result === 'string' ? result : result?.stdout ?? '';
     return String(out).trim() || 'NO RELEVANT MEMORY';
   } catch (error) {

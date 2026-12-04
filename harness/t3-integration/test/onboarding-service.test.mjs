@@ -229,3 +229,18 @@ test("apply-browser-soul returns actionable error when Aside dir is missing or t
     (err) => err?.code === "browser-soul-failed" && /ego \(lite\)/.test(err.message),
   );
 });
+
+test("onboarding status preserves authError on models step instead of silently swallowing it", async () => {
+  const service = createOnboardingService({
+    platform: "win32",
+    getAuthStatus: async () => { throw new Error("rubato auth could not start: spawn /bin/sh ENOENT"); },
+    getBrowserStatus: async () => ({ effectiveBackend: "ego", asideSupported: false, installed: { aside: false, ego: false } }),
+    checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "win32" }),
+    checkMemory: () => ({ done: false, redis: false, python: false, java: false, apiKey: false, expectedJava: "17", dockerAvailable: true, uvAvailable: false }),
+    getCompanionStatus: async () => ({ settings: { enabled: false } }),
+  });
+
+  const status = await service.handle("status");
+  assert.equal(status.steps.models.done, false);
+  assert.match(status.steps.models.authError, /rubato auth could not start/);
+});

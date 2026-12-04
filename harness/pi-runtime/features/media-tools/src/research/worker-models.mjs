@@ -3,7 +3,26 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { readWorkerProgressSteps, workerProcessCleanup } from "./worker-control.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const RUBATO_PROVIDER_OVERLAY_PATH = path.resolve(
+	HERE,
+	"..",
+	"..",
+	"..",
+	"..",
+	"..",
+	"rubato-pi",
+	"src",
+	"extensions",
+	"provider-overlay.mjs",
+);
+
+export function resolveRubatoProviderOverlayPath() {
+	return existsSync(RUBATO_PROVIDER_OVERLAY_PATH) ? RUBATO_PROVIDER_OVERLAY_PATH : null;
+}
 
 export const AGY_PROVIDER_ID = "agy";
 
@@ -35,12 +54,14 @@ const MINIMAL_AGY_ENV_KEYS = new Set([
 	"PROGRAMDATA",
 ]);
 
-const ZERO_TURN_FAILOVER_RE = new RegExp(
-	[
-		"account_on_hold",
-		"account[ _-]?disabled",
-		"authentication[ _-]?error",
-		"invalid[ _-]?(?:api[ _-]?)?key",
+	const ZERO_TURN_FAILOVER_RE = new RegExp(
+		[
+			"account_on_hold",
+			"account[ _-]?disabled",
+			"authentication[ _-]?error",
+			"invalid_grant",
+			"no api key found",
+			"invalid[ _-]?(?:api[ _-]?)?key",
 		"invalid x-api-key",
 		"unauthorized",
 		"\\b401\\b",
@@ -256,6 +277,21 @@ export function isLocalAgyReady(env = process.env, platform = process.platform) 
 	}
 }
 
+function hasClaudeSetupTokenFile(env = process.env, platform = process.platform) {
+	const explicit = (env.RUBATO_CLAUDE_SETUP_TOKEN_FILE || env.FX_CLAUDE_SETUP_TOKEN_FILE || "").trim();
+	const hasScopedHome = Boolean(env.HOME || (platform === "win32" && env.USERPROFILE) || env === process.env);
+	if (!explicit && !hasScopedHome) return false;
+	const home = resolveUserHome(env, platform);
+	const account = (env.RUBATO_CLAUDE_ACCOUNT || env.FX_CLAUDE_ACCOUNT || "sub").trim() || "sub";
+	const tokenFile = explicit || path.join(home, ".claude", "auth", `setup-token-${account}`);
+	if (!existsSync(tokenFile)) return false;
+	try {
+		return readFileSync(tokenFile, "utf8").trim().startsWith("sk-ant-oat");
+	} catch {
+		return false;
+	}
+}
+
 export function detectConnectedProviders(env = process.env, platform = process.platform, now = Date.now()) {
 	const home = resolveUserHome(env, platform);
 	const agentDir = env.PI_CODING_AGENT_DIR ?? path.join(home, ".rubato-pi", "agent");
@@ -272,6 +308,9 @@ export function detectConnectedProviders(env = process.env, platform = process.p
 		} catch {
 			// Ignore malformed auth.json.
 		}
+	}
+	if (hasClaudeSetupTokenFile(env, platform) || env.ANTHROPIC_OAUTH_TOKEN?.trim() || env.ANTHROPIC_API_KEY?.trim()) {
+		connected.add("anthropic");
 	}
 	if (isLocalAgyReady(env, platform)) {
 		connected.add(AGY_PROVIDER_ID);

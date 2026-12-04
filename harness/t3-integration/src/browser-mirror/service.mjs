@@ -371,12 +371,17 @@ export function createBrowserMirrorService({
 
   function snapshotAsidePersonalTabs(entry) {
     if (entry.backend !== "aside") return;
+    if (process.platform !== "darwin") {
+      entry.snapshotState = "failed";
+      return;
+    }
     entry.snapshotState = "pending";
     const script = `const list = await listBrowserTabs(); console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ids: Array.isArray(list) ? list.map((t) => String(t.targetId ?? t.id ?? "")).filter(Boolean) : [] }));`;
     void execFile("aside", ["repl", "--", script], {
       env: withLocalBinEnv(env),
       timeout: 3_500,
       maxBuffer: 2 * 1024 * 1024,
+      windowsHide: true,
     })
       .then((res) => {
         const parsed = parseMarkedJson([res?.stdout ?? "", res?.stderr ?? ""].filter(Boolean).join("\n"));
@@ -493,6 +498,7 @@ export function createBrowserMirrorService({
             await execFile("aside", ["session", "stop", entry.asideSessionId], {
               env: withLocalBinEnv(env),
               timeout: INPUT_TIMEOUT_MS,
+              windowsHide: true,
             });
           }
         } catch (error) {
@@ -624,14 +630,19 @@ export function createBrowserMirrorService({
         env: runEnv,
         timeout: CAPTURE_TIMEOUT_MS,
         maxBuffer: 24 * 1024 * 1024,
+        windowsHide: true,
       });
       stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
     } else {
+      if (process.platform !== "darwin") {
+        return { ok: false, empty: true, backend, tabs: [], error: "Aside is only available on macOS." };
+      }
       const script = buildAsideCaptureScript({ targetId: selectedTargetId, excludeTargetIds });
       const res = await execFile("aside", ["repl", "--", script], {
         env: runEnv,
         timeout: CAPTURE_TIMEOUT_MS,
         maxBuffer: 24 * 1024 * 1024,
+        windowsHide: true,
       });
       stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
     }
@@ -762,6 +773,7 @@ export function createBrowserMirrorService({
           await execFile("aside", ["session", "steer", active.asideSessionId, "--", prompt], {
             env: withLocalBinEnv(env),
             timeout: INPUT_TIMEOUT_MS,
+            windowsHide: true,
           });
           return { ok: true, action: "steer", backend: "aside" };
         } catch (error) {
@@ -793,13 +805,18 @@ export function createBrowserMirrorService({
         const res = await execFile("ego-browser", ["nodejs", "-e", script], {
           env: runEnv,
           timeout: INPUT_TIMEOUT_MS,
+          windowsHide: true,
         });
         stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
       } else {
+        if (process.platform !== "darwin") {
+          return { ok: false, error: "Aside is only available on macOS." };
+        }
         const script = buildAsideInputScript(action, input, { targetId: selectedTargetId });
         const res = await execFile("aside", ["repl", "--", script], {
           env: runEnv,
           timeout: INPUT_TIMEOUT_MS,
+          windowsHide: true,
         });
         stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
       }
@@ -891,7 +908,7 @@ export function createBrowserMirrorService({
           "-movflags", "+faststart",
           mp4Path,
         ],
-        { env: withLocalBinEnv(env), timeout: FFMPEG_TIMEOUT_MS },
+        { env: withLocalBinEnv(env), timeout: FFMPEG_TIMEOUT_MS, windowsHide: true },
       );
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     } catch (error) {

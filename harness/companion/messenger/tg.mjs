@@ -54,7 +54,7 @@ export function probeTg({ env = process.env, timeoutMs = 4000, platform = proces
   // A Windows .cmd or .bat runs through the shell; anything else runs directly.
   const shell = platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
   return new Promise((resolve) => {
-    execFile(bin, ['status'], { env, timeout: timeoutMs, maxBuffer: 1024 * 1024, ...(shell ? { shell: true } : {}) }, (error, stdout) => {
+    execFile(bin, ['status'], { env, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, ...(shell ? { shell: true } : {}) }, (error, stdout) => {
       if (error) { resolve({ available: false, reason: 'the tg client is not answering' }); return; }
       try {
         const status = JSON.parse(stdout);

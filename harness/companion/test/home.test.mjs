@@ -109,7 +109,7 @@ test('searchSegnoMemoryAsync runs without blocking and handles empty query, resu
   assert.match(await searchSegnoMemoryAsync('   ', { env }), /무엇을 찾을지/);
   const found = await searchSegnoMemoryAsync('coffee', {
     env,
-    run: async (_bin, args) => ({ stdout: `hit:${args.join(' ')}\n` }),
+    run: async (bin, args) => ({ stdout: `hit:${bin === process.execPath ? args.slice(1).join(' ') : args.join(' ')}\n` }),
   });
   assert.equal(found, 'hit:-a coffee');
   const missing = await searchSegnoMemoryAsync('coffee', {

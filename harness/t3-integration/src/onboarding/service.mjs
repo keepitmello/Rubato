@@ -37,7 +37,7 @@ function hasExecutable(name, { platform = process.platform, env = process.env } 
     if (existsSync(path.join(localAppData, 'cua-driver', `${name}.exe`))) return true;
   }
   const checker = platform === 'win32' ? 'where' : 'which';
-  const result = spawnSync(checker, [name], { stdio: 'ignore', timeout: 3_000, env });
+  const result = spawnSync(checker, [name], { stdio: 'ignore', timeout: 3_000, env, windowsHide: true });
   return result.status === 0;
 }
 
@@ -126,10 +126,10 @@ function probeComputerUse({ platform = process.platform, env = process.env } = {
     let running = false;
     let permissionsGranted = false;
     if (appInstalled) {
-      const st = spawnSync(cuaBin, ['status'], { encoding: 'utf8', timeout: 3_000, env });
+      const st = spawnSync(cuaBin, ['status'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
       running = st.status === 0 || /daemon is running/.test(`${st.stdout ?? ''}${st.stderr ?? ''}`);
       if (running) {
-        const perm = spawnSync(cuaBin, ['permissions', 'status', '--json'], { encoding: 'utf8', timeout: 3_000, env });
+        const perm = spawnSync(cuaBin, ['permissions', 'status', '--json'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
         if (perm.status === 0) {
           try {
             const parsed = JSON.parse(perm.stdout || '{}');
@@ -154,7 +154,7 @@ function probeComputerUse({ platform = process.platform, env = process.env } = {
     || existsSync(path.join(localAppData, 'cua-driver', 'cua-driver.exe'));
   let running = false;
   if (installed) {
-    const st = spawnSync(cuaBin, ['status'], { encoding: 'utf8', timeout: 3_000, env });
+    const st = spawnSync(cuaBin, ['status'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
     running = st.status === 0;
   }
   return {
@@ -176,18 +176,23 @@ function probeMemorySearch({ platform = process.platform, env = process.env, har
   let redis = false;
   if (platform === 'win32') {
     const d = spawnSync('docker', ['exec', env.MSEARCH_REDIS_CONTAINER || 'rubato-msearch-redis', 'redis-cli', 'ping'], {
-      encoding: 'utf8', timeout: 3_000, env,
+      encoding: 'utf8', timeout: 3_000, env, windowsHide: true,
     });
     redis = d.status === 0 && (d.stdout || '').trim().toUpperCase() === 'PONG';
+    if (!redis) {
+      const port = env.MSEARCH_REDIS_PORT || '6380';
+      const cli = spawnSync('redis-cli', ['-p', String(port), 'ping'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
+      redis = cli.status === 0 && (cli.stdout || '').trim().toUpperCase() === 'PONG';
+    }
   } else {
     const script = path.join(msearchDir, 'redis-service.sh');
     if (existsSync(script)) {
-      const r = spawnSync('bash', [script, '--check'], { stdio: 'ignore', timeout: 4_000, env });
+      const r = spawnSync('bash', [script, '--check'], { stdio: 'ignore', timeout: 4_000, env, windowsHide: true });
       redis = r.status === 0;
     }
     if (!redis) {
       const port = env.MSEARCH_REDIS_PORT || '6380';
-      const cli = spawnSync('redis-cli', ['-p', String(port), 'ping'], { encoding: 'utf8', timeout: 3_000, env });
+      const cli = spawnSync('redis-cli', ['-p', String(port), 'ping'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
       redis = cli.status === 0 && (cli.stdout || '').trim().toUpperCase() === 'PONG';
     }
   }
@@ -207,7 +212,7 @@ function probeMemorySearch({ platform = process.platform, env = process.env, har
   for (const venvPy of venvCandidates) {
     if (!venvPy || !existsSync(venvPy)) continue;
     if (existsSync(envCheckScript)) {
-      const pyCheck = spawnSync(venvPy, [envCheckScript], { stdio: 'ignore', timeout: 4_000, env });
+      const pyCheck = spawnSync(venvPy, [envCheckScript], { stdio: 'ignore', timeout: 4_000, env, windowsHide: true });
       if (pyCheck.status === 0) {
         python = true;
         break;
@@ -217,10 +222,17 @@ function probeMemorySearch({ platform = process.platform, env = process.env, har
 
   // 3. JDK 17 (KoNLPy)
   let java = false;
-  const javaOut = spawnSync('java', ['-version'], { encoding: 'utf8', timeout: 3_000, env });
-  const verText = `${javaOut.stderr || ''}${javaOut.stdout || ''}`;
-  if (javaOut.status === 0 && verText.includes(`version "${expectedJava}`)) {
-    java = true;
+  const javaCandidates = [
+    ...(env.JAVA_HOME ? [path.join(env.JAVA_HOME, 'bin', platform === 'win32' ? 'java.exe' : 'java')] : []),
+    'java',
+  ];
+  for (const javaBin of javaCandidates) {
+    const javaOut = spawnSync(javaBin, ['-version'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
+    const verText = `${javaOut.stderr || ''}${javaOut.stdout || ''}`;
+    if (javaOut.status === 0 && verText.includes(`version "${expectedJava}`)) {
+      java = true;
+      break;
+    }
   }
 
   // 4. OpenAI API key for embeddings
@@ -267,7 +279,7 @@ function saveMemoryApiKey(apiKey, { env = process.env } = {}) {
   renameSync(tmp, envFile);
 }
 
-async function launchEgoInstaller({ platform = process.platform } = {}) {
+export async function launchEgoInstaller({ platform = process.platform, downloadOnly = false } = {}) {
   const url = platform === 'win32' ? EGO_INSTALLER_URLS.win32 : EGO_INSTALLER_URLS.darwin;
   const filename = platform === 'win32' ? 'egoliteSetup.exe' : 'egolite.dmg';
   const dest = path.join(tmpdir(), `rubato-${Date.now()}-${filename}`);
@@ -277,14 +289,67 @@ async function launchEgoInstaller({ platform = process.platform } = {}) {
   }
   const buf = Buffer.from(await res.arrayBuffer());
   writeFileSync(dest, buf);
+  if (downloadOnly) {
+    return { launched: false, path: dest, url };
+  }
   if (platform === 'win32') {
-    const child = spawn('cmd', ['/c', 'start', '', dest], { detached: true, stdio: 'ignore' });
+    const child = spawn('cmd', ['/c', 'start', '', dest], { detached: true, stdio: 'ignore', windowsHide: true });
     child.unref();
   } else {
     const child = spawn('open', [dest], { detached: true, stdio: 'ignore' });
     child.unref();
   }
   return { launched: true, path: dest, url };
+}
+
+export function setupMsearchVenv({ platform = process.platform, env = process.env, harnessDir = HARNESS_DIR } = {}) {
+  const home = env.HOME ?? env.USERPROFILE ?? homedir();
+  const msearchDir = path.join(harnessDir, 'msearch');
+  const reqFile = path.join(msearchDir, 'requirements.lock');
+  if (!existsSync(reqFile)) {
+    throw new OnboardingError('msearch-requirements-missing', `msearch requirements.lock not found: ${reqFile}`, 500);
+  }
+  const venvDir = env.MSEARCH_VENV_DIR || path.join(home, '.rubato', 'msearch', '.venv');
+  mkdirSync(path.dirname(venvDir), { recursive: true });
+  const venvPy = platform === 'win32'
+    ? path.join(venvDir, 'Scripts', 'python.exe')
+    : path.join(venvDir, 'bin', 'python');
+
+  if (hasExecutable('uv', { platform, env })) {
+    const lock = readRuntimeLock(harnessDir);
+    const pySpec = lock.PYTHON_VERSION || '3.12';
+    const create = spawnSync('uv', ['venv', '--python', pySpec, venvDir], {
+      encoding: 'utf8', timeout: 120_000, env, windowsHide: true,
+    });
+    if (create.status !== 0) {
+      throw new OnboardingError('venv-create-failed', (create.stderr || create.stdout || 'uv venv failed').trim(), 500);
+    }
+    const install = spawnSync('uv', ['pip', 'install', '--python', venvPy, '-r', reqFile], {
+      encoding: 'utf8', timeout: 300_000, env, windowsHide: true,
+    });
+    if (install.status !== 0) {
+      throw new OnboardingError('venv-install-failed', (install.stderr || install.stdout || 'uv pip install failed').trim(), 500);
+    }
+    return { venvDir, python: venvPy, installer: 'uv' };
+  }
+
+  const basePy = platform === 'win32' ? 'python' : 'python3';
+  if (!hasExecutable(basePy, { platform, env })) {
+    throw new OnboardingError('python-missing', 'Neither uv nor Python was found on PATH. Install uv or Python 3.12+ first.', 400);
+  }
+  const create = spawnSync(basePy, ['-m', 'venv', venvDir], {
+    encoding: 'utf8', timeout: 120_000, env, windowsHide: true,
+  });
+  if (create.status !== 0) {
+    throw new OnboardingError('venv-create-failed', (create.stderr || create.stdout || 'python -m venv failed').trim(), 500);
+  }
+  const install = spawnSync(venvPy, ['-m', 'pip', 'install', '-r', reqFile], {
+    encoding: 'utf8', timeout: 300_000, env, windowsHide: true,
+  });
+  if (install.status !== 0) {
+    throw new OnboardingError('venv-install-failed', (install.stderr || install.stdout || 'pip install failed').trim(), 500);
+  }
+  return { venvDir, python: venvPy, installer: 'pip' };
 }
 
 export function createOnboardingService({
@@ -302,14 +367,18 @@ export function createOnboardingService({
   const readAuth = getAuthStatus ?? (async () => authService().handle('status'));
   const readBrowser = getBrowserStatus ?? (async () => browserAgentService().handle('status'));
   const readCompanion = getCompanionStatus ?? (async () => companionService().handle('status'));
-  const turnOnCompanion = enableCompanion ?? (async () => companionService().handle('save-settings', { enabled: true }));
+  const turnOnCompanion = enableCompanion ?? (async () => companionService().handle('save-settings', { patch: { enabled: true } }));
   const readCua = checkComputerUse ?? (() => probeComputerUse({ platform, env }));
   const readMemory = checkMemory ?? (() => probeMemorySearch({ platform, env, harnessDir }));
-  const runInstallEgo = installEgo ?? (() => launchEgoInstaller({ platform }));
+  const runInstallEgo = installEgo ?? ((opts = {}) => launchEgoInstaller({ platform, ...opts }));
 
   async function buildStatus() {
+    let authError = null;
     const [auth, browser, companion] = await Promise.all([
-      Promise.resolve().then(readAuth).catch(() => ({ providers: [] })),
+      Promise.resolve().then(readAuth).catch((err) => {
+        authError = err instanceof Error ? err.message : String(err);
+        return { providers: [] };
+      }),
       Promise.resolve().then(readBrowser).catch(() => ({
         effectiveBackend: platform === 'win32' ? 'ego' : 'aside',
         asideSupported: platform !== 'win32',
@@ -326,6 +395,7 @@ export function createOnboardingService({
       done: connectedProviders.length > 0,
       connectedCount: connectedProviders.length,
       connectedProviders,
+      ...(authError ? { authError } : {}),
     };
 
     const activeBackend = browser?.effectiveBackend ?? (platform === 'win32' ? 'ego' : 'aside');
@@ -382,7 +452,7 @@ export function createOnboardingService({
         return buildStatus();
       }
       if (action === 'install-ego') {
-        const result = await runInstallEgo();
+        const result = await runInstallEgo({ downloadOnly: Boolean(input?.downloadOnly) });
         return { ...result, status: await buildStatus() };
       }
       if (action === 'apply-browser-soul') {
@@ -392,10 +462,11 @@ export function createOnboardingService({
           throw new OnboardingError('browser-soul-script-missing', `말투 지침 적용 스크립트를 찾지 못했습니다: ${scriptPath}`, 500);
         }
         const target = typeof input?.target === 'string' && input.target.trim() ? input.target.trim() : 'auto';
+        const childEnv = process.versions.electron ? { ...env, ELECTRON_RUN_AS_NODE: '1' } : env;
         const out = spawnSync(
           process.execPath,
           [scriptPath, '--target', target, '--source', bundlePath, '--json'],
-          { encoding: 'utf8', timeout: 15_000, env },
+          { encoding: 'utf8', timeout: 15_000, env: childEnv, windowsHide: true },
         );
         let parsed = null;
         try { parsed = JSON.parse((out.stdout || '').trim()); } catch { /* ignore */ }
@@ -416,7 +487,7 @@ export function createOnboardingService({
       if (action === 'setup-msearch-redis') {
         const script = path.join(harnessDir, 'msearch', 'redis-service.sh');
         if (platform !== 'win32' && existsSync(script)) {
-          const out = spawnSync('bash', [script, '--apply'], { encoding: 'utf8', timeout: 60_000, env });
+          const out = spawnSync('bash', [script, '--apply'], { encoding: 'utf8', timeout: 60_000, env, windowsHide: true });
           if (out.status !== 0) {
             throw new OnboardingError('redis-setup-failed', (out.stderr || out.stdout || 'Redis setup failed').trim(), 500);
           }
@@ -428,15 +499,19 @@ export function createOnboardingService({
           const out = spawnSync('docker', [
             'run', '-d', '--name', container, '--restart', 'unless-stopped',
             '-p', `127.0.0.1:${port}:6379`, image, 'redis-server', '--save', '300 10', '--dir', '/data',
-          ], { encoding: 'utf8', timeout: 60_000, env });
+          ], { encoding: 'utf8', timeout: 60_000, env, windowsHide: true });
           if (out.status !== 0) {
-            const start = spawnSync('docker', ['start', container], { encoding: 'utf8', timeout: 20_000, env });
+            const start = spawnSync('docker', ['start', container], { encoding: 'utf8', timeout: 20_000, env, windowsHide: true });
             if (start.status !== 0) {
               throw new OnboardingError('redis-setup-failed', (out.stderr || start.stderr || 'Docker Redis setup failed. Is Docker Desktop running?').trim(), 500);
             }
           }
         }
         return buildStatus();
+      }
+      if (action === 'setup-msearch-venv') {
+        const result = setupMsearchVenv({ platform, env, harnessDir });
+        return { ...result, status: await buildStatus() };
       }
       throw new OnboardingError('unknown-action', `Unknown onboarding action: ${action}`, 404);
     },

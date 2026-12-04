@@ -182,6 +182,7 @@ export function lexicalNeighbors(worktree: string, query: string, count: number)
 }
 
 const MSEARCH = fileURLToPath(new URL("../../../../harness/msearch/msearch", import.meta.url))
+const MSEARCH_MJS = fileURLToPath(new URL("../../../../harness/msearch/msearch.mjs", import.meta.url))
 
 /**
  * Closest records, taken in turn from shared rare words and from memory search (logging nothing), so
@@ -191,9 +192,21 @@ const MSEARCH = fileURLToPath(new URL("../../../../harness/msearch/msearch", imp
 export function findNeighbors(input: { worktree: string; store: string; query: string; env: NodeJS.ProcessEnv; count?: number }): string[] {
   const count = input.count ?? NEIGHBORS
   const searched: string[] = []
-  if (existsSync(MSEARCH) && input.env.RUBATO_DREAM_NO_SEARCH !== "1") {
-    const result = spawnSync(MSEARCH, ["--scope", input.store, "--json", "-k", String(count + 2), input.query.slice(0, 500)], {
-      env: { ...input.env, ROO_RECALL_LOG: "0", DREAM_STORE: input.store }, encoding: "utf8", timeout: 30_000, cwd: input.worktree,
+  const useNodeMsearch = existsSync(MSEARCH_MJS)
+  const msearchAvailable = useNodeMsearch || existsSync(MSEARCH)
+  if (msearchAvailable && input.env.RUBATO_DREAM_NO_SEARCH !== "1") {
+    const msearchArgs = ["--scope", input.store, "--json", "-k", String(count + 2), input.query.slice(0, 500)]
+    const cmd = useNodeMsearch ? process.execPath : MSEARCH
+    const args = useNodeMsearch ? [MSEARCH_MJS, ...msearchArgs] : msearchArgs
+    const childEnv: NodeJS.ProcessEnv = {
+      ...input.env,
+      ROO_RECALL_LOG: "0",
+      DREAM_STORE: input.store,
+      PYTHONUTF8: "1",
+      ...(useNodeMsearch && process.versions?.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+    }
+    const result = spawnSync(cmd, args, {
+      env: childEnv, encoding: "utf8", timeout: 30_000, cwd: input.worktree, windowsHide: true,
     })
     try {
       for (const hit of JSON.parse(result.stdout || "[]")) {
