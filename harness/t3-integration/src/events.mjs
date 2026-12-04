@@ -749,6 +749,7 @@ export class EventProjection {
       ...(task.workflowName ? { workflowName: task.workflowName } : {}),
       ...(task.memberName ? { memberName: task.memberName } : {}),
       ...(task.parentAgentId ? { parentAgentId: task.parentAgentId } : {}),
+      ...(task.runtimeTeamRunId ? { runtimeTeamRunId: task.runtimeTeamRunId } : {}),
       ...extra };
   }
   indexTask(task, key) {
@@ -757,7 +758,7 @@ export class EventProjection {
     if (held && held !== task) return;
     this.tasks.set(key, task);
   }
-  startTask(key, { label, taskType, role, model, effort, workflowName, memberName, parentAgentId, taskId = key, toolUseId = key } = {}) {
+  startTask(key, { label, taskType, role, model, effort, workflowName, memberName, parentAgentId, runtimeTeamRunId, taskId = key, toolUseId = key } = {}) {
     const id = nonempty(taskId) || nonempty(key);
     if (!id) return;
     const existing = this.tasks.get(key) || this.tasks.get(id);
@@ -776,6 +777,7 @@ export class EventProjection {
       if (workflowName) existing.workflowName = workflowName;
       if (memberName) existing.memberName = memberName;
       if (parentAgentId) existing.parentAgentId = parentAgentId;
+      if (runtimeTeamRunId) existing.runtimeTeamRunId = runtimeTeamRunId;
       if (!existing.turnId && this.turnId) existing.turnId = this.turnId;
       // A child snapshot can precede team_create's response. Persist late
       // membership/name metadata without restarting an already settled child.
@@ -784,7 +786,7 @@ export class EventProjection {
       }
       return existing;
     }
-    const task = { taskId: id, toolUseId: nonempty(toolUseId) || id, taskType, label, role, model, workflowName, memberName, parentAgentId,
+    const task = { taskId: id, toolUseId: nonempty(toolUseId) || id, taskType, label, role, model, workflowName, memberName, parentAgentId, runtimeTeamRunId,
       effort, turnId: this.turnId };
     this.indexTask(task, key);
     this.indexTask(task, id);
@@ -937,7 +939,8 @@ export class EventProjection {
     const taskKey = childId || (created ? event.toolCallId : undefined);
     if (childId) this.rememberChild(childId, taskType === 'local_workflow' ? event.toolCallId : childId);
     const task = taskKey ? this.startTask(taskKey, { label, taskType, role, model, effort, workflowName,
-      taskId: childId || taskKey, toolUseId: event.toolCallId }) : undefined;
+      taskId: childId || taskKey, toolUseId: event.toolCallId,
+      ...(taskType === 'local_workflow' && nonempty(details.team_run_id) ? { runtimeTeamRunId: nonempty(details.team_run_id) } : {}) }) : undefined;
     if (task && taskType === 'local_workflow' && nonempty(details.team_run_id)) this.linkTeam(details.team_run_id, task);
     if (event.type === 'tool_execution_update' && task) {
       const lastToolName = nonempty(progress.currentTool) || nonempty(progress.current_tool);

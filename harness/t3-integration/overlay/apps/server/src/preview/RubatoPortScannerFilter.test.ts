@@ -70,6 +70,16 @@ describe("RubatoPortScannerFilter", () => {
         "python3 -m http.server 8000 T3CODE_THREAD_ID=t1",
       ),
     ).toBe(false);
+    expect(
+      isInternalAgentProcess(
+        "node /user/app/rpc-worker.mjs --port 3000 T3CODE_THREAD_ID=t1",
+      ),
+    ).toBe(false);
+    expect(
+      isInternalAgentProcess(
+        "node /user/app/node_modules/vite/bin/vite.js --config /user/app/rpc-worker.mjs T3CODE_THREAD_ID=t1",
+      ),
+    ).toBe(false);
   });
 
   it("handles Linux /proc/<pid>/cmdline NUL-delimited argv", () => {

@@ -245,8 +245,24 @@ test('createSessionStateService serves persisted AGY team/agent/board state when
     const state = service.read('agy-thread-1');
     assert.equal(state.teams.length, 1);
     assert.equal(state.teams[0].name, 'win-e2e');
+    assert.equal(state.teams[0].runtimeTeamRunId, 'team-agy-1');
     assert.equal(state.teams[0].board.tasks[0].subject, 'Audit Windows');
     assert.equal(state.agents.length, 2);
+
+    // Even when a live native RubatoPiBridge is running, it does not own an AGY thread
+    // and must fall through to the persisted AGY team/agent/board state.
+    const liveBridge = new RubatoPiBridge({ descriptorPath: '/nonexistent/connection.json', instanceId: 'rubato' });
+    try {
+      const liveService = createSessionStateService({ bridge: () => liveBridge, agySpeedDir: dir });
+      const liveState = liveService.read('agy-thread-1');
+      assert.equal(liveState.teams.length, 1);
+      assert.equal(liveState.teams[0].name, 'win-e2e');
+      assert.equal(liveState.teams[0].runtimeTeamRunId, 'team-agy-1');
+      assert.equal(liveState.agents.length, 2);
+    } finally {
+      await liveBridge.close();
+    }
+
     const record = readAgySessionStateRecord(dir, 'agy-thread-1');
     const restored = SessionStateFold.restore(record.saved, { threadId: 'agy-thread-1' });
     assert.equal(restored.snapshot().teams[0].name, 'win-e2e');

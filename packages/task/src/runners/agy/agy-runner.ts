@@ -208,7 +208,7 @@ async function createChildControlServer(
       readonly customType: string
       readonly text: string
     }) => Promise<void>
-    readonly onAwaiting: (items: readonly ChildAwaitedWake[]) => void
+    readonly onAwaiting: (items: readonly ChildAwaitedWake[], pendingCount: number) => void
   },
 ): Promise<{
   readonly env: Record<string, string>
@@ -311,7 +311,13 @@ async function createChildControlServer(
             : entry.id.trim()
           return [{ id: entry.id.trim(), description: desc }]
         })
-        handlers.onAwaiting(items)
+        const active = isRecord(parsed) && typeof parsed.active === "number" && Number.isFinite(parsed.active) && parsed.active > 0
+          ? Math.floor(parsed.active)
+          : 0
+        const undelivered = isRecord(parsed) && typeof parsed.undelivered === "number" && Number.isFinite(parsed.undelivered) && parsed.undelivered > 0
+          ? Math.floor(parsed.undelivered)
+          : 0
+        handlers.onAwaiting(items, Math.max(items.length, active + undelivered))
         res.writeHead(204)
         res.end()
       } catch {
@@ -372,6 +378,12 @@ async function createChildControlServer(
   }
 }
 
+type PendingWorkResolution =
+  | { readonly kind: "prompt"; readonly text: string; readonly onSent?: (error?: Error) => void }
+  | { readonly kind: "cleared" }
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "error"; readonly message: string }
+
 class AgyAcpChildHandle implements ManagedChildHandle {
   readonly task_id: string
   sessionId: string | undefined
@@ -386,7 +398,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #stderr = ""
   #turnText = ""
   #lastText: string | undefined
-  #runActive = false
+  #turnTracked = false
+  #promptActive = false
   #aborted = false
   #disposed = false
   #released = false
@@ -395,6 +408,9 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #inboxPoller: AgyMemberInboxPoller | undefined
   #controlClose: (() => void) | undefined
   #awaitingWakes: readonly ChildAwaitedWake[] = []
+  #pendingWorkCount = 0
+  #holdingPendingWork = false
+  #pendingWaiter: ((resolution: PendingWorkResolution) => void) | undefined
 
   constructor(
     taskId: string,
@@ -433,6 +449,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         pending.reject(new Error(message))
         this.#pending.delete(id)
       }
+      this.#resolvePendingWaiter({ kind: "error", message })
     })
   }
 
@@ -452,8 +469,28 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     }
   }
 
+  #assertTransportOpen(): void {
+    if (
+      this.#disposed ||
+      this.sessionId === undefined ||
+      this.#child.exitCode !== null ||
+      this.#child.killed ||
+      this.#child.stdin.destroyed ||
+      this.#child.stdin.writableEnded ||
+      !this.#child.stdin.writable
+    ) {
+      throw new Error("agy acp transport is closed")
+    }
+  }
+
   #write(message: Record<string, unknown>): void {
-    if (this.#disposed || this.#child.stdin.destroyed) {
+    if (
+      this.#disposed ||
+      this.#child.exitCode !== null ||
+      this.#child.killed ||
+      this.#child.stdin.destroyed ||
+      this.#child.stdin.writableEnded
+    ) {
       throw new Error("agy acp transport is closed")
     }
     this.#child.stdin.write(`${JSON.stringify(message)}\n`)
@@ -477,6 +514,25 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         this.#pending.delete(id)
         reject(error instanceof Error ? error : new Error(String(error)))
       }
+    })
+  }
+
+  // Synchronously validate and write the prompt frame so transport/write failures
+  // reject immediately before any wake or inbox delivery is acknowledged.
+  #sendPromptRequest(promptText: string): Promise<unknown> {
+    this.#assertTransportOpen()
+    const id = this.#nextId++
+    this.#write({
+      jsonrpc: "2.0",
+      id,
+      method: "session/prompt",
+      params: {
+        sessionId: this.sessionId,
+        prompt: [{ type: "text", text: promptText }],
+      },
+    })
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject, timer: undefined })
     })
   }
 
@@ -588,77 +644,147 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     }
   }
 
-  startTurn(promptText: string): Promise<RunnerOutcome> {
-    if (this.sessionId === undefined) {
-      return Promise.resolve({
-        status: "error",
-        failure: { kind: "child-prompt-failed", message: "agy acp session is not initialized" },
+  #resolvePendingWaiter(resolution: PendingWorkResolution): boolean {
+    const waiter = this.#pendingWaiter
+    if (waiter === undefined) return false
+    this.#pendingWaiter = undefined
+    this.#holdingPendingWork = false
+    waiter(resolution)
+    return true
+  }
+
+  #waitForPendingWork(): Promise<PendingWorkResolution> {
+    this.#holdingPendingWork = true
+    return new Promise<PendingWorkResolution>((resolve) => {
+      this.#pendingWaiter = resolve
+    })
+  }
+
+  #wakePendingWork(text: string): Promise<void> {
+    this.#assertTransportOpen()
+    return new Promise<void>((resolve, reject) => {
+      const delivered = this.#resolvePendingWaiter({
+        kind: "prompt",
+        text,
+        onSent: (error) => {
+          if (error !== undefined) reject(error)
+          else resolve()
+        },
       })
-    }
+      if (!delivered) {
+        reject(new Error("agy acp pending work waiter is no longer active"))
+      }
+    })
+  }
+
+  startTurn(promptText: string, options: { readonly tracked?: boolean } = {}): Promise<RunnerOutcome> {
+    this.#assertTransportOpen()
+    const tracked = options.tracked ?? true
+    const firstPrompt = this.#sendPromptRequest(promptText)
     this.#turnText = ""
     this.#aborted = false
-    this.#runActive = true
+    this.#promptActive = true
+    this.#holdingPendingWork = false
+    this.#turnTracked = tracked
     this.#steeredPrompts = []
-    this.#emit({ type: "agent_start" })
 
-    const run = this.request("session/prompt", {
-      sessionId: this.sessionId,
-      prompt: [{ type: "text", text: promptText }],
-    })
-      .then(async (result): Promise<RunnerOutcome> => {
-        // ACP ends the previous prompt when a live steer arrives, even while
-        // the same work continues. Keep the manager's original outcome pending.
-        while (this.#steeredPrompts.length > 0) {
-          result = await this.#steeredPrompts.shift()
+    const run = (async (): Promise<RunnerOutcome> => {
+      let currentRequest: Promise<unknown> = firstPrompt
+      let latestText = ""
+      while (true) {
+        let result: unknown
+        try {
+          result = await currentRequest
+          // ACP ends the previous prompt when a live steer arrives, even while
+          // the same work continues. Keep the manager's original outcome pending.
+          while (this.#steeredPrompts.length > 0) {
+            result = await this.#steeredPrompts.shift()
+          }
+        } catch (error: unknown) {
+          if (this.#aborted) return { status: "cancelled" }
+          const message = error instanceof Error ? error.message : String(error)
+          return {
+            status: "error",
+            failure: { kind: "child-turn-failed", message, cause: error },
+          }
         }
-        this.#runActive = false
-        if (this.#aborted) return { status: "cancelled" }
+        this.#promptActive = false
+        if (this.#aborted || this.#disposed) return { status: "cancelled" }
         const stopReason = isRecord(result) && typeof result.stopReason === "string" ? result.stopReason : undefined
         if (stopReason === "cancelled") return { status: "cancelled" }
-        const finalText = this.#turnText.trim() || extractTextContent(isRecord(result) ? result.output : undefined).trim()
-        if (finalText.length > 0) this.#lastText = finalText
+        const turnText = this.#turnText.trim() || extractTextContent(isRecord(result) ? result.output : undefined).trim()
+        latestText = turnText
+        if (turnText.length > 0) this.#lastText = turnText
         // The official CLI can surface exhausted subscription quota as an
         // ordinary text chunk followed by end_turn. That is not completed work.
-        if (/^⚠\s*Individual quota reached\./.test(finalText)) {
-          return { status: "error", failure: { kind: "child-turn-failed", message: finalText } }
+        if (/^⚠\s*Individual quota reached\./.test(turnText)) {
+          return { status: "error", failure: { kind: "child-turn-failed", message: turnText } }
         }
         this.#emit({
           type: "message_end",
-          message: { role: "assistant", content: [{ type: "text", text: finalText }], stopReason: stopReason ?? "end_turn" },
+          message: { role: "assistant", content: [{ type: "text", text: turnText }], stopReason: stopReason ?? "end_turn" },
         })
-        return { status: "completed", finalResponse: finalText }
-      })
-      .catch((error: unknown): RunnerOutcome => {
-        this.#runActive = false
-        if (this.#aborted) return { status: "cancelled" }
-        const message = error instanceof Error ? error.message : String(error)
-        return {
-          status: "error",
-          failure: { kind: "child-turn-failed", message, cause: error },
+        if (this.#pendingWorkCount <= 0) {
+          return { status: "completed", finalResponse: latestText }
         }
-      })
-      .finally(() => {
-        this.#emit({ type: "agent_end" })
-        if (!this.#disposed && !this.#aborted) {
-          void this.#inboxPoller?.pollOnce()
+        // Hold this run open while background work is still active/undelivered in the
+        // child's rubato-tools MCP session so TaskManager, batch-wake, and residency
+        // do not treat the assignment as terminal before the background work finishes.
+        const resume = await this.#waitForPendingWork()
+        if (resume.kind === "cancelled") return { status: "cancelled" }
+        if (resume.kind === "error") {
+          return { status: "error", failure: { kind: "child-turn-failed", message: resume.message } }
         }
-      })
+        if (resume.kind === "cleared") {
+          return { status: "completed", finalResponse: latestText }
+        }
+        try {
+          this.#turnText = ""
+          this.#promptActive = true
+          currentRequest = this.#sendPromptRequest(resume.text)
+          resume.onSent?.()
+        } catch (error) {
+          this.#promptActive = false
+          const err = error instanceof Error ? error : new Error(String(error))
+          resume.onSent?.(err)
+          if (this.#aborted) return { status: "cancelled" }
+          return { status: "error", failure: { kind: "child-turn-failed", message: err.message, cause: err } }
+        }
+      }
+    })().finally(() => {
+      this.#promptActive = false
+      this.#holdingPendingWork = false
+      this.#turnTracked = false
+      this.#emit({ type: "agent_end" })
+      if (!this.#disposed && !this.#aborted) {
+        void this.#inboxPoller?.pollOnce()
+      }
+    })
 
+    // Assign the fresh outcome BEFORE emitting agent_start so TaskManager's
+    // self-wake adoption (adoptWake -> adoptRun -> waitForOutcome) sees it.
     this.#currentOutcome = run
+    this.#emit({ type: "agent_start" })
     return run
   }
 
   isRunActive(): boolean {
-    return this.#runActive
+    return this.#turnTracked
+  }
+
+  isPromptActive(): boolean {
+    return this.#promptActive
   }
 
   adoptRun(): void {
-    // startTurn already refreshes #currentOutcome and #runActive before emitting agent_start.
+    if (this.#promptActive || this.#holdingPendingWork) {
+      this.#turnTracked = true
+    }
   }
 
   readTurnFacts(): Promise<ChildTurnFacts> {
     return Promise.resolve({
-      streaming: this.#runActive,
+      streaming: this.#promptActive,
       ...(this.#lastText !== undefined && this.#lastText.trim().length > 0
         ? { lastAssistantText: this.#lastText }
         : {}),
@@ -670,28 +796,32 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     this.#controlClose = close
   }
 
-  setAwaitingWakes(items: readonly ChildAwaitedWake[]): void {
+  setAwaitingWakes(items: readonly ChildAwaitedWake[], pendingCount = items.length): void {
     this.#awaitingWakes = items
+    this.#pendingWorkCount = Math.max(items.length, Number.isFinite(pendingCount) ? Math.max(0, Math.floor(pendingCount)) : 0)
+    this.#emit({ type: "awaited_wakes_updated", awaiting: items })
+    if (this.#pendingWorkCount === 0 && this.#holdingPendingWork) {
+      this.#resolvePendingWaiter({ kind: "cleared" })
+    }
   }
 
   async deliverBackgroundWake(text: string, customType: string): Promise<void> {
-    if (this.#disposed || this.sessionId === undefined) {
-      throw new Error("agy acp session is not active")
+    this.#assertTransportOpen()
+    const customMessage = {
+      role: "custom",
+      customType,
+      content: text,
+      display: false,
     }
-    this.#emit({
-      type: "message_start",
-      message: {
-        role: "custom",
-        customType,
-        content: text,
-        display: false,
-      },
-    })
-    if (this.#runActive) {
+    if (this.#promptActive) {
       await this.steer(text)
-      return
+    } else if (this.#holdingPendingWork) {
+      await this.#wakePendingWork(text)
+    } else {
+      this.startTurn(text, { tracked: false })
     }
-    this.startTurn(text)
+    this.#emit({ type: "message_start", message: customMessage })
+    this.#emit({ type: "message_end", message: customMessage })
   }
 
   attachMemberInbox(poller: AgyMemberInboxPoller): void {
@@ -703,42 +833,44 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     delivery: "steer" | "queue" | undefined,
     messageIds: readonly string[],
   ): Promise<void> {
-    if (this.#disposed || this.sessionId === undefined) {
-      throw new Error("agy acp session is not active")
-    }
+    this.#assertTransportOpen()
     const details = messageIds.length > 1
       ? { messageId: messageIds[0], messageIds }
       : { messageId: messageIds[0] }
-    this.#emit({
-      type: "message_start",
-      message: {
-        role: "custom",
-        customType: TEAM_MESSAGE_CUSTOM_TYPE,
-        content,
-        display: false,
-        details,
-      },
-    })
-    if (this.#runActive) {
-      if (delivery === "queue") {
-        void this.followUp(content)
-      } else {
-        await this.steer(content)
-      }
-      return
+    const customMessage = {
+      role: "custom",
+      customType: TEAM_MESSAGE_CUSTOM_TYPE,
+      content,
+      display: false,
+      details,
     }
-    this.startTurn(content)
+    if (this.#promptActive) {
+      if (delivery === "queue") {
+        // Never acknowledge a queued inbox message before it is actually submitted;
+        // reject so the poller releases its reservation and delivers cleanly on agent_end.
+        throw new Error("agy acp turn is busy")
+      }
+      await this.steer(content)
+    } else if (this.#holdingPendingWork) {
+      await this.#wakePendingWork(content)
+    } else {
+      this.startTurn(content, { tracked: false })
+    }
+    this.#emit({ type: "message_start", message: customMessage })
+    this.#emit({ type: "message_end", message: customMessage })
   }
 
   async steer(text: string): Promise<void> {
-    if (!this.#runActive || this.sessionId === undefined) {
-      this.startTurn(text)
+    this.#assertTransportOpen()
+    if (this.#holdingPendingWork) {
+      await this.#wakePendingWork(text)
       return
     }
-    const next = this.request("session/prompt", {
-      sessionId: this.sessionId,
-      prompt: [{ type: "text", text }],
-    })
+    if (!this.#promptActive) {
+      this.startTurn(text, { tracked: true })
+      return
+    }
+    const next = this.#sendPromptRequest(text)
     // A later prompt may fail before an earlier one settles. The original
     // outcome above owns that failure; avoid an unhandled rejection meanwhile.
     next.catch(() => {})
@@ -746,15 +878,22 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   }
 
   async followUp(text: string): Promise<void> {
-    if (this.#currentOutcome !== undefined && this.#runActive) {
+    this.#assertTransportOpen()
+    if (this.#holdingPendingWork) {
+      await this.#wakePendingWork(text)
+      return
+    }
+    if (this.#currentOutcome !== undefined && this.#promptActive) {
       await this.#currentOutcome.catch(() => undefined)
     }
-    this.startTurn(text)
+    this.startTurn(text, { tracked: true })
   }
 
   async abort(): Promise<void> {
     this.#aborted = true
-    this.#runActive = false
+    this.#promptActive = false
+    this.#turnTracked = false
+    this.#resolvePendingWaiter({ kind: "cancelled" })
     if (this.sessionId !== undefined) {
       this.notify("session/cancel", { sessionId: this.sessionId })
     }
@@ -784,7 +923,9 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       return
     }
     this.#disposed = true
-    this.#runActive = false
+    this.#promptActive = false
+    this.#turnTracked = false
+    this.#resolvePendingWaiter({ kind: "cancelled" })
     try {
       this.#child.stdin.end()
     } catch {
@@ -838,18 +979,39 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       }
       const cleanEnv = agyProfileEnv(minimalAgyEnv(env, home), profileArgs)
       const isMember = isTeamMemberProcess(spec.memberEnv)
-      const preferredAgent =
-        options.defaultAgent ??
-        env.RUBATO_AGY_AGENT?.trim() ??
-        (isMember ? TEAMMATE_AGENT_NAME : WORKER_AGENT_NAME)
+      const expectedAgent = isMember ? TEAMMATE_AGENT_NAME : WORKER_AGENT_NAME
+      const overrideAgent = options.defaultAgent?.trim() || env.RUBATO_AGY_AGENT?.trim() || undefined
+      if (overrideAgent === DEFAULT_AGENT_NAME) {
+        throw new RunnerError({
+          kind: "session-create-failed",
+          message: `AGY child sessions cannot use ${DEFAULT_AGENT_NAME}; expected ${expectedAgent}.`,
+        })
+      }
+      if (isMember && overrideAgent === WORKER_AGENT_NAME) {
+        throw new RunnerError({
+          kind: "session-create-failed",
+          message: `AGY team members must run as ${TEAMMATE_AGENT_NAME}, not ${WORKER_AGENT_NAME}.`,
+        })
+      }
+      const preferredAgent = overrideAgent ?? expectedAgent
       const agentArgs = await resolveAgentArg(binary, preferredAgent, spec.cwd, cleanEnv)
-      const effectiveMemberEnv = isMember
-        ? { ...(spec.memberEnv ?? {}), [MEMBER_TOOLS_ONLY_ENV]: "1" }
-        : spec.memberEnv
+      const requestedRole = spec.memberEnv?.RUBATO_PI_ROLE?.trim()
+      if (requestedRole === "lead") {
+        throw new RunnerError({
+          kind: "session-create-failed",
+          message: "AGY child sessions cannot run with RUBATO_PI_ROLE=lead.",
+        })
+      }
+      const childRole = requestedRole || (isMember ? "owner" : "agent")
+      const effectiveChildEnv: Record<string, string> = {
+        ...(spec.memberEnv ?? {}),
+        RUBATO_PI_ROLE: childRole,
+        ...(isMember ? { [MEMBER_TOOLS_ONLY_ENV]: "1" } : {}),
+      }
       const rubatoToolsMcp = await readEnabledRubatoToolsMcp(
         resolveGeminiDirFromArgs(profileArgs, home),
         preferredAgent,
-        effectiveMemberEnv,
+        effectiveChildEnv,
       )
       let liveHandle: AgyAcpChildHandle | undefined
       const controlServer = rubatoToolsMcp
@@ -861,8 +1023,8 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
                 if (!liveHandle) throw new Error("agy child handle is not ready")
                 await liveHandle.deliverBackgroundWake(text, customType)
               },
-              onAwaiting: (items) => {
-                liveHandle?.setAwaitingWakes(items)
+              onAwaiting: (items, pendingCount) => {
+                liveHandle?.setAwaitingWakes(items, pendingCount)
               },
             },
           )
@@ -880,7 +1042,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         : rubatoToolsMcp
       const spawnEnv = {
         ...cleanEnv,
-        ...(effectiveMemberEnv ?? {}),
+        ...effectiveChildEnv,
         ...(controlServer ? controlServer.env : {}),
       }
 
@@ -975,12 +1137,12 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         if (controlServer) {
           await controlServer.wait(child)
         }
-        const parsedMemberInbox = parseAgyMemberInboxEnv(effectiveMemberEnv)
+        const parsedMemberInbox = parseAgyMemberInboxEnv(effectiveChildEnv)
         if (parsedMemberInbox !== undefined) {
           handle.attachMemberInbox(
             startAgyMemberInboxPoller({
               parsed: parsedMemberInbox,
-              isBusy: () => handle.isRunActive(),
+              isBusy: () => handle.isPromptActive(),
               isDisposed: () => child.exitCode !== null || child.killed,
               deliver: (content, delivery, messageIds) =>
                 handle.deliverInboxMessage(content, delivery, messageIds),
@@ -988,7 +1150,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
             }),
           )
         }
-        handle.startTurn(composeInitialPrompt(spec))
+        handle.startTurn(composeInitialPrompt(spec), { tracked: true })
         return handle
       } catch (error) {
         controlServer?.close()

@@ -8,8 +8,10 @@ import {
   agyLeadAlwaysLoadTools,
   agyMemberAlwaysLoadTools,
   BACKGROUND_WAIT_TOOL_NAME,
+  collectSessionPendingWork,
   createBackgroundMailbox,
   createReconnectableLinkClient,
+  extractTeamMessageIds,
   formatMailboxNotice,
   resolveTaskStateDir,
   withBackgroundWait,
@@ -22,6 +24,7 @@ import {
   readAgyChildWakeConfig,
   readPersistedAgyOrigin,
   savePersistedAgyOrigin,
+  stableBackgroundNoticeId,
   syncAgyTurnBoundary,
   formatAgyChildWakePayload,
 } from '../agy-native-tools.mjs';
@@ -709,4 +712,120 @@ test('persisted AGY origin round-trips across restarts', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('normalizeAgyToolEnv never assigns lead role to standalone AGY child wake environments', () => {
+  const childEnv = normalizeAgyToolEnv(
+    {
+      RUBATO_AGY_CHILD_WAKE_URL: 'http://127.0.0.1:41234/wake',
+      RUBATO_AGY_CHILD_WAKE_TOKEN: 'Bearer tok',
+    },
+    '/tmp/home',
+    '/tmp/agent',
+  );
+  assert.equal(childEnv.RUBATO_PI_ROLE, 'agent');
+
+  const coercedLead = normalizeAgyToolEnv(
+    {
+      RUBATO_AGY_CHILD_WAKE_URL: 'http://127.0.0.1:41234/wake',
+      RUBATO_AGY_CHILD_WAKE_TOKEN: 'Bearer tok',
+      RUBATO_PI_ROLE: 'lead',
+    },
+    '/tmp/home',
+    '/tmp/agent',
+  );
+  assert.equal(coercedLead.RUBATO_PI_ROLE, 'agent');
+});
+
+test('collectSessionPendingWork aggregates awaited wakes and all *.pending-work handlers', async () => {
+  const session = {
+    extensionRunner: {
+      extensions: [
+        {
+          rpcHandlers: new Map([
+            ['rubato.terminal.awaited-wakes', async () => ({ items: [{ id: 'bash_1', description: 'build' }] })],
+            ['rubato.terminal.pending-work', async () => ({ active: 1, undelivered: 0 })],
+          ]),
+        },
+        {
+          rpcHandlers: new Map([
+            ['rubato.task.pending-work', async () => ({ active: 2, undelivered: 1 })],
+            ['rubato.codemode.pending-work', async () => ({ active: 1, undelivered: 0 })],
+          ]),
+        },
+      ],
+    },
+  };
+  assert.deepEqual(await collectSessionPendingWork(session), {
+    items: [{ id: 'bash_1', description: 'build' }],
+    active: 4,
+    undelivered: 1,
+  });
+});
+
+test('batched rubato-runtime:wake team notices use deterministic ids, never persist when unrouted, and retry past maxRetries', async () => {
+  const batched = {
+    customType: 'rubato-runtime:wake',
+    content: 'Teammate finished verification.',
+    display: false,
+    details: [
+      { customType: 'rubato.team.message', details: { messageId: 'msg-b2' } },
+      { customType: 'rubato.team.message', details: { messageIds: ['msg-b1', 'msg-b2'] } },
+    ],
+  };
+  assert.deepEqual(extractTeamMessageIds(batched), ['msg-b2', 'msg-b1']);
+  assert.equal(stableBackgroundNoticeId(batched), 'agy-team:msg-b1,msg-b2');
+  assert.equal(stableBackgroundNoticeId(batched), stableBackgroundNoticeId(batched));
+
+  const appended = [];
+  const delivered = [];
+  let originCalls = 0;
+  let notifyCalls = 0;
+  const session = {
+    sessionManager: {
+      appendCustomMessageEntry(...args) {
+        appended.push(args);
+      },
+    },
+    async sendCustomMessage() {},
+  };
+  installAgyBackgroundNotifier({
+    session,
+    getOrigin: async () => {
+      originCalls += 1;
+      return originCalls < 2 ? null : { threadId: 't-batch', runId: 'r-batch' };
+    },
+    notify: async (notice) => {
+      notifyCalls += 1;
+      // Fail past maxRetries=2 to prove durable team wakes never abandon delivery.
+      if (notifyCalls < 4) throw new Error('engine restarting');
+      delivered.push(notice);
+    },
+    retryMs: 5,
+    maxRetries: 2,
+  });
+  await session.sendCustomMessage(batched, { triggerTurn: true });
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].id, 'agy-team:msg-b1,msg-b2');
+  assert.equal(appended.length, 1);
+
+  // Non-durable wake must reject on retry exhaustion instead of masquerading as success.
+  const nonDurableSession = {
+    sessionManager: { appendCustomMessageEntry() {} },
+    async sendCustomMessage() {},
+  };
+  installAgyBackgroundNotifier({
+    session: nonDurableSession,
+    getOrigin: async () => ({ threadId: 't-non', runId: 'r-non' }),
+    notify: async () => { throw new Error('permanent failure'); },
+    retryMs: 5,
+    maxRetries: 2,
+  });
+  await assert.rejects(
+    nonDurableSession.sendCustomMessage(
+      { customType: 'senpi-terminal:notification', content: 'done', display: false },
+      { triggerTurn: true },
+    ),
+    /permanent failure/,
+  );
 });

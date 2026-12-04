@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -16,6 +17,8 @@ import { defaultAgySpeedStateDir } from './src/agy-speed.mjs';
 import {
   SessionStateFold,
   readAgySessionStateRecord,
+  removeAgyControlEndpoint,
+  writeAgyControlEndpoint,
   writeAgySessionState,
 } from './src/session-state.mjs';
 import {
@@ -25,7 +28,30 @@ import {
 } from '../pi-runtime/features/provider-execution/session-mcp.mjs';
 
 const EXTENSION_RPC_CHANNEL = 'rubato.extension-rpc.event';
-const AGY_SESSION_STATE_TOOLS = new Set(['Agent', 'task', 'team_create', 'AgentCancel']);
+const AGY_SESSION_STATE_TOOLS = new Set([
+  'Agent',
+  'task',
+  'team_create',
+  'team_add_member',
+  'team_replace_member',
+  'team_delete',
+  'AgentCancel',
+]);
+const AGY_BACKGROUND_ADMISSION_TOOLS = new Set([
+  'Agent',
+  'AgentSend',
+  'task',
+  'team_create',
+  'team_add_member',
+  'team_replace_member',
+  'deep_research',
+  'monitor',
+  'eval',
+]);
+function isBackgroundAdmissionTool(name, args) {
+  if (AGY_BACKGROUND_ADMISSION_TOOLS.has(name)) return true;
+  return name === 'bash' && args?.run_in_background === true;
+}
 const TEAM_MEMBER_DIRECT_TOOLS = Object.freeze([
   'team_send',
   'team_task_create',
@@ -70,29 +96,139 @@ export function formatAgyChildWakePayload(message, { id = stableBackgroundNotice
   return { id, customType, text };
 }
 
-async function collectSessionAwaitedWakes(session) {
+async function invokeSessionRpc(session, method, payload) {
   const extensions = session?.extensionRunner?.extensions;
-  if (!Array.isArray(extensions)) return [];
-  const items = [];
+  if (!Array.isArray(extensions)) return undefined;
   for (const ext of extensions) {
-    const handler = ext?.rpcHandlers?.get?.('rubato.terminal.awaited-wakes');
-    if (typeof handler !== 'function') continue;
-    try {
-      const res = await handler(undefined);
-      const list = Array.isArray(res?.items) ? res.items : [];
-      for (const entry of list) {
-        if (entry && typeof entry.id === 'string' && entry.id.trim()) {
-          items.push({
-            id: entry.id.trim(),
-            description: typeof entry.description === 'string' && entry.description.trim()
-              ? entry.description.trim()
-              : entry.id.trim(),
-          });
-        }
-      }
-    } catch { /* best-effort */ }
+    const handler = ext?.rpcHandlers?.get?.(method);
+    if (typeof handler === 'function') {
+      return await handler(payload);
+    }
   }
-  return items;
+  return undefined;
+}
+
+export async function collectSessionPendingWork(session) {
+  const extensions = session?.extensionRunner?.extensions;
+  if (!Array.isArray(extensions)) return { items: [], active: 0, undelivered: 0 };
+  const items = [];
+  let active = 0;
+  let undelivered = 0;
+  for (const ext of extensions) {
+    const handlers = ext?.rpcHandlers;
+    if (!handlers || typeof handlers.entries !== 'function') continue;
+    const awaitedHandler = handlers.get('rubato.terminal.awaited-wakes');
+    if (typeof awaitedHandler === 'function') {
+      try {
+        const res = await awaitedHandler(undefined);
+        const list = Array.isArray(res?.items) ? res.items : [];
+        for (const entry of list) {
+          if (entry && typeof entry.id === 'string' && entry.id.trim()) {
+            items.push({
+              id: entry.id.trim(),
+              description: typeof entry.description === 'string' && entry.description.trim()
+                ? entry.description.trim()
+                : entry.id.trim(),
+            });
+          }
+        }
+      } catch { /* best-effort */ }
+    }
+    for (const [method, handler] of handlers.entries()) {
+      if (typeof method !== 'string' || !method.endsWith('.pending-work') || typeof handler !== 'function') continue;
+      try {
+        const res = await handler(undefined);
+        if (typeof res?.active === 'number' && Number.isFinite(res.active) && res.active > 0) {
+          active += Math.floor(res.active);
+        }
+        if (typeof res?.undelivered === 'number' && Number.isFinite(res.undelivered) && res.undelivered > 0) {
+          undelivered += Math.floor(res.undelivered);
+        }
+      } catch { /* best-effort */ }
+    }
+  }
+  return { items, active, undelivered };
+}
+
+async function createAgyLeadControlServer(session) {
+  const token = `Bearer ${randomUUID()}${randomUUID()}`;
+  const expected = Buffer.from(token);
+  const readJson = async (req, maxBytes = 64 * 1024) => {
+    let body = '';
+    for await (const chunk of req) {
+      body += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      if (Buffer.byteLength(body, 'utf8') > maxBytes) throw new Error('payload_too_large');
+    }
+    return body.trim() ? JSON.parse(body) : {};
+  };
+  const server = createServer(async (req, res) => {
+    const auth = req.headers.authorization ?? '';
+    const candidate = Buffer.from(auth);
+    if (
+      req.headers.origin
+      || candidate.length !== expected.length
+      || !timingSafeEqual(candidate, expected)
+      || req.method !== 'POST'
+    ) {
+      res.writeHead(403);
+      res.end();
+      return;
+    }
+    try {
+      const payload = await readJson(req);
+      if (req.url === '/agents/writing') {
+        const taskId = typeof payload?.taskId === 'string' ? payload.taskId.trim() : '';
+        const answer = taskId ? await invokeSessionRpc(session, 'rubato.task.live-message', { task_id: taskId }) : null;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ message: answer?.message && typeof answer.message === 'object' ? answer.message : null }));
+        return;
+      }
+      if (req.url === '/agents/control') {
+        const taskId = typeof payload?.taskId === 'string' ? payload.taskId.trim() : '';
+        const action = payload?.action;
+        let outcome;
+        if (action === 'stop') {
+          outcome = await invokeSessionRpc(session, 'rubato.task.cancel', {
+            task_id: taskId,
+            reason: 'Stopped by the user from the Agents panel',
+          });
+        } else if (action === 'send') {
+          const message = typeof payload?.message === 'string' ? payload.message : '';
+          outcome = await invokeSessionRpc(session, 'rubato.task.send', { to: taskId, message });
+        } else {
+          res.writeHead(400);
+          res.end('Unknown action');
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(outcome ?? { kind: 'unavailable', reason: 'Task control is unavailable.' }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    } catch (error) {
+      res.writeHead(error?.message === 'payload_too_large' ? 413 : 500);
+      res.end(String(error?.message ?? error));
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    server.close();
+    throw new Error('Could not bind AGY lead control server');
+  }
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    token,
+    pid: process.pid,
+    close() {
+      server.close();
+      server.closeAllConnections?.();
+    },
+  };
 }
 
 // This bridge session lives in memory, with no transcript, so tools that read or write a
@@ -353,20 +489,89 @@ export function withBackgroundWait(tools, mailbox, { taskStateDir } = {}) {
   };
 }
 
-export function stableBackgroundNoticeId(message) {
+export function extractTeamMessageIds(message) {
+  const ids = [];
+  const seen = new Set();
+  const push = value => {
+    if (typeof value !== 'string') return;
+    const trimmed = value.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    ids.push(trimmed);
+  };
+  const visit = node => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const entry of node) visit(entry);
+      return;
+    }
+    push(node.messageId);
+    if (Array.isArray(node.messageIds)) {
+      for (const id of node.messageIds) push(id);
+    }
+    if (node.details && typeof node.details === 'object') {
+      visit(node.details);
+    }
+  };
+  visit(message?.details);
+  return ids;
+}
+
+function extractResearchNoticeId(message) {
   if (message?.customType === RESEARCH_COMPLETION) {
-    return `agy-research:${message.details?.id ?? randomUUID()}`;
+    return typeof message.details?.id === 'string' && message.details.id.trim()
+      ? message.details.id.trim()
+      : null;
   }
-  const messageId = typeof message?.details?.messageId === 'string' && message.details.messageId.trim()
-    ? message.details.messageId.trim()
-    : null;
-  if (messageId) return `agy-team:${messageId}`;
-  if (message?.customType === 'rubato.task.completion' && Array.isArray(message.details) && message.details.length > 0) {
-    const ids = message.details
-      .map(item => (typeof item?.agentId === 'string' ? item.agentId.trim() : ''))
+  if (Array.isArray(message?.details)) {
+    for (const entry of message.details) {
+      if (entry?.customType === RESEARCH_COMPLETION && typeof entry?.details?.id === 'string' && entry.details.id.trim()) {
+        return entry.details.id.trim();
+      }
+    }
+  }
+  return null;
+}
+
+function isResearchNotice(message) {
+  if (message?.customType === RESEARCH_COMPLETION) return true;
+  return Array.isArray(message?.details) && message.details.some(entry => entry?.customType === RESEARCH_COMPLETION);
+}
+
+export function stableBackgroundNoticeId(message) {
+  if (isResearchNotice(message)) {
+    return `agy-research:${extractResearchNoticeId(message) ?? randomUUID()}`;
+  }
+  const teamIds = extractTeamMessageIds(message);
+  if (teamIds.length > 0) {
+    return `agy-team:${[...teamIds].sort().join(',')}`;
+  }
+  const taskItems = [];
+  const collectTaskItems = (customType, details) => {
+    if (customType === 'rubato.task.completion' && Array.isArray(details)) {
+      for (const item of details) taskItems.push(item);
+    }
+  };
+  collectTaskItems(message?.customType, message?.details);
+  if (Array.isArray(message?.details)) {
+    for (const entry of message.details) {
+      collectTaskItems(entry?.customType, entry?.details);
+    }
+  }
+  if (taskItems.length > 0) {
+    const keys = taskItems
+      .map(item => {
+        const agentId = typeof item?.agentId === 'string' ? item.agentId.trim() : typeof item?.task_id === 'string' ? item.task_id.trim() : '';
+        if (!agentId) return '';
+        const epoch = Number.isInteger(item?.runEpoch) ? item.runEpoch : Number.isInteger(item?.run_epoch) ? item.run_epoch : null;
+        return epoch !== null ? `${agentId}@${epoch}` : agentId;
+      })
       .filter(Boolean)
       .sort();
-    if (ids.length > 0) return `agy-task:${ids.join(',')}:${randomUUID().slice(0, 8)}`;
+    if (keys.length > 0) {
+      const deterministic = keys.every(key => key.includes('@'));
+      return deterministic ? `agy-task:${keys.join(',')}` : `agy-task:${keys.join(',')}:${randomUUID().slice(0, 8)}`;
+    }
   }
   return `agy-bg:${randomUUID()}`;
 }
@@ -391,8 +596,9 @@ export function installAgyBackgroundNotifier({
     : null;
   session.sendCustomMessage = async (message, options) => {
     if (options?.triggerTurn === true) {
-      const isResearch = message?.customType === RESEARCH_COMPLETION;
-      const hasTeamMessageId = typeof message?.details?.messageId === 'string' && message.details.messageId.trim().length > 0;
+      const isResearch = isResearchNotice(message);
+      const hasTeamMessageId = extractTeamMessageIds(message).length > 0;
+      const isDurable = isResearch || hasTeamMessageId;
       // Persist the transcript marker ONLY after durable delivery succeeds so lead-poller
       // and research recovery never ack an undelivered wake.
       const id = stableBackgroundNoticeId(message);
@@ -410,21 +616,19 @@ export function installAgyBackgroundNotifier({
             await notify(notice, message); // The engine acknowledges its durable notification queue.
           } else if (onUnrouted) {
             await onUnrouted(message);
-          } else if (isResearch) {
-            throw new Error('No destination for the research completion');
+          } else if (isDurable) {
+            // Keep retrying durable wakes (research + team mail) instead of returning without a
+            // persistence marker, which would leave lead-poller stuck in awaiting_persistence.
+            throw new Error(isResearch ? 'No destination for the research completion' : 'No active AGY origin for team notification');
           } else {
-            // Without an active origin, leave team messages unrecorded so lead-poller retries
-            // once an origin returns; other notices record best-effort and return immediately.
-            if (!hasTeamMessageId) {
-              try {
-                session.sessionManager?.appendCustomMessageEntry?.(
-                  message?.customType ?? 'rubato.background',
-                  message?.content ?? [],
-                  message?.display ?? false,
-                  message?.details,
-                );
-              } catch { /* in-memory session record is best-effort */ }
-            }
+            try {
+              session.sessionManager?.appendCustomMessageEntry?.(
+                message?.customType ?? 'rubato.background',
+                message?.content ?? [],
+                message?.display ?? false,
+                message?.details,
+              );
+            } catch { /* in-memory session record is best-effort */ }
             return;
           }
           try {
@@ -439,8 +643,12 @@ export function installAgyBackgroundNotifier({
         } catch (error) {
           onError(error);
           attempts += 1;
-          if (!isResearch && attempts >= maxRetries) return;
-          try { await sleep(isResearch ? Math.max(retryMs, 5_000) : retryMs, undefined, { signal }); }
+          if (!isDurable && attempts >= maxRetries) throw error;
+          const baseDelay = isResearch ? Math.max(retryMs, 5_000) : retryMs;
+          const delayMs = isDurable
+            ? Math.min(baseDelay * (2 ** Math.min(attempts - 1, 4)), 30_000)
+            : retryMs;
+          try { await sleep(delayMs, undefined, { signal }); }
           catch { return; } // Shutdown leaves disk wakes unannounced for recovery.
         }
       }
@@ -604,10 +812,12 @@ export function readPersistedAgyOrigin(agentDir, threadId) {
  */
 export function normalizeAgyToolEnv(env, home, agentDir) {
   const member = isAgyTeamMemberEnv(env);
+  const child = Boolean(readAgyChildWakeConfig(env));
   const explicitRole = typeof env?.RUBATO_PI_ROLE === 'string' && env.RUBATO_PI_ROLE.trim()
     ? env.RUBATO_PI_ROLE.trim()
     : null;
-  const role = explicitRole ?? (member ? 'owner' : 'lead');
+  const safeExplicitRole = (member || child) && explicitRole === 'lead' ? null : explicitRole;
+  const role = safeExplicitRole ?? (member ? 'owner' : child ? 'agent' : 'lead');
   const base = {
     ...clearCompanionEnv(env),
     ...stockPiSupportEnv(),
@@ -685,13 +895,15 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   const modelRuntime = await sdk.ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'),
     modelsPath: path.join(agentDir, 'models.json') });
   let knownThreadId = envThreadId;
-  let lastOrigin = envThreadId ? readPersistedAgyOrigin(agentDir, envThreadId) : null;
+  let lastOrigin = null;
   let lastOriginFetchedAt = 0;
   let pendingOrigin = Promise.resolve(null);
   let inFlightOrigin = null;
   let activeRunId = null;
   let boundaryChain = Promise.resolve();
   let sessionRef = null;
+  let leadControlServer = null;
+  let publishedControlThreadId = null;
   const agyStateDir = defaultAgySpeedStateDir(env);
   let sessionStateFold = null;
   let stateFlushTimer = null;
@@ -732,33 +944,53 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     knownThreadId = origin.threadId;
     savePersistedAgyOrigin(agentDir, origin);
     ensureSessionStateFold();
+    if (leadControlServer && knownThreadId && publishedControlThreadId !== knownThreadId) {
+      if (publishedControlThreadId) removeAgyControlEndpoint(agyStateDir, publishedControlThreadId);
+      writeAgyControlEndpoint(agyStateDir, knownThreadId, leadControlServer);
+      publishedControlThreadId = knownThreadId;
+    }
     if (origin.runId && origin.runId !== activeRunId) {
       const prev = activeRunId;
       activeRunId = origin.runId;
       boundaryChain = boundaryChain.then(() => syncAgyTurnBoundary(sessionRef, prev, origin.runId)).catch(() => {});
     }
   };
-  const captureOrigin = () => {
+  const refreshLiveOrigin = ({ force = false } = {}) => {
     if (!env.RUBATO_AGY_APPROVAL_URL) return Promise.resolve(lastOrigin);
-    if (inFlightOrigin) return inFlightOrigin;
-    if (lastOrigin && Date.now() - lastOriginFetchedAt < 150) return Promise.resolve(lastOrigin);
+    if (!force && inFlightOrigin) return inFlightOrigin;
+    if (!force && lastOrigin && Date.now() - lastOriginFetchedAt < 150) return Promise.resolve(lastOrigin);
     const request = readAgyOrigin(env)
       .then(origin => {
         lastOriginFetchedAt = Date.now();
-        if (origin) noteOrigin(origin);
-        return lastOrigin;
+        if (origin) {
+          noteOrigin(origin);
+          return origin;
+        }
+        return null;
       })
-      .catch(() => lastOrigin)
+      .catch(() => null)
       .finally(() => { if (inFlightOrigin === request) inFlightOrigin = null; });
     inFlightOrigin = request;
     pendingOrigin = request;
     return request;
   };
+  const captureOrigin = () => {
+    if (!env.RUBATO_AGY_APPROVAL_URL) return Promise.resolve(lastOrigin);
+    return refreshLiveOrigin().then(origin => origin ?? lastOrigin);
+  };
+  const requireLiveOrigin = async () => {
+    if (isMember || childWake || !env.RUBATO_AGY_APPROVAL_URL) return lastOrigin;
+    const origin = await refreshLiveOrigin({ force: true });
+    if (!origin) {
+      throw new Error('Cannot start background work because the current AGY turn origin is unavailable.');
+    }
+    return origin;
+  };
   const getBackgroundOrigin = async () => {
     await pendingOrigin;
-    if (lastOrigin) return lastOrigin;
-    const liveOrigin = await captureOrigin();
+    const liveOrigin = await refreshLiveOrigin();
     if (liveOrigin) return liveOrigin;
+    if (lastOrigin) return lastOrigin;
     return knownThreadId ? readPersistedAgyOrigin(agentDir, knownThreadId) : null;
   };
   const sessionLink = !isMember && descriptor.externalLeadTools === true
@@ -796,16 +1028,120 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     sessionManager,
   });
   sessionRef = session;
-  const unsubscribeExtensionRpc = !isMember && typeof session.resourceLoader?.eventBus?.on === 'function'
+  const active = new AbortController();
+  let awaitingRetryTimer = null;
+  let awaitingChain = Promise.resolve();
+  let lastAwaitingJson = '';
+  let awaitingFailureCount = 0;
+  const scheduleAwaitingRetry = () => {
+    if (!childWake?.awaitingUrl || active.signal.aborted || awaitingRetryTimer !== null) return;
+    const delay = Math.min(500 * (2 ** Math.min(awaitingFailureCount, 4)), 5_000);
+    awaitingRetryTimer = setTimeout(() => {
+      awaitingRetryTimer = null;
+      void syncChildAwaiting();
+    }, delay);
+    awaitingRetryTimer.unref?.();
+  };
+  const syncChildAwaiting = () => {
+    if (!childWake?.awaitingUrl || active.signal.aborted) return Promise.resolve();
+    const step = async () => {
+      if (active.signal.aborted) return;
+      try {
+        const pending = await collectSessionPendingWork(session);
+        const serialized = JSON.stringify(pending);
+        if (serialized === lastAwaitingJson) return;
+        const response = await fetch(childWake.awaitingUrl, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { authorization: childWake.token, 'content-type': 'application/json' },
+          body: serialized,
+          signal: AbortSignal.any([active.signal, AbortSignal.timeout(3_000)]),
+        });
+        if (!response.ok) throw new Error(`Child awaiting HTTP ${response.status}`);
+        lastAwaitingJson = serialized;
+        awaitingFailureCount = 0;
+      } catch {
+        awaitingFailureCount += 1;
+        scheduleAwaitingRetry();
+      }
+    };
+    awaitingChain = awaitingChain.then(step, step);
+    return awaitingChain;
+  };
+  const unsubscribeExtensionRpc = typeof session.resourceLoader?.eventBus?.on === 'function'
     ? session.resourceLoader.eventBus.on(EXTENSION_RPC_CHANNEL, ({ name, data } = {}) => {
-      if (name === 'rubato.task.updated' || name === 'rubato.team.board.updated') {
+      if (!isMember && (name === 'rubato.task.updated' || name === 'rubato.team.board.updated')) {
         feedSessionState({ type: 'extension_event', name, data });
+      }
+      if (childWake && typeof name === 'string' && (
+        name === 'rubato.task.updated'
+        || name.startsWith('rubato.terminal.')
+        || name.startsWith('rubato.codemode.')
+      )) {
+        void syncChildAwaiting();
       }
     })
     : null;
-  const active = new AbortController();
+  // Wrap session.executeTool BEFORE bindExtensions so both outer MCP tool calls and nested
+  // tool calls inside `eval` share origin validation, SessionStateFold observation, and
+  // child `/awaiting` synchronization without double-recording.
+  if (typeof session.executeTool === 'function') {
+    const rawExecuteTool = session.executeTool.bind(session);
+    session.executeTool = async (name, args, options) => {
+      if (isBackgroundAdmissionTool(name, args)) {
+        await requireLiveOrigin();
+      } else {
+        void captureOrigin();
+      }
+      const trackState = !isMember && AGY_SESSION_STATE_TOOLS.has(name);
+      const toolCallId = trackState ? (options?.toolCallId || `agy-call-${randomUUID()}`) : null;
+      if (trackState) {
+        feedSessionState({ type: 'tool_execution_start', toolCallId, toolName: name, args });
+      }
+      try {
+        const result = await rawExecuteTool(name, args, options);
+        if (trackState) {
+          feedSessionState({
+            type: 'tool_execution_end',
+            toolCallId,
+            toolName: name,
+            args,
+            result,
+            isError: Boolean(result?.isError),
+          });
+          flushSessionState();
+        }
+        return result;
+      } catch (error) {
+        if (trackState) {
+          feedSessionState({
+            type: 'tool_execution_end',
+            toolCallId,
+            toolName: name,
+            args,
+            result: { content: [{ type: 'text', text: error?.message ?? String(error) }] },
+            isError: true,
+          });
+          flushSessionState();
+        }
+        throw error;
+      } finally {
+        if (childWake) await syncChildAwaiting();
+      }
+    };
+  }
   async function close() {
     active.abort();
+    if (awaitingRetryTimer !== null) {
+      clearTimeout(awaitingRetryTimer);
+      awaitingRetryTimer = null;
+    }
+    if (publishedControlThreadId) {
+      removeAgyControlEndpoint(agyStateDir, publishedControlThreadId);
+      publishedControlThreadId = null;
+    }
+    leadControlServer?.close();
+    leadControlServer = null;
     unsubscribeExtensionRpc?.();
     flushSessionState();
     try { await emitSessionShutdownEvent(session.extensionRunner, { type: 'session_shutdown', reason: 'quit' }); }
@@ -817,23 +1153,6 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     // Without AGY's approval channel there is no app thread to push wakes into (Gemini.app and
     // other plain MCP clients), so completions wait in a mailbox that `background_wait` drains.
     const mailbox = (isMember || childWake || env.RUBATO_AGY_APPROVAL_URL) ? null : createBackgroundMailbox();
-    let lastAwaitingJson = '';
-    const syncChildAwaiting = async () => {
-      if (!childWake?.awaitingUrl) return;
-      try {
-        const items = await collectSessionAwaitedWakes(session);
-        const serialized = JSON.stringify(items);
-        if (serialized === lastAwaitingJson) return;
-        lastAwaitingJson = serialized;
-        await fetch(childWake.awaitingUrl, {
-          method: 'POST',
-          redirect: 'error',
-          headers: { authorization: childWake.token, 'content-type': 'application/json' },
-          body: JSON.stringify({ items }),
-          signal: AbortSignal.timeout(3_000),
-        }).catch(() => {});
-      } catch { /* best-effort */ }
-    };
     installAgyBackgroundNotifier({
       session,
       signal: active.signal,
@@ -856,7 +1175,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
             signal: AbortSignal.timeout(10_000),
           });
           if (!response.ok) throw new Error(`Child wake HTTP ${response.status}`);
-          void syncChildAwaiting();
+          await syncChildAwaiting();
           return;
         }
         await link.run(client => client.externalLeadNotify(workspace, notice));
@@ -871,44 +1190,18 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       ...(elicit ? { uiContext: createAgyToolUi(session.extensionRunner.getUIContext(), elicit, active.signal) } : {}),
       onError: error => process.stderr.write(`rubato-tools: ${error.error ?? error.message}\n`),
     });
+    if (!isMember && !childWake) {
+      leadControlServer = await createAgyLeadControlServer(session).catch(() => null);
+      if (leadControlServer && knownThreadId) {
+        writeAgyControlEndpoint(agyStateDir, knownThreadId, leadControlServer);
+        publishedControlThreadId = knownThreadId;
+      }
+    }
     const tools = createSessionMcpTools({
       signal: active.signal,
       listTools: () => listSessionMcpTools(session).filter(tool => !isSessionRecordTool(tool.name)),
       executeTool: async (name, args, options) => {
-        captureOrigin();
-        if (isMember || !AGY_SESSION_STATE_TOOLS.has(name)) {
-          try {
-            return await session.executeTool(name, args, options);
-          } finally {
-            if (childWake) void syncChildAwaiting();
-          }
-        }
-        const toolCallId = `agy-call-${randomUUID()}`;
-        feedSessionState({ type: 'tool_execution_start', toolCallId, toolName: name, args });
-        try {
-          const result = await session.executeTool(name, args, options);
-          feedSessionState({
-            type: 'tool_execution_end',
-            toolCallId,
-            toolName: name,
-            args,
-            result,
-            isError: Boolean(result?.isError),
-          });
-          flushSessionState();
-          return result;
-        } catch (error) {
-          feedSessionState({
-            type: 'tool_execution_end',
-            toolCallId,
-            toolName: name,
-            args,
-            result: { content: [{ type: 'text', text: error?.message ?? String(error) }] },
-            isError: true,
-          });
-          flushSessionState();
-          throw error;
-        }
+        return await session.executeTool(name, args, options);
       },
       alwaysLoad: isMember ? agyMemberAlwaysLoadTools(session) : agyLeadAlwaysLoadTools(session),
     });

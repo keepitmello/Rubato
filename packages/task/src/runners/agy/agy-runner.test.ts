@@ -6,6 +6,9 @@ import path from "node:path"
 
 import { TeamModeConfigSchema } from "@rubato/team-core/config"
 import { sendMessage } from "@rubato/team-core/team-mailbox"
+import { createTaskManager } from "../../manager"
+import { modelPlanner, settings } from "../../manager/__fixtures__/manager-fakes"
+import { createTaskRecordStore } from "../../store"
 import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
 import { writeMemberTaskMap } from "../../team/member-map"
 import { TEAM_MESSAGE_CUSTOM_TYPE } from "../../team/messaging/message"
@@ -503,6 +506,7 @@ describe("createAgyManagedRunner", () => {
     expect(mcp?.command).toBe(process.execPath)
     expect(mcp?.args).toEqual(["mcp.mjs"])
     expect((mcp?.env as Array<{ name: string }>).map((entry) => entry.name)).toEqual([
+      "RUBATO_PI_ROLE",
       "RUBATO_AGY_CHILD_WAKE_URL",
       "RUBATO_AGY_CHILD_WAKE_TOKEN",
       "RUBATO_AGY_CHILD_AWAITING_URL",
@@ -763,6 +767,10 @@ describe("createAgyManagedRunner", () => {
     const envInfo = fake.readEnv()
     expect(envInfo.CHILD_WAKE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/wake$/)
     expect(envInfo.CHILD_AWAITING_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/awaiting$/)
+    expect(envInfo.PI_ROLE).toBe("agent")
+    const sessionNew = fake.readLogs().find((entry) => entry.method === "session/new")
+    const mcpEnv = sessionNew.params.mcpServers[0].env as Array<{ name: string; value: string }>
+    expect(mcpEnv.find((e) => e.name === "RUBATO_PI_ROLE")?.value).toBe("agent")
 
     const awaitRes = await fetch(envInfo.CHILD_AWAITING_URL, {
       method: "POST",
@@ -792,6 +800,13 @@ describe("createAgyManagedRunner", () => {
       body: JSON.stringify(wakePayload),
     })
     expect(dupRes.status).toBe(204)
+    // Clear awaiting after wake (matching agy-native-tools.mjs post-wake sync).
+    const clearRes = await fetch(envInfo.CHILD_AWAITING_URL, {
+      method: "POST",
+      headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify({ items: [], active: 0, undelivered: 0 }),
+    })
+    expect(clearRes.status).toBe(204)
 
     const second = await handle.waitForOutcome()
     expect(second.status).toBe("completed")
@@ -799,5 +814,239 @@ describe("createAgyManagedRunner", () => {
     expect(prompts.length).toBe(2)
     expect(prompts[1].params.prompt[0].text).toContain("Background build on wy-desktop finished (exit 0).")
     await handle.dispose()
+  })
+
+  test("rejects rubato-lead overrides and RUBATO_PI_ROLE=lead on AGY child sessions", async () => {
+    const fake = makeFakeAgy()
+    const runnerDefaultLead = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+      defaultAgent: "rubato-lead",
+    })
+    await expect(runnerDefaultLead.start(makeSpec(fake.cwd, { taskId: "st_00000040" }))).rejects.toThrow(/rubato-lead/)
+
+    const runnerEnvLead = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH, RUBATO_AGY_AGENT: "rubato-lead" },
+      findBinary: () => fake.binPath,
+    })
+    await expect(runnerEnvLead.start(makeSpec(fake.cwd, { taskId: "st_00000041" }))).rejects.toThrow(/rubato-lead/)
+
+    const runnerRoleLead = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+    })
+    await expect(
+      runnerRoleLead.start(makeSpec(fake.cwd, { taskId: "st_00000042", memberEnv: { RUBATO_PI_ROLE: "lead" } })),
+    ).rejects.toThrow(/RUBATO_PI_ROLE=lead/)
+  })
+
+  test("holds a turn open while background work is pending and finishes on wake or clear", async () => {
+    const fake = makeFakeAgy({ delayPromptMs: 120 })
+    const geminiConfigDir = path.join(fake.home, ".gemini", "config")
+    mkdirSync(geminiConfigDir, { recursive: true })
+    writeFileSync(
+      path.join(geminiConfigDir, "mcp_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          "rubato-tools": { command: process.execPath, args: ["/tmp/agy-mcp-server.mjs"] },
+        },
+      }),
+    )
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+      mcpReadyTimeoutMs: 50,
+      mcpSettleMs: 0,
+    })
+    const handle = await runner.start(makeSpec(fake.cwd, { taskId: "st_00000043" }))
+    const envInfo = fake.readEnv()
+    // Mark background work active before turn 1 ends.
+    await fetch(envInfo.CHILD_AWAITING_URL, {
+      method: "POST",
+      headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify({ items: [{ id: "bash_pkg", description: "packaging" }], active: 1, undelivered: 0 }),
+    })
+    // Wait past turn 1's 120ms prompt completion; outcome must remain pending while held.
+    let settled = false
+    const outcomePromise = handle.waitForOutcome().then((res) => {
+      settled = true
+      return res
+    })
+    await new Promise((resolve) => setTimeout(resolve, 260))
+    expect(settled).toBe(false)
+    expect(handle.isRunActive?.()).toBe(true)
+
+    // Deliver wake and clear pending work; same outcome resolves with turn 2.
+    const wakeRes = await fetch(envInfo.CHILD_WAKE_URL, {
+      method: "POST",
+      headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify({ id: "wake-held-1", customType: "senpi-terminal:notification", text: "Build done!" }),
+    })
+    expect(wakeRes.status).toBe(204)
+    await fetch(envInfo.CHILD_AWAITING_URL, {
+      method: "POST",
+      headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify({ items: [], active: 0, undelivered: 0 }),
+    })
+    const outcome = await outcomePromise
+    expect(outcome.status).toBe("completed")
+    const prompts = fake.readLogs().filter((entry) => entry.method === "session/prompt")
+    expect(prompts.length).toBe(2)
+    expect(prompts[1].params.prompt[0].text).toContain("Build done!")
+    await handle.dispose()
+  })
+
+  test("TaskManager adopts self-woken AGY turns and updates run_epoch + final_response", async () => {
+    const fake = makeFakeAgy()
+    const geminiConfigDir = path.join(fake.home, ".gemini", "config")
+    mkdirSync(geminiConfigDir, { recursive: true })
+    writeFileSync(
+      path.join(geminiConfigDir, "mcp_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          "rubato-tools": { command: process.execPath, args: ["/tmp/agy-mcp-server.mjs"] },
+        },
+      }),
+    )
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+      mcpReadyTimeoutMs: 50,
+      mcpSettleMs: 0,
+    })
+    const stateDir = path.join(fake.cwd, ".senpi-state")
+    const store = createTaskRecordStore({ project_dir: fake.cwd, task: { state_dir: stateDir } })
+    const manager = createTaskManager({
+      store,
+      runners: { "in-process": runner, process: runner },
+      planner: modelPlanner(),
+      config: settings({ default_concurrency: 2, max_depth: 2 }),
+      cwd: fake.cwd,
+    })
+    const started = await manager.start({
+      description: "Verify adoption",
+      prompt: "Turn 1 work",
+      cwd: fake.cwd,
+      model: "agy/gemini-4-neon",
+      parent_session_id: "lead-session-1",
+      root_session_id: "lead-session-1",
+      depth: 0,
+    })
+    if (started.kind !== "started") throw new Error(`Expected started, got ${started.kind}`)
+    const deadline1 = Date.now() + 3_000
+    while (Date.now() < deadline1) {
+      const rec = manager.get(started.task_id)
+      if (rec?.status === "completed") break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(manager.get(started.task_id)?.status).toBe("completed")
+    expect(manager.get(started.task_id)?.notification.run_epoch).toBe(0)
+
+    const envInfo = fake.readEnv()
+    const wakeRes = await fetch(envInfo.CHILD_WAKE_URL, {
+      method: "POST",
+      headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify({ id: "wake-adopt-1", customType: "senpi-terminal:notification", text: "Turn 2 wake payload" }),
+    })
+    expect(wakeRes.status).toBe(204)
+
+    const deadline2 = Date.now() + 3_000
+    while (Date.now() < deadline2) {
+      const rec = manager.get(started.task_id)
+      if (rec && rec.notification.run_epoch >= 1 && rec.status === "completed") break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    const finalRec = manager.get(started.task_id)
+    expect(finalRec?.notification.run_epoch).toBe(1)
+    expect(finalRec?.status).toBe("completed")
+    expect(finalRec?.final_response).toContain("Turn 2 wake payload")
+    await manager.getResidentHandle(started.task_id)?.dispose()
+  })
+
+  test("returns HTTP 500 on /wake when child transport is closed and emits message_end for inbox deliveries", async () => {
+    const fake = makeFakeAgy()
+    const geminiConfigDir = path.join(fake.home, ".gemini", "config")
+    mkdirSync(geminiConfigDir, { recursive: true })
+    writeFileSync(
+      path.join(geminiConfigDir, "mcp_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          "rubato-tools": { command: process.execPath, args: ["/tmp/agy-mcp-server.mjs"] },
+        },
+      }),
+    )
+    const teamRunId = "44444444-4444-4444-8444-444444444444"
+    const taskId = "st_00000044"
+    const teamStateDir = path.join(fake.cwd, ".team-state-end")
+    const config = TeamModeConfigSchema.parse({ base_dir: path.join(teamStateDir, "teams") })
+    const { runtimeDir } = resolveTeamRuntimeDirs(
+      { project_dir: fake.cwd, task: { state_dir: teamStateDir } },
+      teamRunId,
+    )
+    mkdirSync(runtimeDir, { recursive: true })
+    await writeMemberTaskMap(runtimeDir, { owner: taskId })
+    const memberEnv = {
+      RUBATO_TASK_MEMBER: `${teamRunId}::owner`,
+      RUBATO_TASK_MEMBER_TASK_ID: taskId,
+      RUBATO_PI_ROLE: "owner",
+      RUBATO_TASK_TEAM_CONFIG: JSON.stringify({
+        ...config,
+        stateDir: teamStateDir,
+        members: ["owner", "verifier"],
+      }),
+    }
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+      mcpReadyTimeoutMs: 50,
+      mcpSettleMs: 0,
+      memberInboxPollMs: 30,
+    })
+    const handle = await runner.start(makeSpec(fake.cwd, { taskId, memberEnv }))
+    expect((await handle.waitForOutcome()).status).toBe("completed")
+
+    const endedCustom: unknown[] = []
+    handle.subscribe((event) => {
+      if (event.type === "message_end" && typeof event.message === "object" && event.message !== null) {
+        endedCustom.push(event.message)
+      }
+    })
+    await sendMessage(
+      {
+        version: 1,
+        messageId: "55555555-5555-4555-8555-555555555555",
+        from: "verifier",
+        to: "owner",
+        kind: "message",
+        body: "Verify message_end delivery",
+        timestamp: Date.now(),
+        delivery: "steer",
+      },
+      teamRunId,
+      config,
+      { isLead: false, activeMembers: ["owner", "verifier"] },
+    )
+    const deadline = Date.now() + 3_000
+    while (Date.now() < deadline) {
+      if (endedCustom.some((m: any) => m?.customType === TEAM_MESSAGE_CUSTOM_TYPE)) break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(endedCustom.some((m: any) => m?.customType === TEAM_MESSAGE_CUSTOM_TYPE)).toBe(true)
+
+    const envInfo = fake.readEnv()
+    await handle.dispose()
+    // After dispose/close, /wake must not succeed (server closed or HTTP 500).
+    let wakeRejectedOr500 = false
+    try {
+      const res = await fetch(envInfo.CHILD_WAKE_URL, {
+        method: "POST",
+        headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+        body: JSON.stringify({ id: "wake-closed-1", customType: "senpi-terminal:notification", text: "Late wake" }),
+      })
+      wakeRejectedOr500 = res.status >= 500
+    } catch {
+      wakeRejectedOr500 = true
+    }
+    expect(wakeRejectedOr500).toBe(true)
   })
 })
