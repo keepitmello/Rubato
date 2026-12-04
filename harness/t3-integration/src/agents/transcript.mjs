@@ -139,6 +139,64 @@ export function transcriptItems(text) {
   return items;
 }
 
+async function readTaskEventTranscript(stateDir, taskId, version) {
+  const taskFile = path.join(stateDir, 'tasks', `${taskId}.json`);
+  const eventsFile = path.join(stateDir, 'events', `${taskId}.jsonl`);
+  const parts = [];
+  let taskInfo = null;
+  let eventsInfo = null;
+  try { taskInfo = await stat(taskFile); parts.push(`task:${taskInfo.size}:${Math.trunc(taskInfo.mtimeMs)}`); } catch {}
+  try { eventsInfo = await stat(eventsFile); parts.push(`events:${eventsInfo.size}:${Math.trunc(eventsInfo.mtimeMs)}`); } catch {}
+  if (parts.length === 0) return { found: false, version: '', items: [] };
+  const current = `tasklog:${parts.join('|')}`;
+  if (version && version === current) return { found: true, version: current, unchanged: true };
+  const items = [];
+  let record = null;
+  if (taskInfo) {
+    try { record = JSON.parse(await readFile(taskFile, 'utf8')); } catch {}
+  }
+  const promptText = record?.spawn_spec?.prompt ?? record?.prompt;
+  if (typeof promptText === 'string' && promptText.trim()) {
+    const body = briefOf(promptText);
+    if (body.trim()) {
+      items.push({ kind: 'user', text: bounded(body, LIMITS.text), ...(record?.created_at ? { at: record.created_at } : {}) });
+    }
+  }
+  let sawAssistantText = false;
+  if (eventsInfo) {
+    let raw = '';
+    try { raw = await readFile(eventsFile, 'utf8'); } catch {}
+    let messages = 0;
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue;
+      let entry;
+      try { entry = JSON.parse(line); } catch { continue; }
+      const at = typeof entry.timestamp === 'string' ? entry.timestamp : undefined;
+      const payload = entry.payload ?? {};
+      if (entry.type === 'assistant_message' && typeof payload.text === 'string' && payload.text.trim()) {
+        sawAssistantText = true;
+        items.push({ kind: 'assistant', text: bounded(payload.text, LIMITS.text), message: messages++, ...(at ? { at } : {}) });
+      } else if (entry.type === 'tool_use' && typeof payload.tool === 'string') {
+        items.push({
+          kind: 'tool',
+          name: payload.tool,
+          title: payload.tool,
+          ...(payload.is_error ? { isError: true } : {}),
+          ...(at ? { at } : {}),
+        });
+      } else if (entry.type === 'assistant_error' && typeof payload.message === 'string' && payload.message.trim()) {
+        items.push({ kind: 'assistant', text: bounded(payload.message, LIMITS.text), isError: true, message: messages++, ...(at ? { at } : {}) });
+      } else if (entry.type === 'team_message_delivered' && typeof payload.from === 'string') {
+        items.push({ kind: 'user', text: `[team message from ${payload.from}]`, ...(at ? { at } : {}) });
+      }
+    }
+  }
+  if (!sawAssistantText && typeof record?.final_response === 'string' && record.final_response.trim()) {
+    items.push({ kind: 'assistant', text: bounded(record.final_response, LIMITS.text), ...(record.updated_at ? { at: record.updated_at } : {}) });
+  }
+  return { found: items.length > 0 || taskInfo !== null, version: current, items };
+}
+
 /**
  * One child's transcript. `version` names the files' sizes and times; when the caller
  * already holds that version the items are not read or sent again.
@@ -146,10 +204,12 @@ export function transcriptItems(text) {
 export async function readChildTranscript({ cwd, taskId, version, home } = {}) {
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw Object.assign(new Error('cwd must be an absolute path'), { status: 400 });
   if (typeof taskId !== 'string' || !TASK_ID.test(taskId)) throw Object.assign(new Error('Unknown agent id'), { status: 400 });
-  const dir = path.join(await taskStateDir(cwd, { home }), 'children', taskId, 'sessions', taskId);
+  const stateDir = await taskStateDir(cwd, { home });
+  const dir = path.join(stateDir, 'children', taskId, 'sessions', taskId);
   let names;
   try { names = (await readdir(dir)).filter((name) => name.endsWith('.jsonl')).sort(); }
-  catch { return { found: false, version: '', items: [] }; }
+  catch { return readTaskEventTranscript(stateDir, taskId, version); }
+  if (names.length === 0) return readTaskEventTranscript(stateDir, taskId, version);
   const files = await Promise.all(names.map(async (name) => ({ name, info: await stat(path.join(dir, name)) })));
   const current = files.map(({ name, info }) => `${name}:${info.size}:${Math.trunc(info.mtimeMs)}`).join('|');
   if (version && version === current) return { found: true, version: current, unchanged: true };

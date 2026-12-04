@@ -1,6 +1,6 @@
 import type { ChildHandle as InProcessChildHandle, RunnerOutcome } from "../runners/in-process/child-handle"
 import { mapExitOutcomeToError } from "../runners/rpc/exit-mapping"
-import type { ChildTurnFacts, RpcChildHandle, RpcEntriesResult, RpcSpawnSpec, RpcSwitchSessionResult } from "../runners/types"
+import type { ChildAwaitedWake, ChildTurnFacts, RpcChildHandle, RpcEntriesResult, RpcSpawnSpec, RpcSwitchSessionResult } from "../runners/types"
 
 export type { RunnerOutcome } from "../runners/in-process/child-handle"
 
@@ -17,6 +17,7 @@ export type ManagedChildEvent = {
   readonly result?: unknown
   readonly isError?: boolean
   readonly to?: string
+  readonly awaiting?: readonly ChildAwaitedWake[]
 }
 
 export type ManagedChildListener = (event: ManagedChildEvent) => void

@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { briefOf, readChildTranscript, taskStateDir, transcriptItems } from '../src/agents/transcript.mjs';
 import { createAgentsService, handleAgentsRequest } from '../src/agents/service.mjs';
 import { toolPresentation } from '../src/events.mjs';
+import { writeAgyControlEndpoint } from '../src/session-state.mjs';
+import { createServer } from 'node:http';
 
 const line = (value) => JSON.stringify(value);
 const at = '2026-10-02T06:25:49.157Z';
@@ -201,5 +203,75 @@ test('the bridge asks the thread\'s attached session for what a child is writing
   } finally {
     bridge.rpcConnections.clear();
     await bridge.close();
+  }
+});
+
+test('readChildTranscript falls back to task record and event log for AGY children without Pi session files', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'rubato-agy-transcript-'));
+  try {
+    const stateDir = await taskStateDir(dir);
+    await mkdir(path.join(stateDir, 'tasks'), { recursive: true });
+    await mkdir(path.join(stateDir, 'events'), { recursive: true });
+    await writeFile(
+      path.join(stateDir, 'tasks', 'st_agychild.json'),
+      JSON.stringify({
+        task_id: 'st_agychild',
+        prompt: 'Audit Windows packaging on wy-desktop',
+        created_at: at,
+        updated_at: at,
+        final_response: 'Build finished cleanly.',
+      }),
+    );
+    await writeFile(
+      path.join(stateDir, 'events', 'st_agychild.jsonl'),
+      [
+        JSON.stringify({ timestamp: at, type: 'tool_use', payload: { tool: 'bash', is_error: false } }),
+      ].join('\n') + '\n',
+    );
+    const transcript = await readChildTranscript({ cwd: dir, taskId: 'st_agychild' });
+    assert.equal(transcript.found, true);
+    assert.equal(transcript.items.some((item) => item.kind === 'user' && item.text.includes('Audit Windows packaging')), true);
+    assert.equal(transcript.items.some((item) => item.kind === 'tool' && item.name === 'bash'), true);
+    assert.equal(transcript.items.some((item) => item.kind === 'assistant' && item.text.includes('Build finished cleanly.')), true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('createAgentsService falls back to AGY lead control endpoint for live writing, stop, and send', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'rubato-agy-control-'));
+  const calls = [];
+  const token = 'Bearer test-agy-control-token';
+  const server = createServer(async (req, res) => {
+    assert.equal(req.headers.authorization, token);
+    let raw = '';
+    for await (const chunk of req) raw += chunk.toString('utf8');
+    const body = JSON.parse(raw);
+    calls.push({ url: req.url, body });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (req.url === '/agents/writing') {
+      res.end(JSON.stringify({ message: { role: 'assistant', content: [{ type: 'text', text: 'Streaming from AGY child...' }] } }));
+      return;
+    }
+    res.end(JSON.stringify({ kind: body.action === 'stop' ? 'cancelled' : 'steered' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    writeAgyControlEndpoint(dir, 'agy-thread-99', { url: `http://127.0.0.1:${port}`, token, pid: process.pid });
+    const service = createAgentsService({
+      bridge: () => ({ controlsAgents: () => false }),
+      read: async () => ({ status: 'ready', version: 'v1', items: [] }),
+      agyStateDir: dir,
+    });
+    const t = await service.handle('transcript', { threadId: 'agy-thread-99', cwd: '/p', taskId: 'st_agychild', live: true });
+    assert.equal(t.controllable, true);
+    assert.equal(t.writing?.[0]?.text, 'Streaming from AGY child...');
+    assert.deepEqual(await service.handle('send', { threadId: 'agy-thread-99', taskId: 'st_agychild', message: 'Check logs' }), { outcome: 'steered' });
+    assert.deepEqual(await service.handle('stop', { threadId: 'agy-thread-99', taskId: 'st_agychild' }), { outcome: 'cancelled' });
+    assert.equal(calls.length, 3);
+  } finally {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });

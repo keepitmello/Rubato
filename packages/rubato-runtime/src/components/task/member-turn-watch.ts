@@ -102,6 +102,16 @@ export function watchMemberTurns(deps: MemberTurnWatchDeps): MemberTurnWatch {
 
   const unsubscribe = deps.subscribe((event) => {
     if (disposed) return
+    if (event.type === "awaited_wakes_updated") {
+      const awaiting = Array.isArray((event as { awaiting?: unknown }).awaiting)
+        ? ((event as { awaiting: readonly ChildAwaitedWake[] }).awaiting)
+        : []
+      if (turn !== undefined) {
+        const { awaiting: _prev, ...rest } = turn
+        set(awaiting.length > 0 ? { ...rest, awaiting } : rest)
+      }
+      return
+    }
     if (event.type === "agent_start") {
       startTurn()
       return

@@ -122,4 +122,28 @@ describe("resident member turns the record never hears about", () => {
     expect(lastTask(pi, "st_done")).toMatchObject({ final_response: "Done." })
     expect(lastTask(pi, "st_done")?.member_turn).toBeUndefined()
   })
+
+  it("#given a resting member #when awaited_wakes_updated arrives #then awaiting refreshes and clears live", async () => {
+    const { pi, emitChildEvent } = residentMember(() => ({
+      streaming: false,
+      lastAssistantText: "Waiting on build.",
+      awaiting: [{ id: "bash_build", description: "wy-desktop build" }],
+    }))
+    await pi.dispatch("session_start", {}, {})
+    await settle()
+    expect(lastTask(pi, "st_member")).toMatchObject({
+      member_turn: { state: "resting", awaiting: [{ id: "bash_build", description: "wy-desktop build" }] },
+    })
+
+    emitChildEvent("st_member", { type: "awaited_wakes_updated", awaiting: [] } as never)
+    expect((lastTask(pi, "st_member")?.member_turn as { awaiting?: unknown }).awaiting).toBeUndefined()
+
+    emitChildEvent("st_member", {
+      type: "awaited_wakes_updated",
+      awaiting: [{ id: "bash_pkg", description: "packaging" }],
+    } as never)
+    expect(lastTask(pi, "st_member")).toMatchObject({
+      member_turn: { state: "resting", awaiting: [{ id: "bash_pkg", description: "packaging" }] },
+    })
+  })
 })

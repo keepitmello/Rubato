@@ -5,13 +5,34 @@
 // module imports bridge.mjs by its own path, the same module instance the provider runs.
 import { liveBridge } from '../bridge.mjs';
 import { readChildTranscript, TASK_ID, writingItems } from './transcript.mjs';
+import { defaultAgySpeedStateDir } from '../agy-speed.mjs';
+import { readAgyControlEndpoint } from '../session-state.mjs';
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
 // What the task extension answers when it did not do it. Its reason is meant for a person.
 const REFUSED = new Set(['invalid_arguments', 'not_found', 'unavailable', 'scope_denied', 'not_continuable', 'capacity_deferred']);
 
-export function createAgentsService({ bridge = liveBridge, read = readChildTranscript } = {}) {
+async function postAgyControl(endpoint, pathname, body) {
+  const response = await fetch(`${endpoint.url}${pathname}`, {
+    method: 'POST',
+    redirect: 'error',
+    headers: { authorization: endpoint.token, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw fail(response.status === 404 ? 404 : 502, 'agy-control-failed', detail || `AGY control HTTP ${response.status}`);
+  }
+  return await response.json();
+}
+
+export function createAgentsService({
+  bridge = liveBridge,
+  read = readChildTranscript,
+  agyStateDir = defaultAgySpeedStateDir(),
+} = {}) {
   const threadOf = (input) => {
     if (typeof input.threadId !== 'string' || !input.threadId) throw fail(400, 'invalid', 'threadId is required');
     return input.threadId;
@@ -21,9 +42,21 @@ export function createAgentsService({ bridge = liveBridge, read = readChildTrans
     return input.taskId;
   };
   const control = async (input, action, message) => {
+    const threadId = threadOf(input);
+    const taskId = taskOf(input);
     const live = bridge();
-    if (!live) throw fail(503, 'unavailable', 'The Rubato provider is not running.');
-    const outcome = await live.controlAgent(threadOf(input), taskOf(input), action, message);
+    let outcome;
+    if (live?.controlsAgents(threadId)) {
+      outcome = await live.controlAgent(threadId, taskId, action, message);
+    } else {
+      const agyControl = readAgyControlEndpoint(agyStateDir, threadId);
+      if (agyControl) {
+        outcome = await postAgyControl(agyControl, '/agents/control', { taskId, action, ...(message === undefined ? {} : { message }) });
+      } else {
+        if (!live) throw fail(503, 'unavailable', 'The Rubato provider is not running.');
+        outcome = await live.controlAgent(threadId, taskId, action, message);
+      }
+    }
     if (REFUSED.has(outcome?.kind)) throw fail(409, outcome.kind, outcome.reason ?? 'The agent did not take it.');
     return { outcome: outcome?.kind ?? 'done' };
   };
@@ -34,9 +67,21 @@ export function createAgentsService({ bridge = liveBridge, read = readChildTrans
         const transcript = await read({ cwd: input.cwd, taskId, version: input.version });
         const threadId = typeof input.threadId === 'string' ? input.threadId : '';
         const live = threadId ? bridge() : undefined;
+        const nativeControls = Boolean(threadId && live?.controlsAgents(threadId));
+        const agyControl = !nativeControls && threadId ? readAgyControlEndpoint(agyStateDir, threadId) : null;
         // Asked after the file: a message that ends in between is already in the file, never in both.
-        const writing = input.live === true && live?.childWriting ? writingItems(await live.childWriting(threadId, taskId)) : [];
-        return { ...transcript, ...(writing.length ? { writing } : {}), controllable: Boolean(live?.controlsAgents(threadId)) };
+        let writing = [];
+        if (input.live === true) {
+          if (nativeControls && live?.childWriting) {
+            writing = writingItems(await live.childWriting(threadId, taskId));
+          } else if (agyControl) {
+            try {
+              const answer = await postAgyControl(agyControl, '/agents/writing', { taskId });
+              writing = writingItems(answer?.message && typeof answer.message === 'object' ? answer.message : null);
+            } catch { /* best-effort live message */ }
+          }
+        }
+        return { ...transcript, ...(writing.length ? { writing } : {}), controllable: nativeControls || Boolean(agyControl) };
       }
       if (action === 'stop') return control(input, 'stop');
       if (action === 'send') {

@@ -164,14 +164,14 @@ function fallbackSpawnFromItem(item: OrchestrationV2TurnItem): RubatoSpawn | nul
   if (normalized === null) return null;
   const nowIso = item.startedAt ? String(item.startedAt) : new Date().toISOString();
   const failed = item.status === "failed" || item.status === "interrupted" || item.status === "cancelled";
-  const status: RubatoSubagent["status"] = failed ? "failed" : "running";
+  const status = failed ? "failed" : "running";
 
   if (normalized === "team_create") {
     const { teamRunId, teamName, spec } = extractTeamIdentity(item);
     const rawMembers = Array.isArray(spec?.members) ? spec.members : [];
     const teamId = teamRunId ?? item.nativeItemRef?.nativeId ?? "team-pending";
-    const members: RubatoSubagent[] = rawMembers
-      .map((entry, index): RubatoSubagent | null => {
+    const sessionAgents = rawMembers
+      .map((entry, index) => {
         const rec = asRecord(entry);
         if (!rec) return null;
         const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : `member-${index + 1}`;
@@ -185,47 +185,71 @@ function fallbackSpawnFromItem(item: OrchestrationV2TurnItem): RubatoSpawn | nul
               : null;
         const modelLabel = formatSubagentModelLabel(model, effort);
         return {
-          id: `${teamId}:${name}`,
+          taskId: `${teamId}:${name}`,
           parentAgentId: teamId,
+          teamRunId: teamId,
           title: name,
           memberName: name,
           role,
           model,
           effort,
           modelLabel,
-          status,
+          status: status as "running" | "failed",
           startedAt: nowIso,
           updatedAt: nowIso,
         };
       })
-      .filter((entry): entry is RubatoSubagent => entry !== null);
-    const team: RubatoSubagent = {
-      id: teamId,
-      title: teamName ?? "Team",
-      taskType: "local_workflow",
-      status,
-      startedAt: nowIso,
-      updatedAt: nowIso,
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    const syntheticState: RubatoSessionState = {
+      speedIndex: null,
+      cache: null,
+      agents: sessionAgents,
+      teams: [
+        {
+          teamRunId: teamId,
+          runtimeTeamRunId: teamRunId,
+          name: teamName ?? "Team",
+          status: status as "running" | "failed",
+          members: sessionAgents.map((member) => member.taskId),
+          board: null,
+          startedAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ],
     };
-    return { kind: "team", team, members };
+    const rows = rubatoAgentsFromSessionState(syntheticState);
+    const teamRow = rows.find((row) => row.id === teamId);
+    if (!teamRow) return null;
+    return {
+      kind: "team",
+      team: teamRow,
+      members: rows.filter((row) => row.parentAgentId === teamId),
+    };
   }
 
   const { taskId, summary, model, effort } = extractAgentIdentity(item);
+  const agentId = taskId ?? item.nativeItemRef?.nativeId ?? "agent-pending";
   const modelLabel = formatSubagentModelLabel(model, effort);
-  return {
-    kind: "agent",
-    agent: {
-      id: taskId ?? item.nativeItemRef?.nativeId ?? "agent-pending",
-      title: summary ?? "Subagent task",
-      label: summary,
-      model,
-      effort,
-      modelLabel,
-      status,
-      startedAt: nowIso,
-      updatedAt: nowIso,
-    },
+  const syntheticState: RubatoSessionState = {
+    speedIndex: null,
+    cache: null,
+    agents: [
+      {
+        taskId: agentId,
+        title: summary ?? "Subagent task",
+        label: summary,
+        model,
+        effort,
+        modelLabel,
+        status: status as "running" | "failed",
+        startedAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ],
+    teams: [],
   };
+  const row = rubatoAgentsFromSessionState(syntheticState)[0];
+  return row ? { kind: "agent", agent: row } : null;
 }
 
 /** The agent or taskforce a spawn call started, once the roster knows it. */
@@ -238,18 +262,23 @@ export function rubatoSpawnFor(
   let agent = state.agents.find((entry) => entry.spawnToolCallId === callId);
 
   if (!team && !agent && item && item.type === "dynamic_tool") {
-    const normalized = normalizeSpawnToolName(item.toolName);
-    if (normalized === "team_create") {
-      const { teamRunId, teamName } = extractTeamIdentity(item);
-      team =
-        (teamRunId ? state.teams.find((entry) => entry.teamRunId === teamRunId) : undefined) ??
-        (teamName ? state.teams.find((entry) => entry.name === teamName) : undefined) ??
-        (state.teams.length === 1 ? state.teams[0] : undefined);
-    } else if (normalized === "Agent" || normalized === "task") {
-      const { taskId, summary } = extractAgentIdentity(item);
-      agent =
-        (taskId ? state.agents.find((entry) => entry.taskId === taskId) : undefined) ??
-        (summary ? state.agents.find((entry) => entry.label === summary || entry.title === summary) : undefined);
+    const failed = item.status === "failed" || item.status === "interrupted" || item.status === "cancelled";
+    if (!failed) {
+      const normalized = normalizeSpawnToolName(item.toolName);
+      if (normalized === "team_create") {
+        const { teamRunId, teamName } = extractTeamIdentity(item);
+        team = teamRunId
+          ? state.teams.find((entry) => entry.teamRunId === teamRunId || entry.runtimeTeamRunId === teamRunId)
+          : undefined;
+        // Only match by unique team name when the call has not returned a run id yet.
+        if (!team && !teamRunId && teamName) {
+          const byName = state.teams.filter((entry) => entry.name === teamName);
+          if (byName.length === 1) team = byName[0];
+        }
+      } else if (normalized === "Agent" || normalized === "task") {
+        const { taskId } = extractAgentIdentity(item);
+        agent = taskId ? state.agents.find((entry) => entry.taskId === taskId) : undefined;
+      }
     }
   }
 
@@ -303,7 +332,7 @@ export function RubatoTimelineSpawnCard({
   if (!spawn) return null;
   return (
     <div className="my-1.5 rounded-lg border border-border/70 bg-card/80 px-1 py-1">
-      <RubatoSpawnRow spawn={spawn} threadRef={threadRef} />
+      <RubatoSpawnRow spawn={spawn} threadRef={threadRef ?? null} />
     </div>
   );
 }

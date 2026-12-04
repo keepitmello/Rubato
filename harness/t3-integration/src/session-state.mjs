@@ -10,13 +10,81 @@
 // the same engine records and its task events are folded into rows.
 import { EventProjection, cacheFrom } from './events.mjs';
 import { defaultAgySpeedStateDir, readAgyThreadSpeed } from './agy-speed.mjs';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export function agySessionStateFile(stateDir, threadId) {
   if (!stateDir || typeof threadId !== 'string' || !threadId.trim()) return undefined;
   const safe = threadId.replace(/[^a-zA-Z0-9._-]/g, '_');
   return path.join(stateDir, `agy-state-${safe}.json`);
+}
+
+export function agyControlEndpointFile(stateDir, threadId) {
+  if (!stateDir || typeof threadId !== 'string' || !threadId.trim()) return undefined;
+  const safe = threadId.replace(/[^a-zA-Z0-9._-]/g, '_');
+  return path.join(stateDir, `agy-control-${safe}.json`);
+}
+
+function pidIsAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+export function writeAgyControlEndpoint(stateDir, threadId, endpoint) {
+  const file = agyControlEndpointFile(stateDir, threadId);
+  if (!file || !endpoint?.url || !endpoint?.token) return false;
+  try {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(
+      tmp,
+      JSON.stringify({
+        url: endpoint.url,
+        token: endpoint.token,
+        pid: Number.isInteger(endpoint.pid) ? endpoint.pid : process.pid,
+      }),
+      { mode: 0o600 },
+    );
+    renameSync(tmp, file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readAgyControlEndpoint(stateDir, threadId) {
+  const file = agyControlEndpointFile(stateDir, threadId);
+  if (!file) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    const url = typeof parsed?.url === 'string' ? parsed.url.trim() : '';
+    const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
+    const pid = Number.isInteger(parsed?.pid) ? parsed.pid : 0;
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(url) || !token || !pidIsAlive(pid)) return null;
+    return { url, token, pid };
+  } catch {
+    return null;
+  }
+}
+
+export function removeAgyControlEndpoint(stateDir, threadId, expectedPid = process.pid) {
+  const file = agyControlEndpointFile(stateDir, threadId);
+  if (!file) return false;
+  try {
+    if (expectedPid !== undefined) {
+      const parsed = JSON.parse(readFileSync(file, 'utf8'));
+      if (Number.isInteger(parsed?.pid) && parsed.pid !== expectedPid) return false;
+    }
+    rmSync(file, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function writeAgySessionState(stateDir, threadId, fold, nowMs = Date.now()) {
@@ -121,7 +189,7 @@ export class SessionStateFold {
     const taskId = nonempty(payload.taskId);
     if (!taskId) return;
     const row = this.agents.get(taskId) ?? { taskId, startedAt: event.createdAt };
-    for (const key of ['label', 'title', 'modelLabel', 'model', 'effort', 'role', 'memberName', 'parentAgentId', 'workflowName'])
+    for (const key of ['label', 'title', 'modelLabel', 'model', 'effort', 'role', 'memberName', 'parentAgentId', 'workflowName', 'runtimeTeamRunId'])
       if (payload[key] !== undefined) row[key] = payload[key];
     if (payload.taskType) row.taskType = payload.taskType;
     if (payload.toolUseId) row.spawnToolCallId = payload.toolUseId;
@@ -176,6 +244,7 @@ export class SessionStateFold {
       agents: rows.filter((row) => row.taskType !== 'local_workflow').map(agentOf),
       teams: teams.map((team) => ({
         teamRunId: team.taskId, name: team.workflowName ?? team.label ?? 'Team', status: team.status,
+        ...(team.runtimeTeamRunId ? { runtimeTeamRunId: team.runtimeTeamRunId } : {}),
         ...(team.spawnToolCallId ? { spawnToolCallId: team.spawnToolCallId } : {}),
         members: rows.filter((row) => row.parentAgentId === team.taskId).map((row) => row.taskId),
         board: team.board ?? { tasks: [] }, startedAt: team.startedAt, updatedAt: team.updatedAt,
@@ -197,8 +266,20 @@ export function createSessionStateService({ bridge, agySpeedDir = defaultAgySpee
   return {
     read(threadId) {
       const live = bridge();
-      const state = live ? live.sessionState(threadId) : null;
-      const base = state ?? readAgySessionState(agySpeedDir, threadId);
+      const nativeOwns = live
+        ? (typeof live.hasThreadState === 'function' ? live.hasThreadState(threadId) : true)
+        : false;
+      const nativeState = nativeOwns ? live.sessionState(threadId) : null;
+      const hasNativeContent = Boolean(
+        nativeState && (
+          nativeState.speedIndex !== null
+          || nativeState.cache !== null
+          || (nativeState.agents?.length ?? 0) > 0
+          || (nativeState.teams?.length ?? 0) > 0
+        ),
+      );
+      const agyState = hasNativeContent ? null : readAgySessionState(agySpeedDir, threadId);
+      const base = hasNativeContent ? nativeState : (agyState ?? nativeState);
       if (base && base.speedIndex !== null) return base;
       const agySpeed = readAgyThreadSpeed(agySpeedDir, threadId);
       if (agySpeed === null) return base;

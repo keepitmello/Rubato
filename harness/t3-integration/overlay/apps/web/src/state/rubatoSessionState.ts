@@ -46,6 +46,8 @@ export interface RubatoSessionAgent {
 
 export interface RubatoSessionTeam {
   readonly teamRunId: string;
+  /** Durable team runtime UUID returned by team_create (matches AGY tool output). */
+  readonly runtimeTeamRunId?: string | null;
   /** The team_create call that started it. */
   readonly spawnToolCallId?: string | null;
   readonly status?: RubatoSessionAgent["status"];
