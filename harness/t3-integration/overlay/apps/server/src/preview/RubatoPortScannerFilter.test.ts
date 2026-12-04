@@ -42,6 +42,16 @@ describe("RubatoPortScannerFilter", () => {
         "/opt/homebrew/bin/node /Applications/Rubato.app/dist/index.mjs acp-mcp-bridge T3CODE_THREAD_ID=t1",
       ),
     ).toBe(true);
+    expect(
+      isInternalAgentProcess(
+        "/Applications/Rubato.app/Contents/MacOS/Rubato /Applications/Rubato.app/Contents/Resources/rubato/engine/pi/rubato-features/child-runtime/child-rpc-entry.mjs --no-extensions T3CODE_THREAD_ID=t1",
+      ),
+    ).toBe(true);
+    expect(
+      isInternalAgentProcess(
+        "/Applications/Rubato.app/Contents/MacOS/Rubato /Applications/Rubato.app/Contents/Resources/rubato/harness/pi-server/src/rpc-worker.mjs T3CODE_THREAD_ID=t1",
+      ),
+    ).toBe(true);
   });
 
   it("keeps user-started dev servers visible even when they inherit AGY env vars", () => {

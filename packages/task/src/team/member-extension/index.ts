@@ -47,6 +47,7 @@ const MEMBER_POLL_INTERVAL_MS = 1_000
 const ACK_POLL_INTERVAL_MS = 100
 const MEMBER_NAME_PATTERN = /^[a-z0-9-]+$/
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+export const MEMBER_TOOLS_ONLY_ENV = "RUBATO_MEMBER_TOOLS_ONLY"
 
 export type ParsedMemberExtensionEnv = {
   readonly teamRunId: string
@@ -91,7 +92,10 @@ export function parseMemberExtensionEnv(env: NodeJS.ProcessEnv): ParsedMemberExt
   const identity = memberIdentityValue(env) ?? requiredEnv(env, MEMBER_IDENTITY_ENV)
   const taskIdRaw = firstPresentEnv(env, [MEMBER_TASK_ID_ENV, LEGACY_MEMBER_TASK_ID_ENV])
   const teamConfigRaw = firstPresentEnv(env, [MEMBER_TEAM_CONFIG_ENV, LEGACY_MEMBER_TEAM_CONFIG_ENV])
-  const sessionDir = firstPresentEnv(env, ["PI_CODING_AGENT_SESSION_DIR", "SENPI_CODING_AGENT_SESSION_DIR"])
+  const toolsOnly = env[MEMBER_TOOLS_ONLY_ENV] === "1"
+  const sessionDir = toolsOnly
+    ? (optionalFirstPresentEnv(env, ["PI_CODING_AGENT_SESSION_DIR", "SENPI_CODING_AGENT_SESSION_DIR"]) ?? "")
+    : firstPresentEnv(env, ["PI_CODING_AGENT_SESSION_DIR", "SENPI_CODING_AGENT_SESSION_DIR"])
   const identityParts = identity.split("::")
   const teamRunId = identityParts[0]
   const memberName = identityParts[1]
@@ -143,14 +147,13 @@ export function parseMemberExtensionEnv(env: NodeJS.ProcessEnv): ParsedMemberExt
 
 export default async function registerMemberExtension(pi: ExtensionAPI): Promise<void> {
   if (activeRuntimes.has(pi)) return
+  const toolsOnly = process.env[MEMBER_TOOLS_ONLY_ENV] === "1"
   const parsed = parseMemberExtensionEnv(process.env)
   const store = createTaskRecordStore({ project_dir: parsed.stateDir, task: { state_dir: parsed.stateDir } })
   const afterInject = createQaAfterInjectHold(process.env)
   const appendEvent = (event: Parameters<typeof store.appendEvent>[1]): void => {
     store.appendEvent(parsed.taskId, event)
   }
-  const runtime: ActiveRuntime = { poller: undefined as never, started: false }
-  let busy = false
   const isCurrentMember = async (): Promise<boolean> => {
     const { runtimeDir } = resolveTeamRuntimeDirs(
       { project_dir: parsed.stateDir, task: { state_dir: parsed.stateDir } },
@@ -158,6 +161,24 @@ export default async function registerMemberExtension(pi: ExtensionAPI): Promise
     )
     return (await readMemberTaskMap(runtimeDir))[parsed.memberName] === parsed.taskId
   }
+
+  pi.registerTool(createMemberTaskSendTool({
+    teamRunId: parsed.teamRunId,
+    memberName: parsed.memberName,
+    taskId: parsed.taskId,
+    config: parsed.config,
+    members: parsed.members,
+    currentMembers: async () => liveMemberNames(await loadRuntimeState(parsed.teamRunId, parsed.config)),
+    isCurrentMember,
+    appendEvent: (taskId, event) => store.appendEvent(taskId, event),
+  }))
+  for (const tool of buildMemberTeamBoardTools({ service: createMemberBoardService(parsed) })) {
+    pi.registerTool(tool)
+  }
+  if (toolsOnly) return
+
+  const runtime: ActiveRuntime = { poller: undefined as never, started: false }
+  let busy = false
   runtime.poller = createMemberSelfPoller({
     teamRunId: parsed.teamRunId,
     memberName: parsed.memberName,
@@ -183,20 +204,6 @@ export default async function registerMemberExtension(pi: ExtensionAPI): Promise
     ...(afterInject !== undefined ? { afterInject } : {}),
   })
   activeRuntimes.set(pi, runtime)
-
-  pi.registerTool(createMemberTaskSendTool({
-    teamRunId: parsed.teamRunId,
-    memberName: parsed.memberName,
-    taskId: parsed.taskId,
-    config: parsed.config,
-    members: parsed.members,
-    currentMembers: async () => liveMemberNames(await loadRuntimeState(parsed.teamRunId, parsed.config)),
-    isCurrentMember,
-    appendEvent: (taskId, event) => store.appendEvent(taskId, event),
-  }))
-  for (const tool of buildMemberTeamBoardTools({ service: createMemberBoardService(parsed) })) {
-    pi.registerTool(tool)
-  }
   pi.on("session_start", () => startRuntime(runtime))
   pi.on("agent_start", () => { busy = true })
   pi.on("agent_settled", () => {
@@ -310,11 +317,17 @@ export function createMemberBoardService(parsed: ParsedMemberExtensionEnv): Team
   }
 }
 
-function firstPresentEnv(env: NodeJS.ProcessEnv, names: readonly string[]): string {
+function optionalFirstPresentEnv(env: NodeJS.ProcessEnv, names: readonly string[]): string | undefined {
   for (const name of names) {
     const value = env[name]
     if (value !== undefined && value.length > 0) return value
   }
+  return undefined
+}
+
+function firstPresentEnv(env: NodeJS.ProcessEnv, names: readonly string[]): string {
+  const value = optionalFirstPresentEnv(env, names)
+  if (value !== undefined) return value
   throw new MemberExtensionConfigError(`Missing ${names[0]}`, "missing_env")
 }
 

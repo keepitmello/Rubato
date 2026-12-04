@@ -14,7 +14,16 @@ import {
 import { toolOutputText, workCardModelLabel } from "./rubatoWorkCardModel";
 
 const WORKER_TOOL_NAMES = new Set(["computer_use", "browser_agent"]);
+const RUBATO_MCP_WORKER_RE = /^(?:Run(?:ning)?\s+)?(?:mcp_rubato-tools_|rubato-tools\.)(?<tool>[A-Za-z0-9_.-]+)\??$/i;
 const POLL_MS = 1_400;
+
+function normalizeWorkerToolName(toolName: string | null | undefined): string | null {
+  if (typeof toolName !== "string") return null;
+  const trimmed = toolName.trim();
+  if (!trimmed) return null;
+  const stripped = RUBATO_MCP_WORKER_RE.exec(trimmed)?.groups?.tool ?? trimmed;
+  return WORKER_TOOL_NAMES.has(stripped) ? stripped : null;
+}
 
 interface WorkerProgressResponse {
   readonly ok: boolean;
@@ -28,7 +37,7 @@ interface WorkerProgressResponse {
 export function isRubatoWorkerItem(
   item: Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null },
 ): boolean {
-  return item.type === "dynamic_tool" && typeof item.toolName === "string" && WORKER_TOOL_NAMES.has(item.toolName);
+  return item.type === "dynamic_tool" && normalizeWorkerToolName(item.toolName) !== null;
 }
 
 function parseProgressPath(outputText: string): string | null {
@@ -77,7 +86,7 @@ export function RubatoTimelineWorkerCard({
   );
   const fetched = detail.data?.item;
   const item = fetched?.type === projectedItem.item.type ? fetched : projectedItem.item;
-  const isBrowser = item.toolName === "browser_agent";
+  const isBrowser = normalizeWorkerToolName(item.toolName) === "browser_agent";
   const outputText = toolOutputText(item.output);
   const progressPath = parseProgressPath(outputText);
   const snippet = extractTaskSnippet(item.input);

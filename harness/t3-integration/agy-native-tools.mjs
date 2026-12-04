@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -12,11 +12,34 @@ import { clearCompanionEnv } from '../companion/registry.mjs';
 import { stockPiSupportEnv } from '../rubato-pi/src/launch.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RESEARCH_COMPLETION } from '../pi-runtime/features/media-tools/src/research/jobs.mjs';
+import { defaultAgySpeedStateDir } from './src/agy-speed.mjs';
+import {
+  SessionStateFold,
+  readAgySessionStateRecord,
+  writeAgySessionState,
+} from './src/session-state.mjs';
 import {
   createSessionMcpTools,
   listDirectSessionMcpTools,
   listSessionMcpTools,
 } from '../pi-runtime/features/provider-execution/session-mcp.mjs';
+
+const EXTENSION_RPC_CHANNEL = 'rubato.extension-rpc.event';
+const AGY_SESSION_STATE_TOOLS = new Set(['Agent', 'task', 'team_create', 'AgentCancel']);
+const TEAM_MEMBER_DIRECT_TOOLS = Object.freeze([
+  'team_send',
+  'team_task_create',
+  'team_task_list',
+  'team_task_get',
+  'team_task_update',
+]);
+
+export function isAgyTeamMemberEnv(env = process.env) {
+  return Boolean(
+    (typeof env?.RUBATO_TASK_MEMBER === 'string' && env.RUBATO_TASK_MEMBER.trim())
+    || (typeof env?.SENPI_TASK_MEMBER === 'string' && env.SENPI_TASK_MEMBER.trim()),
+  );
+}
 
 // This bridge session lives in memory, with no transcript, so tools that read or write a
 // session's saved notes and history window can only refuse or return nothing. agy keeps
@@ -29,6 +52,16 @@ export const agyLeadAlwaysLoadTools = session =>
   listDirectSessionMcpTools(session)
     .filter(tool => !isSessionRecordTool(tool.name))
     .map(tool => tool.name);
+
+/** Direct tool surface for AGY team members: workspace tools plus shared board and team_send. */
+export const agyMemberAlwaysLoadTools = session => {
+  const names = new Set(agyLeadAlwaysLoadTools(session));
+  const available = new Set(listSessionMcpTools(session).map(tool => tool.name));
+  for (const name of TEAM_MEMBER_DIRECT_TOOLS) {
+    if (available.has(name)) names.add(name);
+  }
+  return [...names];
+};
 
 const MAX_BACKGROUND_NOTICE_CHARS = 12_000;
 
@@ -266,65 +299,96 @@ export function withBackgroundWait(tools, mailbox, { taskStateDir } = {}) {
   };
 }
 
+export function stableBackgroundNoticeId(message) {
+  if (message?.customType === RESEARCH_COMPLETION) {
+    return `agy-research:${message.details?.id ?? randomUUID()}`;
+  }
+  const messageId = typeof message?.details?.messageId === 'string' && message.details.messageId.trim()
+    ? message.details.messageId.trim()
+    : null;
+  if (messageId) return `agy-team:${messageId}`;
+  if (message?.customType === 'rubato.task.completion' && Array.isArray(message.details) && message.details.length > 0) {
+    const ids = message.details
+      .map(item => (typeof item?.agentId === 'string' ? item.agentId.trim() : ''))
+      .filter(Boolean)
+      .sort();
+    if (ids.length > 0) return `agy-task:${ids.join(',')}:${randomUUID().slice(0, 8)}`;
+  }
+  return `agy-bg:${randomUUID()}`;
+}
+
 /**
  * Route background tool wake messages from the model-less in-memory bridge session into the
  * active AGY app thread instead of trying to run an in-memory model turn.
  * With no AGY thread to route to, `onUnrouted` receives the message instead.
  */
-export function installAgyBackgroundNotifier({ session, getOrigin, notify, onUnrouted, signal, onError = () => {} }) {
+export function installAgyBackgroundNotifier({
+  session,
+  getOrigin,
+  notify,
+  onUnrouted,
+  signal,
+  onError = () => {},
+  retryMs = 2_000,
+  maxRetries = 60,
+}) {
   const originalSendCustomMessage = typeof session.sendCustomMessage === 'function'
     ? session.sendCustomMessage.bind(session)
     : null;
   session.sendCustomMessage = async (message, options) => {
-    if (options?.triggerTurn === true && message?.customType === RESEARCH_COMPLETION) {
-      // final.json already holds the result. A failed delivery must not become an
-      // "announced" transcript entry: reopening the bridge will recover it.
-      const id = `agy-research:${message.details?.id ?? randomUUID()}`;
+    if (options?.triggerTurn === true) {
+      const isResearch = message?.customType === RESEARCH_COMPLETION;
+      const hasTeamMessageId = typeof message?.details?.messageId === 'string' && message.details.messageId.trim().length > 0;
+      // Persist the transcript marker ONLY after durable delivery succeeds so lead-poller
+      // and research recovery never ack an undelivered wake.
+      const id = stableBackgroundNoticeId(message);
       let origin;
+      let attempts = 0;
       while (!signal?.aborted) {
         try {
           origin ??= await getOrigin();
           if (origin) {
             const notice = formatAgyBackgroundNotice(message, origin, { id });
-            if (!notice) throw new Error('Invalid research completion notice');
+            if (!notice) {
+              if (isResearch) throw new Error('Invalid research completion notice');
+              return;
+            }
             await notify(notice); // The engine acknowledges its durable notification queue.
           } else if (onUnrouted) {
             await onUnrouted(message);
-          } else {
+          } else if (isResearch) {
             throw new Error('No destination for the research completion');
+          } else {
+            // Without an active origin, leave team messages unrecorded so lead-poller retries
+            // once an origin returns; other notices record best-effort and return immediately.
+            if (!hasTeamMessageId) {
+              try {
+                session.sessionManager?.appendCustomMessageEntry?.(
+                  message?.customType ?? 'rubato.background',
+                  message?.content ?? [],
+                  message?.display ?? false,
+                  message?.details,
+                );
+              } catch { /* in-memory session record is best-effort */ }
+            }
+            return;
           }
-          session.sessionManager?.appendCustomMessageEntry?.(
-            message.customType, message.content ?? [], message.display ?? false, message.details,
-          );
+          try {
+            session.sessionManager?.appendCustomMessageEntry?.(
+              message?.customType ?? 'rubato.background',
+              message?.content ?? [],
+              message?.display ?? false,
+              message?.details,
+            );
+          } catch { /* in-memory session record is best-effort */ }
           return;
         } catch (error) {
           onError(error);
-          try { await sleep(5_000, undefined, { signal }); }
-          catch { return; } // Shutdown leaves the disk result unannounced for recovery.
+          attempts += 1;
+          if (!isResearch && attempts >= maxRetries) return;
+          try { await sleep(isResearch ? Math.max(retryMs, 5_000) : retryMs, undefined, { signal }); }
+          catch { return; } // Shutdown leaves disk wakes unannounced for recovery.
         }
-      }
-      return;
-    }
-    if (options?.triggerTurn === true) {
-      try {
-        session.sessionManager?.appendCustomMessageEntry?.(
-          message?.customType ?? 'rubato.background',
-          message?.content ?? [],
-          message?.display ?? false,
-          message?.details,
-        );
-      } catch { /* in-memory session record is best-effort */ }
-      try {
-        const origin = await getOrigin();
-        if (!origin) {
-          onUnrouted?.(message);
-          return;
-        }
-        const notice = formatAgyBackgroundNotice(message, origin);
-        if (!notice) return;
-        await notify(notice);
-      } catch (error) {
-        onError(error);
       }
       return;
     }
@@ -447,20 +511,58 @@ export async function readAgyOrigin(env) {
   return { threadId: origin.threadId, runId: origin.runId };
 }
 
+function persistedOriginFile(agentDir, threadId) {
+  if (!agentDir || typeof threadId !== 'string' || !threadId.trim()) return null;
+  const safeId = threadId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || 'default';
+  return path.join(agentDir, 'agy-bridge-sessions', `${safeId}.origin.json`);
+}
+
+export function savePersistedAgyOrigin(agentDir, origin) {
+  if (!validExternalOrigin(origin)) return false;
+  const file = persistedOriginFile(agentDir, origin.threadId);
+  if (!file) return false;
+  try {
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ threadId: origin.threadId, runId: origin.runId }), { mode: 0o600 });
+    renameSync(tmp, file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readPersistedAgyOrigin(agentDir, threadId) {
+  const file = persistedOriginFile(agentDir, threadId);
+  if (!file) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    return validExternalOrigin(parsed) ? { threadId: parsed.threadId, runId: parsed.runId } : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The environment the AGY tools hand to Agent and team children. The T3 server starts this
  * process without the agent dir, so it is carried explicitly: Rubato's provider extension reads
  * RUBATO_PI_CODING_AGENT_DIR, and stock Pi reads auth.json and models.json from PI_CODING_AGENT_DIR.
  */
 export function normalizeAgyToolEnv(env, home, agentDir) {
+  const member = isAgyTeamMemberEnv(env);
+  const explicitRole = typeof env?.RUBATO_PI_ROLE === 'string' && env.RUBATO_PI_ROLE.trim()
+    ? env.RUBATO_PI_ROLE.trim()
+    : null;
+  const role = explicitRole ?? (member ? 'owner' : 'lead');
   const base = {
     ...clearCompanionEnv(env),
     ...stockPiSupportEnv(),
     RUBATO_PI_CODING_AGENT_DIR: agentDir,
     PI_CODING_AGENT_DIR: agentDir,
-    RUBATO_PI_ROLE: 'lead',
+    RUBATO_PI_ROLE: role,
     RUBATO_EXTERNAL_WAKE: '1',
     PI_OFFLINE: '1',
+    ...(member ? { RUBATO_MEMBER_TOOLS_ONLY: '1' } : {}),
   };
   if (process.platform !== 'win32') {
     if (!base.TMPDIR || !existsSync(base.TMPDIR)) base.TMPDIR = '/tmp';
@@ -506,6 +608,8 @@ export function createAgyToolUi(base, elicit, sessionSignal) {
 
 export async function openAgyNativeTools({ cwd = process.cwd(), env = process.env, elicit } = {}) {
   process.env.RUBATO_EXTERNAL_WAKE = '1';
+  const isMember = isAgyTeamMemberEnv(env);
+  if (isMember) process.env.RUBATO_MEMBER_TOOLS_ONLY = '1';
   const home = env.HOME || homedir();
   const agentDir = await realpath(env.RUBATO_PI_CODING_AGENT_DIR || path.join(home, '.rubato-pi', 'agent'));
   const descriptorPath = path.join(agentDir, 'server', 'connection.json');
@@ -526,18 +630,53 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   const modelRuntime = await sdk.ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'),
     modelsPath: path.join(agentDir, 'models.json') });
   let knownThreadId = envThreadId;
-  let lastOrigin = null;
+  let lastOrigin = envThreadId ? readPersistedAgyOrigin(agentDir, envThreadId) : null;
   let lastOriginFetchedAt = 0;
   let pendingOrigin = Promise.resolve(null);
   let inFlightOrigin = null;
   let activeRunId = null;
   let boundaryChain = Promise.resolve();
   let sessionRef = null;
+  const agyStateDir = defaultAgySpeedStateDir(env);
+  let sessionStateFold = null;
+  let stateFlushTimer = null;
+  const flushSessionState = () => {
+    if (stateFlushTimer !== null) {
+      clearTimeout(stateFlushTimer);
+      stateFlushTimer = null;
+    }
+    if (sessionStateFold && knownThreadId) {
+      writeAgySessionState(agyStateDir, knownThreadId, sessionStateFold);
+    }
+  };
+  const scheduleSessionStateFlush = () => {
+    if (!sessionStateFold || !knownThreadId) return;
+    if (stateFlushTimer !== null) return;
+    stateFlushTimer = setTimeout(flushSessionState, 50);
+    stateFlushTimer.unref?.();
+  };
+  const ensureSessionStateFold = () => {
+    if (isMember || !knownThreadId) return null;
+    if (sessionStateFold && sessionStateFold.threadId === knownThreadId) return sessionStateFold;
+    const persisted = readAgySessionStateRecord(agyStateDir, knownThreadId);
+    sessionStateFold = persisted?.saved
+      ? SessionStateFold.restore(persisted.saved, { threadId: knownThreadId, changed: scheduleSessionStateFlush })
+      : new SessionStateFold({ threadId: knownThreadId, sessionId: knownThreadId, changed: scheduleSessionStateFlush });
+    return sessionStateFold;
+  };
+  const feedSessionState = event => {
+    const fold = ensureSessionStateFold();
+    if (!fold) return;
+    fold.feed(event);
+    scheduleSessionStateFlush();
+  };
   const link = createReconnectableLinkClient({ descriptorPath, initialDescriptor: descriptor });
   const noteOrigin = origin => {
     if (!origin) return;
     lastOrigin = origin;
     knownThreadId = origin.threadId;
+    savePersistedAgyOrigin(agentDir, origin);
+    ensureSessionStateFold();
     if (origin.runId && origin.runId !== activeRunId) {
       const prev = activeRunId;
       activeRunId = origin.runId;
@@ -563,9 +702,11 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   const getBackgroundOrigin = async () => {
     await pendingOrigin;
     if (lastOrigin) return lastOrigin;
-    return await captureOrigin();
+    const liveOrigin = await captureOrigin();
+    if (liveOrigin) return liveOrigin;
+    return knownThreadId ? readPersistedAgyOrigin(agentDir, knownThreadId) : null;
   };
-  const sessionLink = descriptor.externalLeadTools === true
+  const sessionLink = !isMember && descriptor.externalLeadTools === true
     ? Object.fromEntries(ORDINARY_SESSION_LINK_METHODS.map(name => [name, async (args = {}) => {
       const { signal, ...wireArgs } = args;
       signal?.throwIfAborted();
@@ -579,6 +720,13 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   const { extensionFactories } = createRubatoExtensionFactories({
     cwd: workspace, agentDir, settingsManager, modelRuntime, env: toolEnv, sessionLink, externalBridge: true,
   });
+  if (isMember) {
+    const memberModule = await load('rubato-features/rubato-components/extensions/rubato-member.js');
+    const registerMember = memberModule?.default;
+    if (typeof registerMember === 'function') {
+      extensionFactories.push({ name: 'rubato-member', factory: registerMember });
+    }
+  }
   const resourceLoader = new sdk.DefaultResourceLoader({
     cwd: workspace, agentDir, settingsManager, noExtensions: true, noSkills: true,
     noPromptTemplates: true, noContextFiles: true, noThemes: true, extensionFactories,
@@ -593,9 +741,18 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     sessionManager,
   });
   sessionRef = session;
+  const unsubscribeExtensionRpc = !isMember && typeof session.resourceLoader?.eventBus?.on === 'function'
+    ? session.resourceLoader.eventBus.on(EXTENSION_RPC_CHANNEL, ({ name, data } = {}) => {
+      if (name === 'rubato.task.updated' || name === 'rubato.team.board.updated') {
+        feedSessionState({ type: 'extension_event', name, data });
+      }
+    })
+    : null;
   const active = new AbortController();
   async function close() {
     active.abort();
+    unsubscribeExtensionRpc?.();
+    flushSessionState();
     try { await emitSessionShutdownEvent(session.extensionRunner, { type: 'session_shutdown', reason: 'quit' }); }
     finally { session.dispose(); await link.close(); }
   }
@@ -604,7 +761,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     if (errors.length) throw new Error(`Rubato tools did not load: ${errors.map(error => error.error ?? error.message).join('; ')}`);
     // Without AGY's approval channel there is no app thread to push wakes into (Gemini.app and
     // other plain MCP clients), so completions wait in a mailbox that `background_wait` drains.
-    const mailbox = env.RUBATO_AGY_APPROVAL_URL ? null : createBackgroundMailbox();
+    const mailbox = (isMember || env.RUBATO_AGY_APPROVAL_URL) ? null : createBackgroundMailbox();
     installAgyBackgroundNotifier({
       session,
       signal: active.signal,
@@ -625,11 +782,39 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     const tools = createSessionMcpTools({
       signal: active.signal,
       listTools: () => listSessionMcpTools(session).filter(tool => !isSessionRecordTool(tool.name)),
-      executeTool: (name, args, options) => {
+      executeTool: async (name, args, options) => {
         captureOrigin();
-        return session.executeTool(name, args, options);
+        if (isMember || !AGY_SESSION_STATE_TOOLS.has(name)) {
+          return await session.executeTool(name, args, options);
+        }
+        const toolCallId = `agy-call-${randomUUID()}`;
+        feedSessionState({ type: 'tool_execution_start', toolCallId, toolName: name, args });
+        try {
+          const result = await session.executeTool(name, args, options);
+          feedSessionState({
+            type: 'tool_execution_end',
+            toolCallId,
+            toolName: name,
+            args,
+            result,
+            isError: Boolean(result?.isError),
+          });
+          flushSessionState();
+          return result;
+        } catch (error) {
+          feedSessionState({
+            type: 'tool_execution_end',
+            toolCallId,
+            toolName: name,
+            args,
+            result: { content: [{ type: 'text', text: error?.message ?? String(error) }] },
+            isError: true,
+          });
+          flushSessionState();
+          throw error;
+        }
       },
-      alwaysLoad: agyLeadAlwaysLoadTools(session),
+      alwaysLoad: isMember ? agyMemberAlwaysLoadTools(session) : agyLeadAlwaysLoadTools(session),
     });
     return {
       ...(mailbox ? withBackgroundWait(tools, mailbox, { taskStateDir: resolveTaskStateDir(workspace) }) : tools),

@@ -5,7 +5,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { SessionStateFold, handleSessionStateRequest } from '../src/session-state.mjs';
+import {
+  SessionStateFold,
+  createSessionStateService,
+  handleSessionStateRequest,
+  readAgySessionStateRecord,
+  writeAgySessionState,
+} from '../src/session-state.mjs';
 import { RubatoPiBridge } from '../src/bridge.mjs';
 
 const members = [
@@ -211,6 +217,40 @@ test("a graceful GUI close waits for an already-started debounced session-state 
     release.resolve();
     await closing;
     await Promise.all(writes);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('createSessionStateService serves persisted AGY team/agent/board state when bridge has no native thread', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'agy-session-state-'));
+  try {
+    const fold = new SessionStateFold({ threadId: 'agy-thread-1', sessionId: 'agy-thread-1' });
+    fold.feed({ type: 'tool_execution_start', toolName: 'team_create', toolCallId: 'agy-call-1', args: { team_name: 'win-e2e' } });
+    fold.feed({
+      type: 'tool_execution_end',
+      toolName: 'team_create',
+      toolCallId: 'agy-call-1',
+      isError: false,
+      result: { details: { team_run_id: 'team-agy-1', status: 'active', members } },
+    });
+    fold.feed({
+      type: 'extension_event',
+      name: 'rubato.team.board.updated',
+      data: {
+        teams: [{ team_run_id: 'team-agy-1', tasks: [{ id: '1', subject: 'Audit Windows', description: 'Check msearch', status: 'in_progress', owner: 'owner' }] }],
+      },
+    });
+    assert.equal(writeAgySessionState(dir, 'agy-thread-1', fold), true);
+    const service = createSessionStateService({ bridge: () => null, agySpeedDir: dir });
+    const state = service.read('agy-thread-1');
+    assert.equal(state.teams.length, 1);
+    assert.equal(state.teams[0].name, 'win-e2e');
+    assert.equal(state.teams[0].board.tasks[0].subject, 'Audit Windows');
+    assert.equal(state.agents.length, 2);
+    const record = readAgySessionStateRecord(dir, 'agy-thread-1');
+    const restored = SessionStateFold.restore(record.saved, { threadId: 'agy-thread-1' });
+    assert.equal(restored.snapshot().teams[0].name, 'win-e2e');
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

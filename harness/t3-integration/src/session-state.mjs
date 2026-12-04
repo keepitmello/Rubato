@@ -10,6 +10,58 @@
 // the same engine records and its task events are folded into rows.
 import { EventProjection, cacheFrom } from './events.mjs';
 import { defaultAgySpeedStateDir, readAgyThreadSpeed } from './agy-speed.mjs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+export function agySessionStateFile(stateDir, threadId) {
+  if (!stateDir || typeof threadId !== 'string' || !threadId.trim()) return undefined;
+  const safe = threadId.replace(/[^a-zA-Z0-9._-]/g, '_');
+  return path.join(stateDir, `agy-state-${safe}.json`);
+}
+
+export function writeAgySessionState(stateDir, threadId, fold, nowMs = Date.now()) {
+  const file = agySessionStateFile(stateDir, threadId);
+  if (!file || !fold) return false;
+  try {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.${nowMs}.tmp`;
+    const payload = {
+      version: 1,
+      updatedAt: nowMs,
+      snapshot: fold.snapshot(),
+      saved: fold.saved(),
+    };
+    writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
+    renameSync(tmp, file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readAgySessionStateRecord(stateDir, threadId) {
+  const file = agySessionStateFile(stateDir, threadId);
+  if (!file) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function readAgySessionState(stateDir, threadId) {
+  const parsed = readAgySessionStateRecord(stateDir, threadId);
+  const snapshot = parsed?.snapshot;
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  return {
+    speedIndex: Number.isInteger(snapshot.speedIndex) ? snapshot.speedIndex : null,
+    agents: Array.isArray(snapshot.agents) ? snapshot.agents : [],
+    teams: Array.isArray(snapshot.teams) ? snapshot.teams : [],
+    cache: snapshot.cache ?? null,
+  };
+}
 
 // T3's `waiting` is work that needs the person, so the panel draws it as working; a member
 // resting until its mail is `idle`.
@@ -146,11 +198,12 @@ export function createSessionStateService({ bridge, agySpeedDir = defaultAgySpee
     read(threadId) {
       const live = bridge();
       const state = live ? live.sessionState(threadId) : null;
-      if (state && state.speedIndex !== null) return state;
+      const base = state ?? readAgySessionState(agySpeedDir, threadId);
+      if (base && base.speedIndex !== null) return base;
       const agySpeed = readAgyThreadSpeed(agySpeedDir, threadId);
-      if (agySpeed === null) return state;
-      return state
-        ? { ...state, speedIndex: agySpeed }
+      if (agySpeed === null) return base;
+      return base
+        ? { ...base, speedIndex: agySpeed }
         : { speedIndex: agySpeed, agents: [], teams: [], cache: null };
     },
   };
