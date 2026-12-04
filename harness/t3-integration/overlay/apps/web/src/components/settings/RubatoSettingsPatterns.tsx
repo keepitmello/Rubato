@@ -2,7 +2,7 @@
 // Built directly over T3's base primitives (ToggleGroup, Input, Badge, Collapsible, SettingsGroup)
 // so all nine Rubato themes in light and dark share one macOS-aligned geometry.
 import { ChevronRightIcon, SearchIcon, XIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
@@ -10,6 +10,160 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Input } from "../ui/input";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SettingsGroup } from "./SettingsGroup";
+
+// --- 0. Grouped section + list row (the System Settings building blocks)
+
+/**
+ * One grouped section: an optional 13px semibold header with a trailing action outside the card,
+ * the raised 12px card with 0.5px inset dividers, and an optional 11px footer caption under it.
+ * Header, card text and footer share the 16px axis (rubatoPolish.css `[data-rubato-group-*]`).
+ */
+export function RubatoSettingsGroupSection({
+  title,
+  headerAction,
+  footer,
+  divided = true,
+  children,
+  className,
+  cardClassName,
+  ...sectionProps
+}: Omit<ComponentProps<"section">, "title" | "children"> & {
+  readonly title?: ReactNode;
+  readonly headerAction?: ReactNode;
+  readonly footer?: ReactNode;
+  readonly divided?: boolean;
+  readonly children: ReactNode;
+  readonly cardClassName?: string;
+}) {
+  return (
+    <section {...sectionProps} data-rubato-group-section="" className={className}>
+      {title !== undefined || headerAction ? (
+        <div data-rubato-group-header="">
+          {title !== undefined ? (
+            <h2 className="min-w-0 truncate text-foreground">{title}</h2>
+          ) : (
+            <span />
+          )}
+          {headerAction ? (
+            <div className="flex shrink-0 items-center gap-1.5">{headerAction}</div>
+          ) : null}
+        </div>
+      ) : null}
+      <RubatoGroupedCard divided={divided} className={cardClassName}>
+        {children}
+      </RubatoGroupedCard>
+      {footer ? <p data-rubato-group-footer="">{footer}</p> : null}
+    </section>
+  );
+}
+
+/** The raised grouped card alone, for a card with no header (consecutive cards sit 10px apart). */
+export function RubatoGroupedCard({
+  divided = true,
+  className,
+  ...props
+}: ComponentProps<"div"> & { readonly divided?: boolean }) {
+  return <SettingsGroup {...props} divided={divided} data-rubato-grouped-card="" className={className} />;
+}
+
+/**
+ * A grouped-card row: 36px with a title, 52px with a subtitle (10px padding, 2px between lines).
+ * Leading content is for real logos or avatars only. The trailing side holds a calm muted value,
+ * a control, and/or a disclosure chevron, all ending on the -16px axis. With `onClick` the whole
+ * row is a button with a quiet hover fill; put interactive controls in `control` only on rows
+ * without `onClick`.
+ */
+export function RubatoListRow({
+  title,
+  subtitle,
+  leading,
+  value,
+  control,
+  chevron = false,
+  onClick,
+  disabled = false,
+  muted = false,
+  className,
+  ...rest
+}: {
+  readonly title: ReactNode;
+  readonly subtitle?: ReactNode;
+  readonly leading?: ReactNode;
+  readonly value?: ReactNode;
+  readonly control?: ReactNode;
+  readonly chevron?: boolean;
+  readonly onClick?: () => void;
+  readonly disabled?: boolean;
+  /** Calm inactive tone (paused, disabled, empty) instead of ad hoc opacity. */
+  readonly muted?: boolean;
+  readonly className?: string;
+  readonly "aria-label"?: string;
+  readonly id?: string;
+}) {
+  const body = (
+    <>
+      {leading ? <span className="flex shrink-0 items-center">{leading}</span> : null}
+      <span className="min-w-0 flex-1">
+        <span
+          data-rubato-inactive-title={muted ? "" : undefined}
+          className={cn(
+            "block truncate text-[13px] leading-4",
+            muted ? "text-muted-foreground" : "text-foreground",
+          )}
+        >
+          {title}
+        </span>
+        {subtitle ? (
+          <span className="mt-0.5 block truncate text-[11px] leading-[14px] text-muted-foreground">
+            {subtitle}
+          </span>
+        ) : null}
+      </span>
+      {value !== undefined && value !== null ? (
+        <span className="flex min-w-0 shrink-0 items-center gap-2 text-[13px] leading-4 text-muted-foreground tabular-nums">
+          {value}
+        </span>
+      ) : null}
+      {control ? <span className="-my-1 flex shrink-0 items-center gap-2">{control}</span> : null}
+      {chevron ? (
+        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground/60" />
+      ) : null}
+    </>
+  );
+  const rowClassName = cn(
+    "flex w-full items-center gap-2.5 px-4 py-2.5 text-left",
+    subtitle ? "min-h-[52px]" : "min-h-9",
+    className,
+  );
+  if (onClick) {
+    return (
+      <button
+        {...rest}
+        type="button"
+        data-rubato-list-row=""
+        data-rubato-inactive-row={muted ? "" : undefined}
+        disabled={disabled}
+        onClick={onClick}
+        className={cn(
+          rowClassName,
+          "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default",
+        )}
+      >
+        {body}
+      </button>
+    );
+  }
+  return (
+    <div
+      {...rest}
+      data-rubato-list-row=""
+      data-rubato-inactive-row={muted ? "" : undefined}
+      className={rowClassName}
+    >
+      {body}
+    </div>
+  );
+}
 
 // --- 1. Top underline tabs (Layer 1 view switching + right actions)
 
@@ -266,7 +420,8 @@ export function RubatoInactiveSection({
         ) : null}
       </CollapsibleTrigger>
       <CollapsiblePanel>
-        <div className="border-t border-border/50">{children}</div>
+        {/* The card's inset 0.5px divider separates the panel from the trigger (rubatoPolish.css). */}
+        <div>{children}</div>
       </CollapsiblePanel>
     </Collapsible>
   );

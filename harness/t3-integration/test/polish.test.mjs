@@ -31,6 +31,50 @@ test('the polish stays off :has(), which re-ran style on every streamed message'
   assert.match(css, /\[data-right-panel-surface-content\]:not\(\[data-surface-empty\]\)/);
 });
 
+test('cards and floating glass sit one rung above the canvas in every theme', async () => {
+  // Every Rubato theme paints --card with the canvas color, and Ocean's light --popover sits
+  // below it, so settings cards vanished and menus turned gray. The polish lifts both.
+  const css = (await polishCss()).replace(/\/\*[\s\S]*?\*\//g, '');
+  const block = (selector) => new RegExp(`^${selector.replace(/[[\]:().=""]/g, '\\$&')} \\{([^}]*)\\}`, 'm').exec(css)?.[1] ?? '';
+  const light = block(':root[data-theme-id]:not([data-theme-id=""])');
+  const dark = block(':root.dark[data-theme-id]:not([data-theme-id=""])');
+  assert.match(light, /--card: color-mix\(in oklab, var\(--app-theme-surface\), rgb\(255 255 255 \/ 100%\) var\(--rb-card-lift\)\);/);
+  assert.match(light, /--popover: color-mix\(in oklab, var\(--app-theme-surface\), rgb\(255 255 255 \/ 100%\) var\(--rb-pop-lift\)\);/);
+  assert.match(dark, /--card: var\(--app-theme-surface-raised\);/);
+  assert.match(dark, /--popover: var\(--app-theme-surface-overlay\);/);
+  // A grouped card carries the contact shadow, in and outside the settings scroll.
+  const card = /:is\(\[data-settings-page-scroll\] \[data-slot="settings-group"\], \[data-rubato-grouped-card\]\) \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(card, /background: var\(--card\);/);
+  assert.match(card, /var\(--rb-shadow-card\)/);
+  for (const scope of [/^:root \{([^}]*)\}/m, /^\.dark \{([^}]*)\}/m]) {
+    assert.match(scope.exec(css)?.[1] ?? '', /--rb-shadow-card:/);
+  }
+});
+
+test('the lift outranks the theme mapping it overrides', { skip: !process.env.T3_SOURCE }, async () => {
+  // index.css maps the roles on html[data-theme-id]:not([data-theme-id=""]) (0,2,1) after the
+  // polish import; the polish block must be more specific, not later.
+  const index = await applied('apps/web/src/index.css');
+  assert.match(index, /^html\[data-theme-id\]:not\(\[data-theme-id=""\]\) \{\n[^}]*--card: var\(--app-theme-surface\);/m);
+  assert.match(index, /--popover: var\(--app-theme-surface-overlay\);/);
+});
+
+test('a thread details split row fills once, and blocks divide on the 16px axis', { skip: !process.env.T3_SOURCE }, async () => {
+  const styles = await applied('apps/web/src/components/chat/threadDetailsPanelStyles.ts');
+  // The halves add no fill of their own over the row's.
+  assert.match(styles, /const THREAD_DETAILS_PANEL_HALF_HOVER_SURFACE_CLASS = "";/);
+  const split = /const THREAD_DETAILS_PANEL_SPLIT_BUTTON_SURFACE_CLASS = `([^`]*)`;/.exec(styles)?.[1] ?? '';
+  assert.doesNotMatch(split, /!bg-(?:black|white)\//);
+  assert.match(split, /hover:!bg-transparent/);
+  assert.doesNotMatch(styles, /\brounded-(?:[se]-)?lg\b/);
+
+  const blocks = await applied('apps/web/src/components/chat/ThreadDetailsBlocks.tsx');
+  assert.match(blocks, /~&\]:\[--rb-divider:1\]"/);
+  assert.doesNotMatch(blocks, /~&\]:border-t"/);
+  const css = (await polishCss()).replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\[data-thread-details-unit\]::before \{[^}]*opacity: var\(--rb-divider, 0\);/);
+});
+
 test('the polish loads with the app styles', { skip: !process.env.T3_SOURCE }, async () => {
   const index = await applied('apps/web/src/index.css');
   // T3 declares its layer order (a comment, then @layer) ahead of the first import.

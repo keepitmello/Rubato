@@ -18,7 +18,7 @@ import { CARD_KEYS, CARD_LIMIT, FACT_LIMIT, ONBOARDING_CORE, ONBOARDING_ITEMS, P
   companionPaths, iconSourcePicture, isGeminiModelSelection, memoryPiecePath, onboardingActive, personalPiecePath, pictureDir, pictureFile,
   readPieces, readProfile, seedPromptPieces, writePiece, writeProfile, writeSettings } from './companion.mjs';
 import { SvgRefused, sanitizeSvg } from './line-icon/line-icon.mjs';
-import { appHomesDir, companionEnv, newCompanionId, registerCompanion, retitleCompanion, validModelSelection } from './registry.mjs';
+import { DEFAULT_COMPANION_ID, appHomesDir, companionEnv, newCompanionId, registerCompanion, retitleCompanion, unregisterCompanion, validModelSelection } from './registry.mjs';
 
 export class ManageError extends Error {
   constructor(code, message, status = 400) { super(message); this.name = 'ManageError'; this.code = code; this.status = status; }
@@ -65,6 +65,37 @@ export function createCompanion({ env = process.env, defaultsDir, now = Date.now
     throw error;
   }
   return { id, home, env: companionEnv(id, env) };
+}
+
+/**
+ * Removes a companion from the registry. App-made homes strictly inside `appHomesDir` are deleted
+ * along with their app picture cache; hand-registered external homes are left untouched on disk.
+ */
+export function deleteCompanion({ id, env = process.env } = {}) {
+  if (typeof id !== 'string' || !id.trim()) throw new ManageError('invalid', 'Companion id is required.');
+  if (id === DEFAULT_COMPANION_ID) throw new ManageError('forbidden', 'The default companion cannot be deleted.', 400);
+  let scopedBefore = null;
+  try { scopedBefore = companionEnv(id, env); } catch {}
+  let removed;
+  try { removed = unregisterCompanion(id, env); }
+  catch (error) { throw new ManageError('invalid', error.message, 400); }
+  let removedHome = false;
+  if (removed.madeInApp === true && typeof removed.home === 'string' && removed.home.trim()) {
+    const base = path.resolve(appHomesDir(env));
+    const target = path.resolve(removed.home);
+    const rel = path.relative(base, target);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      rmSync(target, { recursive: true, force: true });
+      removedHome = true;
+    }
+  }
+  if (scopedBefore) {
+    try {
+      const pics = pictureDir(scopedBefore);
+      if (pics && existsSync(pics)) rmSync(pics, { recursive: true, force: true });
+    } catch {}
+  }
+  return { id, removedHome };
 }
 
 /** The first meeting's chips: each item set, open or put off for later; null once it is over (or never was). */

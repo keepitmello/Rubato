@@ -1,8 +1,8 @@
 // Segno: what it holds for the person (status board), what it wants to ask, what it keeps about the
 // two of them, its dated records and the people and companies it knows. Read-only: answering a
 // question or asking for a change goes to Segno's conversation as the person's message.
-import { BookOpenIcon, XIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { XIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { uiText } from "../../rubatoI18n";
 import {
@@ -18,12 +18,11 @@ import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { oldestRef, openItems } from "./RubatoMemoryPage.logic";
+import { oldestRef } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
-import { AnswerBox, ago, Dots, MemoryCard, MemoryRow, monthDay, Muted, namedInInterface, ViewHeading } from "./RubatoMemoryParts";
-import { RubatoStatusTag } from "./RubatoSettingsPatterns";
-import { SettingsGroup } from "./SettingsGroup";
+import { AnswerBox, ago, Dots, MemoryCard, MemoryRow, monthDay, Muted, namedInInterface } from "./RubatoMemoryParts";
 import { DiffView } from "./RubatoMemorySettings";
+import { RubatoFilterBar } from "./RubatoSettingsPatterns";
 
 export type SegnoTarget = { readonly path: string };
 
@@ -73,26 +72,17 @@ export function SegnoView({
     );
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <ViewHeading title={view.title} sub={`What ${view.title} holds and records. Only ${view.title} reads it; it changes when you tell ${view.title}.`} />
-        {choices.length > 1 ? (
-          <div className="flex gap-1" role="group" aria-label="Companion">
-            {choices.map((entry) => (
-              <Button
-                key={entry.id}
-                size="xs"
-                variant={entry.id === companionId ? "secondary" : "ghost"}
-                onClick={() => {
-                  setCompanionId(entry.id);
-                  onTarget(null);
-                }}
-              >
-                <span translate="no">{entry.title}</span>
-              </Button>
-            ))}
-          </div>
-        ) : null}
-      </div>
+      {choices.length > 1 ? (
+        <RubatoFilterBar
+          ariaLabel="Companion"
+          options={choices.map((entry) => ({ value: entry.id, label: uiText(entry.title) }))}
+          value={companionId}
+          onValueChange={(id) => {
+            setCompanionId(id);
+            onTarget(null);
+          }}
+        />
+      ) : null}
       {target ? <RecordReader data={data} companionId={view.id} path={target.path} onClose={() => onTarget(null)} /> : null}
       <SegnoBody data={data} view={view} onRead={(path) => onTarget({ path })} onChanged={reload} />
     </>
@@ -123,35 +113,21 @@ function SegnoBody({
   };
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Stat label="Status board" value={`${openItems(view)} open`} sub={view.status?.updatedAt ? `Updated ${ago(view.status.updatedAt)}` : ""} />
-        <Stat
-          label="Questions for you"
-          value={String(questions.filter((item) => !item.proposal && !item.sent).length)}
-          sub={oldestRef(questions) ? `Oldest from ${oldestRef(questions)}` : ""}
-        />
-        <Stat
-          label="Records"
-          value={`${view.records.length} days`}
-          sub={<Dots parts={[`${diaries} diary days`, `${view.weekly.length} weeks`, `${view.entities.length} people and companies`]} />}
-        />
-      </div>
-
       {!sender.ready ? (
-        <p className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+        <p className="px-4 text-xs text-muted-foreground">
           {`${view.title} is not in the app right now, so answers cannot be sent. Turn it on in Settings › Companion.`}
         </p>
       ) : null}
 
       {view.status?.sections.map((section) => (
-        <MemoryCard key={section.title} title={section.title || "Status board"} aside={<span>{`${view.title} keeps it current`}</span>}>
+        <MemoryCard key={section.title} title={section.title || "Status board"} aside={view.status?.updatedAt ? <span>{`Updated ${ago(view.status.updatedAt)}`}</span> : undefined}>
           {section.items.map((item) => (
             <LineRow key={item.id} view={view} item={item} mode="change" canSend={sender.ready} onSend={send} />
           ))}
         </MemoryCard>
       ))}
 
-      <MemoryCard title="Questions for you" aside={<span>{`${questions.length} items · answers go to ${view.title}'s conversation`}</span>}>
+      <MemoryCard title="Questions for you" aside={<Dots parts={[`${questions.length} items`, oldestRef(questions) ? `Oldest from ${oldestRef(questions)}` : null]} />} footer={questions.length > 0 ? `Answers go to ${view.title}'s conversation as your message.` : undefined}>
         {questions.length === 0 ? (
           <MemoryRow>
             <span className="text-muted-foreground">{`${view.title} has nothing to ask.`}</span>
@@ -163,14 +139,14 @@ function SegnoBody({
       </MemoryCard>
 
       {us.length > 0 ? (
-        <MemoryCard title="Between the two of you" aside={<span>us.md</span>}>
+        <MemoryCard title="Between the two of you">
           {us.map((item) => (
             <LineRow key={item.id} view={view} item={item} mode="change" canSend={sender.ready} onSend={send} />
           ))}
         </MemoryCard>
       ) : null}
 
-      <MemoryCard title="Records" aside={<span>By date</span>}>
+      <MemoryCard title="Records" aside={<Dots parts={[`${view.records.length} days`, `${diaries} diary days`, `${view.weekly.length} weeks`]} />}>
         {view.records.length === 0 ? (
           <MemoryRow>
             <span className="text-muted-foreground">No records yet.</span>
@@ -182,7 +158,7 @@ function SegnoBody({
             actions={
               <>
                 {day.daily ? (
-                  <Button size="xs" variant="outline" onClick={() => onRead(day.daily!)}>
+                  <Button size="xs" variant="ghost" onClick={() => onRead(day.daily!)}>
                     Read
                   </Button>
                 ) : null}
@@ -194,17 +170,14 @@ function SegnoBody({
               </>
             }
           >
-            <div className="flex items-start gap-3">
-              <span className="w-12 shrink-0 text-xs text-muted-foreground tabular-nums">{monthDay(day.date)}</span>
-              <div className="min-w-0 flex-1">
-                <span translate="no" className="line-clamp-2">
-                  {day.headline || day.date}
-                </span>
-                <Muted>
-                  <Dots parts={[day.daily ? "Daily record" : null, day.diary ? "Diary" : null]} />
-                </Muted>
-              </div>
+            <div translate="no" className="line-clamp-2">
+              {day.headline || day.date}
             </div>
+            <Muted>
+              <span className="tabular-nums" translate="no">{monthDay(day.date)}</span>
+              {" · "}
+              <Dots parts={[day.daily ? "Daily record" : null, day.diary ? "Diary" : null]} />
+            </Muted>
           </MemoryRow>
         ))}
         {view.records.length > RECORDS_SHOWN ? (
@@ -213,18 +186,15 @@ function SegnoBody({
           </MemoryRow>
         ) : null}
         {view.weekly.map((week) => (
-          <MemoryRow key={week.week} actions={<Button size="xs" variant="outline" onClick={() => onRead(week.path)}>Read</Button>}>
-            <div className="flex items-start gap-3">
-              <span translate="no" className="w-12 shrink-0 text-xs text-muted-foreground tabular-nums">
-                {week.week.replace(/^\d{4}-/, "")}
-              </span>
-              <div className="min-w-0 flex-1">
-                <span translate="no" className="line-clamp-2">
-                  {week.headline}
-                </span>
-                <Muted>Weekly look back</Muted>
-              </div>
+          <MemoryRow key={week.week} actions={<Button size="xs" variant="ghost" onClick={() => onRead(week.path)}>Read</Button>}>
+            <div translate="no" className="line-clamp-2">
+              {week.headline}
             </div>
+            <Muted>
+              <span translate="no" className="tabular-nums">{week.week.replace(/^\d{4}-/, "")}</span>
+              {" · "}
+              <span>Weekly look back</span>
+            </Muted>
           </MemoryRow>
         ))}
       </MemoryCard>
@@ -240,16 +210,6 @@ function SegnoBody({
         </div>
       </MemoryCard>
     </>
-  );
-}
-
-function Stat({ label, value, sub }: { label: string; value: string; sub: ReactNode }) {
-  return (
-    <SettingsGroup className="px-4 py-2.5">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-[13px] font-semibold text-foreground tabular-nums">{value}</div>
-      <div className="mt-0.5 text-xs text-muted-foreground">{sub}</div>
-    </SettingsGroup>
   );
 }
 
@@ -275,24 +235,19 @@ function LineRow({
       data-segno-line={item.id}
       actions={
         open ? null : (
-          <Button
-            size="xs"
-            variant={mode === "answer" && !item.sent ? "default" : "ghost"}
-            disabled={!canSend}
-            className={mode === "change" ? "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100" : undefined}
-            onClick={() => setOpen(true)}
-          >
-            {mode === "answer" ? (proposal ? "Reply" : "Answer") : `Ask ${view.title}`}
-          </Button>
+          <span className={mode === "change" ? "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:focus-within:opacity-100" : undefined}>
+            <Button size="xs" variant={mode === "answer" && !item.sent ? "outline" : "ghost"} disabled={!canSend} onClick={() => setOpen(true)}>
+              {mode === "answer" ? (proposal ? "Reply" : "Answer") : `Ask ${view.title}`}
+            </Button>
+          </span>
         )
       }
     >
-      <div className="flex items-start gap-2">
-        {proposal ? <RubatoStatusTag>Proposal</RubatoStatusTag> : null}
-        <div className="min-w-0 flex-1">
+      <div className="min-w-0">
+        <div>
           <span translate="no">{item.text}</span>
           <Muted>
-            <Dots parts={[item.refs ? { keep: item.refs } : null, item.sent ? `Sent to ${view.title}` : null, item.sent ? ago(item.sent) : null]} />
+            <Dots parts={[proposal ? "Proposal" : null, item.refs ? { keep: item.refs } : null, item.sent ? `Sent to ${view.title}` : null, item.sent ? ago(item.sent) : null]} />
           </Muted>
           {open ? (
             <AnswerBox
@@ -354,11 +309,8 @@ function RecordReader({ data, companionId, path, onClose }: { data: MemoryPageDa
   return (
     <MemoryCard
       title={
-        <span className="flex items-center gap-2">
-          <BookOpenIcon className="size-4 text-muted-foreground" />
-          <span translate="no" className="font-mono text-xs">
-            {path}
-          </span>
+        <span translate="no" className="font-mono text-xs">
+          {path}
         </span>
       }
       aside={

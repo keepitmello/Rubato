@@ -10,6 +10,7 @@ import { CameraIcon, FolderOpenIcon, ImagesIcon, PaletteIcon } from "lucide-reac
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { useAssetUrls } from "~/assets/assetUrls";
+import { cn } from "../../lib/utils";
 import { selectMessageImageResources } from "../../session-logic";
 import { useQuietThreadProjection } from "../../state/entities";
 import {
@@ -327,11 +328,15 @@ export function RubatoCompanionPicture({
   companion,
   environmentId,
   onAskToDraw,
+  size = "regular",
 }: {
   companion: CompanionChoice;
   environmentId: EnvironmentId | null;
   onAskToDraw: () => void;
+  /** "compact" fits the picture into the first row of a settings card. */
+  size?: "regular" | "compact";
 }) {
+  const compact = size === "compact";
   const name = useUiText(companion.title);
   const [menuOpen, setMenuOpen] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -350,8 +355,11 @@ export function RubatoCompanionPicture({
   }, []);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   return (
-    <div className="relative size-24 shrink-0" data-rubato-companion-picture="">
-      <RubatoCompanionFace companion={companion} className="size-24 border-2 border-border text-3xl" />
+    <div className={cn("relative shrink-0", compact ? "size-14" : "size-24")} data-rubato-companion-picture="">
+      <RubatoCompanionFace
+        companion={companion}
+        className={compact ? "size-14 border border-border text-xl" : "size-24 border-2 border-border text-3xl"}
+      />
       <button
         type="button"
         aria-label="Change the picture"
@@ -359,7 +367,10 @@ export function RubatoCompanionPicture({
         aria-expanded={menuOpen}
         title="Change the picture"
         onClick={() => setMenuOpen((value) => !value)}
-        className="absolute -right-0.5 -bottom-0.5 flex size-8 cursor-pointer items-center justify-center rounded-full border-[3px] border-background bg-primary text-primary-foreground shadow-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4"
+        className={cn(
+          "absolute flex cursor-pointer items-center justify-center rounded-full border-background bg-primary text-primary-foreground shadow-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+          compact ? "-right-1 -bottom-1 size-6 border-2 [&_svg]:size-3" : "-right-0.5 -bottom-0.5 size-8 border-[3px] [&_svg]:size-4",
+        )}
       >
         <CameraIcon aria-hidden="true" />
       </button>

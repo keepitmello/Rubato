@@ -2,11 +2,9 @@
 // person, shared and companion-only), projects (one file = one question's current answer, with how it
 // changed), Segno (its status board, questions, records, people) and the dream (state per store and
 // the model ladder). The server half is harness/t3-integration/src/memory/service.mjs.
-import { BrainIcon, CalendarDaysIcon, FolderIcon, MoonIcon, SearchIcon, SparklesIcon, UserIcon } from "lucide-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { cn } from "../../lib/utils";
 import { subscribeUiLanguage, uiLanguage, uiText } from "../../rubatoI18n";
 import {
   rubatoMemory,
@@ -19,9 +17,7 @@ import {
 } from "../../state/rubatoMemory";
 import { answerText, changeRequestText, rubatoSegnoMemory, useCompanionSender, type SegnoMemoryView } from "../../state/rubatoSegnoMemory";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
-import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { DreamView } from "./RubatoMemoryDream";
@@ -42,22 +38,21 @@ import {
   type MemoryView,
   type NeedsYou,
 } from "./RubatoMemoryPage.logic";
-import { AnswerBox, ago, Dots, MemoryCard, MemoryRow, Muted, namedInInterface, reportError, useDismissed, ViewHeading } from "./RubatoMemoryParts";
+import { AnswerBox, ago, Dots, MemoryCard, MemoryRow, Muted, namedInInterface, reportError, useDismissed } from "./RubatoMemoryParts";
 import { ProjectsView, type ProjectTarget } from "./RubatoMemoryProjects";
 import { SegnoView, type SegnoTarget } from "./RubatoMemorySegno";
-import { RubatoPageTabs, RubatoStatusTag } from "./RubatoSettingsPatterns";
+import { RubatoFilterBar } from "./RubatoSettingsPatterns";
 import { overlapKey, PersonalitySection, UserMemoryPanel } from "./RubatoUserMemory";
-import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPageContainer } from "./settingsLayout";
 
 type EnvironmentId = ReturnType<typeof useReadyEnvironmentId>;
 
-const NAV: ReadonlyArray<{ readonly view: MemoryView; readonly label: string; readonly icon: typeof BrainIcon }> = [
-  { view: "home", label: "At a glance", icon: SparklesIcon },
-  { view: "me", label: "Me", icon: UserIcon },
-  { view: "projects", label: "Projects", icon: FolderIcon },
-  { view: "segno", label: "Segno", icon: CalendarDaysIcon },
-  { view: "dream", label: "Dream", icon: MoonIcon },
+const NAV: ReadonlyArray<{ readonly view: MemoryView; readonly label: string }> = [
+  { view: "home", label: "Overview" },
+  { view: "me", label: "Me" },
+  { view: "projects", label: "Projects" },
+  { view: "segno", label: "Segno" },
+  { view: "dream", label: "Dream" },
 ];
 
 export interface MemoryPageData {
@@ -174,6 +169,7 @@ export function RubatoMemoryPage() {
   const [project, setProject] = useState<ProjectTarget | null>(initial.project);
   const [segnoTarget, setSegnoTarget] = useState<SegnoTarget | null>(initial.segno);
   const [meHighlight, setMeHighlight] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const data = useMemoryPageData(environmentId);
   const { dismissed, dismiss } = useDismissed();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -188,60 +184,38 @@ export function RubatoMemoryPage() {
     if (target?.me !== undefined) setMeHighlight(target.me);
     scrollRef.current?.querySelector("[data-settings-page-scroll]")?.scrollTo({ top: 0 });
   }, []);
+  // A search result opens its place; the search itself is done.
+  const goFromSearch = useCallback<typeof go>((next, target) => {
+    setQuery("");
+    go(next, target);
+  }, [go]);
 
   const segno = data.segno;
   const overlaps = segno ? (data.insights?.overlaps[segno.id]?.value?.pairs ?? []) : [];
-  const listed = data.stores ? listedStores(data.stores) : null;
   const needs = needsYou({ segno, overlaps, user: data.user, stores: data.stores ?? [], dismissed });
   const counts = meCounts(data.user, segno);
 
-  const navCount = (entry: MemoryView): ReactNode => {
-    if (entry === "home") return needs.length > 0 ? <small className="text-xs font-medium text-foreground/80 tabular-nums">{needs.length}</small> : null;
-    if (entry === "me") return data.user ? <small className="text-xs text-muted-foreground tabular-nums">{segno ? `${counts.shared} + ${segno.title} ${counts.companion}` : counts.shared}</small> : null;
-    if (entry === "projects") return listed ? <small className="text-xs text-muted-foreground tabular-nums">{`${listed.length} places`}</small> : null;
-    if (entry === "segno") return segno ? <small className="text-xs text-muted-foreground tabular-nums">{`${openItems(segno)} open`}</small> : null;
-    return null;
-  };
-
-  // The sidebar and the narrow-width tabs open a view the same way: Projects and Segno start at their lists.
+  // Every view opens the same way from the switcher: Projects and Segno start at their lists.
   const open = (entry: MemoryView) =>
     go(entry, entry === "projects" ? { project: null } : entry === "segno" ? { segno: null } : undefined);
-  const navLabel = (entry: MemoryView, label: string) => (entry === "segno" && segno ? segno.title : label);
-
+  const viewLabel = (entry: MemoryView, label: string) => (entry === "segno" && segno ? segno.title : label);
   return (
-    <div ref={scrollRef} className="flex min-h-0 min-w-0 flex-1">
-      <nav aria-label="Memory" className="hidden w-52 shrink-0 flex-col gap-0.5 border-e border-border/60 bg-muted/20 px-2.5 py-4 md:flex">
-        {NAV.map((entry, index) => (
-          <div key={entry.view}>
-            {index === 1 ? <p className="mx-2.5 mt-3 mb-1 text-[11px] text-muted-foreground">Whose memory</p> : null}
-            {index === 4 ? <p className="mx-2.5 mt-3 mb-1 text-[11px] text-muted-foreground">Upkeep</p> : null}
-            <button
-              type="button"
-              aria-current={view === entry.view ? "page" : undefined}
-              className={cn(
-                "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px]",
-                view === entry.view ? "bg-background font-medium shadow-xs" : "text-foreground/80 hover:bg-accent/50",
-              )}
-              onClick={() => open(entry.view)}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <entry.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="truncate">{navLabel(entry.view, entry.label)}</span>
-              </span>
-              {navCount(entry.view)}
-            </button>
-          </div>
-        ))}
-      </nav>
-      <SettingsPageContainer width="wide" className="gap-5">
-        <RubatoPageTabs
-          className="md:hidden"
+    <div ref={scrollRef} data-rubato-memory-page="" className="flex min-h-0 min-w-0 flex-1">
+      <SettingsPageContainer width="wide">
+        <RubatoFilterBar<MemoryView>
+          // Narrow screens stack the view switcher over a full-width search instead of squeezing both into one row.
+          className="max-sm:flex-col max-sm:items-stretch"
           ariaLabel="Memory"
-          items={NAV.map((entry) => ({ value: entry.view, label: navLabel(entry.view, entry.label) }))}
+          options={NAV.map((entry) => ({ value: entry.view, label: viewLabel(entry.view, entry.label) }))}
           value={view}
           onValueChange={open}
+          search={query}
+          onSearchChange={setQuery}
+          searchPlaceholder="Search all memory"
         />
-        {view === "home" ? (
+        {query.trim() !== "" ? (
+          <MemorySearchResults environmentId={data.environmentId} query={query} segnoTitle={segno?.title ?? "Segno"} onGo={goFromSearch} />
+        ) : view === "home" ? (
           <GlanceView data={data} needs={needs} counts={counts} onGo={go} onDismiss={dismiss} />
         ) : view === "me" ? (
           <MeView data={data} highlight={meHighlight} dismissed={dismissed} onDismiss={dismiss} />
@@ -257,7 +231,7 @@ export function RubatoMemoryPage() {
   );
 }
 
-// --- At a glance
+// --- Overview
 
 function GlanceView({
   data,
@@ -274,75 +248,29 @@ function GlanceView({
 }) {
   const { segno, insights } = data;
   const listed = data.stores ? listedStores(data.stores) : null;
-  const topStores = (listed ?? []).toSorted((a, b) => b.files - a.files).slice(0, 3);
   const projects = insights?.changes.projects ?? null;
+  const latest = (listed ?? []).reduce<string | null>((at, store) => (store.lastChangeAt && (!at || store.lastChangeAt > at) ? store.lastChangeAt : at), null);
   return (
     <>
-      <ViewHeading title="At a glance" sub="What Rubato remembers, and what needs a look from you." />
-      <GlanceSearch environmentId={data.environmentId} segnoTitle={segno?.title ?? "Segno"} onGo={onGo} />
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Tile
-          onClick={() => onGo("me")}
-          caption="Every agent reads"
-          title={
-            <>
-              <span>Me</span>
-              {` · ${counts.shared + counts.companion}`}
-            </>
-          }
-        >
-          <Dots
-            parts={[
-              ...counts.topics.map((topic) => ({ keep: `${topic.title ?? topic.id} ${topic.n}` })),
-              segno && counts.companion > 0 ? `${segno.title} only ${counts.companion}` : null,
-            ]}
-          />
-        </Tile>
-        <Tile
+      {needs.length > 0 ? <NeedsYouCard data={data} needs={needs} onGo={onGo} onDismiss={onDismiss} /> : null}
+
+      <MemoryCard title="Whose memory" footer={segno ? `Your memory is read by every agent; ${segno.title}'s only by ${segno.title}.` : undefined}>
+        <MemoryRow chevron onClick={() => onGo("me")} value={data.user ? <Dots parts={[`${counts.shared}`, segno && counts.companion > 0 ? `${segno.title} ${counts.companion}` : null]} /> : undefined}>
+          <span>Me</span>
+        </MemoryRow>
+        <MemoryRow chevron onClick={() => onGo("segno", { segno: null })} value={segno ? `${openItems(segno)} open` : (data.segnoError ? "" : undefined)}>
+          <span>{segno ? segno.title : "Segno"}</span>
+        </MemoryRow>
+        <MemoryRow
+          chevron
           onClick={() => onGo("projects", { project: null })}
-          caption="That project's lead reads"
-          title={
-            <>
-              <span>Projects</span>
-              {listed ? ` · ${listed.length}` : ""}
-            </>
-          }
+          value={listed ? <Dots parts={[`${listed.length} places`, latest ? ago(latest) : null]} /> : undefined}
         >
-          <Dots parts={topStores.map((store) => ({ keep: `${store.store} ${store.files}` }))} />
-          {listed && listed.length > topStores.length ? " …" : ""}
-        </Tile>
-        <Tile
-          onClick={() => onGo("segno", { segno: null })}
-          caption={segno ? `Only ${segno.title} reads` : "Only Segno reads"}
-          title={
-            segno ? (
-              <>
-                <span>{segno.title}</span>
-                {" · "}
-                <span>{`${openItems(segno)} open`}</span>
-              </>
-            ) : (
-              "Segno"
-            )
-          }
-        >
-          {segno ? (
-            <Dots
-              parts={[
-                `${segno.questions?.items.filter((item) => !item.proposal && !item.sent).length ?? 0} questions`,
-                `${segno.records.length} days of records`,
-                `${segno.entities.length} people and companies`,
-              ]}
-            />
-          ) : (
-            (data.segnoError ?? "")
-          )}
-        </Tile>
-      </div>
+          <span>Projects</span>
+        </MemoryRow>
+      </MemoryCard>
 
-      <NeedsYouCard data={data} needs={needs} onGo={onGo} onDismiss={onDismiss} />
-
-      <MemoryCard title="Recently changed" aside={<span>{insights ? `Last ${insights.changes.days} days · by project` : ""}</span>}>
+      <MemoryCard title="Recently changed" aside={insights ? <span>{`Last ${insights.changes.days} days · by project`}</span> : undefined}>
         {projects === null ? (
           <MemoryRow>
             <span className="flex items-center gap-2 text-muted-foreground">
@@ -361,35 +289,25 @@ function GlanceView({
             return (
               <MemoryRow
                 key={project.store}
+                chevron
                 onClick={() => onGo("projects", { project: { store: project.store } })}
-                actions={
-                  <span className="text-xs whitespace-nowrap text-muted-foreground">
-                    <Dots
-                      parts={[
-                        project.writers.dream > 0 ? `dream ${project.writers.dream}` : null,
-                        project.writers.session > 0 ? `session ${project.writers.session}` : null,
-                        project.writers.you > 0 ? `you ${project.writers.you}` : null,
-                        ago(project.at),
-                      ]}
-                    />
-                  </span>
-                }
+                value={ago(project.at)}
               >
-                <div>
-                  <b translate="no">{project.store}</b>
+                <div className="truncate">
+                  <span translate="no">{project.store}</span>
                   {phrases.map((entry) => (
-                    <span key={entry.phrase}>
+                    <span key={entry.phrase} className="text-muted-foreground">
                       {" · "}
                       <span>{entry.phrase.replace("{0}", String(entry.n))}</span>
                     </span>
                   ))}
                 </div>
                 {line ? (
-                  <Muted>
+                  <Muted className="line-clamp-2">
                     <span translate="no">{line}</span>
                   </Muted>
                 ) : (
-                  <Muted>
+                  <Muted className="truncate">
                     <span translate="no">{fallback.titles.join(" · ")}</span>
                     {fallback.more > 0 ? (
                       <>
@@ -415,22 +333,6 @@ function GlanceView({
   );
 }
 
-function Tile({ caption, title, children, onClick }: { caption: string; title: ReactNode; children: ReactNode; onClick: () => void }) {
-  return (
-    <SettingsGroup className="overflow-hidden">
-      <button
-        type="button"
-        onClick={onClick}
-        className="flex h-full w-full flex-col justify-start px-4 py-2.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <div className="text-[11px] text-muted-foreground">{caption}</div>
-        <div className="mt-0.5 text-[13px] font-semibold text-foreground tabular-nums">{title}</div>
-        <div className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{children}</div>
-      </button>
-    </SettingsGroup>
-  );
-}
-
 function NeedsYouCard({
   data,
   needs,
@@ -449,11 +351,6 @@ function NeedsYouCard({
   const shown = all ? needs : foldNeeds(needs);
   return (
     <MemoryCard title="Needs you" aside={<span>{`${needs.length} items`}</span>}>
-      {needs.length === 0 ? (
-        <MemoryRow>
-          <span className="text-muted-foreground">Nothing waits for you.</span>
-        </MemoryRow>
-      ) : null}
       {shown.map((item) => {
         if (item.kind === "question")
           return (
@@ -461,210 +358,169 @@ function NeedsYouCard({
               key={item.id}
               actions={
                 answering === item.id ? null : (
-                  <Button size="xs" disabled={!sender.ready} title={sender.ready ? undefined : `${segnoTitle} is not in the app right now.`} onClick={() => setAnswering(item.id)}>
+                  <Button size="xs" variant="outline" disabled={!sender.ready} title={sender.ready ? undefined : `${segnoTitle} is not in the app right now.`} onClick={() => setAnswering(item.id)}>
                     Answer
                   </Button>
                 )
               }
             >
-              <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-2">
-                <RubatoStatusTag>{`${segnoTitle} asks`}</RubatoStatusTag>
-                <div className="min-w-0 flex-1 self-stretch sm:self-auto">
-                  <span translate="no">{item.text}</span>
-                  <Muted>
-                    <span>{`${segnoTitle} · questions`}</span>
-                    {item.refs ? <span translate="no">{` · ${item.refs}`}</span> : null}
-                  </Muted>
-                  {answering === item.id ? (
-                    <AnswerBox
-                      companion={segnoTitle}
-                      onCancel={() => setAnswering(null)}
-                      onSend={async (answer) => {
-                        await sender.send(answerText(item.text, answer), item.id);
-                        setAnswering(null);
-                        toastManager.add({ type: "success", title: `Sent to ${segnoTitle}`, description: uiText(`${segnoTitle} reads it in its conversation.`) });
-                        await data.reloadSegno();
-                      }}
-                    />
-                  ) : null}
-                </div>
-              </div>
+              <div translate="no" className="line-clamp-2">{item.text}</div>
+              <Muted className="truncate">
+                <span>{`${segnoTitle} asks`}</span>
+                {item.refs ? <span translate="no">{` · ${item.refs}`}</span> : null}
+              </Muted>
+              {answering === item.id ? (
+                <AnswerBox
+                  companion={segnoTitle}
+                  onCancel={() => setAnswering(null)}
+                  onSend={async (answer) => {
+                    await sender.send(answerText(item.text, answer), item.id);
+                    setAnswering(null);
+                    toastManager.add({ type: "success", title: `Sent to ${segnoTitle}`, description: uiText(`${segnoTitle} reads it in its conversation.`) });
+                    await data.reloadSegno();
+                  }}
+                />
+              ) : null}
             </MemoryRow>
           );
         if (item.kind === "proposal")
           return (
-            <MemoryRow key={item.id} actions={<Button size="xs" variant="outline" onClick={() => onGo("segno", { segno: null })}>View</Button>}>
-              <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-2">
-                <RubatoStatusTag>Proposal</RubatoStatusTag>
-                <div className="min-w-0 flex-1 self-stretch sm:self-auto">
-                  <span translate="no">{item.text}</span>
-                  <Muted>
-                    <span>{`${segnoTitle} suggests a line for its prompt`}</span>
-                    {item.refs ? <span translate="no">{` · ${item.refs}`}</span> : null}
-                  </Muted>
-                </div>
-              </div>
+            <MemoryRow key={item.id} chevron onClick={() => onGo("segno", { segno: null })} value="Proposal">
+              <div translate="no" className="line-clamp-2">{item.text}</div>
+              <Muted className="truncate">
+                <span>{`${segnoTitle} suggests a line for its prompt`}</span>
+                {item.refs ? <span translate="no">{` · ${item.refs}`}</span> : null}
+              </Muted>
             </MemoryRow>
           );
         if (item.kind === "overlap")
           return (
             <MemoryRow
               key={item.id}
-              actions={
-                <Button size="xs" variant="outline" onClick={() => onGo("me", { me: item.overlap.shared })}>
-                  Compare
-                </Button>
-              }
+              chevron
+              onClick={() => onGo("me", { me: item.overlap.shared })}
+              value={item.overlap.relation === "conflict" ? <span className="text-warning-foreground">Conflict</span> : "Overlap"}
             >
-              <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-2">
-                {item.overlap.relation === "conflict" ? <RubatoStatusTag tone="warning">Conflict</RubatoStatusTag> : <RubatoStatusTag>Overlap</RubatoStatusTag>}
-                <div className="min-w-0 flex-1 self-stretch sm:self-auto">
-                  <span>{`${segnoTitle} only:`}</span> <span translate="no">“{item.line}”</span>
-                  <Muted>
-                    <span>Every agent:</span> <span translate="no">“{item.shared}”</span>
-                  </Muted>
-                  {item.overlap.note ? (
-                    <Muted>
-                      <span translate="no">{item.overlap.note}</span>
-                    </Muted>
-                  ) : null}
-                </div>
+              <div className="line-clamp-2">
+                <span>{`${segnoTitle} only:`}</span> <span translate="no">“{item.line}”</span>
               </div>
+              <Muted className="line-clamp-2">
+                <span>Every agent:</span> <span translate="no">“{item.shared}”</span>
+                {item.overlap.note ? <span translate="no">{` · ${item.overlap.note}`}</span> : null}
+              </Muted>
             </MemoryRow>
           );
         if (item.kind === "dream-failed")
           return (
-            <MemoryRow key={item.id} actions={<Button size="xs" variant="outline" onClick={() => onGo("dream")}>See why</Button>}>
-              <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-2">
-                <RubatoStatusTag tone="warning">Dream failed</RubatoStatusTag>
-                <div className="min-w-0 flex-1 self-stretch sm:self-auto">
-                  <span translate="no">{item.store}</span>
-                  {item.reason ? (
-                    <Muted>
-                      <span translate="no">{item.reason.split("\n")[0]}</span>
-                    </Muted>
-                  ) : null}
-                </div>
-              </div>
+            <MemoryRow key={item.id} chevron onClick={() => onGo("dream")} value={<span className="text-warning-foreground">Dream failed</span>}>
+              <div translate="no" className="truncate">{item.store}</div>
+              {item.reason ? (
+                <Muted className="truncate">
+                  <span translate="no">{item.reason.split("\n")[0]}</span>
+                </Muted>
+              ) : null}
             </MemoryRow>
           );
         return (
           <MemoryRow key={item.id} actions={<Button size="xs" variant="ghost" onClick={() => onDismiss(item.id)}>Got it</Button>}>
-            <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-2">
-              <RubatoStatusTag tone="outline">Empty</RubatoStatusTag>
-              <div className="min-w-0 flex-1 self-stretch sm:self-auto">
-                <span translate="no">{item.stores.join(", ")}</span>
-                <Muted>Opened by an agent but nothing was ever saved, so they are not listed as memory.</Muted>
-              </div>
-            </div>
+            <div translate="no" className="truncate">{item.stores.join(", ")}</div>
+            <Muted>Opened by an agent but nothing was ever saved, so they are not listed as memory.</Muted>
           </MemoryRow>
         );
       })}
       {needs.length > foldNeeds(needs).length ? (
         <MemoryRow onClick={() => setAll(!all)}>
-          <span className="text-xs text-muted-foreground">{all ? "Show fewer" : `Show all ${needs.length}`}</span>
+          <span className="text-muted-foreground">{all ? "Show fewer" : `Show all ${needs.length}`}</span>
         </MemoryRow>
       ) : null}
     </MemoryCard>
   );
 }
 
-/** One box over every project's memory, what is remembered about the person, and the companion's records. */
-function GlanceSearch({
+/** Every project's memory, what is remembered about the person, and the companion's records, as one search. */
+function MemorySearchResults({
   environmentId,
+  query,
   segnoTitle,
   onGo,
 }: {
   environmentId: EnvironmentId;
+  query: string;
   segnoTitle: string;
   onGo: (view: MemoryView, target?: { project?: ProjectTarget | null; segno?: SegnoTarget | null; me?: string | null }) => void;
 }) {
-  const [query, setQuery] = useState("");
   const [results, setResults] = useState<{
     query: string;
     hits: MemorySearchHit[];
     segno: ReadonlyArray<{ path: string; line: number; text: string }>;
   } | null>(null);
   const [searching, setSearching] = useState(false);
-  const submit = async () => {
-    const text = query.trim();
-    if (text === "") return;
-    setSearching(true);
-    try {
-      const [memory, segno] = await Promise.all([
+  const text = query.trim();
+  // Searching waits for a pause in typing, then asks both memories at once.
+  useEffect(() => {
+    if (text === "" || environmentId === null) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setSearching(true);
+      Promise.all([
         rubatoMemory.search(environmentId, text),
         rubatoSegnoMemory.search(environmentId, text).catch(() => ({ results: [], truncated: false })),
-      ]);
-      setResults({ query: text, hits: memory.results, segno: segno.results.slice(0, 8) });
-    } catch (cause) {
-      reportError("Could not search memory", cause);
-    } finally {
-      setSearching(false);
-    }
-  };
+      ]).then(
+        ([memory, segno]) => {
+          if (!cancelled) setResults({ query: text, hits: memory.results, segno: segno.results.slice(0, 8) });
+        },
+        (cause: unknown) => {
+          if (!cancelled) reportError("Could not search memory", cause);
+        },
+      ).finally(() => {
+        if (!cancelled) setSearching(false);
+      });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [environmentId, text]);
+  const count = results ? results.hits.length + results.segno.length : null;
   return (
-    <div className="space-y-2">
-      <form
-        className="relative"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit();
-        }}
-      >
-        <SearchIcon className="pointer-events-none absolute start-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          className="ps-9"
-          placeholder="Search all memory: a decision, a person's name, an error, a file…"
-          value={query}
-          aria-label="Search all memory"
-          onChange={(event) => {
-            setQuery(event.currentTarget.value);
-            if (event.currentTarget.value === "") setResults(null);
-          }}
-        />
-        {searching ? <Spinner className="absolute end-3 top-1/2 size-4 -translate-y-1/2" /> : null}
-      </form>
-      {results ? (
-        <MemoryCard>
-          {results.hits.length === 0 && results.segno.length === 0 ? (
-            <MemoryRow>
-              <span className="text-muted-foreground">{`Nothing in memory matches "${results.query}"`}</span>
-            </MemoryRow>
-          ) : null}
-          {results.hits.map((hit) => (
-            <MemoryRow
-              key={`${hit.store}/${hit.path}`}
-              onClick={() =>
-                hit.store === USER_STORE ? onGo("me", { me: hit.path }) : onGo("projects", { project: { store: hit.store, file: hit.path } })
-              }
-            >
-              <div className="flex items-baseline gap-2">
-                {hit.store === USER_STORE ? <RubatoStatusTag tone="outline">Me</RubatoStatusTag> : <RubatoStatusTag tone="outline"><span translate="no">{hit.store}</span></RubatoStatusTag>}
-                <span translate="no" className="truncate">
-                  {hit.description ?? hit.path}
-                </span>
-              </div>
-              <Muted>
-                <span translate="no">{hit.preview}</span>
-              </Muted>
-            </MemoryRow>
-          ))}
-          {results.segno.map((hit) => (
-            <MemoryRow key={`segno:${hit.path}:${hit.line}`} onClick={() => onGo("segno", { segno: { path: hit.path } })}>
-              <div className="flex items-baseline gap-2">
-                <RubatoStatusTag tone="outline">{segnoTitle}</RubatoStatusTag>
-                <span translate="no" className="truncate">
-                  {hit.text}
-                </span>
-              </div>
-              <Muted>
-                <span translate="no">{hit.path}</span>
-              </Muted>
-            </MemoryRow>
-          ))}
-        </MemoryCard>
+    <MemoryCard title="Search results" aside={searching ? <Spinner className="size-3.5" /> : count !== null ? <span>{`${count} items`}</span> : undefined}>
+      {results === null ? (
+        <MemoryRow>
+          <span className="flex items-center gap-2 text-muted-foreground">
+            <Spinner className="size-3.5" /> Searching
+          </span>
+        </MemoryRow>
+      ) : results.hits.length === 0 && results.segno.length === 0 ? (
+        <MemoryRow>
+          <span className="text-muted-foreground">{`Nothing in memory matches "${results.query}"`}</span>
+        </MemoryRow>
       ) : null}
-    </div>
+      {results?.hits.map((hit) => (
+        <MemoryRow
+          key={`${hit.store}/${hit.path}`}
+          chevron
+          value={hit.store === USER_STORE ? "Me" : <span translate="no">{hit.store}</span>}
+          onClick={() => (hit.store === USER_STORE ? onGo("me", { me: hit.path }) : onGo("projects", { project: { store: hit.store, file: hit.path } }))}
+        >
+          <div translate="no" className="truncate">
+            {hit.description ?? hit.path}
+          </div>
+          <Muted className="truncate">
+            <span translate="no">{hit.preview}</span>
+          </Muted>
+        </MemoryRow>
+      ))}
+      {results?.segno.map((hit) => (
+        <MemoryRow key={`segno:${hit.path}:${hit.line}`} chevron value={segnoTitle} onClick={() => onGo("segno", { segno: { path: hit.path } })}>
+          <div translate="no" className="truncate">
+            {hit.text}
+          </div>
+          <Muted className="truncate">
+            <span translate="no">{hit.path}</span>
+          </Muted>
+        </MemoryRow>
+      ))}
+    </MemoryCard>
   );
 }
 
@@ -690,24 +546,11 @@ function MeView({
   const placed = placeCompanionLines(lines, overlaps, sharedPaths);
   return (
     <>
-      <ViewHeading title="Me" sub="What agents know about you. Every line says who reads it." />
-      <div className="flex flex-wrap gap-x-5 gap-y-1 px-1 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1.5">
-          <RubatoStatusTag tone="outline">All agents</RubatoStatusTag>
-          <span>Any agent can look it up</span>
-        </span>
-        {segno ? (
-          <span className="flex items-center gap-1.5">
-            <RubatoStatusTag>{`${segno.title} only`}</RubatoStatusTag>
-            <span>{`What ${segno.title} learned on its own; only ${segno.title} reads it`}</span>
-          </span>
-        ) : null}
-        {overlapState?.status === "working" ? (
-          <span className="flex items-center gap-1.5">
-            <Spinner className="size-3" /> Checking where the two overlap…
-          </span>
-        ) : null}
-      </div>
+      {overlapState?.status === "working" ? (
+        <p className="flex items-center gap-1.5 px-4 text-xs text-muted-foreground">
+          <Spinner className="size-3" /> Checking where the two overlap…
+        </p>
+      ) : null}
       <UserMemoryPanel
         environmentId={data.environmentId}
         highlight={highlight}

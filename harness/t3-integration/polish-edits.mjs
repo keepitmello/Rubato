@@ -12,6 +12,11 @@
 //   the details come back when room returns. Commit & push and project scripts live
 //   only in this panel, so they wait for a wider canvas too.
 // - The details show their section headings (Workspace, Version Control).
+// - A split row (Commit & push | ⌄, main | ⌄) carries one hover fill: T3 filled the row and
+//   then the hovered half again, so the half under the pointer showed a second gray box.
+//   Rows round at 6px like the other macOS controls, and the divider between blocks is a
+//   0.5px line on the 16px axis that rubatoPolish.css draws from a variable T3's own
+//   placement rule raises, so the CSS stays off :has().
 // - "Open a surface" in the empty right panel fills the panel width with larger rows.
 // - An unsent draft is a state, not a warning: its sidebar row keeps the normal
 //   surface and the pen turns the sidebar's muted color instead of warning yellow.
@@ -183,6 +188,29 @@ export const polishEdits = {
       '                    title={groupTitles[group]}\n                    showHeading\n                    separated={false}\n',
       'replace',
     ],
+    [
+      '                    "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]:not(:empty))~&]:border-t",\n',
+      '                    "[[data-thread-details-unit]:has([data-thread-details-block]:not(:empty))~&]:[--rb-divider:1]",\n',
+      'replace',
+    ],
+  ],
+  'apps/web/src/components/chat/threadDetailsPanelStyles.ts': [
+    [
+      'const THREAD_DETAILS_PANEL_HALF_HOVER_SURFACE_CLASS =\n  "hover:bg-black/[0.035] dark:hover:bg-white/[0.08]";\n',
+      '// Rubato: the row\'s own fill is the only one; a half adds none (polish-edits.mjs).\nconst THREAD_DETAILS_PANEL_HALF_HOVER_SURFACE_CLASS = "";\n',
+      'replace',
+    ],
+    [
+      'const THREAD_DETAILS_PANEL_SPLIT_BUTTON_SURFACE_CLASS = `${THREAD_DETAILS_PANEL_ROW_SURFACE_CLASS} data-popup-open:!bg-black/[0.035] dark:data-popup-open:!bg-white/[0.08]`;\n',
+      '// Rubato: the split group fills once on hover and while its menu is open; the halves stay clear.\nconst THREAD_DETAILS_PANEL_SPLIT_BUTTON_SURFACE_CLASS = `${THREAD_DETAILS_PANEL_RESTING_BUTTON_SURFACE_CLASS} hover:!bg-transparent data-pressed:!bg-transparent data-popup-open:!bg-transparent`;\n',
+      'replace',
+    ],
+    ['// The row keeps its soft fill while each half stacks a second one, like the split controls nearby.\n', '', 'replace'],
+    ['const THREAD_DETAILS_PANEL_CONTROL_CLASS = `h-8 min-w-0 rounded-lg ', 'const THREAD_DETAILS_PANEL_CONTROL_CLASS = `h-8 min-w-0 rounded-md ', 'replace'],
+    ['items-center rounded-s-lg ${THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS}', 'items-center rounded-s-md ${THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS}', 'replace'],
+    ['= `rounded-e-lg ${THREAD_DETAILS_PANEL_HALF_HOVER_SURFACE_CLASS}`;', '= `rounded-e-md ${THREAD_DETAILS_PANEL_HALF_HOVER_SURFACE_CLASS}`;', 'replace'],
+    ['`h-8 w-full min-w-0 justify-start rounded-lg border border-transparent ', '`h-8 w-full min-w-0 justify-start rounded-md border border-transparent ', 'replace'],
+    ['`group/details-split flex w-full items-center rounded-lg ', '`group/details-split flex w-full items-center rounded-md ', 'replace'],
   ],
   'apps/web/src/components/RightPanelTabs.tsx': [
     // The content card is drawn only around an opened surface. Marking the empty state

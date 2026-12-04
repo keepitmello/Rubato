@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { avatarFile, composeCompanionPrompt, companionPaths, personalPiecePath, PIECES, readProfile, readSettings, writeState } from '../companion.mjs';
-import { applyProposal, changeOnboarding, createCompanion, declineProposal, listProposals, onboardingView, propose, setPicture, writeCards, cardsView, UNNAMED_TITLE } from '../manage.mjs';
+import { applyProposal, changeOnboarding, createCompanion, declineProposal, deleteCompanion, listProposals, onboardingView, propose, setPicture, writeCards, cardsView, UNNAMED_TITLE } from '../manage.mjs';
 import { companionEnv, listCompanions } from '../registry.mjs';
 import { companionSettings } from '../settings.mjs';
 import { wakeSeedText } from '../control-tower.mjs';
@@ -231,4 +231,23 @@ test('rewriting itself: a new companion gets the product prompting-principles; a
   writeFileSync(path.join(own, 'prompting-principles', 'SKILL.md'), '---\nname: prompting-principles\ndescription: mine\n---\nmine\n');
   const mine = loadSkillEntries([{ dir: own, source: 'personal-companion' }, ...COMPANION_SKILL_DIRS]).find((skill) => skill.name === 'prompting-principles');
   assert.equal(mine.description, 'mine');
+});
+
+test('deleteCompanion removes app-made home, preserves hand-registered external home, and refuses default', (t) => {
+  const { env } = machine(t);
+  const created = createCompanion({ env, defaultsDir, id: 'companion-deadbeef' });
+  assert.ok(existsSync(created.home));
+  const res = deleteCompanion({ id: 'companion-deadbeef', env });
+  assert.deepEqual(res, { id: 'companion-deadbeef', removedHome: true });
+  assert.equal(existsSync(created.home), false, 'app-made home is deleted');
+  assert.equal(listCompanions(env).some((p) => p.id === 'companion-deadbeef'), false);
+
+  const rooBefore = listCompanions(env).find((p) => p.id === 'roo');
+  assert.ok(rooBefore && existsSync(rooBefore.home));
+  const rooRes = deleteCompanion({ id: 'roo', env });
+  assert.deepEqual(rooRes, { id: 'roo', removedHome: false });
+  assert.equal(existsSync(rooBefore.home), true, 'external hand-registered home stays untouched');
+  assert.equal(listCompanions(env).some((p) => p.id === 'roo'), false);
+
+  assert.throws(() => deleteCompanion({ id: 'segno', env }), (err) => err.code === 'forbidden');
 });

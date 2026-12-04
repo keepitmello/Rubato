@@ -300,7 +300,6 @@ export function UserMemoryPanel({
                   ask={inlineAsk(item.path)}
                   highlighted={highlight === item.path}
                   busy={busy}
-                  tagged={companion !== null}
                   onSend={(request) => send(request, { path: item.path, text: item.text }, { fromComposer: false })}
                   onEdit={editAgain}
                 />
@@ -826,13 +825,10 @@ function RememberedItem({
   ask,
   highlighted,
   busy,
-  tagged = false,
   onSend,
   onEdit,
 }: {
   item: UserMemoryItem;
-  /** Shown next to a companion's own lines: say that every agent reads this one. */
-  tagged?: boolean;
   changed: UserMemoryChange | null;
   /** The newest request sent from this page about this line, shown under it. */
   ask: UserMemoryAsk | null;
@@ -864,9 +860,6 @@ function RememberedItem({
       className={cn(highlighted && "bg-info/8", changed && ask?.state !== "working" && "bg-success/6")}
       title={
         <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          {tagged ? (
-            <RubatoStatusTag tone="outline">All agents</RubatoStatusTag>
-          ) : null}
           <span translate="no" className="font-normal">
             {item.text}
           </span>
@@ -875,7 +868,13 @@ function RememberedItem({
       }
       description={basis ?? undefined}
       control={
-        <span className="flex flex-wrap justify-end gap-0.5">
+        <span
+          className={cn(
+            "flex flex-wrap justify-end gap-0.5 transition-opacity",
+            // Where a pointer can hover, a line's actions wait for it (or for keyboard focus), so the list reads as a list.
+            !why && mode === "idle" && "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/settings-row:opacity-100 [@media(hover:hover)]:focus-within:opacity-100",
+          )}
+        >
           <Button size="xs" variant="ghost" aria-expanded={why} onClick={() => setWhy(!why)}>
             <MessageCircleQuestionIcon className="size-3" />
             Why?

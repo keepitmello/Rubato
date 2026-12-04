@@ -1,11 +1,13 @@
 // Settings › Companion (intent companion-manage; mockup ~/.rubato/scratch/companion-ux/mock.html).
 // Talking is the way to change a companion; this page is its view and fallback.
 //
-//   ┌ My companions ┐ ┌ profile: picture (camera menu) · name · what it calls you · since · on · Talk ┐
-//   │ face name     │ │ ┌ Who it is ───────────┐ ┌ What it knows about me ┐                          │
-//   │ line          │ │ │ rows · Change by talking (primary) · Full text                         │
-//   │ + New         │ │ ┌ Life ────────────────┐ ┌ Connections ───────────┐                          │
-//   └───────────────┘ │ ▸ Advanced: every prompt piece, tools, resident memory, Rubato's defaults       │
+//   [face Segno] [face Roo]                                         + New companion   Talk
+//   ┌ picture · name · what it calls you · since ·················· on ┐
+//   ┌ sidebar icon ································ upload · ask to draw ┐
+//   Who Segno is                                     Full text · Change by talking
+//   ┌ label · its words ┐   (one column; each header sits outside its card, DESIGN.md)
+//   What Segno knows about me · Model · Life · Connections · Dream
+//   ▸ Advanced: every prompt piece, tools, resident memory, Rubato's defaults
 //
 // The list always shows, even with one companion; "New companion" makes one (create) and opens its
 // room once its first conversation is in the app. "Change by talking" opens the room with a short
@@ -20,17 +22,26 @@
 // (store.mjs TELEGRAM_ENABLED) the server answers no status and those rows do not show; the
 // Telegram row itself shows only for a profile that has Telegram.
 import { MessageCircleIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { companionModelAccounts, companionGeminiStart } from "@t3tools/shared/rubatoCompanionModelChoice";
 import { primaryServerProvidersAtom, primaryServerSettingsAtom } from "../../state/server";
 
 import { cn } from "../../lib/utils";
-import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
+import { subscribeUiLanguage, uiLanguage, uiText } from "../../rubatoI18n";
+import { requestConfirmDialog } from "../../confirmDialog";
 import {
   acceptCompanionStatus,
   createCompanion,
+  deleteCompanion,
   rubatoCompanion,
   selectCompanion,
   switchCompanionModelWithPrompt,
@@ -77,9 +88,9 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { RubatoCompanionPicture } from "./RubatoCompanionPicture";
 import { RubatoCompanionIconSetting } from "./RubatoCompanionIconSetting";
-import { RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
+import { RubatoGroupedCard, RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
 import { SettingsGroup } from "./SettingsGroup";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsRow } from "./settingsLayout";
 
 function reportError(title: string, error: unknown) {
   toastManager.add({
@@ -300,12 +311,81 @@ function PieceEditor({
 
 
 
-// ── The list ──────────────────────────────────────────────────────────────────────────────────
+// ── Layout ────────────────────────────────────────────────────────────────────────────────────
+// One grammar for the whole page (DESIGN.md): a section's header sits outside its card, the card
+// holds plain rows on the 16px axis, and a long explanation moves to the caption under the card.
+
+function Section({
+  id,
+  title,
+  aside,
+  footer,
+  children,
+}: {
+  id?: string;
+  title: ReactNode;
+  aside?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section id={id} className="min-w-0 space-y-2.5">
+      <div data-settings-scroll-target="" className="flex min-h-7 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <h2 className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-foreground">{title}</h2>
+        {aside ? <div className="flex shrink-0 items-center gap-1.5">{aside}</div> : null}
+      </div>
+      <SettingsGroup>{children}</SettingsGroup>
+      {footer ? <p className="px-4 text-xs text-muted-foreground">{footer}</p> : null}
+    </section>
+  );
+}
+
+function Row({
+  title,
+  description,
+  control,
+  children,
+  className,
+  ...rest
+}: Omit<ComponentPropsWithoutRef<"div">, "title"> & {
+  title: ReactNode;
+  description?: ReactNode;
+  control?: ReactNode;
+}) {
+  return (
+    <div {...rest} className={cn("px-4 py-2.5", className)}>
+      <div className="flex min-h-5 items-center justify-between gap-4">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-[13px] leading-[18px] text-foreground">{title}</span>
+          {description ? <span className="text-xs leading-normal text-muted-foreground">{description}</span> : null}
+        </div>
+        {control ? <div className="flex shrink-0 items-center gap-2">{control}</div> : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Inset 0.5px dividers between rows that sit in a card without being a settings group (Advanced). */
+const INSET_DIVIDED =
+  "*:not-first:relative *:not-first:before:pointer-events-none *:not-first:before:absolute *:not-first:before:inset-x-4 *:not-first:before:top-0 *:not-first:before:h-[0.5px] *:not-first:before:bg-border";
+
+// ── The companions ────────────────────────────────────────────────────────────────────────────
 
 const RUBATO_DEFAULT_ACCOUNT = "__rubato_default__";
 const UNSELECTED_MODEL = "__none__";
 
-function CompanionList({ companions, selectedId }: { companions: readonly CompanionChoice[]; selectedId: string }) {
+/**
+ * Every companion in one row above the page, the selected one on a raised thumb; New companion and
+ * Talk sit at its end. Choosing a provider for a new companion opens as a card under the row.
+ */
+function CompanionStrip({
+  companions,
+  selected,
+}: {
+  companions: readonly CompanionChoice[];
+  selected: CompanionChoice | undefined;
+}) {
   const environmentId = useReadyEnvironmentId();
   const openRoom = useOpenCompanionRoom();
   const [creating, setCreating] = useState(false);
@@ -336,60 +416,66 @@ function CompanionList({ companions, selectedId }: { companions: readonly Compan
     }
     setCreating(false);
   };
+  const threadId = selected?.threadId ?? null;
   return (
-    <SettingsGroup divided={false} className="w-full shrink-0 @2xl:w-56 @2xl:self-start">
-      <nav
-        aria-label="My companions"
-        data-rubato-companion-list=""
-        className="flex flex-col gap-1 p-2.5 text-card-foreground"
-      >
-        <div className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">My companions</div>
-        {companions.map((item) => {
-          const line = companionListLine(item);
-          return (
-            <button
-              key={item.id}
-              type="button"
-              data-rubato-companion-item={item.id}
-              aria-current={item.id === selectedId ? "true" : undefined}
-              onClick={() => selectCompanion(item.id)}
-              className={cn(
-                "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors",
-                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-                item.id === selectedId ? "bg-accent" : "hover:bg-accent/60",
-              )}
-            >
-              <RubatoCompanionFace companion={item} className="size-9 text-sm" />
-              <span className="flex min-w-0 flex-col">
-                <span className="truncate text-[13px] font-semibold">{item.title}</span>
-                <span className="truncate text-xs text-muted-foreground">
-                  {line.map((part, index) => (
-                    <span key={part}>
-                      {index > 0 ? " · " : null}
-                      <span>{part}</span>
-                    </span>
-                  ))}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-rubato-companion-new=""
-          disabled={creating || environmentId === null}
-          onClick={() => (accounts.length ? setChoosing(!choosing) : void create())}
-          className="mt-2 w-full border-dashed text-xs"
+    <div className="flex min-w-0 flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <nav
+          aria-label="My companions"
+          data-rubato-companion-list=""
+          className="flex min-w-0 flex-wrap items-center gap-1"
         >
-          {creating ? <Spinner className="size-3.5" /> : <PlusIcon aria-hidden="true" className="size-3.5" />}
-          <span>{creating ? "Waking it up…" : "New companion"}</span>
-        </Button>
-        {choosing && accounts.length > 0 ? (
-          <div className="flex flex-col gap-2 px-1 py-1.5">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">Provider</span>
+          {companions.map((item) => {
+            const current = item.id === selected?.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-rubato-companion-item={item.id}
+                aria-current={current ? "true" : undefined}
+                onClick={() => selectCompanion(item.id)}
+                className={cn(
+                  "flex h-8 max-w-52 cursor-pointer items-center gap-2 rounded-[7px] pr-3 pl-1 text-[13px] transition-colors",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                  current
+                    ? "bg-card font-medium text-foreground shadow-xs/5 ring-[0.5px] ring-border"
+                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                )}
+              >
+                <RubatoCompanionFace companion={item} className="size-6 text-[11px]" />
+                <span className="truncate">{item.title}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-rubato-companion-new=""
+            aria-expanded={accounts.length ? choosing : undefined}
+            disabled={creating || environmentId === null}
+            onClick={() => (accounts.length ? setChoosing(!choosing) : void create())}
+          >
+            {creating ? <Spinner className="size-3.5" /> : <PlusIcon aria-hidden="true" className="size-3.5" />}
+            <span>{creating ? "Waking it up…" : "New companion"}</span>
+          </Button>
+          <Button size="sm" variant="outline" disabled={threadId === null || environmentId === null} onClick={() => void openRoom(threadId)}>
+            {selected?.settings.enabled === true && threadId === null ? (
+              <Spinner className="size-3.5" />
+            ) : (
+              <MessageCircleIcon aria-hidden="true" className="size-3.5" />
+            )}
+            Talk
+          </Button>
+        </div>
+      </div>
+      {choosing && accounts.length > 0 ? (
+        <SettingsGroup data-rubato-companion-new-choice="">
+          <Row
+            title="Provider"
+            control={
               <Select
                 value={accountId || RUBATO_DEFAULT_ACCOUNT}
                 disabled={creating}
@@ -406,12 +492,12 @@ function CompanionList({ companions, selectedId }: { companions: readonly Compan
                   setModel(next?.defaultModel ?? "");
                 }}
               >
-                <SelectTrigger size="sm" aria-label="Provider" className="w-full min-w-0 text-xs" disabled={creating}>
+                <SelectTrigger size="sm" aria-label="Provider" className="w-auto min-w-44 max-w-64" disabled={creating}>
                   <SelectValue>
                     {account ? <span translate="no">{`Gemini · ${account.label}`}</span> : "Rubato default"}
                   </SelectValue>
                 </SelectTrigger>
-                <SelectPopup align="start" alignItemWithTrigger={false}>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
                   <SelectItem value={RUBATO_DEFAULT_ACCOUNT}>Rubato default</SelectItem>
                   {!accountId ? (
                     <SelectItem value="gemini">
@@ -425,10 +511,12 @@ function CompanionList({ companions, selectedId }: { companions: readonly Compan
                   ))}
                 </SelectPopup>
               </Select>
-            </div>
-            {account ? (
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-muted-foreground">Model</span>
+            }
+          />
+          {account ? (
+            <Row
+              title="Model"
+              control={
                 <Select
                   value={model || UNSELECTED_MODEL}
                   disabled={creating}
@@ -436,12 +524,12 @@ function CompanionList({ companions, selectedId }: { companions: readonly Compan
                     if (typeof next === "string") setModel(next === UNSELECTED_MODEL ? "" : next);
                   }}
                 >
-                  <SelectTrigger size="sm" aria-label="Model" className="w-full min-w-0 text-xs" disabled={creating}>
+                  <SelectTrigger size="sm" aria-label="Model" className="w-auto min-w-44 max-w-64" disabled={creating}>
                     <SelectValue>
                       {selectedModel ? <span translate="no">{selectedModel.name}</span> : "Select a model"}
                     </SelectValue>
                   </SelectTrigger>
-                  <SelectPopup align="start" alignItemWithTrigger={false}>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
                     <SelectItem value={UNSELECTED_MODEL}>Select a model</SelectItem>
                     {account.models.map((item) => (
                       <SelectItem key={item.slug} value={item.slug}>
@@ -450,53 +538,34 @@ function CompanionList({ companions, selectedId }: { companions: readonly Compan
                     ))}
                   </SelectPopup>
                 </Select>
-              </div>
-            ) : null}
+              }
+            />
+          ) : null}
+          <div className="flex justify-end gap-2 px-4 py-2.5">
+            <Button size="sm" variant="ghost" disabled={creating} onClick={() => setChoosing(false)}>
+              Cancel
+            </Button>
             <Button
               size="sm"
               disabled={creating || (Boolean(accountId) && !account?.models.some((item) => item.slug === model))}
               onClick={() => void create()}
             >
+              {creating ? <Spinner className="size-3.5" /> : null}
               Create companion
             </Button>
           </div>
-        ) : null}
-      </nav>
-    </SettingsGroup>
-  );
-}
-
-// ── Cards ─────────────────────────────────────────────────────────────────────────────────────
-
-function Card({ id, title, children, className }: { id?: string; title: ReactNode; children: ReactNode; className?: string }) {
-  return (
-    <section id={id} className={cn("flex min-w-0 flex-col", className)}>
-      <SettingsGroup divided={false} className="flex min-w-0 flex-1 flex-col">
-        <div className="flex min-w-0 flex-1 flex-col px-4 py-3 text-card-foreground">
-          <h3 className="mb-1.5 text-[13px] font-semibold leading-5 tracking-[-0.005em] text-foreground">{title}</h3>
-          {children}
-        </div>
-      </SettingsGroup>
-    </section>
-  );
-}
-
-function CardRow({ id, title, description, control }: { id?: string; title: ReactNode; description?: ReactNode; control?: ReactNode }) {
-  return (
-    <div id={id} className="flex items-center justify-between gap-3 border-t border-border/50 py-2.5 first-of-type:border-t-0">
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-[13px] leading-[18px] text-foreground">{title}</span>
-        {description ? <span className="text-xs leading-normal text-muted-foreground">{description}</span> : null}
-      </div>
-      {control ? <div className="flex shrink-0 items-center gap-2">{control}</div> : null}
+        </SettingsGroup>
+      ) : null}
     </div>
   );
 }
 
+// ── Model ─────────────────────────────────────────────────────────────────────────────────────
+
 const COMPANION_AGY_EFFORTS = ["low", "medium", "high"] as const;
 const AGY_EFFORT_PATTERN = /^(gemini-.+)-(low|medium|high|xhigh|max)$/;
 
-function CompanionModelCard({
+function CompanionModelSection({
   companion,
   environmentId,
   threadId,
@@ -562,111 +631,115 @@ function CompanionModelCard({
   })();
 
   return (
-    <Card id="rubato-companion-model" title="Model">
-      <CardRow
+    <Section
+      id="rubato-companion-model"
+      title="Model"
+      footer="Switch between Rubato and Gemini (Antigravity) models. Choosing a model asks whether to open a fresh context window or continue."
+    >
+      <Row
         title="Conversation model"
-        description="Switch between Rubato and Gemini (Antigravity) models. Choosing a model asks whether to open a fresh context window or continue."
         control={
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              value={activeValue || null}
+          <Select
+            value={activeValue || null}
+            disabled={disabled}
+            onValueChange={(raw) => {
+              if (typeof raw !== "string" || raw === activeValue) return;
+              const sep = raw.indexOf("\u0000");
+              if (sep < 1) return;
+              const instanceId = raw.slice(0, sep);
+              const model = raw.slice(sep + 1);
+              const gemini = geminiAccounts.some((account) => account.instanceId === instanceId);
+              void switchTo(instanceId, model, gemini ? (isActiveGemini ? activeEffort : "medium") : undefined);
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-auto min-w-44 max-w-64"
+              aria-label="Conversation model"
               disabled={disabled}
-              onValueChange={(raw) => {
-                if (typeof raw !== "string" || raw === activeValue) return;
-                const sep = raw.indexOf("\u0000");
-                if (sep < 1) return;
-                const instanceId = raw.slice(0, sep);
-                const model = raw.slice(sep + 1);
-                const gemini = geminiAccounts.some((account) => account.instanceId === instanceId);
-                void switchTo(instanceId, model, gemini ? (isActiveGemini ? activeEffort : "medium") : undefined);
+            >
+              <SelectValue>
+                {activeModelLabel ? <span translate="no">{activeModelLabel}</span> : "Select a model"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {rubatoEngine && rubatoModels.length > 0 ? (
+                <SelectGroup>
+                  <SelectGroupLabel>
+                    <span translate="no">Rubato</span>
+                  </SelectGroupLabel>
+                  {rubatoModels.map((model) => (
+                    <SelectItem
+                      key={`${rubatoEngine.instanceId}:${model.slug}`}
+                      value={`${rubatoEngine.instanceId}\u0000${model.slug}`}
+                    >
+                      <span translate="no">{model.name}</span>
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ) : null}
+              {geminiAccounts.map((account) => (
+                <SelectGroup key={account.instanceId}>
+                  <SelectGroupLabel>
+                    <span translate="no">{`Gemini · ${account.label}`}</span>
+                  </SelectGroupLabel>
+                  {account.models.map((model) => (
+                    <SelectItem
+                      key={`${account.instanceId}:${model.slug}`}
+                      value={`${account.instanceId}\u0000${model.slug}`}
+                    >
+                      <span translate="no">{model.name}</span>
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      {isActiveGemini && active ? (
+        <Row
+          title="Thinking effort"
+          control={
+            <Select
+              value={activeEffort}
+              disabled={disabled}
+              onValueChange={(next) => {
+                if (typeof next === "string" && next !== activeEffort) {
+                  void switchTo(active.instanceId, activeBaseModel, next);
+                }
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-44 max-w-64"
-                aria-label="Conversation model"
-                disabled={disabled}
-              >
-                <SelectValue>
-                  {activeModelLabel ? <span translate="no">{activeModelLabel}</span> : "Select a model"}
-                </SelectValue>
+              <SelectTrigger size="sm" className="w-auto min-w-24" aria-label="Thinking effort" disabled={disabled}>
+                <SelectValue>{activeEffort}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                {rubatoEngine && rubatoModels.length > 0 ? (
-                  <SelectGroup>
-                    <SelectGroupLabel>
-                      <span translate="no">Rubato</span>
-                    </SelectGroupLabel>
-                    {rubatoModels.map((model) => (
-                      <SelectItem
-                        key={`${rubatoEngine.instanceId}:${model.slug}`}
-                        value={`${rubatoEngine.instanceId}\u0000${model.slug}`}
-                      >
-                        <span translate="no">{model.name}</span>
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ) : null}
-                {geminiAccounts.map((account) => (
-                  <SelectGroup key={account.instanceId}>
-                    <SelectGroupLabel>
-                      <span translate="no">{`Gemini · ${account.label}`}</span>
-                    </SelectGroupLabel>
-                    {account.models.map((model) => (
-                      <SelectItem
-                        key={`${account.instanceId}:${model.slug}`}
-                        value={`${account.instanceId}\u0000${model.slug}`}
-                      >
-                        <span translate="no">{model.name}</span>
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
+                {COMPANION_AGY_EFFORTS.map((level) => (
+                  <SelectItem key={level} value={level}>
+                    {level}
+                  </SelectItem>
                 ))}
               </SelectPopup>
             </Select>
-            {isActiveGemini && active ? (
-              <Select
-                value={activeEffort}
-                disabled={disabled}
-                onValueChange={(next) => {
-                  if (typeof next === "string" && next !== activeEffort) {
-                    void switchTo(active.instanceId, activeBaseModel, next);
-                  }
-                }}
-              >
-                <SelectTrigger size="sm" className="w-auto min-w-24" aria-label="Thinking effort" disabled={disabled}>
-                  <SelectValue>{activeEffort}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {COMPANION_AGY_EFFORTS.map((level) => (
-                    <SelectItem key={level} value={level}>
-                      {level}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            ) : null}
-          </div>
-        }
-      />
-    </Card>
+          }
+        />
+      ) : null}
+    </Section>
   );
 }
+
+// ── Dream ─────────────────────────────────────────────────────────────────────────────────────
 
 /**
  * This companion's own dream ladder (companion.mjs dream.models), with Settings › Memory's editor.
  * Empty means the user's dream models for all of Rubato, then Rubato's own; the companion can set
  * the same list in conversation.
  */
-function CompanionDreamModels({
-  models,
-  busy,
-  save,
-}: {
-  models: readonly CompanionDreamModel[];
-  busy: boolean;
-  save: (patch: CompanionSettingsPatch) => Promise<boolean>;
-}) {
+function useCompanionDreamModels(
+  models: readonly CompanionDreamModel[],
+  busy: boolean,
+  save: (patch: CompanionSettingsPatch) => Promise<boolean>,
+) {
   // The list as last edited here: a second edit made before the first save answers builds on the first.
   const [local, setLocal] = useState<readonly CompanionDreamModel[]>(models);
   useEffect(() => {
@@ -677,29 +750,47 @@ function CompanionDreamModels({
     setLocal(list);
     return save({ dream: { models: list } });
   };
+  return { local, store };
+}
+
+function DreamSection({
+  dream,
+  busy,
+  save,
+}: {
+  dream: NonNullable<CompanionChoice["settings"]["dream"]>;
+  busy: boolean;
+  save: (patch: CompanionSettingsPatch) => Promise<boolean>;
+}) {
+  const { local, store } = useCompanionDreamModels(dream.models ?? [], busy, save);
   return (
-    // The editor is a settings row with its own 16px inset; pull it back to the card edge so its text
-    // stays on the card's axis instead of indenting twice.
-    <div data-rubato-companion-dream-models="" className="-mx-4">
-      <DreamModelsEditor
-        models={local.map(({ model, reasoning }) => ({ model, reasoning: reasoning ?? null }))}
-        onChange={(next) => void store(next)}
-        title="Dream models"
-        subject="its dream"
-        description={
-          local.length === 0
-            ? "Uses the dream models you set in Settings › Memory, or Opus then Sonnet if you set none there. Add one to give this companion its own."
-            : "Its memory dream and document upkeep try these in order and use the first one that answers."
-        }
-      />
-      {local.length > 0 ? (
-        <div className="flex justify-end px-4 pb-2">
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void store([])}>
+    <Section
+      id="rubato-companion-dream"
+      title="Dream"
+      aside={
+        local.length > 0 ? (
+          <Button size="xs" variant="ghost" disabled={busy} onClick={() => void store([])}>
             Stop using its own models
           </Button>
-        </div>
-      ) : null}
-    </div>
+        ) : null
+      }
+    >
+      {/* The editor is a settings row with its own 16px inset, so it sits on the card's axis as is. */}
+      <div data-rubato-companion-dream-models="">
+        <DreamModelsEditor
+          models={local.map(({ model, reasoning }) => ({ model, reasoning: reasoning ?? null }))}
+          onChange={(next) => void store(next)}
+          title="Dream models"
+          subject="its dream"
+          description={
+            local.length === 0
+              ? "Uses the dream models you set in Settings › Memory, or Opus then Sonnet if you set none there. Add one to give this companion its own."
+              : "Its memory dream and document upkeep try these in order and use the first one that answers."
+          }
+        />
+      </div>
+      <DocsUpkeep docs={dream.docs} busy={busy} save={save} />
+    </Section>
   );
 }
 
@@ -741,7 +832,7 @@ function DocsUpkeep({
   );
   return (
     <>
-      <CardRow
+      <Row
         id="rubato-companion-docs"
         title="Tidying documents"
         description={docs.roots.length === 0 ? "Nothing to tend yet. Tell it which folders to keep tidy." : "After its memory, its dream keeps these tidy"}
@@ -766,17 +857,25 @@ function DocsUpkeep({
         }
       />
       {docs.roots.map((root, index) => (
-        <div key={root.path} data-rubato-companion-docs-root="" className="flex items-center gap-2 pb-2">
-          <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs" translate="no" title={root.path}>
-            {root.path}
-          </span>
-          {modeSelect(root.mode, (next) => void saveRoots(docs.roots.map((item, at) => (at === index ? { ...item, mode: next } : item))), "How it is tended")}
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void saveRoots(docs.roots.filter((_, at) => at !== index))}>
-            Remove
-          </Button>
-        </div>
+        <Row
+          key={root.path}
+          data-rubato-companion-docs-root=""
+          title={
+            <span className="block truncate" translate="no" title={root.path}>
+              {root.path}
+            </span>
+          }
+          control={
+            <>
+              {modeSelect(root.mode, (next) => void saveRoots(docs.roots.map((item, at) => (at === index ? { ...item, mode: next } : item))), "How it is tended")}
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void saveRoots(docs.roots.filter((_, at) => at !== index))}>
+                Remove
+              </Button>
+            </>
+          }
+        />
       ))}
-      <div className="flex items-center gap-2 pb-2">
+      <div className="flex items-center gap-2 px-4 py-2.5">
         <Input
           aria-label="Folder or file to tend"
           className="h-8 flex-1"
@@ -803,8 +902,10 @@ function DocsUpkeep({
   );
 }
 
+// ── Who it is · what it knows ─────────────────────────────────────────────────────────────────
+
 /** "Who it is" or "What it knows about me", in the companion's own words. */
-function SummaryCard({
+function SummarySection({
   id,
   title,
   card,
@@ -828,42 +929,45 @@ function SummaryCard({
   canTalk: boolean;
 }) {
   return (
-    <Card id={id} title={<span translate="no">{title}</span>}>
+    <Section
+      id={id}
+      title={<span translate="no">{title}</span>}
+      aside={
+        <>
+          <Button size="xs" variant="ghost" onClick={onFullText}>
+            Full text
+          </Button>
+          {loaded && !card ? (
+            <Button size="xs" variant="outline" disabled={!canTalk} onClick={onSumUp}>
+              <MessageCircleIcon aria-hidden="true" className="size-3.5" />
+              Ask it to sum up
+            </Button>
+          ) : (
+            <Button size="xs" variant="outline" disabled={!canTalk} onClick={onTalk}>
+              <MessageCircleIcon aria-hidden="true" className="size-3.5" />
+              Change by talking
+            </Button>
+          )}
+        </>
+      }
+    >
       {!loaded ? (
-        <div className="py-3">
+        <div className="flex px-4 py-2.5">
           <Spinner className="size-4" />
         </div>
       ) : card && card.rows.length > 0 ? (
-        <dl className="flex flex-col">
-          {card.rows.map((row) => (
-            <div key={row.key} className="flex gap-3 border-t border-border/50 py-2 text-[13px] first:border-t-0">
-              <dt className="w-20 shrink-0 text-xs text-muted-foreground">{labels[row.key] ?? row.key}</dt>
-              <dd className="min-w-0 flex-1 text-[13px]" translate="no">
-                {row.text}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        card.rows.map((row) => (
+          <div key={row.key} className="flex gap-4 px-4 py-2.5 text-[13px] leading-[18px]">
+            <span className="w-28 shrink-0 text-muted-foreground">{labels[row.key] ?? row.key}</span>
+            <span className="min-w-0 flex-1 text-foreground" translate="no">
+              {row.text}
+            </span>
+          </div>
+        ))
       ) : (
-        <p className="py-2 text-[13px] text-muted-foreground">{waitingText}</p>
+        <p className="px-4 py-2.5 text-[13px] text-muted-foreground">{waitingText}</p>
       )}
-      <div className="mt-3 flex flex-wrap gap-2">
-        {loaded && !card ? (
-          <Button size="sm" disabled={!canTalk} onClick={onSumUp}>
-            <MessageCircleIcon aria-hidden="true" className="size-3.5" />
-            Ask it to sum up
-          </Button>
-        ) : (
-          <Button size="sm" disabled={!canTalk} onClick={onTalk}>
-            <MessageCircleIcon aria-hidden="true" className="size-3.5" />
-            Change by talking
-          </Button>
-        )}
-        <Button size="sm" variant="ghost" onClick={onFullText}>
-          Full text
-        </Button>
-      </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -945,6 +1049,7 @@ function useTelegram(environmentId: EnvironmentId | null) {
   return { telegram, busy, error, off, run };
 }
 
+/** Telegram's own rows, opened in place under the Telegram row of the same card. */
 function TelegramDetails({
   environmentId,
   title,
@@ -967,9 +1072,10 @@ function TelegramDetails({
   const paired = telegram.pairing.status === "paired";
   const waiting = telegram.pairing.status === "pending";
   return (
-    <div data-rubato-companion-telegram="" className="mt-1 mb-2 flex flex-col rounded-xl border border-border/60 bg-muted/20 px-3 py-1">
-      <CardRow
+    <>
+      <Row
         id="rubato-companion-telegram-enabled"
+        data-rubato-companion-telegram=""
         title="Telegram"
         description={`Talk to ${title} from your own Telegram chat. Anything ${title} writes to someone else waits here for you.`}
         control={
@@ -983,28 +1089,29 @@ function TelegramDetails({
       />
       {!made ? (
         <>
-          <CardRow
+          <Row
             id="rubato-companion-telegram-token"
             title="Paste the token @BotFather gave you"
             description="In Telegram, open @BotFather, send /newbot, answer its two questions, and paste the token it sends back here."
-          />
-          <div className="flex items-center gap-2 pb-2">
-            <Input
-              aria-label="Telegram bot token"
-              className="h-8 flex-1"
-              placeholder="123456789:AA…"
-              value={token}
-              disabled={busy}
-              onChange={(event) => setToken(event.target.value)}
-            />
-            <Button size="sm" disabled={busy || token.trim() === ""}
-              onClick={() => void run(() => rubatoCompanion.setTelegramToken(environmentId, token.trim()))}>
-              {busy ? <Spinner className="size-3.5" /> : null}
-              Save
-            </Button>
-          </div>
+          >
+            <div className="mt-2 flex items-center gap-2">
+              <Input
+                aria-label="Telegram bot token"
+                className="h-8 flex-1"
+                placeholder="123456789:AA…"
+                value={token}
+                disabled={busy}
+                onChange={(event) => setToken(event.target.value)}
+              />
+              <Button size="sm" disabled={busy || token.trim() === ""}
+                onClick={() => void run(() => rubatoCompanion.setTelegramToken(environmentId, token.trim()))}>
+                {busy ? <Spinner className="size-3.5" /> : null}
+                Save
+              </Button>
+            </div>
+          </Row>
           {telegram.botCreation?.available ? (
-            <CardRow
+            <Row
               id="rubato-companion-telegram-create"
               title="Or let Rubato make it"
               description="Rubato asks @BotFather from your own Telegram account and keeps the token. Nothing for you to do in Telegram."
@@ -1019,24 +1126,28 @@ function TelegramDetails({
           ) : null}
         </>
       ) : (
-        <CardRow
+        <Row
           id="rubato-companion-telegram-bot"
           title={telegram.bot.name ?? `${title}'s bot`}
           description={telegram.bot.username ? `@${telegram.bot.username}` : `The bot Rubato made for ${title}.`}
           control={
             telegram.bot.token ? (
-              <RubatoStatusTag tone="outline">
-                <span translate="no">{telegram.bot.token}</span>
-              </RubatoStatusTag>
+              <span className="text-xs text-muted-foreground tabular-nums" translate="no">
+                {telegram.bot.token}
+              </span>
             ) : null
           }
         />
       )}
       {telegram.handoff.error ? (
-        <CardRow id="rubato-companion-telegram-error" title="The last Telegram request failed" description={telegram.handoff.error} />
+        <Row
+          id="rubato-companion-telegram-error"
+          title={<span className="text-destructive-foreground">The last Telegram request failed</span>}
+          description={telegram.handoff.error}
+        />
       ) : null}
       {made && !paired ? (
-        <CardRow
+        <Row
           id="rubato-companion-telegram-pair"
           title="Pair your chat"
           description={
@@ -1059,7 +1170,7 @@ function TelegramDetails({
         />
       ) : null}
       {paired ? (
-        <CardRow
+        <Row
           id="rubato-companion-telegram-chat"
           title="Your chat"
           description={telegram.pairing.chat?.name ?? telegram.pairing.chat?.chatId ?? ""}
@@ -1071,7 +1182,7 @@ function TelegramDetails({
           }
         />
       ) : null}
-      <CardRow
+      <Row
         id="rubato-companion-telegram-approval"
         title="Hold messages to others"
         description={`Anything ${title} writes to someone other than you waits here, and in your Telegram chat, until you approve it.`}
@@ -1084,7 +1195,7 @@ function TelegramDetails({
           />
         }
       />
-    </div>
+    </>
   );
 }
 
@@ -1095,7 +1206,7 @@ function telegramState(telegram: TelegramStatus): string {
   return "Not paired";
 }
 
-function ConnectionsCard({ companion, title }: { companion: CompanionChoice; title: string }) {
+function ConnectionsSection({ companion, title }: { companion: CompanionChoice; title: string }) {
   const environmentId = useReadyEnvironmentId();
   const { telegram, busy, error, off, run } = useTelegram(environmentId);
   const [telegramOpen, setTelegramOpen] = useState(false);
@@ -1105,111 +1216,111 @@ function ConnectionsCard({ companion, title }: { companion: CompanionChoice; tit
   const showVoice = telegram !== null;
   const waiting = telegram?.waiting ?? [];
   return (
-    <Card id="rubato-companion-connections" title="Connections">
-      {error && !off ? <CardRow title="Could not read the Telegram connection" description={error} /> : null}
+    <Section id="rubato-companion-connections" title="Connections">
+      {error && !off ? (
+        <Row title={<span className="text-destructive-foreground">Could not read the Telegram connection</span>} description={error} />
+      ) : null}
       {showTelegram ? (
-        <>
-          <CardRow
-            id="rubato-companion-telegram"
-            title="Telegram"
-            description={telegramState(telegram)}
-            control={
-              <>
-                {waiting.length > 0 ? (
-                  <RubatoStatusTag tone="warning" className="tabular-nums">
-                    {waiting.length}
-                  </RubatoStatusTag>
-                ) : null}
-                <Button size="xs" variant="outline" aria-expanded={telegramOpen} onClick={() => setTelegramOpen((value) => !value)}>
-                  {telegramOpen ? "Close" : telegram.bot.token == null ? "Connect" : "Manage"}
-                </Button>
-              </>
-            }
-          />
-          {telegramOpen ? (
-            <TelegramDetails environmentId={environmentId} title={title} botName={companion.title} telegram={telegram} busy={busy} run={run} />
-          ) : null}
-        </>
+        <Row
+          id="rubato-companion-telegram"
+          title="Telegram"
+          description={telegramState(telegram)}
+          control={
+            <>
+              {waiting.length > 0 ? (
+                <RubatoStatusTag tone="warning" className="tabular-nums">
+                  {waiting.length}
+                </RubatoStatusTag>
+              ) : null}
+              <Button size="xs" variant="outline" aria-expanded={telegramOpen} onClick={() => setTelegramOpen((value) => !value)}>
+                {telegramOpen ? "Close" : telegram.bot.token == null ? "Connect" : "Manage"}
+              </Button>
+            </>
+          }
+        />
+      ) : null}
+      {showTelegram && telegramOpen ? (
+        <TelegramDetails environmentId={environmentId} title={title} botName={companion.title} telegram={telegram} busy={busy} run={run} />
       ) : null}
       {showVoice ? (
-        <>
-          <CardRow
-            id="rubato-companion-voice"
-            title="Its voice"
-            description={
-              <>
-                Fish Audio · <span translate={telegram.settings.voice?.voiceId ? "no" : undefined}>{telegram.settings.voice?.voiceId ?? "Not chosen"}</span>
-              </>
-            }
-            control={
-              <Button size="xs" variant="outline" aria-expanded={voiceOpen} onClick={() => setVoiceOpen((value) => !value)}>
-                {voiceOpen ? "Close" : "Change"}
-              </Button>
-            }
-          />
-          {voiceOpen ? (
-            <div data-rubato-companion-voice="" className="mb-2 flex flex-col gap-2 rounded-xl border border-border/60 bg-muted/20 px-3 py-2">
-              <p className="text-xs text-muted-foreground">{`Voice replies speak in this Fish Audio voice. Ask ${title} to pick or change it.`}</p>
-              <div className="flex items-center gap-2">
-                <span className="text-[13px]">Fish Audio key</span>
-                <RubatoStatusTag tone={telegram.fishKey ? "success" : "outline"}>
-                  {telegram.fishKey ? <span translate="no">{telegram.fishKey}</span> : "Not set"}
-                </RubatoStatusTag>
-              </div>
-              <div className="flex items-center gap-2">
-                <Input
-                  aria-label="Fish Audio API key"
-                  className="h-8 flex-1"
-                  value={voiceKey}
-                  disabled={busy}
-                  onChange={(event) => setVoiceKey(event.target.value)}
-                />
-                <Button size="sm" disabled={busy || voiceKey.trim() === ""}
-                  onClick={() => void run(async () => {
-                    const next = await rubatoCompanion.setVoiceKey(environmentId, voiceKey.trim());
-                    setVoiceKey("");
-                    return next;
-                  })}>
-                  Save
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </>
+        <Row
+          id="rubato-companion-voice"
+          title="Its voice"
+          description={
+            <>
+              Fish Audio · <span translate={telegram.settings.voice?.voiceId ? "no" : undefined}>{telegram.settings.voice?.voiceId ?? "Not chosen"}</span>
+            </>
+          }
+          control={
+            <Button size="xs" variant="outline" aria-expanded={voiceOpen} onClick={() => setVoiceOpen((value) => !value)}>
+              {voiceOpen ? "Close" : "Change"}
+            </Button>
+          }
+        />
+      ) : null}
+      {showVoice && voiceOpen ? (
+        <Row
+          data-rubato-companion-voice=""
+          title="Fish Audio key"
+          description={`Voice replies speak in this Fish Audio voice. Ask ${title} to pick or change it.`}
+          control={
+            <span className="text-xs text-muted-foreground">
+              {telegram.fishKey ? <span translate="no">{telegram.fishKey}</span> : "Not set"}
+            </span>
+          }
+        >
+          <div className="mt-2 flex items-center gap-2">
+            <Input
+              aria-label="Fish Audio API key"
+              className="h-8 flex-1"
+              value={voiceKey}
+              disabled={busy}
+              onChange={(event) => setVoiceKey(event.target.value)}
+            />
+            <Button size="sm" disabled={busy || voiceKey.trim() === ""}
+              onClick={() => void run(async () => {
+                const next = await rubatoCompanion.setVoiceKey(environmentId, voiceKey.trim());
+                setVoiceKey("");
+                return next;
+              })}>
+              Save
+            </Button>
+          </div>
+        </Row>
       ) : null}
       {companion.calls ? (
-        <CardRow
+        <Row
           id="rubato-companion-calls"
           title="Calls"
           description="Takes calls on your phone"
-          control={<RubatoStatusTag tone="success">On</RubatoStatusTag>}
+          control={<span className="text-[13px] text-muted-foreground">On</span>}
         />
       ) : null}
       {!showTelegram && !showVoice && !companion.calls ? (
-        <p className="py-2 text-[13px] text-muted-foreground">Nothing connected yet.</p>
+        <p className="px-4 py-2.5 text-[13px] text-muted-foreground">Nothing connected yet.</p>
       ) : null}
       {/* Messages to other people wait here until the person decides, whether or not the rows are open. */}
       {waiting.map((message) => (
-        <CardRow
+        <Row
           key={message.id}
           id={`rubato-companion-telegram-held-${message.id}`}
           title={`For ${HELD_KIND(message)}`}
           description={message.text}
           control={
             <>
-              <Button size="xs" disabled={busy}
-                onClick={() => void run(() => rubatoCompanion.decideTelegram(environmentId, message.id, "approve"))}>
-                Approve
-              </Button>
               <Button size="xs" variant="outline" disabled={busy}
                 onClick={() => void run(() => rubatoCompanion.decideTelegram(environmentId, message.id, "reject"))}>
                 Reject
+              </Button>
+              <Button size="xs" disabled={busy}
+                onClick={() => void run(() => rubatoCompanion.decideTelegram(environmentId, message.id, "approve"))}>
+                Approve
               </Button>
             </>
           }
         />
       ))}
-    </Card>
+    </Section>
   );
 }
 
@@ -1219,22 +1330,63 @@ export function RubatoCompanionSettingsPanel() {
   const { companions, selectedId } = useRubatoCompanion();
   const selected = companions.find((item) => item.id === selectedId) ?? companions[0];
   return (
-    // The list sits beside the companion when the settings pane is wide enough and above it otherwise.
-    <div className="@container min-w-0">
-      <div id="rubato-companion" data-rubato-companion-page="" className="flex min-w-0 flex-col gap-6 @2xl:flex-row @2xl:items-start">
-        <CompanionList companions={companions} selectedId={selected?.id ?? selectedId} />
-        <div className="min-w-0 flex-1">
-          {selected ? (
-            <CompanionDetail key={selected.id} companion={selected} />
-          ) : (
-            <div className="flex items-center gap-2 py-6 text-muted-foreground text-sm">
-              <Spinner className="size-4" />
-              <span>Reading the companion</span>
-            </div>
-          )}
+    // One column across the settings pane: the companions above, the selected one's sections below.
+    <div id="rubato-companion" data-rubato-companion-page="" className="flex min-w-0 flex-col gap-5">
+      <CompanionStrip companions={companions} selected={selected} />
+      {selected ? (
+        <CompanionDetail key={selected.id} companion={selected} />
+      ) : (
+        <div className="flex items-center gap-2 px-4 py-6 text-muted-foreground text-sm">
+          <Spinner className="size-4" />
+          <span>Reading the companion</span>
         </div>
-      </div>
+      )}
     </div>
+  );
+}
+
+/** The built-in companion stays; every other one can leave the list from here. */
+const DEFAULT_COMPANION_ID = "segno";
+
+function DeleteCompanionCard({ companion, name }: { companion: CompanionChoice; name: string }) {
+  const environmentId = useReadyEnvironmentId();
+  const [deleting, setDeleting] = useState(false);
+  const madeInApp = companion.madeInApp === true;
+  const remove = async () => {
+    if (environmentId === null || deleting) return;
+    const message = madeInApp
+      ? uiText(`Delete ${name}? It leaves your companions and its app folder is deleted, with its memory and records.`)
+      : uiText(`Remove ${name} from Rubato? It leaves your companions; its own folder stays on disk as it is.`);
+    const answer = requestConfirmDialog(message, { variant: "destructive" });
+    const confirmed = answer ? await answer : window.confirm(message);
+    if (!confirmed) return;
+    setDeleting(true);
+    try {
+      const result = await deleteCompanion(environmentId, companion.id);
+      toastManager.add({
+        type: "success",
+        title: madeInApp ? `Deleted ${name}` : `Removed ${name}`,
+        ...(result.removedHome ? { description: uiText("Its app folder was deleted too.") } : {}),
+      });
+    } catch (cause) {
+      reportError(`Could not delete ${name}`, cause);
+      setDeleting(false);
+    }
+  };
+  return (
+    <RubatoGroupedCard data-rubato-companion-delete="">
+      <SettingsRow
+        id="rubato-companion-delete"
+        title={madeInApp ? "Delete companion" : "Remove from Rubato"}
+        description={madeInApp ? "Removes it from the list and deletes its app folder." : "Removes it from the list; its folder on disk stays untouched."}
+        control={
+          <Button size="sm" variant="outline" className="text-destructive-foreground" disabled={deleting || environmentId === null} onClick={() => void remove()}>
+            {deleting ? <Spinner className="size-3.5" /> : null}
+            {madeInApp ? "Delete…" : "Remove…"}
+          </Button>
+        }
+      />
+    </RubatoGroupedCard>
   );
 }
 
@@ -1244,7 +1396,6 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
   const openRoom = useOpenCompanionRoom();
   // Its name as the page shows it ("New companion" in the interface's language), for phrases built here.
   const name = useUiText(companion.title);
-  const title = companion.title;
   const threadId = companion.threadId;
   const [pieces, setPieces] = useState<CompanionPiece[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1338,156 +1489,153 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
   ].filter((part): part is string => part !== null);
 
   return (
-    <div data-rubato-companion-detail={companion.id} className="flex min-w-0 flex-col gap-4">
-      <header className="flex items-center gap-5">
-        <RubatoCompanionPicture companion={companion} environmentId={environmentId} onAskToDraw={() => talk("draw")} />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="truncate font-bold text-2xl">{companion.title}</h2>
-          {meta.length > 0 ? (
-            <p className="truncate text-muted-foreground text-sm" translate="no">
-              {meta.join(" · ")}
-            </p>
-          ) : companion.onboarding ? (
-            <p className="truncate text-muted-foreground text-sm">Getting to know you</p>
-          ) : null}
-        </div>
-        <Switch
-          aria-label={`Turn ${name} on`}
-          checked={enabled}
-          disabled={busy}
-          onCheckedChange={(next) => void save({ enabled: next })}
-        />
-        <Button size="sm" variant="outline" disabled={threadId === null || environmentId === null} onClick={() => talk()}>
-          {enabled && threadId === null ? <Spinner className="size-3.5" /> : null}
-          Talk
-        </Button>
-      </header>
-
-      <RubatoCompanionIconSetting key={companion.id} companion={companion} environmentId={environmentId}
-        onAsk={threadId === null ? undefined : () => talk("draw-icon")} />
-      <CompanionModelCard companion={companion} environmentId={environmentId} threadId={threadId} />
-      <div className="@container">
-        <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
-          <SummaryCard
-            id="rubato-companion-who"
-            title={companionLine("who-title", name, language)}
-            card={summaries?.who}
-            labels={WHO_ROWS}
-            loaded={loaded}
-            waitingText="Not summed up yet."
-            canTalk={threadId !== null}
-            onTalk={() => talk("who")}
-            onSumUp={() => talk("sum-up-who")}
-            onFullText={() => fullText("soul")}
-          />
-          <SummaryCard
-            id="rubato-companion-me"
-            title={companionLine("me-title", name, language)}
-            card={summaries?.me}
-            labels={ME_ROWS}
-            loaded={loaded}
-            waitingText="Not summed up yet."
-            canTalk={threadId !== null}
-            onTalk={() => talk("me")}
-            onSumUp={() => talk("sum-up-me")}
-            onFullText={() => fullText("user")}
-          />
-
-          <Card id="rubato-companion-life" title="Life">
-            <CardRow
-              id="rubato-companion-heartbeat"
-              title="Heartbeat"
-              description="How often it wakes while on its own"
-              control={
-                <>
-                  <Select
-                    value={String(settings.heartbeat.everyMinutes)}
-                    onValueChange={(next) => {
-                      if (typeof next === "string") void save({ heartbeat: { everyMinutes: Number(next) } });
-                    }}
-                  >
-                    <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="Heartbeat interval" disabled={busy || !settings.heartbeat.enabled}>
-                      <SelectValue>{minutesLabel(settings.heartbeat.everyMinutes)}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end" alignItemWithTrigger={false}>
-                      {(companion.heartbeatMinutes ?? []).map((minutes) => (
-                        <SelectItem key={minutes} value={String(minutes)}>
-                          {minutesLabel(minutes)}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                  <Switch
-                    aria-label="Heartbeat"
-                    checked={settings.heartbeat.enabled}
-                    disabled={busy}
-                    onCheckedChange={(next) => void save({ heartbeat: { enabled: next } })}
-                  />
-                </>
-              }
+    <div data-rubato-companion-detail={companion.id} className="flex min-w-0 flex-col gap-7">
+      <div className="flex min-w-0 flex-col gap-2.5">
+        <SettingsGroup data-rubato-companion-profile="">
+          <div className="flex items-center gap-4 px-4 py-3">
+            <RubatoCompanionPicture
+              companion={companion}
+              environmentId={environmentId}
+              size="compact"
+              onAskToDraw={() => talk("draw")}
             />
-            <CardRow
-              id="rubato-companion-greetings"
-              title="Night and morning greetings"
-              description="Its diary and good night at 00:07, the day's report at 09:07"
-              control={
-                <Switch
-                  aria-label="Night and morning greetings"
-                  checked={settings.greetings.enabled}
-                  disabled={busy}
-                  onCheckedChange={(next) => void save({ greetings: { enabled: next } })}
-                />
-              }
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <div className="truncate font-semibold text-[17px] leading-6 text-foreground">{companion.title}</div>
+              {meta.length > 0 ? (
+                <p className="truncate text-muted-foreground text-xs" translate="no">
+                  {meta.join(" · ")}
+                </p>
+              ) : companion.onboarding ? (
+                <p className="truncate text-muted-foreground text-xs">Getting to know you</p>
+              ) : null}
+            </div>
+            <Switch
+              aria-label={`Turn ${name} on`}
+              checked={enabled}
+              disabled={busy}
+              onCheckedChange={(next) => void save({ enabled: next })}
             />
-            <CardRow
-              id="rubato-companion-schedule"
-              title="Keeping your schedule"
-              description={
-                settings.schedule.sources.length === 0 ? (
-                  "No calendar yet. Tell it where yours is."
-                ) : (
-                  <span translate="no">{settings.schedule.sources.map((source) => source.name ?? source.location).join(", ")}</span>
-                )
-              }
-            />
-            {companion.calls ? (
-              <CardRow
-                id="rubato-companion-call-effort"
-                title="Thinking level on calls"
-                description="Less thinking answers sooner"
-                control={
-                  <Select
-                    value={settings.call.effort}
-                    onValueChange={(next) => {
-                      if (typeof next === "string") void save({ call: { effort: next as CallEffort } });
-                    }}
-                  >
-                    <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="Thinking on calls" disabled={busy}>
-                      <SelectValue>{CALL_EFFORT_LABELS[settings.call.effort]}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end" alignItemWithTrigger={false}>
-                      {(companion.callEfforts ?? (Object.keys(CALL_EFFORT_LABELS) as CallEffort[])).map((effort) => (
-                        <SelectItem key={effort} value={effort}>
-                          {CALL_EFFORT_LABELS[effort]}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                }
-              />
-            ) : null}
-          </Card>
-
-          <ConnectionsCard companion={companion} title={name} />
-
-          {settings.dream ? (
-            <Card id="rubato-companion-dream" title="Dream">
-              <CompanionDreamModels models={settings.dream.models ?? []} busy={busy} save={save} />
-              <DocsUpkeep docs={settings.dream.docs} busy={busy} save={save} />
-            </Card>
-          ) : null}
-        </div>
+          </div>
+        </SettingsGroup>
+        <RubatoCompanionIconSetting key={companion.id} companion={companion} environmentId={environmentId}
+          onAsk={threadId === null ? undefined : () => talk("draw-icon")} />
       </div>
+
+      <SummarySection
+        id="rubato-companion-who"
+        title={companionLine("who-title", name, language)}
+        card={summaries?.who}
+        labels={WHO_ROWS}
+        loaded={loaded}
+        waitingText="Not summed up yet."
+        canTalk={threadId !== null}
+        onTalk={() => talk("who")}
+        onSumUp={() => talk("sum-up-who")}
+        onFullText={() => fullText("soul")}
+      />
+      <SummarySection
+        id="rubato-companion-me"
+        title={companionLine("me-title", name, language)}
+        card={summaries?.me}
+        labels={ME_ROWS}
+        loaded={loaded}
+        waitingText="Not summed up yet."
+        canTalk={threadId !== null}
+        onTalk={() => talk("me")}
+        onSumUp={() => talk("sum-up-me")}
+        onFullText={() => fullText("user")}
+      />
+
+      <CompanionModelSection companion={companion} environmentId={environmentId} threadId={threadId} />
+
+      <Section id="rubato-companion-life" title="Life">
+        <Row
+          id="rubato-companion-heartbeat"
+          title="Heartbeat"
+          description="How often it wakes while on its own"
+          control={
+            <>
+              <Select
+                value={String(settings.heartbeat.everyMinutes)}
+                onValueChange={(next) => {
+                  if (typeof next === "string") void save({ heartbeat: { everyMinutes: Number(next) } });
+                }}
+              >
+                <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="Heartbeat interval" disabled={busy || !settings.heartbeat.enabled}>
+                  <SelectValue>{minutesLabel(settings.heartbeat.everyMinutes)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {(companion.heartbeatMinutes ?? []).map((minutes) => (
+                    <SelectItem key={minutes} value={String(minutes)}>
+                      {minutesLabel(minutes)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Switch
+                aria-label="Heartbeat"
+                checked={settings.heartbeat.enabled}
+                disabled={busy}
+                onCheckedChange={(next) => void save({ heartbeat: { enabled: next } })}
+              />
+            </>
+          }
+        />
+        <Row
+          id="rubato-companion-greetings"
+          title="Night and morning greetings"
+          description="Its diary and good night at 00:07, the day's report at 09:07"
+          control={
+            <Switch
+              aria-label="Night and morning greetings"
+              checked={settings.greetings.enabled}
+              disabled={busy}
+              onCheckedChange={(next) => void save({ greetings: { enabled: next } })}
+            />
+          }
+        />
+        <Row
+          id="rubato-companion-schedule"
+          title="Keeping your schedule"
+          description={
+            settings.schedule.sources.length === 0 ? (
+              "No calendar yet. Tell it where yours is."
+            ) : (
+              <span translate="no">{settings.schedule.sources.map((source) => source.name ?? source.location).join(", ")}</span>
+            )
+          }
+        />
+        {companion.calls ? (
+          <Row
+            id="rubato-companion-call-effort"
+            title="Thinking level on calls"
+            description="Less thinking answers sooner"
+            control={
+              <Select
+                value={settings.call.effort}
+                onValueChange={(next) => {
+                  if (typeof next === "string") void save({ call: { effort: next as CallEffort } });
+                }}
+              >
+                <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="Thinking on calls" disabled={busy}>
+                  <SelectValue>{CALL_EFFORT_LABELS[settings.call.effort]}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {(companion.callEfforts ?? (Object.keys(CALL_EFFORT_LABELS) as CallEffort[])).map((effort) => (
+                    <SelectItem key={effort} value={effort}>
+                      {CALL_EFFORT_LABELS[effort]}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            }
+          />
+        ) : null}
+      </Section>
+
+      <ConnectionsSection companion={companion} title={name} />
+
+      {settings.dream ? <DreamSection dream={settings.dream} busy={busy} save={save} /> : null}
 
       <section data-rubato-companion-advanced="">
         <RubatoInactiveSection
@@ -1495,42 +1643,43 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
           open={advanced}
           onOpenChange={setAdvanced}
         >
-          <div className="px-3 py-3">
-            <SettingsSection id="rubato-companion-prompt" title={`${name}'s prompt`}>
-              {error ? <SettingsRow title="Could not read the companion" description={error} /> : null}
-              {pieces === null && !error ? (
-                <SettingsRow title="Reading the prompt" control={<Spinner className="size-4" />} />
-              ) : null}
-              <SettingsRow
-                id="rubato-companion-review"
-                title="Rubato's defaults"
-                description={`When Rubato changes who ${name} is by default, ${name} compares it with your own file and tells you what it recommends. Nothing is merged without you.`}
-                status={
-                  pieces?.some((piece) => piece.defaultChanged) ? (
-                    <RubatoStatusTag tone="warning">Default update available</RubatoStatusTag>
-                  ) : reviewPending ? (
-                    <RubatoStatusTag tone="outline">Reviewing</RubatoStatusTag>
-                  ) : null
-                }
-                control={
-                  <Button size="sm" variant="outline" disabled={busy || pieces === null} onClick={() => void reviewPersona()}>
-                    {`Have ${name} review it`}
-                  </Button>
-                }
+          <div id="rubato-companion-prompt" className={INSET_DIVIDED}>
+            {error ? (
+              <SettingsRow title={<span className="text-destructive-foreground">Could not read the companion</span>} description={error} />
+            ) : null}
+            {pieces === null && !error ? (
+              <SettingsRow title="Reading the prompt" control={<Spinner className="size-4" />} />
+            ) : null}
+            <SettingsRow
+              id="rubato-companion-review"
+              title="Rubato's defaults"
+              description={`When Rubato changes who ${name} is by default, ${name} compares it with your own file and tells you what it recommends. Nothing is merged without you.`}
+              status={
+                pieces?.some((piece) => piece.defaultChanged) ? (
+                  <RubatoStatusTag tone="warning">Default update available</RubatoStatusTag>
+                ) : reviewPending ? (
+                  <RubatoStatusTag tone="outline">Reviewing</RubatoStatusTag>
+                ) : null
+              }
+              control={
+                <Button size="sm" variant="outline" disabled={busy || pieces === null} onClick={() => void reviewPersona()}>
+                  {`Have ${name} review it`}
+                </Button>
+              }
+            />
+            {pieces?.map((piece) => (
+              <PieceEditor
+                key={`${piece.id}:${piece.personalText ?? ""}:${focusPiece?.id === piece.id ? focusPiece.at : 0}`}
+                piece={piece}
+                busy={busy}
+                initiallyOpen={focusPiece?.id === piece.id}
+                onSave={(text) => savePiece(piece.id, text)}
               />
-              {pieces?.map((piece) => (
-                <PieceEditor
-                  key={`${piece.id}:${piece.personalText ?? ""}:${focusPiece?.id === piece.id ? focusPiece.at : 0}`}
-                  piece={piece}
-                  busy={busy}
-                  initiallyOpen={focusPiece?.id === piece.id}
-                  onSave={(text) => savePiece(piece.id, text)}
-                />
-              ))}
-            </SettingsSection>
+            ))}
           </div>
         </RubatoInactiveSection>
       </section>
+      {companion.id === DEFAULT_COMPANION_ID ? null : <DeleteCompanionCard companion={companion} name={name} />}
       <RubatoCompanionModelSwitchHost />
     </div>
   );

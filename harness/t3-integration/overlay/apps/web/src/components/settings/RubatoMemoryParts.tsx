@@ -1,5 +1,6 @@
 // Small pieces the memory page's views share: a grouped card with its section header, a row,
 // relative times in the interface language, and what the person put away on this device.
+import { ChevronRightIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
@@ -11,39 +12,45 @@ import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import type { SegnoMemoryView } from "../../state/rubatoSegnoMemory";
-import { SettingsGroup } from "./SettingsGroup";
+import { RubatoSettingsGroupSection } from "./RubatoSettingsPatterns";
 
 export function MemoryCard({
   title,
   aside,
+  footer,
   children,
   className,
   id,
 }: {
   title?: ReactNode;
   aside?: ReactNode;
+  /** A caption under the card on the same 16px axis. */
+  footer?: ReactNode;
   children: ReactNode;
   className?: string;
   id?: string;
 }) {
-  // The section header sits outside the card on the 16px axis, as SettingsSection draws it; the rows
-  // are a SettingsGroup so the settings polish gives them the card radius, hairline and inset dividers.
+  // The shared grouped section: header outside the card on the 16px axis, a raised card whose rows
+  // get the inset dividers, and an optional caption under it (RubatoSettingsPatterns.tsx).
   return (
-    <section id={id} className={cn("min-w-0", title !== undefined && "space-y-2.5")}>
-      {title !== undefined ? (
-        <div data-settings-scroll-target="" className="flex min-h-7 items-center justify-between gap-x-4 gap-y-1 px-4">
-          <h2 className="min-w-0 truncate text-[13px] font-semibold text-foreground">{title}</h2>
-          {aside !== undefined ? <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">{aside}</div> : null}
-        </div>
-      ) : null}
-      <SettingsGroup className={cn("overflow-hidden", className)}>{children}</SettingsGroup>
-    </section>
+    <RubatoSettingsGroupSection
+      id={id}
+      className="min-w-0"
+      title={title}
+      headerAction={aside !== undefined ? <span className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">{aside}</span> : undefined}
+      footer={footer}
+      cardClassName={cn("overflow-hidden", className)}
+    >
+      {children}
+    </RubatoSettingsGroupSection>
   );
 }
 
 export function MemoryRow({
   children,
   actions,
+  value,
+  chevron = false,
   onClick,
   selected = false,
   className,
@@ -51,18 +58,29 @@ export function MemoryRow({
 }: {
   children: ReactNode;
   actions?: ReactNode;
+  /** Calm right-aligned secondary text ("32 · 2h ago"), before any actions. */
+  value?: ReactNode;
+  /** A disclosure chevron at the trailing edge, for rows that open somewhere. */
+  chevron?: boolean;
   onClick?: () => void;
   selected?: boolean;
   className?: string;
 } & Record<`data-${string}`, string | undefined>) {
+  const trailing = value !== undefined || actions !== undefined || chevron;
   const body = (
     <>
       <div className="min-w-0 flex-1">{children}</div>
-      {actions ? <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">{actions}</div> : null}
+      {trailing ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+          {value !== undefined ? <span className="text-[13px] whitespace-nowrap text-muted-foreground tabular-nums">{value}</span> : null}
+          {actions}
+          {chevron ? <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70" /> : null}
+        </div>
+      ) : null}
     </>
   );
   const classes = cn(
-    "group/row flex items-start gap-3 px-4 py-2.5 text-[13px]",
+    "group/row flex min-h-9 items-center gap-3 px-4 py-2.5 text-[13px] leading-[18px]",
     onClick && "cursor-pointer hover:bg-accent/40",
     selected && "bg-accent/60",
     className,
@@ -148,16 +166,6 @@ export function useDismissed(): { readonly dismissed: ReadonlySet<string>; reado
   }, []);
   return { dismissed, dismiss };
 }
-
-export function ViewHeading({ title, sub }: { title: ReactNode; sub: ReactNode }) {
-  return (
-    <div className="space-y-0.5 px-1">
-      <h2 className="text-[15px] font-semibold text-foreground">{title}</h2>
-      <p className="text-xs text-muted-foreground">{sub}</p>
-    </div>
-  );
-}
-
 
 /** Where the person writes an answer for the companion; it is sent as their message in its conversation. */
 export function AnswerBox({

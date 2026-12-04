@@ -10,18 +10,18 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { filterQuestions, listedStores, questionTitle, type QuestionFilter } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
-import { ago, confirmAction, Dots, MemoryCard, MemoryRow, Muted, reportError, ViewHeading } from "./RubatoMemoryParts";
+import { ago, confirmAction, Dots, MemoryCard, MemoryRow, Muted, reportError } from "./RubatoMemoryParts";
 import { DiffView, FileViewer, tildePath, useAskInChat } from "./RubatoMemorySettings";
-import { RubatoFilterBar, RubatoStatusTag, type RubatoStatusTone } from "./RubatoSettingsPatterns";
+import { RubatoFilterBar, RubatoInactiveRow, RubatoInactiveSection } from "./RubatoSettingsPatterns";
 
 export type ProjectTarget = { readonly store: string; readonly file?: string };
 
-// Kinds are plain labels, not colours: the same neutral tag, with an untyped note drawn quieter.
-const KIND_TAG: Record<"decision" | "reference" | "skill" | "other", { readonly tone: RubatoStatusTone; readonly label: string }> = {
-  decision: { tone: "neutral", label: "Decision" },
-  reference: { tone: "neutral", label: "Fact" },
-  skill: { tone: "neutral", label: "Skill" },
-  other: { tone: "outline", label: "Note" },
+// Kinds are plain words in the secondary text, not coloured tags.
+const KIND_TAG: Record<"decision" | "reference" | "skill" | "other", { readonly label: string }> = {
+  decision: { label: "Decision" },
+  reference: { label: "Fact" },
+  skill: { label: "Skill" },
+  other: { label: "Note" },
 };
 
 const WRITER_LABEL = { dream: "Dream", session: "Session", you: "You" } as const;
@@ -57,11 +57,10 @@ export function ProjectsView({
   const store = target ? data.stores.find((entry) => entry.store === target.store) : undefined;
   if (target && store) return <StoreQuestions key={store.store} data={data} store={store} home={home} file={target.file ?? null} onTarget={onTarget} />;
   const listed = listedStores(data.stores).toSorted((a, b) => String(b.lastChangeAt ?? "").localeCompare(String(a.lastChangeAt ?? "")));
-  const empty = data.stores.length - listed.length;
+  const empty = data.stores.filter((entry) => !listed.includes(entry)).toSorted((a, b) => a.store.localeCompare(b.store));
   return (
     <>
-      <ViewHeading title="Projects" sub="Each project keeps its own memory; only that project's lead reads it." />
-      <MemoryCard title={`${listed.length} projects`} aside={empty > 0 ? <span>{`${empty} empty not shown`}</span> : undefined}>
+      <MemoryCard title="Projects" aside={<span>{`${listed.length} places`}</span>} footer="Each project keeps its own memory; only that project's lead reads it.">
         {listed.length === 0 ? (
           <MemoryRow>
             <span className="text-muted-foreground">A project's memory appears the first time an agent saves something in it.</span>
@@ -70,19 +69,24 @@ export function ProjectsView({
         {listed.map((entry) => (
           <MemoryRow
             key={entry.store}
+            chevron
             onClick={() => onTarget({ store: entry.store })}
-            actions={<span className="text-xs whitespace-nowrap text-muted-foreground">{entry.enabled ? "Dream on" : "Dream off"}</span>}
+            value={<Dots parts={[`${entry.files} questions`, entry.lastChangeAt ? ago(entry.lastChangeAt) : null]} />}
           >
-            <div className="flex items-baseline gap-2">
-              <b translate="no">{entry.store}</b>
-              <span className="text-xs text-muted-foreground">{`${entry.files} questions`}</span>
-            </div>
-            <Muted>
-              <Dots parts={[...where(entry, home), entry.lastChangeAt ? `Updated ${ago(entry.lastChangeAt)}` : null]} />
+            <div translate="no" className="truncate">{entry.store}</div>
+            <Muted className="truncate">
+              <Dots parts={[...where(entry, home), entry.enabled ? null : "Dream off"]} />
             </Muted>
           </MemoryRow>
         ))}
       </MemoryCard>
+      {empty.length > 0 ? (
+        <RubatoInactiveSection title="Empty stores" count={empty.length}>
+          {empty.map((entry) => (
+            <RubatoInactiveRow key={entry.store} title={<span translate="no">{entry.store}</span>} description={<Dots parts={where(entry, home)} />} trailing={<span className="text-xs">Nothing saved yet</span>} />
+          ))}
+        </RubatoInactiveSection>
+      ) : null}
     </>
   );
 }
@@ -172,40 +176,50 @@ function StoreQuestions({
 
   return (
     <>
-      <div>
-        <Button size="xs" variant="ghost" onClick={() => onTarget(null)}>
+      <div className="-mb-3">
+        <Button size="xs" variant="ghost" className="-ms-1.5 text-muted-foreground" onClick={() => onTarget(null)}>
           <ChevronLeftIcon className="size-3.5" />
           Projects
         </Button>
       </div>
-      <div className="flex flex-wrap items-end justify-between gap-3 px-1">
-        <div className="min-w-0 space-y-1">
-          <h2 className="text-[15px] font-semibold text-foreground">
-            <span translate="no">{store.store}</span>
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            <Dots parts={[...where(store, home), `${store.files} questions`, store.enabled ? "Daily dream on" : "Daily dream off"]} />
-          </p>
-          <p className="text-xs text-muted-foreground">One file is one question's current answer. They show as questions here, not folders.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+      <MemoryCard
+        title={<span translate="no">{store.store}</span>}
+        aside={
           <Button size="xs" variant="outline" onClick={() => void ask()}>
             <MessageSquareIcon className="size-3" />
             Ask in chat
           </Button>
-          <Button size="xs" variant="outline" disabled={store.running !== null} onClick={() => void runNow()}>
-            {store.running ? <Spinner className="size-3" /> : <PlayIcon className="size-3" />}
-            {store.running ? "Dreaming" : "Dream now"}
-          </Button>
-          <span className="flex items-center gap-1.5 ps-1 text-xs text-muted-foreground">
-            Daily dream
-            <Switch aria-label={`Daily dream for ${store.store}`} checked={store.enabled} onCheckedChange={(enabled) => void setEnabled(enabled)} />
-          </span>
-          <Button size="icon-xs" variant="ghost" aria-label={`Delete the memory of ${store.store}`} disabled={store.running !== null} onClick={() => void removeStore()}>
-            <Trash2Icon className="size-3.5" />
-          </Button>
-        </div>
-      </div>
+        }
+        footer="One file is one question's current answer. They show as questions here, not folders."
+      >
+        <MemoryRow value={<Dots parts={where(store, home)} />}>
+          <span>{`${store.files} questions`}</span>
+        </MemoryRow>
+        <MemoryRow actions={<Switch aria-label={`Daily dream for ${store.store}`} checked={store.enabled} onCheckedChange={(enabled) => void setEnabled(enabled)} />}>
+          <span>Daily dream</span>
+        </MemoryRow>
+        <MemoryRow
+          value={store.lastChangeAt ? `Updated ${ago(store.lastChangeAt)}` : undefined}
+          actions={
+            <Button size="xs" variant="outline" disabled={store.running !== null} onClick={() => void runNow()}>
+              {store.running ? <Spinner className="size-3" /> : <PlayIcon className="size-3" />}
+              {store.running ? "Dreaming" : "Dream now"}
+            </Button>
+          }
+        >
+          <span>Dream</span>
+        </MemoryRow>
+        <MemoryRow
+          actions={
+            <Button size="xs" variant="ghost" className="text-destructive-foreground" aria-label={`Delete the memory of ${store.store}`} disabled={store.running !== null} onClick={() => void removeStore()}>
+              <Trash2Icon className="size-3" />
+              Delete
+            </Button>
+          }
+        >
+          <span>Delete this memory</span>
+        </MemoryRow>
+      </MemoryCard>
 
       <RubatoFilterBar<QuestionFilter>
         ariaLabel="Show questions"
@@ -229,8 +243,8 @@ function StoreQuestions({
         </p>
       ) : null}
       {files ? (
-        <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-          <MemoryCard className="max-h-[calc(100dvh-16rem)] overflow-y-auto">
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:gap-4">
+          <MemoryCard title={`${shown.length} questions`} className="max-h-[calc(100dvh-16rem)] overflow-y-auto">
             {shown.length === 0 ? (
               <MemoryRow>
                 <span className="text-muted-foreground">No question matches.</span>
@@ -240,14 +254,11 @@ function StoreQuestions({
               const kind = KIND_TAG[entry.kind ?? "other"];
               return (
                 <MemoryRow key={entry.path} data-file={entry.path} selected={entry.path === open} onClick={() => onTarget({ store: store.store, file: entry.path })}>
-                  <div className="flex items-start gap-2">
-                    <RubatoStatusTag tone={kind.tone}>{kind.label}</RubatoStatusTag>
-                    <span translate="no" className="line-clamp-2 min-w-0">
-                      {questionTitle(entry)}
-                    </span>
+                  <div translate="no" className="line-clamp-2 min-w-0">
+                    {questionTitle(entry)}
                   </div>
-                  <Muted>
-                    <Dots parts={[entry.changedAt ? ago(entry.changedAt) : null, entry.writer ? WRITER_LABEL[entry.writer] : null]} />
+                  <Muted className="truncate">
+                    <Dots parts={[kind.label, entry.changedAt ? ago(entry.changedAt) : null, entry.writer ? WRITER_LABEL[entry.writer] : null]} />
                   </Muted>
                 </MemoryRow>
               );
@@ -305,28 +316,26 @@ function QuestionDetail({
     }
   };
   return (
-    <div className="min-w-0 space-y-3">
-      <MemoryCard>
-        <div className="space-y-1 px-4 pt-2.5 pb-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <RubatoStatusTag tone={kind.tone}>{kind.label}</RubatoStatusTag>
-            <Button size="xs" variant="ghost" onClick={() => void remove()}>
-              <Trash2Icon className="size-3" />
-              Delete
-            </Button>
-          </div>
-          <h3 translate="no" className="text-[13px] font-semibold">
-            {questionTitle(entry)}
-          </h3>
+    <div className="min-w-0 space-y-6">
+      <MemoryCard
+        title={<span translate="no">{questionTitle(entry)}</span>}
+        aside={
+          <Button size="xs" variant="ghost" onClick={() => void remove()}>
+            <Trash2Icon className="size-3" />
+            Delete
+          </Button>
+        }
+      >
+        <MemoryRow value={kind.label}>
           {entry.description && entry.title ? (
-            <p translate="no" className="text-xs text-muted-foreground">
+            <div translate="no" className="text-muted-foreground">
               {entry.description}
-            </p>
+            </div>
           ) : null}
-          <p translate="no" className="font-mono text-[11px] text-muted-foreground/80">
+          <div translate="no" className="truncate font-mono text-[11px] text-muted-foreground">
             {entry.path}
-          </p>
-        </div>
+          </div>
+        </MemoryRow>
         <div>
           <FileViewer environmentId={data.environmentId} store={store.store} path={entry.path} onAsk={onAsk} onSaved={onChanged} withoutHeading />
         </div>
@@ -355,7 +364,7 @@ function FileHistory({ data, store, path }: { data: MemoryPageData; store: strin
     };
   }, [data.environmentId, store, path]);
   return (
-    <MemoryCard title="How this answer changed" aside={<span>{commits ? `${commits.length} changes · git history` : "git history"}</span>}>
+    <MemoryCard title="How this answer changed" aside={commits ? <span>{`${commits.length} changes`}</span> : undefined}>
       {error ? (
         <MemoryRow>
           <span className="text-destructive-foreground">{error}</span>
@@ -372,33 +381,29 @@ function FileHistory({ data, store, path }: { data: MemoryPageData; store: strin
         <div key={commit.sha}>
           <MemoryRow
             data-commit={commit.sha}
+            value={ago(commit.at)}
             actions={
-              <Button size="xs" variant={open === commit.sha ? "secondary" : "outline"} aria-expanded={open === commit.sha} onClick={() => setOpen(open === commit.sha ? null : commit.sha)}>
+              <Button size="xs" variant={open === commit.sha ? "secondary" : "ghost"} aria-expanded={open === commit.sha} onClick={() => setOpen(open === commit.sha ? null : commit.sha)}>
                 {open === commit.sha ? "Hide changes" : "Show changes"}
               </Button>
             }
           >
-            <div className="flex items-start gap-3">
-              <span className="w-24 shrink-0 text-xs text-muted-foreground tabular-nums">{ago(commit.at)}</span>
-              <div className="min-w-0 flex-1">
-                {commit.adopted ? (
-                  <span>Took in an edit a session made outside the memory tools</span>
-                ) : commit.text ? (
-                  <span translate="no">{commit.text}</span>
-                ) : (
-                  <span className="italic">Saved without a reason</span>
-                )}
-                <Muted>
-                  <Dots
-                    parts={[
-                      WRITER_LABEL[commit.writer],
-                      commit.change === "added" ? "Created" : commit.change === "deleted" ? "Deleted" : commit.change === "renamed" ? "Moved" : null,
-                      commit.from ? { keep: commit.from } : null,
-                    ]}
-                  />
-                </Muted>
-              </div>
-            </div>
+            {commit.adopted ? (
+              <div>Took in an edit a session made outside the memory tools</div>
+            ) : commit.text ? (
+              <div translate="no">{commit.text}</div>
+            ) : (
+              <div className="text-muted-foreground">Saved without a reason</div>
+            )}
+            <Muted>
+              <Dots
+                parts={[
+                  WRITER_LABEL[commit.writer],
+                  commit.change === "added" ? "Created" : commit.change === "deleted" ? "Deleted" : commit.change === "renamed" ? "Moved" : null,
+                  commit.from ? { keep: commit.from } : null,
+                ]}
+              />
+            </Muted>
           </MemoryRow>
           {open === commit.sha ? (
             <div className="px-4 pb-3">
