@@ -102,6 +102,7 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
           discarded = true;
           return null;
         }
+        liveTask.evaluatedThrough = at.toISOString();
         liveTask.enabled = false;
       }
       const checkedAt = now();
@@ -282,14 +283,16 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
       const busyCondition = (taskId) => [...inflight.values()].some((item) => item.taskId === taskId && item.kind === 'condition');
       const busy = (taskId) => busyRun(taskId) || busyCondition(taskId);
       for (const task of state.tasks) {
-        if (!task.enabled) continue;
+        // The condition owns this one-off until it settles; another tick must not consume it as an overlap.
+        if (!task.enabled || (task.schedule.kind === 'once' && busyCondition(task.id))) continue;
         const verdict = judgeTask(task, { now: at, schedulerStartedAt: startedAt, running: busy(task.id) });
         for (const skip of verdict.skips) {
           recordSkip(state.runs, { taskId: task.id, scheduledFor: skip.scheduledFor, reason: skip.reason, cwd: task.cwd, newId: randomUUID, now: at });
         }
-        task.evaluatedThrough = verdict.evaluatedThrough.toISOString();
-        // A due conditional one-off must remain enabled until its check is accepted.
+        // Commit the cursor and disable with the accepted result, not before starting the check.
+        // A restart can then apply the usual grace period if the check never settled.
         const disableAfterCheck = verdict.disable && Boolean(verdict.fire && task.condition);
+        if (!disableAfterCheck) task.evaluatedThrough = verdict.evaluatedThrough.toISOString();
         if (verdict.disable && !disableAfterCheck) task.enabled = false;
         if (verdict.fire) {
           if (task.condition) {
