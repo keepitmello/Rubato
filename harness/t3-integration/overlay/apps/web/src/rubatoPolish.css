@@ -25,6 +25,14 @@
   --rb-glass-saturate: 1.8;
   --rb-radius-pop: 14px;
   --rb-radius-card: 12px;
+  /* Settings & management spatial grid (DESIGN.md): 16px card alignment axis, 6px controls, 5px tags. */
+  --rb-radius-control: 6px;
+  --rb-radius-seg: 7px;
+  --rb-radius-seg-thumb: 5px;
+  --rb-radius-tag: 5px;
+  --rb-card-inset: 16px;
+  --rb-row-pad-y: 10px;
+  --rb-section-gap: 28px;
 }
 
 .dark {
@@ -70,6 +78,14 @@
 [data-thread-details-card] {
   border-radius: var(--rb-radius-pop);
 }
+[data-thread-details-card] section {
+  padding: 0.375rem 0.5rem 0.5rem;
+}
+[data-thread-details-card] section > div:first-child {
+  min-height: 1.5rem;
+  margin-bottom: 0.125rem;
+  padding-inline: 0.5rem;
+}
 [data-thread-details-card] .text-xs {
   font-size: 0.8125rem;
   line-height: 1.25rem;
@@ -82,6 +98,10 @@
   font-size: 0.6875rem;
   font-weight: 600;
   letter-spacing: 0.01em;
+}
+[data-thread-details-card] button,
+[data-thread-details-card] [data-slot="select-trigger"] {
+  border-radius: var(--rb-radius-control);
 }
 [data-rubato-popover-caret] {
   position: absolute;
@@ -282,4 +302,85 @@
    nothing (RubatoSessionMessage.tsx); its row gives back the room a message row keeps. */
 [data-rubato-wake-row] {
   padding: 0;
+}
+
+/* ---- Settings & management surfaces (DESIGN.md): macOS grouped-card rhythm ---- */
+
+[data-settings-page-scroll] > div {
+  gap: var(--rb-section-gap);
+}
+[data-settings-page-scroll] section > [data-settings-scroll-target] {
+  padding-inline: var(--rb-card-inset);
+}
+[data-settings-page-scroll] section > [data-settings-scroll-target] h2 {
+  min-height: 1.25rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  letter-spacing: -0.005em;
+}
+[data-settings-page-scroll] [data-slot="settings-group"] {
+  border-radius: var(--rb-radius-card);
+  border-color: transparent;
+  background: var(--card);
+  box-shadow:
+    0 0 0 0.5px var(--rb-hairline-strong),
+    inset 0 0.5px 0 var(--rb-rim);
+}
+/* Inset 0.5px row dividers aligned to the 16px text axis instead of full-bleed 1px rules. */
+[data-settings-page-scroll] [data-slot="settings-group"] > :not(:first-child) {
+  position: relative;
+  border-top-color: transparent;
+}
+[data-settings-page-scroll] [data-slot="settings-group"] > :not(:first-child)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--rb-card-inset);
+  right: var(--rb-card-inset);
+  height: 0.5px;
+  background: var(--rb-hairline);
+  pointer-events: none;
+}
+[data-settings-page-scroll] [data-slot="settings-row"] {
+  padding-inline: var(--rb-card-inset);
+  padding-block: var(--rb-row-pad-y);
+}
+[data-settings-page-scroll] [data-slot="settings-row"] h3 {
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+/* Sleek macOS-proportioned switches inside settings rows (16px tall, exact Base UI math). */
+[data-settings-page-scroll] [data-slot="switch"]:not([data-size="sm"]) {
+  --thumb-size: 14px;
+}
+/* Crisp rectangular rounding on inline controls, segmented tracks, and status tags. Stats is a
+   standalone page outside the settings scroll, so it opts in with data-rubato-stats. */
+:is([data-settings-page-scroll], [data-rubato-stats]) [data-slot="toggle-group"][data-variant="segmented"] {
+  border-radius: var(--rb-radius-seg);
+  padding: 2px;
+}
+:is([data-settings-page-scroll], [data-rubato-stats]) [data-slot="toggle-group"][data-variant="segmented"] [data-slot="toggle"] {
+  border-radius: var(--rb-radius-seg-thumb);
+}
+:is([data-settings-page-scroll], [data-rubato-stats]) [data-slot="badge"] {
+  border-radius: var(--rb-radius-tag);
+}
+:is([data-settings-page-scroll], [data-rubato-stats]) [data-slot="input-control"],
+:is([data-settings-page-scroll], [data-rubato-stats]) [data-slot="select-trigger"] {
+  border-radius: var(--rb-radius-control);
+}
+/* Collapsible inactive sections share one calm muted surface and row tone. The doubled attribute
+   outranks the settings-group card rule above, which would otherwise repaint it as a card. */
+[data-rubato-inactive-section][data-slot="settings-group"] {
+  background: color-mix(in oklab, var(--foreground) 2.5%, transparent);
+  box-shadow: 0 0 0 0.5px var(--rb-hairline);
+}
+[data-rubato-inactive-row] {
+  color: var(--muted-foreground);
+}
+[data-rubato-inactive-row] h3,
+[data-rubato-inactive-row] [data-rubato-inactive-title] {
+  color: var(--muted-foreground);
+  font-weight: 400;
 }

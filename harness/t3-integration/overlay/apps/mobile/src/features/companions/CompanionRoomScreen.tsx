@@ -961,7 +961,7 @@ function RoomBody(props: {
             renderItem={renderRoomItem}
             ListHeaderComponent={
               <View style={{ paddingBottom: composerHeight + 8 }}>
-                {writing ? <CompanionTypingBubble work={liveWork} startedAt={turnStart} bubbleColor={colors.received} dotColor={theme["--color-foreground-muted"]} penColor={theme["--color-foreground"]} /> : null}
+                {writing ? <CompanionTypingBubble work={liveWork} startedAt={turnStart} bubbleColor={colors.received} dotColor={theme["--color-foreground-muted"]} penColor={theme["--color-foreground"]} moonColor={theme["--color-primary"]} /> : null}
                 <RoomSpanLine place={spans.tail} summary={spanSummaries[spans.tail.index]} onOpen={openSpan} />
               </View>
             }

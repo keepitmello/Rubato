@@ -376,7 +376,7 @@ export function RubatoModelsPage() {
                   title={tierTitle(tier)}
                   description={tier.description}
                   control={
-                    <div className="flex items-center gap-2">
+                    <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
                       <Select
                         value={selected ?? AUTO_MODEL}
                         disabled={saving}
@@ -392,7 +392,7 @@ export function RubatoModelsPage() {
                           }
                         }}
                       >
-                        <SelectTrigger size="sm" className="w-60">
+                        <SelectTrigger size="sm" className="w-60 max-w-full">
                           <SelectValue>
                             {selected ? (
                               <span className="flex items-center gap-2 truncate">
@@ -494,7 +494,7 @@ export function RubatoModelsPage() {
                 title={tierTitle(tier)}
                 description={tier.description}
                 control={
-                  <div className="flex items-center gap-2">
+                  <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
                     <Select
                       value={selected ?? AUTO_MODEL}
                       disabled={saving}
@@ -510,7 +510,7 @@ export function RubatoModelsPage() {
                         }
                       }}
                     >
-                      <SelectTrigger size="sm" className="w-60">
+                      <SelectTrigger size="sm" className="w-60 max-w-full">
                         <SelectValue>
                           {selected ? (
                             <span className="flex items-center gap-2 truncate">
@@ -596,7 +596,7 @@ export function RubatoModelsPage() {
                   void updateGuideModel(next === AUTO_MODEL ? null : next);
                 }}
               >
-                <SelectTrigger size="sm" className="w-60">
+                <SelectTrigger size="sm" className="w-60 max-w-full">
                   <SelectValue>
                     <span className="flex items-center gap-2 truncate">
                       {guideStatus.model || guideStatus.defaultModel ? (

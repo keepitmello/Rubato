@@ -200,14 +200,16 @@ describe("html preview segments", () => {
   });
 
   it("wraps html preview documents with strict CSP and ReactNativeWebView height reporter", () => {
-    const wrapped = buildMobileHtmlPreviewDocument("<div>Hello</div>", true);
+    const wrapped = buildMobileHtmlPreviewDocument("<div>Hello</div>", { dark: true, background: "#101418", foreground: "#e8eaee" });
     expect(wrapped).toContain("Content-Security-Policy");
     expect(wrapped).toContain("default-src 'none'");
     expect(wrapped).toContain("color-scheme:dark");
+    expect(wrapped).toContain("background: #101418;");
+    expect(wrapped).toContain("color: #e8eaee;");
     expect(wrapped).toContain("ReactNativeWebView");
     expect(wrapped).toContain("<div>Hello</div>");
 
-    const fullDoc = buildMobileHtmlPreviewDocument("<!doctype html><html><head><title>T</title></head><body><p>A</p></body></html>", false);
+    const fullDoc = buildMobileHtmlPreviewDocument("<!doctype html><html><head><title>T</title></head><body><p>A</p></body></html>", { dark: false, background: "#fafafa", foreground: "#202024" });
     expect(fullDoc).toContain("Content-Security-Policy");
     expect(fullDoc).toContain("color-scheme:light");
     expect(fullDoc).toContain("rubato-html-height");

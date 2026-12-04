@@ -2,7 +2,7 @@
 // dictation row (cancel, waveform, stop). T3's thread composer flips its draft row away while
 // dictating, so this draws what the field would: the draft, with the words heard so far placed where
 // the final text will land (liveDictationDisplay, as the companion room's field places them), all
-// grey, each new word fading in blue and fading to grey a moment later on its own clock. The final
+// in the theme's muted ink, each new word fading in from its accent and back a moment later on its own clock. The final
 // text still goes into the draft through T3's controller at stop, so nothing moves when it lands.
 //
 // It stands inside the composer's rounded surface, so its text keeps clear of the corners, and a
@@ -12,12 +12,10 @@ import { liveDictationPieces, liveDictationStore } from "@t3tools/shared/rubatoL
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { ScrollView, Text } from "react-native";
 
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { liveWordsSegments, NATIVE_MEASURED_LINES } from "./composerFieldLayout";
 
 type Rgb = readonly [number, number, number];
-/** iOS's grey and blue, as ChatGPT's dictation draws its words. */
-const GREY: Rgb = [142, 142, 147];
-const BLUE: Rgb = [10, 132, 255];
 /** At most this often the colours move (about 30 frames a second). */
 const FRAME_MS = 33;
 /** Clear of the composer surface's 27 pt corners, where the expanded editor's text starts. */
@@ -25,9 +23,22 @@ const PADDING_HORIZONTAL = 18;
 const PADDING_TOP = 12;
 const PADDING_BOTTOM = 4;
 
-function tint(segment: { readonly visible: number; readonly blue: number } | null): string {
-  if (segment === null) return `rgb(${GREY.join(",")})`;
-  const channel = (index: 0 | 1 | 2) => Math.round(GREY[index] + (BLUE[index] - GREY[index]) * segment.blue);
+/** A theme colour (#rgb, #rrggbb, #rrggbbaa or rgb[a](…)) as 0…255 channels, or null. */
+function rgbOf(color: string): Rgb | null {
+  const hex = /^#([0-9a-f]{3,8})$/i.exec(color.trim())?.[1];
+  if (hex && (hex.length === 3 || hex.length === 6 || hex.length === 8)) {
+    const full = hex.length === 3 ? hex.split("").map((digit) => digit + digit).join("") : hex;
+    return [0, 1, 2].map((index) => Number.parseInt(full.slice(index * 2, index * 2 + 2), 16)) as unknown as Rgb;
+  }
+  const rgb = /^rgba?\(([^)]+)\)$/i.exec(color.trim())?.[1]?.split(/[\s,/]+/).filter(Boolean).map(Number);
+  return rgb && rgb.length >= 3 && rgb.slice(0, 3).every(Number.isFinite) ? [rgb[0]!, rgb[1]!, rgb[2]!] : null;
+}
+
+/** Heard words in the theme's muted ink, each new one fading in from the theme's accent. */
+function tint(ink: { readonly grey: Rgb; readonly blue: Rgb }, segment: { readonly visible: number; readonly blue: number } | null): string {
+  const { grey, blue } = ink;
+  if (segment === null) return `rgb(${grey.join(",")})`;
+  const channel = (index: 0 | 1 | 2) => Math.round(grey[index] + (blue[index] - grey[index]) * segment.blue);
   return `rgba(${channel(0)},${channel(1)},${channel(2)},${segment.visible.toFixed(3)})`;
 }
 
@@ -40,6 +51,9 @@ export function RubatoLiveWords(props: {
   const snapshot = useSyncExternalStore(liveDictationStore.subscribe, liveDictationStore.snapshot);
   const [now, setNow] = useState(() => Date.now());
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const theme = useUniwindTheme();
+  const grey = rgbOf(theme["--color-foreground-muted"]) ?? rgbOf(theme["--color-foreground"]) ?? [128, 128, 128];
+  const ink = { grey, blue: rgbOf(theme["--color-primary-text"]) ?? grey };
   const pieces = props.visible ? liveDictationPieces(snapshot) : [];
   const display = liveDictationDisplay(props.draft, props.selection, pieces, now);
   const newest = pieces.reduce((latest, piece) => Math.max(latest, piece.at ?? 0), 0);
@@ -64,9 +78,9 @@ export function RubatoLiveWords(props: {
       showsVerticalScrollIndicator={false}
       onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}
     >
-      <Text className="font-sans" style={{ fontSize, lineHeight, color: tint(null) }} accessibilityLiveRegion="polite">
+      <Text className="font-sans" style={{ fontSize, lineHeight, color: tint(ink, null) }} accessibilityLiveRegion="polite">
         {segments.map((segment, index) => (
-          <Text key={index} style={{ color: tint(segment.tint) }}>
+          <Text key={index} style={{ color: tint(ink, segment.tint) }}>
             {segment.text}
           </Text>
         ))}

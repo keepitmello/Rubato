@@ -39,6 +39,7 @@ import {
   rubatoStats,
 } from "../state/rubatoStats";
 import { useReadyEnvironmentId } from "./settings/RubatoMemorySettings";
+import { Button } from "./ui/button";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 import {
   EPISODE_GROUPS,
@@ -209,7 +210,7 @@ type ShowTip = (event: React.MouseEvent, content: ReactNode) => void;
 function Section(props: { title: string; caption?: ReactNode; aside?: ReactNode; children: ReactNode; delay: number }) {
   return (
     <section className="mt-10" style={{ animation: `rubato-stats-rise .8s ${EASE} ${props.delay}s both` }}>
-      <div className="flex items-center gap-3 border-b border-border pb-3">
+      <div className="flex items-center gap-3 border-b-[0.5px] border-(--rb-hairline-strong) pb-3">
         <h2 className="text-[15px] font-semibold">{props.title}</h2>
         {props.caption ? <span className="truncate text-xs text-muted-foreground">{props.caption}</span> : null}
         {props.aside ? <div className="ms-auto">{props.aside}</div> : null}
@@ -252,7 +253,13 @@ function Sparkline(props: { values: ReadonlyArray<number>; color: string }) {
   ]);
   const line = `M${points.map(([x, y]) => `${x!.toFixed(1)},${y!.toFixed(1)}`).join("L")}`;
   return (
-    <svg width={width} height={height} className="mt-2.5 block" aria-hidden>
+    // Draws at 200px and narrows with its cell on a small window.
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      className="mt-2.5 block h-7 w-full max-w-[200px]"
+      aria-hidden
+    >
       <path d={`${line}L${width},${height}L0,${height}Z`} fill={props.color} opacity={0.08} />
       <path
         key={line}
@@ -274,7 +281,7 @@ function Sparkline(props: { values: ReadonlyArray<number>; color: string }) {
 
 function StripCell(props: { label: string; children: ReactNode; first?: boolean }) {
   return (
-    <div className={cn("min-w-0 py-5", props.first ? "pe-6" : "border-s border-border px-6")}>
+    <div className={cn("min-w-0 py-5", props.first ? "pe-6" : "border-s-[0.5px] border-(--rb-hairline-strong) px-6")}>
       <div className="text-xs text-muted-foreground">{props.label}</div>
       {props.children}
     </div>
@@ -290,7 +297,7 @@ function Strip(props: { period: StatsPeriod }) {
   const activeDays = period.daily.filter(([, count]) => count > 0).length || 1;
   const parallel = period.work.seconds > 0 ? period.work.agentSeconds / period.work.seconds : 0;
   return (
-    <div className="mt-4 grid grid-cols-3 border-y border-border" style={{ animation: `rubato-stats-rise .8s ${EASE} .05s both` }}>
+    <div className="mt-4 grid grid-cols-3 border-y-[0.5px] border-(--rb-hairline-strong)" style={{ animation: `rubato-stats-rise .8s ${EASE} .05s both` }}>
       <StripCell label="Sessions" first>
         <Counter value={period.sessions} className={STRIP_NUMBER} />
         <StripFoot>
@@ -327,7 +334,7 @@ function StripFoot(props: { children: ReactNode }) {
 function StreakRow(props: { stats: StatsReady; days: number | null; tip: ShowTip }) {
   const { stats } = props;
   return (
-    <div className="flex items-center gap-8 border-b border-border/50 py-5">
+    <div className="flex items-center gap-8 border-b-[0.5px] border-(--rb-hairline) py-5">
       <div className="shrink-0">
         <div className="text-xs text-muted-foreground">Streak</div>
         <div className="mt-1 text-[30px] font-bold leading-tight tracking-tight">
@@ -442,20 +449,16 @@ function Ticker(props: { items: Highlight[] }) {
   const go = (step: number) => setIndex((value) => (value + step + count) % count);
   return (
     <div
-      className="relative mt-6 h-[118px] cursor-pointer select-none overflow-hidden rounded-xl border border-border/60 bg-foreground/[0.025]"
+      className="relative mt-6 h-[148px] cursor-pointer select-none overflow-hidden rounded-xl bg-card sm:h-[118px] shadow-[0_0_0_0.5px_var(--rb-hairline-strong),inset_0_0.5px_0_var(--rb-rim)]"
       style={{ animation: `rubato-stats-rise .8s ${EASE} .12s both` }}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onClick={() => go(1)}
     >
-      <div
-        className="pointer-events-none absolute -left-20 -top-28 size-[360px] rounded-full opacity-[0.16] blur-[60px]"
-        style={{ background: current.color, transition: "background .8s" }}
-      />
       {props.items.map((item, position) => (
         <TickerCard key={item.key} item={item} active={position === index % count} />
       ))}
-      <div className="absolute right-4 top-1/2 z-10 flex -translate-y-1/2 items-center gap-2 text-[11.5px] text-muted-foreground/70">
+      <div className="absolute right-3 bottom-3 z-10 flex items-center gap-2 text-[11.5px] text-muted-foreground/70 sm:right-4 sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2">
         <TickerButton label="Previous highlight" onClick={() => go(-1)}>
           <ChevronLeftIcon className="size-3.5" />
         </TickerButton>
@@ -482,17 +485,18 @@ function Ticker(props: { items: Highlight[] }) {
 
 function TickerButton(props: { label: string; onClick: () => void; children: ReactNode }) {
   return (
-    <button
-      type="button"
+    <Button
+      size="icon-xs"
+      variant="outline"
       aria-label={props.label}
-      className="grid size-6 place-items-center rounded-md border border-border text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+      className="text-muted-foreground hover:text-foreground"
       onClick={(event) => {
         event.stopPropagation();
         props.onClick();
       }}
     >
       {props.children}
-    </button>
+    </Button>
   );
 }
 
@@ -500,7 +504,7 @@ function TickerCard(props: { item: Highlight; active: boolean }) {
   const { item, active } = props;
   return (
     <div
-      className="absolute inset-0 flex items-center gap-6 pe-32 ps-7"
+      className="absolute inset-0 flex items-center gap-4 pe-4 ps-4 pb-8 sm:gap-6 sm:pe-32 sm:ps-7 sm:pb-0"
       aria-hidden={!active}
       style={{
         opacity: active ? 1 : 0,
@@ -509,11 +513,11 @@ function TickerCard(props: { item: Highlight; active: boolean }) {
         pointerEvents: active ? "auto" : "none",
       }}
     >
-      <div className="min-w-[132px] text-right leading-none" style={{ color: item.color }}>
-        {active ? <Counter value={item.value} className="text-[46px] font-extrabold tracking-[-1.8px]" /> : <span className="text-[46px] font-extrabold tracking-[-1.8px]">0</span>}
+      <div className="min-w-[88px] text-right leading-none sm:min-w-[132px]" style={{ color: item.color }}>
+        {active ? <Counter value={item.value} className="text-[32px] font-extrabold tracking-[-1.2px] sm:text-[46px] sm:tracking-[-1.8px]" /> : <span className="text-[32px] font-extrabold tracking-[-1.2px] sm:text-[46px] sm:tracking-[-1.8px]">0</span>}
         <small className="mt-1.5 block text-[11.5px] font-semibold tracking-normal text-muted-foreground">{item.unit}</small>
       </div>
-      <div className="my-6 w-px self-stretch bg-border" />
+      <div className="my-6 w-[0.5px] self-stretch bg-(--rb-hairline-strong)" />
       <div className="min-w-0">
         <div className="text-[11.5px] text-muted-foreground">{item.label}</div>
         <div className="mt-1 truncate text-[17px] font-semibold tracking-[-0.2px]">{item.headline}</div>
@@ -742,7 +746,7 @@ function DayHourlyDrawer(props: {
   const barW = width > 0 ? Math.max(4, (width - gap * 23) / 24) : 0;
 
   return (
-    <div className="mt-3 rounded-xl border border-border/70 bg-muted/25 p-4">
+    <div className="mt-3 rounded-xl bg-card px-4 py-3 shadow-[0_0_0_0.5px_var(--rb-hairline-strong),inset_0_0.5px_0_var(--rb-rim)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
           <span className="text-sm font-semibold text-foreground">
@@ -762,32 +766,15 @@ function DayHourlyDrawer(props: {
           </span>
         </div>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            disabled={!props.canPrev}
-            onClick={props.onPrev}
-            aria-label="Previous day"
-            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-          >
+          <Button size="icon-xs" variant="ghost" disabled={!props.canPrev} onClick={props.onPrev} aria-label="Previous day">
             <ChevronLeftIcon className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={!props.canNext}
-            onClick={props.onNext}
-            aria-label="Next day"
-            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-          >
+          </Button>
+          <Button size="icon-xs" variant="ghost" disabled={!props.canNext} onClick={props.onNext} aria-label="Next day">
             <ChevronRightIcon className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={props.onClose}
-            aria-label="Close hourly breakdown"
-            className="ml-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
+          </Button>
+          <Button size="icon-xs" variant="ghost" className="ml-1" onClick={props.onClose} aria-label="Close hourly breakdown">
             <XIcon className="size-3.5" />
-          </button>
+          </Button>
         </div>
       </div>
       <div ref={box} className="relative mt-3" style={{ height }}>
@@ -1126,7 +1113,7 @@ function Episodes(props: { episodes: ReadonlyArray<StatsEpisode>; known: KnownMo
         return (
           <div
             key={episode.id}
-            className="grid grid-cols-[92px_28px_minmax(0,1fr)_140px] items-start gap-[18px] border-b border-border/40 py-5 last:border-0"
+            className="grid grid-cols-[92px_28px_minmax(0,1fr)_140px] items-start gap-[18px] border-b-[0.5px] border-(--rb-hairline) py-5 last:border-0"
             style={{ animation: `rubato-stats-rise .7s ${EASE} ${index * 0.06}s both` }}
           >
             <div className="pt-0.5 text-xs leading-snug text-muted-foreground">
@@ -1135,8 +1122,9 @@ function Episodes(props: { episodes: ReadonlyArray<StatsEpisode>; known: KnownMo
                 {weekday(episode.at.slice(0, 10)).slice(0, 3)} · {clock(episode.at)}
               </small>
             </div>
-            <div className="grid size-7 place-items-center rounded-lg" style={{ color: kind.color, background: `${kind.color}22` }}>
-              <Icon className="size-[15px]" />
+            {/* The kind's series color on a bare glyph; no tinted box. */}
+            <div className="grid h-7 place-items-center" style={{ color: kind.color }}>
+              <Icon aria-hidden className="size-4" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
@@ -1173,7 +1161,7 @@ function Projects(props: { period: StatsPeriod; known: KnownModel[]; tip: ShowTi
       {projects.map((project, index) => (
         <div
           key={project.path ?? project.name}
-          className="grid grid-cols-[140px_1fr_64px_176px] items-center gap-3 border-b border-border/50 py-2 text-[12.5px] last:border-0"
+          className="grid grid-cols-[140px_1fr_64px_176px] items-center gap-3 border-b-[0.5px] border-(--rb-hairline) py-2 text-[12.5px] last:border-0"
           onMouseMove={(event) => props.tip(event, <>{project.path ?? project.name} · {project.sessions} sessions · {compactNumber(project.tokens)} tokens</>)}
         >
           <div className="truncate font-semibold">{project.name}</div>
@@ -1258,7 +1246,7 @@ function Columns(props: { children: ReactNode; wide?: boolean }) {
   return (
     <div
       className={cn(
-        "grid pt-[18px] max-lg:grid-cols-1 max-lg:gap-8 [&>*+*]:border-s [&>*+*]:border-border/50 [&>*+*]:ps-8 [&>*:first-child]:pe-8 max-lg:[&>*+*]:border-s-0 max-lg:[&>*+*]:ps-0",
+        "grid pt-[18px] max-lg:grid-cols-1 max-lg:gap-8 [&>*+*]:border-s-[0.5px] [&>*+*]:border-(--rb-hairline) [&>*+*]:ps-8 [&>*:first-child]:pe-8 max-lg:[&>*+*]:border-s-0 max-lg:[&>*+*]:ps-0",
         props.wide ? "grid-cols-[1.5fr_1fr]" : "grid-cols-2",
       )}
     >
@@ -1307,7 +1295,7 @@ export function RubatoStatsPanel() {
   };
 
   return (
-    <div className="rubato-stats min-h-0 flex-1 overflow-y-auto" onMouseLeave={() => setTip(null)}>
+    <div className="rubato-stats min-h-0 flex-1 overflow-y-auto" data-rubato-stats="" onMouseLeave={() => setTip(null)}>
       <style>{KEYFRAMES}</style>
       <div className="mx-auto w-full max-w-[1120px] px-8 pb-16 max-sm:px-4" onMouseMove={(event) => { if (!(event.target as Element).closest("rect,i,[class*='grid-cols']")) setTip(null); }}>
         <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 bg-background/85 pb-3 pt-5 backdrop-blur-md">
@@ -1321,28 +1309,33 @@ export function RubatoStatsPanel() {
           </div>
           <div className="ms-auto flex items-center gap-2">
             {periodName !== "all" ? (
-              <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/30 p-0.5 text-xs">
-                <button
-                  type="button"
+              <div
+                role="group"
+                aria-label="Period"
+                data-rubato-period-stepper=""
+                className="inline-flex items-center gap-0.5 rounded-lg bg-input/40 p-0.5 text-xs"
+              >
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
                   disabled={!canShiftPrev}
                   onClick={() => shiftPeriod(1)}
                   aria-label="Previous period"
-                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
                 >
                   <ChevronLeftIcon className="size-3.5" />
-                </button>
+                </Button>
                 {rangeLabel ? (
-                  <span className="px-2 text-[11.5px] font-medium tabular-nums text-foreground/85">{rangeLabel}</span>
+                  <span className="px-2 text-xs font-medium tabular-nums text-foreground">{rangeLabel}</span>
                 ) : null}
-                <button
-                  type="button"
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
                   disabled={!canShiftNext}
                   onClick={() => shiftPeriod(-1)}
                   aria-label="Next period"
-                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
                 >
                   <ChevronRightIcon className="size-3.5" />
-                </button>
+                </Button>
               </div>
             ) : null}
             <ToggleGroup
@@ -1363,7 +1356,7 @@ export function RubatoStatsPanel() {
           </div>
         </div>
 
-        {error && !stats ? <p className="mt-10 text-sm text-destructive">{error}</p> : null}
+        {error && !stats ? <p className="mt-10 text-sm text-destructive-foreground">{error}</p> : null}
         {answer?.status === "scanning" || (!answer && !error) ? <Scanning progress={answer?.status === "scanning" ? answer.progress : null} /> : null}
 
         {stats && !stats.firstDay ? <NoHistory /> : null}
@@ -1405,18 +1398,19 @@ export function RubatoStatsPanel() {
                   {!episodesCollapsed ? (
                     <EpisodeFilter episodes={period.episodes} value={group} onChange={setGroup} />
                   ) : null}
-                  <button
-                    type="button"
+                  <Button
+                    size="xs"
+                    variant="ghost"
                     onClick={toggleEpisodesCollapsed}
                     aria-expanded={!episodesCollapsed}
-                    className="inline-flex items-center gap-1 rounded-md border border-border/70 px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="text-muted-foreground hover:text-foreground"
                   >
                     {episodesCollapsed ? <ChevronRightIcon className="size-3.5" /> : <ChevronDownIcon className="size-3.5" />}
                     <span>{episodesCollapsed ? "Expand" : "Collapse"}</span>
                     {episodesCollapsed && period.episodes.length > 0 ? (
-                      <span className="ms-0.5 text-[11px] text-muted-foreground/70">{period.episodes.length}</span>
+                      <span className="ms-0.5 text-[11px] text-muted-foreground tabular-nums">{period.episodes.length}</span>
                     ) : null}
-                  </button>
+                  </Button>
                 </div>
               }
             >
@@ -1478,7 +1472,7 @@ function Scanning(props: { progress: { done: number; total: number } | null }) {
         {props.progress?.total ? `${wholeNumber(props.progress.done)} of ${wholeNumber(props.progress.total)} files` : "Starting…"} · only the first visit takes this long
       </div>
       <div className="mt-4 h-1 overflow-hidden rounded bg-foreground/[0.06]">
-        <div className="h-full bg-[#6aa7ff]" style={{ width: `${share * 100}%`, transition: "width .3s" }} />
+        <div className="h-full bg-primary" style={{ width: `${share * 100}%`, transition: "width .3s" }} />
       </div>
     </div>
   );

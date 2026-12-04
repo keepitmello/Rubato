@@ -1,28 +1,28 @@
 // Projects: each store is a list of questions (one file = one question's current answer), searchable
 // and filterable by kind; opening one shows its answer and how it changed, commit by commit with diffs.
-import { ChevronLeftIcon, MessageSquareIcon, PlayIcon, SearchIcon, Trash2Icon } from "lucide-react";
+import { ChevronLeftIcon, MessageSquareIcon, PlayIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { cn } from "../../lib/utils";
 import { rubatoMemory, type MemoryFileCommit, type MemoryFileEntry, type MemoryStoreSummary } from "../../state/rubatoMemory";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { filterQuestions, listedStores, questionTitle, type QuestionFilter } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
-import { ago, confirmAction, Dots, MemoryCard, MemoryRow, Muted, reportError, Tag, ViewHeading } from "./RubatoMemoryParts";
+import { ago, confirmAction, Dots, MemoryCard, MemoryRow, Muted, reportError, ViewHeading } from "./RubatoMemoryParts";
 import { DiffView, FileViewer, tildePath, useAskInChat } from "./RubatoMemorySettings";
+import { RubatoFilterBar, RubatoStatusTag, type RubatoStatusTone } from "./RubatoSettingsPatterns";
 
 export type ProjectTarget = { readonly store: string; readonly file?: string };
 
-const KIND_TAG = {
-  decision: { tone: "decision", label: "Decision" },
-  reference: { tone: "reference", label: "Fact" },
-  skill: { tone: "reference", label: "Skill" },
-  other: { tone: "quiet", label: "Note" },
-} as const;
+// Kinds are plain labels, not colours: the same neutral tag, with an untyped note drawn quieter.
+const KIND_TAG: Record<"decision" | "reference" | "skill" | "other", { readonly tone: RubatoStatusTone; readonly label: string }> = {
+  decision: { tone: "neutral", label: "Decision" },
+  reference: { tone: "neutral", label: "Fact" },
+  skill: { tone: "neutral", label: "Skill" },
+  other: { tone: "outline", label: "Note" },
+};
 
 const WRITER_LABEL = { dream: "Dream", session: "Session", you: "You" } as const;
 
@@ -180,10 +180,10 @@ function StoreQuestions({
       </div>
       <div className="flex flex-wrap items-end justify-between gap-3 px-1">
         <div className="min-w-0 space-y-1">
-          <h2 className="text-xl font-semibold">
+          <h2 className="text-[15px] font-semibold text-foreground">
             <span translate="no">{store.store}</span>
           </h2>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             <Dots parts={[...where(store, home), `${store.files} questions`, store.enabled ? "Daily dream on" : "Daily dream off"]} />
           </p>
           <p className="text-xs text-muted-foreground">One file is one question's current answer. They show as questions here, not folders.</p>
@@ -207,24 +207,20 @@ function StoreQuestions({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-48 flex-1">
-          <SearchIcon className="pointer-events-none absolute start-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input className="ps-9" placeholder="Find in this project" value={query} aria-label="Find in this project" onChange={(event) => setQuery(event.currentTarget.value)} />
-        </div>
-        {(
-          [
-            ["all", `All ${files?.length ?? ""}`.trim()],
-            ["decision", `Decisions ${counts.decision}`],
-            ["reference", `Facts ${counts.reference}`],
-            ["recent", "Changed this week"],
-          ] as const
-        ).map(([value, label]) => (
-          <Button key={value} size="xs" variant={filter === value ? "secondary" : "outline"} aria-pressed={filter === value} onClick={() => setFilter(value)}>
-            {label}
-          </Button>
-        ))}
-      </div>
+      <RubatoFilterBar<QuestionFilter>
+        ariaLabel="Show questions"
+        options={[
+          { value: "all", label: `All ${files?.length ?? ""}`.trim() },
+          { value: "decision", label: `Decisions ${counts.decision}` },
+          { value: "reference", label: `Facts ${counts.reference}` },
+          { value: "recent", label: "Changed this week" },
+        ]}
+        value={filter}
+        onValueChange={setFilter}
+        search={query}
+        onSearchChange={setQuery}
+        searchPlaceholder="Find in this project"
+      />
 
       {error ? <p className="text-sm text-destructive-foreground">{error}</p> : null}
       {files === null && !error ? (
@@ -245,7 +241,7 @@ function StoreQuestions({
               return (
                 <MemoryRow key={entry.path} data-file={entry.path} selected={entry.path === open} onClick={() => onTarget({ store: store.store, file: entry.path })}>
                   <div className="flex items-start gap-2">
-                    <Tag tone={kind.tone}>{kind.label}</Tag>
+                    <RubatoStatusTag tone={kind.tone}>{kind.label}</RubatoStatusTag>
                     <span translate="no" className="line-clamp-2 min-w-0">
                       {questionTitle(entry)}
                     </span>
@@ -311,15 +307,15 @@ function QuestionDetail({
   return (
     <div className="min-w-0 space-y-3">
       <MemoryCard>
-        <div className="space-y-1.5 px-5 pt-4">
+        <div className="space-y-1 px-4 pt-2.5 pb-2.5">
           <div className="flex items-center justify-between gap-2">
-            <Tag tone={kind.tone}>{kind.label}</Tag>
+            <RubatoStatusTag tone={kind.tone}>{kind.label}</RubatoStatusTag>
             <Button size="xs" variant="ghost" onClick={() => void remove()}>
               <Trash2Icon className="size-3" />
               Delete
             </Button>
           </div>
-          <h3 translate="no" className="text-base font-semibold">
+          <h3 translate="no" className="text-[13px] font-semibold">
             {questionTitle(entry)}
           </h3>
           {entry.description && entry.title ? (
@@ -331,7 +327,7 @@ function QuestionDetail({
             {entry.path}
           </p>
         </div>
-        <div className="pt-1">
+        <div>
           <FileViewer environmentId={data.environmentId} store={store.store} path={entry.path} onAsk={onAsk} onSaved={onChanged} withoutHeading />
         </div>
       </MemoryCard>
@@ -383,7 +379,7 @@ function FileHistory({ data, store, path }: { data: MemoryPageData; store: strin
             }
           >
             <div className="flex items-start gap-3">
-              <span className="w-24 shrink-0 text-xs text-muted-foreground">{ago(commit.at)}</span>
+              <span className="w-24 shrink-0 text-xs text-muted-foreground tabular-nums">{ago(commit.at)}</span>
               <div className="min-w-0 flex-1">
                 {commit.adopted ? (
                   <span>Took in an edit a session made outside the memory tools</span>
@@ -405,7 +401,7 @@ function FileHistory({ data, store, path }: { data: MemoryPageData; store: strin
             </div>
           </MemoryRow>
           {open === commit.sha ? (
-            <div className={cn("px-4 pb-3")}>
+            <div className="px-4 pb-3">
               <CommitDiff data={data} store={store} path={commit.path} sha={commit.sha} />
             </div>
           ) : null}

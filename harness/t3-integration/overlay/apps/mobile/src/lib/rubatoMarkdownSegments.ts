@@ -95,7 +95,11 @@ function extractFenceTitle(meta: string | undefined): string | null {
  * Wraps an inline `html preview` snippet into a self-contained HTML document with a strict CSP
  * (no network requests or external navigation) and a height reporter for React Native WebView.
  */
-export function buildMobileHtmlPreviewDocument(source: string, dark: boolean): string {
+export function buildMobileHtmlPreviewDocument(
+  source: string,
+  page: { readonly dark: boolean; readonly background: string; readonly foreground: string },
+): string {
+  const { dark } = page;
   const trimmed = source.trim();
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${MOBILE_HTML_PREVIEW_CSP}" />`;
   const themeStyle = `<style data-rubato-theme>:root{color-scheme:${dark ? "dark" : "light"};}</style>`;
@@ -145,8 +149,8 @@ ${themeStyle}
     padding: 12px;
     font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
     box-sizing: border-box;
-    background: ${dark ? "#16161a" : "#ffffff"};
-    color: ${dark ? "#f4f4f5" : "#18181b"};
+    background: ${page.background};
+    color: ${page.foreground};
   }
 </style>
 </head>

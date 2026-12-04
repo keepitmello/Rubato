@@ -11,6 +11,7 @@ import { useMemo } from "react";
 import { Pressable, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useEnvironmentThread } from "../../state/threads";
 import { rubatoCacheIsCold, type RubatoCacheSnapshot } from "./coldCacheGuard";
@@ -22,8 +23,6 @@ import {
 
 const RADIUS = 9.25;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
-const COLD_RING_COLOR = "#ef4444";
-const COLD_TRACK_COLOR = "rgba(239, 68, 68, 0.35)";
 
 export interface ContextRingNativeIcon {
   readonly type: "image";
@@ -63,8 +62,9 @@ function useContextRingAppearance(input: {
 
   const cold = input.cold ?? rubatoCacheIsCold(input.cache, Date.now());
   const theme = useUniwindTheme();
-  const ringColor = cold ? COLD_RING_COLOR : theme["--color-foreground"];
-  const trackColor = cold ? COLD_TRACK_COLOR : theme["--color-border"];
+  // A cold cache is the theme's danger colour, as the desktop's ring is (var(--color-error)).
+  const ringColor = cold ? theme["--color-danger-foreground"] : theme["--color-foreground"];
+  const trackColor = cold ? themeColorWithAlpha(theme["--color-danger-foreground"], 0.35) : theme["--color-border"];
   const accessibilityLabel =
     clampedPercent > 0
       ? `${input.accessibilityLabel}, ${Math.round(clampedPercent)}%`

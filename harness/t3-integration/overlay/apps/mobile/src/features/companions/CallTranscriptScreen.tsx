@@ -69,7 +69,7 @@ function CallTranscript({ companionId, callId, environmentId }: CompanionCallPar
   }, [transcript]);
   return (
     <View className="flex-1 bg-screen">
-      <View className="border-b border-border px-4 pb-3 pt-5">
+      <View className="border-b-[0.5px] border-border px-4 pb-3 pt-5">
         {call ? <CallSummary call={call} iconSurface="card" /> : null}
       </View>
       {call === null ? (

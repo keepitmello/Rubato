@@ -33,14 +33,15 @@ import {
 } from "../../state/rubatoMemory";
 import ChatMarkdown from "../ChatMarkdown";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { addedContent, chatPrompt, projectForStore, type BadgeVariant } from "./RubatoMemorySettings.logic";
+import { addedContent, chatPrompt, projectForStore } from "./RubatoMemorySettings.logic";
+import { RubatoStatusTag, type RubatoStatusTone } from "./RubatoSettingsPatterns";
 import { SettingsRow } from "./settingsLayout";
 
 type EnvironmentId = ReturnType<typeof usePrimaryEnvironmentId>;
@@ -98,11 +99,12 @@ export function useAskInChat(environmentId: EnvironmentId, store: StoreView, hom
   };
 }
 
-const CHANGE_LABEL: Record<DreamChange["change"], { label: string; variant: BadgeVariant }> = {
-  added: { label: "New", variant: "success" },
-  modified: { label: "Edited", variant: "info" },
-  deleted: { label: "Deleted", variant: "error" },
-  renamed: { label: "Moved", variant: "secondary" },
+// A deleted memory file is the one change the person may need to catch; the rest read as plain kinds.
+const CHANGE_LABEL: Record<DreamChange["change"], { label: string; tone: RubatoStatusTone }> = {
+  added: { label: "New", tone: "success" },
+  modified: { label: "Edited", tone: "neutral" },
+  deleted: { label: "Deleted", tone: "error" },
+  renamed: { label: "Moved", tone: "outline" },
 };
 
 const NOTE_LABEL: Record<DreamChange["notes"][number]["kind"], string> = {
@@ -228,7 +230,7 @@ function ChangeCard({ change }: { change: DreamChange }) {
             <ChevronRightIcon
               className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
             />
-            <Badge variant={kind.variant}>{kind.label}</Badge>
+            <RubatoStatusTag tone={kind.tone}>{kind.label}</RubatoStatusTag>
             <span className="truncate font-mono text-xs" title={change.path}>
               {change.path}
             </span>
@@ -347,16 +349,16 @@ export function FileViewer({
     }
   };
 
-  if (error) return <p className="px-2 pb-2 text-sm text-destructive-foreground">{error}</p>;
+  if (error) return <p className="px-4 py-2.5 text-[13px] text-destructive-foreground">{error}</p>;
   if (!content)
     return (
-      <div className="flex items-center gap-2 px-2 pb-2 text-sm text-muted-foreground">
+      <div className="flex items-center gap-2 px-4 py-2.5 text-[13px] text-muted-foreground">
         <Spinner className="size-3.5" /> Loading
       </div>
     );
   if (draft !== null)
     return (
-      <div className="mx-2 mb-2 space-y-2">
+      <div className="space-y-2 px-4 pt-2.5 pb-3">
         <Textarea
           aria-label={`Edit ${path}`}
           className="font-mono text-xs"
@@ -386,8 +388,8 @@ export function FileViewer({
   const stripped = path.endsWith(".md") ? content.text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "") : null;
   const body = stripped !== null && withoutHeading ? stripped.replace(/^\s*#\s+.*\r?\n/, "") : stripped;
   return (
-    <div className="mx-2 mb-2 rounded-lg border border-border/60">
-      <div className="flex justify-end gap-1 px-2 pt-2">
+    <div>
+      <div className="flex justify-end gap-1 px-3 pt-2">
         <Button size="xs" variant="ghost" onClick={onAsk}>
           <MessageSquareIcon className="size-3" />
           Ask in chat
@@ -464,14 +466,14 @@ export function DreamModelsEditor({
         {models.map((entry, index) => (
           <li
             key={entry.model}
-            className="flex items-center gap-2 rounded-lg border border-border/60 bg-background/40 px-2.5 py-1.5"
+            className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-border/60 bg-background/40 px-2 py-1.5"
           >
             <span className="w-4 text-center text-xs text-muted-foreground tabular-nums">{index + 1}</span>
             <ModelIcon slug={entry.model} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm">{nameOf(entry.model)}</span>
+            <span className="min-w-24 flex-1 basis-24">
+              <span className="block truncate text-[13px]" translate="no">{nameOf(entry.model)}</span>
               {!catalogue.some((model) => model.slug === entry.model) ? (
-                <span className="block text-xs text-warning">Not in the current model list</span>
+                <span className="block text-xs text-warning-foreground">Not in the current model list</span>
               ) : null}
             </span>
             <Select
@@ -481,7 +483,7 @@ export function DreamModelsEditor({
                 update(index, next === DEFAULT_REASONING ? null : (next as DreamReasoning));
               }}
             >
-              <SelectTrigger size="sm" className="w-32" aria-label={`Reasoning for ${nameOf(entry.model)}`}>
+              <SelectTrigger size="sm" className="w-28" aria-label={`Reasoning for ${nameOf(entry.model)}`}>
                 <SelectValue>{entry.reasoning ?? "Default"}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -551,13 +553,19 @@ export function DreamModelsEditor({
 }
 
 function Fold({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <details className="group">
-      <summary className="flex cursor-pointer list-none items-center gap-1 py-0.5 hover:text-foreground">
-        <ChevronRightIcon className="size-3 transition-transform group-open:rotate-90" />
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="flex items-center gap-1 rounded-sm py-0.5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <ChevronRightIcon
+          aria-hidden
+          className={cn("size-3 transition-transform motion-reduce:transition-none", open && "rotate-90")}
+        />
         {label}
-      </summary>
-      <div className="pt-1 pb-2">{children}</div>
-    </details>
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
+        <div className="pt-1 pb-2">{children}</div>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }

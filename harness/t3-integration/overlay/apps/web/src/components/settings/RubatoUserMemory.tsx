@@ -22,7 +22,6 @@ import {
   type MemoryOverlap,
 } from "../../state/rubatoMemory";
 import type { SegnoAboutLine } from "../../state/rubatoSegnoMemory";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
@@ -45,6 +44,7 @@ import {
   workingAsk,
 } from "./RubatoUserMemory.logic";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { RubatoStatusTag } from "./RubatoSettingsPatterns";
 import type { PlacedLines } from "./RubatoMemoryPage.logic";
 import { ago } from "./RubatoMemoryParts";
 import { SessionRules } from "./RubatoSessionRules";
@@ -410,12 +410,10 @@ function CompanionLine({
   return (
     <SettingsRow
       data-companion-line={line.id}
-      className={cn("ps-6 sm:ps-8", overlap && "bg-violet-500/4")}
+      className={cn("ps-6 sm:ps-8", overlap && "bg-muted/40")}
       title={
         <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <Badge variant="outline" className="border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300">
-            {`${companion.title} only`}
-          </Badge>
+          <RubatoStatusTag>{`${companion.title} only`}</RubatoStatusTag>
           <span translate="no" className="font-normal">
             {line.text}
           </span>
@@ -432,7 +430,7 @@ function CompanionLine({
               role="note"
               className={cn(
                 "block rounded-md px-2.5 py-1.5 text-xs",
-                overlap.relation === "conflict" ? "bg-warning/10 text-warning-foreground" : "bg-violet-500/8 text-foreground/80",
+                overlap.relation === "conflict" ? "bg-warning/10 text-warning-foreground" : "bg-muted text-foreground/80",
               )}
             >
               <span className="font-medium">{RELATION_TEXT[overlap.relation]}</span>{" "}
@@ -542,7 +540,7 @@ function ForgottenRow({ ask, onRecord }: { ask: UserMemoryAsk; onRecord: () => v
           <span translate="no" className="font-normal text-muted-foreground line-through">
             {before}
           </span>
-          <Badge variant="secondary">Forgotten</Badge>
+          <RubatoStatusTag>Forgotten</RubatoStatusTag>
         </span>
       }
       description={
@@ -581,10 +579,10 @@ function ForgottenRow({ ask, onRecord }: { ask: UserMemoryAsk; onRecord: () => v
 function DreamState({ view }: { view: UserMemoryView }) {
   if (view.dream.running)
     return (
-      <Badge variant="info">
+      <RubatoStatusTag tone="info">
         <Spinner className="size-3" />
         Updating from recent conversations
-      </Badge>
+      </RubatoStatusTag>
     );
   if (!view.updatedAt && view.dream.waiting === 0) return null;
   return (
@@ -804,12 +802,9 @@ function ChangeList({ changes }: { changes: readonly UserMemoryChange[] }) {
     <ul className="space-y-1.5 rounded-md border border-border/60 bg-background/60 px-2.5 py-2" aria-label="What changed">
       {changes.map((change) => (
         <li key={`${change.change}:${change.path}`} className="text-xs">
-          <Badge
-            variant={change.change === "deleted" ? "secondary" : change.change === "added" ? "success" : "info"}
-            className="me-1.5"
-          >
+          <RubatoStatusTag tone={change.change === "added" ? "success" : "neutral"} className="me-1.5">
             {changeWord(change)}
-          </Badge>
+          </RubatoStatusTag>
           {change.before && change.change !== "added" ? (
             <span translate="no" className={cn(change.after ? "text-muted-foreground line-through" : "line-through")}>
               {change.before}
@@ -870,14 +865,12 @@ function RememberedItem({
       title={
         <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           {tagged ? (
-            <Badge variant="outline" className="border-teal-600/30 bg-teal-600/10 text-teal-700 dark:text-teal-300">
-              All agents
-            </Badge>
+            <RubatoStatusTag tone="outline">All agents</RubatoStatusTag>
           ) : null}
           <span translate="no" className="font-normal">
             {item.text}
           </span>
-          {changed && ask?.state !== "working" ? <Badge variant="success">Just changed</Badge> : null}
+          {changed && ask?.state !== "working" ? <RubatoStatusTag tone="success">Just changed</RubatoStatusTag> : null}
         </span>
       }
       description={basis ?? undefined}

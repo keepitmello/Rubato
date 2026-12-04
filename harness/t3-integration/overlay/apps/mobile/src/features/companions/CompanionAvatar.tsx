@@ -1,8 +1,9 @@
 import { Image } from "expo-image";
-import { useColorScheme, View } from "react-native";
+import { View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { hasCompanionMascot, useCompanionMascot } from "./companionAvatarDisplay";
 import { mascotSvg } from "./mascotSvg";
 
@@ -17,7 +18,7 @@ export function CompanionAvatar(props: {
   const { size } = props;
   const side = props.ring ? size - 6 : size;
   const showMascot = useCompanionMascot(props.companionId);
-  const dark = useColorScheme() === "dark";
+  const theme = useUniwindTheme();
   return (
     <View
       className={props.ring ? "items-center justify-center rounded-full bg-screen" : "items-center justify-center rounded-full"}
@@ -32,7 +33,7 @@ export function CompanionAvatar(props: {
       {showMascot && hasCompanionMascot(props.companionId) ? (
         <View className="items-center justify-center rounded-full bg-grouped-card" style={{ width: side, height: side }}>
           <SvgXml xml={mascotSvg[props.companionId]} width={side * 0.8} height={side * 0.8}
-            color={dark ? "#f4f4f5" : "#27272a"} accessible={false} />
+            color={theme["--color-foreground"]} accessible={false} />
         </View>
       ) : props.art ? (
         <Image

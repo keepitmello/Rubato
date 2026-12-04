@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { useLocale } from "gt-react-native";
 import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -8,11 +8,11 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useColorScheme,
   View,
 } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import {
   buildMobileHtmlPreviewDocument,
@@ -43,16 +43,24 @@ export function RubatoHtmlPreviewBlock(props: {
   readonly textStyle: NativeMarkdownTextStyle;
 }) {
   const { segment, textStyle } = props;
-  const gt = useGT();
-  const dark = useColorScheme() === "dark";
+  // One language per screen: the app's locale picks Korean or English for these labels.
+  const ko = useLocale().startsWith("ko");
+  const { themeAppearance, themeVariables: theme } = useAppearancePreferences();
+  const dark = themeAppearance === "dark";
+  // The preview page, its frame and its buttons wear the active theme: an opaque card to read on.
+  const surfaceBg = theme["--color-card"];
+  const pageForeground = theme["--color-foreground"];
   const [showCode, setShowCode] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [height, setHeight] = useState(DEFAULT_INLINE_HEIGHT);
 
-  const label = segment.title?.trim() || gt`HTML 미리보기`;
+  const label = segment.title?.trim() || (ko ? "HTML 미리보기" : "HTML preview");
   const srcDoc = useMemo(
-    () => (segment.isComplete ? buildMobileHtmlPreviewDocument(segment.code, dark) : ""),
-    [segment.isComplete, segment.code, dark],
+    () =>
+      segment.isComplete
+        ? buildMobileHtmlPreviewDocument(segment.code, { dark, background: surfaceBg, foreground: pageForeground })
+        : "",
+    [segment.isComplete, segment.code, dark, surfaceBg, pageForeground],
   );
 
   const handleMessage = (event: WebViewMessageEvent) => {
@@ -71,11 +79,10 @@ export function RubatoHtmlPreviewBlock(props: {
     }
   };
 
-  const surfaceBg = dark ? "#16161a" : "#ffffff";
   const headerBg = textStyle.codeBlockBackgroundColor;
   const borderColor = textStyle.dividerColor;
-  const buttonBg = dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
-  const primaryButtonBg = dark ? "rgba(96, 165, 250, 0.18)" : "rgba(37, 99, 235, 0.12)";
+  const buttonBg = theme["--color-secondary"];
+  const primaryButtonBg = theme["--color-inline-skill-background"];
 
   return (
     <>
@@ -103,7 +110,7 @@ export function RubatoHtmlPreviewBlock(props: {
                     { color: textStyle.color, fontFamily: textStyle.boldFontFamily },
                   ]}
                 >
-                  {showCode ? gt`미리보기` : gt`코드`}
+                  {showCode ? (ko ? "미리보기" : "Preview") : ko ? "코드" : "Code"}
                 </Text>
               </Pressable>
               <Pressable
@@ -117,7 +124,7 @@ export function RubatoHtmlPreviewBlock(props: {
                     { color: textStyle.linkColor, fontFamily: textStyle.boldFontFamily },
                   ]}
                 >
-                  {gt`크게 보기`}
+                  {ko ? "크게 보기" : "Full screen"}
                 </Text>
               </Pressable>
             </View>
@@ -133,7 +140,7 @@ export function RubatoHtmlPreviewBlock(props: {
                 { color: textStyle.mutedColor, fontFamily: textStyle.fontFamily },
               ]}
             >
-              {gt`HTML 시안 불러오는 중…`}
+              {ko ? "HTML 시안 불러오는 중…" : "Loading HTML preview…"}
             </Text>
           </View>
         ) : showCode ? (
@@ -150,7 +157,7 @@ export function RubatoHtmlPreviewBlock(props: {
                     { color: textStyle.color, fontFamily: textStyle.boldFontFamily },
                   ]}
                 >
-                  {gt`복사`}
+                  {ko ? "복사" : "Copy"}
                 </Text>
               </Pressable>
             </View>
@@ -221,7 +228,7 @@ export function RubatoHtmlPreviewBlock(props: {
                   { color: textStyle.color, fontFamily: textStyle.boldFontFamily, fontSize: 13 },
                 ]}
               >
-                {gt`닫기`}
+                {ko ? "닫기" : "Close"}
               </Text>
             </Pressable>
           </View>
@@ -267,7 +274,7 @@ const styles = StyleSheet.create({
   actionBtn: {
     paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: 7,
+    borderRadius: 6,
   },
   actionText: { fontSize: 11.5 },
   loadingBox: {

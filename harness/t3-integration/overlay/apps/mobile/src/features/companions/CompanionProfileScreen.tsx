@@ -174,7 +174,7 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
               accessibilityState={{ disabled, ...(!group ? { selected: item.selected } : {}) }}
               disabled={disabled}
               onPress={() => group ? setModelPage([...modelPage, item.id]) : item.onPress()}
-              className="min-h-11 flex-row items-center justify-between border-b border-border py-2 active:opacity-70">
+              className="min-h-11 flex-row items-center justify-between border-b-[0.5px] border-border py-2 active:opacity-70">
               <View className="flex-1">
                 <Text className="text-foreground">{item.title}</Text>
                 {!group && item.subtitle ? <Text className="text-foreground-muted">{item.subtitle}</Text> : null}
@@ -224,11 +224,11 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
         <Text className="mt-1 text-[15px] text-foreground-muted">{callsUserLine(companion.callsUser, phoneLocale())}</Text>
       ) : null}
       {since ? <Text className="mt-0.5 text-[13px] text-foreground-muted">{since}</Text> : null}
-      <Pressable accessibilityRole="button" onPress={openOptions} className="mt-6 rounded-full border border-border px-5 py-2.5 active:opacity-70">
+      <Pressable accessibilityRole="button" onPress={openOptions} className="mt-6 rounded-full border-[0.5px] border-border px-5 py-2.5 active:opacity-70">
         <Text className="font-t3-bold text-[15px] text-foreground">{copy.changePicture}</Text>
       </Pressable>
       {menu ? (
-        <Pressable accessibilityRole="button" onPress={() => setModelPage([])} className="mt-2 rounded-full border border-border px-5 py-2.5 active:opacity-70">
+        <Pressable accessibilityRole="button" onPress={() => setModelPage([])} className="mt-2 rounded-full border-[0.5px] border-border px-5 py-2.5 active:opacity-70">
           <Text className="font-t3-bold text-[15px] text-foreground">{copy.changeModel}</Text>
         </Pressable>
       ) : null}

@@ -19,6 +19,7 @@
 - **실행 권한**: `scripts/required-executables.txt`에 등록된 파일의 실행 비트(`100755`)가 떨어지지 않아야 한다.
 - **프로세스·세션 수명**: 비동기 작업, 서브에이전트, 워커, 타이머의 실패·타임아웃·재시작 경로에서 좀비 프로세스나 영구 `running` 상태가 남지 않는지 확인한다.
 - **오버레이 호환**: `harness/t3-integration/` 변경이 `apply.mjs` 적용 흐름과 어긋나지 않는지 확인한다.
+- **GUI·모바일 일관성**: `harness/t3-integration/overlay/`·`mobile/`의 UI 변경은 `DESIGN.md`와 `test/gui-style.test.mjs`·`test/polish.test.mjs` 계약(테마 역할 색만 사용, 알약 상태 태그·네이티브 `<select>`/`<details>` 금지)을 깨뜨리지 않는지 확인한다.
 - **보안·비공개 정보**: 공개 저장소이므로 토큰·자격 증명·개인 로컬 경로가 코드, 로그, 문서, 오류 메시지에 노출되지 않는지 확인한다.
 
 ## 3. 수정 PR vs 이슈 기준
