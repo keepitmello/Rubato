@@ -823,3 +823,111 @@ test('manual run_now queued during an in-flight condition check is preserved and
   assert.equal(runs[0].status, 'success');
   assert.equal(env.store.read().requests.length, 0);
 });
+
+test('a due condition and a queued run_now in the same tick never overlap: met absorbs run_now, unmet runs it once', async (t) => {
+  for (const matched of [true, false]) {
+    await t.test(matched ? 'condition met absorbs queued run_now' : 'condition unmet falls back to queued run_now', async (t) => {
+      const root = await mkdtemp(path.join(tmpdir(), 'sched-condition-manual-'));
+      let at = new Date('2026-09-29T05:59:00Z');
+      const store = createScheduleStore({ root, now: () => at });
+      let finishCheck;
+      let finishWake;
+      let wakeCount = 0;
+      const scheduler = createScheduler({
+        store, now: () => at, tickMs: 60_000,
+        checkCondition: () => new Promise((resolve) => { finishCheck = resolve; }),
+        engine: {
+          wake: async () => {
+            if (++wakeCount === 1) await new Promise((resolve) => { finishWake = resolve; });
+          },
+        },
+      });
+      const result = { matched, exitCode: matched ? 0 : 1, output: '', outputPreview: null, fingerprint: 'fixture' };
+      t.after(async () => {
+        finishCheck?.(result);
+        finishWake?.();
+        await scheduler.stop();
+        await rm(root, { recursive: true, force: true });
+      });
+      const task = await store.create({
+        name: 'Due with run_now', prompt: 'hello', sendTo: 'conversation-id',
+        schedule: { kind: 'once', date: '2026-09-29', time: '15:00' },
+        condition: { command: 'fixture' },
+      });
+      await scheduler.start();
+      at = new Date('2026-09-29T06:00:00Z');
+      await store.runNow(task.id);
+      await scheduler.tick();
+      assert.equal(wakeCount, 0, 'queued manual delivery must wait for the due condition check');
+      assert.equal(store.read().requests.length, 1);
+
+      finishCheck(result);
+      await until(() => finishWake);
+      assert.equal(wakeCount, 1);
+      assert.equal(store.read().requests.length, 0, 'starting the run must consume the queued request');
+
+      finishWake();
+      await until(() => scheduler.inflight.size === 0);
+      await scheduler.tick();
+      assert.equal(wakeCount, 1, 'task must run exactly once');
+      if (matched) {
+        assert.deepEqual(store.read().runs.map(({ trigger, status }) => [trigger, status]), [['schedule', 'success']]);
+      } else {
+        assert.deepEqual(store.read().runs.map(({ trigger, status, reason }) => [trigger, status, reason]),
+          [['schedule', 'skipped', 'condition-unmet'], ['manual', 'success', null]]);
+      }
+      assert.equal(store.read().requests.length, 0);
+    });
+  }
+});
+
+test('rescheduling a conditional one-off while its matched run is still in progress records overlap instead of running twice', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sched-once-reenable-'));
+  let at = new Date('2026-09-29T05:59:00Z');
+  const store = createScheduleStore({ root, now: () => at });
+  let finishWake;
+  let checks = 0;
+  let wakes = 0;
+  const scheduler = createScheduler({
+    store, now: () => at, tickMs: 60_000,
+    checkCondition: async () => {
+      checks++;
+      return { matched: true, exitCode: 0, output: `out-${checks}`, outputPreview: `out-${checks}`, fingerprint: `fp-${checks}` };
+    },
+    engine: {
+      wake: async () => {
+        if (++wakes === 1) await new Promise((resolve) => { finishWake = resolve; });
+      },
+    },
+  });
+  t.after(async () => {
+    finishWake?.();
+    await scheduler.stop();
+    await rm(root, { recursive: true, force: true });
+  });
+  const task = await store.create({
+    name: 'Once conditional', prompt: 'hello', sendTo: 'conversation-id',
+    schedule: { kind: 'once', date: '2026-09-29', time: '15:00' },
+    condition: { command: 'fixture' },
+  });
+  await scheduler.start();
+  at = new Date('2026-09-29T06:00:00Z');
+  await scheduler.tick();
+  await until(() => finishWake);
+
+  // Reschedule and re-enable for 15:01 while the 15:00 run is still executing.
+  at = new Date('2026-09-29T06:00:30Z');
+  await store.update(task.id, { schedule: { kind: 'once', date: '2026-09-29', time: '15:01' }, enabled: true });
+  at = new Date('2026-09-29T06:01:05Z');
+  await scheduler.tick();
+  assert.equal((await store.get(task.id)).enabled, false);
+  assert.deepEqual(store.read().runs.map(({ status, reason }) => [status, reason]),
+    [['running', null], ['skipped', 'overlap']]);
+
+  at = new Date('2026-09-29T06:02:00Z');
+  finishWake();
+  await until(() => scheduler.inflight.size === 0);
+  await scheduler.tick();
+  assert.equal(checks, 1);
+  assert.equal(wakes, 1);
+});

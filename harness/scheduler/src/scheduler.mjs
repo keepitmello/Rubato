@@ -205,6 +205,9 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
       };
       const row = newRow(liveTask, { id, trigger: 'schedule', scheduledFor, at: checkedAt });
       state.runs.push(row);
+      // The scheduled run is starting now, so absorb any pending manual run_now for this task
+      // (consistent with non-conditional tasks and independent of whether an intervening tick runs).
+      state.requests = state.requests.filter((request) => request.taskId !== liveTask.id);
       return { liveTask: { ...liveTask }, row, previousTriggeredFingerprint, appliedFingerprint: result.fingerprint };
     });
 
@@ -304,12 +307,13 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
           }
         }
       }
+      const checkingThisTick = new Set(conditionChecks.map(({ task }) => task.id));
       const deferred = [];
       for (const request of state.requests.splice(0)) {
         if (request.message) { messages.push(request); continue; }
         const task = state.tasks.find((item) => item.id === request.taskId);
         if (!task) continue;
-        if (busyCondition(task.id) && !busyRun(task.id)) {
+        if ((checkingThisTick.has(task.id) || busyCondition(task.id)) && !busyRun(task.id)) {
           deferred.push(request);
           continue;
         }
