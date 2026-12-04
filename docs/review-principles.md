@@ -36,9 +36,11 @@
 
 ### PR 운영 가드레일
 - 기준 브랜치: `rubato/base`
-- 브랜치 이름: `dots/fix-<짧은-영문-요약>`
-- **항상 Draft PR**로 생성하고, 라벨 `dots-review`를 붙인다.
-- **`rubato/base`에 직접 푸시하거나 PR을 직접 머지하지 않는다.** 최종 머지는 저장소 관리자가 맡는다.
+- **작성자 분리 (`rubato-review[bot]` 중계 사용)**:
+  - 개인 계정(`keepitmello`) 명의로 PR이나 이슈를 직접 열지 않는다.
+  - **Draft PR 올릴 때**: `rubato/base`에서 분기한 임시 브랜치 `dots-staging/fix-<짧은-영문-요약>`에 수정 파일을 커밋·푸시만 하고 PR은 직접 생성하지 않는다. 커밋 첫 줄이 PR 제목, 빈 줄 뒤 본문이 PR 설명이 된다(또는 `.dots-pr.json`의 `title`/`body` 사용). 푸시되면 `dots-bot-relay` 워크플로가 자동으로 `rubato-review[bot]` 명의의 `dots/fix-<요약>` 커밋·Draft PR·`dots-review` 라벨을 생성하고 임시 브랜치를 삭제한다.
+  - **이슈 올릴 때**: `dots-staging/issue-<짧은-영문-요약>` 브랜치에 `.dots-issue.json` (`{"title","body"}`)을 커밋·푸시하거나 `dots-bot-relay.yml`의 `workflow_dispatch(action: issue)`를 호출한다. 워크플로가 `rubato-review[bot]` 명의로 `dots-review` 라벨 이슈를 생성한다.
+- **항상 Draft PR**로만 열며, **`rubato/base`에 직접 푸시하거나 PR을 직접 머지하지 않는다.** 최종 머지는 저장소 관리자가 맡는다.
 - 한 회차에 새로 여는 PR은 **최대 2개**로 제한한다. `dots-review` 라벨의 열린 PR이 **3개 이상**이면 새 PR을 열지 않고 기존 PR의 CI 실패·충돌·리뷰 피드백을 먼저 정리한다.
 - 테스트 파일만 고치는 PR은 실제 프로덕션 결함 검토를 밀어내지 않도록 보조적으로만 취급한다.
 - 이미 같은 원인을 다루는 열린 PR이나 이슈가 있으면 중복 생성하지 않고 기존 항목에 이어서 남긴다.
