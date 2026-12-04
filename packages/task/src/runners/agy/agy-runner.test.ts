@@ -52,6 +52,9 @@ writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({
   TASK_MEMBER: process.env.RUBATO_TASK_MEMBER ?? null,
   PI_ROLE: process.env.RUBATO_PI_ROLE ?? null,
   MEMBER_TOOLS_ONLY: process.env.RUBATO_MEMBER_TOOLS_ONLY ?? null,
+  CHILD_WAKE_URL: process.env.RUBATO_AGY_CHILD_WAKE_URL ?? null,
+  CHILD_WAKE_TOKEN: process.env.RUBATO_AGY_CHILD_WAKE_TOKEN ?? null,
+  CHILD_AWAITING_URL: process.env.RUBATO_AGY_CHILD_AWAITING_URL ?? null,
 }));
 
 if (${JSON.stringify(options.mcpReadyDelayMs ?? null)} !== null && process.env.RUBATO_AGY_MCP_READY_URL) {
@@ -427,19 +430,21 @@ describe("createAgyManagedRunner", () => {
 
     const log = fake.readLogs()
     const sessionNew = log.find((entry) => entry.method === "session/new")
-    expect(sessionNew.params.mcpServers).toEqual([
-      {
-        name: "rubato-tools",
-        command: process.execPath,
-        args: ["mcp.mjs"],
-        env: [
-          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-          { name: "RUBATO_TASK_MEMBER", value: "team-1::verifier" },
-          { name: "RUBATO_PI_ROLE", value: "verifier" },
-          { name: "RUBATO_MEMBER_TOOLS_ONLY", value: "1" },
-        ],
-      },
-    ])
+    const mcpServer = sessionNew.params.mcpServers[0]
+    expect(mcpServer.name).toBe("rubato-tools")
+    expect(mcpServer.command).toBe(process.execPath)
+    expect(mcpServer.args).toEqual(["mcp.mjs"])
+    expect(mcpServer.env).toEqual(
+      expect.arrayContaining([
+        { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+        { name: "RUBATO_TASK_MEMBER", value: "team-1::verifier" },
+        { name: "RUBATO_PI_ROLE", value: "verifier" },
+        { name: "RUBATO_MEMBER_TOOLS_ONLY", value: "1" },
+      ]),
+    )
+    expect(mcpServer.env.some((e: { name: string }) => e.name === "RUBATO_AGY_CHILD_WAKE_URL")).toBe(true)
+    expect(mcpServer.env.some((e: { name: string }) => e.name === "RUBATO_AGY_CHILD_WAKE_TOKEN")).toBe(true)
+    expect(mcpServer.env.some((e: { name: string }) => e.name === "RUBATO_AGY_CHILD_AWAITING_URL")).toBe(true)
     await handle.dispose()
   })
 
@@ -493,8 +498,14 @@ describe("createAgyManagedRunner", () => {
     const sessionNew = logs.find((entry) => entry.method === "session/new") as {
       params?: { mcpServers?: Array<{ name: string; command: string; args: string[]; env: unknown[] }> }
     } | undefined
-    expect(sessionNew?.params?.mcpServers).toEqual([
-      { name: "rubato-tools", command: process.execPath, args: ["mcp.mjs"], env: [] },
+    const mcp = sessionNew?.params?.mcpServers?.[0]
+    expect(mcp?.name).toBe("rubato-tools")
+    expect(mcp?.command).toBe(process.execPath)
+    expect(mcp?.args).toEqual(["mcp.mjs"])
+    expect((mcp?.env as Array<{ name: string }>).map((entry) => entry.name)).toEqual([
+      "RUBATO_AGY_CHILD_WAKE_URL",
+      "RUBATO_AGY_CHILD_WAKE_TOKEN",
+      "RUBATO_AGY_CHILD_AWAITING_URL",
     ])
   })
 
@@ -722,6 +733,71 @@ describe("createAgyManagedRunner", () => {
     const inboxPromptText = prompts[1].params.prompt[0].text as string
     expect(inboxPromptText).toContain("Please inspect S1 crash in service.mjs")
     expect(receivedCustom.some((m: any) => m?.customType === TEAM_MESSAGE_CUSTOM_TYPE)).toBe(true)
+    await handle.dispose()
+  })
+
+  test("wakes an idle AGY child when its MCP server posts a background completion to /wake and tracks /awaiting", async () => {
+    const fake = makeFakeAgy()
+    const geminiConfigDir = path.join(fake.home, ".gemini", "config")
+    mkdirSync(geminiConfigDir, { recursive: true })
+    writeFileSync(
+      path.join(geminiConfigDir, "mcp_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          "rubato-tools": {
+            command: process.execPath,
+            args: ["/tmp/agy-mcp-server.mjs"],
+          },
+        },
+      }),
+    )
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+      mcpReadyTimeoutMs: 50,
+      mcpSettleMs: 0,
+    })
+    const handle = await runner.start(makeSpec(fake.cwd, { taskId: "st_00000033" }))
+    expect((await handle.waitForOutcome()).status).toBe("completed")
+
+    const envInfo = fake.readEnv()
+    expect(envInfo.CHILD_WAKE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/wake$/)
+    expect(envInfo.CHILD_AWAITING_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/awaiting$/)
+
+    const awaitRes = await fetch(envInfo.CHILD_AWAITING_URL, {
+      method: "POST",
+      headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify({ items: [{ id: "bash_1", description: "wy-desktop packaging build" }] }),
+    })
+    expect(awaitRes.status).toBe(204)
+    expect((await handle.readTurnFacts?.())?.awaiting).toEqual([
+      { id: "bash_1", description: "wy-desktop packaging build" },
+    ])
+
+    const wakePayload = {
+      id: "wake-build-1",
+      customType: "senpi-terminal:notification",
+      text: "Background build on wy-desktop finished (exit 0).",
+    }
+    const wakeRes = await fetch(envInfo.CHILD_WAKE_URL, {
+      method: "POST",
+      headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify(wakePayload),
+    })
+    expect(wakeRes.status).toBe(204)
+    // Duplicate id must be ignored.
+    const dupRes = await fetch(envInfo.CHILD_WAKE_URL, {
+      method: "POST",
+      headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify(wakePayload),
+    })
+    expect(dupRes.status).toBe(204)
+
+    const second = await handle.waitForOutcome()
+    expect(second.status).toBe("completed")
+    const prompts = fake.readLogs().filter((entry) => entry.method === "session/prompt")
+    expect(prompts.length).toBe(2)
+    expect(prompts[1].params.prompt[0].text).toContain("Background build on wy-desktop finished (exit 0).")
     await handle.dispose()
   })
 })

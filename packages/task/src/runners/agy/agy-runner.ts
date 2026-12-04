@@ -7,7 +7,7 @@ import { promisify } from "node:util"
 
 import type { ManagedChildEvent, ManagedChildHandle, ManagedChildListener, RunnerOutcome } from "../../manager/child-handle"
 import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
-import type { ChildTurnFacts } from "../types"
+import type { ChildAwaitedWake, ChildTurnFacts } from "../types"
 import { RunnerError } from "../in-process"
 import { isTeamMemberProcess, MEMBER_TOOLS_ONLY_ENV } from "../../team/member-extension"
 import { TEAM_MESSAGE_CUSTOM_TYPE } from "../../team/messaging/message"
@@ -199,7 +199,18 @@ async function readEnabledRubatoToolsMcp(
   }
 }
 
-async function createMcpReadyGate(settleMs: number, timeoutMs: number): Promise<{
+async function createChildControlServer(
+  settleMs: number,
+  timeoutMs: number,
+  handlers: {
+    readonly onWake: (payload: {
+      readonly id: string
+      readonly customType: string
+      readonly text: string
+    }) => Promise<void>
+    readonly onAwaiting: (items: readonly ChildAwaitedWake[]) => void
+  },
+): Promise<{
   readonly env: Record<string, string>
   readonly wait: (child: ChildProcessWithoutNullStreams) => Promise<void>
   readonly close: () => void
@@ -209,6 +220,7 @@ async function createMcpReadyGate(settleMs: number, timeoutMs: number): Promise<
   let ready = false
   let settleTimer: ReturnType<typeof setTimeout> | undefined
   let resolveReady!: () => void
+  const seenWakeIds = new Set<string>()
   const readyPromise = new Promise<void>((resolve) => {
     resolveReady = resolve
   })
@@ -220,33 +232,95 @@ async function createMcpReadyGate(settleMs: number, timeoutMs: number): Promise<
     ready = true
     resolveReady()
   }
-  const server = createServer((req, res) => {
+  const readJsonBody = async (req: import("node:http").IncomingMessage, maxBytes: number): Promise<unknown> => {
+    let body = ""
+    for await (const chunk of req) {
+      body += typeof chunk === "string" ? chunk : chunk.toString("utf8")
+      if (Buffer.byteLength(body, "utf8") > maxBytes) throw new Error("payload_too_large")
+    }
+    return body.trim() ? JSON.parse(body) : {}
+  }
+  const server = createServer(async (req, res) => {
     const auth = req.headers.authorization ?? ""
     const candidate = Buffer.from(auth)
     if (
       req.headers.origin ||
       candidate.length !== expected.length ||
       !timingSafeEqual(candidate, expected) ||
-      req.url !== "/mcp-ready" ||
       req.method !== "POST"
     ) {
       res.writeHead(403)
       res.end()
       return
     }
-    if (!ready) {
-      ready = true
-      if (settleMs > 0) {
-        settleTimer = setTimeout(() => {
-          settleTimer = undefined
+    if (req.url === "/mcp-ready") {
+      if (!ready) {
+        ready = true
+        if (settleMs > 0) {
+          settleTimer = setTimeout(() => {
+            settleTimer = undefined
+            resolveReady()
+          }, settleMs)
+          settleTimer.unref?.()
+        } else {
           resolveReady()
-        }, settleMs)
-        settleTimer.unref?.()
-      } else {
-        resolveReady()
+        }
       }
+      res.writeHead(204)
+      res.end()
+      return
     }
-    res.writeHead(204)
+    if (req.url === "/wake") {
+      try {
+        const parsed = await readJsonBody(req, 128 * 1024)
+        if (!isRecord(parsed) || typeof parsed.text !== "string" || !parsed.text.trim()) {
+          res.writeHead(400)
+          res.end()
+          return
+        }
+        const id = typeof parsed.id === "string" && parsed.id.trim() ? parsed.id.trim() : randomUUID()
+        const customType =
+          typeof parsed.customType === "string" && parsed.customType.trim()
+            ? parsed.customType.trim()
+            : "rubato.background"
+        if (!seenWakeIds.has(id)) {
+          await handlers.onWake({ id, customType, text: parsed.text })
+          seenWakeIds.add(id)
+          if (seenWakeIds.size > 500) {
+            const oldest = seenWakeIds.values().next().value
+            if (oldest !== undefined) seenWakeIds.delete(oldest)
+          }
+        }
+        res.writeHead(204)
+        res.end()
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : ""
+        res.writeHead(msg === "payload_too_large" ? 413 : 500)
+        res.end()
+      }
+      return
+    }
+    if (req.url === "/awaiting") {
+      try {
+        const parsed = await readJsonBody(req, 64 * 1024)
+        const rawItems = isRecord(parsed) && Array.isArray(parsed.items) ? parsed.items : []
+        const items: ChildAwaitedWake[] = rawItems.flatMap((entry) => {
+          if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id.trim()) return []
+          const desc = typeof entry.description === "string" && entry.description.trim()
+            ? entry.description.trim()
+            : entry.id.trim()
+          return [{ id: entry.id.trim(), description: desc }]
+        })
+        handlers.onAwaiting(items)
+        res.writeHead(204)
+        res.end()
+      } catch {
+        res.writeHead(400)
+        res.end()
+      }
+      return
+    }
+    res.writeHead(404)
     res.end()
   })
   await new Promise<void>((resolve, reject) => {
@@ -267,6 +341,9 @@ async function createMcpReadyGate(settleMs: number, timeoutMs: number): Promise<
     env: {
       RUBATO_AGY_MCP_READY_URL: `http://127.0.0.1:${address.port}/mcp-ready`,
       RUBATO_AGY_MCP_READY_TOKEN: token,
+      RUBATO_AGY_CHILD_WAKE_URL: `http://127.0.0.1:${address.port}/wake`,
+      RUBATO_AGY_CHILD_WAKE_TOKEN: token,
+      RUBATO_AGY_CHILD_AWAITING_URL: `http://127.0.0.1:${address.port}/awaiting`,
     },
     async wait(child: ChildProcessWithoutNullStreams): Promise<void> {
       if (child.exitCode !== null || child.killed) return
@@ -316,6 +393,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #currentOutcome: Promise<RunnerOutcome> | undefined
   #steeredPrompts: Promise<unknown>[] = []
   #inboxPoller: AgyMemberInboxPoller | undefined
+  #controlClose: (() => void) | undefined
+  #awaitingWakes: readonly ChildAwaitedWake[] = []
 
   constructor(
     taskId: string,
@@ -343,6 +422,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     })
     child.once("exit", (code, signal) => {
       this.#inboxPoller?.shutdown()
+      this.#controlClose?.()
       this.#release()
       const detail = this.#stderr.trim()
       const message = detail
@@ -582,7 +662,36 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       ...(this.#lastText !== undefined && this.#lastText.trim().length > 0
         ? { lastAssistantText: this.#lastText }
         : {}),
+      ...(this.#awaitingWakes.length > 0 ? { awaiting: this.#awaitingWakes } : {}),
     })
+  }
+
+  attachControlClose(close: () => void): void {
+    this.#controlClose = close
+  }
+
+  setAwaitingWakes(items: readonly ChildAwaitedWake[]): void {
+    this.#awaitingWakes = items
+  }
+
+  async deliverBackgroundWake(text: string, customType: string): Promise<void> {
+    if (this.#disposed || this.sessionId === undefined) {
+      throw new Error("agy acp session is not active")
+    }
+    this.#emit({
+      type: "message_start",
+      message: {
+        role: "custom",
+        customType,
+        content: text,
+        display: false,
+      },
+    })
+    if (this.#runActive) {
+      await this.steer(text)
+      return
+    }
+    this.startTurn(text)
   }
 
   attachMemberInbox(poller: AgyMemberInboxPoller): void {
@@ -669,6 +778,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
 
   async dispose(): Promise<void> {
     this.#inboxPoller?.shutdown()
+    this.#controlClose?.()
     if (this.#disposed) {
       this.#release()
       return
@@ -741,13 +851,37 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         preferredAgent,
         effectiveMemberEnv,
       )
-      const mcpReadyGate = rubatoToolsMcp
-        ? await createMcpReadyGate(options.mcpSettleMs ?? MCP_SETTLE_MS, options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS)
+      let liveHandle: AgyAcpChildHandle | undefined
+      const controlServer = rubatoToolsMcp
+        ? await createChildControlServer(
+            options.mcpSettleMs ?? MCP_SETTLE_MS,
+            options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS,
+            {
+              onWake: async ({ text, customType }) => {
+                if (!liveHandle) throw new Error("agy child handle is not ready")
+                await liveHandle.deliverBackgroundWake(text, customType)
+              },
+              onAwaiting: (items) => {
+                liveHandle?.setAwaitingWakes(items)
+              },
+            },
+          )
         : undefined
+      const rubatoToolsMcpWithControl = rubatoToolsMcp && controlServer
+        ? {
+            ...rubatoToolsMcp,
+            env: [
+              ...rubatoToolsMcp.env,
+              ...Object.entries(controlServer.env)
+                .filter(([name]) => name.startsWith("RUBATO_AGY_CHILD_"))
+                .map(([name, value]) => ({ name, value })),
+            ],
+          }
+        : rubatoToolsMcp
       const spawnEnv = {
         ...cleanEnv,
         ...(effectiveMemberEnv ?? {}),
-        ...(mcpReadyGate ? mcpReadyGate.env : {}),
+        ...(controlServer ? controlServer.env : {}),
       }
 
       activeCount += 1
@@ -767,7 +901,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
           stdio: ["pipe", "pipe", "pipe"],
         })
       } catch (error) {
-        mcpReadyGate?.close()
+        controlServer?.close()
         releaseSlot()
         throw new RunnerError({
           kind: "session-create-failed",
@@ -777,6 +911,8 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       }
 
       const handle = new AgyAcpChildHandle(spec.taskId, child, releaseSlot)
+      liveHandle = handle
+      if (controlServer) handle.attachControlClose(controlServer.close)
       try {
         await handle.request(
           "initialize",
@@ -790,7 +926,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
 
         const sessionResult = await handle.request(
           "session/new",
-          { cwd: spec.cwd, mcpServers: rubatoToolsMcp ? [rubatoToolsMcp] : [] },
+          { cwd: spec.cwd, mcpServers: rubatoToolsMcpWithControl ? [rubatoToolsMcpWithControl] : [] },
           RPC_TIMEOUT_MS,
         )
         if (!isRecord(sessionResult) || typeof sessionResult.sessionId !== "string" || !sessionResult.sessionId) {
@@ -836,9 +972,8 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
           }
         }
 
-        if (mcpReadyGate) {
-          await mcpReadyGate.wait(child)
-          mcpReadyGate.close()
+        if (controlServer) {
+          await controlServer.wait(child)
         }
         const parsedMemberInbox = parseAgyMemberInboxEnv(effectiveMemberEnv)
         if (parsedMemberInbox !== undefined) {
@@ -856,7 +991,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         handle.startTurn(composeInitialPrompt(spec))
         return handle
       } catch (error) {
-        mcpReadyGate?.close()
+        controlServer?.close()
         await handle.dispose()
         throw new RunnerError({
           kind: "session-create-failed",

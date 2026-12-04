@@ -19,9 +19,11 @@ import {
   isSessionRecordTool,
   normalizeAgyToolEnv,
   openAgyBridgeSessionManager,
+  readAgyChildWakeConfig,
   readPersistedAgyOrigin,
   savePersistedAgyOrigin,
   syncAgyTurnBoundary,
+  formatAgyChildWakePayload,
 } from '../agy-native-tools.mjs';
 import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from '../../pi-runtime/features/tool-search/tool.mjs';
@@ -593,6 +595,33 @@ test('tools/list answers from the last good list when the live registry is slow'
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('readAgyChildWakeConfig validates loopback wake/awaiting URLs and formatAgyChildWakePayload preserves customType', () => {
+  assert.equal(readAgyChildWakeConfig({}), null);
+  assert.equal(
+    readAgyChildWakeConfig({ RUBATO_AGY_CHILD_WAKE_URL: 'http://evil.example/wake', RUBATO_AGY_CHILD_WAKE_TOKEN: 'Bearer x' }),
+    null,
+  );
+  assert.deepEqual(
+    readAgyChildWakeConfig({
+      RUBATO_AGY_CHILD_WAKE_URL: 'http://127.0.0.1:41234/wake',
+      RUBATO_AGY_CHILD_WAKE_TOKEN: 'Bearer tok',
+      RUBATO_AGY_CHILD_AWAITING_URL: 'http://127.0.0.1:41234/awaiting',
+    }),
+    {
+      wakeUrl: 'http://127.0.0.1:41234/wake',
+      token: 'Bearer tok',
+      awaitingUrl: 'http://127.0.0.1:41234/awaiting',
+    },
+  );
+  const payload = formatAgyChildWakePayload({
+    customType: 'senpi-terminal:notification',
+    content: 'Background bash finished (exit 0).',
+  });
+  assert.equal(payload.customType, 'senpi-terminal:notification');
+  assert.match(payload.text, /Background bash finished/);
+  assert.match(payload.text, /not a new user instruction/);
 });
 
 test('Agent replies point plain clients at background_wait with the new agent id', async () => {
