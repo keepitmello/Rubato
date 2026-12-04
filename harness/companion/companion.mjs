@@ -469,7 +469,7 @@ export function followingStore(env = process.env) {
 }
 
 /** How many recently finished handoffs the companion's space keeps, and for how long. */
-export const FINISHED_LIMITS = Object.freeze({ count: 20, ageMs: 24 * 60 * 60_000 });
+export const FINISHED_LIMITS = Object.freeze({ count: 100, ageMs: 7 * 24 * 60 * 60_000 });
 
 /** Recently finished handoffs, newest first. */
 export function readFinished(env = process.env, { now = Date.now() } = {}) {
@@ -508,6 +508,26 @@ export function dismissFinished(entries, env = process.env, { now = Date.now() }
   if (added.length > 0) writeJson(companionPaths(env).dismissed, [...kept, ...added]);
 }
 
+/** Restores previously closed endings so they show in the companion's space again. */
+export function restoreFinished(entries, env = process.env, { now = Date.now() } = {}) {
+  if (!Array.isArray(entries) || entries.some((entry) => typeof entry?.sessionId !== 'string' || !entry.sessionId || !Number.isFinite(entry?.at)))
+    throw new TypeError('Each ending to restore needs its sessionId and at.');
+  const kept = readDismissed(env, { now });
+  const toRestore = new Set(entries.map(endingKey));
+  const next = kept.filter((entry) => !toRestore.has(endingKey(entry)));
+  if (next.length !== kept.length) writeJson(companionPaths(env).dismissed, next);
+}
+
+/** Splits `finished` into open endings and the ones the person closed. */
+export function splitDismissed(finished, env = process.env, { now = Date.now() } = {}) {
+  const closed = new Set(readDismissed(env, { now }).map(endingKey));
+  if (closed.size === 0) return { open: finished, dismissed: [] };
+  const open = [];
+  const dismissed = [];
+  for (const entry of finished) (closed.has(endingKey(entry)) ? dismissed : open).push(entry);
+  return { open, dismissed };
+}
+
 /** `finished` without the endings the person closed. */
 export function withoutDismissed(finished, env = process.env) {
   const closed = new Set(readDismissed(env).map(endingKey));
@@ -537,7 +557,8 @@ export function composePanel({ following = {}, finished = [], rows = [] }) {
   const followed = new Set(leads.map((lead) => lead.sessionId));
   const done = finished.filter((entry) => !followed.has(entry.sessionId))
     .map((entry) => ({ sessionId: entry.sessionId, title: byId.get(entry.sessionId)?.title ?? entry.title ?? null,
-      cwd: byId.get(entry.sessionId)?.cwd ?? entry.cwd ?? null, outcome: entry.outcome, at: entry.at }));
+      cwd: byId.get(entry.sessionId)?.cwd ?? entry.cwd ?? null, outcome: entry.outcome, at: entry.at,
+      ...(Number.isFinite(entry.since) ? { since: entry.since } : {}) }));
   return { leads, finished: done };
 }
 

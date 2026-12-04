@@ -394,7 +394,40 @@ test('the follower records when work was handed over, that a lead asked the user
   w.tick(1000);
   await f.poll();
   await f.close();
-  assert.deepEqual(finished, [{ sessionId: 'lead', outcome: 'completed', at: 6000, title: 'Deploy', cwd: '/w/ops' }]);
+  assert.deepEqual(finished, [{ sessionId: 'lead', outcome: 'completed', at: 6000, since: 5000, title: 'Deploy', cwd: '/w/ops' }]);
+});
+
+test('a handed message whose runtime unloads while handoff still reads after is told as lost instead of hanging forever', async () => {
+  const w = world();
+  const f = w.follower();
+  f.follow('lead', 'segno', { final: null, busy: true, messageId: 'm-steer' });
+  w.state.set('lead', { status: 'running', final: { entryId: 'f1', text: 'done', stopReason: 'stop' }, handoff: 'after' });
+  await f.poll();
+  w.state.set('lead', { status: 'stored', final: { entryId: 'f1', text: 'done', stopReason: 'stop' }, handoff: 'after' });
+  await f.poll();
+  assert.deepEqual(w.notices, [], 'waits LOST_AFTER_MS before declaring lost');
+  w.tick(LOST_AFTER_MS);
+  await f.poll();
+  await f.close();
+  assert.deepEqual(w.notices.map((notice) => notice.text), [noticeText('lost', {})]);
+  assert.deepEqual(f.following(), []);
+});
+
+test('handoffOrderInTranscript recognizes steered AGY messages recorded before final even when custom_message is appended after final', async () => {
+  const { handoffOrderInTranscript } = await import('../src/session-link.mjs');
+  const steeredBeforeFinal = [
+    JSON.stringify({ type: 'custom', customType: 'rubato.companion-agy-session', data: { steeredMessageIds: ['m1'] } }),
+    JSON.stringify({ type: 'message', id: 'f1', message: { role: 'assistant', stopReason: 'stop' } }),
+    JSON.stringify({ type: 'custom_message', customType: 'rubato-session-message', details: { messageId: 'm1' } }),
+  ].join('\n');
+  assert.equal(handoffOrderInTranscript(steeredBeforeFinal, 'm1', 'f1'), 'before');
+  assert.equal(handoffOrderInTranscript(steeredBeforeFinal, 'm2', 'f1'), 'after');
+
+  const steeredAfterFinal = [
+    JSON.stringify({ type: 'message', id: 'f1', message: { role: 'assistant', stopReason: 'stop' } }),
+    JSON.stringify({ type: 'custom', customType: 'rubato.companion-agy-session', data: { steeredMessageIds: ['m1'] } }),
+  ].join('\n');
+  assert.equal(handoffOrderInTranscript(steeredAfterFinal, 'm1', 'f1'), 'after');
 });
 
 test('a runtime lost mid-turn is still told as lost when the inspector reports pending questions', async () => {

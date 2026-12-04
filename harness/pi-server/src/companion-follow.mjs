@@ -68,21 +68,21 @@ export function judge(record, current, at) {
   const base = record.base;
   if ((current.status === 'waiting' && !base.waiting) || current.ui.some((id) => !base.ui.includes(id))) return 'needs-attention';
   if (current.status === 'error') return 'failed';
-  if (record.messageId && !BUSY.has(current.status) && current.final && current.final.entryId !== base.final) {
-    // A handoff by message: the turn that read it ends with a final written after it. Both turns
-    // may end between two looks, so the order in the transcript decides, not a count of finals.
-    if (current.handoff === 'before') {
+  if (record.messageId) {
+    if (!BUSY.has(current.status) && current.final && current.final.entryId !== base.final) {
+      // A handoff by message: the turn that read it ends with a final written after it. Both turns
+      // may end between two looks, so the order in the transcript decides, not a count of finals.
+      if (current.handoff === 'before') {
+        if (current.final.stopReason === 'aborted') return 'stopped';
+        if (current.final.stopReason === 'error') return 'failed';
+        return 'completed';
+      }
+      // The newest final is the turn the message waited behind. Stopped or failed, the held message
+      // is then written without starting a turn, so no later end would come.
       if (current.final.stopReason === 'aborted') return 'stopped';
       if (current.final.stopReason === 'error') return 'failed';
-      return 'completed';
     }
-    // The newest final is the turn the message waited behind. Stopped or failed, the held message
-    // is then written without starting a turn, so no later end would come.
-    if (current.final.stopReason === 'aborted') return 'stopped';
-    if (current.final.stopReason === 'error') return 'failed';
-    return undefined;
-  }
-  if (!BUSY.has(current.status) && current.final && current.final.entryId !== base.final) {
+  } else if (!BUSY.has(current.status) && current.final && current.final.entryId !== base.final) {
     // A stopped or failed turn is reported even when it is the turn the handoff waited behind: the
     // message held for it is then written without starting a turn, so no later end would come.
     if (current.final.stopReason === 'aborted') return 'stopped';
@@ -214,6 +214,7 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
       }
       // What the companion's space lists as recently finished (harness/companion panel.json).
       if (store?.finished) safe(() => store.finished({ sessionId: targetId, outcome: outcome === 'lost-waiting' ? 'lost' : outcome, at: now(),
+        ...(Number.isFinite(record.since) ? { since: record.since } : {}),
         ...(current.title ? { title: current.title } : {}), ...(current.cwd ? { cwd: current.cwd } : {}) }), onError);
     }
     return true;

@@ -6,7 +6,7 @@
 // Everything reads the theme's own colors; the space is see-through to the window material where
 // the app has one (RubatoSegnoSpace.css), and the chat, the composer and the panel stay opaque.
 import { useNavigate } from "@tanstack/react-router";
-import { CheckIcon, CircleAlertIcon, ClockIcon, ImageIcon, ImageOffIcon, MessageSquareIcon, NotebookTextIcon, PlayIcon, SquareIcon, UnplugIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CircleAlertIcon, ImageIcon, ImageOffIcon, NotebookTextIcon, PlayIcon, SearchIcon, XIcon } from "lucide-react";
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { cn } from "../../lib/utils";
@@ -21,7 +21,10 @@ import {
   type SegnoPanel,
   type SegnoStageState,
 } from "../../state/rubatoCompanion";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Input } from "../ui/input";
 import { useSidebar } from "../ui/sidebar";
 import { RubatoSegnoPanel, useSegnoPanelOpen } from "./RubatoSegnoPanel";
 import "./RubatoSegnoSpace.css";
@@ -51,7 +54,7 @@ export function useRoomIllustration() {
   return [visible, toggle] as const;
 }
 
-const EMPTY: SegnoPanel = { leads: [], finished: [], held: [] };
+const EMPTY: SegnoPanel = { leads: [], finished: [], dismissed: [], held: [] };
 /** The last panel the server gave, so coming back to the space starts from it, not from nothing. */
 const lastPanels = new Map<string, SegnoPanel>();
 const CompanionSpace = createContext({ id: "segno", title: "Segno" });
@@ -197,6 +200,61 @@ const phrase = (words: { now: string; min: string; hr: string; day: string }, fr
   return span === null ? words.now : words[span.unit].replace("{0}", String(span.n));
 };
 
+const RELATIVE_AGO = { now: "Just now", min: "{0} min ago", hr: "{0} hr ago", day: "{0} days ago" };
+const DURATION = { now: "Under 1 min", min: "Took {0} min", hr: "Took {0} hr", day: "Took {0} days" };
+const pad2 = (value: number) => String(value).padStart(2, "0");
+
+/** 24-hour local clock time ("14:31"). */
+export function clockTime(ms: number): string {
+  const date = new Date(ms);
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+/** Full local timestamp ("2026-12-04 14:31") for tooltips. */
+export function fullTimestamp(ms: number): string {
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${clockTime(ms)}`;
+}
+
+/** Compact completion date + clock label ("Today 14:31", "Yesterday 11:38", or "12/02 14:46"). */
+export function endedClockLabel(atMs: number, nowMs: number): { readonly text: string; readonly raw: boolean } {
+  const at = new Date(atMs);
+  const now = new Date(nowMs);
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dayDiff = Math.round((startOfDay(now) - startOfDay(at)) / 86_400_000);
+  const hhmm = clockTime(atMs);
+  if (dayDiff === 0) return { text: `Today ${hhmm}`, raw: false };
+  if (dayDiff === 1) return { text: `Yesterday ${hhmm}`, raw: false };
+  return { text: `${pad2(at.getMonth() + 1)}/${pad2(at.getDate())} ${hhmm}`, raw: true };
+}
+
+/** Compact start clock label ("Started 17:51"). */
+export function startedAtLabel(sinceMs: number): string {
+  return `Started ${clockTime(sinceMs)}`;
+}
+
+/** Quiet relative age ("Just now", "4 min ago", "3 hr ago", "2 days ago"). */
+export function relativeAgo(fromMs: number, nowMs: number): string {
+  return phrase(RELATIVE_AGO, fromMs, nowMs);
+}
+
+/** Elapsed work duration when both start and end timestamps are present. */
+export function durationLabel(sinceMs: number | null | undefined, atMs: number): string | null {
+  if (typeof sinceMs !== "number" || !Number.isFinite(sinceMs) || atMs < sinceMs) return null;
+  return phrase(DURATION, sinceMs, atMs);
+}
+
+/** Filters dismissed work rows by title or project folder name. */
+export function filterDismissed(items: readonly SegnoFinished[], query: string): SegnoFinished[] {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return [...items];
+  return items.filter((item) => {
+    const title = (item.title ?? "").toLowerCase();
+    const project = (projectOf(item.cwd) ?? "").toLowerCase();
+    return title.includes(trimmed) || project.includes(trimmed);
+  });
+}
+
 /** What a lead is doing, as the row says it. */
 export function leadStatus(lead: SegnoLead, nowMs: number): string {
   if (lead.state === "asked") return "Waiting for your answer";
@@ -219,7 +277,6 @@ export function leadsInOrder(leads: readonly SegnoLead[]): SegnoLead[] {
 export const endingKey = (item: Pick<SegnoFinished, "sessionId" | "at">) => `${item.sessionId}@${item.at}`;
 
 const projectOf = (cwd: string | null) => (cwd ? (cwd.split("/").filter(Boolean).at(-1) ?? cwd) : null);
-const parts = (...values: Array<string | null | undefined>) => values.filter((value): value is string => Boolean(value));
 
 function useNow(stepMs = 30_000) {
   const [now, setNow] = useState(() => Date.now());
@@ -534,7 +591,8 @@ function CompactTaskPanel(props: {
   const identity = useContext(CompanionSpace);
   const [open, setOpen] = useState(false);
   const count = props.panel.leads.length + props.panel.held.length;
-  if (count === 0 && props.panel.finished.length === 0) return null;
+  const dismissedCount = props.panel.dismissed?.length ?? 0;
+  if (count === 0 && props.panel.finished.length === 0 && dismissedCount === 0) return null;
   const waiting =
     props.panel.held.length > 0 || props.panel.leads.some((lead) => lead.state === "asked");
   return (
@@ -545,7 +603,7 @@ function CompactTaskPanel(props: {
         aria-label={`${identity.title}'s tasks`}
         onClick={() => setOpen((value) => !value)}
         className={cn(
-          "ms-auto flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-card-foreground text-xs shadow-sm",
+          "ms-auto flex items-center gap-1.5 rounded-[var(--rb-radius-control,6px)] border border-border bg-card px-2.5 py-1 text-card-foreground text-xs shadow-sm",
           "cursor-pointer hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         )}
       >
@@ -556,10 +614,12 @@ function CompactTaskPanel(props: {
         ) : (
           <CheckIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
         )}
-        <span className="tabular-nums">{count > 0 ? count : props.panel.finished.length}</span>
+        <span className="tabular-nums">
+          {count > 0 ? count : props.panel.finished.length > 0 ? props.panel.finished.length : dismissedCount}
+        </span>
       </button>
       {open ? (
-        <div data-rubato-segno-panel-popover="" className="absolute top-9 right-0 z-30 w-80">
+        <div data-rubato-segno-panel-popover="" className="absolute top-9 right-0 z-30 w-88 max-w-[calc(100vw-2rem)]">
           <SegnoTaskPanel
             environmentId={props.environmentId}
             panel={props.panel}
@@ -571,10 +631,13 @@ function CompactTaskPanel(props: {
   );
 }
 
+const UNDO_TIMEOUT_MS = 6_000;
+
 /**
- * What Segno holds for the person, in two parts: what is under way (replies waiting for approval,
- * leads that asked, running or not started yet) and what finished, which stays until the person
- * closes it. Each row says what the work is, in which folder, and what it is doing since when.
+ * What Segno holds for the person (DESIGN.md Option B):
+ * - In progress (replies waiting for approval, leads needing reply, working, or waiting)
+ * - Finished work (exact completion time + quiet relative age; closeable with undo)
+ * - Dismissed history (collapsible archive with search and one-click restore)
  */
 function SegnoTaskPanel({
   environmentId,
@@ -587,23 +650,141 @@ function SegnoTaskPanel({
 }) {
   const identity = useContext(CompanionSpace);
   const now = useNow();
-  // Closed rows leave at once; the server's answer follows.
-  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
-  const finished = useMemo(
-    () => panel.finished.filter((item) => !closed.has(endingKey(item))),
-    [panel.finished, closed],
+  const serverDismissed = panel.dismissed ?? [];
+  // Optimistic moves so close / restore react immediately while the server catches up.
+  const [optimisticClosed, setOptimisticClosed] = useState<ReadonlyMap<string, SegnoFinished>>(() => new Map());
+  const [optimisticRestored, setOptimisticRestored] = useState<ReadonlyMap<string, SegnoFinished>>(() => new Map());
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveQuery, setArchiveQuery] = useState("");
+  const [undoItems, setUndoItems] = useState<readonly SegnoFinished[] | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  // Drop optimistic overrides once the server snapshot reflects them.
+  useEffect(() => {
+    const serverDismissedKeys = new Set(serverDismissed.map(endingKey));
+    const serverFinishedKeys = new Set(panel.finished.map(endingKey));
+    setOptimisticClosed((current) => {
+      let changed = false;
+      const next = new Map(current);
+      for (const key of next.keys()) {
+        if (serverDismissedKeys.has(key) || !serverFinishedKeys.has(key)) {
+          next.delete(key);
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+    setOptimisticRestored((current) => {
+      let changed = false;
+      const next = new Map(current);
+      for (const key of next.keys()) {
+        if (serverFinishedKeys.has(key) || !serverDismissedKeys.has(key)) {
+          next.delete(key);
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [panel.finished, serverDismissed]);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+    };
+  }, []);
+
+  const finished = useMemo(() => {
+    const byKey = new Map<string, SegnoFinished>();
+    for (const item of panel.finished) {
+      const key = endingKey(item);
+      if (!optimisticClosed.has(key)) byKey.set(key, item);
+    }
+    for (const [key, item] of optimisticRestored) {
+      if (!optimisticClosed.has(key)) byKey.set(key, item);
+    }
+    return [...byKey.values()].sort((a, b) => b.at - a.at);
+  }, [panel.finished, optimisticClosed, optimisticRestored]);
+
+  const dismissed = useMemo(() => {
+    const byKey = new Map<string, SegnoFinished>();
+    for (const item of serverDismissed) {
+      const key = endingKey(item);
+      if (!optimisticRestored.has(key)) byKey.set(key, item);
+    }
+    for (const [key, item] of optimisticClosed) {
+      if (!optimisticRestored.has(key)) byKey.set(key, item);
+    }
+    return [...byKey.values()].sort((a, b) => b.at - a.at);
+  }, [serverDismissed, optimisticClosed, optimisticRestored]);
+
+  const filteredDismissed = useMemo(
+    () => filterDismissed(dismissed, archiveQuery),
+    [dismissed, archiveQuery],
   );
   const leads = useMemo(() => leadsInOrder(panel.leads), [panel.leads]);
+
+  const showUndo = useCallback((items: readonly SegnoFinished[]) => {
+    if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+    setUndoItems(items);
+    undoTimerRef.current = window.setTimeout(() => {
+      undoTimerRef.current = null;
+      setUndoItems(null);
+    }, UNDO_TIMEOUT_MS);
+  }, []);
+
   const dismiss = useCallback(
     async (items: readonly SegnoFinished[]) => {
       if (environmentId === null || items.length === 0) return;
-      setClosed((current) => new Set([...current, ...items.map(endingKey)]));
+      setOptimisticClosed((current) => {
+        const next = new Map(current);
+        for (const item of items) next.set(endingKey(item), item);
+        return next;
+      });
+      setOptimisticRestored((current) => {
+        const next = new Map(current);
+        for (const item of items) next.delete(endingKey(item));
+        return next;
+      });
+      showUndo(items);
       try {
         await rubatoCompanion.dismiss(environmentId, items, identity.id);
       } catch {
-        // The server kept them: they come back on the next look.
-        setClosed((current) => {
-          const next = new Set(current);
+        setOptimisticClosed((current) => {
+          const next = new Map(current);
+          for (const item of items) next.delete(endingKey(item));
+          return next;
+        });
+        setUndoItems(null);
+      }
+      onChanged();
+    },
+    [environmentId, onChanged, identity.id, showUndo],
+  );
+
+  const restore = useCallback(
+    async (items: readonly SegnoFinished[]) => {
+      if (environmentId === null || items.length === 0) return;
+      setOptimisticRestored((current) => {
+        const next = new Map(current);
+        for (const item of items) next.set(endingKey(item), item);
+        return next;
+      });
+      setOptimisticClosed((current) => {
+        const next = new Map(current);
+        for (const item of items) next.delete(endingKey(item));
+        return next;
+      });
+      setUndoItems((current) => {
+        if (!current) return null;
+        const restoredKeys = new Set(items.map(endingKey));
+        const remaining = current.filter((item) => !restoredKeys.has(endingKey(item)));
+        return remaining.length > 0 ? remaining : null;
+      });
+      try {
+        await rubatoCompanion.restore(environmentId, items, identity.id);
+      } catch {
+        setOptimisticRestored((current) => {
+          const next = new Map(current);
           for (const item of items) next.delete(endingKey(item));
           return next;
         });
@@ -612,17 +793,20 @@ function SegnoTaskPanel({
     },
     [environmentId, onChanged, identity.id],
   );
+
   const underway = leads.length + panel.held.length;
-  if (underway === 0 && finished.length === 0) return null;
+  if (underway === 0 && finished.length === 0 && dismissed.length === 0) return null;
   return (
     <section
       data-rubato-segno-panel=""
-      className="mb-3 flex max-h-[min(52vh,32rem)] shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-sm"
+      className="mb-3 flex max-h-[min(58vh,36rem)] shrink-0 flex-col overflow-hidden bg-card text-card-foreground"
     >
-      <header className="px-3.5 pt-2.5 pb-1 font-medium text-sm">{identity.title}'s tasks</header>
-      <div className="flex min-h-0 flex-col overflow-y-auto pb-1">
+      <header className="px-4 pt-3 pb-2.5 font-semibold text-[14px] tracking-[-0.01em]">
+        {identity.title}'s tasks
+      </header>
+      <div className="flex min-h-0 flex-col overflow-y-auto">
         {underway > 0 ? (
-          <>
+          <div data-rubato-segno-divider="">
             <SectionLabel label="In progress" count={underway} />
             <ul data-rubato-segno-section="underway" className="flex flex-col">
               {panel.held.map((message) => (
@@ -632,16 +816,16 @@ function SegnoTaskPanel({
                 <LeadRow key={lead.sessionId} lead={lead} now={now} environmentId={environmentId} />
               ))}
             </ul>
-          </>
+          </div>
         ) : null}
         {finished.length > 0 ? (
-          <>
+          <div data-rubato-segno-divider="">
             <SectionLabel label="Finished work" count={finished.length}>
               {finished.length > 1 ? (
                 <button
                   type="button"
                   onClick={() => void dismiss(finished)}
-                  className="cursor-pointer rounded px-1 text-muted-foreground text-xs hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="-me-1.5 cursor-pointer rounded-[var(--rb-radius-control,6px)] px-1.5 py-0.5 font-medium text-muted-foreground text-xs transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   Close all
                 </button>
@@ -658,44 +842,119 @@ function SegnoTaskPanel({
                 />
               ))}
             </ul>
-          </>
+          </div>
+        ) : underway === 0 && dismissed.length > 0 ? (
+          <div data-rubato-segno-divider="" className="px-4 py-4 text-center text-muted-foreground text-xs">
+            No finished work to review
+          </div>
+        ) : null}
+        {dismissed.length > 0 ? (
+          <Collapsible
+            open={archiveOpen}
+            onOpenChange={setArchiveOpen}
+            render={<div data-rubato-segno-divider="" data-rubato-segno-dismissed="" />}
+          >
+            <CollapsibleTrigger className="flex min-h-9 w-full items-center justify-between gap-2 px-4 py-2 text-left text-muted-foreground text-[12.5px] transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className={cn(
+                    "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                    archiveOpen && "rotate-90",
+                  )}
+                />
+                <span className="truncate font-medium">Dismissed history</span>
+                <span className="font-medium text-xs tabular-nums" translate="no">
+                  {dismissed.length}
+                </span>
+              </span>
+            </CollapsibleTrigger>
+            <CollapsiblePanel>
+              <div data-rubato-segno-divider="" className="pb-1">
+                <div className="px-4 pt-2.5 pb-1.5">
+                  <div className="relative">
+                    <SearchIcon
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-muted-foreground"
+                    />
+                    <Input
+                      nativeInput
+                      size="compact"
+                      className="ps-7 pe-6"
+                      placeholder="Search dismissed"
+                      aria-label="Search dismissed"
+                      value={archiveQuery}
+                      onChange={(event) => setArchiveQuery(event.target.value)}
+                    />
+                    {archiveQuery.length > 0 ? (
+                      <button
+                        type="button"
+                        aria-label="Clear search"
+                        onClick={() => setArchiveQuery("")}
+                        className="absolute top-1/2 right-1.5 z-10 -translate-y-1/2 cursor-pointer rounded-[4px] p-0.5 text-muted-foreground hover:text-foreground"
+                      >
+                        <XIcon className="size-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                {filteredDismissed.length > 0 ? (
+                  <ul data-rubato-segno-section="dismissed" className="flex flex-col">
+                    {filteredDismissed.map((item) => (
+                      <DismissedRow
+                        key={endingKey(item)}
+                        item={item}
+                        now={now}
+                        environmentId={environmentId}
+                        onRestore={() => void restore([item])}
+                      />
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="px-4 py-4 text-center text-muted-foreground text-xs">
+                    No matching dismissed work
+                  </div>
+                )}
+              </div>
+            </CollapsiblePanel>
+          </Collapsible>
         ) : null}
       </div>
+      {undoItems && undoItems.length > 0 ? (
+        <div
+          data-rubato-segno-divider=""
+          data-rubato-segno-undo=""
+          className="flex shrink-0 items-center justify-between gap-2 px-4 py-2 text-xs"
+        >
+          <span className="truncate text-muted-foreground">
+            {undoItems.length === 1
+              ? "Moved to dismissed history"
+              : `Moved ${undoItems.length} items to dismissed history`}
+          </span>
+          <button
+            type="button"
+            onClick={() => void restore(undoItems)}
+            className="-me-1 shrink-0 cursor-pointer rounded-[4px] px-1.5 py-0.5 font-semibold text-info-foreground transition-colors hover:bg-info/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Undo
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }
 
 function SectionLabel({ label, count, children }: { label: string; count: number; children?: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-2 px-3.5 pt-2 pb-1 text-muted-foreground text-xs">
+    <div className="flex items-center justify-between gap-2 px-4 pt-2.5 pb-1.5 font-semibold text-muted-foreground text-xs">
       <span className="flex items-center gap-1.5">
         <span>{label}</span>
-        <span className="tabular-nums" translate="no">
+        <span className="font-medium tabular-nums" translate="no">
           {count}
         </span>
       </span>
       {children}
     </div>
-  );
-}
-
-type RowTone = "running" | "asked" | "queued" | "held" | "done" | "failed" | "stopped";
-
-function RowIcon({ tone, children }: { tone: RowTone; children: ReactNode }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md [&_svg]:size-3.5",
-        tone === "running" && "bg-primary/15 text-primary",
-        (tone === "asked" || tone === "held") && "bg-warning/15 text-warning-foreground",
-        (tone === "queued" || tone === "stopped") && "bg-muted text-muted-foreground",
-        tone === "done" && "bg-success/15 text-success-foreground",
-        tone === "failed" && "bg-destructive/10 text-destructive-foreground",
-      )}
-    >
-      {children}
-    </span>
   );
 }
 
@@ -713,44 +972,99 @@ function useOpenLead(environmentId: ReturnType<typeof useReadyEnvironmentId>) {
   );
 }
 
-function RowButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+function RowButton({ onClick, title, children }: { onClick: () => void; title?: string; children: ReactNode }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 px-3.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      title={title}
+      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       {children}
     </button>
   );
 }
 
+interface DetailPart {
+  readonly text: string;
+  readonly raw?: boolean;
+}
+
 /**
  * The title is the lead's own words and stays as written; each detail is its own text, so the
  * Korean dictionary (rubatoI18n) finds the words.
  */
-function RowText({ title, detail }: { title: string | null; detail: readonly string[] }) {
+function RowText({
+  title,
+  detail,
+  mutedTitle = false,
+}: {
+  title: string | null;
+  detail: readonly DetailPart[];
+  mutedTitle?: boolean;
+}) {
   return (
-    <span className="flex min-w-0 flex-1 flex-col">
+    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
       {title === null ? (
-        <span className="truncate font-medium text-sm">Untitled</span>
+        <span className={cn("truncate text-[13px] leading-[1.35]", mutedTitle ? "font-normal text-muted-foreground" : "font-medium text-foreground")}>
+          Untitled
+        </span>
       ) : (
-        <span className="truncate font-medium text-sm" translate="no" title={title}>
+        <span
+          className={cn("truncate text-[13px] leading-[1.35]", mutedTitle ? "font-normal text-muted-foreground" : "font-medium text-foreground")}
+          translate="no"
+          title={title}
+        >
           {title}
         </span>
       )}
       {detail.length > 0 ? (
-        <span className="truncate text-muted-foreground text-xs">
+        <span className="truncate text-muted-foreground text-[11.5px] leading-[1.35] tabular-nums">
           {detail.map((part, index) => (
             <span key={index}>
               {index > 0 ? " · " : null}
-              <span>{part}</span>
+              {part.raw ? <span translate="no">{part.text}</span> : <span>{part.text}</span>}
             </span>
           ))}
         </span>
       ) : null}
     </span>
   );
+}
+
+type TaskTagTone = "neutral" | "info" | "warning" | "error";
+
+const TASK_TAG_VARIANT: Record<TaskTagTone, "secondary" | "info" | "warning" | "error"> = {
+  neutral: "secondary",
+  info: "info",
+  warning: "warning",
+  error: "error",
+};
+
+function TaskStatusTag({ tone, children }: { readonly tone: TaskTagTone; readonly children: ReactNode }) {
+  return (
+    <Badge
+      size="sm"
+      variant={TASK_TAG_VARIANT[tone]}
+      data-rubato-status-tag={tone}
+      className="rounded-[5px] font-medium"
+    >
+      {children}
+    </Badge>
+  );
+}
+
+function leadTag(state: SegnoLead["state"]): { readonly tone: TaskTagTone; readonly label: string } {
+  if (state === "asked") return { tone: "warning", label: "Needs reply" };
+  if (state === "running") return { tone: "info", label: "Working" };
+  return { tone: "neutral", label: "Waiting" };
+}
+
+function endingTag(outcome: SegnoFinished["outcome"]): { readonly tone: TaskTagTone; readonly label: string } | null {
+  if (outcome === "failed") return { tone: "error", label: "Failed" };
+  if (outcome === "stopped") return { tone: "neutral", label: "Stopped" };
+  if (outcome === "lost") return { tone: "neutral", label: "Disconnected" };
+  return null;
 }
 
 function LeadRow({
@@ -763,16 +1077,35 @@ function LeadRow({
   environmentId: ReturnType<typeof useReadyEnvironmentId>;
 }) {
   const open = useOpenLead(environmentId);
+  const tag = leadTag(lead.state);
+  const project = projectOf(lead.cwd);
+  const detail: DetailPart[] = [
+    ...(project ? [{ text: project, raw: true }] : []),
+    { text: leadStatus(lead, now) },
+    ...(lead.since !== null ? [{ text: startedAtLabel(lead.since) }] : []),
+  ];
   return (
-    <li data-rubato-segno-row={lead.state} className="rubato-segno-row flex transition-colors hover:bg-accent/60">
-      <RowButton onClick={() => void open(lead.sessionId)}>
-        <RowIcon tone={lead.state}>
-          {lead.state === "asked" ? <CircleAlertIcon /> : lead.state === "queued" ? <ClockIcon /> : <PlayIcon />}
-        </RowIcon>
-        <RowText title={lead.title} detail={parts(projectOf(lead.cwd), leadStatus(lead, now))} />
+    <li data-rubato-segno-row={lead.state} className="rubato-segno-row flex items-center transition-colors hover:bg-accent/50">
+      <RowButton
+        onClick={() => void open(lead.sessionId)}
+        title={lead.since !== null ? fullTimestamp(lead.since) : undefined}
+      >
+        <RowText title={lead.title} detail={detail} />
+        <TaskStatusTag tone={tag.tone}>{tag.label}</TaskStatusTag>
       </RowButton>
     </li>
   );
+}
+
+function finishedDetail(item: SegnoFinished, now: number): DetailPart[] {
+  const project = projectOf(item.cwd);
+  const duration = durationLabel(item.since, item.at);
+  const clock = endedClockLabel(item.at, now);
+  return [
+    ...(project ? [{ text: project, raw: true }] : []),
+    ...(duration ? [{ text: duration }] : []),
+    clock,
+  ];
 }
 
 function FinishedRow({
@@ -787,27 +1120,67 @@ function FinishedRow({
   onClose: () => void;
 }) {
   const open = useOpenLead(environmentId);
-  const tone: RowTone = item.outcome === "completed" ? "done" : item.outcome === "failed" ? "failed" : "stopped";
+  const tag = endingTag(item.outcome);
   return (
-    <li data-rubato-segno-row="finished" className="rubato-segno-row rubato-segno-finished group flex items-start transition-colors hover:bg-accent/60">
-      <RowButton onClick={() => void open(item.sessionId)}>
-        <RowIcon tone={tone}>
-          {tone === "done" ? <CheckIcon /> : tone === "failed" ? <XIcon /> : item.outcome === "lost" ? <UnplugIcon /> : <SquareIcon />}
-        </RowIcon>
-        <RowText title={item.title} detail={parts(projectOf(item.cwd), endingStatus(item, now))} />
+    <li data-rubato-segno-row="finished" className="rubato-segno-row group flex items-center transition-colors hover:bg-accent/50">
+      <RowButton onClick={() => void open(item.sessionId)} title={fullTimestamp(item.at)}>
+        <RowText title={item.title} detail={finishedDetail(item, now)} />
+        <span className="flex shrink-0 items-center gap-1.5">
+          {tag ? (
+            <TaskStatusTag tone={tag.tone}>{tag.label}</TaskStatusTag>
+          ) : (
+            <span className="whitespace-nowrap text-muted-foreground text-[11.5px] tabular-nums">
+              {relativeAgo(item.at, now)}
+            </span>
+          )}
+        </span>
       </RowButton>
-      {/* Closing takes the row off this panel only; the conversation stays where it is. */}
+      {/* Closing moves the row into Dismissed history; the conversation stays where it is. */}
       <button
         type="button"
         aria-label="Close"
         onClick={onClose}
         className={cn(
-          "me-2 mt-2 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground [&_svg]:size-3.5",
+          "me-3 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--rb-radius-control,6px)] text-muted-foreground [&_svg]:size-3.5",
           "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
         )}
       >
         <XIcon />
+      </button>
+    </li>
+  );
+}
+
+function DismissedRow({
+  item,
+  now,
+  environmentId,
+  onRestore,
+}: {
+  item: SegnoFinished;
+  now: number;
+  environmentId: ReturnType<typeof useReadyEnvironmentId>;
+  onRestore: () => void;
+}) {
+  const open = useOpenLead(environmentId);
+  const tag = endingTag(item.outcome);
+  return (
+    <li
+      data-rubato-segno-row="dismissed"
+      data-rubato-inactive-row=""
+      className="flex items-center transition-colors hover:bg-accent/40"
+    >
+      <RowButton onClick={() => void open(item.sessionId)} title={fullTimestamp(item.at)}>
+        <RowText title={item.title} detail={finishedDetail(item, now)} mutedTitle />
+        {tag ? <TaskStatusTag tone={tag.tone}>{tag.label}</TaskStatusTag> : null}
+      </RowButton>
+      <button
+        type="button"
+        onClick={onRestore}
+        className="me-4 shrink-0 cursor-pointer rounded-[var(--rb-radius-control,6px)] border border-border px-2 py-0.5 font-medium text-muted-foreground text-[11.5px] transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Restore
       </button>
     </li>
   );
@@ -844,15 +1217,17 @@ function HeldRow({
       setBusy(false);
     }
   };
+  const recipient = message.to?.name ?? message.to?.chatId;
   return (
-    <li data-rubato-segno-row="held" className="rubato-segno-row border-border border-t px-3.5 py-2 first:border-t-0">
-      <div className="flex items-start gap-2.5">
-        <RowIcon tone="held">
-          <MessageSquareIcon />
-        </RowIcon>
-        <RowText title="Reply waiting for approval" detail={parts(message.to?.name ?? message.to?.chatId)} />
+    <li data-rubato-segno-row="held" className="rubato-segno-row px-4 py-2.5">
+      <div className="flex items-center justify-between gap-2.5">
+        <RowText
+          title="Reply waiting for approval"
+          detail={recipient ? [{ text: recipient, raw: true }] : []}
+        />
+        <TaskStatusTag tone="warning">Needs approval</TaskStatusTag>
       </div>
-      <div className="mt-2 ms-8.5 flex flex-col gap-2">
+      <div className="mt-2 flex flex-col gap-2">
         {editing ? (
           <textarea
             ref={area}
@@ -860,10 +1235,10 @@ function HeldRow({
             onChange={(event) => setText(event.target.value)}
             rows={Math.min(8, Math.max(3, text.split("\n").length + 1))}
             aria-label="Reply"
-            className="w-full resize-none rounded-lg border border-input bg-background px-2.5 py-2 text-sm leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-full resize-none rounded-[var(--rb-radius-control,6px)] border border-input bg-background px-2.5 py-2 text-[13px] leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         ) : (
-          <p className="whitespace-pre-wrap rounded-lg border border-border bg-background px-2.5 py-2 text-sm leading-relaxed">
+          <p className="whitespace-pre-wrap rounded-[var(--rb-radius-control,6px)] border border-border bg-background px-2.5 py-2 text-[13px] leading-relaxed">
             {message.text}
           </p>
         )}

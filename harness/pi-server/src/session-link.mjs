@@ -360,6 +360,29 @@ export function completedHistory(branch) {
 }
 
 /**
+ * Whether the handoff message `messageId` was delivered before the assistant final `finalId`.
+ * Normally the `custom_message` carrying `"messageId"` precedes the final entry, but a message
+ * steered into a running AGY turn is recorded in `steeredMessageIds` before the final while its
+ * `custom_message` entry is flushed right after the turn ends.
+ */
+export function handoffOrderInTranscript(text, messageId, finalId) {
+  const final = text.indexOf(`"id":${JSON.stringify(finalId)}`);
+  if (final < 0) return 'after';
+  const beforeFinal = text.slice(0, final);
+  const quoted = JSON.stringify(messageId);
+  if (beforeFinal.includes(`"messageId":${quoted}`)) return 'before';
+  for (let from = 0; ;) {
+    const start = beforeFinal.indexOf('"steeredMessageIds":[', from);
+    if (start < 0) break;
+    const end = beforeFinal.indexOf(']', start);
+    if (end < 0) break;
+    if (beforeFinal.slice(start, end + 1).includes(quoted)) return 'before';
+    from = end + 1;
+  }
+  return 'after';
+}
+
+/**
  * What a fork copies. Without `at`, the completed history. With `at` (the fingerprint of an
  * assistant message, as the app names a reply), the conversation up to the end of that
  * reply's turn: everything before the first input after it, the same point an app rewind
@@ -706,9 +729,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     const key = `${file}:${stats?.size}:${stats?.mtimeMs}:${messageId}:${finalId}`;
     if (cache.get(id)?.key === key) return cache.get(id).order;
     const text = await readFile(file, 'utf8').catch(() => '');
-    const message = text.indexOf(`"messageId":${JSON.stringify(messageId)}`);
-    const final = text.indexOf(`"id":${JSON.stringify(finalId)}`);
-    const order = message >= 0 && final >= 0 && message < final ? 'before' : 'after';
+    const order = handoffOrderInTranscript(text, messageId, finalId);
     cache.set(id, { key, order });
     return order;
   }

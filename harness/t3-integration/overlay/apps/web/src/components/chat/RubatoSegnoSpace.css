@@ -18,12 +18,45 @@
 .rubato-segno-row {
   animation: rubato-segno-row-in 220ms ease-out both;
 }
-.rubato-segno-finished {
-  opacity: 0.75;
+
+/* ---- Task panel (DESIGN.md: 12px card / 14px popover, 0.5px inset hairlines, 16px single axis) ---- */
+[data-rubato-segno-panel] {
+  border-radius: var(--rb-radius-card, 12px);
+  box-shadow:
+    0 0 0 0.5px var(--rb-edge, transparent),
+    inset 0 0 0 0.5px var(--rb-hairline-strong, var(--border)),
+    inset 0 0.5px 0 var(--rb-rim, transparent),
+    var(--rb-shadow-float, 0 1px 2px rgb(0 0 0 / 6%));
 }
-.rubato-segno-finished:hover,
-.rubato-segno-finished:focus-within {
-  opacity: 1;
+[data-rubato-segno-panel-popover] [data-rubato-segno-panel] {
+  border-radius: var(--rb-radius-pop, 14px);
+  box-shadow:
+    0 0 0 0.5px var(--rb-edge, transparent),
+    inset 0 0 0 0.5px var(--rb-hairline-strong, var(--border)),
+    inset 0 0.5px 0 var(--rb-rim, transparent),
+    var(--rb-shadow-pop, 0 4px 12px rgb(0 0 0 / 16%));
+}
+[data-rubato-segno-panel] [data-rubato-segno-divider] {
+  border-top: 0.5px solid var(--rb-hairline, var(--border));
+}
+[data-rubato-segno-panel] [data-rubato-segno-section] > li + li {
+  position: relative;
+}
+[data-rubato-segno-panel] [data-rubato-segno-section] > li + li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--rb-card-inset, 16px);
+  right: var(--rb-card-inset, 16px);
+  height: 0.5px;
+  background: var(--rb-hairline, var(--border));
+  pointer-events: none;
+}
+[data-rubato-segno-panel] [data-rubato-segno-dismissed] {
+  background: color-mix(in oklab, var(--foreground) 2.5%, transparent);
+}
+[data-rubato-segno-panel] [data-rubato-segno-undo] {
+  background: color-mix(in oklab, var(--foreground) 3%, transparent);
 }
 /* Segno's expressions: only the current one shows, and a change cross-fades once. */
 .rubato-segno-art {

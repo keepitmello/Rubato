@@ -190,11 +190,20 @@ test('the person closes finished work in the panel and it stays closed; the lead
   const closed = await post('dismiss', { endings: [{ sessionId: 'done', at }] });
   assert.equal(closed.status, 200);
   assert.deepEqual(closed.body.finished.map((entry) => entry.sessionId), ['gone']);
+  assert.deepEqual(closed.body.dismissed.map((entry) => entry.sessionId), ['done']);
   assert.deepEqual(closed.body.leads.map((lead) => lead.sessionId), ['run']);
-  assert.deepEqual((await post('panel')).body.finished.map((entry) => entry.sessionId), ['gone']);
+  const afterClose = await post('panel');
+  assert.deepEqual(afterClose.body.finished.map((entry) => entry.sessionId), ['gone']);
+  assert.deepEqual(afterClose.body.dismissed.map((entry) => entry.sessionId), ['done']);
   assert.equal(readDismissed(env).length, 1);
+  const restored = await post('restore', { endings: [{ sessionId: 'done', at }] });
+  assert.equal(restored.status, 200);
+  assert.deepEqual(restored.body.finished.map((entry) => entry.sessionId), ['done', 'gone']);
+  assert.deepEqual(restored.body.dismissed, []);
+  assert.equal(readDismissed(env).length, 0);
   assert.equal((await post('dismiss', { endings: [{ sessionId: 'done' }] })).status, 400);
   assert.equal((await post('dismiss', {})).status, 400);
+  assert.equal((await post('restore', { endings: [{ sessionId: 'done' }] })).status, 400);
 });
 
 test('the Segno space asks the server for the inbox and gets the open work with counts', async (t) => {
