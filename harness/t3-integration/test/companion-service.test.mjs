@@ -443,4 +443,11 @@ test('a companion made from the app: create, its nameless row with chips, a pict
   assert.equal((await post('icon', { companionId: id })).body.icon.url, `data:image/png;base64,${png}`);
   assert.deepEqual((await post('avatar', { companionId: id })).body.avatar, avatarBeforeIcon);
   assert.deepEqual((await post('summaries', { companionId: id })).body, { who: null, me: null, updatedAt: null });
+
+  // Deleting the default companion is refused; deleting an app-made companion removes it from list & disk.
+  assert.equal((await post('delete', { companionId: 'segno' })).status, 400);
+  const del = await post('delete', { companionId: id });
+  assert.equal(del.status, 200);
+  assert.deepEqual(del.body, { ok: true, id, removedHome: true });
+  assert.equal((await post('companions')).body.companions.some((item) => item.id === id), false);
 });

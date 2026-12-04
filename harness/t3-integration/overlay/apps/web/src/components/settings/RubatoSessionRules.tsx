@@ -1,4 +1,4 @@
-import { BookmarkCheckIcon, BookmarkIcon, CheckIcon, ChevronDownIcon, CircleAlertIcon } from "lucide-react";
+import { BookmarkIcon, CheckIcon, ChevronDownIcon, CircleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import type { UserMemoryItem, UserMemoryView } from "../../state/rubatoMemory";
 import { uiText } from "../../rubatoI18n";
@@ -29,7 +29,7 @@ export function SessionRules({ topics, save }: {
   return (
     <SettingsSection id="memory-session-rules" title="Rules for new sessions">
       <SettingsRow
-        title={<span className="inline-flex items-center gap-2"><BookmarkCheckIcon className="size-4 text-muted-foreground" />Choose what agents start with</span>}
+        title="Choose what agents start with"
         description="Rubato remembers automatically. Each rule you include takes up space in every new session. Open sessions stay as they are."
         status={rules.length > 0 ? <span className="tabular-nums">{uiText("Included")} · {loaded} / {rules.length}</span> : undefined}
       />

@@ -183,6 +183,14 @@ export function createCompanionService(options = {}) {
       const created = await managed(() => manage.createCompanion({ env, defaultsDir, modelSelection: input?.modelSelection }));
       return { companion: { id: created.id, sessionId: null } };
     }
+    if (action === 'delete') {
+      const id = typeof input?.companionId === 'string' ? input.companionId : typeof input?.id === 'string' ? input.id : '';
+      const { manage } = await modules();
+      const result = await managed(() => manage.deleteCompanion({ id, env }));
+      profiles.delete(id);
+      modelCache.delete(id);
+      return { ok: true, id: result.id, removedHome: result.removedHome };
+    }
     if (action === 'companions' || input?.companionId !== undefined) {
       const { companionEnv, listCompanions } = await import(pathToFileURL(registryFile).href);
       const registrations = listCompanions(env);

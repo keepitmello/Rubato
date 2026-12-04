@@ -6,10 +6,23 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { CheckIcon, CopyIcon, ExternalLinkIcon, PencilIcon, PinIcon, PinOffIcon, PlusIcon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { normalizeAccountName, rubatoAuthAccountNameKey } from "@t3tools/shared/rubatoAccountPrefs";
 
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -35,20 +48,23 @@ import { usePreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { rubatoAccountLabel, rubatoAccountOrder } from "../../rubatoAccountLabel";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
-import { RubatoStatusTag, type RubatoStatusTone } from "./RubatoSettingsPatterns";
+import { RubatoInactiveRow, RubatoInactiveSection, RubatoStatusTag, type RubatoStatusTone } from "./RubatoSettingsPatterns";
 import { SettingsGroup } from "./SettingsGroup";
-import { agyAccounts, agyAccountsSummary, agySignInView, type AgyAccount, type AgyAccountState } from "@t3tools/shared/rubatoAgyAccounts";
+import { agyAccounts, agySignInView, type AgyAccount, type AgyAccountState } from "@t3tools/shared/rubatoAgyAccounts";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { EffortDefaultSection, ModelEffortControl, useEffortSettings, type EffortState } from "./RubatoEffortSettings";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsPageContainer, SettingsRow, useSettingsSearchTarget } from "./settingsLayout";
 
 type EnvironmentId = ReturnType<typeof usePrimaryEnvironmentId>;
 type ReadyEnvironmentId = NonNullable<EnvironmentId>;
+type AgyEntries = ReadonlyArray<readonly [string, ProviderInstanceConfig]>;
 
 /** The Rubato driver's instance; its models carry `<provider>/<model>` slugs. */
 const RUBATO_DRIVER = "rubato-pi";
@@ -94,9 +110,17 @@ const STATE_VIEW: Record<ConnectionState, { label: string; tone: RubatoStatusTon
   absent: { label: "Not connected", tone: "outline" },
 };
 
-/** Detail-pane headings and captions sit on the nested cards' 16px text axis. */
-const DETAIL_HEADING_CLASS = "px-4 text-[13px] font-semibold text-foreground";
-const DETAIL_CAPTION_CLASS = "px-4 text-xs text-muted-foreground";
+/** Footer captions under a card sit on the rows' 16px text axis. */
+const CAPTION_CLASS = "px-4 text-xs leading-relaxed text-muted-foreground";
+/** A disclosure row: label left, muted count and chevron right, on the card's row rhythm. */
+const DISCLOSURE_ROW_CLASS =
+  "flex min-h-10 w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-[13px] text-foreground transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+/** Rows stacked outside a card's direct children get the card's inset 0.5px divider above each. */
+const ROWS_DIVIDED_ALL =
+  "*:relative *:before:pointer-events-none *:before:absolute *:before:inset-x-4 *:before:top-0 *:before:h-[0.5px] *:before:bg-(--rb-hairline)";
+/** The same divider, only between rows. */
+const ROWS_DIVIDED_BETWEEN =
+  "*:not-first:relative *:not-first:before:pointer-events-none *:not-first:before:absolute *:not-first:before:inset-x-4 *:not-first:before:top-0 *:not-first:before:h-[0.5px] *:not-first:before:bg-(--rb-hairline)";
 
 /** Secondary status text: muted, except a sign-in that needs the person. */
 function stateTextClass(tone: RubatoStatusTone): string | undefined {
@@ -104,13 +128,13 @@ function stateTextClass(tone: RubatoStatusTone): string | undefined {
 }
 
 /** Status pieces as their own spans, so each reads in the interface language on its own. */
-function StatusParts({ parts }: { readonly parts: ReadonlyArray<{ readonly text: string; readonly className?: string | undefined; readonly name?: boolean }> }) {
+function StatusParts({ parts }: { readonly parts: ReadonlyArray<{ readonly text: string; readonly className?: string | undefined; readonly name?: boolean; readonly title?: string | undefined }> }) {
   // The separator trails its part, so a wrapped line starts with words rather than a dot.
   return (
     <>
       {parts.map((part, index) => (
         <span key={`${index}-${part.text}`} className="inline-flex min-w-0 items-center gap-1">
-          <span className={cn("truncate", part.className)} translate={part.name ? "no" : undefined}>
+          <span className={cn("truncate", part.className)} translate={part.name ? "no" : undefined} title={part.title}>
             {part.text}
           </span>
           {index < parts.length - 1 ? <span aria-hidden>·</span> : null}
@@ -136,10 +160,20 @@ function displayName(provider: Pick<ProviderStatus, "id" | "label">): string {
   return DISPLAY_NAME[provider.id] ?? provider.label;
 }
 
+/** Each provider's brand mark, drawn monochrome so the page reads as one calm surface. */
 function ProviderIcon({ id, className }: { id: string; className?: string }) {
   const iconId = id === ANTIGRAVITY_ACP_NAV_ID ? "google-antigravity" : id;
   const Icon = iconForProviderModel(RUBATO_DRIVER as never, { slug: `${iconId}/_` });
-  return Icon ? <Icon className={cn("size-4 shrink-0", className)} aria-hidden /> : null;
+  return Icon ? <Icon className={cn("size-4 shrink-0 grayscale", className)} aria-hidden /> : null;
+}
+
+/** Where "Add account" lands for a provider: its connect controls. */
+function connectTargetId(id: string): string {
+  return `rubato-provider-connect-${id}`;
+}
+
+function isProviderActive(provider: ProviderStatus): boolean {
+  return provider.state !== "absent" && provider.disabled !== true;
 }
 
 function reportError(title: string, error: unknown) {
@@ -168,27 +202,36 @@ function useReadyEnvironmentId(): EnvironmentId {
   return Option.isSome(prepared) ? environmentId : null;
 }
 
-interface SummaryPart {
-  readonly text: string;
-  readonly className?: string | undefined;
+/** A section header outside its card: brand mark and name left, one control or muted value right. */
+function ProviderSectionHeader({ id, name, aside }: { id: string; name: string; aside?: ReactNode }) {
+  return (
+    <div data-settings-scroll-target="" className="flex min-h-7 items-center justify-between gap-4">
+      <h2 className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-foreground">
+        <ProviderIcon id={id} />
+        <span className="truncate" translate="no">
+          {name}
+        </span>
+      </h2>
+      {aside ? <div className="flex shrink-0 items-center gap-2">{aside}</div> : null}
+    </div>
+  );
 }
 
-function summaryParts(state: ConnectionState, off: boolean, accounts: number): SummaryPart[] {
-  const view = STATE_VIEW[state];
-  const parts: SummaryPart[] = [{ text: view.label, className: off ? undefined : stateTextClass(view.tone) }];
-  if (off) parts.push({ text: "Off" });
-  if (accounts > 1) parts.push({ text: `${accounts} accounts` });
-  return parts;
-}
+type PageItem =
+  | { readonly kind: "rubato"; readonly id: string; readonly provider: ProviderStatus; readonly active: boolean }
+  | { readonly kind: "antigravity-acp"; readonly id: string; readonly active: boolean };
 
 export function RubatoProvidersSettingsPanel() {
   const environmentId = useReadyEnvironmentId();
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [selectedId, setSelectedId] = useState<string>(DISPLAY_ORDER[0]!);
+  const [inactiveOpen, setInactiveOpen] = useState(false);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [connectRequest, setConnectRequest] = useState<{ readonly id: string; readonly nonce: number } | null>(null);
   const loadingRef = useRef(false);
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const sectionRef = useSettingsSearchTarget<HTMLElement>("rubato-providers");
 
   const loadStatus = useCallback(async () => {
     if (environmentId === null || loadingRef.current) return;
@@ -211,6 +254,10 @@ export function RubatoProvidersSettingsPanel() {
     void refreshServerProviders({ environmentId, input: { refreshModels: true } });
   }, [environmentId, refreshServerProviders]);
   const effort = useEffortSettings(environmentId, refreshModels);
+  const onProviderChanged = useCallback(() => {
+    void loadStatus();
+    refreshModels();
+  }, [loadStatus, refreshModels]);
 
   useEffect(() => {
     void loadStatus();
@@ -230,155 +277,183 @@ export function RubatoProvidersSettingsPanel() {
         }),
     [settings.providerInstances],
   );
+  const liveById = useMemo(
+    () => new Map<string, ServerProvider>(serverProviders.map((provider) => [provider.instanceId, provider])),
+    [serverProviders],
+  );
+  const agyList = useMemo(() => agyAccounts(agyEntries, liveById), [agyEntries, liveById]);
 
-  const agySummary = useMemo((): { parts: SummaryPart[]; disabled: boolean } => {
-    const liveById = new Map<string, ServerProvider>(serverProviders.map((provider) => [provider.instanceId, provider]));
-    const { connected, total, off } = agyAccountsSummary(agyAccounts(agyEntries, liveById));
-    const state: ConnectionState = connected > 0 ? "connected" : "absent";
-    return { parts: summaryParts(state, off, total), disabled: off };
-  }, [agyEntries, serverProviders]);
-
-  const navItems = useMemo(() => {
+  const items = useMemo((): PageItem[] => {
     const rank = (id: string) => {
       const index = DISPLAY_ORDER.indexOf(id);
       return index < 0 ? DISPLAY_ORDER.length : index;
     };
-    const items: Array<
-      | { kind: "rubato"; id: string; provider: ProviderStatus }
-      | { kind: "antigravity-acp"; id: string }
-    > = [
-      ...(status?.providers ?? []).map((provider) => ({ kind: "rubato" as const, id: provider.id, provider })),
-      { kind: "antigravity-acp" as const, id: ANTIGRAVITY_ACP_NAV_ID },
-    ];
-    return items.toSorted((a, b) => rank(a.id) - rank(b.id));
-  }, [status]);
-  const selectedItem = navItems.find((item) => item.id === selectedId) ?? navItems[0];
+    const list: PageItem[] = (status?.providers ?? []).map((provider) => ({
+      kind: "rubato" as const,
+      id: provider.id,
+      provider,
+      active: isProviderActive(provider),
+    }));
+    // Until the first read lands, the one loading row speaks for every provider.
+    if (environmentId !== null && (status !== null || error !== null)) {
+      list.push({
+        kind: "antigravity-acp",
+        id: ANTIGRAVITY_ACP_NAV_ID,
+        active: agyList.some((account) => account.state !== "off"),
+      });
+    }
+    return list.toSorted((a, b) => rank(a.id) - rank(b.id));
+  }, [status, error, environmentId, agyList]);
+  const activeItems = items.filter((item) => item.active);
+  const inactiveItems = items.filter((item) => !item.active);
+
+  const setItemExpanded = (id: string, open: boolean) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  // "Add account" shows the provider's connect controls wherever it sits, then brings them into view.
+  const requestConnect = (id: string) => {
+    const item = items.find((entry) => entry.id === id);
+    if (item && !item.active) {
+      setInactiveOpen(true);
+      setItemExpanded(id, true);
+    }
+    setConnectRequest((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 }));
+  };
+
+  useEffect(() => {
+    if (!connectRequest) return;
+    // Waits out the inactive group's and the disclosure's height transition.
+    const timer = window.setTimeout(() => {
+      const target = document.getElementById(connectTargetId(connectRequest.id));
+      if (!target) return;
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+      const focusable = target.querySelector<HTMLElement>("input") ?? target.querySelector<HTMLElement>("button");
+      focusable?.focus({ preventScroll: true });
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [connectRequest]);
+
+  const agyNonce = connectRequest?.id === ANTIGRAVITY_ACP_NAV_ID ? connectRequest.nonce : 0;
+
+  const renderBody = (item: PageItem, nested: boolean) =>
+    item.kind === "antigravity-acp" ? (
+      environmentId !== null ? (
+        <AntigravityAcpSection
+          environmentId={environmentId}
+          entries={agyEntries}
+          accounts={agyList}
+          liveById={liveById}
+          onChanged={refreshModels}
+          addRequest={agyNonce}
+          nested={nested}
+        />
+      ) : null
+    ) : (
+      <ProviderSection
+        environmentId={environmentId}
+        provider={item.provider}
+        setupToken={status?.setupToken ?? null}
+        effort={effort}
+        onChanged={onProviderChanged}
+        nested={nested}
+      />
+    );
 
   return (
     <SettingsPageContainer>
       <EffortDefaultSection effort={effort} />
-      <SettingsSection
-        id="rubato-providers"
-        title="Providers"
-        variant="plain"
-        headerAction={
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={loading || environmentId === null}
-            onClick={() => {
-              void loadStatus();
-              refreshModels();
-            }}
-          >
-            {loading ? <Spinner className="size-3.5" /> : <RefreshCwIcon className="size-3.5" />}
-            Refresh
-          </Button>
-        }
-      >
-        {error ? (
-          <SettingsGroup>
-            <SettingsRow title="Could not read provider accounts" description={error} />
-          </SettingsGroup>
-        ) : null}
-        {status === null && !error ? (
-          <SettingsGroup>
-            <SettingsRow title="Reading provider accounts" control={<Spinner className="size-4" />} />
-          </SettingsGroup>
-        ) : null}
-        {selectedItem ? (
-          <SettingsGroup divided={false} className="overflow-hidden md:grid md:grid-cols-[15rem_minmax(0,1fr)]">
-            <nav
-              aria-label="Providers"
-              className="border-b-[0.5px] border-(--rb-hairline-strong) bg-muted/10 py-1 md:border-r-[0.5px] md:border-b-0"
+      <section id="rubato-providers" ref={sectionRef} tabIndex={-1} className="space-y-4">
+        <div data-settings-scroll-target="" className="flex min-h-7 items-center justify-between gap-4">
+          <h2 className="text-[13px] font-semibold text-foreground">Providers</h2>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={loading || environmentId === null}
+              onClick={() => {
+                void loadStatus();
+                refreshModels();
+              }}
             >
-              {navItems.map((item) => {
-                const isSelected = item.id === selectedItem.id;
-                const isAgy = item.kind === "antigravity-acp";
-                const label = isAgy ? "Antigravity ACP" : displayName(item.provider);
-                const parts = isAgy
-                  ? agySummary.parts
-                  : summaryParts(item.provider.state, item.provider.disabled === true, item.provider.accounts.length);
-                const off = isAgy ? agySummary.disabled : item.provider.disabled === true;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSelectedId(item.id)}
-                    aria-current={isSelected ? "true" : undefined}
-                    data-rubato-inactive-row={off ? "" : undefined}
-                    className={cn(
-                      "flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      isSelected && "bg-accent/60",
+              {loading ? <Spinner className="size-3.5" /> : <RefreshCwIcon className="size-3.5" />}
+              Refresh
+            </Button>
+            <Menu>
+              <MenuTrigger render={<Button size="xs" variant="outline" disabled={items.length === 0} />}>
+                Add account
+                <ChevronDownIcon className="size-3.5" />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {items.map((item) => (
+                  <MenuItem key={item.id} onClick={() => requestConnect(item.id)}>
+                    <ProviderIcon id={item.id} />
+                    {item.kind === "antigravity-acp" ? (
+                      <span>Antigravity account</span>
+                    ) : (
+                      <span translate="no">{displayName(item.provider)}</span>
                     )}
-                  >
-                    <ProviderIcon id={item.id} className="size-5" />
-                    <span className="min-w-0 flex-1">
-                      <span
-                        data-rubato-inactive-title={off ? "" : undefined}
-                        className={cn("block truncate text-[13px]", off ? "text-muted-foreground" : "font-medium text-foreground")}
-                        translate="no"
-                      >
-                        {label}
-                      </span>
-                      <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                        <StatusParts parts={parts} />
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </nav>
-            {selectedItem.kind === "antigravity-acp" ? (
-              environmentId !== null ? (
-                <AntigravityAcpDetail
-                  environmentId={environmentId}
-                  entries={agyEntries}
-                  serverProviders={serverProviders}
-                  onChanged={refreshModels}
-                />
-              ) : (
-                <div className="min-w-0 p-4 text-[13px] text-muted-foreground">Connecting to environment…</div>
-              )
+                  </MenuItem>
+                ))}
+              </MenuPopup>
+            </Menu>
+          </div>
+        </div>
+
+        {error || status === null ? (
+          <SettingsGroup>
+            {error ? (
+              <SettingsRow title="Could not read provider accounts" description={error} />
             ) : (
-              <ProviderDetail
-                key={selectedItem.id}
-                environmentId={environmentId}
-                provider={selectedItem.provider}
-                setupToken={status?.setupToken ?? null}
-                effort={effort}
-                onChanged={() => {
-                  void loadStatus();
-                  refreshModels();
-                }}
-              />
+              <SettingsRow title="Reading provider accounts" control={<Spinner className="size-4" />} />
             )}
           </SettingsGroup>
         ) : null}
-      </SettingsSection>
+
+        <div className="flex flex-col gap-(--rb-section-gap)">
+          {activeItems.map((item) => (
+            <div key={item.id}>{renderBody(item, false)}</div>
+          ))}
+
+          {inactiveItems.length > 0 ? (
+            <RubatoInactiveSection
+              title="Off or not connected"
+              count={inactiveItems.length}
+              open={inactiveOpen}
+              onOpenChange={setInactiveOpen}
+            >
+              <div className={ROWS_DIVIDED_BETWEEN}>
+                {inactiveItems.map((item) => (
+                  <InactiveProviderItem
+                    key={item.id}
+                    item={item}
+                    environmentId={environmentId}
+                    agyHasAccounts={agyList.length > 0}
+                    open={expanded.has(item.id)}
+                    onOpenChange={(open) => setItemExpanded(item.id, open)}
+                    onChanged={onProviderChanged}
+                  >
+                    {renderBody(item, true)}
+                  </InactiveProviderItem>
+                ))}
+              </div>
+            </RubatoInactiveSection>
+          ) : null}
+        </div>
+      </section>
     </SettingsPageContainer>
   );
 }
 
-function ProviderDetail({
-  environmentId,
-  provider,
-  setupToken,
-  effort,
-  onChanged,
-}: {
-  environmentId: EnvironmentId;
-  provider: ProviderStatus;
-  setupToken: AuthStatus["setupToken"] | null;
-  effort: EffortState;
-  onChanged: () => void;
-}) {
-  const [job, setJob] = useState<LoginJob | null>(null);
+/** Turning a provider on or off: the login stays, its models leave or rejoin the pickers and agent lists. */
+function useProviderEnabled(environmentId: EnvironmentId, provider: ProviderStatus, onChanged: () => void) {
   const [switching, setSwitching] = useState(false);
-  const [balancing, setBalancing] = useState(false);
   const name = displayName(provider);
-  const enabled = provider.disabled !== true;
-
   const setEnabled = async (next: boolean) => {
     setSwitching(true);
     try {
@@ -390,6 +465,203 @@ function ProviderDetail({
       setSwitching(false);
     }
   };
+  return { switching, setEnabled };
+}
+
+/** One calm row in the inactive group; its trailing control turns it on or opens its connect controls below. */
+function InactiveProviderItem({
+  item,
+  environmentId,
+  agyHasAccounts,
+  open,
+  onOpenChange,
+  onChanged,
+  children,
+}: {
+  item: PageItem;
+  environmentId: EnvironmentId;
+  agyHasAccounts: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onChanged: () => void;
+  children: ReactNode;
+}) {
+  const isAgy = item.kind === "antigravity-acp";
+  const name = isAgy ? "Antigravity ACP" : displayName(item.provider);
+  const off = isAgy ? agyHasAccounts : item.provider.disabled === true;
+  const canTurnOn = !isAgy && item.provider.disabled === true && item.provider.state !== "absent";
+
+  return (
+    <div>
+      <RubatoInactiveRow
+        title={
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => onOpenChange(!open)}
+            className="flex max-w-full cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-3 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+                open && "rotate-90",
+              )}
+            />
+            <ProviderIcon id={item.id} />
+            <span className="truncate" translate="no">
+              {name}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground">{off ? "Off" : "Not connected"}</span>
+          </button>
+        }
+        trailing={
+          canTurnOn && item.kind === "rubato" ? (
+            <InactiveEnableSwitch environmentId={environmentId} provider={item.provider} onChanged={onChanged} />
+          ) : (
+            <Button size="xs" variant="outline" aria-expanded={open} onClick={() => onOpenChange(!open)}>
+              Connect
+            </Button>
+          )
+        }
+      />
+      {open ? <div className={ROWS_DIVIDED_ALL}>{children}</div> : null}
+    </div>
+  );
+}
+
+function InactiveEnableSwitch({
+  environmentId,
+  provider,
+  onChanged,
+}: {
+  environmentId: EnvironmentId;
+  provider: ProviderStatus;
+  onChanged: () => void;
+}) {
+  const { switching, setEnabled } = useProviderEnabled(environmentId, provider, onChanged);
+  return (
+    <Switch
+      checked={false}
+      disabled={switching}
+      onCheckedChange={(checked) => void setEnabled(Boolean(checked))}
+      aria-label={`Use ${displayName(provider)}`}
+    />
+  );
+}
+
+/**
+ * A provider as a section: header with its switch, one card of accounts, connect and models, and
+ * the notes as a caption. Nested under its inactive row, the same rows render without the header.
+ */
+function ProviderSection({
+  environmentId,
+  provider,
+  setupToken,
+  effort,
+  onChanged,
+  nested,
+}: {
+  environmentId: EnvironmentId;
+  provider: ProviderStatus;
+  setupToken: AuthStatus["setupToken"] | null;
+  effort: EffortState;
+  onChanged: () => void;
+  nested: boolean;
+}) {
+  const name = displayName(provider);
+  const enabled = provider.disabled !== true;
+  const { switching, setEnabled } = useProviderEnabled(environmentId, provider, onChanged);
+  const state = STATE_VIEW[provider.state];
+  const rows = <ProviderRows environmentId={environmentId} provider={provider} effort={effort} onChanged={onChanged} />;
+
+  if (nested) {
+    return (
+      <>
+        {rows}
+        <ProviderFooter provider={provider} setupToken={setupToken} className="py-2.5" />
+      </>
+    );
+  }
+  return (
+    <section id={`rubato-provider-${provider.id}`} className="space-y-2.5">
+      <ProviderSectionHeader
+        id={provider.id}
+        name={name}
+        aside={
+          <>
+            {state.tone === "warning" ? <span className="text-xs text-warning-foreground">{state.label}</span> : null}
+            <Switch
+              checked={enabled}
+              disabled={switching}
+              onCheckedChange={(checked) => void setEnabled(Boolean(checked))}
+              aria-label={`Use ${name}`}
+            />
+          </>
+        }
+      />
+      <SettingsGroup>{rows}</SettingsGroup>
+      <ProviderFooter provider={provider} setupToken={setupToken} />
+    </section>
+  );
+}
+
+/** The notes under a provider's card: which account a session uses, and where a setup-token lives. */
+function ProviderFooter({
+  provider,
+  setupToken,
+  className,
+}: {
+  provider: ProviderStatus;
+  setupToken: AuthStatus["setupToken"] | null;
+  className?: string;
+}) {
+  const multi = provider.accounts.length > 1;
+  const anthropic = provider.id === "anthropic";
+  if (!multi && !anthropic) return null;
+  return (
+    <div className={cn(CAPTION_CLASS, "space-y-1", className)}>
+      {multi ? (
+        <p>
+          {anthropic
+            ? "To use another account, pick a [sub] model or pin an account before starting a new session."
+            : "Pick a [sub] model for another account, or pin an account to use only that one."}
+        </p>
+      ) : null}
+      {anthropic ? (
+        <>
+          <p>Each session keeps its first account, even after reconnecting or hitting a limit.</p>
+          {setupToken ? (
+            <p>
+              A setup-token from <code translate="no">claude setup-token</code> lasts one year and is saved to{" "}
+              <code translate="no">{setupToken.path}</code>.
+            </p>
+          ) : (
+            <p>
+              A setup-token from <code translate="no">claude setup-token</code> lasts one year.
+            </p>
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** A provider card's rows: accounts, load balancing, connect (with its sign-in inline) and the models. */
+function ProviderRows({
+  environmentId,
+  provider,
+  effort,
+  onChanged,
+}: {
+  environmentId: EnvironmentId;
+  provider: ProviderStatus;
+  effort: EffortState;
+  onChanged: () => void;
+}) {
+  const [job, setJob] = useState<LoginJob | null>(null);
+  const [balancing, setBalancing] = useState(false);
+  const name = displayName(provider);
 
   const start = async (method: LoginMethod) => {
     try {
@@ -412,120 +684,73 @@ function ProviderDetail({
   };
 
   return (
-    <div className="min-w-0 space-y-6 p-4">
-      <div className="flex items-center gap-3 px-4">
-        <ProviderIcon id={provider.id} className="size-6" />
-        <h3 className="flex-1 truncate text-[15px] font-semibold" translate="no">
-          {name}
-        </h3>
-        <RubatoStatusTag tone={STATE_VIEW[provider.state].tone}>{STATE_VIEW[provider.state].label}</RubatoStatusTag>
-      </div>
+    <>
+      {provider.accounts.length === 0 ? (
+        <SettingsRow title="No account yet" description={`Connect ${name} below to use its models in Rubato.`} />
+      ) : (
+        provider.accounts
+          .toSorted((a, b) => rubatoAccountOrder(a.modelSuffix) - rubatoAccountOrder(b.modelSuffix))
+          .map((account) => (
+            <AccountRow
+              key={account.name}
+              environmentId={environmentId}
+              provider={provider}
+              account={account}
+              onChanged={onChanged}
+            />
+          ))
+      )}
 
-      <SettingsGroup>
+      {provider.id === "anthropic" ? (
         <SettingsRow
-          title="Use this provider"
-          description={
-            enabled
-              ? "Off hides its models from the model pickers and from the models the main session can launch as agents and teammates. The login stays."
-              : `${name} is off. Its login stays; its models are out of the pickers and the agent lists until you turn it back on.`
-          }
+          title="Account load balancing"
+          description="New sessions go to the account with the most quota left."
           control={
             <Switch
-              checked={enabled}
-              disabled={switching}
-              onCheckedChange={(checked) => void setEnabled(Boolean(checked))}
-              aria-label={`Use ${name}`}
+              checked={provider.loadBalancing === true}
+              disabled={balancing}
+              onCheckedChange={(checked) => void setLoadBalancing(Boolean(checked))}
+              aria-label="Account load balancing"
             />
           }
         />
-      </SettingsGroup>
-
-      {provider.id === "anthropic" ? (
-        <SettingsGroup>
-          <SettingsRow
-            title="Account load balancing"
-            description="On assigns new sessions by remaining quota and time to reset. Off uses the regular model, [sub], or pinned account for new sessions. Each session keeps its first account, even after reconnecting or hitting a limit. Start a new session to change accounts."
-            control={
-              <Switch
-                checked={provider.loadBalancing === true}
-                disabled={balancing}
-                onCheckedChange={(checked) => void setLoadBalancing(Boolean(checked))}
-                aria-label="Account load balancing"
-              />
-            }
-          />
-        </SettingsGroup>
       ) : null}
 
-      <div className="space-y-2">
-        <h4 className={DETAIL_HEADING_CLASS}>Accounts</h4>
-        <SettingsGroup>
-          {provider.accounts.length === 0 ? (
-            <SettingsRow title="No account yet" description={`Connect ${name} below to use its models in Rubato.`} />
-          ) : (
-            provider.accounts.toSorted((a, b) => rubatoAccountOrder(a.modelSuffix) - rubatoAccountOrder(b.modelSuffix)).map((account) => (
-              <AccountRow
-                key={account.name}
-                environmentId={environmentId}
-                provider={provider}
-                account={account}
-                onChanged={onChanged}
-              />
-            ))
-          )}
-        </SettingsGroup>
-        {provider.accounts.length > 1 ? (
-          <p className={DETAIL_CAPTION_CLASS}>
-            {provider.id === "anthropic"
-              ? "To use another account, pick a [sub] model or pin an account before starting a new session."
-              : "Pick a [sub] model for another account, or pin an account to use only that one."}
-          </p>
-        ) : null}
-      </div>
-
-      <div className="space-y-2">
-        <h4 className={DETAIL_HEADING_CLASS}>Connect</h4>
-        {job ? (
-          <LoginFlow
-            environmentId={environmentId}
-            job={job}
-            onJob={setJob}
-            onFinished={(finished) => {
-              if (finished.status === "done") {
-                toastManager.add({ type: "success", title: `${name} connected`, description: finished.message ?? undefined });
-                setJob(null);
-                onChanged();
-              }
-            }}
-            onClose={() => setJob(null)}
-          />
-        ) : (
-          <SettingsGroup>
-            <div className="flex flex-wrap gap-2 px-4 py-3">
-              {provider.methods.map((method) => (
-                <Button key={method} size="sm" variant={method === provider.methods[0] ? "default" : "outline"} onClick={() => void start(method)}>
-                  {METHOD_LABEL[method]}
-                </Button>
-              ))}
-            </div>
-            {provider.id === "anthropic" ? (
-              <p className="px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-                Browser sign-in keeps an OAuth account that renews itself. A setup-token is a one-year token from{" "}
-                <code className="rounded bg-muted px-1">claude setup-token</code>
-                {setupToken ? (
-                  <>
-                    {" "}and is saved to <code className="rounded bg-muted px-1">{setupToken.path}</code>, not to auth.json
-                  </>
-                ) : null}
-                . Both can be connected at once.
-              </p>
-            ) : null}
-          </SettingsGroup>
-        )}
-      </div>
+      {provider.methods.length > 0 ? (
+        <SettingsRow
+          id={connectTargetId(provider.id)}
+          title="Add account"
+          control={
+            job ? undefined : (
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {provider.methods.map((method) => (
+                  <Button key={method} size="xs" variant="outline" onClick={() => void start(method)}>
+                    {METHOD_LABEL[method]}
+                  </Button>
+                ))}
+              </div>
+            )
+          }
+        />
+      ) : null}
+      {job ? (
+        <LoginFlow
+          environmentId={environmentId}
+          job={job}
+          onJob={setJob}
+          onFinished={(finished) => {
+            if (finished.status === "done") {
+              toastManager.add({ type: "success", title: `${name} connected`, description: finished.message ?? undefined });
+              setJob(null);
+              onChanged();
+            }
+          }}
+          onClose={() => setJob(null)}
+        />
+      ) : null}
 
       <ProviderModels providerId={provider.id} name={name} effort={effort} />
-    </div>
+    </>
   );
 }
 
@@ -645,6 +870,7 @@ function EditableAccountName({
   );
 }
 
+
 function AccountRow({
   environmentId,
   provider,
@@ -727,7 +953,7 @@ function AccountRow({
               <span translate="no">[{account.modelSuffix.slice(1)}]</span>
             </RubatoStatusTag>
           ) : null}
-          {account.pinned ? <RubatoStatusTag tone="info">Pinned</RubatoStatusTag> : null}
+          {account.pinned ? <RubatoStatusTag tone="neutral">Pinned</RubatoStatusTag> : null}
         </span>
       }
       description={
@@ -737,15 +963,14 @@ function AccountRow({
               ...(label ? [{ text: account.name, name: true }] : []),
               ...(account.type ? [{ text: TYPE_LABEL[account.type] ?? account.type, name: account.type === "oauth" }] : []),
               { text: state.label, className: stateTextClass(state.tone) },
-              ...(account.source === "setup-token" ? [{ text: "replace it by pasting a new token" }] : []),
               ...(account.source === "env" ? [{ text: "from an environment variable" }] : []),
             ]}
           />
         </span>
       }
       control={
-        <div className="flex items-center gap-1">
-          <Button size="xs" variant="outline" disabled={busy !== null} onClick={() => void check()}>
+        <div className="flex items-center gap-0.5">
+          <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => void check()}>
             {busy === "check" ? <Spinner className="size-3.5" /> : <CheckIcon className="size-3.5" />}
             Check
           </Button>
@@ -757,6 +982,7 @@ function AccountRow({
               aria-label={account.pinned ? "Unpin account" : "Use only this account"}
               title={account.pinned ? "Unpin account" : "Use only this account"}
               onClick={() => void pin()}
+              className="text-muted-foreground hover:text-foreground"
             >
               {account.pinned ? <PinOffIcon /> : <PinIcon />}
             </Button>
@@ -769,6 +995,7 @@ function AccountRow({
               aria-label="Remove account"
               title="Remove account"
               onClick={() => void remove()}
+              className="text-muted-foreground hover:text-foreground"
             >
               <Trash2Icon />
             </Button>
@@ -779,6 +1006,7 @@ function AccountRow({
   );
 }
 
+/** A running sign-in, as one row inside the provider's card right under "Add account". */
 function LoginFlow({
   environmentId,
   job,
@@ -851,115 +1079,150 @@ function LoginFlow({
 
   const prompt = job.prompt;
   return (
-    <SettingsGroup>
-      <div className="space-y-4 p-4">
-        {job.authUrl ? (
-          <div className="space-y-2">
-            <p className="text-sm">{job.authUrl.instructions ?? "Finish signing in in your browser."}</p>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" onClick={() => openLink(job.authUrl!.url)}>
-                <ExternalLinkIcon className="size-3.5" />
-                Open sign-in page
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  void navigator.clipboard.writeText(job.authUrl!.url).then(() => setCopied(true));
-                }}
-              >
-                {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-                {copied ? "Copied" : "Copy link"}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {job.deviceCode ? (
-          <div className="space-y-2">
-            <p className="text-sm">Enter this code on the verification page:</p>
-            <div className="flex flex-wrap items-center gap-3">
-              <code className="rounded-md bg-muted px-3 py-1.5 font-mono text-lg tracking-widest">{job.deviceCode.userCode}</code>
-              <Button size="sm" variant="outline" onClick={() => openLink(job.deviceCode!.verificationUri)}>
-                <ExternalLinkIcon className="size-3.5" />
-                Open verification page
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {prompt && running ? (
-          prompt.kind === "select" && prompt.options ? (
-            <div className="space-y-2">
-              <p className="text-sm">{prompt.message}</p>
-              <div className="flex flex-wrap gap-2">
-                {prompt.options.map((option, index) => (
-                  <Button
-                    key={option.id}
-                    size="sm"
-                    variant={index === 0 ? "default" : "outline"}
-                    disabled={sending}
-                    onClick={() => void answer(option.id)}
-                  >
-                    {option.label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <form className="space-y-2" onSubmit={submit}>
-              <p className="whitespace-pre-line text-sm text-muted-foreground">
-                {prompt.kind === "manual_code"
-                  ? "If the browser is on another device, paste the code or the final redirect URL here."
-                  : prompt.message}
-              </p>
-              <div className="flex gap-2">
-                <Input
-                  autoFocus={prompt.kind !== "manual_code"}
-                  type={prompt.kind === "secret" ? "password" : "text"}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={prompt.placeholder ?? undefined}
-                  value={value}
-                  onChange={(event) => setValue(event.currentTarget.value)}
-                  className="flex-1"
-                />
-                <Button size="sm" type="submit" disabled={sending || !value.trim()}>
-                  {prompt.kind === "secret" ? "Save" : "Submit"}
-                </Button>
-              </div>
-            </form>
-          )
-        ) : null}
-
-        {running && !prompt && !job.authUrl && !job.deviceCode ? (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner className="size-3.5" /> Starting…
-          </p>
-        ) : null}
-        {job.info.length > 0 && running ? (
-          <p className="text-xs text-muted-foreground">{job.info.at(-1)}</p>
-        ) : null}
-
-        {!running && job.status !== "done" ? (
-          <p className={cn("text-[13px]", job.status === "error" ? "text-destructive-foreground" : "text-muted-foreground")}>
-            {job.status === "cancelled" ? "Sign-in cancelled." : (job.message ?? "Sign-in failed.")}
-          </p>
-        ) : null}
-
-        <div className="flex justify-end">
-          {running ? (
-            <Button size="sm" variant="ghost" onClick={() => void cancel()}>
-              Cancel
+    <div className="space-y-3 px-4 py-3 text-[13px]">
+      {job.authUrl ? (
+        <div className="space-y-2">
+          <p>{job.authUrl.instructions ?? "Finish signing in in your browser."}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="xs" onClick={() => openLink(job.authUrl!.url)}>
+              <ExternalLinkIcon className="size-3.5" />
+              Open sign-in page
             </Button>
-          ) : (
-            <Button size="sm" variant="outline" onClick={onClose}>
-              Close
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                void navigator.clipboard.writeText(job.authUrl!.url).then(() => setCopied(true));
+              }}
+            >
+              {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+              {copied ? "Copied" : "Copy link"}
             </Button>
-          )}
+          </div>
         </div>
+      ) : null}
+
+      {job.deviceCode ? (
+        <div className="space-y-2">
+          <p>Enter this code on the verification page:</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <code className="rounded-md bg-muted px-3 py-1.5 font-mono text-lg tracking-widest">{job.deviceCode.userCode}</code>
+            <Button size="xs" variant="outline" onClick={() => openLink(job.deviceCode!.verificationUri)}>
+              <ExternalLinkIcon className="size-3.5" />
+              Open verification page
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {prompt && running ? (
+        prompt.kind === "select" && prompt.options ? (
+          <div className="space-y-2">
+            <p>{prompt.message}</p>
+            <div className="flex flex-wrap gap-2">
+              {prompt.options.map((option, index) => (
+                <Button
+                  key={option.id}
+                  size="xs"
+                  variant={index === 0 ? "default" : "outline"}
+                  disabled={sending}
+                  onClick={() => void answer(option.id)}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <form className="space-y-2" onSubmit={submit}>
+            <p className="whitespace-pre-line text-muted-foreground">
+              {prompt.kind === "manual_code"
+                ? "If the browser is on another device, paste the code or the final redirect URL here."
+                : prompt.message}
+            </p>
+            <div className="flex gap-2">
+              <Input
+                size="sm"
+                autoFocus={prompt.kind !== "manual_code"}
+                type={prompt.kind === "secret" ? "password" : "text"}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={prompt.placeholder ?? undefined}
+                value={value}
+                onChange={(event) => setValue(event.currentTarget.value)}
+                className="flex-1"
+              />
+              <Button size="sm" type="submit" disabled={sending || !value.trim()}>
+                {prompt.kind === "secret" ? "Save" : "Submit"}
+              </Button>
+            </div>
+          </form>
+        )
+      ) : null}
+
+      {running && !prompt && !job.authUrl && !job.deviceCode ? (
+        <p className="flex items-center gap-2 text-muted-foreground">
+          <Spinner className="size-3.5" /> Starting…
+        </p>
+      ) : null}
+      {job.info.length > 0 && running ? <p className="text-xs text-muted-foreground">{job.info.at(-1)}</p> : null}
+
+      {!running && job.status !== "done" ? (
+        <p className={job.status === "error" ? "text-destructive-foreground" : "text-muted-foreground"}>
+          {job.status === "cancelled" ? "Sign-in cancelled." : (job.message ?? "Sign-in failed.")}
+        </p>
+      ) : null}
+
+      <div className="flex justify-end">
+        {running ? (
+          <Button size="xs" variant="ghost" onClick={() => void cancel()}>
+            Cancel
+          </Button>
+        ) : (
+          <Button size="xs" variant="outline" onClick={onClose}>
+            Close
+          </Button>
+        )}
       </div>
-    </SettingsGroup>
+    </div>
+  );
+}
+
+/** A collapsed-by-default disclosure row inside a card; its rows open below it with the card's dividers. */
+function DisclosureRow({
+  id,
+  title,
+  value,
+  open,
+  onOpenChange,
+  children,
+}: {
+  id?: string;
+  title: ReactNode;
+  value?: ReactNode;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <Collapsible id={id} open={open} onOpenChange={onOpenChange}>
+      <CollapsibleTrigger className={DISCLOSURE_ROW_CLASS}>
+        <span className="min-w-0 truncate">{title}</span>
+        <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+          {value}
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
+              open && "rotate-90",
+            )}
+          />
+        </span>
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
+        <div className={ROWS_DIVIDED_ALL}>{children}</div>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }
 
@@ -967,6 +1230,7 @@ function LoginFlow({
 function ProviderModels({ providerId, name, effort }: { providerId: string; name: string; effort: EffortState }) {
   const serverProviders = useAtomValue(primaryServerProvidersAtom);
   const settings = usePrimarySettings();
+  const [open, setOpen] = useState(false);
   const rubato = serverProviders.find((provider) => provider.driver === RUBATO_DRIVER);
   const models = (rubato?.models ?? []).filter((model: ServerProviderModel) => model.slug.startsWith(`${providerId}/`));
   if (!rubato) return null;
@@ -987,35 +1251,32 @@ function ProviderModels({ providerId, name, effort }: { providerId: string; name
   };
 
   return (
-    <div className="space-y-2">
-      <h4 className={DETAIL_HEADING_CLASS}>Models in the picker</h4>
-      <SettingsGroup>
-        {models.length === 0 ? (
+    <DisclosureRow title="Models in the picker" value={models.length} open={open} onOpenChange={setOpen}>
+      {models.length === 0 ? (
+        <SettingsRow
+          title="No models listed"
+          description={`${name} models appear here once an account is connected and the list is refreshed.`}
+        />
+      ) : (
+        models.map((model: ServerProviderModel) => (
           <SettingsRow
-            title="No models listed"
-            description={`${name} models appear here once an account is connected and the list is refreshed.`}
+            key={model.slug}
+            title={model.name}
+            description={<code className="text-xs" translate="no">{model.slug}</code>}
+            control={
+              <div className="flex items-center gap-3">
+                <ModelEffortControl slug={model.slug} name={model.name} capabilities={model.capabilities} effort={effort} />
+                <Switch
+                  checked={!hidden.has(model.slug)}
+                  onCheckedChange={(checked) => setShown(model.slug, Boolean(checked))}
+                  aria-label={`Show ${model.name} in the model picker`}
+                />
+              </div>
+            }
           />
-        ) : (
-          models.map((model: ServerProviderModel) => (
-            <SettingsRow
-              key={model.slug}
-              title={model.name}
-              description={<code className="text-xs">{model.slug}</code>}
-              control={
-                <div className="flex items-center gap-3">
-                  <ModelEffortControl slug={model.slug} name={model.name} capabilities={model.capabilities} effort={effort} />
-                  <Switch
-                    checked={!hidden.has(model.slug)}
-                    onCheckedChange={(checked) => setShown(model.slug, Boolean(checked))}
-                    aria-label={`Show ${model.name} in the model picker`}
-                  />
-                </div>
-              }
-            />
-          ))
-        )}
-      </SettingsGroup>
-    </div>
+        ))
+      )}
+    </DisclosureRow>
   );
 }
 
@@ -1063,16 +1324,29 @@ function agyAgentInstanceId(base: string, agent: string, existingIds: ReadonlySe
   }
 }
 
-function AntigravityAcpDetail({
+
+/**
+ * Antigravity ACP as a section: each Google login with its system prompts nested under it by
+ * spacing, its sign-in, and an "Add account" disclosure. Nested under its inactive row, the same
+ * rows render without the header.
+ */
+function AntigravityAcpSection({
   environmentId,
   entries,
-  serverProviders,
+  accounts,
+  liveById,
   onChanged,
+  addRequest,
+  nested,
 }: {
   environmentId: ReadyEnvironmentId;
-  entries: ReadonlyArray<readonly [string, ProviderInstanceConfig]>;
-  serverProviders: ReadonlyArray<ServerProvider>;
+  entries: AgyEntries;
+  accounts: ReadonlyArray<AgyAccount>;
+  liveById: ReadonlyMap<string, ServerProvider>;
   onChanged: () => void;
+  /** Bumped by the page's "Add account" menu; opens the add form. */
+  addRequest: number;
+  nested: boolean;
 }) {
   const persistInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const { names: accountNames, saveName } = useRubatoAccountNames(environmentId);
@@ -1081,11 +1355,12 @@ function AntigravityAcpDetail({
   const [binaryPath, setBinaryPath] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [addOpen, setAddOpen] = useState(accounts.length === 0);
 
-  const liveById = useMemo(
-    () => new Map(serverProviders.map((provider) => [provider.instanceId, provider])),
-    [serverProviders],
-  );
+  useEffect(() => {
+    if (addRequest > 0) setAddOpen(true);
+  }, [addRequest]);
+
   const existingIds = useMemo(() => new Set(entries.map(([id]) => id)), [entries]);
   const nextSlot = useMemo(() => nextAgyAccountSlot(existingIds), [existingIds]);
 
@@ -1179,7 +1454,6 @@ function AntigravityAcpDetail({
     }
   };
 
-  const accounts = agyAccounts(entries, liveById);
   // Every agy agent some account runs; each account can add the ones it lacks.
   const knownAgents = [
     ...new Set(accounts.flatMap((account) => account.prompts.flatMap((prompt) => (prompt.agent ? [prompt.agent] : [])))),
@@ -1227,7 +1501,6 @@ function AntigravityAcpDetail({
       setBusyId(null);
     }
   };
-  const headerBadge: ConnectionState = agyAccountsSummary(accounts).connected > 0 ? "connected" : "absent";
   const promptCount = accounts.reduce((sum, account) => sum + account.prompts.length, 0);
 
   const promptRow = (account: AgyAccount, prompt: AgyAccount["prompts"][number]) => {
@@ -1236,11 +1509,15 @@ function AntigravityAcpDetail({
     return (
       <SettingsRow
         key={prompt.instanceId}
-        title={<span className="pl-3">{prompt.name}</span>}
+        title={<span className="pl-4">{prompt.name}</span>}
         description={
-          <span className="flex flex-wrap items-center gap-1 pl-3">
+          <span className="flex flex-wrap items-center gap-1 pl-4">
             <span>System prompt</span>
-            {prompt.agent ? <code className="rounded bg-muted px-1">{prompt.agent}</code> : null}
+            {prompt.agent ? (
+              <code className="rounded bg-muted px-1" translate="no">
+                {prompt.agent}
+              </code>
+            ) : null}
           </span>
         }
         control={
@@ -1258,6 +1535,7 @@ function AntigravityAcpDetail({
                 disabled={busyId === prompt.instanceId}
                 onClick={() => void removeAccount(prompt.instanceId, prompt.name)}
                 aria-label={`Remove ${prompt.name}`}
+                className="text-muted-foreground hover:text-foreground"
               >
                 <Trash2Icon className="size-3.5" />
               </Button>
@@ -1268,181 +1546,190 @@ function AntigravityAcpDetail({
     );
   };
 
-  return (
-    <div className="min-w-0 space-y-6 p-4">
-      <div className="flex items-center gap-3 px-4">
-        <ProviderIcon id={ANTIGRAVITY_ACP_NAV_ID} className="size-6" />
-        <h3 className="flex-1 truncate text-[15px] font-semibold" translate="no">
-          Antigravity ACP
-        </h3>
-        <RubatoStatusTag tone={STATE_VIEW[headerBadge].tone}>{STATE_VIEW[headerBadge].label}</RubatoStatusTag>
-      </div>
-
-      <div className="space-y-2.5">
-        <h4 className={DETAIL_HEADING_CLASS}>Accounts</h4>
-        {accounts.length === 0 ? (
-          <SettingsGroup>
-            <SettingsRow
-              title="No Antigravity account yet"
-              description="Add a Google account below to run Gemini through official agy ACP."
+  const accountRows = (account: AgyAccount) => {
+    const view = AGY_STATE_VIEW[account.state];
+    const isolatedId = account.isolated ? account.key : null;
+    const missingAgents = knownAgents.filter((agent) => !account.prompts.some((prompt) => prompt.agent === agent));
+    const live = isolatedId ? liveById.get(isolatedId) : undefined;
+    const defaultName = account.name ?? "agy CLI login";
+    const name = accountNames?.[account.key]?.trim() || defaultName;
+    const renameAgyAccount = async (rawName: string) => {
+      const normalized = await saveName(account.key, rawName);
+      if (isolatedId && normalized) {
+        const existing = entries.find(([id]) => id === isolatedId)?.[1];
+        if (existing) {
+          await persistInstance({
+            operation: "upsert",
+            instanceId: ProviderInstanceId.make(isolatedId),
+            instance: { ...existing, displayName: normalized },
+          });
+        }
+      }
+      onChanged();
+    };
+    return [
+      <SettingsRow
+        key={`${account.key}:account`}
+        title={
+          <EditableAccountName name={name} fallback={defaultName} disabled={busyId === isolatedId} onSave={renameAgyAccount} />
+        }
+        description={
+          <span className="inline-flex flex-wrap items-center gap-x-1">
+            <StatusParts
+              parts={[
+                { text: account.isolated ? "Google OAuth" : "agy CLI", name: true },
+                { text: view.text, className: stateTextClass(view.tone) },
+                ...(account.models.length > 0
+                  ? [{ text: `${account.models.length} models`, title: account.models.join(" · ") }]
+                  : []),
+              ]}
             />
-          </SettingsGroup>
-        ) : (
-          accounts.map((account) => {
-            const view = AGY_STATE_VIEW[account.state];
-            const isolatedId = account.isolated ? account.key : null;
-            const missingAgents = knownAgents.filter(
-              (agent) => !account.prompts.some((prompt) => prompt.agent === agent),
-            );
-            const live = isolatedId ? liveById.get(isolatedId as ProviderInstanceId) : undefined;
-            const defaultName = account.name ?? "agy CLI login";
-            const name = accountNames?.[account.key]?.trim() || defaultName;
-            const renameAgyAccount = async (rawName: string) => {
-              const normalized = await saveName(account.key, rawName);
-              if (isolatedId && normalized) {
-                const existing = entries.find(([id]) => id === isolatedId)?.[1];
-                if (existing) {
-                  await persistInstance({
-                    operation: "upsert",
-                    instanceId: ProviderInstanceId.make(isolatedId),
-                    instance: { ...existing, displayName: normalized },
-                  });
-                }
+          </span>
+        }
+        control={
+          isolatedId ? (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              disabled={busyId === isolatedId}
+              onClick={() =>
+                void removeAccount(
+                  isolatedId,
+                  name,
+                  account.prompts.flatMap((prompt) => (prompt.instanceId === isolatedId ? [] : [prompt.instanceId])),
+                )
               }
-              onChanged();
-            };
-            return (
-              <SettingsGroup key={account.key}>
-                <SettingsRow
-                  title={
-                    <span className="flex flex-wrap items-center gap-2">
-                      <EditableAccountName
-                        name={name}
-                        fallback={defaultName}
-                        disabled={busyId === isolatedId}
-                        onSave={renameAgyAccount}
-                      />
-                      <RubatoStatusTag tone="outline">
-                        <span translate="no">{account.isolated ? "Google OAuth" : "agy CLI"}</span>
-                      </RubatoStatusTag>
-                      <RubatoStatusTag tone={view.tone}>{view.text}</RubatoStatusTag>
-                    </span>
-                  }
-                  description={
-                    account.models.length > 0
-                      ? account.models.join(" · ")
-                      : account.isolated
-                        ? "Its own Google sign-in, sharing your Rubato skills and MCP tools."
-                        : "Uses the login your official agy CLI already holds."
-                  }
-                  control={
-                    isolatedId ? (
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        disabled={busyId === isolatedId}
-                        onClick={() =>
-                          void removeAccount(
-                            isolatedId,
-                            name,
-                            account.prompts.flatMap((prompt) =>
-                              prompt.instanceId === isolatedId ? [] : [prompt.instanceId],
-                            ),
-                          )
-                        }
-                        aria-label={`Remove ${name}`}
-                      >
-                        <Trash2Icon className="size-3.5" />
-                      </Button>
-                    ) : undefined
-                  }
-                />
-                {account.prompts.map((prompt) => promptRow(account, prompt))}
-                {missingAgents.length > 0 ? (
-                  <SettingsRow
-                    title={<span className="pl-3 text-muted-foreground">Add system prompt</span>}
-                    control={
-                      <div className="flex flex-wrap items-center justify-end gap-1">
-                        {missingAgents.map((agent) => (
-                          <Button
-                            key={agent}
-                            size="xs"
-                            variant="outline"
-                            disabled={busyId !== null}
-                            onClick={() => void addAgent(account, agent)}
-                          >
-                            <PlusIcon className="size-3" />
-                            {agent}
-                          </Button>
-                        ))}
-                      </div>
-                    }
-                  />
-                ) : null}
-                {isolatedId && account.state !== "off" && live ? (
-                  <ProviderAuthenticationSection
-                    environmentId={environmentId}
-                    environmentLabel="this machine"
-                    instanceId={ProviderInstanceId.make(isolatedId)}
-                    provider={agySignInView(account, live)}
-                    readOnly={false}
-                  />
-                ) : null}
-              </SettingsGroup>
-            );
-          })
-        )}
-        {promptCount > 1 ? (
-          <p className={DETAIL_CAPTION_CLASS}>
-            The composer&apos;s model picker shows each account once and lets you pick its system prompt there before starting a new thread.
-          </p>
-        ) : null}
-      </div>
+              aria-label={`Remove ${name}`}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <Trash2Icon className="size-3.5" />
+            </Button>
+          ) : undefined
+        }
+      />,
+      isolatedId && account.state !== "off" && live ? (
+        <ProviderAuthenticationSection
+          key={`${account.key}:sign-in`}
+          environmentId={environmentId}
+          environmentLabel="this machine"
+          instanceId={ProviderInstanceId.make(isolatedId)}
+          provider={agySignInView(account, live)}
+          readOnly={false}
+        />
+      ) : null,
+      ...account.prompts.map((prompt) => promptRow(account, prompt)),
+      missingAgents.length > 0 ? (
+        <SettingsRow
+          key={`${account.key}:add-prompt`}
+          title={<span className="pl-4 text-muted-foreground">Add system prompt</span>}
+          control={
+            <div className="flex flex-wrap items-center justify-end gap-1">
+              {missingAgents.map((agent) => (
+                <Button
+                  key={agent}
+                  size="xs"
+                  variant="outline"
+                  disabled={busyId !== null}
+                  onClick={() => void addAgent(account, agent)}
+                >
+                  <PlusIcon className="size-3" />
+                  <span translate="no">{agent}</span>
+                </Button>
+              ))}
+            </div>
+          }
+        />
+      ) : null,
+    ].filter(Boolean);
+  };
 
-      <div className="space-y-2">
-        <h4 className={DETAIL_HEADING_CLASS}>Add account</h4>
-        <SettingsGroup>
-          <form onSubmit={(event) => void addAccount(event)} className="space-y-3 px-4 py-3">
-            <div className="space-y-1.5">
-              <label htmlFor="agy-account-label" className="text-xs font-medium text-foreground/80">
-                Account name (optional)
-              </label>
-              <Input
-                id="agy-account-label"
-                size="sm"
-                value={label}
-                onChange={(event) => setLabel(event.target.value)}
-                placeholder={nextSlot.defaultLabel}
-                disabled={adding}
-              />
-            </div>
-            {!detectedBinary ? (
-              <div className="space-y-1.5">
-                <label htmlFor="agy-binary-path" className="text-xs font-medium text-foreground/80">
-                  Official agy binary path
-                </label>
-                <Input
-                  id="agy-binary-path"
-                  size="sm"
-                  value={binaryPath}
-                  onChange={(event) => setBinaryPath(event.target.value)}
-                  placeholder="/Users/you/.local/bin/agy"
-                  disabled={adding}
-                />
-              </div>
-            ) : null}
-            <div className="flex items-center gap-2">
-              <Button type="submit" size="sm" disabled={adding}>
-                {adding ? <Spinner className="size-3.5" /> : <PlusIcon className="size-3.5" />}
-                Add Google account
-              </Button>
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Signs in another Google account through your official agy CLI. It runs the Rubato lead system prompt with your skills and MCP tools.
-            </p>
-          </form>
-        </SettingsGroup>
-      </div>
+  const rows = (
+    <>
+      {accounts.length === 0 ? (
+        <SettingsRow
+          title="No Antigravity account yet"
+          description="Add a Google account below to run Gemini through official agy ACP."
+        />
+      ) : (
+        accounts.flatMap(accountRows)
+      )}
+      <DisclosureRow id={connectTargetId(ANTIGRAVITY_ACP_NAV_ID)} title="Add account" open={addOpen} onOpenChange={setAddOpen}>
+        <form onSubmit={(event) => void addAccount(event)} className={ROWS_DIVIDED_BETWEEN}>
+        <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+          <label htmlFor="agy-account-label" className="text-[13px] text-foreground">
+            Account name (optional)
+          </label>
+          <Input
+            id="agy-account-label"
+            size="sm"
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+            placeholder={nextSlot.defaultLabel}
+            disabled={adding}
+            className="w-56"
+          />
+        </div>
+        {!detectedBinary ? (
+          <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+            <label htmlFor="agy-binary-path" className="text-[13px] text-foreground">
+              Official agy binary path
+            </label>
+            <Input
+              id="agy-binary-path"
+              size="sm"
+              value={binaryPath}
+              onChange={(event) => setBinaryPath(event.target.value)}
+              placeholder="/Users/you/.local/bin/agy"
+              disabled={adding}
+              className="w-56"
+            />
+          </div>
+        ) : null}
+        <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+          <p className="min-w-0 text-xs leading-relaxed text-muted-foreground">
+            Signs in another Google account through your official agy CLI. It runs the Rubato lead system prompt with your skills and MCP tools.
+          </p>
+          <Button type="submit" size="xs" variant="outline" disabled={adding} className="shrink-0">
+            {adding ? <Spinner className="size-3.5" /> : <PlusIcon className="size-3.5" />}
+            Add Google account
+          </Button>
+        </div>
+        </form>
+      </DisclosureRow>
+    </>
+  );
+  const footer = (
+    <div className={cn(CAPTION_CLASS, "space-y-1")}>
+      {promptCount > 1 ? (
+        <p>
+          The composer&apos;s model picker shows each account once and lets you pick its system prompt there before starting a new thread.
+        </p>
+      ) : null}
+      <p>Gemini models run only through Antigravity ACP.</p>
     </div>
+  );
+
+  if (nested) {
+    return (
+      <>
+        {rows}
+        <div className="py-2.5">{footer}</div>
+      </>
+    );
+  }
+  return (
+    <section id={`rubato-provider-${ANTIGRAVITY_ACP_NAV_ID}`} className="space-y-2.5">
+      <ProviderSectionHeader
+        id={ANTIGRAVITY_ACP_NAV_ID}
+        name="Antigravity ACP"
+        aside={
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {accounts.length === 1 ? "1 account" : `${accounts.length} accounts`}
+          </span>
+        }
+      />
+      <SettingsGroup>{rows}</SettingsGroup>
+      {footer}
+    </section>
   );
 }

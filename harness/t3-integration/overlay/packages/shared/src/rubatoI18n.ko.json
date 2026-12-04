@@ -4661,7 +4661,7 @@
     "Upkeep": "관리",
     "Every agent reads": "모든 에이전트가 읽음",
     "That project's lead reads": "그 프로젝트의 리드가 읽음",
-    "Only Segno reads": "Segno만 읽음",
+    "Only Segno reads": "세뇨만 읽음",
     "Recently changed": "최근 바뀐 것",
     "Nothing changed this week.": "이번 주에 바뀐 것이 없습니다.",
     "Writing a plain summary for each project…": "프로젝트마다 쉬운 요약을 쓰는 중…",
@@ -5210,7 +5210,31 @@
     "API key": "API 키",
     "Setup token": "설정 토큰",
     "Period": "기간",
-    "Show questions": "질문 보기"
+    "Show questions": "질문 보기",
+    "Search results": "검색 결과",
+    "Searching": "찾는 중",
+    "Empty stores": "빈 저장소",
+    "Off or not connected": "꺼 두었거나 연결하지 않은 프로바이더",
+    "Antigravity account": "Antigravity 계정",
+    "New sessions go to the account with the most quota left.": "새 세션은 남은 한도가 가장 많은 계정으로 가요.",
+    "Each session keeps its first account, even after reconnecting or hitting a limit.": "세션은 다시 연결하거나 한도에 닿아도 처음 계정을 그대로 써요.",
+    "A setup-token from <0/> lasts one year and is saved to <1/>.": "<0/>로 받은 설정 토큰은 1년 동안 쓸 수 있고 <1/>에 저장돼요.",
+    "A setup-token from <0/> lasts one year.": "<0/>로 받은 설정 토큰은 1년 동안 쓸 수 있어요.",
+    "Gemini models run only through Antigravity ACP.": "Gemini 모델은 Antigravity ACP로만 돌아가요.",
+    "1 account": "계정 1개",
+    "Sign in with browser": "브라우저로 로그인",
+    "Add API key": "API 키 추가",
+    "Paste setup-token": "설정 토큰 붙여넣기",
+    "days": "일",
+    "day": "일",
+    "turns": "턴",
+    "Aside uses its built-in AI browser; ego (lite) runs a lightweight local worker with no extra account.": "Aside는 내장 AI 브라우저를 쓰고, ego (lite)는 계정 없이 가벼운 로컬 워커로 돌아가요.",
+    "Delete companion": "컴패니언 삭제",
+    "Remove from Rubato": "Rubato에서 빼기",
+    "Remove…": "빼기…",
+    "Removes it from the list and deletes its app folder.": "목록에서 빼고 앱이 만든 폴더도 지워요.",
+    "Removes it from the list; its folder on disk stays untouched.": "목록에서만 빼요. 디스크의 폴더는 그대로 둬요.",
+    "Its app folder was deleted too.": "앱 폴더도 함께 지웠어요."
   },
   "templates": [
     [
@@ -9204,6 +9228,26 @@
     [
       "{0} accounts",
       "계정 {0}개"
+    ],
+    [
+      "Your memory is read by every agent; {0}'s only by {0}.",
+      "내 기억은 모든 에이전트가, {0}의 기억은 {0}만 읽어요."
+    ],
+    [
+      "{0} changes",
+      "바뀐 기록 {0}개"
+    ],
+    [
+      "Answers go to {0}'s conversation as your message.",
+      "답은 내 메시지로 {0}의 대화에 들어가요."
+    ],
+    [
+      "Delete {0}? It leaves your companions and its app folder is deleted, with its memory and records.",
+      "{0}을(를) 삭제할까요? 컴패니언 목록에서 빠지고, 기억과 기록이 든 앱 폴더도 지워져요."
+    ],
+    [
+      "Remove {0} from Rubato? It leaves your companions; its own folder stays on disk as it is.",
+      "{0}을(를) Rubato에서 뺄까요? 컴패니언 목록에서만 빠지고, 자기 폴더는 디스크에 그대로 남아요."
     ]
   ]
 }

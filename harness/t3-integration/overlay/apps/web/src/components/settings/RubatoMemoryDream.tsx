@@ -11,9 +11,9 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { listedStores } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
-import { ago, Dots, MemoryCard, MemoryRow, Muted, reportError, shortStamp, ViewHeading } from "./RubatoMemoryParts";
+import { ago, Dots, MemoryCard, MemoryRow, Muted, reportError, shortStamp } from "./RubatoMemoryParts";
 import { DreamModelsEditor, RunView } from "./RubatoMemorySettings";
-import { RubatoStatusTag } from "./RubatoSettingsPatterns";
+import { RubatoInactiveSection } from "./RubatoSettingsPatterns";
 
 type Health = "ok" | "failed" | "off" | "running" | "never";
 
@@ -61,11 +61,83 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
   };
   const segno = data.segno;
   const segnoDream = segno?.dream ?? null;
+  const storeRow = (store: MemoryStoreSummary) => {
+    const health = healthOf(store);
+    const last = store.lastRun;
+    const failed = health === "failed";
+    const expanded = open === store.store;
+    return (
+      <div key={store.store}>
+        <MemoryRow
+          value={failed ? <span className="text-warning-foreground">Failed</span> : undefined}
+          actions={
+            <>
+              {last?.landed && last.changed ? (
+                <Button size="xs" variant={expanded ? "secondary" : "ghost"} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : store.store)}>
+                  What it changed
+                </Button>
+              ) : null}
+              {failed ? (
+                <Button size="xs" variant={expanded ? "secondary" : "ghost"} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : store.store)}>
+                  Why
+                </Button>
+              ) : null}
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={store.running ? "Dreaming" : "Run now"}
+                title={store.running ? "Dreaming" : "Run now"}
+                disabled={store.running !== null}
+                onClick={() => void runNow(store.store)}
+              >
+                {store.running ? <Spinner className="size-3" /> : <PlayIcon className="size-3" />}
+              </Button>
+              <Switch aria-label={`Daily dream for ${store.store}`} checked={store.enabled} onCheckedChange={(enabled) => void setEnabled(store.store, enabled)} />
+            </>
+          }
+        >
+          <button type="button" className="max-w-full truncate text-left hover:underline" onClick={() => onOpenStore(store.store)}>
+            <span translate="no">{store.store}</span>
+          </button>
+          <Muted className="truncate">
+            {store.running ? (
+              <span>{`Dreaming now${store.running.startedAt ? `, started ${ago(store.running.startedAt)}` : ""}`}</span>
+            ) : last ? (
+              <Dots
+                parts={[
+                  { keep: shortStamp(last.finishedAt ?? last.startedAt) },
+                  `Read ${last.sessions ?? 0} sessions`,
+                  failed ? null : last.landed ? `Changed ${last.changed ?? 0} questions` : "Changed nothing",
+                  last.model ? { keep: last.model } : null,
+                ]}
+              />
+            ) : (
+              <span>No dream has run here yet</span>
+            )}
+          </Muted>
+          {failed && last?.reason ? (
+            <Muted className="truncate text-warning-foreground">
+              <span translate="no">{last.reason.split("\n")[0]}</span>
+            </Muted>
+          ) : null}
+        </MemoryRow>
+        {expanded && last ? (
+          <div className="px-4 pb-4">
+            {failed ? (
+              <Attempts attempts={last.attempts} />
+            ) : (
+              <RunView environmentId={data.environmentId} store={store} runId={last.runId} onAsk={() => onOpenStore(store.store)} />
+            )}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+  const on = stores?.filter((store) => store.enabled) ?? null;
+  const off = stores?.filter((store) => !store.enabled) ?? [];
 
   return (
     <>
-      <ViewHeading title="Dream" sub="Once a day it reads the new sessions and tidies memory. This shows where each store stands now, not every run." />
-
       <MemoryCard title="Models" aside={<span>Tried from the top</span>}>
         {data.statusError ? (
           <MemoryRow>
@@ -87,7 +159,7 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
         )}
       </MemoryCard>
 
-      <MemoryCard title="Each store" aside={<span>Its last run</span>}>
+      <MemoryCard title="Each store" aside={<span>Its last run</span>} footer="Once a day it reads the new sessions and tidies memory. This shows where each store stands now, not every run.">
         {stores === null ? (
           <MemoryRow>
             <span className="flex items-center gap-2 text-muted-foreground">
@@ -95,85 +167,11 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
             </span>
           </MemoryRow>
         ) : null}
-        {stores?.map((store) => {
-          const health = healthOf(store);
-          const last = store.lastRun;
-          const failed = health === "failed";
-          const expanded = open === store.store;
-          return (
-            <div key={store.store}>
-              <MemoryRow
-                actions={
-                  <>
-                    {last?.landed && last.changed ? (
-                      <Button size="xs" variant={expanded ? "secondary" : "ghost"} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : store.store)}>
-                        What it changed
-                      </Button>
-                    ) : null}
-                    {failed ? (
-                      <Button size="xs" variant={expanded ? "secondary" : "ghost"} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : store.store)}>
-                        Why
-                      </Button>
-                    ) : null}
-                    <Button size="xs" variant="outline" disabled={store.running !== null} onClick={() => void runNow(store.store)}>
-                      {store.running ? <Spinner className="size-3" /> : <PlayIcon className="size-3" />}
-                      {store.running ? "Dreaming" : "Run now"}
-                    </Button>
-                    <Switch aria-label={`Daily dream for ${store.store}`} checked={store.enabled} onCheckedChange={(enabled) => void setEnabled(store.store, enabled)} />
-                  </>
-                }
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span>
-                      <button type="button" className="font-semibold hover:underline" onClick={() => onOpenStore(store.store)}>
-                        <span translate="no">{store.store}</span>
-                      </button>
-                      <span className="text-muted-foreground">
-                        {" · "}
-                        <span>{store.enabled ? "On" : "Off"}</span>
-                      </span>
-                    </span>
-                    {failed ? <RubatoStatusTag tone="warning">Failed</RubatoStatusTag> : null}
-                  </div>
-                  <Muted>
-                    {store.running ? (
-                      <span>{`Dreaming now${store.running.startedAt ? `, started ${ago(store.running.startedAt)}` : ""}`}</span>
-                    ) : last ? (
-                      <Dots
-                        parts={[
-                          { keep: shortStamp(last.finishedAt ?? last.startedAt) },
-                          `Read ${last.sessions ?? 0} sessions`,
-                          failed ? null : last.landed ? `Changed ${last.changed ?? 0} questions` : "Changed nothing",
-                          last.model ? { keep: last.model } : null,
-                        ]}
-                      />
-                    ) : (
-                      <span>No dream has run here yet</span>
-                    )}
-                  </Muted>
-                  {failed && last?.reason ? (
-                    <Muted className="text-warning-foreground">
-                      <span translate="no">{last.reason.split("\n")[0]}</span>
-                    </Muted>
-                  ) : null}
-                </div>
-              </MemoryRow>
-              {expanded && last ? (
-                <div className="px-4 pb-4">
-                  {failed ? (
-                    <Attempts attempts={last.attempts} />
-                  ) : (
-                    <RunView environmentId={data.environmentId} store={store} runId={last.runId} onAsk={() => onOpenStore(store.store)} />
-                  )}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
+        {on?.map((store) => storeRow(store))}
         {segno && segnoDream ? (
           <div>
             <MemoryRow
+              value={segnoDream.lastStatus === "failed" ? <span className="text-warning-foreground">Failed</span> : undefined}
               actions={
                 segnoDream.lastStatus === "failed" && segnoDream.attempts.length > 0 ? (
                   <Button size="xs" variant={open === "__companion" ? "secondary" : "ghost"} aria-expanded={open === "__companion"} onClick={() => setOpen(open === "__companion" ? null : "__companion")}>
@@ -182,32 +180,25 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
                 ) : undefined
               }
             >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span>
-                    <span className="font-semibold" translate="no">
-                      {segno.title}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {" · "}
-                      <span>Its own nightly dream</span>
-                    </span>
-                  </span>
-                  {segnoDream.lastStatus === "failed" ? <RubatoStatusTag tone="warning">Failed</RubatoStatusTag> : null}
-                </div>
-                <Muted>
-                  {segnoDream.lastRunAt ? (
-                    <Dots parts={[{ keep: shortStamp(segnoDream.lastRunAt) }, segnoDream.lastStatus === "failed" ? null : segnoDream.lastStatus ? { keep: segnoDream.lastStatus } : null]} />
-                  ) : (
-                    <span>No dream has run yet</span>
-                  )}
-                </Muted>
-                {segnoDream.lastStatus === "failed" && segnoDream.reason ? (
-                  <Muted className="text-warning-foreground">
-                    <span translate="no">{segnoDream.reason}</span>
-                  </Muted>
-                ) : null}
+              <div className="truncate">
+                <span translate="no">{segno.title}</span>
+                <span className="text-muted-foreground">
+                  {" · "}
+                  <span>Its own nightly dream</span>
+                </span>
               </div>
+              <Muted className="truncate">
+                {segnoDream.lastRunAt ? (
+                  <Dots parts={[{ keep: shortStamp(segnoDream.lastRunAt) }, segnoDream.lastStatus === "failed" ? null : segnoDream.lastStatus ? { keep: segnoDream.lastStatus } : null]} />
+                ) : (
+                  <span>No dream has run yet</span>
+                )}
+              </Muted>
+              {segnoDream.lastStatus === "failed" && segnoDream.reason ? (
+                <Muted className="truncate text-warning-foreground">
+                  <span translate="no">{segnoDream.reason}</span>
+                </Muted>
+              ) : null}
             </MemoryRow>
             {open === "__companion" ? (
               <div className="px-4 pb-4">
@@ -217,6 +208,11 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
           </div>
         ) : null}
       </MemoryCard>
+      {off.length > 0 ? (
+        <RubatoInactiveSection title="Dream off" count={off.length}>
+          {off.map((store) => storeRow(store))}
+        </RubatoInactiveSection>
+      ) : null}
     </>
   );
 }
