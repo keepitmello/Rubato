@@ -18,11 +18,61 @@ export type Schedule =
   | {
       readonly kind: "interval";
       readonly everyHours: number;
+      readonly everyMinutes?: undefined;
+      readonly window?: { readonly start: string; readonly end: string };
+    }
+  | {
+      readonly kind: "interval";
+      readonly everyMinutes: number;
+      readonly everyHours?: undefined;
       readonly window?: { readonly start: string; readonly end: string };
     }
   | { readonly kind: "once"; readonly date: string; readonly time: string };
 
 export type RunStatus = "running" | "success" | "failed" | "skipped";
+export type ConditionMode = "on_change" | "every_match";
+
+export interface TaskCondition {
+  readonly command: string;
+  readonly summary: string | null;
+  readonly mode: ConditionMode;
+  readonly timeoutSec: number;
+  readonly passOutput: boolean;
+}
+
+export interface TaskConditionInput {
+  readonly command: string;
+  readonly summary?: string | null;
+  readonly mode?: ConditionMode;
+  readonly timeoutSec?: number;
+  readonly passOutput?: boolean;
+}
+
+export interface ConditionState {
+  readonly lastCheckedAt: string | null;
+  readonly lastMatched: boolean | null;
+  readonly lastFingerprint: string | null;
+  readonly lastTriggeredFingerprint: string | null;
+  readonly lastOutputPreview: string | null;
+  readonly lastError: string | null;
+  readonly unmetCount: number;
+}
+
+export interface ConditionTestResult {
+  readonly matched: boolean;
+  readonly exitCode: number | null;
+  readonly output: string;
+  readonly outputPreview: string | null;
+  readonly stderr: string;
+  readonly truncated: boolean;
+  readonly fingerprint: string;
+  readonly changed: boolean;
+  readonly wouldTrigger: boolean;
+  readonly timedOut: boolean;
+  readonly aborted: boolean;
+  readonly error: string | null;
+  readonly durationMs: number;
+}
 
 export interface ScheduleRun {
   readonly id: string;
@@ -69,6 +119,8 @@ export interface ScheduledTask {
   readonly model: string | null;
   readonly thinking: string | null;
   readonly schedule: Schedule;
+  readonly condition: TaskCondition | null;
+  readonly conditionState: ConditionState | null;
   readonly enabled: boolean;
   /** The shared sentence for the schedule ("Every day at 9:00 AM"). */
   readonly summary: string;
@@ -93,6 +145,7 @@ export interface TaskInput {
   readonly model: string | null;
   readonly thinking: string | null;
   readonly schedule: Schedule;
+  readonly condition?: TaskConditionInput | null;
   readonly enabled?: boolean;
 }
 
@@ -129,6 +182,10 @@ export const rubatoSchedule = {
     call<{ requestId: string }>(env, "run-now", fromRunId ? { taskId, fromRunId } : { taskId }),
   preview: (env: EnvironmentId | null, schedule: Schedule) =>
     call<SchedulePreview>(env, "preview", { schedule }),
+  testCondition: (
+    env: EnvironmentId | null,
+    params: { readonly taskId?: string; readonly condition?: TaskConditionInput; readonly cwd?: string | null },
+  ) => call<ConditionTestResult>(env, "test-condition", params),
   /** Registers the Rubato engine with launchd if needed and starts it; resolves once its scheduler runs. */
   startScheduler: (env: EnvironmentId | null) =>
     call<{ scheduler: SchedulerState }>(env, "start-scheduler"),

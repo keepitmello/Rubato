@@ -54,6 +54,18 @@ describe('occurrences per kind (local time)', () => {
       .toEqual(['9/29 09:30', '9/29 12:30', '9/29 15:30', '9/29 18:30', '9/30 09:30']);
   });
 
+  test('every N minutes (5, 10, 15, 30) works with and without an active window', () => {
+    expect(between({ kind: 'interval', everyMinutes: 15 }, local(2026, 9, 29, 9, 0), local(2026, 9, 29, 10, 0)))
+      .toEqual(['9/29 09:15', '9/29 09:30', '9/29 09:45', '9/29 10:00']);
+    expect(between({ kind: 'interval', everyMinutes: 5, window: { start: '09:00', end: '09:15' } },
+      local(2026, 9, 29, 8, 55), local(2026, 9, 29, 9, 30)))
+      .toEqual(['9/29 09:00', '9/29 09:05', '9/29 09:10', '9/29 09:15']);
+    expect(clock(nextRunAfter(validateSchedule({ kind: 'interval', everyMinutes: 10 }), local(2026, 9, 29, 9, 3))))
+      .toBe('9/29 09:10');
+    expect(clock(nextRunAfter(validateSchedule({ kind: 'interval', everyMinutes: 30 }), local(2026, 9, 29, 23, 45))))
+      .toBe('9/30 00:00');
+  });
+
   test('once fires exactly once', () => {
     const once = validateSchedule({ kind: 'once', date: '2026-09-30', time: '15:00' }, { now: local(2026, 9, 29) });
     expect(occurrencesBetween(once, local(2026, 9, 29), local(2026, 12, 31)).map(clock)).toEqual(['9/30 15:00']);
@@ -93,6 +105,9 @@ describe('one summary sentence per schedule', () => {
     [{ kind: 'weekly', days: ['mon', 'wed', 'fri'], time: '09:00' }, 'Every Mon, Wed, Fri at 9:00 AM'],
     [{ kind: 'interval', everyHours: 2, window: { start: '09:00', end: '18:00' } }, 'Every 2 hours (09:00–18:00)'],
     [{ kind: 'interval', everyHours: 1 }, 'Every hour'],
+    [{ kind: 'interval', everyMinutes: 5 }, 'Every 5 minutes'],
+    [{ kind: 'interval', everyMinutes: 15, window: { start: '09:00', end: '18:00' } }, 'Every 15 minutes (09:00–18:00)'],
+    [{ kind: 'interval', everyMinutes: 30 }, 'Every 30 minutes'],
     [{ kind: 'once', date: '2026-09-30', time: '15:00' }, 'Once on Sep 30 at 3:00 PM'],
   ])('%o', (schedule, sentence) => {
     expect(describeSchedule(validateSchedule(schedule, { now }), { now })).toBe(sentence);
@@ -118,6 +133,15 @@ describe('refusing what the picker cannot express', () => {
     expect(error.field).toBe('schedule.everyHours');
     expect([4, 6]).toContain(error.closest.everyHours);
     expect(refusal(() => validateSchedule({ kind: 'interval', everyHours: 0.5 })).closest).toEqual({ kind: 'interval', everyHours: 1 });
+
+    const badMin = refusal(() => validateSchedule({ kind: 'interval', everyMinutes: 7 }));
+    expect(badMin.code).toBe('schedule-unsupported');
+    expect(badMin.field).toBe('schedule.everyMinutes');
+    expect(badMin.closest).toEqual({ kind: 'interval', everyMinutes: 5 });
+
+    const both = refusal(() => validateSchedule({ kind: 'interval', everyHours: 1, everyMinutes: 15 }));
+    expect(both.code).toBe('invalid');
+    expect(both.field).toBe('schedule');
   });
 
   test('active hours across midnight are refused with the plain interval as closest', () => {

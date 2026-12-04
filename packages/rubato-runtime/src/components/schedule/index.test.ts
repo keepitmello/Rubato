@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { createScheduleStore, type ScheduleStore } from "@rubato/schedule-core"
 
 import { FakeExtensionAPI } from "../../../test-support/fake-extension-api"
-import { SCHEDULE_TOOL_NAME, createScheduleComponent, runScheduleTool } from "./index"
+import { SCHEDULE_TOOL_DESCRIPTION, SCHEDULE_TOOL_NAME, createScheduleComponent, runScheduleTool } from "./index"
 
 let root: string
 let session: string
@@ -132,6 +132,94 @@ describe("schedule tool", () => {
     const result = await runScheduleTool(store, { action: "create", name: "Here", prompt: "x", send_to: "this", schedule: { kind: "daily", time: "09:00" } }, session)
     expect(result.isError).toBe(true)
     expect((await store.list()).tasks).toEqual([])
+  })
+
+  it("#given everyMinutes and a condition #when creating, updating, clearing and listing #then all fields round-trip cleanly", async () => {
+    const created = await runScheduleTool(store, {
+      action: "create",
+      name: "PR Watcher",
+      prompt: "Review queued PRs",
+      schedule: { kind: "interval", everyMinutes: 15, window: { start: "09:00", end: "18:00" } },
+      condition: { command: "echo '#101'", summary: "3+ open PRs", mode: "on_change", timeoutSec: 30 },
+    }, session)
+    expect(created.isError).toBeUndefined()
+    expect(text(created)).toContain("Every 15 minutes (09:00–18:00)")
+    expect(text(created)).toContain("condition: 3+ open PRs [on_change, 30s]")
+
+    const [task] = (await store.list()).tasks
+    expect(task?.schedule).toEqual({ kind: "interval", everyMinutes: 15, window: { start: "09:00", end: "18:00" } })
+    expect(task?.condition).toEqual({ command: "echo '#101'", summary: "3+ open PRs", mode: "on_change", timeoutSec: 30, passOutput: true })
+
+    const cleared = await runScheduleTool(store, { action: "update", task: "PR Watcher", condition: null }, session)
+    expect(cleared.isError).toBeUndefined()
+    expect((await store.get(task!.id)).condition).toBeNull()
+
+    const unsupported = await runScheduleTool(store, { action: "preview", schedule: { kind: "interval", everyMinutes: 7 } }, session)
+    expect(unsupported.isError).toBe(true)
+    expect(text(unsupported)).toContain("Every 5 minutes")
+  })
+
+  it("#given test_condition #when testing inline or an existing task #then it returns matched, output, fingerprint and changed status", async () => {
+    const inlineMet = await runScheduleTool(store, {
+      action: "test_condition",
+      condition: { command: "pwd && echo ok", summary: "Cwd check" },
+      cwd: "sub",
+    }, session)
+    expect(inlineMet.isError).toBeUndefined()
+    expect(inlineMet.details.matched).toBe(true)
+    expect(inlineMet.details.exitCode).toBe(0)
+    expect(inlineMet.details.changed).toBe(true)
+    expect(String(inlineMet.details.output)).toContain(join(session, "sub"))
+
+    const inlineUnmet = await runScheduleTool(store, {
+      action: "test_condition",
+      condition: { command: "echo 'not enough' >&2; exit 1" },
+    }, session)
+    expect(inlineUnmet.isError).toBeUndefined()
+    expect(inlineUnmet.details.matched).toBe(false)
+    expect(inlineUnmet.details.exitCode).toBe(1)
+    expect(inlineUnmet.details.error).toBeNull()
+
+    await runScheduleTool(store, {
+      action: "create",
+      name: "Saved Cond",
+      prompt: "Run",
+      schedule: { kind: "interval", everyMinutes: 10 },
+      condition: { command: "echo same-output", summary: "Saved check" },
+    }, session)
+    const first = await runScheduleTool(store, { action: "test_condition", task: "Saved Cond" }, session)
+    expect(first.isError).toBeUndefined()
+    expect(first.details.matched).toBe(true)
+    expect(first.details.changed).toBe(true)
+
+    // Simulate a previous trigger with the same fingerprint.
+    const [saved] = (await store.list()).tasks
+    await (store as unknown as { mutate(fn: (s: { tasks: Array<{ id: string; conditionState: unknown }> }) => void): Promise<void> }).mutate((state) => {
+      state.tasks.find((t) => t.id === saved!.id)!.conditionState = {
+        lastCheckedAt: new Date().toISOString(),
+        lastMatched: true,
+        lastFingerprint: first.details.fingerprint,
+        lastTriggeredFingerprint: first.details.fingerprint,
+        lastOutputPreview: "same-output",
+        lastError: null,
+        unmetCount: 0,
+      }
+    })
+    const second = await runScheduleTool(store, { action: "test_condition", task: "Saved Cond" }, session)
+    expect(second.details.matched).toBe(true)
+    expect(second.details.changed).toBe(false)
+    expect(second.details.wouldTrigger).toBe(false)
+
+    // Task without condition is refused cleanly.
+    await runScheduleTool(store, { action: "create", name: "Plain", prompt: "x", schedule: { kind: "daily", time: "09:00" } }, session)
+    const noCond = await runScheduleTool(store, { action: "test_condition", task: "Plain" }, session)
+    expect(noCond.isError).toBe(true)
+    expect(text(noCond)).toContain("no condition")
+
+    // Tool description guides lightweight zero-token checks vs full scheduled prompts.
+    expect(SCHEDULE_TOOL_DESCRIPTION).toContain("test_condition")
+    expect(SCHEDULE_TOOL_DESCRIPTION).toContain("ego-browser")
+    expect(SCHEDULE_TOOL_DESCRIPTION).toContain("osascript")
   })
 })
 

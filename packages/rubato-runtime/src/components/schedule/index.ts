@@ -6,8 +6,10 @@ import {
   ScheduleError,
   createScheduleStore,
   describeSchedule,
+  evaluateCondition,
   findTask,
   previewSchedule,
+  validateCondition,
   type Run,
   type ScheduleStore,
   type TaskView,
@@ -32,9 +34,23 @@ const ScheduleShape = Type.Object({
   ]),
   time: Type.Optional(Type.String({ description: "24-hour HH:MM local time (daily, weekdays, weekly, once)" })),
   days: Type.Optional(Type.Array(Type.String(), { description: "weekly: mon tue wed thu fri sat sun" })),
-  everyHours: Type.Optional(Type.Number({ description: "interval: 1, 2, 3, 4, 6 or 12" })),
+  everyMinutes: Type.Optional(Type.Number({ description: "interval: 5, 10, 15 or 30 (mutually exclusive with everyHours)" })),
+  everyHours: Type.Optional(Type.Number({ description: "interval: 1, 2, 3, 4, 6 or 12 (mutually exclusive with everyMinutes)" })),
   window: Type.Optional(Type.Object({ start: Type.String(), end: Type.String() }, { description: "interval: optional same-day active hours, HH:MM" })),
   date: Type.Optional(Type.String({ description: "once: YYYY-MM-DD" })),
+})
+
+const ConditionShape = Type.Object({
+  command: Type.String({ description: "Shell command run locally before each scheduled tick; exit 0 = met, non-zero = unmet (zero tokens, no session)" }),
+  summary: Type.Optional(Type.Union([
+    Type.String({ description: "Short human-readable condition summary shown on the Settings card" }),
+    Type.Null(),
+  ])),
+  mode: Type.Optional(Type.Union([Type.Literal("on_change"), Type.Literal("every_match")], {
+    description: "'on_change' (default: skip if stdout SHA-256 matches last trigger) or 'every_match'",
+  })),
+  timeoutSec: Type.Optional(Type.Number({ description: "Command timeout in seconds (1–60, default 15)" })),
+  passOutput: Type.Optional(Type.Boolean({ description: "Append trimmed stdout as [Condition output] to the prompt/message (default true)" })),
 })
 
 export const ScheduleToolParams = Type.Object({
@@ -46,8 +62,9 @@ export const ScheduleToolParams = Type.Object({
     Type.Literal("run_now"),
     Type.Literal("history"),
     Type.Literal("preview"),
+    Type.Literal("test_condition"),
   ]),
-  task: Type.Optional(Type.String({ description: "Existing task's name or id (update, delete, run_now, history)" })),
+  task: Type.Optional(Type.String({ description: "Existing task's name or id (update, delete, run_now, history, test_condition)" })),
   name: Type.Optional(Type.String()),
   prompt: Type.Optional(Type.String({ description: "First user message of each run's session; for a task with send_to, the message it sends" })),
   send_to: Type.Optional(Type.String({ description: "Send prompt as a message instead of starting a session: \"this\" (this conversation), \"companion\" (from a companion's conversation, that companion itself; from any other, the default companion), \"companion:<id>\" for one companion by its id, or a conversation id; empty string switches back to starting a session" })),
@@ -56,6 +73,9 @@ export const ScheduleToolParams = Type.Object({
   thinking: Type.Optional(Type.String({ description: "off minimal low medium high xhigh max; empty string clears it" })),
   enabled: Type.Optional(Type.Boolean()),
   schedule: Type.Optional(ScheduleShape),
+  condition: Type.Optional(Type.Union([ConditionShape, Type.Null()], {
+    description: "Optional local pre-run condition gate (create, update, test_condition); pass null on update to remove it",
+  })),
 })
 export type ScheduleToolInput = Static<typeof ScheduleToolParams>
 
@@ -63,11 +83,13 @@ export const SCHEDULE_TOOL_DESCRIPTION = [
   "Manages Rubato scheduled tasks: at a chosen local time, the scheduler on this Mac starts an ordinary session in a folder with a prompt and runs it unattended. Each run appears as its own thread in the app.",
   "A task with send_to starts no session: at its time it sends its prompt text into a conversation that already exists (\"this\" conversation, \"companion\" for the companion, \"companion:<id>\" for one companion by id, or a conversation id), as Rubato's clock, and that conversation answers in its own turn. Called from a companion's conversation, \"companion\" means that same companion. Use it for reminders and wake-ups of a conversation (\"remind me here every evening\", \"wake the companion at 8 for its report\"); no thread, folder or model of its own. The text is at most 7,000 characters.",
   "",
-  "Schedules are one of five kinds: daily {time}, weekdays {time} (Mon–Fri), weekly {days, time}, interval {everyHours: 1|2|3|4|6|12, window?: {start, end}} and once {date, time}. Times are 24-hour HH:MM in the Mac's local time.",
-  "Only these five kinds exist. For any other cadence (monthly, day-of-month, every N days or minutes, cron), offer the nearest of them (e.g. monthly → weekly on one weekday, or a once task per date; every 30 minutes → every hour) and ask before registering. When a call is refused, the tool names the closest supported schedule.",
+  "Schedules are one of five kinds: daily {time}, weekdays {time} (Mon–Fri), weekly {days, time}, interval ({everyMinutes: 5|10|15|30} or {everyHours: 1|2|3|4|6|12}, mutually exclusive, with optional window: {start, end}) and once {date, time}. Times are 24-hour HH:MM in the Mac's local time.",
+  "Only these five kinds exist. For any other cadence (monthly, day-of-month, every N days, custom minutes, cron), offer the nearest supported preset and ask before registering. When a call is refused, the tool names the closest supported schedule.",
   "Missed times (the Mac asleep or off) are skipped; the settings page and `run_now` can start a skipped task.",
   "",
-  "create needs name, prompt and schedule; cwd defaults to this session's folder and model to the user's default (set model only when the user names one); a send_to task takes no cwd, model or thinking. update changes only the fields given. delete removes the task and its history and keeps its past sessions.",
+  "Optional pre-run `condition` gate (works on both session and send_to tasks): runs a local shell command before creating any session or sending any message (exit 0 = met, non-zero = unmet/quiet skip at zero tokens). Default `mode: \"on_change\"` hashes trimmed stdout and skips unchanged matches (`\"every_match\"` triggers on every exit 0). When `passOutput` is true (default), non-empty stdout is appended as `[Condition output]` to the prompt/message. Always include a short human-readable `summary` for Settings. Use `condition` freely for lightweight zero-token checks—files, public web/APIs (`curl`), CLI tools (`gh`), lightweight browser CLI (`ego-browser`), or local macOS apps (`osascript`/`cua-driver`, up to 60s timeout). Heavy multi-step AI browsing or GUI workflows should run as normal scheduled prompts without a condition gate. Use `action: \"test_condition\"` (with `task` or inline `condition`) to verify a condition immediately at registration time.",
+  "",
+  "create needs name, prompt and schedule; cwd defaults to this session's folder and model to the user's default (set model only when the user names one); a send_to task takes no cwd, model or thinking. update changes only the fields given (pass condition: null to remove a condition). delete removes the task and its history and keeps its past sessions.",
 ].join("\n")
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown>; isError?: boolean }
@@ -76,6 +98,8 @@ const SKIP_REASON: Record<string, string> = {
   sleep: "the Mac was asleep",
   "not-running": "didn't run (Mac off or scheduler not running)",
   overlap: "the previous run was still going",
+  "condition-unmet": "condition not met",
+  "condition-unchanged": "condition unchanged since last run",
 }
 
 function describeRun(run: Run | null): string {
@@ -94,9 +118,18 @@ const describeTarget = (sendTo: string): string => (sendTo === COMPANION_TARGET 
 
 function describeTask(task: TaskView): string {
   const clipped = task.prompt.length > 200 ? `${task.prompt.slice(0, 200)}…` : task.prompt
+  const conditionLines: string[] = []
+  if (task.condition) {
+    const label = task.condition.summary ?? "(custom command)"
+    const checked = task.conditionState?.lastCheckedAt
+      ? `; last check: ${task.conditionState.lastError ? `error (${task.conditionState.lastError})` : task.conditionState.lastMatched ? "matched" : `unmet${task.conditionState.unmetCount > 1 ? ` ×${task.conditionState.unmetCount}` : ""}`}`
+      : ""
+    conditionLines.push(`  condition: ${label} [${task.condition.mode}, ${task.condition.timeoutSec}s${checked}]`)
+  }
   return [
     `${task.name} [id ${task.id}] — ${task.enabled ? "on" : "off"}`,
     `  schedule: ${task.summary}; next run: ${task.enabled ? (task.nextRunLabel ?? "none") : "off"}${task.nextRunAt ? ` (${task.nextRunAt})` : ""}`,
+    ...conditionLines,
     ...(task.sendTo
       ? [`  sends to: ${describeTarget(task.sendTo)} (no new session)`, `  message: ${clipped}`]
       : [
@@ -139,7 +172,7 @@ function resolveSendTo(value: string, sessionId: string | undefined, companionId
 }
 
 export async function runScheduleTool(store: ScheduleStore, params: ScheduleToolInput, sessionCwd: string, sessionId?: string,
-  companionId?: string): Promise<ToolResult> {
+  companionId?: string, env?: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<ToolResult> {
   try {
     const sendTo = params.send_to === undefined ? undefined : resolveSendTo(params.send_to, sessionId, companionId)
     const fields = () => ({
@@ -150,6 +183,7 @@ export async function runScheduleTool(store: ScheduleStore, params: ScheduleTool
       ...(params.thinking === undefined ? {} : { thinking: params.thinking as never }),
       ...(params.enabled === undefined ? {} : { enabled: params.enabled }),
       ...(params.schedule === undefined ? {} : { schedule: params.schedule as never }),
+      ...(params.condition === undefined ? {} : { condition: params.condition }),
     })
     const target = async () => findTask((await store.list()).tasks, params.task)
     switch (params.action) {
@@ -187,6 +221,54 @@ export async function runScheduleTool(store: ScheduleStore, params: ScheduleTool
         const { runs } = await store.runs(current.id, { limit: 20 })
         return ok(`${current.name}:\n${runs.map((run) => `- ${describeRun(run)}`).join("\n") || "- no runs yet"}`, { taskId: current.id, runs })
       }
+      case "test_condition": {
+        let existingTask: TaskView | null = null
+        if (params.task !== undefined && params.task.trim() !== "") {
+          existingTask = await target()
+        }
+        let conditionToTest
+        if (params.condition !== undefined && params.condition !== null) {
+          conditionToTest = validateCondition(params.condition)
+        } else if (existingTask) {
+          if (!existingTask.condition) {
+            return refuse(`Task "${existingTask.name}" has no condition configured.`)
+          }
+          conditionToTest = existingTask.condition
+        } else {
+          return refuse("Provide either `task` (an existing task with a condition) or inline `condition` to test.")
+        }
+        const cwd = params.cwd !== undefined
+          ? resolveFolder(params.cwd, sessionCwd)
+          : (existingTask?.cwd ?? sessionCwd)
+        const previousFingerprint = existingTask?.conditionState?.lastTriggeredFingerprint ?? null
+        const result = await evaluateCondition(conditionToTest!, { cwd, env, signal, previousFingerprint })
+        const status = result.error
+          ? `error: ${result.error}`
+          : result.matched
+            ? (result.wouldTrigger ? "matched (would trigger)" : "matched (unchanged since last trigger, would skip)")
+            : `not met (exit ${result.exitCode})`
+        const lines = [
+          `${existingTask ? `${existingTask.name}: ` : ""}${status} (${result.durationMs}ms)`,
+          `fingerprint: ${result.fingerprint.slice(0, 12)} (changed: ${result.changed})`,
+          ...(result.output ? [`output:\n${result.output}${result.truncated ? "\n…(truncated)" : ""}`] : []),
+          ...(!result.output && result.stderr ? [`stderr:\n${result.stderr}`] : []),
+        ]
+        return ok(lines.join("\n"), {
+          ...(existingTask ? { taskId: existingTask.id } : {}),
+          matched: result.matched,
+          exitCode: result.exitCode,
+          output: result.output,
+          outputPreview: result.outputPreview,
+          stderr: result.stderr,
+          truncated: result.truncated,
+          fingerprint: result.fingerprint,
+          changed: result.changed,
+          wouldTrigger: result.wouldTrigger,
+          timedOut: result.timedOut,
+          error: result.error,
+          durationMs: result.durationMs,
+        })
+      }
       default:
         return refuse(`Unknown action "${String((params as { action?: unknown }).action)}".`)
     }
@@ -213,17 +295,18 @@ export function createScheduleComponent(options: ScheduleComponentOptions = {}):
         name: SCHEDULE_TOOL_NAME,
         label: "Scheduled tasks",
         description: SCHEDULE_TOOL_DESCRIPTION,
-        promptSnippet: "schedule - register/list/edit/delete/run Rubato scheduled tasks (daily, weekdays, weekly, every N hours, once; local time; no cron)",
+        promptSnippet: "schedule - register/list/edit/delete/run/test_condition Rubato scheduled tasks (daily, weekdays, weekly, every 5/10/15/30m or 1-12h, once; optional local pre-run condition gate; no cron)",
         promptGuidelines: [
-          "When the user asks for work to happen at a time or repeatedly (\"every morning at 9…\"), use the schedule tool; after registering, tell the user the schedule sentence, next run, folder and model it returned.",
+          "When the user asks for work to happen at a time, repeatedly, or only when a condition holds, use the schedule tool (and test_condition to verify conditions immediately); after registering, tell the user the schedule sentence, next run, condition summary (if any), folder and model it returned.",
         ],
         parameters: ScheduleToolParams,
         // Behind tool_search to keep the direct prefix slim; base.pi.md names scheduled runs.
         exposure: "search",
         executionMode: "sequential",
-        execute: async (_toolCallId: string, params: ScheduleToolInput, _signal?: unknown, _onUpdate?: unknown, ctx?: { sessionManager?: { getSessionId?(): string } }) =>
+        execute: async (_toolCallId: string, params: ScheduleToolInput, signal?: unknown, _onUpdate?: unknown, ctx?: { sessionManager?: { getSessionId?(): string } }) =>
           runScheduleTool(createStore(), params, pi.cwd ?? resolveCwd(), ctx?.sessionManager?.getSessionId?.(),
-            (options.env ?? process.env).RUBATO_COMPANION_ID),
+            (options.env ?? process.env).RUBATO_COMPANION_ID, options.env ?? process.env,
+            signal instanceof AbortSignal ? signal : undefined),
       })
     },
   }

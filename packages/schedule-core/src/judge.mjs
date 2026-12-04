@@ -27,8 +27,13 @@ export function judgeTask(task, { now, schedulerStartedAt, running = false, grac
   if (due.length === 0) return { fire: null, skips: [], evaluatedThrough: from, disable: false };
   const skips = [];
   let fire = null;
+  // For sub-5-minute or 5-minute intervals, keep grace strictly shorter than one interval so
+  // a missed previous slot is classified as sleep/not-running rather than overlap.
+  const effectiveGraceMs = task.schedule?.kind === 'interval' && typeof task.schedule.everyMinutes === 'number'
+    ? Math.min(graceMs, task.schedule.everyMinutes * 60_000 - 1)
+    : graceMs;
   due.forEach((at, index) => {
-    const late = now.getTime() - at.getTime() > graceMs;
+    const late = now.getTime() - at.getTime() > effectiveGraceMs;
     const latest = index === due.length - 1;
     if (!late && latest) {
       if (running) skips.push({ scheduledFor: at, reason: 'overlap' });
