@@ -1,8 +1,6 @@
-// Rubato: one rubato-pi provider instance carries models from many vendors, and T3's
-// ProviderIcon picks one glyph per driver, falling back to OpenAI for a driver it does
-// not know. This names the glyph for a Rubato model instead: a vendor T3 already draws
-// is sent through as that driver, the rest are Rubato's own marks (RubatoVendorMark.tsx).
-// Same choice as the desktop picker (overlay/apps/web/src/components/chat/rubatoModelIcons.tsx).
+// Rubato: resolve model glyphs by model family/vendor across drivers, matching the desktop
+// mapping (overlay/apps/web/src/components/chat/rubatoModelIcons.tsx). Unknown models fall
+// back to Rubato's mark on rubato-pi and to T3's own driver glyph elsewhere.
 
 export type RubatoMark = "deepseek" | "gemini" | "kiro" | "opengateway" | "rubato" | "zhipu";
 export type RubatoGlyph =
@@ -29,18 +27,37 @@ const MARK_BY_VENDOR: Readonly<Record<string, RubatoMark>> = {
   google: "gemini",
 };
 
-/** The glyph for a Rubato model, or null when T3's own choice stands (any other driver). */
+function modelFamilyGlyph(slug: string): RubatoGlyph | null {
+  if (!slug) return null;
+  if (slug.includes("deepseek")) return { kind: "mark", mark: "deepseek" };
+  if (slug.includes("gemini")) return { kind: "mark", mark: "gemini" };
+  if (slug.includes("claude")) return { kind: "driver", driver: "claudeAgent" };
+  if (slug.includes("grok")) return { kind: "driver", driver: "grok" };
+  if (/(?:^|[/\-_])glm(?:$|[-._0-9])/.test(slug)) return { kind: "mark", mark: "zhipu" };
+  if (/(?:^|[/\-_])(?:gpt|chatgpt|o1|o3|o4)(?:$|[-._0-9])/.test(slug) || slug.includes("codex")) {
+    return { kind: "driver", driver: "codex" };
+  }
+  return null;
+}
+
+/**
+ * The glyph for a thread/picker model across drivers, matching the model's maker first
+ * (e.g. Gemini or Claude on Antigravity or Rubato). Unknown models fall back to the Rubato
+ * mark on rubato-pi and to T3's own driver glyph on every other driver.
+ */
 export function resolveRubatoGlyph(
   driver: string | null | undefined,
   model: string | null | undefined,
 ): RubatoGlyph | null {
-  if (driver !== RUBATO_DRIVER) return null;
+  if (!driver) return null;
   const slug = (model ?? "").trim().toLowerCase();
-  // A gateway is only the road: a DeepSeek or Gemini model keeps its maker's mark.
-  if (slug.includes("deepseek")) return { kind: "mark", mark: "deepseek" };
-  if (slug.includes("gemini")) return { kind: "mark", mark: "gemini" };
+  // A harness or gateway is only the road: a known model family keeps its maker's mark.
+  const familyGlyph = modelFamilyGlyph(slug);
+  if (familyGlyph) return familyGlyph;
   const vendor = slug.includes("/") ? slug.slice(0, slug.indexOf("/")) : "";
   const vendorDriver = DRIVER_BY_VENDOR[vendor];
   if (vendorDriver) return { kind: "driver", driver: vendorDriver };
-  return { kind: "mark", mark: MARK_BY_VENDOR[vendor] ?? "rubato" };
+  const vendorMark = MARK_BY_VENDOR[vendor];
+  if (vendorMark) return { kind: "mark", mark: vendorMark };
+  return driver === RUBATO_DRIVER ? { kind: "mark", mark: "rubato" } : null;
 }
