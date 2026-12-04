@@ -23,10 +23,15 @@ const INTERNAL_BASENAMES = new Set([
 const INTERNAL_SCRIPT_BASENAMES = new Set([
   "agy-acp-approval.mjs",
   "agy-mcp-server.mjs",
-  "child-rpc-entry.mjs",
-  "rpc-worker.mjs",
-  "rubato-memory-mcp.js",
 ]);
+
+const INTERNAL_RUBATO_SCRIPT_SUFFIXES = [
+  "/agy-fast/mcp-server.mjs",
+  "/rubato-features/child-runtime/child-rpc-entry.mjs",
+  "/pi-server/src/rpc-worker.mjs",
+  "/rubato-components/extensions/rubato-memory-mcp.js",
+  "/engine/plugin/extensions/rubato-memory-mcp.js",
+];
 
 const INTERNAL_ARG_TOKENS = new Set([
   "acp-mcp-bridge",
@@ -82,8 +87,14 @@ export function isInternalAgentProcess(commandLine: string): boolean {
     if (INTERNAL_SCRIPT_BASENAMES.has(base) || INTERNAL_ARG_TOKENS.has(lower)) {
       return true;
     }
-    if (lower.replace(/\\/g, "/").endsWith("/agy-fast/mcp-server.mjs")) {
-      return true;
+    const prev = argv[i - 1] ?? "";
+    // Never treat an argument passed to a CLI option (e.g. `--config /app/rpc-worker.mjs`)
+    // as an internal Rubato runtime entry script.
+    if (!prev.startsWith("-")) {
+      const normalized = lower.replace(/\\/g, "/");
+      if (INTERNAL_RUBATO_SCRIPT_SUFFIXES.some((suffix) => normalized.endsWith(suffix))) {
+        return true;
+      }
     }
   }
 

@@ -483,6 +483,9 @@ export class RubatoPiBridge {
   markStepContinue(threadId) { this.stepContinues.add(threadId); }
   /** The inventory is about to send `engineRunText` for this thread. */
   markEngineRun(threadId) { this.engineRunShows.add(threadId); }
+  hasThreadState(threadId) {
+    return Boolean(this.knownState(threadId) || this.warmth?.has(threadId));
+  }
   sessionState(threadId) {
     const fold = this.knownState(threadId);
     const snapshot = fold?.snapshot() ?? { speedIndex: null, agents: [], teams: [], cache: null };

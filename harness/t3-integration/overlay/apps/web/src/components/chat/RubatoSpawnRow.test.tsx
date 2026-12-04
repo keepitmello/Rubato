@@ -113,4 +113,47 @@ describe("Rubato spawn rows in the conversation", () => {
     expect(html).toContain("Owner");
     expect(html).toContain("Verifier");
   });
+
+  it("matches AGY teams by runtimeTeamRunId UUID and never binds a failed team_create to an unrelated existing team", () => {
+    const stateWithUuid: RubatoSessionState = {
+      ...state,
+      teams: [
+        {
+          ...state.teams[0]!,
+          teamRunId: "agy-call-old",
+          runtimeTeamRunId: "uuid-real-team-1",
+          name: "old-team",
+        },
+      ],
+    };
+    const uuidMatchItem = {
+      type: "dynamic_tool",
+      toolName: "mcp_rubato-tools_team_create",
+      status: "completed",
+      nativeItemRef: { driver: "antigravity", nativeId: "acp-call-uuid", strength: "strong" },
+      input: { inline_spec: { name: "old-team" } },
+      output: JSON.stringify({ team_run_id: "uuid-real-team-1", name: "old-team" }),
+    } as never;
+    const matched = rubatoSpawnFor(stateWithUuid, "acp-call-uuid", uuidMatchItem);
+    expect(matched?.kind).toBe("team");
+    if (matched?.kind === "team") {
+      expect(matched.team.id).toBe("agy-call-old");
+      expect(matched.team.label).toBe("old-team");
+    }
+
+    const failedNewTeam = {
+      type: "dynamic_tool",
+      toolName: "mcp_rubato-tools_team_create",
+      status: "failed",
+      nativeItemRef: { driver: "antigravity", nativeId: "acp-call-failed", strength: "strong" },
+      input: { inline_spec: { name: "new-team", members: [{ name: "m1", kind: "owner", model: "agy/gemini-4-neon" }] } },
+    } as never;
+    const failedSpawn = rubatoSpawnFor(stateWithUuid, "acp-call-failed", failedNewTeam);
+    expect(failedSpawn?.kind).toBe("team");
+    if (failedSpawn?.kind === "team") {
+      expect(failedSpawn.team.id).not.toBe("agy-call-old");
+      expect(failedSpawn.team.label).toBe("new-team");
+      expect(failedSpawn.team.status).toBe("failed");
+    }
+  });
 });
