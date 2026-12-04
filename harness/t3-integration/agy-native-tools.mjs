@@ -41,6 +41,60 @@ export function isAgyTeamMemberEnv(env = process.env) {
   );
 }
 
+export function readAgyChildWakeConfig(env = process.env) {
+  const wakeUrl = typeof env?.RUBATO_AGY_CHILD_WAKE_URL === 'string' ? env.RUBATO_AGY_CHILD_WAKE_URL.trim() : '';
+  const token = typeof env?.RUBATO_AGY_CHILD_WAKE_TOKEN === 'string' ? env.RUBATO_AGY_CHILD_WAKE_TOKEN.trim() : '';
+  const awaitingUrl = typeof env?.RUBATO_AGY_CHILD_AWAITING_URL === 'string'
+    ? env.RUBATO_AGY_CHILD_AWAITING_URL.trim()
+    : '';
+  if (!/^http:\/\/127\.0\.0\.1:\d+\/wake$/.test(wakeUrl) || !token) return null;
+  return {
+    wakeUrl,
+    token,
+    awaitingUrl: /^http:\/\/127\.0\.0\.1:\d+\/awaiting$/.test(awaitingUrl) ? awaitingUrl : null,
+  };
+}
+
+export function formatAgyChildWakePayload(message, { id = stableBackgroundNoticeId(message) } = {}) {
+  const raw = extractCustomMessageText(message?.content);
+  if (!raw) return null;
+  const body = raw.length > MAX_BACKGROUND_NOTICE_CHARS
+    ? `${raw.slice(0, MAX_BACKGROUND_NOTICE_CHARS)}\n[Notification truncated]`
+    : raw;
+  const text = /not a new user instruction/i.test(body)
+    ? body
+    : `${body}\n\nThis is a background tool notification, not a new user instruction.`;
+  const customType = typeof message?.customType === 'string' && message.customType.trim()
+    ? message.customType.trim()
+    : 'rubato.background';
+  return { id, customType, text };
+}
+
+async function collectSessionAwaitedWakes(session) {
+  const extensions = session?.extensionRunner?.extensions;
+  if (!Array.isArray(extensions)) return [];
+  const items = [];
+  for (const ext of extensions) {
+    const handler = ext?.rpcHandlers?.get?.('rubato.terminal.awaited-wakes');
+    if (typeof handler !== 'function') continue;
+    try {
+      const res = await handler(undefined);
+      const list = Array.isArray(res?.items) ? res.items : [];
+      for (const entry of list) {
+        if (entry && typeof entry.id === 'string' && entry.id.trim()) {
+          items.push({
+            id: entry.id.trim(),
+            description: typeof entry.description === 'string' && entry.description.trim()
+              ? entry.description.trim()
+              : entry.id.trim(),
+          });
+        }
+      }
+    } catch { /* best-effort */ }
+  }
+  return items;
+}
+
 // This bridge session lives in memory, with no transcript, so tools that read or write a
 // session's saved notes and history window can only refuse or return nothing. agy keeps
 // its own conversation record.
@@ -353,7 +407,7 @@ export function installAgyBackgroundNotifier({
               if (isResearch) throw new Error('Invalid research completion notice');
               return;
             }
-            await notify(notice); // The engine acknowledges its durable notification queue.
+            await notify(notice, message); // The engine acknowledges its durable notification queue.
           } else if (onUnrouted) {
             await onUnrouted(message);
           } else if (isResearch) {
@@ -609,6 +663,7 @@ export function createAgyToolUi(base, elicit, sessionSignal) {
 export async function openAgyNativeTools({ cwd = process.cwd(), env = process.env, elicit } = {}) {
   process.env.RUBATO_EXTERNAL_WAKE = '1';
   const isMember = isAgyTeamMemberEnv(env);
+  const childWake = readAgyChildWakeConfig(env);
   if (isMember) process.env.RUBATO_MEMBER_TOOLS_ONLY = '1';
   const home = env.HOME || homedir();
   const agentDir = await realpath(env.RUBATO_PI_CODING_AGENT_DIR || path.join(home, '.rubato-pi', 'agent'));
@@ -761,12 +816,49 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     if (errors.length) throw new Error(`Rubato tools did not load: ${errors.map(error => error.error ?? error.message).join('; ')}`);
     // Without AGY's approval channel there is no app thread to push wakes into (Gemini.app and
     // other plain MCP clients), so completions wait in a mailbox that `background_wait` drains.
-    const mailbox = (isMember || env.RUBATO_AGY_APPROVAL_URL) ? null : createBackgroundMailbox();
+    const mailbox = (isMember || childWake || env.RUBATO_AGY_APPROVAL_URL) ? null : createBackgroundMailbox();
+    let lastAwaitingJson = '';
+    const syncChildAwaiting = async () => {
+      if (!childWake?.awaitingUrl) return;
+      try {
+        const items = await collectSessionAwaitedWakes(session);
+        const serialized = JSON.stringify(items);
+        if (serialized === lastAwaitingJson) return;
+        lastAwaitingJson = serialized;
+        await fetch(childWake.awaitingUrl, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { authorization: childWake.token, 'content-type': 'application/json' },
+          body: JSON.stringify({ items }),
+          signal: AbortSignal.timeout(3_000),
+        }).catch(() => {});
+      } catch { /* best-effort */ }
+    };
     installAgyBackgroundNotifier({
       session,
       signal: active.signal,
-      getOrigin: getBackgroundOrigin,
-      notify: async notice => {
+      getOrigin: childWake
+        ? async () => ({ threadId: 'agy-child', runId: 'agy-child' })
+        : getBackgroundOrigin,
+      notify: async (notice, message) => {
+        if (childWake) {
+          const response = await fetch(childWake.wakeUrl, {
+            method: 'POST',
+            redirect: 'error',
+            headers: { authorization: childWake.token, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              id: notice.id,
+              customType: typeof message?.customType === 'string' && message.customType.trim()
+                ? message.customType.trim()
+                : 'rubato.background',
+              text: notice.text,
+            }),
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!response.ok) throw new Error(`Child wake HTTP ${response.status}`);
+          void syncChildAwaiting();
+          return;
+        }
         await link.run(client => client.externalLeadNotify(workspace, notice));
       },
       onUnrouted: mailbox ? message => {
@@ -785,7 +877,11 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       executeTool: async (name, args, options) => {
         captureOrigin();
         if (isMember || !AGY_SESSION_STATE_TOOLS.has(name)) {
-          return await session.executeTool(name, args, options);
+          try {
+            return await session.executeTool(name, args, options);
+          } finally {
+            if (childWake) void syncChildAwaiting();
+          }
         }
         const toolCallId = `agy-call-${randomUUID()}`;
         feedSessionState({ type: 'tool_execution_start', toolCallId, toolName: name, args });
