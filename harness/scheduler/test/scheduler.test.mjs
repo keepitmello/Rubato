@@ -221,6 +221,36 @@ test('a once-task runs once and switches itself off', async (t) => {
   assert.equal((await env.store.runs(task.id)).runs.length, 1);
 });
 
+test('a conditional one-off records its result once, then switches off', async (t) => {
+  const env = await setup(t);
+  env.clock.value = new Date('2026-09-29T05:00:00Z');
+  const schedule = { kind: 'once', date: '2026-09-29', time: '15:00' };
+  const create = (name) => env.store.create({ name, cwd: env.project, prompt: 'hi', schedule, condition: { command: name } });
+  const met = await create('match');
+  const unmet = await create('no match');
+  const scheduler = env.scheduler({
+    checkCondition: async ({ command }) => {
+      const matched = command === 'match';
+      return { matched, exitCode: matched ? 0 : 1, output: '', outputPreview: null, fingerprint: 'fixture' };
+    },
+  });
+  await scheduler.start();
+  env.clock.value = new Date('2026-09-29T06:00:30Z');
+  await scheduler.tick();
+  await until(() => scheduler.inflight.size === 0);
+  const [success] = await settled(env.store, met.id);
+  const [skip] = await settled(env.store, unmet.id);
+  assert.equal(success.status, 'success');
+  assert.deepEqual([skip.status, skip.reason, skip.sessionId], ['skipped', 'condition-unmet', null]);
+  for (const { id } of [met, unmet]) {
+    const view = await env.store.get(id);
+    assert.deepEqual([view.enabled, view.nextRunAt], [false, null]);
+  }
+  env.clock.value = new Date('2026-09-30T06:00:30Z');
+  await scheduler.tick();
+  for (const { id } of [met, unmet]) assert.equal((await env.store.runs(id)).runs.length, 1);
+});
+
 test('a restarted scheduler finishes watching a run the previous one started', async (t) => {
   const env = await setup(t);
   env.clock.value = new Date('2026-09-28T23:59:00Z');
