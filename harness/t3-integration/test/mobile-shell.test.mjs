@@ -11,7 +11,8 @@ test('every Rubato model draws its vendor, never T3\'s OpenAI fallback', () => {
   for (const model of models)
     assert.notDeepEqual(resolveRubatoGlyph('rubato-pi', model), {kind: 'driver', driver: 'codex'}, model);
   assert.deepEqual(resolveRubatoGlyph('rubato-pi', 'openai-codex/gpt-6.1-sol'), {kind: 'driver', driver: 'codex'});
-  assert.equal(resolveRubatoGlyph('claudeAgent', 'xai/grok-4.7'), null);
+  assert.deepEqual(resolveRubatoGlyph('claudeAgent', 'xai/grok-4.7'), {kind: 'driver', driver: 'grok'});
+  assert.equal(resolveRubatoGlyph('claudeAgent', 'unknown/x'), null);
 });
 
 test('the iPhone app cuts T3\'s cloud and carries Rubato\'s name', async () => {
