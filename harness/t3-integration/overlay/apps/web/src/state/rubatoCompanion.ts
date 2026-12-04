@@ -230,6 +230,8 @@ export interface SegnoFinished {
   readonly cwd: string | null;
   readonly outcome: "completed" | "stopped" | "failed" | "lost";
   readonly at: number;
+  /** When Segno handed the work over, epoch ms (when recorded). */
+  readonly since?: number | null;
 }
 
 /** A message Segno wrote to someone other than the person, held until the person decides. */
@@ -247,6 +249,8 @@ export type SegnoStageState = "idle" | "working" | "waiting" | "night";
 export interface SegnoPanel {
   readonly leads: readonly SegnoLead[];
   readonly finished: readonly SegnoFinished[];
+  /** Endings the person closed, still within the retention window so they can be viewed or restored. */
+  readonly dismissed?: readonly SegnoFinished[];
   readonly held: readonly SegnoHeldMessage[];
 }
 
@@ -356,6 +360,9 @@ export const rubatoCompanion = {
   /** Closes finished work in the panel for good; the conversations stay. Answers the panel after. */
   dismiss: (env: EnvironmentId | null, endings: ReadonlyArray<Pick<SegnoFinished, "sessionId" | "at">>, companionId = selectedCompanionId) =>
     call<SegnoPanel>(env, "dismiss", { companionId, endings: endings.map(({ sessionId, at }) => ({ sessionId, at })) }),
+  /** Restores closed finished work back to the panel. Answers the panel after. */
+  restore: (env: EnvironmentId | null, endings: ReadonlyArray<Pick<SegnoFinished, "sessionId" | "at">>, companionId = selectedCompanionId) =>
+    call<SegnoPanel>(env, "restore", { companionId, endings: endings.map(({ sessionId, at }) => ({ sessionId, at })) }),
   /**
    * Makes and registers a new companion's home; the engine opens its first conversation within seconds.
    * No `modelSelection` is Rubato's default, the same request as before (rubatoCompanionModelChoice.ts).
