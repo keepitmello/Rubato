@@ -1,7 +1,8 @@
 /*
  * Rubato polish (harness/t3-integration/polish-edits.mjs): hairlines, a rim of light
  * and layered shadows on the surfaces that float above content, a quieter timeline
- * minimap, and a right panel that pairs with the left sidebar.
+ * minimap, a right panel that pairs with the left sidebar, one elevation ladder for
+ * cards and floating glass, and macOS-proportioned small controls.
  *
  * Every color here comes from the active theme's roles (--foreground, --background,
  * --sidebar, --popover), so each Rubato theme gets the same treatment in light and
@@ -13,6 +14,8 @@
   /* 0.5px reads as one device pixel on a Retina display. */
   --rb-hairline: color-mix(in oklab, var(--foreground) 10%, transparent);
   --rb-hairline-strong: color-mix(in oklab, var(--foreground) 15%, transparent);
+  /* The edge of a bordered control (field, pop-up button) over a light card. */
+  --rb-hairline-control: color-mix(in oklab, var(--foreground) 17%, transparent);
   /* Light catching the top edge of a raised surface. */
   --rb-rim: rgb(255 255 255 / 70%);
   /* The contact line where a floating surface meets what is under it. */
@@ -20,10 +23,30 @@
   /* A short, dark shadow for contact plus a long, faint one for height. */
   --rb-shadow-float: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px -8px rgb(0 0 0 / 14%);
   --rb-shadow-pop: 0 2px 6px rgb(0 0 0 / 8%), 0 18px 44px -12px rgb(0 0 0 / 22%);
+  --rb-shadow-dialog: 0 4px 14px rgb(0 0 0 / 9%), 0 28px 72px -18px rgb(0 0 0 / 30%);
+  /* A grouped card rests on the canvas: a contact line and a short soft falloff. */
+  --rb-shadow-card: 0 0.5px 1px rgb(0 0 0 / 5%), 0 1px 4px -1px rgb(0 0 0 / 6%);
+  /*
+   * Elevation (all nine themes): every theme paints --card and --canvas the same color,
+   * so cards vanished into the page. Light mode lifts cards and floating glass toward
+   * white over the calmer canvas (Apple's grouped inversion); dark mode reads the
+   * theme's own raised and overlay rungs (see the :root[data-theme-id] block below).
+   */
+  --rb-card-lift: 70%;
+  --rb-pop-lift: 80%;
+  /* The face of a raised control: a segmented thumb, a push button. */
+  --rb-control-face: color-mix(in oklab, var(--background) 15%, rgb(255 255 255 / 100%));
+  --rb-fill-quiet: color-mix(in oklab, var(--foreground) 5%, transparent);
+  --rb-fill-control: color-mix(in oklab, var(--foreground) 6.5%, transparent);
+  --rb-switch-off: color-mix(in oklab, var(--foreground) 14%, transparent);
+  --rb-switch-thumb: rgb(255 255 255 / 100%);
   /* T3 sets --glass-blur to 0 when Glass opacity is 100%; the polish follows. */
   --rb-glass-blur: calc(var(--glass-blur) * 2.2);
   --rb-glass-saturate: 1.8;
-  --rb-radius-pop: 14px;
+  --rb-radius-pop: 12px;
+  --rb-radius-menu: 10px;
+  --rb-radius-item: 6px;
+  --rb-radius-dialog: 14px;
   --rb-radius-card: 12px;
   /* Settings & management spatial grid (DESIGN.md): 16px card alignment axis, 6px controls, 5px tags. */
   --rb-radius-control: 6px;
@@ -42,6 +65,28 @@
   --rb-edge: rgb(0 0 0 / 55%);
   --rb-shadow-float: 0 1px 3px rgb(0 0 0 / 24%), 0 10px 30px -10px rgb(0 0 0 / 45%);
   --rb-shadow-pop: 0 4px 12px rgb(0 0 0 / 24%), 0 22px 54px -14px rgb(0 0 0 / 60%);
+  --rb-shadow-dialog: 0 6px 18px rgb(0 0 0 / 30%), 0 32px 80px -16px rgb(0 0 0 / 70%);
+  --rb-shadow-card: 0 1px 2px rgb(0 0 0 / 22%), 0 2px 8px -2px rgb(0 0 0 / 26%);
+  --rb-control-face: color-mix(in oklab, var(--foreground) 15%, var(--surface-raised));
+  --rb-fill-quiet: color-mix(in oklab, var(--foreground) 6%, transparent);
+  --rb-fill-control: color-mix(in oklab, var(--foreground) 8%, transparent);
+  --rb-switch-off: color-mix(in oklab, var(--foreground) 18%, transparent);
+  --rb-switch-thumb: color-mix(in oklab, rgb(255 255 255 / 100%) 92%, var(--background));
+}
+
+/* ---- Elevation: cards and floating glass one rung above the canvas ---- */
+
+/* One step more specific than index.css's html[data-theme-id]:not([data-theme-id=""]),
+   which maps --card to the canvas color and Ocean's --popover below it. */
+:root[data-theme-id]:not([data-theme-id=""]) {
+  --card: color-mix(in oklab, var(--app-theme-surface), rgb(255 255 255 / 100%) var(--rb-card-lift));
+  --popover: color-mix(in oklab, var(--app-theme-surface), rgb(255 255 255 / 100%) var(--rb-pop-lift));
+  /* T3's controls take 8px; macOS push buttons and pop-ups take 6px. */
+  --control-radius: var(--rb-radius-control);
+}
+:root.dark[data-theme-id]:not([data-theme-id=""]) {
+  --card: var(--app-theme-surface-raised);
+  --popover: var(--app-theme-surface-overlay);
 }
 
 /* ---- Glass that floats above content: menus, popovers, dialogs, toasts ---- */
@@ -64,6 +109,119 @@
     inset 0 0 0 0.5px var(--rb-hairline-strong),
     inset 0 0.5px 0 var(--rb-rim);
 }
+/* A dialog is the tallest layer: it takes the lifted popover glass (T3 tinted it with the
+   canvas color) and a deeper shadow. */
+.dialog-glass {
+  background: color-mix(in srgb, var(--popover) var(--glass-opacity), transparent);
+  box-shadow:
+    0 0 0 0.5px var(--rb-edge),
+    inset 0 0 0 0.5px var(--rb-hairline-strong),
+    inset 0 0.5px 0 var(--rb-rim),
+    var(--rb-shadow-dialog);
+}
+/* Below T3's sm breakpoint a dialog may dock as a square sheet, so the radius waits for room. */
+@media (width >= 40rem) {
+  :is([data-slot="dialog-popup"].dialog-glass, [data-slot="alert-dialog-popup"]) {
+    border-radius: var(--rb-radius-dialog);
+  }
+}
+
+/* ---- Menus, pop-up lists and popovers: macOS radii, 6px rows, 0.5px separators ---- */
+
+:is([data-slot="menu-popup"], [data-slot="select-popup"], [data-slot="select-popup"] > .dropdown-glass) {
+  border-radius: var(--rb-radius-menu);
+}
+[data-slot="popover-popup"].dropdown-glass,
+[data-slot="toast-viewport"] > .dropdown-glass,
+[data-slot="toast-popup"]:not(.rounded-md) {
+  border-radius: var(--rb-radius-pop);
+}
+[data-slot="popover-popup"]::before {
+  border-radius: inherit;
+}
+:is(
+  [data-slot="menu-item"],
+  [data-slot="menu-checkbox-item"],
+  [data-slot="menu-radio-item"],
+  [data-slot="menu-sub-trigger"],
+  [data-slot="select-item"]
+) {
+  border-radius: var(--rb-radius-item);
+}
+[data-slot="menu-separator"] {
+  height: 0.5px;
+  margin: 4px 8px;
+  background: var(--rb-hairline-strong);
+}
+/* A plain tooltip is a small floating label: hairline and float shadow instead of a 1px border. */
+[data-slot="tooltip-popup"]:not(.dropdown-glass) {
+  border-color: transparent;
+  border-radius: var(--rb-radius-control);
+  box-shadow:
+    0 0 0 0.5px var(--rb-edge),
+    inset 0 0 0 0.5px var(--rb-hairline-strong),
+    inset 0 0.5px 0 var(--rb-rim),
+    var(--rb-shadow-float);
+}
+[data-slot="tooltip-popup"]::before {
+  border-radius: inherit;
+}
+
+/* ---- Small controls: 6px fields and pop-ups, 5px tags, segmented thumbs, sleek switches ---- */
+
+:is([data-slot="input-control"]:not(.rounded-none), [data-slot="select-trigger"]) {
+  border-radius: var(--rb-radius-control);
+}
+:is([data-slot="input-control"], [data-slot="select-trigger"])::before {
+  border-radius: calc(var(--rb-radius-control) - 1px);
+}
+/* Over a light card T3's input color drew a dark 1px frame around every field, pop-up and
+   outline button. The edge becomes a soft ink line; focus and invalid colors are untouched. */
+:root:not(.dark) :is([data-slot="input-control"], [data-slot="select-trigger"], [data-slot="button"], [data-slot="badge"]) {
+  /* Tailwind inlines border-input as --contrast-input; the same recipe keeps the Contrast setting. */
+  --contrast-input: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--rb-hairline-control) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
+}
+[data-slot="badge"]:not(.rounded-full) {
+  border-radius: var(--rb-radius-tag);
+}
+/* Segmented control: a recessed 7px track and a raised 5px thumb. */
+[data-slot="toggle-group"][data-variant="segmented"] {
+  border-radius: var(--rb-radius-seg);
+  padding: 2px;
+  background: var(--rb-fill-control);
+  box-shadow: inset 0 0 0 0.5px var(--rb-hairline);
+}
+[data-slot="toggle-group"][data-variant="segmented"] [data-slot="toggle"] {
+  border-radius: var(--rb-radius-seg-thumb);
+}
+[data-slot="toggle-group"][data-variant="segmented"] [data-slot="toggle"]::before {
+  border-radius: inherit;
+}
+[data-slot="toggle-group"][data-variant="segmented"] [data-slot="toggle"][data-pressed] {
+  background: var(--rb-control-face);
+  color: var(--foreground);
+  box-shadow:
+    0 0 0 0.5px var(--rb-hairline-strong),
+    0 1px 1.5px rgb(0 0 0 / 12%),
+    inset 0 0.5px 0 var(--rb-rim);
+}
+[data-slot="toggle-group"][data-variant="segmented"] [data-slot="toggle"]:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+/* Switch: an ink-tinted track when off and a white thumb with a contact shadow, as on macOS. */
+[data-slot="switch"][data-unchecked]:not([data-mixed]) {
+  background-color: var(--rb-switch-off);
+}
+[data-slot="switch-thumb"] {
+  background-color: var(--rb-switch-thumb);
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 8%),
+    0 1px 2px rgb(0 0 0 / 20%);
+}
 /* The project window opens over the thread cards, and their titles showed
    through the glass between its rows. It is a long list read row by row, so it
    is solid; the rim and shadow above still lift it off the sidebar. */
@@ -78,30 +236,64 @@
 [data-thread-details-card] {
   border-radius: var(--rb-radius-pop);
 }
+/* A section is a 20px heading, 2px air, then its 32px rows; T3 gave the 11px heading a
+   32px line and padded around it again. */
 [data-thread-details-card] section {
-  padding: 0.375rem 0.5rem 0.5rem;
+  padding: 8px 8px 6px;
+  border-color: var(--rb-hairline);
 }
 [data-thread-details-card] section > div:first-child {
-  min-height: 1.5rem;
-  margin-bottom: 0.125rem;
-  padding-inline: 0.5rem;
+  min-height: 20px;
+  margin-bottom: 2px;
+  padding-inline: 10px;
 }
 [data-thread-details-card] .text-xs {
   font-size: 0.8125rem;
   line-height: 1.25rem;
-}
-[data-thread-details-card] section.border-t {
-  border-top-width: 0.5px;
-  border-color: var(--rb-hairline);
 }
 [data-thread-details-card] section h3 {
   font-size: 0.6875rem;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
+/* Blocks between sections: a 0.5px divider inset to the 16px axis. ThreadDetailsBlocks.tsx
+   raises --rb-divider on a unit that follows one with content (polish-edits.mjs); its own
+   rule decides which, so this one needs no :has(). */
+[data-thread-details-card] [data-thread-details-unit] {
+  position: relative;
+}
+[data-thread-details-card] [data-thread-details-unit]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline: var(--rb-card-inset);
+  height: 0.5px;
+  background: var(--rb-hairline-strong);
+  opacity: var(--rb-divider, 0);
+  pointer-events: none;
+}
+/* The drag grip sits in the row's own leading padding, inside the card, instead of on its edge. */
+[data-thread-details-card] [data-thread-details-block-id] > button {
+  width: 8px;
+  inset-inline-start: 0;
+}
+[data-thread-details-card] [data-thread-details-unit] > [data-thread-details-block-id] > button {
+  inset-inline-start: 8px;
+  top: 8px;
+  height: 20px;
+}
 [data-thread-details-card] button,
 [data-thread-details-card] [data-slot="select-trigger"] {
   border-radius: var(--rb-radius-control);
+}
+/* The halves of a split row share the row's one fill, so their inner corners stay square. */
+[data-thread-details-card] .group\/details-split > button:first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+[data-thread-details-card] .group\/details-split > button:last-child {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
 }
 [data-rubato-popover-caret] {
   position: absolute;
@@ -319,20 +511,25 @@
   line-height: 1.25rem;
   letter-spacing: -0.005em;
 }
-[data-settings-page-scroll] [data-slot="settings-group"] {
+/* Grouped card: lifted --card fill, a 0.5px edge, a top rim and a two-step contact shadow.
+   RubatoSettingsPatterns.tsx's grouped sections carry the marker outside the settings scroll. */
+:is([data-settings-page-scroll] [data-slot="settings-group"], [data-rubato-grouped-card]) {
   border-radius: var(--rb-radius-card);
   border-color: transparent;
   background: var(--card);
   box-shadow:
     0 0 0 0.5px var(--rb-hairline-strong),
-    inset 0 0.5px 0 var(--rb-rim);
+    inset 0 0.5px 0 var(--rb-rim),
+    var(--rb-shadow-card);
 }
 /* Inset 0.5px row dividers aligned to the 16px text axis instead of full-bleed 1px rules. */
-[data-settings-page-scroll] [data-slot="settings-group"] > :not(:first-child) {
+:is([data-settings-page-scroll] [data-slot="settings-group"], [data-rubato-grouped-card], [data-rubato-inactive-section])
+  > :not(:first-child) {
   position: relative;
   border-top-color: transparent;
 }
-[data-settings-page-scroll] [data-slot="settings-group"] > :not(:first-child)::before {
+:is([data-settings-page-scroll] [data-slot="settings-group"], [data-rubato-grouped-card], [data-rubato-inactive-section])
+  > :not(:first-child)::before {
   content: "";
   position: absolute;
   top: 0;
@@ -350,25 +547,58 @@
   font-size: 0.8125rem;
   line-height: 1.125rem;
 }
-/* Sleek macOS-proportioned switches inside settings rows (16px tall, exact Base UI math). */
-[data-settings-page-scroll] [data-slot="switch"]:not([data-size="sm"]) {
-  --thumb-size: 14px;
+/* A grouped section (RubatoSettingsGroupSection): 13px semibold header and an 11px footer
+   caption outside the card, both on the 16px axis. */
+[data-rubato-group-section] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-/* Crisp rectangular rounding on inline controls, segmented tracks, and status tags. Stats is a
-   standalone page outside the settings scroll, so it opts in with data-rubato-stats. */
-:is([data-settings-page-scroll], [data-rubato-stats]) [data-slot="toggle-group"][data-variant="segmented"] {
-  border-radius: var(--rb-radius-seg);
-  padding: 2px;
+[data-rubato-group-header] {
+  display: flex;
+  min-height: 1.25rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline: var(--rb-card-inset);
 }
-:is([data-settings-page-scroll], [data-rubato-stats]) [data-slot="toggle-group"][data-variant="segmented"] [data-slot="toggle"] {
-  border-radius: var(--rb-radius-seg-thumb);
+[data-rubato-group-header] h2 {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  letter-spacing: -0.005em;
 }
-:is([data-settings-page-scroll], [data-rubato-stats]) [data-slot="badge"] {
-  border-radius: var(--rb-radius-tag);
+[data-rubato-group-footer] {
+  padding-inline: var(--rb-card-inset);
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  line-height: 0.875rem;
 }
-:is([data-settings-page-scroll], [data-rubato-stats]) [data-slot="input-control"],
-:is([data-settings-page-scroll], [data-rubato-stats]) [data-slot="select-trigger"] {
-  border-radius: var(--rb-radius-control);
+/* A list row that opens or toggles something: a quiet fill on hover inside the card. */
+button[data-rubato-list-row] {
+  transition: background-color 120ms ease-out;
+}
+button[data-rubato-list-row]:hover:not(:disabled) {
+  background: var(--rb-fill-quiet);
+}
+[data-rubato-grouped-card] > button[data-rubato-list-row]:first-child {
+  border-start-start-radius: var(--rb-radius-card);
+  border-start-end-radius: var(--rb-radius-card);
+}
+[data-rubato-grouped-card] > button[data-rubato-list-row]:last-child {
+  border-end-start-radius: var(--rb-radius-card);
+  border-end-end-radius: var(--rb-radius-card);
+}
+/* macOS grouped-form switch: 36x16 track with a 20x12 capsule thumb. --thumb-size 16px keeps
+   Base UI's checked offset at 12px (36 - 2 - 20 - 2). */
+:is([data-settings-page-scroll], [data-rubato-grouped-card]) [data-slot="switch"]:not([data-size="sm"]) {
+  --thumb-size: 16px;
+  width: 36px;
+  height: 16px;
+}
+:is([data-settings-page-scroll], [data-rubato-grouped-card]) [data-slot="switch"]:not([data-size="sm"]) [data-slot="switch-thumb"] {
+  width: 20px;
+  height: 12px;
 }
 /* Collapsible inactive sections share one calm muted surface and row tone. The doubled attribute
    outranks the settings-group card rule above, which would otherwise repaint it as a card. */

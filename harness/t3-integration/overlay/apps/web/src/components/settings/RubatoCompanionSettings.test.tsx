@@ -12,7 +12,9 @@ const fake = vi.hoisted(() => ({
   setPrompt: vi.fn(),
   companions: [] as Array<Record<string, unknown>>,
   created: false,
+  confirm: vi.fn(async (_message: string) => true),
 }));
+vi.mock("../../confirmDialog", () => ({ requestConfirmDialog: (message: string) => fake.confirm(message) }));
 vi.mock("../../state/environments", () => ({ usePrimaryEnvironmentId: () => "local" }));
 vi.mock("../../state/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../state/session")>();
@@ -49,6 +51,10 @@ vi.mock("../../state/rubatoHttp", () => ({
       fake.created = true;
       fake.companions = [...fake.companions, row("c-new", null, { sessionId: "s-new", onboarding: { items: [] }, madeInApp: true })];
       return { companion: { id: "c-new", sessionId: null } };
+    }
+    if (action === "delete") {
+      fake.companions = fake.companions.filter((entry) => entry.id !== body.companionId);
+      return { ok: true, id: body.companionId, removedHome: true };
     }
     if (action === "thread") return { threadId: `thread-${String(body.sessionId)}` };
     if (action === "summaries")
@@ -108,7 +114,7 @@ it("lists a single companion too, with its card in its own words and a way to ch
   await vi.waitFor(() => expect(host.querySelectorAll("[data-rubato-companion-item]")).toHaveLength(1));
   expect(host.querySelector("[data-rubato-companion-new]")?.textContent).toContain("New companion");
   await vi.waitFor(() => expect(host.textContent).toContain("겉은 늑대, 속은 강아지"));
-  expect(host.querySelector("#rubato-companion-who h3")?.textContent).toBe("Who Segno is");
+  expect(host.querySelector("#rubato-companion-who h2")?.textContent).toBe("Who Segno is");
   expect(host.textContent).toContain("Calls you 오빠");
   // Segno has no Telegram in its profile: no Telegram row, even while the product answers a status.
   await vi.waitFor(() => expect(host.querySelector("#rubato-companion-voice")).not.toBeNull());
@@ -156,4 +162,27 @@ it("makes a new companion from the list and opens its room once it is awake", as
   expect(item.textContent).toContain("New companion");
   expect(item.querySelector("[data-rubato-companion-face]")?.textContent).toBe("?");
   expect(item.getAttribute("aria-current")).toBe("true");
+});
+
+it("deletes a companion only after the person confirms, and never offers it for the built-in one", async () => {
+  fake.companions = [row("segno", "Segno"), row("roo", "Roo"), row("c-x", "Kit", { madeInApp: true })];
+  const host = await mount();
+  await vi.waitFor(() => expect(host.querySelector('[data-rubato-companion-detail="segno"]')).not.toBeNull());
+  expect(host.querySelector("#rubato-companion-delete")).toBeNull();
+
+  // A hand-registered companion only leaves the list; saying no changes nothing.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-rubato-companion-item="roo"]')!.click());
+  await vi.waitFor(() => expect(host.querySelector("#rubato-companion-delete")).not.toBeNull());
+  fake.confirm.mockResolvedValueOnce(false);
+  await act(async () => button(host.querySelector<HTMLElement>("#rubato-companion-delete")!, "Remove…")!.click());
+  expect(fake.confirm).toHaveBeenLastCalledWith(expect.stringContaining("its own folder stays on disk"));
+  expect(fake.calls.some((call) => call.action === "delete")).toBe(false);
+
+  // An app-made one is deleted with its folder once confirmed, and leaves the list.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-rubato-companion-item="c-x"]')!.click());
+  await vi.waitFor(() => expect(host.querySelector('[data-rubato-companion-detail="c-x"]')).not.toBeNull());
+  await act(async () => button(host.querySelector<HTMLElement>("#rubato-companion-delete")!, "Delete…")!.click());
+  expect(fake.confirm).toHaveBeenLastCalledWith(expect.stringContaining("app folder is deleted"));
+  await vi.waitFor(() => expect(fake.calls.find((call) => call.action === "delete")?.body).toEqual({ companionId: "c-x" }));
+  await vi.waitFor(() => expect(host.querySelector('[data-rubato-companion-item="c-x"]')).toBeNull());
 });

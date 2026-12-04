@@ -369,6 +369,9 @@ export const rubatoCompanion = {
    */
   create: (env: EnvironmentId | null, modelSelection: CompanionModelSelection | null = null) =>
     call<{ companion: { id: string; sessionId: string | null } }>(env, "create", { ...companionCreateBody(modelSelection) }),
+  /** Removes a non-default companion from the registry (and deletes its app-managed home folder). */
+  delete: (env: EnvironmentId | null, companionId: string) =>
+    call<{ ok: true; id: string; removedHome: boolean }>(env, "delete", { companionId }),
   /** The companion's picture as a data URL; null when it has none. */
   avatar: (env: EnvironmentId | null, companionId: string) =>
     call<{ avatar: CompanionAvatar | null }>(env, "avatar", { companionId }),
@@ -572,6 +575,23 @@ export async function createCompanion(env: EnvironmentId, modelSelection: Compan
   await refreshNow(env);
   selectCompanion(companion.id);
   return companion.id;
+}
+
+/** Removes a non-default companion, clears its cached avatar, and selects a remaining companion. */
+export async function deleteCompanion(env: EnvironmentId, companionId: string): Promise<{ readonly id: string; readonly removedHome: boolean }> {
+  lastEnvironment = env;
+  const result = await rubatoCompanion.delete(env, companionId);
+  const existing = avatars.get(companionId);
+  if (existing?.url?.startsWith("blob:")) URL.revokeObjectURL(existing.url);
+  avatars.delete(companionId);
+  avatarsLoading.delete(companionId);
+  publishAvatars();
+  await refreshNow(env);
+  if (selectedCompanionId === companionId) {
+    const fallback = view.companions[0]?.id ?? "segno";
+    selectCompanion(fallback);
+  }
+  return { id: result.id, removedHome: result.removedHome };
 }
 
 /** The companion's room thread once the app shows it; null when it has not come within `timeoutMs`. */

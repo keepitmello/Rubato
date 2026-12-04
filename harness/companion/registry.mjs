@@ -252,3 +252,19 @@ export function retitleCompanion(id, title, env = process.env) {
     return companionProfile(id, env);
   });
 }
+
+/** Removes a registered companion from the registry; the built-in default companion cannot be removed. */
+export function unregisterCompanion(id, env = process.env) {
+  if (typeof id !== 'string' || !id.trim()) throw new TypeError('companion id is required');
+  if (id === DEFAULT_COMPANION_ID) throw new TypeError('The default companion cannot be deleted');
+  return withRegistryLock(env, (file) => {
+    const data = readRegistryFile(file);
+    const list = Array.isArray(data.companions) ? data.companions : [];
+    const index = list.findIndex((item) => item?.id === id);
+    if (index === -1) throw new TypeError(`Unknown companion: ${id}`);
+    const [removed] = list.splice(index, 1);
+    data.companions = list;
+    writeRegistryFile(file, data, env);
+    return removed;
+  });
+}

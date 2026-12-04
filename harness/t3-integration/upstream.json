@@ -216,6 +216,7 @@
     "apps/web/src/components/chat/chatViewSend.ts": "5980e2e8a2c4f04d0ca3006d9f5f7ecfaa1f20add131f4ab3e7e823120181732",
     "apps/web/src/components/chat/threadDetailsItems.test.ts": "21303c017bd02726b70a49af83a315cddbcb88c3a5e914d7bc533e29ace5d4c3",
     "apps/web/src/components/chat/threadDetailsItems.ts": "6b4e7025d6aba403083faa1f2e493a737b07346ff8ac40111ca152b42708df52",
+    "apps/web/src/components/chat/threadDetailsPanelStyles.ts": "a4ac216d7bb2a7f456cb8ab6989acb45c870266f2ff403a9945369eab8577cc0",
     "apps/web/src/components/chat/turnDetailAnnouncement.ts": "487adb56d871f85c9a3255609586cc5c5a1e8bd45d2c56d67c6269c31ae1b5d4",
     "apps/web/src/components/chat/useApplyThreadModelPick.ts": "f9bf1d73348cb1373ee4335925f1dba999a2d7b21070651bd41e5d2062336059",
     "apps/web/src/components/chat/useComposerMenuItems.ts": "6cfbf183db0e2bd45b0ddd3a74326ccd55e7013898a3b098efcb267f4ca1b748",
