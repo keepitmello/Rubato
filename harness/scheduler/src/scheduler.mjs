@@ -60,7 +60,7 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
     sessionId: null, serverId: null, title: runTitle(task.name, scheduledFor ?? at), rerunOf,
   });
 
-  async function executeConditionThenRun({ id, task, scheduledFor, at }) {
+  async function executeConditionThenRun({ id, task, scheduledFor, at, disableAfterCheck }) {
     let result;
     try {
       result = await checkCondition(task.condition, {
@@ -94,6 +94,14 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
       if (!liveTask || !liveTask.enabled || liveTask.condition?.command !== task.condition?.command) {
         discarded = true;
         return null;
+      }
+      if (disableAfterCheck) {
+        const { schedule } = liveTask;
+        if (schedule.kind !== 'once' || schedule.date !== task.schedule.date || schedule.time !== task.schedule.time) {
+          discarded = true;
+          return null;
+        }
+        liveTask.enabled = false;
       }
       const checkedAt = now();
       const checkedAtIso = checkedAt.toISOString();
@@ -278,10 +286,12 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
           recordSkip(state.runs, { taskId: task.id, scheduledFor: skip.scheduledFor, reason: skip.reason, cwd: task.cwd, newId: randomUUID, now: at });
         }
         task.evaluatedThrough = verdict.evaluatedThrough.toISOString();
-        if (verdict.disable) task.enabled = false;
+        // A due conditional one-off must remain enabled until its check is accepted.
+        const disableAfterCheck = verdict.disable && Boolean(verdict.fire && task.condition);
+        if (verdict.disable && !disableAfterCheck) task.enabled = false;
         if (verdict.fire) {
           if (task.condition) {
-            conditionChecks.push({ id: randomUUID(), task: { ...task }, scheduledFor: verdict.fire, at });
+            conditionChecks.push({ id: randomUUID(), task: { ...task }, scheduledFor: verdict.fire, at, disableAfterCheck });
           } else {
             const row = newRow(task, { trigger: 'schedule', scheduledFor: verdict.fire, at });
             state.runs.push(row);
