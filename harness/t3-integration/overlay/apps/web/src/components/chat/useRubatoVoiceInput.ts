@@ -64,6 +64,8 @@ export function useRubatoVoiceInput(input: {
   const liveRef = useRef<ReturnType<typeof createRubatoLiveDictation> | null>(null);
   const controllerRef = useRef<VoiceInputController | null>(null);
   const lastFailure = useRef<RubatoVoiceFailure | null>(null);
+  const pendingSubmitRef = useRef<((transcribedText: string) => void) | null>(null);
+  const readySubmitTextRef = useRef<string | null>(null);
   const edits = useRef(createDictationEdits());
 
   if (!controllerRef.current) {
@@ -136,10 +138,18 @@ export function useRubatoVoiceInput(input: {
       commitDraft: (text, selection) => {
         const tagged = withRubatoVoiceMark({ text, selection });
         latest.current.commitDraft(tagged.text, tagged.selection.start);
+        if (pendingSubmitRef.current) readySubmitTextRef.current = tagged.text;
       },
       onStateChange: (next) => {
         // A new attempt starts clean; an error keeps the reason this attempt failed.
-        if (next.phase === "preparing") lastFailure.current = null;
+        if (next.phase === "preparing") {
+          lastFailure.current = null;
+          readySubmitTextRef.current = null;
+        }
+        if (next.phase === "error" || (next.phase === "idle" && readySubmitTextRef.current === null)) {
+          pendingSubmitRef.current = null;
+          readySubmitTextRef.current = null;
+        }
         setState(withVoiceFailure(next, lastFailure.current));
       },
     });
@@ -172,14 +182,25 @@ export function useRubatoVoiceInput(input: {
   useEffect(() => {
     if (ownerKey === null || !isElectron) return;
     const warm = () => liveRef.current?.warm();
+    const refreshWarm = () => {
+      liveRef.current?.invalidateWarm();
+      liveRef.current?.warm();
+    };
     const towardMicrophone = (event: PointerEvent) => {
       if (event.target instanceof Element && event.target.closest(".rubato-voice-mic")) warm();
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshWarm();
+    };
     if (document.hasFocus()) warm();
     window.addEventListener("focus", warm);
+    window.addEventListener("online", refreshWarm);
+    document.addEventListener("visibilitychange", onVisibility);
     document.addEventListener("pointerover", towardMicrophone);
     return () => {
       window.removeEventListener("focus", warm);
+      window.removeEventListener("online", refreshWarm);
+      document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("pointerover", towardMicrophone);
     };
   }, [ownerKey]);
@@ -199,6 +220,31 @@ export function useRubatoVoiceInput(input: {
     state.phase === "recording" ||
     state.phase === "transcribing" ||
     state.phase === "post-processing";
+
+  // Pressing Escape while dictating cancels cleanly instead of leaving the microphone open.
+  useEffect(() => {
+    if (!busy) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest("[role='dialog'], [role='menu']")) return;
+      event.preventDefault();
+      pendingSubmitRef.current = null;
+      controllerRef.current?.cancel();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy]);
+
+  // Fire deferred submission once React has re-rendered idle state and committed the draft.
+  useEffect(() => {
+    if (state.phase !== "idle" || readySubmitTextRef.current === null) return;
+    const submit = pendingSubmitRef.current;
+    const text = readySubmitTextRef.current;
+    pendingSubmitRef.current = null;
+    readySubmitTextRef.current = null;
+    if (submit) submit(text);
+  }, [state.phase]);
+
   const [settling, setSettling] = useState(false);
   const wasBusy = useRef(false);
   useEffect(() => {
@@ -231,6 +277,8 @@ export function useRubatoVoiceInput(input: {
   return {
     state,
     elapsedSeconds,
+    blocksSubmission: busy,
+    preparing: state.phase === "preparing",
     /** 0…1, the microphone right now; the waveform samples it. */
     readLevel: useCallback(() => liveRef.current?.recorder.level() ?? 0, []),
     liveDraft,
@@ -239,10 +287,29 @@ export function useRubatoVoiceInput(input: {
     /** The composer shows the heard words in place of the editor while this is true. */
     showsLive: busy || settling,
     start: useCallback(() => {
-      setLiveDraft(latest.current.readDraft());
+      const phase = controllerRef.current?.currentState.phase;
+      if (phase === "idle" || phase === "error" || phase === undefined) {
+        setLiveDraft(latest.current.readDraft());
+      }
       void controllerRef.current?.start();
     }, []),
     stop: useCallback(() => void controllerRef.current?.stop(), []),
-    cancel: useCallback(() => controllerRef.current?.cancel(), []),
+    cancel: useCallback(() => {
+      pendingSubmitRef.current = null;
+      readySubmitTextRef.current = null;
+      controllerRef.current?.cancel();
+    }, []),
+    submitAfterDictation: useCallback((submit: (transcribedText: string) => void) => {
+      const controller = controllerRef.current;
+      if (!controller) return;
+      const phase = controller.currentState.phase;
+      if (phase !== "preparing" && phase !== "recording" && phase !== "transcribing" && phase !== "post-processing") {
+        submit(latest.current.draftText);
+        return;
+      }
+      pendingSubmitRef.current = submit;
+      readySubmitTextRef.current = null;
+      if (phase === "recording") void controller.stop();
+    }, []),
   };
 }
