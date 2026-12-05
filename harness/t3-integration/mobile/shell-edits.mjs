@@ -20,6 +20,7 @@ export const shellOverlays = [
   'apps/mobile/src/components/rubatoModelGlyph.ts',
   'apps/mobile/src/components/rubatoModelGlyph.test.ts',
   'apps/mobile/src/components/RubatoVendorMark.tsx',
+  'apps/mobile/src/features/threads/rubatoModelRowIcon.test.tsx',
   'apps/mobile/src/features/rubato-shell/companionSurface.tsx',
   'apps/mobile/src/features/rubato-shell/companionThreads.ts',
   'apps/mobile/src/features/rubato-shell/companionThreadFilter.ts',
@@ -589,6 +590,27 @@ export const shellEdits = {
     ['    readonly instance: ThreadRowProviderInstance;\n', '    readonly model?: string | undefined;\n'],
     ['          instance: providerInstance,\n', '          model: thread.modelSelection.model,\n'],
     ['            provider={agents.instance.driverKind}\n', '            model={agents.model}\n'],
+  ],
+  // Favorite rows in Thread settings (and any model row with showProvider) pass the model slug so
+  // Rubato models draw their vendor mark and Antigravity models draw their maker mark.
+  'apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx': [
+    [
+      '              <ProviderInstanceIcon\n                iconUrl={props.option.providerIconUrl}\n                provider={props.option.providerDriver}\n',
+      '              <ProviderInstanceIcon\n                iconUrl={props.option.providerIconUrl}\n                model={props.option.selection.model}\n                provider={props.option.providerDriver}\n',
+      'replace',
+    ],
+    [
+      '              <ProviderIcon\n                iconUrl={props.option.providerIconUrl}\n                provider={props.option.providerDriver}\n',
+      '              <ProviderIcon\n                iconUrl={props.option.providerIconUrl}\n                model={props.option.selection.model}\n                provider={props.option.providerDriver}\n',
+      'replace',
+    ],
+  ],
+  'apps/mobile/src/features/threads/ComposerCommandPopover.tsx': [
+    [
+      '        <ProviderIcon\n          iconUrl={props.item.option.providerIconUrl}\n          provider={props.item.option.providerDriver}\n',
+      '        <ProviderIcon\n          iconUrl={props.item.option.providerIconUrl}\n          model={props.item.option.selection.model}\n          provider={props.item.option.providerDriver}\n',
+      'replace',
+    ],
   ],
   // Rubato stays expanded by default in Thread settings, alongside the built-in harnesses.
   'apps/mobile/src/features/threads/ThreadSettingsSheet.tsx': [
