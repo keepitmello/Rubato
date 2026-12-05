@@ -33,6 +33,10 @@ export interface LiveMicrophone {
   /** Stops capturing and lets the microphone go. */
   stop(): void;
 }
+/** Signals from the platform microphone when the OS/device interrupts capture. */
+export interface LiveMicrophoneEvents {
+  readonly onEnded?: (reason?: string) => void;
+}
 /**
  * Captured audio, mono, as 16-bit sample values (−32768…32767, fractional is fine) at the rate the
  * platform captures.
@@ -64,20 +68,29 @@ export function openLiveSocket(clientSecret: string): LiveSocket {
 }
 
 /** Opens a socket with the key and resolves once it is open; a failure or timeout closes it. */
-function connectLiveSocket(platform: LiveDictationPlatform, clientSecret: string): Promise<LiveSocket> {
+function connectLiveSocket(
+  platform: LiveDictationPlatform,
+  clientSecret: string,
+  signal?: AbortSignal,
+): Promise<LiveSocket> {
+  if (signal?.aborted) return Promise.reject(platform.connectionFailed("Dictation was cancelled."));
   const socket = (platform.openSocket ?? openLiveSocket)(clientSecret);
   return new Promise<LiveSocket>((resolve, reject) => {
     const fail = (message: string) => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       socket.onopen = socket.onerror = socket.onclose = null;
       try {
         socket.close();
       } catch {}
       reject(platform.connectionFailed(message));
     };
+    const onAbort = () => fail("Dictation was cancelled.");
     const timer = setTimeout(() => fail("OpenAI did not answer in time."), CONNECT_TIMEOUT_MS);
+    signal?.addEventListener("abort", onAbort, { once: true });
     socket.onopen = () => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolve(socket);
     };
     socket.onerror = () => fail("OpenAI could not be reached.");
@@ -89,21 +102,23 @@ export interface LiveDictationPlatform {
   /** Asks the Mac for a key. Rejects with the error the composer should show. */
   readonly mint: (signal: AbortSignal) => Promise<LiveDictationKey>;
   /** Starts capturing at once and hands every piece of audio to `sink` as it comes. */
-  readonly openMicrophone: (sink: LiveAudioSink) => Promise<LiveMicrophone>;
+  readonly openMicrophone: (sink: LiveAudioSink, events?: LiveMicrophoneEvents) => Promise<LiveMicrophone>;
   /** Defaults to `openLiveSocket`. */
   readonly openSocket?: (clientSecret: string) => LiveSocket;
   /** The failure the composer shows when OpenAI cannot be reached or refuses the key. */
   readonly connectionFailed: (message: string) => Error;
+  /** Whether a mint/connect error is transient and worth retrying on a mid-dictation drop. */
+  readonly isRetryableError?: (error: unknown) => boolean;
   readonly now?: () => number;
 }
 
 /**
  * How long a connection opened ahead (`warm`) waits for a dictation before it is closed. Opening one
  * takes 1.4–1.9 s from the Mac (key 0.4–0.8 s, socket 1.0–1.35 s, measured 2026-11-24), which is
- * how late the first words came; an idle connection still transcribed after 70 s. OpenAI counts the
- * audio, not the time a connection stays open.
+ * how late the first words came. Kept under 60 s so NAT/Wi-Fi idle timeouts do not leave a
+ * half-open socket behind. OpenAI counts the audio, not the time a connection stays open.
  */
-export const LIVE_SOCKET_HOLD_MS = 120_000;
+export const LIVE_SOCKET_HOLD_MS = 55_000;
 /**
  * How a heard word moves, as ChatGPT's iOS dictation draws it (measured frame by frame from the
  * user's screen recording, 2026-11-20): it fades in, light blue to blue, over FADE_IN; stays blue
@@ -123,15 +138,41 @@ export function liveDictationTint(age: number): { readonly visible: number; read
   return { visible, blue };
 }
 /** How long stop waits for the final text before keeping the words already shown. */
-export const LIVE_FINISH_TIMEOUT_MS = 4_000;
+export const LIVE_FINISH_TIMEOUT_MS = 6_000;
+/** Peak level (0…1) above which a chunk counts as speech rather than room quiet. */
+export const LIVE_SPEECH_LEVEL = 0.025;
+/** Speech sent without any server transcription event before treating the socket as stalled. */
+export const LIVE_STALL_SPEECH_MS = 4_000;
+/** Wall-clock silence from OpenAI during active speech before reconnecting automatically. */
+export const LIVE_STALL_TIMEOUT_MS = 12_000;
+/** Absolute duration ceiling even while speaking, so a noisy room cannot run forever. */
+export const LIVE_MAX_DURATION_MS = 30 * 60_000;
+/** Automatic reconnect attempts per outage before stopping cleanly. */
+export const LIVE_MAX_RECONNECT_ATTEMPTS = 3;
+const LIVE_RECONNECT_DELAYS_MS = [0, 600, 1_500] as const;
 const CONNECT_TIMEOUT_MS = 12_000;
 /** Audio goes up in pieces of at least this many samples (50 ms), not every 10 ms the phone hands over. */
 const SEND_SAMPLES = LIVE_SAMPLE_RATE / 20;
 /** Audio kept while connecting, at most (a connection that slow fails at CONNECT_TIMEOUT_MS anyway). */
 const MAX_BACKLOG_SAMPLES = LIVE_SAMPLE_RATE * 15;
+/** Unacknowledged audio kept for replay if a socket drops or stalls mid-sentence. */
+const MAX_REPLAY_SAMPLES = LIVE_SAMPLE_RATE * 12;
+/** Small overlap kept when trimming acknowledged audio so a drop right after a delta loses no syllables. */
+const REPLAY_OVERLAP_MS = 500;
+/** Quiet gap that resets partial stall accumulation from isolated clicks or coughs. */
+const STALL_QUIET_RESET_MS = 4_000;
+/** Drop waveform level to zero when no audio chunk has arrived for this long. */
+const LEVEL_STALE_MS = 350;
 /** What a dictation says when the microphone handed over no sound at all. */
 export const LIVE_NO_SOUND = "No sound came from the microphone. Try again.";
 const NO_SOUND = LIVE_NO_SOUND;
+const FATAL_SERVER_ERROR_CODES = new Set([
+  "invalid_api_key",
+  "authentication_error",
+  "model_not_found",
+  "insufficient_quota",
+  "billing_hard_limit_reached",
+]);
 
 /**
  * Brings audio from the rate the platform captures to 24 kHz, piece after piece without seams:
@@ -145,6 +186,7 @@ export function createLiveResampler(outRate = LIVE_SAMPLE_RATE) {
   let sum = 0;
   let count = 0;
   return (samples: ArrayLike<number>, sampleRate: number): Int16Array => {
+    if (sampleRate <= 0 || samples.length === 0) return new Int16Array(0);
     if (sampleRate !== rate) {
       rate = sampleRate;
       previous = 0;
@@ -282,26 +324,57 @@ class LiveConnection {
   private readonly resample = createLiveResampler();
   private microphone: LiveMicrophone | null = null;
   private socket: LiveSocket | null = null;
+  /** Incremented on each socket so item ids from a replacement socket never overwrite earlier ones. */
+  private generation = 0;
+  private syntheticItem = 0;
   /** Audio not sent yet: everything heard while connecting, then less than a piece. */
   private pending: Int16Array[] = [];
   private pendingSamples = 0;
+  /** Audio sent to the current socket that has not yet produced a transcription response. */
+  private sentAudio: Array<{ readonly pcm: Int16Array; readonly at: number }> = [];
+  private sentAudioSamples = 0;
   /** Every sample the microphone handed over, sent or not. None means the microphone gave nothing. */
   private heardSamples = 0;
   private listening = true;
   private lastLevel = 0;
+  private lastHeardAt = 0;
   private closed = false;
+  private finishing = false;
   private committed = false;
   private settledAfterCommit = false;
+  private lastCommittedKey: string | null = null;
   private failure: string | null = null;
   private wake: (() => void) | null = null;
+  private reconnecting = false;
+  private reconnectAttempts = 0;
+  private reconnectAbort: AbortController | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reopeningMic = false;
+  private micReopenAttempted = false;
+  private unansweredSpeechMs = 0;
+  private firstUnansweredSpeechAt: number | null = null;
+  private lastSpeechAt: number | null = null;
+  private terminalNotified = false;
 
   private readonly platform: LiveDictationPlatform;
   /** Told about every change; it publishes only while this is the dictation running now. */
   private readonly onChange: (connection: LiveConnection) => void;
+  private readonly freshConnect: (signal: AbortSignal) => Promise<LiveSocket>;
+  private readonly onSpeechActivity: () => void;
+  private readonly onTerminalLoss: (connection: LiveConnection, hasTranscript: boolean, reason: string) => void;
 
-  constructor(platform: LiveDictationPlatform, onChange: (connection: LiveConnection) => void) {
+  constructor(
+    platform: LiveDictationPlatform,
+    onChange: (connection: LiveConnection) => void,
+    freshConnect: (signal: AbortSignal) => Promise<LiveSocket>,
+    onSpeechActivity: () => void,
+    onTerminalLoss: (connection: LiveConnection, hasTranscript: boolean, reason: string) => void,
+  ) {
     this.platform = platform;
     this.onChange = onChange;
+    this.freshConnect = freshConnect;
+    this.onSpeechActivity = onSpeechActivity;
+    this.onTerminalLoss = onTerminalLoss;
   }
 
   now(): number {
@@ -317,23 +390,35 @@ class LiveConnection {
     try {
       // The microphone first and on its own: it hears from now on, while the key is minted and the
       // socket opens, and what it hears waits in `pending`.
-      this.microphone = await this.platform.openMicrophone((samples, sampleRate) => this.hear(samples, sampleRate));
+      this.microphone = await this.platform.openMicrophone(
+        (samples, sampleRate) => this.hear(samples, sampleRate),
+        { onEnded: (reason) => this.handleMicrophoneEnded(reason) },
+      );
       if (this.closed) {
         this.microphone.stop();
         throw this.platform.connectionFailed("Dictation was cancelled.");
       }
-      const socket = await connect;
+      let socket = await connect;
       if (this.closed) {
         try {
           socket.close();
         } catch {}
         throw this.platform.connectionFailed("Dictation was cancelled.");
       }
-      this.socket = socket;
-      socket.onopen = null;
-      socket.onerror = null;
-      socket.onclose = () => this.notify();
-      socket.onmessage = (event) => this.receive(event.data);
+      // A warm socket can close while the microphone is opening; replace it rather than binding to a dead one.
+      if (socket.readyState !== 1) {
+        try {
+          socket.close();
+        } catch {}
+        socket = await this.freshConnect(signal);
+        if (this.closed) {
+          try {
+            socket.close();
+          } catch {}
+          throw this.platform.connectionFailed("Dictation was cancelled.");
+        }
+      }
+      this.attachSocket(socket);
       // What was said while connecting goes up first, in one piece.
       this.send(true);
     } catch (error) {
@@ -344,9 +429,40 @@ class LiveConnection {
     }
   }
 
+  private attachSocket(socket: LiveSocket): void {
+    this.generation += 1;
+    this.syntheticItem = 0;
+    this.socket = socket;
+    this.unansweredSpeechMs = 0;
+    this.firstUnansweredSpeechAt = null;
+    this.lastSpeechAt = null;
+    socket.onopen = null;
+    socket.onerror = () => {
+      if (this.socket === socket) this.handleSocketLoss("The connection to OpenAI failed.");
+    };
+    socket.onclose = () => {
+      if (this.socket === socket) this.handleSocketLoss("The connection to OpenAI closed.");
+    };
+    socket.onmessage = (event) => {
+      if (this.socket === socket) this.receive(event.data);
+    };
+  }
+
+  private detachSocket(): void {
+    const socket = this.socket;
+    this.socket = null;
+    if (!socket) return;
+    socket.onopen = socket.onerror = socket.onclose = socket.onmessage = null;
+    try {
+      socket.close();
+    } catch {}
+  }
+
   /** 0…1, the microphone's level, from the audio it captured last. */
   level(): number {
-    return this.closed || !this.listening ? 0 : this.lastLevel;
+    if (this.closed || !this.listening) return 0;
+    if (this.lastHeardAt === 0 || this.now() - this.lastHeardAt > LEVEL_STALE_MS) return 0;
+    return this.lastLevel;
   }
 
   /** Stops taking audio; what was taken still goes up. */
@@ -358,13 +474,39 @@ class LiveConnection {
     if (this.closed || !this.listening) return;
     const pcm = this.resample(samples, sampleRate);
     if (pcm.length === 0) return;
-    this.lastLevel = peakLevel(pcm);
+    const ts = this.now();
+    this.lastHeardAt = ts;
+    const chunkLevel = peakLevel(pcm);
+    this.lastLevel = chunkLevel;
     this.heardSamples += pcm.length;
     this.pending.push(pcm);
     this.pendingSamples += pcm.length;
     // Connecting can take long; keep the latest audio, not all of it.
     while (this.pendingSamples > MAX_BACKLOG_SAMPLES && this.pending.length > 1) {
       this.pendingSamples -= this.pending.shift()!.length;
+    }
+    const chunkMs = (pcm.length / LIVE_SAMPLE_RATE) * 1000;
+    if (chunkLevel >= LIVE_SPEECH_LEVEL) {
+      this.onSpeechActivity();
+      this.lastSpeechAt = ts;
+      if (this.socket?.readyState === 1 && !this.reconnecting && !this.committed) {
+        this.firstUnansweredSpeechAt ??= ts;
+        this.unansweredSpeechMs += chunkMs;
+        if (
+          this.unansweredSpeechMs >= LIVE_STALL_SPEECH_MS &&
+          ts - this.firstUnansweredSpeechAt >= LIVE_STALL_TIMEOUT_MS
+        ) {
+          this.handleSocketLoss("OpenAI stopped responding.");
+          return;
+        }
+      }
+    } else if (
+      this.lastSpeechAt !== null &&
+      ts - this.lastSpeechAt >= STALL_QUIET_RESET_MS &&
+      this.unansweredSpeechMs < LIVE_STALL_SPEECH_MS
+    ) {
+      this.unansweredSpeechMs = 0;
+      this.firstUnansweredSpeechAt = null;
     }
     this.send(false);
   }
@@ -382,29 +524,204 @@ class LiveConnection {
     }
     this.pending = [];
     this.pendingSamples = 0;
-    socket.send(JSON.stringify({ type: "input_audio_buffer.append", audio: pcmToBase64(pcm) }));
+    try {
+      socket.send(JSON.stringify({ type: "input_audio_buffer.append", audio: pcmToBase64(pcm) }));
+    } catch {
+      this.pending.unshift(pcm);
+      this.pendingSamples += pcm.length;
+      this.handleSocketLoss("The connection to OpenAI closed.");
+      return;
+    }
+    this.sentAudio.push({ pcm, at: this.now() });
+    this.sentAudioSamples += pcm.length;
+    while (this.sentAudioSamples > MAX_REPLAY_SAMPLES && this.sentAudio.length > 1) {
+      this.sentAudioSamples -= this.sentAudio.shift()!.pcm.length;
+    }
+  }
+
+  private sendCommit(): boolean {
+    const socket = this.socket;
+    if (!socket || socket.readyState !== 1) return false;
+    try {
+      socket.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+      return true;
+    } catch {
+      this.handleSocketLoss("The connection to OpenAI closed.");
+      return false;
+    }
+  }
+
+  private hasTranscript(): boolean {
+    return liveDictationText(this.snapshot()).length > 0;
+  }
+
+  private replayUnacknowledged(): void {
+    if (this.sentAudio.length === 0) return;
+    const replay = this.sentAudio.map((entry) => entry.pcm);
+    this.pending = [...replay, ...this.pending];
+    this.pendingSamples += this.sentAudioSamples;
+    this.sentAudio = [];
+    this.sentAudioSamples = 0;
+    while (this.pendingSamples > MAX_BACKLOG_SAMPLES && this.pending.length > 1) {
+      this.pendingSamples -= this.pending.shift()!.length;
+    }
+  }
+
+  private handleSocketLoss(reason: string, fatal = false): void {
+    if (this.closed) return;
+    this.detachSocket();
+    if (this.committed) {
+      this.failure = this.failure ?? reason;
+      this.notify();
+      return;
+    }
+    if (this.reconnecting) return;
+    this.replayUnacknowledged();
+    this.failure = reason;
+    this.unansweredSpeechMs = 0;
+    this.firstUnansweredSpeechAt = null;
+    this.lastSpeechAt = null;
+
+    if (fatal || !this.listening || this.reconnectAttempts >= LIVE_MAX_RECONNECT_ATTEMPTS) {
+      this.notify();
+      if (!this.finishing && !this.terminalNotified) {
+        this.terminalNotified = true;
+        this.onTerminalLoss(this, this.hasTranscript(), reason);
+      }
+      return;
+    }
+
+    this.reconnecting = true;
+    const delay = LIVE_RECONNECT_DELAYS_MS[Math.min(this.reconnectAttempts, LIVE_RECONNECT_DELAYS_MS.length - 1)]!;
+    this.reconnectAttempts += 1;
+    const abort = new AbortController();
+    this.reconnectAbort = abort;
+    const attempt = async () => {
+      if (delay > 0) {
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            this.reconnectTimer = null;
+            abort.signal.removeEventListener("abort", done);
+            resolve();
+          };
+          this.reconnectTimer = setTimeout(done, delay);
+          abort.signal.addEventListener("abort", done, { once: true });
+        });
+      }
+      if (this.closed || abort.signal.aborted) return;
+      const socket = await this.freshConnect(abort.signal);
+      if (this.closed || abort.signal.aborted) {
+        try {
+          socket.close();
+        } catch {}
+        return;
+      }
+      this.reconnecting = false;
+      this.reconnectAbort = null;
+      this.attachSocket(socket);
+      if (this.finishing && !this.committed) {
+        this.send(true);
+        if (this.socket?.readyState === 1) {
+          this.committed = true;
+          this.sendCommit();
+        }
+      } else {
+        this.send(true);
+      }
+      this.notify();
+    };
+    void attempt().catch((error: unknown) => {
+      if (this.reconnectAbort === abort) {
+        this.reconnecting = false;
+        this.reconnectAbort = null;
+      }
+      if (this.closed || abort.signal.aborted) return;
+      const message = error instanceof Error && error.message.trim() ? error.message : reason;
+      const retryable = this.platform.isRetryableError ? this.platform.isRetryableError(error) : true;
+      this.handleSocketLoss(message, !retryable);
+    });
+  }
+
+  private handleMicrophoneEnded(reason?: string): void {
+    if (this.closed || !this.listening || this.finishing || this.reopeningMic) return;
+    const message = reason ?? "The microphone was disconnected.";
+    if (this.micReopenAttempted) {
+      this.failure = message;
+      if (!this.terminalNotified) {
+        this.terminalNotified = true;
+        this.onTerminalLoss(this, this.hasTranscript(), message);
+      }
+      return;
+    }
+    this.micReopenAttempted = true;
+    this.reopeningMic = true;
+    try {
+      this.microphone?.stop();
+    } catch {}
+    this.microphone = null;
+    void this.platform
+      .openMicrophone(
+        (samples, sampleRate) => this.hear(samples, sampleRate),
+        { onEnded: (nextReason) => this.handleMicrophoneEnded(nextReason) },
+      )
+      .then(
+        (mic) => {
+          this.reopeningMic = false;
+          if (this.closed || !this.listening) {
+            try {
+              mic.stop();
+            } catch {}
+            return;
+          }
+          this.microphone = mic;
+        },
+        () => {
+          this.reopeningMic = false;
+          if (this.closed || this.finishing) return;
+          this.failure = message;
+          if (!this.terminalNotified) {
+            this.terminalNotified = true;
+            this.onTerminalLoss(this, this.hasTranscript(), message);
+          }
+        },
+      );
   }
 
   /** Stops listening and waits for the final text of everything heard. */
   async finish(signal: AbortSignal): Promise<string> {
+    this.finishing = true;
     this.mute();
     this.microphone?.stop();
     this.microphone = null;
     if (!this.committed && this.socket?.readyState === 1) {
       this.send(true);
-      this.committed = true;
-      this.socket.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+      if (this.socket?.readyState === 1) {
+        this.committed = true;
+        this.sendCommit();
+      }
     }
     const deadline = this.now() + LIVE_FINISH_TIMEOUT_MS;
-    while (!this.closed && !signal.aborted && !this.settled() && this.now() < deadline) {
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, Math.max(0, deadline - this.now()));
-        this.wake = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-      });
-      this.wake = null;
+    const onAbort = () => this.wake?.();
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      while (
+        !this.closed &&
+        !signal.aborted &&
+        !this.settled() &&
+        (this.reconnecting || this.socket?.readyState === 1) &&
+        this.now() < deadline
+      ) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, Math.max(0, deadline - this.now()));
+          this.wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        this.wake = null;
+      }
+    } finally {
+      signal.removeEventListener("abort", onAbort);
     }
     const text = liveDictationText(this.snapshot());
     // A microphone that handed over nothing leaves OpenAI an empty buffer; its error would blame OpenAI.
@@ -416,11 +733,16 @@ class LiveConnection {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.reconnecting = false;
+    if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.reconnectAbort?.abort();
+    this.reconnectAbort = null;
     this.pending = [];
     this.pendingSamples = 0;
-    try {
-      this.socket?.close();
-    } catch {}
+    this.sentAudio = [];
+    this.sentAudioSamples = 0;
+    this.detachSocket();
     try {
       this.microphone?.stop();
     } catch {}
@@ -438,16 +760,41 @@ class LiveConnection {
   private settled(): boolean {
     // Everything heard has its final text, and the commit has answered (an empty buffer answers
     // with an error, which also ends the wait).
-    return this.settledAfterCommit && [...this.items.values()].every((item) => item.final !== null);
+    if (!this.settledAfterCommit) return false;
+    if (this.lastCommittedKey) {
+      const committedItem = this.items.get(this.lastCommittedKey);
+      if (committedItem && committedItem.final === null) return false;
+    }
+    const prefix = `${this.generation}:`;
+    for (const [key, item] of this.items.entries()) {
+      if (key.startsWith(prefix) && item.final === null) return false;
+    }
+    return true;
   }
 
-  private item(id: string): Item {
-    let item = this.items.get(id);
+  private itemKey(rawId: unknown): string {
+    const id = typeof rawId === "string" && rawId.length > 0 ? rawId : `anon:${this.syntheticItem}`;
+    return `${this.generation}:${id}`;
+  }
+
+  private item(key: string): Item {
+    let item = this.items.get(key);
     if (!item) {
       item = { pieces: [], final: null };
-      this.items.set(id, item);
+      this.items.set(key, item);
     }
     return item;
+  }
+
+  private noteServerProgress(): void {
+    this.reconnectAttempts = 0;
+    this.unansweredSpeechMs = 0;
+    this.firstUnansweredSpeechAt = null;
+    this.lastSpeechAt = null;
+    const cutoff = this.now() - REPLAY_OVERLAP_MS;
+    while (this.sentAudio.length > 0 && this.sentAudio[0]!.at < cutoff) {
+      this.sentAudioSamples -= this.sentAudio.shift()!.pcm.length;
+    }
   }
 
   private receive(data: unknown): void {
@@ -464,31 +811,64 @@ class LiveConnection {
     } catch {
       return;
     }
-    const id = typeof event.item_id === "string" ? event.item_id : "item";
+    const key = this.itemKey(event.item_id);
+    const hasExplicitId = typeof event.item_id === "string" && event.item_id.length > 0;
     switch (event.type) {
+      case "input_audio_buffer.committed":
+        this.noteServerProgress();
+        this.item(key);
+        if (this.committed) this.lastCommittedKey = key;
+        break;
       case "conversation.item.input_audio_transcription.delta":
+        this.noteServerProgress();
         if (typeof event.delta === "string" && event.delta.length > 0) {
-          this.item(id).pieces.push({ text: event.delta, at: this.now() });
+          this.item(key).pieces.push({ text: event.delta, at: this.now() });
         }
         break;
-      case "conversation.item.input_audio_transcription.completed":
-        this.item(id).final = typeof event.transcript === "string" ? event.transcript : "";
-        if (this.committed) this.settledAfterCommit = true;
+      case "conversation.item.input_audio_transcription.completed": {
+        this.noteServerProgress();
+        const target = this.item(key);
+        const transcript = typeof event.transcript === "string" ? event.transcript : "";
+        // Never wipe words already shown on screen if OpenAI sends an empty final transcript.
+        target.final =
+          transcript.trim().length > 0 ? transcript : target.pieces.map((piece) => piece.text).join("");
+        if (!hasExplicitId) this.syntheticItem += 1;
+        if (this.committed && (!this.lastCommittedKey || this.lastCommittedKey === key)) {
+          this.settledAfterCommit = true;
+        }
         break;
-      case "conversation.item.input_audio_transcription.failed":
-        this.item(id).final = this.item(id).pieces.map((piece) => piece.text).join("");
-        if (this.committed) this.settledAfterCommit = true;
+      }
+      case "conversation.item.input_audio_transcription.failed": {
+        this.noteServerProgress();
+        const target = this.item(key);
+        target.final = target.pieces.map((piece) => piece.text).join("");
+        if (!hasExplicitId) this.syntheticItem += 1;
+        if (this.committed && (!this.lastCommittedKey || this.lastCommittedKey === key)) {
+          this.settledAfterCommit = true;
+        }
         break;
-      case "error":
-        this.failure =
-          event.error?.code === "input_audio_buffer_commit_empty"
+      }
+      case "error": {
+        const code = typeof event.error?.code === "string" ? event.error.code : "";
+        const message =
+          code === "input_audio_buffer_commit_empty"
             ? NO_SOUND
             : typeof event.error?.message === "string"
               ? `OpenAI stopped the dictation: ${event.error.message}`
-              : this.failure;
+              : (this.failure ?? "OpenAI stopped the dictation.");
+        this.failure = message;
         // A commit with nothing in the buffer answers with an error: nothing more is coming.
-        if (this.committed) this.settledAfterCommit = true;
+        if (this.committed) {
+          this.settledAfterCommit = true;
+          break;
+        }
+        // Mid-recording error: recover with a fresh connection unless the error is permanent.
+        if (code !== "input_audio_buffer_commit_empty") {
+          this.handleSocketLoss(message, FATAL_SERVER_ERROR_CODES.has(code));
+          return;
+        }
         break;
+      }
       default:
         return;
     }
@@ -521,21 +901,27 @@ export function createLiveDictation(
 ) {
   let connection: LiveConnection | null = null;
   let serial = 0;
-  let limitTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleLimitMs = 0;
   let recordingStartedAt: number | null = null;
   let spokenLanguage = "ko";
   const now = () => platform.now?.() ?? Date.now();
   // A connection opened ahead, open or still opening, and the timer that closes it unused.
   let warmSocket: {
     readonly socket: Promise<LiveSocket>;
+    readonly abort: AbortController;
     readonly at: number;
     readonly timer: ReturnType<typeof setTimeout>;
+    claimed: boolean;
   } | null = null;
   const dropWarm = () => {
     const warm = warmSocket;
     warmSocket = null;
     if (!warm) return;
     clearTimeout(warm.timer);
+    if (warm.claimed) return;
+    warm.abort.abort();
     warm.socket.then(
       (socket) => {
         try {
@@ -545,22 +931,39 @@ export function createLiveDictation(
       () => {},
     );
   };
+  const fresh = (signal: AbortSignal): Promise<LiveSocket> =>
+    platform.mint(signal).then((key) => connectLiveSocket(platform, key.clientSecret, signal));
   // The connection opened ahead, if it is young enough and still open; otherwise a new key's.
   const connect = (signal: AbortSignal): Promise<LiveSocket> => {
     const warm = warmSocket;
-    const fresh = () => platform.mint(signal).then((key) => connectLiveSocket(platform, key.clientSecret));
     if (!warm || now() - warm.at >= LIVE_SOCKET_HOLD_MS) {
       dropWarm();
-      return fresh();
+      return fresh(signal);
     }
+    warm.claimed = true;
     warmSocket = null;
     clearTimeout(warm.timer);
-    return warm.socket.then((socket) => (socket.readyState === 1 ? socket : fresh()), fresh);
+    return warm.socket.then(
+      (socket) => (socket.readyState === 1 ? socket : fresh(signal)),
+      () => fresh(signal),
+    );
   };
 
   const clearTimers = () => {
-    if (limitTimer !== null) clearTimeout(limitTimer);
-    limitTimer = null;
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    if (maxTimer !== null) clearTimeout(maxTimer);
+    idleTimer = null;
+    maxTimer = null;
+    idleLimitMs = 0;
+  };
+  const armIdleTimer = () => {
+    if (idleLimitMs <= 0 || recordingStartedAt === null) return;
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    const uri = recorder.uri;
+    idleTimer = setTimeout(
+      () => onRecorderStatus({ isFinished: true, hasError: false, error: null, url: uri }),
+      idleLimitMs,
+    );
   };
   const level = () => (recordingStartedAt === null ? 0 : (connection?.level() ?? 0));
   const end = () => {
@@ -581,10 +984,13 @@ export function createLiveDictation(
       if (!live) throw platform.connectionFailed("Dictation is not connected.");
       recordingStartedAt = live.now();
       const uri = recorder.uri;
-      // A forgotten dictation still ends with its text instead of running forever.
-      limitTimer = setTimeout(
+      // Active speech is never cut off at T3's 5-minute file limit: `forDuration` acts as a
+      // forgotten-mic silence timeout (reset whenever speech is heard), with a 30-minute ceiling.
+      idleLimitMs = forDuration * 1000;
+      armIdleTimer();
+      maxTimer = setTimeout(
         () => onRecorderStatus({ isFinished: true, hasError: false, error: null, url: uri }),
-        forDuration * 1000,
+        Math.max(idleLimitMs, LIVE_MAX_DURATION_MS),
       );
     },
     async stop(): Promise<void> {
@@ -608,6 +1014,7 @@ export function createLiveDictation(
       return level();
     },
     release(): void {
+      dropWarm();
       end();
     },
   };
@@ -615,9 +1022,27 @@ export function createLiveDictation(
   const transcriber = {
     async prepare({ signal }: { readonly signal: AbortSignal }) {
       end();
-      const live = new LiveConnection(platform, (changed) => {
-        if (connection === changed) publish(changed.snapshot());
-      });
+      const live = new LiveConnection(
+        platform,
+        (changed) => {
+          if (connection === changed) publish(changed.snapshot());
+        },
+        fresh,
+        () => {
+          if (connection === live) armIdleTimer();
+        },
+        (failed, hasTranscript, reason) => {
+          if (connection !== failed || recordingStartedAt === null) return;
+          clearTimers();
+          const uri = recorder.uri;
+          if (hasTranscript) {
+            // Preserve everything already heard instead of discarding it on a fatal drop.
+            onRecorderStatus({ isFinished: true, hasError: false, error: null, url: uri });
+          } else {
+            onRecorderStatus({ isFinished: false, hasError: true, error: reason, url: uri });
+          }
+        },
+      );
       connection = live;
       // Named now, not when recording starts: the controller releases whatever uri the recorder
       // holds when it gives up, so a failure between here and recording still closes this.
@@ -655,12 +1080,20 @@ export function createLiveDictation(
      * used within LIVE_SOCKET_HOLD_MS is closed; one that closes on its own is forgotten.
      */
     warm(): void {
+      if (connection !== null) return;
       if (warmSocket && now() - warmSocket.at < LIVE_SOCKET_HOLD_MS) return;
       dropWarm();
+      const abort = new AbortController();
       const socket = platform
-        .mint(new AbortController().signal)
-        .then((key) => connectLiveSocket(platform, key.clientSecret));
-      const entry = { socket, at: now(), timer: setTimeout(() => entry === warmSocket && dropWarm(), LIVE_SOCKET_HOLD_MS) };
+        .mint(abort.signal)
+        .then((key) => connectLiveSocket(platform, key.clientSecret, abort.signal));
+      const entry = {
+        socket,
+        abort,
+        at: now(),
+        timer: setTimeout(() => entry === warmSocket && dropWarm(), LIVE_SOCKET_HOLD_MS),
+        claimed: false,
+      };
       warmSocket = entry;
       const forget = () => {
         if (warmSocket !== entry) return;
@@ -668,8 +1101,31 @@ export function createLiveDictation(
         warmSocket = null;
       };
       socket.then((opened) => {
-        if (warmSocket === entry) opened.onclose = forget;
+        if (entry.claimed) return;
+        if (warmSocket !== entry) {
+          try {
+            opened.close();
+          } catch {}
+          return;
+        }
+        if (opened.readyState !== 1) {
+          forget();
+          return;
+        }
+        opened.onclose = forget;
+        opened.onerror = forget;
+        opened.onmessage = (event) => {
+          if (typeof event.data !== "string") return;
+          try {
+            const parsed = JSON.parse(event.data) as { readonly type?: unknown };
+            if (parsed.type === "error") dropWarm();
+          } catch {}
+        };
       }, forget);
+    },
+    /** Drops any pre-opened connection (e.g. after sleep, backgrounding, or a network change). */
+    invalidateWarm(): void {
+      dropWarm();
     },
     /** For the controller's `deleteRecording`: the dictation is over, close everything. */
     deleteRecording(uri: string): void {

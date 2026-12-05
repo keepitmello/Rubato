@@ -66,7 +66,12 @@ export const voiceEdits = {
   'apps/web/src/components/chat/ChatComposer.tsx': [
     ['import { Button } from "../ui/button";',
       'import { RubatoVoiceControl } from "./RubatoVoiceControl";\nimport { RubatoLiveDictationText } from "./RubatoLiveDictationText";\nimport { useRubatoVoiceInput } from "./useRubatoVoiceInput";\nimport { isElectron } from "../../env";\n'],
-    ['  const insertComposerTextAtEnd: ChatComposerHandle["insertTextAtEnd"] = (text, options) => {', composerVoiceWiring],
+    ['  const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;\n',
+      `${composerVoiceWiring}  const activeVoiceInput = isElectron ? voiceInput : speechInput;\n  const { blocksSubmission: voiceInputActive, submitAfterDictation } = activeVoiceInput;\n`, 'replace'],
+    ['    (speechInput.preparing ? gt`Preparing voice input` : null);',
+      '    (activeVoiceInput.preparing ? gt`Preparing voice input` : null);', 'replace'],
+    ['    enabled: voiceInputActive && !speechInput.preparing,',
+      '    enabled: voiceInputActive && !activeVoiceInput.preparing,', 'replace'],
     ['                {composerAttachButton && !dictationTakesFooter ? (', composerVoiceControl, 'replace'],
     // The Mac app keeps one microphone, Rubato's: T3's own dictation button, its recording
     // capsule and its shortcut stay off there. A browser without the Mac app keeps T3's.

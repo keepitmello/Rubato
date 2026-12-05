@@ -46,6 +46,8 @@ function isPlausibleCleanup(raw, cleaned) {
   const rawLen = raw.trim().length;
   const cleanLen = cleaned.length;
   if (cleanLen > rawLen * 2.2 + 24) return false;
+  // 긴 발화에서는 끝부분 잘림이나 요약으로 큰 토막이 사라지는 일을 막는다.
+  if (rawLen >= 40 && cleanLen < rawLen * 0.65) return false;
   if (rawLen >= 12 && cleanLen < rawLen * 0.45) return false;
   return true;
 }
@@ -60,14 +62,19 @@ export async function cleanupTranscript({
   corrections = [],
   languages = ['ko', 'en'],
   baseUrl = 'https://api.openai.com/v1',
-  timeoutMs = DEFAULT_CLEANUP_TIMEOUT_MS,
+  timeoutMs = null,
 } = {}) {
   const raw = typeof transcript === 'string' ? transcript : '';
   if (!apiKey || raw.trim().length <= 1) return { text: raw, changed: false };
 
   const systemPrompt = buildCleanupSystemPrompt({ languages, terms, corrections });
   const userPrompt = buildCleanupUserPrompt({ transcript: raw, draft });
-  const maxTokens = Math.min(2048, Math.max(128, Math.ceil(raw.length * 2.5)));
+  // 긴 발화(수 분)에서 max_completion_tokens 에 걸려 끝이 잘리지 않게 넉넉히 잡는다.
+  const maxTokens = Math.min(8192, Math.max(256, Math.ceil(raw.length * 2.5)));
+  const effectiveTimeoutMs =
+    typeof timeoutMs === 'number' && timeoutMs > 0
+      ? timeoutMs
+      : Math.min(8_000, DEFAULT_CLEANUP_TIMEOUT_MS + Math.floor(raw.length / 400) * 1_000);
   const body = {
     model,
     messages: [
@@ -84,14 +91,17 @@ export async function cleanupTranscript({
       method: 'POST',
       headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(effectiveTimeoutMs),
     });
   } catch {
     return { text: raw, changed: false };
   }
   if (!response?.ok) return { text: raw, changed: false };
   const payload = await response.json().catch(() => null);
-  const content = payload?.choices?.[0]?.message?.content;
+  const choice = payload?.choices?.[0];
+  // 토큰 상한('length')이나 필터로 중간에 잘린 응답은 절대 원문을 덮어쓰지 않는다.
+  if (choice?.finish_reason && choice.finish_reason !== 'stop') return { text: raw, changed: false };
+  const content = choice?.message?.content;
   if (typeof content !== 'string') return { text: raw, changed: false };
   const cleaned = content.trim();
   if (!isPlausibleCleanup(raw, cleaned)) return { text: raw, changed: false };

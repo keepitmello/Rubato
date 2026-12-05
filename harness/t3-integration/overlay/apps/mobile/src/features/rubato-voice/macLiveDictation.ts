@@ -30,6 +30,7 @@ let connectionsReader: (() => ReadonlyArray<SavedRemoteConnection>) | null = nul
 const dictatedListeners = new Set<(text: string) => void>();
 /** The app's one dictation, once the voice provider made it. */
 let warmCurrent: (() => void) | null = null;
+let invalidateWarmCurrent: (() => void) | null = null;
 
 /**
  * Opens the Mac's dictation connection ahead: a composer opened or took focus, or the app came
@@ -37,6 +38,11 @@ let warmCurrent: (() => void) | null = null;
  */
 export function warmMacDictation(): void {
   if (connectionsReader && pickMac(connectionsReader())) warmCurrent?.();
+}
+
+/** Drops any pre-opened connection so resuming from background never reuses a half-open socket. */
+export function invalidateMacDictationWarm(): void {
+  invalidateWarmCurrent?.();
 }
 
 /** Hears the final text of each dictation, before it goes into the draft. */
@@ -96,6 +102,12 @@ function pickMac(connections: ReadonlyArray<SavedRemoteConnection>): MacConnecti
 function failed(message: string): VoiceTranscriptionError {
   return new VoiceTranscriptionError({ code: "preparation-failed", message });
 }
+const NON_RETRYABLE_FAILURES = new WeakSet<object>();
+function nonRetryableFailed(message: string): VoiceTranscriptionError {
+  const error = failed(message);
+  NON_RETRYABLE_FAILURES.add(error);
+  return error;
+}
 
 /** LiveKit's native module (@livekit/react-native, set up at launch by its Expo plugin). */
 type LiveKitAudioSinks = {
@@ -129,16 +141,22 @@ async function openPhoneMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone>
   }
   const listeners: Array<{ readonly tag: string; readonly pcId: number; readonly trackId: string }> = [];
   let source: string | null = null;
+  let sourceLastAt = 0;
   const listen = (pcId: number, trackId: string) => {
     listeners.push({ tag: sinks.createAudioSinkListener(pcId, trackId), pcId, trackId });
   };
   liveKitEvents ??= new NativeEventEmitter(NativeModules.LivekitReactNativeModule);
   const subscription = liveKitEvents.addListener("LK_AUDIO_DATA", (event: { readonly id?: string; readonly data?: string }) => {
     if (typeof event.data !== "string" || !listeners.some((each) => each.tag === event.id)) return;
-    source ??= event.id ?? null;
+    const now = Date.now();
+    if (source === null || (event.id !== source && now - sourceLastAt > 500)) {
+      source = event.id ?? null;
+    }
     if (event.id !== source) return;
+    sourceLastAt = now;
     const bytes = Uint8Array.from(atob(event.data), (character) => character.charCodeAt(0));
     const samples = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+    if (samples.length === 0) return;
     // Each piece is 10 ms, so its length gives the rate.
     sink(samples, samples.length * 100);
   });
@@ -168,11 +186,26 @@ async function openPhoneMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone>
     stop();
     throw failed(error instanceof Error ? error.message : "The microphone could not start.");
   }
+  // Queue ICE candidates until each peer finishes setRemoteDescription so host candidates are never dropped.
+  let receivingRemoteReady = false;
+  let sendingRemoteReady = false;
+  const pendingForReceiving: Array<unknown> = [];
+  const pendingForSending: Array<unknown> = [];
   sending.addEventListener("icecandidate", (event) => {
-    if (event.candidate) receiving.addIceCandidate(event.candidate).catch(() => {});
+    if (!event.candidate || stopped) return;
+    if (receivingRemoteReady) {
+      receiving.addIceCandidate(event.candidate).catch(() => {});
+    } else {
+      pendingForReceiving.push(event.candidate);
+    }
   });
   receiving.addEventListener("icecandidate", (event) => {
-    if (event.candidate) sending.addIceCandidate(event.candidate).catch(() => {});
+    if (!event.candidate || stopped) return;
+    if (sendingRemoteReady) {
+      sending.addIceCandidate(event.candidate).catch(() => {});
+    } else {
+      pendingForSending.push(event.candidate);
+    }
   });
   receiving.addEventListener("track", (event) => {
     const received = event.track;
@@ -186,9 +219,17 @@ async function openPhoneMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone>
     const offer = await sending.createOffer({});
     await sending.setLocalDescription(offer);
     await receiving.setRemoteDescription(offer);
+    receivingRemoteReady = true;
+    for (const candidate of pendingForReceiving.splice(0)) {
+      if (!stopped) receiving.addIceCandidate(candidate as never).catch(() => {});
+    }
     const answer = await receiving.createAnswer();
     await receiving.setLocalDescription(answer);
     await sending.setRemoteDescription(answer);
+    sendingRemoteReady = true;
+    for (const candidate of pendingForSending.splice(0)) {
+      if (!stopped) sending.addIceCandidate(candidate as never).catch(() => {});
+    }
   })().catch(() => {});
   return { stop };
 }
@@ -206,7 +247,7 @@ export function createMacLiveDictation(
     {
       mint: async (signal) => {
         const mac = pickMac(readConnections());
-        if (!mac) throw failed("Pair this phone with your Mac first: Threads › Add environment.");
+        if (!mac) throw nonRetryableFailed("Pair this phone with your Mac first: Threads › Add environment.");
         const response = await macFetch(fetch, mac.access, `${mac.baseUrl}${LIVE_ROUTE}`, { signal }).catch(
           () => null,
         );
@@ -215,7 +256,19 @@ export function createMacLiveDictation(
             ? ((await response.json().catch(() => null)) as { readonly error?: { readonly code?: unknown } } | null)
             : null;
           const code = typeof payload?.error?.code === "string" ? payload.error.code : "";
-          throw failed(macVoiceFailureMessage(response?.status ?? null, code));
+          const message = macVoiceFailureMessage(response?.status ?? null, code);
+          const permanent =
+            response !== null &&
+            (response.status === 401 ||
+              response.status === 403 ||
+              response.status === 503 ||
+              code === "missing-api-key" ||
+              code === "api-key-rejected" ||
+              code === "model-not-found" ||
+              code === "voice-not-configured" ||
+              code === "missing-model" ||
+              code === "voice-unavailable");
+          throw permanent ? nonRetryableFailed(message) : failed(message);
         }
         const payload = (await response.json().catch(() => null)) as {
           readonly clientSecret?: unknown;
@@ -227,6 +280,7 @@ export function createMacLiveDictation(
       },
       openMicrophone: openPhoneMicrophone,
       connectionFailed: (message) => failed(message),
+      isRetryableError: (error) => !(typeof error === "object" && error !== null && NON_RETRYABLE_FAILURES.has(error)),
     },
     onRecorderStatus,
   );
@@ -247,5 +301,12 @@ export function createMacLiveDictation(
     },
   };
   warmCurrent = live.warm;
-  return { recorder: live.recorder, transcriber, deleteRecording: live.deleteRecording, warm: live.warm };
+  invalidateWarmCurrent = live.invalidateWarm;
+  return {
+    recorder: live.recorder,
+    transcriber,
+    deleteRecording: live.deleteRecording,
+    warm: live.warm,
+    invalidateWarm: live.invalidateWarm,
+  };
 }

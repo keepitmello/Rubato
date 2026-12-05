@@ -126,6 +126,33 @@ test('cleanupTranscript falls back safely on errors, hallucinations, or tiny inp
     }),
   });
   assert.deepEqual(truncated, { text: '이 문장은 꽤 길어서 모델이 요약하면 안 되는 음성 받아쓰기 원문이야', changed: false });
+
+  const longTranscript = '길게 얘기하는 음성 전사 테스트 문장입니다. '.repeat(60).trim();
+  let seenMaxTokens = 0;
+  const hitLengthLimit = await cleanupTranscript({
+    apiKey: 'sk-test',
+    transcript: longTranscript,
+    fetchImpl: async (_url, options) => {
+      seenMaxTokens = JSON.parse(options.body).max_completion_tokens;
+      return Response.json({
+        choices: [{ finish_reason: 'length', message: { content: longTranscript.slice(0, Math.floor(longTranscript.length * 0.8)) } }],
+      });
+    },
+  });
+  assert.ok(seenMaxTokens > 2048, `expected >2048 max_completion_tokens for long transcript, got ${seenMaxTokens}`);
+  assert.deepEqual(hitLengthLimit, { text: longTranscript, changed: false });
+
+  const droppedTail = await cleanupTranscript({
+    apiKey: 'sk-test',
+    transcript: '이 문장은 충분히 길어서 뒷부분을 날려버리면 절반 넘게 남더라도 원문을 지켜야 한다',
+    fetchImpl: async () => Response.json({
+      choices: [{ finish_reason: 'stop', message: { content: '이 문장은 충분히 길어서 뒷부분을' } }],
+    }),
+  });
+  assert.deepEqual(droppedTail, {
+    text: '이 문장은 충분히 길어서 뒷부분을 날려버리면 절반 넘게 남더라도 원문을 지켜야 한다',
+    changed: false,
+  });
 });
 
 test('POST /rubato/voice/cleanup answers desktop and mobile callers and rejects unauthenticated requests', async (t) => {
