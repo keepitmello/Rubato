@@ -67,6 +67,7 @@ import { companionEdits, companionOverlays } from './companion-edits.mjs';
 import { promptsEdits, promptsOverlays } from './prompts-edits.mjs';
 import { engineRouteModelEdits, engineRouteModelOverlays } from './engine-route-model-edits.mjs';
 import { scrollToEndEdits } from './scroll-to-end-edits.mjs';
+import { draftThreadIdEdits, draftThreadIdOverlays } from './draft-thread-id-edits.mjs';
 import { timelineRailEdits, timelineRailOverlays } from './timeline-rail-edits.mjs';
 import { mobileEdits, mobileOverlays } from './mobile/index.mjs';
 import { threadFoldersEdits, threadFoldersOverlays } from './thread-folders-edits.mjs';
@@ -551,6 +552,28 @@ const edits = {
     [
       '    const legacyState = path.join(legacyPath, "Local State");\n    const sourceState = (yield* inspect(legacyState))\n      ? legacyState\n      : path.join(input.appDataDirectory, "t3code", "Local State");',
       '    const legacyState = path.join(legacyPath, "Local State");\n    const previousRubatoState = path.join(input.appDataDirectory, "t3code-v2", "Local State");\n    const sourceState = (yield* inspect(legacyState))\n      ? legacyState\n      : (yield* inspect(previousRubatoState))\n        ? previousRubatoState\n        : path.join(input.appDataDirectory, "t3code", "Local State");',
+      'replace',
+    ],
+  ],
+  // 위 userData 이전 뒤 첫 실행은 예전 프로필의 localStorage(입력창 초안, 화면 상태)를 한 번
+  // 가져온다. upstream 은 T3 프로필("T3 Code (Alpha)", "t3code")을 찾아서, 2026-12-04 프로필을 옮긴 뒤 첫 실행에서
+  // 10월에 멈춘 t3code 를 가져왔고, 그 뒤 시작·보관된 스레드를 가리키는 초안이 되살아나 새
+  // 스레드가 "Failed to launch thread" 로 막혔다 (draft-thread-id-edits.mjs).
+  // Rubato 는 T3 프로필과 무관하게 뜬다: 이전 직전까지 Rubato 가 쓰던 t3code-v2 만 보고,
+  // 거기에 Rubato 가 쓴 키(rubato…)가 없으면(T3 Code 만 쓴 프로필) 가져오지 않는다.
+  'apps/desktop/src/app/DesktopLegacyLocalStorage.ts': [
+    [
+      'const V1_PROFILE_NAMES = ["T3 Code (Alpha)", "t3code"];',
+      'const V1_PROFILE_NAMES = ["t3code-v2"];',
+      'replace',
+    ],
+    [
+      '    if (Option.isNone(read)) return;\n',
+      '    if (Option.isNone(read)) return;\n'
+        + '    // Rubato: only storage Rubato itself wrote comes along, never a T3 Code profile.\n'
+        + '    if (![...read.value.keys()].some((key) => key.startsWith("rubato"))) {\n'
+        + '      return yield* writeMarker;\n'
+        + '    }\n',
       'replace',
     ],
   ],
@@ -1128,6 +1151,11 @@ for (const [relative, changes] of Object.entries(engineRouteModelEdits)) {
 }
 // "Scroll to end" shows under a held new turn too (scroll-to-end-edits.mjs).
 for (const [relative, changes] of Object.entries(scrollToEndEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// A draft whose thread id another thread holds takes a fresh id (draft-thread-id-edits.mjs).
+overlays.push(...draftThreadIdOverlays);
+for (const [relative, changes] of Object.entries(draftThreadIdEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // Work cards for conversations launched with session_create / session_fork; its MessagesTimeline
