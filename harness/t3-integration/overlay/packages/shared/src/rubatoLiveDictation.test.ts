@@ -9,6 +9,8 @@ import {
   LIVE_HOLD_MS,
   LIVE_MAX_RECONNECT_ATTEMPTS,
   LIVE_NO_SOUND,
+  LIVE_PAUSE_COMMIT_MIN_AUDIO_MS,
+  LIVE_PAUSE_COMMIT_SILENCE_MS,
   LIVE_SOCKET_HOLD_MS,
   LIVE_STALL_SPEECH_MS,
   LIVE_STALL_TIMEOUT_MS,
@@ -343,7 +345,7 @@ describe("live dictation", () => {
     expect(second.audio().length).toBeGreaterThanOrEqual(1_200);
     // Same item_id on the new socket must not overwrite the previous socket's item.
     second.event(delta("item_1", "뒷 문장"));
-    expect(h.pieces().map((p) => p.text)).toEqual(["앞 문장", "뒷 문장"]);
+    expect(h.pieces().map((p) => p.text)).toEqual(["앞 문장", " 뒷 문장"]);
 
     await h.live.recorder.stop();
     const result = prepared.transcribe(h.live.recorder.uri!, { signal: new AbortController().signal });
@@ -509,6 +511,39 @@ describe("live dictation", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(h.microphone.openCount).toBe(2);
     expect(h.statuses).toEqual([]);
+  });
+
+  it("commits an accumulated turn during a natural pause so long speech never builds a huge uncommitted item", async () => {
+    const h = harness();
+    const prepared = await startRecording(h);
+    const chunkMs = 500;
+    const samplesPerChunk = (24_000 * chunkMs) / 1000;
+    // Speak for LIVE_PAUSE_COMMIT_MIN_AUDIO_MS while receiving deltas so stall detector stays quiet.
+    for (let elapsed = 0; elapsed < LIVE_PAUSE_COMMIT_MIN_AUDIO_MS; elapsed += chunkMs) {
+      h.hear(Array.from({ length: samplesPerChunk }, () => 5_000));
+      h.socket.event(delta("turn_1", elapsed === 0 ? "첫 번째" : ""));
+      h.advance(chunkMs);
+    }
+    // Still speaking: no commit yet.
+    expect(h.socket.sent.filter((event) => event.type === "input_audio_buffer.commit")).toHaveLength(0);
+    // Pause quietly for LIVE_PAUSE_COMMIT_SILENCE_MS: auto-commits turn_1 on the same socket.
+    for (let quiet = 0; quiet <= LIVE_PAUSE_COMMIT_SILENCE_MS; quiet += chunkMs) {
+      h.hear(Array.from({ length: samplesPerChunk }, () => 0));
+      h.advance(chunkMs);
+    }
+    expect(h.socket.sent.filter((event) => event.type === "input_audio_buffer.commit")).toHaveLength(1);
+    h.socket.event({ type: "input_audio_buffer.committed", item_id: "turn_1" });
+    h.socket.event(completed("turn_1", "첫 번째 문장"));
+    // Continuing to speak starts turn_2 seamlessly, with spacing preserved even without leading space.
+    h.hear(Array.from({ length: 1_200 }, () => 5_000));
+    h.socket.event(delta("turn_2", "두 번째"));
+    expect(h.pieces().map((p) => p.text).join("")).toBe("첫 번째 문장 두 번째");
+    await h.live.recorder.stop();
+    const result = prepared.transcribe(h.live.recorder.uri!, { signal: new AbortController().signal });
+    await vi.advanceTimersByTimeAsync(0);
+    h.socket.event({ type: "input_audio_buffer.committed", item_id: "turn_2" });
+    h.socket.event(completed("turn_2", "두 번째 문장"));
+    await expect(result).resolves.toBe("첫 번째 문장 두 번째 문장");
   });
 });
 
