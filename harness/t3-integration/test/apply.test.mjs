@@ -231,6 +231,25 @@ test('Rubato desktop identity separates userData, AUMID, and Linux desktop entry
   assert.match(userDataReplacement, /"rubato-desktop-dev"/);
   assert.equal(userDataReplacement.includes('current: "t3code-v2"'), false);
 
+  // The first start on rubato-desktop imports only the browser storage Rubato itself used until
+  // then (t3code-v2), never a T3 Code profile: the October t3code copy brought back drafts of
+  // long-started threads and blocked new threads.
+  const importEdits = integrationEdits['apps/desktop/src/app/DesktopLegacyLocalStorage.ts'];
+  const upstreamImport = [
+    'const V1_PROFILE_NAMES = ["T3 Code (Alpha)", "t3code"];',
+    '    if (Option.isNone(read)) return;',
+    '    yield* Effect.logInfo("V1 Local Storage ready to import", {',
+  ].join('\n');
+  let applied = upstreamImport;
+  for (const [from, to] of importEdits) {
+    assert.ok(applied.includes(from));
+    applied = applied.replace(from, to);
+  }
+  assert.match(applied, /const V1_PROFILE_NAMES = \["t3code-v2"\];/);
+  assert.equal(applied.includes('"t3code"'), false);
+  assert.equal(applied.includes('"T3 Code (Alpha)"'), false);
+  assert.match(applied, /key\.startsWith\("rubato"\)/);
+
   const envEdits = integrationEdits['apps/desktop/src/app/DesktopEnvironment.ts'];
   const envReplacement = envEdits.map(([, replacement]) => replacement).join('\n');
   assert.match(envReplacement, /"app\.rubato\.t3"/);
