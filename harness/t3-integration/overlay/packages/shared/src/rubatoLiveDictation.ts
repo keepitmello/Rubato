@@ -142,9 +142,14 @@ export const LIVE_FINISH_TIMEOUT_MS = 6_000;
 /** Peak level (0…1) above which a chunk counts as speech rather than room quiet. */
 export const LIVE_SPEECH_LEVEL = 0.025;
 /** Speech sent without any server transcription event before treating the socket as stalled. */
-export const LIVE_STALL_SPEECH_MS = 4_000;
+export const LIVE_STALL_SPEECH_MS = 2_500;
 /** Wall-clock silence from OpenAI during active speech before reconnecting automatically. */
-export const LIVE_STALL_TIMEOUT_MS = 12_000;
+export const LIVE_STALL_TIMEOUT_MS = 8_000;
+/** Commit an active turn on a natural pause once at least this much audio has accumulated,
+ * preventing OpenAI's intermittent mid-item delta stall on long uncommitted items (35–60 s+). */
+export const LIVE_PAUSE_COMMIT_MIN_AUDIO_MS = 20_000;
+/** Quiet pause required before auto-committing an accumulated turn so words are never split mid-syllable. */
+export const LIVE_PAUSE_COMMIT_SILENCE_MS = 800;
 /** Absolute duration ceiling even while speaking, so a noisy room cannot run forever. */
 export const LIVE_MAX_DURATION_MS = 30 * 60_000;
 /** Automatic reconnect attempts per outage before stopping cleanly. */
@@ -158,7 +163,7 @@ const MAX_BACKLOG_SAMPLES = LIVE_SAMPLE_RATE * 15;
 /** Unacknowledged audio kept for replay if a socket drops or stalls mid-sentence. */
 const MAX_REPLAY_SAMPLES = LIVE_SAMPLE_RATE * 12;
 /** Small overlap kept when trimming acknowledged audio so a drop right after a delta loses no syllables. */
-const REPLAY_OVERLAP_MS = 500;
+const REPLAY_OVERLAP_MS = 1_000;
 /** Quiet gap that resets partial stall accumulation from isolated clicks or coughs. */
 const STALL_QUIET_RESET_MS = 4_000;
 /** Drop waveform level to zero when no audio chunk has arrived for this long. */
@@ -286,7 +291,14 @@ export function liveDictationPieces(
     if (item.final !== null) {
       const text = pieces.length > 0 && !/^\s/.test(item.final) ? ` ${item.final}` : item.final;
       pieces.push({ text, at: null });
-    } else pieces.push(...item.pieces);
+    } else if (item.pieces.length > 0) {
+      const first = item.pieces[0]!;
+      const needsSpace =
+        pieces.length > 0 &&
+        !/\s$/.test(pieces[pieces.length - 1]!.text) &&
+        !/^\s/.test(first.text);
+      pieces.push(needsSpace ? { text: ` ${first.text}`, at: first.at } : first, ...item.pieces.slice(1));
+    }
   }
   return pieces;
 }
@@ -333,6 +345,11 @@ class LiveConnection {
   /** Audio sent to the current socket that has not yet produced a transcription response. */
   private sentAudio: Array<{ readonly pcm: Int16Array; readonly at: number }> = [];
   private sentAudioSamples = 0;
+  /** Uncommitted samples sent to the current socket since the last commit (for natural-pause turn commits). */
+  private uncommittedSamples = 0;
+  private turnHadSpeech = false;
+  private quietAudioMs = 0;
+  private pauseCommitted = false;
   /** Every sample the microphone handed over, sent or not. None means the microphone gave nothing. */
   private heardSamples = 0;
   private listening = true;
@@ -436,6 +453,10 @@ class LiveConnection {
     this.unansweredSpeechMs = 0;
     this.firstUnansweredSpeechAt = null;
     this.lastSpeechAt = null;
+    this.uncommittedSamples = 0;
+    this.turnHadSpeech = false;
+    this.quietAudioMs = 0;
+    this.pauseCommitted = false;
     socket.onopen = null;
     socket.onerror = () => {
       if (this.socket === socket) this.handleSocketLoss("The connection to OpenAI failed.");
@@ -489,6 +510,8 @@ class LiveConnection {
     if (chunkLevel >= LIVE_SPEECH_LEVEL) {
       this.onSpeechActivity();
       this.lastSpeechAt = ts;
+      this.turnHadSpeech = true;
+      this.quietAudioMs = 0;
       if (this.socket?.readyState === 1 && !this.reconnecting && !this.committed) {
         this.firstUnansweredSpeechAt ??= ts;
         this.unansweredSpeechMs += chunkMs;
@@ -500,15 +523,37 @@ class LiveConnection {
           return;
         }
       }
-    } else if (
-      this.lastSpeechAt !== null &&
-      ts - this.lastSpeechAt >= STALL_QUIET_RESET_MS &&
-      this.unansweredSpeechMs < LIVE_STALL_SPEECH_MS
-    ) {
-      this.unansweredSpeechMs = 0;
-      this.firstUnansweredSpeechAt = null;
+    } else {
+      this.quietAudioMs += chunkMs;
+      if (
+        this.lastSpeechAt !== null &&
+        ts - this.lastSpeechAt >= STALL_QUIET_RESET_MS &&
+        this.unansweredSpeechMs < LIVE_STALL_SPEECH_MS
+      ) {
+        this.unansweredSpeechMs = 0;
+        this.firstUnansweredSpeechAt = null;
+      }
     }
     this.send(false);
+    // Commit an accumulated turn during a natural quiet pause so uncommitted items stay short.
+    if (
+      this.turnHadSpeech &&
+      this.quietAudioMs >= LIVE_PAUSE_COMMIT_SILENCE_MS &&
+      this.socket?.readyState === 1 &&
+      !this.reconnecting &&
+      !this.committed &&
+      ((this.uncommittedSamples + this.pendingSamples) / LIVE_SAMPLE_RATE) * 1000 >= LIVE_PAUSE_COMMIT_MIN_AUDIO_MS
+    ) {
+      this.send(true);
+      if (this.socket?.readyState === 1 && this.uncommittedSamples > 0 && this.sendCommit()) {
+        this.uncommittedSamples = 0;
+        this.turnHadSpeech = false;
+        this.quietAudioMs = 0;
+        this.pauseCommitted = true;
+        this.sentAudio = [];
+        this.sentAudioSamples = 0;
+      }
+    }
   }
 
   /** Sends what waits, once there is a piece's worth (or everything, when `all`). */
@@ -534,6 +579,8 @@ class LiveConnection {
     }
     this.sentAudio.push({ pcm, at: this.now() });
     this.sentAudioSamples += pcm.length;
+    this.uncommittedSamples += pcm.length;
+    this.pauseCommitted = false;
     while (this.sentAudioSamples > MAX_REPLAY_SAMPLES && this.sentAudio.length > 1) {
       this.sentAudioSamples -= this.sentAudio.shift()!.pcm.length;
     }
@@ -697,7 +744,13 @@ class LiveConnection {
       this.send(true);
       if (this.socket?.readyState === 1) {
         this.committed = true;
-        this.sendCommit();
+        if (this.pauseCommitted && this.uncommittedSamples === 0) {
+          // Everything was already committed on a natural pause; just wait for any pending completion.
+          this.settledAfterCommit = true;
+        } else {
+          this.uncommittedSamples = 0;
+          this.sendCommit();
+        }
       }
     }
     const deadline = this.now() + LIVE_FINISH_TIMEOUT_MS;
