@@ -6,7 +6,12 @@ import {
   type VoiceTranscriber,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
-import { createLiveDictation, type LiveAudioSink, type LiveMicrophone } from "@t3tools/shared/rubatoLiveDictation";
+import {
+  createLiveDictation,
+  type LiveAudioSink,
+  type LiveMicrophone,
+  type LiveMicrophoneEvents,
+} from "@t3tools/shared/rubatoLiveDictation";
 import * as Schema from "effect/Schema";
 
 import { rubatoHttpAccess, type RubatoHttpAccess } from "./rubatoHttp";
@@ -107,7 +112,7 @@ function reporting<T>(
  * so what is said while the dictation connects is kept (@t3tools/shared/rubatoLiveDictation).
  * A ScriptProcessor rather than an AudioWorklet: the worklet needs a module URL, the processor none.
  */
-async function openWebMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone> {
+async function openWebMicrophone(sink: LiveAudioSink, events?: LiveMicrophoneEvents): Promise<LiveMicrophone> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
   });
@@ -116,7 +121,24 @@ async function openWebMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone> {
   const processor = context.createScriptProcessor(2048, 1, 1);
   const muted = context.createGain();
   muted.gain.value = 0;
+  let stopped = false;
+  const track = stream.getAudioTracks()[0] as
+    | { onended?: (() => void) | null; stop(): void }
+    | undefined;
+  if (track && "onended" in track) {
+    track.onended = () => {
+      if (!stopped) events?.onEnded?.("The microphone was disconnected.");
+    };
+  }
+  if ("onstatechange" in context) {
+    context.onstatechange = () => {
+      if (!stopped && context.state !== "running" && context.state !== "closed") {
+        void context.resume().catch(() => {});
+      }
+    };
+  }
   processor.onaudioprocess = (event) => {
+    if (stopped) return;
     const input = event.inputBuffer.getChannelData(0);
     const samples = new Float32Array(input.length);
     for (let index = 0; index < input.length; index += 1) samples[index] = input[index]! * 32767;
@@ -129,7 +151,11 @@ async function openWebMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone> {
   await context.resume().catch(() => {});
   return {
     stop() {
+      if (stopped) return;
+      stopped = true;
       processor.onaudioprocess = null;
+      if (track && "onended" in track) track.onended = null;
+      if ("onstatechange" in context) context.onstatechange = null;
       source.disconnect();
       processor.disconnect();
       muted.disconnect();
@@ -179,6 +205,7 @@ export function createRubatoLiveDictation(
       },
       openMicrophone: openWebMicrophone,
       connectionFailed: (message) => new VoiceTranscriptionError({ code: "preparation-failed", message }),
+      isRetryableError: (error) => !(typeof error === "object" && error !== null && SETTINGS_FAILURES.has(error)),
     },
     onRecorderStatus,
     onDictated,
@@ -196,7 +223,13 @@ export function createRubatoLiveDictation(
         };
       }),
   };
-  return { recorder: live.recorder, transcriber, deleteRecording: live.deleteRecording, warm: live.warm };
+  return {
+    recorder: live.recorder,
+    transcriber,
+    deleteRecording: live.deleteRecording,
+    warm: live.warm,
+    invalidateWarm: live.invalidateWarm,
+  };
 }
 
 /**
@@ -220,7 +253,7 @@ export async function cleanupDictationTranscript(
       // Only headers T3's CORS allows.
       headers: { ...connection.headers, "content-type": "application/json" },
       body: JSON.stringify(input),
-      signal,
+      signal: signal ?? null,
     });
     if (!response.ok) return input.transcript;
     const payload = (await response.json().catch(() => null)) as { readonly text?: unknown } | null;

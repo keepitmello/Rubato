@@ -49,6 +49,9 @@ class FakeNode {
 class FakeAudioContext {
   static last: FakeAudioContext | null = null;
   sampleRate = 48_000;
+  state: AudioContextState = "running";
+  onstatechange: (() => void) | null = null;
+  resumeCalls = 0;
   destination = new FakeNode();
   processor = Object.assign(new FakeNode(), {
     onaudioprocess: null as ((event: { inputBuffer: { getChannelData(): Float32Array } }) => void) | null,
@@ -66,7 +69,10 @@ class FakeAudioContext {
   createGain() {
     return Object.assign(new FakeNode(), { gain: { value: 1 } });
   }
-  async resume() {}
+  async resume() {
+    this.resumeCalls += 1;
+    this.state = "running";
+  }
   async close() {
     this.closed = true;
   }
@@ -77,16 +83,27 @@ class FakeAudioContext {
 }
 
 let microphoneStopped = false;
+let lastTrack: { onended: (() => void) | null; stop(): void } | null = null;
+let getUserMediaCalls = 0;
 beforeEach(() => {
   sent = [];
   microphoneStopped = false;
-  const track = {
-    stop() {
-      microphoneStopped = true;
-    },
-  };
+  lastTrack = null;
+  getUserMediaCalls = 0;
   vi.stubGlobal("navigator", {
-    mediaDevices: { getUserMedia: async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }) },
+    mediaDevices: {
+      getUserMedia: async () => {
+        getUserMediaCalls += 1;
+        const track = {
+          onended: null as (() => void) | null,
+          stop() {
+            microphoneStopped = true;
+          },
+        };
+        lastTrack = track;
+        return { getAudioTracks: () => [track], getTracks: () => [track] };
+      },
+    },
   });
   vi.stubGlobal("AudioContext", FakeAudioContext);
   vi.stubGlobal("WebSocket", FakeSocket);
@@ -174,4 +191,21 @@ it("names the setting to fix when the Mac is not set up, in place of T3's generi
     errorAction: "settings",
   });
   expect(withVoiceFailure({ phase: "idle", error: null, errorAction: null }, failure).error).toBeNull();
+});
+
+it("resumes a suspended AudioContext and reopens the microphone if the audio track ends mid-recording", async () => {
+  answer = () => Response.json({ clientSecret: "ek_1" });
+  const live = createRubatoLiveDictation(() => environmentId, () => {}, () => {});
+  await live.transcriber.prepare({ signal });
+  const ctx = FakeAudioContext.last!;
+  const initialResumes = ctx.resumeCalls;
+  ctx.state = "suspended";
+  ctx.onstatechange?.();
+  expect(ctx.resumeCalls).toBe(initialResumes + 1);
+
+  expect(getUserMediaCalls).toBe(1);
+  lastTrack!.onended?.();
+  await vi.waitFor(() => expect(getUserMediaCalls).toBe(2));
+
+  live.deleteRecording(live.recorder.uri!);
 });

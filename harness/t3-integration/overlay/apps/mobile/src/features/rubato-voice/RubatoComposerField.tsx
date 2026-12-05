@@ -24,7 +24,7 @@ import { ComposerActionButton } from "../../components/ComposerToolbar";
 import type { ComposerEditorProps as NativeEditorProps, ComposerEditorSelection } from "../../native/T3ComposerEditor.types";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { composerFieldHeight } from "./composerFieldLayout";
-import { onDictated, reportDictationEdits, warmMacDictation } from "./macLiveDictation";
+import { invalidateMacDictationWarm, onDictated, reportDictationEdits, warmMacDictation } from "./macLiveDictation";
 
 export type RubatoComposerFieldProps = ComposerEditorProps & {
   /** Live dictation is running for this composer's draft. */
@@ -198,8 +198,13 @@ export function RubatoComposerField({
   useEffect(() => {
     if (props.readOnly) return;
     warmMacDictation();
+    let previousState = AppState.currentState;
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") warmMacDictation();
+      if (state === "active") {
+        if (previousState !== "active") invalidateMacDictationWarm();
+        warmMacDictation();
+      }
+      previousState = state;
     });
     return () => subscription.remove();
   }, [props.readOnly]);

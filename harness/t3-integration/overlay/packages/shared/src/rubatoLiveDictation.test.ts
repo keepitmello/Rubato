@@ -7,8 +7,11 @@ import {
   createLiveDictation,
   LIVE_FINISH_TIMEOUT_MS,
   LIVE_HOLD_MS,
+  LIVE_MAX_RECONNECT_ATTEMPTS,
   LIVE_NO_SOUND,
   LIVE_SOCKET_HOLD_MS,
+  LIVE_STALL_SPEECH_MS,
+  LIVE_STALL_TIMEOUT_MS,
   liveDictationPieces,
   liveDictationStore,
   liveDictationTint,
@@ -16,6 +19,7 @@ import {
   pcmToBase64,
   type LiveAudioSink,
   type LiveDictationPlatform,
+  type LiveMicrophoneEvents,
 } from "./rubatoLiveDictation.ts";
 
 class FakeSocket {
@@ -48,19 +52,34 @@ class FakeSocket {
 
 function harness(options: { readonly mintFails?: boolean; readonly opensBy?: "test" } = {}) {
   let clock = 1_000;
-  const socket = new FakeSocket();
-  const microphone = { open: false, stopped: false, sink: null as LiveAudioSink | null };
+  const sockets: FakeSocket[] = [];
+  const firstSocket = new FakeSocket();
+  const microphone = {
+    open: false,
+    openCount: 0,
+    stopped: false,
+    sink: null as LiveAudioSink | null,
+    events: undefined as LiveMicrophoneEvents | undefined,
+    failNextOpen: false,
+  };
   const secrets: string[] = [];
   let mints = 0;
+  let mintBehavior: (() => Promise<{ clientSecret: string }>) | null = null;
+  let isRetryableError: ((error: unknown) => boolean) | undefined;
   const platform: LiveDictationPlatform = {
     mint: async () => {
       mints += 1;
+      if (mintBehavior) return mintBehavior();
       if (options.mintFails) throw new Error("Add an OpenAI API key for voice input.");
-      return { clientSecret: "ek_1" };
+      return { clientSecret: `ek_${mints}` };
     },
-    openMicrophone: async (sink) => {
+    openMicrophone: async (sink, events) => {
+      if (microphone.failNextOpen) throw new Error("No microphone");
+      microphone.openCount += 1;
       microphone.open = true;
+      microphone.stopped = false;
       microphone.sink = sink;
+      microphone.events = events;
       return {
         stop() {
           microphone.stopped = true;
@@ -69,17 +88,31 @@ function harness(options: { readonly mintFails?: boolean; readonly opensBy?: "te
     },
     openSocket: (clientSecret) => {
       secrets.push(clientSecret);
-      if (options.opensBy !== "test") queueMicrotask(() => socket.open());
-      return socket;
+      const next = sockets.length === 0 ? firstSocket : new FakeSocket();
+      sockets.push(next);
+      if (options.opensBy !== "test") queueMicrotask(() => next.open());
+      return next;
     },
     connectionFailed: (message) => new Error(message),
+    isRetryableError: (error) => (isRetryableError ? isRetryableError(error) : true),
     now: () => clock,
   };
   const statuses: unknown[] = [];
   const live = createLiveDictation(platform, (status) => statuses.push(status));
   return {
-    live, socket, microphone, secrets, statuses,
+    live,
+    socket: firstSocket,
+    sockets,
+    microphone,
+    secrets,
+    statuses,
     mints: () => mints,
+    setMintBehavior(fn: (() => Promise<{ clientSecret: string }>) | null) {
+      mintBehavior = fn;
+    },
+    setRetryable(fn: ((error: unknown) => boolean) | undefined) {
+      isRetryableError = fn;
+    },
     /** The microphone hears `samples` at 24 kHz. */
     hear(samples: number[], sampleRate = 24_000) {
       microphone.sink?.(samples, sampleRate);
@@ -270,7 +303,7 @@ describe("live dictation", () => {
     expect(h.socket.readyState).toBe(3);
     await startRecording(h);
     expect(h.mints()).toBe(2);
-    expect(h.socket.readyState).toBe(1);
+    expect(h.sockets[1]!.readyState).toBe(1);
   });
 
   it("a connection opened ahead that OpenAI closed is forgotten", async () => {
@@ -290,6 +323,193 @@ describe("live dictation", () => {
     expect(h.live.recorder.level()).toBeCloseTo(0.5, 3);
     expect(h.live.recorder.getStatus().metering).toBeCloseTo(-6.02, 1);
   });
+
+  it("reconnects automatically when the socket drops mid-recording, replaying unacknowledged speech and keeping prior words", async () => {
+    const h = harness();
+    const prepared = await startRecording(h);
+    h.hear(Array.from({ length: 1_200 }, () => 4_000));
+    h.socket.event(delta("item_1", "앞 문장"));
+    h.advance(1_000);
+    // Unacknowledged speech sent right before the drop.
+    h.hear(Array.from({ length: 1_200 }, () => 5_000));
+    // Socket closes unexpectedly mid-dictation.
+    h.socket.readyState = 3;
+    h.socket.onclose?.({});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.sockets).toHaveLength(2);
+    expect(h.mints()).toBe(2);
+    // The replacement socket received the replayed unacknowledged audio immediately.
+    const second = h.sockets[1]!;
+    expect(second.audio().length).toBeGreaterThanOrEqual(1_200);
+    // Same item_id on the new socket must not overwrite the previous socket's item.
+    second.event(delta("item_1", "뒷 문장"));
+    expect(h.pieces().map((p) => p.text)).toEqual(["앞 문장", "뒷 문장"]);
+
+    await h.live.recorder.stop();
+    const result = prepared.transcribe(h.live.recorder.uri!, { signal: new AbortController().signal });
+    await vi.advanceTimersByTimeAsync(0);
+    second.event({ type: "input_audio_buffer.committed", item_id: "item_1" });
+    second.event(completed("item_1", "뒷 문장 확정"));
+    await expect(result).resolves.toBe("앞 문장 뒷 문장 확정");
+  });
+
+  it("recovers from a mid-recording OpenAI server error by opening a fresh socket", async () => {
+    const h = harness();
+    const prepared = await startRecording(h);
+    h.socket.event(delta("a", "첫 부분"));
+    h.socket.event({ type: "error", error: { code: "server_error", message: "temporary overload" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.sockets).toHaveLength(2);
+    const second = h.sockets[1]!;
+    second.event(delta("b", "이어진 부분"));
+    await h.live.recorder.stop();
+    const result = prepared.transcribe(h.live.recorder.uri!, { signal: new AbortController().signal });
+    await vi.advanceTimersByTimeAsync(0);
+    second.event(completed("b", "이어진 부분"));
+    await expect(result).resolves.toBe("첫 부분 이어진 부분");
+  });
+
+  it("detects a silent stall during active speech and reconnects automatically", async () => {
+    const h = harness();
+    await startRecording(h);
+    // Feed continuous speech chunks well above LIVE_SPEECH_LEVEL with zero server events.
+    const chunkMs = 500;
+    const samplesPerChunk = (24_000 * chunkMs) / 1000;
+    const totalMs = Math.max(LIVE_STALL_TIMEOUT_MS, LIVE_STALL_SPEECH_MS) + 1_000;
+    for (let elapsed = 0; elapsed <= totalMs; elapsed += chunkMs) {
+      h.hear(Array.from({ length: samplesPerChunk }, () => 8_000));
+      h.advance(chunkMs);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.sockets).toHaveLength(2);
+    expect(h.sockets[0]!.readyState).toBe(3);
+    expect(h.sockets[1]!.audio().length).toBeGreaterThan(0);
+  });
+
+  it("preserves already-transcribed text when reconnection fails permanently, and errors only when nothing was heard", async () => {
+    const h = harness();
+    await startRecording(h);
+    h.socket.event(delta("a", "이미 받아쓴 내용"));
+    h.setMintBehavior(async () => {
+      throw new Error("network down");
+    });
+    h.socket.readyState = 3;
+    h.socket.onclose?.({});
+    for (let i = 0; i <= LIVE_MAX_RECONNECT_ATTEMPTS; i += 1) {
+      await vi.advanceTimersByTimeAsync(2_000);
+    }
+    expect(h.statuses).toEqual([
+      { isFinished: true, hasError: false, error: null, url: h.live.recorder.uri },
+    ]);
+
+    // Without any transcript yet, a fatal drop surfaces the error right away.
+    const h2 = harness();
+    await startRecording(h2);
+    h2.setMintBehavior(async () => {
+      throw new Error("OpenAI did not accept the key.");
+    });
+    h2.setRetryable(() => false);
+    h2.socket.readyState = 3;
+    h2.socket.onclose?.({});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h2.statuses).toEqual([
+      { isFinished: false, hasError: true, error: "OpenAI did not accept the key.", url: h2.live.recorder.uri },
+    ]);
+  });
+
+  it("does not cut off an active speaker at forDuration, but still finishes a forgotten silent mic", async () => {
+    const h = harness();
+    const prepared = await h.live.transcriber.prepare({ signal: new AbortController().signal });
+    await h.live.recorder.prepareToRecordAsync();
+    h.live.recorder.record({ forDuration: 10 });
+    // Speak every 4 s across 20 s (2x forDuration): must NOT stop.
+    for (let step = 0; step < 5; step += 1) {
+      h.advance(4_000);
+      await vi.advanceTimersByTimeAsync(4_000);
+      h.hear(Array.from({ length: 1_200 }, () => 6_000));
+    }
+    expect(h.statuses).toEqual([]);
+    // Now stay silent for forDuration (10 s): forgotten mic finishes cleanly.
+    h.advance(10_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(h.statuses).toEqual([
+      { isFinished: true, hasError: false, error: null, url: h.live.recorder.uri },
+    ]);
+    expect(prepared).toBeDefined();
+  });
+
+  it("replaces a warm socket that closed while the microphone was opening", async () => {
+    let resolveMic!: (mic: { stop(): void }) => void;
+    const sockets: FakeSocket[] = [];
+    let mints = 0;
+    const live = createLiveDictation(
+      {
+        mint: async () => ({ clientSecret: `ek_${++mints}` }),
+        openMicrophone: () =>
+          new Promise((resolve) => {
+            resolveMic = resolve;
+          }),
+        openSocket: () => {
+          const socket = new FakeSocket();
+          sockets.push(socket);
+          queueMicrotask(() => socket.open());
+          return socket;
+        },
+        connectionFailed: (message) => new Error(message),
+      },
+      () => {},
+    );
+    live.warm();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0]!.readyState).toBe(1);
+
+    const prep = live.transcriber.prepare({ signal: new AbortController().signal });
+    // Warm socket dies before openMicrophone finishes.
+    sockets[0]!.readyState = 3;
+    resolveMic({ stop() {} });
+    await prep;
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]!.readyState).toBe(1);
+    live.deleteRecording(live.recorder.uri!);
+  });
+
+  it("invalidateWarm drops a pre-opened socket and warm skips while recording", async () => {
+    const h = harness();
+    h.live.warm();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.sockets[0]!.readyState).toBe(1);
+    h.live.invalidateWarm();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.sockets[0]!.readyState).toBe(3);
+
+    await startRecording(h);
+    const mintsBefore = h.mints();
+    h.live.warm();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.mints()).toBe(mintsBefore);
+  });
+
+  it("keeps delta words when OpenAI sends an empty completed transcript", async () => {
+    const h = harness();
+    const prepared = await startRecording(h);
+    h.socket.event(delta("a", " 지워지면 안 되는 말"));
+    await h.live.recorder.stop();
+    const text = prepared.transcribe(h.live.recorder.uri!, { signal: new AbortController().signal });
+    await vi.advanceTimersByTimeAsync(0);
+    h.socket.event(completed("a", ""));
+    await expect(text).resolves.toBe("지워지면 안 되는 말");
+  });
+
+  it("reopens the microphone once when the audio device disconnects mid-recording", async () => {
+    const h = harness();
+    await startRecording(h);
+    expect(h.microphone.openCount).toBe(1);
+    h.microphone.events?.onEnded?.("The microphone was disconnected.");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.microphone.openCount).toBe(2);
+    expect(h.statuses).toEqual([]);
+  });
 });
 
 describe("live audio", () => {
@@ -307,6 +527,12 @@ describe("live audio", () => {
   it("keeps 24 kHz as it is, rounded and clipped to 16 bits", () => {
     const resample = createLiveResampler();
     expect([...resample([1.4, 40_000, -40_000], 24_000)]).toEqual([1, 32_767, -32_768]);
+  });
+
+  it("returns empty PCM instead of looping when given a zero sample rate", () => {
+    const resample = createLiveResampler();
+    expect([...resample([100, 200], 0)]).toEqual([]);
+    expect([...resample([], 24_000)]).toEqual([]);
   });
 
   it("encodes little-endian 16-bit PCM as base64", () => {

@@ -174,7 +174,11 @@ export function RubatoDictationStrip(props: {
       ) : (
         <Animated.View className="min-w-0 flex-1 flex-row items-center pl-1" entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)}>
           <GlidingWaveform audioLevels={props.audioLevels} sampling={phase === "recording"} />
-          <StopAction busy={phase === "transcribing"} disabled={phase !== "recording"} onStop={props.onStop} />
+          <StopAction
+            busy={phase === "transcribing" || phase === "post-processing"}
+            disabled={phase !== "recording"}
+            onStop={props.onStop}
+          />
         </Animated.View>
       )}
       {props.trailing}
