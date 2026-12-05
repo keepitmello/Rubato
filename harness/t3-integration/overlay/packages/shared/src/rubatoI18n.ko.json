@@ -1406,6 +1406,7 @@
     "Failed to rename thread": "스레드 이름을 변경할 수 없습니다",
     "Failed to save project actions": "프로젝트 작업 저장 실패",
     "Failed to send message.": "메시지를 보낼 수 없습니다.",
+    "This draft's thread had already started, so it got a new thread. Send again.": "이 초안의 스레드는 이미 시작되어 새 스레드로 바꿨습니다. 다시 보내세요.",
     "Failed to settle thread": "스레드 완료 처리 실패",
     "Failed to snooze thread": "스레드 다시 알림 실패",
     "Failed to snooze threads": "스레드 다시 알림 실패",
