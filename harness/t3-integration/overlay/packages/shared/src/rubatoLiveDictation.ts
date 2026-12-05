@@ -350,6 +350,7 @@ class LiveConnection {
   private turnHadSpeech = false;
   private quietAudioMs = 0;
   private pauseCommitted = false;
+  private unacknowledgedPauseCommits = 0;
   /** Every sample the microphone handed over, sent or not. None means the microphone gave nothing. */
   private heardSamples = 0;
   private listening = true;
@@ -457,6 +458,7 @@ class LiveConnection {
     this.turnHadSpeech = false;
     this.quietAudioMs = 0;
     this.pauseCommitted = false;
+    this.unacknowledgedPauseCommits = 0;
     socket.onopen = null;
     socket.onerror = () => {
       if (this.socket === socket) this.handleSocketLoss("The connection to OpenAI failed.");
@@ -550,6 +552,7 @@ class LiveConnection {
         this.turnHadSpeech = false;
         this.quietAudioMs = 0;
         this.pauseCommitted = true;
+        this.unacknowledgedPauseCommits += 1;
         this.sentAudio = [];
         this.sentAudioSamples = 0;
       }
@@ -813,7 +816,7 @@ class LiveConnection {
   private settled(): boolean {
     // Everything heard has its final text, and the commit has answered (an empty buffer answers
     // with an error, which also ends the wait).
-    if (!this.settledAfterCommit) return false;
+    if (!this.settledAfterCommit || this.unacknowledgedPauseCommits > 0) return false;
     if (this.lastCommittedKey) {
       const committedItem = this.items.get(this.lastCommittedKey);
       if (committedItem && committedItem.final === null) return false;
@@ -870,7 +873,11 @@ class LiveConnection {
       case "input_audio_buffer.committed":
         this.noteServerProgress();
         this.item(key);
-        if (this.committed) this.lastCommittedKey = key;
+        if (this.unacknowledgedPauseCommits > 0) {
+          this.unacknowledgedPauseCommits -= 1;
+        } else if (this.committed) {
+          this.lastCommittedKey = key;
+        }
         break;
       case "conversation.item.input_audio_transcription.delta":
         this.noteServerProgress();
