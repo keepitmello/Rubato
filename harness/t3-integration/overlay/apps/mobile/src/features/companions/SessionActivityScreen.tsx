@@ -272,6 +272,7 @@ function CompanionWork({ params }: { params: SessionActivityParams & { companion
   const { ids, launches } = useRoomLaunches(params.environmentId as EnvironmentId, params.companionId, params.threadId, true, true, undefined, true);
   return <RoomWorkList environmentId={params.environmentId as EnvironmentId} sessions={ids}
     launches={launches}
+    companionId={params.companionId}
     header={<ContextSummary {...params} />}
     onOpen={(threadId) => {
       const detail = { name: "Thread" as const, params: { environmentId: params.environmentId, threadId } };

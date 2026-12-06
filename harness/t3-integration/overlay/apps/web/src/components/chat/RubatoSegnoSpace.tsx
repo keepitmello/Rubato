@@ -6,10 +6,11 @@
 // Everything reads the theme's own colors; the space is see-through to the window material where
 // the app has one (RubatoSegnoSpace.css), and the chat, the composer and the panel stay opaque.
 import { useNavigate } from "@tanstack/react-router";
-import { CheckIcon, ChevronRightIcon, CircleAlertIcon, ImageIcon, ImageOffIcon, NotebookTextIcon, PlayIcon, SearchIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon, CircleAlertIcon, ImageIcon, ImageOffIcon, NotebookTextIcon, PlayIcon, SearchIcon, XIcon } from "lucide-react";
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { cn } from "../../lib/utils";
+import { readLocalApi } from "../../localApi";
 import {
   rubatoCompanion,
   useReadyEnvironmentId,
@@ -21,6 +22,11 @@ import {
   type SegnoPanel,
   type SegnoStageState,
 } from "../../state/rubatoCompanion";
+import {
+  moveThreadToCompanion,
+  promoteCompanionThread,
+  useCompanionThreadPlacements,
+} from "../../state/rubatoSidebarCompanionWork";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -722,6 +728,7 @@ function SegnoTaskPanel({
     [dismissed, archiveQuery],
   );
   const leads = useMemo(() => leadsInOrder(panel.leads), [panel.leads]);
+  const placements = useCompanionThreadPlacements(environmentId);
 
   const showUndo = useCallback((items: readonly SegnoFinished[]) => {
     if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
@@ -813,7 +820,14 @@ function SegnoTaskPanel({
                 <HeldRow key={message.id} message={message} environmentId={environmentId} onChanged={onChanged} />
               ))}
               {leads.map((lead) => (
-                <LeadRow key={lead.sessionId} lead={lead} now={now} environmentId={environmentId} />
+                <LeadRow
+                  key={lead.sessionId}
+                  lead={lead}
+                  now={now}
+                  environmentId={environmentId}
+                  companionId={identity.id}
+                  promoted={placements[lead.sessionId]?.mode === "ordinary"}
+                />
               ))}
             </ul>
           </div>
@@ -838,6 +852,8 @@ function SegnoTaskPanel({
                   item={item}
                   now={now}
                   environmentId={environmentId}
+                  companionId={identity.id}
+                  promoted={placements[item.sessionId]?.mode === "ordinary"}
                   onClose={() => void dismiss([item])}
                 />
               ))}
@@ -1071,12 +1087,20 @@ function LeadRow({
   lead,
   now,
   environmentId,
+  companionId,
+  promoted,
 }: {
   lead: SegnoLead;
   now: number;
   environmentId: ReturnType<typeof useReadyEnvironmentId>;
+  companionId: string;
+  promoted: boolean;
 }) {
   const open = useOpenLead(environmentId);
+  const { companions } = useRubatoCompanion();
+  const promoteLabel = useUiText("Promote to ordinary threads");
+  const moveLabel = useUiText("Move to companion");
+  const ordinaryTag = useUiText("Ordinary thread");
   const tag = leadTag(lead.state);
   const project = projectOf(lead.cwd);
   const detail: DetailPart[] = [
@@ -1084,15 +1108,65 @@ function LeadRow({
     { text: leadStatus(lead, now) },
     ...(lead.since !== null ? [{ text: startedAtLabel(lead.since) }] : []),
   ];
+  const handleContextMenu = (event: React.MouseEvent) => {
+    if (!environmentId) return;
+    const api = readLocalApi();
+    if (!api) return;
+    event.preventDefault();
+    void api.contextMenu
+      .show(
+        [
+          ...(!promoted ? [{ id: "promote" as const, label: promoteLabel }] : []),
+          {
+            id: "move" as const,
+            label: moveLabel,
+            children: companions.map((c) => ({ id: `move:${c.id}` as const, label: c.title ?? c.id })),
+          },
+        ],
+        { x: event.clientX, y: event.clientY },
+      )
+      .then((choice) => {
+        if (choice === "promote") void promoteCompanionThread(environmentId, lead.sessionId, companionId);
+        else if (typeof choice === "string" && choice.startsWith("move:")) {
+          void moveThreadToCompanion(environmentId, lead.sessionId, choice.slice("move:".length));
+        }
+      });
+  };
   return (
-    <li data-rubato-segno-row={lead.state} className="rubato-segno-row flex items-center transition-colors hover:bg-accent/50">
+    <li
+      data-rubato-segno-row={lead.state}
+      onContextMenu={handleContextMenu}
+      className="rubato-segno-row group flex items-center transition-colors hover:bg-accent/50"
+    >
       <RowButton
         onClick={() => void open(lead.sessionId)}
         title={lead.since !== null ? fullTimestamp(lead.since) : undefined}
       >
         <RowText title={lead.title} detail={detail} />
-        <TaskStatusTag tone={tag.tone}>{tag.label}</TaskStatusTag>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {promoted ? (
+            <Badge variant="outline" className="h-5 px-1.5 font-medium text-[10.5px] text-emerald-700 dark:text-emerald-300">
+              {ordinaryTag}
+            </Badge>
+          ) : null}
+          <TaskStatusTag tone={tag.tone}>{tag.label}</TaskStatusTag>
+        </span>
       </RowButton>
+      {!promoted && environmentId ? (
+        <button
+          type="button"
+          aria-label={promoteLabel}
+          title={promoteLabel}
+          onClick={() => void promoteCompanionThread(environmentId, lead.sessionId, companionId)}
+          className={cn(
+            "me-3 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--rb-radius-control,6px)] text-muted-foreground [&_svg]:size-3.5",
+            "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
+          )}
+        >
+          <ArrowUpRightIcon />
+        </button>
+      ) : null}
     </li>
   );
 }
@@ -1112,20 +1186,61 @@ function FinishedRow({
   item,
   now,
   environmentId,
+  companionId,
+  promoted,
   onClose,
 }: {
   item: SegnoFinished;
   now: number;
   environmentId: ReturnType<typeof useReadyEnvironmentId>;
+  companionId: string;
+  promoted: boolean;
   onClose: () => void;
 }) {
   const open = useOpenLead(environmentId);
+  const { companions } = useRubatoCompanion();
+  const promoteLabel = useUiText("Promote to ordinary threads");
+  const moveLabel = useUiText("Move to companion");
+  const ordinaryTag = useUiText("Ordinary thread");
   const tag = endingTag(item.outcome);
+  const handleContextMenu = (event: React.MouseEvent) => {
+    if (!environmentId) return;
+    const api = readLocalApi();
+    if (!api) return;
+    event.preventDefault();
+    void api.contextMenu
+      .show(
+        [
+          ...(!promoted ? [{ id: "promote" as const, label: promoteLabel }] : []),
+          {
+            id: "move" as const,
+            label: moveLabel,
+            children: companions.map((c) => ({ id: `move:${c.id}` as const, label: c.title ?? c.id })),
+          },
+        ],
+        { x: event.clientX, y: event.clientY },
+      )
+      .then((choice) => {
+        if (choice === "promote") void promoteCompanionThread(environmentId, item.sessionId, companionId);
+        else if (typeof choice === "string" && choice.startsWith("move:")) {
+          void moveThreadToCompanion(environmentId, item.sessionId, choice.slice("move:".length));
+        }
+      });
+  };
   return (
-    <li data-rubato-segno-row="finished" className="rubato-segno-row group flex items-center transition-colors hover:bg-accent/50">
+    <li
+      data-rubato-segno-row="finished"
+      onContextMenu={handleContextMenu}
+      className="rubato-segno-row group flex items-center transition-colors hover:bg-accent/50"
+    >
       <RowButton onClick={() => void open(item.sessionId)} title={fullTimestamp(item.at)}>
         <RowText title={item.title} detail={finishedDetail(item, now)} />
         <span className="flex shrink-0 items-center gap-1.5">
+          {promoted ? (
+            <Badge variant="outline" className="h-5 px-1.5 font-medium text-[10.5px] text-emerald-700 dark:text-emerald-300">
+              {ordinaryTag}
+            </Badge>
+          ) : null}
           {tag ? (
             <TaskStatusTag tone={tag.tone}>{tag.label}</TaskStatusTag>
           ) : (
@@ -1135,6 +1250,21 @@ function FinishedRow({
           )}
         </span>
       </RowButton>
+      {!promoted && environmentId ? (
+        <button
+          type="button"
+          aria-label={promoteLabel}
+          title={promoteLabel}
+          onClick={() => void promoteCompanionThread(environmentId, item.sessionId, companionId)}
+          className={cn(
+            "me-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--rb-radius-control,6px)] text-muted-foreground [&_svg]:size-3.5",
+            "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
+          )}
+        >
+          <ArrowUpRightIcon />
+        </button>
+      ) : null}
       {/* Closing moves the row into Dismissed history; the conversation stays where it is. */}
       <button
         type="button"

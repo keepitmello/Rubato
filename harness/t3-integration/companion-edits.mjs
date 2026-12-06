@@ -49,6 +49,7 @@ export const companionOverlays = [
   'apps/web/src/components/chat/RubatoSegnoChat.css',
   'apps/web/src/components/chat/RubatoSegnoChat.test.tsx',
   'apps/web/src/components/chat/RubatoCompanionHtmlCard.tsx',
+  'apps/web/src/components/chat/RubatoCompanionThreadBar.tsx',
   'apps/web/src/components/chat/RubatoCompanionHtmlCard.test.tsx',
   'apps/web/src/components/chat/RubatoCompanionOverlayDrawer.tsx',
   'apps/web/src/components/chat/RubatoCompanionOverlayDrawer.test.tsx',
@@ -296,9 +297,14 @@ export const companionEdits = {
   'apps/web/src/components/ChatView.tsx': [
     ['import { useSideChat } from "./chat/useSideChat";\n',
       'import { companionComposerSettings, isCompanionThread } from "../state/rubatoCompanion";\n'
-      + 'import { RubatoCompanionModelSwitchHost } from "./chat/RubatoCompanionModelSwitchDialog";\n'],
+      + 'import { RubatoCompanionModelSwitchHost } from "./chat/RubatoCompanionModelSwitchDialog";\n'
+      + 'import { RubatoCompanionThreadBar } from "./chat/RubatoCompanionThreadBar";\n'],
     ['      <RevertConfirmHost\n',
       '      <RubatoCompanionModelSwitchHost />\n'],
+    ['            />\n          </header>\n        )}\n',
+      '            />\n          </header>\n        )}\n'
+      + '        <RubatoCompanionThreadBar environmentId={activeThread.environmentId} threadId={activeThread.id} />\n',
+      'replace'],
     // A companion's room sends during its work as a steer, whatever Settings › Chat says
     // (companionComposerSettings, user item 6b6a88c5).
     ['                              settings={settings}\n',
@@ -650,7 +656,10 @@ export const companionEdits = {
       'replace'],
     ['import { environmentPresentations } from "../state/presentation";\n',
       'import { isCompanionThread } from "../state/rubatoCompanion";\n'
-        + 'import { useSidebarCompanionWork } from "../state/rubatoSidebarCompanionWork";\n'],
+        + 'import { buildCompanionMoveMenuItems, getCompanionWorkThreadInfo, moveThreadToCompanion, useSidebarCompanionWork } from "../state/rubatoSidebarCompanionWork";\n'],
+    ['  buildThreadActionMenuItems,\n',
+      '  buildThreadActionMenuItems as _rubatoBaseBuildThreadActionMenuItems,\n',
+      'replace'],
     ['        activeDraftThread: newThreadContext.activeDraftThread,\n'
         + '        activeThread: newThreadContext.activeThread ?? undefined,\n',
       '        activeDraftThread: newThreadContext.activeDraftThread,\n'
@@ -659,6 +668,22 @@ export const companionEdits = {
         + '            ? newThreadContext.activeThread\n'
         + '            : undefined,\n',
       'replace'],
+    ['        const isSettled = settledThreadKeysRef.current.has(threadKey);\n',
+      '        const buildThreadActionMenuItems = (state: Parameters<typeof _rubatoBaseBuildThreadActionMenuItems>[0]) =>\n'
+        + '          _rubatoBaseBuildThreadActionMenuItems(state).concat(\n'
+        + '            buildCompanionMoveMenuItems(thread.environmentId, thread.id) as never,\n'
+        + '          );\n',
+      'before'],
+    ['        if (clicked.value?.startsWith("snooze:")) {\n',
+      '        if (clicked.value?.startsWith("rubato-move-companion:")) {\n'
+        + '          const info = getCompanionWorkThreadInfo(thread.environmentId, thread.id);\n'
+        + '          const targetId = clicked.value.slice("rubato-move-companion:".length);\n'
+        + '          if (info.sessionId && targetId) {\n'
+        + '            void moveThreadToCompanion(thread.environmentId, info.sessionId, targetId);\n'
+        + '          }\n'
+        + '          return;\n'
+        + '        }\n',
+      'before'],
   ],
   // When a finished run's completedAt is later than thread.updatedAt (e.g. provider-sourced
   // companion turns), visiting the thread must still advance the watermark to completedAt so

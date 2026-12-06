@@ -1,9 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { withoutCompanionWorkThreads } from "@t3tools/shared/rubatoCompanionWorkThreads";
+import {
+  type CompanionThreadPlacements,
+  importedWorkSessionId,
+  resolveCompanionThreadState,
+  withoutCompanionWorkThreads,
+} from "@t3tools/shared/rubatoCompanionWorkThreads";
+import type { MenuAction } from "@react-native-menu/menu";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -48,7 +54,7 @@ export function ThreadListVisibilitySettings() {
 function useCompanionLaunchSessions(visible: boolean) {
   const active = useAppActive();
   const { companions } = useCompanions(visible && active);
-  const [index, setIndex] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
+  const store = useSyncExternalStore(subscribeWork, getWorkSnapshot, getWorkSnapshot);
   const sources = JSON.stringify(companions.flatMap(({ id, environmentId, sessionId }) => sessionId ? [[environmentId, id, sessionId]] : []));
   useEffect(() => {
     if (!visible || !active) return;
@@ -61,7 +67,13 @@ function useCompanionLaunchSessions(visible: boolean) {
         const answer = await postRubato<{ sessionIds: readonly string[] | null }>(
           environmentId, "/rubato/companion", "lead-sessions", {}, { timeoutMs: 4_000, signal },
         );
-        return [environmentId, answer.sessionIds ?? []] as const;
+        return { environmentId, companionId: null as string | null, ids: answer.sessionIds ?? [] };
+      }));
+      const placementRes = await Promise.allSettled(environmentIds.map(async (environmentId) => {
+        const answer = await postRubato<{ placements?: CompanionThreadPlacements }>(
+          environmentId, "/rubato/companion", "thread-placements", {}, { timeoutMs: 4_000, signal },
+        );
+        return { environmentId, placements: answer.placements ?? {} };
       }));
       if (signal.aborted) return false;
       // Pairing with an older Mac still works: its companion rooms already expose launch records.
@@ -76,29 +88,229 @@ function useCompanionLaunchSessions(visible: boolean) {
           { timeoutMs: 4_000, signal },
         );
         if (answer.revision && !signal.aborted) revisions.set(key, answer.revision);
-        return [environmentId, answer.workSessionIds ??
-          (answer.spans?.[0]?.launches ?? []).flatMap(({ sessionId }) => sessionId ? [sessionId] : [])] as const;
+        return {
+          environmentId,
+          companionId,
+          ids: answer.workSessionIds ??
+            (answer.spans?.[0]?.launches ?? []).flatMap(({ sessionId }) => sessionId ? [sessionId] : []),
+        };
       }));
       if (signal.aborted) return false;
-      setIndex((previous) => {
-        const next = new Map(previous);
-        for (const result of [...durable, ...results]) {
-          if (result.status !== "fulfilled") continue;
-          const [environmentId, ids] = result.value;
-          const existing = next.get(environmentId) ?? NO_LAUNCHES;
-          if (ids.some((id) => !existing.has(id))) next.set(environmentId, new Set([...existing, ...ids]));
+      let nextLaunches: Map<string, ReadonlySet<string>> | undefined;
+      let nextOrigins: Map<string, Map<string, string>> | undefined;
+      let nextPlacements: Map<string, CompanionThreadPlacements> | undefined;
+      for (const result of [...durable, ...results]) {
+        if (result.status !== "fulfilled") continue;
+        const { environmentId, companionId, ids } = result.value;
+        const existing = (nextLaunches ?? workSnapshot.launches).get(environmentId) ?? NO_LAUNCHES;
+        if (ids.some((id) => !existing.has(id))) {
+          (nextLaunches ??= new Map(workSnapshot.launches)).set(environmentId, new Set([...existing, ...ids]));
         }
-        return next.size !== previous.size || [...next].some(([id, ids]) => previous.get(id) !== ids) ? next : previous;
-      });
+        if (companionId) {
+          const currentOrigins = (nextOrigins ?? workSnapshot.origins).get(environmentId);
+          for (const id of ids) {
+            if (currentOrigins?.get(id) === companionId) continue;
+            if (!nextOrigins) nextOrigins = new Map(workSnapshot.origins);
+            const envMap = new Map(nextOrigins.get(environmentId) ?? []);
+            envMap.set(id, companionId);
+            nextOrigins.set(environmentId, envMap);
+          }
+        }
+      }
+      for (const result of placementRes) {
+        if (result.status !== "fulfilled") continue;
+        const { environmentId, placements } = result.value;
+        const prev = (nextPlacements ?? workSnapshot.placements).get(environmentId);
+        if (prev && JSON.stringify(prev) === JSON.stringify(placements)) continue;
+        (nextPlacements ??= new Map(workSnapshot.placements)).set(environmentId, placements);
+      }
+      if (nextLaunches || nextOrigins || nextPlacements) {
+        workSnapshot = {
+          launches: nextLaunches ?? workSnapshot.launches,
+          origins: nextOrigins ?? workSnapshot.origins,
+          placements: nextPlacements ?? workSnapshot.placements,
+        };
+        emitWork();
+      }
     });
   }, [active, sources, visible]);
-  return index;
+  return store;
+}
+
+interface MobileCompanionWorkSnapshot {
+  readonly launches: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly origins: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  readonly placements: ReadonlyMap<string, CompanionThreadPlacements>;
+}
+
+let workSnapshot: MobileCompanionWorkSnapshot = {
+  launches: new Map(),
+  origins: new Map(),
+  placements: new Map(),
+};
+const workListeners = new Set<() => void>();
+
+function emitWork() {
+  for (const listener of workListeners) listener();
+}
+
+function subscribeWork(listener: () => void) {
+  workListeners.add(listener);
+  return () => {
+    workListeners.delete(listener);
+  };
+}
+
+function getWorkSnapshot(): MobileCompanionWorkSnapshot {
+  return workSnapshot;
+}
+
+function setEnvPlacements(environmentId: string, nextPlacements: CompanionThreadPlacements) {
+  const prev = workSnapshot.placements.get(environmentId);
+  if (prev && JSON.stringify(prev) === JSON.stringify(nextPlacements)) return;
+  const nextMap = new Map(workSnapshot.placements);
+  nextMap.set(environmentId, nextPlacements);
+  workSnapshot = { ...workSnapshot, placements: nextMap };
+  emitWork();
+}
+
+export async function refreshMobileCompanionPlacements(
+  environmentId: EnvironmentId,
+  signal?: AbortSignal,
+): Promise<CompanionThreadPlacements | null> {
+  const answer = await postRubato<{ placements?: CompanionThreadPlacements }>(
+    environmentId,
+    "/rubato/companion",
+    "thread-placements",
+    {},
+    { timeoutMs: 4_000, signal },
+  );
+  if (!answer.placements) return null;
+  setEnvPlacements(environmentId, answer.placements);
+  return answer.placements;
+}
+
+export async function promoteCompanionThread(
+  environmentId: EnvironmentId,
+  sessionId: string,
+  companionId?: string | null,
+): Promise<CompanionThreadPlacements> {
+  const current = workSnapshot.placements.get(environmentId) ?? {};
+  const optimistic: CompanionThreadPlacements = {
+    ...current,
+    [sessionId]: {
+      mode: "ordinary",
+      companionId:
+        companionId ??
+        current[sessionId]?.companionId ??
+        workSnapshot.origins.get(environmentId)?.get(sessionId) ??
+        null,
+      updatedAt: Date.now(),
+    },
+  };
+  setEnvPlacements(environmentId, optimistic);
+  try {
+    const answer = await postRubato<{ placements: CompanionThreadPlacements }>(
+      environmentId,
+      "/rubato/companion",
+      "promote-thread",
+      { sessionId, ...(companionId ? { companionId } : {}) },
+      { timeoutMs: 4_000 },
+    );
+    setEnvPlacements(environmentId, answer.placements);
+    return answer.placements;
+  } catch (error) {
+    setEnvPlacements(environmentId, current);
+    throw error;
+  }
+}
+
+export async function moveThreadToCompanion(
+  environmentId: EnvironmentId,
+  sessionId: string,
+  companionId: string,
+): Promise<CompanionThreadPlacements> {
+  const current = workSnapshot.placements.get(environmentId) ?? {};
+  const optimistic: CompanionThreadPlacements = {
+    ...current,
+    [sessionId]: { mode: "companion", companionId, updatedAt: Date.now() },
+  };
+  setEnvPlacements(environmentId, optimistic);
+  try {
+    const answer = await postRubato<{ placements: CompanionThreadPlacements }>(
+      environmentId,
+      "/rubato/companion",
+      "move-thread-to-companion",
+      { sessionId, companionId },
+      { timeoutMs: 4_000 },
+    );
+    setEnvPlacements(environmentId, answer.placements);
+    return answer.placements;
+  } catch (error) {
+    setEnvPlacements(environmentId, current);
+    throw error;
+  }
+}
+
+export function useCompanionThreadPlacements(environmentId: EnvironmentId | null | undefined): CompanionThreadPlacements {
+  const store = useSyncExternalStore(subscribeWork, getWorkSnapshot, getWorkSnapshot);
+  useEffect(() => {
+    if (!environmentId) return;
+    return startRoomPoll(15_000, async (signal) => {
+      await refreshMobileCompanionPlacements(environmentId, signal).catch(() => null);
+    });
+  }, [environmentId]);
+  return (environmentId ? store.placements.get(environmentId) : undefined) ?? {};
+}
+
+export function useCompanionWorkThreadInfo(
+  environmentId: EnvironmentId | null | undefined,
+  threadId: string | null | undefined,
+) {
+  const store = useSyncExternalStore(subscribeWork, getWorkSnapshot, getWorkSnapshot);
+  return useMemo(() => {
+    if (!environmentId || !threadId) {
+      return { sessionId: null, isCompanionWork: false, promoted: false, companionId: null };
+    }
+    const sessionId = importedWorkSessionId(threadId);
+    if (!sessionId) {
+      return { sessionId: null, isCompanionWork: false, promoted: false, companionId: null };
+    }
+    const origin =
+      store.origins.get(environmentId)?.get(sessionId) ??
+      (store.launches.get(environmentId)?.has(sessionId) ? "segno" : null);
+    const state = resolveCompanionThreadState(sessionId, origin, store.placements.get(environmentId));
+    return { sessionId, ...state };
+  }, [environmentId, threadId, store]);
+}
+
+export function useCompanionMoveMenuItems(thread: { readonly environmentId: EnvironmentId; readonly id: string }): MenuAction[] {
+  const gt = useGT();
+  const { companions } = useCompanions(true);
+  const info = useCompanionWorkThreadInfo(thread.environmentId, thread.id);
+  return useMemo(() => {
+    if (!info.isCompanionWork || !info.sessionId) return [];
+    const choices = companions.filter((c) => c.environmentId === thread.environmentId);
+    if (choices.length === 0) return [];
+    return [
+      {
+        id: "rubato-move-companion",
+        title: gt`Move to companion`,
+        image: "arrow.uturn.backward",
+        subactions: choices.map((companion) => ({
+          id: `rubato-move-companion:${companion.id}`,
+          title: companion.title ?? companion.id,
+          state: companion.id === info.companionId ? ("on" as const) : ("off" as const),
+        })),
+      },
+    ];
+  }, [companions, gt, info.companionId, info.isCompanionWork, info.sessionId, thread.environmentId]);
 }
 
 export function useThreadListVisibility(visible: boolean) {
   const { preferences, save, loaded } = useVisibilityPreferences();
   const showLeads = preferences?.rubatoShowCompanionLeads === true;
-  const launches = useCompanionLaunchSessions(visible && !showLeads);
+  const work = useCompanionLaunchSessions(visible);
   const keys = preferences?.rubatoHiddenProjectKeys ?? NO_PROJECTS;
   const hidden = useMemo(() => new Set(keys), [keys]);
   return {
@@ -115,7 +327,7 @@ export function useThreadListVisibility(visible: boolean) {
       return visibleProjects(items, hidden);
     },
     filterThreads<T extends ProjectRef & { readonly id: string }>(items: readonly T[]) {
-      return withoutCompanionWorkThreads(visibleProjects(items, hidden), launches, showLeads);
+      return withoutCompanionWorkThreads(visibleProjects(items, hidden), work.launches, showLeads, work.placements);
     },
   };
 }

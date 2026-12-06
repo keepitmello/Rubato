@@ -451,3 +451,39 @@ test('a companion made from the app: create, its nameless row with chips, a pict
   assert.deepEqual(del.body, { ok: true, id, removedHome: true });
   assert.equal((await post('companions')).body.companions.some((item) => item.id === id), false);
 });
+
+test('thread placements promote a companion work thread to ordinary and move it between companions', async (t) => {
+  const { env, post } = await setup(t);
+  const created = await post('create');
+  assert.equal(created.status, 200);
+  const otherId = created.body.companion.id;
+
+  const { writePanel } = await import('../../companion/companion.mjs');
+  writePanel({
+    leads: [{ sessionId: 'S1', title: '원화 출금 오류 조사', cwd: '/tmp/work', state: 'running', since: 1000 }],
+    finished: [],
+  }, env);
+
+  // Initially empty placements; S1 lives on segno's panel.
+  assert.deepEqual((await post('thread-placements')).body, { placements: {} });
+  assert.deepEqual((await post('panel', { companionId: 'segno' })).body.leads.map((l) => l.sessionId), ['S1']);
+  assert.deepEqual((await post('panel', { companionId: otherId })).body.leads.map((l) => l.sessionId), []);
+
+  // Promote S1 to ordinary: stays in placements as ordinary and remembers segno.
+  const promoted = await post('promote-thread', { sessionId: 'S1', companionId: 'segno' });
+  assert.equal(promoted.status, 200);
+  assert.equal(promoted.body.placements.S1.mode, 'ordinary');
+  assert.equal(promoted.body.placements.S1.companionId, 'segno');
+
+  // Move S1 to the second companion: leaves segno's panel and appears on the target companion's panel.
+  const moved = await post('move-thread-to-companion', { sessionId: 'S1', companionId: otherId });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.placements.S1.mode, 'companion');
+  assert.equal(moved.body.placements.S1.companionId, otherId);
+  assert.deepEqual((await post('panel', { companionId: 'segno' })).body.leads.map((l) => l.sessionId), []);
+  assert.deepEqual((await post('panel', { companionId: otherId })).body.leads.map((l) => l.sessionId), ['S1']);
+
+  // Moving to an unknown companion is refused with 400.
+  const bad = await post('move-thread-to-companion', { sessionId: 'S1', companionId: 'does-not-exist' });
+  assert.equal(bad.status, 400);
+});
