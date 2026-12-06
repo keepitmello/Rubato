@@ -68,7 +68,8 @@ export async function drainForRestart({ host, gate, resumeFile, timeoutMs = DRAI
   if (!gate) return { drained: false, sessions: [] };
   gate.begin();
   for (const handle of host.liveRuntimes()) handle.publish((draft) => { draft.restarting = true; });
-  await writeResumeFile(resumeFile, await sessionsToResume(host), now).catch(onError);
+  const started = await sessionsToResume(host);
+  await writeResumeFile(resumeFile, started, now).catch(onError);
   const deadline = now() + timeoutMs;
   let quietSince;
   while (!signal?.aborted && now() < deadline) {
@@ -76,7 +77,12 @@ export async function drainForRestart({ host, gate, resumeFile, timeoutMs = DRAI
     else if ((quietSince ??= now()) + quietMs <= now()) break;
     await delay(50);
   }
-  const sessions = await sessionsToResume(host);
+  // A run that was going when the drain began stays one to continue even if it ended during the
+  // drain: an Antigravity turn ends there by itself (companion-agy.mjs `drained`). Continuing one
+  // that really finished is safe, since `continue` with `resume` does not run a finished turn again.
+  const running = new Set(started.filter((item) => item.continue).map((item) => item.sessionId));
+  const sessions = (await sessionsToResume(host)).map((item) => (running.has(item.sessionId) ? { ...item, continue: true } : item));
+  for (const sessionId of running) if (!sessions.some((item) => item.sessionId === sessionId)) sessions.push({ sessionId, continue: true });
   await writeResumeFile(resumeFile, sessions, now).catch(onError);
   return { drained: gate.quiet, sessions };
 }

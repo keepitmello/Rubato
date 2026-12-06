@@ -1144,10 +1144,25 @@ export function transcriptPrompt(messages, newUserSelection) {
   return blocks;
 }
 
+/**
+ * An engine restart (pi-server drain.mjs) waits for every run to reach its next model request
+ * (pi-runtime drain-gate). An Antigravity turn is one request that runs all its tools, so it never
+ * gets there: the restart waited its full two minutes and then cut the turn. Instead, once the
+ * gate closes and no Rubato tool is running, the turn is cancelled at AGY (its native session
+ * keeps everything so far), saved as `drained`, and the next engine resumes that native session
+ * with DRAINED_RESUME_PROMPT.
+ */
+const DRAIN_GATE_KEY = Symbol.for('rubato.drain-gate');
+const DRAIN_CHECK_MS = 200;
+const DRAIN_SETTLE_MS = 500;
+export const DRAINED_RESUME_PROMPT = 'Rubato restarted while you were working, and nothing you did so far was lost. ' +
+  'Continue the task from where you stopped; do not repeat finished steps.';
+
 export function createCompanionAgyProvider({ account, companionId, scheduled, ordinary = false, modelId: explicitModelId,
   getThinkingLevel, resolveAccount, createAssistantMessageEventStream, getCurrentSystemPrompt,
   sessionManager, open = openCompanionAgy, markResolved, runtimeMaxAgeMs = AGY_RUNTIME_MAX_AGE_MS,
-  emptyCatalogRetryMs = EMPTY_CATALOG_RETRY_MS, speedStore, speedStateDir, now = Date.now }) {
+  emptyCatalogRetryMs = EMPTY_CATALOG_RETRY_MS, speedStore, speedStateDir, now = Date.now,
+  drainGate = () => globalThis[DRAIN_GATE_KEY], drainCheckMs = DRAIN_CHECK_MS }) {
   const isSession = Boolean(scheduled || ordinary);
   const provider = ordinary ? 'agy' : (scheduled?.provider ?? `${COMPANION_AGY_PROVIDER}-${companionId}`);
   const api = ordinary
@@ -1285,7 +1300,10 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           const input = userEntries?.at(-1)?.id ?? digest(context.messages.filter(isRealUserMessage));
           const lastBranchMessage = branch?.findLast(entry => entry.type === 'message')?.message;
           const continuingAfterTools = lastBranchMessage?.role === 'toolResult';
-          if (state?.submitted === input && !continuingAfterTools) {
+          // A turn a restart stopped (`drained`): its native session already has the input.
+          const resumingDrained = state?.phase === 'drained' && state.submitted === input;
+          let resumeOnly = false;
+          if (state?.submitted === input && !continuingAfterTools && !resumingDrained) {
             throw new Error('This companion input was already sent to Antigravity; send a new message instead of replaying it');
           }
           let newUserSelection = 1;
@@ -1294,7 +1312,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             if (anchor < 0) state = undefined;
             else {
               const tail = userEntries.slice(anchor + 1);
-              if (tail.length === 0 && continuingAfterTools) {
+              if (tail.length === 0 && resumingDrained) {
+                resumeOnly = true;
+              } else if (tail.length === 0 && continuingAfterTools) {
                 state = undefined;
               } else {
                 const offsets = tail
@@ -1309,7 +1329,8 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           if (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed || connectionAged) {
             closeConnection();
           }
-          const prompt = transcriptPrompt(context.messages, state?.submitted ? newUserSelection : undefined);
+          const prompt = resumeOnly ? [{ type: 'text', text: DRAINED_RESUME_PROMPT }]
+            : transcriptPrompt(context.messages, state?.submitted ? newUserSelection : undefined);
           const payload = (await options.onPayload?.({ model: model.id, transport: 'acp' }, model)) ?? {};
           const requestedEffort = ordinary
             ? ((typeof options.reasoning === 'string' && options.reasoning !== 'off' ? options.reasoning : undefined)
@@ -1374,7 +1395,10 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             await liveWrite;
             await unlink(liveFile).catch(() => {});
           };
+          let toolsRunning = 0;
+          let toolsIdleSince = now();
           const executeTool = async (toolName, args, toolOptions) => {
+            toolsRunning += 1;
             const toolCallId = `agy-${randomUUID()}`;
             const call = { type: 'toolCall', id: toolCallId, name: toolName, arguments: args };
             markResolved(call);
@@ -1405,18 +1429,28 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               result = { content: [{ type: 'text', text: error.message }], isError: true };
               return result;
             } finally {
-              acceptingUpdates = false;
-              const isError = result?.isError === true;
-              const toolResult = { role: 'toolResult', toolCallId, toolName, content: result.content,
-                details: result.details, isError, timestamp: Date.now() };
-              addInFlight(result?.content);
-              liveToolResults.push({ type: 'message', timestamp: toolResult.timestamp, message: toolResult });
-              flushLive(true);
-              await options.onToolResult?.(toolResult);
-              await options.onProviderToolExecutionEnd?.({ type: 'tool_execution_end', toolCallId, toolName, result, isError });
+              try {
+                acceptingUpdates = false;
+                const isError = result?.isError === true;
+                const toolResult = { role: 'toolResult', toolCallId, toolName, content: result.content,
+                  details: result.details, isError, timestamp: Date.now() };
+                addInFlight(result?.content);
+                liveToolResults.push({ type: 'message', timestamp: toolResult.timestamp, message: toolResult });
+                flushLive(true);
+                await options.onToolResult?.(toolResult);
+                await options.onProviderToolExecutionEnd?.({ type: 'tool_execution_end', toolCallId, toolName, result, isError });
+              } finally {
+                toolsRunning -= 1;
+                toolsIdleSince = now();
+              }
             }
           };
-          const signal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal;
+          const drainStop = new AbortController();
+          let drained = false;
+          let drainWatch;
+          const turnSignal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal;
+          // Only the request to AGY is cancelled at a restart; a Rubato tool it runs is never cut.
+          const signal = AbortSignal.any([turnSignal, drainStop.signal]);
           signal.throwIfAborted();
           // The endpoint and MCP declaration live with the room. Its executor
           // changes with the turn; idle and cancelled calls never gain authority.
@@ -1533,7 +1567,14 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             // Persist before dispatch: a crash after a side effect must not
             // cause this same input to be submitted again on reconnect.
             save({ ...state, submitted: input, steeredMessageIds: [...steeredIds].slice(-64), phase: 'pending' });
-            currentTurn = { executeTool, signal };
+            currentTurn = { executeTool, signal: turnSignal };
+            drainWatch = setInterval(() => {
+              // A result just returned still has to reach AGY before its turn is cancelled.
+              if (drained || toolsRunning > 0 || now() - toolsIdleSince < DRAIN_SETTLE_MS || !drainGate()?.draining) return;
+              drained = true;
+              drainStop.abort(new Error('Rubato is restarting'));
+            }, drainCheckMs);
+            drainWatch.unref?.();
             const handleUpdate = (update) => {
               if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used)) {
                 midTurnUsage = { used: update.used, ...(Number.isFinite(update.size) ? { size: update.size } : {}) };
@@ -1576,6 +1617,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             while (true) {
               try {
                 await connection.prompt({ prompt: dispatchPrompt, signal, onUpdate: handleUpdate });
+                if (drained) break;
                 const hasVisibleResult = output.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()));
                 const agedProcess = Boolean(connection?.startedAt && runtimeMaxAgeMs > 0 && (now() - connection.startedAt) >= runtimeMaxAgeMs);
                 // Silent empty completion after 60m token expiry (#48319): recycle worker and resume once.
@@ -1589,6 +1631,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 }
                 break;
               } catch (error) {
+                if (drained) break;
                 // 401 / UNAUTHENTICATED hourly OAuth token refresh race (#47350): restart worker & resume once.
                 if (!retriedAuth && !isCompact && !signal.aborted && state?.sessionId && isAgyAuthExpiryError(error)) {
                   retriedAuth = true;
@@ -1615,6 +1658,16 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             }
             closeThinking();
             closeText();
+            if (drained) {
+              save({ ...saved, phase: 'drained' });
+              closeConnection();
+              // With tools done the reply stands as it is (an aborted reply would be dropped from the
+              // context and leave its tool results orphaned); without any, the aborted reply is what
+              // the next engine's resume continues from.
+              if (!output.content.some(block => block.type === 'toolCall')) {
+                throw Object.assign(new Error('Rubato restarted during this turn; it continues after the restart.'), { drained: true });
+              }
+            } else {
             if (Number.isFinite(connection.usage?.used)) {
               const used = connection.usage.used;
               const size = Number.isFinite(connection.usage?.size) && connection.usage.size > 0
@@ -1635,10 +1688,12 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               throw new Error('Antigravity ended the turn without a response or a Rubato tool call.');
             }
             save({ ...saved, completedModel: selected.model, phase: 'ready' });
+            }
           } catch (error) {
             closeConnection();
             throw error;
           } finally {
+            clearInterval(drainWatch);
             currentTurn = undefined;
             if (sessionManager) delete sessionManager[IN_FLIGHT_CONTEXT_USAGE];
             await clearLive();
@@ -1648,7 +1703,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           stream.end(output);
         })().catch(error => {
           finishTurn();
-          output.stopReason = options.signal?.aborted ? 'aborted' : 'error';
+          output.stopReason = options.signal?.aborted || error?.drained ? 'aborted' : 'error';
           output.errorMessage = error.message;
           stream.push({ type: 'error', reason: output.stopReason, error: output });
           stream.end(output);

@@ -578,3 +578,47 @@ test("the same branch projects once; an append, a branch move or a rollback proj
   manager.fileEntries.pop();
   assert.deepEqual(manager.buildSessionProjection().messages.map((message) => message.content[0].text), ["one"]);
 });
+
+test("a closing runtime saves the request it warms, and the next runtime of the session keeps warming it", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  t.after(() => mock.timers.reset());
+  const { existsSync, readFileSync } = await import("node:fs");
+  const { warmer, warms, calls, branch } = harness("anthropic", 0);
+  const file = join(scratch, `resume-${Math.random().toString(36).slice(2)}.jsonl`);
+  const saved = file.replace(/\.jsonl$/, "-artifacts/cache-warm.json");
+  warmer.sessionManager.getSessionFile = () => file;
+  const request = { model: model("anthropic"), context: { messages: [{ role: "user", content: "hi" }] },
+    options: { maxTokens: 64_000, reasoning: "high", sessionId: "s", apiKey: "secret", signal: new AbortController().signal, transformHeaders: async (h) => h } };
+  const next = () => new CacheWarmer(warmer.models, warmer.sessionManager, () => "idle");
+  const hooks = (current = model("anthropic")) => ({ getModel: (provider) => model(provider), currentModel: () => current,
+    rebuildOptions: (_model, options) => ({ ...options, rebuilt: true }) });
+  const close = (closing) => { closing.cancel(); return existsSync(saved); };
+
+  warmer.start(request, () => true);
+  warmer.onAgentSettled();
+  await advance(10 * MIN);
+  assert.equal(close(warmer), true, "saved on close");
+  assert.doesNotMatch(readFileSync(saved, "utf8"), /secret/, "no credential is written");
+
+  const resumed = next();
+  assert.equal(resumed.resumeSaved(hooks()), true);
+  assert.equal(existsSync(saved), false, "taken up once");
+  assert.equal(resumed.status.nextWarmAt, 40 * MIN, "the refresh still counts from the last real touch");
+  await advance(30 * MIN);
+  assert.equal(warms.length, 1);
+  assert.equal(calls.at(-1).rebuilt, true);
+  assert.equal(calls.at(-1).maxTokens, 64_000);
+  assert.equal(calls.at(-1).apiKey, undefined, "the next runtime resolves its own credentials");
+
+  // Not taken up: a message after it, another model, or a cache already expired.
+  const again = () => { const w = next(); w.start(request, () => true); w.onAgentSettled(); assert.equal(close(w), true); };
+  again();
+  branch.push({ type: "message", id: "later", message: { role: "user", timestamp: Date.now() } });
+  assert.equal(next().resumeSaved(hooks()), false, "a message since");
+  again();
+  assert.equal(next().resumeSaved(hooks(model("openai-codex"))), false, "another model");
+  again();
+  await advance(61 * MIN);
+  assert.equal(next().resumeSaved(hooks()), false, "the cache entry already expired");
+  assert.equal(next().resumeSaved(hooks()), false, "nothing saved");
+});
