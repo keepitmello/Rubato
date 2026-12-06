@@ -16,12 +16,13 @@ The name comes from *tempo rubato* ("stolen time" in music): move briskly on str
 
 Even when half a dozen workstreams are moving at once, you never have to play human router between agents.
 
-### Segno, Your Always-On Chief of Staff
+### Segno, the Chief of Staff Who Leads Your Agent Organization
 
-Juggling multiple repositories usually means babysitting multiple chat windows. With [Segno](docs/philosophy/segno.md), you talk or hop on a voice call with a single partner who knows all your active projects, delegates work to project leads, and brings back only the outcomes and decisions that need you.
+[Segno](docs/philosophy/segno.md) is the Chief of Staff at the head of an agent organization that works for you. Segno's organization has a lead for each goal and a team under each lead, so work gets split up and finished the way a small company does. You only talk with Segno, by text or voice call.
 
-- **Proactive on its own rhythm** — Rather than sitting idle until prompted, Segno wakes on a gentle heartbeat and morning/evening check-ins to check stalled work, review upcoming schedules, and bring you prepared options.
-- **Brainstorm freely without derailing active work** — Tossing around a side idea mid-flight (*"what if we switched coupons to points?"*) won't silently hijack a team that's fixing a checkout bug right now. Running work stays locked to what you agreed until you explicitly say to change course.
+- **A head who sees the whole business and sets direction** — Segno holds the goals and priorities of all your projects, the reasons behind past decisions, and the principles you care about, over months. It catches a decision in one project that collides with another, and even when you haven't called, it brings up stalled work and what to do next.
+- **Execution by Segno's organization** — Segno doesn't design or write code itself. It puts a lead on each goal, and the team that lead assembles handles everything from design through implementation and verification. Because Segno isn't tied up in execution, it keeps sight of the whole even with several goals running at once.
+- **Approvals that flow like a company's** — Segno signs off on leads' plans and team rosters with your authority. Only what belongs to you as the head—screen design, anything going out to others, things hard to undo, choices with big costs—comes up to you.
 
 ### Taskforces That Finish It Right the First Time
 
