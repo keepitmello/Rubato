@@ -18,6 +18,8 @@ export const RUBATO_ROUTES = [
   'memory.tsx',
   'scheduled.tsx',
   'stats.tsx',
+  // The status board the thread sidebar opens (status-board-edits.mjs).
+  'board.tsx',
   // Settings pages (companion-, permission-, phone-edits.mjs) and the old settings
   // addresses of the rail's pages (memory-, schedule-, stats-edits.mjs).
   '_chat.settings.companion.tsx',
@@ -94,6 +96,10 @@ export const ROUTE_TREE_EDITS = [
     "import { Route as MemoryRouteImport } from './routes/memory'\n"
   ],
   [
+    "import { Route as ApproveAgentRouteImport } from './routes/approve-agent'\n",
+    "import { Route as BoardRouteImport } from './routes/board'\n"
+  ],
+  [
     "import { Route as ChatSettingsSourceControlRouteImport } from './routes/_chat.settings.source-control'\n",
     "import { Route as ChatSettingsStatsRouteImport } from './routes/_chat.settings.stats'\n"
   ],
@@ -126,6 +132,10 @@ export const ROUTE_TREE_EDITS = [
     "const MemoryRoute = MemoryRouteImport.update({\n  id: '/memory',\n  path: '/memory',\n  getParentRoute: () => rootRouteImport,\n} as any)\n"
   ],
   [
+    "const ApproveAgentRoute = ApproveAgentRouteImport.update({\n",
+    "const BoardRoute = BoardRouteImport.update({\n  id: '/board',\n  path: '/board',\n  getParentRoute: () => rootRouteImport,\n} as any)\n"
+  ],
+  [
     "const ChatSettingsSourceControlRoute =\n",
     "const ChatSettingsStatsRoute = ChatSettingsStatsRouteImport.update({\n  id: '/stats',\n  path: '/stats',\n  getParentRoute: () => ChatSettingsRoute,\n} as any)\n"
   ],
@@ -150,8 +160,13 @@ export const ROUTE_TREE_EDITS = [
     "const ChatSettingsCompanionRoute = ChatSettingsCompanionRouteImport.update({\n  id: '/companion',\n  path: '/companion',\n  getParentRoute: () => ChatSettingsRoute,\n} as any)\n"
   ],
   [
-    "  '/': typeof ChatIndexRoute\n  '/approve-agent': typeof ApproveAgentRoute\n  '/connect': typeof ConnectRoute\n  '/connect-agent': typeof ConnectAgentRoute\n  '/guest': typeof GuestRoute\n",
-    "  '/': typeof ChatIndexRoute\n  '/approve-agent': typeof ApproveAgentRoute\n  '/connect': typeof ConnectRoute\n  '/connect-agent': typeof ConnectAgentRoute\n  '/guest': typeof GuestRoute\n  '/memory': typeof MemoryRoute\n",
+    "  '/': typeof ChatIndexRoute\n  '/approve-agent': typeof ApproveAgentRoute\n",
+    "  '/': typeof ChatIndexRoute\n  '/approve-agent': typeof ApproveAgentRoute\n  '/board': typeof BoardRoute\n",
+    "replace"
+  ],
+  [
+    "  '/board': typeof BoardRoute\n  '/connect': typeof ConnectRoute\n  '/connect-agent': typeof ConnectAgentRoute\n  '/guest': typeof GuestRoute\n",
+    "  '/board': typeof BoardRoute\n  '/connect': typeof ConnectRoute\n  '/connect-agent': typeof ConnectAgentRoute\n  '/guest': typeof GuestRoute\n  '/memory': typeof MemoryRoute\n",
     "replace"
   ],
   [
@@ -187,6 +202,11 @@ export const ROUTE_TREE_EDITS = [
   [
     "  '/settings/scheduled': typeof ChatSettingsScheduledRoute\n  '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute\n  '/settings/secrets': typeof ChatSettingsSecretsRoute\n  '/settings/snap-shot': typeof ChatSettingsSnapShotRoute\n  '/settings/source-control': typeof ChatSettingsSourceControlRoute\n",
     "  '/settings/scheduled': typeof ChatSettingsScheduledRoute\n  '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute\n  '/settings/secrets': typeof ChatSettingsSecretsRoute\n  '/settings/snap-shot': typeof ChatSettingsSnapShotRoute\n  '/settings/source-control': typeof ChatSettingsSourceControlRoute\n  '/settings/stats': typeof ChatSettingsStatsRoute\n",
+    "replace"
+  ],
+  [
+    "export interface FileRoutesByTo {\n  '/approve-agent': typeof ApproveAgentRoute\n",
+    "export interface FileRoutesByTo {\n  '/approve-agent': typeof ApproveAgentRoute\n  '/board': typeof BoardRoute\n",
     "replace"
   ],
   [
@@ -226,6 +246,11 @@ export const ROUTE_TREE_EDITS = [
     "replace"
   ],
   [
+    "  '/approve-agent': typeof ApproveAgentRoute\n  '/connect': typeof ConnectRoute\n",
+    "  '/approve-agent': typeof ApproveAgentRoute\n  '/board': typeof BoardRoute\n  '/connect': typeof ConnectRoute\n",
+    "replace"
+  ],
+  [
     "  '/pair': typeof PairRoute\n  '/welcome': typeof WelcomeRoute\n",
     "  '/memory': typeof MemoryRoute\n"
   ],
@@ -258,8 +283,13 @@ export const ROUTE_TREE_EDITS = [
     "  '/_chat/settings/stats': typeof ChatSettingsStatsRoute\n"
   ],
   [
-    "    | '/'\n    | '/approve-agent'\n    | '/connect'\n    | '/connect-agent'\n    | '/guest'\n",
-    "    | '/'\n    | '/approve-agent'\n    | '/connect'\n    | '/connect-agent'\n    | '/guest'\n    | '/memory'\n",
+    "    | '/'\n    | '/approve-agent'\n",
+    "    | '/'\n    | '/approve-agent'\n    | '/board'\n",
+    "replace"
+  ],
+  [
+    "    | '/board'\n    | '/connect'\n    | '/connect-agent'\n    | '/guest'\n",
+    "    | '/board'\n    | '/connect'\n    | '/connect-agent'\n    | '/guest'\n    | '/memory'\n",
     "replace"
   ],
   [
@@ -295,6 +325,11 @@ export const ROUTE_TREE_EDITS = [
   [
     "    | '/settings/scheduled'\n    | '/settings/scheduled-tasks'\n    | '/settings/secrets'\n    | '/settings/snap-shot'\n    | '/settings/source-control'\n",
     "    | '/settings/scheduled'\n    | '/settings/scheduled-tasks'\n    | '/settings/secrets'\n    | '/settings/snap-shot'\n    | '/settings/source-control'\n    | '/settings/stats'\n",
+    "replace"
+  ],
+  [
+    "  to:\n    | '/approve-agent'\n",
+    "  to:\n    | '/approve-agent'\n    | '/board'\n",
     "replace"
   ],
   [
@@ -334,6 +369,11 @@ export const ROUTE_TREE_EDITS = [
     "replace"
   ],
   [
+    "    | '/approve-agent'\n    | '/connect'\n",
+    "    | '/approve-agent'\n    | '/board'\n    | '/connect'\n",
+    "replace"
+  ],
+  [
     "    | '/pair'\n    | '/welcome'\n",
     "    | '/memory'\n"
   ],
@@ -366,6 +406,10 @@ export const ROUTE_TREE_EDITS = [
     "    | '/_chat/settings/stats'\n"
   ],
   [
+    "  ConnectRoute: typeof ConnectRoute\n",
+    "  BoardRoute: typeof BoardRoute\n"
+  ],
+  [
     "  PairRoute: typeof PairRoute\n",
     "  MemoryRoute: typeof MemoryRoute\n"
   ],
@@ -380,6 +424,10 @@ export const ROUTE_TREE_EDITS = [
   [
     "    '/guest': {\n",
     "    '/memory': {\n      id: '/memory'\n      path: '/memory'\n      fullPath: '/memory'\n      preLoaderRoute: typeof MemoryRouteImport\n      parentRoute: typeof rootRouteImport\n    }\n"
+  ],
+  [
+    "    '/approve-agent': {\n",
+    "    '/board': {\n      id: '/board'\n      path: '/board'\n      fullPath: '/board'\n      preLoaderRoute: typeof BoardRouteImport\n      parentRoute: typeof rootRouteImport\n    }\n"
   ],
   [
     "    '/_chat/settings/source-control': {\n",
@@ -452,6 +500,10 @@ export const ROUTE_TREE_EDITS = [
   [
     "  ChatSettingsStorageRoute: ChatSettingsStorageRoute,\n",
     "  ChatSettingsStatsRoute: ChatSettingsStatsRoute,\n"
+  ],
+  [
+    "  ConnectRoute: ConnectRoute,\n",
+    "  BoardRoute: BoardRoute,\n"
   ],
   [
     "  PairRoute: PairRoute,\n",
