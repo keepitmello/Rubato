@@ -17,6 +17,8 @@ export const providerOverlays = [
   'apps/web/src/components/settings/RubatoProvidersSettings.tsx',
   // Antigravity: Google logins as accounts, agy agents on them as system prompts.
   'packages/shared/src/rubatoAgyAccounts.ts',
+  'packages/shared/src/rubatoProviderLabels.ts',
+  'packages/shared/src/rubatoProviderLabels.test.ts',
   'packages/shared/src/rubatoAgyAccounts.test.ts',
   'packages/shared/src/rubatoAgyPickerAccounts.test.ts',
   'apps/web/src/components/chat/rubatoAgyPicker.ts',
@@ -187,7 +189,8 @@ export const providerEdits = {
   // The desktop's settings and picker and the phone's thread settings group Antigravity logins alike.
   'packages/shared/package.json': [
     ['    "./pullRequestAnchor": {\n',
-      '    "./rubatoAgyAccounts": {\n      "types": "./src/rubatoAgyAccounts.ts",\n      "import": "./src/rubatoAgyAccounts.ts"\n    },\n'],
+      '    "./rubatoAgyAccounts": {\n      "types": "./src/rubatoAgyAccounts.ts",\n      "import": "./src/rubatoAgyAccounts.ts"\n    },\n' +
+      '    "./rubatoProviderLabels": {\n      "types": "./src/rubatoProviderLabels.ts",\n      "import": "./src/rubatoProviderLabels.ts"\n    },\n'],
   ],
   'apps/web/src/routes/_chat.settings.providers.tsx': [
     [t3RouteImports, 'import { RubatoProvidersSettingsPanel } from "../components/settings/RubatoProvidersSettings";', 'replace'],
