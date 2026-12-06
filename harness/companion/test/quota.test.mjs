@@ -23,9 +23,12 @@ test('createQuotaReader caches within TTL and falls back to stale cache on failu
     },
   });
 
+  assert.equal(reader.lastUsage(), null, 'no usage before the first line');
   const first = await reader();
   assert.equal(first, 'Recommend: Claude (60%) | Claude 60%');
   assert.equal(calls, 1);
+  // The lead seats beside the line are ordered from the same reading (session-link.mjs).
+  assert.equal(reader.lastUsage().accounts[0].provider, 'anthropic');
 
   clock += 2_000;
   assert.equal(await reader(), 'Recommend: Claude (60%) | Claude 60%');
@@ -38,6 +41,7 @@ test('createQuotaReader caches within TTL and falls back to stale cache on failu
 
   clock += 25_000;
   assert.equal(await reader(), '', 'returns empty once past staleMs');
+  assert.equal(reader.lastUsage(), null, 'and so does the usage behind it');
 });
 
 test('heartbeatText does not include a QUOTA line', () => {

@@ -413,12 +413,13 @@ function paceOf(window, now) {
 }
 
 /**
- * Ranks usable primary lead pools (Claude main, Antigravity Neon; Claude -sub as fallback only)
- * by daily remaining headroom until reset, adjusted for current burn pace.
+ * Every lead pool whose quota could be read (Claude per lane, Antigravity main Neon), scored by
+ * daily remaining headroom until reset adjusted for current burn pace. A pool with a window at 0%
+ * is marked `out`; an unreadable one is absent, which is not proof of room. Seat ordering
+ * (agent-allocation.mjs orderSeat) reads this.
  */
-export function recommendLeadPools({ accounts = [] } = {}, { now = Date.now() } = {}) {
-  const primary = [];
-  const fallback = [];
+export function leadPoolStates({ accounts = [] } = {}, { now = Date.now() } = {}) {
+  const states = [];
 
   for (const row of accounts) {
     const windows = row.usageLimits?.windows;
@@ -449,10 +450,11 @@ export function recommendLeadPools({ accounts = [] } = {}, { now = Date.now() } 
 
     if (!weekly) continue;
     const left = clampPercent(100 - weekly.usedPercent);
-    if (left < 1) continue;
-
     const sessionLeft = session ? clampPercent(100 - session.usedPercent) : null;
-    if (sessionLeft !== null && sessionLeft < 1) continue;
+    if (left < 1 || (sessionLeft !== null && sessionLeft < 1)) {
+      states.push({ label, provider: row.provider, left, out: true, fallback: isFallback, tier: 3, score: -Infinity });
+      continue;
+    }
     const sessionLow = sessionLeft !== null && sessionLeft < LOW_SESSION_PERCENT;
 
     const pace = paceOf(weekly, now);
@@ -461,19 +463,31 @@ export function recommendLeadPools({ accounts = [] } = {}, { now = Date.now() } 
       ? dailyRate - (pace.stage ? pace.delta * PACE_DELTA_WEIGHT : 0)
       : left / 7;
 
-    const entry = {
+    states.push({
       label,
       provider: row.provider,
       left,
+      out: false,
+      fallback: isFallback,
       dailyRate,
       pace,
       sessionLeft,
       sessionLow,
       tier: isFallback ? 2 : (sessionLow ? 1 : 0),
       score,
-    };
-    (isFallback ? fallback : primary).push(entry);
+    });
   }
+  return states;
+}
+
+/**
+ * Ranks usable primary lead pools (Claude main, Antigravity Neon; Claude -sub as fallback only)
+ * by daily remaining headroom until reset, adjusted for current burn pace.
+ */
+export function recommendLeadPools(usage = {}, { now = Date.now() } = {}) {
+  const usable = leadPoolStates(usage, { now }).filter((state) => !state.out);
+  const primary = usable.filter((state) => !state.fallback);
+  const fallback = usable.filter((state) => state.fallback);
 
   const pool = primary.length > 0 ? primary : fallback;
   pool.sort((a, b) => (a.tier - b.tier) || (b.score - a.score) || (b.left - a.left));

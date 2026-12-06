@@ -9,6 +9,7 @@ const RUNTIME_FILES = Object.freeze([
   "render.mjs",
   "host-sdk.mjs",
   "side-chat.mjs",
+  "agent-allocation.mjs",
 ]);
 
 export const patches = Object.freeze([]);

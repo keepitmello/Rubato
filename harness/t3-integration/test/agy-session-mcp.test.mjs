@@ -27,7 +27,9 @@ import {
   stableBackgroundNoticeId,
   syncAgyTurnBoundary,
   formatAgyChildWakePayload,
+  withAllocationDescription,
 } from '../agy-native-tools.mjs';
+import { allocationSuffix, normalizeAllocation } from '../../pi-runtime/features/session-link/agent-allocation.mjs';
 import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from '../../pi-runtime/features/tool-search/tool.mjs';
 
@@ -828,4 +830,24 @@ test('batched rubato-runtime:wake team notices use deterministic ids, never pers
     ),
     /permanent failure/,
   );
+});
+
+test('agy sees the Agent and team_create descriptions end with the seats from Settings › Models', () => {
+  const allocation = normalizeAllocation({
+    seats: {
+      leadMain: { usual: [{ model: 'anthropic/claude-opus-5-5', effort: 'high' }], reserve: [] },
+      leadLight: { usual: [{ model: 'agy/main/gemini-4-neon', effort: 'low' }], reserve: [] },
+    },
+    rules: [{ kind: 'avoid', seat: 'verifier', models: ['openai-codex/gpt-6-astra'] }],
+  });
+  const read = () => allocation;
+  const agent = withAllocationDescription({ name: 'Agent', description: 'Start one child agent.' }, read);
+  assert.equal(agent.description, `Start one child agent.${allocationSuffix('Agent', allocation)}`);
+  assert.match(agent.description, /- Subagent main: usual anthropic\/claude-opus-5-5 \(high\)\n- Subagent light: usual agy\/main\/gemini-4-neon \(low\)/);
+  const team = withAllocationDescription({ name: 'team_create', description: 'Create a team.' }, read);
+  assert.match(team.description, /- Team verifier: usual anthropic\/claude-opus-5-5 \(high\); never openai-codex\/gpt-6-astra/);
+  const bash = { name: 'bash', description: 'Shell.' };
+  assert.equal(withAllocationDescription(bash, read), bash);
+  const broken = { name: 'Agent', description: 'Start one child agent.' };
+  assert.equal(withAllocationDescription(broken, () => { throw new Error('unreadable'); }), broken);
 });

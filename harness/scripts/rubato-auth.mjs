@@ -30,7 +30,8 @@ import {
 import { CredentialSlotRepository } from "../pi-runtime/features/providers/auth-pool/state-store.mjs";
 import { readDisabledProviders, setProviderDisabled, readAccountLoadBalancing, setAccountLoadBalancing } from "../pi-runtime/features/providers/provider-switch.mjs";
 import { readObservedUsage, usageObservedPath } from "../pi-runtime/features/providers/auth-pool/usage-observed.mjs";
-import { collectUsage, formatUsageText } from "./rubato-usage.mjs";
+import { collectUsage, formatUsageText, leadPoolStates } from "./rubato-usage.mjs";
+import { SEAT_IDS, formatRules, formatSeatPicks, readAllocation } from "../pi-runtime/features/session-link/agent-allocation.mjs";
 import { GEMINI_KEYCHAIN_SOURCE, GEMINI_PROVIDER_ID, deleteGeminiKeychainSecret, readGeminiKeychainSecret } from "../rubato-pi/src/gemini-keychain.mjs";
 import { geminiRequestsPath } from "../rubato-pi/src/gemini-request-count.mjs";
 import {
@@ -941,6 +942,18 @@ export async function statusJson(ctx) {
   };
 }
 
+/**
+ * 설정 › 모델의 에이전트 배치를 지금 쿼터 순서로. 리드가 Agent·team_create 로 모델을 고르기 전에
+ * 이 명령 하나로 쿼터와 자리별 순서를 같이 본다 (agent-allocation.mjs 가 설정의 정본).
+ */
+export function formatAllocationNow(usage, env = process.env) {
+  const { allocation } = readAllocation({ env });
+  const pools = leadPoolStates(usage);
+  const seats = SEAT_IDS.map((id) => formatSeatPicks(allocation, [id], pools));
+  const rules = formatRules(allocation);
+  return ["Allocation (Settings › Models), in the order to use now:", ...seats, ...(rules ? [rules.split(" | ").join("\n")] : [])].join("\n");
+}
+
 /** 연결된 계정마다 구독 사용량. GUI 의 Usage 화면이 서는 자리다 (rubato-usage.mjs). */
 export async function usageJson(ctx, overrides = {}) {
   const env = ctx.env ?? process.env;
@@ -1400,7 +1413,8 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     return;
   }
   if (argv[0] === "usage" && argv.length === 1) {
-    stdout.write(`${formatUsageText(await usageJson(ctx))}\n`);
+    const usage = await usageJson(ctx);
+    stdout.write(`${formatUsageText(usage)}\n\n${formatAllocationNow(usage, { ...(ctx.env ?? process.env), HOME: homeOf(ctx) })}\n`);
     return;
   }
   if (argv.length === 0) {

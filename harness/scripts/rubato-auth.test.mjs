@@ -10,6 +10,7 @@ import {
   createCliInteraction,
   createFileCredentials,
   describeState,
+  formatAllocationNow,
   handleAuthArgs,
   handleJsonArgs,
   main,
@@ -576,4 +577,29 @@ test("check hands the provider refresh a real signal, renews the slot and lifts 
   const state = JSON.parse(readFileSync(env.RUBATO_AUTH_POOL_STATE, "utf8")).providers.anthropic.lanes.stored.slots.sub;
   assert.equal(state.blockReason, undefined);
   assert.equal(state.failureCount, 0);
+});
+
+test("auth usage ends with every seat from Settings › Models in the order to use now", () => {
+  const home = mkdtempSync(join(tmpdir(), "rubato-auth-alloc-"));
+  const config = join(home, "agent-allocation.json");
+  writeFileSync(config, JSON.stringify({ version: 1,
+    seats: {
+      leadMain: { usual: [{ model: "anthropic/claude-opus-5-5", effort: "high" }, { model: "agy/main/gemini-4-neon", effort: "medium" }], reserve: [] },
+      leadLight: { usual: [{ model: "anthropic/claude-sonnet-5-5", effort: "high" }], reserve: [] },
+    },
+    rules: [{ kind: "approval", models: ["xai/grok-4.7"] }] }));
+  const usage = { accounts: [
+    { provider: "google-antigravity", account: "agy", accountLabel: "main",
+      usageLimits: { windows: [{ label: "Gemini · Weekly", kind: "weekly", usedPercent: 100 }] } },
+  ] };
+  assert.equal(formatAllocationNow(usage, { HOME: home, RUBATO_AGENT_ALLOCATION_CONFIG: config }), [
+    "Allocation (Settings › Models), in the order to use now:",
+    "Lead main → anthropic/claude-opus-5-5 (high)",
+    "Lead light → anthropic/claude-sonnet-5-5 (high)",
+    "Team owner → anthropic/claude-opus-5-5 (high)",
+    "Team verifier → anthropic/claude-opus-5-5 (high)",
+    "Subagent main → anthropic/claude-opus-5-5 (high)",
+    "Subagent light → anthropic/claude-sonnet-5-5 (high)",
+    "Only with the user's approval: xai/grok-4.7",
+  ].join("\n"));
 });
