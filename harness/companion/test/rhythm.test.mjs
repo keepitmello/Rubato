@@ -899,7 +899,8 @@ test('prompt: Segno leaves its voice and its name for the user behind when it wr
   assert.match(work, /브리프엔 목표, 이유, 사용자 결정\(원문\), 다 됐다고 볼 기준, 손대면 안 되는 것만 묶어\. 설계·구조·방법은 리드 몫이라 묶지 않아\./);
   assert.match(work, /그 일을 쥔 리드가 있으면 끝난 리드라도 거기 보내: 검수에서 나온 수정, 다음 단계, 오픈 뒤 고칠 것\./);
   assert.match(companion, /\*\*리드가 가져온 의도·팀 계획\*\*: 내가 맡긴 일에선 내 답이 사용자 승인이야\./, 'Segno approves its leads\' plans with the user\'s authority (user ff93564a, f974cc04)');
-  assert.match(companion, /  - 큰 규모: 팀원\(오너와 검증자 합쳐\) 네 명 이상, 배치에 없거나 허락받고 쓰는 모델, 같은 평가·실험 수십 번, 하루를 넘길 일\./, 'scale goes to the user (user 89c4c881)');
+  assert.match(companion, /리드가 `\[user decides\]`로 표시한 부분, 그리고 표시가 없어도 아래 '먼저 물어볼 것'에 닿는 부분은 승인하지 말고 추천을 붙여 사용자한테 물어\./, 'the list itself lives in settings (user 830fb962)');
+  assert.doesNotMatch(companion, /큰 규모: 팀원/, 'no second copy of the list in the piece');
   assert.doesNotMatch(companion, /대신 부탁|on behalf/);
   assert.match(work, /일을 넘길 때는 `dispatching` 스킬을 따라: 묶이는 것과 참고할 것을 가르고, 규모와 어떻게 돌려받을지를 적고, 넘긴 뒤엔 돌아올 때까지 맡겨 두고 끼어들지 않아\./, 'the brief recipe lives in the skill (user fd4b39dc)');
   assert.doesNotMatch(work, /혼자 읽어도 되는 브리프를 줘\. 원하는 결과, 아는 것, 묶이는 것/);

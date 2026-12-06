@@ -35,6 +35,8 @@ export interface CompanionSettings {
     readonly models?: readonly CompanionDreamModel[];
     readonly docs: { readonly cadence: DocsCadence; readonly roots: readonly DocsRoot[] };
   };
+  /** What it asks the user before approving a lead's plan (companion.mjs approval.askFirst); null is Rubato's default. */
+  readonly approval?: { readonly askFirst: string | null };
 }
 
 /** harness/companion/companion.mjs CALL_EFFORTS. */
@@ -211,6 +213,7 @@ export interface CompanionSettingsPatch {
     readonly models?: readonly CompanionDreamModel[];
     readonly docs?: { readonly cadence?: DocsCadence; readonly roots?: readonly DocsRoot[] };
   };
+  readonly approval?: { readonly askFirst?: string | null };
 }
 
 /** A conversation Segno handed work to and follows until that work ends (engine panel.json). */

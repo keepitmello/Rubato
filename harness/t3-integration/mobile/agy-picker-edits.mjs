@@ -29,7 +29,19 @@ export const mobileAgyPickerEdits = {
       '  hasUnifiedPiAgyModelsInProviders,\n' +
       '  isLocalAgyInstanceConfig,\n' +
       '  normalizeUnifiedAgySelection,\n' +
-      '} from "@t3tools/shared/rubatoAgyAccounts";\n',
+      '} from "@t3tools/shared/rubatoAgyAccounts";\n' +
+      'import { rubatoProviderLabel } from "@t3tools/shared/rubatoProviderLabels";\n',
+      'replace',
+    ],
+    // A Rubato model's route reads as its company ("OpenAI", not "openai-codex"), as on the desktop.
+    [
+      '        subtitle: model.subProvider ?? "",\n        providerKey: provider.instanceId,',
+      '        subtitle:\n          provider.driver === "rubato-pi" ? rubatoProviderLabel(model.subProvider) : (model.subProvider ?? ""),\n        providerKey: provider.instanceId,',
+      'replace',
+    ],
+    [
+      '        subtitle: model?.subProvider ?? "",\n        providerKey: fallbackModelSelection.instanceId,',
+      '        subtitle:\n          providerDriver === "rubato-pi" ? rubatoProviderLabel(model?.subProvider) : (model?.subProvider ?? ""),\n        providerKey: fallbackModelSelection.instanceId,',
       'replace',
     ],
     [
