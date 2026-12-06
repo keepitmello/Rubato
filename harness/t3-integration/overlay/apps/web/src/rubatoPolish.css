@@ -236,15 +236,15 @@
 [data-thread-details-card] {
   border-radius: var(--rb-radius-pop);
 }
-/* A section is a 20px heading, 2px air, then its 32px rows; T3 gave the 11px heading a
-   32px line and padded around it again. */
+/* A section is a 22px heading, then its 30px rows (polish-edits.mjs); T3 gave the 11px
+   heading a 32px line and padded around it again. */
 [data-thread-details-card] section {
-  padding: 8px 8px 6px;
+  padding: 6px 6px 4px;
   border-color: var(--rb-hairline);
 }
 [data-thread-details-card] section > div:first-child {
-  min-height: 20px;
-  margin-bottom: 2px;
+  min-height: 22px;
+  margin-bottom: 0;
   padding-inline: 10px;
 }
 [data-thread-details-card] .text-xs {
