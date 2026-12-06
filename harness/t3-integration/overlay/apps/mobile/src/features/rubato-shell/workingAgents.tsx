@@ -3,7 +3,7 @@
 // - under a thread that has agents at work, one row of their models' logos; a tap unfolds a line
 //   per agent (its logo, its name in its team, what it last said), and a line opens that agent;
 // - at the end of Working, the leads companions started, which the list leaves out, under their
-//   companion's face while they run: a lead is one line (its model's logo, its title, its agents'
+//   companion's mark while they run: a lead is one line (its model's logo, its title, its agents'
 //   logos, when it last moved), and a tap unfolds what it last said, its agents and "Open".
 // The agents come from the Mac's status board (packages/shared rubatoWorkingAgents.ts), asked while
 // the list is on screen. The folds are kept in the phone's preferences.
@@ -21,6 +21,7 @@ import { type WorkingAgent, type WorkingAgentBoard, workingAgentsBySession } fro
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
 import { Pressable, View } from "react-native";
+import { SvgXml } from "react-native-svg";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -31,6 +32,8 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AgentModelMark } from "../companions/AgentModelMark";
 import { CompanionAvatar } from "../companions/CompanionAvatar";
+import { hasCompanionMascot } from "../companions/companionAvatarDisplay";
+import { mascotSvg } from "../companions/mascotSvg";
 import { useCompanions } from "../companions/companionsStore";
 import { phoneLocale } from "../companions/copy";
 import { awaitPrepared, postRubato, rubatoFetch } from "../companions/rubatoHttp";
@@ -311,6 +314,15 @@ export function PhoneCompanionWork(props: {
   );
 }
 
+/** A companion's mark, as the desktop rail draws it: the built-in companion's line drawing, else its face. */
+function CompanionMark(props: { companionId: string; art: string | null; title: string }) {
+  const theme = useUniwindTheme();
+  if (hasCompanionMascot(props.companionId)) {
+    return <SvgXml xml={mascotSvg[props.companionId]} width={22} height={22} color={theme["--color-foreground"]} accessible={false} />;
+  }
+  return <CompanionAvatar companionId={props.companionId} art={props.art} title={props.title} size={22} />;
+}
+
 function CompanionGroup(props: {
   group: PhoneCompanionLeadGroup;
   art: string | null;
@@ -327,7 +339,7 @@ function CompanionGroup(props: {
         onPress={toggle}
         className={`${inset(props.pane)} min-h-[44px] flex-row items-center gap-2.5 active:opacity-60`}
       >
-        <CompanionAvatar companionId={companion.id} art={props.art} title={companion.title} size={22} />
+        <CompanionMark companionId={companion.id} art={props.art} title={companion.title} />
         <Text numberOfLines={1} className="min-w-0 flex-1 text-[15px] font-t3-bold text-foreground">
           {companion.title}
         </Text>
