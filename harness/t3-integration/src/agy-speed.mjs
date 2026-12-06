@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { SPEED_INDEX_EPOCH, SPEED_INDEX_SCHEMA_VERSION } from '../../rubato-pi/src/speed-index.mjs';
 
 const EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/;
 const TERMINAL_TOOL_STATUS = new Set(['completed', 'failed', 'cancelled']);
@@ -29,10 +30,13 @@ function applyConfigOptions(state, options) {
   for (const opt of options) {
     if (!opt || typeof opt !== 'object') continue;
     const id = opt.id ?? opt.configId;
+    const category = opt.category;
     const val = opt.currentValue ?? opt.value;
     if (typeof val !== 'string' || !val.trim()) continue;
     if (id === 'model') modelVal = val.trim();
-    else if (id === 'reasoning_effort' || id === 'effort') effortVal = val.trim();
+    else if (id === 'reasoning_effort' || id === 'effort' || id === 'thought_level' || category === 'thought_level') {
+      effortVal = val.trim();
+    }
   }
   if (modelVal) {
     const parsed = parseAgyModelEffort(modelVal, effortVal);
@@ -47,7 +51,10 @@ export function defaultAgySpeedStateDir(env = process.env, home = homedir()) {
   if (typeof env.RUBATO_AGY_SPEED_DIR === 'string' && env.RUBATO_AGY_SPEED_DIR.trim()) {
     return env.RUBATO_AGY_SPEED_DIR.trim();
   }
-  return path.join(home, '.rubato', 't3-home', 'userdata', 'rubato-session-state');
+  const t3Home = typeof env.T3CODE_HOME === 'string' && env.T3CODE_HOME.trim()
+    ? env.T3CODE_HOME.trim()
+    : path.join(home, '.rubato', 't3-home');
+  return path.join(t3Home, 'userdata', 'rubato-session-state');
 }
 
 function safeThreadFile(stateDir, threadId) {
@@ -227,14 +234,20 @@ export function createAgySpeedTracker({ store, stateDir, now = Date.now } = {}) 
           return null;
         }
         let recorded = false;
+        const at = new Date(endedAt).toISOString();
         for (const { durationMs, outputTokens } of turn.durations) {
           store.record({
+            schemaVersion: SPEED_INDEX_SCHEMA_VERSION,
+            epoch: SPEED_INDEX_EPOCH,
+            at,
             provider: 'agy-acp',
             model: s.model,
             effort: s.effort || 'unknown',
             effortSource: 'agy-acp',
             reasoning: s.effort !== 'unknown',
             streamKind: 'main',
+            networkStatus: 'unknown',
+            networkSource: 'undeclared',
             clientDurationMs: durationMs,
             serverDurationMs: durationMs,
             newInputTokens: 0,
@@ -249,7 +262,14 @@ export function createAgySpeedTracker({ store, stateDir, now = Date.now } = {}) 
           recorded = true;
         }
         if (!recorded) return null;
-        const result = store.getCachedScore?.();
+        const identity = {
+          provider: 'agy-acp',
+          model: s.model,
+          effort: s.effort || 'unknown',
+          effortSource: 'agy-acp',
+        };
+        store.setActiveIdentity?.(identity);
+        const result = store.getCachedScore?.(identity);
         const speedIndex = result?.status === 'ready' && Number.isFinite(result.score)
           ? Math.round(result.score)
           : null;

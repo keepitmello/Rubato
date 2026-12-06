@@ -7,6 +7,7 @@ import { createAgySpeedTracker, parseAgyModelEffort, readAgyThreadSpeed } from '
 import { createSessionStateService } from '../src/session-state.mjs';
 import { summarizeSpeedSamples } from '../src/stats/scan.mjs';
 import * as speedIndex from '../../rubato-pi/src/speed-index.mjs';
+import { createSpeedIndexStore } from '../../rubato-pi/src/speed-index-store.mjs';
 
 test('parseAgyModelEffort splits trailing effort suffix from model id', () => {
   assert.deepEqual(parseAgyModelEffort('gemini-4-neon-high'), { model: 'gemini-4-neon', effort: 'high' });
@@ -79,6 +80,55 @@ test('createAgySpeedTracker skips cold turn 1, excludes tool execution time, and
     const service = createSessionStateService({ bridge: () => ({ sessionState: () => null }), agySpeedDir: dir });
     assert.deepEqual(service.read('t-agy-1'), { speedIndex: 125, agents: [], teams: [], cache: null });
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createAgySpeedTracker reads thought_level config option and persists samples with real SpeedIndexStore', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rb-agy-speed-real-'));
+  const agentDir = path.join(dir, 'agent');
+  const stateDir = path.join(dir, 'state');
+  let clock = 1_796_500_000_000;
+  const store = createSpeedIndexStore({ agentDir, now: () => clock, autostartProbes: false, probesEnabled: false });
+  try {
+    const tracker = createAgySpeedTracker({ store, stateDir, now: () => clock });
+    tracker.fromClient({ id: 1, method: 'session/new', params: {} });
+    tracker.fromAgent({
+      id: 1,
+      result: {
+        sessionId: 's-real',
+        configOptions: [
+          { id: 'model', currentValue: 'gemini-4-neon' },
+          { id: 'thought_level', category: 'thought_level', currentValue: 'high' },
+        ],
+      },
+    });
+
+    // Cold turn 1 skipped
+    tracker.fromClient({ id: 2, method: 'session/prompt', params: { sessionId: 's-real', _meta: { rubato: { backgroundOrigin: { threadId: 't-real' } } } } });
+    clock += 1000;
+    tracker.fromAgent({ method: 'session/update', params: { sessionId: 's-real', update: { sessionUpdate: 'usage_update', used: 20_000, size: 1_048_576 } } });
+    tracker.fromAgent({ id: 2, result: { stopReason: 'end_turn' } });
+
+    // Warm turn 2 records into real store and activates identity
+    tracker.fromClient({ id: 3, method: 'session/prompt', params: { sessionId: 's-real', _meta: { rubato: { backgroundOrigin: { threadId: 't-real' } } } } });
+    tracker.fromAgent({ method: 'session/update', params: { sessionId: 's-real', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'x'.repeat(1200) } } } });
+    clock += 2000;
+    tracker.fromAgent({ method: 'session/update', params: { sessionId: 's-real', update: { sessionUpdate: 'usage_update', used: 35_000, size: 1_048_576 } } });
+    tracker.fromAgent({ id: 3, result: { stopReason: 'end_turn' } });
+
+    assert.equal(store.persistDisabled, false);
+    assert.deepEqual(store.activeIdentity(), {
+      provider: 'agy-acp',
+      model: 'gemini-4-neon',
+      effort: 'high',
+      effortSource: 'agy-acp',
+    });
+    const groupSamples = [...store.sessionGroups.values()].flat();
+    assert.equal(groupSamples.length, 1);
+    assert.equal(groupSamples[0].effort, 'high');
+  } finally {
+    store.stop();
     rmSync(dir, { recursive: true, force: true });
   }
 });

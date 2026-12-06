@@ -59,6 +59,67 @@ const TEAM_MEMBER_DIRECT_TOOLS = Object.freeze([
   'team_task_get',
   'team_task_update',
 ]);
+const MEMBER_SCOPED_ENV_KEYS = Object.freeze([
+  'RUBATO_MEMBER_TOOLS_ONLY',
+  'RUBATO_TASK_MEMBER',
+  'SENPI_TASK_MEMBER',
+  'RUBATO_TASK_MEMBER_TASK_ID',
+  'RUBATO_TASK_TEAM_CONFIG',
+  'SENPI_TASK_TEAM_CONFIG',
+]);
+const DETACHED_EVAL_MESSAGE_TYPE = 'senpi-codemode:detached-eval';
+
+/**
+ * Temporarily apply overrides to `process.env` ONLY for the synchronous invocation of `fn()`,
+ * restoring every touched key in `finally` before returning to the event loop.
+ * Used to isolate extensions whose registration reads `process.env` synchronously (such as
+ * `rubato-member.js` with `RUBATO_MEMBER_TOOLS_ONLY=1`) so concurrent sessions inside a shared
+ * daemon never observe another session's member/lead env.
+ */
+export function withScopedProcessEnvSync(overrides, fn) {
+  const saved = new Map();
+  for (const [key, value] of Object.entries(overrides)) {
+    saved.set(key, Object.hasOwn(process.env, key) ? process.env[key] : undefined);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return fn();
+  } finally {
+    for (const [key, prev] of saved) {
+      if (prev === undefined) delete process.env[key];
+      else process.env[key] = prev;
+    }
+  }
+}
+
+const runtimeBundleCache = new Map();
+async function loadAgyRuntimeBundle(root, agentDir) {
+  const key = `${root}\0${agentDir}`;
+  let pending = runtimeBundleCache.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const load = file => import(pathToFileURL(path.join(root, file)).href);
+      const { prepareRubatoCandidate } = await load('rubato-features/rubato-components/candidate-main.mjs');
+      const { createRubatoExtensionFactories } = await prepareRubatoCandidate(agentDir);
+      const sdk = await load('node_modules/@earendil-works/pi-coding-agent/dist/index.js');
+      const { emitSessionShutdownEvent } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/runner.js');
+      let memberPromise = null;
+      const loadMemberExtension = () => memberPromise ??= load('rubato-features/rubato-components/extensions/rubato-member.js')
+        .then(mod => (typeof mod?.default === 'function' ? mod.default : null))
+        .catch(error => {
+          memberPromise = null;
+          throw error;
+        });
+      return { createRubatoExtensionFactories, sdk, emitSessionShutdownEvent, loadMemberExtension };
+    })().catch(error => {
+      runtimeBundleCache.delete(key);
+      throw error;
+    });
+    runtimeBundleCache.set(key, pending);
+  }
+  return await pending;
+}
 
 export function isAgyTeamMemberEnv(env = process.env) {
   return Boolean(
@@ -108,13 +169,12 @@ async function invokeSessionRpc(session, method, payload) {
   return undefined;
 }
 
-export async function collectSessionPendingWork(session) {
+export async function collectSessionPendingWork(session, { detachedEvalIds } = {}) {
   const extensions = session?.extensionRunner?.extensions;
-  if (!Array.isArray(extensions)) return { items: [], active: 0, undelivered: 0 };
   const items = [];
   let active = 0;
   let undelivered = 0;
-  for (const ext of extensions) {
+  if (Array.isArray(extensions)) for (const ext of extensions) {
     const handlers = ext?.rpcHandlers;
     if (!handlers || typeof handlers.entries !== 'function') continue;
     const awaitedHandler = handlers.get('rubato.terminal.awaited-wakes');
@@ -147,20 +207,116 @@ export async function collectSessionPendingWork(session) {
       } catch { /* best-effort */ }
     }
   }
+  if (detachedEvalIds && detachedEvalIds.size > 0) {
+    for (const cellId of detachedEvalIds) {
+      active += 1;
+      items.push({ id: `eval:${cellId}`, description: `Detached eval cell ${cellId}` });
+    }
+  }
   return { items, active, undelivered };
 }
 
-async function createAgyLeadControlServer(session) {
+function trackEvalDetachment(activeDetachedEvals, args, result) {
+  const text = extractCustomMessageText(result?.content);
+  const cells = Array.isArray(result?.details?.cells) ? result.details.cells : [];
+  const cellStatus = cells[0]?.status;
+  const matchDetach = /Eval cell (\S+) detached\b/.exec(text);
+  if (cellStatus === 'detached' || matchDetach) {
+    const id = typeof result?.details?.detachedCell?.cellId === 'string' && result.details.detachedCell.cellId.trim()
+      ? result.details.detachedCell.cellId.trim()
+      : matchDetach?.[1]?.trim();
+    if (id) activeDetachedEvals.add(id);
+    return;
+  }
+  if (args?.action === 'stop' || args?.action === 'peek') {
+    const id = typeof args?.cell_id === 'string' ? args.cell_id.trim() : '';
+    if (id && (cellStatus === 'completed' || cellStatus === 'failed' || cellStatus === 'aborted' || cellStatus === 'cancelled'
+      || /\bis (?:completed|failed|cancelled|aborted)\b/.test(text))) {
+      activeDetachedEvals.delete(id);
+    }
+  }
+}
+
+function clearDetachedEvalFromNotice(activeDetachedEvals, message) {
+  if (message?.customType !== DETACHED_EVAL_MESSAGE_TYPE) return;
+  const directId = typeof message?.details?.cellId === 'string' ? message.details.cellId.trim() : '';
+  if (directId) {
+    activeDetachedEvals.delete(directId);
+    return;
+  }
+  const text = extractCustomMessageText(message?.content);
+  const match = /\b(?:Eval cell|cell_id[:=\s]+|cell)\s+([A-Za-z0-9_.-]+)/i.exec(text);
+  if (match?.[1] && activeDetachedEvals.has(match[1])) {
+    activeDetachedEvals.delete(match[1]);
+    return;
+  }
+  if (activeDetachedEvals.size === 1) activeDetachedEvals.clear();
+}
+
+async function readControlJson(req, maxBytes = 64 * 1024) {
+  let body = '';
+  for await (const chunk of req) {
+    body += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    if (Buffer.byteLength(body, 'utf8') > maxBytes) throw new Error('payload_too_large');
+  }
+  return body.trim() ? JSON.parse(body) : {};
+}
+
+export async function handleAgyLeadControlRequest(session, req, res, { getPendingWork } = {}) {
+  const pathname = typeof req.url === 'string' ? req.url.split('?')[0] : '';
+  if (pathname === '/pending-work' && (req.method === 'GET' || req.method === 'POST')) {
+    const work = getPendingWork ? await getPendingWork() : await collectSessionPendingWork(session);
+    const pending = work.active > 0 || work.undelivered > 0 || work.items.length > 0;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ pending, active: work.active, undelivered: work.undelivered, items: work.items }));
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.writeHead(403);
+    res.end();
+    return;
+  }
+  try {
+    const payload = await readControlJson(req);
+    if (pathname === '/agents/writing') {
+      const taskId = typeof payload?.taskId === 'string' ? payload.taskId.trim() : '';
+      const answer = taskId ? await invokeSessionRpc(session, 'rubato.task.live-message', { task_id: taskId }) : null;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ message: answer?.message && typeof answer.message === 'object' ? answer.message : null }));
+      return;
+    }
+    if (pathname === '/agents/control') {
+      const taskId = typeof payload?.taskId === 'string' ? payload.taskId.trim() : '';
+      const action = payload?.action;
+      let outcome;
+      if (action === 'stop') {
+        outcome = await invokeSessionRpc(session, 'rubato.task.cancel', {
+          task_id: taskId,
+          reason: 'Stopped by the user from the Agents panel',
+        });
+      } else if (action === 'send') {
+        const message = typeof payload?.message === 'string' ? payload.message : '';
+        outcome = await invokeSessionRpc(session, 'rubato.task.send', { to: taskId, message });
+      } else {
+        res.writeHead(400);
+        res.end('Unknown action');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(outcome ?? { kind: 'unavailable', reason: 'Task control is unavailable.' }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  } catch (error) {
+    res.writeHead(error?.message === 'payload_too_large' ? 413 : 500);
+    res.end(String(error?.message ?? error));
+  }
+}
+
+export async function createAgyLeadControlServer(session, { getPendingWork } = {}) {
   const token = `Bearer ${randomUUID()}${randomUUID()}`;
   const expected = Buffer.from(token);
-  const readJson = async (req, maxBytes = 64 * 1024) => {
-    let body = '';
-    for await (const chunk of req) {
-      body += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-      if (Buffer.byteLength(body, 'utf8') > maxBytes) throw new Error('payload_too_large');
-    }
-    return body.trim() ? JSON.parse(body) : {};
-  };
   const server = createServer(async (req, res) => {
     const auth = req.headers.authorization ?? '';
     const candidate = Buffer.from(auth);
@@ -168,48 +324,12 @@ async function createAgyLeadControlServer(session) {
       req.headers.origin
       || candidate.length !== expected.length
       || !timingSafeEqual(candidate, expected)
-      || req.method !== 'POST'
     ) {
       res.writeHead(403);
       res.end();
       return;
     }
-    try {
-      const payload = await readJson(req);
-      if (req.url === '/agents/writing') {
-        const taskId = typeof payload?.taskId === 'string' ? payload.taskId.trim() : '';
-        const answer = taskId ? await invokeSessionRpc(session, 'rubato.task.live-message', { task_id: taskId }) : null;
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ message: answer?.message && typeof answer.message === 'object' ? answer.message : null }));
-        return;
-      }
-      if (req.url === '/agents/control') {
-        const taskId = typeof payload?.taskId === 'string' ? payload.taskId.trim() : '';
-        const action = payload?.action;
-        let outcome;
-        if (action === 'stop') {
-          outcome = await invokeSessionRpc(session, 'rubato.task.cancel', {
-            task_id: taskId,
-            reason: 'Stopped by the user from the Agents panel',
-          });
-        } else if (action === 'send') {
-          const message = typeof payload?.message === 'string' ? payload.message : '';
-          outcome = await invokeSessionRpc(session, 'rubato.task.send', { to: taskId, message });
-        } else {
-          res.writeHead(400);
-          res.end('Unknown action');
-          return;
-        }
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(outcome ?? { kind: 'unavailable', reason: 'Task control is unavailable.' }));
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    } catch (error) {
-      res.writeHead(error?.message === 'payload_too_large' ? 413 : 500);
-      res.end(String(error?.message ?? error));
-    }
+    await handleAgyLeadControlRequest(session, req, res, { getPendingWork });
   });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -870,11 +990,10 @@ export function createAgyToolUi(base, elicit, sessionSignal) {
   };
 }
 
-export async function openAgyNativeTools({ cwd = process.cwd(), env = process.env, elicit } = {}) {
+export async function openAgyNativeTools({ cwd = process.cwd(), env = process.env, elicit, registerControlEndpoint } = {}) {
   process.env.RUBATO_EXTERNAL_WAKE = '1';
   const isMember = isAgyTeamMemberEnv(env);
   const childWake = readAgyChildWakeConfig(env);
-  if (isMember) process.env.RUBATO_MEMBER_TOOLS_ONLY = '1';
   const home = env.HOME || homedir();
   const agentDir = await realpath(env.RUBATO_PI_CODING_AGENT_DIR || path.join(home, '.rubato-pi', 'agent'));
   const descriptorPath = path.join(agentDir, 'server', 'connection.json');
@@ -885,12 +1004,9 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   const envThreadId = typeof env.T3CODE_THREAD_ID === 'string' && env.T3CODE_THREAD_ID.trim()
     ? env.T3CODE_THREAD_ID.trim()
     : null;
-  const load = file => import(pathToFileURL(path.join(root, file)).href);
   const toolEnv = normalizeAgyToolEnv(env, home, agentDir);
-  const { prepareRubatoCandidate } = await load('rubato-features/rubato-components/candidate-main.mjs');
-  const { createRubatoExtensionFactories } = await prepareRubatoCandidate(agentDir);
-  const sdk = await load('node_modules/@earendil-works/pi-coding-agent/dist/index.js');
-  const { emitSessionShutdownEvent } = await load('node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/runner.js');
+  const { createRubatoExtensionFactories, sdk, emitSessionShutdownEvent, loadMemberExtension } =
+    await loadAgyRuntimeBundle(root, agentDir);
   const settingsManager = sdk.SettingsManager.create(workspace, agentDir);
   const modelRuntime = await sdk.ModelRuntime.create({ authPath: path.join(agentDir, 'auth.json'),
     modelsPath: path.join(agentDir, 'models.json') });
@@ -904,6 +1020,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   let sessionRef = null;
   let leadControlServer = null;
   let publishedControlThreadId = null;
+  const activeDetachedEvals = new Set();
   const agyStateDir = defaultAgySpeedStateDir(env);
   let sessionStateFold = null;
   let stateFlushTimer = null;
@@ -945,7 +1062,9 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     savePersistedAgyOrigin(agentDir, origin);
     ensureSessionStateFold();
     if (leadControlServer && knownThreadId && publishedControlThreadId !== knownThreadId) {
-      if (publishedControlThreadId) removeAgyControlEndpoint(agyStateDir, publishedControlThreadId);
+      if (publishedControlThreadId) {
+        removeAgyControlEndpoint(agyStateDir, publishedControlThreadId, process.pid, leadControlServer.token);
+      }
       writeAgyControlEndpoint(agyStateDir, knownThreadId, leadControlServer);
       publishedControlThreadId = knownThreadId;
     }
@@ -1008,10 +1127,20 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     cwd: workspace, agentDir, settingsManager, modelRuntime, env: toolEnv, sessionLink, externalBridge: true,
   });
   if (isMember) {
-    const memberModule = await load('rubato-features/rubato-components/extensions/rubato-member.js');
-    const registerMember = memberModule?.default;
+    const registerMember = await loadMemberExtension();
     if (typeof registerMember === 'function') {
-      extensionFactories.push({ name: 'rubato-member', factory: registerMember });
+      const memberScopedEnv = { RUBATO_MEMBER_TOOLS_ONLY: '1' };
+      for (const key of MEMBER_SCOPED_ENV_KEYS) {
+        if (key === 'RUBATO_MEMBER_TOOLS_ONLY') continue;
+        memberScopedEnv[key] = typeof env[key] === 'string' ? env[key] : undefined;
+      }
+      // registerMemberExtension reads process.env synchronously before any await when
+      // RUBATO_MEMBER_TOOLS_ONLY=1, so scoped synchronous env binding isolates concurrent
+      // sessions inside a shared daemon without ever leaking member env across ticks.
+      extensionFactories.push({
+        name: 'rubato-member',
+        factory: (pi) => withScopedProcessEnvSync(memberScopedEnv, () => registerMember(pi)),
+      });
     }
   }
   const resourceLoader = new sdk.DefaultResourceLoader({
@@ -1047,7 +1176,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     const step = async () => {
       if (active.signal.aborted) return;
       try {
-        const pending = await collectSessionPendingWork(session);
+        const pending = await collectSessionPendingWork(session, { detachedEvalIds: activeDetachedEvals });
         const serialized = JSON.stringify(pending);
         if (serialized === lastAwaitingJson) return;
         const response = await fetch(childWake.awaitingUrl, {
@@ -1100,6 +1229,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       }
       try {
         const result = await rawExecuteTool(name, args, options);
+        if (name === 'eval') trackEvalDetachment(activeDetachedEvals, args, result);
         if (trackState) {
           feedSessionState({
             type: 'tool_execution_end',
@@ -1130,14 +1260,17 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       }
     };
   }
+  let closed = false;
   async function close() {
+    if (closed) return;
+    closed = true;
     active.abort();
     if (awaitingRetryTimer !== null) {
       clearTimeout(awaitingRetryTimer);
       awaitingRetryTimer = null;
     }
     if (publishedControlThreadId) {
-      removeAgyControlEndpoint(agyStateDir, publishedControlThreadId);
+      removeAgyControlEndpoint(agyStateDir, publishedControlThreadId, process.pid, leadControlServer?.token);
       publishedControlThreadId = null;
     }
     leadControlServer?.close();
@@ -1153,6 +1286,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     // Without AGY's approval channel there is no app thread to push wakes into (Gemini.app and
     // other plain MCP clients), so completions wait in a mailbox that `background_wait` drains.
     const mailbox = (isMember || childWake || env.RUBATO_AGY_APPROVAL_URL) ? null : createBackgroundMailbox();
+    const getPendingWork = () => collectSessionPendingWork(session, { detachedEvalIds: activeDetachedEvals });
     installAgyBackgroundNotifier({
       session,
       signal: active.signal,
@@ -1160,6 +1294,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
         ? async () => ({ threadId: 'agy-child', runId: 'agy-child' })
         : getBackgroundOrigin,
       notify: async (notice, message) => {
+        clearDetachedEvalFromNotice(activeDetachedEvals, message);
         if (childWake) {
           const response = await fetch(childWake.wakeUrl, {
             method: 'POST',
@@ -1181,6 +1316,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
         await link.run(client => client.externalLeadNotify(workspace, notice));
       },
       onUnrouted: mailbox ? message => {
+        clearDetachedEvalFromNotice(activeDetachedEvals, message);
         const text = formatMailboxNotice(message);
         if (text) mailbox.push(text);
       } : undefined,
@@ -1191,7 +1327,9 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       onError: error => process.stderr.write(`rubato-tools: ${error.error ?? error.message}\n`),
     });
     if (!isMember && !childWake) {
-      leadControlServer = await createAgyLeadControlServer(session).catch(() => null);
+      leadControlServer = registerControlEndpoint
+        ? await Promise.resolve(registerControlEndpoint(session, { getPendingWork })).catch(() => null)
+        : await createAgyLeadControlServer(session, { getPendingWork }).catch(() => null);
       if (leadControlServer && knownThreadId) {
         writeAgyControlEndpoint(agyStateDir, knownThreadId, leadControlServer);
         publishedControlThreadId = knownThreadId;
@@ -1207,6 +1345,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     });
     return {
       ...(mailbox ? withBackgroundWait(tools, mailbox, { taskStateDir: resolveTaskStateDir(workspace) }) : tools),
+      getPendingWork,
       close,
     };
   } catch (error) {

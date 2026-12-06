@@ -763,3 +763,97 @@ test('stdio MCP proxy env includes ELECTRON_RUN_AS_NODE=1 for packaged Electron 
     );
   }
 });
+
+test('rubatoAgyCompact prefers connection.compact over plain /compact chat prompt', async () => {
+  const compacted = [];
+  const prompts = [];
+  const entries = [{ id: 'u1', type: 'message', message: { role: 'user', content: 'next' } }];
+  const route = createCompanionAgyProvider({
+    companionId: 'segno',
+    account: { model: 'gemini-4-neon-high' },
+    sessionManager: {
+      getSessionId: () => 'segno-ls-compact',
+      getBranch: () => entries,
+      getEntries: () => entries,
+      appendCustomEntry: (customType, data) => entries.push({ id: `c${entries.length}`, type: 'custom', customType, data }),
+    },
+    createAssistantMessageEventStream: () => {
+      let done;
+      const promise = new Promise(r => { done = r; });
+      return { push() {}, end(out) { done(out); }, result: promise };
+    },
+    getCurrentSystemPrompt: () => 'Test',
+    markResolved: () => {},
+    open: async () => ({
+      sessionId: 'native-ls',
+      get closed() { return false; },
+      close() {},
+      async compact({ keep }) {
+        compacted.push(keep);
+        return true;
+      },
+      async prompt({ prompt, onUpdate }) {
+        prompts.push(prompt.map(p => p.text).join('\n'));
+        onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+      },
+    }),
+  });
+  const stream = route.config.streamSimple(route.config.models[0], {
+    messages: [{ role: 'user', content: 'next' }],
+  }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1:41234/mcp', headers: [{ value: 'Bearer t' }], close() {} }),
+    onPayload: async p => ({ ...p, rubatoAgyCompact: { keep: 'keep login fix' } }),
+  });
+  const out = await stream.result;
+  assert.deepEqual(compacted, ['keep login fix']);
+  assert.deepEqual(prompts, ['next']);
+  assert.ok(out.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction'));
+  route.close();
+});
+
+test('reusing an existing companion agent file refreshes its mtime to prevent stale pruning races', async (t) => {
+  const { stat, utimes } = await import('node:fs/promises');
+  const { spawn } = await import('node:child_process');
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-agy-mtime-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const peer = path.join(cwd, 'peer.mjs');
+  await writeFile(peer, `
+import { createInterface } from 'node:readline';
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line);
+  const result = method === 'session/new' ? { sessionId: 'fixture', configOptions: [
+    { id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }] },
+  ] } : {};
+  console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+}
+`);
+  const home = path.join(cwd, 'home');
+  const profile = path.join(home, '.gemini');
+  await mkdir(path.join(profile, 'antigravity-acp'), { recursive: true });
+  const openOnce = async () => {
+    let args;
+    const conn = await openCompanionAgy({
+      account: { home, profile, command: '/official/agy', model: 'gemini-4-neon' },
+      cwd,
+      systemPrompt: 'Stable companion prompt',
+      mcp: { name: 'rubato_companion' },
+      spawnProcess(_cmd, argv, opts) { args = argv; return spawn(process.execPath, [peer], opts); },
+    });
+    conn.close();
+    const scoped = args[args.indexOf('--gemini-dir') + 1];
+    const agent = args[args.indexOf('--agent') + 1];
+    return path.join(scoped, 'config', 'agents', `${agent}.md`);
+  };
+
+  const agentFile = await openOnce();
+  const tenDaysAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+  await utimes(agentFile, tenDaysAgo, tenDaysAgo);
+  const beforeReuse = (await stat(agentFile)).mtimeMs;
+  assert.ok(Date.now() - beforeReuse > 9 * 24 * 60 * 60 * 1000);
+
+  await openOnce();
+  const afterReuse = (await stat(agentFile)).mtimeMs;
+  assert.ok(Date.now() - afterReuse < 60_000, 'reusing existing agent file must refresh mtime');
+});
