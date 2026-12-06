@@ -490,20 +490,35 @@ export function uiText(value: string): string {
   return active ? active.text(value) : value;
 }
 
+// T3 renders English straight from its source text, so the upstream product name there never
+// passes the catalog branding (packages/shared rubatoWording.ts `brandRubatoText`). In English the
+// page pass does only that swap; in Korean it backs the dictionary for text it has no entry for.
+const PRODUCT_NAME = "T3 Code";
+export const brandTranslator: UiTranslator = {
+  lookup: (key) => (key.includes(PRODUCT_NAME) ? key.replaceAll(PRODUCT_NAME, "Rubato") : null),
+};
+
+function withBrand(translator: UiTranslator): UiTranslator {
+  return {
+    lookup: (key) => {
+      const found = translator.lookup(key);
+      return found === null ? brandTranslator.lookup(key) : brandTranslator.lookup(found) ?? found;
+    },
+  };
+}
+
+let applied: UiLanguage | null = null;
+
 /** Switches the page now. A failed dictionary load leaves Rubato's text in English. */
 export async function setUiLanguage(language: UiLanguage): Promise<void> {
-  if (language === current) return;
+  if (language === applied) return;
+  applied = language;
   current = language;
-  if (language === "ko") {
-    const translator = createUiTranslator(await loadKorean());
-    if (current !== "ko") return;
-    active?.stop();
-    active = createPageTranslation(document.body, translator, missingCollector());
-    active.start();
-  } else {
-    active?.stop();
-    active = null;
-  }
+  const translator = language === "ko" ? withBrand(createUiTranslator(await loadKorean())) : brandTranslator;
+  if (applied !== language) return;
+  active?.stop();
+  active = createPageTranslation(document.body, translator, language === "ko" ? missingCollector() : undefined);
+  active.start();
   for (const listener of listeners) listener();
 }
 
