@@ -9,10 +9,12 @@
 // 사람 것은 건드리지 않는다. 표식 줄이 없는 에이전트 파일은 사용자가 쓴 것이라 그대로
 // 두고, 같은 id 의 인스턴스가 이미 있으면 그대로 둔다. 인스턴스는 한 번만 넣는다 —
 // 사용자가 지운 것을 업데이트마다 되살리지 않는다.
+import { accessSync, constants as fsConstants } from 'node:fs';
 import { access, constants, lstat, mkdir, readdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentHeader, GENERATED_MARK } from './overlay/apps/server/src/provider/agyPrompt.mjs';
+import { isSupportedPiNodeVersion, readNodeBinaryVersion } from './agy-mcp-client.mjs';
 export { GENERATED_MARK };
 
 export const LEAD_AGENT = 'rubato-lead';
@@ -20,23 +22,6 @@ export const TEAMMATE_AGENT = 'rubato-teammate';
 export const WORKER_AGENT = 'rubato-agent';
 export const LEAD_INSTANCE_ID = 'agy-rubato-lead';
 export const MCP_SERVER_NAME = 'rubato-tools';
-/** The locally installed exploration server (`~/.rubato/local/agy-fast`); only these three tools. */
-export const AGY_FAST_NAME = 'agy_fast';
-const AGY_FAST_TOOLS = 'batch_search,quick_outline,read_slices';
-
-/** agy_fast's stdio command when it is installed under `home`, or undefined. */
-async function localAgyFast(home) {
-  const dir = path.join(home, '.rubato', 'local', 'agy-fast');
-  let command;
-  try {
-    command = (await readFile(path.join(dir, 'node-path'), 'utf8')).trim();
-  } catch (error) {
-    if (error?.code === 'ENOENT') return undefined;
-    throw error;
-  }
-  if (!path.isAbsolute(command)) return undefined;
-  return { command, args: [path.join(dir, 'mcp-server.mjs'), `--tools=${AGY_FAST_TOOLS}`] };
-}
 const PROMPTS = fileURLToPath(new URL('../prompts/', import.meta.url));
 const SKILLS = fileURLToPath(new URL('../skills/', import.meta.url));
 const MCP_SERVER = fileURLToPath(new URL('./agy-mcp-server.mjs', import.meta.url));
@@ -443,14 +428,35 @@ export async function installLeadSkills(
 
 /**
  * Registers or updates the `rubato-tools` stdio MCP server in `~/.gemini/config/mcp_config.json`.
- * Also registers agy_fast while it is installed locally and removes it once it is not.
  * Servers live here, not in ACP session/open, so a new and a resumed session carry the same tools.
  * Preserves all other user MCP servers and keeps `disabled: true` if the user disabled one.
  */
+export function resolvePlainNodeExecutable(
+  pathValue = process.env.PATH ?? process.env.Path,
+  platform = process.platform,
+  { readVersion = readNodeBinaryVersion } = {},
+) {
+  if (!pathValue) return undefined;
+  const binary = platform === 'win32' ? 'node.exe' : 'node';
+  const delimiter = platform === 'win32' ? ';' : ':';
+  for (const dir of pathValue.split(delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, binary);
+    try {
+      accessSync(candidate, platform === 'win32' ? fsConstants.F_OK : fsConstants.X_OK);
+      if (isSupportedPiNodeVersion(readVersion(candidate))) return candidate;
+    } catch { /* try next PATH entry */ }
+  }
+  return undefined;
+}
+
 export async function installLeadMcp(
   home,
-  { serverPath = MCP_SERVER, nodePath = process.execPath } = {},
+  { serverPath = MCP_SERVER, nodePath } = {},
 ) {
+  const resolvedNodePath = nodePath
+    ?? (process.versions.electron ? resolvePlainNodeExecutable() : undefined)
+    ?? process.execPath;
   const configPath = path.join(home, '.gemini', 'config', 'mcp_config.json');
   let config = {};
   let currentRaw = null;
@@ -471,34 +477,32 @@ export async function installLeadMcp(
   const servers = config.mcpServers && typeof config.mcpServers === 'object' && !Array.isArray(config.mcpServers)
     ? { ...config.mcpServers }
     : {};
+  // Migration cleanup: remove deprecated `agy_fast` entries from previously installed configs.
+  delete servers.agy_fast;
   const previous = servers[MCP_SERVER_NAME];
   const disabled = Boolean(previous && typeof previous === 'object' && previous.disabled === true);
-  const baseName = path.basename(nodePath).toLowerCase();
+  const baseName = path.basename(resolvedNodePath).toLowerCase();
   const isElectronBinary = baseName !== 'node' && baseName !== 'node.exe';
   const previousEnv = previous && typeof previous === 'object' && previous.env && typeof previous.env === 'object' && !Array.isArray(previous.env)
     ? { ...previous.env }
     : undefined;
-  const env = isElectronBinary
-    ? { ...(previousEnv ?? {}), ELECTRON_RUN_AS_NODE: '1' }
-    : previousEnv;
+  let env;
+  if (isElectronBinary) {
+    env = { ...(previousEnv ?? {}), ELECTRON_RUN_AS_NODE: '1' };
+  } else if (previousEnv) {
+    const cleaned = { ...previousEnv };
+    delete cleaned.ELECTRON_RUN_AS_NODE;
+    env = Object.keys(cleaned).length > 0 ? cleaned : undefined;
+  }
+  const baseEntry = previous && typeof previous === 'object' ? { ...previous } : {};
+  delete baseEntry.env;
   servers[MCP_SERVER_NAME] = {
-    ...(previous && typeof previous === 'object' ? previous : {}),
-    command: nodePath,
+    ...baseEntry,
+    command: resolvedNodePath,
     args: [path.resolve(serverPath)],
     ...(env ? { env } : {}),
     disabled,
   };
-  const fast = await localAgyFast(home);
-  const previousFast = servers[AGY_FAST_NAME];
-  if (fast) {
-    servers[AGY_FAST_NAME] = {
-      ...(previousFast && typeof previousFast === 'object' ? previousFast : {}),
-      ...fast,
-      disabled: Boolean(previousFast && typeof previousFast === 'object' && previousFast.disabled === true),
-    };
-  } else {
-    delete servers[AGY_FAST_NAME];
-  }
   const nextRaw = `${JSON.stringify({ ...config, mcpServers: servers }, null, 2)}\n`;
   if (currentRaw === nextRaw) return 'unchanged';
   await mkdir(path.dirname(configPath), { recursive: true });

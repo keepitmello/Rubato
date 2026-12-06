@@ -23,10 +23,10 @@ const INTERNAL_BASENAMES = new Set([
 const INTERNAL_SCRIPT_BASENAMES = new Set([
   "agy-acp-approval.mjs",
   "agy-mcp-server.mjs",
+  "agy-mcp-daemon.mjs",
 ]);
 
 const INTERNAL_RUBATO_SCRIPT_SUFFIXES = [
-  "/agy-fast/mcp-server.mjs",
   "/rubato-features/child-runtime/child-rpc-entry.mjs",
   "/pi-server/src/rpc-worker.mjs",
   "/rubato-components/extensions/rubato-memory-mcp.js",

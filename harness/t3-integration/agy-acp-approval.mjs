@@ -12,7 +12,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { AGY_NATIVE_DIR_ENV, agyLogDirectory, createAgyNative } from './agy-native.mjs';
 import { validExternalOrigin } from '../pi-server/src/external-follow.mjs';
-import { createSpeedIndexStore } from '../rubato-pi/src/speed-index-store.mjs';
+import { createSpeedIndexStore, resolveSpeedIndexAgentDir } from '../rubato-pi/src/speed-index-store.mjs';
 import { createAgySpeedTracker, defaultAgySpeedStateDir } from './src/agy-speed.mjs';
 
 const SESSION_OPEN_METHODS = new Set(['session/new', 'session/load', 'session/resume', 'session/fork']);
@@ -28,9 +28,37 @@ function argValue(args, flag) {
   return undefined;
 }
 
+async function agentUsesRubatoTools(agent, geminiDir, home) {
+  if (!agent) return false;
+  if (agent === RUBATO_LEAD_AGENT || agent.startsWith('rubato-lead-') || agent.startsWith('rubato-prompt-')) {
+    return true;
+  }
+  const candidates = [path.join(geminiDir, 'config', 'agents', `${agent}.md`)];
+  const defaultAgents = path.join(home, '.gemini', 'config', 'agents', `${agent}.md`);
+  if (defaultAgents !== candidates[0]) candidates.push(defaultAgents);
+  for (const file of candidates) {
+    try {
+      const raw = await readFile(file, 'utf8');
+      const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+      if (!match) continue;
+      const fm = match[1];
+      if (
+        /^\s*inheritMcp:\s*true\b/m.test(fm)
+        || /^\s*-\s*(?:name:\s*)?(?:'rubato-tools'|"rubato-tools"|rubato-tools(?![\w-]))/m.test(fm)
+        || /^\s*mcpServers:\s*\[[^\]]*(?:'rubato-tools'|"rubato-tools"|(?<![\w-])rubato-tools(?![\w-]))[^\]]*\]/m.test(fm)
+      ) {
+        return true;
+      }
+      return false;
+    } catch { /* try next candidate */ }
+  }
+  return false;
+}
+
 async function readRubatoToolsMcp(args, home) {
-  if (argValue(args, '--agent') !== RUBATO_LEAD_AGENT) return undefined;
+  const agent = argValue(args, '--agent');
   const geminiDir = argValue(args, '--gemini-dir') || path.join(home, '.gemini');
+  if (!(await agentUsesRubatoTools(agent, geminiDir, home))) return undefined;
   try {
     const raw = await readFile(path.join(geminiDir, 'config', 'mcp_config.json'), 'utf8');
     const entry = JSON.parse(raw)?.mcpServers?.[RUBATO_TOOLS_NAME];
@@ -166,7 +194,12 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       ...nativeOptions });
     const speed = env.RUBATO_SPEED_INDEX !== '0' && !process.env.NODE_TEST_CONTEXT
       ? createAgySpeedTracker({
-          store: createSpeedIndexStore({ autostartProbes: false, probesEnabled: false }),
+          store: createSpeedIndexStore({
+            agentDir: resolveSpeedIndexAgentDir(env, env.HOME || homedir())
+              ?? path.join(env.HOME || homedir(), '.rubato-pi', 'agent'),
+            autostartProbes: false,
+            probesEnabled: false,
+          }),
           stateDir: defaultAgySpeedStateDir(env, env.HOME || homedir()),
         })
       : null;

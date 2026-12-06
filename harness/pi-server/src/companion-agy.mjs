@@ -1,11 +1,18 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rename, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { agentHeader } from '../../t3-integration/overlay/apps/server/src/provider/agyPrompt.mjs';
+import { resolvePlainNodeExecutable } from '../../t3-integration/agy-lead.mjs';
+import {
+  agyLogDirectory,
+  compactConversationViaLanguageServer,
+  findLanguageServerPort,
+  languageServerClient,
+} from '../../t3-integration/agy-native.mjs';
 import { SCHEDULED_AGY_EFFORTS } from './scheduled-agy.mjs';
 
 export const COMPANION_AGY_PROVIDER = 'rubato-companion-acp';
@@ -22,6 +29,22 @@ const GEMINI = /^gemini-\d[\w.-]*$/;
 const EFFORT_SUFFIX = new RegExp(`^(gemini-.+)-(${SCHEDULED_AGY_EFFORTS.join('|')})$`);
 const envKeys = new Set(['PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'USERPROFILE',
   'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'COMSPEC', 'PATHEXT']);
+const STALE_COMPANION_AGENT_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function pruneStaleCompanionAgents(folder, keepFileName) {
+  try {
+    const cutoff = Date.now() - STALE_COMPANION_AGENT_MS;
+    const names = await readdir(folder);
+    await Promise.all(names.map(async (entry) => {
+      if (entry === keepFileName || !/^rubato-companion-[0-9a-f]{64}\.md$/.test(entry)) return;
+      const full = path.join(folder, entry);
+      const info = await stat(full).catch(() => null);
+      if (info?.isFile() && info.mtimeMs < cutoff) {
+        await unlink(full).catch(() => {});
+      }
+    }));
+  } catch { /* best-effort cleanup */ }
+}
 
 function resolveAgyInstanceEntry(instances, selection) {
   if (!selection.alias) {
@@ -261,7 +284,10 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
   await writeFile(agentFile, agentText, { mode: 0o600, flag: 'wx' }).catch(async error => {
     if (error.code !== 'EEXIST') throw error;
     if (await readFile(agentFile, 'utf8') !== agentText) throw new Error('The companion AGY agent file has changed');
+    const now = new Date();
+    await utimes(agentFile, now, now).catch(() => {});
   });
+  void pruneStaleCompanionAgents(folder, `${name}.md`);
   let connection;
   let active;
   const abort = () => {
@@ -280,7 +306,10 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
     const profileArgs = ['--gemini-dir', geminiDir, ...(account.isolated ? ['--app-data-dir', 'antigravity-acp'] : [])];
     const customArgs = ['--include-default-customizations=false'];
     const args = ['acp', '--sandbox', ...customArgs, ...profileArgs, '--agent', name];
-    connection = connect(spawnProcess(account.command, args, { env, cwd, stdio: 'pipe' }), {
+    const child = spawnProcess(account.command, args, { env, cwd, stdio: 'pipe' });
+    const logDir = agyLogDirectory(args, account.home);
+    let cachedLanguageServer;
+    connection = connect(child, {
       isActive: () => Boolean(active) && !active.signal?.aborted,
       onUpdate: update => active?.onUpdate(update),
       onUnavailableTool: name => active?.unavailableTools.push(name),
@@ -330,6 +359,24 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
       get closed() { return connection.closed; },
       get usage() { return connection.usage; },
       close: () => connection.close(),
+      async compact({ keep = '', signal } = {}) {
+        if (!child?.pid) return false;
+        if (!cachedLanguageServer) {
+          const port = await findLanguageServerPort(logDir, child.pid);
+          if (!port) return false;
+          cachedLanguageServer = languageServerClient(port);
+        }
+        const outcome = await compactConversationViaLanguageServer({
+          server: cachedLanguageServer,
+          sessionId,
+          keep,
+          signal,
+        });
+        if (outcome.stopReason !== 'end_turn') {
+          throw new Error(`Antigravity compaction stopped: ${outcome.stopReason}`);
+        }
+        return true;
+      },
       steer(steerPrompt) {
         if (!active || active.signal?.aborted || connection.closed) return false;
         // Official `agy acp` takes a mid-turn `session/prompt` as a live steer: it resolves the
@@ -629,11 +676,13 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
               return turn.executeTool(name, args, { ...toolOptions,
                 signal: toolOptions?.signal ? AbortSignal.any([turn.signal, toolOptions.signal]) : turn.signal });
             }, deferredInvoker: true, alwaysLoad: scheduled
-              ? ['tool_search', 'memory_search', 'read', 'edit', 'write', 'apply_patch', 'bash', 'grep', 'find', 'ls', 'webfetch', 'Agent', 'TaskOutput', 'team_create', 'team_Wait']
+              ? ['tool_search', 'memory_search', 'read', 'edit', 'write', 'apply_patch', 'bash', 'grep', 'find', 'ls', 'webfetch', 'Agent', 'TaskOutput', 'team_create']
               : ['reply', 'tool_search', 'memory_search', 'read', 'edit', 'write', 'bash', 'session_create', 'session_send', 'session_list', 'session_read', 'session_stop', 'companion_commit', 'companion_settings'] });
-          const mcp = { name: scheduled ? 'rubato_session' : 'rubato_companion', command: process.execPath,
+          const proxyNode = (process.versions.electron ? resolvePlainNodeExecutable() : undefined) ?? process.execPath;
+          const mcp = { name: scheduled ? 'rubato_session' : 'rubato_companion', command: proxyNode,
             args: [fileURLToPath(new URL('./agy-stdio-proxy.mjs', import.meta.url))],
-            env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+            env: [
+              { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
               { name: 'RUBATO_SESSION_MCP_URL', value: endpoint.url },
               { name: 'RUBATO_SESSION_MCP_BEARER', value: endpoint.headers[0].value }] };
           try {
@@ -664,11 +713,18 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
             currentTurn = { executeTool, signal };
             if (payload?.rubatoAgyCompact) {
               const keep = typeof payload.rubatoAgyCompact.keep === 'string' ? payload.rubatoAgyCompact.keep.trim() : '';
-              await connection.prompt({
-                prompt: [{ type: 'text', text: keep ? `/compact ${keep}` : '/compact' }],
-                signal,
-                onUpdate: () => {},
-              });
+              // Custom `--agent` sessions omit `/compact` from agy's slash handler and treat it
+              // as plain chat; run agy's system `/compact` through its language server when available.
+              const compactedNatively = typeof connection.compact === 'function'
+                ? await connection.compact({ keep, signal })
+                : false;
+              if (!compactedNatively) {
+                await connection.prompt({
+                  prompt: [{ type: 'text', text: keep ? `/compact ${keep}` : '/compact' }],
+                  signal,
+                  onUpdate: () => {},
+                });
+              }
               output.content.push({
                 type: 'providerNative',
                 subtype: 'compaction',

@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { randomUUID, timingSafeEqual } from "node:crypto"
-import { readFile } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 import { createServer } from "node:http"
 import path from "node:path"
 import { promisify } from "node:util"
@@ -41,6 +41,18 @@ const RUBATO_TOOLS_NAME = "rubato-tools"
 const RPC_TIMEOUT_MS = 30_000
 const MCP_READY_TIMEOUT_MS = 20_000
 const MCP_SETTLE_MS = 300
+const AGENT_LIST_CACHE_TTL_MS = 5 * 60_000
+const verifiedAgentCache = new Map<string, { readonly stamp: string; readonly expiresAt: number }>()
+
+async function readAgentStamp(home: string, agent: string): Promise<string | undefined> {
+  const agentsDir = path.join(home, ".gemini", "config", "agents")
+  const [dirStat, fileStat] = await Promise.all([
+    stat(agentsDir).catch(() => undefined),
+    stat(path.join(agentsDir, `${agent}.md`)).catch(() => undefined),
+  ])
+  if (!dirStat || !fileStat) return undefined
+  return `${dirStat.mtimeMs}:${fileStat.mtimeMs}:${fileStat.size}`
+}
 
 export type AgyRunnerOptions = {
   readonly env?: NodeJS.ProcessEnv
@@ -120,6 +132,16 @@ async function resolveAgentArg(
   if (!preferredAgent) {
     throw new RunnerError({ kind: "session-create-failed", message: "A Rubato AGY agent must be selected; refusing to use the Antigravity default agent." })
   }
+  const home = env.HOME || ""
+  const cacheKey = `${binary}\0${home}\0${preferredAgent}`
+  const cached = home ? verifiedAgentCache.get(cacheKey) : undefined
+  if (cached && cached.expiresAt > Date.now()) {
+    const stamp = await readAgentStamp(home, preferredAgent)
+    if (stamp !== undefined && stamp === cached.stamp) {
+      return ["--agent", preferredAgent]
+    }
+    verifiedAgentCache.delete(cacheKey)
+  }
   let listing: string
   try {
     const { stdout } = await execFileAsync(binary, ["agents"], {
@@ -137,6 +159,12 @@ async function resolveAgentArg(
   if (!hasListedAgent(listing, preferredAgent)) {
     throw new RunnerError({ kind: "session-create-failed",
       message: `AGY cannot load the Rubato agent ${preferredAgent}. Repair its agent configuration before starting this Agent call.` })
+  }
+  if (home) {
+    const stamp = await readAgentStamp(home, preferredAgent)
+    if (stamp !== undefined) {
+      verifiedAgentCache.set(cacheKey, { stamp, expiresAt: Date.now() + AGENT_LIST_CACHE_TTL_MS })
+    }
   }
   return ["--agent", preferredAgent]
 }

@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the agy home is prepared with plain file calls before the CLI starts.
+// @effect-diagnostics globalDate:off -- local TTL cache for `agy agents` verification runs outside Effect Clock.
 import { accessSync, constants as fsConstants } from "node:fs";
-import { access, copyFile, lstat, mkdir, readlink, rm, symlink } from "node:fs/promises";
+import { access, copyFile, lstat, mkdir, readlink, rm, stat, symlink } from "node:fs/promises";
 import path from "node:path";
 
 import { AGY_NATIVE_DIR_ENV, agyNativeDir } from "./RubatoAgyNative.ts";
@@ -184,4 +185,52 @@ export function localAgyModels<Model extends { readonly slug: string; readonly n
 // `agy agents` prints one agent per line; agy silently falls back to its default for an unknown name.
 export function hasLocalAgyAgent(listing: string, agent: string) {
   return listing.split(/\r?\n/).some((line) => line.trim() === agent);
+}
+
+const LOCAL_AGY_AGENT_CACHE_TTL_MS = 5 * 60_000;
+const localAgyAgentCache = new Map<string, { readonly stamp: string; readonly expiresAt: number }>();
+
+async function agentDirectoryStamp(userHome: string, agent: string): Promise<string | undefined> {
+  const agentsDir = path.join(userHome, ".gemini", "config", "agents");
+  const [dirStat, fileStat] = await Promise.all([
+    stat(agentsDir).catch(() => undefined),
+    stat(path.join(agentsDir, `${agent}.md`)).catch(() => undefined),
+  ]);
+  if (!dirStat || !fileStat) return undefined;
+  return `${dirStat.mtimeMs}:${fileStat.mtimeMs}:${fileStat.size}`;
+}
+
+/**
+ * Avoids re-spawning `agy agents` (~500ms) on every thread open when the same binary
+ * already confirmed `agent` and neither `~/.gemini/config/agents` nor `<agent>.md` changed.
+ */
+export async function isLocalAgyAgentCached(
+  binary: string,
+  userHome: string,
+  agent: string,
+  now: number = Date.now(),
+): Promise<boolean> {
+  const key = `${binary}\0${userHome}\0${agent}`;
+  const entry = localAgyAgentCache.get(key);
+  if (!entry || entry.expiresAt <= now) return false;
+  const stamp = await agentDirectoryStamp(userHome, agent);
+  if (!stamp || stamp !== entry.stamp) {
+    localAgyAgentCache.delete(key);
+    return false;
+  }
+  return true;
+}
+
+export async function rememberLocalAgyAgent(
+  binary: string,
+  userHome: string,
+  agent: string,
+  now: number = Date.now(),
+): Promise<void> {
+  const stamp = await agentDirectoryStamp(userHome, agent);
+  if (!stamp) return;
+  localAgyAgentCache.set(`${binary}\0${userHome}\0${agent}`, {
+    stamp,
+    expiresAt: now + LOCAL_AGY_AGENT_CACHE_TTL_MS,
+  });
 }

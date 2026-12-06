@@ -513,7 +513,7 @@ export const localAgyEdits = {
       'import * as SqlClient from "effect/sql/SqlClient";\n' +
       'import { agyLeadPrompt, agyThreadPrompt, AgyPromptFileError } from "../RubatoAgyThreadPrompt.ts";\n' +
       'import { installLeadSnapshotAgent, installPromptAgent, verifyProfileAgent } from "../agyPrompt.mjs";\n' +
-      'import { hasLocalAgyAgent, linkLocalAgyProfileConfig, localAgyAgent, localAgyApprovalSpawn, localAgyIsolated, localAgyLoginOwner, localAgyModels, localAgySpawn, localAgyWithAgentArgs } from "../RubatoLocalAgy.ts";\n' +
+      'import { hasLocalAgyAgent, isLocalAgyAgentCached, linkLocalAgyProfileConfig, localAgyAgent, localAgyApprovalSpawn, localAgyIsolated, localAgyLoginOwner, localAgyModels, localAgySpawn, localAgyWithAgentArgs, rememberLocalAgyAgent } from "../RubatoLocalAgy.ts";\n' +
       'import { forkParked } from "../../serverActivation.ts";\n' +
       'import { checkAgyLoginAtStartup, forgetAgyProfileToken, gateAgyStartupRefresh, joinAgyLogin, keepAgyProfileToken, recheckAgyLoginSiblings, renewAgyLogin } from "../RubatoAgyLogin.ts";\nimport { expandAgySkillMentions } from "../RubatoAgySkills.ts";\n',
     ],
@@ -576,20 +576,28 @@ export const localAgyEdits = {
             detail: \`The registered agy agent '\${agent}' is not available. Check it with agy agents.\`,
             cause,
           });
-        const listing = yield* spawner
-          .string(
-            ChildProcess.make(localBaseSpawn.command, ["agents"], {
-              cwd,
-              env: localBaseSpawn.env,
-              extendEnv: false,
-              shell: false,
-            }),
-          )
-          .pipe(
-            Effect.mapError(agentMissing),
-            Effect.timeoutOrElse({ duration: "8 seconds", orElse: () => Effect.fail(agentMissing()) }),
+        const agentAlreadyVerified = yield* Effect.promise(() =>
+          isLocalAgyAgentCached(localBaseSpawn.command, userHome, agent),
+        );
+        if (!agentAlreadyVerified) {
+          const listing = yield* spawner
+            .string(
+              ChildProcess.make(localBaseSpawn.command, ["agents"], {
+                cwd,
+                env: localBaseSpawn.env,
+                extendEnv: false,
+                shell: false,
+              }),
+            )
+            .pipe(
+              Effect.mapError(agentMissing),
+              Effect.timeoutOrElse({ duration: "8 seconds", orElse: () => Effect.fail(agentMissing()) }),
+            );
+          if (!hasLocalAgyAgent(listing, agent)) return yield* agentMissing();
+          yield* Effect.promise(() =>
+            rememberLocalAgyAgent(localBaseSpawn.command, userHome, agent),
           );
-        if (!hasLocalAgyAgent(listing, agent)) return yield* agentMissing();
+        }
         const executable: AntigravityInstallation.AntigravityExecutable = {
           executablePath: settings.binaryPath,
           source: "override",

@@ -69,12 +69,9 @@ process.stdin.on('end', () => setTimeout(() => { process.stdout.write('saved ' +
   assert.equal(exitCode, 0);
 });
 
-test('the ACP bridge never adds servers to session opens, even with agy-fast installed', { timeout: 10_000 }, async t => {
-  const home = await mkdtemp(path.join(tmpdir(), 'rubato-agy-fast-'));
+test('the ACP bridge never adds extra servers to session opens', { timeout: 10_000 }, async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'rubato-agy-open-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const dir = path.join(home, '.rubato', 'local', 'agy-fast');
-  await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, 'node-path'), process.execPath);
   const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
   const existing = { name: 'other', command: 'other', args: [], env: [] };
   const peer = spawn(process.execPath, [bridge, process.execPath, '-e', 'process.stdin.pipe(process.stdout)'],
@@ -400,4 +397,80 @@ test('the ACP adapter queues concurrent approval forms in FIFO order instead of 
     [final.result.first.body.content.answer, final.result.second.body.content.answer].sort(),
     [false, true],
   );
+});
+
+test('the ACP adapter also holds the first prompt for hashed lead/prompt snapshot agents until rubato-tools is ready', { timeout: 10_000 }, async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'rubato-agy-snap-ready-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(path.join(home, '.gemini', 'config'), { recursive: true });
+  await writeFile(
+    path.join(home, '.gemini', 'config', 'mcp_config.json'),
+    JSON.stringify({ mcpServers: { 'rubato-tools': { command: process.execPath, args: ['mcp.mjs'], disabled: false } } }),
+  );
+  const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
+  const fixture = `console.log(JSON.stringify({url:process.env.RUBATO_AGY_APPROVAL_URL,token:process.env.RUBATO_AGY_APPROVAL_TOKEN}));
+    process.stdin.pipe(process.stdout);`;
+  for (const agentName of ['rubato-lead-0123456789abcdef', 'rubato-prompt-fedcba9876543210']) {
+    const peer = spawn(
+      process.execPath,
+      [bridge, process.execPath, '-e', fixture, '--', '--agent', agentName],
+      { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] },
+    );
+    t.after(() => peer.kill());
+    const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
+    const next = async () => JSON.parse((await reader.next()).value);
+    const { url, token } = await next();
+    const readyUrl = new URL('/mcp-ready', url);
+
+    let delivered = false;
+    const deliveredPromise = next().then((msg) => { delivered = true; return msg; });
+    peer.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session/prompt', params: { sessionId: 's1', prompt: [] } }) + '\n');
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(delivered, false, `${agentName} must hold first prompt until /mcp-ready`);
+
+    const ok = await fetch(readyUrl, { method: 'POST', headers: { authorization: token } });
+    assert.equal(ok.status, 204);
+    const forwarded = await deliveredPromise;
+    assert.equal(forwarded.method, 'session/prompt');
+    peer.kill();
+  }
+});
+
+test('approval bridge recognizes inline YAML mcpServers: [rubato-tools] in custom agents', { timeout: 10_000 }, async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'rubato-agy-inline-mcp-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(path.join(home, '.gemini', 'config', 'agents'), { recursive: true });
+  await writeFile(
+    path.join(home, '.gemini', 'config', 'mcp_config.json'),
+    JSON.stringify({ mcpServers: { 'rubato-tools': { command: process.execPath, args: ['mcp.mjs'], disabled: false } } }),
+  );
+  await writeFile(
+    path.join(home, '.gemini', 'config', 'agents', 'custom-inline.md'),
+    '---\nname: custom-inline\nmcpServers: [rubato-tools]\n---\nHello\n',
+  );
+  const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
+  const fixture = `console.log(JSON.stringify({url:process.env.RUBATO_AGY_APPROVAL_URL,token:process.env.RUBATO_AGY_APPROVAL_TOKEN}));
+    process.stdin.pipe(process.stdout);`;
+  const peer = spawn(
+    process.execPath,
+    [bridge, process.execPath, '-e', fixture, '--', '--agent', 'custom-inline'],
+    { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] },
+  );
+  t.after(() => peer.kill());
+  const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
+  const next = async () => JSON.parse((await reader.next()).value);
+  const { url, token } = await next();
+  const readyUrl = new URL('/mcp-ready', url);
+
+  let delivered = false;
+  const deliveredPromise = next().then((msg) => { delivered = true; return msg; });
+  peer.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session/prompt', params: { sessionId: 's1', prompt: [] } }) + '\n');
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(delivered, false, 'custom-inline with inline mcpServers: [rubato-tools] must wait for /mcp-ready');
+
+  const ok = await fetch(readyUrl, { method: 'POST', headers: { authorization: token } });
+  assert.equal(ok.status, 204);
+  const forwarded = await deliveredPromise;
+  assert.equal(forwarded.method, 'session/prompt');
+  peer.kill();
 });
