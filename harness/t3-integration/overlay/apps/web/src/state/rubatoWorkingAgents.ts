@@ -14,50 +14,22 @@
  */
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type WorkingAgent, workingAgentsBySession as sharedWorkingAgentsBySession } from "@t3tools/shared/rubatoWorkingAgents";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useClientSettings } from "../hooks/useSettings";
 import { useBoardFolders } from "../components/rubatoBoardFolders";
-import { livenessOf } from "../components/rubatoLiveness";
 import { rubatoHttpAccess } from "./rubatoHttp";
 import { readPreparedConnection } from "./session";
 import { type StatusBoard, useStatusBoard } from "./rubatoStatusBoard";
 
-export interface WorkingAgent {
-  /** The agent's task id, which its thread's Agents panel opens. */
-  readonly id: string;
-  /** The Pi session of the conversation that started it. */
-  readonly hostSessionId: string;
-  /** Its name in its team; null for a plain subagent. */
-  readonly name: string | null;
-  readonly model: string | null;
-  /** What it last said, the tool it waits on, or the task it was given. */
-  readonly doing: string | null;
-}
+export type { WorkingAgent } from "@t3tools/shared/rubatoWorkingAgents";
 
 const EMPTY: readonly WorkingAgent[] = [];
 
-/** Each host session's agents at work, in the board's order. Pure. */
+/** Each host session's agents at work, in the board's order (the phone reads the same). Pure. */
 export function workingAgentsBySession(board: StatusBoard | null): ReadonlyMap<string, readonly WorkingAgent[]> {
-  const bySession = new Map<string, WorkingAgent[]>();
-  for (const group of board?.groups ?? []) {
-    for (const node of group.members) {
-      const host = node.open?.hostSessionId;
-      const id = node.open?.agentId;
-      if (!host || !id || livenessOf(node) !== "working") continue;
-      const agent: WorkingAgent = {
-        id,
-        hostSessionId: host,
-        name: group.kind === "team" ? (node.name ?? null) : null,
-        model: node.model,
-        doing: node.narration ?? node.pendingTool ?? node.task,
-      };
-      const list = bySession.get(host);
-      if (list) list.push(agent);
-      else bySession.set(host, [agent]);
-    }
-  }
-  return bySession;
+  return sharedWorkingAgentsBySession(board);
 }
 
 // Which app thread shows each host session, asked once per new session in each environment and

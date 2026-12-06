@@ -1,0 +1,68 @@
+// The phone's Working section with what runs under it (workingAgents.tsx): the list items T3
+// builds, with the companions' leads at work as one more item at the end of Working. Pure.
+
+export const COMPANION_WORK_KEY = "rubato-companion-work";
+
+export interface CompanionWorkListItem {
+  readonly type: "rubato-companion-work";
+  readonly key: typeof COMPANION_WORK_KEY;
+}
+
+type ListItem = { readonly type: string; readonly key: string };
+type WorkingHeader = {
+  readonly type: "v2-working-shelf";
+  readonly key: "v2-working-shelf";
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
+};
+
+const SHELF_HEADERS = new Set(["v2-working-shelf", "v2-snoozed-shelf", "v2-settled-shelf"]);
+
+/** The keys of the thread rows under Working's header. */
+export function workingRowKeys(items: readonly ListItem[]): ReadonlySet<string> {
+  const keys = new Set<string>();
+  let inWorking = false;
+  for (const item of items) {
+    if (SHELF_HEADERS.has(item.type)) inWorking = item.type === "v2-working-shelf";
+    else if (inWorking && item.type === "v2-thread") keys.add(item.key);
+  }
+  return keys;
+}
+
+/**
+ * The list with the companions' leads (`leads` of them) at the end of Working: its header counts
+ * them, and an open shelf shows them after its own rows. A list without Working gets the header,
+ * before Snoozed and Settled, as the shelf would sit. No leads, or the shelf turned off, leaves the
+ * list as it is.
+ */
+export function withCompanionWork<I extends ListItem>(
+  items: readonly I[],
+  leads: number,
+  shelf: { readonly enabled: boolean; readonly expanded: boolean },
+): readonly (I | WorkingHeader | CompanionWorkListItem)[] {
+  if (leads === 0 || !shelf.enabled) return items;
+  const block: CompanionWorkListItem = { type: "rubato-companion-work", key: COMPANION_WORK_KEY };
+  const out: (I | WorkingHeader | CompanionWorkListItem)[] = [...items];
+  const header = out.findIndex((item) => item.type === "v2-working-shelf");
+  if (header === -1) {
+    const next = out.findIndex((item) => SHELF_HEADERS.has(item.type));
+    const at = next === -1 ? out.length : next;
+    const added: WorkingHeader = {
+      type: "v2-working-shelf",
+      key: "v2-working-shelf",
+      count: leads,
+      expanded: shelf.expanded,
+      disabled: false,
+    };
+    out.splice(at, 0, ...(shelf.expanded ? [added, block] : [added]));
+    return out;
+  }
+  const current = out[header] as unknown as WorkingHeader;
+  out[header] = { ...current, count: current.count + leads };
+  if (!shelf.expanded) return out;
+  let end = header + 1;
+  while (end < out.length && !SHELF_HEADERS.has(out[end]!.type)) end += 1;
+  out.splice(end, 0, block);
+  return out;
+}
