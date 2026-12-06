@@ -715,8 +715,16 @@ export async function runStdioServer(input = process.stdin, output = process.std
   }
   disconnected = true;
   for (const finish of pending.values()) finish(undefined);
-  await Promise.allSettled([...inFlight]);
+  // The client is gone, so no answer can reach it: stop the running tools, and give one that
+  // ignores the signal a bounded time before the caller closes the runtime under it.
+  for (const call of running.values()) call.abort(new Error("MCP client disconnected"));
+  let timer;
+  await Promise.race([
+    Promise.allSettled([...inFlight]),
+    new Promise(resolve => { timer = setTimeout(resolve, DISCONNECT_GRACE_MS); timer.unref?.(); }),
+  ]).finally(() => clearTimeout(timer));
 }
+export const DISCONNECT_GRACE_MS = 5000;
 
 // Compare real paths: launched through a symlinked checkout, argv[1] keeps the link while
 // import.meta.url is resolved, and a plain comparison would exit without serving anything.
@@ -727,6 +735,15 @@ const isMain = process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fil
 // Rubato runtime can take longer when another of its servers is still running. Answer from the
 // last good list when the live one is slow; tools/call still checks the live registry.
 export const TOOL_LIST_CACHE_PATH = path.join(homedir(), ".rubato", "cache", "rubato-tools-list.json");
+/**
+ * A client without AGY's approval channel or a child wake gets `background_wait` on top
+ * (agy-native-tools.mjs), so the two kinds of client keep separate lists: one kind's list read
+ * by the other would change its tool prefix after a slow cold start.
+ */
+export function toolListCachePath(env = process.env) {
+  const pushes = Boolean(env.RUBATO_AGY_APPROVAL_URL || env.RUBATO_AGY_CHILD_WAKE_URL);
+  return pushes ? TOOL_LIST_CACHE_PATH : TOOL_LIST_CACHE_PATH.replace(/\.json$/, ".mailbox.json");
+}
 // A list saved by other code is wrong, and Gemini often kills the server before a live list can
 // replace it, so the cache only counts for the same server files and Rubato binary.
 function defaultCacheStamp() {
@@ -825,7 +842,7 @@ if (isMain) {
     // Team member sessions expose team_send/team_task_* instead of lead tools, so bypass the lead tool cache.
     overrides.sessionTools = { list: () => process.env.RUBATO_TASK_MEMBER
         ? native().then((tools) => tools.list())
-        : listToolsWithCache(async () => (await native()).list()),
+        : listToolsWithCache(async () => (await native()).list(), { cachePath: toolListCachePath() }),
       call: async (name, args, options) => (await native()).call(name, args, options) };
     // Pre-warm the Rubato runtime on the next tick so startup overlaps with AGY's handshake
     // without blocking stdin parsing of `initialize`.

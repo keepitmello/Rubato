@@ -171,3 +171,30 @@ test("stdio server speaks both newline-delimited JSON and Content-Length framing
     child.kill();
   }
 });
+
+test("when the client goes away, running tools are aborted and the server does not wait on them", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { runStdioServer } = await import("../agy-mcp-server.mjs");
+  const input = new PassThrough();
+  let signal;
+  let started;
+  const running = new Promise((resolve) => { started = resolve; });
+  const done = runStdioServer(input, new PassThrough(), {}, async (payload, options) => {
+    signal = options.signal;
+    started();
+    await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+    return { jsonrpc: "2.0", id: payload.id, result: {} };
+  });
+  input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "blocking" } })}\n`);
+  await running;
+  input.end();
+  await done;
+  assert.equal(signal.aborted, true);
+});
+
+test("clients that drain a mailbox and clients that get pushed wakes keep separate tool-list caches", async () => {
+  const { toolListCachePath, TOOL_LIST_CACHE_PATH } = await import("../agy-mcp-server.mjs");
+  assert.equal(toolListCachePath({ RUBATO_AGY_APPROVAL_URL: "http://127.0.0.1:1/form" }), TOOL_LIST_CACHE_PATH);
+  assert.equal(toolListCachePath({ RUBATO_AGY_CHILD_WAKE_URL: "http://127.0.0.1:1/wake" }), TOOL_LIST_CACHE_PATH);
+  assert.notEqual(toolListCachePath({}), TOOL_LIST_CACHE_PATH);
+});
