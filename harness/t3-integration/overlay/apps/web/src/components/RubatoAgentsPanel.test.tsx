@@ -14,7 +14,6 @@ import {
   splitAgentsByActivity,
 } from "./RubatoAgentsPanel";
 import type { BoardNode } from "../state/rubatoStatusBoard";
-import { STALL_AFTER_MS } from "./rubatoLiveness";
 
 const AT = "2026-09-27T03:00:00.000Z";
 
@@ -153,7 +152,7 @@ describe("RubatoAgentsPanel", () => {
     expect(boardTaskStateLabel(task("pending", null), [])).toBe("open");
   });
 
-  it("a row takes the status board's liveness: stalled past the threshold, lost when its process is gone", () => {
+  it("a row takes the status board's liveness: working however long it is silent, lost when its process is gone", () => {
     const start = Date.parse(AT);
     const node = (overrides: Partial<BoardNode>): BoardNode => ({
       id: "st_a", sessionId: null, task: null, model: null, effort: null, status: "running", lifecycle: "live",
@@ -162,9 +161,9 @@ describe("RubatoAgentsPanel", () => {
     });
     expect(rowLiveness(undefined, start)).toBeNull();
     expect(rowLiveness(node({}), start + 12_000)).toEqual({ liveness: "working", ago: "12s ago" });
-    expect(rowLiveness(node({}), start + STALL_AFTER_MS)).toEqual({ liveness: "stalled", ago: "5m ago" });
+    expect(rowLiveness(node({}), start + 30 * 60_000)).toEqual({ liveness: "working", ago: "30m ago" });
     expect(rowLiveness(node({ lifecycle: "lost" }), start + 1_000)?.liveness).toBe("lost");
-    expect(rowLiveness(node({ turnOpen: false }), start + STALL_AFTER_MS * 3)?.liveness).toBe("resting");
+    expect(rowLiveness(node({ turnOpen: false }), start + 15 * 60_000)?.liveness).toBe("resting");
   });
 
   it("working agents stay open on top; finished and idle ones fold below, newest first", () => {

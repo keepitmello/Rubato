@@ -16,9 +16,8 @@ import type {
 /**
  * What an agent is doing, as a person reads it:
  * - working: a turn runs (in-flight states all read as one).
- * - stalled, lost: what the status board's liveness rule (rubatoLiveness.ts) says of a working
- *   one whose turn has gone quiet past the threshold, or whose process is gone; only the Agents
- *   panel, which reads that answer, shows them.
+ * - lost: what the status board's liveness rule (rubatoLiveness.ts) says of a working one
+ *   whose process is gone; only the Agents panel, which reads that answer, shows it.
  * - background: its turn ended on work of its own that will wake it (a bounded background
  *   command, a monitor that has not reported); `awaiting` names it.
  * - waiting: a team member resting with nothing of its own pending; only a message wakes it.
@@ -27,7 +26,6 @@ import type {
  */
 export type AgentDisplayState =
   | "working"
-  | "stalled"
   | "background"
   | "waiting"
   | "idle"
@@ -69,7 +67,6 @@ export const AGENT_STATE_VISUALS: Record<
   { readonly dotClass: string; readonly label: string; readonly countWord: string }
 > = {
   working: { dotClass: "bg-info", label: "Working", countWord: "working" },
-  stalled: { dotClass: "bg-warning", label: "Stalled", countWord: "stalled" },
   background: { dotClass: ON_JOB, label: "Background job", countWord: "on a job" },
   waiting: { dotClass: RESTING_RING, label: "Waiting for instructions", countWord: "waiting" },
   idle: { dotClass: RESTING_RING, label: "Idle · resumable", countWord: "idle" },

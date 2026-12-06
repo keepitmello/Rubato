@@ -4,27 +4,22 @@
  *
  *   lifecycle      live | ended | failed | stopped | lost (its process died or it was evicted)
  *   turnOpen       its transcript ends inside a turn
- *   lastActivityAt when its transcript last grew (session_read's lastActivityAt)
  *
- *   lost/ended/failed/stopped          → that, whatever the record says
- *   live, turn open, quiet < threshold → working
- *   live, turn open, quiet ≥ threshold → stalled
- *   live, turn closed                  → resting (waiting for a message or its own job)
- *
- * The time rule lives here, not on the server, because the page counts between polls.
+ *   lost/ended/failed/stopped → that, whatever the record says
+ *   live, turn open           → working, however long since it last wrote (a long tool call
+ *                               writes nothing until it ends, so silence is no sign of trouble)
+ *   live, turn closed         → resting (waiting for a message or its own job)
  */
-export const STALL_AFTER_MS = 5 * 60_000;
 
 export type Lifecycle = "live" | "ended" | "failed" | "stopped" | "lost";
-export type Liveness = "working" | "stalled" | "resting" | "done" | "failed" | "stopped" | "lost";
+export type Liveness = "working" | "resting" | "done" | "failed" | "stopped" | "lost";
 
 export interface LivenessFacts {
   readonly lifecycle: Lifecycle;
   readonly turnOpen: boolean;
-  readonly lastActivityAt: number | null;
 }
 
-export function livenessOf(facts: LivenessFacts, now: number): Liveness {
+export function livenessOf(facts: LivenessFacts): Liveness {
   switch (facts.lifecycle) {
     case "lost":
       return "lost";
@@ -37,10 +32,7 @@ export function livenessOf(facts: LivenessFacts, now: number): Liveness {
     default:
       break;
   }
-  if (!facts.turnOpen) return "resting";
-  // Never heard from at all: nothing says it is working.
-  if (facts.lastActivityAt === null) return "stalled";
-  return now - facts.lastActivityAt >= STALL_AFTER_MS ? "stalled" : "working";
+  return facts.turnOpen ? "working" : "resting";
 }
 
 /** "12s ago", "3m ago", "2h ago", "4d ago": the dictionary reads these as "12초 전" and so on. */
@@ -61,7 +53,6 @@ export const LIVENESS_VISUALS: Record<
   { readonly label: string; readonly dotClass: string; readonly textClass: string }
 > = {
   working: { label: "Working", dotClass: "bg-info animate-pulse", textClass: "text-info-foreground" },
-  stalled: { label: "Stalled", dotClass: "bg-warning", textClass: "text-warning-foreground" },
   resting: {
     label: "Waiting",
     dotClass: "bg-transparent ring-1 ring-inset ring-muted-foreground",

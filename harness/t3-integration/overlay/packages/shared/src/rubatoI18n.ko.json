@@ -5245,12 +5245,14 @@
     "Verifier": "검증자",
     "Ended taskforces": "끝난 태스크포스",
     "Teams": "팀",
-    "Stalled": "멈춤",
     "Lost": "끊김",
     "Pending": "대기",
     "Log": "로그",
     "Subagents": "서브에이전트",
-    "Open conversation": "대화 열기"
+    "Open conversation": "대화 열기",
+    "Agents in Working": "작업 중 에이전트",
+    "Under each thread in Working, list the team members and subagents it runs right now. A thread stays in Working while they do.": "작업 중 섹션의 각 스레드 아래에 지금 돌고 있는 팀원과 서브에이전트를 보여 줍니다. 이들이 일하는 동안 스레드는 작업 중에 남습니다.",
+    "Open agent": "에이전트 열기"
   },
   "templates": [
     [
@@ -7578,10 +7580,6 @@
       "PR #{0} 빠른 작업"
     ],
     [
-      "quiet {0}m",
-      "{0}분째 조용함"
-    ],
-    [
       "Quit {0} to import",
       "{0} 종료 후 가져오기"
     ],
@@ -9294,12 +9292,12 @@
       "{0}개 작업 중, {1}개 멈춤"
     ],
     [
-      "{0} stalled",
-      "{0}개 멈춤"
-    ],
-    [
       "{0} lost",
       "{0}개 끊김"
+    ],
+    [
+      "Open agent: {0}",
+      "에이전트 열기: {0}"
     ]
   ]
 }
