@@ -93,6 +93,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const overlays = ['apps/server/src/provider/Drivers/RubatoPiDriver.ts', 'apps/server/src/provider/Drivers/RubatoPiDriver.test.ts', 'apps/server/src/provider/RubatoPiSessions.ts', 'apps/server/src/provider/RubatoPiInventory.ts', 'apps/web/src/components/RubatoIcon.tsx', 'apps/web/src/components/DeepSeekIcon.tsx', 'apps/web/src/components/OpenGatewayIcon.tsx', 'apps/web/src/components/ZhipuIcon.tsx', 'apps/web/src/components/GeminiIcon.tsx', 'apps/web/src/components/chat/rubatoModelIcons.tsx', 'apps/server/src/workspace/createWorkspaceFile.ts', 'apps/web/src/components/files/NewMarkdownNoteDialog.tsx', 'apps/desktop/src/updates/RubatoUpdates.ts', 'apps/web/src/components/desktop/RubatoUpdateDialog.tsx'];
 overlays.push('apps/web/src/environments/primary/auth.recovery.test.ts');
+overlays.push('apps/web/src/components/chat/rubatoModelIcons.test.ts');
 // 값이 [anchor, addition] 이면 anchor 앞에 붙이고, [from, to, 'replace'] 면 갈아끼운다.
 // 앱 이름·번들 id·상태 경로는 T3 가 const 로 박아둬서 앞에 덧붙이는 것으로는 못 바꾼다.
 //
@@ -608,7 +609,13 @@ const edits = {
   // The composer's trait button reads a Codex speed select as "High Ultrafast", and as plain
   // "High" on Normal. Rubato's Ultrafast models send the same select (model-catalog-order.mjs),
   'apps/web/src/components/chat/ModelListRow.tsx': [
-    ['import { ProviderInstanceIcon } from "./ProviderInstanceIcon";', 'import { iconForProviderModel } from "./rubatoModelIcons";\n'],
+    ['import { ProviderInstanceIcon } from "./ProviderInstanceIcon";', 'import { iconForProviderModel, subProviderLabel } from "./rubatoModelIcons";\n'],
+    // The route a Rubato model came in on reads as its company ("OpenAI", not "openai-codex").
+    [
+      '            {props.subProvider}\n          </span>',
+      '            {subProviderLabel(props.subProvider, model)}\n          </span>',
+      'replace',
+    ],
     [
       '  const model = {\n    slug: props.slug,\n    name: props.name,\n    subProvider: props.subProvider,\n  };',
       '  const model = {\n    slug: props.slug,\n    name: props.name,\n    subProvider: props.subProvider,\n  };\n  // Rubato: the model vendor logo, where upstream shows the provider icon.\n  const ModelVendorIcon = iconForProviderModel(props.driverKind, model);',

@@ -1,7 +1,8 @@
 // Rubato: one picker instance (Rubato) carries models from many vendors, so a model
 // row and the closed trigger show that model's vendor glyph and name instead of the
-// instance's. Grok and OpenCode glyphs ship as plain data in their provider packages.
-import { providerClients } from "@t3tools/client-runtime/provider-clients";
+// instance's. The OpenCode glyph ships as plain data in its provider package; Grok's provider
+// package is gone upstream, and its xAI mark lives on in provider-clients.
+import { providerClients, xaiIcon } from "@t3tools/client-runtime/provider-clients";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import type { SVGProps } from "react";
 import { AntigravityIcon, ClaudeAI, CursorIcon, type Icon, KiroIcon, OpenAI } from "../Icons";
@@ -18,7 +19,7 @@ function packageIcon(driverKind: string): Icon {
   return (props: SVGProps<SVGSVGElement>) =>
     icon ? <ProviderPackageIcon icon={icon} {...props} /> : <RubatoIcon {...props} />;
 }
-const GrokIcon = packageIcon("grok");
+const GrokIcon: Icon = (props: SVGProps<SVGSVGElement>) => <ProviderPackageIcon icon={xaiIcon} {...props} />;
 const OpenCodeIcon = packageIcon("opencode");
 
 const VENDOR_ICONS: Record<string, Icon> = {
@@ -36,9 +37,10 @@ const VENDOR_ICONS: Record<string, Icon> = {
   "google-vertex": GeminiIcon,
   google: GeminiIcon,
 };
+// The company a model row names next to it, not the route id it was registered under.
 const VENDOR_LABELS: Record<string, string> = {
   "openai-codex": "OpenAI",
-  anthropic: "Claude",
+  anthropic: "Anthropic",
   agy: "Antigravity",
   xai: "xAI",
   "google-antigravity": "Antigravity",
