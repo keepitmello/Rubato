@@ -1,38 +1,31 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { STALL_AFTER_MS, formatAgo, livenessOf, type LivenessFacts } from "./rubatoLiveness";
+import { formatAgo, livenessOf, type LivenessFacts } from "./rubatoLiveness";
 
 const NOW = Date.parse("2026-11-10T07:00:00.000Z");
 const facts = (overrides: Partial<LivenessFacts>): LivenessFacts => ({
   lifecycle: "live",
   turnOpen: true,
-  lastActivityAt: NOW,
   ...overrides,
 });
 
 describe("livenessOf", () => {
-  it("works while its turn is open and it moved within the threshold", () => {
-    expect(livenessOf(facts({ lastActivityAt: NOW - 12_000 }), NOW)).toBe("working");
-    expect(livenessOf(facts({ lastActivityAt: NOW - STALL_AFTER_MS + 1 }), NOW)).toBe("working");
+  it("works while its turn is open, however long since it last wrote", () => {
+    expect(livenessOf(facts({}))).toBe("working");
   });
 
-  it("stalls once its open turn has been quiet for the threshold", () => {
-    expect(livenessOf(facts({ lastActivityAt: NOW - STALL_AFTER_MS }), NOW)).toBe("stalled");
-    expect(livenessOf(facts({ lastActivityAt: null }), NOW)).toBe("stalled");
+  it("never reads a lost or evicted agent as working", () => {
+    expect(livenessOf(facts({ lifecycle: "lost" }))).toBe("lost");
   });
 
-  it("never reads a lost or evicted agent as working, however fresh its last line", () => {
-    expect(livenessOf(facts({ lifecycle: "lost", lastActivityAt: NOW }), NOW)).toBe("lost");
-  });
-
-  it("rests when its turn is closed, however long ago", () => {
-    expect(livenessOf(facts({ turnOpen: false, lastActivityAt: NOW - 3 * STALL_AFTER_MS }), NOW)).toBe("resting");
+  it("rests when its turn is closed", () => {
+    expect(livenessOf(facts({ turnOpen: false }))).toBe("resting");
   });
 
   it("keeps an ended run's ending", () => {
-    expect(livenessOf(facts({ lifecycle: "ended" }), NOW)).toBe("done");
-    expect(livenessOf(facts({ lifecycle: "failed" }), NOW)).toBe("failed");
-    expect(livenessOf(facts({ lifecycle: "stopped" }), NOW)).toBe("stopped");
+    expect(livenessOf(facts({ lifecycle: "ended" }))).toBe("done");
+    expect(livenessOf(facts({ lifecycle: "failed" }))).toBe("failed");
+    expect(livenessOf(facts({ lifecycle: "stopped" }))).toBe("stopped");
   });
 });
 
