@@ -87,6 +87,7 @@ import { t3InstructionsEdits, t3InstructionsOverlays } from './t3-instructions-e
 import { deviceBridgeEdits, deviceBridgeOverlays } from './device-bridge-edits.mjs';
 import { browserMirrorEdits, browserMirrorOverlays } from './browser-mirror-edits.mjs';
 import { brandingEdits, brandingOverlays } from './branding-edits.mjs';
+import { statusBoardEdits, statusBoardOverlays } from './status-board-edits.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -1163,6 +1164,11 @@ for (const [relative, changes] of Object.entries(draftThreadIdEdits)) {
 // import anchors beside agents-surface-edits' own (work-card-edits.mjs).
 overlays.push(...workCardOverlays);
 for (const [relative, changes] of Object.entries(workCardEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// The status board (현황판) at the top of the thread sidebar; after the sidebar edits it sits beside (status-board-edits.mjs).
+overlays.push(...statusBoardOverlays);
+for (const [relative, changes] of Object.entries(statusBoardEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 overlays.push(...i18nOverlays);
