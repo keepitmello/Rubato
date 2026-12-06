@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { NOTE_ENTRY } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -8,7 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PIECES, memoryPiecePath, writeSettings, writeState } from '../companion.mjs';
 import { REPLY_TOOL, SAY_TOOL, segnoPaths, segnoSearchEnv } from '../home.mjs';
-import { CADENCE_HOURS, DREAM_AT, DREAM_MODELS, MEMORY_GUARD, SEARCH_CASES, childArgs, guardResidentMemory, judgeSearchCase, weeklySearchCheck, commandExists, composeDreamPrompt, dreamDue, dreamPaths, FALLBACK_PATH, workEnv, exportTranscript, planDream,
+import { CADENCE_HOURS, DREAM_AT, DREAM_MODELS, MEMORY_GUARD, SEARCH_CASES, childArgs, guardResidentMemory, judgeSearchCase, weeklySearchCheck, commandExists, composeDreamPrompt, dreamDue, dreamPaths, FALLBACK_PATH, workEnv, exportTranscript, exportWorkNotes, planDream,
   readDreamState, runCompanionDream, segnoSessionFiles } from '../dream/dream.mjs';
 import { startDreamLoop } from '../dream/service.mjs';
 
@@ -911,4 +912,33 @@ test("the user's words for dictation go to the shared user memory's inbox, once 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('exportTranscript and exportWorkNotes stream multi-chunk JSONL with Korean text across chunk boundaries', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rubato-dream-stream-'));
+  try {
+    const file = path.join(dir, 'big.jsonl');
+    const pad = '가'.repeat(200_000); // ~600KB UTF-8, crosses 512KB chunk boundary mid-line
+    const lines = [
+      JSON.stringify({ type: 'session', id: 'sess-stream' }),
+      JSON.stringify({ id: 'n1', parentId: null, type: 'message', timestamp: '2026-11-20T00:00:00Z', message: { role: 'user', content: pad } }),
+      JSON.stringify({ id: 'n2', parentId: 'n1', type: 'custom', customType: NOTE_ENTRY, timestamp: '2026-11-25T00:00:00Z', data: { path: 'now.md', text: '스트리밍 노트 확인' } }),
+      JSON.stringify({ id: 'n3', parentId: 'n2', type: 'message', timestamp: '2026-12-05T00:00:00Z', message: { role: 'user', content: '경계 넘어도 한글 안 깨짐' } }),
+      JSON.stringify({ id: 'n4', parentId: 'n3', type: 'message', timestamp: '2026-12-05T00:01:00Z', message: { role: 'assistant', content: [{ type: 'toolCall', id: 'tc1', name: 'reply', arguments: { text: '정상 수신' } }] } }),
+      JSON.stringify({ id: 'n5', parentId: 'n4', type: 'message', timestamp: '2026-12-05T00:01:01Z', message: { role: 'toolResult', toolCallId: 'tc1', isError: false, content: 'ok' } }),
+    ];
+    writeFileSync(file, lines.join('\n') + '\n');
+    const tr = exportTranscript([file], Date.parse('2026-12-01T00:00:00Z'));
+    assert.equal(tr.messages, 2);
+    assert.match(tr.markdown, /경계 넘어도 한글 안 깨짐/);
+    assert.match(tr.markdown, /\[reply\] 정상 수신/);
+    assert.doesNotMatch(tr.markdown, /가{100}/);
+    const home = path.join(dir, 'home');
+    mkdirSync(home, { recursive: true });
+    writeFileSync(path.join(home, 'state.json'), JSON.stringify({ sessionId: 'sess-stream' }));
+    const out = path.join(dir, 'work-notes.md');
+    const res = exportWorkNotes({ ...process.env, RUBATO_COMPANION_HOME: home }, out, [file]);
+    assert.equal(res, out);
+    assert.match(readFileSync(out, 'utf8'), /스트리밍 노트 확인/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
