@@ -23,6 +23,8 @@ export const agentsSurfaceOverlays = [
   'apps/web/src/components/RubatoAgentsPanel.tsx',
   'apps/web/src/components/rubatoAgentStatus.tsx',
   'apps/web/src/components/rubatoAgentStatus.test.tsx',
+  'apps/web/src/components/rubatoAgentModelMark.tsx',
+  'apps/web/src/components/rubatoAgentModelMark.test.tsx',
   'apps/web/src/components/RubatoAgentsPanel.test.tsx',
   'apps/web/src/components/rubatoAgentPanelModel.test.ts',
   'apps/web/src/state/rubatoSessionState.ts',

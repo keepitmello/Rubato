@@ -5241,6 +5241,9 @@
     "Removes it from the list and deletes its app folder.": "목록에서 빼고 앱이 만든 폴더도 지워요.",
     "Removes it from the list; its folder on disk stays untouched.": "목록에서만 빼요. 디스크의 폴더는 그대로 둬요.",
     "Its app folder was deleted too.": "앱 폴더도 함께 지웠어요.",
+    "Owner": "오너",
+    "Verifier": "검증자",
+    "Ended taskforces": "끝난 태스크포스",
     "Teams": "팀",
     "Stalled": "멈춤",
     "Lost": "끊김",
@@ -9277,6 +9280,18 @@
     [
       "Remove {0} from Rubato? It leaves your companions; its own folder stays on disk as it is.",
       "{0}을(를) Rubato에서 뺄까요? 컴패니언 목록에서만 빠지고, 자기 폴더는 디스크에 그대로 남아요."
+    ],
+    [
+      "turn {0}",
+      "턴 {0}"
+    ],
+    [
+      "run {0}",
+      "실행 {0}"
+    ],
+    [
+      "{0} in progress",
+      "{0}개 진행 중"
     ],
     [
       "{0} completed",

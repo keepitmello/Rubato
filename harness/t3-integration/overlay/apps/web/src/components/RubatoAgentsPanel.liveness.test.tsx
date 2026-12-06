@@ -59,11 +59,14 @@ describe("the Agents panel's liveness", () => {
     expect(row("st_stalled")).toContain("6m ago");
     expect(row("st_lost")).toContain('data-liveness="lost"');
     expect(row("st_lost")).toContain("Lost");
-    // An agent the board has not read keeps the panel's own words.
+    // An agent the board has not read keeps the panel's own words, and its record's "quiet" tag;
+    // one the board reads says when it last moved instead.
     expect(row("st_unknown")).not.toContain("data-liveness");
+    expect(row("st_unknown")).toMatch(/quiet \d+m/);
+    expect(row("st_working")).not.toMatch(/quiet \d+m/);
     // The totals count each row as it reads: two working, one stalled, one lost.
     const footer = html.slice(html.lastIndexOf("<footer")).replace(/<[^>]*>/g, "");
-    expect(footer).toContain("● 2 working");
+    expect(footer).toContain("2 working");
     expect(footer).toContain("1 stalled");
     expect(footer).toContain("1 lost");
   });

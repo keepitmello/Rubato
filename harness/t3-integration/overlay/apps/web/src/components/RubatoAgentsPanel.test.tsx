@@ -106,9 +106,13 @@ describe("RubatoAgentsPanel", () => {
     ]);
     expect(html).toContain("auth-refactor");
     expect(textOf(html)).toContain("1 working · 1 done");
-    expect(html).toContain("1/2 done · 1 in progress");
-    expect(html).toContain("Owner · Opus 5.5 · High");
-    expect(html).toContain("Verifier · Opus 5.5 · High");
+    expect(html).toContain(">1/2 done<");
+    expect(html).toContain(">1 in progress<");
+    expect(textOf(html)).toContain("Owner · Opus 5.5 · High");
+    expect(textOf(html)).toContain("Verifier · Opus 5.5 · High");
+    // Each part is its own text for the Korean interface; the model is a name and stays as written.
+    expect(html).toContain('<span translate="no">Opus 5.5 · High</span>');
+    expect(html).toContain("<span>Owner</span>");
   });
 
   it("a resting team member reads Waiting for instructions with what it last said, and the members come before the board", () => {
@@ -131,7 +135,7 @@ describe("RubatoAgentsPanel", () => {
       agent({ id: "st_gui", kind: "workflow_agent", parentAgentId: "call_team", role: "owner", status: "idle",
         memberName: "gui", progress: "Waiting on the build." }),
     ]);
-    expect(html).toMatch(/>gui<\/span>Isolated T3 sandbox/);
+    expect(html).toMatch(/>gui<\/span><span[^>]*>Isolated T3 sandbox/);
     expect(textOf(html)).toContain("1 working · 1 waiting");
     expect(textOf(html)).toContain("Waiting for instructions · Waiting on the build.");
     expect(html.indexOf("Waiting on the build.")).toBeLessThan(html.indexOf(">Board<"));
@@ -174,12 +178,48 @@ describe("RubatoAgentsPanel", () => {
     expect(live.map((item) => item.id)).toEqual(["st_live"]);
     expect(finished.map((item) => item.id)).toEqual(["st_idle", "st_new", "st_old"]);
     const html = render(agents);
-    expect(html).toContain("In progress");
+    expect(html).toContain("data-rubato-grouped-card");
     expect(textOf(html)).toContain("1 idle · 1 done · 1 failed");
     expect(html).toContain("Now writing the script and helpers.");
     expect(html.match(/aria-expanded="false"[^>]*>[^]*?Finished/)).not.toBeNull();
     // Folded: only the live row is rendered, and a row opens its conversation.
     expect(html.match(/open conversation/g)?.length).toBe(1);
+  });
+
+  it("every row leads with its model's logo and the state on its corner", () => {
+    const html = render([
+      agent({ id: "st_c" }),
+      agent({ id: "st_g", model: "agy/gemini-4-neon", status: "completed" }),
+      agent({ id: "st_x", model: "acme/unknown-model" }),
+    ]);
+    expect(html.match(/data-rubato-model-mark="logo"/g)?.length).toBe(1);
+    expect(html).toContain('data-rubato-model-mark="generic"');
+    expect(html).toContain("d97757");
+    expect(html).not.toContain("font-mono");
+  });
+
+  it("a running taskforce is its own card; an ended one folds under Ended taskforces", () => {
+    const html = render([
+      agent({ id: "team_live", kind: "workflow", workflowName: "live-team", label: "live-team" }),
+      agent({ id: "st_l", kind: "workflow_agent", parentAgentId: "team_live", role: "owner", memberName: "builder" }),
+      agent({ id: "team_done", kind: "workflow", workflowName: "done-team", label: "done-team", status: "completed" }),
+      agent({ id: "st_d", kind: "workflow_agent", parentAgentId: "team_done", role: "owner", status: "completed", memberName: "closer" }),
+    ]);
+    expect(html).toContain("Ended taskforces");
+    expect(html.indexOf("live-team")).toBeLessThan(html.indexOf("Ended taskforces"));
+    expect(html).toContain(">builder<");
+    // Folded: the ended team's members are not drawn until it is opened.
+    expect(html).not.toContain(">closer<");
+  });
+
+  it("a team member's roster key never stands in for its task", () => {
+    const html = render([
+      agent({ id: "team_1", kind: "workflow", workflowName: "review", label: "review" }),
+      agent({ id: "st_m", kind: "workflow_agent", parentAgentId: "team_1", role: "owner", memberName: "critic",
+        label: "team:78081165-441c-4a9e" }),
+    ]);
+    expect(html).toContain(">critic<");
+    expect(textOf(html)).not.toContain("team:78081165");
   });
 
   it("a resumed idle agent moves back to In progress", () => {
