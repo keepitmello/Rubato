@@ -1,6 +1,6 @@
 # Intent: 현황판 — a live status board tab in the Rubato desktop app sidebar
 
-Status: retired — the user removed the page and its sidebar row (2026-12-06): it grouped by team and never named the session, so it did not answer which session runs what. The data it reads (src/status-board/, state/rubatoStatusBoard.ts, rubatoLiveness.ts) stays for the Agents panel's liveness. Original acceptance: Rubato session 01a1b592, reply item 3517e662, 2026-11-10.
+Status: retired — the user removed the page and its sidebar row (2026-12-06): it grouped by team and never named the session, so it did not answer which session runs what. Its data now feeds the sidebar's Working section (agents under each thread, Settings switch, on by default) and the Agents panel's lost signal; the time-based stalled/quiet judgment was dropped at the user's request. Original acceptance: Rubato session 01a1b592, reply item 3517e662, 2026-11-10.
 
 ## Originating request
 

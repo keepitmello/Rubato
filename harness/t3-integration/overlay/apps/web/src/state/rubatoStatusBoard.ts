@@ -7,7 +7,8 @@ import { postRubato } from "./rubatoHttp";
 /**
  * The status board's data (현황판): every team and standalone subagent in the app's projects,
  * as Rubato's server reads them off disk (src/status-board/scan.mjs behind /rubato/status-board).
- * One poller serves every reader: the Agents panel's liveness. Each reader registers the project folders it shows; the poll asks for their union.
+ * One poller serves every reader: the Agents panel's liveness and the sidebar's Working section
+ * (rubatoWorkingAgents.ts). Each reader registers the project folders it shows; the poll asks for their union.
  */
 export interface BoardStep {
   readonly at: number | null;
@@ -205,6 +206,8 @@ export function useStatusBoard(
 ): StatusBoard | null {
   const key = cwds.join("\n");
   useEffect(() => {
+    // Nothing to read: a reader that is off asks for nothing and keeps no poll going.
+    if (environmentId === null || key === "") return;
     const id = Symbol("status-board-source");
     sources.set(id, { environmentId, cwds: key ? key.split("\n") : [], watching });
     // A new folder or a faster reader is asked about now, not at the next tick.
@@ -258,5 +261,5 @@ export function useBoardNow(boardValue: StatusBoard | null, stepMs = 1_000): num
   return now - (boardValue?.clockOffset ?? 0);
 }
 
-/** How often the board's states (working → stalled, team states, past teams) are worked out again. */
+/** How often a reader works the board's "12s ago" texts out again beside the ticking clock. */
 export const BOARD_STATE_STEP_MS = 5_000;

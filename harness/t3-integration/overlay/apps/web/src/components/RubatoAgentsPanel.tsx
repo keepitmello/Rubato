@@ -7,8 +7,8 @@
  *      the job it waits on, its latest report, or how it ended
  *   3. role · model as the picker names it · Speed · turn N · when it last moved
  * Whether it is alive is the status board's rule over the same answer (rubatoLiveness.ts):
- * a member quiet past the threshold reads "Stalled", one whose process is gone "Lost", whatever
- * its record still says. An agent the board does not read keeps "quiet 3m" from its record.
+ * one whose process is gone reads "Lost", whatever its record still says. Silence is not
+ * judged: a long tool call writes nothing until it ends.
  * A team member that got a team message since the engine started watching it adds one line
  * between 2 and 3: who sent its latest assignment and the summary they gave it.
  * Taskforces (team_create) sit above plain agents as cards: members first, then the shared
@@ -40,7 +40,6 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useId,
   useMemo,
   useRef,
@@ -86,29 +85,6 @@ export { agentTaskLabel, formatElapsedSeconds } from "./rubatoAgentStatus";
 /** A row opens its agent's conversation in place of the list. */
 const OpenAgentContext = createContext<(agentId: string) => void>(() => undefined);
 
-/** A live agent with no update for this long shows how long it has been quiet. */
-export const QUIET_AFTER_MS = 120_000;
-
-/** "quiet 3m" once a live agent has sent nothing for QUIET_AFTER_MS; null otherwise. */
-export function quietLabel(agent: RuntimeSubagent, now: number): string | null {
-  if (!isLive(agent.status)) return null;
-  const last = Date.parse(agent.updatedAt);
-  if (Number.isNaN(last) || now - last < QUIET_AFTER_MS) return null;
-  return `quiet ${Math.floor((now - last) / 60_000)}m`;
-}
-
-function useQuietLabel(agent: RuntimeSubagent): string | null {
-  const [now, setNow] = useState(() => Date.now());
-  const live = isLive(agent.status);
-  useEffect(() => {
-    if (!live) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(id);
-  }, [live, agent.updatedAt]);
-  return quietLabel(agent, now);
-}
-
 /** The status board's answer, which says for each agent whether it is alive and when it last moved. */
 const BoardContext = createContext<{ board: StatusBoard | null; nodes: ReadonlyMap<string, BoardNode> }>({
   board: null,
@@ -124,7 +100,7 @@ export function rowLiveness(
   now: number,
 ): { readonly liveness: Liveness; readonly ago: string | null } | null {
   if (!node) return null;
-  return { liveness: livenessOf(node, now), ago: formatAgo(node.lastActivityAt, now) };
+  return { liveness: livenessOf(node), ago: formatAgo(node.lastActivityAt, now) };
 }
 
 /** The row's liveness, worked out every few seconds; its "12s ago" ticks on its own (BoardAgo). */
@@ -139,10 +115,9 @@ function useRowLiveness(agent: RuntimeSubagent) {
 }
 
 /**
- * A row's state with the board's word: a running agent that stalled or whose process is gone reads
- * so. Working, resting and ended stay the engine's: it hears a turn start or end, a background job
+ * A row's state with the board's word: a running agent whose process is gone reads so. Working, resting and ended stay the engine's: it hears a turn start or end, a background job
  * and a member's wait before the transcript grows, so its word there is newer than the file's tail.
- * Only what the engine cannot say of a dead or silent child comes from the board.
+ * Only what the engine cannot say of a dead child comes from the board.
  */
 export function liveDisplayState(
   agent: RuntimeSubagent,
@@ -151,7 +126,7 @@ export function liveDisplayState(
 ): AgentDisplayState {
   const state = agentDisplayState(agent, inTeam);
   if (!alive || isSettled(agent.status)) return state;
-  return alive.liveness === "stalled" || alive.liveness === "lost" ? alive.liveness : state;
+  return alive.liveness === "lost" ? "lost" : state;
 }
 
 /** Each agent's state as its row shows it, for the counts beside them. */
@@ -161,7 +136,7 @@ function useLiveStates(agents: ReadonlyArray<RuntimeSubagent>, inTeam: boolean):
   return agents.map((agent) => liveDisplayState(agent, inTeam, rowLiveness(nodes.get(agent.id), now)));
 }
 
-/** "· 12s ago" from the board, coloured as a stalled or lost row reads. */
+/** "· 12s ago" from the board, coloured as a lost row reads. */
 function BoardAgoPart({ alive, override }: { alive: NonNullable<ReturnType<typeof useRowLiveness>>; override: Liveness | null }) {
   return (
     <span className={cn(override ? LIVENESS_VISUALS[override].textClass : undefined)} data-rubato-ago="">
@@ -198,7 +173,7 @@ function capitalize(value: string): string {
   return value.length === 0 ? value : value[0]!.toLocaleUpperCase() + value.slice(1);
 }
 
-/** Third line without the quiet tag: role · model · Speed · turn N · run N. */
+/** Third line: role · model · Speed · turn N · run N. */
 export function agentMetaParts(agent: RuntimeSubagent): string[] {
   const task = agentTaskLabel(agent).trim().toLocaleLowerCase();
   const role =
@@ -297,13 +272,11 @@ function AssignmentLine({ agent }: { agent: RuntimeSubagent }) {
  */
 export function AgentMetaLine({
   agent,
-  quiet = null,
   after = null,
   compact = false,
   className,
 }: {
   agent: RuntimeSubagent;
-  quiet?: string | null;
   /** Shown last, after a separator: the status board's "12s ago". */
   after?: ReactNode;
   compact?: boolean;
@@ -312,7 +285,7 @@ export function AgentMetaLine({
   const model = agent.modelLabel ?? formatSubagentModelLabel(agent.model, agent.effort);
   const parts = agentMetaParts(agent);
   const shown = compact ? parts.filter((part, index) => index === 0 || part === model).slice(0, 2) : parts;
-  if (shown.length === 0 && !quiet && !after) return null;
+  if (shown.length === 0 && !after) return null;
   return (
     <span className={cn("tabular-nums", className)}>
       {shown.map((part, index) => (
@@ -321,15 +294,9 @@ export function AgentMetaLine({
           <span translate={part === model ? "no" : undefined}>{part}</span>
         </Fragment>
       ))}
-      {quiet ? (
-        <>
-          {shown.length > 0 ? <span aria-hidden> · </span> : null}
-          <span className="text-warning-foreground">{quiet}</span>
-        </>
-      ) : null}
       {after ? (
         <>
-          {shown.length > 0 || quiet ? <span aria-hidden> · </span> : null}
+          {shown.length > 0 ? <span aria-hidden> · </span> : null}
           {after}
         </>
       ) : null}
@@ -360,11 +327,10 @@ function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: 
   const statusLabel = agentStatusLabel(agent, state);
   const line = agentStateParts(agent, inTeam);
   const assignment = inTeam ? assignmentLabel(agent) : null;
-  const quiet = useQuietLabel(agent);
   const alive = useRowLiveness(agent);
-  // A stalled or lost agent reads as that, even while its record says it runs.
+  // A lost agent reads as that, even while its record says it runs.
   const live = liveDisplayState(agent, inTeam, alive);
-  const override = live === "stalled" || live === "lost" ? live : null;
+  const override = live === "lost" ? live : null;
   const shownLabel = override ? AGENT_STATE_VISUALS[override].label : statusLabel;
   const task = agentTaskLabel(agent);
   const titleParts = agentRowTitleParts(agent, inTeam);
@@ -414,8 +380,6 @@ function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: 
         ) : null}
         <AgentMetaLine
           agent={agent}
-          // The board's clock when it reads this agent; the record's "quiet 3m" otherwise.
-          quiet={alive ? null : quiet}
           after={alive?.ago ? <BoardAgoPart alive={alive} override={override} /> : null}
           className="mt-0.5 block truncate text-[11px] text-muted-foreground/80"
         />
@@ -716,10 +680,9 @@ export function findPanelAgent(
 
 function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam: boolean }) {
   const task = agentTaskLabel(agent);
-  const quiet = useQuietLabel(agent);
   const alive = useRowLiveness(agent);
   const live = liveDisplayState(agent, inTeam, alive);
-  const override = live === "stalled" || live === "lost" ? live : null;
+  const override = live === "lost" ? live : null;
   const state = agentDisplayState(agent, inTeam);
   const job = state === "background" ? awaitedWorkLabel(agent) : null;
   const assignment = inTeam ? assignmentLabel(agent) : null;
@@ -756,11 +719,6 @@ function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam:
               <span aria-hidden>·</span>
               <BoardAgoPart alive={alive} override={override} />
             </>
-          ) : quiet ? (
-            <>
-              <span aria-hidden>·</span>
-              <span className="text-warning-foreground">{quiet}</span>
-            </>
           ) : null}
         </p>
         {assignment ? (
@@ -774,7 +732,7 @@ function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam:
   );
 }
 
-/** The panel's totals; a running agent the board calls stalled or lost counts as that, not as working. */
+/** The panel's totals; a running agent the board calls lost counts as that, not as working. */
 function PanelFooter({ model }: { model: AgentPanelModel }) {
   const rows = [
     ...model.workflows.flatMap((group) => teamMembers(group).map((agent) => [agent, true] as const)),
@@ -787,7 +745,6 @@ function PanelFooter({ model }: { model: AgentPanelModel }) {
   ];
   const count = (...wanted: AgentDisplayState[]) => states.filter((state) => wanted.includes(state)).length;
   const working = count("working");
-  const stalled = count("stalled");
   const lost = count("lost");
   const background = count("background");
   const idle = count("waiting", "idle");
@@ -798,12 +755,6 @@ function PanelFooter({ model }: { model: AgentPanelModel }) {
         <span className="flex items-center gap-1.5">
           <StatusDot state="working" />
           <span>{`${working} working`}</span>
-        </span>
-      ) : null}
-      {stalled > 0 ? (
-        <span className="flex items-center gap-1.5 text-warning-foreground">
-          <StatusDot state="stalled" />
-          <span>{`${stalled} stalled`}</span>
         </span>
       ) : null}
       {lost > 0 ? (

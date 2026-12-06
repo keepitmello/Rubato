@@ -1,4 +1,5 @@
 // Rubato (sidebar-blocks-edits.mjs): Settings > General > Sidebar:
+// whether Working lists the agents each thread runs (status-board-edits.mjs),
 // how many threads Recent shows, and putting the sidebar's sections back in
 // their first order. The order itself is set by dragging a section's header in
 // the sidebar (sidebar/RubatoSidebarBlockDrag.tsx). Both are device settings.
@@ -27,11 +28,24 @@ export function RubatoSidebarSectionsSettingsRows() {
   const searchableSetting = useSearchableSetting();
   const setting = searchableSetting("rubato-show-companion-leads");
   const showCompanionLeads = useClientSettings((settings) => settings.rubatoShowCompanionLeads);
+  const workingAgents = useClientSettings((settings) => settings.rubatoWorkingAgents);
+  const workingAgentsSetting = searchableSetting("rubato-working-agents");
   const recentLimit = useClientSettings((settings) => settings.rubatoRecentLimit);
   const stored = useClientSettings((settings) => settings.rubatoSidebarBlocks);
   const isDefaultOrder = isDefaultSidebarBlockOrder(resolveSidebarBlockOrder(stored));
   return (
     <>
+      <SettingsRow
+        {...workingAgentsSetting}
+        description="Under each thread in Working, list the team members and subagents it runs right now. A thread stays in Working while they do."
+        control={
+          <Switch
+            aria-label={workingAgentsSetting.title}
+            checked={workingAgents}
+            onCheckedChange={(value) => void updateClientSettings({ rubatoWorkingAgents: value })}
+          />
+        }
+      />
       <SettingsRow
         {...setting}
         description={<T>When hidden, you can still open them from a companion chat. Notifications are separate.</T>}

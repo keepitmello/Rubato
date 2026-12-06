@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { BoardNode, StatusBoard } from "../state/rubatoStatusBoard";
 import { deriveAgentPanelModel, type RubatoSubagent } from "./rubatoAgentPanelModel";
-import { STALL_AFTER_MS } from "./rubatoLiveness";
 
 // The thread's timeline pulls in the diff worker, which a node test cannot load.
 vi.mock("./chat/MessagesTimeline", () => ({ MessagesTimeline: () => null }));
@@ -22,7 +21,7 @@ const BOARD: StatusBoard = {
     lead: node("lead", { role: "lead" }), board: null, log: [],
     members: [
       node("st_working", {}),
-      node("st_stalled", { lastActivityAt: NOW - STALL_AFTER_MS - 60_000 }),
+      node("st_silent", { lastActivityAt: NOW - 6 * 60_000 }),
       node("st_lost", { lifecycle: "lost" }),
     ],
   }],
@@ -47,27 +46,25 @@ const agent = (id: string): RubatoSubagent => ({
 });
 
 describe("the Agents panel's liveness", () => {
-  it("says what the status board says: working with its last move, stalled and lost even while the record runs", () => {
+  it("says what the status board says: working with its last move however long it is silent, lost even while the record runs", () => {
     const html = renderToStaticMarkup(
-      <RubatoAgentsPanel model={deriveAgentPanelModel({ agents: [agent("st_working"), agent("st_stalled"), agent("st_lost"), agent("st_unknown")] })} />,
+      <RubatoAgentsPanel model={deriveAgentPanelModel({ agents: [agent("st_working"), agent("st_silent"), agent("st_lost"), agent("st_unknown")] })} />,
     );
     const row = (id: string) => html.split("<button").find((part) => part.includes(`aria-label="Task ${id}:`)) ?? "";
     expect(row("st_working")).toContain('data-liveness="working"');
     expect(row("st_working")).toContain("12s ago");
-    expect(row("st_stalled")).toContain('data-liveness="stalled"');
-    expect(row("st_stalled")).toContain("Stalled");
-    expect(row("st_stalled")).toContain("6m ago");
+    expect(row("st_silent")).toContain('data-liveness="working"');
+    expect(row("st_silent")).toContain("6m ago");
+    expect(row("st_silent")).not.toContain("Stalled");
     expect(row("st_lost")).toContain('data-liveness="lost"');
     expect(row("st_lost")).toContain("Lost");
-    // An agent the board has not read keeps the panel's own words, and its record's "quiet" tag;
-    // one the board reads says when it last moved instead.
+    // An agent the board has not read keeps the panel's own words, with no silence tag.
     expect(row("st_unknown")).not.toContain("data-liveness");
-    expect(row("st_unknown")).toMatch(/quiet \d+m/);
-    expect(row("st_working")).not.toMatch(/quiet \d+m/);
-    // The totals count each row as it reads: two working, one stalled, one lost.
+    expect(html).not.toMatch(/quiet \d+m/);
+    // The totals count each row as it reads: three working, one lost.
     const footer = html.slice(html.lastIndexOf("<footer")).replace(/<[^>]*>/g, "");
-    expect(footer).toContain("2 working");
-    expect(footer).toContain("1 stalled");
+    expect(footer).toContain("3 working");
+    expect(footer).not.toContain("stalled");
     expect(footer).toContain("1 lost");
   });
 });

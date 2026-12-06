@@ -1,0 +1,82 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import type { BoardGroup, BoardNode, StatusBoard } from "./rubatoStatusBoard";
+import { workingAgentsBySession, workingAgentsByThread } from "./rubatoWorkingAgents";
+
+const NOW = Date.parse("2026-12-06T07:00:00.000Z");
+const node = (id: string, overrides: Partial<BoardNode> = {}): BoardNode => ({
+  id, sessionId: null, task: null, model: "anthropic/claude-sonnet-5-5", effort: null, status: "running",
+  lifecycle: "live", turnOpen: true, pendingTool: null, lastActivityAt: NOW, startedAt: NOW - 60_000,
+  endedAt: null, narration: null, steps: [], toolCalls: null, messages: null, parentSessionId: null,
+  open: { hostSessionId: "lead-a", agentId: id, history: true }, ...overrides,
+});
+const group = (overrides: Partial<BoardGroup>): BoardGroup => ({
+  kind: "agents", id: "g", name: null, status: null, cwd: "/work", startedAt: NOW - 60_000,
+  lead: node("lead-a", { role: "lead", open: { hostSessionId: "lead-a", agentId: null, history: true } }),
+  members: [], board: null, log: [], ...overrides,
+});
+const board = (groups: BoardGroup[]): StatusBoard => ({ version: "v", groups, clockOffset: 0 });
+
+describe("workingAgentsBySession", () => {
+  it("lists only agents whose turn is open, under the session that started them", () => {
+    const bySession = workingAgentsBySession(board([
+      group({ members: [
+        node("st_a", { narration: "Comparing screenshots" }),
+        node("st_b", { turnOpen: false, narration: "done" }),
+        node("st_c", { lifecycle: "lost" }),
+        node("st_d", { lifecycle: "ended" }),
+      ] }),
+    ]));
+    expect([...bySession.keys()]).toEqual(["lead-a"]);
+    expect(bySession.get("lead-a")?.map((agent) => agent.id)).toEqual(["st_a"]);
+    expect(bySession.get("lead-a")?.[0]?.doing).toBe("Comparing screenshots");
+  });
+
+  it("keeps an agent that has been silent for a long time: silence is not judged", () => {
+    const bySession = workingAgentsBySession(board([
+      group({ members: [node("st_long", { lastActivityAt: NOW - 45 * 60_000, pendingTool: "bash" })] }),
+    ]));
+    expect(bySession.get("lead-a")?.[0]).toMatchObject({ id: "st_long", doing: "bash" });
+  });
+
+  it("names team members, not plain subagents, and merges a lead's groups", () => {
+    const bySession = workingAgentsBySession(board([
+      group({ kind: "team", id: "t1", name: "imgbox", members: [node("st_v", { name: "verifier", task: "Check uploads" })] }),
+      group({ kind: "agents", id: "a1", members: [node("st_s", { name: "Translate files", task: "Translate files" })] }),
+    ]));
+    expect(bySession.get("lead-a")?.map((agent) => [agent.id, agent.name, agent.doing])).toEqual([
+      ["st_v", "verifier", "Check uploads"],
+      ["st_s", null, "Translate files"],
+    ]);
+  });
+
+  it("leaves out a subagent a member started, which no thread shows", () => {
+    const nested = node("st_n", { open: { hostSessionId: null, agentId: "st_n", history: true, reason: "nested" } });
+    expect(workingAgentsBySession(board([group({ members: [nested] })])).size).toBe(0);
+  });
+
+  it("has nothing before the first answer", () => {
+    expect(workingAgentsBySession(null).size).toBe(0);
+  });
+});
+
+describe("workingAgentsByThread", () => {
+  const env = "env-1" as EnvironmentId;
+  const key = (thread: string) => scopedThreadKey(scopeThreadRef(env, thread as ThreadId));
+
+  it("keys each session's agents by the thread that shows it, and drops a session no thread shows", () => {
+    const bySession = workingAgentsBySession(board([
+      group({ members: [node("st_a")] }),
+      group({ id: "g2", members: [node("st_b", { open: { hostSessionId: "lead-b", agentId: "st_b", history: true } })] }),
+    ]));
+    const byThread = workingAgentsByThread(env, bySession, (session) => (session === "lead-a" ? "thread-a" : null));
+    expect([...byThread.keys()]).toEqual([key("thread-a")]);
+    expect(byThread.get(key("thread-a"))?.map((agent) => agent.id)).toEqual(["st_a"]);
+  });
+
+  it("has nothing without an environment", () => {
+    expect(workingAgentsByThread(null, workingAgentsBySession(board([group({ members: [node("st_a")] })])), () => "t").size).toBe(0);
+  });
+});

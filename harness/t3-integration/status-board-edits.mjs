@@ -1,14 +1,23 @@
 // The status board's data (현황판): every team and subagent in the app's projects, who leads
-// whom, what each member last said and when it last moved. The Agents panel reads it for each
-// row's liveness (agents-surface-edits.mjs): a member whose turn has been quiet past the
-// threshold shows as stalled; one whose process died or was evicted shows as lost, whatever
-// its record says.
+// whom, what each member last said and when it last moved. Two readers:
+// - the Agents panel, for each row's liveness (agents-surface-edits.mjs): one whose process died
+//   or was evicted shows as lost, whatever its record says;
+// - the sidebar's Working section: a thread stays there while an agent it started is at work,
+//   and each such agent is a line under its card (state/rubatoWorkingAgents.ts,
+//   sidebar/RubatoThreadAgents.tsx). Settings > General > Sidebar turns that off (client setting
+//   rubatoWorkingAgents, on by default).
 //
 // - server: src/status-board/{scan,service}.mjs behind /rubato/status-board (RubatoServiceRoute.ts);
-//   the clock is session_read's (pi-server session-inspect.mjs lastActivity).
+//   the clock is session_read's (pi-server session-inspect.mjs lastActivity). /rubato/board-threads
+//   (RubatoStatusBoardThreads.ts) tells which app thread shows an agent's host Pi session.
 // - web: state/rubatoStatusBoard.ts polls it, one poller for every reader;
 //   components/rubatoLiveness.ts is the rule and RubatoBoardClock.tsx the ticking "12s ago".
 export const statusBoardOverlays = [
+  'apps/server/src/RubatoStatusBoardThreads.ts',
+  'apps/web/src/state/rubatoWorkingAgents.ts',
+  'apps/web/src/state/rubatoWorkingAgents.test.ts',
+  'apps/web/src/components/sidebar/RubatoThreadAgents.tsx',
+  'apps/web/src/components/sidebar/RubatoThreadAgents.browser.test.tsx',
   'apps/web/src/state/rubatoStatusBoard.ts',
   'apps/web/src/components/rubatoLiveness.ts',
   'apps/web/src/components/rubatoLiveness.test.ts',
@@ -19,7 +28,53 @@ export const statusBoardOverlays = [
 
 export const statusBoardEdits = {
   'apps/server/src/server.ts': [
-    ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoStatusBoardRouteLayer } from "./RubatoServiceRoute.ts";\n'],
-    ['    DeviceHubProxy.layer,\n', '    rubatoStatusBoardRouteLayer,\n'],
+    ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoStatusBoardRouteLayer } from "./RubatoServiceRoute.ts";\nimport { rubatoStatusBoardThreadsRouteLayer } from "./RubatoStatusBoardThreads.ts";\n'],
+    ['    DeviceHubProxy.layer,\n', '    rubatoStatusBoardRouteLayer,\n    rubatoStatusBoardThreadsRouteLayer,\n'],
+  ],
+  'packages/contracts/src/settings.ts': [
+    ['  sidebarWorkingShelfEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),\n',
+      '  // Rubato: the agents each Working thread runs, under its card (status-board-edits.mjs).\n'
+        + '  rubatoWorkingAgents: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),\n'],
+    ['  sidebarWorkingShelfEnabled: Schema.optionalKey(Schema.Boolean),\n',
+      '  rubatoWorkingAgents: Schema.optionalKey(Schema.Boolean),\n'],
+  ],
+  'apps/web/src/components/settings/settingsSearch.ts': [
+    ['  {\n    id: "working-shelf",\n', [
+      '  {',
+      '    // Rubato: the agents under Working threads (status-board-edits.mjs).',
+      '    id: "rubato-working-agents",',
+      '    title: "Agents in Working",',
+      '    to: "/settings/general",',
+      '    searchTerms: ["working section agents team subagents running sidebar 작업 중 에이전트 팀 서브에이전트"],',
+      '  },',
+      '',
+    ].join('\n')],
+  ],
+  'apps/web/src/components/Sidebar.tsx': [
+    ['import { RubatoRecentBox } from "./sidebar/RubatoRecentBox";\n',
+      'import { useWorkingAgentThreadKeys } from "../state/rubatoWorkingAgents";\n'],
+    ['  // Snooze wakes, the queued-turn grace and the Working shelf\'s exit grace depend\n',
+      '  /** Rubato: threads with an agent at work, which stay in Working (status-board-edits.mjs). */\n'
+        + '  readonly rubatoAgentThreads: ReadonlySet<string>;\n'],
+    ['  const partition = partitionSidebarThreads({\n',
+      '  const rubatoAgentThreads = useWorkingAgentThreadKeys();\n'],
+    ['    clockKey: `${nowMinute}:', '    rubatoAgentThreads,\n'],
+    ['    (manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread))\n', [
+      '    ((manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread)) ||',
+      '      // Rubato: a thread stays in Working while an agent it started is at work (status-board-edits.mjs).',
+      '      input.rubatoAgentThreads.has(threadShellKey(thread)))',
+      '',
+    ].join('\n'), 'replace'],
+  ],
+  'apps/web/src/components/sidebar/SidebarThreadRow.tsx': [
+    ['import { RubatoCacheHoverRow } from "./RubatoCacheCapsule";\n',
+      'import { RubatoThreadAgents } from "./RubatoThreadAgents";\n'],
+    ['      </ThreadHoverCardTrigger>\n    </li>\n  );\n});\n\n// Attached only to the highlighted', [
+      '        {/* Rubato: the agents this thread runs, under its card in Working (status-board-edits.mjs). */}',
+      '        {props.navigationParent === "shelf:working" ? (',
+      '          <RubatoThreadAgents environmentId={thread.environmentId} threadId={thread.id} />',
+      '        ) : null}',
+      '',
+    ].join('\n')],
   ],
 };
