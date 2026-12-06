@@ -172,24 +172,34 @@ test("stdio server speaks both newline-delimited JSON and Content-Length framing
   }
 });
 
-test("when the client goes away, running tools are aborted and the server does not wait on them", async () => {
+test("stdin closing alone lets running tools answer; once the client itself is gone they are aborted", async () => {
   const { PassThrough } = await import("node:stream");
   const { runStdioServer } = await import("../agy-mcp-server.mjs");
-  const input = new PassThrough();
-  let signal;
-  let started;
-  const running = new Promise((resolve) => { started = resolve; });
-  const done = runStdioServer(input, new PassThrough(), {}, async (payload, options) => {
-    signal = options.signal;
-    started();
-    await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
-    return { jsonrpc: "2.0", id: payload.id, result: {} };
-  });
-  input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "blocking" } })}\n`);
-  await running;
-  input.end();
-  await done;
-  assert.equal(signal.aborted, true);
+  const run = async (clientGone) => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const written = [];
+    output.on("data", (chunk) => written.push(String(chunk)));
+    let signal;
+    let started;
+    const running = new Promise((resolve) => { started = resolve; });
+    const done = runStdioServer(input, output, { clientGone }, async (payload, options) => {
+      signal = options.signal;
+      started();
+      await new Promise((resolve) => {
+        signal.addEventListener("abort", resolve, { once: true });
+        if (!clientGone()) setTimeout(resolve, 300);
+      });
+      return { jsonrpc: "2.0", id: payload.id, result: { done: true } };
+    });
+    input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "slow" } })}\n`);
+    await running;
+    input.end();
+    await done;
+    return { aborted: signal.aborted, answered: written.join("").includes('"done":true') };
+  };
+  assert.deepEqual(await run(() => false), { aborted: false, answered: true }, "a half-closed client still gets its answer");
+  assert.deepEqual((await run(() => true)).aborted, true, "a client that is gone gets its tools stopped");
 });
 
 test("clients that drain a mailbox and clients that get pushed wakes keep separate tool-list caches", async () => {

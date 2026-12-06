@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rename, rm, readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionFiles } from '../src/session-files.mjs';
@@ -299,4 +299,25 @@ test('transcript reconstructs long active branches in linear time', async (t) =>
   assert.equal(result.messages.length, 5000);
   assert.equal(result.messages[0].entryId, 'm0');
   assert.equal(result.messages[4999].entryId, 'm4999');
+});
+
+test("an AGY turn's live sidecar, rewritten and removed, does not make the watched poll scan everything", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pi-session-files-live-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new SessionFiles(root);
+  t.after(() => store.close());
+  const created = await store.create({ cwd: tmpdir(), title: 'Base' });
+  const watching = await store.startWatch();
+  if (!watching) { t.skip('recursive fs.watch unavailable'); return; }
+  await new Promise((r) => setTimeout(r, 150));
+  await store.list();
+
+  const live = `${created.path ?? join(root, 'x.jsonl')}.live.json`;
+  await writeFile(`${live}.1.tmp`, '{}');
+  await rename(`${live}.1.tmp`, live);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal((await store.poll()).changed, false, 'written');
+  await unlink(live);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal((await store.poll()).changed, false, 'removed');
 });

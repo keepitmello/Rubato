@@ -8,7 +8,7 @@ import {
   judgeTask,
   recordSkip,
 } from '../../../packages/schedule-core/src/index.mjs';
-import { deliverMessage, executeMessageRun, executeRun, reconcileRun, runTitle } from './runner.mjs';
+import { deliverMessage, executeMessageRun, executeRun, reconcileRun, RESUME_GRACE_MS, runTitle } from './runner.mjs';
 
 export const TICK_MS = 15_000;
 
@@ -371,7 +371,8 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
     const launched = [];
     for (const row of store.read().runs.filter((run) => run.status === 'running' && !inflight.has(run.id))) {
       log('reconciling run', { runId: row.id, sessionId: row.sessionId });
-      launch(null, row, () => reconcileRun({ row, engine, update: update(row.id), log, signal: controller.signal, ...runOptions }));
+      launch(null, row, () => reconcileRun({ row, engine, update: update(row.id), log, signal: controller.signal,
+        resumeGraceUntil: startedAt.getTime() + RESUME_GRACE_MS, now: () => now().getTime(), ...runOptions }));
       launched.push(inflight.get(row.id).promise);
     }
     if (!launched.length) return;

@@ -584,3 +584,28 @@ test('a pre-arm ghost that never enters times out quickly, and a run stolen befo
   await eventsOf(stolen);
   assert.equal(box.aborts(), 0, 'a turn whose run was opened by another prompt is never aborted');
 });
+
+test('closing the call stack forgets its processes only once they ended; one that will not end stays on record for the next start', async (t) => {
+  const { EventEmitter } = await import('node:events');
+  const { existsSync, mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { startCallStack } = await import('../call-agent/stack.mjs');
+  const { livekitServerPath } = await import('../call-agent/livekit.mjs');
+  if (!livekitServerPath(process.env)) { t.skip('livekit-server is not installed'); return; }
+  const open = async (endsOnTerm) => {
+    const home = mkdtempSync(join(tmpdir(), 'call-close-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const spawn = async () => {
+      const child = new EventEmitter();
+      Object.assign(child, { pid: 2 ** 22 + Math.floor(Math.random() * 1000), exitCode: null, signalCode: null });
+      child.kill = () => { if (endsOnTerm) setTimeout(() => { child.exitCode = 0; child.emit('exit', 0); }, 50); };
+      return child;
+    };
+    const stack = await startCallStack({ spawn, home, port: 0, tailnet: false });
+    await stack.close();
+    return existsSync(join(home, 'processes.json'));
+  };
+  assert.equal(await open(true), false, 'ended children: the record is gone');
+  assert.equal(await open(false), true, 'a child still running: kept for stopLeftovers');
+});

@@ -10,6 +10,9 @@ import { forgetProcesses, recordProcesses, stopLeftovers } from './leftovers.mjs
 import { CALL_HOME, CONTROL_PORT, LIVEKIT_PORT, livekitConfig, livekitServerPath } from './livekit.mjs';
 import { startTailnetExposure } from './remote.mjs';
 
+/** How long a call child gets to end on SIGTERM before it is killed. */
+const CHILD_EXIT_MS = 3000;
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /**
@@ -93,8 +96,21 @@ export async function startCallStack({ spawn, onExit = () => {}, say = () => {},
     async close() {
       closing = true;
       exposure?.close();
+      // The record goes only once the children are gone: one still running at the next start is
+      // what stopLeftovers finds by it.
+      let left = children.filter(child => child.exitCode == null && child.signalCode == null).length;
+      const allExited = new Promise(resolve => {
+        if (!left) resolve(true);
+        for (const child of children) if (child.exitCode == null && child.signalCode == null)
+          child.on('exit', () => { if (--left === 0) resolve(true); });
+      });
       for (const child of children) try { child.kill('SIGTERM'); } catch {}
-      forgetProcesses(processesFile);
+      const late = setTimeout(() => { for (const child of children) try { child.kill('SIGKILL'); } catch {} }, CHILD_EXIT_MS);
+      let gaveUp;
+      const ended = await Promise.race([allExited, new Promise(resolve => { gaveUp = setTimeout(resolve, CHILD_EXIT_MS + 1000, false); })]);
+      clearTimeout(late);
+      clearTimeout(gaveUp);
+      if (ended) forgetProcesses(processesFile);
       log.close();
       await new Promise(resolve => { http.close(resolve); http.closeAllConnections?.(); });
     },

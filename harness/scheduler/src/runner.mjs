@@ -75,6 +75,8 @@ export function verdictFromMessages(messages, { noReply = 'turn-error' } = {}) {
   if (!reply) return failure(noReply, noReply === 'interrupted' ? 'The run stopped before the session replied.' : 'The session ended without a reply.');
   if (reply.stopReason === 'error') return failure('turn-error', reply.errorMessage ?? 'The model returned an error.');
   if (reply.stopReason === 'aborted') return failure('aborted', reply.errorMessage ?? 'The turn was stopped.');
+  // The last reply handed over to tools whose answers never came back: the turn did not finish.
+  if (reply.stopReason === 'toolUse') return failure('interrupted', 'The run stopped mid-turn, before the session finished its reply.');
   return { status: 'success', reason: null, detail: null };
 }
 
@@ -187,7 +189,14 @@ const LIVE = new Set(['running', 'waiting', 'starting']);
  * A row still `running` when the scheduler (re)starts: keep watching the session if the
  * engine still runs it, otherwise judge it from the saved conversation.
  */
-export async function reconcileRun({ row, engine, update, log = () => {}, signal, quietMs, pollMs }) {
+/** How long after the scheduler starts a stored, unfinished run is left for the engine to resume. */
+export const RESUME_GRACE_MS = 120_000;
+const unfinished = (messages) => {
+  const reply = listOf(messages).findLast((item) => item?.role === 'assistant');
+  return !reply || reply.stopReason === 'toolUse';
+};
+
+export async function reconcileRun({ row, engine, update, log = () => {}, signal, quietMs, pollMs, resumeGraceUntil = 0, now = Date.now }) {
   const finish = (patch) => update({ ...patch, finishedAt: new Date().toISOString() });
   // A message has no turn to watch: the scheduler stopped between taking the row and hearing back.
   if (row.kind === 'message') return finish(failure('interrupted', 'The scheduler stopped while sending; the message may have arrived.'));
@@ -206,7 +215,14 @@ export async function reconcileRun({ row, engine, update, log = () => {}, signal
       await waitForTurn(client, { signal, quietMs: 0, pollMs });
       return await finish(verdictFromMessages(await client.command({ type: 'get_messages' }), { noReply: 'interrupted' }));
     }
-    return await finish(verdictFromMessages((await client.transcript(row.sessionId))?.messages, { noReply: 'interrupted' }));
+    const messages = (await client.transcript(row.sessionId))?.messages;
+    // Right after an engine restart the engine reopens the runs it drained (drain.mjs), and may
+    // not have reached this one yet: a turn cut mid-way is judged once that window has passed.
+    if (unfinished(messages) && now() < resumeGraceUntil) {
+      log('reconcile deferred: the engine may still resume this run', { runId: row.id, sessionId: row.sessionId });
+      return undefined;
+    }
+    return await finish(verdictFromMessages(messages, { noReply: 'interrupted' }));
   } catch (error) {
     if (signal?.aborted) return undefined;
     return await finish(failure('interrupted', message(error)));

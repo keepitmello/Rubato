@@ -94,6 +94,7 @@ export class RemoteHub {
   async start(): Promise<void> {
     await this.journal.load()
     await this.registry.rebuild(this.journal.summaries())
+    await this.journal.prune(new Set(this.registry.list().map((summary) => summary.liveSessionId)))
   }
 
   async create(request: CreateLiveRequest): Promise<{ process: Awaited<ReturnType<ProcessController["launch"]>>; summary: LiveSessionSummary; surfaceToken: string; launchToken: string }> {
