@@ -120,9 +120,14 @@ export function createOrdinaryAgyDispatcher({
         if (parsed) {
           try {
             if (runtime.session.isStreaming) {
-              throw new Error('Wait for the current turn to finish before changing models');
+              // The model already running this turn is no change, so nothing waits for the turn.
+              const current = runtime.session.model;
+              const unchanged = !runtime[AGY_RESTORE_ERROR]
+                && current?.provider === parsed.provider && current?.id === parsed.modelId;
+              if (!unchanged) throw new Error('Wait for the current turn to finish before changing models');
+            } else {
+              await configureOrdinaryAgy(runtime, metadata, parsed, env);
             }
-            await configureOrdinaryAgy(runtime, metadata, parsed, env);
             runtime[AGY_RESTORE_ERROR] = undefined;
             return transport.output({
               id: command.id,
