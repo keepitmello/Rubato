@@ -53,6 +53,30 @@ function patchAnthropicTransportErrorCause(sourceText) {
       "anthropic-transport-error-cause");
 }
 
+// Stock 1.0.1 flushes held mid-conversation system messages at the top of the assistant
+// branch, then skips an assistant that converts to no blocks (a silent reply, or thinking
+// dropped before a compaction cut). The system message is left in front of the next user
+// message and Anthropic rejects the whole request: "role 'system' must precede an
+// 'assistant' message or end the array". pi-ai 1.8.0 flushes after the empty check.
+function patchAnthropicSystemBeforeAssistant(sourceText) {
+  const next = replaceOnce(sourceText,
+    `        else if (msg.role === "assistant") {
+            flushPendingSystemMessages();
+            const blocks = [];`,
+    `        else if (msg.role === "assistant") {
+            const blocks = [];`,
+    "anthropic-system-flush-early");
+  return replaceOnce(next,
+    `            if (blocks.length === 0)
+                continue;
+            const messageIndex = params.length;`,
+    `            if (blocks.length === 0)
+                continue;
+            flushPendingSystemMessages();
+            const messageIndex = params.length;`,
+    "anthropic-system-flush-late");
+}
+
 // Stock retry classification reads only the error text, so "terminated" after committed
 // text or tool output is retried and replays it. Providers and the credential pool mark
 // those failures with the prefix owned by auth-pool/classify.mjs; stock must honor it.
@@ -649,6 +673,14 @@ export const patches = Object.freeze([
     path: "dist/api/anthropic-messages.js",
     preimageSha256: "beb7ec1ad646151f73ee0199c2b30b944d4066e9ba0fa47421aa446ab3d7ec96",
     apply: patchAnthropicTransportErrorCause,
+  }),
+  Object.freeze({
+    id: "providers:anthropic-system-before-assistant",
+    packageName: PACKAGE_NAME,
+    version: PACKAGE_VERSION,
+    path: "dist/api/anthropic-messages.js",
+    preimageSha256: "beb7ec1ad646151f73ee0199c2b30b944d4066e9ba0fa47421aa446ab3d7ec96",
+    apply: patchAnthropicSystemBeforeAssistant,
   }),
   Object.freeze({
     id: "providers:vertex-service-account-json",
