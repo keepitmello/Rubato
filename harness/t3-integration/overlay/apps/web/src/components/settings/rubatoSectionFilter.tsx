@@ -5,6 +5,8 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 export interface RubatoSectionFilter {
   readonly only?: ReadonlySet<string>;
   readonly exclude?: ReadonlySet<string>;
+  /** Rows (by id) another tab shows instead, inside sections this one keeps. */
+  readonly excludeRows?: ReadonlySet<string>;
 }
 
 const RubatoSectionFilterContext = createContext<RubatoSectionFilter | null>(null);
@@ -36,6 +38,11 @@ export function matchesRubatoSectionFilter(
   return true;
 }
 
+/** Whether a SettingsRow renders inside the active filter scope. */
+export function matchesRubatoRowFilter(id: string | undefined, filter: RubatoSectionFilter | null): boolean {
+  return !(id !== undefined && filter?.excludeRows?.has(id));
+}
+
 /**
  * Wraps an upstream T3 settings panel inside a Rubato composite page:
  * - suppresses the inner SettingsPageContainer chrome (nested = true)
@@ -44,21 +51,25 @@ export function matchesRubatoSectionFilter(
 export function RubatoSectionScope({
   only,
   exclude,
+  excludeRows,
   children,
 }: {
   readonly only?: ReadonlyArray<string>;
   readonly exclude?: ReadonlyArray<string>;
+  readonly excludeRows?: ReadonlyArray<string>;
   readonly children: ReactNode;
 }) {
   const onlyKey = only?.join("\0") ?? "";
   const excludeKey = exclude?.join("\0") ?? "";
+  const excludeRowsKey = excludeRows?.join("\0") ?? "";
   const filter = useMemo<RubatoSectionFilter | null>(() => {
-    if (!only && !exclude) return null;
+    if (!only && !exclude && !excludeRows) return null;
     return {
       ...(only ? { only: new Set(only) } : {}),
       ...(exclude ? { exclude: new Set(exclude) } : {}),
+      ...(excludeRows ? { excludeRows: new Set(excludeRows) } : {}),
     };
-  }, [onlyKey, excludeKey]);
+  }, [onlyKey, excludeKey, excludeRowsKey]);
 
   return (
     <RubatoNestedSettingsContext value={true}>

@@ -12,12 +12,16 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { View } from "react-native";
 
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { AppText as Text } from "../../components/ui/AppText";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppActive } from "../../lib/appState";
 import { useCompanions } from "../companions/companionsStore";
+import { phoneLocale } from "../companions/copy";
 import { postRubato } from "../companions/rubatoHttp";
 import { startRoomPoll } from "../companions/roomPoll";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
@@ -26,6 +30,7 @@ import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
 import { projectKey, toggleProjectVisibility, visibleProjects } from "./threadListVisibilityModel";
 
 const NO_PROJECTS: readonly string[] = [];
+const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
 const NO_LAUNCHES: ReadonlySet<string> = new Set();
 const NO_ROOMS: ReadonlySet<string> = new Set();
 type ProjectRef = Parameters<typeof projectKey>[0];
@@ -50,6 +55,23 @@ export function ThreadListVisibilitySettings() {
         disabled={!loaded}
         onValueChange={(value) => void save({ transform: () => ({ rubatoShowCompanionLeads: value }) })}
       />
+      {/* How the companions' leads look at the end of Working (workingAgents.tsx). */}
+      <View className="gap-2 px-4 py-3">
+        <Text className="text-[15px] text-foreground">{l("컴패니언 표시", "Companion leads")}</Text>
+        <SegmentedControl
+          variant="card"
+          size="compact"
+          options={[
+            { value: "card" as const, label: l("카드", "Card") },
+            { value: "mid" as const, label: l("중간", "Two lines") },
+            { value: "slim" as const, label: l("슬림", "Slim") },
+          ]}
+          selected={preferences?.rubatoCompanionDensity ?? "card"}
+          onSelect={(value) => {
+            if (loaded) void save({ transform: () => ({ rubatoCompanionDensity: value }) });
+          }}
+        />
+      </View>
     </SettingsSection>
   );
 }

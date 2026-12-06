@@ -15,6 +15,8 @@ import { RubatoAutoCompactSettingsRows } from "./RubatoAutoCompactSettings";
 import { RubatoBrowserAgentSettingsSection } from "./RubatoBrowserAgentSettings";
 import { RubatoPhoneSettingsPanel } from "./RubatoPhoneSettings";
 import { RubatoSectionScope } from "./rubatoSectionFilter";
+import { RubatoSectionSizesSection } from "./RubatoSectionSizes";
+import { SidebarMaterialSettingsRow } from "./RubatoSidebarMaterialRow";
 import { SecretsSettingsPanel } from "./SecretsSettings";
 import {
   AboutSettingsPanel,
@@ -25,6 +27,7 @@ import {
 } from "./SettingsPanels";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { SnapShotSettings } from "./SnapShotSettings";
+import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 import { SourceControlSettingsPanel } from "./SourceControlSettings";
 import { useHasSecretProvidersEnvironment } from "./useAvailableSettingsSearchItems";
 import { WorktreesSettingsPanel } from "./WorktreesSettings";
@@ -75,19 +78,45 @@ export function RubatoConnectionsAndDevicesPage() {
   );
 }
 
+/** What the Sidebar tab shows instead of Display: General's sidebar section, the cards and the section sizes. */
+const SIDEBAR_SECTION_IDS = ["sidebar", "section-sizes"];
+const SIDEBAR_ROW_IDS = ["sidebar-row-layout", "sidebar-material"];
+
 /**
- * Appearance & Alerts › Display & Sidebar.
+ * Appearance & Alerts › Display.
  * Uses an exclude filter on GeneralSettingsPanel so any new upstream General section
- * added in future T3 pins automatically surfaces here instead of vanishing.
+ * added in future T3 pins automatically surfaces here instead of vanishing. What the
+ * sidebar shows lives on its own tab (RubatoSidebarSettingsPage).
  */
 export function RubatoDisplayAndSidebarPage() {
   return (
     <SettingsPageContainer>
-      <RubatoSectionScope>
+      <RubatoSectionScope exclude={SIDEBAR_SECTION_IDS} excludeRows={SIDEBAR_ROW_IDS}>
         <AppearanceSettingsPanel />
       </RubatoSectionScope>
-      <RubatoSectionScope exclude={["rubato-about", "notifications", "confirmations"]}>
+      <RubatoSectionScope exclude={["rubato-about", "notifications", "confirmations", ...SIDEBAR_SECTION_IDS]}>
         <GeneralSettingsPanel />
+      </RubatoSectionScope>
+    </SettingsPageContainer>
+  );
+}
+
+/**
+ * Appearance & Alerts › Sidebar: General's sidebar section (projects, Working and what it shows,
+ * Recent, the sections' order), the thread cards and the sidebar's material, and the sections' sizes.
+ */
+export function RubatoSidebarSettingsPage() {
+  return (
+    <SettingsPageContainer>
+      <RubatoSectionScope only={["sidebar"]}>
+        <GeneralSettingsPanel />
+      </RubatoSectionScope>
+      <SettingsSection id="rubato-thread-cards" title="Thread cards">
+        <SidebarRowLayoutRow />
+        <SidebarMaterialSettingsRow />
+      </SettingsSection>
+      <RubatoSectionScope>
+        <RubatoSectionSizesSection />
       </RubatoSectionScope>
     </SettingsPageContainer>
   );
