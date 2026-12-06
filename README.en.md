@@ -16,10 +16,6 @@ The name comes from *tempo rubato* ("stolen time" in music): move briskly on str
 
 Even when half a dozen workstreams are moving at once, you never have to play human router between agents.
 
-![A common multi-agent flow compared with Rubato. The user steps in 2 times instead of 5](docs/philosophy/images/org-flow.en.png)
-
-What Segno, leads, owners and verifiers each hold, and which decisions always reach you, is drawn in the [design philosophy](docs/philosophy/README.md#roles) (Korean).
-
 ### Segno, Your Always-On Chief of Staff
 
 Juggling multiple repositories usually means babysitting multiple chat windows. With [Segno](docs/philosophy/segno.md), you talk or hop on a voice call with a single partner who knows all your active projects, delegates work to project leads, and brings back only the outcomes and decisions that need you.
@@ -33,6 +29,12 @@ Small tasks finish right away in a single session. When splitting work actually 
 
 - **Concurrent verification that actually runs the build** — Post-hoc code reviews are easily charmed by the author's own summary. In Rubato, a Verifier from a different model family starts *at the same time* as the Owner, sets pass criteria from your original goal before seeing the implementation, and **runs the software directly** to try to break it. Owners and Verifiers iron out bugs peer-to-peer so your main chat stays clean.
 - **No brittle cover-up patches** — When work is handed off, Rubato separates hard user requirements from provisional code hunches. If an Owner opens the codebase and finds reality contradicts the hunch or blows up the scope, stopping to report that cleanly is treated as a first-class result — removing the pressure to ship sloppy workarounds.
+
+### What's Left for You
+
+![A common multi-agent flow compared with Rubato. The user steps in 2 times instead of 5](docs/philosophy/images/org-flow.en.png)
+
+What Segno, leads, owners and verifiers each hold, and which decisions always reach you, is drawn in the [design philosophy](docs/philosophy/README.md#roles) (Korean).
 
 ## Replies Built to Scan, Not Decipher
 
