@@ -37,6 +37,9 @@ export const shellOverlays = [
   'apps/mobile/src/features/rubato-shell/macRestart.ts',
   'apps/mobile/src/features/rubato-shell/macRestart.test.ts',
   'apps/mobile/src/features/rubato-shell/MacRestartSection.tsx',
+  'apps/mobile/src/features/rubato-shell/rubatoReleaseCheck.ts',
+  'apps/mobile/src/features/rubato-shell/rubatoReleaseCheck.test.ts',
+  'apps/mobile/src/features/rubato-shell/readRubatoRelease.ts',
   'apps/mobile/src/features/rubato-shell/companionTabStatus.ts',
   'apps/mobile/src/features/rubato-shell/companionTabStatus.test.ts',
   'apps/mobile/src/features/rubato-shell/tabSwipe.ts',
@@ -542,7 +545,7 @@ export const shellEdits = {
   ],
   'apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx': [
     ['import { SettingsScreen } from "./components/SettingsScreen";\n',
-      'import { SettingsScreen } from "./components/SettingsScreen";\nimport { MacRestartSection } from "../rubato-shell/MacRestartSection";\n', 'replace'],
+      'import { SettingsScreen } from "./components/SettingsScreen";\nimport { MacRestartSection } from "../rubato-shell/MacRestartSection";\nimport { readRubatoRelease } from "../rubato-shell/readRubatoRelease";\n', 'replace'],
     ['            {outdated ? (\n',
       '            <MacRestartSection\n'
         + '              environmentId={environmentId}\n'
@@ -550,11 +553,38 @@ export const shellEdits = {
         + '              connected={connected}\n'
         + '              supported={\n'
         + '                !outdated &&\n'
-        + '                config?.environment.platform.os === "darwin" &&\n'
+        + '                (config?.environment.platform.os === "darwin" ||\n'
+        + '                  config?.environment.platform.os === "windows") &&\n'
         + '                config.environment.capabilities.serverSelfUpdate === "desktop-managed" &&\n'
         + '                config.providers.some((provider) => provider.driver === "rubato-pi")\n'
         + '              }\n'
         + '            />\n'],
+    // Rubato's release check needs the computer's platform (it reads that platform's update feed)
+    // and its Rubato release: a packaged app before 0.1.28 reports T3's server version instead.
+    ['                        const fromVersion = config.environment.serverVersion;\n',
+      '                        const fromVersion = config.environment.serverVersion;\n'
+        + '                        const host = config.environment.platform;\n', 'replace'],
+    ['                          const exit = await checkRelease(async () => fromVersion);\n',
+      '                          const exit = await checkRelease(async () => ({\n'
+        + '                            version: fromVersion,\n'
+        + '                            host,\n'
+        + '                            current: await readRubatoRelease(environmentId),\n'
+        + '                          }));\n', 'replace'],
+  ],
+  // "Check for updates" asks Rubato's releases for the version the computer's desktop would install
+  // (rubato-shell/rubatoReleaseCheck.ts), not T3's.
+  'apps/mobile/src/features/settings/environmentUpdateCheck.ts': [
+    ['import { findEnvironmentUpdate } from "./environment-maintenance";\n',
+      'import { findRubatoUpdate, type RubatoReleaseRead } from "../rubato-shell/rubatoReleaseCheck";\n', 'replace'],
+    // The argument may also say the computer's platform and its Rubato release, which the check
+    // compares against; the result keeps the server version the screen matches it by.
+    ['  Atom.fn((readServerVersion: () => Promise<string>) =>\n',
+      '  Atom.fn((readServerVersion: () => Promise<string | RubatoReleaseRead>) =>\n', 'replace'],
+    ['      const fromVersion = yield* Effect.tryPromise({ try: readServerVersion, catch: asError });\n',
+      '      const read = yield* Effect.tryPromise({ try: readServerVersion, catch: asError });\n'
+        + '      const { version: fromVersion, host, current } = typeof read === "string" ? { version: read } as RubatoReleaseRead : read;\n', 'replace'],
+    ['        try: (signal) => findEnvironmentUpdate(fromVersion, signal),\n',
+      '        try: (signal) => findRubatoUpdate(current ?? fromVersion, signal, host),\n', 'replace'],
   ],
 
   // Model logos: a Rubato model shows its vendor, not T3's OpenAI fallback.

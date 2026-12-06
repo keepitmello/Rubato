@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import type * as Electron from "electron";
 import { canRestartNow, stopBundledEngine } from "../rubato/RubatoEngineLifecycle.ts";
+import { watchRemoteRestart } from "./RubatoRemoteRestart.ts";
 
 export interface RubatoUpdateEventSource {
   on(event: string, listener: (...args: unknown[]) => void): unknown;
@@ -239,7 +240,8 @@ export async function restartPackagedRubatoApp(
 }
 
 /**
- * Registers packaged-mode IPC handlers (`rubato:release:info`, `rubato:release:restart`).
+ * Registers packaged-mode IPC handlers (`rubato:release:info`, `rubato:release:restart`) and the
+ * paired phone's restart request.
  */
 export function attachRubatoReleaseIpc(
   electron: Pick<typeof Electron, "app" | "ipcMain">,
@@ -260,6 +262,11 @@ export function attachRubatoReleaseIpc(
   electron.ipcMain.handle(RUBATO_RELEASE_RESTART_CHANNEL, async (): Promise<RubatoReleaseRestartResult> => {
     return restartPackagedRubatoApp(electron.app, hooks);
   });
+
+  // A paired phone's restart (RubatoRemoteRestart.ts): the same restart as Settings > About's.
+  if (electron.app.isPackaged) {
+    watchRemoteRestart({ restart: () => restartPackagedRubatoApp(electron.app, hooks) });
+  }
 }
 
 /** Test helper to reset module-level guards between unit tests. */

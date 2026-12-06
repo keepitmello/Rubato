@@ -1,7 +1,8 @@
-// Rubato: restarting the Mac's Rubato from the phone uses the desktop's restart job
-// (harness/t3-integration/src/app/service.mjs: restart-app, restart-status, restart-now).
-// The phone's connection drops while the Mac
-// restarts, so this reads the job's status again until the Mac answers with this restart's result.
+// Rubato: restarting a paired computer's Rubato from the phone (harness/t3-integration/src/app/
+// service.mjs: restart-app, restart-status, restart-now). A Mac running Rubato from source rebuilds
+// first through its restart job; a packaged app on macOS or Windows restarts itself
+// (RubatoRemoteRestart.ts). The phone's connection drops while the computer restarts, so this reads
+// the status again until the computer answers with this restart's result.
 
 /** What /rubato/app/restart-status answers (service.mjs restartStatus). */
 export interface MacRestartStatus {
@@ -13,7 +14,8 @@ export interface MacRestartStatus {
     readonly status: "running" | "succeeded" | "failed" | null;
     readonly message: string | null;
   } | null;
-  readonly log: string;
+  /** The restart job's log on that computer; null for a packaged app, which keeps none. */
+  readonly log: string | null;
 }
 
 export type MacRestartView =
@@ -22,10 +24,10 @@ export type MacRestartView =
   | { readonly phase: "draining"; readonly now: boolean }
   | { readonly phase: "succeeded" }
   | { readonly phase: "unconfirmed" }
-  | { readonly phase: "failed"; readonly message: string | null; readonly log: string };
+  | { readonly phase: "failed"; readonly message: string | null; readonly log: string | null };
 
 export const MAC_RESTART_START_MS = 20_000;
-// The Mac allows up to 30 minutes for the job and 20 minutes for the new window.
+// A source Mac allows up to 30 minutes for the job and 20 minutes for the new window.
 export const MAC_RESTART_RESULT_MS = 55 * 60_000;
 
 /**
@@ -60,18 +62,18 @@ export function macRestartLine(view: MacRestartView): string | null {
     case "idle":
       return null;
     case "building":
-      return "Rebuilding Rubato on your Mac…";
+      return "Getting Rubato ready to restart…";
     case "reconnecting":
       return "Rubato is restarting. This phone reconnects when it is back…";
     case "draining":
       return view.now
         ? "Restarting now…"
-        : "Waiting for running work on your Mac to finish before restarting.";
+        : "Waiting for running work to finish before restarting.";
     case "succeeded":
-      return "Rubato on your Mac restarted.";
+      return "Rubato restarted.";
     case "unconfirmed":
-      return "This phone could not confirm the restart. Check whether Rubato is open on your Mac.";
+      return "This phone could not confirm the restart. Check whether Rubato is open on that computer.";
     case "failed":
-      return `The restart failed${view.message ? `: ${view.message.replace(/\.?$/, ".")}` : "."} The Mac's log is at ${view.log}.`;
+      return `The restart failed${view.message ? `: ${view.message.replace(/\.?$/, ".")}` : "."}${view.log ? ` The log on that computer is at ${view.log}.` : ""}`;
   }
 }

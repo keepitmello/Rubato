@@ -6,7 +6,8 @@
 //   check     rubato update --check (via gui-update.mjs) and what the update brings
 //   restart   `rubato restart` through the one-shot updater (gui-update.mjs), detached:
 //             it restarts the engine and reloads the app when its code changed
-//   restart-app  a paired phone explicitly asks the Mac app to quit and reopen
+//   restart-app  a paired phone explicitly asks the desktop app to quit and reopen (in a packaged
+//             app, on macOS or Windows, through RubatoRemoteRestart.ts)
 //   restart-status  that job's result, so the page can tell a failed restart, and what a
 //             running job waits on (its build, or running work finishing)
 //   restart-now     the running update or restart stops waiting for running work and
@@ -21,7 +22,7 @@
 // in-app confirm), and the page asks it over IPC.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { createReadStream, mkdirSync, openSync, closeSync, readFileSync } from 'node:fs';
+import { createReadStream, mkdirSync, openSync, closeSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -33,6 +34,19 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
 const integration = path.resolve(here, '..', '..');
 const CHANGES_SHOWN = 20;
+/** Where a phone's restart of a packaged app meets the app; RubatoRemoteRestart.ts reads the same place. */
+export function remoteRestartDirectory(env = process.env) {
+  return path.join(env.HOME || env.USERPROFILE || homedir(), '.rubato-pi', 'app-restart');
+}
+/** RubatoRemoteRestart.ts drops a request older than this; so does the status here. */
+const REMOTE_RESTART_REQUEST_MAX_AGE_MS = 60_000;
+function readJsonFile(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return undefined; }
+}
+function pidAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 2) return false;
+  try { process.kill(pid, 0); return true; } catch (error) { return error?.code === 'EPERM'; }
+}
 /** How long the phone's `android` check waits for the release before it answers with what is verified. */
 export const ANDROID_RELEASE_WAIT_MS = 10_000;
 
@@ -236,15 +250,49 @@ export function createAppService(options = {}) {
     return local;
   }
 
-  // The packaged app has no checkout for gui-update.sh to pull and rebuild: its updates and
-  // restarts belong to the app (electron-updater, RubatoEngineLifecycle.ts). Until that path answers
-  // here, these refuse instead of starting a runner that is not there.
+  // The packaged app has no checkout for gui-update.sh to pull and rebuild: its updates belong to
+  // the app (electron-updater; a phone asks it through T3's desktop-managed server update), and so
+  // does its restart. This server runs as the app's child and cannot quit it, so a phone's restart
+  // is a request file the app takes (RubatoRemoteRestart.ts), and its answer a result file.
   const packagedRefusal = () => {
-    throw new AppRequestError(409, 'packaged-app', 'This Rubato app updates and restarts through the app itself.');
+    throw new AppRequestError(409, 'packaged-app', 'This Rubato app updates through the app itself.');
   };
+  const restartDirectory = remoteRestartDirectory(env);
+  const readRestart = () => [
+    readJsonFile(path.join(restartDirectory, 'request.json')),
+    readJsonFile(path.join(restartDirectory, 'result.json')),
+  ];
+  const freshRequest = (request) => typeof request?.token === 'string'
+    && Date.now() - Date.parse(request.requestedAt) <= REMOTE_RESTART_REQUEST_MAX_AGE_MS;
+  const runningResult = (result) => result?.status === 'running' && pidAlive(result.pid);
+  async function packagedRestart() {
+    const [request, result] = readRestart();
+    if (freshRequest(request) || runningResult(result))
+      throw new AppRequestError(409, 'restarting', 'A restart is already running.');
+    mkdirSync(restartDirectory, { recursive: true, mode: 0o700 });
+    const token = randomUUID();
+    const startedAt = new Date().toISOString();
+    const file = path.join(restartDirectory, 'request.json');
+    const temporary = `${file}.${process.pid}.tmp`;
+    writeFileSync(temporary, JSON.stringify({ token, requestedAt: startedAt }), { mode: 0o600 });
+    renameSync(temporary, file);
+    return { token, startedAt, log: null };
+  }
+  async function packagedRestartStatus() {
+    const [request, result] = readRestart();
+    return {
+      busy: freshRequest(request) || runningResult(result),
+      job: null,
+      result: result ? { token: result.token ?? null, kind: 'restart', status: result.status ?? null,
+        message: result.message ?? null } : null,
+      log: null,
+    };
+  }
   const actions = manifest ? {
-    version, check: packagedRefusal, restart: packagedRefusal, 'restart-app': packagedRefusal,
-    'restart-status': async () => ({ busy: false, job: null, result: null, log: null }), 'restart-now': packagedRefusal,
+    version, check: packagedRefusal, restart: packagedRestart, 'restart-app': packagedRestart,
+    'restart-status': packagedRestartStatus, 'restart-now': () => {
+      throw new AppRequestError(409, 'not-running', 'No update or restart is running.');
+    },
   } : {
     version, check, restart, 'restart-app': () => restart(true),
     'restart-status': restartStatus, 'restart-now': restartNow,
