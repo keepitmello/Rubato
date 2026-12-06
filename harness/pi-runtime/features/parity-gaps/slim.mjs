@@ -31,6 +31,22 @@ export const SLIM_DESCRIPTIONS = Object.freeze({
     "Search the catalog of available tools by capability; matched tools are activated and are callable immediately after this result. Most tools start inactive: search before saying something cannot be done, and search for any tool you are told about but do not have.",
 });
 
+// Set by the session-link extension (agent-allocation.mjs installToolDescriptionAllocation): the
+// seats from Settings › Models that Agent and team_create descriptions end with. This file ships
+// alone into the stock package, so the text comes through the process instead of an import.
+const DESCRIPTION_SUFFIX = Symbol.for("rubato.toolDescriptionSuffix.v1");
+
+function suffixFor(name) {
+  const suffix = globalThis[DESCRIPTION_SUFFIX];
+  if (typeof suffix !== "function") return "";
+  try {
+    const text = suffix(name);
+    return typeof text === "string" ? text : "";
+  } catch {
+    return "";
+  }
+}
+
 /**
  * @param {unknown} name
  * @param {unknown} original
@@ -38,5 +54,7 @@ export const SLIM_DESCRIPTIONS = Object.freeze({
 export function slimToolDescription(name, original) {
   if (typeof name !== "string") return original;
   const slim = SLIM_DESCRIPTIONS[name];
-  return typeof slim === "string" ? slim : original;
+  const base = typeof slim === "string" ? slim : original;
+  const suffix = suffixFor(name);
+  return suffix && typeof base === "string" ? base + suffix : base;
 }

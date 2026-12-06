@@ -2,6 +2,7 @@ import { DELIVER_REQUEST, SESSION_MESSAGE_TYPE, answeredMessageIds, buildSession
 import { renderSessionMessage } from "./render.mjs";
 import { trackSideChatCache } from "./side-chat.mjs";
 import { createSessionTools } from "./tools.mjs";
+import { installToolDescriptionAllocation } from "./agent-allocation.mjs";
 
 // How often a message held while the session is busy without a run (a manual compaction or a
 // branch summary, which emit nothing when they end) looks again for an idle session.
@@ -38,6 +39,8 @@ export const ACP_LIVE_STEER_EVENT = "rubato.acp.steer";
  * the turn, the cache warmer's replays included, since they reuse the projected context.
  */
 export function installSessionLink(pi, { sessionLink, companion = false } = {}) {
+  // Agent and team_create end their descriptions with the seats from Settings › Models (parity-gaps/slim.mjs).
+  installToolDescriptionAllocation();
   const state = {
     ctx: undefined,
     waiting: new Map(), // messageId -> details, in arrival order: held here for a boundary

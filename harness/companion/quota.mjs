@@ -18,7 +18,7 @@ export function createQuotaReader({
   now = Date.now,
   timeZone,
 } = {}) {
-  let cached = null; // { line: string, at: number }
+  let cached = null; // { line: string, usage: object, at: number }
   let pending = null;
 
   async function refresh(env) {
@@ -33,7 +33,7 @@ export function createQuotaReader({
       ]);
       const at = now();
       const line = formatUsageOneLine(result, { timeZone, now: at });
-      if (line) cached = { line, at };
+      if (line) cached = { line, usage: result, at };
       return line || (cached && now() - cached.at <= staleMs ? cached.line : '');
     } catch {
       return cached && now() - cached.at <= staleMs ? cached.line : '';
@@ -42,14 +42,17 @@ export function createQuotaReader({
     }
   }
 
-  return async function readQuotaLine({ env = process.env, force = false } = {}) {
+  async function readQuotaLine({ env = process.env, force = false } = {}) {
     const current = now();
     if (!force && cached && current - cached.at < ttlMs) return cached.line;
     if (!pending) {
       pending = refresh(env).finally(() => { pending = null; });
     }
     return pending;
-  };
+  }
+  /** The usage behind the last line read, within the same staleness as the line; null before one. */
+  readQuotaLine.lastUsage = () => (cached && now() - cached.at <= staleMs ? cached.usage : null);
+  return readQuotaLine;
 }
 
 export const readQuotaLine = createQuotaReader();
