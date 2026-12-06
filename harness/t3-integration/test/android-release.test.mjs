@@ -171,11 +171,16 @@ test('the packaged app reports its release version from bundle.json, with no git
 test('the packaged app refuses the checkout updater instead of starting a runner that is not there', async (t) => {
   const f = fixture(t);
   let ran = false;
-  const app = createAppService({ env: { HOME: f.home }, bundleDir: f.bundleDir, runner: ['/bin/sh', '-c', 'exit 0'],
+  const marker = path.join(f.home, 'runner-ran');
+  const app = createAppService({ env: { HOME: f.home }, bundleDir: f.bundleDir, runner: ['/bin/sh', '-c', `touch '${marker}'`],
     checkForUpdate: async () => { ran = true; return { available: false }; } });
-  for (const action of ['check', 'restart', 'restart-app', 'restart-now']) {
-    await assert.rejects(app.handle(action), (error) => error.status === 409 && error.code === 'packaged-app', action);
-  }
-  assert.equal(ran, false);
+  await assert.rejects(app.handle('check'), (error) => error.status === 409 && error.code === 'packaged-app');
+  await assert.rejects(app.handle('restart-now'), (error) => error.status === 409 && error.code === 'not-running');
   assert.deepEqual(await app.handle('restart-status'), { busy: false, job: null, result: null, log: null });
+  // A packaged restart is a request the app itself takes (remote-restart.test.mjs), not the checkout runner.
+  const started = await app.handle('restart');
+  assert.equal(typeof started.token, 'string');
+  assert.ok(existsSync(path.join(f.home, '.rubato-pi', 'app-restart', 'request.json')));
+  assert.equal(ran, false);
+  assert.equal(existsSync(marker), false);
 });
