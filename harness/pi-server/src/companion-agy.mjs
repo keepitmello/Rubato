@@ -376,6 +376,7 @@ const EFFORT_SUFFIX = new RegExp(`^(gemini-.+)-(${SCHEDULED_AGY_EFFORTS.join('|'
 const envKeys = new Set(['PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'USERPROFILE',
   'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'COMSPEC', 'PATHEXT']);
 const STALE_COMPANION_AGENT_MS = 7 * 24 * 60 * 60 * 1000;
+const STEER_ABSORB_WAIT_MS = 10_000;
 
 async function pruneStaleCompanionAgents(folder, keepFileName) {
   try {
@@ -947,10 +948,17 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
         if (!active || active.signal?.aborted || connection.closed) return false;
         // Official `agy acp` takes a mid-turn `session/prompt` as a live steer: it resolves the
         // running prompt with `end_turn` and continues tools/subagents under the new prompt.
+        const running = active.running;
         const next = connection.request('session/prompt', { sessionId, prompt: steerPrompt });
         next.catch(() => {});
         active.steeredQueue.push(next);
+        active.running = next;
+        active.absorbed = running?.then(() => true, () => false) ?? Promise.resolve(false);
         return true;
+      },
+      /** Settles once agy has taken the latest steer into the turn (its previous prompt resolved). */
+      steerAbsorbed() {
+        return active?.absorbed ?? Promise.resolve(false);
       },
       async prompt({ prompt, signal, onUpdate }) {
         if (active) throw new Error('Antigravity already has an active companion turn');
@@ -958,7 +966,8 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
         active = { signal, onUpdate, unavailableTools: [], steeredQueue: [] };
         signal?.addEventListener('abort', abort, { once: true });
         try {
-          let result = await connection.request('session/prompt', { sessionId, prompt });
+          active.running = connection.request('session/prompt', { sessionId, prompt });
+          let result = await active.running;
           signal?.throwIfAborted();
           while (active.steeredQueue.length > 0) {
             result = await active.steeredQueue.shift();
@@ -968,11 +977,11 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
           // the same history, never replaying actions with possible side effects.
           if (active.unavailableTools.length) {
             active.unavailableTools = [];
-            result = await connection.request('session/prompt', { sessionId, prompt: [{ type: 'text', text:
+            result = await (active.running = connection.request('session/prompt', { sessionId, prompt: [{ type: 'text', text:
               `The previous tool was unavailable in this Rubato conversation and was not executed. ` +
               `Continue using only the tools on the session-scoped MCP server \`${mcpName}\`; ` +
               'discover tools with its tool_search if needed. Do not repeat already completed actions. ' +
-              'If you cannot continue with those tools, explain the blocker to the user.' }] });
+              'If you cannot continue with those tools, explain the blocker to the user.' }] }));
             signal?.throwIfAborted();
             if (active.unavailableTools.length) {
               onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text',
@@ -1010,6 +1019,28 @@ function toAcpContentBlocks(content) {
     }
   }
   return blocks;
+}
+
+/**
+ * agy 1.5.25 hands the model only a `[Resource offloaded to file://…]` stub for an MCP tool
+ * image over 10 KiB (measured: 10240 bytes seen, 10241 not), while the same image in a
+ * session/prompt message reaches the model at any tested size. So every tool image rides the
+ * live-steer prompt channel, and the MCP result says where it went. Rubato's own transcript
+ * keeps the original result.
+ */
+export function steerToolImages(toolName, result, steer) {
+  const isImage = item => item?.type === 'image' && typeof item.mimeType === 'string' && typeof item.data === 'string';
+  const images = Array.isArray(result?.content) ? result.content.filter(isImage) : [];
+  if (!images.length) return result;
+  const count = images.length === 1 ? 'The image' : `The ${images.length} images`;
+  const accepted = steer([
+    { type: 'text', text: `[${count} returned by your \`${toolName}\` tool call. This is tool output, not a new user message.]` },
+    ...images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data })),
+  ]) === true;
+  const note = accepted
+    ? `[${count} from this result ${images.length === 1 ? 'is' : 'are'} attached in the next message.]`
+    : `[${count} from this result could not be shown to you. Do not describe ${images.length === 1 ? 'its' : 'their'} contents.]`;
+  return { ...result, content: [...result.content.filter(item => !isImage(item)), { type: 'text', text: note }] };
 }
 
 function serializeHistoryTurn(message) {
@@ -1384,6 +1415,21 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           // The endpoint and MCP declaration live with the room. Its executor
           // changes with the turn; idle and cancelled calls never gain authority.
           const proxyNode = (process.versions.electron ? resolvePlainNodeExecutable() : undefined) ?? process.execPath;
+          // MCP-facing copy only: Rubato's transcript keeps the tool result as executed.
+          const deliverToAgy = async (turn, name, pending) => {
+            const result = await pending;
+            const live = connection;
+            const delivered = steerToolImages(name, result, blocks =>
+              currentTurn === turn && !turn.signal.aborted && typeof live?.steer === 'function' && live.steer(blocks));
+            // Hold the tool result until agy has taken the images into the turn, so the model's
+            // next step already sees them instead of answering from the "attached" note alone.
+            if (delivered !== result && typeof live?.steerAbsorbed === 'function') {
+              let timer;
+              await Promise.race([live.steerAbsorbed(), new Promise(resolve => { timer = setTimeout(resolve, STEER_ABSORB_WAIT_MS); })]);
+              clearTimeout(timer);
+            }
+            return delivered;
+          };
           const ensureMcp = async () => {
             endpoint ??= await options.providerOpenSessionMcp({
               signal: lifetime.signal,
@@ -1391,10 +1437,10 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 const turn = currentTurn;
                 if (!turn) throw new Error('No active companion turn');
                 turn.signal.throwIfAborted();
-                return turn.executeTool(name, args, {
+                return deliverToAgy(turn, name, turn.executeTool(name, args, {
                   ...toolOptions,
                   signal: toolOptions?.signal ? AbortSignal.any([turn.signal, toolOptions.signal]) : turn.signal,
-                });
+                }));
               },
               deferredInvoker: true,
               alwaysLoad: isSession ? SESSION_ALWAYS_LOAD : COMPANION_ALWAYS_LOAD,
