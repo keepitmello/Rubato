@@ -83,7 +83,7 @@ export async function prepareCustomAgentPromptOnBridge(input: {
   readonly threadId: string;
   readonly savedPrompt?: { readonly text: string; readonly label?: string | undefined } | null | undefined;
   readonly customAgent?: string | null | undefined;
-  readonly promptPlaces?: ReturnType<typeof sessionPromptPlaces> | undefined;
+  readonly promptPlaces?: Pick<ReturnType<typeof sessionPromptPlaces>, "agyAgentsDir"> | undefined;
 }): Promise<boolean> {
   if (input.bridge.hasSession(input.threadId)) return false;
   try {

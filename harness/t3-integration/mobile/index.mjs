@@ -14,6 +14,7 @@
 //   access-mode-edits.mjs  no access-mode control in the composer's thread settings
 //   agy-picker-edits.mjs   one thread-settings section per Antigravity login, its agents a choice
 //   tailscale-edits.mjs    Add environment: Tailscale on this phone too, and a link to it
+//   session-prompt-edits.mjs  a new task's system prompt in its thread settings sheet
 //
 // Two files must never edit one file at the same anchor: apply.mjs undoes an edit by
 // finding addition+anchor, and a second addition in between hides the first.
@@ -34,6 +35,7 @@ import { mobileColdCacheEdits, mobileColdCacheOverlays } from './cold-cache-edit
 import { mobileProviderBadgeEdits, mobileProviderBadgeOverlays } from './provider-badge-edits.mjs';
 import { mobilePickerPrefsEdits, mobilePickerPrefsOverlays } from './picker-prefs-edits.mjs';
 import { mobileBrandingEdits, mobileBrandingOverlays } from './branding-edits.mjs';
+import { mobileSessionPromptEdits, mobileSessionPromptOverlays } from './session-prompt-edits.mjs';
 
 const tables = [
   [shellEdits, shellOverlays],
@@ -53,6 +55,7 @@ const tables = [
   [mobileProviderBadgeEdits, mobileProviderBadgeOverlays],
   [mobilePickerPrefsEdits, mobilePickerPrefsOverlays],
   [mobileBrandingEdits, mobileBrandingOverlays],
+  [mobileSessionPromptEdits, mobileSessionPromptOverlays],
 ];
 
 export const mobileOverlays = tables.flatMap(([, overlays]) => overlays);

@@ -91,6 +91,7 @@
     "apps/mobile/src/features/threads/ThreadHeader.tsx": "940f0865f8306e637097fcfedf6a1b481aeb025ff934a874c3a4f7dcc44d46e2",
     "apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx": "bec0f39f94604602152472ebd7f95581ebc423f8e07459323c2249832f848400",
     "apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx": "11e31e8e427b731e4169f64e71ab0b3ee8b6b22f91cbb66b559a53c0d432025d",
+    "apps/mobile/src/features/threads/NewTaskDraftScreen.tsx": "25bb4e59a8cb4c4ccbd2aa3b0835dbfdc9c3079d4b7e9db3b5d6fed52ee325f9",
     "apps/mobile/src/features/threads/ThreadSettingsSheet.tsx": "d6654c37659040114397ceb2f205e2f20be7c30d5284ef01ddd0370862719273",
     "apps/mobile/src/features/threads/thread-list-v2-items.tsx": "bdb05a1bcc3e531d64b2b56253e118b6d9dc610eb5290a8ef4eadd6026f579ff",
     "apps/mobile/src/features/threads/thread-subagent-group.tsx": "edd925bed4f87359bfa9243491eea0a389e9e8df3cc90932e56cc8c52858b549",

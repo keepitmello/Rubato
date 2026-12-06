@@ -1,10 +1,21 @@
-import { FolderOpenIcon, RotateCcwIcon } from "lucide-react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { FilePlusIcon, FolderOpenIcon, PencilIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
 import { useReadyEnvironmentId } from "../../state/rubatoCompanion";
 import { rubatoPrompts, type RubatoPromptsState } from "../../state/rubatoPrompts";
+import {
+  canRegisterSessionPromptFiles,
+  loadRubatoSessionPrompts,
+  pickAndRegisterSessionPrompt,
+  renameRubatoSessionPrompt,
+  type SessionPromptEntry,
+  unregisterRubatoSessionPrompt,
+  useRubatoSessionPromptLibrary,
+} from "../chat/RubatoSessionPrompt";
 import { Badge } from "../ui/badge";
+import { Input } from "../ui/input";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
@@ -364,6 +375,145 @@ export function RubatoPromptsSettingsPanel() {
           ) : null}
         </SettingsRow>
       </SettingsSection>
+
+      {environmentId !== null ? <SessionPromptsSection environmentId={environmentId} ko={ko} /> : null}
     </div>
+  );
+}
+
+const displayPath = (source: string) => source.replace(/^\/Users\/[^/]+/, "~");
+
+/**
+ * The files a new conversation can open with in place of Rubato's prompt: the model picker's
+ * bottom row and the slash items list these. A file stays where it is; the list only remembers it.
+ */
+function SessionPromptsSection(props: { readonly environmentId: EnvironmentId; readonly ko: boolean }) {
+  const { environmentId, ko } = props;
+  const prompts = useRubatoSessionPromptLibrary(environmentId);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadRubatoSessionPrompts(environmentId)
+      .then(() => { if (!cancelled) setLoadError(null); })
+      .catch((error: unknown) => { if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error)); });
+    return () => { cancelled = true; };
+  }, [environmentId]);
+
+  const register = async () => {
+    setBusy(true);
+    try {
+      const entry = await pickAndRegisterSessionPrompt(environmentId);
+      if (entry) toastManager.add({ type: "success", title: ko ? `${entry.label} 등록 완료` : `Registered ${entry.label}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingsSection
+      id="rubato-session-prompts"
+      title={ko ? "새 대화 시스템 프롬프트" : "New conversation system prompts"}
+    >
+      <SettingsRow
+        id="rubato-session-prompts-register"
+        title={ko ? "등록한 프롬프트" : "Registered prompts"}
+        description={
+          ko
+            ? "새 대화의 모델 메뉴 맨 아래나 /이름 으로 고르면, 그 파일이 그 대화의 시스템 프롬프트 전부가 돼. 파일은 제자리에 두고 위치만 기억해서, 파일을 고치면 다음 새 대화부터 반영돼."
+            : "Pick one at the bottom of a new conversation's model menu or with /name; that file becomes the conversation's whole system prompt. Files stay where they are, so edits reach the next new conversation."
+        }
+        control={
+          canRegisterSessionPromptFiles() ? (
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void register()}>
+              {busy ? <Spinner className="size-3.5" /> : <FilePlusIcon className="size-3.5" />}
+              {ko ? "파일에서 등록…" : "Register a file…"}
+            </Button>
+          ) : null
+        }
+      >
+        {loadError !== null ? <p className="mt-3 text-destructive text-xs">{loadError}</p> : null}
+        {prompts.length === 0 && loadError === null ? (
+          <p className="mt-3 text-muted-foreground text-xs">
+            {ko ? "아직 등록한 프롬프트가 없어." : "No prompts registered yet."}
+          </p>
+        ) : null}
+        {prompts.length > 0 ? (
+          <ul className="mt-3 flex flex-col divide-y divide-border/70 rounded-xl border border-border/70">
+            {prompts.map((entry) => (
+              <SessionPromptRow key={entry.id} environmentId={environmentId} entry={entry} ko={ko} />
+            ))}
+          </ul>
+        ) : null}
+      </SettingsRow>
+    </SettingsSection>
+  );
+}
+
+function SessionPromptRow(props: { readonly environmentId: EnvironmentId; readonly entry: SessionPromptEntry; readonly ko: boolean }) {
+  const { environmentId, entry, ko } = props;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(entry.label);
+  const [busy, setBusy] = useState(false);
+
+  const saveName = async () => {
+    const next = draft.trim();
+    setEditing(false);
+    if (!next || next === entry.label) { setDraft(entry.label); return; }
+    setBusy(true);
+    try { await renameRubatoSessionPrompt(environmentId, entry.id, next); }
+    catch (error) { setDraft(entry.label); reportError(ko ? "이름을 바꾸지 못했어" : "Could not rename", error); }
+    finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true);
+    try { await unregisterRubatoSessionPrompt(environmentId, entry.id); }
+    catch (error) { reportError(ko ? "목록에서 빼지 못했어" : "Could not remove", error); setBusy(false); }
+  };
+
+  return (
+    <li className="flex items-center gap-3 px-3 py-2.5" data-rubato-session-prompt-entry="">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {editing ? (
+          <Input
+            autoFocus
+            size="sm"
+            value={draft}
+            aria-label={ko ? "프롬프트 이름" : "Prompt name"}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={() => void saveName()}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") { event.preventDefault(); void saveName(); }
+              if (event.key === "Escape") { event.preventDefault(); setDraft(entry.label); setEditing(false); }
+            }}
+          />
+        ) : (
+          <span className="flex min-w-0 items-center gap-2 text-sm">
+            <span className="truncate">{entry.label}</span>
+            {entry.missing ? <Badge variant="outline">{ko ? "파일 없음" : "File missing"}</Badge> : null}
+          </span>
+        )}
+        <span className="truncate font-mono text-muted-foreground text-xs">{displayPath(entry.source)}</span>
+      </div>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        disabled={busy || editing}
+        aria-label={ko ? "이름 바꾸기" : "Rename"}
+        onClick={() => { setDraft(entry.label); setEditing(true); }}
+      >
+        <PencilIcon className="size-3.5" />
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        disabled={busy}
+        aria-label={ko ? "목록에서 빼기" : "Remove from list"}
+        onClick={() => void remove()}
+      >
+        <XIcon className="size-3.5" />
+      </Button>
+    </li>
   );
 }

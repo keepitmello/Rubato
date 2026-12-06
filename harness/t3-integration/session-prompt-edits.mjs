@@ -1,13 +1,17 @@
-// Opening a new conversation on another system prompt (RubatoSessionPrompt.tsx). This adds:
+// Opening a new conversation on another system prompt (RubatoSessionPrompt.tsx). It is picked
+// rarely, so it lives where a new conversation is set up anyway. This adds:
 //
-// - `/prompt` in the composer's slash menu of a Rubato draft. It opens a menu above the input
-//   that lists Rubato's own prompt, the files in ~/.rubato/prompts and ~/Documents/SOUL.md, text
-//   written for this conversation only, another file, and the folder itself. Rubato's own prompt
-//   shows nothing on screen; another prompt, including the last file chosen that a new draft
-//   starts on, stays as a chip above the input until the first message;
+// - a row at the bottom of a Rubato draft's model picker naming the prompt the conversation opens
+//   with. Its menu lists Rubato's own prompt and the registered files, registers another file
+//   picked in the OS dialog, and opens Settings › Prompts to manage the list;
+//
+// - a slash item per registered prompt (`/헬레나`) in a Rubato draft's composer;
+//
+// - a chip above the input while another prompt than Rubato's own is chosen. Every new draft
+//   starts on Rubato's own;
 //
 // - just before a draft's first message, /rubato/session-prompts/prepare
-//   (RubatoSessionPrompt.ts) hands the chosen text to the bridge, and the session that message
+//   (RubatoSessionPrompt.ts) hands the chosen file to the bridge, and the session that message
 //   opens is created with it as its whole system prompt. A failure stops the send;
 //
 // - in a started thread's header, a badge naming the prompt it runs on.
@@ -21,6 +25,7 @@ export const sessionPromptOverlays = [
   'apps/server/src/RubatoSessionPrompt.ts',
   'apps/web/src/components/chat/RubatoSessionPrompt.tsx',
   'apps/web/src/components/chat/RubatoSessionPrompt.test.tsx',
+  'apps/web/src/components/chat/RubatoSessionPrompt.browser.test.tsx',
 ];
 
 export const sessionPromptEdits = {
@@ -51,37 +56,25 @@ export const sessionPromptEdits = {
       '',
     ].join('\n')],
   ],
-  // `/prompt` is a built-in like /model: chosen in the menu, it never reaches the agent.
+  // `/<prompt name>` is a built-in like /model: chosen in the menu, it never reaches the agent.
   'apps/web/src/composer-logic.ts': [
     ['export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";',
-      'export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | "prompt";', 'replace'],
+      'export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | `prompt:${string}`;', 'replace'],
   ],
   // The slash menu moved out of ChatComposer into this hook, which takes its inputs as params.
   'apps/web/src/components/chat/useComposerMenuItems.ts': [
     ['import {\n  searchSlashCommandItems,\n  slashCommandItemsForPromptPosition,\n} from "./composerSlashCommandSearch";\n',
-      'import { rubatoSessionPromptAvailable } from "./RubatoSessionPrompt";\n'],
+      'import { rubatoSessionPromptSlashItems } from "./RubatoSessionPrompt";\n'],
     ['  readonly modelMentions: {\n',
       '  readonly draftId: DraftId | null;\n  readonly selectedProviderInstanceId: ProviderInstanceId | null;\n'],
     ['  modelMentions,\n}: {\n',
       '  draftId,\n  selectedProviderInstanceId,\n'],
-    ['      ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;\n', [
-      '        ...(rubatoSessionPromptAvailable(environmentId, draftId, selectedProviderInstanceId)',
-      '          ? ([',
-      '              {',
-      '                id: "slash:prompt",',
-      '                type: "slash-command",',
-      '                command: "prompt",',
-      '                label: "/prompt",',
-      '                description: "이 대화를 다른 시스템 프롬프트로 열기",',
-      '              },',
-      '            ] as const)',
-      '          : []),',
-      '',
-    ].join('\n')],
+    ['      ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;\n',
+      '        ...rubatoSessionPromptSlashItems(environmentId, draftId, selectedProviderInstanceId),\n'],
   ],
   'apps/web/src/components/chat/ChatComposer.tsx': [
     ['import { copySnapshot } from "./copySnapshot";\n',
-      'import { openRubatoSessionPromptMenu, RubatoSessionPromptPicker } from "./RubatoSessionPrompt";\n'],
+      'import { chooseRubatoSessionPromptFromSlash, RubatoSessionPromptChip } from "./RubatoSessionPrompt";\n'],
     ['    modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },\n', [
       '    modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },',
       '    draftId,',
@@ -90,14 +83,13 @@ export const sessionPromptEdits = {
     ].join('\n'),
       'replace'],
     ['      if (item.command === "clear") {\n', [
-      '      if (item.command === "prompt") {',
+      '      if (item.command.startsWith("prompt:")) {',
       '        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {',
       '          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),',
-      '          focusEditorAfterReplace: false,',
       '        });',
       '        if (applied) {',
       '          setComposerHighlightedItemId(null);',
-      '          openRubatoSessionPromptMenu(draftId);',
+      '          chooseRubatoSessionPromptFromSlash(environmentId, draftId, item.id);',
       '        }',
       '        return;',
       '      }',
@@ -105,7 +97,7 @@ export const sessionPromptEdits = {
     ].join('\n')],
     ['              {composerAttachmentMediaRow}\n', [
       '              {!isComposerCollapsedMobile && !isComposerApprovalState ? (',
-      '                <RubatoSessionPromptPicker',
+      '                <RubatoSessionPromptChip',
       '                  environmentId={environmentId}',
       '                  draftKey={draftId}',
       '                  instanceId={selectedProviderEntry?.instanceId ?? null}',
@@ -114,6 +106,40 @@ export const sessionPromptEdits = {
       '              ) : null}',
       '',
     ].join('\n')],
+  ],
+  // The row at the bottom of the model picker, under its speed footer.
+  'apps/web/src/components/chat/ComposerControlsBar.tsx': [
+    ['import { cn } from "~/lib/utils";\n',
+      'import { RubatoSessionPromptFooter } from "./RubatoSessionPrompt";\n'],
+    [[
+      '      footer={',
+      '        <ComposerPickerFooter',
+      '          traits={traitsInput}',
+      '          runtimeMode={compatibleRuntimeMode}',
+      '          runtimeModeOptions={compatibleRuntimeModeOptions}',
+      '          onRuntimeModeChange={handleRuntimeModeChange}',
+      '        />',
+      '      }',
+      '',
+    ].join('\n'), [
+      '      footer={',
+      '        <>',
+      '          <ComposerPickerFooter',
+      '            traits={traitsInput}',
+      '            runtimeMode={compatibleRuntimeMode}',
+      '            runtimeModeOptions={compatibleRuntimeModeOptions}',
+      '            onRuntimeModeChange={handleRuntimeModeChange}',
+      '          />',
+      '          {/* Rubato: a new conversation\'s system prompt (session-prompt-edits.mjs). */}',
+      '          <RubatoSessionPromptFooter',
+      '            environmentId={environmentId}',
+      '            draftKey={routeKind === "draft" ? (draftId ?? null) : null}',
+      '            instanceId={selectedInstanceId}',
+      '          />',
+      '        </>',
+      '      }',
+      '',
+    ].join('\n'), 'replace'],
   ],
   'apps/web/src/components/chat/ChatHeader.tsx': [
     ['import { cn } from "~/lib/utils";\n',
