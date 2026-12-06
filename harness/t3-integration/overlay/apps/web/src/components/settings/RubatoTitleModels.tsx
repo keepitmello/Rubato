@@ -1,16 +1,19 @@
-// Settings > Threads > Titles and summaries: the short ladder session titles and the
-// Stats page's longest-think card run on. The server half is the memory service's
+// Settings > Models > Titles and summaries, folded to one line: the short ladder session titles and
+// the Stats page's longest-think card run on. The server half is the memory service's
 // `title-models` and `config { titleModels }` (it owns the rubato.jsonc writer). The language row
 // beside it is the config's `language`: the tongue those small models write in.
+import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { type DreamModel, rubatoMemory } from "../../state/rubatoMemory";
+import { primaryServerProvidersAtom } from "../../state/server";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { SettingsRow } from "./settingsLayout";
 
 // "auto" is unset: each call follows the language of what it writes about.
 const AUTO_LANGUAGE = "auto";
@@ -75,16 +78,23 @@ export function RubatoTitleModelsSection() {
   };
 
   const language = ladder?.language ?? AUTO_LANGUAGE;
+  const catalogue = useAtomValue(primaryServerProvidersAtom).find((provider) => provider.driver === "rubato-pi")?.models ?? [];
+  const nameOf = (slug: string) => catalogue.find((model) => model.slug === slug)?.name ?? slug;
   // A value written in the file that the list does not offer ("pt-BR") shows as written.
   const languages = TITLE_LANGUAGES.some((entry) => entry.value === language)
     ? TITLE_LANGUAGES
     : [...TITLE_LANGUAGES, { value: language, label: language }];
 
   return (
-    <SettingsSection
+    <FoldedSettingsSection
       id="rubato-title-models"
       title="Titles and summaries"
-      headerAction={
+      summary={
+        ladder
+          ? `${languages.find((entry) => entry.value === language)?.label ?? language} · ${ladder.models.map((entry) => nameOf(entry.model)).join(" → ")}`
+          : null
+      }
+      control={
         ladder?.custom ? (
           <Button size="xs" variant="ghost" onClick={() => void save(null)}>
             Use defaults
@@ -125,6 +135,6 @@ export function RubatoTitleModelsSection() {
         />
         </>
       )}
-    </SettingsSection>
+    </FoldedSettingsSection>
   );
 }

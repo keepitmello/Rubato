@@ -35,6 +35,34 @@ test("models service reads/writes guide model and resets to auto on null", async
   assert.equal(body.model, null);
 });
 
+test("models service reads, saves and resets the agent allocation", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rubato-models-alloc-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const allocationPath = join(dir, "agent-allocation.json");
+  const service = createModelsService({ allocationPath, connected: new Set(["anthropic"]), env: { HOME: dir } });
+
+  const fresh = await service.handle("allocation-status");
+  assert.equal(fresh.stored, null);
+  assert.deepEqual(fresh.allocation.seats.leadMain.usual, [{ model: "anthropic/claude-opus-5-5", effort: "high" }]);
+
+  const res = await handleModelsRequest(service, new Request("http://local/rubato/models/allocation-update", {
+    method: "POST",
+    body: JSON.stringify({
+      seats: { verifier: { usual: [{ model: "agy/main/gemini-4-neon", effort: "medium" }], reserve: [] } },
+      rules: [{ kind: "approval", models: ["anthropic/claude-fable-5-2"] }],
+    }),
+  }));
+  assert.equal(res.status, 200);
+  const saved = await res.json();
+  assert.deepEqual(saved.stored.seats.verifier.usual, [{ model: "agy/main/gemini-4-neon", effort: "medium" }]);
+  assert.equal(saved.stored.seats.owner, null);
+  assert.deepEqual(JSON.parse(readFileSync(allocationPath, "utf8")).rules, [{ kind: "approval", models: ["anthropic/claude-fable-5-2"] }]);
+
+  const reset = await service.handle("allocation-update", { reset: true });
+  assert.equal(reset.stored, null);
+  await assert.rejects(service.handle("allocation-update", null), /must be an object/);
+});
+
 test("RubatoModelsPage and RubatoOnboardingPage use ProviderModelPicker + TraitsPicker for default model and show computer-use auto model name", () => {
   const modelsPage = readFileSync(join(SETTINGS_DIR, "RubatoModelsPage.tsx"), "utf8");
   const onboardingPage = readFileSync(join(SETTINGS_DIR, "RubatoOnboardingPage.tsx"), "utf8");

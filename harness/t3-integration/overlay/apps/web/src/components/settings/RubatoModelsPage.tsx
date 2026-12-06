@@ -1,6 +1,7 @@
-// Settings > Models: unified home for all role-based model assignments and default thinking effort
-// (Thinking effort, Browser agent worker, Rubato Guide, Titles & summaries, Memory Dream, plus
-// quick links to Companions, Default thread model, and Voice transcription).
+// Settings > Models: unified home for all role-based model assignments. The agent allocation opens
+// the page; then new conversations (default model and thinking effort), the browser and computer-use
+// workers, and the background workers (titles, memory dream, Rubato Guide), each folded to a one-line
+// summary, with links to Companions and Voice transcription.
 import { useAtomValue } from "@effect/atom-react";
 import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -38,7 +39,8 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { EffortDefaultSection, useEffortSettings } from "./RubatoEffortSettings";
+import { RubatoAgentAllocationSection } from "./RubatoAgentAllocation";
+import { EffortDefaultRow, useEffortSettings } from "./RubatoEffortSettings";
 import { DEFAULT_CHOICES, EFFORT_LABEL, offeredLevels } from "./RubatoEffortSettings.logic";
 import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { RubatoTitleModelsSection } from "./RubatoTitleModels";
@@ -277,16 +279,18 @@ export function RubatoModelsPage() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="rubato-default-model" title="Default model">
+      <RubatoAgentAllocationSection environmentId={environmentId} models={catalogue} />
+
+      <SettingsSection id="rubato-default-model" title="New conversations">
         <SettingsRow
           serverScoped
           settingKeys={["defaultModelSelection"]}
           mixed={mixedModel}
-          title="Default thread model"
+          title="Default model"
           description={
             isProjectScope
               ? "Model for new threads in this project."
-              : "Choose your primary model and reasoning effort from connected providers."
+              : "The model a new conversation starts on."
           }
           status={
             unavailable || mixedModel || modelSource === "project"
@@ -355,9 +359,11 @@ export function RubatoModelsPage() {
             )
           }
         />
+        <EffortDefaultRow
+          effort={effort}
+          description="Used for every model unless it has its own level in Providers. A level picked in a conversation stays in that conversation."
+        />
       </SettingsSection>
-
-      <EffortDefaultSection effort={effort} />
 
       {/* Worker models are a tuning most people leave on Auto, so each set stays folded to one row. */}
       <FoldedSettingsSection
@@ -594,15 +600,38 @@ export function RubatoModelsPage() {
       ) : null}
       {showCompare ? <RubatoWorkerModelCompare connectedModels={catalogue} /> : null}
 
-      <SettingsSection
-        id="rubato-worker-models"
-        title="Helper workers"
-      >
+      {/* Background workers are tuned once and left alone, so each stays folded to one line. */}
+      <RubatoTitleModelsSection />
 
-        {guideStatus ? (
+      <FoldedSettingsSection
+        id="rubato-dream-models"
+        title="Memory dream"
+        summary={dreamModels ? dreamModels.map((entry) => nameOf(entry.model)).join(" → ") : null}
+      >
+        {dreamModels ? (
+          <DreamModelsEditor
+            models={dreamModels}
+            onChange={(models) => void updateDreamModels(models)}
+            title="Dream models"
+            description="Rubato tries these in order and uses the first connected model that answers."
+          />
+        ) : (
+          <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
+            <Spinner className="size-3.5" />
+            <span>Loading dream models…</span>
+          </div>
+        )}
+      </FoldedSettingsSection>
+
+      {guideStatus ? (
+        <FoldedSettingsSection
+          id="rubato-worker-models"
+          title="Rubato Guide"
+          summary={guideStatus.model ? nameOf(guideStatus.model) : `Auto (${nameOf(guideStatus.defaultModel)})`}
+        >
           <SettingsRow
-            title="Rubato Guide"
-            description={`Model that answers rubato_guide help queries (Auto currently resolves to ${nameOf(guideStatus.defaultModel)}).`}
+            title="Guide model"
+            description="Model that answers rubato_guide help queries."
             control={
               <Select
                 value={guideStatus.model ?? AUTO_MODEL}
@@ -640,29 +669,8 @@ export function RubatoModelsPage() {
               </Select>
             }
           />
-        ) : null}
-      </SettingsSection>
-
-      <RubatoTitleModelsSection />
-
-      <SettingsSection
-        id="rubato-dream-models"
-        title="Memory dream"
-      >
-        {dreamModels ? (
-          <DreamModelsEditor
-            models={dreamModels}
-            onChange={(models) => void updateDreamModels(models)}
-            title="Dream models"
-            description="Rubato tries these in order and uses the first connected model that answers."
-          />
-        ) : (
-          <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
-            <Spinner className="size-3.5" />
-            <span>Loading dream models…</span>
-          </div>
-        )}
-      </SettingsSection>
+        </FoldedSettingsSection>
+      ) : null}
 
       <SettingsSection
         id="rubato-other-models"
@@ -670,19 +678,10 @@ export function RubatoModelsPage() {
       >
         <SettingsRow
           title="Companions (Segno)"
-          description="Conversation model and per-companion dream ladder."
+          description="Conversation model and each companion's dream models."
           control={
             <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/companion" })}>
               Open Companion
-            </Button>
-          }
-        />
-        <SettingsRow
-          title="Default thread & fallback models"
-          description="Default model for new conversations and per-project overrides."
-          control={
-            <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/threads" })}>
-              Open Threads
             </Button>
           }
         />
