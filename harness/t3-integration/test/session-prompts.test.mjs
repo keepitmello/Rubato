@@ -126,3 +126,18 @@ test('a legacy AGY thread finds its agent in the agents folder whether or not it
   assert.equal(await resolveCustomAgyAgentPrompt('rubato-lead', where), null);
   assert.equal(await resolveCustomAgyAgentPrompt('nobody', where), null);
 });
+
+test('removing one prompt while renaming another keeps both edits', async (t) => {
+  const where = await places(t);
+  const remove = await put(path.join(where.root, 'remove.md'), 'Remove me');
+  const keep = await put(path.join(where.root, 'keep.md'), 'Keep me');
+  const first = await registerSessionPrompt(remove, where);
+  const second = await registerSessionPrompt(keep, where);
+
+  await Promise.all([
+    unregisterSessionPrompt(first.id, where),
+    renameSessionPrompt(second.id, 'Renamed', where),
+  ]);
+
+  assert.deepEqual(await shown(where), [['Renamed', keep, false]]);
+});
