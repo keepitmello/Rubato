@@ -83,6 +83,26 @@ export const HEARTBEAT_MINUTES = Object.freeze([15, 30, 45]);
 /** `heartbeat.reflectNote` rides on every reflect tick; longer than this is refused. */
 export const REFLECT_NOTE_LIMIT = 2000;
 /**
+ * What a companion takes to the user instead of approving a lead's plan itself (settings
+ * `approval.askFirst`, written by the person). Null keeps this default; an empty text means nothing
+ * beyond what goes outside, which is asked every time and is not part of this text. The person's own
+ * text is used as written. It reaches the companion's prompt (composeCompanionPrompt) and every lead
+ * it starts (pi-server session-link, message.mjs), so the two read one list (intent segno-lead-depth).
+ */
+export const DEFAULT_ASK_FIRST = [
+  'Screens and design: screens, wording, anything customers or merchants see',
+  'Hard-to-reverse changes: money and ledger rules, database structure, APIs promised outside',
+  'Forks with a large difference in cost or time',
+  "Conflicts with the user's standing principles, as the companion remembers them",
+  'Four or more team members, or work that runs past a day',
+].map((line) => `- ${line}`).join('\n');
+export const ASK_FIRST_LIMIT = 4000;
+/** The text the companion and its leads go by: the person's own, else the default. */
+export function askFirstText(settings) {
+  const own = settings?.approval?.askFirst;
+  return typeof own === 'string' ? own : DEFAULT_ASK_FIRST;
+}
+/**
  * `call.effort` is the companion conversation's effort while a voice call is open (call bridge
  * pi-runtime companion-home/call.mjs); `conversation` leaves the conversation's own level alone.
  * Medium by default: a call waits on each turn, and high made thinking turns 1.5–2 s slower (user 2026-11-14).
@@ -175,6 +195,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   dream: Object.freeze({ models: Object.freeze([]), docs: Object.freeze({ cadence: 'weekly', roots: Object.freeze([]) }) }),
   reply: Object.freeze({ targets: Object.freeze({}) }),
   steer: Object.freeze({ allow: Object.freeze([]) }),
+  approval: Object.freeze({ askFirst: null }),
 });
 
 /**
@@ -304,6 +325,8 @@ export function normalizeSettings(value, env = process.env) {
     dream: { models: normalizeDreamModels(input.dream?.models), docs: normalizeDocs(input.dream?.docs, env) },
     reply: { targets: normalizeReplyTargets(input.reply?.targets) },
     steer: { allow: steerAllow },
+    approval: { askFirst: typeof input.approval?.askFirst === 'string' && input.approval.askFirst.trim().length <= ASK_FIRST_LIMIT
+      ? input.approval.askFirst.trim() : DEFAULT_SETTINGS.approval.askFirst },
   };
 }
 
@@ -416,13 +439,22 @@ export function writeSettings(patch, env = process.env) {
       else mergedReplyTargets[alias] = entry;
     }
   }
+  const approval = patch.approval;
+  if (approval !== undefined) {
+    if (!approval || typeof approval !== 'object' || Array.isArray(approval)) throw new TypeError('approval must be an object');
+    if (approval.askFirst !== undefined && approval.askFirst !== null && typeof approval.askFirst !== 'string')
+      throw new TypeError('approval.askFirst must be text, or null for the default');
+    if (typeof approval.askFirst === 'string' && approval.askFirst.trim().length > ASK_FIRST_LIMIT)
+      throw new TypeError(`approval.askFirst holds at most ${ASK_FIRST_LIMIT} characters`);
+  }
   const { dailyReport: _old, career: _career, ...rest } = patch;
   const next = normalizeSettings({ ...current, ...rest, heartbeat: { ...current.heartbeat, ...heartbeat },
     greetings: { ...current.greetings, ...greetings }, schedule: { ...current.schedule, ...schedule },
     location: { ...current.location, ...location }, call: { ...current.call, ...call },
     dream: { ...current.dream, ...dream, docs: { ...current.dream.docs, ...dream?.docs } },
     reply: { targets: mergedReplyTargets },
-    steer: { allow: steer?.allow !== undefined ? steer.allow : current.steer.allow } }, env);
+    steer: { allow: steer?.allow !== undefined ? steer.allow : current.steer.allow },
+    approval: { ...current.approval, ...approval } }, env);
   writeJson(companionPaths(env).settings, next);
   return next;
 }
@@ -947,6 +979,14 @@ export function composeCompanionPrompt({ defaultsDir, env = process.env, readFil
     const at = pieces.findIndex((piece) => piece.id === 'user') + 1;
     pieces.splice(at, 0, { id: 'onboarding', text: readFile(path.join(defaultsDir, NEW_COMPANION_DEFAULTS, 'onboarding.pi.md')).trim() });
   }
+  // The person's own list of what goes to them instead of being approved here, right after the work
+  // rules that say what to do with it; read from settings, so a personal companion piece gets it too.
+  const askFirst = askFirstText(readSettings(env));
+  pieces.splice(pieces.findIndex((piece) => piece.id === 'companion') + 1, 0, { id: 'ask-first', text: [
+    '## 먼저 물어볼 것',
+    '사용자가 설정에 적은 기준이야. 리드 계획에서 여기 닿는 부분은 내가 승인하지 않아. 바깥으로 나가는 것(발송, 배포, 결제, 지우기)은 이 글과 상관없이 늘 물어.',
+    askFirst || '따로 적은 기준은 없어.',
+  ].join('\n\n') });
   const marked = { memory: [MEMORY_OPEN, MEMORY_CLOSE], coda: [CODA_OPEN, CODA_CLOSE] };
   return pieces.filter((piece) => piece.text.length > 0)
     .map((piece) => (marked[piece.id] ? `${marked[piece.id][0]}\n${piece.text}\n${marked[piece.id][1]}` : piece.text)).join('\n\n');

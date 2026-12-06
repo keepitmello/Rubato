@@ -722,3 +722,22 @@ test("an engine refusal to stop the companion's own conversation reaches the mod
   createSessionLinkFactories({ sessionLink: link, companion: true })[0].factory(pi);
   await assert.rejects(execute(pi, "session_stop", { sessionId: SELF }), /^Error: self: A conversation cannot stop itself$/);
 });
+
+test("a lead Segno starts reads the user's ask-first list after the frame, with the mark to put on those parts; follow-ups and peers carry none", async () => {
+  const pi = install(undefined);
+  pi.start(ctx);
+  const segno = { sessionId: "01segno", title: "Segno", cwd: "/home/companion", companion: true };
+  const list = "- 화면만 물어봐\n- DB 마이그레이션";
+  await pi.rpcHandlers.get(DELIVER_REQUEST)({ ...delivery({ messageId: "ask-1", kind: "create", from: segno, text: "brief" }), askFirst: list });
+  const created = pi.sent.at(-1).message.content;
+  assert.match(created, /When you bring Segno your intent and team plan, mark each part the user decides with "\[user decides\]": anything sent outside \(messages, releases, payments, deletions\), and anything the user listed here:\n- 화면만 물어봐\n- DB 마이그레이션\nbrief\n<\/session_message>$/);
+  pi.settle();
+  await pi.rpcHandlers.get(DELIVER_REQUEST)({ ...delivery({ messageId: "ask-2", kind: "create", from: segno, text: "brief" }), askFirst: "  " });
+  assert.match(pi.sent.at(-1).message.content, /anything the user listed here:\n\(nothing else\)\nbrief/);
+  pi.settle();
+  await pi.rpcHandlers.get(DELIVER_REQUEST)({ ...delivery({ messageId: "ask-3", kind: "message", from: segno, text: "go" }), askFirst: list });
+  assert.doesNotMatch(pi.sent.at(-1).message.content, /\[user decides\]/, "a follow-up does not repeat it");
+  pi.settle();
+  await pi.rpcHandlers.get(DELIVER_REQUEST)({ ...delivery({ messageId: "ask-4", kind: "create", from: { sessionId: "01x", title: "Segno", cwd: "" }, text: "x" }), askFirst: list });
+  assert.doesNotMatch(pi.sent.at(-1).message.content, /\[user decides\]/, "only a companion's create carries it");
+});
