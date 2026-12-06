@@ -1,0 +1,57 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+
+import { postRubato } from "./rubatoHttp";
+
+/**
+ * Settings > Models > Agent allocation, served by src/models/service.mjs. The file and every rule
+ * about it live in harness/pi-runtime/features/session-link/agent-allocation.mjs.
+ */
+const MODELS_ROUTE = "/rubato/models";
+
+export const SEAT_IDS = ["leadMain", "leadLight", "owner", "verifier", "subagentMain", "subagentLight"] as const;
+export type SeatId = (typeof SEAT_IDS)[number];
+
+export type AllocationEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface AllocationEntry {
+  readonly model: string;
+  readonly effort: AllocationEffort | null;
+}
+
+export interface AllocationSeat {
+  readonly usual: readonly AllocationEntry[];
+  readonly reserve: readonly AllocationEntry[];
+}
+
+export type AllocationRule =
+  | { readonly kind: "fixed"; readonly work: string; readonly model: string; readonly effort: AllocationEffort | null }
+  | { readonly kind: "avoid"; readonly seat: SeatId; readonly models: readonly string[] }
+  | { readonly kind: "approval"; readonly models: readonly string[] }
+  | { readonly kind: "note"; readonly text: string };
+
+export interface Allocation {
+  /** null: the seat follows another (or, for a lead seat, the connected-provider default). */
+  readonly seats: Readonly<Record<SeatId, AllocationSeat | null>>;
+  readonly rules: readonly AllocationRule[];
+}
+
+export interface AgentAllocationStatus {
+  /** What the file says; null when there is no file. */
+  readonly stored: Allocation | null;
+  /** In force: unset lead seats filled from `defaults`. */
+  readonly allocation: Allocation;
+  readonly defaults: Allocation;
+  readonly configPath: string;
+  readonly configError: "invalid" | "unreadable" | null;
+}
+
+function call(environmentId: EnvironmentId | null, action: string, body: Record<string, unknown> = {}) {
+  return postRubato<AgentAllocationStatus>(environmentId, MODELS_ROUTE, action, body, "agent allocation settings");
+}
+
+export const rubatoAgentAllocation = {
+  status: (env: EnvironmentId | null) => call(env, "allocation-status"),
+  update: (env: EnvironmentId | null, allocation: Allocation) =>
+    call(env, "allocation-update", { seats: allocation.seats, rules: allocation.rules }),
+  reset: (env: EnvironmentId | null) => call(env, "allocation-update", { reset: true }),
+};
