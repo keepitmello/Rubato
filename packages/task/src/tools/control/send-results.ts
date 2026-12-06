@@ -38,6 +38,15 @@ export function mapSendOutcome(outcome: Awaited<ReturnType<SendManager["sendToTa
         agentId: outcome.task_id,
         run_epoch: outcome.run_epoch,
       })
+    case "cold_context":
+      return toolResult(outcome.reason, {
+        kind: "cold_context",
+        agentId: outcome.task_id,
+        cache_state: outcome.cache_state,
+        context_tokens: outcome.context_tokens,
+        limit: outcome.limit,
+        reason: outcome.reason,
+      })
     case "capacity_deferred":
       return toolResult(outcome.reason, { kind: "capacity_deferred", agentId: outcome.task_id, reason: outcome.reason })
     case "queued":

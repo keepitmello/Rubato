@@ -3,6 +3,7 @@ import { log } from "@rubato/utils"
 import type { ManagedChildHandle } from "../manager/child-handle"
 import { messageability } from "../state"
 import type { PendingSteeringEntry, TaskRecord } from "../state"
+import { COLD_SEND_TOKENS, coldContextWarningReason, shouldWarnColdRevive } from "./cold-cache"
 import {
   DEFAULT_SEND_DELIVERY,
   type CancelOptions,
@@ -53,21 +54,75 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
     if (record.status === "pending") return enqueuePending(record, input.message, deliverAs)
 
     const mode = messageability(record.status, record.residency_state)
+    const handle = port.liveHandle(record.task_id)
+    if (mode === "steer" && handle !== undefined) {
+      return steerRunning(record, handle, input.message, deliverAs)
+    }
+
+    // Live resident child in a stopped/terminal state (completed, error, interrupted).
+    if (handle !== undefined && mode === "revive") {
+      const coldWarning = checkColdRevive(record, input.allowCold)
+      if (coldWarning !== undefined) return coldWarning
+      return reviveTerminal(record, handle, input.message)
+    }
+
+    // Never overwrite a live in-process handle (e.g. cancel in flight or lost record still attached).
+    if (handle !== undefined) {
+      return { kind: "not_continuable", task_id: record.task_id, reason: notContinuableReason(record), suggestion: RESULT_FILE_SUGGESTION }
+    }
+
+    // Non-resident child (idle/disposed/evicted/persisted_only/rpc_detached, including cancelled):
+    // only explicit AgentSend callers (resumePersisted: true) may resume from a persisted JSONL,
+    // never internal notifications (such as team shutdown_approved) and never killed records.
+    if (input.resumePersisted === true && port.revivePersisted !== undefined && record.killed !== true) {
+      const inspection = port.inspectReviveCache?.(record)
+      if (inspection !== undefined && !inspection.hasSession) {
+        return { kind: "not_continuable", task_id: record.task_id, reason: notContinuableReason(record), suggestion: RESULT_FILE_SUGGESTION }
+      }
+      if (input.allowCold !== true && shouldWarnColdRevive(inspection)) {
+        return buildColdContextOutcome(record.task_id, inspection.cacheState, inspection.contextTokens)
+      }
+      const resumed = await port.revivePersisted(record, input.message)
+      if (resumed.ok) {
+        return { kind: "revived", task_id: record.task_id, run_epoch: resumed.run_epoch }
+      }
+      if (resumed.kind === "capacity_deferred") {
+        return { kind: "capacity_deferred", task_id: record.task_id, reason: resumed.reason }
+      }
+      return { kind: "not_continuable", task_id: record.task_id, reason: resumed.reason, suggestion: RESULT_FILE_SUGGESTION }
+    }
+
     if (mode === "not-continuable") {
       return { kind: "not_continuable", task_id: record.task_id, reason: notContinuableReason(record), suggestion: RESULT_FILE_SUGGESTION }
     }
-    const handle = port.liveHandle(record.task_id)
-    if (handle === undefined) {
-      return {
-        kind: "not_continuable",
-        task_id: record.task_id,
-        reason: `Task ${record.task_id} has no resident session in this process.`,
-        suggestion: RESULT_FILE_SUGGESTION,
-      }
+    return {
+      kind: "not_continuable",
+      task_id: record.task_id,
+      reason: `Task ${record.task_id} has no resident session in this process.`,
+      suggestion: RESULT_FILE_SUGGESTION,
     }
+  }
 
-    if (mode === "steer") return steerRunning(record, handle, input.message, deliverAs)
-    return reviveTerminal(record, handle, input.message)
+  function checkColdRevive(record: TaskRecord, allowCold?: boolean): SendOutcome | undefined {
+    if (allowCold === true) return undefined
+    const inspection = port.inspectReviveCache?.(record)
+    if (!shouldWarnColdRevive(inspection)) return undefined
+    return buildColdContextOutcome(record.task_id, inspection.cacheState, inspection.contextTokens)
+  }
+
+  function buildColdContextOutcome(
+    taskId: string,
+    cacheState: "cold" | "unknown",
+    contextTokens: number,
+  ): SendOutcome {
+    return {
+      kind: "cold_context",
+      task_id: taskId,
+      cache_state: cacheState,
+      context_tokens: contextTokens,
+      limit: COLD_SEND_TOKENS,
+      reason: coldContextWarningReason(taskId, cacheState, contextTokens),
+    }
   }
 
   async function steerRunning(record: TaskRecord, handle: ManagedChildHandle, message: string, deliverAs: SendDelivery): Promise<SendOutcome> {
@@ -317,7 +372,7 @@ function notContinuableReason(record: TaskRecord): string {
 function buildRevived(record: TaskRecord, timestamp: string): TaskRecord {
   // run_stats describes the FINISHED run; carrying it into the revived one would let a later
   // terminal transition report stale throughput for a run that produced nothing yet.
-  const { final_response: _final, error_message: _error, run_stats: _stats, ...rest } = record
+  const { final_response: _final, error_message: _error, run_stats: _stats, killed: _killed, ...rest } = record
   return {
     ...rest,
     status: "running",

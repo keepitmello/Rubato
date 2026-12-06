@@ -246,7 +246,10 @@ function deferredCode(code: RespawnFailureCode): ReconcileDeferredReason {
   return code === "respawn_failed" ? "session_unavailable" : code
 }
 
-export function beginLocalReclamation(context: LifecycleContext, taskId: string): (() => void) | undefined {
+export function beginLocalReclamation(
+  context: Pick<LifecycleContext, "store">,
+  taskId: string,
+): (() => void) | undefined {
   const key = `${context.store.stateDir}\u0000${taskId}`
   if (activeLocalReclamations.has(key)) return undefined
   activeLocalReclamations.add(key)

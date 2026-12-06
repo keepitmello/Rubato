@@ -61,7 +61,7 @@ describe("runTaskSend", () => {
     const tool = createTaskSendTool({ manager })
     const keys = Object.keys(tool.parameters.properties)
 
-    expect(keys).toEqual(["agentId", "message"])
+    expect(keys).toEqual(["agentId", "message", "allowCold"])
     expect(tool.description).not.toContain("all_scope")
     expect(tool.description).not.toContain("shutdown")
     expect(tool.description).not.toContain("team_run_id")

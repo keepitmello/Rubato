@@ -111,6 +111,11 @@ function taskSendResultRow(details: SendResultDetails): ResultRow {
       }
     case "revived":
       return { color: "success", text: `AgentSend revived ${details.agentId} epoch ${details.run_epoch}` }
+    case "cold_context":
+      return {
+        color: "warning",
+        text: `AgentSend cold cache warning ${details.agentId} (${details.cache_state}, ~${details.context_tokens} tokens): retry with allowCold: true`,
+      }
     case "queued":
       return { color: "muted", text: `AgentSend queued ${details.agentId} position ${details.queue_position}` }
     case "capacity_deferred":
