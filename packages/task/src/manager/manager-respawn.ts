@@ -25,6 +25,7 @@ export async function respawnManagedTask(input: {
   readonly runners: Readonly<Record<"in-process" | "process", ManagedRunner>>
   readonly rpcRunner: RpcRespawnRunner
   readonly trustedLaunch?: TrustedRespawnLaunchResolver
+  readonly skipAutoContinue?: boolean
 }): Promise<RespawnResult> {
   if (input.sessionPath === undefined) return respawnFresh(input)
   if (input.record.execution_mode === "in-process") return respawnInProcess({ ...input, sessionPath: input.sessionPath })
@@ -80,6 +81,7 @@ async function respawnInProcess(input: {
   readonly sessionPath: string
   readonly stateDir: string
   readonly runners: Readonly<Record<"in-process" | "process", ManagedRunner>>
+  readonly skipAutoContinue?: boolean
 }): Promise<RespawnResult> {
   const rebuilt = buildRespawnManagedSpec(input.record, input.stateDir)
   if (!rebuilt.ok) return failure("unrecoverable", rebuilt.code, rebuilt.reason)
@@ -88,7 +90,9 @@ async function respawnInProcess(input: {
   let handle: ManagedChildHandle | undefined
   try {
     handle = await resume(rebuilt.spec, input.sessionPath)
-    await continueInterruptedTurn(input.record, input.sessionPath, handle)
+    if (input.skipAutoContinue !== true) {
+      await continueInterruptedTurn(input.record, input.sessionPath, handle)
+    }
     return { ok: true, handle }
   } catch (error) {
     if (handle !== undefined) {
@@ -111,6 +115,7 @@ async function respawnProcess(input: {
   readonly stateDir: string
   readonly rpcRunner: RpcRespawnRunner
   readonly trustedLaunch?: TrustedRespawnLaunchResolver
+  readonly skipAutoContinue?: boolean
 }): Promise<RespawnResult> {
   const spawnSpec = input.record.spawn_spec
   if (spawnSpec === undefined) return failure("unrecoverable", "spawn_spec_unavailable", "persisted spawn spec unavailable")
@@ -131,7 +136,9 @@ async function respawnProcess(input: {
     if (handle.switchSession === undefined) return cleanupFailure(handle, "respawned RPC handle cannot switch sessions")
     const switched = await handle.switchSession(input.sessionPath)
     if (switched.cancelled) return cleanupFailure(handle, "switch_session was cancelled")
-    await continueInterruptedTurn(input.record, input.sessionPath, adaptRpcHandle(handle))
+    if (input.skipAutoContinue !== true) {
+      await continueInterruptedTurn(input.record, input.sessionPath, adaptRpcHandle(handle))
+    }
     return { ok: true, handle: adaptRpcHandle(handle) }
   } catch (error) {
     const cleaned = handle === undefined || await disposeRpc(handle)

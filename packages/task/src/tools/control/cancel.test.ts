@@ -81,7 +81,7 @@ describe("runTaskCancel", () => {
     const description = tool.description
 
     expect(keys).toEqual(["agentId"])
-    expect(description).toContain("NOT resumable")
+    expect(description).toContain("resumed later with AgentSend")
     expect(description).not.toContain("task_interrupt")
     expect(description).not.toMatch(/revive/i)
     expect(description).not.toContain("task_id")

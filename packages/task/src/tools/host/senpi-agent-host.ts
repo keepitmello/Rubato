@@ -31,7 +31,7 @@ export type SenpiAgentHostOptions = {
 }
 
 export type SenpiAgentHandle = AgentHandle & {
-  sendChild(message: string): Promise<SendOutcome>
+  sendChild(message: string, options?: { readonly allowCold?: boolean }): Promise<SendOutcome>
   cancelChild(reason?: string): Promise<CancelOutcome>
 }
 
@@ -95,14 +95,16 @@ export function createSenpiAgentHandle(
   agentId: string,
   handleOptions: SenpiAgentHandleOptions = {},
 ): SenpiAgentHandle {
-  const sendChild = async (message: string): Promise<SendOutcome> => {
+  const sendChild = async (message: string, options?: { readonly allowCold?: boolean }): Promise<SendOutcome> => {
     if (manager.sendToTask === undefined) throw new Error("sendToTask is not available")
     return manager.sendToTask({
       idOrName: agentId,
       message,
       deliverAs: "steer",
+      resumePersisted: true,
       ...(handleOptions.callerSessionId !== undefined ? { callerSessionId: handleOptions.callerSessionId } : {}),
       ...(handleOptions.allScope === true ? { allScope: true } : {}),
+      ...(options?.allowCold === true ? { allowCold: true } : {}),
     })
   }
   const cancelChild = async (reason?: string): Promise<CancelOutcome> => {

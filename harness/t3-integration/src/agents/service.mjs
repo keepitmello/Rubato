@@ -11,7 +11,7 @@ import { readAgyControlEndpoint } from '../session-state.mjs';
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
 // What the task extension answers when it did not do it. Its reason is meant for a person.
-const REFUSED = new Set(['invalid_arguments', 'not_found', 'unavailable', 'scope_denied', 'not_continuable', 'capacity_deferred']);
+const REFUSED = new Set(['invalid_arguments', 'not_found', 'unavailable', 'scope_denied', 'not_continuable', 'capacity_deferred', 'cold_context']);
 
 async function postAgyControl(endpoint, pathname, body) {
   const response = await fetch(`${endpoint.url}${pathname}`, {

@@ -1,6 +1,7 @@
 import type { ManagedChildHandle } from "../manager/child-handle"
 import type { TaskRecord, TaskRunStats, TaskStatus } from "../state"
 import type { TaskRecordStore } from "../store"
+import type { ChildCacheInspection } from "./cold-cache"
 
 export type DestructionCause = "cancel" | "cancel_without_abort" | "fallback_handoff"
 
@@ -16,11 +17,19 @@ export type ReviveReservation =
   | { readonly ok: false }
   | { readonly ok: true; commit(): void; release(): void }
 
+export type PersistedReviveResult =
+  | { readonly ok: true; readonly run_epoch: number }
+  | { readonly ok: false; readonly kind: "capacity_deferred" | "not_continuable"; readonly reason: string }
+
 export type SteeringPort = {
   readonly store: TaskRecordStore
   liveHandle(taskId: string): ManagedChildHandle | undefined
   dequeuePending(taskId: string): boolean
   reserveForRevive(taskId: string): ReviveReservation
+  // Optional cache/session inspection for guarding cold revives above COLD_SEND_TOKENS.
+  inspectReviveCache?(record: TaskRecord): ChildCacheInspection | undefined
+  // Optional persisted-session resume for idle/disposed/evicted/suspended/cancelled children.
+  revivePersisted?(record: TaskRecord, message: string): Promise<PersistedReviveResult>
   readonly destruction: DestructionPort
   // Snapshot of the manager-owned run-stats accumulator for a live task, attached to the cancel
   // transition steering performs (the manager's later outcome transition is late-transition
@@ -37,6 +46,10 @@ export type SendInput = {
   readonly deliverAs?: SendDelivery
   readonly callerSessionId?: string
   readonly allScope?: boolean
+  readonly allowCold?: boolean
+  // Opt-in flag set only by interactive AgentSend calls so internal callers (e.g. team shutdown
+  // notifications or continueTask) never accidentally revive cancelled/disposed/team tasks.
+  readonly resumePersisted?: boolean
 }
 
 // The SEND DEFAULT is "followUp": codex's followup_task routes a send to a running child as a
@@ -46,6 +59,14 @@ export const DEFAULT_SEND_DELIVERY: SendDelivery = "followUp"
 export type SendOutcome =
   | { readonly kind: "steered"; readonly task_id: string; readonly status: TaskStatus; readonly delivered: SendDelivery }
   | { readonly kind: "revived"; readonly task_id: string; readonly run_epoch: number }
+  | {
+      readonly kind: "cold_context"
+      readonly task_id: string
+      readonly cache_state: "cold" | "unknown"
+      readonly context_tokens: number
+      readonly limit: number
+      readonly reason: string
+    }
   | { readonly kind: "capacity_deferred"; readonly task_id: string; readonly reason: string }
   | { readonly kind: "queued"; readonly task_id: string; readonly queue_position: number }
   | { readonly kind: "not_continuable"; readonly task_id: string; readonly reason: string; readonly suggestion: string }
