@@ -1,6 +1,6 @@
 # Intent: 현황판 — a live status board tab in the Rubato desktop app sidebar
 
-Status: active — accepted by user (Rubato session 01a1b592, reply item 3517e662 "저렇게가자", 2026-11-10); usability and status corrections accepted in window 01a1c444, reply item 215e6088; shared-lead grouping accepted in the same window, reply item c48cc703, 2026-11-11.
+Status: retired — the user removed the page and its sidebar row (2026-12-06): it grouped by team and never named the session, so it did not answer which session runs what. The data it reads (src/status-board/, state/rubatoStatusBoard.ts, rubatoLiveness.ts) stays for the Agents panel's liveness. Original acceptance: Rubato session 01a1b592, reply item 3517e662, 2026-11-10.
 
 ## Originating request
 

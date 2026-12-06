@@ -2,14 +2,12 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import type { Lifecycle } from "../components/rubatoLiveness";
-import { postRubato, rubatoHttpAccess } from "./rubatoHttp";
-import { readPreparedConnection } from "./session";
+import { postRubato } from "./rubatoHttp";
 
 /**
  * The status board's data (현황판): every team and standalone subagent in the app's projects,
  * as Rubato's server reads them off disk (src/status-board/scan.mjs behind /rubato/status-board).
- * One poller serves every reader: the sidebar entry's badge, the page, and the Agents panel's
- * liveness. Each reader registers the project folders it shows; the poll asks for their union.
+ * One poller serves every reader: the Agents panel's liveness. Each reader registers the project folders it shows; the poll asks for their union.
  */
 export interface BoardStep {
   readonly at: number | null;
@@ -262,80 +260,3 @@ export function useBoardNow(boardValue: StatusBoard | null, stepMs = 1_000): num
 
 /** How often the board's states (working → stalled, team states, past teams) are worked out again. */
 export const BOARD_STATE_STEP_MS = 5_000;
-
-// Which app thread shows each Pi session (/rubato/board-threads), asked once per new session in
-// each environment.
-const THREADS_ROUTE = "/rubato/board-threads";
-// Keyed by environment and session: the same session id in another environment is another
-// conversation, and must never borrow this one's thread.
-// Replaced, never changed in place: a card reads the map useBoardThreads hands it, so a new
-// answer is a new map and each card that memoized its lookup (React Compiler) asks again.
-let threadsBySession: ReadonlyMap<string, { readonly thread: string | null; readonly at: number }> = new Map();
-const threadKey = (environmentId: EnvironmentId, sessionId: string) => `${environmentId}\u0000${sessionId}`;
-/** A session no thread showed is asked again after this: the inventory may import it since. */
-const NO_THREAD_RETRY_MS = 30_000;
-const threadListeners = new Set<() => void>();
-const asking = new Set<string>();
-
-async function askThreads(environmentId: EnvironmentId, sessionIds: ReadonlyArray<string>) {
-  const now = Date.now();
-  const missing = sessionIds.filter((id) => {
-    const held = threadsBySession.get(threadKey(environmentId, id));
-    return !asking.has(threadKey(environmentId, id)) && (held === undefined || (held.thread === null && now - held.at > NO_THREAD_RETRY_MS));
-  });
-  if (missing.length === 0) return;
-  for (const id of missing) asking.add(threadKey(environmentId, id));
-  try {
-    const prepared = readPreparedConnection(environmentId);
-    const access = prepared ? await rubatoHttpAccess(prepared) : null;
-    if (!access) return;
-    const response = await fetch(`${access.baseUrl}${THREADS_ROUTE}`, {
-      method: "POST",
-      credentials: access.credentials,
-      headers: { ...access.headers, "content-type": "application/json" },
-      body: JSON.stringify({ sessionIds: missing }),
-    });
-    if (!response.ok) return;
-    const answer = (await response.json().catch(() => null)) as { threads?: Record<string, string | null> } | null;
-    const next = new Map(threadsBySession);
-    for (const id of missing) next.set(threadKey(environmentId, id), { thread: answer?.threads?.[id] ?? null, at: Date.now() });
-    threadsBySession = next;
-    for (const listener of threadListeners) listener();
-  } catch {
-    // Asked again when the board next shows it.
-  } finally {
-    for (const id of missing) asking.delete(threadKey(environmentId, id));
-  }
-}
-
-/**
- * The app thread of each host session the board shows: a thread id, null when no thread shows
- * it, undefined while it is being asked.
- */
-export function useBoardThreads(
-  environmentId: EnvironmentId | null,
-  boardValue: StatusBoard | null,
-): (sessionId: string | null | undefined) => string | null | undefined {
-  const ids = useMemo(() => {
-    const hosts = new Set<string>();
-    for (const group of boardValue?.groups ?? [])
-      for (const node of [group.lead, ...group.members])
-        if (node.open?.hostSessionId) hosts.add(node.open.hostSessionId);
-    return [...hosts].toSorted().join("\n");
-  }, [boardValue]);
-  // Asked with each board answer, so a session no thread showed is found once one does.
-  useEffect(() => {
-    if (environmentId === null || ids === "") return;
-    void askThreads(environmentId, ids.split("\n"));
-  }, [environmentId, ids, boardValue]);
-  const threads = useSyncExternalStore(
-    (listener) => {
-      threadListeners.add(listener);
-      return () => threadListeners.delete(listener);
-    },
-    () => threadsBySession,
-    () => threadsBySession,
-  );
-  return (sessionId) =>
-    sessionId && environmentId !== null ? threads.get(threadKey(environmentId, sessionId))?.thread : null;
-}

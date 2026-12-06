@@ -1166,7 +1166,7 @@ overlays.push(...workCardOverlays);
 for (const [relative, changes] of Object.entries(workCardEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
-// The status board (현황판) at the top of the thread sidebar; after the sidebar edits it sits beside (status-board-edits.mjs).
+// The status board's data (현황판), which the Agents panel reads for each agent's liveness (status-board-edits.mjs).
 overlays.push(...statusBoardOverlays);
 for (const [relative, changes] of Object.entries(statusBoardEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];

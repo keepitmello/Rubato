@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { STALL_AFTER_MS, countLiveness, formatAgo, livenessOf, type LivenessFacts } from "./rubatoLiveness";
+import { STALL_AFTER_MS, formatAgo, livenessOf, type LivenessFacts } from "./rubatoLiveness";
 
 const NOW = Date.parse("2026-11-10T07:00:00.000Z");
 const facts = (overrides: Partial<LivenessFacts>): LivenessFacts => ({
@@ -44,17 +44,5 @@ describe("formatAgo", () => {
     expect(formatAgo(NOW - 4 * 86_400_000, NOW)).toBe("4d ago");
     expect(formatAgo(NOW + 2_000, NOW)).toBe("0s ago");
     expect(formatAgo(null, NOW)).toBeNull();
-  });
-});
-
-describe("countLiveness", () => {
-  it("counts each state once", () => {
-    expect(countLiveness(["working", "stalled", "resting", "resting", "lost", "done", "stopped"])).toEqual({
-      working: 1,
-      stalled: 1,
-      resting: 2,
-      lost: 1,
-      ended: 2,
-    });
   });
 });

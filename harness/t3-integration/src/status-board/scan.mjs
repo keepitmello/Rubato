@@ -502,7 +502,7 @@ async function readProject(cwd, options) {
 export async function readStatusBoard({ cwds = [], now = Date.now(), agentDir = piAgentDir(), alive = processAlive } = {}) {
   const folders = [...new Set(cwds.filter((cwd) => typeof cwd === 'string' && path.isAbsolute(cwd)).map((cwd) => path.resolve(cwd)))];
   const groups = (await Promise.all(folders.map((cwd) => readProject(cwd, { now, agentDir, alive }).catch(() => [])))).flat();
-  // Newest first, ties by id, as the page shows them (rubatoStatusBoardModel.ts orders them again).
+  // Newest first, ties by id.
   groups.sort((a, b) => (b.startedAt ?? -Infinity) - (a.startedAt ?? -Infinity) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { now, groups };
 }
