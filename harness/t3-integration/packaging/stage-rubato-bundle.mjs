@@ -537,6 +537,8 @@ const PATH_LOADED_RUNTIME_FILES = [
   "harness/t3-integration/agy-lead.mjs",
   "harness/t3-integration/agy-acp-approval.mjs",
   "harness/t3-integration/agy-mcp-server.mjs",
+  "harness/t3-integration/agy-mcp-daemon.mjs",
+  "harness/t3-integration/agy-mcp-client.mjs",
 ];
 
 const MEMORY_CLI_BUNDLES = [

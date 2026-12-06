@@ -12,7 +12,7 @@
 // which tool calls one model response made together (`batches`), so the GUI cuts after the same
 // whole batch agy keeps.
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export const AGY_NATIVE_DIR_ENV = 'RUBATO_AGY_NATIVE_DIR';
@@ -83,6 +83,7 @@ export async function readCut(dir, sessionId) {
 export async function clearCut(dir, sessionId, landed) {
   const folder = cutFolder(dir, sessionId);
   await Promise.all((landed?.files ?? []).map((name) => rm(path.join(folder, name), { force: true })));
+  await rmdir(folder).catch(() => {});
 }
 
 export const writeBatches = async (dir, sessionId, batches) =>
@@ -144,12 +145,12 @@ export function languageServerClient(port, { fetchImpl = fetch, timeoutMs = 15_0
       if (typeof answer.newCascadeId !== 'string') throw new Error('agy did not name the forked conversation.');
       return answer.newCascadeId;
     },
-    compact: (cascadeId, cascadeConfig) =>
+    compact: (cascadeId, cascadeConfig, keep = '') =>
       call('SendUserCascadeMessage', {
         cascadeId,
         items: [
           { item: { slashCommand: { info: { name: 'compact', type: 'SLASH_COMMAND_TYPE_SYSTEM' } } } },
-          { text: '' },
+          { text: typeof keep === 'string' && keep.trim() ? ` ${keep.trim()}` : '' },
         ],
         ...(cascadeConfig ? { cascadeConfig } : {}),
       }),
@@ -192,6 +193,59 @@ const stepErrorMessage = (step) =>
   step?.metadata?.error?.userErrorMessage ||
   step?.metadata?.error?.shortError ||
   'Antigravity failed to compact the conversation.';
+
+/**
+ * Runs agy's own system `/compact` through its language server and waits for the checkpoint step.
+ * Shared by ordinary threads (via `createAgyNative`) and companion AGY sessions.
+ */
+export async function compactConversationViaLanguageServer({
+  server,
+  sessionId,
+  keep = '',
+  signal,
+  pollMs = 250,
+  timeoutMs = 180_000,
+}) {
+  let wake;
+  const onAbort = () => {
+    wake?.();
+    server?.cancel?.(sessionId)?.catch?.(() => {});
+  };
+  if (signal?.aborted) {
+    onAbort();
+    return { stopReason: 'cancelled' };
+  }
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const wait = (ms) => new Promise((resolve) => {
+    const timer = setTimeout(() => { wake = undefined; resolve(); }, ms);
+    wake = () => { clearTimeout(timer); wake = undefined; resolve(); };
+  });
+  try {
+    const before = await server.steps(sessionId);
+    if (signal?.aborted) return { stopReason: 'cancelled' };
+    if (!before.length) return { stopReason: 'end_turn' };
+    const beforeCount = before.length;
+    await server.compact(sessionId, lastUserConfig(before), keep);
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (signal?.aborted) return { stopReason: 'cancelled' };
+      const steps = await server.steps(sessionId);
+      const tail = steps.slice(beforeCount);
+      const checkpoint = tail.findLast((step) => step?.type === CHECKPOINT);
+      if (checkpoint?.status === STEP_DONE) return { stopReason: 'end_turn' };
+      if (checkpoint && STEP_CANCELED.has(checkpoint.status)) return { stopReason: 'cancelled' };
+      if (checkpoint?.status === STEP_ERROR) throw new Error(stepErrorMessage(checkpoint));
+      const errorStep = !checkpoint
+        ? tail.findLast((step) => step?.type === ERROR_MESSAGE && step?.status === STEP_DONE)
+        : undefined;
+      if (errorStep) throw new Error(stepErrorMessage(errorStep));
+      if (Date.now() > deadline) throw new Error('Timed out waiting for Antigravity compaction to finish.');
+      await wait(pollMs);
+    }
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
 const toolCallOf = (step) => (step?.type !== PLANNER ? step?.metadata?.toolCall?.id : undefined);
 
 /** Each tool call → the last tool call its model response made with it, by agy's own steps. */

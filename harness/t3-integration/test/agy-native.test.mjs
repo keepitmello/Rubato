@@ -387,3 +387,15 @@ test('session/resume advertises compact ahead of the resume result when agy send
   });
   assert.deepEqual(late.params.update.availableCommands.map((c) => c.name), ['plan', 'compact']);
 });
+
+test('clearCut removes the now-empty session cut folder', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'rb-agy-cut-clean-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeCut(dir, 'sess-clean', { throughTime: '2026-12-06T00:00:00.000Z' });
+  const cut = await readCut(dir, 'sess-clean');
+  assert.ok(cut);
+  await clearCut(dir, 'sess-clean', cut);
+  assert.equal(await readCut(dir, 'sess-clean'), null);
+  const { stat } = await import('node:fs/promises');
+  await assert.rejects(stat(path.join(dir, 'cuts', 'sess-clean')), { code: 'ENOENT' });
+});

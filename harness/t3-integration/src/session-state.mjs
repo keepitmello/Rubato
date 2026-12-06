@@ -72,13 +72,14 @@ export function readAgyControlEndpoint(stateDir, threadId) {
   }
 }
 
-export function removeAgyControlEndpoint(stateDir, threadId, expectedPid = process.pid) {
+export function removeAgyControlEndpoint(stateDir, threadId, expectedPid = process.pid, expectedToken = undefined) {
   const file = agyControlEndpointFile(stateDir, threadId);
   if (!file) return false;
   try {
-    if (expectedPid !== undefined) {
+    if (expectedPid !== undefined || expectedToken !== undefined) {
       const parsed = JSON.parse(readFileSync(file, 'utf8'));
-      if (Number.isInteger(parsed?.pid) && parsed.pid !== expectedPid) return false;
+      if (expectedPid !== undefined && Number.isInteger(parsed?.pid) && parsed.pid !== expectedPid) return false;
+      if (expectedToken !== undefined && typeof parsed?.token === 'string' && parsed.token !== expectedToken) return false;
     }
     rmSync(file, { force: true });
     return true;

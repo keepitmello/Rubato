@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  AGY_FAST_NAME, AGY_SKILLS, GENERATED_MARK, LEAD_AGENT, LEAD_INSTANCE_ID, LEAD_PIECES, MCP_SERVER_NAME,
-  agyHome, findAgy, installLeadAgent, installLeadMcp, installLeadSkills, leadInstance, renderLeadAgent, renderLeadSkills,
+  AGY_SKILLS, GENERATED_MARK, LEAD_AGENT, LEAD_INSTANCE_ID, LEAD_PIECES, MCP_SERVER_NAME,
+  agyHome, findAgy, installLeadAgent, installLeadMcp, installLeadSkills, leadInstance, renderLeadAgent, renderLeadSkills, resolvePlainNodeExecutable,
 } from '../agy-lead.mjs';
 
 const writer = fileURLToPath(new URL('../write-gui-settings.mjs', import.meta.url));
@@ -312,38 +312,40 @@ test('installLeadMcp preserves other servers, user disabled state, and invalid J
   );
   parsed = JSON.parse(readFileSync(configPath, 'utf8'));
   assert.equal(parsed.mcpServers[MCP_SERVER_NAME].env?.ELECTRON_RUN_AS_NODE, '1');
+
+  // Switching back to plain node strips stale ELECTRON_RUN_AS_NODE.
+  assert.equal(
+    await installLeadMcp(home, { serverPath: '/repo/agy-mcp-server.mjs', nodePath: '/usr/bin/node' }),
+    'written',
+  );
+  parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+  assert.equal(parsed.mcpServers[MCP_SERVER_NAME].env, undefined);
+
+  // Migration cleanup: legacy `agy_fast` entries from older installs are removed without touching other servers.
+  writeFileSync(configPath, JSON.stringify({
+    mcpServers: {
+      agy_fast: { command: '/usr/bin/node', args: ['/old/fast.mjs'], disabled: false },
+      other: { command: '/usr/bin/other', args: [], disabled: false },
+    },
+  }, null, 2));
+  assert.equal(await installLeadMcp(home, { serverPath: '/repo/agy-mcp-server.mjs', nodePath: '/usr/bin/node' }), 'written');
+  parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+  assert.equal(parsed.mcpServers.agy_fast, undefined);
+  assert.deepEqual(parsed.mcpServers.other, { command: '/usr/bin/other', args: [], disabled: false });
 });
 
-test('installLeadMcp registers agy_fast in mcp_config.json while installed and removes it after', async (t) => {
-  const home = scratch(t);
-  const configPath = path.join(home, '.gemini', 'config', 'mcp_config.json');
-  const dir = path.join(home, '.rubato', 'local', 'agy-fast');
-  const opts = { serverPath: '/repo/agy-mcp-server.mjs', nodePath: '/usr/bin/node' };
-
-  assert.equal(await installLeadMcp(home, opts), 'written');
-  assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers[AGY_FAST_NAME], undefined);
-
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, 'node-path'), '/opt/node/bin/node\n');
-  assert.equal(await installLeadMcp(home, opts), 'written');
-  let parsed = JSON.parse(readFileSync(configPath, 'utf8'));
-  assert.deepEqual(parsed.mcpServers[AGY_FAST_NAME], {
-    command: '/opt/node/bin/node',
-    args: [path.join(dir, 'mcp-server.mjs'), '--tools=batch_search,quick_outline,read_slices'],
-    disabled: false,
-  });
-  assert.equal(await installLeadMcp(home, opts), 'unchanged');
-
-  parsed.mcpServers[AGY_FAST_NAME].disabled = true;
-  writeFileSync(configPath, JSON.stringify(parsed, null, 2));
-  await installLeadMcp(home, opts);
-  assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers[AGY_FAST_NAME].disabled, true);
-
-  rmSync(dir, { recursive: true, force: true });
-  assert.equal(await installLeadMcp(home, opts), 'written');
-  parsed = JSON.parse(readFileSync(configPath, 'utf8'));
-  assert.equal(parsed.mcpServers[AGY_FAST_NAME], undefined);
-  assert.ok(parsed.mcpServers[MCP_SERVER_NAME]);
+test('resolvePlainNodeExecutable skips Node versions below Pi requirement (^24.15 || >=26)', { skip: process.platform === 'win32' }, (t) => {
+  const root = scratch(t);
+  const oldDir = path.join(root, 'v22');
+  const newDir = path.join(root, 'v26');
+  mkdirSync(oldDir, { recursive: true });
+  mkdirSync(newDir, { recursive: true });
+  const oldBin = path.join(oldDir, 'node');
+  const newBin = path.join(newDir, 'node');
+  writeFileSync(oldBin, '#!/bin/sh\necho v22.13.1\n', { mode: 0o755 });
+  writeFileSync(newBin, '#!/bin/sh\necho v26.13.0\n', { mode: 0o755 });
+  assert.equal(resolvePlainNodeExecutable(`${oldDir}:${newDir}`), newBin);
+  assert.equal(resolvePlainNodeExecutable(oldDir), undefined);
 });
 
 test('renderLeadAgent includes the skill catalog with paths and descriptions before voice', async () => {

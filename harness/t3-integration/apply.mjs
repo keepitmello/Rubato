@@ -79,6 +79,7 @@ import { goatPerfEdits, goatPerfOverlays } from './goat-perf-edits.mjs';
 import { startupPerfEdits, startupPerfOverlays } from './startup-perf-edits.mjs';
 import { agyNativeEdits, agyNativeOverlays } from './agy-native-edits.mjs';
 import { agyBackgroundEdits, agyBackgroundOverlays } from './agy-background-edits.mjs';
+import { agyIdleEdits, agyIdleOverlays } from './agy-idle-edits.mjs';
 import { bundledRuntimeEdits, bundledRuntimeOverlays } from './bundled-runtime-edits.mjs';
 import { desktopReleaseEdits, desktopReleaseOverlays } from './desktop-release-edits.mjs';
 import { providerBadgeEdits, providerBadgeOverlays } from './provider-badge-edits.mjs';
@@ -1245,6 +1246,10 @@ for (const [relative, changes] of Object.entries(agyNativeEdits)) {
 }
 overlays.push(...agyBackgroundOverlays);
 for (const [relative, changes] of Object.entries(agyBackgroundEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+overlays.push(...agyIdleOverlays);
+for (const [relative, changes] of Object.entries(agyIdleEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // The packaged app owns its bundled engine: boot, quit drain, tray residency, legacy launchd cleanup (bundled-runtime-edits.mjs).

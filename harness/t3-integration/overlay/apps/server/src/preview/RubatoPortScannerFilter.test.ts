@@ -34,7 +34,7 @@ describe("RubatoPortScannerFilter", () => {
     ).toBe(true);
     expect(
       isInternalAgentProcess(
-        "/opt/homebrew/bin/node /Users/wy/.rubato/local/agy-fast/mcp-server.mjs --tools=batch_search T3CODE_THREAD_ID=t1",
+        "/opt/homebrew/bin/node /Users/wy/rubato/harness/t3-integration/agy-mcp-daemon.mjs --agent-dir /Users/wy/.rubato-pi/agent",
       ),
     ).toBe(true);
     expect(

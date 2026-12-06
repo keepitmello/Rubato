@@ -16,9 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
-import { readBrowserAgentSettings } from "../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
-import { EGO_BROWSER_RUNNER } from "../pi-runtime/features/media-tools/src/research/jobs.mjs";
-import { notifyBrowserMirror } from "./src/device-client.mjs";
+import { createAgyDaemonClient } from "./agy-mcp-client.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -343,10 +341,12 @@ async function runWebfetch(args, deps) {
 async function runBrowserAgent(args, deps) {
   const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
   if (!prompt) return toolResult("browser_agent: prompt is required", true);
-  const readSettings = deps.readBrowserAgentSettings ?? readBrowserAgentSettings;
+  const readSettings = deps.readBrowserAgentSettings
+    ?? (await import("../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs")).readBrowserAgentSettings;
   const settings = readSettings({ env: deps.env });
   const backend = settings.effectiveBackend === "ego" ? "ego" : "aside";
-  const notifyMirror = deps.notifyBrowserMirror ?? notifyBrowserMirror;
+  const notifyMirror = deps.notifyBrowserMirror
+    ?? (await import("./src/device-client.mjs")).notifyBrowserMirror;
   const opt = (name, value) => (typeof value === "string" && value.trim() ? [`--${name}=${value.trim()}`] : []);
   const mirrorId = randomUUID();
 
@@ -360,6 +360,7 @@ async function runBrowserAgent(args, deps) {
     try {
       const model = (typeof args.model === "string" && args.model.trim()) ? args.model.trim() : settings.egoModel;
       const effort = (typeof args.effort === "string" && args.effort.trim()) ? args.effort.trim() : settings.egoThinking;
+      const { EGO_BROWSER_RUNNER } = await import("../pi-runtime/features/media-tools/src/research/jobs.mjs");
       const cliArgs = [
         EGO_BROWSER_RUNNER,
         "--prompt-file",
@@ -730,7 +731,13 @@ export const TOOL_LIST_CACHE_PATH = path.join(homedir(), ".rubato", "cache", "ru
 // replace it, so the cache only counts for the same server files and Rubato binary.
 function defaultCacheStamp() {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  return [fileURLToPath(import.meta.url), path.join(here, "agy-native-tools.mjs"), process.execPath]
+  return [
+    fileURLToPath(import.meta.url),
+    path.join(here, "agy-native-tools.mjs"),
+    path.join(here, "agy-mcp-daemon.mjs"),
+    path.join(here, "agy-mcp-client.mjs"),
+    process.execPath,
+  ]
     .map(file => { try { return `${file}:${statSync(file).mtimeMs}`; } catch { return `${file}:missing`; } })
     .join("|");
 }
@@ -780,15 +787,39 @@ if (isMain) {
         signal: AbortSignal.timeout(5000),
       }).catch(() => {});
     };
-    const native = () => opened ??= import("./agy-native-tools.mjs").then(({ openAgyNativeTools }) =>
-      openAgyNativeTools({ elicit: url && token && /^http:\/\/127\.0\.0\.1:\d+\/form$/.test(url)
-        ? async (message, requestedSchema, signal) => {
-            const response = await fetch(url, { method: "POST", redirect: "error", signal,
-              headers: { authorization: token, "content-type": "application/json" },
-              body: JSON.stringify({ message, requestedSchema }) }).catch(() => undefined);
-            return response?.ok ? await response.json() : undefined;
-          }
-        : overrides.elicit }));
+    const useInProcess = process.env.RUBATO_AGY_MCP_DAEMON === "0" || process.argv.includes("--in-process");
+    const hasApprovalUrl = Boolean(url && token && /^http:\/\/127\.0\.0\.1:\d+\/form$/.test(url));
+    const makeDirectElicit = () => (hasApprovalUrl
+      ? async (message, requestedSchema, signal) => {
+          const response = await fetch(url, { method: "POST", redirect: "error", signal,
+            headers: { authorization: token, "content-type": "application/json" },
+            body: JSON.stringify({ message, requestedSchema }) }).catch(() => undefined);
+          return response?.ok ? await response.json() : undefined;
+        }
+      : (message, requestedSchema, signal) => overrides.elicit?.(message, requestedSchema, signal));
+    const openInProcess = () => import("./agy-native-tools.mjs").then(({ openAgyNativeTools }) =>
+      openAgyNativeTools({ elicit: makeDirectElicit() }));
+    const openBackend = async () => {
+      if (useInProcess) return await openInProcess();
+      const client = createAgyDaemonClient({
+        cwd: process.cwd(),
+        env: process.env,
+        hasClientElicit: !hasApprovalUrl,
+        elicit: (message, requestedSchema, signal) => overrides.elicit?.(message, requestedSchema, signal),
+      });
+      try {
+        await client.connect();
+        return client;
+      } catch (error) {
+        await client.close().catch(() => {});
+        process.stderr.write(`${SERVER_NAME}: shared daemon unavailable (${error?.message ?? error}); falling back to in-process runtime\n`);
+        return await openInProcess();
+      }
+    };
+    const native = () => opened ??= openBackend().catch((error) => {
+      opened = undefined;
+      throw error;
+    });
     overrides.onInitialize = () => { native().catch(() => {}); };
     overrides.onToolsListed = notifyReady;
     // Team member sessions expose team_send/team_task_* instead of lead tools, so bypass the lead tool cache.
