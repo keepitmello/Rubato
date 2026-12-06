@@ -41,12 +41,26 @@ async function resolveLaunch(env) {
  * user-memory and project dreams read it themselves. A global file that cannot be read or parsed is
  * reported and falls back to DREAM_MODELS.
  */
+const FALLBACK_REASONING_LEVELS = Object.freeze(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+function fallbackDreamLadder(models) {
+  const rungs = [];
+  for (const entry of models) {
+    const { model, reasoning } = typeof entry === 'string' ? { model: entry, reasoning: undefined } : entry;
+    if (typeof model !== 'string' || !model.includes('/')) continue;
+    if (rungs.some((rung) => rung.model === model)) continue;
+    rungs.push(reasoning === undefined ? { model } : { model, thinking: reasoning });
+  }
+  return rungs;
+}
+
 export async function resolveModels(env, onError = () => {}) {
   try {
-    const [{ dreamLadder }, { REASONING_LEVELS }] = await Promise.all([
-      import(pathToFileURL(path.join(repoRoot, 'packages', 'rubato-runtime', 'src', 'dream', 'ladder.ts')).href),
-      import(pathToFileURL(path.join(repoRoot, 'packages', 'rubato-config-core', 'src', 'schema', 'reasoning-vocabulary.ts')).href),
+    const [ladderMod, vocabMod] = await Promise.all([
+      import(pathToFileURL(path.join(repoRoot, 'packages', 'rubato-runtime', 'src', 'dream', 'ladder.ts')).href).catch(() => null),
+      import(pathToFileURL(path.join(repoRoot, 'packages', 'rubato-config-core', 'src', 'schema', 'reasoning-vocabulary.ts')).href).catch(() => null),
     ]);
+    const dreamLadder = ladderMod?.dreamLadder ?? fallbackDreamLadder;
+    const REASONING_LEVELS = vocabMod?.REASONING_LEVELS ?? FALLBACK_REASONING_LEVELS;
     const own = readSettings(env).dream.models;
     if (own.length) {
       const rungs = companionDreamModels({ memory: { dream: { models: own } } }, dreamLadder, REASONING_LEVELS);
