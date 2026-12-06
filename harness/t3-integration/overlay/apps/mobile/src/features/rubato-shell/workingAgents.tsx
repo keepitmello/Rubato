@@ -32,6 +32,7 @@ import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
+import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -308,9 +309,45 @@ function AgentLines(props: { agents: readonly WorkingAgent[]; environmentId: str
   );
 }
 
+/** Who the agents are, in words, beside their logos ("Team imgbox · 2 agents"). */
+function AgentsSummary(props: {
+  environmentId: string;
+  threadId: string;
+  agents: readonly WorkingAgent[];
+  open: boolean;
+  onToggle: () => void;
+  slim?: boolean;
+}) {
+  const groups = workingAgentGroups(props.agents);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: props.open }}
+      accessibilityLabel={props.open ? l("에이전트 숨기기", "Hide agents") : l("에이전트 보기", "Show agents")}
+      onPress={props.onToggle}
+      hitSlop={6}
+      className={
+        props.slim
+          ? "flex-row items-center gap-1.5 rounded-[5px] bg-subtle px-1 py-0.5 active:opacity-60"
+          : "min-h-[28px] min-w-0 flex-shrink flex-row items-center gap-2 active:opacity-60"
+      }
+    >
+      {/* Unfolded, the lines below show the logos, and this names the first group they fall in. */}
+      {props.open && !props.slim ? null : <AgentMarks agents={props.agents} max={props.slim ? LEAD_MARKS_SHOWN : MARKS_SHOWN} size={14} />}
+      {props.slim ? null : (
+        <Text numberOfLines={1} className="min-w-0 flex-shrink text-sm text-foreground-muted">
+          {(props.open ? groups.slice(0, 1) : groups).map(groupLabel).join(" · ")}
+        </Text>
+      )}
+      <SymbolView name={props.open ? "chevron.up" : "chevron.down"} size={10} tintColorClassName="text-foreground-muted" />
+    </Pressable>
+  );
+}
+
 /**
- * A thread row with the agents it runs under it, folded to their logos. Rows without agents at
- * work render as they are; with them, the row's divider moves below the agents.
+ * A thread row with the agents it runs inside it: folded, one line under its title with their logos
+ * and who they are; unfolded, a line per agent by team. Rows without agents at work render as they
+ * are; with them, the row's divider moves below the agents.
  */
 export function ThreadRowWithAgents(props: {
   environmentId: string;
@@ -322,28 +359,21 @@ export function ThreadRowWithAgents(props: {
   const agents = useThreadAgents(props.environmentId, props.threadId);
   const [open, toggle] = usePhoneFold(`agents:${props.environmentId}:${props.threadId}`, false);
   if (agents.length === 0) return props.renderRow(props.showTrailingDivider);
-  const groups = workingAgentGroups(agents);
   return (
     <View className={props.pane === "sidebar" ? undefined : "bg-screen"}>
       {props.renderRow(false)}
-      <View className={`${inset(props.pane)} -mt-1 pb-1.5`}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: open }}
-          accessibilityLabel={open ? l("에이전트 숨기기", "Hide agents") : l("에이전트 보기", "Show agents")}
-          onPress={toggle}
-          className="min-h-[36px] flex-row items-center gap-2 active:opacity-60"
-        >
-          {/* Unfolded, the lines below show the logos, and this row names the first group they fall in. */}
-          {open ? null : <AgentMarks agents={agents} max={MARKS_SHOWN} />}
-          <Text numberOfLines={1} className="min-w-0 flex-shrink text-sm text-foreground-muted">
-            {(open ? groups.slice(0, 1) : groups).map(groupLabel).join(" · ")}
-          </Text>
-          <SymbolView name={open ? "chevron.up" : "chevron.down"} size={11} tintColorClassName="text-foreground-muted" />
-        </Pressable>
+      {/* Under the title, past the project's icon, as a line of the row. */}
+      <View className={props.pane === "sidebar" ? "-mt-2 pb-2 pl-9 pr-3" : "-mt-2.5 pb-2.5 pl-11 pr-5"}>
+        <AgentsSummary
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          agents={agents}
+          open={open}
+          onToggle={toggle}
+        />
         {open ? (
           <AgentGroups
-            groups={groups}
+            groups={workingAgentGroups(agents)}
             firstHeading={false}
             environmentId={props.environmentId}
             threadId={props.threadId}
@@ -396,11 +426,30 @@ function timeLabel(thread: EnvironmentThreadShell): string {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+export type PhoneLeadDensity = "card" | "mid" | "slim";
+
+/** How the companions' leads look (Settings > Threads > List display), a card by default. */
+export function usePhoneCompanionDensity(): PhoneLeadDensity {
+  const read = useAtomValue(mobilePreferencesAtom);
+  const kept = AsyncResult.isSuccess(read) ? read.value.rubatoCompanionDensity : undefined;
+  return kept === "mid" || kept === "slim" ? kept : "card";
+}
+
+type LeadProject = {
+  readonly environmentId: string;
+  readonly title: string;
+  readonly faviconPath?: string | null;
+  readonly projectIcon?: unknown;
+  readonly workspaceRoot?: string | null;
+};
+
 export function PhoneCompanionWork(props: {
   leads: PhoneCompanionLeads;
   pane: Pane;
+  projectFor: (thread: EnvironmentThreadShell) => LeadProject | null;
   onSelectThread: (thread: EnvironmentThreadShell) => void;
 }) {
+  const density = usePhoneCompanionDensity();
   return (
     <View accessibilityLabel={l("컴패니언 작업", "Companion work")} className={props.pane === "sidebar" ? "pb-1" : "bg-screen pb-1"}>
       {props.leads.groups.map((group) => (
@@ -408,7 +457,9 @@ export function PhoneCompanionWork(props: {
           key={`${group.companion.environmentId}:${group.companion.id}`}
           group={group}
           art={props.leads.art.get(`${group.companion.environmentId}:${group.companion.id}`) ?? null}
+          density={density}
           pane={props.pane}
+          projectFor={props.projectFor}
           onSelectThread={props.onSelectThread}
         />
       ))}
@@ -419,7 +470,9 @@ export function PhoneCompanionWork(props: {
 function CompanionGroup(props: {
   group: PhoneCompanionLeadGroup;
   art: string | null;
+  density: PhoneLeadDensity;
   pane: Pane;
+  projectFor: (thread: EnvironmentThreadShell) => LeadProject | null;
   onSelectThread: (thread: EnvironmentThreadShell) => void;
 }) {
   const { companion, leads } = props.group;
@@ -439,72 +492,161 @@ function CompanionGroup(props: {
         <Text className="text-sm tabular-nums text-foreground-muted">{leads.length}</Text>
         <SymbolView name={open ? "chevron.down" : "chevron.right"} size={11} tintColorClassName="text-foreground-muted" />
       </Pressable>
-      {open
-        ? leads.map((lead) => (
-            <LeadLine key={threadKey(lead.thread.environmentId, lead.thread.id)} lead={lead} pane={props.pane} onSelectThread={props.onSelectThread} />
-          ))
-        : null}
+      {open ? (
+        <View className={props.pane === "sidebar" ? "ml-[22px] mr-3" : "ml-[30px] mr-5"}>
+          <View className="border-l-[0.5px] border-border pl-3">
+            {leads.map((lead) => (
+              <LeadRow
+                key={threadKey(lead.thread.environmentId, lead.thread.id)}
+                lead={lead}
+                density={props.density}
+                pane={props.pane}
+                project={props.projectFor(lead.thread)}
+                onSelectThread={props.onSelectThread}
+              />
+            ))}
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
 
-function LeadLine(props: {
+/**
+ * A companion's lead as a card (its project and status, its title, its agents or what it last said
+ * with its model's logo in the corner), two lines, or one. A tap opens its conversation; its agents
+ * unfold inside it, what the lead last said first.
+ */
+function LeadRow(props: {
   lead: CompanionLead<EnvironmentThreadShell, WorkingAgent>;
+  density: PhoneLeadDensity;
   pane: Pane;
+  project: LeadProject | null;
   onSelectThread: (thread: EnvironmentThreadShell) => void;
 }) {
-  const { lead } = props;
+  const { lead, density, project } = props;
   const { thread } = lead;
-  const [open, toggle] = usePhoneFold(`lead:${thread.environmentId}:${thread.id}`, false);
+  const theme = useUniwindTheme();
+  const surface = useMarkSurface(props.pane);
+  const [open, toggle] = usePhoneFold(`agents:${thread.environmentId}:${thread.id}`, false);
+  const hasAgents = lead.agents.length > 0;
+  const leadLogo = (
+    <View style={{ opacity: 0.6 }}>
+      <ProviderIcon provider="rubato-pi" model={thread.modelSelection.model} size={14} />
+    </View>
+  );
+  const summary = hasAgents ? (
+    <AgentsSummary
+      environmentId={thread.environmentId}
+      threadId={thread.id}
+      agents={lead.agents}
+      open={open}
+      onToggle={toggle}
+      slim={density === "slim"}
+    />
+  ) : null;
+  const said = !hasAgents && lead.said ? (
+    <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-muted">
+      {lead.said}
+    </Text>
+  ) : null;
+  const projectIcon = project ? (
+    <ProjectFavicon
+      environmentId={project.environmentId as EnvironmentId}
+      faviconPath={project.faviconPath ?? null}
+      projectIcon={project.projectIcon as never}
+      size={14}
+      projectTitle={project.title}
+      workspaceRoot={project.workspaceRoot ?? ""}
+    />
+  ) : null;
+  const projectName = project ? (
+    <Text numberOfLines={1} className="min-w-0 flex-shrink text-xs text-foreground-muted">
+      {project.title}
+    </Text>
+  ) : null;
+  const status = (
+    <Text className="text-xs tabular-nums text-primary">
+      {l("작업 중", "Working")} {timeLabel(thread)}
+    </Text>
+  );
+  const title = (
+    <Text numberOfLines={1} className="min-w-0 flex-1 text-base text-foreground">
+      {thread.title}
+    </Text>
+  );
   return (
-    <View className={props.pane === "sidebar" ? "pl-[22px] pr-3" : "pl-[30px] pr-5"}>
-      <View className="border-l-[0.5px] border-border pl-3">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: open }}
-          accessibilityLabel={thread.title}
-          onPress={toggle}
-          className="min-h-[44px] flex-row items-center gap-2 active:opacity-60"
-        >
-          <ProviderIcon provider="rubato-pi" model={thread.modelSelection.model} size={16} />
-          <Text numberOfLines={1} className="min-w-0 flex-1 text-base text-foreground">
-            {thread.title}
-          </Text>
-          {!open && lead.agents.length > 0 ? (
-            // Boxed, so they read as the lead's team and not as the lead, whose logo leads the line.
-            <View className="rounded-[5px] bg-subtle px-1 py-0.5">
-              <AgentMarks agents={lead.agents} max={LEAD_MARKS_SHOWN} size={14} />
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={thread.title}
+        onPress={() => props.onSelectThread(thread)}
+        className={density === "slim" ? "min-h-[44px] justify-center active:opacity-60" : "gap-1 py-2 active:opacity-60"}
+      >
+        {density === "card" ? (
+          <>
+            <View className="flex-row items-center gap-1.5">
+              {projectIcon}
+              {projectName}
+              <View className="flex-1" />
+              {status}
             </View>
-          ) : null}
-          <Text className="text-sm tabular-nums text-foreground-tertiary">{timeLabel(thread)}</Text>
-        </Pressable>
-        {open ? (
-          <View className="pb-2 pl-6">
-            {lead.said ? (
-              <Text numberOfLines={2} className="pb-1 text-sm text-foreground-muted">
-                {lead.said}
-              </Text>
-            ) : null}
-            {lead.agents.length > 0 ? (
-              <AgentGroups
-                groups={workingAgentGroups(lead.agents)}
-                firstHeading
-                environmentId={thread.environmentId}
-                threadId={thread.id}
-                pane={props.pane}
-              />
-            ) : null}
+            <View className="flex-row items-center">{title}</View>
+            <View className="min-h-[22px] flex-row items-center gap-2">
+              {summary ?? said}
+              <View className="flex-1" />
+              {leadLogo}
+            </View>
+          </>
+        ) : density === "mid" ? (
+          <>
+            <View className="flex-row items-center gap-2">
+              {title}
+              {status}
+            </View>
+            <View className="min-h-[22px] flex-row items-center gap-1.5">
+              {projectIcon}
+              {projectName}
+              {summary ?? said}
+              <View className="flex-1" />
+              {leadLogo}
+            </View>
+          </>
+        ) : (
+          <View className="flex-row items-center gap-2">
+            {project ? <View style={{ opacity: 0.4 }}>{projectIcon}</View> : null}
+            {title}
+            {summary}
+            {leadLogo}
+            <Text className="text-sm tabular-nums text-foreground-tertiary">{timeLabel(thread)}</Text>
+          </View>
+        )}
+      </Pressable>
+      {open && hasAgents ? (
+        <View className="border-l-[0.5px] border-border pb-2 pl-3">
+          {lead.said ? (
             <Pressable
               accessibilityRole="button"
               onPress={() => props.onSelectThread(thread)}
-              className="min-h-[36px] flex-row items-center gap-1 active:opacity-60"
+              className="min-h-[36px] flex-row items-center gap-2 active:opacity-60"
             >
-              <Text className="text-sm text-foreground-muted">{l("대화 열기", "Open conversation")}</Text>
+              <AgentModelMark model={thread.modelSelection.model} dotColor={theme["--color-primary"]} surfaceColor={surface} size={16} />
+              <Text className="text-sm text-foreground">{l("리드", "Lead")}</Text>
+              <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-muted">
+                {lead.said}
+              </Text>
               <SymbolView name="chevron.right" size={10} tintColorClassName="text-foreground-muted" />
             </Pressable>
-          </View>
-        ) : null}
-      </View>
+          ) : null}
+          <AgentGroups
+            groups={workingAgentGroups(lead.agents)}
+            firstHeading={workingAgentGroups(lead.agents).length > 1}
+            environmentId={thread.environmentId}
+            threadId={thread.id}
+            pane={props.pane}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }

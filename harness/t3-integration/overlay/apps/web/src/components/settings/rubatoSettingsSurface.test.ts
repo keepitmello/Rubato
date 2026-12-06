@@ -67,7 +67,7 @@ describe("Rubato on T3's settings", () => {
     ]);
     expect(results.map((item) => item.to)).toEqual([
       "/settings/notifications",
-      "/settings/appearance",
+      "/settings/sidebar",
       "/settings/threads",
       "/settings/source-control",
       "/settings/connections",

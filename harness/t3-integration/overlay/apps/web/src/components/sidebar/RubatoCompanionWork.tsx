@@ -1,49 +1,61 @@
 // The companions' leads at work, at the end of the sidebar's Working section
-// (state/rubatoCompanionLeads.ts, status-board-edits.mjs). Three levels, each a step quieter:
+// (state/rubatoCompanionLeads.ts, status-board-edits.mjs), under their companion:
 //   a companion   its mark, its name and how many leads it runs; folds its leads away
-//   a lead        one line: its model's logo first, its title, its team's logos boxed apart from it,
-//                 when it last moved; a click unfolds what it last said, its agents by team and
-//                 "Open conversation"
-//   an agent      the same line as under a card of the person's own (RubatoThreadAgents.tsx)
-// Every lead line keeps one height until the person unfolds it, and the folds are kept
-// (rubatoSidebarFold.ts).
+//   a lead        as the person's own Working threads look (Settings > Sidebar, rubatoWorkingDensity.ts):
+//                 a card (its project and status, its title, then its agents or what it last said
+//                 and its model's logo in the corner), two lines, or one. A click opens its
+//                 conversation; its agents unfold inside it, a line for what the lead last said
+//                 first, then its agents by team.
+//   an agent      the same line as in a card of the person's own (RubatoThreadAgents.tsx)
+// The folds are kept (rubatoSidebarFold.ts).
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useRouter } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workingAgentGroups } from "@t3tools/shared/rubatoWorkingAgents";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
-import { useMemo } from "react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { ChevronDownIcon, ChevronRightIcon, LoaderCircleIcon } from "lucide-react";
+import { type KeyboardEvent, type MouseEvent, useMemo } from "react";
 
 import { cn } from "../../lib/utils";
 import { type CompanionLead, type CompanionLeadGroup, threadKeyOfLead } from "../../state/rubatoCompanionLeads";
 import { useCompanionIcon } from "../../state/rubatoCompanion";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { RubatoCompanionFace } from "../chat/RubatoCompanionFace";
+import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { AgentModelMark } from "../rubatoAgentModelMark";
-import { AgentGroups, AgentMarks, useOpenThreadAgent } from "./RubatoThreadAgents";
+import { RubatoThreadAgentLines, RubatoThreadAgentsSummary, useThreadAgentsOpen } from "./RubatoThreadAgents";
 import { companionSvgMarkup } from "./companionSvgIcon";
 import { RubatoSegnoIcon } from "./RubatoSegnoIcon";
 import { rubatoThreadTimeLabel } from "./RubatoThreadLine";
 import { useSidebarFold } from "./rubatoSidebarFold";
-
-/** Agent logos on a folded lead line; its unfolded lines name them all. */
-const LEAD_MARKS_SHOWN = 3;
+import { type WorkingDensity, useCompanionDensity } from "./rubatoWorkingDensity";
 
 /** One group per companion per Mac. */
 const groupKey = (group: CompanionLeadGroup) => `${group.companion.environmentId}:${group.companion.id}`;
 
+type ProjectFor = (thread: EnvironmentThreadShell) => ProjectFaviconProject | null;
+
 export function RubatoCompanionWork(props: {
   groups: readonly CompanionLeadGroup[];
   activeThreadKey: string | null;
+  projectFor: ProjectFor;
   onNavigate?: () => void;
 }) {
+  const density = useCompanionDensity();
   if (props.groups.length === 0) return null;
   return (
-    <section aria-label="Companion work" data-rubato-companion-work="" className="mx-0.5 mt-1 mb-1 flex flex-col gap-1">
+    <section
+      aria-label="Companion work"
+      data-rubato-companion-work=""
+      data-density={density}
+      className="mx-0.5 mt-1 mb-1 flex flex-col gap-1"
+    >
       {props.groups.map((group) => (
         <CompanionGroup
           key={groupKey(group)}
           group={group}
+          density={density}
           activeThreadKey={props.activeThreadKey}
+          projectFor={props.projectFor}
           {...(props.onNavigate ? { onNavigate: props.onNavigate } : {})}
         />
       ))}
@@ -73,7 +85,13 @@ function CompanionMark({ companion }: { companion: CompanionLeadGroup["companion
   return <RubatoCompanionFace companion={companion} className="size-[18px] text-[9px]" />;
 }
 
-function CompanionGroup(props: { group: CompanionLeadGroup; activeThreadKey: string | null; onNavigate?: () => void }) {
+function CompanionGroup(props: {
+  group: CompanionLeadGroup;
+  density: WorkingDensity;
+  activeThreadKey: string | null;
+  projectFor: ProjectFor;
+  onNavigate?: () => void;
+}) {
   const { companion, leads } = props.group;
   const [open, toggle] = useSidebarFold(`companion:${groupKey(props.group)}`, true);
   return (
@@ -98,10 +116,12 @@ function CompanionGroup(props: { group: CompanionLeadGroup; activeThreadKey: str
       {open ? (
         <div className="ml-4 flex flex-col gap-px border-l-[0.5px] border-[var(--rb-hairline-strong)] pl-1">
           {leads.map((lead) => (
-            <LeadLine
+            <LeadRow
               key={threadKeyOfLead(lead)}
               lead={lead}
+              density={props.density}
               active={props.activeThreadKey === threadKeyOfLead(lead)}
+              project={props.projectFor(lead.thread)}
               {...(props.onNavigate ? { onNavigate: props.onNavigate } : {})}
             />
           ))}
@@ -111,13 +131,21 @@ function CompanionGroup(props: { group: CompanionLeadGroup; activeThreadKey: str
   );
 }
 
-function LeadLine(props: { lead: CompanionLead; active: boolean; onNavigate?: () => void }) {
-  const { lead } = props;
+// A row acts on its own controls; the rest of it opens the lead's conversation.
+const keep = (event: MouseEvent | KeyboardEvent) => event.stopPropagation();
+
+function LeadRow(props: {
+  lead: CompanionLead;
+  density: WorkingDensity;
+  active: boolean;
+  project: ProjectFaviconProject | null;
+  onNavigate?: () => void;
+}) {
+  const { lead, density, project } = props;
   const { thread } = lead;
   const router = useRouter();
-  const key = threadKeyOfLead(lead);
-  const [open, toggle] = useSidebarFold(`lead:${key}`, false);
-  const openAgent = useOpenThreadAgent(thread.environmentId, thread.id);
+  const [open] = useThreadAgentsOpen(thread.environmentId, thread.id);
+  const hasAgents = lead.agents.length > 0;
   const openThread = () => {
     props.onNavigate?.();
     void router.navigate({
@@ -125,50 +153,137 @@ function LeadLine(props: { lead: CompanionLead; active: boolean; onNavigate?: ()
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
     });
   };
+  const leadLogo = (
+    <AgentModelMark model={thread.modelSelection.model} size="sm" className="opacity-60 [--rb-mark-surface:transparent]" />
+  );
+  const agents = hasAgents ? (
+    <RubatoThreadAgentsSummary
+      environmentId={thread.environmentId}
+      threadId={thread.id}
+      agents={lead.agents}
+      slim={density === "slim"}
+    />
+  ) : null;
+  // Without a team, the card's own line says what the lead last said.
+  const said = !hasAgents && lead.said ? (
+    <span className="min-w-0 truncate text-secondary-label" title={lead.said} translate="no">
+      {lead.said}
+    </span>
+  ) : null;
+  const projectIcon = project ? <ProjectFavicon project={project} className="size-4 shrink-0" /> : null;
+  const projectName = project ? (
+    <span className="min-w-0 shrink truncate text-xs text-secondary-label" translate="no">
+      {project.title}
+    </span>
+  ) : null;
+  const status = (
+    <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-info tabular-nums">
+      <LoaderCircleIcon aria-hidden className="size-3.5" />
+      <span>Working</span>
+      <span className="font-normal">{rubatoThreadTimeLabel(thread)}</span>
+    </span>
+  );
+  const time = <span className="shrink-0 text-xs tabular-nums text-secondary-label">{rubatoThreadTimeLabel(thread)}</span>;
+  const title = (
+    <span className="min-w-0 flex-1 truncate text-sm" title={thread.title}>
+      {thread.title}
+    </span>
+  );
   return (
-    <div data-rubato-companion-lead={key} data-open={open ? "" : undefined}>
-      <button
-        type="button"
-        data-rubato-companion-lead-toggle=""
-        aria-expanded={open}
-        aria-current={props.active ? "page" : undefined}
-        title={thread.title}
-        onClick={toggle}
-        className={cn(
-          "flex h-7 w-full min-w-0 items-center gap-2 rounded-[7px] px-2 text-left text-[13px] text-sidebar-foreground/85 outline-hidden",
-          "hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring",
-          props.active ? "bg-sidebar-row-active text-sidebar-foreground" : open && "bg-sidebar-row-hover text-sidebar-foreground",
-        )}
-      >
-        <AgentModelMark model={thread.modelSelection.model} size="sm" className="[--rb-mark-surface:transparent]" />
-        <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-        {!open && lead.agents.length > 0 ? (
-          // Boxed, so they read as the lead's team and not as the lead, whose logo leads the line.
-          <span data-rubato-lead-team="" className="flex shrink-0 items-center rounded-[5px] bg-muted/70 px-1 py-0.5">
-            <AgentMarks agents={lead.agents} max={LEAD_MARKS_SHOWN} />
+    <div
+      role="button"
+      tabIndex={0}
+      data-rubato-companion-lead={threadKeyOfLead(lead)}
+      data-open={open && hasAgents ? "" : undefined}
+      aria-current={props.active ? "page" : undefined}
+      onClick={openThread}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openThread();
+        }
+      }}
+      className={cn(
+        // Contained inline, so a long title or line truncates instead of widening the sidebar.
+        "group/lead relative w-full min-w-0 cursor-pointer rounded-md text-left text-sidebar-foreground outline-none select-none [contain:inline-size] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        props.active ? "bg-sidebar-row-active" : "hover:bg-sidebar-row-hover",
+        density === "slim" ? "px-2.5" : "px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+      )}
+    >
+      {density === "card" ? (
+        <>
+          <div className="flex h-5 min-w-0 items-center gap-1.5">
+            {projectIcon}
+            {projectName}
+            <span className="flex-1" />
+            {status}
+          </div>
+          <div className="mt-1 flex h-5 min-w-0 items-center">{title}</div>
+          <div className="mt-0.5 flex h-5 min-w-0 items-center gap-1.5 text-xs">
+            {agents ?? said}
+            <span className="flex-1" />
+            {leadLogo}
+          </div>
+        </>
+      ) : density === "mid" ? (
+        <>
+          <div className="flex h-5 min-w-0 items-center gap-1.5">
+            {title}
+            {status}
+          </div>
+          <div className="mt-0.5 flex h-5 min-w-0 items-center gap-1.5 text-xs">
+            {projectIcon}
+            {projectName}
+            {agents ?? said}
+            <span className="flex-1" />
+            {leadLogo}
+          </div>
+        </>
+      ) : (
+        <div className="flex h-9 min-w-0 items-center gap-2.5">
+          {project ? <span className="flex shrink-0 opacity-40 grayscale">{projectIcon}</span> : null}
+          {title}
+          <span className="ml-auto flex shrink-0 items-center gap-2">
+            {agents}
+            {leadLogo}
           </span>
-        ) : null}
-        <span className="shrink-0 text-xs tabular-nums text-muted-foreground/80">{rubatoThreadTimeLabel(thread)}</span>
-      </button>
-      {open ? (
-        <div className="mt-0.5 mb-1 ml-[1.625rem] flex min-w-0 flex-col gap-px">
-          {lead.said ? (
-            <p className="truncate text-xs leading-5 text-muted-foreground" title={lead.said} translate="no">
-              {lead.said}
-            </p>
-          ) : null}
-          {lead.agents.length > 0 ? (
-            <AgentGroups groups={workingAgentGroups(lead.agents)} onOpen={openAgent} firstHeading />
-          ) : null}
-          <button
-            type="button"
-            data-rubato-companion-lead-open=""
-            onClick={openThread}
-            className="flex h-5 w-fit items-center gap-0.5 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            Open conversation
-            <ChevronRightIcon aria-hidden className="size-3" />
-          </button>
+          {time}
+        </div>
+      )}
+      {open && hasAgents ? (
+        <div onClick={keep} onKeyDown={keep} onPointerDown={keep} className={density === "slim" ? "pb-1.5 pl-6.5" : undefined}>
+          <RubatoThreadAgentLines
+            environmentId={thread.environmentId}
+            threadId={thread.id}
+            agents={lead.agents}
+            firstHeading={workingAgentGroups(lead.agents).length > 1}
+            leading={
+              lead.said ? (
+                <button
+                  type="button"
+                  data-rubato-companion-lead-said=""
+                  onClick={(event) => {
+                    keep(event);
+                    openThread();
+                  }}
+                  className="flex h-5 w-full min-w-0 items-center gap-1.5 rounded-sm text-left text-xs hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <AgentModelMark
+                    model={thread.modelSelection.model}
+                    state="working"
+                    size="sm"
+                    className="[--rb-mark-surface:transparent]"
+                  />
+                  <span className="shrink-0 text-foreground/85">Lead</span>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground" translate="no">
+                    {lead.said}
+                  </span>
+                  <ChevronRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                </button>
+              ) : null
+            }
+          />
         </div>
       ) : null}
     </div>

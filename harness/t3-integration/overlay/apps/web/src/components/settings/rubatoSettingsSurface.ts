@@ -55,6 +55,21 @@ const NOTIFICATION_AND_CONFIRMATION_IDS: ReadonlySet<string> = new Set([
   "confirm-thread-archive",
 ]);
 
+/** Items the Sidebar tab shows (RubatoSidebarSettingsPage), whichever page T3 files them under. */
+const SIDEBAR_IDS: ReadonlySet<string> = new Set([
+  "project-grouping",
+  "working-shelf",
+  "rubato-working-agents",
+  "rubato-working-density",
+  "rubato-companion-density",
+  "rubato-show-companion-leads",
+  "rubato-recent-limit",
+  "rubato-sidebar-blocks",
+  "sidebar-row-layout",
+  "sidebar-material",
+  "section-sizes",
+]);
+
 /** Absorbed upstream page paths -> the composite tab where their sections live. */
 const RUBATO_PAGE_REDIRECTS: Readonly<Partial<Record<SettingsPath, SettingsPath>>> = {
   "/settings/diffs": "/settings/source-control",
@@ -71,6 +86,7 @@ const RUBATO_PAGE_REDIRECTS: Readonly<Partial<Record<SettingsPath, SettingsPath>
 function rubatoSearchItem<Item extends SettingsSearchItem>(item: Item): Item {
   const target = RUBATO_SEARCH_TARGETS[item.id];
   if (target) return { ...item, ...target };
+  if (SIDEBAR_IDS.has(item.id)) return { ...item, to: "/settings/sidebar" };
   if (item.to === "/settings/general") {
     const isNotificationOrConfirmation =
       NOTIFICATION_AND_CONFIRMATION_IDS.has(item.id) ||

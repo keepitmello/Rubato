@@ -1,8 +1,8 @@
 // What runs under the phone's thread list, as on the desktop's sidebar (status-board-edits.mjs):
-// a thread's agents at work folded to their logos under its row, and the leads companions started,
-// which the list leaves out, at the end of Working under their companion
-// (rubato-shell/workingAgents.tsx, workingAgentsModel.ts). The folds are kept in the phone's
-// preferences. The agents come from the Mac's /rubato/status-board and /rubato/board-threads.
+// a thread's agents at work folded to their logos inside its row, and the leads companions started,
+// which the list leaves out, at the end of Working under their companion as cards, two lines or one
+// (Settings > Threads > List display; rubato-shell/workingAgents.tsx, workingAgentsModel.ts). The
+// folds and that choice are kept in the phone's preferences. The agents come from the Mac's /rubato/status-board and /rubato/board-threads.
 export const mobileWorkingAgentsOverlays = [
   'apps/mobile/src/features/rubato-shell/workingAgents.tsx',
   'apps/mobile/src/features/rubato-shell/workingAgentsModel.ts',
@@ -12,11 +12,14 @@ export const mobileWorkingAgentsOverlays = [
 export const mobileWorkingAgentsEdits = {
   'apps/mobile/src/persistence/mobile-preferences.ts': [
     ['  readonly threadListWorkingShelfExpanded?: boolean;\n',
-      '  /** Rubato: what the person unfolded or folded in Working (rubato-shell/workingAgents.tsx). */\n  readonly rubatoSidebarFolds?: readonly string[];\n'],
+      '  /** Rubato: what the person unfolded or folded in Working (rubato-shell/workingAgents.tsx). */\n  readonly rubatoSidebarFolds?: readonly string[];\n'
+        + '  /** Rubato: how the companions\' leads look in Working: a card, two lines or one. */\n  readonly rubatoCompanionDensity?: "card" | "mid" | "slim";\n'],
     ['    threadListWorkingShelfExpanded?: boolean;\n',
-      '    rubatoSidebarFolds?: readonly string[];\n'],
+      '    rubatoSidebarFolds?: readonly string[];\n    rubatoCompanionDensity?: "card" | "mid" | "slim";\n'],
     ['  if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {\n',
-      '  if (Array.isArray(parsed.rubatoSidebarFolds)) {\n    preferences.rubatoSidebarFolds = parsed.rubatoSidebarFolds.filter((key): key is string => typeof key === "string");\n  }\n'],
+      '  if (Array.isArray(parsed.rubatoSidebarFolds)) {\n    preferences.rubatoSidebarFolds = parsed.rubatoSidebarFolds.filter((key): key is string => typeof key === "string");\n  }\n'
+        + '  if (parsed.rubatoCompanionDensity === "card" || parsed.rubatoCompanionDensity === "mid" || parsed.rubatoCompanionDensity === "slim") {\n'
+        + '    preferences.rubatoCompanionDensity = parsed.rubatoCompanionDensity;\n  }\n'],
   ],
   'apps/mobile/src/features/home/HomeRouteScreen.tsx': [
     ['          onSelectThread={handleSelectThread}\n',
@@ -49,6 +52,7 @@ export const mobileWorkingAgentsEdits = {
       '        <PhoneCompanionWork',
       '          leads={rubatoCompanionLeads}',
       '          pane={sidebarSurface ? "sidebar" : "screen"}',
+      '          projectFor={(thread) => projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}',
       '          onSelectThread={selectThread}',
       '        />',
       '      );',
