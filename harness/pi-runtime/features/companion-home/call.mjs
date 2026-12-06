@@ -9,21 +9,17 @@ import { companionHomeFor, landsInside, localDate, localTime, renewCapability, c
 import { buildEnvelope, SESSION_MESSAGE_TYPE } from "../session-link/message.mjs";
 
 export const CALL_SAY_TOOL = "call_say";
-export const CALL_WAIT_TOOL = "call_wait";
 export const CALL_PASS_TOOL = "call_pass";
-export const CALL_TOOLS = Object.freeze([CALL_SAY_TOOL, CALL_WAIT_TOOL, CALL_PASS_TOOL]);
+export const CALL_TOOLS = Object.freeze([CALL_SAY_TOOL, CALL_PASS_TOOL]);
 /** Rings the person; it is not a move inside a call turn, so it is not one of CALL_TOOLS. */
 export const CALL_USER_TOOL = "call_user";
 /** The call service (harness/companion/call-agent/control.mjs) that rings the person's devices. */
 const CALL_CONTROL = "http://127.0.0.1:18790";
 export const CALL_BODY_BYTES = 256 * 1024;
-/** The mark a cut-off call_say ends with in what the companion reads back, as a script marks it. */
-export const CUT_MARK = "—";
 /** Spoken characters per second when the call has no fully played reply to measure the voice by. */
 export const DEFAULT_SPOKEN_PER_SECOND = 6;
-/** How many cut-off call_say texts are kept; a dropped one reads in full again. */
-const CUTS_KEPT = 1000;
-export const CALL_WAIT_SECONDS = Object.freeze({ min: 5, max: 300 });
+/** How many reported cut-off call_say ids are remembered so the same cut is not noted twice. */
+const NOTED_CUTS_KEPT = 200;
 /**
  * The conversation's effort while a call is open, from `call.effort` in the companion's
  * settings.json. The same list and default as CALL_EFFORTS / DEFAULT_SETTINGS in
@@ -65,6 +61,14 @@ export function heardPrefix(value, seconds, perSecond) {
     if (++spoken > budget) return value.slice(0, boundary).replace(/(?:\s*\[[^\]]*\])+\s*$/u, "").trimEnd();
   }
   return null;
+}
+/** Short tail of a heard prefix so an append-only cut note locates the cut point without repeating a long reply. */
+export function cutAnchor(heard, maxChars = 48) {
+  const clean = String(heard ?? "").trim();
+  if (clean.length <= maxChars) return clean;
+  const tail = clean.slice(-maxChars);
+  const space = tail.search(/\s/u);
+  return `…${(space >= 0 && space < tail.length - 4 ? tail.slice(space + 1) : tail).trimStart()}`;
 }
 const sameWords = value => String(value).replace(/\s+/g, " ").trim();
 const optionalText = file => { try { return readFileSync(file, "utf8").trim(); } catch { return ""; } };
@@ -108,17 +112,21 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
   const timeoutMs = Math.max(1000, config.turnTimeoutMs ?? 180_000);
   let server, ctx, active, call, starting, closed = false, briefed = false, admission = Promise.resolve();
   let briefTransport = null;
+  let aborting = Promise.resolve();
+  let abortingGhost = false;
+  let pendingGhost = null;
+  let sawBeforeAgentStart = false;
+  let settleWaiters = [];
   const completed = new Map();
+  // Non-call tools currently executing; never abort a turn while real tool work is in flight.
+  const activeTools = new Set();
   // call_say written while no heard line holds the call: after the first words of an answer, while
   // the companion keeps working. Keyed by content index; each goes out on the open call's stream.
   const between = new Map();
   // The companion's recent call_say words that played, newest last, to find the one a cut stopped.
   const spoken = [];
-  // call_say ids cut off mid-way → the words heard. Every request reads them back that way, the same
-  // each time, so a cut changes the cached prompt once. On disk, so a restart reads them the same.
-  const cutsFile = path.join(stateDir, "cuts.json");
-  const cuts = new Map();
-  try { for (const [id, heard] of JSON.parse(readFileSync(cutsFile, "utf8"))) cuts.set(id, heard); } catch {}
+  // Cut-off call_say ids already reported via append-only system note, so a retried turn does not repeat it.
+  const notedCuts = new Set();
   const timers = new Set();
   const safe = file => {
     if (!landsInside(home, file)) throw new Error("Call state must stay inside its companion home");
@@ -187,15 +195,76 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     clearTimeout(turn.timer);
     const result = reason ? { t: "error", message: reason }
       : { t: "done", text: turn.said.trim(), source: turn.said.trim() ? CALL_SAY_TOOL
-        : turn.wait ? CALL_WAIT_TOOL : turn.passed ? CALL_PASS_TOOL : "none",
-        toolsBeforeSay: turn.toolsBeforeSay,
-        ...(turn.wait ? { waitMs: turn.wait.afterMs, waitReason: turn.wait.reason } : {}) };
+        : turn.passed ? CALL_PASS_TOOL : "none",
+        toolsBeforeSay: turn.toolsBeforeSay };
     event(turn, result);
     turn.closed = true;
     if (turn.said.trim() && turn.sayId) noteSpoken(turn.sayId, turn.said);
     if (turn.said.trim()) transcript(config.companionLabel || env.RUBATO_COMPANION_TITLE || "companion", turn.said.trim());
     try { writeJson(turn.file, { ...turn.receipt, status, result, endedAt: Date.now() }); } catch (error) { onError(error); }
     turn.response.end();
+  }
+  /**
+   * Only a pure, unspoken reply turn that started a fresh idle run (ownsRun) and has not finished
+   * its assistant message or started any non-call tool may be aborted when the call client cancels
+   * it (e.g. a late STT fragment superseded 250ms after commit). Steered turns inside ongoing work,
+   * active tools, already-spoken replies and post-message teardown are never aborted.
+   */
+  function canAbortGhost(turn) {
+    return Boolean(
+      turn && turn.kind === "reply" && turn.ownsRun && !turn.assistantDone && !turn.said.trim()
+      && turn.toolsBeforeSay.length === 0 && activeTools.size === 0
+      && typeof ctx?.abort === "function"
+      && (!turn.armed || ctx?.isIdle?.() === false)
+    );
+  }
+  function waitForAgentSettle(limitMs = timeoutMs) {
+    let releaseWait;
+    const settled = new Promise(resolve => { releaseWait = resolve; });
+    const finishWait = () => { clearTimeout(timer); releaseWait(); };
+    const timer = setTimeout(() => {
+      settleWaiters = settleWaiters.filter(fn => fn !== finishWait);
+      releaseWait();
+    }, limitMs);
+    timer.unref?.();
+    settleWaiters.push(finishWait);
+    return { settled, finishWait };
+  }
+  function triggerAbortNow(wait) {
+    return Promise.resolve().then(() => ctx.abort()).then(() => {
+      if (ctx?.isIdle?.() !== false) {
+        settleWaiters = settleWaiters.filter(fn => fn !== wait.finishWait);
+        wait.finishWait();
+        abortingGhost = false;
+      }
+      return wait.settled;
+    }).catch(onError);
+  }
+  function abortGhost(turn) {
+    if (!canAbortGhost(turn)) return false;
+    abortingGhost = true;
+    if (!turn.armed) {
+      // Cancelled while before_agent_start hooks are still running: hold the next turn until this
+      // prompt enters message_start (where it is aborted immediately) and the run settles.
+      let releaseOuter;
+      const outer = new Promise(resolve => { releaseOuter = resolve; });
+      const entryWaitMs = Math.min(timeoutMs, config.pendingGhostTimeoutMs ?? 5_000);
+      const finishEntry = () => { clearTimeout(entryTimer); releaseOuter(); };
+      const entryTimer = setTimeout(() => {
+        if (pendingGhost?.prompt !== turn.prompt) return;
+        pendingGhost = null;
+        abortingGhost = false;
+        releaseOuter();
+      }, entryWaitMs);
+      entryTimer.unref?.();
+      pendingGhost = { prompt: turn.prompt, entryTimer, releaseOuter, finishEntry };
+      aborting = aborting.then(() => outer);
+      return true;
+    }
+    const wait = waitForAgentSettle(timeoutMs);
+    const run = triggerAbortNow(wait);
+    aborting = aborting.then(() => run);
+    return true;
   }
   function endCall() {
     if (!call) return false;
@@ -240,39 +309,21 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     if (spoken.length > 20) spoken.shift();
   }
   /**
-   * The person cut in: what they heard of the companion's last words decides how that call_say reads
-   * from now on. `said` is the words the call client was playing, `heardSeconds` how long they played
-   * before the person was talking, `pace` replies that played in full, to measure the voice by.
+   * The person cut in: returns an append-only system note describing how far the companion's last
+   * call_say was heard, without mutating past messages (preserving the prompt cache).
    */
-  function noteCut(cut) {
+  function cutNoteFor(cut) {
     const said = sameWords(cut?.said ?? "");
-    if (!said || !(cut.heardSeconds >= 0)) return;
+    if (!said || !(cut.heardSeconds >= 0)) return null;
     const head = said.slice(0, 24);
     const words = [...spoken].reverse().find(item => sameWords(item.text).startsWith(head));
-    if (!words || cuts.has(words.id)) return;
+    if (!words || notedCuts.has(words.id)) return null;
     const heard = heardPrefix(words.text.trim(), cut.heardSeconds, spokenPerSecond(cut.pace));
-    if (heard === null) return;
-    cuts.set(words.id, heard);
-    while (cuts.size > CUTS_KEPT) cuts.delete(cuts.keys().next().value);
-    try { writeJson(cutsFile, [...cuts]); } catch (error) { onError(error); }
-  }
-  /** What the companion reads back of its own call_say: only the words heard, then the cut mark. */
-  function readBack(messages) {
-    if (!cuts.size) return messages;
-    let changed = false;
-    const next = messages.map(message => {
-      if (message?.role !== "assistant" || !Array.isArray(message.content)) return message;
-      let touched = false;
-      const content = message.content.map(block => {
-        if (block?.type !== "toolCall" || block.name !== CALL_SAY_TOOL || !cuts.has(block.id)) return block;
-        touched = true;
-        return { ...block, arguments: { ...block.arguments, text: `${cuts.get(block.id)}${CUT_MARK}` } };
-      });
-      if (!touched) return message;
-      changed = true;
-      return { ...message, content };
-    });
-    return changed ? next : messages;
+    if (heard === null) return null;
+    notedCuts.add(words.id);
+    while (notedCuts.size > NOTED_CUTS_KEPT) notedCuts.delete(notedCuts.values().next().value);
+    if (!heard) return "[voice] 직전 네 말은 거의 들리기 전에 사용자가 끼어들어 끊겼어.";
+    return `[voice] 직전 네 말은 "${cutAnchor(heard)}"까지 들린 시점에 사용자가 끼어들어 끊겼어.`;
   }
   function callEvent(value) {
     try { if (call && !call.response.destroyed) call.response.write(JSON.stringify(value) + "\n"); }
@@ -301,21 +352,15 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     const timer = setTimeout(() => { completed.delete(id); timers.delete(timer); }, 30_000);
     timer.unref?.(); timers.add(timer);
   }
-  function waitIntent(args) {
-    return Number.isInteger(args?.after_seconds) && args.after_seconds >= CALL_WAIT_SECONDS.min
-      && args.after_seconds <= CALL_WAIT_SECONDS.max && typeof args.reason === "string" && args.reason.trim()
-      ? { afterMs: args.after_seconds * 1000, reason: args.reason.trim() } : undefined;
-  }
   function completeTool(turn, name, args, id, index = 0) {
     if (name === CALL_SAY_TOOL) {
       if (typeof args?.text !== "string" || !args.text.trim()) return false;
       commit(turn, index, args.text, true);
       turn.sayId = id;
+    } else if (name === CALL_PASS_TOOL) {
+      turn.passed = true;
     } else {
-      if (turn.kind !== "opportunity") return false;
-      if (name === CALL_WAIT_TOOL) { turn.wait = waitIntent(args); if (!turn.wait) return false; }
-      else if (name === CALL_PASS_TOOL) turn.passed = true;
-      else return false;
+      return false;
     }
     authorize(id, name); finish(turn); return true;
   }
@@ -325,11 +370,10 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     return [own || [
       "[통화 시작] 사용자가 목소리로 이 대화에 말을 걸고 있어.",
       "`call_say`에 넣은 말만 통화로 나가. 평문은 혼잣말이고 앱·텔레그램 답장과 통화는 별개야.",
-      "통화가 열려 있는 동안 `call_say`는 언제든 나가. 말하고, 도구로 일하다가, 또 말해도 돼. 일하는 중에 들어온 사용자 말은 채팅처럼 하던 일 사이에 끼어 와.",
+      "통화가 열려 있는 동안 말하고, 도구로 일하다가, 또 말해도 돼. 일하는 중에 들어온 사용자 말은 채팅처럼 하던 일 사이에 끼어 와.",
       transport === "qwen" ? "음성 계층이 말차례와 끼어들기를 맡아. 네 말은 안전한 차례에 재생돼."
         : "완성한 문장부터 사용자의 스피커로 나가. 소리로 자연스럽게 들릴 문장으로 말해.",
-      "기억과 도구는 이 대화의 것을 그대로 써.",
-      `사용자가 네 말 중간에 끼어들면, 네 call_say는 들린 데까지만 남고 끝에 ${CUT_MARK}가 붙어.`,
+      "사용자가 네 말 중간에 끼어들면 다음 말 위에 어디까지 들렸는지 표시돼.",
       // How a companion keeps a call going and what it does with a quiet line is its own, in its
       // voice tone file (config.voiceToneFile) or its prompt; said here too, it pushed twice.
     ].join("\n"), tone].filter(Boolean).join("\n\n");
@@ -388,8 +432,11 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       if (url.pathname === "/call/cancel") {
         const turn = active;
         const cancelled = Boolean(turn && input.turnId && turn.clientId === input.turnId);
-        // The person's words stop; the companion's work goes on, as when they type over it in chat.
-        if (cancelled) finish(turn, "cancelled by call client", "interrupted");
+        if (cancelled) {
+          const shouldAbort = canAbortGhost(turn);
+          finish(turn, "cancelled by call client", "interrupted");
+          if (shouldAbort) abortGhost(turn);
+        }
         return json(response, 200, { ok: true, cancelled });
       }
       const opportunity = url.pathname === "/call/opportunity";
@@ -397,6 +444,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       const heard = typeof input.text === "string" ? input.text.trim() : "";
       const cut = !opportunity && input.cut && typeof input.cut === "object" ? input.cut : null;
       if (!opportunity && !heard) return json(response, 422, { error: "text is required" });
+      await aborting;
       if (opportunity && (!call || active || ctx?.isIdle?.() === false))
         return json(response, 409, { error: "no idle active call for an opportunity" });
       const clientId = typeof input.turnId === "string" && input.turnId.trim() ? input.turnId.trim() : randomUUID();
@@ -413,8 +461,13 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
           previousStatus: receipt.bootId === bootId ? receipt.status : "interrupted" }) + "\n");
         return;
       }
-      // A newer line steers into the work in progress, as a message does in chat; nothing is aborted.
-      if (active) finish(active, "superseded by a new call turn", "interrupted");
+      // Cancel the superseded turn; abort only if it is still a pure, unspoken ghost generation.
+      if (active) {
+        const previous = active;
+        const shouldAbort = canAbortGhost(previous);
+        finish(previous, "superseded by a new call turn", "interrupted");
+        if (shouldAbort) { abortGhost(previous); await aborting; }
+      }
       const transport = url.pathname === "/call/qwen-turn" ? "qwen" : "standard";
       const messageId = randomUUID();
       const prompt = opportunity ? [
@@ -422,19 +475,26 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
         typeof input.reason === "string" && input.reason.trim() ? `상황: ${input.reason.slice(0, 500)}` : "",
         "할 말이 있으면 call_say, 지금은 조용히 두는 게 맞으면 call_pass. 평문은 소리로 나가지 않아.",
       ].filter(Boolean).join("\n") : voice(heard);
-      if (cut) noteCut(cut);
+      const cutNote = cut ? cutNoteFor(cut) : null;
       receipt = { clientId, digest, bootId, status: "running", sessionId: ctx?.sessionManager?.getSessionId?.(), startedAt: Date.now() };
       writeJson(file, receipt, true);
       stream(response);
+      const ownsRun = !opportunity && ctx?.isIdle?.() !== false;
       const turn = { clientId, file, receipt, messageId, prompt, kind: opportunity ? "opportunity" : "reply",
-        response, closed: false, armed: false, said: "", seen: new Map(), toolsBeforeSay: [] };
+        ownsRun, startedOwnRun: false, assistantDone: false, response, closed: false, armed: false, said: "", seen: new Map(), toolsBeforeSay: [] };
       active = turn;
       turn.timer = setTimeout(() => { if (active === turn) finish(turn, "call turn timed out", "interrupted"); }, timeoutMs);
-      response.on("close", () => { if (active === turn) finish(turn, undefined, "interrupted"); });
+      response.on("close", () => {
+        if (active !== turn) return;
+        const shouldAbort = canAbortGhost(turn);
+        finish(turn, undefined, "interrupted");
+        if (shouldAbort) abortGhost(turn);
+      });
       if (!briefed) { system(brief(transport)); briefed = true; }
       briefTransport = transport;
       if (opportunity) system(prompt, { messageId, triggerTurn: true, deliverAs: "steer" });
       else {
+        if (cutNote) system(cutNote, ctx?.isIdle?.() === false ? { triggerTurn: true, deliverAs: "steer" } : {});
         noteCompanionActivity({ env });
         transcript(config.userLabel || "user", heard);
         pi.sendUserMessage(prompt, { deliverAs: "steer" });
@@ -447,36 +507,45 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     }
   }
   function register(name, properties, required, description) {
-    pi.registerTool({ name, label: name === CALL_SAY_TOOL ? "Speak on the call" : name === CALL_WAIT_TOOL ? "Wait on the call" : "Yield the call",
+    pi.registerTool({ name, label: name === CALL_SAY_TOOL ? "Speak on the call" : "Yield the call",
       exposure: "direct", description,
       parameters: { type: "object", additionalProperties: false, properties, required },
       async execute(id, args) {
-        if (completed.get(id) === name) { completed.delete(id); return { terminate: true, content: [text("Delivered on the call.")] }; }
+        if (completed.get(id) === name) {
+          completed.delete(id);
+          return { terminate: true, content: [text(name === CALL_PASS_TOOL ? "Passed silently on the call." : "Delivered on the call.")] };
+        }
         const turn = active;
         // The person spoke again while another step was running: their newer line is queued behind
         // this step and its turn listens once that line enters. Words written before it answer only
         // the older line, which the call client already cancelled, so they stay unspoken.
-        if (turn?.kind === "reply" && !turn.armed)
+        if (turn?.kind === "reply" && !turn.armed) {
+          if (name === CALL_PASS_TOOL)
+            return { content: [text("Passed silently; the person's newer line comes in right after this.")] };
           return { isError: true, content: [text("Not spoken: the person kept talking, and their newer line comes in right after this. Answer that line with call_say; it can carry what you meant to say here.")] };
+        }
         // Between heard lines a call_say goes straight out while the call is open. The stream
         // usually carried it already; this covers a model whose stream showed no tool call.
         if (!turn && name === CALL_SAY_TOOL) {
+          if (abortingGhost) return { isError: true, content: [text("Not spoken: this voice turn was cancelled.")] };
           if (typeof args?.text !== "string" || !args.text.trim()) return { isError: true, content: [text("Nothing to say.")] };
           if (!sayBetween(`run:${id}`, args.text, true, null)) return { isError: true, content: [text("No call is open, so nothing was spoken.")] };
           return { terminate: true, content: [text("Delivered on the call.")] };
         }
+        if (!turn && name === CALL_PASS_TOOL) {
+          if (!call) return { isError: true, content: [text("No call is open.")] };
+          return { terminate: true, content: [text("Passed silently on the call.")] };
+        }
         if (!turn || !turn.armed || !completeTool(turn, name, args, id))
           return { isError: true, content: [text("No matching call turn is listening for this action.")] };
         completed.delete(id);
-        return { terminate: true, content: [text("Delivered on the call.")] };
+        return { terminate: true, content: [text(name === CALL_PASS_TOOL ? "Passed silently on the call." : "Delivered on the call.")] };
       } });
   }
   register(CALL_SAY_TOOL, { text: { type: "string", minLength: 1 } }, ["text"],
-    "Speak on this conversation's live call. Only these explicit words reach the speaker; ordinary text stays private. Complete sentences stream as you write. No markdown or lists. Works whenever a call is open: speak, keep working with other tools, and speak again.");
-  register(CALL_WAIT_TOOL, { after_seconds: { type: "integer", minimum: CALL_WAIT_SECONDS.min, maximum: CALL_WAIT_SECONDS.max },
-    reason: { type: "string", minLength: 1 } }, ["after_seconds", "reason"],
-    "During a machine-opened call opportunity only, ask for another opportunity after 5–300 seconds for a concrete reason. It emits no speech.");
-  register(CALL_PASS_TOOL, {}, [], "During a machine-opened call opportunity only, yield silently. It emits no speech.");
+    "Speak on this conversation's live call. Only words passed here reach the speaker; plain text stays private. Complete sentences stream as you write—no markdown or lists. Ends the turn when called alone; pair with other tools to speak and keep working.");
+  register(CALL_PASS_TOOL, {}, [],
+    "Yield this call turn silently with no speech and end the turn.");
   const RING_RESULTS = {
     active: "They picked up. The call is open, and you get the first turn to speak in a moment.",
     declined: "They declined the call.",
@@ -504,6 +573,9 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     } });
   async function start(context) {
     ctx = context; briefed = false; briefTransport = null;
+    if (pendingGhost) { const ghost = pendingGhost; pendingGhost = null; ghost.finishEntry(); }
+    abortingGhost = false; sawBeforeAgentStart = false;
+    activeTools.clear();
     // A call that was open when the engine stopped left its lowered level behind.
     if (!call) restoreEffort();
     if (server?.listening || starting || closed) return starting;
@@ -522,28 +594,53 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     if (closed) return;
     closed = true;
     if (active) finish(active, "companion session is closing", "interrupted");
+    if (pendingGhost) { const ghost = pendingGhost; pendingGhost = null; ghost.finishEntry(); }
+    abortingGhost = false;
+    const waiters = settleWaiters; settleWaiters = [];
+    for (const resolve of waiters) resolve();
     endCall();
     for (const timer of timers) clearTimeout(timer);
     timers.clear(); completed.clear();
     if (server?.listening) await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
   }
   pi.on("session_start", (_event, context) => start(context));
-  pi.on("context", event => {
-    const messages = readBack(event.messages);
-    if (messages !== event.messages) return { messages };
-  });
   pi.on("session_shutdown", close);
   pi.on("session_compact", (_event, context) => { ctx = context; briefed = false; briefTransport = null; });
+  pi.on("before_agent_start", (event, context) => {
+    ctx = context;
+    sawBeforeAgentStart = true;
+    if (active?.kind === "reply" && typeof event?.prompt === "string" && event.prompt.trim() === active.prompt)
+      active.startedOwnRun = true;
+  });
   pi.on("message_start", (event, context) => {
     ctx = context;
     if (event.message?.role === "assistant") between.clear();
+    if (event.message?.role === "user" && pendingGhost) {
+      const ghost = pendingGhost;
+      pendingGhost = null;
+      clearTimeout(ghost.entryTimer);
+      if (messageText(event.message) === ghost.prompt) {
+        const wait = waitForAgentSettle(timeoutMs);
+        void triggerAbortNow(wait).finally(ghost.releaseOuter);
+        return;
+      }
+      abortingGhost = false;
+      ghost.finishEntry();
+    }
     const turn = active;
     if (!turn) return;
     if (event.message?.role === "user") {
-      if (turn.kind === "reply" && messageText(event.message) === turn.prompt) turn.armed = true;
+      if (turn.kind === "reply" && messageText(event.message) === turn.prompt) {
+        turn.armed = true;
+        if (sawBeforeAgentStart && !turn.startedOwnRun) turn.ownsRun = false;
+      }
       else if (turn.armed) finish(turn, "another user message owns the conversation", "interrupted");
     } else if (event.message?.customType === SESSION_MESSAGE_TYPE && turn.kind === "opportunity"
       && event.message.details?.messageId === turn.messageId) turn.armed = true;
+  });
+  pi.on("message_end", (event, context) => {
+    ctx = context;
+    if (active?.armed && event.message?.role === "assistant") active.assistantDone = true;
   });
   pi.on("message_update", (event, context) => {
     ctx = context;
@@ -552,6 +649,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     // No heard line holds the call: words go out between turns. A newer line that has not entered
     // yet holds it (turn not armed), and words written before it answer only the older line.
     if (!turn) {
+      if (abortingGhost) return;
       if (stream.type === "toolcall_delta") {
         const block = stream.partial?.content?.[stream.contentIndex];
         if (block?.name === CALL_SAY_TOOL && typeof block.arguments?.text === "string")
@@ -575,11 +673,20 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
   });
   function eventTiming(turn, kind, more = {}) { event(turn, { t: "timing", kind, at: Date.now(), ...more }); }
   for (const kind of ["tool_execution_start", "tool_execution_end"]) pi.on(kind, event => {
+    if (!CALL_TOOLS.includes(event.toolName)) {
+      if (kind === "tool_execution_start") activeTools.add(event.toolCallId);
+      else activeTools.delete(event.toolCallId);
+    }
     if (!active?.armed || CALL_TOOLS.includes(event.toolName)) return;
     if (kind === "tool_execution_start") active.toolsBeforeSay.push(event.toolName);
     eventTiming(active, kind, { toolName: event.toolName, toolCallId: event.toolCallId, ...(event.isError ? { isError: true } : {}) });
   });
   pi.on("agent_settled", () => {
+    activeTools.clear();
+    abortingGhost = false;
+    if (pendingGhost) { const ghost = pendingGhost; pendingGhost = null; ghost.finishEntry(); }
+    const waiters = settleWaiters; settleWaiters = [];
+    for (const resolve of waiters) resolve();
     const turn = active;
     if (!turn?.armed) return;
     for (const [index, held] of turn.seen) commit(turn, index, held.latest, true);

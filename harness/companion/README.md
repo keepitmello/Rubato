@@ -203,9 +203,9 @@ client owns capture, STT, synthesis and playback, using the retained protocol:
 | `POST /call/end` | End the matching `callId`, or current call when omitted |
 
 Only explicit `call_say` text leaves as streamed `delta` speech, followed by `done`.
-Ordinary assistant text is private monologue, never a speech fallback. During a
-machine-opened opportunity, `call_wait` asks for a concrete later opportunity and
-`call_pass` yields silently. Heard words enter the same native conversation as voice
+Ordinary assistant text is private monologue, never a speech fallback. During either
+a live voice turn or a machine-opened opportunity, `call_pass` yields silently with no
+speech. Heard words enter the same native conversation as voice
 user messages; opportunities and call lifecycle lines are system-only context.
 
 Clients must keep `turnId` stable across retries. Durable receipts prevent repeated

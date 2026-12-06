@@ -113,7 +113,7 @@ class CompanionVoice extends voice.Agent {
       onFirst: () => { timing.firstSentenceAt ??= Date.now(); },
       onSentence: text => void this.report('said', text),
       onEnd: value => { timing.endedAt = Date.now(); timing.result = value.t === 'done' ? value.source : value.message; },
-      onCancel: () => { timing.cancelled = true; controller.abort(); } });
+      onCancel: () => { timing.cancelled = true; controller.abort(); void this.bridge.cancel(turnId); } });
     return stream;
   }
 
@@ -199,9 +199,10 @@ export default defineAgent({
       tts: engine.tts,
       turnHandling: {
         turnDetection: turnDetector,
-        // The transcript lands about half a second after speech stops; ending a turn sooner commits
-        // it without the last sentence.
-        endpointing: { mode: 'dynamic', minDelay: 800, maxDelay: 3000 },
+        // OpenAI realtime gpt-live-transcribe commits via plugin VAD (~550ms) + RTT (~500ms), so
+        // finals land ~1.05s after speech stops. Keep minDelay above that to avoid 250ms ghost splits,
+        // and cap maxDelay so low-confidence pauses do not stall for 3s.
+        endpointing: { mode: 'dynamic', minDelay: 1100, maxDelay: 1900 },
         interruption: { mode: 'vad', resumeFalseInterruption: true, falseInterruptionTimeout: 1000 },
         // A speculative turn would reach the companion's real conversation. Turns go out only once.
         preemptiveGeneration: { enabled: false },
