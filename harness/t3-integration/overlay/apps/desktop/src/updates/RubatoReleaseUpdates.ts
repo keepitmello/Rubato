@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off -- Electron packaged-release updater & restart bridge.
 import { execFile } from "node:child_process";
 import type * as Electron from "electron";
+import { autoUpdater } from "electron-updater";
 import { canRestartNow, stopBundledEngine } from "../rubato/RubatoEngineLifecycle.ts";
 import { watchRemoteRestart } from "./RubatoRemoteRestart.ts";
 
@@ -22,6 +23,10 @@ export interface RubatoReleaseLifecycleHooks {
   canRestartNow?: () => boolean | Promise<boolean> | { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>;
   stopBundledEngine?: (options: { drain: boolean }) => Promise<unknown> | unknown;
   terminateDetachedWorkers?: () => Promise<unknown> | unknown;
+  /** Whether electron-updater holds a downloaded release. */
+  updateDownloaded?: () => boolean;
+  /** Quits into the downloaded release and reopens it. */
+  installDownloadedUpdate?: () => void;
 }
 
 export interface RubatoReleasePrepareResult {
@@ -45,6 +50,8 @@ const DEFAULT_BLOCKED_REASON =
 let engineDrainedForUpdate = false;
 const hookedEventSources = new WeakSet<object>();
 let releaseIpcRegistered = false;
+// Set by electron-updater's update-downloaded, including a download cached by an earlier run.
+let updateDownloaded = false;
 
 export function isPackagedRubatoBuild(app?: Pick<Electron.App, "isPackaged">): boolean {
   return Boolean(app?.isPackaged);
@@ -219,7 +226,9 @@ export function registerBeforeQuitForUpdateHook(
 
 /**
  * Clean app + bundled engine restart for Settings > About 'Restart' in packaged mode.
- * Zero local rebuild checks: drains the bundled engine, then calls app.relaunch() + app.quit().
+ * Zero local rebuild checks: drains the bundled engine, then installs a downloaded release and
+ * reopens into it, or else calls app.relaunch() + app.quit(). Relaunching while install-on-quit
+ * runs would race the Windows installer against the old app.
  */
 export async function restartPackagedRubatoApp(
   app: Pick<Electron.App, "isPackaged" | "relaunch" | "quit">,
@@ -234,6 +243,15 @@ export async function restartPackagedRubatoApp(
   }
   const stop = hooks?.stopBundledEngine ?? stopBundledEngine;
   await stop({ drain: true });
+  if ((hooks?.updateDownloaded ?? (() => updateDownloaded))()) {
+    const terminateWorkers = hooks?.terminateDetachedWorkers ?? terminateDetachedBundleWorkers;
+    await Promise.resolve(terminateWorkers()).catch((error) => {
+      console.warn("RubatoReleaseUpdates: failed to terminate detached bundle workers:", error);
+    });
+    engineDrainedForUpdate = true;
+    (hooks?.installDownloadedUpdate ?? (() => autoUpdater.quitAndInstall(true, true)))();
+    return { accepted: true };
+  }
   app.relaunch();
   app.quit();
   return { accepted: true };
@@ -253,6 +271,7 @@ export function attachRubatoReleaseIpc(
   if (electron.app.isPackaged && typeof (electron.app as unknown as Partial<RubatoUpdateEventSource>).on === "function") {
     registerBeforeQuitForUpdateHook(electron.app as unknown as RubatoUpdateEventSource, hooks);
   }
+  if (electron.app.isPackaged) autoUpdater.on("update-downloaded", () => { updateDownloaded = true; });
 
   electron.ipcMain.handle(RUBATO_RELEASE_INFO_CHANNEL, (): RubatoReleaseInfo => ({
     isPackaged: Boolean(electron.app.isPackaged),
@@ -273,4 +292,5 @@ export function attachRubatoReleaseIpc(
 export function resetRubatoReleaseUpdateStateForTests(): void {
   engineDrainedForUpdate = false;
   releaseIpcRegistered = false;
+  updateDownloaded = false;
 }
