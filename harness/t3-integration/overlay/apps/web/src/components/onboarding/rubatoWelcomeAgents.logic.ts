@@ -4,6 +4,9 @@ import type { ProviderStatus } from "../../state/rubatoAuth";
 
 export type RubatoAgentRowState = "ready" | "checking" | "signIn" | "off" | "absent";
 
+/** The three every first run shows; other providers join them once they have a sign-in. */
+export const PRIMARY_AGENT_IDS = ["anthropic", "openai-codex", "antigravity-acp"] as const;
+
 /** A `rubato auth` provider's row: signed in and on, switched off, or needing a sign-in. */
 export function rubatoAgentState(provider: ProviderStatus | null, loading: boolean): RubatoAgentRowState {
   if (!provider) return loading ? "checking" : "absent";
@@ -18,4 +21,16 @@ export function rubatoAgyRowState(accounts: ReadonlyArray<Pick<AgyAccount, "stat
   if (accounts.some((account) => account.state === "checking")) return "checking";
   if (accounts.length === 0) return "absent";
   return accounts.every((account) => account.state === "off") ? "off" : "signIn";
+}
+
+/**
+ * Splits the providers into the list and "More providers": the three primary ones and any other
+ * with a sign-in (even one switched off) stay in the list; the rest wait under the disclosure.
+ */
+export function splitWelcomeAgents<A extends { readonly id: string; readonly state: RubatoAgentRowState }>(
+  agents: ReadonlyArray<A>,
+): { readonly shown: ReadonlyArray<A>; readonly more: ReadonlyArray<A> } {
+  const primary = new Set<string>(PRIMARY_AGENT_IDS);
+  const shown = agents.filter((agent) => primary.has(agent.id) || agent.state !== "absent");
+  return { shown, more: agents.filter((agent) => !shown.includes(agent)) };
 }

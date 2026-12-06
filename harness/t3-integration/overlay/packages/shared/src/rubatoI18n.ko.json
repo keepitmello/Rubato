@@ -5262,7 +5262,8 @@
     "To use another account, pick a [sub] model or pin an account before starting a new session. Each session keeps its first account.": "다른 계정을 쓰려면 [sub] 모델을 고르거나 계정을 고정한 뒤 새 세션을 시작하세요. 세션은 다시 연결하거나 한도에 닿아도 처음 계정을 그대로 써요.",
     "Sign in under it to connect a Google account in your browser.": "아래에서 로그인해 브라우저로 Google 계정을 연결하세요.",
     "Turn on": "켜기",
-    "Set up": "설정하기"
+    "Set up": "설정하기",
+    "More providers": "프로바이더 더 보기"
   },
   "templates": [
     [
