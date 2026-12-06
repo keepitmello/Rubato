@@ -28,6 +28,6 @@ export function fakeD1() {
       catch (error) { db.exec('ROLLBACK'); throw error; }
     },
     /** Every row of every table, for checking what the relay keeps. */
-    dump: () => Object.fromEntries(['devices', 'grants', 'provider_tokens'].map(table => [table, db.prepare(`SELECT * FROM ${table}`).all()])),
+    dump: () => Object.fromEntries(['devices', 'grants', 'provider_tokens', 'reports'].map(table => [table, db.prepare(`SELECT * FROM ${table}`).all()])),
   };
 }
