@@ -160,7 +160,7 @@ const TYPE_LABEL: Record<string, string> = {
   "setup-token": "Setup token",
 };
 
-const METHOD_LABEL: Record<LoginMethod, string> = {
+export const METHOD_LABEL: Record<LoginMethod, string> = {
   oauth: "Sign in with browser",
   api_key: "Add API key",
   "setup-token": "Paste setup-token",
@@ -1066,7 +1066,7 @@ function AccountRow({
 }
 
 /** A running sign-in, as one row inside the provider's card right under "Add account". */
-function LoginFlow({
+export function LoginFlow({
   environmentId,
   job,
   onJob,
