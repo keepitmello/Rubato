@@ -537,3 +537,43 @@ test("todo tool persists senpi.todo-state and restores exact phase state after s
   assert.match(textOf(view), /Verify runtime \[in_progress\]/);
   assert.equal(manager.getBranch().length, entriesBeforeView, "view is read-only and appends no state entry");
 });
+
+test("a restart does not attach a folder's AGENTS.md or a dynamic rule again while its text is still in this window", async () => {
+  const { createInstructionExtension } = await import("./instructions.mjs");
+  const project = createInstructionProject("restart-dedupe");
+  let branch = [];
+  const handlers = () => {
+    const found = {};
+    createInstructionExtension({ settingsManager: {}, env: { HOME: project.cwd } })({
+      on: (name, handler) => { found[name] = handler; }, registerFlag() {}, registerCommand() {}, getFlag: () => undefined,
+    });
+    return found;
+  };
+  const ctx = { cwd: project.cwd, sessionManager: { getSessionId: () => "s", getBranch: () => branch } };
+  const read = (id) => ({ toolCallId: id, toolName: "read", input: { path: project.target }, content: [{ type: "text", text: "export const value = 1;" }] });
+  const recordRead = async (live, id) => {
+    const result = await live.tool_result(read(id), ctx);
+    branch.push({ type: "message", message: { role: "toolResult", toolCallId: id, toolName: "read", isError: false, content: result?.content ?? read(id).content } });
+    return textOf({ content: result?.content ?? [] });
+  };
+
+  const first = await recordRead(handlers(), "r1");
+  assert.match(first, /NESTED_AGENT_ONLY/);
+  assert.match(first, /DYNAMIC_RULE_ONLY/);
+
+  const restarted = handlers();
+  restarted.session_start({}, ctx);
+  assert.equal(await restarted.tool_result(read("r2"), ctx), undefined, "already in this window: nothing attached again");
+
+  writeFileSync(join(project.cwd, "packages/app/AGENTS.md"), "NESTED_AGENT_EDITED\n");
+  const edited = handlers();
+  edited.session_start({}, ctx);
+  const again = textOf({ content: (await edited.tool_result(read("r3"), ctx))?.content ?? [] });
+  assert.match(again, /NESTED_AGENT_EDITED/, "an edited AGENTS.md is attached again");
+  assert.doesNotMatch(again, /DYNAMIC_RULE_ONLY/, "the unchanged rule is not");
+
+  branch = [...branch, { type: "compaction", id: "cut" }];
+  const compacted = handlers();
+  compacted.session_start({}, ctx);
+  assert.match(textOf({ content: (await compacted.tool_result(read("r4"), ctx))?.content ?? [] }), /DYNAMIC_RULE_ONLY/, "after a compaction the text is gone, so it is attached again");
+});

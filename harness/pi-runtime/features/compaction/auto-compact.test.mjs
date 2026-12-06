@@ -198,3 +198,62 @@ test("attachAutoCompact runs wrap-up nudge at threshold then compacts after wrap
   assert.equal(sent.length, 1);
   assert.equal(compacted.length, 1);
 });
+
+test("a restart between the wrap-up nudge and its compaction compacts on the wrap-up, without a second nudge", async () => {
+  const entries = [
+    { type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } },
+    { type: "message", message: { role: "user", content: "hello" } },
+  ];
+  const sent = [];
+  const compacted = [];
+  const ctx = {
+    model: { contextWindow: 1_000_000 },
+    sessionManager: { getBranch: () => entries },
+    getContextUsage: () => ({ tokens: 760_000, contextWindow: 1_000_000 }),
+    compact: (opts) => { compacted.push(opts); entries.push({ type: "compaction", id: "c1" }); opts.onComplete?.(); },
+  };
+  const attach = () => {
+    const handlers = new Map();
+    attachAutoCompact({
+      on: (name, fn) => handlers.set(name, fn), rpc: { handle() {} },
+      appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }),
+      sendMessage: (msg) => { sent.push(msg); entries.push({ type: "custom_message", ...msg }); },
+    }, { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) } });
+    return handlers;
+  };
+  const before = attach();
+  before.get("session_start")({}, ctx);
+  await before.get("agent_settled")({}, ctx);
+  assert.equal(sent.length, 1, "the threshold sent the wrap-up nudge");
+  before.get("session_shutdown")();
+
+  const after = attach();
+  after.get("session_start")({}, ctx);
+  entries.push({ type: "message", message: { role: "assistant", content: "Wrap-up." } });
+  await after.get("agent_settled")({}, ctx);
+  assert.equal(sent.length, 1, "no second nudge");
+  assert.equal(compacted.length, 1);
+  assert.match(compacted[0].customInstructions, /Preserve the wrap-up summary/);
+});
+
+test("an idle session that restarts with a warm, large cache gets its pre-expiry timer back", () => {
+  const now = Date.now();
+  const entries = [
+    { type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } },
+    { type: "message", timestamp: new Date(now - 60_000).toISOString(), message: { role: "user", timestamp: now - 60_000, content: "hi" } },
+    { type: "message", timestamp: new Date(now - 50_000).toISOString(), message: { role: "assistant", timestamp: now - 50_000,
+      usage: { input: 10, cacheRead: 300_000, cacheWrite: 0, output: 10 }, content: [] } },
+  ];
+  const handlers = new Map();
+  const rpc = new Map();
+  attachAutoCompact({ on: (name, fn) => handlers.set(name, fn), rpc: { handle: (name, fn) => rpc.set(name, fn) }, sendMessage() {} },
+    { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) }, now: () => now });
+  handlers.get("session_start")({}, {
+    model: { provider: "anthropic", api: "anthropic-messages", id: "claude-opus-5-5", contextWindow: 1_000_000 },
+    sessionManager: { getBranch: () => entries },
+    getContextUsage: () => ({ tokens: 300_020, contextWindow: 1_000_000 }),
+  });
+  const { scheduledAt } = rpc.get("rubato.auto-compact.get")();
+  assert.ok(scheduledAt > now, `scheduled: ${scheduledAt}`);
+  handlers.get("session_shutdown")();
+});

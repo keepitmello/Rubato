@@ -9,6 +9,7 @@ if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !==
 
 // Use node:http with timeout: 0 instead of fetch (undici's 300s headersTimeout would abort
 // long-running tools or open user-input/approval dialogs).
+const inFlight = new Set();
 function postJson(body) {
   return new Promise((resolve, reject) => {
     const req = http.request(url, {
@@ -26,12 +27,22 @@ function postJson(body) {
       res.on('error', reject);
     });
     req.on('error', reject);
+    inFlight.add(req);
+    req.on('close', () => inFlight.delete(req));
     req.end(body);
   });
 }
 
+// AGY closing stdin means it is gone and no answer can reach it: drop the requests still waiting
+// (the engine sees them close) so this process ends with AGY instead of with its slowest tool.
+let closed = false;
 const lines = createInterface({ input: process.stdin });
+lines.once('close', () => {
+  closed = true;
+  for (const req of inFlight) req.destroy();
+});
 for await (const line of lines) {
+  if (closed) break;
   let id;
   try {
     id = JSON.parse(line)?.id;
@@ -40,7 +51,7 @@ for await (const line of lines) {
     if (response.status < 200 || response.status >= 300) throw new Error('Rubato session MCP is unavailable');
     process.stdout.write(`${JSON.stringify(JSON.parse(response.body))}\n`);
   } catch {
-    if (id !== undefined) process.stdout.write(`${JSON.stringify({
+    if (id !== undefined && !closed) process.stdout.write(`${JSON.stringify({
       jsonrpc: '2.0', id, error: { code: -32000, message: 'Rubato session MCP is unavailable' },
     })}\n`);
   }

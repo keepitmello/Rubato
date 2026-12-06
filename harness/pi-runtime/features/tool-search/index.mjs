@@ -21,7 +21,9 @@ export function createToolSearchExtension(service = new ToolSearchService()) {
           .map((tool) => tool.name),
       );
       pi.setActiveTools(pi.getActiveTools().filter((name) => !searchable.has(name)));
-      service.beginSession(ctx.sessionManager.getEntries());
+      // The live branch only: a tool activated on a branch the user rewound away from stays off.
+      const manager = ctx.sessionManager;
+      service.beginSession(manager.getBranch?.() ?? manager.getEntries());
     });
     pi.on("context", (event) => service.maybeRehydrateFromHistory(event.messages));
   };
