@@ -62,3 +62,25 @@ test('opening the folder creates it first', async (t) => {
 test('openFolderInOs exports a cross-platform helper', () => {
   assert.equal(typeof openFolderInOs, 'function');
 });
+
+test('user-authored agy agents (such as Helena) are discovered with stripped frontmatter while internal rubato-* files are excluded', async (t) => {
+  const where = await places(t);
+  const agyAgentsDir = path.join(where.root, '.gemini', 'config', 'agents');
+  await mkdir(agyAgentsDir, { recursive: true });
+  await writeFile(path.join(agyAgentsDir, 'helena.md'), '---\nname: 헬레나\ndescription: test\n---\n\n안녕, 나는 헬레나야.\n');
+  await writeFile(path.join(agyAgentsDir, 'rubato-lead.md'), '---\nname: rubato-lead\n---\ninternal lead');
+  await writeFile(path.join(agyAgentsDir, 'rubato-teammate.md'), 'internal teammate');
+  await writeFile(path.join(agyAgentsDir, 'rubato-agent.md'), 'internal agent');
+  await writeFile(path.join(agyAgentsDir, 'rubato-companion-deadbeef.md'), 'internal companion');
+  await writeFile(path.join(agyAgentsDir, 'rubato-prompt-deadbeef.md'), 'internal prompt');
+
+  const extendedPlaces = { ...where, agyAgentsDir };
+  const listed = await listSessionPrompts(extendedPlaces);
+  assert.deepEqual(listed.map((entry) => [entry.label, path.basename(entry.source)]), [
+    ['헬레나', 'helena.md'],
+  ]);
+  const resolved = await resolveSessionPrompt({ id: listed[0].id }, extendedPlaces);
+  assert.equal(resolved.label, '헬레나');
+  assert.equal(resolved.text.trim(), '안녕, 나는 헬레나야.');
+  assert.doesNotMatch(resolved.text, /^---/);
+});

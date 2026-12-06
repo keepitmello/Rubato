@@ -733,12 +733,21 @@ export async function switchCompanionModelWithPrompt(
 }
 
 const AGY_EFFORT_SUFFIX = /^(gemini-.+)-(low|medium|high|xhigh|max)$/;
+const UNIFIED_AGY_EFFORT_SUFFIX = /^(agy\/(?:[^/]+\/)?gemini-.+)-(low|medium|high|xhigh|max)$/;
 
 /** Converts a persisted `{ instanceId, model }` companion selection into a T3 composer ModelSelection. */
 export function companionModelSelectionForUi(
   raw: CompanionModelSelection | null | undefined,
 ): ModelSelection | null {
   if (!raw?.instanceId || !raw?.model) return null;
+  const unifiedMatch = UNIFIED_AGY_EFFORT_SUFFIX.exec(raw.model);
+  if (unifiedMatch) {
+    return {
+      instanceId: raw.instanceId as ProviderInstanceId,
+      model: unifiedMatch[1]!,
+      options: [{ id: "reasoningEffort", value: unifiedMatch[2]! }],
+    };
+  }
   const effortMatch = AGY_EFFORT_SUFFIX.exec(raw.model);
   if (effortMatch) {
     return {

@@ -7,6 +7,12 @@ export type ProductCatalogItem = {
   readonly id: string
   readonly model?: { readonly name?: string }
   readonly name?: string
+  readonly agyAccount?: {
+    readonly instanceId?: string
+    readonly alias?: string
+    readonly label?: string | null
+    readonly primary?: boolean
+  }
 }
 
 export const PRODUCT_PROVIDER_ORDER: readonly string[] = catalog.PRODUCT_PROVIDER_ORDER
