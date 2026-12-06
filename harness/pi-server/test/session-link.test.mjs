@@ -532,7 +532,8 @@ test('one conversation receives at most the inbound count and characters per min
   const env = await setup(t, { now: () => clock });
   const [a, b, c] = [await env.make('A'), await env.make('B'), await env.make('C')];
   const target = await env.make('Target');
-  const full = LIMITS.textChars;
+  // One short of the limit, so the per-minute characters never divide evenly and leave room for a last message.
+  const full = LIMITS.textChars - 1;
   const whole = Math.floor(LIMITS.inboundCharsPerMinute / full);
   for (let i = 0; i < whole; i++) await env.api.send({ from: a.id, to: target.id, text: `${i}`.padEnd(full, '.') });
   const rest = LIMITS.inboundCharsPerMinute - whole * full;

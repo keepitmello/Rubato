@@ -14,7 +14,7 @@ import { scheduledAgy } from './scheduled-agy.mjs';
 import { readSessionMetadata } from './session-metadata.mjs';
 import { AWAITED_WAKES_REQUEST, GOAL_PENDING_REQUEST, GOAL_RESUME_REQUEST, GOAL_START_REQUEST, PENDING_WORK_REQUEST, UI_METHODS } from './contracts.mjs';
 import { sideChatEntries } from '../../pi-runtime/features/session-link/side-chat.mjs';
-import { LEAD_ACK, WAKES } from '../../pi-runtime/features/session-link/message.mjs';
+import { LEAD_ACK, TEXT_CHARS, WAKES } from '../../pi-runtime/features/session-link/message.mjs';
 import { EFFORT_LEVELS } from '../../pi-runtime/features/session-link/tools.mjs';
 import { findRewindTarget } from '../../pi-runtime/features/conversation-rewind/rewind.mjs';
 import { cacheSnapshot } from '../../pi-runtime/features/statusline/statusline.mjs';
@@ -27,7 +27,7 @@ export const SEND_MODES = Object.freeze(['queue', 'steer']);
 /** What the target's handler reports it did with a message. */
 const DELIVERIES = Object.freeze(['started', 'steered', 'queued']);
 export const SESSION_MESSAGE = 'rubato-session-message';
-export const LIMITS = Object.freeze({ textChars: 8000, pairPerMinute: 8, senderPerMinute: 20, duplicateMs: 30000,
+export const LIMITS = Object.freeze({ textChars: TEXT_CHARS, pairPerMinute: 8, senderPerMinute: 20, duplicateMs: 30000,
   // Receiver side, across all senders.
   inboundPerMinute: 20, inboundCharsPerMinute: 60000,
   windowMs: 60000, listDefault: 20, listMax: 50, readDefault: 12, readMax: 40, charsDefault: 1200, charsMax: 20000,

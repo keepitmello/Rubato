@@ -19,7 +19,7 @@ export const THINKING_LEVELS = Object.freeze(['off', 'minimal', 'low', 'medium',
  * time comes, or one conversation by id. A task without `sendTo` starts a new session.
  */
 export const COMPANION_TARGET = 'companion';
-/** A message rides one session-link delivery (8,000 characters) with a short header. */
+/** A scheduled message's own cap; it rides one session-link delivery with a short header. */
 export const MESSAGE_CHARS = 7000;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{7,99}$/;
 // The id after the provider may itself hold slashes (opengateway/deepseek/deepseek-v4.1-flash-ultrafast).
