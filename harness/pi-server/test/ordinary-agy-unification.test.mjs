@@ -638,6 +638,36 @@ test('listConfiguredAgyModels and createOrdinaryAgyDispatcher handle multi-accou
   ]);
 });
 
+test('mid-turn set_model for the AGY model already running succeeds without reconfiguring; another model still waits', async () => {
+  // An engine-started run (a background result woke it) with the app selecting the same model.
+  const outputs = [];
+  const configured = [];
+  const runtime = { session: { isStreaming: true, model: { provider: 'agy', id: 'main/gemini-4-neon' } } };
+  const dispatch = createOrdinaryAgyDispatcher({
+    runtime,
+    metadata: { id: 'sess-mid-turn', companion: false },
+    scheduled: null,
+    env: {},
+    pendingAgyModels: new Map(),
+    transport: { output: (frame) => outputs.push(frame) },
+    bound: { dispatch: async () => assert.fail('an AGY set_model must not reach stock Pi') },
+    configureOrdinaryAgy: async (_rt, _meta, parsed) => { configured.push(`${parsed.provider}/${parsed.modelId}`); },
+  });
+
+  await dispatch({ id: 'same', type: 'set_model', provider: 'agy', modelId: 'main/gemini-4-neon' });
+  await dispatch({ id: 'other', type: 'set_model', provider: 'agy', modelId: 'sub/gemini-4-neon' });
+  assert.deepEqual(configured, [], 'nothing is reconfigured while the turn runs');
+  assert.deepEqual(outputs.map((o) => [o.id, o.success]), [['same', true], ['other', false]]);
+  assert.deepEqual(outputs[0].data, { provider: 'agy', id: 'main/gemini-4-neon' });
+  assert.match(outputs[1].error, /Wait for the current turn to finish/);
+
+  // A failed restore is not the running model: it still waits instead of reading as applied.
+  runtime[AGY_RESTORE_ERROR] = 'Saved Antigravity model could not be restored.';
+  await dispatch({ id: 'restore', type: 'set_model', provider: 'agy', modelId: 'main/gemini-4-neon' });
+  assert.equal(outputs.at(-1).success, false);
+  assert.equal(runtime[AGY_RESTORE_ERROR], 'Saved Antigravity model could not be restored.');
+});
+
 test('rev 2: synthetic context-notes nudges/reminders never displace real user messages on incremental, queued, steered, or bootstrap turns', async () => {
   const bootstrap = {
     role: 'user',
