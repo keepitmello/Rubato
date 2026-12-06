@@ -4,7 +4,127 @@ import type { XmlAST } from "react-native-svg";
 // renderer only the fence's first word, so the caption is read back from the reply's own text.
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*svg\b([^\n]*)$/i;
+const ANY_FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})([^\n]*)$/;
+const SVG_FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})[ \t]*svg\b([^\n]*)$/i;
 const FENCE_TITLE = /(?:^|\s)(?:title|file(?:name)?)=(?:"([^"]+)"|'([^']+)'|(\S+))/i;
+const FENCE_TITLE_ATTR = /(?:^|\s)((?:title|file(?:name)?)\s*=\s*(?:"[^"]*"|'[^']*'|\S+))/i;
+const SVG_HEADER_ATTR_HINT = /(?:^|\s)(?:viewBox|xmlns|width|height)\s*=|>\s*$/i;
+const STANDALONE_TITLE_LINE = /^\s*(title\s*=\s*(?:"[^"]*"|'[^']*'))\s*$/i;
+
+/**
+ * Repairs common malformed ```svg fences emitted by models before markdown segmentation/parsing:
+ * 1. Opening `<svg ...>` attributes merged onto the fence header line (e.g. ```svg title="..." viewBox="..." xmlns="...">)
+ * 2. A standalone `title="..."` line placed right below ```svg before `<svg ...>`
+ * 3. A missing closing ``` fence after `</svg>` (which otherwise swallows all following prose and tables)
+ */
+export function normalizeSvgFences(markdown: string): string {
+  if (!/svg/i.test(markdown)) return markdown;
+  const normalized = markdown.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  const out: string[] = [];
+  let changed = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const anyOpen = ANY_FENCE_OPEN.exec(line);
+    if (!anyOpen) {
+      out.push(line);
+      continue;
+    }
+
+    const svgOpen = SVG_FENCE_OPEN.exec(line);
+    const indent = anyOpen[1]!;
+    const fence = anyOpen[2]!;
+    const close = new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}[ \\t]*$`);
+
+    if (!svgOpen) {
+      out.push(line);
+      i += 1;
+      while (i < lines.length) {
+        out.push(lines[i]!);
+        if (close.test(lines[i]!)) break;
+        i += 1;
+      }
+      continue;
+    }
+
+    const rest = svgOpen[3] ?? "";
+    const titleMatch = FENCE_TITLE_ATTR.exec(rest);
+    let headerTitle = titleMatch ? titleMatch[1]!.trim() : "";
+    const withoutTitle = titleMatch
+      ? `${rest.slice(0, titleMatch.index)} ${rest.slice(titleMatch.index + titleMatch[0].length)}`.trim()
+      : rest.trim();
+    const hasHeaderSvgAttrs = withoutTitle.length > 0 && SVG_HEADER_ATTR_HINT.test(withoutTitle);
+    const headerSvgAttrs = hasHeaderSvgAttrs
+      ? withoutTitle.replace(/^<svg\b/i, "").replace(/>\s*$/, "").trim()
+      : "";
+
+    const bodyLines: string[] = [];
+    let closedLine: string | null = null;
+    let synthesizedClose = false;
+    let end = i + 1;
+
+    while (end < lines.length) {
+      const cur = lines[end]!;
+      if (close.test(cur)) {
+        closedLine = cur;
+        break;
+      }
+      bodyLines.push(cur);
+      if (/<\/svg>\s*$/i.test(cur)) {
+        let lookahead = end + 1;
+        while (lookahead < lines.length && lines[lookahead]!.trim() === "") lookahead += 1;
+        if (lookahead >= lines.length || !close.test(lines[lookahead]!)) {
+          synthesizedClose = true;
+          break;
+        }
+      }
+      end += 1;
+    }
+
+    const firstNonEmptyIdx = bodyLines.findIndex((entry) => entry.trim().length > 0);
+    let injectedOpenTag: string | null = null;
+
+    if (firstNonEmptyIdx >= 0) {
+      const firstNonEmpty = bodyLines[firstNonEmptyIdx]!;
+      if (headerSvgAttrs && !/^\s*<svg\b/i.test(firstNonEmpty)) {
+        injectedOpenTag = `<svg ${headerSvgAttrs}>`;
+      } else {
+        const standaloneTitle = STANDALONE_TITLE_LINE.exec(firstNonEmpty);
+        if (standaloneTitle) {
+          const nextNonEmptyIdx = bodyLines.findIndex(
+            (entry, idx) => idx > firstNonEmptyIdx && entry.trim().length > 0,
+          );
+          if (nextNonEmptyIdx >= 0 && /^\s*<svg\b/i.test(bodyLines[nextNonEmptyIdx]!)) {
+            if (!headerTitle) headerTitle = standaloneTitle[1]!.trim();
+            bodyLines.splice(firstNonEmptyIdx, 1);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    if (injectedOpenTag || synthesizedClose || changed) {
+      const rebuiltHeader =
+        injectedOpenTag || (headerTitle && !titleMatch)
+          ? `${indent}${fence}svg${headerTitle ? ` ${headerTitle}` : ""}`
+          : line;
+      if (rebuiltHeader !== line || injectedOpenTag || synthesizedClose) changed = true;
+      out.push(rebuiltHeader);
+      if (injectedOpenTag) out.push(injectedOpenTag);
+      out.push(...bodyLines);
+      if (closedLine !== null) out.push(closedLine);
+      else if (synthesizedClose) out.push(`${indent}${fence}`);
+    } else {
+      out.push(line, ...bodyLines);
+      if (closedLine !== null) out.push(closedLine);
+    }
+
+    i = end;
+  }
+
+  return changed ? out.join("\n") : markdown;
+}
 
 /** Each ```svg fence's code (trimmed, as the renderer gets it) and its title="…", in the order written. */
 export function svgFenceTitles(markdown: string): ReadonlyMap<string, string> {

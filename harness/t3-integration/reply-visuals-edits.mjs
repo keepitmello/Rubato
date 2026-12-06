@@ -118,15 +118,19 @@ export const replyVisualsEdits = {
       'import { RubatoHtmlPreviewBlock } from "./RubatoHtmlPreviewBlock";\n' +
       'import { RubatoDetailsBlock, RubatoTableBlock } from "./RubatoTableBlock";\n' +
       'import { hasRubatoBlockSegments, splitRubatoMarkdownSegments } from "../lib/rubatoMarkdownSegments";\n' +
-      'import { svgFenceTitles } from "../lib/rubatoSvgFigure";\n'],
+      'import { normalizeSvgFences, svgFenceTitles } from "../lib/rubatoSvgFigure";\n'],
     ['export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {\n',
       'export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {\n' +
-      '  const segments = useMemo(\n' +
-      '    () => (hasRubatoBlockSegments(props.markdown) ? splitRubatoMarkdownSegments(props.markdown) : null),\n' +
+      '  const normalizedMarkdown = useMemo(\n' +
+      '    () => normalizeSvgFences(props.markdown),\n' +
       '    [props.markdown],\n' +
       '  );\n' +
+      '  const segments = useMemo(\n' +
+      '    () => (hasRubatoBlockSegments(normalizedMarkdown) ? splitRubatoMarkdownSegments(normalizedMarkdown) : null),\n' +
+      '    [normalizedMarkdown],\n' +
+      '  );\n' +
       '  if (!segments || (segments.length === 1 && segments[0]?.kind === "markdown")) {\n' +
-      '    return <MobileEnrichedMarkdownSegment {...props} />;\n' +
+      '    return <MobileEnrichedMarkdownSegment {...props} markdown={normalizedMarkdown} />;\n' +
       '  }\n' +
       '  return (\n' +
       '    <View\n' +
