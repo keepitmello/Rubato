@@ -56,18 +56,22 @@ export function listVendoredPrebuildHosts(vendorRoot = vendoredPrebuildRoot()): 
 }
 
 /**
- * Copy vendored host prebuilds into `@code-yeongyu/senpi-pty` without replacing any
- * file already present. Darwin arm64 stays the npm-shipped artifact.
+ * Copy this host's vendored prebuild into `@code-yeongyu/senpi-pty` without replacing a
+ * file already present. Darwin arm64 stays the npm-shipped artifact. Only the running host's
+ * file is written: in a signed macOS app the package lives inside the bundle, and copying the
+ * Windows build there broke the app's code-signature seal on every launch.
  */
-export function ensureVendoredSenpiPtyPrebuilds(): EnsureVendoredPrebuildResult {
+export function ensureVendoredSenpiPtyPrebuilds(
+	{ host: runningHost = `${process.platform}-${process.arch}`, packageRoot: givenRoot }: { host?: string; packageRoot?: string } = {},
+): EnsureVendoredPrebuildResult {
 	const vendorRoot = vendoredPrebuildRoot();
 	const installed: string[] = [];
 	const skipped: string[] = [];
 	const errors: string[] = [];
 
-	let packageRoot: string | null = null;
+	let packageRoot: string | null = givenRoot ?? null;
 	try {
-		packageRoot = senpiPtyPackageRoot();
+		packageRoot ??= senpiPtyPackageRoot();
 	} catch (error) {
 		return {
 			packageRoot: null,
@@ -80,7 +84,7 @@ export function ensureVendoredSenpiPtyPrebuilds(): EnsureVendoredPrebuildResult 
 
 	for (const host of listVendoredPrebuildHosts(vendorRoot)) {
 		// Darwin is loaded directly from this feature: never replace npm's baseline binary.
-		if (host === "darwin-arm64") { skipped.push(host); continue; }
+		if (host === "darwin-arm64" || host !== runningHost) { skipped.push(host); continue; }
 		const source = vendoredPrebuildPath(vendorRoot, host);
 		const destination = contractPrebuildPath(packageRoot, host);
 		if (existsSync(destination)) {
