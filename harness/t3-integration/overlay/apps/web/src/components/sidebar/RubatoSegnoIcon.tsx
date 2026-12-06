@@ -2,12 +2,15 @@
 // so it sits among lucide icons (art: segno-rail-1-tilted-main.svg).
 import { useMemo } from "react";
 
+import { cn } from "../../lib/utils";
 import { useCompanionIcon } from "../../state/rubatoCompanion";
 import { companionSvgMarkup } from "./companionSvgIcon";
 
-export function RubatoCompanionRailIcon({ companion, preview }: {
+export function RubatoCompanionRailIcon({ companion, preview, className = "size-6" }: {
   companion: { id: string; title: string; nameless?: boolean };
   preview?: string;
+  /** Its box; the rail's 24px unless a smaller place asks (the Working section's companions). */
+  className?: string;
 }) {
   const icon = useCompanionIcon(companion.id);
   const url = preview ?? icon;
@@ -15,13 +18,13 @@ export function RubatoCompanionRailIcon({ companion, preview }: {
   // take the text colour; a raster icon is a picture.
   const markup = useMemo(() => (url ? companionSvgMarkup(url) : null), [url]);
   if (markup) {
-    return <span aria-hidden="true" data-rubato-companion-svg="" className="size-6 shrink-0 [&>svg]:size-6"
+    return <span aria-hidden="true" data-rubato-companion-svg="" className={cn("shrink-0 [&>svg]:size-full", className)}
       dangerouslySetInnerHTML={{ __html: markup }} />;
   }
-  if (url) return <img src={url} alt="" draggable={false} className="size-6 shrink-0 object-contain" />;
-  if (companion.id === "segno") return <RubatoSegnoIcon className="size-6" />;
+  if (url) return <img src={url} alt="" draggable={false} className={cn("shrink-0 object-contain", className)} />;
+  if (companion.id === "segno") return <RubatoSegnoIcon className={cn("shrink-0", className)} />;
   return (
-    <span aria-hidden="true" translate="no" className="flex size-6 items-center justify-center rounded-full border border-border bg-muted font-medium text-xs">
+    <span aria-hidden="true" translate="no" className={cn("flex shrink-0 items-center justify-center rounded-full border border-border bg-muted font-medium text-xs", className)}>
       {companion.nameless ? "?" : Array.from(companion.title.trim())[0] ?? "?"}
     </span>
   );
