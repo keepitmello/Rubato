@@ -1,6 +1,7 @@
 import { join } from "node:path"
 
 import { log } from "@rubato/utils"
+import { AgyAccountConfigurationError } from "@rubato/model-core"
 
 import { defaultSignaller } from "../lifecycle/context"
 import { registerLifecycleReattachPorts, type ReattachResult, type RespawnResult } from "../lifecycle/port"
@@ -122,6 +123,14 @@ function startFailureKind(error: unknown): string {
   return RunnerError.is(error) ? error.failure.kind : "unclassified"
 }
 
+function startFailureDetail(error: unknown): string {
+  try {
+    return String(error instanceof Error ? error.message : error)
+  } catch {
+    return "Unreadable runner failure"
+  }
+}
+
 function retryableStartFailure(error: unknown): boolean {
   return RunnerError.is(error) && error.failure.kind === "session-create-failed"
 }
@@ -137,7 +146,7 @@ function publicStartFailureMessage(error: unknown): string {
       case "depth-exceeded":
         return "In-process child depth limit exceeded."
       case "session-create-failed":
-        return "In-process child session creation failed."
+        return AgyAccountConfigurationError.publicMessage(error.failure.cause) ?? "In-process child session creation failed."
       case "child-prompt-failed":
         return "Child prompt failed to start."
       case "model_unavailable":
@@ -604,6 +613,7 @@ class TaskManagerImpl implements TaskManager {
           taskId,
           attempt,
           failureKind: startFailureKind(error),
+          detail: startFailureDetail(error),
         })
         await delay(START_RETRY_DELAY_MS)
       }
@@ -629,6 +639,7 @@ class TaskManagerImpl implements TaskManager {
       log("senpi-task runner start failed", {
         taskId: record.task_id,
         failureKind: startFailureKind(error),
+        detail: startFailureDetail(error),
       })
       this.#releaseSlot(record.task_id, model, record.notification.run_epoch)
       this.#options.store.transition(record.task_id, { type: "fail", timestamp: nowIso(this.#now), error_message: message })
@@ -833,6 +844,7 @@ class TaskManagerImpl implements TaskManager {
       log("senpi-task fallback runner start failed", {
         taskId: context.record.task_id,
         failureKind: startFailureKind(error),
+        detail: startFailureDetail(error),
       })
       this.#releaseSlot(
         context.record.task_id,

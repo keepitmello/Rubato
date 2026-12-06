@@ -137,7 +137,7 @@ test("media-tools source closure is runtime-owned and carries webfetch, look_at,
 	}
 	assert.equal(files.some((entry) => /openai-image-gen|openai-images|imagegen\/auth/.test(entry.path)), false);
 	// The model-core shims stage the real catalog so the image tools follow the picker's Codex row.
-	for (const name of ["product-model-catalog.mjs", "model-label.mjs"]) {
+	for (const name of ["product-model-catalog.mjs", "model-label.mjs", "agy-accounts.mjs"]) {
 		const entry = files.find((candidate) => candidate.path.endsWith(`src/model-core/${name}`));
 		assert.equal(entry?.sourcePath, fileURLToPath(new URL(`../../../../packages/model-core/src/${name}`, import.meta.url)));
 	}

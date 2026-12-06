@@ -9,6 +9,7 @@ import { createTaskLifecycle } from "../lifecycle"
 import type { ResidentHandle, ResidencyRegistry } from "../lifecycle"
 import type { ResolvedModelRecord } from "../state"
 import { createTaskRecordStore } from "../store"
+import { AgyAccountConfigurationError } from "@rubato/model-core"
 import { RunnerError } from "../runners/in-process"
 import { CTX, makeDeps } from "../tools/task/__fixtures__/task-tool-fakes"
 import { buildTaskExecute } from "../tools/task/execute"
@@ -91,6 +92,38 @@ function makeLifecycleManager(runner: ManagedRunner, config = settings({ default
 }
 
 describe("TaskManager.start", () => {
+  test("diagnostic logging cannot prevent cleanup for an unreadable thrown value", async () => {
+    class BrokenRunner extends FakeRunner {
+      override start(_spec: ManagedStartSpec): Promise<ManagedChildHandle> {
+        throw { toString() { throw new Error("unreadable") } }
+      }
+    }
+    const { manager, store } = makeManager({ inProcess: new BrokenRunner() })
+    const result = await manager.start(baseSpec())
+    expect(result.kind).toBe("start_failed")
+    if (result.kind !== "start_failed") throw new Error("expected start_failed")
+    expect(store.load(result.task_id)?.status).toBe("error")
+  })
+
+  for (const controlled of [true, false]) {
+    test("public start failure exposes only authored configuration reasons: " + controlled, async () => {
+      const cause = controlled ? new AgyAccountConfigurationError("no-eligible-account") : new Error("secret-token")
+      const expected = controlled ? AgyAccountConfigurationError.publicMessage(cause)! : "In-process child session creation failed."
+      cause.message = "secret-token"
+      class BrokenRunner extends FakeRunner {
+        override start(_spec: ManagedStartSpec): Promise<ManagedChildHandle> {
+          throw new RunnerError({ kind: "session-create-failed", message: "secret-token", cause })
+        }
+      }
+      const { manager, store } = makeManager({ inProcess: new BrokenRunner() })
+      const result = await manager.start(baseSpec())
+      expect(result.kind).toBe("start_failed")
+      if (result.kind !== "start_failed") throw new Error("expected start_failed")
+      expect(result.error_message).toBe(expected)
+      expect(JSON.stringify(store.load(result.task_id))).not.toContain("secret-token")
+    })
+  }
+
   test("#given a transient session-create failure #when started #then it retries internally without another Agent call", async () => {
     class OnceFlakyRunner extends FakeRunner {
       attempts = 0
