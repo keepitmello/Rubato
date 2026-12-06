@@ -17,6 +17,7 @@
 export const statusBoardOverlays = [
   'apps/server/src/RubatoStatusBoardThreads.ts',
   'apps/web/src/state/rubatoStatusBoard.ts',
+  'apps/web/src/state/rubatoStatusBoard.threads.test.tsx',
   'apps/web/src/components/rubatoLiveness.ts',
   'apps/web/src/components/rubatoLiveness.test.ts',
   'apps/web/src/components/rubatoStatusBoardModel.ts',
@@ -24,6 +25,7 @@ export const statusBoardOverlays = [
   'apps/web/src/components/rubatoBoardFolders.ts',
   'apps/web/src/components/sidebar/RubatoStatusBoardEntry.tsx',
   'apps/web/src/components/RubatoStatusBoardPage.tsx',
+  'apps/web/src/components/RubatoStatusBoardPage.test.tsx',
   'apps/web/src/components/RubatoBoardClock.tsx',
   'apps/web/src/routes/board.tsx',
   'apps/web/src/components/RubatoAgentsPanel.liveness.test.tsx',

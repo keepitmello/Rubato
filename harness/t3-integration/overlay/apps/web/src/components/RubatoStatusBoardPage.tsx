@@ -95,10 +95,10 @@ export function RubatoStatusBoardPanel() {
   const counts = useMemo(() => boardCounts(board, now), [board, now]);
   const sections = useMemo(() => boardSections(board, now, filter), [board, now, filter]);
   // One lead conversation shows once per page: past teams whose lead is above list under no second copy.
-  const currentBlocks = useMemo(() => leadBlocks(sections.current), [sections]);
+  const currentBlocks = useMemo(() => leadBlocks(sections.current), [sections.current]);
   const pastBlocks = useMemo(
     () => leadBlocks(sections.past, new Set(currentBlocks.map((block) => block.key))),
-    [sections, currentBlocks],
+    [sections.past, currentBlocks],
   );
   // The log follows current work; a past team's lines are in its own card.
   const log = useMemo(() => combinedLog(boardSections(board, now).current), [board, now]);
@@ -339,7 +339,9 @@ function GroupCard({
   lead: "own" | "block" | "above";
 }) {
   const { group } = view;
-  const title = group.kind === "team" ? group.name : (group.name ?? "Subagents");
+  // A team's or conversation's own name stays as written; the stand-in title is interface text.
+  const named = group.kind === "team" || group.name !== null;
+  const title = named ? group.name : "Subagents";
   const folder = group.cwd.split("/").filter(Boolean).at(-1) ?? group.cwd;
   const board = useContext(BoardContext);
   const reason = group.kind === "team" ? workReason(view.work, now) : null;
@@ -357,7 +359,7 @@ function GroupCard({
         ) : (
           <BotIcon aria-hidden className="size-4 text-muted-foreground" />
         )}
-        <h2 className="truncate text-base font-semibold" translate="no">
+        <h2 className="truncate text-base font-semibold" translate={named ? "no" : undefined}>
           {title}
         </h2>
         {group.kind === "team" ? <span className="text-xs text-muted-foreground">Team</span> : null}

@@ -268,12 +268,13 @@ export const BOARD_STATE_STEP_MS = 5_000;
 const THREADS_ROUTE = "/rubato/board-threads";
 // Keyed by environment and session: the same session id in another environment is another
 // conversation, and must never borrow this one's thread.
-const threadsBySession = new Map<string, { readonly thread: string | null; readonly at: number }>();
+// Replaced, never changed in place: a card reads the map useBoardThreads hands it, so a new
+// answer is a new map and each card that memoized its lookup (React Compiler) asks again.
+let threadsBySession: ReadonlyMap<string, { readonly thread: string | null; readonly at: number }> = new Map();
 const threadKey = (environmentId: EnvironmentId, sessionId: string) => `${environmentId}\u0000${sessionId}`;
 /** A session no thread showed is asked again after this: the inventory may import it since. */
 const NO_THREAD_RETRY_MS = 30_000;
 const threadListeners = new Set<() => void>();
-let threadsVersion = 0;
 const asking = new Set<string>();
 
 async function askThreads(environmentId: EnvironmentId, sessionIds: ReadonlyArray<string>) {
@@ -296,8 +297,9 @@ async function askThreads(environmentId: EnvironmentId, sessionIds: ReadonlyArra
     });
     if (!response.ok) return;
     const answer = (await response.json().catch(() => null)) as { threads?: Record<string, string | null> } | null;
-    for (const id of missing) threadsBySession.set(threadKey(environmentId, id), { thread: answer?.threads?.[id] ?? null, at: Date.now() });
-    threadsVersion += 1;
+    const next = new Map(threadsBySession);
+    for (const id of missing) next.set(threadKey(environmentId, id), { thread: answer?.threads?.[id] ?? null, at: Date.now() });
+    threadsBySession = next;
     for (const listener of threadListeners) listener();
   } catch {
     // Asked again when the board next shows it.
@@ -326,14 +328,14 @@ export function useBoardThreads(
     if (environmentId === null || ids === "") return;
     void askThreads(environmentId, ids.split("\n"));
   }, [environmentId, ids, boardValue]);
-  useSyncExternalStore(
+  const threads = useSyncExternalStore(
     (listener) => {
       threadListeners.add(listener);
       return () => threadListeners.delete(listener);
     },
-    () => threadsVersion,
-    () => threadsVersion,
+    () => threadsBySession,
+    () => threadsBySession,
   );
   return (sessionId) =>
-    sessionId && environmentId !== null ? threadsBySession.get(threadKey(environmentId, sessionId))?.thread : null;
+    sessionId && environmentId !== null ? threads.get(threadKey(environmentId, sessionId))?.thread : null;
 }
