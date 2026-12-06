@@ -29,7 +29,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { SCHEDULE_SOURCE_LIMIT, normalizeSource } from './schedule.mjs';
-import { DEFAULT_COMPANION_ID, registryPath, usesProductTexts } from './registry.mjs';
+import { DEFAULT_COMPANION_ID, listCompanions, registryPath, usesProductTexts } from './registry.mjs';
 import { normalizeReplyTargets, validateReplyTargetsPatch } from './reply-targets.mjs';
 
 /** The session entry that marks a conversation as the companion (pi-server session-files create). */
@@ -669,10 +669,20 @@ export function readThreadPlacements(env = process.env) {
   const data = readJson(threadPlacementsPath(env));
   const raw = data && typeof data === 'object' && data.placements && typeof data.placements === 'object' ? data.placements : {};
   const out = {};
+  let registered;
   for (const [sessionId, entry] of Object.entries(raw)) {
     if (!sessionId) continue;
     const normalized = normalizePlacement(entry);
-    if (normalized) out[sessionId] = normalized;
+    if (!normalized) continue;
+    if (normalized.mode === 'companion') {
+      registered ??= new Set(listCompanions(env).map(({ id }) => id));
+      // A removed companion no longer has a room; keep its work in the ordinary list.
+      if (!registered.has(normalized.companionId)) {
+        out[sessionId] = { ...normalized, mode: 'ordinary', companionId: null };
+        continue;
+      }
+    }
+    out[sessionId] = normalized;
   }
   return out;
 }

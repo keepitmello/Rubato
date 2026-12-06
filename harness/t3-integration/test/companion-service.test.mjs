@@ -487,3 +487,24 @@ test('thread placements promote a companion work thread to ordinary and move it 
   const bad = await post('move-thread-to-companion', { sessionId: 'S1', companionId: 'does-not-exist' });
   assert.equal(bad.status, 400);
 });
+
+test('work moved to a deleted companion remains reachable in ordinary threads', async (t) => {
+  const { env, post } = await setup(t);
+  const created = await post('create');
+  assert.equal(created.status, 200);
+  const otherId = created.body.companion.id;
+  const { writePanel } = await import('../../companion/companion.mjs');
+  writePanel({
+    leads: [{ sessionId: 'S1', title: 'Work', cwd: '/tmp/work', state: 'running', since: 1000 }],
+    finished: [],
+  }, env);
+  assert.equal((await post('move-thread-to-companion', { sessionId: 'S1', companionId: otherId })).status, 200);
+  assert.deepEqual((await post('panel', { companionId: 'segno' })).body.leads, []);
+  assert.deepEqual((await post('panel', { companionId: otherId })).body.leads.map((l) => l.sessionId), ['S1']);
+
+  assert.equal((await post('delete', { companionId: otherId })).status, 200);
+  const { placements } = (await post('thread-placements')).body;
+  assert.equal(placements.S1.mode, 'ordinary');
+  assert.equal(placements.S1.companionId, null);
+  assert.deepEqual((await post('panel', { companionId: 'segno' })).body.leads.map((l) => l.sessionId), ['S1']);
+});
