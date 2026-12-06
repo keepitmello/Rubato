@@ -93,9 +93,9 @@ describe("summarizeThreadDetailsAgents", () => {
         id: "t1",
         name: "v13.4 revision",
         members: [
-          { id: "m1", name: "m1", role: "owner", state: "working", job: null },
-          { id: "m3", name: "m3", role: "owner", state: "completed", job: null },
-          { id: "m2", name: "m2", role: "verifier", state: "waiting", job: null },
+          { id: "m1", name: "m1", role: "owner", model: "anthropic/claude-opus-5-5", state: "working", job: null },
+          { id: "m3", name: "m3", role: "owner", model: "anthropic/claude-opus-5-5", state: "completed", job: null },
+          { id: "m2", name: "m2", role: "verifier", model: "anthropic/claude-opus-5-5", state: "waiting", job: null },
         ],
       },
     ]);
@@ -178,46 +178,39 @@ describe("RubatoThreadDetailsAgents", () => {
     expect(html).not.toContain('id="thread-details-agents-heading"');
   });
 
-  it("tells owners from verifiers by shape and working from idle by fill", () => {
+  it("draws each member as its model's logo with its state on the corner, owners first", () => {
     const html = render([
       team("t1", "running"),
       member("verify", "t1", "idle", "verifier"),
-      member("backend", "t1", "running"),
+      agent({ id: "backend", parentAgentId: "t1", status: "running", memberName: "backend", role: "owner", model: "agy/gemini-4-neon" }),
       member("schema", "t1", "idle"),
     ]);
     const attr = (tag: string, name: string) =>
       new RegExp(`${name}="([^"]*)"`).exec(tag)?.[1] ?? "";
-    const glyphs = [...html.matchAll(/<span[^>]*data-role="[^"]*"[^>]*>/g)].map(([tag]) => ({
-      name: attr(tag, "data-name"),
-      role: attr(tag, "data-role"),
-      state: attr(tag, "data-state"),
-      className: attr(tag, "class"),
+    const members = [...html.matchAll(/<span[^>]*data-role="[^"]*"[^>]*>([^]*?)<\/span><\/span><\/span>/g)].map(([whole]) => ({
+      name: attr(whole, "data-name"),
+      role: attr(whole, "data-role"),
+      state: attr(whole, "data-state"),
+      markup: whole,
     }));
-    expect(glyphs.map(({ name, role, state }) => `${name}:${role}:${state}`)).toEqual([
+    expect(members.map(({ name, role, state }) => `${name}:${role}:${state}`)).toEqual([
       "backend:owner:working",
       "schema:owner:waiting",
       "verify:verifier:waiting",
     ]);
-    const classOf = (name: string) => glyphs.find((glyph) => glyph.name === name)?.className ?? "";
-    expect(classOf("backend")).toContain("rounded-full");
-    expect(classOf("verify")).toContain("rotate-45");
-    expect(classOf("backend")).toContain("bg-info");
-    expect(classOf("schema")).toContain("bg-transparent");
+    const markOf = (name: string) => members.find((entry) => entry.name === name)?.markup ?? "";
+    // Gemini's sparkle is a gradient; Claude's mark is its orange.
+    expect(markOf("backend")).toContain("linearGradient");
+    expect(markOf("verify")).toContain("d97757");
+    expect(markOf("backend")).toContain("bg-info");
+    expect(markOf("schema")).toContain("bg-transparent");
     expect(html).not.toMatch(/\d (working|idle|failed)/);
   });
 
-  it("puts a divider between owners and verifiers only when both are there", () => {
-    const divider = 'class="mx-0.5 h-2.5 w-px bg-border"';
-    expect(
-      render([
-        team("t1", "running"),
-        member("a", "t1", "running"),
-        member("v", "t1", "idle", "verifier"),
-      ]),
-    ).toContain(divider);
-    expect(render([team("t1", "running"), member("a", "t1", "running")])).not.toContain(divider);
-    expect(render([team("t1", "running"), member("v", "t1", "running", "verifier")])).not.toContain(
-      divider,
-    );
+  it("puts an agent's model logo, task and elapsed time on one row", () => {
+    const html = render([agent({ id: "solo" })]);
+    expect(html).toContain('data-rubato-model-mark="logo"');
+    expect(html).toContain("Task solo");
+    expect(html).toContain('title="Opus 5.5"');
   });
 });

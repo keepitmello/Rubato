@@ -18,7 +18,10 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentThread } from "../../state/threads";
+import type { MobileThemeVariables } from "../../lib/mobileTheme";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { startOpeningDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { AgentModelMark } from "./AgentModelMark";
 import { RoomWorkList } from "./RoomLeadsSheet";
 import { phoneLocale } from "./copy";
 import { useRoomLaunches } from "./roomLaunches";
@@ -55,6 +58,12 @@ const stateText: Record<SessionAgent["status"], readonly [string, string]> = {
   running: ["작업 중", "Working"], waiting: ["대기 중", "Waiting"], idle: ["멈춰 있음", "Idle"],
   completed: ["완료", "Completed"], failed: ["실패", "Failed"], stopped: ["중단", "Stopped"],
 };
+
+/** Under way reads in the accent, a failure in danger, the rest quiet — as the room's lead rows. */
+function agentDotColor(agent: SessionAgent, theme: MobileThemeVariables): string {
+  if (agent.status === "failed") return theme["--color-danger"];
+  return agentInProgress(agent) ? theme["--color-primary"] : theme["--color-foreground-muted"];
+}
 
 function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
   const projection = Option.getOrNull(useEnvironmentThread(environmentId as EnvironmentId, threadId as ThreadId).data);
@@ -285,6 +294,7 @@ function AgentWork({ params }: { params: SessionActivityParams }) {
   const snapshot = useSessionActivity(params.environmentId, params.threadId);
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const theme = useUniwindTheme();
   const newest = [...(snapshot?.agents ?? [])].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   const groups = [
     { title: l("지금 작업 중", "In progress"), agents: newest.filter(agentInProgress) },
@@ -314,12 +324,23 @@ function AgentWork({ params }: { params: SessionActivityParams }) {
               name: "RubatoAgentConversation",
               params: { ...params, taskId: agent.taskId, title: name, model, live: agentInProgress(agent) },
             }))} className="min-h-14 gap-1 border-b-[0.5px] border-border py-2.5 active:opacity-70">
-            <View className="flex-row items-center gap-2">
-              <Text numberOfLines={1} className="flex-1 font-semibold text-foreground">{name}</Text>
-              <Text className="text-xs text-foreground-muted">{l(...stateText[agent.status])}　›</Text>
+            <View className="flex-row items-start gap-3">
+              <View className="pt-0.5">
+                <AgentModelMark
+                  model={agent.model}
+                  dotColor={agentDotColor(agent, theme)}
+                  surfaceColor={theme["--color-sheet-solid"]}
+                />
+              </View>
+              <View className="flex-1 gap-1">
+                <View className="flex-row items-center gap-2">
+                  <Text numberOfLines={1} className="flex-1 font-semibold text-foreground">{name}</Text>
+                  <Text className="text-xs text-foreground-muted">{l(...stateText[agent.status])}　›</Text>
+                </View>
+                {report ? <Text numberOfLines={2} className="text-sm text-foreground-muted">{report}</Text> : null}
+                {model ? <Text numberOfLines={1} className="text-xs text-foreground-muted">{model}</Text> : null}
+              </View>
             </View>
-            {model ? <Text className="text-sm text-primary">{model}</Text> : null}
-            {report ? <Text numberOfLines={2} className="text-sm text-foreground-muted">{report}</Text> : null}
           </Pressable>;
         })}
       </View> : null)}
