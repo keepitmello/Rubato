@@ -1,13 +1,13 @@
 /**
  * The Team and Agents sections of the thread details, between Workspace and Version Control
  * (floating-menu-edits.mjs). They answer "what is running for this thread" at a glance:
- * - Team: every taskforce that has not ended, one row each, its members as a strip of glyphs.
- *   Shape says the role (circle owner, diamond verifier, owners first); fill and motion say the
- *   state from the Agents surface's own mapping (rubatoAgentStatus AGENT_STATE_VISUALS), so a
- *   role never borrows a state's color and the two surfaces never disagree. The strip is the
- *   whole summary: no count text beside it; hovering a member names it, its state and its job.
- * - Agents: agents working outside a team, up to AGENT_ROW_LIMIT rows, the rest counted. A row
- *   gives the task its own line and puts the model and elapsed time under it.
+ * - Team: every taskforce that has not ended, one row each, its members as a strip of model marks
+ *   (rubatoAgentModelMark: the model maker's logo, the state as a dot on its corner, from the
+ *   Agents surface's own mapping so the two surfaces never disagree), owners first. The strip is
+ *   the whole summary: no count text beside it; hovering a member names it, its role, its state
+ *   and its job.
+ * - Agents: agents working outside a team, up to AGENT_ROW_LIMIT rows, the rest counted. A row is
+ *   the model mark, the task and the elapsed time on one line; hovering it names the model.
  * A section shows only while something in it is running; finished work is a count that opens
  * the Agents surface, where the full list lives (RubatoAgentsPanel). An agent row opens that
  * agent's conversation there; a team row and the arrow open the surface itself.
@@ -15,16 +15,16 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { ArrowUpRightIcon, UsersIcon } from "lucide-react";
-import { Fragment, useCallback } from "react";
+import { useCallback } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { setOpenedInPanel } from "../../rubatoPanelViews";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { AgentModelMark } from "../rubatoAgentModelMark";
 import {
   AGENT_STATE_VISUALS,
   AgentElapsed,
-  StatusDot,
   agentDisplayState,
   agentTaskLabel,
   awaitedWorkLabel,
@@ -54,6 +54,7 @@ export interface ThreadDetailsTeamMember {
   readonly id: string;
   readonly name: string;
   readonly role: TeamMemberRole;
+  readonly model: string | null;
   readonly state: AgentDisplayState;
   /** The job a member on a job waits on, for its tooltip. */
   readonly job: string | null;
@@ -90,6 +91,7 @@ export function summarizeThreadDetailsAgents(
       id: member.id,
       name: member.memberName ?? agentTaskLabel(member),
       role: memberRole(member),
+      model: member.model ?? null,
       state: agentDisplayState(member, true),
       job: awaitedWorkLabel(member),
     }));
@@ -132,11 +134,7 @@ export function overflowLabel(more: number, finished: number): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-/** Circle for an owner; a verifier's square turned on its corner reads as the same size. */
-const GLYPH_SHAPE_CLASS: Record<TeamMemberRole, string> = {
-  owner: "size-2.5 rounded-full",
-  verifier: "size-2 rotate-45 rounded-[2px]",
-};
+const ROLE_WORD: Record<TeamMemberRole, string> = { owner: "Owner", verifier: "Verifier" };
 
 function useOpenAgents(environmentId: EnvironmentId, threadId: ThreadId) {
   return useCallback(
@@ -171,32 +169,25 @@ function OverflowRow({ parts, onOpen }: { parts: ReadonlyArray<string>; onOpen: 
 }
 
 function TeamRow({ team, onOpen }: { team: ThreadDetailsTeamRow; onOpen: () => void }) {
-  const total = team.members.length;
-  const firstVerifier = team.members.findIndex((member) => member.role === "verifier");
   return (
-    <ThreadDetailsControl multiline onClick={onOpen} aria-label={`${team.name}: open Agents`}>
+    <ThreadDetailsControl onClick={onOpen} aria-label={`${team.name}: open Agents`}>
       <UsersIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-      <span className="flex min-w-0 flex-1 flex-col gap-1.5 py-1">
-        <span className={cn("block truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>{team.name}</span>
-        {total > 0 ? (
-          <span aria-hidden className="flex items-center gap-1.5 px-0.5 py-0.5">
-            {team.members.map((member, index) => (
-              <Fragment key={member.id}>
-                {index === firstVerifier && index > 0 ? (
-                  <span className="mx-0.5 h-2.5 w-px bg-border" />
-                ) : null}
-                <MemberGlyph member={member} />
-              </Fragment>
-            ))}
-          </span>
-        ) : null}
+      <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)} translate="no">
+        {team.name}
       </span>
+      {team.members.length > 0 ? (
+        <span className="flex shrink-0 items-center gap-2.5 pe-0.5">
+          {team.members.map((member) => (
+            <MemberMark key={member.id} member={member} />
+          ))}
+        </span>
+      ) : null}
     </ThreadDetailsControl>
   );
 }
 
-/** One member; hovering it names the member and its state, since the strip only draws them. */
-function MemberGlyph({ member }: { member: ThreadDetailsTeamMember }) {
+/** One member; hovering it names the member, its role and its state, since the strip only draws them. */
+function MemberMark({ member }: { member: ThreadDetailsTeamMember }) {
   return (
     <Tooltip>
       <TooltipTrigger
@@ -205,17 +196,16 @@ function MemberGlyph({ member }: { member: ThreadDetailsTeamMember }) {
             data-role={member.role}
             data-state={member.state}
             data-name={member.name}
-            className={cn(
-              "shrink-0",
-              GLYPH_SHAPE_CLASS[member.role],
-              AGENT_STATE_VISUALS[member.state].glyphClass,
-            )}
-          />
+            className="inline-flex"
+          >
+            <AgentModelMark model={member.model} state={member.state} size="sm" />
+          </span>
         }
       />
       <TooltipPopup side="top">
         <span className="flex items-center gap-1.5">
-          <span className="font-medium">{member.name}</span>
+          <span className="font-medium" translate="no">{member.name}</span>
+          <span className="text-muted-foreground">{ROLE_WORD[member.role]}</span>
           <span className="text-muted-foreground">{AGENT_STATE_VISUALS[member.state].label}</span>
           {member.job ? <span className="max-w-48 truncate text-muted-foreground">{member.job}</span> : null}
         </span>
@@ -228,17 +218,13 @@ function AgentRow({ agent, onOpen }: { agent: RubatoSubagent; onOpen: () => void
   const task = agentTaskLabel(agent);
   const model = shortModelLabel(agent);
   return (
-    <ThreadDetailsControl multiline onClick={onOpen} aria-label={`${task}: open conversation`}>
-      <span className="flex size-4 shrink-0 items-center justify-center self-start pt-1.5">
-        <StatusDot state={agentDisplayState(agent)} />
+    <ThreadDetailsControl onClick={onOpen} aria-label={`${task}: open conversation`} title={model ?? undefined}>
+      <AgentModelMark model={agent.model} state={agentDisplayState(agent)} />
+      <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)} translate="no">
+        {task}
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-1 py-1">
-        <span className={cn("block truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>{task}</span>
-        <span className="flex min-w-0 items-center gap-1 font-mono text-[.7rem] font-normal text-muted-foreground">
-          {model ? <span className="truncate">{model}</span> : null}
-          {model && agent.startedAt ? <span>·</span> : null}
-          <AgentElapsed agent={agent} />
-        </span>
+      <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
+        <AgentElapsed agent={agent} />
       </span>
     </ThreadDetailsControl>
   );
@@ -284,7 +270,7 @@ export function RubatoThreadDetailsAgents({
           separated={separated}
           actions={<OpenAgentsAction onOpen={openSurface} />}
         >
-          <div className="flex flex-col">
+          <div className="flex flex-col [--rb-mark-surface:var(--popover)]">
             {summary.teams.map((team) => (
               <TeamRow key={team.id} team={team} onOpen={openSurface} />
             ))}
@@ -299,8 +285,7 @@ export function RubatoThreadDetailsAgents({
           separated={separated}
           actions={
             <>
-              <span className="flex items-center gap-1.5 font-mono text-[.7rem] text-info-foreground">
-                <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-info" />
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
                 {headerParts.map((part, index) => (
                   <span key={part}>
                     {index > 0 ? <span aria-hidden> · </span> : null}
@@ -312,7 +297,7 @@ export function RubatoThreadDetailsAgents({
             </>
           }
         >
-          <div className="flex flex-col">
+          <div className="flex flex-col [--rb-mark-surface:var(--popover)]">
             {summary.agents.map((agent) => (
               <AgentRow key={agent.id} agent={agent} onOpen={() => openAgentRow(agent)} />
             ))}

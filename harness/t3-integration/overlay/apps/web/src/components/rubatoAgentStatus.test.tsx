@@ -133,31 +133,32 @@ describe("agentDisplayState", () => {
     expect(agentDisplayState(resting, false)).toBe("idle");
     expect(agentDisplayState({ status: "completed", awaiting: [] }, true)).toBe("completed");
     expect(agentDisplayState({ status: "cancelled", awaiting: [] }, true)).toBe("stopped");
-    expect(new Set(["working", "background", "waiting"].map((state) => AGENT_STATE_VISUALS[state as "working"].glyphClass)).size).toBe(3);
+    expect(new Set(["working", "background", "waiting"].map((state) => AGENT_STATE_VISUALS[state as "working"].dotClass)).size).toBe(3);
   });
 });
 
 describe("one state mapping for the panel and the floating menu", () => {
-  it("each member's panel row and its glyph name the same state and draw it from the same table", () => {
+  it("each member's panel row and its mark in the menu name the same state and draw it from the same table", () => {
     const panel = renderPanel();
     const menu = renderMenu();
     const rows = new Map(
       [...panel.matchAll(/<button[^>]*aria-label="([^"]*): open conversation[^"]*"[^>]*data-state="([^"]*)"/g)].map(
-        ([, task, state]) => [task, state],
+        ([, name, state]) => [name, state],
       ),
     );
-    const glyphs = [...menu.matchAll(/<span[^>]*data-role="[^"]*"[^>]*>/g)].map(([tag]) => ({
-      name: attr(tag, "data-name"),
-      state: attr(tag, "data-state"),
-      className: attr(tag, "class"),
+    // A member's mark: its wrapper names it, the mark inside draws the state dot.
+    const glyphs = [...menu.matchAll(/<span[^>]*data-role="[^"]*"[^>]*>([^]*?)<\/span><\/span><\/span>/g)].map(([whole]) => ({
+      name: attr(whole, "data-name"),
+      state: attr(whole, "data-state"),
+      className: whole,
     }));
     const expected = { engine: "working", hub: "background", messenger: "completed", verifier: "waiting" };
     expect(Object.fromEntries(glyphs.map((glyph) => [glyph.name, glyph.state]))).toEqual(expected);
     for (const agent of agents().filter((item) => item.kind !== "workflow")) {
       const state = expected[agent.memberName as keyof typeof expected];
-      expect(rows.get(agent.label ?? "")).toBe(state);
+      expect(rows.get(agent.memberName ?? "")).toBe(state);
       expect(glyphs.find((glyph) => glyph.name === agent.memberName)?.className).toContain(
-        AGENT_STATE_VISUALS[state as keyof typeof AGENT_STATE_VISUALS].glyphClass,
+        AGENT_STATE_VISUALS[state as keyof typeof AGENT_STATE_VISUALS].dotClass,
       );
     }
   });

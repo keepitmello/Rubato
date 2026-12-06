@@ -523,12 +523,12 @@
     var(--rb-shadow-card);
 }
 /* Inset 0.5px row dividers aligned to the 16px text axis instead of full-bleed 1px rules. */
-:is([data-settings-page-scroll] [data-slot="settings-group"], [data-rubato-grouped-card], [data-rubato-inactive-section])
+:is([data-settings-page-scroll] [data-slot="settings-group"], [data-rubato-grouped-card], [data-rubato-inactive-section], [data-rubato-rows])
   > :not(:first-child) {
   position: relative;
   border-top-color: transparent;
 }
-:is([data-settings-page-scroll] [data-slot="settings-group"], [data-rubato-grouped-card], [data-rubato-inactive-section])
+:is([data-settings-page-scroll] [data-slot="settings-group"], [data-rubato-grouped-card], [data-rubato-inactive-section], [data-rubato-rows])
   > :not(:first-child)::before {
   content: "";
   position: absolute;
@@ -538,6 +538,11 @@
   height: 0.5px;
   background: var(--rb-hairline);
   pointer-events: none;
+}
+/* An agent row (RubatoAgentsPanel) starts its divider on the title axis, past the 16px model mark
+   and its 10px gap, so the marks read as one column. */
+:is([data-rubato-grouped-card], [data-rubato-rows]) > [data-rubato-agent-row]:not(:first-child)::before {
+  left: calc(var(--rb-card-inset) + 26px);
 }
 [data-settings-page-scroll] [data-slot="settings-row"] {
   padding-inline: var(--rb-card-inset);

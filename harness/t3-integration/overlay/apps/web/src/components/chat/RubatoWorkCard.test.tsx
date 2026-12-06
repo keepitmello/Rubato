@@ -43,6 +43,9 @@ describe("the work card", () => {
     expect(html).toContain("Starting");
     expect(html).toContain("원화 출금 설계");
     expect(html).toContain("opus-5-5-sub");
+    // The launched model's maker shows as its logo, with the card's state on its corner.
+    expect(html).toContain('data-rubato-model-mark="logo"');
+    expect(html).toContain("d97757");
     expect(html).toContain("Looking for the conversation");
     expect(html).not.toContain("Open thread");
   });
@@ -58,7 +61,7 @@ describe("the work card", () => {
 
   it("marks a fork", () => {
     const html = renderToStaticMarkup(<RubatoWorkCard launch={{ ...launch, tool: "fork", title: null }} environmentId={"env" as never} />);
-    expect(html).toContain("· Fork");
+    expect(html).toContain("<span class=\"shrink-0\">Fork</span>");
     expect(html).toContain('data-rubato-work-card-tool="fork"');
   });
 });

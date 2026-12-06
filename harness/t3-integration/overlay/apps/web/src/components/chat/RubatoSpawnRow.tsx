@@ -15,21 +15,22 @@ import type {
 } from "@t3tools/contracts";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
-import { BotIcon, ChevronRightIcon, UsersIcon } from "lucide-react";
-import { type KeyboardEvent, type SyntheticEvent, useMemo, useState } from "react";
+import { ChevronRightIcon } from "lucide-react";
+import { Fragment, type KeyboardEvent, type SyntheticEvent, useMemo, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { setOpenedInPanel } from "../../rubatoPanelViews";
 import { useTurnItemDetail } from "../../state/queries";
 import { type RubatoSessionState, usePublishedRubatoSessionState } from "../../state/rubatoSessionState";
-import { agentMetaParts, agentTaskLabel, teamCountsLabel } from "../RubatoAgentsPanel";
+import { AgentMetaLine, agentTaskLabel, teamCountsLabel, teamCountsParts } from "../RubatoAgentsPanel";
 import {
   type RubatoSubagent,
   formatSubagentModelLabel,
   rubatoAgentsFromSessionState,
 } from "../rubatoAgentPanelModel";
-import { AgentElapsed } from "../rubatoAgentStatus";
+import { AgentModelMark } from "../rubatoAgentModelMark";
+import { AgentElapsed, StatusDot, agentDisplayState, type AgentDisplayState } from "../rubatoAgentStatus";
 import { toolOutputText } from "./rubatoWorkCardModel";
 
 const SPAWN_TOOLS = new Set(["Agent", "task", "team_create"]);
@@ -61,17 +62,6 @@ const STATUS_WORD: Record<RubatoSubagent["status"], string> = {
   failed: "Failed",
   cancelled: "Stopped",
   interrupted: "Stopped",
-};
-
-const STATUS_DOT_CLASS: Record<RubatoSubagent["status"], string> = {
-  pending: "bg-info",
-  running: "bg-info",
-  waiting: "bg-info",
-  idle: "bg-muted-foreground/50",
-  completed: "bg-success",
-  failed: "bg-destructive",
-  cancelled: "bg-muted-foreground/60",
-  interrupted: "bg-muted-foreground/60",
 };
 
 export type RubatoSpawn =
@@ -331,7 +321,7 @@ export function RubatoTimelineSpawnCard({
   const spawn = useRubatoSpawn(threadKey, item);
   if (!spawn) return null;
   return (
-    <div className="my-1.5 rounded-lg border border-border/70 bg-card/80 px-1 py-1">
+    <div data-rubato-grouped-card="" className="my-1.5 overflow-hidden">
       <RubatoSpawnRow spawn={spawn} threadRef={threadRef ?? null} />
     </div>
   );
@@ -359,8 +349,7 @@ export function RubatoSpawnRow({
   const durationMs =
     agent.startedAt && agent.completedAt ? Date.parse(agent.completedAt) - Date.parse(agent.startedAt) : null;
   const statusWord = STATUS_WORD[agent.status];
-  const task = spawn.kind === "team" ? `Taskforce · ${agent.title}` : agentTaskLabel(agent);
-  const metaLine = spawn.kind === "agent" ? agentMetaParts(agent).join(" · ") : "";
+  const task = spawn.kind === "team" ? agent.title : agentTaskLabel(agent);
   const body = activity?.trim() ?? "";
   const firstLine = body.split("\n").find((line) => line.trim().length > 0) ?? null;
   const canOpenPanel = threadRef !== undefined && threadRef !== null;
@@ -376,7 +365,7 @@ export function RubatoSpawnRow({
     if (canExpand) setOpen((value) => !value);
   };
 
-  const Icon = spawn.kind === "team" ? UsersIcon : BotIcon;
+  const teamState = spawn.kind === "team" ? spawnTeamState(spawn) : null;
 
   return (
     <div className="flex flex-col">
@@ -399,98 +388,97 @@ export function RubatoSpawnRow({
         }
         data-rubato-spawn-row={spawn.kind}
         className={cn(
-          "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors",
+          "group/subagent flex w-full min-w-0 items-start gap-2.5 px-4 py-2.5 text-left transition-colors",
           interactive &&
-            "cursor-pointer hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+            "cursor-pointer hover:bg-[var(--rb-fill-quiet)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
         )}
       >
-        <span
-          aria-hidden
-          className="relative inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted ring-2 ring-background"
-        >
-          <Icon className="size-3.5 text-muted-foreground" />
-          <span
-            className={cn(
-              "absolute -right-px -bottom-px size-2 rounded-full ring-2 ring-background",
-              STATUS_DOT_CLASS[agent.status],
-            )}
-          />
-        </span>
+        {spawn.kind === "agent" ? (
+          <AgentModelMark model={agent.model} state={agentDisplayState(agent)} size="lg" className="mt-px" />
+        ) : null}
         <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-2">
-            <span className="min-w-0 truncate text-xs font-medium text-foreground">{task}</span>
-            {metaLine ? (
-              <span className="min-w-0 truncate font-mono text-[.7rem] text-muted-foreground/70">
-                {metaLine}
-              </span>
+          <span className="flex min-h-[1.125rem] items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground" translate="no">
+              {task}
+            </span>
+            <span
+              className={cn(
+                "shrink-0 text-xs",
+                failed ? "text-destructive" : "text-muted-foreground",
+              )}
+            >
+              {statusWord}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              {!live && durationMs !== null && durationMs >= 0 ? (
+                formatDuration(durationMs)
+              ) : agent.startedAt ? (
+                <AgentElapsed agent={agent} />
+              ) : null}
+            </span>
+            {canOpenPanel ? (
+              <ChevronRightIcon
+                aria-hidden
+                className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/subagent:text-foreground"
+              />
             ) : null}
           </span>
-          <span
-            className={cn(
-              "block truncate text-2xs leading-relaxed",
-              failed ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            {firstLine ?? statusWord}
-          </span>
+          {spawn.kind === "team" ? (
+            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+              {teamState ? <StatusDot state={teamState} /> : null}
+              <span>Taskforce</span>
+              {teamCountsParts(spawn.members, true).map((part) => (
+                <Fragment key={part}>
+                  <span aria-hidden>·</span>
+                  <span>{part}</span>
+                </Fragment>
+              ))}
+            </span>
+          ) : (
+            <>
+              {firstLine ? (
+                <span
+                  className={cn(
+                    "mt-0.5 block truncate text-xs",
+                    failed ? "text-destructive" : "text-muted-foreground",
+                  )}
+                  translate="no"
+                >
+                  {firstLine}
+                </span>
+              ) : null}
+              <AgentMetaLine agent={agent} className="mt-0.5 block truncate text-[11px] text-muted-foreground/80" />
+            </>
+          )}
         </span>
-        {firstLine !== null ? (
-          <span
-            className={cn(
-              "shrink-0 text-xs",
-              failed ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            {statusWord}
-          </span>
-        ) : null}
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-          {!live && durationMs !== null && durationMs >= 0 ? (
-            formatDuration(durationMs)
-          ) : agent.startedAt ? (
-            <AgentElapsed agent={agent} />
-          ) : null}
-        </span>
-        {canOpenPanel ? (
-          <ChevronRightIcon
-            aria-hidden
-            className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/subagent:text-foreground"
-          />
-        ) : null}
       </div>
       {open ? (
-        <div className="mt-1 cursor-default rounded-md bg-muted/40 px-3 py-2" onClick={stop} onPointerDown={stop}>
+        <div className="mx-4 mb-2.5 cursor-default rounded-md bg-muted/40 px-3 py-2" onClick={stop} onPointerDown={stop}>
           <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">{body}</pre>
         </div>
       ) : null}
       {spawn.kind === "team" && spawn.members.length > 0 ? (
-        <div className="mt-1 flex flex-col gap-1 border-t border-border/50 px-2 pt-1.5 pb-1">
-          {spawn.members.map((member) => {
-            const memberMeta = agentMetaParts(member).join(" · ");
-            return (
-              <div
-                key={member.id}
-                className="flex min-w-0 items-baseline justify-between gap-2 text-2xs"
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span
-                    aria-hidden
-                    className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT_CLASS[member.status])}
-                  />
-                  <span className="truncate font-medium text-foreground/90">
-                    {member.memberName ?? member.title}
-                  </span>
-                </span>
-                {memberMeta ? (
-                  <span className="truncate font-mono text-[.68rem] text-muted-foreground/80">
-                    {memberMeta}
-                  </span>
-                ) : null}
-              </div>
-            );
-          })}
+        <div className="mx-4 flex flex-col border-t-[0.5px] border-[var(--rb-hairline)] py-1">
+          {spawn.members.map((member) => (
+            <div key={member.id} className="flex min-h-7 min-w-0 items-center gap-2.5 text-xs">
+              <AgentModelMark model={member.model} state={agentDisplayState(member, true)} size="sm" />
+              <span className="min-w-0 flex-1 truncate text-foreground/90" translate="no">
+                {member.memberName ?? member.title}
+              </span>
+              <AgentMetaLine
+                agent={member}
+                compact
+                className="min-w-0 shrink truncate text-[11px] text-muted-foreground"
+              />
+            </div>
+          ))}
         </div>
       ) : null}
     </div>
   );
+}
+
+/** The team's one state for its header: a failed member shows, then the team's own. */
+function spawnTeamState(spawn: Extract<RubatoSpawn, { kind: "team" }>): AgentDisplayState {
+  return spawn.members.some((member) => member.status === "failed") ? "failed" : agentDisplayState(spawn.team);
 }

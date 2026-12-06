@@ -25,7 +25,6 @@ import {
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   Bot,
-  Check,
   ChevronDown,
   ChevronRight,
   Circle,
@@ -34,6 +33,7 @@ import {
   Lock,
 } from "lucide-react";
 import {
+  Fragment,
   createContext,
   useCallback,
   useContext,
@@ -49,6 +49,8 @@ import { ScrollArea } from "~/components/ui/scroll-area";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { setOpenedInPanel, useOpenedInPanel } from "../rubatoPanelViews";
 import { RubatoAgentSession } from "./RubatoAgentSession";
+import { AgentModelMark } from "./rubatoAgentModelMark";
+import { RubatoInactiveSection } from "./settings/RubatoSettingsPatterns";
 import {
   AGENT_STATE_VISUALS,
   AgentElapsed,
@@ -213,6 +215,60 @@ function AssignmentLine({ agent }: { agent: RuntimeSubagent }) {
   );
 }
 
+/**
+ * The third line with each part its own text, so the Korean interface finds every word; the
+ * model is a name and stays as written. Compact keeps the role and model only.
+ */
+export function AgentMetaLine({
+  agent,
+  quiet = null,
+  compact = false,
+  className,
+}: {
+  agent: RuntimeSubagent;
+  quiet?: string | null;
+  compact?: boolean;
+  className?: string;
+}) {
+  const model = agent.modelLabel ?? formatSubagentModelLabel(agent.model, agent.effort);
+  const parts = agentMetaParts(agent);
+  const shown = compact ? parts.filter((part, index) => index === 0 || part === model).slice(0, 2) : parts;
+  if (shown.length === 0 && !quiet) return null;
+  return (
+    <span className={cn("tabular-nums", className)}>
+      {shown.map((part, index) => (
+        <Fragment key={`${index}:${part}`}>
+          {index > 0 ? <span aria-hidden> · </span> : null}
+          <span translate={part === model ? "no" : undefined}>{part}</span>
+        </Fragment>
+      ))}
+      {quiet ? (
+        <>
+          {shown.length > 0 ? <span aria-hidden> · </span> : null}
+          <span className="text-warning-foreground">{quiet}</span>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
+/** A team-scoped id ("team:<run>…") is the roster's key, not words anyone wrote for the member. */
+const TEAM_KEY_RE = /^team:/;
+
+/**
+ * A team member leads with its name in the team, then the task it was given when that is words
+ * of its own; a plain agent is its task.
+ */
+export function agentRowTitleParts(
+  agent: RuntimeSubagent,
+  inTeam: boolean,
+): { readonly name: string | null; readonly task: string | null } {
+  const task = agentTaskLabel(agent);
+  const name = inTeam && agent.memberName ? agent.memberName : null;
+  if (!name) return { name: null, task };
+  return { name, task: TEAM_KEY_RE.test(task) || task === name ? null : task };
+}
+
 function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: boolean }) {
   const openAgent = useContext(OpenAgentContext);
   const state = agentDisplayState(agent, inTeam);
@@ -221,72 +277,59 @@ function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: 
   const assignment = inTeam ? assignmentLabel(agent) : null;
   const quiet = useQuietLabel(agent);
   const task = agentTaskLabel(agent);
-  const meta = agentMetaParts(agent);
-  const metaRow = assignment ? "row-start-4" : "row-start-3";
+  const titleParts = agentRowTitleParts(agent, inTeam);
+  const title = titleParts.name ?? task;
   return (
-    <div className="min-w-0">
-      <button
-        type="button"
-        aria-label={`${task}: open conversation. ${statusLabel}`}
-        data-state={state}
-        onClick={() => openAgent(agent.id)}
-        className={cn(
-          "grid w-full cursor-pointer grid-cols-[0.375rem_minmax(0,1fr)_auto] items-center gap-x-2 rounded-md px-1.5 py-1 text-left hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-          assignment
-            ? "h-[4.875rem] grid-rows-[1.25rem_1.125rem_1rem_1rem]"
-            : "h-[3.875rem] grid-rows-[1.25rem_1.125rem_1rem]",
-        )}
-      >
-        <span className="col-start-1 row-start-1 flex items-center">
-          <StatusDot state={state} />
-        </span>
-        <span className="col-start-2 row-start-1 min-w-0 truncate text-sm font-medium" title={task}>
-          {inTeam && agent.memberName ? (
-            <span className="mr-1.5 font-mono text-xs text-muted-foreground">{agent.memberName}</span>
-          ) : null}
-          {task}
-        </span>
-        <span className="col-start-3 row-start-1 min-w-14 text-right font-mono text-[.7rem] text-muted-foreground/80">
-          <span className="inline-flex items-center gap-1">
-            <AgentElapsed agent={agent} />
-            {agent.status === "completed" ? (
-              <Check aria-hidden className="size-3 text-success" />
+    <button
+      type="button"
+      aria-label={`${title}: open conversation. ${statusLabel}`}
+      data-state={state}
+      data-rubato-list-row=""
+      data-rubato-agent-row=""
+      onClick={() => openAgent(agent.id)}
+      className="flex w-full min-w-0 cursor-pointer items-start gap-2.5 px-4 py-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    >
+      <AgentModelMark model={agent.model} state={state} className="mt-px" />
+      <span className="min-w-0 flex-1">
+        <span className="flex min-h-[1.125rem] items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={task} translate="no">
+            {titleParts.name ? <span>{titleParts.name}</span> : null}
+            {titleParts.name && titleParts.task ? (
+              <span className="ml-1.5 font-normal text-muted-foreground">{titleParts.task}</span>
             ) : null}
-            <ChevronRight aria-hidden className="size-3" />
+            {titleParts.name ? null : task}
           </span>
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            <AgentElapsed agent={agent} />
+          </span>
+          <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground/60" />
         </span>
         <span
           className={cn(
-            "col-start-2 col-end-4 row-start-2 block truncate text-xs",
+            "mt-0.5 block truncate text-xs",
             agent.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground",
           )}
         >
           <StateLine {...line} />
         </span>
         {assignment ? (
-          <span
-            className="col-start-2 col-end-4 row-start-3 truncate text-[.7rem] text-muted-foreground/80"
-            title={assignment}
-          >
+          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground/80" title={assignment}>
             <AssignmentLine agent={agent} />
           </span>
         ) : null}
-        <span className={cn("col-start-2 col-end-4 truncate font-mono text-[.7rem] tabular-nums text-muted-foreground/70", metaRow)}>
-          {meta.join(" · ")}
-          {quiet ? <span className="text-warning-foreground"> · {quiet}</span> : null}
-        </span>
-        <span className="sr-only">{statusLabel}</span>
-      </button>
-    </div>
+        <AgentMetaLine
+          agent={agent}
+          quiet={quiet}
+          className="mt-0.5 block truncate text-[11px] text-muted-foreground/80"
+        />
+      </span>
+      <span className="sr-only">{statusLabel}</span>
+    </button>
   );
 }
 
 function SectionLabel({ children }: { children: ReactNode }) {
-  return (
-    <div className="px-1.5 pt-1 pb-0.5 text-[.65rem] font-medium uppercase tracking-wider text-muted-foreground">
-      {children}
-    </div>
-  );
+  return <h3 className="px-1 text-[13px] font-semibold leading-5">{children}</h3>;
 }
 
 /** ["2 working", "1 on a job", "1 waiting"], nonzero parts only, by the same states the rows show. */
@@ -364,8 +407,8 @@ function BoardTaskRow({ task, board }: { task: SubagentBoardTask; board: Subagen
         aria-label={`#${task.id} ${task.subject}: ${state}${hasBrief ? `. ${open ? "Hide" : "Show"} brief` : ""}`}
         onClick={() => setOpen((value) => hasBrief && !value)}
         className={cn(
-          "flex w-full min-w-0 items-center gap-2 rounded-sm px-1.5 py-1 text-left focus-visible:outline-2 focus-visible:outline-ring",
-          hasBrief ? "hover:bg-accent/40" : "cursor-default",
+          "flex w-full min-w-0 items-center gap-2.5 px-4 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          hasBrief ? "hover:bg-[var(--rb-fill-quiet)]" : "cursor-default",
         )}
       >
         <BoardStatusIcon task={task} blocked={blocked} />
@@ -376,18 +419,18 @@ function BoardTaskRow({ task, board }: { task: SubagentBoardTask; board: Subagen
           )}
           title={task.subject}
         >
-          <span className="font-mono text-muted-foreground/70">#{task.id}</span> {task.subject}
+          <span className="text-muted-foreground/70 tabular-nums">#{task.id}</span> {task.subject}
         </span>
-        <span className="max-w-36 shrink-0 truncate font-mono text-[.65rem] text-muted-foreground">
+        <span className="max-w-36 shrink-0 truncate text-[11px] text-muted-foreground">
           {state}
         </span>
       </button>
       {open && hasBrief ? (
         <div
           id={detailsId}
-          className="mb-1 ml-7 mr-1.5 space-y-1 rounded-md border border-border/50 bg-background/40 p-2 text-xs"
+          className="mx-4 mb-2 ml-10 space-y-1 rounded-md bg-muted/40 p-2 text-xs"
         >
-          <p className="font-mono text-[.65rem] text-muted-foreground">Brief for the agent</p>
+          <p className="text-[11px] font-medium text-muted-foreground">Brief for the agent</p>
           <p className="whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
             {task.description}
             {task.descriptionTruncated ? "…" : ""}
@@ -405,38 +448,35 @@ function TeamBoard({ board }: { board: SubagentBoard }) {
   const done = board.tasks.filter((task) => task.status === "completed").length;
   const active = board.tasks.filter((task) => task.status === "in_progress").length;
   return (
-    <div className="px-1 pb-1">
+    <div>
       <button
         type="button"
         aria-expanded={open}
         aria-controls={listId}
+        data-rubato-list-row=""
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring"
+        className="flex w-full items-center gap-2 px-4 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
-        {open ? (
-          <ChevronDown aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-        ) : (
-          <ChevronRight aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-        )}
-        <span className="text-xs font-medium">Board</span>
-        <span className="font-mono text-[.7rem] tabular-nums text-muted-foreground">
-          {total === 0 ? "no tasks yet" : `${done}/${total} done`}
-          {active > 0 ? ` · ${active} in progress` : ""}
+        <ChevronRight
+          aria-hidden
+          className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
+        />
+        <span className="text-[13px] font-medium">Board</span>
+        <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
+          <span>{total === 0 ? "no tasks yet" : `${done}/${total} done`}</span>
+          {active > 0 ? <span>{`${active} in progress`}</span> : null}
+          {total > 0 ? (
+            <span aria-hidden className="h-1 w-11 shrink-0 overflow-hidden rounded-[2px] bg-muted">
+              <span
+                className="block h-full rounded-[2px] bg-success"
+                style={{ width: `${Math.round((done / total) * 100)}%` }}
+              />
+            </span>
+          ) : null}
         </span>
-        {total > 0 ? (
-          <span
-            aria-hidden
-            className="ml-auto h-1 w-16 shrink-0 overflow-hidden rounded-full bg-muted"
-          >
-            <span
-              className="block h-full rounded-full bg-success"
-              style={{ width: `${Math.round((done / total) * 100)}%` }}
-            />
-          </span>
-        ) : null}
       </button>
       {open && total > 0 ? (
-        <ul id={listId} className="mt-0.5 space-y-0.5">
+        <ul id={listId} className="pb-1.5">
           {board.tasks.map((task) => (
             <BoardTaskRow key={task.id} task={task} board={board} />
           ))}
@@ -446,74 +486,53 @@ function TeamBoard({ board }: { board: SubagentBoard }) {
   );
 }
 
-function TaskforceCard({ group }: { group: AgentPanelWorkflowGroup }) {
+/**
+ * A taskforce as rows of the card it sits in: its header, then (open) its members and board.
+ * A running team is its own card and starts open; an ended one is a row among the ended.
+ */
+function TaskforceRows({ group }: { group: AgentPanelWorkflowGroup }) {
   const team = group.workflow;
   const [open, setOpen] = useState(() => !isSettled(team.status));
   const members = teamMembers(group);
   const name = team.workflowName ?? agentTaskLabel(team);
   const failed = members.some((member) => member.status === "failed");
   const dotState: AgentDisplayState = failed ? "failed" : agentDisplayState(team);
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-expanded={false}
-        className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left hover:bg-accent/40"
-      >
-        <StatusDot state={dotState} />
-        <span className="min-w-0 truncate text-sm font-medium">{name}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-1 font-mono text-[.7rem] text-muted-foreground/80">
-          <span>
-            {members.length} {members.length === 1 ? "member" : "members"}
-          </span>
-          {team.startedAt ? (
-            <>
-              <span>·</span>
-              <AgentElapsed agent={team} />
-            </>
-          ) : null}
-          <ChevronRight aria-hidden className="size-3" />
-        </span>
-      </button>
-    );
-  }
   return (
-    <section className="rounded-lg border border-border/50 bg-card/30 p-1">
+    <>
       <button
         type="button"
-        onClick={() => setOpen(false)}
-        aria-expanded
-        className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-accent/40"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        data-rubato-list-row=""
+        data-rubato-team-row=""
+        className="flex w-full min-w-0 items-start gap-2 px-4 py-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
-        <StatusDot state={dotState} />
-        <span className="max-w-[45%] shrink-0 truncate text-sm font-medium" title={name}>{name}</span>
-        <span className="ml-auto flex min-w-0 items-center gap-1 font-mono text-[.7rem] text-muted-foreground/80">
-          <span className="min-w-0 truncate" title={teamCountsLabel(members, true)}>
-            <CountParts members={members} inTeam />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-semibold" title={name} translate="no">
+            {name}
           </span>
-          {team.startedAt ? (
-            <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
-              <span>·</span>
-              <AgentElapsed agent={team} />
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+            <StatusDot state={dotState} />
+            <span className="min-w-0 truncate" title={teamCountsLabel(members, true)}>
+              <CountParts members={members} inTeam />
             </span>
-          ) : null}
-          <ChevronDown aria-hidden className="size-3 shrink-0" />
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5 pt-px text-xs text-muted-foreground tabular-nums">
+          {team.startedAt ? <AgentElapsed agent={team} /> : null}
+          <ChevronDown
+            aria-hidden
+            className={cn("size-3.5 text-muted-foreground/60 transition-transform", !open && "-rotate-90")}
+          />
         </span>
       </button>
-      <div className="border-t border-border/40 pt-0.5">
-        {members.length > 0 ? (
-          members.map((member) => <AgentRow key={member.id} agent={member} inTeam />)
-        ) : (
-          <AgentRow agent={team} />
-        )}
-      </div>
-      {team.board ? (
-        <div className="border-t border-border/40 pt-0.5">
-          <TeamBoard board={team.board} />
-        </div>
-      ) : null}
-    </section>
+      {open
+        ? members.length > 0
+          ? members.map((member) => <AgentRow key={member.id} agent={member} inTeam />)
+          : <AgentRow agent={team} />
+        : null}
+      {open && team.board ? <TeamBoard board={team.board} /> : null}
+    </>
   );
 }
 
@@ -534,81 +553,50 @@ export function splitAgentsByActivity(agents: ReadonlyArray<RuntimeSubagent>): {
   return { live, finished };
 }
 
-function GroupToggle({
-  open,
-  onToggle,
-  label,
-  detail,
-  controls,
-}: {
-  open: boolean;
-  onToggle: () => void;
-  label: string;
-  detail: ReactNode;
-  controls: string;
-}) {
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-controls={controls}
-      onClick={onToggle}
-      className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring"
-    >
-      {open ? (
-        <ChevronDown aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-      ) : (
-        <ChevronRight aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-      )}
-      <span className="text-xs font-medium">{label}</span>
-      <span className="font-mono text-[.7rem] tabular-nums text-muted-foreground">{detail}</span>
-    </button>
-  );
-}
-
+/** Plain agents: those under way in one card, the finished folded below it. */
 function AgentGroups({ agents }: { agents: ReadonlyArray<RuntimeSubagent> }) {
   const { live, finished } = splitAgentsByActivity(agents);
-  const [liveOpen, setLiveOpen] = useState(true);
-  const [finishedOpen, setFinishedOpen] = useState(false);
-  const liveId = useId();
-  const finishedId = useId();
   return (
     <>
       {live.length > 0 ? (
-        <div>
-          <GroupToggle
-            open={liveOpen}
-            onToggle={() => setLiveOpen((value) => !value)}
-            label="In progress"
-            detail={String(live.length)}
-            controls={liveId}
-          />
-          {liveOpen ? (
-            <div id={liveId}>
-              {live.map((agent) => (
-                <AgentRow key={agent.id} agent={agent} />
-              ))}
-            </div>
-          ) : null}
+        <div data-rubato-grouped-card="">
+          {live.map((agent) => (
+            <AgentRow key={agent.id} agent={agent} />
+          ))}
         </div>
       ) : null}
       {finished.length > 0 ? (
-        <div>
-          <GroupToggle
-            open={finishedOpen}
-            onToggle={() => setFinishedOpen((value) => !value)}
-            label="Finished"
-            detail={<CountParts members={finished} />}
-            controls={finishedId}
-          />
-          {finishedOpen ? (
-            <div id={finishedId}>
-              {finished.map((agent) => (
-                <AgentRow key={agent.id} agent={agent} />
-              ))}
-            </div>
-          ) : null}
+        <RubatoInactiveSection title="Finished" count={finished.length} summary={<CountParts members={finished} />}>
+          <div data-rubato-rows="">
+            {finished.map((agent) => (
+              <AgentRow key={agent.id} agent={agent} />
+            ))}
+          </div>
+        </RubatoInactiveSection>
+      ) : null}
+    </>
+  );
+}
+
+/** Taskforces: each running one its own card, the ended folded below them. */
+function TaskforceGroups({ groups }: { groups: ReadonlyArray<AgentPanelWorkflowGroup> }) {
+  const running = groups.filter((group) => !isSettled(group.workflow.status));
+  const ended = groups.filter((group) => isSettled(group.workflow.status));
+  return (
+    <>
+      {running.map((group) => (
+        <div key={group.workflow.id} data-rubato-grouped-card="">
+          <TaskforceRows group={group} />
         </div>
+      ))}
+      {ended.length > 0 ? (
+        <RubatoInactiveSection title="Ended taskforces" count={ended.length}>
+          <div data-rubato-rows="">
+            {ended.map((group) => (
+              <TaskforceRows key={group.workflow.id} group={group} />
+            ))}
+          </div>
+        </RubatoInactiveSection>
       ) : null}
     </>
   );
@@ -635,39 +623,46 @@ function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam:
   const state = agentDisplayState(agent, inTeam);
   const job = state === "background" ? awaitedWorkLabel(agent) : null;
   const assignment = inTeam ? assignmentLabel(agent) : null;
+  const titleParts = agentRowTitleParts(agent, inTeam);
   return (
-    <div className="min-w-0 py-0.5">
-      <p className="line-clamp-3 text-sm font-medium [overflow-wrap:anywhere]">
-        {inTeam && agent.memberName ? (
-          <span className="mr-1.5 font-mono text-xs text-muted-foreground">{agent.memberName}</span>
-        ) : null}
-        {task}
-      </p>
-      <p className="flex min-w-0 items-center gap-1.5 font-mono text-[.7rem] text-muted-foreground/80">
-        <StatusDot state={state} />
-        <span>{agentStatusLabel(agent, state)}</span>
-        {job ? (
-          <>
-            <span aria-hidden>·</span>
-            <span translate="no" className="min-w-0 truncate">{job}</span>
-          </>
-        ) : null}
-        {agent.startedAt ? (
-          <>
-            <span>·</span>
-            <AgentElapsed agent={agent} />
-          </>
-        ) : null}
-        {quiet ? <span className="text-warning-foreground">· {quiet}</span> : null}
-      </p>
-      {assignment ? (
-        <p className="truncate text-[.7rem] text-muted-foreground/80">
-          <AssignmentLine agent={agent} />
+    <div className="flex min-w-0 items-start gap-2.5 py-0.5">
+      <AgentModelMark model={agent.model} state={state} className="mt-0.5" />
+      <div className="min-w-0 flex-1">
+        <p className="line-clamp-3 text-[13px] font-medium [overflow-wrap:anywhere]" translate="no">
+          {titleParts.name ? <span>{titleParts.name}</span> : null}
+          {titleParts.name && titleParts.task ? (
+            <span className="ml-1.5 font-normal text-muted-foreground">{titleParts.task}</span>
+          ) : null}
+          {titleParts.name ? null : task}
         </p>
-      ) : null}
-      <p className="truncate font-mono text-[.7rem] text-muted-foreground/70">
-        {agentMetaParts(agent).join(" · ")}
-      </p>
+        <p className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+          <span>{agentStatusLabel(agent, state)}</span>
+          {job ? (
+            <>
+              <span aria-hidden>·</span>
+              <span translate="no" className="min-w-0 truncate">{job}</span>
+            </>
+          ) : null}
+          {agent.startedAt ? (
+            <>
+              <span aria-hidden>·</span>
+              <AgentElapsed agent={agent} />
+            </>
+          ) : null}
+          {quiet ? (
+            <>
+              <span aria-hidden>·</span>
+              <span className="text-warning-foreground">{quiet}</span>
+            </>
+          ) : null}
+        </p>
+        {assignment ? (
+          <p className="truncate text-[11px] text-muted-foreground/80">
+            <AssignmentLine agent={agent} />
+          </p>
+        ) : null}
+        <AgentMetaLine agent={agent} className="block truncate text-[11px] text-muted-foreground/80" />
+      </div>
     </div>
   );
 }
@@ -739,36 +734,36 @@ export function RubatoAgentsPanel({
     );
   }
   const hasTeams = model.workflows.length > 0;
+  const working = model.runningCount + model.waitingCount;
   return (
     <OpenAgentContext.Provider value={openAgent}>
     <div className="flex h-full min-h-0 flex-col">
       <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col gap-3 p-2">
+        <div className="flex flex-col gap-[22px] px-3 pt-4 pb-3">
           {hasTeams ? (
-            <section className="flex flex-col gap-1.5">
+            <section className="flex flex-col gap-2">
               <SectionLabel>Taskforce</SectionLabel>
-              {model.workflows.map((group) => (
-                <TaskforceCard key={group.workflow.id} group={group} />
-              ))}
+              <TaskforceGroups groups={model.workflows} />
             </section>
           ) : null}
           {model.directAgents.length > 0 ? (
-            <section className="flex flex-col gap-1">
+            <section className="flex flex-col gap-2">
               {hasTeams ? <SectionLabel>Agents</SectionLabel> : null}
               <AgentGroups agents={model.directAgents} />
             </section>
           ) : null}
         </div>
       </ScrollArea>
-      <footer className="flex items-center gap-2 border-t border-border/60 px-3 py-1.5 font-mono text-[.7rem] text-muted-foreground">
-        {model.runningCount + model.waitingCount > 0 ? (
-          <span className="text-info-foreground">
-            ● {model.runningCount + model.waitingCount} working
+      <footer className="flex items-center gap-3 border-t-[0.5px] border-[var(--rb-hairline)] px-4 py-1.5 text-[11px] text-muted-foreground tabular-nums">
+        {working > 0 ? (
+          <span className="flex items-center gap-1.5">
+            <StatusDot state="working" />
+            <span>{`${working} working`}</span>
           </span>
         ) : null}
-        {model.backgroundCount > 0 ? <span>{model.backgroundCount} on a job</span> : null}
-        {model.idleCount > 0 ? <span>{model.idleCount} idle</span> : null}
-        {model.settledCount > 0 ? <span>{model.settledCount} settled</span> : null}
+        {model.backgroundCount > 0 ? <span>{`${model.backgroundCount} on a job`}</span> : null}
+        {model.idleCount > 0 ? <span>{`${model.idleCount} idle`}</span> : null}
+        {model.settledCount > 0 ? <span>{`${model.settledCount} settled`}</span> : null}
       </footer>
     </div>
     </OpenAgentContext.Provider>

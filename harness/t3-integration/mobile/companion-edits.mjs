@@ -69,6 +69,7 @@ export const mobileCompanionOverlays = [
   `${companions}/RoomLeadsSheet.test.tsx`,
   `${companions}/CompanionThreadBar.tsx`,
   `${companions}/SessionActivityScreen.tsx`,
+  `${companions}/AgentModelMark.tsx`,
   `${companions}/AgentConversationScreen.tsx`,
   `${companions}/sessionActivity.ts`,
   `${companions}/sessionModelLabel.ts`,

@@ -55,21 +55,21 @@ const RESTING_RING = "bg-transparent ring-1 ring-inset ring-muted-foreground";
 const ON_JOB = "bg-info/30 ring-1 ring-inset ring-info";
 
 /**
- * The one look of each state: the dot in lists, the glyph in the thread details' team strip
- * (fill and motion only; its shape says the role), the label and the word a count uses.
+ * The one look of each state: the dot in lists and on a model mark's corner
+ * (rubatoAgentModelMark), the label and the word a count uses.
  * Blue says something of the agent's own is under way; a hollow ring says only a message wakes it.
  */
 export const AGENT_STATE_VISUALS: Record<
   AgentDisplayState,
-  { readonly dotClass: string; readonly glyphClass: string; readonly label: string; readonly countWord: string }
+  { readonly dotClass: string; readonly label: string; readonly countWord: string }
 > = {
-  working: { dotClass: "bg-info", glyphClass: "bg-info ring-2 ring-info/25 animate-pulse", label: "Working", countWord: "working" },
-  background: { dotClass: ON_JOB, glyphClass: ON_JOB, label: "Background job", countWord: "on a job" },
-  waiting: { dotClass: RESTING_RING, glyphClass: RESTING_RING, label: "Waiting for instructions", countWord: "waiting" },
-  idle: { dotClass: RESTING_RING, glyphClass: RESTING_RING, label: "Idle · resumable", countWord: "idle" },
-  completed: { dotClass: "bg-success", glyphClass: "bg-success", label: "Completed", countWord: "done" },
-  failed: { dotClass: "bg-destructive", glyphClass: "bg-destructive", label: "Failed", countWord: "failed" },
-  stopped: { dotClass: "bg-muted-foreground/60", glyphClass: "bg-muted-foreground/40", label: "Stopped", countWord: "stopped" },
+  working: { dotClass: "bg-info", label: "Working", countWord: "working" },
+  background: { dotClass: ON_JOB, label: "Background job", countWord: "on a job" },
+  waiting: { dotClass: RESTING_RING, label: "Waiting for instructions", countWord: "waiting" },
+  idle: { dotClass: RESTING_RING, label: "Idle · resumable", countWord: "idle" },
+  completed: { dotClass: "bg-success", label: "Completed", countWord: "done" },
+  failed: { dotClass: "bg-destructive", label: "Failed", countWord: "failed" },
+  stopped: { dotClass: "bg-muted-foreground/60", label: "Stopped", countWord: "stopped" },
 };
 
 /** "2 working", "1 on a job", … in the states' order, nonzero only; each part is its own entry for translation. */

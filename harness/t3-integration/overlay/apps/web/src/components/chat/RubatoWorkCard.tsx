@@ -6,21 +6,14 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { turnItemDetailRevision, turnItemNeedsDetailFetch } from "@t3tools/client-runtime/work-log/item-detail";
 import { ThreadId, type EnvironmentId, type OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  ChevronRightIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  CircleDashedIcon,
-  CircleStopIcon,
-  CircleXIcon,
-  LoaderCircleIcon,
-} from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useThreadShell } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
 import { rubatoCompanion } from "../../state/rubatoCompanion";
+import { AgentModelMark } from "../rubatoAgentModelMark";
 import {
   type RubatoLaunch,
   rubatoLaunchOfItem,
@@ -81,25 +74,16 @@ export function useLaunchedThreadId(environmentId: EnvironmentId | null | undefi
   return key ? (foundThreads.get(key) ?? null) : null;
 }
 
-function StateIcon({ state }: { state: WorkCardState }) {
-  const className = "size-3.5 shrink-0";
-  switch (state) {
-    case "starting":
-      return <CircleDashedIcon aria-hidden="true" className={cn(className, "text-muted-foreground")} />;
-    case "working":
-      return <LoaderCircleIcon aria-hidden="true" className={cn(className, "animate-spin text-info")} />;
-    case "waiting":
-      return <CircleAlertIcon aria-hidden="true" className={cn(className, "text-warning")} />;
-    case "done":
-      return <CircleCheckIcon aria-hidden="true" className={cn(className, "text-success")} />;
-    case "failed":
-      return <CircleXIcon aria-hidden="true" className={cn(className, "text-destructive")} />;
-    case "stopped":
-      return <CircleStopIcon aria-hidden="true" className={cn(className, "text-muted-foreground")} />;
-    case "idle":
-      return <CircleDashedIcon aria-hidden="true" className={cn(className, "text-muted-foreground/70")} />;
-  }
-}
+/** The dot on the model mark; waiting means a person is asked for something, so it warns. */
+const STATE_DOT_CLASS: Record<WorkCardState, string> = {
+  starting: "bg-transparent ring-1 ring-inset ring-muted-foreground",
+  working: "bg-info",
+  waiting: "bg-warning",
+  done: "bg-success",
+  failed: "bg-destructive",
+  stopped: "bg-muted-foreground/60",
+  idle: "bg-transparent ring-1 ring-inset ring-muted-foreground",
+};
 
 function updatedLabel(at: string, now: number): string {
   const when = new Date(at);
@@ -124,7 +108,8 @@ export function RubatoWorkCard({
   );
   const shell = useThreadShell(ref);
   const title = shell?.title || launch.title || (launch.tool === "fork" ? "Fork" : "New conversation");
-  const model = workCardModelLabel(shell?.modelSelection.model ?? launch.model);
+  const modelId = shell?.modelSelection.model ?? launch.model;
+  const model = workCardModelLabel(modelId);
   const updatedAt = workCardUpdatedAt(shell);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -141,34 +126,40 @@ export function RubatoWorkCard({
     <div
       data-rubato-work-card={state}
       data-rubato-work-card-tool={launch.tool}
-      className={cn(
-        "my-1 w-full max-w-sm overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs",
-        className,
-      )}
+      data-rubato-grouped-card=""
+      className={cn("my-1 w-full max-w-sm overflow-hidden text-card-foreground", className)}
     >
-      <div className="px-3 pt-2 pb-2">
-        <div className="flex items-center gap-1.5 text-xs">
-          <StateIcon state={state} />
-          <span className={cn("font-medium", state === "failed" ? "text-destructive" : "text-foreground/80")}>
-            {WORK_CARD_WORDS[state]}
-          </span>
-          {launch.tool === "fork" ? <span className="text-muted-foreground">· Fork</span> : null}
+      <div className="flex items-start gap-2.5 px-4 py-2.5">
+        <AgentModelMark model={modelId} dotClassName={STATE_DOT_CLASS[state]} size="lg" className="mt-px" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13px] font-medium" translate="no" title={title}>
+            {title}
+          </p>
+          {launch.error !== null ? (
+            <p className="mt-0.5 line-clamp-2 text-destructive/80 text-xs" translate="no">
+              {launch.error}
+            </p>
+          ) : (
+            <p className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+              <span className={cn("shrink-0", state === "failed" && "text-destructive")}>{WORK_CARD_WORDS[state]}</span>
+              {launch.tool === "fork" ? (
+                <>
+                  <span aria-hidden>·</span>
+                  <span className="shrink-0">Fork</span>
+                </>
+              ) : null}
+              {model ? (
+                <>
+                  <span aria-hidden>·</span>
+                  <span className="truncate" translate="no">{model}</span>
+                </>
+              ) : null}
+            </p>
+          )}
         </div>
-        <p className="mt-1 truncate font-medium text-sm" translate="no" title={title}>
-          {title}
-        </p>
-        {launch.error !== null ? (
-          <p className="mt-0.5 line-clamp-2 text-destructive/80 text-xs" translate="no">
-            {launch.error}
-          </p>
-        ) : model ? (
-          <p className="mt-0.5 truncate font-mono text-[.7rem] text-muted-foreground" translate="no">
-            {model}
-          </p>
-        ) : null}
       </div>
       {launch.error === null ? (
-        <div className="flex items-center justify-between gap-2 border-border border-t px-3 py-1.5 text-muted-foreground text-xs">
+        <div className="flex items-center justify-between gap-2 px-4 py-1.5 text-muted-foreground text-xs">
           <span className="truncate tabular-nums">
             {updatedAt ? `Updated ${updatedLabel(updatedAt, now)}` : launch.pending ? "Starting" : "Looking for the conversation"}
           </span>
@@ -176,7 +167,7 @@ export function RubatoWorkCard({
             <button
               type="button"
               onClick={open}
-              className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-1 text-foreground/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="-mr-1 flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-1 text-foreground/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Open thread
               <ChevronRightIcon aria-hidden="true" className="size-3.5" />
