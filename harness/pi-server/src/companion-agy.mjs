@@ -713,17 +713,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
             currentTurn = { executeTool, signal };
             if (payload?.rubatoAgyCompact) {
               const keep = typeof payload.rubatoAgyCompact.keep === 'string' ? payload.rubatoAgyCompact.keep.trim() : '';
-              // Custom `--agent` sessions omit `/compact` from agy's slash handler and treat it
-              // as plain chat; run agy's system `/compact` through its language server when available.
-              const compactedNatively = typeof connection.compact === 'function'
-                ? await connection.compact({ keep, signal })
-                : false;
-              if (!compactedNatively) {
-                await connection.prompt({
-                  prompt: [{ type: 'text', text: keep ? `/compact ${keep}` : '/compact' }],
-                  signal,
-                  onUpdate: () => {},
-                });
+              // A custom agent treats plain /compact as chat, not compaction.
+              if (!await connection.compact?.({ keep, signal })) {
+                throw new Error('Antigravity language server unavailable; context was not compacted.');
               }
               output.content.push({
                 type: 'providerNative',
