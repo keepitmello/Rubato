@@ -44,6 +44,7 @@ import { stepRewindUiEdits, stepRewindUiOverlays } from './step-rewind-ui-edits.
 import { turnActionsEdits, turnActionsOverlays } from './turn-actions-edits.mjs';
 import { ROUTE_TREE_EDITS } from './route-tree-edits.mjs';
 import { statsEdits, statsOverlays } from './stats-edits.mjs';
+import { reportsEdits, reportsOverlays } from './reports-edits.mjs';
 import { callEdits, callOverlays } from './call-edits.mjs';
 import { piAdapterEdits, piAdapterOverlays } from './pi-adapter-edits.mjs';
 import { legacyImportEdits, legacyImportOverlays } from './legacy-import-edits.mjs';
@@ -942,6 +943,11 @@ for (const [relative, changes] of Object.entries(phoneEdits)) {
 // The Stats page (stats-edits.mjs) anchors on the phone edits above.
 overlays.push(...statsOverlays);
 for (const [relative, changes] of Object.entries(statsEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// Error reports from the provider status banner (reports-edits.mjs), next to the stats route.
+overlays.push(...reportsOverlays);
+for (const [relative, changes] of Object.entries(reportsEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // Voice calls with companions (call-edits.mjs): the server route and the root's call layer.
