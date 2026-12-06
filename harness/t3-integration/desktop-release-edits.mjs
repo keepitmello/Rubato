@@ -60,6 +60,12 @@ export const desktopReleaseEdits = {
       'replace',
     ],
     [
+      // T3 installs only from its update button; quitting a Windows app then reopened the old version.
+      '      yield* electronUpdater.setAutoInstallOnAppQuit(false);\n',
+      '      yield* electronUpdater.setAutoInstallOnAppQuit(environment.isPackaged);\n',
+      'replace',
+    ],
+    [
       '    yield* Effect.sleep(AUTO_UPDATE_STARTUP_DELAY).pipe(\n',
       '    yield* Effect.sleep("electron" in process.versions && isPackagedRubato() ? "45 seconds" : AUTO_UPDATE_STARTUP_DELAY).pipe(\n',
       'replace',
