@@ -1,11 +1,13 @@
 // Under a thread's card in the Working section (status-board-edits.mjs): the agents the thread runs
-// right now (state/rubatoWorkingAgents.ts). Folded, one row of their models' logos, so every card
-// keeps one height; the row opens a line for each agent with its logo, its name in its team and
-// what it last said, and a line opens that agent in the thread's Agents panel. The fold is kept per
-// thread (rubatoSidebarFold.ts). The companion leads below Working draw the same lines
+// right now (state/rubatoWorkingAgents.ts). Folded, one row of their models' logos and who they are
+// ("Team imgbox", "2 agents"), so every card keeps one height; unfolded, that row names the first
+// group and a line follows for each agent, by team, with its logo, its name in its team and what it
+// last said. A line opens that agent in the thread's Agents panel. The fold is kept per thread
+// (rubatoSidebarFold.ts). The companion leads below Working draw the same lines
 // (RubatoCompanionWork.tsx).
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type WorkingAgentGroup, workingAgentGroups } from "@t3tools/shared/rubatoWorkingAgents";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon } from "lucide-react";
 import type { KeyboardEvent, MouseEvent } from "react";
@@ -33,6 +35,55 @@ export function AgentMarks({ agents, max = MARKS_SHOWN }: { agents: readonly Wor
       ))}
       {extra > 0 ? <span className="text-xs tabular-nums text-muted-foreground">+{extra}</span> : null}
     </span>
+  );
+}
+
+/** Who works, in words: "Team imgbox" for a team's members, "2 agents" for plain subagents. */
+export function AgentGroupLabel({ group }: { group: WorkingAgentGroup }) {
+  if (group.team !== null) return <span translate="no">{`Team ${group.team}`}</span>;
+  return <span>{group.agents.length === 1 ? "1 agent" : `${group.agents.length} agents`}</span>;
+}
+
+/** Every group's words, side by side. */
+function AgentGroupLabels({ groups }: { groups: readonly WorkingAgentGroup[] }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1 truncate text-xs">
+      {groups.map((group, index) => (
+        <span key={group.team ?? ""} className="flex items-center gap-1">
+          {index > 0 ? <span aria-hidden>·</span> : null}
+          <AgentGroupLabel group={group} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * The agents' lines by team, each under its words; `firstHeading` false when the row above already
+ * names the first group.
+ */
+export function AgentGroups({
+  groups,
+  onOpen,
+  firstHeading,
+}: {
+  groups: readonly WorkingAgentGroup[];
+  onOpen: (agent: WorkingAgent) => void;
+  firstHeading: boolean;
+}) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      {groups.map((group, index) => (
+        <div key={group.team ?? ""} data-rubato-agent-group={group.team ?? ""}>
+          {index > 0 || firstHeading ? (
+            <p className="text-[11px] leading-5 text-muted-foreground">
+              <AgentGroupLabel group={group} />
+            </p>
+          ) : null}
+          <AgentLines agents={group.agents} onOpen={onOpen} />
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -96,6 +147,7 @@ export function RubatoThreadAgents({ environmentId, threadId }: { environmentId:
   const [open, toggle] = useSidebarFold(`agents:${key}`, false);
   const openAgent = useOpenThreadAgent(environmentId, threadId);
   if (!agents || agents.length === 0) return null;
+  const groups = workingAgentGroups(agents);
   return (
     <div
       data-rubato-thread-agents=""
@@ -115,10 +167,12 @@ export function RubatoThreadAgents({ environmentId, threadId }: { environmentId:
         onPointerDown={keep}
         className="flex h-5 w-full min-w-0 items-center gap-1.5 rounded-sm text-left text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <AgentMarks agents={agents} />
+        {/* Unfolded, the lines below show the logos, and this row names the first group they fall in. */}
+        {open ? null : <AgentMarks agents={agents} />}
+        <AgentGroupLabels groups={open ? groups.slice(0, 1) : groups} />
         <ChevronDownIcon aria-hidden className={cn("size-3 shrink-0 transition-transform", open && "rotate-180")} />
       </button>
-      {open ? <AgentLines agents={agents} onOpen={openAgent} /> : null}
+      {open ? <AgentGroups groups={groups} onOpen={openAgent} firstHeading={false} /> : null}
     </div>
   );
 }

@@ -1,10 +1,12 @@
 // Rubato: what runs under the phone's thread list, as on the desktop's sidebar (apps/web
 // RubatoThreadAgents.tsx, RubatoCompanionWork.tsx):
-// - under a thread that has agents at work, one row of their models' logos; a tap unfolds a line
-//   per agent (its logo, its name in its team, what it last said), and a line opens that agent;
+// - under a thread that has agents at work, one row of their models' logos and who they are ("Team
+//   imgbox", "2 agents"); a tap leaves the words and unfolds a line per agent by team (its logo, its
+//   name in its team, what it last said), and a line opens that agent;
 // - at the end of Working, the leads companions started, which the list leaves out, under their
-//   companion's mark while they run: a lead is one line (its model's logo, its title, its agents'
-//   logos, when it last moved), and a tap unfolds what it last said, its agents and "Open".
+//   companion's mark (its SVG icon, else its picture) while they run: a lead is one line (its model's logo, its title, its agents'
+//   logos boxed apart from it, when it last moved), and a tap unfolds what it last said, its agents
+//   by team and "Open".
 // The agents come from the Mac's status board (packages/shared rubatoWorkingAgents.ts), asked while
 // the list is on screen. The folds are kept in the phone's preferences.
 import { useAtomValue } from "@effect/atom-react";
@@ -17,9 +19,16 @@ import {
   type HiddenCompanionWork,
   companionLeadGroups,
 } from "@t3tools/shared/rubatoCompanionWorkThreads";
-import { type WorkingAgent, type WorkingAgentBoard, workingAgentsBySession } from "@t3tools/shared/rubatoWorkingAgents";
+import {
+  type WorkingAgent,
+  type WorkingAgentBoard,
+  type WorkingAgentGroup,
+  workingAgentGroups,
+  workingAgentsBySession,
+} from "@t3tools/shared/rubatoWorkingAgents";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
+import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
@@ -38,6 +47,7 @@ import { useCompanions } from "../companions/companionsStore";
 import { phoneLocale } from "../companions/copy";
 import { awaitPrepared, postRubato, rubatoFetch } from "../companions/rubatoHttp";
 import { startRoomPoll } from "../companions/roomPoll";
+import { companionIconSvg } from "./workingAgentsModel";
 
 const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
 const POLL_MS = 5_000;
@@ -160,6 +170,59 @@ function usePhoneFold(key: string, defaultOpen: boolean): [boolean, () => void] 
   return [flipped ? !defaultOpen : defaultOpen, toggle];
 }
 
+// ---- companion marks ---------------------------------------------------------------------------
+
+/** Icons by `<environment>:<companion>`, asked from the companion's own Mac and again after a while. */
+const icons = new Map<string, { readonly url: string | null; readonly at: number }>();
+const iconsLoading = new Set<string>();
+const iconListeners = new Set<() => void>();
+const ICON_FRESH_MS = 10 * 60_000;
+
+function subscribeIcons(listener: () => void) {
+  iconListeners.add(listener);
+  return () => {
+    iconListeners.delete(listener);
+  };
+}
+
+function usePhoneCompanionIcon(environmentId: string, companionId: string): string | null {
+  const key = `${environmentId}:${companionId}`;
+  const held = useSyncExternalStore(subscribeIcons, () => icons.get(key));
+  useEffect(() => {
+    if ((held && Date.now() - held.at < ICON_FRESH_MS) || iconsLoading.has(key)) return;
+    iconsLoading.add(key);
+    postRubato<{ icon: { url: string } | null }>(
+      environmentId as EnvironmentId, "/rubato/companion", "icon", { companionId }, { timeoutMs: 8_000 },
+    )
+      .then(
+        (answer) => icons.set(key, { url: answer.icon?.url ?? null, at: Date.now() }),
+        // A Mac without icons, or one out of reach: keep what was shown and ask again later.
+        () => icons.set(key, { url: icons.get(key)?.url ?? null, at: Date.now() }),
+      )
+      .finally(() => {
+        iconsLoading.delete(key);
+        for (const listener of iconListeners) listener();
+      });
+  }, [companionId, environmentId, held, key]);
+  return held?.url ?? null;
+}
+
+/**
+ * A companion's mark, for every companion alike and on whichever Mac it lives: its SVG icon (drawn in
+ * the text color), else the built-in companion's line drawing, else its picture, else its initial.
+ */
+function CompanionMark(props: { environmentId: string; companionId: string; art: string | null; title: string }) {
+  const theme = useUniwindTheme();
+  const icon = usePhoneCompanionIcon(props.environmentId, props.companionId);
+  const svg = icon ? companionIconSvg(icon) : null;
+  if (svg) return <SvgXml xml={svg} width={22} height={22} color={theme["--color-foreground"]} accessible={false} />;
+  if (icon) return <Image source={{ uri: icon }} contentFit="contain" style={{ width: 22, height: 22 }} accessible={false} />;
+  if (hasCompanionMascot(props.companionId)) {
+    return <SvgXml xml={mascotSvg[props.companionId]} width={22} height={22} color={theme["--color-foreground"]} accessible={false} />;
+  }
+  return <CompanionAvatar companionId={props.companionId} art={props.art} title={props.title} size={22} />;
+}
+
 // ---- rows --------------------------------------------------------------------------------------
 
 type Pane = "screen" | "sidebar";
@@ -179,6 +242,32 @@ function AgentMarks(props: { agents: readonly WorkingAgent[]; max: number; size?
         <ProviderIcon key={agent.id} provider="rubato-pi" model={agent.model} size={props.size ?? 16} />
       ))}
       {extra > 0 ? <Text className="text-xs tabular-nums text-foreground-muted">+{extra}</Text> : null}
+    </View>
+  );
+}
+
+function groupLabel(group: WorkingAgentGroup): string {
+  if (group.team !== null) return l(`팀 ${group.team}`, `Team ${group.team}`);
+  const count = group.agents.length;
+  return l(`에이전트 ${count}개`, count === 1 ? "1 agent" : `${count} agents`);
+}
+
+/** The agents' lines by team, each under its words; `firstHeading` false when the row above names the first. */
+function AgentGroups(props: {
+  groups: readonly WorkingAgentGroup[];
+  firstHeading: boolean;
+  environmentId: string;
+  threadId: string;
+  pane: Pane;
+}) {
+  return (
+    <View>
+      {props.groups.map((group, index) => (
+        <View key={group.team ?? ""}>
+          {index > 0 || props.firstHeading ? <Text className="pt-1 text-xs text-foreground-muted">{groupLabel(group)}</Text> : null}
+          <AgentLines agents={group.agents} environmentId={props.environmentId} threadId={props.threadId} pane={props.pane} />
+        </View>
+      ))}
     </View>
   );
 }
@@ -233,6 +322,7 @@ export function ThreadRowWithAgents(props: {
   const agents = useThreadAgents(props.environmentId, props.threadId);
   const [open, toggle] = usePhoneFold(`agents:${props.environmentId}:${props.threadId}`, false);
   if (agents.length === 0) return props.renderRow(props.showTrailingDivider);
+  const groups = workingAgentGroups(agents);
   return (
     <View className={props.pane === "sidebar" ? undefined : "bg-screen"}>
       {props.renderRow(false)}
@@ -244,10 +334,22 @@ export function ThreadRowWithAgents(props: {
           onPress={toggle}
           className="min-h-[36px] flex-row items-center gap-2 active:opacity-60"
         >
-          <AgentMarks agents={agents} max={MARKS_SHOWN} />
+          {/* Unfolded, the lines below show the logos, and this row names the first group they fall in. */}
+          {open ? null : <AgentMarks agents={agents} max={MARKS_SHOWN} />}
+          <Text numberOfLines={1} className="min-w-0 flex-shrink text-sm text-foreground-muted">
+            {(open ? groups.slice(0, 1) : groups).map(groupLabel).join(" · ")}
+          </Text>
           <SymbolView name={open ? "chevron.up" : "chevron.down"} size={11} tintColorClassName="text-foreground-muted" />
         </Pressable>
-        {open ? <AgentLines agents={agents} environmentId={props.environmentId} threadId={props.threadId} pane={props.pane} /> : null}
+        {open ? (
+          <AgentGroups
+            groups={groups}
+            firstHeading={false}
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            pane={props.pane}
+          />
+        ) : null}
       </View>
       {props.showTrailingDivider && props.pane !== "sidebar" ? <View className="ml-5 h-px bg-border-subtle" /> : null}
     </View>
@@ -260,7 +362,7 @@ export type PhoneCompanionLeadGroup = CompanionLeadGroup<EnvironmentThreadShell,
 
 export interface PhoneCompanionLeads {
   readonly groups: readonly PhoneCompanionLeadGroup[];
-  /** Each companion's face. */
+  /** Each companion's picture, by `<environment>:<companion>`. */
   readonly art: ReadonlyMap<string, string | null>;
 }
 
@@ -276,9 +378,9 @@ export function usePhoneCompanionLeads(
       groups: companionLeadGroups(
         work,
         (thread) => agents.get(threadKey(thread.environmentId, thread.id)) ?? NO_AGENTS,
-        companions.map((companion) => ({ id: companion.id, title: companion.title })),
+        companions.map((companion) => ({ id: companion.id, title: companion.title, environmentId: companion.environmentId })),
       ),
-      art: new Map(companions.map((companion) => [companion.id, companion.art ?? null] as const)),
+      art: new Map(companions.map((companion) => [`${companion.environmentId}:${companion.id}`, companion.art ?? null] as const)),
     }),
     [work, agents, companions],
   );
@@ -303,24 +405,15 @@ export function PhoneCompanionWork(props: {
     <View accessibilityLabel={l("컴패니언 작업", "Companion work")} className={props.pane === "sidebar" ? "pb-1" : "bg-screen pb-1"}>
       {props.leads.groups.map((group) => (
         <CompanionGroup
-          key={group.companion.id}
+          key={`${group.companion.environmentId}:${group.companion.id}`}
           group={group}
-          art={props.leads.art.get(group.companion.id) ?? null}
+          art={props.leads.art.get(`${group.companion.environmentId}:${group.companion.id}`) ?? null}
           pane={props.pane}
           onSelectThread={props.onSelectThread}
         />
       ))}
     </View>
   );
-}
-
-/** A companion's mark, as the desktop rail draws it: the built-in companion's line drawing, else its face. */
-function CompanionMark(props: { companionId: string; art: string | null; title: string }) {
-  const theme = useUniwindTheme();
-  if (hasCompanionMascot(props.companionId)) {
-    return <SvgXml xml={mascotSvg[props.companionId]} width={22} height={22} color={theme["--color-foreground"]} accessible={false} />;
-  }
-  return <CompanionAvatar companionId={props.companionId} art={props.art} title={props.title} size={22} />;
 }
 
 function CompanionGroup(props: {
@@ -330,7 +423,7 @@ function CompanionGroup(props: {
   onSelectThread: (thread: EnvironmentThreadShell) => void;
 }) {
   const { companion, leads } = props.group;
-  const [open, toggle] = usePhoneFold(`companion:${companion.id}`, true);
+  const [open, toggle] = usePhoneFold(`companion:${companion.environmentId}:${companion.id}`, true);
   return (
     <View>
       <Pressable
@@ -339,7 +432,7 @@ function CompanionGroup(props: {
         onPress={toggle}
         className={`${inset(props.pane)} min-h-[44px] flex-row items-center gap-2.5 active:opacity-60`}
       >
-        <CompanionMark companionId={companion.id} art={props.art} title={companion.title} />
+        <CompanionMark environmentId={companion.environmentId} companionId={companion.id} art={props.art} title={companion.title} />
         <Text numberOfLines={1} className="min-w-0 flex-1 text-[15px] font-t3-bold text-foreground">
           {companion.title}
         </Text>
@@ -377,7 +470,12 @@ function LeadLine(props: {
           <Text numberOfLines={1} className="min-w-0 flex-1 text-base text-foreground">
             {thread.title}
           </Text>
-          {!open && lead.agents.length > 0 ? <AgentMarks agents={lead.agents} max={LEAD_MARKS_SHOWN} size={14} /> : null}
+          {!open && lead.agents.length > 0 ? (
+            // Boxed, so they read as the lead's team and not as the lead, whose logo leads the line.
+            <View className="rounded-[5px] bg-subtle px-1 py-0.5">
+              <AgentMarks agents={lead.agents} max={LEAD_MARKS_SHOWN} size={14} />
+            </View>
+          ) : null}
           <Text className="text-sm tabular-nums text-foreground-tertiary">{timeLabel(thread)}</Text>
         </Pressable>
         {open ? (
@@ -388,7 +486,13 @@ function LeadLine(props: {
               </Text>
             ) : null}
             {lead.agents.length > 0 ? (
-              <AgentLines agents={lead.agents} environmentId={thread.environmentId} threadId={thread.id} pane={props.pane} />
+              <AgentGroups
+                groups={workingAgentGroups(lead.agents)}
+                firstHeading
+                environmentId={thread.environmentId}
+                threadId={thread.id}
+                pane={props.pane}
+              />
             ) : null}
             <Pressable
               accessibilityRole="button"

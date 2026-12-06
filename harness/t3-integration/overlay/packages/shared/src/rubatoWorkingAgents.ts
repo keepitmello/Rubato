@@ -12,6 +12,8 @@ export interface WorkingAgent {
   readonly hostSessionId: string;
   /** Its name in its team; null for a plain subagent. */
   readonly name: string | null;
+  /** Its team's name; null for a plain subagent, which no team holds. */
+  readonly team: string | null;
   readonly model: string | null;
   /** What it last said, the tool it waits on, or the task it was given. */
   readonly doing: string | null;
@@ -21,6 +23,7 @@ export interface WorkingAgent {
 export interface WorkingAgentBoard {
   readonly groups?: ReadonlyArray<{
     readonly kind: string;
+    readonly name?: string | null;
     readonly members: ReadonlyArray<{
       readonly name?: string | null;
       readonly model: string | null;
@@ -46,6 +49,7 @@ export function workingAgentsBySession(board: WorkingAgentBoard | null): Readonl
         id,
         hostSessionId: host,
         name: group.kind === "team" ? (node.name ?? null) : null,
+        team: group.kind === "team" ? (group.name ?? "team") : null,
         model: node.model,
         doing: node.narration ?? node.pendingTool ?? node.task,
       };
@@ -55,4 +59,25 @@ export function workingAgentsBySession(board: WorkingAgentBoard | null): Readonl
     }
   }
   return bySession;
+}
+
+/** A team's members at work, or the plain subagents, as the Working section shows them together. */
+export interface WorkingAgentGroup {
+  /** The team's name; null for the plain subagents. */
+  readonly team: string | null;
+  readonly agents: readonly WorkingAgent[];
+}
+
+/** The agents by team, teams first in the order they appear, then the plain subagents. */
+export function workingAgentGroups(agents: readonly WorkingAgent[]): WorkingAgentGroup[] {
+  const teams = new Map<string, WorkingAgent[]>();
+  const solo: WorkingAgent[] = [];
+  for (const agent of agents) {
+    if (agent.team === null) solo.push(agent);
+    else teams.set(agent.team, [...(teams.get(agent.team) ?? []), agent]);
+  }
+  return [
+    ...[...teams].map(([team, members]) => ({ team, agents: members })),
+    ...(solo.length > 0 ? [{ team: null, agents: solo }] : []),
+  ];
 }

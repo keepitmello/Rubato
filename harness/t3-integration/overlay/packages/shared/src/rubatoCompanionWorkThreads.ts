@@ -116,8 +116,17 @@ export interface CompanionLead<T, A> {
   readonly agents: readonly A[];
 }
 
+/** A companion as the lists know it; `environmentId` names its Mac where a list spans several. */
+export interface CompanionLeadOwner {
+  readonly id: string;
+  readonly title: string;
+  readonly nameless?: boolean;
+  readonly environmentId?: string;
+}
+
 export interface CompanionLeadGroup<T, A> {
-  readonly companion: { readonly id: string; readonly title: string; readonly nameless?: boolean };
+  /** The companion, on the Mac its leads run on. */
+  readonly companion: CompanionLeadOwner & { readonly environmentId: string };
   readonly leads: readonly CompanionLead<T, A>[];
 }
 
@@ -145,34 +154,46 @@ export function leadSaid(thread: Pick<CompanionLeadShell, "source">): string | n
 /**
  * The companions' leads at work, grouped by companion in the companions' order, each group's
  * newest lead first. A lead is at work while its run is or while an agent it started is, as a
- * thread of the person's own stays in Working. A companion no longer listed keeps its id as name.
+ * thread of the person's own stays in Working. A companion is one per Mac: two Macs' companions
+ * with the same id are two groups. One no longer listed keeps its id as its name.
  */
 export function companionLeadGroups<T extends CompanionLeadShell, A>(
   work: readonly HiddenCompanionWork<T>[],
   agentsOf: (thread: T) => readonly A[],
-  companions: readonly { readonly id: string; readonly title: string; readonly nameless?: boolean }[],
+  companions: readonly CompanionLeadOwner[],
 ): CompanionLeadGroup<T, A>[] {
-  const byCompanion = new Map<string, CompanionLead<T, A>[]>();
+  const groups = new Map<string, { companionId: string; environmentId: string; leads: CompanionLead<T, A>[] }>();
   for (const { thread, companionId } of work) {
     if (thread.archivedAt !== null) continue;
     const agents = agentsOf(thread);
     if (!leadRunIsActive(thread) && agents.length === 0) continue;
     const lead: CompanionLead<T, A> = { thread, said: leadSaid(thread), agents };
-    const list = byCompanion.get(companionId);
-    if (list) list.push(lead);
-    else byCompanion.set(companionId, [lead]);
+    const key = `${thread.environmentId}\u0000${companionId}`;
+    const group = groups.get(key);
+    if (group) group.leads.push(lead);
+    else groups.set(key, { companionId, environmentId: thread.environmentId, leads: [lead] });
   }
-  const rank = (id: string) => {
-    const at = companions.findIndex((companion) => companion.id === id);
+  const indexOf = (companionId: string, environmentId: string) =>
+    companions.findIndex(
+      (companion) =>
+        companion.id === companionId && (companion.environmentId === undefined || companion.environmentId === environmentId),
+    );
+  const rank = (group: { companionId: string; environmentId: string }) => {
+    const at = indexOf(group.companionId, group.environmentId);
     return at === -1 ? companions.length : at;
   };
-  return [...byCompanion.entries()]
-    .toSorted(([left], [right]) => rank(left) - rank(right))
-    .map(([id, leads]) => {
-      const known = companions.find((companion) => companion.id === id);
+  return [...groups.values()]
+    .toSorted((left, right) => rank(left) - rank(right))
+    .map((group) => {
+      const known = companions[indexOf(group.companionId, group.environmentId)];
       return {
-        companion: known ? { id, title: known.title, ...(known.nameless ? { nameless: true } : {}) } : { id, title: id },
-        leads: leads.toSorted((left, right) => right.thread.createdAt.localeCompare(left.thread.createdAt)),
+        companion: {
+          id: group.companionId,
+          title: known?.title ?? group.companionId,
+          ...(known?.nameless ? { nameless: true } : {}),
+          environmentId: group.environmentId,
+        },
+        leads: group.leads.toSorted((left, right) => right.thread.createdAt.localeCompare(left.thread.createdAt)),
       };
     });
 }

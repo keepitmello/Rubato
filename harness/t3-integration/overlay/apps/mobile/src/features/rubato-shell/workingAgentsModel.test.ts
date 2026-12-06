@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { withCompanionWork, workingRowKeys } from "./workingAgentsModel";
+import { companionIconSvg, withCompanionWork, workingRowKeys } from "./workingAgentsModel";
 
 const thread = (key: string) => ({ type: "v2-thread", key });
 const shelf = (type: string, count = 1) => ({ type, key: type, count, expanded: true, disabled: false });
@@ -44,5 +44,19 @@ describe("withCompanionWork", () => {
     const items = [thread("ready")];
     expect(withCompanionWork(items, 0, open)).toBe(items);
     expect(withCompanionWork(items, 2, { enabled: false, expanded: true })).toBe(items);
+  });
+});
+
+describe("companionIconSvg", () => {
+  const svgUrl = (text: string) => `data:image/svg+xml;base64,${btoa(text)}`;
+  it("draws a companion's own line icon, whoever made the companion", () => {
+    const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M1 1L23 23" stroke="currentColor"/></svg>';
+    expect(companionIconSvg(svgUrl(icon))).toBe(icon);
+  });
+  it("leaves pictures and anything reaching outside the drawing to the picture", () => {
+    expect(companionIconSvg("data:image/png;base64,AAAA")).toBeNull();
+    expect(companionIconSvg(svgUrl('<svg><image href="https://x/y.png"/></svg>'))).toBeNull();
+    expect(companionIconSvg(svgUrl('<svg><script>alert(1)</script></svg>'))).toBeNull();
+    expect(companionIconSvg(svgUrl("<html></html>"))).toBeNull();
   });
 });
