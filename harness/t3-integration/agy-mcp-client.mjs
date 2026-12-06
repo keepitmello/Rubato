@@ -572,6 +572,12 @@ export function createAgyDaemonClient({
           return raw.alive;
         },
       };
+      // close() ran while this attempt was still finding the daemon: it saw no connection to
+      // close, so this one must not outlive it.
+      if (closed) {
+        raw.destroy();
+        throw new Error("AGY MCP client is closed");
+      }
       activeConn = conn;
       lastDaemonPid = raw.pid ?? null;
 

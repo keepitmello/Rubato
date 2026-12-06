@@ -739,3 +739,25 @@ test("end-to-end thin stdio proxies share one real Pi daemon across lead and tea
   while (pidIsAlive(desc.pid) && Date.now() < deadline) await sleep(50);
   assert.equal(pidIsAlive(desc.pid), false, "real daemon should exit cleanly after all proxies disconnect");
 });
+
+test("a client closed while it is still finding the daemon leaves no connection behind", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "agy-close-race-"));
+  const descriptorPath = path.join(dir, "daemon.json");
+  const daemon = await startAgyMcpDaemon({ descriptorPath, codeStamp: "test", idleTimeoutMs: Infinity,
+    openSession: async () => ({ list: () => [], call: () => ({}), close() {} }) });
+  try {
+    let found;
+    const target = new Promise((resolve) => { found = resolve; });
+    const client = createAgyDaemonClient({ resolveTarget: () => target });
+    const connecting = client.connect().catch(() => {});
+    await client.close();
+    found({ descriptorPath, codeStamp: "test", daemonDir: dir, agentDir: dir, runtimeRoot: "" });
+    await connecting;
+    await sleep(50);
+    assert.equal(client.isConnected(), false);
+    assert.equal(daemon.sessionCount, 0);
+  } finally {
+    await daemon.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

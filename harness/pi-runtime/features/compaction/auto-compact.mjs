@@ -80,6 +80,21 @@ function isCompactionEntry(entry) {
  * (or at all if the branch has never been compacted). Prevents re-compacting an idle
  * session that already compacted with no new activity.
  */
+/**
+ * A wrap-up nudge the branch shows unanswered by compaction or by the user: the session went
+ * down between the nudge and its compaction, so the wrap-up turn is still the one to compact on.
+ */
+export function wrapUpPendingOnBranch(entries) {
+  if (!Array.isArray(entries)) return false;
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (isCompactionEntry(entry)) return false;
+    if (entry?.type === "message" && entry.message?.role === "user") return false;
+    if (entry?.type === "custom_message" && entry.customType === AUTO_COMPACT_NUDGE_CUSTOM_TYPE) return true;
+  }
+  return false;
+}
+
 export function hasUserInputSinceLastCompaction(entries) {
   if (!Array.isArray(entries) || entries.length === 0) return false;
   for (let index = entries.length - 1; index >= 0; index--) {
@@ -275,6 +290,10 @@ export function attachAutoCompact(pi, { settingsManager, now = Date.now } = {}) 
 
   pi.on("session_start", (_event, ctx) => {
     latestCtx = ctx;
+    // What lived only in memory before a restart comes back from the branch: a wrap-up still
+    // waiting for its compaction, or else the pre-expiry timer of an idle session.
+    wrapUpPending = wrapUpPendingOnBranch(readBranch(ctx)) ? "resumed" : null;
+    if (wrapUpPending === null) schedulePreExpiryIfDue(ctx);
   });
 
   pi.on("session_shutdown", () => {

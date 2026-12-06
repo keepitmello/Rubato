@@ -453,6 +453,49 @@ function formatDynamic(rules, targetPath, cwd, config) {
   return `\n\nAdditional project instructions matched for ${display}:\n\n${rendered.join("\n\n")}`;
 }
 
+const DIRECTORY_CONTEXT = /\[Directory Context: ([^\]\n]+)\]\n/g;
+const DYNAMIC_HEADER = "\n\nAdditional project instructions matched for ";
+const INSTRUCTIONS_FROM = /^Instructions from: (.+)$/gm;
+
+/**
+ * What this window's tool results already carry, read back from the branch after the latest
+ * compaction: the folders whose AGENTS.md was attached, and the dynamic rules. Both are checked
+ * against today's file, so one edited since is attached again. A restart would otherwise attach
+ * them all a second time.
+ */
+function injectedOnBranch(ctx, maxRuleChars) {
+  const directories = new Set();
+  const rules = new Set();
+  const branch = ctx?.sessionManager?.getBranch?.();
+  if (!Array.isArray(branch)) return { directories, rules };
+  for (const entry of branch.slice(branch.findLastIndex((item) => item?.type === "compaction") + 1)) {
+    const message = entry?.type === "message" ? entry.message : undefined;
+    if (message?.role !== "toolResult" || !TRACKED_TOOLS.has(message.toolName) || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (block?.type !== "text" || typeof block.text !== "string") continue;
+      for (const [, path] of block.text.matchAll(DIRECTORY_CONTEXT)) {
+        // Only when the file still reads as it was attached: an edited AGENTS.md is attached again.
+        try {
+          const attached = truncateUtf8(readFileSync(path, "utf8"), DEFAULT_MAX_AGENTS_BYTES).text;
+          if (block.text.includes(`[Directory Context: ${path}]\n${attached}`)) directories.add(dirname(path));
+        } catch { /* a file gone since is not attached again either */ }
+      }
+      const at = block.text.indexOf(DYNAMIC_HEADER);
+      if (at < 0) continue;
+      for (const [, path] of block.text.slice(at).matchAll(INSTRUCTIONS_FROM)) {
+        try {
+          const content = readFileSync(path, "utf8");
+          const { body } = parseRule(content);
+          // A long rule was cut with a notice; its leading part is enough to tell it is the same text.
+          const shown = body.length <= maxRuleChars ? body : body.slice(0, Math.max(0, maxRuleChars - 300));
+          if (block.text.includes(`Instructions from: ${path}\n${shown}`)) rules.add(`${canonical(path)}\0${hash(content)}`);
+        } catch { /* a file gone since is not attached again either */ }
+      }
+    }
+  }
+  return { directories, rules };
+}
+
 function sessionKey(ctx) {
   return ctx.sessionManager.getSessionFile?.() ?? ctx.sessionManager.getSessionId?.() ?? "__rubato_prompt_rules_singleton__";
 }
@@ -573,7 +616,12 @@ export function createInstructionExtension({ settingsManager, env = process.env 
       latestRules = [];
     };
 
-    pi.on("session_start", reset);
+    pi.on("session_start", (_event, ctx) => {
+      reset();
+      const { directories, rules } = injectedOnBranch(ctx, config.maxRuleChars);
+      if (directories.size > 0) injectedBySession.set(sessionKey(ctx), directories);
+      for (const key of rules) dynamicInjected.add(key);
+    });
     pi.on("session_compact", reset);
     pi.on("session_shutdown", reset);
 

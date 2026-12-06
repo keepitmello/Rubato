@@ -226,3 +226,20 @@ test("only the direct tool set starts active; other extension tools wait in the 
   const named = probes.filter((name) => !broad.details.activated.includes(name));
   for (const name of named) assert.match(broad.content[0].text, new RegExp(`not active.*${name}`));
 });
+
+test("a restart restores tools activated on the live branch, not on a branch the user rewound away from", async () => {
+  const { createToolSearchExtension, emitActivationMarker } = await import("./index.mjs");
+  const { deriveExtensionRegistrationId } = await import("./marker.mjs");
+  const tool = (name) => ({ name, label: name, description: name, exposure: "search", searchKeywords: [], sourceInfo: { path: "ext.mjs" } });
+  const [kept, rewound] = [tool("kept_tool"), tool("rewound_tool")];
+  const activation = (t) => ({ type: "message", message: { role: "toolResult", details: {
+    marker: emitActivationMarker([{ name: t.name, registrationId: deriveExtensionRegistrationId(t.sourceInfo, t.name) }]) } } });
+  const live = activation(kept);
+  let active = ["read"];
+  const handlers = {};
+  createToolSearchExtension()({ on: (name, handler) => { handlers[name] = handler; }, registerLazyToolActivator() {}, registerTool() {},
+    getAllTools: () => [kept, rewound], getActiveTools: () => active, setActiveTools: (names) => { active = names; } });
+  handlers.session_start({}, { sessionManager: { getEntries: () => [activation(rewound), live], getBranch: () => [live] } });
+  assert.ok(active.includes(kept.name));
+  assert.ok(!active.includes(rewound.name));
+});
