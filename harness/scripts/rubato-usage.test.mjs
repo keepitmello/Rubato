@@ -14,7 +14,6 @@ import {
   formatUsageText,
   recommendLeadPools,
   anthropicUsageWindows,
-  antigravitySummaryWindows,
   codexUsageWindows,
   collectUsage,
   cursorUsageWindows,
@@ -22,7 +21,6 @@ import {
 } from "./rubato-usage.mjs";
 import { usageJson } from "./rubato-auth.mjs";
 import { recordGeminiRequest } from "../rubato-pi/src/gemini-request-count.mjs";
-import { ANTIGRAVITY_USER_AGENT } from "../rubato-pi/src/antigravity-id.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "rubato-usage-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -259,150 +257,33 @@ test("direct google-antigravity usage is disconnected and makes no requests", as
   assert.deepEqual(rows, []);
 });
 
-const agyInputs = (readAgyLogin, routes = {}) => {
-  const { fetchImpl, calls } = fakeFetch(routes);
-  return {
-    calls,
-    input: {
-      providers: [], accountsOf: async () => [], credentialOf: async () => undefined, slotOf: () => undefined,
-      observed: { accounts: {} }, fetchImpl, now: () => NOW, readAgyLogin,
-    },
-  };
-};
-
-test("the local agy login reports Gemini quota as its own row, asking as the sessions do", async () => {
-  const { calls, input } = agyInputs(async () => ({ access: "agy-access", expiry: new Date(NOW + 3_600_000).toISOString() }), {
-    "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary": {
-      body: { groups: [{ buckets: [
-        { bucketId: "gemini-weekly", window: "weekly", remainingFraction: 0.6 },
-        { bucketId: "gemini-5h", window: "5h", remainingFraction: 1 },
-      ] }] },
-    },
-  });
-  const { accounts: rows } = await collectUsage(input);
-  assert.equal(calls[0].authorization, "Bearer agy-access");
-  assert.equal(calls[0].userAgent, ANTIGRAVITY_USER_AGENT);
-  assert.deepEqual(rows.map((row) => [row.provider, row.account]), [["google-antigravity", "agy"]]);
-  assert.deepEqual(rows[0].usageLimits.windows.map((window) => [window.label, Math.round(window.usedPercent)]), [
-    ["Gemini · Weekly", 40],
-    ["Gemini · 5-hour", 0],
-  ]);
-});
-
-test("a lapsed agy token says so without asking Google", async () => {
-  const { calls, input } = agyInputs(async () => ({ access: "old", expiry: new Date(NOW - 1).toISOString() }));
-  const { accounts: rows } = await collectUsage(input);
-  assert.deepEqual(calls, []);
-  assert.match(rows[0].usageLimits.unavailable.message, /renews the next time agy runs/);
-});
-
-test("no agy login, no agy row", async () => {
-  const { calls, input } = agyInputs(async () => undefined);
-  assert.deepEqual((await collectUsage(input)).accounts, []);
-  assert.deepEqual(calls, []);
-});
-
-test("usageJson reads registered agy logins by profile, not by display name or Keychain", async () => {
+test("usageJson never reads agy logins or asks Google for Antigravity quota", async () => {
+  // Antigravity Terms §6(a): agy's OAuth login is not used outside the agy runtime.
   const home = join(scratch, "agy-home");
-  const t3Home = join(scratch, "custom-t3");
-  const state = join(t3Home, "userdata");
-  const agy = (displayName, { owner, enabled = true, authMethod = "oauth-personal" } = {}) => ({
-    driver: "antigravity", displayName, enabled, config: { authMethod },
+  const state = join(home, ".rubato", "t3-home", "userdata");
+  const agy = (displayName) => ({
+    driver: "antigravity", displayName, enabled: true, config: { authMethod: "oauth-personal" },
     environment: [
-      { name: "RUBATO_LOCAL_AGY_AGENT", value: "worker" },
+      { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
       { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
-      ...(owner ? [{ name: "RUBATO_LOCAL_AGY_LOGIN", value: owner }] : []),
     ],
   });
   mkdirSync(state, { recursive: true });
   writeFileSync(join(state, "settings.json"), JSON.stringify({
-    providerInstances: {
-      "worker-alias": agy("Companion", { owner: "agy-internal-2" }),
-      "agy-internal-1": agy("Antigravity [sub]"),
-      "agy-internal-2": agy("main"),
-      "agy-internal-3": agy("sub2"),
-      "agy-expired": agy("Expired"),
-      "agy-missing": agy("Missing"),
-      "agy-invalid": agy("Invalid"),
-      "agy-disabled": agy("Disabled", { enabled: false }),
-      "agy-api": agy("API key", { authMethod: "gemini-api-key" }),
-    },
-    rubatoAccountNames: { "agy-internal-1": "sub" },
+    providerInstances: { "agy-main": agy("main"), "agy-sub": agy("sub") },
   }));
-  const accounts = [
-    ["agy-internal-1", 0.002], ["agy-internal-2", 0.926], ["agy-internal-3", 0],
-    ["agy-expired", 0.9, NOW - 1],
-  ];
-  const tokenPath = (id) => join(state, "providers", "antigravity",
-    createHash("sha256").update(id).digest("hex"), "antigravity-acp", "antigravity-oauth-token");
-  const files = new Map(accounts.map(([id, , expiry = NOW + 3_600_000]) => [
-    tokenPath(id), JSON.stringify({ token: { access_token: id, expiry: new Date(expiry).toISOString() } }),
-  ]));
-  files.set(tokenPath("agy-invalid"), '{"token":{"access_token":"secret-fixture", bad json');
-  for (const [file, contents] of files) {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, contents);
+  for (const id of ["agy-main", "agy-sub"]) {
+    const tokenFile = join(state, "providers", "antigravity",
+      createHash("sha256").update(id).digest("hex"), "antigravity-acp", "antigravity-oauth-token");
+    mkdirSync(dirname(tokenFile), { recursive: true });
+    writeFileSync(tokenFile, JSON.stringify({ token: { access_token: `token-${id}`, expiry: new Date(NOW + 3_600_000).toISOString() } }));
   }
-  const calls = [];
-  const result = await usageJson({ env: { HOME: home, RUBATO_T3_HOME: t3Home }, home }, {
-    providers: [], now: () => NOW,
-    readAgyLogin: async () => assert.fail("registered profiles must not use Keychain"),
-    fetchImpl: async (url, { headers }) => {
-      assert.match(url, /^https:\/\/daily-cloudcode-pa\.googleapis\.com\/v1internal:retrieveUserQuotaSummary$/);
-      calls.push(headers.authorization);
-      const account = accounts.find(([id]) => `Bearer ${id}` === headers.authorization);
-      assert.ok(account);
-      return Response.json({ buckets: [{ bucketId: "gemini-weekly", window: "weekly", remainingFraction: account[1] }] });
-    },
+  const { fetchImpl, calls } = fakeFetch({});
+  const result = await usageJson({ env: { HOME: home }, home, credentials: { read: async () => undefined } }, {
+    providers: [], fetchImpl, now: () => NOW,
   });
-  assert.deepEqual(calls.sort(), ["Bearer agy-internal-1", "Bearer agy-internal-2", "Bearer agy-internal-3"]);
-  assert.deepEqual(result.accounts.map(({ account, accountLabel }) => [account, accountLabel]), [
-    ["agy-internal-2", "main"], ["agy-internal-1", "sub"], ["agy-internal-3", "sub2"],
-    ["agy-expired", "Expired"], ["agy-missing", "Missing"], ["agy-invalid", "Invalid"],
-  ]);
-  const text = formatUsageText(result);
-  assert.match(text, /^Antigravity \(agy\) main: Gemini · Weekly 93% left$/m);
-  assert.match(text, /^Antigravity \(agy\) sub: Gemini · Weekly <1% left$/m);
-  assert.match(text, /^Antigravity \(agy\) sub2: Gemini · Weekly 0% left$/m);
-  assert.match(text, /Expired: unreadable: .*lapsed/);
-  assert.match(text, /Missing: unreadable: .*no saved login/i);
-  assert.match(text, /Invalid: unreadable: .*invalid/i);
-  assert.doesNotMatch(text, /all accounts|secret-fixture/);
-  assert.equal(formatUsageOneLine(result), "Recommend: Neon (93%) | Neon 93%");
-  for (const [file, contents] of files) assert.equal(readFileSync(file, "utf8"), contents);
-});
-
-test("unreadable T3 settings do not turn a default login into a profile reading", async () => {
-  const home = join(scratch, "broken-t3-home");
-  const state = join(home, ".rubato", "t3-home", "userdata");
-  mkdirSync(state, { recursive: true });
-  writeFileSync(join(state, "settings.json"), '{"sensitive-fixture": malformed');
-  let keychainReads = 0;
-  const result = await usageJson({ env: { HOME: home }, home }, {
-    providers: [],
-    readAgyLogin: async () => { keychainReads++; },
-  });
-  assert.equal(keychainReads, 0);
-  assert.match(formatUsageText(result), /unreadable: Could not read Antigravity profiles from T3 settings/);
-  assert.doesNotMatch(JSON.stringify(result), /sensitive-fixture/);
-});
-
-test("a Pro account's separate Argon bucket keeps its own name beside the shared Gemini pair", () => {
-  // Shape of retrieveUserQuotaSummary for a Google AI Pro account, 2026-11-20.
-  const windows = antigravitySummaryWindows({ groups: [
-    { displayName: "Gemini Models", buckets: [
-      { bucketId: "gemini-weekly", window: "weekly", remainingFraction: 0.9 },
-      { bucketId: "gemini-5h", window: "5h", remainingFraction: 0.5 },
-    ] },
-    { displayName: "Claude and GPT models", buckets: [{ bucketId: "3p-weekly", window: "weekly", remainingFraction: 1 }] },
-    { displayName: "Gemini 4 Argon", buckets: [{ bucketId: "gemini-argon-wtu-weekly", window: "weekly", remainingFraction: 1 }] },
-  ] });
-  assert.deepEqual(windows.map((window) => [window.id, window.label]), [
-    ["gemini-weekly", "Gemini · Weekly"],
-    ["gemini-5h", "Gemini · 5-hour"],
-    ["3p-weekly", "Claude & GPT (shared) · Weekly"],
-    ["gemini-argon-wtu-weekly", "Gemini 4 Argon · Weekly"],
-  ]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(result.accounts, []);
 });
 
 test("usageJson reads accounts and observations from the agent directory", async () => {
@@ -419,7 +300,6 @@ test("usageJson reads accounts and observations from the agent directory", async
     providers: [{ id: "anthropic", label: "Anthropic" }],
     accountsOf: async () => [{ name: "setup-token", source: "setup-token" }],
     fetchImpl,
-    readAgyLogin: async () => undefined,
   });
   assert.deepEqual(result.accounts.map((row) => [row.account, row.usageLimits.windows.length]), [["setup-token", 2]]);
 });
@@ -436,7 +316,6 @@ test("Gemini API is removed from usage collection", async () => {
     providers: [{ id: "google", label: "Gemini API" }],
     accountsOf: async () => [{ name: "keychain", source: "gemini Keychain" }],
     now: () => NOW,
-    readAgyLogin: async () => undefined,
   });
   assert.equal(result.accounts.length, 0);
 });

@@ -3,9 +3,7 @@
 //
 // TTY 에서는 명령어를 치지 않는다. 화살표로 고르고 Enter 로 들어가고 Esc 로 나온다.
 // 붙여넣기가 본질인 자리(API 키, setup-token)만 줄 입력을 쓴다.
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
@@ -954,67 +952,8 @@ export async function usageJson(ctx, overrides = {}) {
     slotOf: (credential, name) => findSlot(credential, name),
     observed: readObservedUsage(usageObservedPath(authJsonPath(env, ctx.home))),
     geminiRequestsPath: geminiRequestsPath(authJsonPath(env, ctx.home)),
-    readAgyProfiles: () => readAgyProfiles(env, homeOf(ctx)),
-    readAgyLogin: readLocalAgyLogin,
     ...overrides,
   });
-}
-
-async function readAgyProfiles(env, home) {
-  const state = env.RUBATO_T3_STATE_DIR || join(env.RUBATO_T3_HOME || env.T3CODE_HOME || join(home, ".rubato", "t3-home"), "userdata");
-  let settings;
-  try {
-    settings = JSON.parse(await readFile(join(state, "settings.json"), "utf8"));
-  } catch (error) {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  }
-  const instances = new Map(Object.entries(settings?.providerInstances ?? {}));
-  const label = (value) => typeof value === "string" ? value.trim() : "";
-  const profiles = new Map();
-  for (const [id, instance] of instances) {
-    if (instance?.driver !== "antigravity" || !instance.enabled || instance.config?.enabled === false
-      || (instance.config?.authMethod ?? "oauth-personal") !== "oauth-personal") continue;
-    const flags = Array.isArray(instance.environment) ? instance.environment : [];
-    const flag = (name) => label(flags.find((entry) => entry?.name === `RUBATO_LOCAL_AGY_${name}`)?.value);
-    if (!flag("AGENT") || !/^(1|true)$/i.test(flag("ISOLATED"))) continue;
-    // Match T3's Antigravity driver: alias agents share the owner's profile. The directory
-    // is keyed by the instance ID, not by its editable display name (e.g. "main").
-    const account = flag("LOGIN") || id;
-    if (profiles.has(account)) continue;
-    const accountLabel = label(settings.rubatoAccountNames?.[account]) || label(instances.get(account)?.displayName) || account;
-    const key = createHash("sha256").update(account).digest("hex");
-    const file = join(state, "providers", "antigravity", key, "antigravity-acp", "antigravity-oauth-token");
-    profiles.set(account, { account, accountLabel, readLogin: () => readAgyProfileLogin(file) });
-  }
-  return [...profiles.values()];
-}
-
-async function readAgyProfileLogin(file) {
-  let token;
-  try {
-    token = JSON.parse(await readFile(file, "utf8"))?.token;
-  } catch (error) {
-    if (error.code === "ENOENT") return undefined;
-    throw new Error(error instanceof SyntaxError ? "The saved agy login is invalid." : "The saved agy login is unreadable.");
-  }
-  if (typeof token?.access_token !== "string" || !token.access_token || typeof token.expiry !== "string"
-    || !Number.isFinite(Date.parse(token.expiry))) throw new Error("The saved agy login is invalid.");
-  return { access: token.access_token, expiry: token.expiry };
-}
-
-/** The local agy CLI's Google login from the macOS Keychain, or undefined when agy is not signed in. */
-async function readLocalAgyLogin() {
-  if (process.platform !== "darwin") return undefined;
-  const { readAntigravityKeychainSecret, decodeAntigravityKeychainSecret } = await import("../rubato-pi/src/antigravity-keychain-import.mjs");
-  let secret;
-  try {
-    secret = await readAntigravityKeychainSecret({ signal: AbortSignal.timeout(5_000) });
-  } catch (error) {
-    if (error instanceof Error && error.message.endsWith("is missing")) return undefined;
-    throw error;
-  }
-  return decodeAntigravityKeychainSecret(secret);
 }
 
 export function createJsonInteraction({ stdin = process.stdin, stdout = process.stdout } = {}) {
