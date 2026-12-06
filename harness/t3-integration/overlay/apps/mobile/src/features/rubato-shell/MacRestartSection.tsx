@@ -1,5 +1,6 @@
-// Rubato: Settings › Environments › selected Mac — restart that Mac's Rubato from the phone
-// (macRestart.ts). Asks first, then follows the job through the Mac's absence to its result.
+// Rubato: Settings › Environments › selected computer (macOS or Windows) — restart its Rubato from
+// the phone (macRestart.ts). Asks first, then follows the restart through the computer's absence to
+// its result.
 import { AuthEnvironmentMaintainScope, type EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -64,7 +65,7 @@ export function MacRestartSection(props: {
   function start() {
     Alert.alert(
       gt`Restart Rubato on ${{ mac: props.label }}?`,
-      gt`Rubato waits for running work to finish before reopening on your Mac.`,
+      gt`Rubato waits for running work to finish, then reopens.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {
@@ -81,9 +82,9 @@ export function MacRestartSection(props: {
               .catch((error: unknown) => {
                 if (!mounted.current) return;
                 const message = !isRubatoRequestError(error)
-                  ? gt`The Mac did not take the restart.`
+                  ? gt`The computer did not take the restart.`
                   : error.status === 404
-                    ? gt`Update Rubato on this Mac to restart it from the phone.`
+                    ? gt`Update Rubato on this computer to restart it from the phone.`
                     : error.message;
                 Alert.alert(
                   gt`Could not restart`,
@@ -98,7 +99,7 @@ export function MacRestartSection(props: {
   }
 
   function restartNow() {
-    Alert.alert(gt`Restart now?`, gt`Work still running on the Mac will be interrupted.`, [
+    Alert.alert(gt`Restart now?`, gt`Work still running there will be interrupted.`, [
       { text: gt`Keep waiting`, style: "cancel" },
       {
         text: gt`Restart now`,
@@ -118,14 +119,14 @@ export function MacRestartSection(props: {
   const description = !settled
     ? null
     : !props.connected
-      ? gt`Connect to this Mac to restart Rubato.`
+      ? gt`Connect to this computer to restart Rubato.`
       : !canMaintain
         ? gt`This connection does not have permission to restart Rubato.`
         : null;
   return (
     <SettingsSection
       title="Rubato"
-      footer={gt`This phone reconnects automatically when Rubato is back on your Mac.`}
+      footer={gt`This phone reconnects automatically when Rubato is back.`}
     >
       <View>
         <ListActionRow

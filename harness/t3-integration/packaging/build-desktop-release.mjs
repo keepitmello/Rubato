@@ -76,13 +76,24 @@ function assertIsolatedT3Dir(t3Dir) {
   }
 }
 
-async function stampDesktopPackageJson(desktopDir, version) {
-  const pkgPath = path.join(desktopDir, "package.json");
-  const pkg = JSON.parse(await readFile(pkgPath, "utf8"));
-  pkg.version = version;
-  pkg.productName = RUBATO_PRODUCT_NAME;
-  await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
-  return pkgPath;
+/**
+ * The release version goes on the desktop app and on the server it starts. The server reports its
+ * package version to paired phones, and a phone that asked the desktop to update waits for the
+ * server to come back on the version the desktop downloaded; left on T3's own version, that wait
+ * never ends and the phone calls a finished update a failure.
+ */
+export async function stampReleasePackageJsons(t3Dir, version) {
+  const stamp = async (rel, fields) => {
+    const pkgPath = path.join(t3Dir, rel, "package.json");
+    const pkg = JSON.parse(await readFile(pkgPath, "utf8"));
+    Object.assign(pkg, { version }, fields);
+    await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
+    return pkgPath;
+  };
+  return [
+    await stamp("apps/desktop", { productName: RUBATO_PRODUCT_NAME }),
+    await stamp("apps/server", {}),
+  ];
 }
 
 /**
@@ -526,7 +537,7 @@ export async function buildDesktopRelease({
   await applyRubatoBrandIcons(resolvedRepo, resolvedT3);
 
   const desktopDir = path.join(resolvedT3, "apps/desktop");
-  await stampDesktopPackageJson(desktopDir, resolvedVersion);
+  await stampReleasePackageJsons(resolvedT3, resolvedVersion);
 
   if (!skipT3Build) {
     const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
