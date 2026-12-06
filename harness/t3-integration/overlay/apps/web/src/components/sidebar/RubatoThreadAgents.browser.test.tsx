@@ -107,9 +107,9 @@ const segnoLead = (): EnvironmentThreadShell => {
   };
 };
 
-async function renderSidebar(workingAgents: boolean) {
+async function renderSidebar(workingAgents: boolean, settings: Partial<typeof DEFAULT_CLIENT_SETTINGS> = {}) {
   const previous = getClientSettings();
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, rubatoWorkingAgents: workingAgents });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, rubatoWorkingAgents: workingAgents, ...settings });
   localStorage.setItem("t3code:sidebar:working-expanded", "true");
   __resetSidebarFoldsForTests();
   vi.mocked(useRubatoCompanion).mockReturnValue({
@@ -148,37 +148,38 @@ async function renderSidebar(workingAgents: boolean) {
 }
 
 describe("agents under Working threads", () => {
-  it("keeps a resting lead's thread in Working with its agents folded to logos, unfolds a line for each, and a line opens its agent", async () => {
+  it("keeps a resting lead's thread in Working with its agents inside its card, folded to logos, unfolding a line for each", async () => {
     const { screen, restore } = await renderSidebar(true);
     try {
-      await vi.waitFor(() => expect(screen.container.querySelector("[data-rubato-thread-agents]")).not.toBeNull());
-      const list = screen.container.querySelector("[data-rubato-thread-agents]")!;
-      // Its card is in Working, above the list's other thread.
-      const card = list.closest("[data-sidebar-row]")!;
+      await vi.waitFor(() => expect(screen.container.querySelector("[data-rubato-thread-agents-toggle]")).not.toBeNull());
+      const toggle = screen.container.querySelector<HTMLButtonElement>("[data-rubato-thread-agents-toggle]")!;
+      // Inside its card, which is in Working, above the list's other thread.
+      const card = toggle.closest<HTMLElement>("[data-sidebar-row]")!;
       expect(card.getAttribute("data-sidebar-parent")).toBe("shelf:working");
       expect(card.textContent).toContain("Upload check lead");
-      // Folded: one row with a logo per agent at work and no lines, so every card keeps one height.
-      const toggle = list.querySelector<HTMLButtonElement>("[data-rubato-thread-agents-toggle]")!;
+      // Folded: a logo per agent at work and who they are, no lines, so the card keeps its height.
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
       expect(toggle.querySelectorAll("[data-rubato-model-mark]")).toHaveLength(2);
-      // Who they are, in words: a team's members are its team, not loose agents.
       expect(toggle.textContent).toContain("Team imgbox");
-      expect(list.querySelector("[data-rubato-thread-agent]")).toBeNull();
+      expect(card.querySelector("[data-rubato-thread-agent]")).toBeNull();
+      const before = screen.router!.state.location.pathname;
       await userEvent.click(toggle);
-      await vi.waitFor(() => expect(list.querySelector("[data-rubato-thread-agent]")).not.toBeNull());
-      // Unfolded, the logos are on the lines only; the row above keeps the words.
+      await vi.waitFor(() => expect(card.querySelector("[data-rubato-thread-agent]")).not.toBeNull());
+      // Unfolded inside the card: the logos are on the lines only; the toggle keeps the words.
       expect(toggle.querySelector("[data-rubato-model-mark]")).toBeNull();
       expect(toggle.textContent).toContain("Team imgbox");
+      // The click unfolded the agents and did not open the thread.
+      expect(screen.router!.state.location.pathname).toBe(before);
       // Only the agents whose turn is open, each with its name and what it last said; silence is not judged.
-      expect([...list.querySelectorAll("[data-rubato-thread-agent]")].map((line) => line.getAttribute("data-rubato-thread-agent"))).toEqual([
+      const lines = card.querySelector("[data-rubato-thread-agents]")!;
+      expect([...lines.querySelectorAll("[data-rubato-thread-agent]")].map((line) => line.getAttribute("data-rubato-thread-agent"))).toEqual([
         "st_verifier",
         "st_owner",
       ]);
-      expect(list.textContent).toContain("verifier");
-      expect(list.textContent).toContain("Comparing upload screenshots");
-      expect(list.textContent).not.toMatch(/stalled|quiet/i);
+      expect(lines.textContent).toContain("Comparing upload screenshots");
+      expect(lines.textContent).not.toMatch(/stalled|quiet/i);
 
-      await userEvent.click(list.querySelector('[data-rubato-thread-agent="st_owner"]')!);
+      await userEvent.click(lines.querySelector('[data-rubato-thread-agent="st_owner"]')!);
       await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe(`/${ENV}/lead-thread`));
     } finally {
       await screen[Symbol.asyncDispose]();
@@ -186,7 +187,7 @@ describe("agents under Working threads", () => {
     }
   });
 
-  it("ends Working with the leads a companion started, under its face, one line each until unfolded", async () => {
+  it("ends Working with the leads a companion started, under its mark, as cards that open the lead", async () => {
     const { screen, restore } = await renderSidebar(true);
     try {
       await vi.waitFor(() => expect(screen.container.querySelector("[data-rubato-companion-work]")).not.toBeNull());
@@ -198,18 +199,23 @@ describe("agents under Working threads", () => {
       expect(working.at(-1)!.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       const group = box.querySelector('[data-rubato-companion-group="segno"]')!;
       expect(group.querySelector("[data-rubato-companion-header]")!.textContent).toContain("Segno");
-      const line = group.querySelector<HTMLButtonElement>("[data-rubato-companion-lead-toggle]")!;
-      expect(line.textContent).toContain("N:1 member migration");
-      // Folded: the lead's logo first, its team's boxed apart, nothing it said.
-      expect(line.querySelectorAll("[data-rubato-model-mark]")).toHaveLength(2);
-      expect(line.querySelectorAll("[data-rubato-lead-team] [data-rubato-model-mark]")).toHaveLength(1);
+      const lead = group.querySelector<HTMLElement>("[data-rubato-companion-lead]")!;
+      // A card: its project, its status, its title, its team folded, its model's logo in the corner.
+      expect(lead.textContent).toContain("rubato-lab");
+      expect(lead.textContent).toContain("Working");
+      expect(lead.textContent).toContain("N:1 member migration");
+      expect(lead.querySelectorAll("[data-rubato-model-mark]")).toHaveLength(2);
       expect(group.textContent).not.toContain("Review is back");
 
-      await userEvent.click(line);
-      await vi.waitFor(() => expect(group.textContent).toContain("Review is back, fixing two items"));
-      expect(group.querySelector('[data-rubato-thread-agent="st_review"]')!.textContent).toContain("Verdict: REQUEST CHANGES");
-      expect(group.querySelector('[data-rubato-agent-group="migrate"]')!.textContent).toContain("Team migrate");
-      await userEvent.click(group.querySelector("[data-rubato-companion-lead-open]")!);
+      // Its team unfolds inside it: what the lead last said first, then its agents; one team, no heading.
+      const before = screen.router!.state.location.pathname;
+      await userEvent.click(lead.querySelector("[data-rubato-thread-agents-toggle]")!);
+      await vi.waitFor(() => expect(lead.textContent).toContain("Review is back, fixing two items"));
+      expect(lead.querySelector('[data-rubato-thread-agent="st_review"]')!.textContent).toContain("Verdict: REQUEST CHANGES");
+      expect(lead.querySelector('[data-rubato-agent-group="migrate"] p')).toBeNull();
+      expect(screen.router!.state.location.pathname).toBe(before);
+      // The lead's line opens its conversation.
+      await userEvent.click(lead.querySelector("[data-rubato-companion-lead-said]")!);
       await vi.waitFor(() => expect(decodeURIComponent(screen.router!.state.location.pathname)).toBe(`/${ENV}/${SEGNO_LEAD}`));
 
       // Every companion's mark: its own SVG icon first, else (the built-in companion's drawing, else)
@@ -225,6 +231,42 @@ describe("agents under Working threads", () => {
     } finally {
       await screen[Symbol.asyncDispose]();
       restore();
+    }
+  });
+
+  it("unfolds every team in Working from its header, and folds them back", async () => {
+    const { screen, restore } = await renderSidebar(true);
+    try {
+      await vi.waitFor(() => expect(screen.container.querySelector("[data-rubato-expand-all]")).not.toBeNull());
+      const button = screen.container.querySelector<HTMLButtonElement>("[data-rubato-expand-all]")!;
+      expect(button.getAttribute("data-rubato-expand-all")).toBe("expand");
+      await userEvent.click(button);
+      await vi.waitFor(() => expect(screen.container.querySelectorAll("[data-rubato-thread-agents]")).toHaveLength(2));
+      expect(button.getAttribute("data-rubato-expand-all")).toBe("collapse");
+      await userEvent.click(button);
+      await vi.waitFor(() => expect(screen.container.querySelectorAll("[data-rubato-thread-agents]")).toHaveLength(0));
+    } finally {
+      await screen[Symbol.asyncDispose]();
+      restore();
+    }
+  });
+
+  it("draws Working's threads and the companions' leads as two lines or one when the person picks it", async () => {
+    for (const density of ["mid", "slim"] as const) {
+      const { screen, restore } = await renderSidebar(true, { rubatoWorkingDensity: density, rubatoCompanionDensity: density });
+      try {
+        await vi.waitFor(() => expect(screen.container.querySelector("[data-rubato-companion-work]")).not.toBeNull());
+        const toggle = screen.container.querySelector<HTMLElement>('[data-sidebar-parent="shelf:working"] [data-rubato-thread-agents-toggle]')!;
+        const card = toggle.closest<HTMLElement>("[data-sidebar-row]")!;
+        expect(card.getAttribute("data-testid")).toBe(density === "slim" ? "sidebar-row-slim" : "sidebar-row-card");
+        expect(screen.container.querySelector("[data-rubato-companion-work]")!.getAttribute("data-density")).toBe(density);
+        // Folded the same: logos, and on two lines who they are; slim keeps only the logos.
+        expect(toggle.querySelectorAll("[data-rubato-model-mark]")).toHaveLength(2);
+        expect(toggle.textContent?.includes("Team imgbox")).toBe(density === "mid");
+      } finally {
+        await screen[Symbol.asyncDispose]();
+        restore();
+      }
     }
   });
 

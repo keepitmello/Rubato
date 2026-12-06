@@ -27,6 +27,7 @@ export const settingsLayoutOverlays = [
   'apps/web/src/components/settings/RubatoWorkerModelCompare.tsx',
   'apps/web/src/routes/_chat.settings.models.tsx',
   'apps/web/src/routes/_chat.settings.notifications.tsx',
+  'apps/web/src/routes/_chat.settings.sidebar.tsx',
 ];
 
 const HIDDEN_GATE = "  // Rubato: rows and sections for what Rubato does not run show nowhere (settings-layout-edits.mjs).\n";
@@ -38,7 +39,7 @@ export const settingsLayoutEdits = {
       'replace'],
     ['import { SettingsGroup } from "./SettingsGroup";\n',
       'import { RUBATO_HIDDEN_SETTINGS } from "./rubatoSettingsSurface";\n'
-        + 'import { matchesRubatoSectionFilter, useRubatoNestedSettingsPage, useRubatoSectionFilter } from "./rubatoSectionFilter";\n'],
+        + 'import { matchesRubatoRowFilter, matchesRubatoSectionFilter, useRubatoNestedSettingsPage, useRubatoSectionFilter } from "./rubatoSectionFilter";\n'],
     ['  const value = { targetId, highlightTarget, onTargetHandled };\n  return <SettingsSearchTargetContext value={value}>{children}</SettingsSearchTargetContext>;\n',
       '  const value = useMemo(\n    () => ({ targetId, highlightTarget, onTargetHandled }),\n    [targetId, highlightTarget, onTargetHandled],\n  );\n  return <SettingsSearchTargetContext value={value}>{children}</SettingsSearchTargetContext>;\n',
       'replace'],
@@ -56,7 +57,10 @@ export const settingsLayoutEdits = {
     ['export function SettingsRow({\n  title,\n  description,\n',
       'export function SettingsRow(props: Parameters<typeof SettingsRowBody>[0]) {\n'
         + HIDDEN_GATE
+        + '  const rowFilter = useRubatoSectionFilter();\n'
         + '  if (props.id !== undefined && RUBATO_HIDDEN_SETTINGS.has(props.id)) return null;\n'
+        + '  // Rubato: a row another tab shows instead (rubatoSectionFilter.tsx).\n'
+        + '  if (!matchesRubatoRowFilter(props.id, rowFilter)) return null;\n'
         + '  return <SettingsRowBody {...props} />;\n'
         + '}\n'
         + '\n'
@@ -95,16 +99,16 @@ export const settingsLayoutEdits = {
   ],
   'apps/web/src/components/settings/settingsSearch.ts': [
     ['  | "/settings/general"\n',
-      '  | "/settings/onboarding"\n  | "/settings/models"\n  | "/settings/notifications"\n  | "/settings/general"\n',
+      '  | "/settings/onboarding"\n  | "/settings/models"\n  | "/settings/notifications"\n  | "/settings/sidebar"\n  | "/settings/general"\n',
       'replace'],
     ['  "/settings/general": msg("General"),\n',
-      '  "/settings/onboarding": msg("Getting started"),\n  "/settings/models": msg("Models"),\n  "/settings/notifications": msg("Notifications & Confirmations"),\n  "/settings/general": msg("General"),\n',
+      '  "/settings/onboarding": msg("Getting started"),\n  "/settings/models": msg("Models"),\n  "/settings/notifications": msg("Notifications & Confirmations"),\n  "/settings/sidebar": msg("Sidebar"),\n  "/settings/general": msg("General"),\n',
       'replace'],
     ['  "/settings/general": null,\n',
-      '  "/settings/onboarding": null,\n  "/settings/models": null,\n  "/settings/notifications": null,\n  "/settings/general": null,\n',
+      '  "/settings/onboarding": null,\n  "/settings/models": null,\n  "/settings/notifications": null,\n  "/settings/sidebar": null,\n  "/settings/general": null,\n',
       'replace'],
     ['      "/settings/general",\n      "/settings/appearance",\n',
-      '      "/settings/onboarding",\n      "/settings/general",\n      "/settings/appearance",\n      "/settings/notifications",\n',
+      '      "/settings/onboarding",\n      "/settings/general",\n      "/settings/appearance",\n      "/settings/sidebar",\n      "/settings/notifications",\n',
       'replace'],
     // Rubato's own rows take their id and title from here too.
     ['function searchableSetting(id: SettingsSearchItemId): {\n',
@@ -154,7 +158,7 @@ export const settingsLayoutEdits = {
   ],
   'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
     ['  BotIcon,\n', '  BellIcon,\n  BotIcon,\n', 'replace'],
-    ['  Settings2Icon,\n', '  Settings2Icon,\n  SlidersHorizontalIcon,\n  SparklesIcon,\n', 'replace'],
+    ['  Settings2Icon,\n', '  PanelLeftIcon,\n  Settings2Icon,\n  SlidersHorizontalIcon,\n  SparklesIcon,\n', 'replace'],
     ['import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";\n',
       'import { rubatoProjectListSearch } from "./RubatoProjectListSettings";\n'
         + 'import { RubatoOnboardingDot } from "./RubatoOnboardingPage";\n'
@@ -171,7 +175,7 @@ export const settingsLayoutEdits = {
       '                  {visibleNavGroups.map((group, index) => (\n',
       'replace'],
     ['  "/settings/general": Settings2Icon,\n',
-      '  "/settings/onboarding": SparklesIcon,\n  "/settings/models": SlidersHorizontalIcon,\n  "/settings/notifications": BellIcon,\n  "/settings/general": Settings2Icon,\n',
+      '  "/settings/onboarding": SparklesIcon,\n  "/settings/models": SlidersHorizontalIcon,\n  "/settings/notifications": BellIcon,\n  "/settings/sidebar": PanelLeftIcon,\n  "/settings/general": Settings2Icon,\n',
       'replace'],
     ['                                  </span>\n                                </SidebarMenuButton>\n',
       '                                  {to === "/settings/onboarding" ? <RubatoOnboardingDot /> : null}\n'],

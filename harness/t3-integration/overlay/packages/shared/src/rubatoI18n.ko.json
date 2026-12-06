@@ -5267,7 +5267,17 @@
     "Show agents": "에이전트 보기",
     "Hide agents": "에이전트 숨기기",
     "Companion work": "컴패니언 작업",
-    "1 agent": "에이전트 1개"
+    "1 agent": "에이전트 1개",
+    "Card": "카드",
+    "Two lines": "중간",
+    "Slim": "슬림",
+    "Working threads": "작업 중 표시",
+    "Companion leads": "컴패니언 표시",
+    "How Working shows your threads: a card, two lines or one.": "작업 중 칸에 내 스레드를 카드, 두 줄, 한 줄 중 어떻게 보일지 골라요.",
+    "How Working shows the threads your companions started: a card, two lines or one.": "작업 중 칸에 컴패니언이 띄운 스레드를 카드, 두 줄, 한 줄 중 어떻게 보일지 골라요.",
+    "Expand all": "모두 펼치기",
+    "Collapse all": "모두 접기",
+    "Display": "화면"
   },
   "templates": [
     [

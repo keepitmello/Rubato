@@ -36,7 +36,8 @@ export const RUBATO_NAV_LABEL_OVERRIDES: Readonly<Partial<Record<SettingsPath, s
   "/settings/threads": msg("Sessions & Threads"),
   "/settings/permissions": msg("Permissions & Computer Use"),
   "/settings/connections": msg("Connections & Devices"),
-  "/settings/appearance": msg("Display & Sidebar"),
+  "/settings/appearance": msg("Display"),
+  "/settings/sidebar": msg("Sidebar"),
   "/settings/notifications": msg("Notifications & Confirmations"),
   "/settings/source-control": msg("Git & Worktrees"),
   "/settings/maintenance": msg("Advanced"),
@@ -76,6 +77,7 @@ const RUBATO_GROUPS: ReadonlyArray<{
     heading: msg("Appearance & Alerts"),
     paths: [
       "/settings/appearance",
+      "/settings/sidebar",
       "/settings/notifications",
       "/settings/keybindings",
     ],

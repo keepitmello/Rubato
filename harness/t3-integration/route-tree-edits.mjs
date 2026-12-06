@@ -29,6 +29,7 @@ export const RUBATO_ROUTES = [
   '_chat.settings.phone.tsx',
   '_chat.settings.prompts.tsx',
   '_chat.settings.scheduled.tsx',
+  '_chat.settings.sidebar.tsx',
   '_chat.settings.stats.tsx',
 ];
 
@@ -98,6 +99,10 @@ export const ROUTE_TREE_EDITS = [
     "import { Route as ChatSettingsStatsRouteImport } from './routes/_chat.settings.stats'\n"
   ],
   [
+    "import { Route as ChatSettingsSecretsRouteImport } from './routes/_chat.settings.secrets'\n",
+    "import { Route as ChatSettingsSidebarRouteImport } from './routes/_chat.settings.sidebar'\n"
+  ],
+  [
     "import { Route as ChatSettingsProvidersRouteImport } from './routes/_chat.settings.providers'\n",
     "import { Route as ChatSettingsScheduledRouteImport } from './routes/_chat.settings.scheduled'\n"
   ],
@@ -128,6 +133,10 @@ export const ROUTE_TREE_EDITS = [
   [
     "const ChatSettingsSourceControlRoute =\n",
     "const ChatSettingsStatsRoute = ChatSettingsStatsRouteImport.update({\n  id: '/stats',\n  path: '/stats',\n  getParentRoute: () => ChatSettingsRoute,\n} as any)\n"
+  ],
+  [
+    "const ChatSettingsSecretsRoute = ChatSettingsSecretsRouteImport.update({\n",
+    "const ChatSettingsSidebarRoute = ChatSettingsSidebarRouteImport.update({\n  id: '/sidebar',\n  path: '/sidebar',\n  getParentRoute: () => ChatSettingsRoute,\n} as any)\n"
   ],
   [
     "const ChatSettingsProvidersRoute = ChatSettingsProvidersRouteImport.update({\n",
@@ -185,8 +194,13 @@ export const ROUTE_TREE_EDITS = [
     "replace"
   ],
   [
-    "  '/settings/scheduled': typeof ChatSettingsScheduledRoute\n  '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute\n  '/settings/secrets': typeof ChatSettingsSecretsRoute\n  '/settings/snap-shot': typeof ChatSettingsSnapShotRoute\n  '/settings/source-control': typeof ChatSettingsSourceControlRoute\n",
-    "  '/settings/scheduled': typeof ChatSettingsScheduledRoute\n  '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute\n  '/settings/secrets': typeof ChatSettingsSecretsRoute\n  '/settings/snap-shot': typeof ChatSettingsSnapShotRoute\n  '/settings/source-control': typeof ChatSettingsSourceControlRoute\n  '/settings/stats': typeof ChatSettingsStatsRoute\n",
+    "  '/settings/scheduled': typeof ChatSettingsScheduledRoute\n  '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute\n  '/settings/secrets': typeof ChatSettingsSecretsRoute\n",
+    "  '/settings/scheduled': typeof ChatSettingsScheduledRoute\n  '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute\n  '/settings/secrets': typeof ChatSettingsSecretsRoute\n  '/settings/sidebar': typeof ChatSettingsSidebarRoute\n",
+    "replace"
+  ],
+  [
+    "  '/settings/sidebar': typeof ChatSettingsSidebarRoute\n  '/settings/snap-shot': typeof ChatSettingsSnapShotRoute\n  '/settings/source-control': typeof ChatSettingsSourceControlRoute\n",
+    "  '/settings/sidebar': typeof ChatSettingsSidebarRoute\n  '/settings/snap-shot': typeof ChatSettingsSnapShotRoute\n  '/settings/source-control': typeof ChatSettingsSourceControlRoute\n  '/settings/stats': typeof ChatSettingsStatsRoute\n",
     "replace"
   ],
   [
@@ -221,6 +235,11 @@ export const ROUTE_TREE_EDITS = [
     "replace"
   ],
   [
+    "  '/settings/secrets': typeof ChatSettingsSecretsRoute\n  '/settings/snap-shot': typeof ChatSettingsSnapShotRoute\n",
+    "  '/settings/secrets': typeof ChatSettingsSecretsRoute\n  '/settings/sidebar': typeof ChatSettingsSidebarRoute\n  '/settings/snap-shot': typeof ChatSettingsSnapShotRoute\n",
+    "replace"
+  ],
+  [
     "  '/settings/source-control': typeof ChatSettingsSourceControlRoute\n  '/settings/storage': typeof ChatSettingsStorageRoute\n",
     "  '/settings/source-control': typeof ChatSettingsSourceControlRoute\n  '/settings/stats': typeof ChatSettingsStatsRoute\n  '/settings/storage': typeof ChatSettingsStorageRoute\n",
     "replace"
@@ -252,6 +271,10 @@ export const ROUTE_TREE_EDITS = [
   [
     "  '/_chat/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute\n",
     "  '/_chat/settings/scheduled': typeof ChatSettingsScheduledRoute\n"
+  ],
+  [
+    "  '/_chat/settings/snap-shot': typeof ChatSettingsSnapShotRoute\n",
+    "  '/_chat/settings/sidebar': typeof ChatSettingsSidebarRoute\n"
   ],
   [
     "  '/_chat/settings/storage': typeof ChatSettingsStorageRoute\n",
@@ -293,8 +316,13 @@ export const ROUTE_TREE_EDITS = [
     "replace"
   ],
   [
-    "    | '/settings/scheduled'\n    | '/settings/scheduled-tasks'\n    | '/settings/secrets'\n    | '/settings/snap-shot'\n    | '/settings/source-control'\n",
-    "    | '/settings/scheduled'\n    | '/settings/scheduled-tasks'\n    | '/settings/secrets'\n    | '/settings/snap-shot'\n    | '/settings/source-control'\n    | '/settings/stats'\n",
+    "    | '/settings/scheduled'\n    | '/settings/scheduled-tasks'\n    | '/settings/secrets'\n",
+    "    | '/settings/scheduled'\n    | '/settings/scheduled-tasks'\n    | '/settings/secrets'\n    | '/settings/sidebar'\n",
+    "replace"
+  ],
+  [
+    "    | '/settings/sidebar'\n    | '/settings/snap-shot'\n    | '/settings/source-control'\n",
+    "    | '/settings/sidebar'\n    | '/settings/snap-shot'\n    | '/settings/source-control'\n    | '/settings/stats'\n",
     "replace"
   ],
   [
@@ -326,6 +354,11 @@ export const ROUTE_TREE_EDITS = [
   [
     "    | '/settings/providers'\n    | '/settings/scheduled-tasks'\n",
     "    | '/settings/providers'\n    | '/settings/scheduled'\n    | '/settings/scheduled-tasks'\n",
+    "replace"
+  ],
+  [
+    "    | '/settings/secrets'\n    | '/settings/snap-shot'\n",
+    "    | '/settings/secrets'\n    | '/settings/sidebar'\n    | '/settings/snap-shot'\n",
     "replace"
   ],
   [
@@ -362,6 +395,10 @@ export const ROUTE_TREE_EDITS = [
     "    | '/_chat/settings/scheduled'\n"
   ],
   [
+    "    | '/_chat/settings/snap-shot'\n",
+    "    | '/_chat/settings/sidebar'\n"
+  ],
+  [
     "    | '/_chat/settings/storage'\n",
     "    | '/_chat/settings/stats'\n"
   ],
@@ -384,6 +421,10 @@ export const ROUTE_TREE_EDITS = [
   [
     "    '/_chat/settings/source-control': {\n",
     "    '/_chat/settings/stats': {\n      id: '/_chat/settings/stats'\n      path: '/stats'\n      fullPath: '/settings/stats'\n      preLoaderRoute: typeof ChatSettingsStatsRouteImport\n      parentRoute: typeof ChatSettingsRoute\n    }\n"
+  ],
+  [
+    "    '/_chat/settings/secrets': {\n",
+    "    '/_chat/settings/sidebar': {\n      id: '/_chat/settings/sidebar'\n      path: '/sidebar'\n      fullPath: '/settings/sidebar'\n      preLoaderRoute: typeof ChatSettingsSidebarRouteImport\n      parentRoute: typeof ChatSettingsRoute\n    }\n"
   ],
   [
     "    '/_chat/settings/providers': {\n",
@@ -426,6 +467,10 @@ export const ROUTE_TREE_EDITS = [
     "  ChatSettingsScheduledRoute: typeof ChatSettingsScheduledRoute\n"
   ],
   [
+    "  ChatSettingsSnapShotRoute: typeof ChatSettingsSnapShotRoute\n",
+    "  ChatSettingsSidebarRoute: typeof ChatSettingsSidebarRoute\n"
+  ],
+  [
     "  ChatSettingsStorageRoute: typeof ChatSettingsStorageRoute\n",
     "  ChatSettingsStatsRoute: typeof ChatSettingsStatsRoute\n"
   ],
@@ -448,6 +493,10 @@ export const ROUTE_TREE_EDITS = [
   [
     "  ChatSettingsScheduledTasksRoute: ChatSettingsScheduledTasksRoute,\n",
     "  ChatSettingsScheduledRoute: ChatSettingsScheduledRoute,\n"
+  ],
+  [
+    "  ChatSettingsSnapShotRoute: ChatSettingsSnapShotRoute,\n",
+    "  ChatSettingsSidebarRoute: ChatSettingsSidebarRoute,\n"
   ],
   [
     "  ChatSettingsStorageRoute: ChatSettingsStorageRoute,\n",
