@@ -3,6 +3,7 @@
 // instance's. The OpenCode glyph ships as plain data in its provider package; Grok's provider
 // package is gone upstream, and its xAI mark lives on in provider-clients.
 import { providerClients, xaiIcon } from "@t3tools/client-runtime/provider-clients";
+import { rubatoProviderLabel, rubatoProviderLabelOf } from "@t3tools/shared/rubatoProviderLabels";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import type { SVGProps } from "react";
 import { AntigravityIcon, ClaudeAI, CursorIcon, type Icon, KiroIcon, OpenAI } from "../Icons";
@@ -36,22 +37,6 @@ const VENDOR_ICONS: Record<string, Icon> = {
   nanogpt: ZhipuIcon,
   "google-vertex": GeminiIcon,
   google: GeminiIcon,
-};
-// The company a model row names next to it, not the route id it was registered under.
-const VENDOR_LABELS: Record<string, string> = {
-  "openai-codex": "OpenAI",
-  anthropic: "Anthropic",
-  agy: "Antigravity",
-  xai: "xAI",
-  "google-antigravity": "Antigravity",
-  kiro: "Kiro",
-  cursor: "Cursor",
-  opencode: "OpenCode",
-  "b-ai": "b.ai",
-  opengateway: "OpenGateway",
-  nanogpt: "NanoGPT",
-  "google-vertex": "Vertex AI",
-  google: "Gemini API",
 };
 
 export function vendorForModel(model: Pick<ModelEsque, "slug" | "subProvider">): string | undefined {
@@ -107,5 +92,5 @@ export function subProviderLabel(
   model?: Pick<ModelEsque, "slug" | "subProvider">,
 ): string {
   const vendor = vendorForModel(model ?? { slug: "", subProvider });
-  return VENDOR_LABELS[vendor ?? ""] || VENDOR_LABELS[subProvider.toLowerCase()] || subProvider;
+  return rubatoProviderLabelOf(vendor) ?? rubatoProviderLabel(subProvider);
 }

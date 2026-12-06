@@ -86,8 +86,8 @@ describe("roomModelMenu", () => {
       {
         title: "Rubato",
         items: [
-          { title: "anthropic", items: ["Claude Opus 5.5", "Claude Sonnet 5"] },
-          { title: "xai", items: ["Grok 4.7"] },
+          { title: "Anthropic", items: ["Claude Opus 5.5", "Claude Sonnet 5"] },
+          { title: "xAI", items: ["Grok 4.7"] },
         ],
       },
       { title: "Gemini · Work", items: ["Gemini 4 Neon", "Gemini 4 Hydrogen (Default)"] },
