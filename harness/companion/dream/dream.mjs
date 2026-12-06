@@ -28,6 +28,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
   realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
 import { NOTE_ENTRY } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
@@ -419,25 +420,79 @@ const textOf = (content) => typeof content === 'string' ? content.trim()
  * files are only read. Returns the text, how many lines of talk it holds, and the newest moment it
  * covers; when the budget runs out the rest waits for the next dream.
  */
+/** Streams a JSONL file line-by-line in fixed chunks so huge session logs do not OOM the worker heap. */
+function forEachJsonlLine(file, visit, chunkBytes = 512 * 1024) {
+  const fd = openSync(file, 'r');
+  const buf = Buffer.allocUnsafe(chunkBytes);
+  const decoder = new StringDecoder('utf8');
+  let carry = '';
+  try {
+    for (;;) {
+      const n = readSync(fd, buf, 0, chunkBytes, null);
+      if (n <= 0) break;
+      carry += decoder.write(buf.subarray(0, n));
+      let start = 0;
+      for (;;) {
+        const nl = carry.indexOf('\n', start);
+        if (nl === -1) break;
+        const line = carry.slice(start, nl);
+        if (line.trim()) visit(line);
+        start = nl + 1;
+      }
+      carry = start > 0 ? carry.slice(start) : carry;
+    }
+    carry += decoder.end();
+    if (carry.trim()) visit(carry);
+  } finally { closeSync(fd); }
+}
+
+/** Keeps only the fields `describe()` reads so retained candidates stay tiny even on 250MB+ journals. */
+function slimTranscriptEntry(entry) {
+  if (entry?.type === 'message') {
+    const role = entry.message?.role;
+    if (role === 'user') {
+      const text = textOf(entry.message?.content);
+      return text ? { type: 'message', message: { role: 'user', content: text } } : undefined;
+    }
+    if (role === 'assistant') {
+      const content = entry.message?.content;
+      if (typeof content === 'string') {
+        const text = content.trim();
+        return text ? { type: 'message', message: { role: 'assistant', content: text } } : undefined;
+      }
+      if (!Array.isArray(content)) return undefined;
+      const kept = content.filter((b) => (b?.type === 'text' && typeof b.text === 'string' && b.text.trim())
+        || (b?.type === 'toolCall' && typeof b.name === 'string' && isSaying(b.name)));
+      return kept.length ? { type: 'message', message: { role: 'assistant', content: kept } } : undefined;
+    }
+    return undefined;
+  }
+  if (entry?.type === 'custom_message' && entry.customType === SESSION_MESSAGE) {
+    return { type: entry.type, customType: entry.customType, details: entry.details, content: entry.content };
+  }
+  return undefined;
+}
+
 export function exportTranscript(files, sinceMs, { budgetChars = TRANSCRIPT_BUDGET_CHARS } = {}) {
   const items = [];
   for (const file of files) {
-    const entries = [];
-    for (const line of readFileSync(file, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      try { entries.push(JSON.parse(line)); } catch { continue; }
-    }
     // How each tool call ended (its toolResult), so a reply that failed is not heard as said.
     const outcomes = new Map();
-    for (const entry of entries) {
+    const candidates = [];
+    forEachJsonlLine(file, (line) => {
+      let entry;
+      try { entry = JSON.parse(line); } catch { return; }
       const message = entry?.message;
       if (entry?.type === 'message' && message?.role === 'toolResult' && typeof message.toolCallId === 'string') {
         outcomes.set(message.toolCallId, { isError: message.isError === true });
+        return;
       }
-    }
-    for (const entry of entries) {
-      const at = typeof entry?.message?.timestamp === 'number' ? entry.message.timestamp : Date.parse(entry?.timestamp ?? '');
-      if (!Number.isFinite(at) || at <= sinceMs) continue;
+      const at = typeof message?.timestamp === 'number' ? message.timestamp : Date.parse(entry?.timestamp ?? '');
+      if (!Number.isFinite(at) || at <= sinceMs) return;
+      const slim = slimTranscriptEntry(entry);
+      if (slim) candidates.push({ at, entry: slim });
+    });
+    for (const { at, entry } of candidates) {
       const item = describe(entry, outcomes);
       if (item) items.push({ at, ...item });
     }
@@ -1012,18 +1067,20 @@ export function exportWorkNotes(env, target, files = segnoSessionFiles(env)) {
   if (!file) return undefined;
   const byId = new Map();
   let leaf;
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
+  forEachJsonlLine(file, (line) => {
     let entry;
-    try { entry = JSON.parse(line); } catch { continue; }
-    if (typeof entry?.id !== 'string' || entry.type === 'session') continue;
-    byId.set(entry.id, entry);
-    leaf = entry;
-  }
+    try { entry = JSON.parse(line); } catch { return; }
+    if (typeof entry?.id !== 'string' || entry.type === 'session') return;
+    const node = entry.type === 'custom' && entry.customType === NOTE_ENTRY
+      ? { parentId: entry.parentId, isNote: true, name: entry.data?.path, text: entry.data?.text }
+      : { parentId: entry.parentId };
+    byId.set(entry.id, node);
+    leaf = node;
+  });
   const notes = new Map();
-  for (let entry = leaf; entry; entry = byId.get(entry.parentId)) {
-    if (entry.type !== 'custom' || entry.customType !== NOTE_ENTRY) continue;
-    const { path: name, text } = entry.data ?? {};
-    if (typeof name === 'string' && typeof text === 'string' && !notes.has(name)) notes.set(name, text);
+  for (let node = leaf; node; node = byId.get(node.parentId)) {
+    if (!node.isNote) continue;
+    if (typeof node.name === 'string' && typeof node.text === 'string' && !notes.has(node.name)) notes.set(node.name, node.text);
   }
   const kept = [...notes].filter(([, text]) => text.trim()).sort(([a], [b]) => a.localeCompare(b));
   if (!kept.length) return undefined;
