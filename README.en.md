@@ -44,17 +44,9 @@ Most coding agents talk too much and too stiffly. Ask a simple question and you 
 
 Even when half a dozen workstreams are moving at once, you never have to play human router between agents.
 
-```
-You ◀──chat & voice calls──▶ Segno (Chief of Staff · holds context & priorities across projects)
-                               │
-                               ├──▶ Project Lead (shapes goals & surfaces real choices)
-                               │        │
-                               │        ├──▶ Owner      drives one outcome end-to-end (investigate → build → check)
-                               │        ├──▶ Owner      moves an independent workstream in parallel
-                               │        └──▶ Verifier   starts alongside Owner · runs & stress-tests the real build
-                               │                 (Owners and Verifiers resolve issues directly peer-to-peer)
-                               └──▶ Another Project Lead …
-```
+![A common multi-agent flow compared with Rubato. The user steps in 2 times instead of 5](docs/philosophy/images/org-flow.en.png)
+
+What Segno, leads, owners and verifiers each hold, and which decisions always reach you, is drawn in the [design philosophy](docs/philosophy/README.md#roles) (Korean).
 
 ### Segno, Your Always-On Chief of Staff
 
