@@ -85,8 +85,8 @@ async function configure(client, task) {
     const split = task.model.indexOf('/');
     const provider = task.model.slice(0, split);
     const modelId = task.model.slice(split + 1);
-    // The engine's own error does not cross the socket (it arrives as "Internal server error"),
-    // so say which model is missing before asking for it. "Available" means signed in too.
+    // Say which model is missing before asking for it, rather than relaying the engine's
+    // selection error. "Available" means signed in too.
     const { models } = await client.command({ type: 'get_available_models' }) ?? {};
     if (Array.isArray(models) && !models.some((model) => model?.provider === provider && model?.id === modelId)) {
       throw new Error(`Model ${task.model} is not available (unknown model, or its provider is not signed in).`);
