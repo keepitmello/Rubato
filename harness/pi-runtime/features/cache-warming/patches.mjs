@@ -66,7 +66,41 @@ function patch(id, path, preimageSha256, apply) {
 }
 
 export function patchCacheWarmer(source) {
-  let next = replaceOnce(
+  // A restart keeps warming: the held request is saved when the runtime closes and taken up again
+  // by the next runtime of the same session (persistHeld / resumeSaved below).
+  source = replaceOnce(
+    source,
+    `import { calculateCost, } from "@earendil-works/pi-ai";`,
+    `import { calculateCost, } from "@earendil-works/pi-ai";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+/** Where a closing runtime leaves its held request: the session's artifacts folder, which no session scan reads. */
+export function savedWarmPath(sessionFile) {
+    if (typeof sessionFile !== "string" || !sessionFile.endsWith(".jsonl"))
+        return undefined;
+    return join(dirname(sessionFile), \`\${sessionFile.slice(dirname(sessionFile).length + 1, -".jsonl".length)}-artifacts\`, "cache-warm.json");
+}
+/** The id of the latest message on the branch: a saved request is resumed only while it is still the latest. */
+export function lastMessageEntryId(entries) {
+    for (let index = entries.length - 1; index >= 0; index--) {
+        if (entries[index]?.type === "message")
+            return entries[index].id ?? null;
+    }
+    return null;
+}
+/** Request options as data: no functions, signals or credentials (the next runtime resolves its own). */
+const UNSAVED_OPTIONS = new Set(["signal", "apiKey", "headers", "env", "model"]);
+export function savedRequestOptions(options) {
+    const saved = {};
+    for (const [key, value] of Object.entries(options ?? {})) {
+        if (UNSAVED_OPTIONS.has(key) || typeof value === "function" || value === undefined)
+            continue;
+        saved[key] = value;
+    }
+    return JSON.parse(JSON.stringify(saved));
+}`,
+    "saved-request-helpers",
+  );  let next = replaceOnce(
     source,
     `        return {
             state: refreshing ? "refreshing" : "scheduled",
@@ -419,7 +453,72 @@ export function warmingDeadline(entries, preference = sessionWarming(entries)) {
         this.stop("inactive");
     }`,
     `    cancel() {
+        this.persistHeld();
         this.stop("inactive");
+    }
+    /**
+     * The runtime is closing (an engine restart, a reload): a run still due is saved with the
+     * request it replays, so the next runtime of this session keeps the cache warm (resumeSaved).
+     */
+    persistHeld() {
+        const run = this.run;
+        const held = this.held;
+        const file = savedWarmPath(this.sessionManager.getSessionFile?.());
+        if (!run || !held || !file || this.getMode() === "off" || !run.isCurrent())
+            return;
+        try {
+            mkdirSync(dirname(file), { recursive: true });
+            writeFileSync(file, JSON.stringify({
+                version: 1,
+                model: { provider: held.request.model.provider, id: held.request.model.id },
+                context: held.request.context,
+                options: savedRequestOptions(held.request.options),
+                touchedAt: held.touchedAt,
+                requestAt: held.requestAt,
+                leaf: lastMessageEntryId(this.sessionManager.getBranch()),
+            }), { mode: 0o600 });
+        }
+        catch {
+            // Losing the saved request only means the next runtime warms from its next message.
+        }
+    }
+    /**
+     * Takes up a request a closing runtime saved for this session, once: only while the session's
+     * model and latest message are still the ones it was sent with, and its cache entry is still
+     * alive. Otherwise the cache warms again from the next message, as before.
+     */
+    resumeSaved({ getModel, currentModel, rebuildOptions } = {}) {
+        const file = savedWarmPath(this.sessionManager.getSessionFile?.());
+        if (!file)
+            return false;
+        let saved;
+        try {
+            saved = JSON.parse(readFileSync(file, "utf8"));
+        }
+        catch {
+            return false;
+        }
+        rmSync(file, { force: true });
+        const provider = saved?.model?.provider;
+        const lifetime = RUBATO_CACHE_LIFETIME_MS[provider];
+        const model = provider ? getModel?.(provider, saved.model.id) : undefined;
+        const current = currentModel?.();
+        const leaf = () => lastMessageEntryId(this.sessionManager.getBranch());
+        if (saved?.version !== 1 || !model || this.run || this.getMode() === "off"
+            || current?.provider !== provider || current?.id !== saved.model.id
+            || saved.leaf !== leaf() || !Number.isFinite(saved.touchedAt)
+            || lifetime === undefined || Date.now() >= saved.touchedAt + lifetime)
+            return false;
+        const options = rebuildOptions ? rebuildOptions(model, saved.options) : saved.options;
+        const isCurrent = () => {
+            const now = currentModel?.();
+            return now?.provider === provider && now?.id === saved.model.id && leaf() === saved.leaf;
+        };
+        this.held = { requestAt: Number.isFinite(saved.requestAt) ? saved.requestAt : saved.touchedAt };
+        this.start({ model, context: saved.context, options }, isCurrent, saved.touchedAt);
+        // Nothing is running in a runtime just opened: the request waits as after a settled turn.
+        this.onAgentSettled();
+        return this.run !== undefined;
     }
     /** This session's warmer choice (read once from the session). */
     sessionPreference() {
@@ -513,6 +612,47 @@ export function warmingDeadline(entries, preference = sessionWarming(entries)) {
                 : expectedSavings >= CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS ? "warm" : "stop",
         };`,
     "economics",
+  );
+}
+
+/**
+ * The next runtime takes up a saved request (CacheWarmer.resumeSaved) with options rebuilt here,
+ * where the real requests get theirs: the provider headers and the extensions' payload hooks.
+ */
+export function patchSdkResumeSaved(source) {
+  return replaceOnce(
+    source,
+    `    // Restore missing settings metadata for older sessions.`,
+    `    cacheWarmer.resumeSavedRequest = () => cacheWarmer.resumeSaved({
+        getModel: (provider, id) => modelRuntime.getModel(provider, id),
+        currentModel: () => agent.state.model,
+        rebuildOptions: (requestModel, saved) => buildRequestOptions(requestModel, {
+            ...saved,
+            onPayload: transformProviderPayload,
+            onResponse: handleProviderResponse,
+            onProviderStreamEvent: handleProviderStreamEvent,
+        }),
+    });
+    // Restore missing settings metadata for older sessions.`,
+    "sdk-resume-saved",
+  );
+}
+
+/** Resumed once the extensions are bound, so a refresh due at once already passes through their hooks. */
+export function patchAgentSessionResumeSaved(source) {
+  return replaceOnce(
+    source,
+    `        await this._extensionRunner.emit(this._sessionStartEvent);
+        this._extensionRunner.reportUnhandledMcpServers();`,
+    `        await this._extensionRunner.emit(this._sessionStartEvent);
+        try {
+            this._cacheWarmer?.resumeSavedRequest?.();
+        }
+        catch {
+            // A saved request that cannot be taken up only means warming starts at the next message.
+        }
+        this._extensionRunner.reportUnhandledMcpServers();`,
+    "agent-session-resume-saved",
   );
 }
 
@@ -661,6 +801,8 @@ export const patches = Object.freeze([
   patch("cache-warming:core/settings-manager.js", "dist/core/settings-manager.js", "b3a424ac1af9bd0c380796f9e5d812e2c61755ed3b31dd39982a57bbe0d5a391", patchSettingsWarmingDefault),
   patch("cache-warming:core/session-manager.js", "dist/core/session-manager.js", "046b6a1109ac3f0ed893bb85bf0648709362fa926a5da75761216cf2fcf9d926", patchStableProjection),
   patch("cache-warming:modes/rpc/rpc-mode.js", "dist/modes/rpc/rpc-mode.js", "631697cd35928fc827f4a423538c43ff227b8cbf63c2a2f11060616f55eba6db", patchRpcCacheWarming),
+  patch("cache-warming:core/sdk.js", "dist/core/sdk.js", "fe643170de3d259c7e06179d9e18270a009dfb54df915f6e3de515425b8d009b", patchSdkResumeSaved),
+  patch("cache-warming:core/agent-session.js", "dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSessionResumeSaved),
 ]);
 export const files = Object.freeze([]);
 export const cacheWarmingFeature = Object.freeze({ id: "cache-warming", patches, files });

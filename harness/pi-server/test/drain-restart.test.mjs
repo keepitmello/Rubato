@@ -112,3 +112,20 @@ test('a resume file from long ago is dropped, not replayed', async (t) => {
   await writeFile(file, JSON.stringify({ version: 1, writtenAt: Date.now(), sessions: [{ sessionId: 'x', continue: true }, { bogus: 1 }] }));
   assert.deepEqual(await takeResumeFile(file), [{ sessionId: 'x', continue: true }]);
 });
+
+test('a run going when the drain began stays one to continue though it ended during the drain (an AGY turn ends itself there)', async (t) => {
+  const { drainForRestart } = await import('../src/drain.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-drain-agy-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const handle = { metadata: { id: 'agy-turn' }, running: true, publish() {}, pendingWork: async () => 0 };
+  const gate = { ...fakeGate(), quiet: false };
+  const host = { liveRuntimes: () => [handle] };
+  const resumeFile = resumeFilePath(path.join(root, 'server'));
+  const draining = drainForRestart({ host, gate, resumeFile, quietMs: 20, timeoutMs: 5000 });
+  await until(() => exists(resumeFile), 'resume file at the start');
+  handle.running = false;
+  gate.quiet = true;
+  const { sessions } = await draining;
+  assert.deepEqual(sessions, [{ sessionId: 'agy-turn', continue: true }]);
+  assert.deepEqual(await takeResumeFile(resumeFile), [{ sessionId: 'agy-turn', continue: true }]);
+});

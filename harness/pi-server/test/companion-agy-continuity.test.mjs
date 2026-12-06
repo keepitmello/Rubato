@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { COMPANION_AGY_SESSION_ENTRY, COMPANION_MODEL_ENTRY, createCompanionAgyProvider, HYDROGEN } from '../src/companion-agy.mjs';
+import { COMPANION_AGY_SESSION_ENTRY, COMPANION_MODEL_ENTRY, createCompanionAgyProvider, DRAINED_RESUME_PROMPT, HYDROGEN } from '../src/companion-agy.mjs';
 
 // Mirrors the session manager's branch/checkpoint ownership without a model call.
 function manager() {
@@ -14,6 +14,7 @@ function manager() {
     getSessionId: () => id, getEntries: () => entries, getBranch: () => branch,
     appendCustomEntry: (customType, data) => append({ type: 'custom', customType, data }),
     user: text => append({ type: 'message', message: { role: 'user', content: text } }),
+    message: message => append({ type: 'message', message }),
     wake: text => append({ type: 'custom_message', customType: 'rubato-session-message', content: text }),
     edit: () => append({ type: 'context_edit', targetId: branch[0]?.id, replacement: { content: 'Edited' } }),
     registerModel: () => append({ type: 'model_change', provider: 'test', modelId: 'test' }),
@@ -29,6 +30,7 @@ function fixture(t, options = {}) {
   let endpoint, endpointCount = 0, endpointClosed = false, system = 'Stable system', fail = false;
   let duringPrompt;
   const route = createCompanionAgyProvider({
+    ...options.provider,
     sessionManager, account, companionId: 'test', markResolved() {},
     getCurrentSystemPrompt: () => system,
     createAssistantMessageEventStream: () => {
@@ -198,3 +200,32 @@ test('a concurrent request cannot clear the active turn executor', async t => {
   assert.equal(f.calls.length, 1);
   assert.equal(f.opened.length, 1);
 });
+
+test('a restart stops an AGY turn once no tool is running, and the next engine continues that native session', async t => {
+  for (const toolsUsed of [true, false]) {
+    const gate = { draining: false };
+    const f = fixture(t, { provider: { drainGate: () => gate, drainCheckMs: 5 } });
+    await f.turn('First');
+    f.duringPrompt = async input => {
+      if (toolsUsed) await f.endpoint.executeTool('reply', { text: 'Step one done' }, {});
+      gate.draining = true;
+      await new Promise(resolve => input.signal.addEventListener('abort', resolve, { once: true }));
+      throw input.signal.reason;
+    };
+    const cut = await f.turn('Long task');
+    // With a tool done the reply stands (an aborted one would orphan its results); without, it is aborted.
+    assert.equal(cut.stopReason, toolsUsed ? 'stop' : 'aborted', `tools used: ${toolsUsed}`);
+    const checkpoint = f.sessionManager.getEntries().filter(entry => entry.customType === COMPANION_AGY_SESSION_ENTRY).at(-1);
+    assert.equal(checkpoint.data.phase, 'drained');
+    // What the agent loop records of the cut turn.
+    f.sessionManager.message({ role: 'assistant', stopReason: cut.stopReason, content: cut.content });
+    if (toolsUsed) f.sessionManager.message({ role: 'toolResult', toolCallId: 'agy-1', toolName: 'reply', content: [] });
+
+    const next = fixture(t, { sessionManager: f.sessionManager });
+    const resumed = await next.stream(next.messages());
+    assert.equal(resumed.stopReason, 'stop', `tools used: ${toolsUsed}: ${resumed.errorMessage ?? ''}`);
+    assert.equal(next.opened[0].sessionId, 'native-1', 'the same native session');
+    assert.deepEqual(next.prompts[0], [{ type: 'text', text: DRAINED_RESUME_PROMPT }]);
+  }
+});
+
