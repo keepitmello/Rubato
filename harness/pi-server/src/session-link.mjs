@@ -3,7 +3,7 @@ import { open, readFile, stat, writeFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { COMPANION_ENTRY, readSettings, steerKeyForDelivery } from '../../companion/companion.mjs';
+import { COMPANION_ENTRY, askFirstText, readSettings, steerKeyForDelivery } from '../../companion/companion.mjs';
 import { readQuotaLine as defaultReadQuotaLine } from '../../companion/quota.mjs';
 import { companionEnv } from '../../companion/registry.mjs';
 import { createAppThreadStore } from './app-threads.mjs';
@@ -1143,6 +1143,9 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       };
       const first = envelope({ messageId: randomUUID(), kind: 'create', from: origin, text });
       if (goal === true) first.goal = true;
+      // A lead a companion starts carries that companion's list of what goes to the user (its settings),
+      // so the lead marks those parts of its plan (message.mjs).
+      if (origin.companion === true) first.askFirst = askFirstText(readSettings(companionEnv(origin.companionId)));
       try { await deliver(created.sessionId, first, start); }
       catch (error) { throw fail(error.code ?? 'delivery_failed', `Created conversation ${created.sessionId}, but its first message was not delivered: ${error.message}`); }
       if (fromCompanion(from)) need().followerFor(from).follow(created.sessionId, from);

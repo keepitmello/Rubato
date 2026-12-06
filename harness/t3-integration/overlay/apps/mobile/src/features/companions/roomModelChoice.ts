@@ -9,6 +9,7 @@ import {
 } from "@t3tools/shared/rubatoCompanionModelChoice";
 
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { rubatoProviderLabel } from "@t3tools/shared/rubatoProviderLabels";
 
 const RUBATO_DRIVER = "rubato-pi";
 /** The engine's private route for a Gemini companion; the engine refuses it as a pick (hosted-runtime.mjs). */
@@ -101,7 +102,11 @@ export function roomModelMenu(input: RoomModelMenuInput): Pick<AppBarMenu, "titl
       items:
         groups.length === 1
           ? rows(groups[0]!.models)
-          : groups.map((group) => ({ id: `rubato:${engine}:${group.name}`, title: group.name, items: rows(group.models) })),
+          : groups.map((group) => ({
+              id: `rubato:${engine}:${group.name}`,
+              title: rubatoProviderLabel(group.name),
+              items: rows(group.models),
+            })),
     });
   }
   for (const account of companionModelAccounts(input.providers, input.instances)) {

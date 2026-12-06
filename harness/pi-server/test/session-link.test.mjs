@@ -14,6 +14,8 @@ import { createSessionLink, COLD_SEND_TOKENS, LIMITS, TAIL_BYTES } from '../src/
 import { SCHEDULED_AGY_ENTRY } from '../src/scheduled-agy.mjs';
 import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
 import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
+import { askFirstText, readSettings } from '../../companion/companion.mjs';
+import { companionEnv } from '../../companion/registry.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/rpc.mjs', import.meta.url));
 const until = async (predicate, message = 'Condition did not settle') => {
@@ -1070,9 +1072,12 @@ test('a lead the companion starts with goal true gets its goal set from the firs
   assert.deepEqual(calls, [{ name: 'start', data: { objective: brief }, deliveriesBefore: 0 }], 'the goal starts first, with the first message as its objective');
   const [first] = await env.deliveries(created.sessionId);
   assert.equal(first.data.goal, true, 'the lead is told its work is a goal');
+  assert.equal(first.data.askFirst, askFirstText(readSettings(companionEnv('segno'))), 'a companion\'s lead carries its ask-first list (intent segno-lead-depth)');
   const plain = await env.api.create({ from: segno.id, cwd: env.root, title: 'Check', text: 'read only check' });
   assert.deepEqual(await goalCalls(env, plain.sessionId), [], 'no goal option: no goal');
   assert.equal((await env.deliveries(plain.sessionId))[0].data.goal, undefined);
+  const byLead = await env.api.create({ from: lead.id, cwd: env.root, title: 'Other', text: 'x' });
+  assert.equal((await env.deliveries(byLead.sessionId))[0].data.askFirst, undefined, 'an ordinary conversation\'s create carries none');
 });
 
 test("a companion's message to a lead asks its goal to resume; a lead's message to the companion or one companion's to another does not", async (t) => {
