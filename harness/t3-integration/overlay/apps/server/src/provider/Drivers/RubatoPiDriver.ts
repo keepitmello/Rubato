@@ -27,6 +27,7 @@ import {
 } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ServerConfig from "../../config.ts";
+import { RUBATO_ENGINE_RUN_PREFIX } from "../RubatoThreadImporter.ts";
 
 /** Unix, Windows drive-letter, and UNC paths. Host platform must not gate this. */
 export const isAbsoluteLocalPath = (value: string): boolean =>
@@ -410,6 +411,10 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
         bridge.markStepContinue(threadId);
         return { type: "prompt", message: bridge.stepContinueText };
       },
+      // The inventory's notice for a run the engine started on its own (RubatoPiInventory.ts
+      // showEngineRun) only shows that run, so it must not select a model into it first.
+      showsNativeRun: (message) =>
+        message.creationSource === "server" && message.messageId.startsWith(RUBATO_ENGINE_RUN_PREFIX),
       forkSession: (input) => Effect.tryPromise({
         try: () => bridge.forkForThread({ source: input.sourceNativeId, beforeEntryId: input.beforeEntryId }),
         catch: (cause) => new PiRpcError({ operation: "fork", detail: detail(cause), cause }),
