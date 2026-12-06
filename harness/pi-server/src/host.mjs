@@ -19,6 +19,7 @@ import { SLOW_OPEN_MS, labelRequests, withOperation } from './perf-log.mjs';
 import { wire, measure, EVENT_BUDGET, EVENTS_BUDGET, FRAME_BUDGET } from './wire.mjs';
 import { createThreadRequests } from './thread-requests.mjs';
 import { validExternalOrigin } from './external-follow.mjs';
+import { t3StateDirOf } from './companion-agy.mjs';
 
 const sameFields = (left, right) => {
   const keys = Object.keys(left);
@@ -336,8 +337,22 @@ export function editSessionList(draft, previous, next) {
 }
 
 /** Official SessionRouter alone deduplicates runtime acquisition. */
+/**
+ * The files a folder's model list is made from: sign-ins, model definitions, engine and folder
+ * settings, and the app's Antigravity accounts. A change to any of them makes a cached list stale.
+ */
+export function catalogueInputs(sessionsDir, cwd, env = process.env) {
+  const agentDir = path.dirname(sessionsDir);
+  const { home, state } = t3StateDirOf(env);
+  return [...['auth.json', 'settings.json', 'models.json', 'models-store.json'].map((name) => path.join(agentDir, name)),
+    path.join(state, 'settings.json'), path.join(home, '.rubato', 'rubato.jsonc'), path.join(cwd, '.pi', 'settings.json')];
+}
+/** A cached model list older than this is still answered at once, and rebuilt behind it. */
+export const CATALOGUE_REFRESH_MS = 60_000;
+
 export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
-  workerFactory = (metadata) => new RpcWorker(metadata), pollMs = 2000, onError = () => {}, sessionIndexPath, threadRequestsPath, sessionLink, log = () => {} } = {}) {
+  workerFactory = (metadata) => new RpcWorker(metadata), pollMs = 2000, onError = () => {}, sessionIndexPath, threadRequestsPath, sessionLink, log = () => {},
+  inputsOf = (cwd) => catalogueInputs(sessionsDir, cwd), now = Date.now } = {}) {
   if (idleMs !== null && (!Number.isFinite(idleMs) || idleMs < 0)) throw new TypeError('Invalid idleMs');
   // `sessionIndexPath` keeps parsed session metadata across engine restarts (session-files.mjs).
   const files = new SessionFiles(sessionsDir, { indexPath: sessionIndexPath, onError });
@@ -385,9 +400,25 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
     publish(); return directory.value;
   })()
     .finally(() => { refreshing = undefined; });
-  const catalogue = (cwd) => {
+  // Building a list boots a whole session (seconds, up to 36 s logged while the engine was busy), so
+  // the last list per folder is kept: answered at once while its input files are unchanged and
+  // rebuilt behind the answer once a minute old; a sign-in or settings change waits for a new one.
+  const catalogues = new Map();
+  const stampOf = async (cwd) => (await Promise.all(inputsOf(cwd).map((file) =>
+    stat(file).then((info) => `${info.mtimeMs}:${info.size}`, () => '-')))).join('|');
+  const catalogue = async (cwd) => {
     if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw invalid('Catalogue cwd must be absolute');
-    const existing = probes.get(cwd);
+    const stamp = await stampOf(cwd);
+    const cached = catalogues.get(cwd);
+    if (cached?.stamp === stamp) {
+      if (now() - cached.at >= CATALOGUE_REFRESH_MS && !stopped) probe(cwd, stamp).catch(onError);
+      return cached.value;
+    }
+    return probe(cwd, stamp);
+  };
+  const probe = (cwd, stamp) => {
+    const key = `${cwd}\0${stamp}`;
+    const existing = probes.get(key);
     if (existing) return existing;
     const operation = (async () => {
       const began = performance.now();
@@ -400,15 +431,17 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
         const [models, commands] = await Promise.all([
           worker.request({ type: 'get_available_models' }), worker.request({ type: 'get_commands' }),
         ]);
-        return { models: withStartThinkingLevels(models.models ?? [], worker.runtime?.session?.settingsManager, state.thinkingLevel),
+        const value = { models: withStartThinkingLevels(models.models ?? [], worker.runtime?.session?.settingsManager, state.thinkingLevel),
           commands: commands.commands ?? [], model: state.model ?? null };
+        catalogues.set(cwd, { stamp, at: now(), value });
+        return value;
       } finally {
         await worker?.stop(); await rm(root, { force: true, recursive: true });
         const ms = performance.now() - began;
         if (ms >= SLOW_OPEN_MS) log(`catalogue ${cwd} in ${Math.round(ms)}ms`);
       }
-    })().finally(() => probes.delete(cwd));
-    probes.set(cwd, operation);
+    })().finally(() => probes.delete(key));
+    probes.set(key, operation);
     return operation;
   };
   const host = {
