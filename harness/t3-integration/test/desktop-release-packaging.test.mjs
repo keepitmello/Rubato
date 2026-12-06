@@ -30,6 +30,7 @@ import {
   buildDesktopRelease,
   normalizeAsarHeaderLinks,
   sanitizeBuilderEnv,
+  stampReleasePackageJsons,
 } from "../packaging/build-desktop-release.mjs";
 import {
   desktopReleaseEdits,
@@ -638,6 +639,28 @@ test("stage & verify: preserves rubato-pi-stage.json sealed files, stages schedu
   }
 });
 
+test("build-desktop-release: the server reports the release version the desktop app carries", async (t) => {
+  const t3 = await mkdtemp(path.join(tmpdir(), "rubato-stamp-"));
+  t.after(() => rm(t3, { recursive: true, force: true }));
+  for (const [rel, pkg] of [
+    ["apps/desktop", { name: "@t3tools/desktop", version: "0.1.13", main: "dist-electron/main.cjs" }],
+    ["apps/server", { name: "t3", version: "0.1.13", bin: { t3: "dist/bin.mjs" } }],
+  ]) {
+    await mkdir(path.join(t3, rel), { recursive: true });
+    await writeFile(path.join(t3, rel, "package.json"), JSON.stringify(pkg));
+  }
+  await stampReleasePackageJsons(t3, "0.1.28");
+  const read = async (rel) => JSON.parse(await readFile(path.join(t3, rel, "package.json"), "utf8"));
+  const desktop = await read("apps/desktop");
+  const server = await read("apps/server");
+  assert.equal(desktop.version, "0.1.28");
+  assert.equal(desktop.productName, RUBATO_PRODUCT_NAME);
+  assert.equal(server.version, "0.1.28");
+  assert.equal(server.name, "t3");
+  assert.deepEqual(server.bin, { t3: "dist/bin.mjs" });
+  assert.equal(server.productName, undefined);
+});
+
 test("build-desktop-release: scrubs empty signing env vars and refuses live ~/.rubato/t3-source", async () => {
   const cleaned = sanitizeBuilderEnv(
     { CSC_LINK: "   ", WIN_CSC_LINK: "cert-win", WIN_CSC_KEY_PASSWORD: "pw", APPLE_API_KEY: "" },
@@ -655,10 +678,19 @@ test("build-desktop-release: scrubs empty signing env vars and refuses live ~/.r
 
 test("desktop-release-edits: overlay exists and all edits apply cleanly at pinned T3 commit", async () => {
   for (const rel of desktopReleaseOverlays) {
-    const text = await readFile(path.join(INTEGRATION_DIR, "overlay", rel), "utf8");
-    assert.ok(text.includes("canRestartNow"), `${rel} must integrate canRestartNow()`);
-    assert.ok(text.includes("stopBundledEngine"), `${rel} must integrate stopBundledEngine()`);
+    assert.ok(existsSync(path.join(INTEGRATION_DIR, "overlay", rel)), `${rel} is missing`);
   }
+  const releaseUpdates = await readFile(
+    path.join(INTEGRATION_DIR, "overlay", "apps/desktop/src/updates/RubatoReleaseUpdates.ts"),
+    "utf8",
+  );
+  assert.ok(releaseUpdates.includes("canRestartNow"), "the release updater must integrate canRestartNow()");
+  assert.ok(releaseUpdates.includes("stopBundledEngine"), "the release updater must integrate stopBundledEngine()");
+  // A phone's restart goes through the same guarded restart as Settings > About's.
+  assert.ok(
+    releaseUpdates.includes("watchRemoteRestart({ restart: () => restartPackagedRubatoApp(electron.app, hooks) })"),
+    "a phone's restart must use restartPackagedRubatoApp",
+  );
 
   const t3Source = process.env.T3_SOURCE || path.join(homedir(), ".rubato", "t3-source");
   const pinned = JSON.parse(await readFile(path.join(INTEGRATION_DIR, "upstream.json"), "utf8"));

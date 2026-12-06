@@ -6,6 +6,7 @@
 
 export const desktopReleaseOverlays = [
   'apps/desktop/src/updates/RubatoReleaseUpdates.ts',
+  'apps/desktop/src/updates/RubatoRemoteRestart.ts',
 ];
 
 // Pin hash for new upstream targets not yet in upstream.json (at commit 1b59ab3b4be76d6e07592c164071d5e231dbfbf8).
