@@ -57,7 +57,8 @@
 // per window: the next sleep waits for a compaction or a new window. Sleep is a wake too; what the
 // companion does with it (records, notes, compaction or a new window) is in its prompt
 // (harness/prompts/companion).
-import { open, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { open } from 'node:fs/promises';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { COMPANION_TITLE, ONBOARDING_ITEMS, clearPersonaReviewRequest, onboardingActive, readProfile, companionPaths, composePanel, followingStore, moveBaseToDefault,
@@ -65,8 +66,10 @@ import { COMPANION_TITLE, ONBOARDING_ITEMS, clearPersonaReviewRequest, onboardin
   writeState } from './companion.mjs';
 import { capabilityActive, companionActivityAt, clearWakeWish, ensureHomeRepo, ensureSegnoHome, readMood, readWakeWish, segnoPaths, wakeWishState } from './home.mjs';
 import { expandHome, scheduleNudges } from './schedule.mjs';
-import { INBOX_WAKE_STALE_MS, INBOX_WAKE_WINDOW_MS, inboxWakePath, readInboxWakes } from './inbox.mjs';
+import { INBOX_WAKE_STALE_MS, INBOX_WAKE_WINDOW_MS, inboxExists, inboxWakePath, openInbox, readInboxWakes } from './inbox.mjs';
+import { readDreamState } from './dream/dream.mjs';
 import { docsReportLine } from './dream/docs.mjs';
+import { evaluateHealth, healthAlertText, healthTransitions } from './health.mjs';
 import { companionDefaultsDir } from '../rubato-pi/src/system-prompt.mjs';
 import { DEFAULT_COMPANION_ID, usesProductTexts } from './registry.mjs';
 import { iconSourceKey, iconState } from './manage.mjs';
@@ -236,6 +239,11 @@ export const RECALL_DELAY_MS = 10_000;
 
 const isServerCompaction = (block) => block?.type === 'providerNative' && block.subtype === 'compaction' && block.raw?.type === 'compaction';
 
+const REVERSE_CHUNK_BYTES = 64 * 1024;
+const BOUNDARY_CHUNK_BYTES = 256 * 1024;
+const LARGE_LINE_SKIP_BYTES = 64 * 1024;
+const TIMESTAMP_RE = /"timestamp"\s*:\s*"([^"]+)"/;
+
 /**
  * Follows Segno's session file from where it last read and returns the newest boundary it has
  * seen: `{ id, mode, at, before }`, where mode is `fresh` (a new window) or `compact` (a server
@@ -249,6 +257,29 @@ export function boundaryReader() {
   let carry = Buffer.alloc(0);
   let last;
   let lastAt;
+  const processLine = (lineBuf) => {
+    if (lineBuf.length === 0) return;
+    if (lineBuf.length > LARGE_LINE_SKIP_BYTES && !lineBuf.includes('compaction')) {
+      const head = lineBuf.subarray(0, Math.min(512, lineBuf.length)).toString('utf8');
+      const match = TIMESTAMP_RE.exec(head);
+      if (match) {
+        const at = Date.parse(match[1]);
+        if (Number.isFinite(at)) lastAt = at;
+      }
+      return;
+    }
+    const line = lineBuf.toString('utf8').trim();
+    if (!line) return;
+    let entry;
+    try { entry = JSON.parse(line); } catch { return; }
+    const at = Date.parse(entry?.timestamp);
+    let mode;
+    if (entry?.type === 'compaction') mode = entry.details?.source === NEW_WINDOW_SOURCE ? 'fresh' : 'compact';
+    else if (entry?.type === 'message' && entry.message?.role === 'assistant' && Array.isArray(entry.message.content)
+      && entry.message.content.some(isServerCompaction)) mode = 'compact';
+    if (mode && typeof entry.id === 'string') last = { id: entry.id, mode, at: Number.isFinite(at) ? at : undefined, before: lastAt };
+    if (Number.isFinite(at)) lastAt = at;
+  };
   return async function read(sessionFile) {
     if (typeof sessionFile !== 'string') return last;
     if (sessionFile !== file) { file = sessionFile; offset = 0; carry = Buffer.alloc(0); last = undefined; lastAt = undefined; }
@@ -257,24 +288,27 @@ export function boundaryReader() {
       const { size } = await handle.stat();
       if (size < offset) { offset = 0; carry = Buffer.alloc(0); last = undefined; lastAt = undefined; }
       if (size === offset) return last;
-      const chunk = Buffer.alloc(size - offset);
-      await handle.read(chunk, 0, chunk.length, offset);
-      offset = size;
-      const bytes = Buffer.concat([carry, chunk]);
-      const end = bytes.lastIndexOf(0x0a);
-      carry = end < 0 ? bytes : bytes.subarray(end + 1);
-      if (end < 0) return last;
-      for (const line of bytes.subarray(0, end).toString('utf8').split('\n')) {
-        if (!line.trim()) continue;
-        let entry;
-        try { entry = JSON.parse(line); } catch { continue; }
-        const at = Date.parse(entry?.timestamp);
-        let mode;
-        if (entry?.type === 'compaction') mode = entry.details?.source === NEW_WINDOW_SOURCE ? 'fresh' : 'compact';
-        else if (entry?.type === 'message' && entry.message?.role === 'assistant' && Array.isArray(entry.message.content)
-          && entry.message.content.some(isServerCompaction)) mode = 'compact';
-        if (mode && typeof entry.id === 'string') last = { id: entry.id, mode, at: Number.isFinite(at) ? at : undefined, before: lastAt };
-        if (Number.isFinite(at)) lastAt = at;
+      const buf = Buffer.allocUnsafe(Math.min(BOUNDARY_CHUNK_BYTES, size - offset));
+      while (offset < size) {
+        const toRead = Math.min(buf.length, size - offset);
+        const { bytesRead } = await handle.read(buf, 0, toRead, offset);
+        if (bytesRead <= 0) break;
+        offset += bytesRead;
+        const chunk = buf.subarray(0, bytesRead);
+        const bytes = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
+        const end = bytes.lastIndexOf(0x0a);
+        if (end < 0) {
+          carry = Buffer.from(bytes);
+          continue;
+        }
+        let start = 0;
+        while (start < end) {
+          const nl = bytes.indexOf(0x0a, start);
+          const lineEnd = nl < 0 || nl > end ? end : nl;
+          processLine(bytes.subarray(start, lineEnd));
+          start = lineEnd + 1;
+        }
+        carry = end + 1 < bytes.length ? Buffer.from(bytes.subarray(end + 1)) : Buffer.alloc(0);
       }
       return last;
     } finally { await handle.close(); }
@@ -389,8 +423,11 @@ export function sleepText(defaultsDir, env = process.env) {
  * Segno reads both with its ordinary file tools. What changed is for Segno to find and report.
  */
 export function changedDefaultsText(pending) {
-  return pending.map(({ id, defaultPath }) => `Rubato's default ${id} changed. The new default is at ${defaultPath}; ` +
-    `the one your file was copied from is prompt/.base/${id}.md in your home. Compare them with your own ` +
+  return pending.map(({ id, defaultPath, baseUnknown }) => `Rubato's default ${id} changed. The new default is at ${defaultPath}; ` +
+    (baseUnknown
+      ? `no prior base copy existed before this check (prompt/.base/${id}.md will track from this default). `
+      : `the one your file was copied from is prompt/.base/${id}.md in your home. `) +
+    `Compare them with your own ` +
     `prompt/${id}.md and tell the user briefly what changed, whether it clashes with yours, and what you ` +
     'recommend, with the reason. Change your file only after the user says which changes to take.').join('\n\n');
 }
@@ -437,20 +474,102 @@ const SESSION_MESSAGE_TYPE = 'rubato-session-message';
  * words are not the user.
  */
 export async function lastUserMessageAt(file) {
-  const lines = (await readFile(file, 'utf8')).split('\n');
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index];
-    if (!line.includes('"user"') && !line.includes('"channel"')) continue;
+  const handle = await open(file, 'r');
+  const parseLine = (lineBuf) => {
+    if (lineBuf.length === 0) return undefined;
+    if (!lineBuf.includes('"user"') && !lineBuf.includes('"channel"')) return undefined;
     let entry;
-    try { entry = JSON.parse(line); } catch { continue; }
+    try { entry = JSON.parse(lineBuf.toString('utf8')); } catch { return undefined; }
     const fromUser = (entry?.type === 'message' && entry.message?.role === 'user')
       || (entry?.type === 'custom_message' && entry.customType === SESSION_MESSAGE_TYPE
         && entry.details?.kind === 'channel' && entry.details.from?.isUser === true);
-    if (!fromUser) continue;
+    if (!fromUser) return undefined;
     const at = typeof entry.message?.timestamp === 'number' ? entry.message.timestamp : Date.parse(entry.timestamp);
-    if (Number.isFinite(at)) return at;
+    return Number.isFinite(at) ? at : undefined;
+  };
+  try {
+    const { size } = await handle.stat();
+    if (size <= 0) return undefined;
+    const buf = Buffer.allocUnsafe(Math.min(REVERSE_CHUNK_BYTES, size));
+    let pos = size;
+    let carry = Buffer.alloc(0);
+    while (pos > 0) {
+      const toRead = Math.min(buf.length, pos);
+      pos -= toRead;
+      const { bytesRead } = await handle.read(buf, 0, toRead, pos);
+      if (bytesRead <= 0) break;
+      const chunk = buf.subarray(0, bytesRead);
+      const combined = carry.length > 0 ? Buffer.concat([chunk, carry]) : chunk;
+      let end = combined.length;
+      while (end > 0) {
+        const nl = combined.lastIndexOf(0x0a, end - 1);
+        if (nl < 0) break;
+        const found = parseLine(combined.subarray(nl + 1, end));
+        if (found !== undefined) return found;
+        end = nl;
+      }
+      if (pos === 0) {
+        const found = parseLine(combined.subarray(0, end));
+        if (found !== undefined) return found;
+        carry = Buffer.alloc(0);
+      } else {
+        carry = Buffer.from(combined.subarray(0, end));
+      }
+    }
+    return undefined;
+  } finally { await handle.close(); }
+}
+
+/** Deterministic idempotent wake messageId for one inbox wake batch. */
+export function inboxWakeMessageId({ offset, end, records }) {
+  if (records.length === 1 && records[0].itemIds?.length === 1 && Number.isInteger(records[0].rev)) {
+    return `inbox:${records[0].itemIds[0]}:${records[0].rev}`;
   }
-  return undefined;
+  const digest = createHash('sha256').update(JSON.stringify(records)).digest('hex').slice(0, 16);
+  return `inbox:${offset}-${end}:${digest}`;
+}
+
+const ROUTINE_CLASSES = new Set(['info', 'act']);
+const ROUTINE_PRIORITIES = new Set(['normal', 'routine', 'low']);
+
+/**
+ * Classifies an inbox wake batch as:
+ * - `'urgent'`: explicitly urgent (record flag/class/priority or any referenced inbox item is `urgent`)
+ * - `'routine'`: every record in the batch is explicitly classified as non-urgent (`urgent: false`,
+ *   `class: 'info'|'act'`, `priority: 'normal'|'routine'|'low'`, or referenced inbox items all `info`/`act`)
+ * - `'legacy'`: unclassified wake line from a pre-Phase-C external listener (preserves existing steering)
+ */
+export function classifyInboxWakeUrgency(records, env) {
+  if (records.some((record) => record.urgent === true || record.priority === 'urgent' || record.class === 'urgent')) {
+    return 'urgent';
+  }
+  const itemIds = [...new Set(records.flatMap((record) => record.itemIds ?? []))];
+  const itemClasses = new Map();
+  if (itemIds.length && inboxExists(env)) {
+    let box;
+    try {
+      box = openInbox({ env });
+      for (const id of itemIds) {
+        const cls = box.get(id)?.class;
+        if (typeof cls === 'string' && cls) itemClasses.set(id, cls);
+      }
+    } catch { /* fall back to record metadata */ } finally {
+      box?.close();
+    }
+  }
+  for (const cls of itemClasses.values()) {
+    if (cls === 'urgent') return 'urgent';
+  }
+  const allExplicitlyRoutine = records.length > 0 && records.every((record) => {
+    if (record.urgent === false) return true;
+    if (ROUTINE_CLASSES.has(record.class) || ROUTINE_PRIORITIES.has(record.priority)) return true;
+    if (record.itemIds?.length) {
+      const classes = record.itemIds.map((id) => itemClasses.get(id));
+      if (classes.every((cls) => ROUTINE_CLASSES.has(cls))) return true;
+    }
+    return false;
+  });
+  return allExplicitlyRoutine ? 'routine' : 'legacy';
 }
 
 /** A local date as YYYY-MM-DD. */
@@ -623,12 +742,14 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       // user's messages), so waiting for idle left a tag unseen for minutes (11-22 01:59, 97 s). The engine joins the
       // wake to the running turn, as it does a lead's notice. Not during a call, and not before the wake seed owed to
       // a fresh or compacted window, which must come first.
-      if (busy && !capabilityActive('call', { now: at, env }) && !readState(env).woke?.pending) await inboxDue(sessionId, at);
+      // Only urgent inbox wakes steer into a busy turn; routine inbox wakes queue until idle.
+      if (busy && !capabilityActive('call', { now: at, env }) && !readState(env).woke?.pending) await inboxDue(sessionId, at, { busy: true });
       return;
     }
     const today = localDate(at);
     if (await wakeDue(active, sessionId, at, settings)) return;
     if (await inboxDue(sessionId, at)) return;
+    if (await healthDue(sessionId, at, settings)) return;
     if (await sleepDue(active, at, rows)) {
       await notify(sessionId, sleepText(defaultsDir, env), 'sleep');
       writeState({ sleptIn: readState(env).woke?.boundary ?? null }, env);
@@ -655,7 +776,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
    * that window is over; the place moves on only after the wake went. While
    * Segno is off the control tower does not tick, so lines wait for it.
    */
-  async function inboxDue(sessionId, at) {
+  async function inboxDue(sessionId, at, { busy = false } = {}) {
     let size;
     try { size = statSync(inboxWakePath(env)).size; } catch { return false; }
     let offset = readState(env).inboxWake?.offset ?? 0;
@@ -665,9 +786,48 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     const timeOf = (record) => { const time = Date.parse(record.at ?? ''); return Number.isFinite(time) ? time : at; };
     const fresh = records.filter((record) => at - timeOf(record) <= INBOX_WAKE_STALE_MS);
     if (!fresh.length) { if (end !== offset) writeState({ inboxWake: { offset: end } }, env); return false; }
-    if (at - timeOf(fresh[0]) < INBOX_WAKE_WINDOW_MS) return false;
-    await notify(sessionId, inboxWakeText(fresh, at), 'inbox');
+    const urgency = classifyInboxWakeUrgency(fresh, env);
+    if (busy && urgency === 'routine') return false;
+    if (urgency !== 'urgent' && at - timeOf(fresh[0]) < INBOX_WAKE_WINDOW_MS) return false;
+    const messageId = inboxWakeMessageId({ offset, end, records: fresh });
+    const notifyOptions = {
+      messageId,
+      ...(urgency === 'urgent' ? { urgent: true } : urgency === 'routine' ? { urgent: false } : {}),
+    };
+    await notify(sessionId, inboxWakeText(fresh, at), 'inbox', notifyOptions);
     writeState({ inboxWake: { offset: end } }, env);
+    return true;
+  }
+
+  /**
+   * Delivers a single `HEALTH` alert line when a subsystem transitions between `ok` and `failing`.
+   * Runs independently of `heartbeat.enabled` and `wake_wish` quiet suppression so failures never
+   * go silent, and records the alerted status so it never repeats on every tick.
+   */
+  async function healthDue(sessionId, at, settings) {
+    const state = readState(env);
+    const prev = state.healthAlert ?? {};
+    const armedAt = Number.isFinite(prev.armedAt) ? prev.armedAt : at;
+    const prevSeq = Number.isInteger(prev.seq) && prev.seq >= 0 ? prev.seq : 0;
+    const prevComponents = prev.components && typeof prev.components === 'object' ? prev.components : {};
+    const evaluated = evaluateHealth({
+      env,
+      now: at,
+      dreamEnabled: settings.enabled === true,
+      dreamState: readDreamState(env),
+      dreamArmedAt: armedAt,
+    });
+    const transitions = healthTransitions(evaluated, prevComponents);
+    if (!transitions.length) {
+      if (!Number.isFinite(prev.armedAt)) writeState({ healthAlert: { armedAt, seq: prevSeq, components: prevComponents } }, env);
+      return false;
+    }
+    const nextComponents = { ...prevComponents };
+    for (const change of transitions) nextComponents[change.component] = change.to;
+    const nextSeq = prevSeq + 1;
+    const messageId = `health:${nextSeq}:${transitions.map((change) => `${change.component}:${change.to}`).join(',')}`.slice(0, 200);
+    await notify(sessionId, healthAlertText(transitions, at), 'heartbeat', { messageId });
+    writeState({ healthAlert: { armedAt, seq: nextSeq, components: nextComponents } }, env);
     return true;
   }
 

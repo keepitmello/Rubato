@@ -1,19 +1,41 @@
 import { fileURLToPath } from "node:url";
 
 import { PI_VERSION as VERSION } from "../../pi-version.mjs";
-// `home.mjs`, `inbox.mjs`, `world.mjs` and `schedule.mjs` are the files of the same name in
-// harness/companion, kept here as links so there is one source. They import nothing local beyond
-// each other (world and schedule import ./home.mjs), which is what lets them travel into the runtime
-// build together.
-const RUNTIME_FILES = Object.freeze(["index.mjs", "home.mjs", "inbox.mjs", "world.mjs", "schedule.mjs", "reply-targets.mjs", "call.mjs", "recent-user-words.mjs", "prompt-piece-reminder.mjs", "dispatch-reminder.mjs", "source-clues.mjs"]);
+// `home.mjs`, `inbox.mjs`, `world.mjs`, `schedule.mjs`, and `reply-targets.mjs` live canonically in
+// `harness/companion/`. They are staged directly from `harness/companion/` via `sourcePath` (with
+// regular 1-line ESM re-export files beside this module for direct source-tree imports) so zero git
+// symlinks are needed on Windows, macOS, or Linux.
+const LOCAL_RUNTIME_FILES = Object.freeze([
+  "index.mjs",
+  "call.mjs",
+  "recent-user-words.mjs",
+  "prompt-piece-reminder.mjs",
+  "dispatch-reminder.mjs",
+  "source-clues.mjs",
+]);
+const COMPANION_RUNTIME_FILES = Object.freeze([
+  "home.mjs",
+  "inbox.mjs",
+  "world.mjs",
+  "schedule.mjs",
+  "reply-targets.mjs",
+]);
 
 export const patches = Object.freeze([]);
-export const files = Object.freeze(RUNTIME_FILES.map((name) => Object.freeze({
-  target: "runtime",
-  version: VERSION,
-  path: `rubato-features/companion-home/${name}`,
-  sourcePath: fileURLToPath(new URL(`./${name}`, import.meta.url)),
-})));
+export const files = Object.freeze([
+  ...LOCAL_RUNTIME_FILES.map((name) => Object.freeze({
+    target: "runtime",
+    version: VERSION,
+    path: `rubato-features/companion-home/${name}`,
+    sourcePath: fileURLToPath(new URL(`./${name}`, import.meta.url)),
+  })),
+  ...COMPANION_RUNTIME_FILES.map((name) => Object.freeze({
+    target: "runtime",
+    version: VERSION,
+    path: `rubato-features/companion-home/${name}`,
+    sourcePath: fileURLToPath(new URL(`../../../companion/${name}`, import.meta.url)),
+  })),
+]);
 
 export const companionHomeFeature = Object.freeze({ id: "companion-home", patches, files });
 export const feature = companionHomeFeature;

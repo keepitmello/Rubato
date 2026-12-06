@@ -6,8 +6,10 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { COMPANION_TITLE, PIECES, defaultPiecePath, basePiecePath, companionPaths, personalPiecePath, readPersonaReviewRequest,
   readState, requestPersonaReview, seedPromptPieces, writeSettings, writeState } from '../companion.mjs';
-import { SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, heartbeatText, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBoundary, sleepText, startControlTower } from '../control-tower.mjs';
+import { SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, heartbeatText, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBoundary, sleepText, startControlTower } from '../control-tower.mjs';
 import { CAPABILITY_LEASE_MS, capabilityActive, renewCapability, clearCapability, noteCompanionActivity, readWakeWish, setWakeWish } from '../home.mjs';
+import { DREAM_STALE_MS, recordComponentHealth } from '../health.mjs';
+import { inboxWakePath, openInbox } from '../inbox.mjs';
 
 const defaultsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'prompts', 'companion');
 /** A control tower whose default pieces are the ones in this repository, not whatever this Mac has. */
@@ -745,4 +747,184 @@ test("heartbeat: the user's place from the location file in settings rides under
   await tower.poke();
   assert.deepEqual(notices.filter((notice) => notice.what === 'heartbeat').map((notice) => notice.text.split('\n')[1]),
     [`LOCATION now="세븐일레븐, '남현1길', 남현동" updated="22:57" (3분 전)`]);
+});
+
+test('lastUserMessageAt and boundaryReader stay low-memory on a large synthetic JSONL (64MB+) with Korean across chunks', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rubato-large-jsonl-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'large-session.jsonl');
+
+  // Write ~64MB of synthetic filler entries, a compaction boundary near the tail, and a Korean user message at the end.
+  const { createWriteStream } = await import('node:fs');
+  const out = createWriteStream(file);
+  const payload = 'x'.repeat(32_000);
+  const baseTs = Date.parse('2026-11-01T00:00:00.000Z');
+  const writeChunk = (str) => new Promise((resolve) => (out.write(str) ? resolve() : out.once('drain', resolve)));
+
+  await writeChunk(JSON.stringify({ type: 'session', id: 'large-1', timestamp: new Date(baseTs).toISOString() }) + '\n');
+  for (let i = 0; i < 2000; i += 1) {
+    const ts = new Date(baseTs + i * 1000).toISOString();
+    await writeChunk(JSON.stringify({ type: 'message', id: `m-${i}`, timestamp: ts, message: { role: 'assistant', content: [{ type: 'text', text: payload }] } }) + '\n');
+  }
+  const beforeBoundaryTs = baseTs + 2_500_000;
+  await writeChunk(JSON.stringify({ type: 'message', id: 'pre-comp', timestamp: new Date(beforeBoundaryTs).toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: '직전 응답' }] } }) + '\n');
+  const boundaryTs = baseTs + 2_600_000;
+  await writeChunk(JSON.stringify({ type: 'compaction', id: 'comp-1', timestamp: new Date(boundaryTs).toISOString(), details: { source: 'rubato-history-notes-v1' } }) + '\n');
+  const userTs = baseTs + 2_700_000;
+  await writeChunk(JSON.stringify({ type: 'message', id: 'u-last', timestamp: new Date(userTs).toISOString(), message: { role: 'user', content: '청크 경계를 넘어도 마지막 한국어 사용자 메시지를 찾는다', timestamp: userTs } }) + '\n');
+  await new Promise((resolve) => out.end(resolve));
+
+  const { statSync } = await import('node:fs');
+  assert.ok(statSync(file).size > 60 * 1024 * 1024, 'fixture must exceed 60MB');
+
+  const heapBefore = process.memoryUsage().heapUsed;
+  const foundUserAt = await lastUserMessageAt(file);
+  assert.equal(foundUserAt, userTs);
+  const heapAfterUser = process.memoryUsage().heapUsed;
+  assert.ok(heapAfterUser - heapBefore < 25 * 1024 * 1024, `lastUserMessageAt heap growth too high: ${heapAfterUser - heapBefore}`);
+
+  const readBoundary = boundaryReader();
+  const boundary = await readBoundary(file);
+  assert.equal(boundary?.id, 'comp-1');
+  assert.equal(boundary?.mode, 'fresh');
+  assert.equal(boundary?.before, beforeBoundaryTs);
+  const heapAfterBoundary = process.memoryUsage().heapUsed;
+  assert.ok(heapAfterBoundary - heapAfterUser < 40 * 1024 * 1024, `boundaryReader heap growth too high: ${heapAfterBoundary - heapAfterUser}`);
+});
+
+test('inbox wake passes deterministic idempotent messageId and steers busy turn only for urgent items', async (t) => {
+  const env = sandbox(t);
+  writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false } }, env);
+  const engine = fakeEngine();
+  engine.existing(env);
+  let now = at(20, 12, 0);
+  const sent = [];
+  let failNext = false;
+  const tower = startTower({
+    connect: engine.connect, env, pollMs: 60_000, now: () => now,
+    notify: async (_id, text, what, options) => {
+      sent.push({ text, what, options });
+      if (failNext) { failNext = false; throw new Error('simulated crash before state write'); }
+    },
+  });
+  t.after(() => tower.close());
+  await tower.ready;
+
+  // Add an urgent item in inbox.sqlite and write a wake referencing it.
+  const box = openInbox({ env, now: () => now });
+  const { item: urgentItem } = box.add({ title: 'Outage alert', source: 'channel:ops', class: 'urgent' });
+  box.close();
+
+  mkdirSync(path.dirname(inboxWakePath(env)), { recursive: true });
+  writeFileSync(inboxWakePath(env), JSON.stringify({ v: 1, at: new Date(now).toISOString(), marker: 'u-1', itemIds: [urgentItem.id], text: 'urgent alert' }) + '\n');
+
+  // Simulate crash after notify() before writeState(): retry produces the exact same messageId.
+  failNext = true;
+  now += 2_000;
+  await tower.poke();
+  now += 2_000;
+  await tower.poke();
+  const inboxSent = sent.filter((s) => s.what === 'inbox');
+  assert.equal(inboxSent.length, 2);
+  assert.ok(inboxSent[0].options?.messageId?.startsWith('inbox:'));
+  assert.equal(inboxSent[0].options.messageId, inboxSent[1].options.messageId, 'idempotent messageId must match across retry');
+  assert.equal(inboxSent[0].options.urgent, true, 'urgent inbox item sets urgent: true');
+
+  // Explicit rev produces inbox:<itemId>:<rev>.
+  assert.equal(inboxWakeMessageId({ offset: 0, end: 10, records: [{ itemIds: ['S-9'], rev: 4 }] }), 'inbox:S-9:4');
+});
+
+test('HEALTH alert stays quiet on a single failure (M3), fires once per failing -> ok -> failing episode with distinct messageIds (H1), and bypasses heartbeat-off and quiet wake_wish', async (t) => {
+  const env = sandbox(t);
+  // Heartbeat is OFF and a quiet wake_wish is active!
+  writeSettings({ enabled: true, heartbeat: { enabled: false, quietDuringWish: true }, greetings: { enabled: false } }, env);
+  const engine = fakeEngine();
+  engine.existing(env);
+  let now = Date.parse('2026-11-10T10:00:00.000Z');
+  setWakeWish({ target: new Date(now + 4 * 3_600_000).toISOString(), reason: 'resting' }, { now, env });
+  recordComponentHealth('dream', { ok: true, at: now }, env);
+
+  const notices = [];
+  const tower = startTower({
+    connect: engine.connect, env, pollMs: 60_000, now: () => now,
+    notify: async (_id, text, what, options) => { notices.push({ text, what, options }); },
+  });
+  t.after(() => tower.close());
+  await tower.ready;
+  assert.equal(notices.length, 0, 'healthy dream emits no alert');
+
+  // A single failure within 36h stays degraded and does NOT immediately page failing (M3).
+  now += 60 * 60_000;
+  const singleFail = recordComponentHealth('dream', { ok: false, error: 'transient timeout', at: now }, env);
+  assert.equal(singleFail.status, 'degraded');
+  assert.equal(singleFail.consecutiveFailures, 1);
+  await tower.poke();
+  assert.equal(notices.length, 0, 'single failure within 36h must not emit a failing HEALTH alert');
+
+  // Advance 37 hours past lastOkAt (> 36h DREAM_STALE_MS).
+  now += DREAM_STALE_MS + 60 * 60_000;
+  await tower.poke();
+  assert.equal(notices.length, 1, 'HEALTH alert bypasses heartbeat-off and quiet wake_wish');
+  assert.match(notices[0].text, /^HEALTH component=dream status=failing /);
+  assert.ok(notices[0].options?.messageId?.startsWith('health:'));
+
+  // Subsequent ticks while still failing must NOT repeat the alert.
+  now += 30 * 60_000;
+  await tower.poke();
+  now += 30 * 60_000;
+  await tower.poke();
+  assert.equal(notices.length, 1, 'HEALTH alert never repeats on every tick');
+
+  // Once dream recovers, emit a single recovery HEALTH line, then stay quiet again.
+  recordComponentHealth('dream', { ok: true, at: now }, env);
+  await tower.poke();
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].text, /^HEALTH component=dream status=ok recovered=true/);
+  now += 30 * 60_000;
+  await tower.poke();
+  assert.equal(notices.length, 2);
+
+  // Second distinct incident (failing -> ok -> failing) via 2 consecutive failures must deliver with a NEW messageId (H1).
+  now += 60 * 60_000;
+  recordComponentHealth('dream', { ok: false, error: 'incident 2 first fail', at: now }, env);
+  await tower.poke();
+  assert.equal(notices.length, 2, 'first failure of second incident stays degraded');
+  now += 60 * 60_000;
+  const secondFail = recordComponentHealth('dream', { ok: false, error: 'incident 2 second fail', at: now }, env);
+  assert.equal(secondFail.status, 'failing');
+  await tower.poke();
+  assert.equal(notices.length, 3, 'second incident must deliver a fresh failing HEALTH alert');
+  assert.match(notices[2].text, /^HEALTH component=dream status=failing /);
+  assert.notEqual(notices[2].options.messageId, notices[0].options.messageId, 'each failing episode must have a unique messageId');
+  assert.notEqual(notices[2].options.messageId, notices[1].options.messageId);
+});
+
+test('inbox wake passes urgent: false for explicitly routine class items and omits urgent for legacy unclassified wakes (H2)', async (t) => {
+  const env = sandbox(t);
+  writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false } }, env);
+  const engine = fakeEngine();
+  engine.existing(env);
+  let now = at(20, 14, 0);
+  const sent = [];
+  const tower = startTower({
+    connect: engine.connect, env, pollMs: 60_000, now: () => now,
+    notify: async (_id, text, what, options) => { sent.push({ text, what, options }); },
+  });
+  t.after(() => tower.close());
+  await tower.ready;
+
+  const box = openInbox({ env, now: () => now });
+  const { item: routineItem } = box.add({ title: 'Normal check', source: 'channel:ops', class: 'act' });
+  box.close();
+
+  mkdirSync(path.dirname(inboxWakePath(env)), { recursive: true });
+  writeFileSync(inboxWakePath(env), JSON.stringify({ v: 1, at: new Date(now).toISOString(), marker: 'act-1', itemIds: [routineItem.id], text: 'routine check' }) + '\n');
+  now += 35_000;
+  await tower.poke();
+  assert.equal(sent.at(-1).options.urgent, false, 'routine inbox item sets urgent: false so steerKeyForDelivery queues it');
+
+  writeFileSync(inboxWakePath(env), JSON.stringify({ v: 1, at: new Date(now).toISOString(), marker: 'legacy-1', itemIds: ['S-999'], text: 'legacy tag' }) + '\n', { flag: 'a' });
+  now += 35_000;
+  await tower.poke();
+  assert.equal('urgent' in sent.at(-1).options, false, 'legacy unclassified wake preserves steering compatibility');
 });

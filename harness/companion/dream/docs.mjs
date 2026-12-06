@@ -33,6 +33,7 @@ import path from 'node:path';
 import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
 import { docsRootPath, docsRootProblem, memoryPiecePath } from '../companion.mjs';
 import { commitOwned, ensureHomeRepo, landsInside, localDate, segnoPaths } from '../home.mjs';
+import { recordComponentHealth } from '../health.mjs';
 import { CHILD_TIMEOUT_MS, DREAM_MODELS, WRITABLE, bringHome, childArgs, composeDreamPrompt, dreamPaths, lastLine, localIso,
   materialize, readDreamState, readJson, readText, releaseLock, snapshot, spawnLogged, takeLock, workEnv, writeJson } from './dream.mjs';
 
@@ -592,12 +593,23 @@ export async function runDocsDream({ env = process.env, settings, launch, spawnC
     record = { ...base, status: 'failed', reason, ...settleAfterFailure(reason) };
     return record;
   } finally {
+    const finishedAt = now();
     try {
       for (const open of opened) try { closeWorktree(open); } catch { /* the repository prunes it later */ }
       for (const rel of homeLockedHere) setLocked(path.join(workHome, rel), false);
       rmSync(workHome, { recursive: true, force: true });
       rmSync(path.join(runDir, 'worktrees'), { recursive: true, force: true });
-      writeJson(path.join(runDir, 'run.json'), { ...record, finishedAt: localIso(now()) });
+      writeJson(path.join(runDir, 'run.json'), { ...record, finishedAt: localIso(finishedAt) });
+      if (record && record.status !== 'not-due' && record.status !== 'busy') {
+        const okStatus = record.status === 'done' || record.status === 'noop' || record.status === 'partial';
+        recordComponentHealth('docs', {
+          ok: okStatus,
+          degraded: record.status === 'partial',
+          error: okStatus ? (record.status === 'partial' ? 'docs dream completed partially' : null) : (record.reason || 'docs dream failed'),
+          at: finishedAt,
+          details: { runId, status: record.status },
+        }, env);
+      }
     } finally { releaseLock(paths.lock, at); }
   }
 }

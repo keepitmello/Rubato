@@ -23,6 +23,7 @@
 // (pi-runtime/features/companion-home) so the companion's tools can write these records, where
 // harness/companion is out of reach; anything it imported from beside itself would not follow.
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync, renameSync, appendFileSync, copyFileSync, unlinkSync, utimesSync } from 'node:fs';
+import { readdir as readdirAsync, readFile as readFileAsync, stat as statAsync } from 'node:fs/promises';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
@@ -548,6 +549,356 @@ export function segnoSearchEnv(env = process.env) {
     MSEARCH_STATE_DIR: env.MSEARCH_STATE_DIR || path.join(home, '.rubato', 'memory', 'msearch-state') };
 }
 
+// ── cross-platform canonical references (canon.jsonc / canon.json) ────────────────────────
+// Replaces POSIX symlinks under memory/ref/ with a declarative manifest (<home>/canon.jsonc or
+// <home>/canon.json) of read-only reference entries: { id, path, title, purpose, readOnly }.
+// `companion_search` searches these targets read-only and returns `path:line` pointers so the
+// companion reads originals with the existing `read` tool while writeRefusal blocks writes.
+
+const CANON_SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', '.build', '.cache', 'coverage', '__pycache__']);
+const CANON_MAX_FILE_BYTES = 2 * 1024 * 1024;
+export const CANON_MAX_SEARCH_FILES = 64;
+export const CANON_MAX_SEARCH_BYTES = 2 * 1024 * 1024;
+
+/** Strips `//` and `/* * /` comments and trailing commas outside quoted JSON strings. */
+function parseJsonc(raw) {
+  const text = String(raw ?? '');
+  const out = [];
+  let inString = false;
+  let escaped = false;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inString) {
+      out.push(ch);
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') { inString = true; out.push(ch); i += 1; continue; }
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < text.length && text[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i += 1;
+      i += 2;
+      continue;
+    }
+    if (ch === ',') {
+      // Strip trailing commas only outside strings (looking ahead past whitespace and comments).
+      let j = i + 1;
+      while (j < text.length) {
+        const c = text[j];
+        if (c === ' ' || c === '\t' || c === '\r' || c === '\n') { j += 1; continue; }
+        if (c === '/' && text[j + 1] === '/') {
+          j += 2;
+          while (j < text.length && text[j] !== '\n') j += 1;
+          continue;
+        }
+        if (c === '/' && text[j + 1] === '*') {
+          j += 2;
+          while (j < text.length && !(text[j] === '*' && text[j + 1] === '/')) j += 1;
+          j += 2;
+          continue;
+        }
+        break;
+      }
+      if (text[j] === '}' || text[j] === ']') { i += 1; continue; }
+    }
+    out.push(ch);
+    i += 1;
+  }
+  return JSON.parse(out.join(''));
+}
+
+function resolveCanonPath(rawPath, env) {
+  const trimmed = String(rawPath ?? '').trim();
+  if (!trimmed || /[\u0000-\u001f]/.test(trimmed)) return undefined;
+  if (trimmed === '~' || trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.resolve(path.join(env.HOME || homedir(), trimmed.slice(2)));
+  }
+  if (path.isAbsolute(trimmed)) return path.resolve(trimmed);
+  return path.resolve(companionHomeFor(env), trimmed);
+}
+
+/** Path to the companion's canonical reference manifest (`canon.jsonc` preferred, else `canon.json`). */
+export function canonManifestPath(env = process.env) {
+  const home = companionHomeFor(env);
+  const jsonc = path.join(home, 'canon.jsonc');
+  if (existsSync(jsonc)) return jsonc;
+  const json = path.join(home, 'canon.json');
+  if (existsSync(json)) return json;
+  return jsonc;
+}
+
+/**
+ * Reads and normalizes `<home>/canon.jsonc` (or `canon.json`). Accepts either a JSON array of
+ * entries or `{ entries: [...] }` / `{ canon: [...] }`. Malformed files or entries are skipped safely.
+ */
+function normalizeCanonManifest(parsed, env) {
+  const list = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.entries)
+      ? parsed.entries
+      : Array.isArray(parsed?.canon)
+        ? parsed.canon
+        : [];
+  const entries = [];
+  const seenIds = new Set();
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    const resolved = resolveCanonPath(item.path, env);
+    if (!id || !resolved || seenIds.has(id)) continue;
+    seenIds.add(id);
+    entries.push({
+      id,
+      path: resolved,
+      rawPath: String(item.path).trim(),
+      title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : path.basename(resolved),
+      purpose: typeof item.purpose === 'string' ? item.purpose.trim() : '',
+      readOnly: item.readOnly !== false,
+    });
+  }
+  return entries;
+}
+
+export function readCanonManifest(env = process.env) {
+  const file = canonManifestPath(env);
+  if (!existsSync(file)) return [];
+  let parsed;
+  try { parsed = parseJsonc(readFileSync(file, 'utf8')); } catch { return []; }
+  return normalizeCanonManifest(parsed, env);
+}
+
+async function readCanonManifestAsync(env = process.env) {
+  const home = companionHomeFor(env);
+  for (const name of ['canon.jsonc', 'canon.json']) {
+    const file = path.join(home, name);
+    let raw;
+    try { raw = await readFileAsync(file, 'utf8'); } catch { continue; }
+    try { return normalizeCanonManifest(parseJsonc(raw), env); } catch { return []; }
+  }
+  return [];
+}
+
+function pathWithinTarget(candidate, target) {
+  const rel = path.relative(target, candidate);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/** Whether `filePath` targets or lies inside a `readOnly` canon manifest entry. */
+export function isReadOnlyCanonPath(filePath, env = process.env) {
+  if (typeof filePath !== 'string' || !filePath.trim()) return false;
+  const resolved = path.resolve(filePath);
+  let real;
+  try { real = realpathSync(resolved); } catch { real = resolved; }
+  for (const entry of readCanonManifest(env)) {
+    if (!entry.readOnly) continue;
+    const target = entry.path;
+    let realTarget;
+    try { realTarget = realpathSync(target); } catch { realTarget = target; }
+    if (pathWithinTarget(resolved, target) || pathWithinTarget(real, realTarget)) return true;
+  }
+  return false;
+}
+
+function looksTextBuffer(buf) {
+  const sample = buf.subarray(0, Math.min(buf.length, 4096));
+  return !sample.includes(0);
+}
+
+function collectCanonFiles(target, maxFiles) {
+  let info;
+  try { info = statSync(target); } catch { return []; }
+  if (info.isFile()) return info.size <= CANON_MAX_FILE_BYTES ? [target] : [];
+  if (!info.isDirectory()) return [];
+  const files = [];
+  const stack = [target];
+  while (stack.length && files.length < maxFiles) {
+    const dir = stack.pop();
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (files.length >= maxFiles) break;
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!CANON_SKIP_DIRS.has(entry.name)) stack.push(full);
+      } else if (entry.isFile()) {
+        try {
+          if (statSync(full).size <= CANON_MAX_FILE_BYTES) files.push(full);
+        } catch { /* skip unreadable */ }
+      }
+    }
+  }
+  return files;
+}
+
+async function collectCanonFilesAsync(target, maxFiles) {
+  let info;
+  try { info = await statAsync(target); } catch { return []; }
+  if (info.isFile()) return info.size <= CANON_MAX_FILE_BYTES ? [target] : [];
+  if (!info.isDirectory()) return [];
+  const files = [];
+  const stack = [target];
+  while (stack.length && files.length < maxFiles) {
+    const dir = stack.pop();
+    let entries;
+    try { entries = await readdirAsync(dir, { withFileTypes: true }); } catch { continue; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (files.length >= maxFiles) break;
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!CANON_SKIP_DIRS.has(entry.name)) stack.push(full);
+      } else if (entry.isFile()) {
+        try {
+          if ((await statAsync(full)).size <= CANON_MAX_FILE_BYTES) files.push(full);
+        } catch { /* skip unreadable */ }
+      }
+    }
+  }
+  return files;
+}
+
+function queryTerms(query) {
+  return [...new Set(String(query ?? '').toLowerCase().split(/[\s,.;:!?()[\]{}"'`/\\|<>+=*~@#$%^&]+/).filter((t) => t.length >= 2 || /[\uac00-\ud7a3\u4e00-\u9fff]/.test(t)))];
+}
+
+function scoreCanonFile(entry, file, raw, terms, phrase, metaBonus, hits) {
+  if (!looksTextBuffer(raw)) return;
+  const lines = raw.toString('utf8').split(/\r?\n/);
+  let fileHits = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+    const lower = line.toLowerCase();
+    let matched = 0;
+    for (const term of terms) if (lower.includes(term)) matched += 1;
+    if (matched === 0) continue;
+    const score = matched * 3 + (lower.includes(phrase) ? 5 : 0) + metaBonus;
+    hits.push({
+      id: entry.id,
+      title: entry.title,
+      purpose: entry.purpose,
+      path: file,
+      line: i + 1,
+      snippet: line.trim().slice(0, 180),
+      score,
+    });
+    fileHits += 1;
+    if (fileHits >= 3) break;
+  }
+  if (fileHits === 0 && metaBonus > 0 && lines.length > 0) {
+    const firstLine = lines.findIndex((line) => line.trim().length > 0);
+    if (firstLine >= 0) {
+      hits.push({
+        id: entry.id,
+        title: entry.title,
+        purpose: entry.purpose,
+        path: file,
+        line: firstLine + 1,
+        snippet: lines[firstLine].trim().slice(0, 180),
+        score: metaBonus,
+      });
+    }
+  }
+}
+
+/**
+ * Read-only search over `<home>/canon.jsonc` entries. Returns top matches with `path:line`
+ * pointers so `companion_search` can surface canonical references on macOS, Windows, and Linux
+ * without symlinks or new tools.
+ */
+export function searchCanonManifest(query, { env = process.env, limit = 8, maxFiles = CANON_MAX_SEARCH_FILES, maxBytes = CANON_MAX_SEARCH_BYTES } = {}) {
+  const cleanQuery = String(query ?? '').trim();
+  if (!cleanQuery) return [];
+  const entries = readCanonManifest(env);
+  if (!entries.length) return [];
+  const terms = queryTerms(cleanQuery);
+  const phrase = cleanQuery.toLowerCase();
+  if (!terms.length) return [];
+  const hits = [];
+  let filesScanned = 0;
+  let bytesRead = 0;
+  for (const entry of entries) {
+    if (filesScanned >= maxFiles || bytesRead >= maxBytes) break;
+    const metaText = `${entry.id} ${entry.title} ${entry.purpose}`.toLowerCase();
+    let metaBonus = 0;
+    for (const term of terms) if (metaText.includes(term)) metaBonus += 1;
+    for (const file of collectCanonFiles(entry.path, maxFiles - filesScanned)) {
+      if (filesScanned >= maxFiles || bytesRead >= maxBytes) break;
+      let size;
+      try { size = statSync(file).size; } catch { continue; }
+      if (bytesRead + size > maxBytes && filesScanned > 0) continue;
+      let raw;
+      try { raw = readFileSync(file); } catch { continue; }
+      filesScanned += 1;
+      bytesRead += raw.length;
+      scoreCanonFile(entry, file, raw, terms, phrase, metaBonus, hits);
+    }
+  }
+  hits.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path) || a.line - b.line);
+  return hits.slice(0, Math.max(1, limit));
+}
+
+/** Non-blocking async version of `searchCanonManifest` with bounded file and byte budgets. */
+export async function searchCanonManifestAsync(query, { env = process.env, limit = 8, maxFiles = CANON_MAX_SEARCH_FILES, maxBytes = CANON_MAX_SEARCH_BYTES } = {}) {
+  const cleanQuery = String(query ?? '').trim();
+  if (!cleanQuery) return [];
+  const entries = await readCanonManifestAsync(env);
+  if (!entries.length) return [];
+  const terms = queryTerms(cleanQuery);
+  const phrase = cleanQuery.toLowerCase();
+  if (!terms.length) return [];
+  const hits = [];
+  let filesScanned = 0;
+  let bytesRead = 0;
+  for (const entry of entries) {
+    if (filesScanned >= maxFiles || bytesRead >= maxBytes) break;
+    const metaText = `${entry.id} ${entry.title} ${entry.purpose}`.toLowerCase();
+    let metaBonus = 0;
+    for (const term of terms) if (metaText.includes(term)) metaBonus += 1;
+    for (const file of await collectCanonFilesAsync(entry.path, maxFiles - filesScanned)) {
+      if (filesScanned >= maxFiles || bytesRead >= maxBytes) break;
+      let size;
+      try { size = (await statAsync(file)).size; } catch { continue; }
+      if (bytesRead + size > maxBytes && filesScanned > 0) continue;
+      let raw;
+      try { raw = await readFileAsync(file); } catch { continue; }
+      filesScanned += 1;
+      bytesRead += raw.length;
+      scoreCanonFile(entry, file, raw, terms, phrase, metaBonus, hits);
+    }
+  }
+  hits.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path) || a.line - b.line);
+  return hits.slice(0, Math.max(1, limit));
+}
+
+function formatCanonHits(hits) {
+  if (!hits.length) return '';
+  return hits.map((hit) => `[canon:${hit.id}] ${hit.title} (${hit.path}:${hit.line}) — ${hit.snippet}`).join('\n');
+}
+
+function mergeMemoryAndCanonHits(memoryOut, memoryOk, canonHits) {
+  if (!canonHits.length) return memoryOut;
+  const canonBlock = formatCanonHits(canonHits);
+  if (!memoryOk) {
+    return memoryOut ? `${canonBlock}\n\n[주의] ${memoryOut}` : canonBlock;
+  }
+  if (!memoryOut || memoryOut === 'NO RELEVANT MEMORY') return canonBlock;
+  return `${memoryOut}\n\n${canonBlock}`;
+}
+
 /**
  * Searches Segno's memory with msearch (`MSEARCH_BIN`, else `msearch` on the PATH). `index` re-indexes
  * instead (the dream's step after it rewrote canonical pages). Returns msearch's own output; a missing
@@ -558,12 +909,15 @@ export function searchSegnoMemory(query, { index = false, env = process.env, run
   if (!index && !args[1]) return '무엇을 찾을지 한두 마디로 줘.';
   try {
     const spec = resolveSegnoMsearchInvocation(args, env);
-    return String(run(spec.command, spec.args, { cwd: segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
+    const out = String(run(spec.command, spec.args, { cwd: segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
       timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...(spec.shell ? { shell: true } : {}) })).trim() || 'NO RELEVANT MEMORY';
+    return index ? out : mergeMemoryAndCanonHits(out, true, searchCanonManifest(args[1], { env }));
   } catch (error) {
-    if (error?.code === 'ENOENT') return '기억 검색(msearch)이 이 기계에 없어. 설치는 Rubato install.sh, 상태는 `msearch --doctor`.';
-    const out = `${error?.stdout ?? ''}`.trim();
-    return out || `기억 검색이 실패했어: ${String(error?.stderr ?? error?.message ?? error).trim().split('\n').slice(-3).join(' / ')}`;
+    const fallback = error?.code === 'ENOENT'
+      ? '기억 검색(msearch)이 이 기계에 없어. 설치는 Rubato install.sh, 상태는 `msearch --doctor`.'
+      : (`${error?.stdout ?? ''}`.trim()
+        || `기억 검색이 실패했어: ${String(error?.stderr ?? error?.message ?? error).trim().split('\n').slice(-3).join(' / ')}`);
+    return index ? fallback : mergeMemoryAndCanonHits(fallback, false, searchCanonManifest(args[1], { env }));
   }
 }
 
@@ -578,12 +932,15 @@ export async function searchSegnoMemoryAsync(query, { index = false, env = proce
     const spec = resolveSegnoMsearchInvocation(args, env);
     const result = await run(spec.command, spec.args, { cwd: segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
       timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, ...(spec.shell ? { shell: true } : {}) });
-    const out = typeof result === 'string' ? result : result?.stdout ?? '';
-    return String(out).trim() || 'NO RELEVANT MEMORY';
+    const raw = typeof result === 'string' ? result : result?.stdout ?? '';
+    const out = String(raw).trim() || 'NO RELEVANT MEMORY';
+    return index ? out : mergeMemoryAndCanonHits(out, true, await searchCanonManifestAsync(args[1], { env }));
   } catch (error) {
-    if (error?.code === 'ENOENT') return '기억 검색(msearch)이 이 기계에 없어. 설치는 Rubato install.sh, 상태는 `msearch --doctor`.';
-    const out = `${error?.stdout ?? ''}`.trim();
-    return out || `기억 검색이 실패했어: ${String(error?.stderr ?? error?.message ?? error).trim().split('\n').slice(-3).join(' / ')}`;
+    const fallback = error?.code === 'ENOENT'
+      ? '기억 검색(msearch)이 이 기계에 없어. 설치는 Rubato install.sh, 상태는 `msearch --doctor`.'
+      : (`${error?.stdout ?? ''}`.trim()
+        || `기억 검색이 실패했어: ${String(error?.stderr ?? error?.message ?? error).trim().split('\n').slice(-3).join(' / ')}`);
+    return index ? fallback : mergeMemoryAndCanonHits(fallback, false, await searchCanonManifestAsync(args[1], { env }));
   }
 }
 

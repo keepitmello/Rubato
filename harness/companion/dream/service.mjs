@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 import { readSettings, readState } from '../companion.mjs';
-import { DREAM_MODELS, companionDreamModels, dreamDue, readDreamState, reindexSegnoMemory, runCompanionDream, searchSegnoJson } from './dream.mjs';
+import { DREAM_MODELS, companionDreamModels, dreamDue, readDreamState, recoverCrashedDreams, reindexSegnoMemory, runCompanionDream, searchSegnoJson } from './dream.mjs';
 import { runDocsDream } from './docs.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..');
@@ -98,9 +98,18 @@ export async function dreamNight({ env, runMemory, runDocs }) {
 export function startDreamLoop({ env = process.env, isBusy, run, now = Date.now, pollMs = POLL_MS, onError = () => {}, log = () => {} }) {
   let running;
   let closed = false;
+  // Detect and recover any abandoned dream left by a crashed worker thread on startup.
+  try {
+    const recovered = recoverCrashedDreams({ env, now });
+    if (recovered.length) log('dream recovered crashed runs', { runIds: recovered.map((r) => r.runId) });
+  } catch (error) { onError(error); }
   async function check() {
     if (closed || running) return undefined;
     const at = now();
+    try {
+      const recovered = recoverCrashedDreams({ env, now });
+      if (recovered.length) log('dream recovered crashed runs', { runIds: recovered.map((r) => r.runId) });
+    } catch (error) { onError(error); }
     const enabled = readSettings(env).enabled && Boolean(readState(env).sessionId);
     // Cheap gates first; the engine is asked about Segno only when the clock says the dream is due.
     const first = dreamDue({ at, state: readDreamState(env), enabled, busy: false });
@@ -158,7 +167,7 @@ export async function start(ctx) {
   const ownHome = path.resolve(env.RUBATO_COMPANION_HOME || path.join(env.HOME || userInfo().homedir, '.rubato', 'companion')) === liveHome;
   const run = async () => {
     const [launch, models] = await Promise.all([resolveLaunch(env), resolveModels(env, ctx.onError)]);
-    const common = { env, launch, models, childEnv, launchModel: launchProductModel, spawnChild, ...(ownHome ? { reindex: reindexSegnoMemory } : {}) };
+    const common = { env, launch, models, childEnv, launchModel: launchProductModel, spawnChild, spawnWorker: spawnChild, ...(ownHome ? { reindex: reindexSegnoMemory } : {}) };
     return dreamNight({ env,
       runMemory: () => runCompanionDream({ ...common, ...(ownHome ? { search: searchSegnoJson } : {}) }),
       runDocs: (settings) => runDocsDream({ ...common, settings }) });

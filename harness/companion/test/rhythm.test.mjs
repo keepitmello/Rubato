@@ -95,9 +95,9 @@ const userSaid = (time) => ({ type: 'message', id: `u${time}`, timestamp: new Da
 
 // ── inbox wakes (user items 5b32e195, 06ebe72b: no doorbell session; the control tower wakes Segno for the listener's lines) ──
 
-const wakeLine = (env, time, marker, itemIds, text) => {
+const wakeLine = (env, time, marker, itemIds, text, extra = {}) => {
   mkdirSync(path.dirname(inboxWakePath(env)), { recursive: true });
-  writeFileSync(inboxWakePath(env), JSON.stringify({ v: 1, at: new Date(time).toISOString(), marker, itemIds, text }) + '\n', { flag: 'a' });
+  writeFileSync(inboxWakePath(env), JSON.stringify({ v: 1, at: new Date(time).toISOString(), marker, itemIds, text, ...extra }) + '\n', { flag: 'a' });
 };
 
 test('inbox: lines within seconds of the first unread one go to Segno in one wake, once, after the window', async (t) => {
@@ -151,7 +151,7 @@ test('inbox: the listener may start first — a line written before the control 
   assert.match(k.of('inbox')[0]?.text ?? '', /marker=early items=i9/);
 });
 
-test('inbox: switched off the lines wait and come when it is on again; busy Segno is woken at once (joins the running turn)', async (t) => {
+test('inbox: switched off the lines wait; legacy unclassified and urgent wakes steer busy turns while explicitly routine wakes wait for idle (H2)', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env);
   const k = await towerFor(t, env, engine, at(21, 10, 0), { heartbeat: { enabled: false }, greetings: { enabled: false } });
@@ -163,13 +163,30 @@ test('inbox: switched off the lines wait and come when it is on again; busy Segn
   writeSettings({ enabled: true }, env);
   engine.busy(true);
   await k.poke(at(21, 10, 40));
-  assert.match(k.of('inbox')[0].text, /marker=b-5/, 'a person calling Segno does not wait for the turn to end: it joins the running turn');
+  assert.match(k.of('inbox')[0].text, /marker=b-5/, 'legacy unclassified tag wakes still join the running turn');
   assert.equal(readInboxWakes(0, env).end, readState(env).inboxWake.offset);
+  // Legacy unclassified wake still waits for the 30s merge window before delivering while busy.
   wakeLine(env, at(21, 10, 41) + 50_000, 'b-6', ['i6'], '일하는 중에 또');
   await k.poke(at(21, 10, 41) + 60_000);
   assert.equal(k.of('inbox').length, 1, 'inside the 30 s window it still waits for the lines that follow');
   await k.poke(at(21, 10, 41) + 85_000);
   assert.match(k.of('inbox')[1].text, /marker=b-6/);
+
+  // Explicitly routine wakes (class: 'act'/'info' or urgent: false) queue while busy and deliver once idle.
+  wakeLine(env, at(21, 12, 0), 'r-1', ['r1'], 'routine follow-up', { class: 'act' });
+  await k.poke(at(21, 12, 40));
+  assert.equal(k.of('inbox').length, 2, 'explicitly routine wake must not steer a busy turn');
+  engine.busy(false);
+  await k.poke(at(21, 12, 41));
+  assert.equal(k.of('inbox').length, 3);
+  assert.match(k.of('inbox')[2].text, /marker=r-1/);
+
+  // Explicitly urgent wakes steer immediately while busy and bypass the 30s merge window.
+  engine.busy(true);
+  wakeLine(env, at(21, 13, 0), 'u-1', ['u1'], 'urgent outage', { urgent: true });
+  await k.poke(at(21, 13, 1));
+  assert.equal(k.of('inbox').length, 4);
+  assert.match(k.of('inbox')[3].text, /marker=u-1/);
 });
 
 test('inbox: the wake kind is one the engine accepts, and Segno\'s rules say what an INBOX line is', () => {

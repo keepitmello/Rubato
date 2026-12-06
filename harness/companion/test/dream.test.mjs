@@ -10,8 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { PIECES, memoryPiecePath, writeSettings, writeState } from '../companion.mjs';
 import { REPLY_TOOL, SAY_TOOL, segnoPaths, segnoSearchEnv } from '../home.mjs';
 import { CADENCE_HOURS, DREAM_AT, DREAM_MODELS, MEMORY_GUARD, SEARCH_CASES, childArgs, guardResidentMemory, judgeSearchCase, weeklySearchCheck, commandExists, composeDreamPrompt, dreamDue, dreamPaths, FALLBACK_PATH, workEnv, exportTranscript, exportWorkNotes, planDream,
-  readDreamState, runCompanionDream, segnoSessionFiles } from '../dream/dream.mjs';
+  DREAM_PHASES, REDUCED_LOOKBACK_HOURS, readDreamState, recoverCrashedDreams, runCompanionDream, segnoSessionFiles, takeLock } from '../dream/dream.mjs';
 import { startDreamLoop } from '../dream/service.mjs';
+import { readHealth } from '../health.mjs';
 
 const defaultsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'prompts', 'companion');
 const at = (day, hour, minute = 0) => new Date(2026, 9, day, hour, minute).getTime();
@@ -941,4 +942,197 @@ test('exportTranscript and exportWorkNotes stream multi-chunk JSONL with Korean 
     assert.equal(res, out);
     assert.match(readFileSync(out, 'utf8'), /스트리밍 노트 확인/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('dream writes pre-work running ledger across phases, runs heavy extraction/snapshot in child worker, and updates health.json', async (t) => {
+  const env = sandbox(t);
+  write(env, 'memory/2026-10-20.md', '## 10:05\n오늘의 기록', at(20, 10, 5));
+  const seenPhases = [];
+  const workerModes = [];
+  const dreamer = fakeDreamer({
+    edits: { 'memory/MEMORY.md': '# 기억\n\n## 잊으면 안 되는 말들\n\n## 오늘\n- 새 기록\n' },
+    result: { status: 'done', blocks: { distill: 'done' }, changed: ['memory/MEMORY.md'] },
+  });
+  const { spawnWorkerChild } = await import('../dream/dream.mjs');
+  const record = await runCompanionDream({
+    env,
+    launch,
+    spawnChild: dreamer.spawnChild,
+    spawnWorker: async (opts) => {
+      workerModes.push(opts.args[1]);
+      return spawnWorkerChild(opts);
+    },
+    onPhase: (phase, { runFile }) => {
+      const ledger = JSON.parse(readFileSync(runFile, 'utf8'));
+      seenPhases.push({ phase, status: ledger.status, ledgerPhase: ledger.phase });
+    },
+    now: () => at(21, 4, 7),
+    defaultsDir,
+    sessionFiles: () => [],
+  });
+  assert.equal(record.status, 'done');
+  assert.deepEqual(seenPhases.map((p) => p.phase), [...DREAM_PHASES]);
+  assert.ok(seenPhases.every((p) => p.status === 'running' && p.phase === p.ledgerPhase));
+  assert.deepEqual(workerModes, ['export', 'snapshot', 'bring-home'], 'heavy extraction, snapshot, and bring-home run in supervised child process');
+  const health = readHealth(env);
+  assert.equal(health.components.dream.status, 'ok');
+  assert.equal(health.components.dream.consecutiveFailures, 0);
+  assert.ok(health.components.dream.lastOkAt);
+});
+
+test('mid-phase dream crash marks run crashed, releases stale lock immediately, records health failure, and allows exactly one reduced-lookback same-day retry', async (t) => {
+  const env = sandbox(t);
+  const paths = dreamPaths(env);
+  write(env, 'memory/2026-10-20.md', '## 10:05\n하루', at(20, 10, 5));
+
+  // Simulate a crashed resident worker thread under the SAME engine PID during phase "child".
+  const crashedAt = at(21, 4, 7);
+  const crashedRunId = 'dream-2026-10-21T04-07-00-dead01';
+  const crashedRunDir = path.join(paths.runs, crashedRunId);
+  mkdirSync(crashedRunDir, { recursive: true });
+  writeFileSync(path.join(crashedRunDir, 'run.json'), JSON.stringify({
+    runId: crashedRunId,
+    status: 'running',
+    phase: 'child',
+    pid: process.pid,
+    lockToken: 'dead-thread-token-1',
+    startedAt: '2026-10-21T04:07:00+09:00',
+  }));
+  writeFileSync(paths.lock, JSON.stringify({
+    pid: process.pid,
+    at: crashedAt,
+    token: 'dead-thread-token-1',
+    runId: crashedRunId,
+  }));
+  writeFileSync(paths.state, JSON.stringify({ lastAttemptDate: '2026-10-21', activeRunId: crashedRunId }));
+
+  // Only 60 seconds later (far less than 2-hour STALE_LOCK_MS): recovery must mark crashed and release lock immediately!
+  const recoveryAt = at(21, 4, 8);
+  const recovered = recoverCrashedDreams({ env, now: () => recoveryAt });
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].status, 'crashed');
+  assert.equal(recovered[0].crashedPhase, 'child');
+  assert.equal(existsSync(paths.lock), false, 'stale lock must be released immediately without waiting 2 hours');
+
+  const persistedRun = JSON.parse(readFileSync(path.join(crashedRunDir, 'run.json'), 'utf8'));
+  assert.equal(persistedRun.status, 'crashed');
+  assert.equal(persistedRun.crashedPhase, 'child');
+
+  const healthAfterCrash = readHealth(env);
+  assert.equal(healthAfterCrash.components.dream.status, 'degraded', 'single crash records degraded until repeated failure or >36h staleness (M3)');
+  assert.equal(healthAfterCrash.components.dream.consecutiveFailures, 1);
+
+  // Same-day reduced-lookback retry is now due!
+  const due = dreamDue({ at: recoveryAt, state: readDreamState(env), enabled: true, busy: false });
+  assert.equal(due.due, true);
+  assert.equal(due.retry, true);
+
+  // Run the retry: it succeeds with reduced lookback and flips health back to ok.
+  const dreamer = fakeDreamer({ result: { status: 'done', blocks: { distill: 'done' }, changed: [] } });
+  const retryRecord = await runCompanionDream({ env, launch, spawnChild: dreamer.spawnChild, now: () => recoveryAt, defaultsDir, sessionFiles: () => [] });
+  assert.equal(retryRecord.status, 'done');
+  assert.equal(retryRecord.retry, true);
+  assert.equal(retryRecord.lookbackHours, REDUCED_LOOKBACK_HOURS);
+  assert.equal(readHealth(env).components.dream.status, 'ok');
+
+  // A second crash on the SAME day must NOT schedule an infinite retry loop.
+  const secondRunId = 'dream-2026-10-21T04-20-00-dead02';
+  mkdirSync(path.join(paths.runs, secondRunId), { recursive: true });
+  writeFileSync(path.join(paths.runs, secondRunId, 'run.json'), JSON.stringify({
+    runId: secondRunId, status: 'running', phase: 'export', pid: process.pid, lockToken: 'dead-thread-token-2', startedAt: '2026-10-21T04:20:00+09:00',
+  }));
+  recoverCrashedDreams({ env, now: () => at(21, 4, 21) });
+  assert.equal(dreamDue({ at: at(21, 4, 22), state: readDreamState(env), enabled: true, busy: false }).due, false, 'at most one crash retry per day');
+  // Two consecutive crashes without an intervening success escalate health status to failing (M3).
+  const thirdRunId = 'dream-2026-10-21T04-22-00-dead03';
+  mkdirSync(path.join(paths.runs, thirdRunId), { recursive: true });
+  writeFileSync(path.join(paths.runs, thirdRunId, 'run.json'), JSON.stringify({
+    runId: thirdRunId, status: 'running', phase: 'child', pid: process.pid, lockToken: 'dead-thread-token-3', startedAt: '2026-10-21T04:22:00+09:00',
+  }));
+  recoverCrashedDreams({ env, now: () => at(21, 4, 23) });
+  assert.equal(readHealth(env).components.dream.status, 'failing');
+  assert.equal(readHealth(env).components.dream.consecutiveFailures, 2);
+
+  // Verify takeLock immediately reclaims a dead worker-thread v2 lock even without waiting 2h.
+  writeFileSync(paths.lock, JSON.stringify({ pid: process.pid, at: at(21, 4, 25), token: 'orphaned-token' }));
+  assert.equal(takeLock(paths.lock, at(21, 4, 26)), true);
+});
+
+test('truncated transcript advances selfReview.lastAt to coveredThrough, not runAt (H3)', async (t) => {
+  const { TRANSCRIPT_BUDGET_CHARS, localIso } = await import('../dream/dream.mjs');
+  const env = sandbox(t);
+  const sessionFile = path.join(env.RUBATO_PI_CODING_AGENT_DIR, 'sessions', '2026-10-19T15-14-34-154Z_trunc.jsonl');
+  const firstTs = at(20, 10, 0);
+  const secondTs = at(20, 11, 0);
+  const thirdTs = at(20, 12, 0);
+  const halfBudget = 'x'.repeat(Math.floor(TRANSCRIPT_BUDGET_CHARS * 0.6));
+  const entries = [
+    { type: 'session', version: 3, id: 'trunc', timestamp: new Date(at(19, 15, 0)).toISOString(), cwd: env.RUBATO_COMPANION_HOME },
+    { type: 'custom', customType: 'rubato.companion', data: {}, timestamp: new Date(at(19, 15, 1)).toISOString() },
+    { type: 'message', timestamp: new Date(firstTs).toISOString(), message: { role: 'user', content: [{ type: 'text', text: halfBudget }] } },
+    { type: 'message', timestamp: new Date(secondTs).toISOString(), message: { role: 'user', content: [{ type: 'text', text: halfBudget }] } },
+    { type: 'message', timestamp: new Date(thirdTs).toISOString(), message: { role: 'user', content: [{ type: 'text', text: 'later unreviewed message' }] } },
+  ];
+  writeFileSync(sessionFile, entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
+
+  const runAt = at(21, 4, 7);
+  const dreamer = fakeDreamer({ result: { status: 'done', blocks: { distill: 'done', selfReview: 'done' }, changed: [] } });
+  const record = await runCompanionDream({
+    env,
+    launch,
+    spawnChild: dreamer.spawnChild,
+    now: () => runAt,
+    defaultsDir,
+    sessionFiles: () => [sessionFile],
+  });
+  assert.equal(record.status, 'done');
+  const state = readDreamState(env);
+  assert.equal(state.blocks.selfReview.lastAt, localIso(firstTs), 'truncated selfReview must watermark at coveredThrough, not runAt');
+  assert.notEqual(state.blocks.selfReview.lastAt, localIso(runAt));
+});
+
+test('dream worker-child never writes secret env vars to disk and cleans up worker req/res files (M2)', async (t) => {
+  const { readdirSync } = await import('node:fs');
+  const { spawnWorkerChild } = await import('../dream/dream.mjs');
+  const env = {
+    ...sandbox(t),
+    ANTHROPIC_API_KEY: 'sk-test-secret-do-not-leak',
+    OPENAI_API_KEY: 'sk-openai-secret-do-not-leak',
+  };
+  write(env, 'memory/2026-10-20.md', '## 10:05\n하루', at(20, 10, 5));
+  const dreamer = fakeDreamer({ result: { status: 'done', blocks: { distill: 'done' }, changed: [] } });
+  const seenReqContents = [];
+
+  const record = await runCompanionDream({
+    env,
+    launch,
+    spawnChild: dreamer.spawnChild,
+    spawnWorker: async (opts) => {
+      seenReqContents.push(readFileSync(opts.args[2], 'utf8'));
+      return spawnWorkerChild(opts);
+    },
+    now: () => at(21, 4, 7),
+    defaultsDir,
+    sessionFiles: () => [],
+  });
+  assert.equal(record.status, 'done');
+  assert.ok(seenReqContents.length >= 2);
+  for (const content of seenReqContents) {
+    assert.doesNotMatch(content, /sk-test-secret-do-not-leak|sk-openai-secret-do-not-leak|ANTHROPIC_API_KEY|OPENAI_API_KEY/);
+  }
+
+  // Walk every file remaining under dream/runs/ and ensure zero secret leaks and zero leftover worker-*-req/res.json.
+  const runsDir = dreamPaths(env).runs;
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else {
+        assert.doesNotMatch(entry.name, /^worker-.*-(req|res)\.json$/, `temp worker file must be cleaned up: ${entry.name}`);
+        const body = readFileSync(full, 'utf8');
+        assert.doesNotMatch(body, /sk-test-secret-do-not-leak|sk-openai-secret-do-not-leak/, `secret leaked into ${full}`);
+      }
+    }
+  };
+  walk(runsDir);
 });

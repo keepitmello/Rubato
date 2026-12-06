@@ -4,7 +4,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { LEGACY_TOOL_NAMES, REPLY_REMINDER, REPLY_REMINDER_TYPE, createCompanionHomeFactories, createReplyWait } from '../../pi-runtime/features/companion-home/index.mjs';
+import { CANON_WRITE_REFUSAL, LEGACY_TOOL_NAMES, OUTSIDE_WRITE_REFUSAL, REPLY_REMINDER, REPLY_REMINDER_TYPE, createCompanionHomeFactories, createReplyWait, writeRefusal } from '../../pi-runtime/features/companion-home/index.mjs';
 import { openInbox } from '../inbox.mjs';
 import { REPLY_TOOL, SAY_TOOL, readRecord, readWakeWish, sentMessages } from '../home.mjs';
 import { TGD_SEND_CMD } from '../reply-targets.mjs';
@@ -39,9 +39,16 @@ test('the companion writes a daily and a diary with its own tools', async (t) =>
     'inbox_update', 'memory_seed', 'reply', 'segno_commit', 'segno_record', 'segno_search', 'sent_messages', 'user_schedule',
     'wake_wish', 'world_fragment']);
   const direct = new Set(['reply', 'companion_search']);
+  const legacy = new Set(Object.keys(LEGACY_TOOL_NAMES));
   for (const [name, tool] of tools) {
-    assert.equal(tool.exposure, direct.has(name) ? 'direct' : undefined,
-      `${name} should be ${direct.has(name) ? 'direct' : 'catalogued for tool_search'}`);
+    const expected = direct.has(name) || legacy.has(name) ? 'direct' : undefined;
+    assert.equal(tool.exposure, expected,
+      `${name} should be ${expected ?? 'catalogued for tool_search'}`);
+    if (legacy.has(name)) {
+      assert.equal(tool.defaultActive, false, `${name} must not auto-activate`);
+      assert.equal(tool.mcpExposure, 'search', `${name} must stay callable on demand via AGY MCP`);
+      assert.deepEqual(tool.searchKeywords, [], `${name} must not advertise search keywords`);
+    }
   }
   await tools.get('companion_record').execute('c1', { kind: 'daily', text: '리드 하나 시작했어. 우용이 말 그대로 옮겼어.' });
   await tools.get('companion_record').execute('c2', { kind: 'diary', heading: '버그 리포트가 들어온 오후', text: '오랜만에 판이 살아 있는 느낌이었어.' });
@@ -302,7 +309,7 @@ test('reply with configured external destination sends through tgd socket with p
     },
   }));
   const reply = toolsOf({ env }).get(REPLY_TOOL);
-  assert.match(reply.parameters.properties.to.description, /lbt-work \(LBT 업무방\(세뇨\)\)/);
+  assert.doesNotMatch(reply.parameters.properties.to.description, /configured destinations:/i, 'reply schema must stay static and not embed configured room aliases');
 
   // 1. Text gets `[세뇨] ` prepended automatically.
   const first = await reply.execute('w1', { to: 'lbt-work', text: '수찬아 이거 확인해줘' });
@@ -366,4 +373,187 @@ test('reply external destination validates alias, files, voice, and tgd socket e
   await assert.rejects(() => reply.execute('e4', { to: 'lbt-work', files: [path.join(env.HOME, 'nope.png')] }), /no such file/);
   await assert.rejects(() => reply.execute('e5', { to: 'lbt-work', text: 'hi' }), /tgd companion-send failed: chat not allowed/);
   await assert.rejects(() => reply.execute('e6', { to: 'down-room', text: 'hi' }), /tgd daemon is not listening/);
+});
+
+test('reply tool schema is byte-identical across settings.json changes and unknown aliases surface configured targets at runtime', async (t) => {
+  const env = sandbox(t);
+  mkdirSync(env.RUBATO_COMPANION_HOME, { recursive: true });
+
+  const snapshotDef = () => {
+    const tool = toolsOf({ env }).get(REPLY_TOOL);
+    return JSON.stringify({ name: tool.name, label: tool.label, description: tool.description, parameters: tool.parameters, exposure: tool.exposure });
+  };
+
+  const before = snapshotDef();
+  writeFileSync(path.join(env.RUBATO_COMPANION_HOME, 'settings.json'), JSON.stringify({
+    reply: {
+      targets: {
+        'ops-room': { transport: 'tgd', chatId: '-1001001', label: 'Partner Operations', prefix: '[Bot]' },
+        'eng-room': { transport: 'tgd', chatId: '-1001002', label: 'Engineering' },
+      },
+    },
+  }));
+  const after = snapshotDef();
+  assert.equal(after, before, 'reply tool definition must be byte-identical when settings.json reply.targets change');
+  assert.doesNotMatch(after, /ops-room|Partner Operations|eng-room|Engineering/);
+
+  const reply = toolsOf({ env }).get(REPLY_TOOL);
+  await assert.rejects(
+    () => reply.execute('u1', { to: 'missing-room', text: 'hello' }),
+    /Unknown reply destination "missing-room"\. Configured: ops-room \(Partner Operations\), eng-room \(Engineering\)\./,
+  );
+});
+
+test('writeRefusal blocks writes to both external and in-home readOnly canon.jsonc targets', (t) => {
+  const env = sandbox(t);
+  const externalDir = path.join(env.HOME, 'external-docs');
+  const externalDoc = path.join(externalDir, 'policy.md');
+  const inHomeDoc = path.join(env.RUBATO_COMPANION_HOME, 'notes', 'frozen-spec.md');
+  mkdirSync(externalDir, { recursive: true });
+  mkdirSync(path.dirname(inHomeDoc), { recursive: true });
+  writeFileSync(externalDoc, '# Policy\n');
+  writeFileSync(inHomeDoc, '# Spec\n');
+  writeFileSync(path.join(env.RUBATO_COMPANION_HOME, 'canon.jsonc'), JSON.stringify([
+    { id: 'ext-policy', path: externalDoc, title: 'Policy', readOnly: true },
+    { id: 'in-home-spec', path: 'notes/frozen-spec.md', title: 'Frozen Spec', readOnly: true },
+  ], null, 2));
+
+  assert.equal(writeRefusal({ toolName: 'write', input: { path: externalDoc } }, { env }), OUTSIDE_WRITE_REFUSAL);
+  assert.equal(writeRefusal({ toolName: 'edit', input: { path: inHomeDoc } }, { env }), CANON_WRITE_REFUSAL);
+  assert.equal(
+    writeRefusal({ toolName: 'apply_patch', input: { input: `*** Begin Patch\n*** Update File: notes/frozen-spec.md\n@@\n-a\n+b\n*** End Patch` } }, { env }),
+    CANON_WRITE_REFUSAL,
+  );
+});
+
+test('companion-home feature has zero git symlinks (mode 120000) and stages regular files from harness/companion', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { lstatSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const { files } = await import('../../pi-runtime/features/companion-home/feature.mjs');
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+  const chDir = path.join(repoRoot, 'harness', 'pi-runtime', 'features', 'companion-home');
+  for (const name of ['home.mjs', 'inbox.mjs', 'reply-targets.mjs', 'schedule.mjs', 'world.mjs']) {
+    const info = lstatSync(path.join(chDir, name));
+    assert.equal(info.isSymbolicLink(), false, `${name} must be a regular file, not a symlink`);
+    assert.equal(info.isFile(), true, `${name} must be a regular file`);
+  }
+  const lsOut = execFileSync('git', ['ls-files', '-s', 'harness/pi-runtime/features/companion-home/'], { cwd: repoRoot, encoding: 'utf8' });
+  assert.ok(lsOut.length > 0);
+  const symlinkEntries = lsOut.split('\n').filter((line) => line.startsWith('120000 '));
+  assert.deepEqual(symlinkEntries, [], 'companion-home must have zero mode 120000 git symlinks');
+  for (const entry of files) {
+    const info = lstatSync(entry.sourcePath);
+    assert.equal(info.isSymbolicLink(), false, `staged sourcePath must not be a symlink: ${entry.sourcePath}`);
+    assert.equal(info.isFile(), true, `staged sourcePath must be a regular file: ${entry.sourcePath}`);
+  }
+});
+
+test('legacy aliases (segno_*) are hidden from initial prefix, tool_search catalog, and AGY direct MCP list, yet execute on both Native and AGY ACP (M1)', async (t) => {
+  const { ToolSearchService } = await import('../../pi-runtime/features/tool-search/service.mjs');
+  const { executeRegisteredTool } = await import('../../pi-runtime/features/tool-execution/runtime.mjs');
+  const { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools } = await import('../../pi-runtime/features/provider-execution/session-mcp.mjs');
+
+  const env = sandbox(t);
+  const registered = new Map();
+  const lazyActivators = [];
+  let activeNames = [];
+
+  const [feature] = createCompanionHomeFactories({ env });
+  feature.factory({
+    registerTool: (def) => registered.set(def.name, def),
+    registerLazyToolActivator: (fn) => lazyActivators.push(fn),
+    getActiveTools: () => [...activeNames],
+    setActiveTools: (names) => { activeNames = [...new Set(names)]; },
+    on: () => {},
+    sendMessage: () => {},
+  });
+
+  // Apply the exact Pi + Rubato tool-search surface policy (agent-session.js + tool-search/patches.mjs).
+  const effectiveExposure = (def) => (def.exposure === 'direct' || def.exposure === 'search' ? def.exposure : 'search');
+  activeNames = [...registered.values()]
+    .filter((def) => effectiveExposure(def) === 'direct' && def.defaultActive !== false)
+    .map((def) => def.name);
+
+  const getAllTools = () => [...registered.values()].map((def) => ({
+    ...def,
+    exposure: effectiveExposure(def),
+    declaredExposure: def.exposure === 'search' ? 'search' : 'direct',
+    searchKeywords: def.searchKeywords ?? [],
+    allowLazyActivation: def.allowLazyActivation !== false,
+    sourceInfo: { path: 'companion-home/index.mjs', source: 'extension' },
+  }));
+
+  // 1. Legacy aliases are NOT in initial active tools (Native prompt prefix).
+  for (const old of Object.keys(LEGACY_TOOL_NAMES)) {
+    assert.equal(activeNames.includes(old), false, `${old} must not start active`);
+  }
+  assert.ok(activeNames.includes('reply') && activeNames.includes('companion_search'));
+
+  // 2. Legacy aliases are NOT in ToolSearchService catalog or search results.
+  const searchSvc = new ToolSearchService({
+    getAllTools,
+    getActiveTools: () => [...activeNames],
+    setActiveTools: (names) => { activeNames = [...new Set(names)]; },
+  });
+  searchSvc.beginSession([]);
+  const catalogNames = searchSvc.getCatalog().map((doc) => doc.name);
+  for (const old of Object.keys(LEGACY_TOOL_NAMES)) {
+    assert.equal(catalogNames.includes(old), false, `${old} must not appear in tool_search catalog`);
+  }
+  assert.ok(catalogNames.includes('companion_record'));
+  assert.equal(searchSvc.search('segno_record').some((m) => m.name === 'segno_record'), false);
+
+  // Build a minimal AgentSession-compatible facade for executeRegisteredTool + session-mcp.
+  const session = {
+    _toolDefinitions: new Map([...registered.entries()].map(([name, def]) => [name, { definition: def }])),
+    _lazyToolActivators: lazyActivators,
+    agent: {
+      get state() { return { tools: activeNames.map((n) => registered.get(n)).filter(Boolean) }; },
+    },
+    getActiveToolNames: () => [...activeNames],
+    getCallableToolNames: () => [...registered.values()]
+      .filter((def) => (def.exposure ?? 'direct') === 'direct' && activeNames.includes(def.name))
+      .map((def) => def.name),
+    getAllTools,
+    getToolDefinition: (name) => registered.get(name),
+  };
+  class ExecuteToolError extends Error {
+    constructor(code, toolName, message) { super(message); this.code = code; this.toolName = toolName; }
+  }
+  const runTool = (name, args, options = {}) => executeRegisteredTool(
+    session,
+    name,
+    args,
+    options,
+    { validateToolArguments: (_t, call) => call.arguments, ExecuteToolError },
+  );
+
+  // 3. AGY ACP direct MCP tool list does NOT expose legacy aliases.
+  const directMcpNames = listDirectSessionMcpTools(session).map((tool) => tool.name);
+  for (const old of Object.keys(LEGACY_TOOL_NAMES)) {
+    assert.equal(directMcpNames.includes(old), false, `${old} must not be exposed in AGY direct MCP list`);
+  }
+  const mcp = createSessionMcpTools({
+    deferredInvoker: true,
+    listTools: () => listSessionMcpTools(session),
+    listDirectTools: () => listDirectSessionMcpTools(session),
+    executeTool: (name, args, options) => runTool(name, args, options),
+  });
+  const listedMcpNames = mcp.list().map((tool) => tool.name);
+  for (const old of Object.keys(LEGACY_TOOL_NAMES)) {
+    assert.equal(listedMcpNames.includes(old), false, `${old} must not be declared on AGY MCP list()`);
+  }
+
+  // 4. AGY ACP execution via call_tool succeeds on demand for segno_record.
+  const agyRes = await mcp.call('call_tool', { name: 'segno_record', arguments: { kind: 'daily', text: 'via AGY legacy alias' } });
+  assert.equal(agyRes.isError, undefined, `AGY call_tool should execute segno_record cleanly: ${JSON.stringify(agyRes)}`);
+  assert.match(readRecord('daily', { env }), /via AGY legacy alias/);
+
+  // Reset active set and verify Native Pi execution via activateInactiveTool succeeds on demand too.
+  activeNames = activeNames.filter((n) => n !== 'segno_record');
+  assert.equal(activeNames.includes('segno_record'), false);
+  const nativeRes = await runTool('segno_record', { kind: 'daily', text: 'via Native legacy alias' }, { activateInactiveTool: true });
+  assert.equal(nativeRes.isError, false);
+  assert.match(readRecord('daily', { env }), /via Native legacy alias/);
 });

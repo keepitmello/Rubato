@@ -121,7 +121,20 @@ export const STEER_ALLOW_KINDS = Object.freeze([
 /** Which steering-whitelist entry a session-link delivery matches, or undefined if none. */
 export function steerKeyForDelivery(data) {
   if (!data || typeof data !== 'object') return undefined;
-  if (data.kind === 'wake' && typeof data.what === 'string') return data.what;
+  if (data.kind === 'wake' && typeof data.what === 'string') {
+    // Explicitly routine inbox wakes queue until idle; urgent and legacy unclassified inbox wakes may steer.
+    if (data.what === 'inbox' && (
+      data.urgent === false
+      || data.class === 'info'
+      || data.class === 'act'
+      || data.priority === 'normal'
+      || data.priority === 'routine'
+      || data.priority === 'low'
+    )) {
+      return undefined;
+    }
+    return data.what;
+  }
   if (data.kind === 'notice' || data.kind === 'channel') return data.kind;
   return undefined;
 }
@@ -429,6 +442,14 @@ export function readState(env = process.env) {
     ? { boundary: state.woke.boundary,
       ...(['fresh', 'compact', 'recall'].includes(state.woke.pending) ? { pending: state.woke.pending } : {}),
       ...(Number.isFinite(state.woke.at) ? { at: state.woke.at } : {}) } : undefined;
+  const healthAlert = state?.healthAlert && typeof state.healthAlert === 'object' && !Array.isArray(state.healthAlert)
+    ? {
+      ...(Number.isFinite(state.healthAlert.armedAt) ? { armedAt: state.healthAlert.armedAt } : {}),
+      ...(Number.isInteger(state.healthAlert.seq) && state.healthAlert.seq >= 0 ? { seq: state.healthAlert.seq } : {}),
+      components: state.healthAlert.components && typeof state.healthAlert.components === 'object' && !Array.isArray(state.healthAlert.components)
+        ? Object.fromEntries(Object.entries(state.healthAlert.components).filter(([k, v]) => typeof k === 'string' && typeof v === 'string'))
+        : {},
+    } : undefined;
   return {
     ...(typeof state?.sessionId === 'string' && state.sessionId ? { sessionId: state.sessionId } : {}),
     ...(greeted ? { greeted } : {}),
@@ -444,6 +465,8 @@ export function readState(env = process.env) {
     ...(typeof state?.docsReportSeen === 'string' && state.docsReportSeen ? { docsReportSeen: state.docsReportSeen } : {}),
     // The picture (manage.mjs iconSourceKey) the control tower last asked a line icon for, asked once each.
     ...(typeof state?.iconAskedFor === 'string' && state.iconAskedFor ? { iconAskedFor: state.iconAskedFor } : {}),
+    // Last alerted health status per subsystem so HEALTH lines fire once per transition (control-tower.mjs healthDue).
+    ...(healthAlert ? { healthAlert } : {}),
   };
 }
 
@@ -799,6 +822,24 @@ export function pendingDefaultChanges({ defaultsDir, env = process.env } = {}) {
     if (defaultText === base) continue;
     pending.push({ id, baseText: base, defaultText, defaultPath: defaultPiecePath(defaultsDir, id, env) });
   }
+  // Homes carrying a personalized `prompt/companion.md` also receive a review card when the bundled
+  // `companion.pi.md` moves, without overwriting the personal file.
+  const personalCompanion = readOptional(personalPiecePath(env, 'companion'), (file) => readFileSync(file, 'utf8'));
+  if (personalCompanion !== undefined) {
+    const defaultPath = defaultPiecePath(defaultsDir, 'companion', env);
+    if (existsSync(defaultPath)) {
+      const defaultText = readFileSync(defaultPath, 'utf8').trim();
+      const base = readOptional(basePiecePath(env, 'companion'), (file) => readFileSync(file, 'utf8'));
+      if (base !== undefined ? defaultText !== base : personalCompanion !== defaultText) {
+        pending.push({
+          id: 'companion',
+          ...(base === undefined ? { baseUnknown: true } : { baseText: base }),
+          defaultText,
+          defaultPath,
+        });
+      }
+    }
+  }
   return pending;
 }
 
@@ -879,6 +920,10 @@ export function writePiece(id, text, { defaultsDir, env = process.env } = {}) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   writeFileSync(temporary, trimmed + '\n', { mode: 0o600 });
   renameSync(temporary, file);
+  if (id === 'companion' && defaultText !== undefined && !existsSync(basePiecePath(env, id))) {
+    mkdirSync(path.dirname(basePiecePath(env, id)), { recursive: true, mode: 0o700 });
+    writeFileSync(basePiecePath(env, id), defaultText + '\n', { mode: 0o600 });
+  }
   return { personal: true };
 }
 
