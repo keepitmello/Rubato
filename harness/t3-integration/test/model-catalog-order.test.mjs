@@ -167,6 +167,32 @@ test('T3 catalogue shows manual Anthropic account copies after all base models',
   assert.equal(modelSupportsFast({ provider: 'anthropic', id: `${opus}-sub2`, api: 'anthropic-messages' }), true);
 });
 
+test('T3 catalogue exposes unified multi-account AGY models with Neon 4 / Neon 4 [sub] labels and reasoning effort', () => {
+  const [fable, opus] = MODEL_ORDER.anthropic;
+  const catalog = catalogForPicker([
+    { provider: 'agy', id: 'sub2/gemini-4-neon', reasoning: true, thinkingLevelMap: { low: 'low', medium: 'medium', high: 'high' }, startThinkingLevel: 'high', agyAccount: { primary: false, label: 'sub2' } },
+    { provider: 'anthropic', id: opus, reasoning: true, api: 'anthropic-messages' },
+    { provider: 'agy', id: 'sub/gemini-4-neon', reasoning: true, thinkingLevelMap: { low: 'low', medium: 'medium', high: 'high' }, startThinkingLevel: 'high', agyAccount: { primary: false, label: 'sub' } },
+    { provider: 'agy', id: 'main/gemini-4-neon', reasoning: true, thinkingLevelMap: { low: 'low', medium: 'medium', high: 'high' }, startThinkingLevel: 'high', agyAccount: { primary: true, label: null } },
+    { provider: 'agy', id: 'main/gemini-4-argon', reasoning: true, thinkingLevelMap: { low: 'low', medium: 'medium', high: 'high' }, startThinkingLevel: 'medium', agyAccount: { primary: true, label: null } },
+    { provider: 'anthropic', id: `${opus}-sub`, reasoning: true, api: 'anthropic-messages' },
+    { provider: 'anthropic', id: fable, reasoning: true },
+  ]);
+  assert.deepEqual(catalog.map((item) => [`${item.provider}/${item.id}`, item.name]), [
+    [`anthropic/${fable}`, 'Fable 5.2'],
+    [`anthropic/${opus}`, 'Opus 5.5'],
+    ['agy/main/gemini-4-neon', 'Neon 4'],
+    ['agy/main/gemini-4-argon', 'Argon 4'],
+    [`anthropic/${opus}-sub`, 'Opus 5.5 [sub]'],
+    ['agy/sub/gemini-4-neon', 'Neon 4 [sub]'],
+    ['agy/sub2/gemini-4-neon', 'Neon 4 [sub2]'],
+  ]);
+  const neon = catalog.find((item) => item.id === 'main/gemini-4-neon');
+  assert.deepEqual(neon.capabilities.optionDescriptors.map((d) => d.id), ['reasoningEffort']);
+  assert.equal(neon.capabilities.optionDescriptors[0].currentValue, 'high');
+  assert.deepEqual(neon.capabilities.optionDescriptors[0].options.map((o) => o.id), ['low', 'medium', 'high']);
+});
+
 test('selection options map T3 TraitsPicker ids onto Pi thinking and the service tier', () => {
   assert.deepEqual(applySelectionOptions([
     { id: 'reasoningEffort', value: 'xhigh' },

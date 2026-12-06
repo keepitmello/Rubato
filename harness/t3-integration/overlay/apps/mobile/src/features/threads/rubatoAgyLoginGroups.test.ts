@@ -110,4 +110,54 @@ describe("agyLoginGroups", () => {
       ["agy-rubato-lead", "sub", "agy-rubato-lead:gemini-4-neon"],
     ]);
   });
+
+  it("omits duplicate local-AGY Antigravity groups when Rubato lists unified agy/* models, while preserving legacy Antigravity threads", () => {
+    const unifiedGroups: ProviderGroup[] = [
+      ...groups.filter((g) => g.providerKey !== "rubato"),
+      {
+        providerKey: "rubato",
+        providerLabel: "Rubato",
+        models: [
+          {
+            key: "rubato:agy/main/gemini-4-neon",
+            providerDriver: "rubato-pi",
+            selection: { instanceId: "rubato" as never, model: "agy/main/gemini-4-neon" },
+          } as unknown as ModelOption,
+        ],
+      },
+    ];
+    // New thread / rubato-pi thread: only Rubato shows (no duplicate Antigravity sections)
+    const onRubato = agyLoginGroups({
+      groups: unifiedGroups,
+      instances,
+      picked: new Map(),
+      displayedInstanceId: "rubato",
+      narrowed: false,
+    });
+    expect(onRubato.groups.map((g) => g.providerKey)).toEqual(["rubato"]);
+
+    // Search / narrowed on non-legacy thread also omits duplicate local-AGY sections
+    const onSearch = agyLoginGroups({
+      groups: unifiedGroups,
+      instances,
+      picked: new Map(),
+      displayedInstanceId: undefined,
+      narrowed: true,
+    });
+    expect(onSearch.groups.map((g) => g.providerKey)).toEqual(["rubato"]);
+
+    // Legacy Antigravity thread: keeps Antigravity groups visible and continuable
+    const onLegacy = agyLoginGroups({
+      groups: unifiedGroups,
+      instances,
+      picked: new Map(),
+      displayedInstanceId: "agy-rubato-lead-sub",
+      narrowed: false,
+    });
+    expect(onLegacy.groups.map((g) => g.providerKey)).toEqual([
+      "rubato",
+      "agy-rubato-lead",
+      "agy-rubato-lead-sub",
+    ]);
+  });
 });

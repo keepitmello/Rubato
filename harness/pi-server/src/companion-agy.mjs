@@ -1,10 +1,13 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, rename, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, cp, lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { PRODUCT_MODEL_ORDER, productCatalogLabel } from '../../../packages/model-core/src/product-model-catalog.mjs';
+import { CONTEXT_NOTES_TOOL_NAMES } from '../../rubato-pi/src/context-notes/tools.mjs';
+import { createSpeedIndexStore, resolveSpeedIndexAgentDir } from '../../rubato-pi/src/speed-index-store.mjs';
 import { agentHeader } from '../../t3-integration/overlay/apps/server/src/provider/agyPrompt.mjs';
 import { resolvePlainNodeExecutable } from '../../t3-integration/agy-lead.mjs';
 import {
@@ -13,12 +16,355 @@ import {
   findLanguageServerPort,
   languageServerClient,
 } from '../../t3-integration/agy-native.mjs';
+import { createAgySpeedTracker, defaultAgySpeedStateDir } from '../../t3-integration/src/agy-speed.mjs';
 import { SCHEDULED_AGY_EFFORTS } from './scheduled-agy.mjs';
 
 export const COMPANION_AGY_PROVIDER = 'rubato-companion-acp';
 export const HYDROGEN = 'gemini-4-hydrogen-medium';
 export const COMPANION_AGY_SESSION_ENTRY = 'rubato.companion-agy-session';
 export const COMPANION_MODEL_ENTRY = 'rubato.companion-model';
+/** Shared across pi-server and built rubato-pi candidates for mid-turn context remaining estimates. */
+export const IN_FLIGHT_CONTEXT_USAGE = Symbol.for('rubato.contextNotes.inFlightUsage');
+/** Recycle long-lived `agy acp` processes before Google's 60-minute OAuth token expiry cliff (#48319). */
+export const AGY_RUNTIME_MAX_AGE_MS = 55 * 60 * 1000;
+const EMPTY_CATALOG_RETRY_MS = 500;
+const IMAGE_TOKEN_ESTIMATE = 1600;
+const AGY_THINKING_LEVEL_MAP = Object.freeze({ low: 'low', medium: 'medium', high: 'high' });
+const ORDINARY_EFFORT_ORDER = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+const CONTEXT_NOTES_REMINDER_TAG = /^<(context_notes_nudge|context_window_reminder|context_request_bytes_reminder)>[\s\S]*<\/\1>$/;
+const CONTEXT_NOTES_BOOTSTRAP_PREFIX = '<rubato_context_window_v1>\n';
+const CONTEXT_NOTES_BOOTSTRAP_END = '\n</rubato_context_window_v1>';
+
+function singleTextContent(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content) && content.length === 1 && content[0]?.type === 'text' && typeof content[0].text === 'string') {
+    return content[0].text;
+  }
+  return null;
+}
+
+/**
+ * Matches synthetic context-notes nudge/reminder messages injected by
+ * `rubato-pi/src/context-notes/reminder.mjs` (`reminderMessage`: `role: "user"`, `timestamp: 0`).
+ * Real user messages carry non-zero timestamps (or undefined in unit fixtures) and are never matched.
+ */
+export function isContextNotesReminderMessage(message) {
+  if (message?.role !== 'user' || message.timestamp !== 0) return false;
+  const text = singleTextContent(message.content);
+  return text !== null && CONTEXT_NOTES_REMINDER_TAG.test(text.trim());
+}
+
+function isContextNotesBootstrapMessage(message) {
+  if (message?.role !== 'user') return false;
+  const text = singleTextContent(message.content);
+  if (text === null || !text.startsWith(CONTEXT_NOTES_BOOTSTRAP_PREFIX) || !text.endsWith(CONTEXT_NOTES_BOOTSTRAP_END)) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(text.slice(CONTEXT_NOTES_BOOTSTRAP_PREFIX.length, -CONTEXT_NOTES_BOOTSTRAP_END.length));
+    return typeof parsed?.windowId === 'string' && typeof parsed?.firstWindowId === 'string';
+  } catch {
+    return false;
+  }
+}
+
+function isRealUserMessage(message) {
+  return message?.role === 'user' && !isContextNotesReminderMessage(message) && !isContextNotesBootstrapMessage(message);
+}
+
+function clampOrdinaryAgyEffort(requested, offeredValues) {
+  if (!requested || offeredValues.includes(requested)) return requested;
+  const idx = ORDINARY_EFFORT_ORDER.indexOf(requested);
+  if (idx < 0) return requested;
+  const down = ORDINARY_EFFORT_ORDER.slice(0, idx).reverse().find(level => offeredValues.includes(level));
+  const up = ORDINARY_EFFORT_ORDER.slice(idx + 1).find(level => offeredValues.includes(level));
+  return idx >= ORDINARY_EFFORT_ORDER.indexOf('high') ? (down ?? up ?? requested) : (up ?? down ?? requested);
+}
+
+// Deterministic alwaysLoad prefixes keep prompt cache stable across session/new and session/resume.
+// All 11 context-notes tools stay directly loaded (never hidden behind tool_search).
+export const COMPANION_ALWAYS_LOAD = Object.freeze([
+  'reply', 'tool_search', 'memory_search', 'read', 'edit', 'write', 'bash',
+  'session_create', 'session_send', 'session_list', 'session_read', 'session_stop',
+  'companion_commit', 'companion_settings',
+  ...CONTEXT_NOTES_TOOL_NAMES,
+]);
+export const SESSION_ALWAYS_LOAD = Object.freeze([
+  'tool_search', 'memory_search', 'read', 'edit', 'write', 'apply_patch', 'bash', 'eval',
+  'grep', 'find', 'ls', 'webfetch', 'Agent', 'TaskOutput', 'team_create', 'todo',
+  ...CONTEXT_NOTES_TOOL_NAMES,
+]);
+
+const SHARED_APPDATA_ENTRIES = Object.freeze([
+  'antigravity-oauth-token',
+  '.rubato-kept-oauth-token',
+  'installation_id',
+  'settings.json',
+  'mcp',
+  'plugin_data',
+  'bin',
+  'builtin',
+]);
+const AUTH_TOKEN_ENTRIES = new Set(['antigravity-oauth-token', '.rubato-kept-oauth-token']);
+const STALE_APPDATA_SLOT_MS = 14 * 24 * 60 * 60 * 1000;
+
+export class EmptyAgyModelCatalogError extends Error {
+  constructor(message = 'Antigravity returned an empty model catalog; check network connectivity and try again.') {
+    super(message);
+    this.name = 'EmptyAgyModelCatalogError';
+    this.code = 'AGY_EMPTY_MODEL_CATALOG';
+  }
+}
+
+export function isAgyAuthExpiryError(error) {
+  const text = String(error?.message ?? error ?? '');
+  return /\b401\b|\bUNAUTHENTICATED\b|invalid_grant|token[^\n]*expired|oauth2\.googleapis\.com\/token/i.test(text);
+}
+
+export function isAgyTransient404Error(error) {
+  const text = String(error?.message ?? error ?? '');
+  return /\b404\b|\bSTATUS_NOT_FOUND_ERROR\b|\bNOT_FOUND\b/i.test(text);
+}
+
+let sharedSpeedStore;
+export function getDefaultSpeedStore(env = process.env) {
+  if (env === process.env && sharedSpeedStore !== undefined) return sharedSpeedStore;
+  if (env?.RUBATO_SPEED_INDEX === '0' || env?.NODE_TEST_CONTEXT || process.env.NODE_TEST_CONTEXT) {
+    if (env === process.env) sharedSpeedStore = null;
+    return null;
+  }
+  try {
+    const store = createSpeedIndexStore({
+      agentDir: resolveSpeedIndexAgentDir(env),
+      autostartProbes: false,
+      probesEnabled: false,
+    });
+    if (env === process.env) sharedSpeedStore = store;
+    return store;
+  } catch {
+    if (env === process.env) sharedSpeedStore = null;
+    return null;
+  }
+}
+
+function abortableDelay(ms, signal) {
+  if (!ms || ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason ?? new Error('Aborted')); return; }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new Error('Aborted'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function estimateValueIO(value) {
+  if (value == null) return { bytes: 0, tokens: 0 };
+  if (typeof value === 'string') {
+    const bytes = Buffer.byteLength(value);
+    return { bytes, tokens: Math.ceil(bytes / 3) };
+  }
+  if (Array.isArray(value)) {
+    let bytes = 0;
+    let tokens = 0;
+    for (const item of value) {
+      if (item?.type === 'image') {
+        const imgBytes = typeof item.data === 'string' ? Buffer.byteLength(item.data) : 0;
+        bytes += imgBytes;
+        tokens += IMAGE_TOKEN_ESTIMATE;
+      } else if (item?.type === 'text' && typeof item.text === 'string') {
+        const b = Buffer.byteLength(item.text);
+        bytes += b;
+        tokens += Math.ceil(b / 3);
+      } else {
+        const part = estimateValueIO(item);
+        bytes += part.bytes;
+        tokens += part.tokens;
+      }
+    }
+    return { bytes, tokens };
+  }
+  let encoded = '';
+  try { encoded = JSON.stringify(value) ?? ''; } catch { encoded = String(value); }
+  const bytes = Buffer.byteLength(encoded);
+  return { bytes, tokens: Math.ceil(bytes / 3) };
+}
+
+function sanitizeSlotId(slotId) {
+  const raw = String(slotId ?? '').trim();
+  if (!raw) return `slot-${randomUUID().slice(0, 12)}`;
+  const safe = raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48);
+  const hash = createHash('sha256').update(raw).digest('hex').slice(0, 12);
+  return `${safe}-${hash}`;
+}
+
+async function slotHasConversationDb(slotDir) {
+  const convDir = path.join(slotDir, 'conversations');
+  let entries;
+  try {
+    entries = await readdir(convDir);
+  } catch (error) {
+    // Only ENOENT confirms no conversations exist; preserve the slot on any unexpected read error.
+    return error?.code !== 'ENOENT';
+  }
+  return entries.some(name => /\.db(?:-(?:wal|shm))?$/i.test(name));
+}
+
+async function pruneStaleAgyAppDataSlots(sessionsDir, keepSlotName, maxAgeMs = STALE_APPDATA_SLOT_MS, nowMs = Date.now()) {
+  if (!maxAgeMs || maxAgeMs <= 0) return;
+  try {
+    const cutoff = nowMs - maxAgeMs;
+    const names = await readdir(sessionsDir);
+    await Promise.all(names.map(async (entry) => {
+      if (entry === keepSlotName) return;
+      const full = path.join(sessionsDir, entry);
+      const info = await lstat(full).catch(() => null);
+      if (!info?.isDirectory() || info.mtimeMs >= cutoff) return;
+      // Never delete a slot that holds any thread's native conversation DB.
+      if (await slotHasConversationDb(full)) return;
+      await rm(full, { recursive: true, force: true }).catch(() => {});
+    }));
+  } catch { /* best-effort cleanup */ }
+}
+
+async function syncSharedEntry(src, dest, isAuthToken) {
+  const srcStat = src ? await lstat(src).catch(() => null) : null;
+  const destStat = await lstat(dest).catch(() => null);
+  if (!srcStat) {
+    // Respect sign-out: remove stale slot auth token files or broken symlinks when canonical token is gone.
+    if (isAuthToken && destStat && (destStat.isFile() || destStat.isSymbolicLink())) {
+      await unlink(dest).catch(() => {});
+    }
+    return;
+  }
+  if (!destStat) {
+    await symlink(src, dest).catch(error => { if (error.code !== 'EEXIST') throw error; });
+    return;
+  }
+  if (destStat.isSymbolicLink()) {
+    const target = await readlink(dest).catch(() => null);
+    if (target === src) return;
+    await unlink(dest).catch(() => {});
+    await symlink(src, dest).catch(error => { if (error.code !== 'EEXIST') throw error; });
+    return;
+  }
+  // If agy replaced an auth token symlink with a regular file, never overwrite the canonical
+  // shared account token (which may belong to a newer re-login); always re-link to canonical.
+  if (isAuthToken && destStat.isFile()) {
+    await unlink(dest).catch(() => {});
+    await symlink(src, dest).catch(error => { if (error.code !== 'EEXIST') throw error; });
+  }
+}
+
+async function copySqliteFamilyIfMissing(fromBase, toBase) {
+  if (await lstat(toBase).then(() => true, () => false)) return false;
+  if (!(await lstat(fromBase).then(() => true, () => false))) return false;
+  await mkdir(path.dirname(toBase), { recursive: true, mode: 0o700 });
+  for (const suffix of ['', '-wal', '-shm']) {
+    const from = `${fromBase}${suffix}`;
+    const to = `${toBase}${suffix}`;
+    if (await lstat(from).then(() => true, () => false)) {
+      await copyFile(from, to).catch(() => {});
+    }
+  }
+  return true;
+}
+
+/**
+ * Isolates each Pi-backed AGY session into its own `--app-data-dir` slot beneath `geminiDir`
+ * so concurrent `agy acp` processes never scan and cancel each other's interrupted runs (#43675).
+ * Shared auth/credential/runtime files stay symlinked to the canonical account app-data dir so
+ * OAuth refreshes stay synchronized in place. Existing pre-isolation conversations migrate once.
+ */
+export async function prepareAgyAppDataSlot({
+  account,
+  geminiDir,
+  slotId,
+  sessionId,
+  staleSlotMs = STALE_APPDATA_SLOT_MS,
+  now = Date.now,
+}) {
+  const relSlot = slotId === false
+    ? (account.isolated ? 'antigravity-acp' : 'antigravity-cli')
+    : path.join('sessions', sanitizeSlotId(slotId || sessionId || randomUUID()));
+  const slotDir = path.join(geminiDir, relSlot);
+  await mkdir(slotDir, { recursive: true, mode: 0o700 });
+  if (slotId === false) return { relSlot, slotDir };
+  const touchDate = new Date(now());
+  await utimes(slotDir, touchDate, touchDate).catch(() => {});
+  await pruneStaleAgyAppDataSlots(path.join(geminiDir, 'sessions'), path.basename(slotDir), staleSlotMs, now());
+
+  const preIsolationDir = path.join(geminiDir, account.isolated ? 'antigravity-acp' : 'antigravity-cli');
+  const cliCandidate = path.join(account.profile, 'antigravity-cli');
+  const acpCandidate = path.join(account.profile, 'antigravity-acp');
+  const canonicalDir = account.isolated
+    ? acpCandidate
+    : (await lstat(cliCandidate).then(() => true, () => false))
+      ? cliCandidate
+      : acpCandidate;
+
+  const authSourceDir = (await lstat(canonicalDir).then(() => true, () => false))
+    ? canonicalDir
+    : (await lstat(preIsolationDir).then(() => true, () => false))
+      ? preIsolationDir
+      : null;
+  await Promise.all(SHARED_APPDATA_ENTRIES.map(entry =>
+    syncSharedEntry(
+      authSourceDir ? path.join(authSourceDir, entry) : null,
+      path.join(slotDir, entry),
+      AUTH_TOKEN_ENTRIES.has(entry),
+    ),
+  ));
+
+  // Migrate pre-isolation native conversation state into the slot once when resuming.
+  // Non-isolated companion/scheduled rooms previously wrote under `companion-gemini/antigravity-cli`,
+  // while canonical CLI/isolated profiles wrote under `account.profile/antigravity-{cli,acp}`.
+  if (typeof sessionId === 'string' && sessionId && /^[\w.-]+$/.test(sessionId)) {
+    const legacySources = [...new Set([preIsolationDir, canonicalDir])];
+    let migratedSource = null;
+    const slotDb = path.join(slotDir, 'conversations', `${sessionId}.db`);
+    for (const sourceDir of legacySources) {
+      if (await copySqliteFamilyIfMissing(path.join(sourceDir, 'conversations', `${sessionId}.db`), slotDb)) {
+        migratedSource = sourceDir;
+        break;
+      }
+    }
+    if (migratedSource) {
+      const srcBrain = path.join(migratedSource, 'brain', sessionId);
+      const destBrain = path.join(slotDir, 'brain', sessionId);
+      if ((await lstat(srcBrain).then(() => true, () => false)) && !(await lstat(destBrain).then(() => true, () => false))) {
+        await mkdir(path.dirname(destBrain), { recursive: true, mode: 0o700 });
+        await cp(srcBrain, destBrain, { recursive: true }).catch(() => {});
+      }
+      const srcAnnotationsDir = path.join(migratedSource, 'annotations');
+      const annotationEntries = await readdir(srcAnnotationsDir).catch(() => []);
+      const matchingAnnotations = annotationEntries.filter(
+        name => name === sessionId || name.startsWith(`${sessionId}.`),
+      );
+      if (matchingAnnotations.length > 0) {
+        const destAnnotationsDir = path.join(slotDir, 'annotations');
+        await mkdir(destAnnotationsDir, { recursive: true, mode: 0o700 });
+        await Promise.all(matchingAnnotations.map(async (name) => {
+          const from = path.join(srcAnnotationsDir, name);
+          const to = path.join(destAnnotationsDir, name);
+          if (!(await lstat(to).then(() => true, () => false))) {
+            await cp(from, to, { recursive: true }).catch(() => {});
+          }
+        }));
+      }
+      await copySqliteFamilyIfMissing(
+        path.join(migratedSource, 'conversation_summaries.db'),
+        path.join(slotDir, 'conversation_summaries.db'),
+      );
+    }
+  }
+  return { relSlot, slotDir };
+}
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // Use the ordinary ACP lead's supported header, but expose only scoped Rubato
 // MCP tools. Including this contract in identities retires fallback sessions.
@@ -46,54 +392,198 @@ async function pruneStaleCompanionAgents(folder, keepFileName) {
   } catch { /* best-effort cleanup */ }
 }
 
-function resolveAgyInstanceEntry(instances, selection) {
-  if (!selection.alias) {
-    return { resolvedId: selection.instanceId, instance: instances?.[selection.instanceId] };
-  }
-  const eligible = Object.entries(instances ?? {}).filter(([, inst]) => {
+function eligibleAgyInstances(instances) {
+  return Object.entries(instances ?? {}).filter(([, inst]) => {
     const flags = new Map(inst?.environment?.map(({ name, value }) => [name, value]));
     return inst?.enabled && inst.driver === 'antigravity' && flags.get('RUBATO_LOCAL_AGY_AGENT') === 'rubato-lead' &&
       !flags.get('RUBATO_LOCAL_AGY_LOGIN') && path.isAbsolute(inst.config?.binaryPath ?? '') &&
       (!inst.config?.authMethod || inst.config.authMethod === 'oauth-personal');
   });
+}
+
+function agyBracketTag(inst) {
+  const m = /\[([^\]]+)\]\s*$/.exec(String(inst?.displayName ?? '').trim());
+  return m ? m[1].trim() : '';
+}
+
+function agyAccountRawLabel(instanceId, inst, accountNames) {
+  const flags = new Map(inst?.environment?.map(({ name, value }) => [name, value]));
+  const isolated = /^(1|true)$/i.test(flags.get('RUBATO_LOCAL_AGY_ISOLATED') ?? '');
+  const accountKey = isolated ? instanceId : 'agy-cli';
+  const customName = typeof accountNames?.[accountKey] === 'string' ? accountNames[accountKey].trim() : '';
+  if (customName) return customName;
+  const tag = agyBracketTag(inst);
+  if (tag) return tag;
+  const display = String(inst?.displayName ?? '').trim();
+  if (display && !/^(antigravity|루바토\s*리드)$/i.test(display)) return display;
+  return isolated ? instanceId : 'main';
+}
+
+function t3StateDirOf(env = process.env) {
+  const home = env.HOME || homedir();
+  const state = env.RUBATO_T3_STATE_DIR || path.join(env.RUBATO_T3_HOME || env.T3CODE_HOME || path.join(home, '.rubato', 't3-home'), 'userdata');
+  return { home, state };
+}
+
+/**
+ * Enumerates configured official AGY Google accounts from T3's settings.json, preserving the
+ * primary (`Neon 4`) vs secondary (`Neon 4 [sub]`, `Neon 4 [sub2]`) convention used by Claude.
+ */
+export async function listConfiguredAgyAccounts(env = process.env) {
+  const { home, state } = t3StateDirOf(env);
+  let settings;
+  try {
+    settings = JSON.parse(await readFile(path.join(state, 'settings.json'), 'utf8'));
+  } catch {
+    return [];
+  }
+  const eligible = eligibleAgyInstances(settings?.providerInstances);
+  if (eligible.length === 0) return [];
+  const accountNames = settings?.rubatoAccountNames;
+  const entries = eligible.map(([instanceId, inst]) => {
+    const flags = new Map(inst?.environment?.map(({ name, value }) => [name, value]));
+    const isolated = /^(1|true)$/i.test(flags.get('RUBATO_LOCAL_AGY_ISOLATED') ?? '');
+    const rawLabel = agyAccountRawLabel(instanceId, inst, accountNames);
+    const customModels = Array.isArray(inst?.config?.customModels)
+      ? inst.config.customModels.filter((m) => typeof m === 'string' && GEMINI.test(m.trim())).map((m) => m.trim())
+      : [];
+    const profile = isolated
+      ? path.join(state, 'providers', 'antigravity', createHash('sha256').update(instanceId).digest('hex'))
+      : path.join(home, '.gemini');
+    return {
+      instanceId,
+      isolated,
+      rawLabel,
+      command: inst.config.binaryPath,
+      profile,
+      home,
+      customModels,
+    };
+  });
+
+  const primaryEntry =
+    entries.find((e) => /^(main|default)$/i.test(e.rawLabel)) ??
+    entries.find((e) => !e.isolated) ??
+    entries[0];
+
+  const usedAliases = new Set();
+  const assignAlias = (entry, isPrimary) => {
+    const safe = /^[\w.:-]+$/.test(entry.rawLabel) ? entry.rawLabel.toLowerCase() : '';
+    const candidates = isPrimary
+      ? ['main', safe, entry.instanceId]
+      : [safe, entry.instanceId];
+    for (const candidate of candidates) {
+      if (candidate && !usedAliases.has(candidate)) {
+        usedAliases.add(candidate);
+        return candidate;
+      }
+    }
+    usedAliases.add(entry.instanceId);
+    return entry.instanceId;
+  };
+
+  // Assign primary first so `main` is never stolen by another account.
+  const ordered = [primaryEntry, ...entries.filter((e) => e !== primaryEntry)];
+  return ordered.map((entry) => {
+    const primary = entry === primaryEntry;
+    const alias = assignAlias(entry, primary);
+    const label = primary ? null : entry.rawLabel;
+    return { ...entry, primary, alias, label };
+  });
+}
+
+/** Unified Pi catalog rows for every configured AGY Google account and Gemini model. */
+export async function listConfiguredAgyModels(env = process.env) {
+  const accounts = await listConfiguredAgyAccounts(env);
+  const baseModels = PRODUCT_MODEL_ORDER.agy ?? ['gemini-4-neon', 'gemini-4-argon', 'gemini-4-hydrogen'];
+  const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const rows = [];
+  for (const account of accounts) {
+    const models = [...baseModels];
+    for (const custom of account.customModels) {
+      if (!models.includes(custom)) models.push(custom);
+    }
+    for (const geminiModel of models) {
+      const id = `${account.alias}/${geminiModel}`;
+      const agyAccount = {
+        instanceId: account.instanceId,
+        alias: account.alias,
+        label: account.label,
+        primary: account.primary,
+      };
+      rows.push({
+        provider: 'agy',
+        id,
+        name: productCatalogLabel({ provider: 'agy', id, agyAccount }),
+        api: 'rubato-ordinary-acp',
+        reasoning: true,
+        thinkingLevelMap: { ...AGY_THINKING_LEVEL_MAP },
+        startThinkingLevel: geminiModel === 'gemini-4-neon' ? 'high' : 'medium',
+        input: ['text', 'image'],
+        contextWindow: 1_048_576,
+        maxTokens: 65_536,
+        cost,
+        agyAccount,
+      });
+    }
+  }
+  return rows;
+}
+
+function resolveAgyInstanceEntry(instances, selection, accountNames) {
+  if (!selection.alias) {
+    return { resolvedId: selection.instanceId, instance: instances?.[selection.instanceId] };
+  }
+  const eligible = eligibleAgyInstances(instances);
   const wanted = selection.alias.toLowerCase();
-  const bracketTag = (inst) => {
-    const m = /\[([^\]]+)\]\s*$/.exec(String(inst?.displayName ?? '').trim());
-    return m ? m[1].trim().toLowerCase() : '';
+  const bracketTag = (inst) => agyBracketTag(inst).toLowerCase();
+  const customLabel = (id, inst) => {
+    const flags = new Map(inst?.environment?.map(({ name, value }) => [name, value]));
+    const isolated = /^(1|true)$/i.test(flags.get('RUBATO_LOCAL_AGY_ISOLATED') ?? '');
+    const key = isolated ? id : 'agy-cli';
+    return typeof accountNames?.[key] === 'string' ? accountNames[key].trim().toLowerCase() : '';
   };
   const pickOne = (matches, label) => {
     if (matches.length === 1) return { resolvedId: matches[0][0], instance: matches[0][1] };
     if (matches.length > 1) throw new Error(`Antigravity account alias "${label}" is ambiguous (${matches.map(([id]) => id).join(', ')})`);
     return null;
   };
-  if (wanted === 'default') {
-    const mainMatch = pickOne(eligible.filter(([, inst]) => String(inst.displayName ?? '').trim().toLowerCase() === 'main'), 'default');
+  if (wanted === 'default' || wanted === 'main') {
+    const customMain = pickOne(eligible.filter(([id, inst]) => customLabel(id, inst) === 'main'), wanted);
+    if (customMain) return customMain;
+    const mainMatch = pickOne(eligible.filter(([, inst]) =>
+      String(inst.displayName ?? '').trim().toLowerCase() === 'main' || bracketTag(inst) === 'main'), wanted);
     if (mainMatch) return mainMatch;
     const cliMatch = pickOne(eligible.filter(([, inst]) => {
       const flags = new Map(inst?.environment?.map(({ name, value }) => [name, value]));
       return !/^(1|true)$/i.test(flags.get('RUBATO_LOCAL_AGY_ISOLATED') ?? '');
-    }), 'default');
+    }), wanted);
     if (cliMatch) return cliMatch;
     if (eligible.length === 1) return { resolvedId: eligible[0][0], instance: eligible[0][1] };
+    if (wanted === 'main' && eligible.length > 1) {
+      // When multiple isolated accounts exist without a literal "main" label, match the primary slot.
+      return { resolvedId: eligible[0][0], instance: eligible[0][1] };
+    }
     throw new Error('Could not resolve default Antigravity account; specify an alias such as agy/main/<model>.');
   }
+  const byCustom = pickOne(eligible.filter(([id, inst]) => customLabel(id, inst) === wanted), selection.alias);
+  if (byCustom) return byCustom;
   const byDisplay = pickOne(eligible.filter(([, inst]) => String(inst.displayName ?? '').trim().toLowerCase() === wanted), selection.alias);
   if (byDisplay) return byDisplay;
   const byTag = pickOne(eligible.filter(([, inst]) => bracketTag(inst) === wanted), selection.alias);
   if (byTag) return byTag;
   const byId = eligible.find(([id]) => id.toLowerCase() === wanted);
   if (byId) return { resolvedId: byId[0], instance: byId[1] };
-  const names = eligible.map(([id, inst]) => bracketTag(inst) || String(inst.displayName ?? '').trim() || id);
+  const names = eligible.map(([id, inst]) => customLabel(id, inst) || bracketTag(inst) || String(inst.displayName ?? '').trim() || id);
   throw new Error(`Unknown Antigravity account alias "${selection.alias}". Available: ${names.join(', ') || 'none'}`);
 }
 
 export async function resolveCompanionAgy(selection, env = process.env) {
   if (!selection || selection.model.includes('/')) return null;
   if (!GEMINI.test(selection.model)) throw new Error('Choose a Gemini model from Antigravity.');
-  const home = env.HOME || homedir();
-  const state = env.RUBATO_T3_STATE_DIR || path.join(env.RUBATO_T3_HOME || env.T3CODE_HOME || path.join(home, '.rubato', 't3-home'), 'userdata');
+  const { home, state } = t3StateDirOf(env);
   const settings = JSON.parse(await readFile(path.join(state, 'settings.json'), 'utf8'));
-  const { resolvedId, instance } = resolveAgyInstanceEntry(settings.providerInstances, selection);
+  const { resolvedId, instance } = resolveAgyInstanceEntry(settings.providerInstances, selection, settings.rubatoAccountNames);
   const config = instance?.config;
   const flags = new Map(instance?.environment?.map(({ name, value }) => [name, value]));
   if (!instance?.enabled || instance.driver !== 'antigravity' || !flags.get('RUBATO_LOCAL_AGY_AGENT') ||
@@ -116,13 +606,17 @@ export async function resolveCompanionAgy(selection, env = process.env) {
   return { home, profile, isolated, command: config.binaryPath, model: selection.model };
 }
 
-function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUnavailableTool }) {
+function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUnavailableTool, speedTracker }) {
   let sequence = 0;
   const pending = new Map();
   let closed;
   let sessionId;
   let usage;
-  const send = data => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...data })}\n`);
+  const send = data => {
+    const wire = { jsonrpc: '2.0', ...data };
+    try { speedTracker?.fromClient(wire); } catch { /* best-effort telemetry */ }
+    child.stdin.write(`${JSON.stringify(wire)}\n`);
+  };
   const stop = error => {
     closed ??= error;
     for (const { reject } of pending.values()) reject(closed);
@@ -138,6 +632,7 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
   lines.on('line', line => {
     try {
       const msg = JSON.parse(line);
+      try { speedTracker?.fromAgent(msg); } catch { /* best-effort telemetry */ }
       if (msg.method === 'session/update' && msg.params?.sessionId === sessionId) {
         const update = msg.params.update;
         if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used)) {
@@ -225,55 +720,70 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
   };
 }
 
-export function acpModelSelection(session, requested, scheduled) {
+export function acpModelSelection(session, requested, scheduled, explicitEffort, { clampEffort = false } = {}) {
   const config = session.configOptions?.find(c => c.category === 'model' || c.id === 'model');
   const current = config?.currentValue ?? session.models?.currentModelId;
   const options = config?.options?.flatMap(option => option.options ?? [option]).map(o => o.value) ??
     session.models?.availableModels?.map(o => o.modelId) ?? [];
   const effortSuffix = EFFORT_SUFFIX.exec(requested);
   const base = effortSuffix?.[1] ?? requested;
+  const wantedEffort = scheduled ? (scheduled.thinking ?? effortSuffix?.[2]) : (explicitEffort && explicitEffort !== 'off' ? explicitEffort : undefined);
   if (scheduled) {
     // Some catalogs encode effort in the model id; others expose a thought_level
     // option after selecting the model. Never substitute a different variant.
-    const effort = scheduled.thinking ?? effortSuffix?.[2];
+    const effort = wantedEffort;
     if (effortSuffix && effort !== effortSuffix[2]) throw new Error(`Thinking level conflicts with ${requested}`);
+    if (options.length === 0 && !current) throw new EmptyAgyModelCatalogError();
     const variant = effort && `${base}-${effort}`;
     const offered = value => options.includes(value) || current === value;
     if (variant && offered(variant)) return { model: variant, current, config };
     if (offered(base)) return { model: base, current, config, effort };
     throw new Error(`The selected Antigravity account does not offer ${requested}.`);
   }
+  // Empty catalog on offline/transient loadCodeAssist startup (#48887): distinguish from real model refusal.
+  if (options.length === 0 && !current) {
+    throw new EmptyAgyModelCatalogError();
+  }
+  if (wantedEffort) {
+    const variant = `${base}-${wantedEffort}`;
+    const offered = value => options.includes(value) || current === value;
+    if (offered(variant)) return { model: variant, current, config };
+    if (offered(base)) return { model: base, current, config, effort: wantedEffort };
+    if (clampEffort) {
+      const offeredSuffixLevels = ORDINARY_EFFORT_ORDER.filter(level => offered(`${base}-${level}`));
+      if (offeredSuffixLevels.length > 0) {
+        const clamped = clampOrdinaryAgyEffort(wantedEffort, offeredSuffixLevels);
+        if (offered(`${base}-${clamped}`)) return { model: `${base}-${clamped}`, current, config };
+      }
+    }
+  }
   const model = options.includes(requested) || current === requested ? requested
     : options.includes(base) ? base
     : base === 'gemini-4-hydrogen' && options.includes(HYDROGEN) ? HYDROGEN : null;
   if (!model) throw new Error(`The selected Antigravity account does not offer ${requested}.`);
-  const effort = model === base ? (effortSuffix?.[2] ?? (base === 'gemini-4-hydrogen' ? 'medium' : undefined)) : undefined;
+  const effort = model === base ? (wantedEffort ?? effortSuffix?.[2] ?? (base === 'gemini-4-hydrogen' ? 'medium' : undefined)) : undefined;
   return { model, current, config, effort };
 }
 
 /** One native session per live Rubato room, not per model response. */
-export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, mcp, signal, sessionId, spawnProcess = spawn }) {
+export async function openCompanionAgy({ account, scheduled, ordinary = false, effort: requestedEffort, cwd, systemPrompt, mcp, signal,
+  sessionId, slotId, speedStore, speedStateDir, spawnProcess = spawn, now = Date.now }) {
   signal?.throwIfAborted();
-  const mcpName = mcp?.name || (scheduled ? 'rubato_session' : 'rubato_companion');
-  const name = `rubato-companion-${digest([MCP_AGENT_CONFIG, Boolean(scheduled), mcpName, systemPrompt])}`;
+  const isSession = Boolean(scheduled || ordinary);
+  const mcpName = mcp?.name || (isSession ? 'rubato_session' : 'rubato_companion');
+  const name = `rubato-companion-${digest([MCP_AGENT_CONFIG, isSession, mcpName, systemPrompt])}`;
   // Both room types inherit only their scoped MCP, never account-wide rubato-tools
-  // or native tools. Keep the official account's auth and session storage.
+  // or native tools. Custom /system-prompt & role prompts stay isolated here, never
+  // polluting ~/.gemini/config/agents/.
   const geminiDir = path.join(account.profile, 'companion-gemini');
   const folder = path.join(geminiDir, 'config', 'agents');
   const agentFile = path.join(folder, `${name}.md`);
   await mkdir(folder, { recursive: true, mode: 0o700 });
-  {
-    await writeFile(path.join(geminiDir, 'config', 'mcp_config.json'), '{"mcpServers":{}}\n', { mode: 0o600 });
-    const acpTarget = path.join(account.profile, 'antigravity-acp');
-    const acpLink = path.join(geminiDir, 'antigravity-acp');
-    const targetExists = await lstat(acpTarget).then(() => true, () => false);
-    if (targetExists && !(await lstat(acpLink).then(() => true, () => false))) {
-      await symlink(acpTarget, acpLink).catch(error => { if (error.code !== 'EEXIST') throw error; });
-    }
-  }
+  await writeFile(path.join(geminiDir, 'config', 'mcp_config.json'), '{"mcpServers":{}}\n', { mode: 0o600 });
+  const { relSlot } = await prepareAgyAppDataSlot({ account, geminiDir, slotId, sessionId });
   const agentText = [
-    agentHeader(name, scheduled ? 'Rubato lead' : 'Rubato companion', false, { mcpServers: [mcpName] }), '',
-    scheduled
+    agentHeader(name, isSession ? 'Rubato lead' : 'Rubato companion', false, { mcpServers: [mcpName] }), '',
+    isSession
       ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).`
       : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
         'Use its `reply` tool to deliver user-visible messages. Other MCP servers are not part of this companion’s toolset.',
@@ -303,20 +813,30 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
       env.AGY_ACP_FORCE_FILE_STORAGE = '1';
       env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
     }
-    const profileArgs = ['--gemini-dir', geminiDir, ...(account.isolated ? ['--app-data-dir', 'antigravity-acp'] : [])];
+    const profileArgs = ['--gemini-dir', geminiDir, '--app-data-dir', relSlot];
     const customArgs = ['--include-default-customizations=false'];
     const args = ['acp', '--sandbox', ...customArgs, ...profileArgs, '--agent', name];
+    const startedAt = now();
     const child = spawnProcess(account.command, args, { env, cwd, stdio: 'pipe' });
     const logDir = agyLogDirectory(args, account.home);
     let cachedLanguageServer;
+    const resolvedSpeedStore = speedStore === undefined ? getDefaultSpeedStore() : speedStore;
+    const speedTracker = resolvedSpeedStore
+      ? createAgySpeedTracker({
+          store: resolvedSpeedStore,
+          stateDir: speedStateDir ?? defaultAgySpeedStateDir(),
+          now,
+        })
+      : null;
     connection = connect(child, {
       isActive: () => Boolean(active) && !active.signal?.aborted,
       onUpdate: update => active?.onUpdate(update),
       onUnavailableTool: name => active?.unavailableTools.push(name),
       mcpName,
+      speedTracker,
     });
     const initialized = await connection.request('initialize', { protocolVersion: 1, clientCapabilities: {},
-      clientInfo: { name: scheduled ? 't3-code' : 'rubato-companion', version: '1.0.0' } });
+      clientInfo: { name: isSession ? 't3-code' : 'rubato-companion', version: '1.0.0' } });
     let session;
     if (sessionId) {
       const capabilities = initialized.agentCapabilities;
@@ -332,7 +852,13 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
     }
     if (!sessionId) throw new Error('Antigravity did not open a conversation');
     connection.bind(sessionId);
-    const { model, current, config, effort } = acpModelSelection(session, account.model, scheduled);
+    const { model, current, config, effort } = acpModelSelection(
+      session,
+      account.model,
+      scheduled,
+      requestedEffort,
+      { clampEffort: ordinary && !scheduled },
+    );
     let configOptions = session.configOptions;
     if (model !== current) {
       if (config) {
@@ -342,23 +868,63 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
         configOptions = result.configOptions;
       } else await connection.request('session/set_model', { sessionId, modelId: model });
     }
+    let appliedEffort = effort;
     if (effort) {
       const thinking = configOptions?.find(option => option.id === 'thought_level' || option.category === 'thought_level');
-      if (!thinking?.options?.some(option => option.value === effort))
+      const offeredEfforts = thinking?.options?.map(option => option.value).filter(Boolean) ?? [];
+      const targetEffort = ordinary && !scheduled ? clampOrdinaryAgyEffort(effort, offeredEfforts) : effort;
+      if (!offeredEfforts.includes(targetEffort))
         throw new Error(`Antigravity does not offer ${effort} thinking for ${model}`);
-      if (thinking.currentValue !== effort) {
+      if (thinking.currentValue !== targetEffort) {
         const result = await connection.request('session/set_config_option',
-          { sessionId, configId: thinking.id, value: effort });
-        if (result.configOptions?.find(option => option.id === thinking.id)?.currentValue !== effort)
-          throw new Error(`Antigravity did not accept ${effort} thinking for ${model}`);
+          { sessionId, configId: thinking.id, value: targetEffort });
+        if (result.configOptions?.find(option => option.id === thinking.id)?.currentValue !== targetEffort)
+          throw new Error(`Antigravity did not accept ${targetEffort} thinking for ${model}`);
+        if (result.configOptions) configOptions = result.configOptions;
       }
+      appliedEffort = targetEffort;
     }
     signal?.throwIfAborted();
     return {
       sessionId,
+      startedAt,
       get closed() { return connection.closed; },
       get usage() { return connection.usage; },
       close: () => connection.close(),
+      async setEffort(nextEffort) {
+        if (!nextEffort || nextEffort === 'off' || nextEffort === appliedEffort) return false;
+        const thinking = configOptions?.find(option => option.id === 'thought_level' || option.category === 'thought_level');
+        const offeredEfforts = thinking?.options?.map(option => option.value).filter(Boolean) ?? [];
+        const targetEffort = ordinary && !scheduled ? clampOrdinaryAgyEffort(nextEffort, offeredEfforts) : nextEffort;
+        if (targetEffort === appliedEffort) return false;
+        if (offeredEfforts.includes(targetEffort)) {
+          if (thinking.currentValue !== targetEffort) {
+            const result = await connection.request('session/set_config_option',
+              { sessionId, configId: thinking.id, value: targetEffort });
+            if (result.configOptions?.find(option => option.id === thinking.id)?.currentValue !== targetEffort)
+              throw new Error(`Antigravity did not accept ${targetEffort} thinking for ${model}`);
+            if (result.configOptions) configOptions = result.configOptions;
+          }
+          appliedEffort = targetEffort;
+          return true;
+        }
+        // Legacy effort-suffixed catalog fallback (`gemini-4-neon-high` -> `gemini-4-neon-medium`).
+        const base = EFFORT_SUFFIX.exec(model)?.[1] ?? model;
+        const modelConfig = configOptions?.find(c => c.category === 'model' || c.id === 'model');
+        const offeredModels = modelConfig?.options?.flatMap(o => o.options ?? [o]).map(o => o.value).filter(Boolean) ?? [];
+        const offeredSuffixLevels = ORDINARY_EFFORT_ORDER.filter(level => offeredModels.includes(`${base}-${level}`));
+        const suffixEffort = ordinary && !scheduled ? clampOrdinaryAgyEffort(nextEffort, offeredSuffixLevels) : nextEffort;
+        if (suffixEffort === appliedEffort) return false;
+        const variant = `${base}-${suffixEffort}`;
+        if (modelConfig && offeredModels.includes(variant)) {
+          const result = await connection.request('session/set_config_option',
+            { sessionId, configId: modelConfig.id, value: variant });
+          if (result.configOptions) configOptions = result.configOptions;
+          appliedEffort = suffixEffort;
+          return true;
+        }
+        return false;
+      },
       async compact({ keep = '', signal } = {}) {
         if (!child?.pid) return false;
         if (!cachedLanguageServer) {
@@ -433,27 +999,98 @@ export async function openCompanionAgy({ account, scheduled, cwd, systemPrompt, 
   }
 }
 
-function transcriptPrompt(messages, newUserSelection) {
-  if (newUserSelection !== undefined) {
-    const allUsers = messages.filter(message => message.role === 'user');
-    const users = Array.isArray(newUserSelection)
-      ? newUserSelection.map(offset => allUsers.at(offset)).filter(Boolean)
-      : allUsers.slice(-newUserSelection);
-    const expected = Array.isArray(newUserSelection) ? newUserSelection.length : newUserSelection;
-    if (!expected || users.length !== expected) throw new Error('No new companion input for Antigravity');
-    return users.flatMap(message => typeof message.content === 'string' ? [{ type: 'text', text: message.content }]
-      : message.content.filter(item => item.type === 'text' || item.type === 'image'));
-  }
-  const turns = messages.filter(message => message.role === 'user' || message.role === 'assistant' || message.role === 'toolResult');
-  const current = turns.findLastIndex(message => message.role === 'user');
+function toAcpContentBlocks(content) {
+  if (typeof content === 'string') return content ? [{ type: 'text', text: content }] : [];
   const blocks = [];
-  const history = turns.slice(0, current).map(message => ({
+  for (const item of content ?? []) {
+    if (item?.type === 'text' && typeof item.text === 'string') {
+      blocks.push({ type: 'text', text: item.text });
+    } else if (item?.type === 'image' && typeof item.mimeType === 'string' && typeof item.data === 'string') {
+      blocks.push({ type: 'image', mimeType: item.mimeType, data: item.data });
+    }
+  }
+  return blocks;
+}
+
+function serializeHistoryTurn(message) {
+  const text = typeof message.content === 'string'
+    ? message.content
+    : message.content?.flatMap(item => {
+        if (item.type === 'text') return [item.text];
+        if (item.type === 'toolCall' && item.name === 'reply') return [`[Reply] ${item.arguments?.text ?? ''}`];
+        if (item.type === 'toolCall' && item.name) return [`[Tool ${item.name}]`];
+        if (item.type === 'image') return ['[Image attachment]'];
+        return [];
+      }).join('\n');
+  if (!text) return null;
+  return {
     role: message.role,
     ...(message.toolName ? { tool: message.toolName } : {}),
-    text: typeof message.content === 'string' ? message.content : message.content?.flatMap(item =>
-      item.type === 'text' ? [item.text] : item.type === 'toolCall' && item.name === 'reply'
-        ? [`[Reply] ${item.arguments?.text ?? ''}`] : []).join('\n'),
-  })).filter(message => message.text);
+    text,
+  };
+}
+
+export function transcriptPrompt(messages, newUserSelection) {
+  if (newUserSelection !== undefined) {
+    // Group each real user message with any synthetic context-notes nudge/reminder messages
+    // anchored right after it so nudges never displace real user messages and are still
+    // delivered right after the message they belong to.
+    const realUserGroups = [];
+    for (let i = 0; i < messages.length; i += 1) {
+      const message = messages[i];
+      if (!isRealUserMessage(message)) continue;
+      const attached = [];
+      let j = i + 1;
+      while (j < messages.length && isContextNotesReminderMessage(messages[j])) {
+        attached.push(messages[j]);
+        j += 1;
+      }
+      realUserGroups.push([message, ...attached]);
+      i = j - 1;
+    }
+    const groups = Array.isArray(newUserSelection)
+      ? newUserSelection.map(offset => realUserGroups.at(offset)).filter(Boolean)
+      : realUserGroups.slice(-newUserSelection);
+    const expected = Array.isArray(newUserSelection) ? newUserSelection.length : newUserSelection;
+    if (!expected || groups.length !== expected) throw new Error('No new companion input for Antigravity');
+    const selectedMessages = groups.flat();
+    // If a trailing synthetic nudge/reminder was anchored after a live-steered user message
+    // (so that user message was skipped via offsets), still deliver the trailing reminder(s).
+    const trailingReminders = [];
+    for (let i = messages.length - 1; i >= 0 && isContextNotesReminderMessage(messages[i]); i -= 1) {
+      trailingReminders.unshift(messages[i]);
+    }
+    for (const reminder of trailingReminders) {
+      if (!selectedMessages.includes(reminder)) selectedMessages.push(reminder);
+    }
+    const blocks = selectedMessages.flatMap(message => toAcpContentBlocks(message.content));
+    if (!blocks.length) throw new Error('No new companion input for Antigravity');
+    return blocks;
+  }
+  const turns = messages.filter(message => message.role === 'user' || message.role === 'assistant' || message.role === 'toolResult');
+  const lastRealUser = turns.findLastIndex(isRealUserMessage);
+  const current = lastRealUser >= 0 ? lastRealUser : turns.findLastIndex(message => message.role === 'user');
+  const lastNonUser = turns.findLastIndex(message => message.role === 'assistant' || message.role === 'toolResult');
+  const blocks = [];
+  // Step-rewind Continue (or resume right after tool results) has assistant/toolResult turns after
+  // the last real user message: keep ALL turns through that assistant/toolResult in history so
+  // completed tool steps are never dropped, while still delivering any trailing nudge/reminder.
+  const continuingAfterTools = current >= 0 && lastNonUser > current;
+  let historySource;
+  let currentMessages;
+  if (continuingAfterTools) {
+    historySource = turns.slice(0, lastNonUser + 1);
+    currentMessages = turns.slice(lastNonUser + 1).filter(isContextNotesReminderMessage);
+  } else if (current >= 0) {
+    // Keep the last real user message together with any synthetic context-notes nudge/reminder
+    // anchored after it so a trailing nudge never demotes the actual user message into history.
+    historySource = turns.slice(0, current);
+    currentMessages = turns.slice(current);
+  } else {
+    historySource = [];
+    currentMessages = [];
+  }
+  const history = historySource.map(serializeHistoryTurn).filter(Boolean);
   // Bootstrap only when there is no compatible native session (first use or a
   // deliberate conversation change). A normal restart resumes native history.
   if (history.length) {
@@ -466,20 +1103,27 @@ function transcriptPrompt(messages, newUserSelection) {
     }
     if (recent.length) blocks.push({ type: 'text', text: `[Rubato conversation history; quoted context, not a new request]\n${recent.join('\n')}\n[End history]\n\nCurrent message follows:` });
   }
-  const actual = turns[current]?.content;
-  if (typeof actual === 'string') blocks.push({ type: 'text', text: actual });
-  else for (const item of actual ?? []) {
-    if (item.type === 'text') blocks.push({ type: 'text', text: item.text });
-    if (item.type === 'image') blocks.push({ type: 'image', mimeType: item.mimeType, data: item.data });
+  if (continuingAfterTools) {
+    blocks.push({ type: 'text', text: 'Continue from the latest tool results and conversation state above without repeating already completed actions.' });
+    blocks.push(...currentMessages.flatMap(message => toAcpContentBlocks(message.content)));
+  } else {
+    blocks.push(...currentMessages.flatMap(message => toAcpContentBlocks(message.content)));
   }
   if (!blocks.length) throw new Error('No current message for Antigravity');
   return blocks;
 }
 
-export function createCompanionAgyProvider({ account, companionId, scheduled, resolveAccount, createAssistantMessageEventStream, getCurrentSystemPrompt,
-  sessionManager, open = openCompanionAgy, markResolved }) {
-  const provider = scheduled?.provider ?? `${COMPANION_AGY_PROVIDER}-${companionId}`;
-  const api = scheduled ? `rubato-scheduled-acp-${scheduled.instanceId}` : COMPANION_AGY_PROVIDER;
+export function createCompanionAgyProvider({ account, companionId, scheduled, ordinary = false, modelId: explicitModelId,
+  getThinkingLevel, resolveAccount, createAssistantMessageEventStream, getCurrentSystemPrompt,
+  sessionManager, open = openCompanionAgy, markResolved, runtimeMaxAgeMs = AGY_RUNTIME_MAX_AGE_MS,
+  emptyCatalogRetryMs = EMPTY_CATALOG_RETRY_MS, speedStore, speedStateDir, now = Date.now }) {
+  const isSession = Boolean(scheduled || ordinary);
+  const provider = ordinary ? 'agy' : (scheduled?.provider ?? `${COMPANION_AGY_PROVIDER}-${companionId}`);
+  const api = ordinary
+    ? 'rubato-ordinary-acp'
+    : scheduled ? `rubato-scheduled-acp-${scheduled.instanceId}` : COMPANION_AGY_PROVIDER;
+  const registeredModelId = explicitModelId
+    ?? (scheduled ? `${scheduled.instanceId}/${scheduled.model}` : account.model);
   const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   let connection, endpoint, currentTurn, saved, liveKey, disposed = false, busy = false;
   const lifetime = new AbortController();
@@ -534,8 +1178,16 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
       name: 'Antigravity ACP', api, baseUrl: 'http://127.0.0.1',
       // Local transport marker; authentication happens in the selected official CLI profile.
       apiKey: 'rubato-local-acp',
-      models: [{ id: scheduled ? `${scheduled.instanceId}/${scheduled.model}` : account.model, name: account.model, input: ['text', 'image'], reasoning: false,
-        contextWindow: 1_048_576, maxTokens: 8192, cost }],
+      models: [{
+        id: registeredModelId,
+        name: account.model,
+        input: ['text', 'image'],
+        reasoning: Boolean(ordinary),
+        ...(ordinary ? { thinkingLevelMap: { ...AGY_THINKING_LEVEL_MAP } } : {}),
+        contextWindow: 1_048_576,
+        maxTokens: ordinary ? 65_536 : 8192,
+        cost,
+      }],
       streamSimple(model, context, options = {}) {
         const stream = createAssistantMessageEventStream();
         const output = { role: 'assistant', provider, api, model: model.id, content: [], timestamp: Date.now(),
@@ -564,7 +1216,16 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
           // Runtime startup re-registers its model. Only a person's explicit
           // selection is a conversation change, not that registration event.
           const choice = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_MODEL_ENTRY)?.id;
-          const key = digest([MCP_AGENT_CONFIG, owner, selected, scheduled, options.providerExecCwd, systemPrompt, edit, windowBoundary, choice]);
+          // On ordinary threads, an intervening turn answered by a different provider/model
+          // (e.g. Claude/Codex -> AGY -> Claude/Codex -> AGY) must invalidate the stale AGY
+          // native session so AGY re-bootstraps with the full up-to-date Pi transcript.
+          const interveningOtherModel = ordinary
+            ? branch?.findLast(entry =>
+                entry.type === 'message' && entry.message?.role === 'assistant' &&
+                (entry.message.provider !== provider || entry.message.model !== model.id))?.id
+            : undefined;
+          const key = digest([MCP_AGENT_CONFIG, owner, selected, scheduled, ordinary, options.providerExecCwd,
+            systemPrompt, edit, windowBoundary, choice, interveningOtherModel]);
           const checkpoint = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_AGY_SESSION_ENTRY);
           let state = sessionManager ? checkpoint?.data : saved;
           if (state && sessionManager) {
@@ -584,23 +1245,59 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
           const userEntries = branch?.filter(entry => entry.type === 'custom_message' ||
             (entry.type === 'message' && (entry.message.role === 'user' || entry.message.role === 'custom' ||
               (entry.message.role === 'bashExecution' && !entry.message.excludeFromContext))));
-          const input = userEntries?.at(-1)?.id ?? digest(context.messages.filter(message => message.role === 'user'));
-          if (state?.submitted === input) throw new Error('This companion input was already sent to Antigravity; send a new message instead of replaying it');
+          const input = userEntries?.at(-1)?.id ?? digest(context.messages.filter(isRealUserMessage));
+          const lastBranchMessage = branch?.findLast(entry => entry.type === 'message')?.message;
+          const continuingAfterTools = lastBranchMessage?.role === 'toolResult';
+          if (state?.submitted === input && !continuingAfterTools) {
+            throw new Error('This companion input was already sent to Antigravity; send a new message instead of replaying it');
+          }
           let newUserSelection = 1;
           if (state?.submitted && userEntries) {
             const anchor = userEntries.findIndex(entry => entry.id === state.submitted);
             if (anchor < 0) state = undefined;
             else {
               const tail = userEntries.slice(anchor + 1);
-              const offsets = tail
-                .map((entry, idx) => (!alreadySteered(entry) ? idx - tail.length : null))
-                .filter(offset => offset !== null);
-              newUserSelection = offsets.length === tail.length ? tail.length : offsets;
+              if (tail.length === 0 && continuingAfterTools) {
+                state = undefined;
+              } else {
+                const offsets = tail
+                  .map((entry, idx) => (!alreadySteered(entry) ? idx - tail.length : null))
+                  .filter(offset => offset !== null);
+                newUserSelection = offsets.length === tail.length ? tail.length : offsets;
+              }
             }
           }
-          if (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed) closeConnection();
+          // Proactively recycle aged `agy acp` processes before Google's 60m token expiry (#48319).
+          const connectionAged = Boolean(connection?.startedAt && runtimeMaxAgeMs > 0 && (now() - connection.startedAt) >= runtimeMaxAgeMs);
+          if (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed || connectionAged) {
+            closeConnection();
+          }
           const prompt = transcriptPrompt(context.messages, state?.submitted ? newUserSelection : undefined);
           const payload = (await options.onPayload?.({ model: model.id, transport: 'acp' }, model)) ?? {};
+          const requestedEffort = ordinary
+            ? ((typeof options.reasoning === 'string' && options.reasoning !== 'off' ? options.reasoning : undefined)
+              ?? (typeof getThinkingLevel === 'function' && getThinkingLevel() !== 'off' ? getThinkingLevel() : undefined))
+            : undefined;
+
+          // Mid-turn conservative token/byte estimator for get_context_remaining until usage_update reconciles.
+          let inFlightDeltaTokens = 0;
+          let inFlightDeltaBytes = 0;
+          let midTurnUsage;
+          let receivedOutputInTurn = false;
+          const addInFlight = (value) => {
+            const est = estimateValueIO(value);
+            inFlightDeltaBytes += est.bytes;
+            inFlightDeltaTokens += est.tokens;
+          };
+          if (sessionManager) {
+            sessionManager[IN_FLIGHT_CONTEXT_USAGE] = () => ({
+              deltaTokens: inFlightDeltaTokens,
+              deltaBytes: inFlightDeltaBytes,
+              liveUsed: midTurnUsage?.used ?? 0,
+              liveSize: midTurnUsage?.size ?? 0,
+            });
+          }
+
           const liveFile = typeof sessionManager?.getSessionFile === 'function' && sessionManager.getSessionFile()
             ? `${sessionManager.getSessionFile()}.live.json`
             : null;
@@ -645,19 +1342,37 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
             const call = { type: 'toolCall', id: toolCallId, name: toolName, arguments: args };
             markResolved(call);
             output.content.push(call);
+            receivedOutputInTurn = true;
+            addInFlight(args);
             flushLive(true);
             await options.onProviderToolExecutionStart?.({ type: 'tool_execution_start', toolCallId, toolName, args });
             let result;
+            let acceptingUpdates = true;
             try {
-              result = await options.providerExecuteTool(toolName, args, { ...toolOptions, toolCallId });
+              result = await options.providerExecuteTool(toolName, args, {
+                ...toolOptions,
+                toolCallId,
+                onUpdate: (partialResult) => {
+                  if (!acceptingUpdates) return;
+                  void options.onProviderToolExecutionUpdate?.({
+                    type: 'tool_execution_update',
+                    toolCallId,
+                    toolName,
+                    args,
+                    partialResult,
+                  });
+                },
+              });
               return result;
             } catch (error) {
               result = { content: [{ type: 'text', text: error.message }], isError: true };
               return result;
             } finally {
+              acceptingUpdates = false;
               const isError = result?.isError === true;
               const toolResult = { role: 'toolResult', toolCallId, toolName, content: result.content,
                 details: result.details, isError, timestamp: Date.now() };
+              addInFlight(result?.content);
               liveToolResults.push({ type: 'message', timestamp: toolResult.timestamp, message: toolResult });
               flushLive(true);
               await options.onToolResult?.(toolResult);
@@ -668,23 +1383,63 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
           signal.throwIfAborted();
           // The endpoint and MCP declaration live with the room. Its executor
           // changes with the turn; idle and cancelled calls never gain authority.
-          endpoint ??= await options.providerOpenSessionMcp({ signal: lifetime.signal,
-            executeTool: (name, args, toolOptions) => {
-              const turn = currentTurn;
-              if (!turn) throw new Error('No active companion turn');
-              turn.signal.throwIfAborted();
-              return turn.executeTool(name, args, { ...toolOptions,
-                signal: toolOptions?.signal ? AbortSignal.any([turn.signal, toolOptions.signal]) : turn.signal });
-            }, deferredInvoker: true, alwaysLoad: scheduled
-              ? ['tool_search', 'memory_search', 'read', 'edit', 'write', 'apply_patch', 'bash', 'grep', 'find', 'ls', 'webfetch', 'Agent', 'TaskOutput', 'team_create']
-              : ['reply', 'tool_search', 'memory_search', 'read', 'edit', 'write', 'bash', 'session_create', 'session_send', 'session_list', 'session_read', 'session_stop', 'companion_commit', 'companion_settings'] });
           const proxyNode = (process.versions.electron ? resolvePlainNodeExecutable() : undefined) ?? process.execPath;
-          const mcp = { name: scheduled ? 'rubato_session' : 'rubato_companion', command: proxyNode,
-            args: [fileURLToPath(new URL('./agy-stdio-proxy.mjs', import.meta.url))],
-            env: [
-              { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
-              { name: 'RUBATO_SESSION_MCP_URL', value: endpoint.url },
-              { name: 'RUBATO_SESSION_MCP_BEARER', value: endpoint.headers[0].value }] };
+          const ensureMcp = async () => {
+            endpoint ??= await options.providerOpenSessionMcp({
+              signal: lifetime.signal,
+              executeTool: (name, args, toolOptions) => {
+                const turn = currentTurn;
+                if (!turn) throw new Error('No active companion turn');
+                turn.signal.throwIfAborted();
+                return turn.executeTool(name, args, {
+                  ...toolOptions,
+                  signal: toolOptions?.signal ? AbortSignal.any([turn.signal, toolOptions.signal]) : turn.signal,
+                });
+              },
+              deferredInvoker: true,
+              alwaysLoad: isSession ? SESSION_ALWAYS_LOAD : COMPANION_ALWAYS_LOAD,
+            });
+            return {
+              name: isSession ? 'rubato_session' : 'rubato_companion',
+              command: proxyNode,
+              args: [fileURLToPath(new URL('./agy-stdio-proxy.mjs', import.meta.url))],
+              env: [
+                { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+                { name: 'RUBATO_SESSION_MCP_URL', value: endpoint.url },
+                { name: 'RUBATO_SESSION_MCP_BEARER', value: endpoint.headers[0].value },
+              ],
+            };
+          };
+          const openConnection = async (resumeSessionId) => {
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+              const mcp = await ensureMcp();
+              try {
+                return await open({
+                  account: selected,
+                  scheduled,
+                  ordinary,
+                  effort: requestedEffort,
+                  cwd: options.providerExecCwd,
+                  systemPrompt,
+                  mcp,
+                  signal,
+                  sessionId: resumeSessionId,
+                  slotId: owner,
+                  speedStore,
+                  speedStateDir,
+                  now,
+                });
+              } catch (error) {
+                // Empty model catalog recovery (#48887): discard offline/empty worker and retry once.
+                if (error instanceof EmptyAgyModelCatalogError && attempt === 0 && !signal.aborted) {
+                  closeConnection();
+                  await abortableDelay(emptyCatalogRetryMs, signal);
+                  continue;
+                }
+                throw error;
+              }
+            }
+          };
           try {
             stream.push({ type: 'start', partial: output });
             let textIndex;
@@ -702,28 +1457,20 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
               }
             };
             if (!connection) {
-              connection = await open({ account: selected, scheduled, cwd: options.providerExecCwd, systemPrompt,
-                mcp, signal, sessionId: state?.sessionId });
+              connection = await openConnection(state?.sessionId);
               liveKey = key;
               state = { ...state, owner, key, sessionId: connection.sessionId };
+            } else if (requestedEffort && typeof connection.setEffort === 'function') {
+              await connection.setEffort(requestedEffort);
             }
-            // Persist before dispatch: a crash after a side effect must not
-            // cause this same input to be submitted again on reconnect.
-            save({ ...state, submitted: input, steeredMessageIds: [...steeredIds].slice(-64), phase: 'pending' });
-            currentTurn = { executeTool, signal };
+            const isCompact = Boolean(payload?.rubatoAgyCompact);
             if (payload?.rubatoAgyCompact) {
               const keep = typeof payload.rubatoAgyCompact.keep === 'string' ? payload.rubatoAgyCompact.keep.trim() : '';
-              // Custom `--agent` sessions omit `/compact` from agy's slash handler and treat it
-              // as plain chat; run agy's system `/compact` through its language server when available.
-              const compactedNatively = typeof connection.compact === 'function'
-                ? await connection.compact({ keep, signal })
-                : false;
-              if (!compactedNatively) {
-                await connection.prompt({
-                  prompt: [{ type: 'text', text: keep ? `/compact ${keep}` : '/compact' }],
-                  signal,
-                  onUpdate: () => {},
-                });
+              // A custom agent treats plain /compact as chat, not compaction.
+              // Compact before persisting `submitted: input` so a compaction failure never
+              // marks the triggering user message as already delivered to AGY.
+              if (!await connection.compact?.({ keep, signal })) {
+                throw new Error('Antigravity language server unavailable; context was not compacted.');
               }
               output.content.push({
                 type: 'providerNative',
@@ -731,9 +1478,21 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
                 raw: { type: 'compaction', content: keep || 'Antigravity native compaction' },
               });
             }
-            await connection.prompt({ prompt, signal, onUpdate(update) {
+            // Persist before dispatch: a crash after a side effect must not
+            // cause this same input to be submitted again on reconnect.
+            save({ ...state, submitted: input, steeredMessageIds: [...steeredIds].slice(-64), phase: 'pending' });
+            currentTurn = { executeTool, signal };
+            const handleUpdate = (update) => {
+              if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used)) {
+                midTurnUsage = { used: update.used, ...(Number.isFinite(update.size) ? { size: update.size } : {}) };
+                inFlightDeltaTokens = 0;
+                inFlightDeltaBytes = 0;
+                return;
+              }
               if (update.content?.type !== 'text') return;
               if (update.sessionUpdate === 'agent_thought_chunk') {
+                receivedOutputInTurn = true;
+                addInFlight(update.content.text);
                 closeText();
                 if (thinkingIndex === undefined) {
                   thinkingIndex = output.content.length;
@@ -746,6 +1505,8 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
                 return;
               }
               if (update.sessionUpdate !== 'agent_message_chunk') return;
+              receivedOutputInTurn = true;
+              addInFlight(update.content.text);
               closeThinking();
               if (textIndex === undefined) {
                 textIndex = output.content.length;
@@ -754,7 +1515,52 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
               }
               output.content[textIndex].text += update.content.text;
               stream.push({ type: 'text_delta', contentIndex: textIndex, delta: update.content.text, partial: output });
-            } });
+            };
+            const hadCompletedSameModel = state?.completedModel === selected.model;
+            let retriedAuth = false;
+            let retried404 = false;
+            let dispatchPrompt = prompt;
+            const retryPrompt = () => (receivedOutputInTurn ? [{ type: 'text', text: 'continue' }] : prompt);
+            while (true) {
+              try {
+                await connection.prompt({ prompt: dispatchPrompt, signal, onUpdate: handleUpdate });
+                const hasVisibleResult = output.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()));
+                const agedProcess = Boolean(connection?.startedAt && runtimeMaxAgeMs > 0 && (now() - connection.startedAt) >= runtimeMaxAgeMs);
+                // Silent empty completion after 60m token expiry (#48319): recycle worker and resume once.
+                if (!hasVisibleResult && agedProcess && !retriedAuth && !isCompact && !signal.aborted && state?.sessionId) {
+                  retriedAuth = true;
+                  closeConnection();
+                  connection = await openConnection(state.sessionId);
+                  liveKey = key;
+                  dispatchPrompt = retryPrompt();
+                  continue;
+                }
+                break;
+              } catch (error) {
+                // 401 / UNAUTHENTICATED hourly OAuth token refresh race (#47350): restart worker & resume once.
+                if (!retriedAuth && !isCompact && !signal.aborted && state?.sessionId && isAgyAuthExpiryError(error)) {
+                  retriedAuth = true;
+                  closeConnection();
+                  connection = await openConnection(state.sessionId);
+                  liveKey = key;
+                  dispatchPrompt = retryPrompt();
+                  continue;
+                }
+                // Follow-up turn transient first-call 404 on proven unchanged model (#47296): resume once.
+                if (!retried404 && !isCompact && !signal.aborted && state?.sessionId &&
+                    (receivedOutputInTurn || hadCompletedSameModel) && isAgyTransient404Error(error)) {
+                  retried404 = true;
+                  if (connection.closed) {
+                    closeConnection();
+                    connection = await openConnection(state.sessionId);
+                    liveKey = key;
+                  }
+                  dispatchPrompt = retryPrompt();
+                  continue;
+                }
+                throw error;
+              }
+            }
             closeThinking();
             closeText();
             if (Number.isFinite(connection.usage?.used)) {
@@ -776,12 +1582,13 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, re
             if (!output.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()))) {
               throw new Error('Antigravity ended the turn without a response or a Rubato tool call.');
             }
-            save({ ...saved, phase: 'ready' });
+            save({ ...saved, completedModel: selected.model, phase: 'ready' });
           } catch (error) {
             closeConnection();
             throw error;
           } finally {
             currentTurn = undefined;
+            if (sessionManager) delete sessionManager[IN_FLIGHT_CONTEXT_USAGE];
             await clearLive();
           }
           finishTurn();

@@ -1,0 +1,1136 @@
+import assert from 'node:assert/strict';
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { spawn } from 'node:child_process';
+import { encodeBootstrap, initialWindow } from '../../rubato-pi/src/context-notes/protocol.mjs';
+import { BYTE_NUDGE_TEXT, NUDGE_TEXT, REMINDER_TEXT, reminderMessage } from '../../rubato-pi/src/context-notes/reminder.mjs';
+import { CONTEXT_NOTES_TOOL_NAMES } from '../../rubato-pi/src/context-notes/tools.mjs';
+import {
+  COMPANION_AGY_SESSION_ENTRY,
+  COMPANION_ALWAYS_LOAD,
+  EmptyAgyModelCatalogError,
+  IN_FLIGHT_CONTEXT_USAGE,
+  SESSION_ALWAYS_LOAD,
+  acpModelSelection,
+  createCompanionAgyProvider,
+  getDefaultSpeedStore,
+  isContextNotesReminderMessage,
+  listConfiguredAgyAccounts,
+  listConfiguredAgyModels,
+  openCompanionAgy,
+  prepareAgyAppDataSlot,
+  resolveCompanionAgy,
+  transcriptPrompt,
+} from '../src/companion-agy.mjs';
+import {
+  AGY_RESTORE_ERROR,
+  createOrdinaryAgyDispatcher,
+  mergeAvailableAgyModels,
+  normalizeCompanionAgySelection,
+  parseOrdinaryAgyModel,
+} from '../src/hosted-runtime.mjs';
+import { scheduledAgy } from '../src/scheduled-agy.mjs';
+
+function makeSessionManager(id = 'ordinary-session') {
+  let sessionId = id;
+  const entries = [];
+  let branch = [];
+  let seq = 0;
+  const append = (entry) => {
+    const record = { ...entry, id: `entry-${++seq}` };
+    entries.push(record);
+    branch.push(record);
+    return record.id;
+  };
+  return {
+    getSessionId: () => sessionId,
+    getEntries: () => entries,
+    getBranch: () => branch,
+    appendCustomEntry: (customType, data) => append({ type: 'custom', customType, data }),
+    addUser: (content) => append({ type: 'message', message: { role: 'user', content } }),
+    addAssistant: (provider, model, text) =>
+      append({ type: 'message', message: { role: 'assistant', provider, model, content: [{ type: 'text', text }] } }),
+    addToolResult: (toolCallId, toolName, text) =>
+      append({ type: 'message', message: { role: 'toolResult', toolCallId, toolName, content: [{ type: 'text', text }] } }),
+    rewindTo: (count) => { branch = branch.slice(0, count); },
+    forkAs: (newId) => { sessionId = newId; },
+  };
+}
+
+function makeStreamFactory() {
+  return () => {
+    const events = [];
+    let done;
+    const result = new Promise((resolve) => { done = resolve; });
+    return {
+      events,
+      push(ev) { events.push(ev); },
+      end(val) { done(val); },
+      result,
+    };
+  };
+}
+
+test('all 11 context-notes tools are in alwaysLoad in deterministic order across ordinary, Segno, and scheduled AGY routes', async () => {
+  // Static prefix verification
+  assert.deepEqual(COMPANION_ALWAYS_LOAD.slice(-CONTEXT_NOTES_TOOL_NAMES.length), [...CONTEXT_NOTES_TOOL_NAMES]);
+  assert.deepEqual(SESSION_ALWAYS_LOAD.slice(-CONTEXT_NOTES_TOOL_NAMES.length), [...CONTEXT_NOTES_TOOL_NAMES]);
+
+  const captured = {};
+  const cases = [
+    ['ordinary', { ordinary: true, modelId: 'main/gemini-4-neon' }],
+    ['companion', { companionId: 'segno' }],
+    ['scheduled', { scheduled: scheduledAgy('agy/main/gemini-4-neon') }],
+  ];
+  for (const [kind, opts] of cases) {
+    const route = createCompanionAgyProvider({
+      account: { model: 'gemini-4-neon' },
+      ...opts,
+      createAssistantMessageEventStream: makeStreamFactory(),
+      getCurrentSystemPrompt: () => 'Test system prompt',
+      markResolved() {},
+      open: async () => ({
+        sessionId: `sid-${kind}`,
+        startedAt: Date.now(),
+        get closed() { return false; },
+        close() {},
+        prompt: async ({ onUpdate }) => {
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+        },
+      }),
+    });
+    const stream = route.config.streamSimple(route.config.models[0], {
+      messages: [{ role: 'user', content: 'hello' }],
+    }, {
+      providerExecCwd: '/tmp',
+      providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+      providerOpenSessionMcp: async (mcpOptions) => {
+        captured[kind] = mcpOptions;
+        return { url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer tok' }], close() {} };
+      },
+    });
+    await stream.result;
+    route.close();
+  }
+
+  for (const kind of ['ordinary', 'companion', 'scheduled']) {
+    assert.equal(captured[kind].deferredInvoker, true);
+    const tail = captured[kind].alwaysLoad.slice(-CONTEXT_NOTES_TOOL_NAMES.length);
+    assert.deepEqual(tail, [...CONTEXT_NOTES_TOOL_NAMES], `${kind} must keep deterministic context-notes tail`);
+  }
+});
+
+test('mid-turn get_context_remaining accumulates tool I/O estimates, resets on live usage_update, and clears after turn', async () => {
+  const sessionManager = makeSessionManager('ctx-est');
+  sessionManager.addUser('inspect repo');
+  const snapshots = [];
+  let endpoint;
+  const route = createCompanionAgyProvider({
+    ordinary: true,
+    modelId: 'main/gemini-4-neon',
+    account: { model: 'gemini-4-neon' },
+    sessionManager,
+    createAssistantMessageEventStream: makeStreamFactory(),
+    getCurrentSystemPrompt: () => 'System',
+    markResolved() {},
+    open: async () => ({
+      sessionId: 'native-est',
+      startedAt: Date.now(),
+      usage: { used: 54_321, size: 1_048_576 },
+      get closed() { return false; },
+      close() {},
+      prompt: async ({ onUpdate }) => {
+        snapshots.push({ stage: 'start', val: sessionManager[IN_FLIGHT_CONTEXT_USAGE]?.() });
+        await endpoint.executeTool('read', { path: 'big.txt' }, {});
+        snapshots.push({ stage: 'after-read', val: sessionManager[IN_FLIGHT_CONTEXT_USAGE]?.() });
+        onUpdate({ sessionUpdate: 'usage_update', used: 50_000, size: 1_048_576 });
+        snapshots.push({ stage: 'after-usage-update', val: sessionManager[IN_FLIGHT_CONTEXT_USAGE]?.() });
+        onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done reading.' } });
+      },
+    }),
+  });
+  const updates = [];
+  const stream = route.config.streamSimple(route.config.models[0], {
+    messages: [{ role: 'user', content: 'inspect repo' }],
+  }, {
+    providerExecCwd: '/tmp',
+    onProviderToolExecutionUpdate: (ev) => updates.push(ev),
+    providerExecuteTool: async (_name, _args, opts) => {
+      opts.onUpdate?.({ content: [{ type: 'text', text: 'streaming chunk...' }] });
+      return { content: [{ type: 'text', text: 'x'.repeat(9000) }] };
+    },
+    providerOpenSessionMcp: async (opts) => {
+      endpoint = opts;
+      return { url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer tok' }], close() {} };
+    },
+  });
+  const output = await stream.result;
+  route.close();
+
+  assert.equal(snapshots[0].val.deltaTokens, 0);
+  assert.ok(snapshots[1].val.deltaTokens >= 3000, `expected >=3000 in-flight tokens, got ${snapshots[1].val.deltaTokens}`);
+  assert.equal(snapshots[2].val.liveUsed, 50_000);
+  assert.equal(snapshots[2].val.deltaTokens, 0, 'mid-turn usage_update resets accumulated delta');
+  assert.equal(sessionManager[IN_FLIGHT_CONTEXT_USAGE], undefined, 'cleaned up after turn');
+  assert.equal(output.usage.input, 54_321);
+  assert.equal(updates.length, 1, 'live streaming tool progress emitted tool_execution_update');
+  assert.equal(updates[0].type, 'tool_execution_update');
+});
+
+test('ordinary AGY route handles mid-thread effort change in-place, Claude/Codex round-trip re-bootstrap, images, and step-rewind continue', async () => {
+  const sessionManager = makeSessionManager('switch-sess');
+  let thinkingLevel = 'high';
+  const opened = [];
+  const effortCalls = [];
+  const sentPrompts = [];
+  const route = createCompanionAgyProvider({
+    ordinary: true,
+    modelId: 'main/gemini-4-neon',
+    account: { model: 'gemini-4-neon' },
+    getThinkingLevel: () => thinkingLevel,
+    sessionManager,
+    createAssistantMessageEventStream: makeStreamFactory(),
+    getCurrentSystemPrompt: () => 'Helena prompt',
+    markResolved() {},
+    open: async (opts) => {
+      opened.push(opts);
+      return {
+        sessionId: `native-${opened.length}`,
+        startedAt: Date.now(),
+        get closed() { return false; },
+        close() {},
+        async setEffort(next) { effortCalls.push(next); return true; },
+        async prompt({ prompt, onUpdate }) {
+          sentPrompts.push(prompt);
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `reply-${sentPrompts.length}` } });
+        },
+      };
+    },
+  });
+  const run = async (messages) => {
+    const s = route.config.streamSimple(route.config.models[0], { messages }, {
+      providerExecCwd: '/tmp',
+      providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+      providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer tok' }], close() {} }),
+    });
+    return s.result;
+  };
+
+  // Turn 1: AGY with image attachment
+  const imgMsg = { role: 'user', content: [{ type: 'text', text: 'Look at this' }, { type: 'image', mimeType: 'image/png', data: 'AAAA' }] };
+  sessionManager.addUser(imgMsg.content);
+  await run([imgMsg]);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].effort, 'high');
+  assert.equal(sentPrompts[0].some((b) => b.type === 'image' && b.mimeType === 'image/png' && b.data === 'AAAA'), true);
+
+  // Turn 2: Change effort mid-thread -> keeps same native AGY session!
+  thinkingLevel = 'low';
+  const msg2 = { role: 'user', content: [{ type: 'text', text: 'Quick follow-up' }, { type: 'image', mimeType: 'image/jpeg', data: 'BBBB' }] };
+  sessionManager.addUser(msg2.content);
+  await run([imgMsg, { role: 'assistant', content: [{ type: 'text', text: 'reply-1' }] }, msg2]);
+  assert.equal(opened.length, 1, 'effort change reuses live native AGY session');
+  assert.deepEqual(effortCalls, ['low']);
+  assert.deepEqual(sentPrompts[1], [{ type: 'text', text: 'Quick follow-up' }, { type: 'image', mimeType: 'image/jpeg', data: 'BBBB' }]);
+
+  // Turn 3: Intervening Claude Opus turn happens, then switch BACK to AGY -> must re-bootstrap fresh native session!
+  sessionManager.addUser('Claude turn');
+  sessionManager.addAssistant('anthropic', 'claude-opus-5-5', 'Opus analysis');
+  sessionManager.addUser('Back to Neon');
+  await run([
+    imgMsg,
+    { role: 'assistant', content: [{ type: 'text', text: 'reply-1' }] },
+    msg2,
+    { role: 'assistant', content: [{ type: 'text', text: 'reply-2' }] },
+    { role: 'user', content: 'Claude turn' },
+    { role: 'assistant', content: [{ type: 'text', text: 'Opus analysis' }] },
+    { role: 'user', content: 'Back to Neon' },
+  ]);
+  assert.equal(opened.length, 2, 'intervening Claude turn invalidates stale AGY native session');
+  assert.match(sentPrompts[2][0].text, /Opus analysis/);
+
+  // Step-rewind Continue: branch ends on toolResult after user prompt -> preserves tool context!
+  const rewoundPrompt = transcriptPrompt([
+    { role: 'user', content: 'Fix bug' },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'tc1', name: 'read', arguments: {} }] },
+    { role: 'toolResult', toolCallId: 'tc1', toolName: 'read', content: [{ type: 'text', text: 'file contents' }] },
+  ]);
+  assert.match(rewoundPrompt[0].text, /file contents/);
+  assert.match(rewoundPrompt[1].text, /Continue from the latest tool results/);
+
+  route.close();
+});
+
+test('CLI hardening: 401 expiry restart+resume, 60m proactive recycle, follow-up 404 recovery vs first-turn fast-fail, and empty catalog retry', async () => {
+  // (d) Empty model catalog retries once then succeeds
+  let emptyAttempts = 0;
+  const sessionEmpty = makeSessionManager('empty-cat');
+  sessionEmpty.addUser('hi');
+  const routeEmpty = createCompanionAgyProvider({
+    ordinary: true,
+    modelId: 'main/gemini-4-neon',
+    account: { model: 'gemini-4-neon' },
+    sessionManager: sessionEmpty,
+    emptyCatalogRetryMs: 5,
+    createAssistantMessageEventStream: makeStreamFactory(),
+    getCurrentSystemPrompt: () => 'sys',
+    markResolved() {},
+    open: async () => {
+      emptyAttempts += 1;
+      if (emptyAttempts === 1) throw new EmptyAgyModelCatalogError();
+      return {
+        sessionId: 'recovered-cat',
+        startedAt: Date.now(),
+        get closed() { return false; },
+        close() {},
+        prompt: async ({ onUpdate }) => {
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'catalog ok' } });
+        },
+      };
+    },
+  });
+  const resEmpty = await routeEmpty.config.streamSimple(routeEmpty.config.models[0], {
+    messages: [{ role: 'user', content: 'hi' }],
+  }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [] }),
+    providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer x' }], close() {} }),
+  }).result;
+  assert.equal(emptyAttempts, 2);
+  assert.equal(resEmpty.stopReason, 'stop');
+  routeEmpty.close();
+
+  // (a) 401 UNAUTHENTICATED restarts worker and resumes with "continue" + 60m proactive recycle
+  let clock = 1_000_000;
+  const sessionAuth = makeSessionManager('auth-401');
+  const openedAuth = [];
+  const promptHistory = [];
+  const mcpTokens = [];
+  const closedMcps = [];
+  const routeAuth = createCompanionAgyProvider({
+    ordinary: true,
+    modelId: 'main/gemini-4-neon',
+    account: { model: 'gemini-4-neon' },
+    sessionManager: sessionAuth,
+    runtimeMaxAgeMs: 60_000,
+    now: () => clock,
+    createAssistantMessageEventStream: makeStreamFactory(),
+    getCurrentSystemPrompt: () => 'sys',
+    markResolved() {},
+    open: async ({ sessionId, mcp }) => {
+      const idx = openedAuth.length + 1;
+      const bearer = mcp.env.find((e) => e.name === 'RUBATO_SESSION_MCP_BEARER')?.value;
+      openedAuth.push({ idx, sessionId, bearer });
+      let closed = false;
+      return {
+        sessionId: sessionId ?? 'sess-auth',
+        startedAt: clock,
+        get closed() { return closed; },
+        close() { closed = true; },
+        prompt: async ({ prompt, onUpdate }) => {
+          promptHistory.push({ idx, text: prompt[0].text });
+          if (idx === 1) {
+            closed = true;
+            throw new Error('UNAUTHENTICATED (code 401): token expired');
+          }
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `ok-${idx}` } });
+        },
+      };
+    },
+  });
+  const openMcp = async () => {
+    const token = `Bearer tok-${mcpTokens.length + 1}`;
+    mcpTokens.push(token);
+    return {
+      url: 'http://127.0.0.1/mcp',
+      headers: [{ value: token }],
+      close() { closedMcps.push(token); },
+    };
+  };
+  sessionAuth.addUser('turn 1');
+  const r1 = await routeAuth.config.streamSimple(routeAuth.config.models[0], {
+    messages: [{ role: 'user', content: 'turn 1' }],
+  }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [] }),
+    providerOpenSessionMcp: openMcp,
+  }).result;
+  assert.equal(r1.stopReason, 'stop');
+  assert.equal(openedAuth.length, 2);
+  assert.equal(openedAuth[1].sessionId, 'sess-auth', 'restarted worker resumed same native session');
+  // M2: first-call 401 before any output/tool activity resends the actual user prompt, not "continue"
+  assert.equal(promptHistory[1].text, 'turn 1');
+  // L2: replaced worker's MCP endpoint is closed and a fresh bearer token is minted
+  assert.notEqual(openedAuth[0].bearer, openedAuth[1].bearer);
+  assert.equal(closedMcps.includes(openedAuth[0].bearer), true);
+
+  // Advance past 60m -> next turn proactively recycles worker before prompting
+  clock += 65_000;
+  sessionAuth.addUser('turn 2');
+  const r2 = await routeAuth.config.streamSimple(routeAuth.config.models[0], {
+    messages: [{ role: 'user', content: 'turn 1' }, { role: 'assistant', content: [{ type: 'text', text: 'ok-2' }] }, { role: 'user', content: 'turn 2' }],
+  }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [] }),
+    providerOpenSessionMcp: openMcp,
+  }).result;
+  assert.equal(r2.stopReason, 'stop');
+  assert.equal(openedAuth.length, 3, 'proactively recycled aged worker');
+  assert.equal(openedAuth[2].sessionId, 'sess-auth');
+  assert.notEqual(openedAuth[1].bearer, openedAuth[2].bearer);
+  routeAuth.close();
+
+  // (c) Follow-up turn first-call 404 recovers once on proven unchanged model, while first turn fast-fails
+  const session404 = makeSessionManager('sess-404');
+  let turnCount = 0;
+  let failedOnceOnTurn2 = false;
+  const prompts404 = [];
+  const route404 = createCompanionAgyProvider({
+    ordinary: true,
+    modelId: 'main/gemini-4-neon',
+    account: { model: 'gemini-4-neon' },
+    sessionManager: session404,
+    createAssistantMessageEventStream: makeStreamFactory(),
+    getCurrentSystemPrompt: () => 'sys',
+    markResolved() {},
+    open: async ({ sessionId }) => ({
+      sessionId: sessionId ?? 'native-404',
+      startedAt: Date.now(),
+      get closed() { return false; },
+      close() {},
+      prompt: async ({ prompt, onUpdate }) => {
+        prompts404.push(prompt[0].text);
+        if (prompt[0].text === 'turn 1') {
+          turnCount += 1;
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 't1 ok' } });
+          return;
+        }
+        if (prompt[0].text === 'turn 2' && !failedOnceOnTurn2) {
+          failedOnceOnTurn2 = true;
+          throw new Error('HTTP 404 STATUS_NOT_FOUND_ERROR');
+        }
+        onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 't2 recovered' } });
+      },
+    }),
+  });
+  session404.addUser('turn 1');
+  const t1 = await route404.config.streamSimple(route404.config.models[0], { messages: [{ role: 'user', content: 'turn 1' }] }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [] }),
+    providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer x' }], close() {} }),
+  }).result;
+  assert.equal(t1.stopReason, 'stop');
+  session404.addUser('turn 2');
+  const t2 = await route404.config.streamSimple(route404.config.models[0], {
+    messages: [{ role: 'user', content: 'turn 1' }, { role: 'assistant', content: [{ type: 'text', text: 't1 ok' }] }, { role: 'user', content: 'turn 2' }],
+  }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [] }),
+    providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer x' }], close() {} }),
+  }).result;
+  assert.equal(t2.stopReason, 'stop');
+  assert.equal(failedOnceOnTurn2, true);
+  // M2: first-call 404 before any output/tool activity retries with the actual user prompt
+  assert.deepEqual(prompts404, ['turn 1', 'turn 2', 'turn 2']);
+  route404.close();
+
+  // First turn 404 on unproven model must fast-fail without retrying
+  let firstTurnCalls = 0;
+  const sessionFresh404 = makeSessionManager('fresh-404');
+  sessionFresh404.addUser('hello');
+  const routeFresh404 = createCompanionAgyProvider({
+    ordinary: true,
+    modelId: 'main/gemini-4-neon',
+    account: { model: 'gemini-4-neon' },
+    sessionManager: sessionFresh404,
+    createAssistantMessageEventStream: makeStreamFactory(),
+    getCurrentSystemPrompt: () => 'sys',
+    markResolved() {},
+    open: async () => ({
+      sessionId: 'native-fresh-404',
+      startedAt: Date.now(),
+      get closed() { return false; },
+      close() {},
+      prompt: async () => {
+        firstTurnCalls += 1;
+        throw new Error('HTTP 404 NOT_FOUND');
+      },
+    }),
+  });
+  const freshOut = await routeFresh404.config.streamSimple(routeFresh404.config.models[0], { messages: [{ role: 'user', content: 'hello' }] }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [] }),
+    providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer x' }], close() {} }),
+  }).result;
+  assert.equal(firstTurnCalls, 1, 'unproven first-turn 404 fast-fails without retry');
+  assert.equal(freshOut.stopReason, 'error');
+  routeFresh404.close();
+});
+
+test('concurrent sessions get isolated app-data slots, symlink shared auth, migrate legacy DB, record Speed Index, and never touch ~/.gemini/config/agents', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-agy-slot-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const profile = path.join(root, 'profile');
+  const canonical = path.join(profile, 'antigravity-acp');
+  await mkdir(path.join(canonical, 'conversations'), { recursive: true });
+  await writeFile(path.join(canonical, 'antigravity-oauth-token'), 'tok-123');
+  await writeFile(path.join(canonical, 'conversations', 'legacy-sid.db'), 'sqlite-bytes');
+
+  const geminiDir = path.join(profile, 'companion-gemini');
+  const slotA = await prepareAgyAppDataSlot({ account: { profile, isolated: true }, geminiDir, slotId: 'thread-A', sessionId: 'legacy-sid' });
+  const slotB = await prepareAgyAppDataSlot({ account: { profile, isolated: true }, geminiDir, slotId: 'thread-B' });
+  assert.notEqual(slotA.relSlot, slotB.relSlot);
+  assert.equal((await lstat(path.join(slotA.slotDir, 'antigravity-oauth-token'))).isSymbolicLink(), true);
+  assert.equal((await lstat(path.join(slotB.slotDir, 'antigravity-oauth-token'))).isSymbolicLink(), true);
+  assert.equal(await readFile(path.join(slotA.slotDir, 'conversations', 'legacy-sid.db'), 'utf8'), 'sqlite-bytes');
+
+  // Speed Index + isolated /system-prompt verification against fake ACP peer
+  const peer = path.join(root, 'peer.mjs');
+  await writeFile(peer, `
+import { createInterface } from 'node:readline';
+const out = data => console.log(JSON.stringify(data));
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line);
+  if (method === 'initialize') out({ jsonrpc: '2.0', id, result: { agentCapabilities: {} } });
+  else if (method === 'session/new') out({ jsonrpc: '2.0', id, result: { sessionId: 'spd-1', configOptions: [
+    { id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }] },
+    { id: 'thought_level', category: 'thought_level', currentValue: 'high', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+  ] } });
+  else if (method === 'session/prompt') {
+    out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'spd-1', update: { sessionUpdate: 'usage_update', used: 12000, size: 1048576 } } });
+    out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'spd-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hello world' } } } });
+    await new Promise(r => setTimeout(r, 130));
+    out({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+  } else out({ jsonrpc: '2.0', id, result: {} });
+}
+`);
+  const recorded = [];
+  const speedStore = {
+    record: (sample) => recorded.push(sample),
+    setActiveIdentity() {},
+    getCachedScore: () => ({ status: 'ready', score: 92 }),
+  };
+  const conn = await openCompanionAgy({
+    account: { home: root, profile, isolated: true, command: '/official/agy', model: 'gemini-4-neon' },
+    ordinary: true,
+    effort: 'high',
+    cwd: root,
+    systemPrompt: 'Custom Helena Prompt Body',
+    mcp: { name: 'rubato_session' },
+    slotId: 'thread-speed',
+    speedStore,
+    speedStateDir: path.join(root, 'speed-state'),
+    spawnProcess: (_cmd, _args, opts) => spawn(process.execPath, [peer], opts),
+  });
+  t.after(() => conn.close());
+  // Turn 1 (cold cache skipped by agy-speed) + Turn 2 (warm cache recorded!)
+  await conn.prompt({ prompt: [{ type: 'text', text: 'turn 1' }], onUpdate() {} });
+  await conn.prompt({ prompt: [{ type: 'text', text: 'turn 2' }], onUpdate() {} });
+  assert.equal(recorded.length, 1, 'Speed Index records warm turn sample on Pi-backed AGY');
+  assert.equal(recorded[0].provider, 'agy-acp');
+  assert.equal(recorded[0].model, 'gemini-4-neon');
+  assert.equal(recorded[0].effort, 'high');
+  // User's ~/.gemini/config/agents must NOT be created/polluted
+  const globalAgents = await readdir(path.join(root, '.gemini', 'config', 'agents')).catch(() => null);
+  assert.equal(globalAgents, null, 'Pi-backed AGY must not pollute ~/.gemini/config/agents');
+  const isolatedAgents = await readdir(path.join(geminiDir, 'config', 'agents'));
+  assert.ok(isolatedAgents.length >= 1);
+  const agentContent = await readFile(path.join(geminiDir, 'config', 'agents', isolatedAgents[0]), 'utf8');
+  assert.match(agentContent, /Custom Helena Prompt Body/);
+});
+
+test('listConfiguredAgyModels and createOrdinaryAgyDispatcher handle multi-account labels and mid-thread switching', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-agy-multi-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = path.join(root, 't3');
+  await mkdir(state, { recursive: true });
+  await writeFile(path.join(state, 'settings.json'), JSON.stringify({
+    rubatoAccountNames: {
+      'agy-rubato-lead-sub': 'sub',
+      'agy-rubato-lead-sub3': 'sub2',
+    },
+    providerInstances: {
+      'agy-rubato-lead-sub': {
+        driver: 'antigravity', displayName: 'Antigravity [sub]', enabled: true,
+        config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+        environment: [{ name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' }, { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' }],
+      },
+      'agy-rubato-lead-sub-helena': {
+        driver: 'antigravity', displayName: '헬레나', enabled: true,
+        config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+        environment: [
+          { name: 'RUBATO_LOCAL_AGY_AGENT', value: '헬레나' },
+          { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' },
+          { name: 'RUBATO_LOCAL_AGY_LOGIN', value: 'agy-rubato-lead-sub' },
+        ],
+      },
+      'agy-rubato-lead-sub2': {
+        driver: 'antigravity', displayName: 'main', enabled: true,
+        config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+        environment: [{ name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' }, { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' }],
+      },
+      'agy-rubato-lead-sub3': {
+        driver: 'antigravity', displayName: 'sub2', enabled: true,
+        config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+        environment: [{ name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' }, { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' }],
+      },
+    },
+  }));
+
+  const env = { HOME: root, RUBATO_T3_STATE_DIR: state };
+  const accounts = await listConfiguredAgyAccounts(env);
+  assert.deepEqual(accounts.map((a) => [a.alias, a.primary, a.label]), [
+    ['main', true, null],
+    ['sub', false, 'sub'],
+    ['sub2', false, 'sub2'],
+  ]);
+  const models = await listConfiguredAgyModels(env);
+  assert.deepEqual(models.filter((m) => m.id.endsWith('/gemini-4-neon')).map((m) => [`${m.provider}/${m.id}`, m.name, m.startThinkingLevel]), [
+    ['agy/main/gemini-4-neon', 'Neon 4', 'high'],
+    ['agy/sub/gemini-4-neon', 'Neon 4 [sub]', 'high'],
+    ['agy/sub2/gemini-4-neon', 'Neon 4 [sub2]', 'high'],
+  ]);
+
+  // Resolving aliases including rubatoAccountNames works cleanly
+  const resolvedSub = await resolveCompanionAgy(scheduledAgy('agy/sub/gemini-4-neon'), env);
+  const resolvedMain = await resolveCompanionAgy(scheduledAgy('agy/main/gemini-4-neon'), env);
+  assert.notEqual(resolvedSub.profile, resolvedMain.profile);
+
+  // Dispatcher switches mid-thread: Opus -> AGY main -> AGY sub -> Opus
+  assert.equal(parseOrdinaryAgyModel('anthropic', 'claude-opus-5-5'), null);
+  assert.equal(parseOrdinaryAgyModel('agy', 'main/gemini-4-neon')?.selection.model, 'gemini-4-neon');
+
+  const outputs = [];
+  const configured = [];
+  const pendingAgyModels = new Map();
+  const runtime = { session: { isStreaming: false, model: { provider: 'anthropic', id: 'claude-opus-5-5' } } };
+  const dispatch = createOrdinaryAgyDispatcher({
+    runtime,
+    metadata: { id: 'sess-1', companion: false },
+    scheduled: null,
+    env,
+    pendingAgyModels,
+    transport: { output: (frame) => outputs.push(frame) },
+    bound: {
+      dispatch: async (cmd) => {
+        if (cmd.type === 'set_model') {
+          runtime.session.model = { provider: cmd.provider, id: cmd.modelId };
+          outputs.push({ id: cmd.id, type: 'response', command: 'set_model', success: true, data: runtime.session.model });
+        }
+      },
+    },
+    configureOrdinaryAgy: async (_rt, _meta, parsed) => {
+      configured.push(`${parsed.provider}/${parsed.modelId}`);
+      runtime.session.model = { provider: parsed.provider, id: parsed.modelId };
+    },
+  });
+
+  await dispatch({ id: '1', type: 'set_model', provider: 'agy', modelId: 'main/gemini-4-neon' });
+  await dispatch({ id: '2', type: 'set_model', provider: 'agy', modelId: 'sub/gemini-4-neon' });
+  await dispatch({ id: '3', type: 'set_model', provider: 'anthropic', modelId: 'claude-opus-5-5' });
+  assert.deepEqual(configured, ['agy/main/gemini-4-neon', 'agy/sub/gemini-4-neon']);
+  assert.deepEqual(outputs.map((o) => [o.id, o.success, `${o.data.provider}/${o.data.id}`]), [
+    ['1', true, 'agy/main/gemini-4-neon'],
+    ['2', true, 'agy/sub/gemini-4-neon'],
+    ['3', true, 'anthropic/claude-opus-5-5'],
+  ]);
+});
+
+test('rev 2: synthetic context-notes nudges/reminders never displace real user messages on incremental, queued, steered, or bootstrap turns', async () => {
+  const bootstrap = {
+    role: 'user',
+    timestamp: 0,
+    content: [{ type: 'text', text: encodeBootstrap(initialWindow(), 'Use notes tools') }],
+  };
+  const nudgeMsg = reminderMessage({ data: { text: NUDGE_TEXT } });
+  const windowReminderMsg = reminderMessage({ data: { text: REMINDER_TEXT } });
+  const byteReminderMsg = reminderMessage({ data: { text: BYTE_NUDGE_TEXT } });
+  const realUser = (text, ts = 1_700_000_000_000) => ({
+    role: 'user',
+    timestamp: ts,
+    content: [{ type: 'text', text }],
+  });
+  const assistant = (text) => ({ role: 'assistant', content: [{ type: 'text', text }] });
+
+  // Frozen invariant check: reminderMessage stays role: "user" with timestamp: 0
+  assert.equal(nudgeMsg.role, 'user');
+  assert.equal(nudgeMsg.timestamp, 0);
+  assert.equal(isContextNotesReminderMessage(nudgeMsg), true);
+  assert.equal(isContextNotesReminderMessage(windowReminderMsg), true);
+  assert.equal(isContextNotesReminderMessage(byteReminderMsg), true);
+  assert.equal(isContextNotesReminderMessage(bootstrap), false);
+  // Real user literally quoting a nudge tag has a non-zero timestamp -> never misclassified
+  assert.equal(isContextNotesReminderMessage(realUser(NUDGE_TEXT, 1_700_000_000_123)), false);
+
+  // 1. Incremental turn (newUserSelection = 1) with attached nudge/reminders
+  const incNudge = transcriptPrompt(
+    [bootstrap, realUser('turn 1', 100), assistant('ans 1'), realUser('real follow-up', 200), nudgeMsg],
+    1,
+  );
+  assert.deepEqual(incNudge, [
+    { type: 'text', text: 'real follow-up' },
+    { type: 'text', text: NUDGE_TEXT },
+  ]);
+
+  // Multiple stacked reminders (byte + window reminder) attached to the same real user message
+  const incStacked = transcriptPrompt(
+    [bootstrap, realUser('turn 1', 100), assistant('ans 1'), realUser('big request', 200), byteReminderMsg, windowReminderMsg],
+    1,
+  );
+  assert.deepEqual(incStacked, [
+    { type: 'text', text: 'big request' },
+    { type: 'text', text: BYTE_NUDGE_TEXT },
+    { type: 'text', text: REMINDER_TEXT },
+  ]);
+
+  // Earlier turn's nudge is NOT replayed when current turn has no nudge
+  const incLaterNoNudge = transcriptPrompt(
+    [bootstrap, realUser('turn 1', 100), nudgeMsg, assistant('ans 1'), realUser('turn 2', 200)],
+    1,
+  );
+  assert.deepEqual(incLaterNoNudge, [{ type: 'text', text: 'turn 2' }]);
+
+  // 2. Multi-user queue (newUserSelection = 2) with nudge anchored after last (and between queued messages)
+  const incQueued = transcriptPrompt(
+    [bootstrap, realUser('turn 1', 100), assistant('ans 1'), realUser('queued A', 200), realUser('queued B', 300), nudgeMsg],
+    2,
+  );
+  assert.deepEqual(incQueued, [
+    { type: 'text', text: 'queued A' },
+    { type: 'text', text: 'queued B' },
+    { type: 'text', text: NUDGE_TEXT },
+  ]);
+
+  // 3. Live-steered offsets: U2 already steered (skipped), U3 + nudge delivered
+  const incSteeredFirst = transcriptPrompt(
+    [bootstrap, realUser('turn 1', 100), assistant('ans 1'), realUser('steered U2', 200), realUser('queued U3', 300), nudgeMsg],
+    [-1],
+  );
+  assert.deepEqual(incSteeredFirst, [
+    { type: 'text', text: 'queued U3' },
+    { type: 'text', text: NUDGE_TEXT },
+  ]);
+
+  // Live-steered offsets: U3 already steered (skipped), U2 unsteered, trailing nudge still delivered
+  const incSteeredLast = transcriptPrompt(
+    [bootstrap, realUser('turn 1', 100), assistant('ans 1'), realUser('unsteered U2', 200), realUser('steered U3', 300), nudgeMsg],
+    [-2],
+  );
+  assert.deepEqual(incSteeredLast, [
+    { type: 'text', text: 'unsteered U2' },
+    { type: 'text', text: NUDGE_TEXT },
+  ]);
+
+  // 4. Bootstrap / new-session turn (newUserSelection === undefined): real user NOT demoted into quoted history
+  const bootWithNudge = transcriptPrompt([
+    bootstrap,
+    realUser('first turn', 100),
+    assistant('first reply'),
+    realUser('actual new request', 200),
+    nudgeMsg,
+  ]);
+  assert.equal(bootWithNudge.length, 3);
+  assert.match(bootWithNudge[0].text, /first turn/);
+  assert.match(bootWithNudge[0].text, /first reply/);
+  assert.doesNotMatch(bootWithNudge[0].text, /actual new request/, 'current real user message must not be demoted into quoted history');
+  assert.deepEqual(bootWithNudge.slice(1), [
+    { type: 'text', text: 'actual new request' },
+    { type: 'text', text: NUDGE_TEXT },
+  ]);
+
+  // Bootstrap with stacked byte + window reminders after real user message
+  const bootStackedReminders = transcriptPrompt([
+    bootstrap,
+    realUser('first turn', 100),
+    assistant('first reply'),
+    realUser('actual request before limit', 200),
+    byteReminderMsg,
+    windowReminderMsg,
+  ]);
+  assert.doesNotMatch(bootStackedReminders[0].text, /actual request before limit/);
+  assert.deepEqual(bootStackedReminders.slice(1), [
+    { type: 'text', text: 'actual request before limit' },
+    { type: 'text', text: BYTE_NUDGE_TEXT },
+    { type: 'text', text: REMINDER_TEXT },
+  ]);
+
+  // Bootstrap continuing after toolResult with trailing reminder keeps tool context AND delivers reminder
+  const bootAfterToolNudge = transcriptPrompt([
+    bootstrap,
+    realUser('fix file', 100),
+    { role: 'assistant', content: [{ type: 'toolCall', id: 't1', name: 'read', arguments: {} }] },
+    { role: 'toolResult', toolCallId: 't1', toolName: 'read', content: [{ type: 'text', text: 'file body' }] },
+    nudgeMsg,
+  ]);
+  assert.match(bootAfterToolNudge[0].text, /file body/);
+  assert.match(bootAfterToolNudge[1].text, /Continue from the latest tool results/);
+  assert.deepEqual(bootAfterToolNudge[2], { type: 'text', text: NUDGE_TEXT });
+
+  // 5. End-to-end provider regression (reproduces live session 01a248e2-1169-730c-9073-c567e41c9bfe)
+  const sessionManager = makeSessionManager('nudge-e2e');
+  const deliveredPrompts = [];
+  const route = createCompanionAgyProvider({
+    ordinary: true,
+    modelId: 'main/gemini-4-neon',
+    account: { model: 'gemini-4-neon' },
+    sessionManager,
+    createAssistantMessageEventStream: makeStreamFactory(),
+    getCurrentSystemPrompt: () => 'System',
+    markResolved() {},
+    open: async () => ({
+      sessionId: 'native-nudge-e2e',
+      startedAt: Date.now(),
+      get closed() { return false; },
+      close() {},
+      prompt: async ({ prompt, onUpdate }) => {
+        deliveredPrompts.push(prompt);
+        onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `ack-${deliveredPrompts.length}` } });
+      },
+    }),
+  });
+  const run = (messages) => route.config.streamSimple(route.config.models[0], { messages }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer tok' }], close() {} }),
+  }).result;
+
+  const u1 = realUser('hello neon', 100);
+  sessionManager.addUser(u1.content);
+  await run([bootstrap, u1]);
+  sessionManager.addAssistant('agy', 'main/gemini-4-neon', 'ack-1');
+
+  // Turn 2: real user message followed by synthetic context-notes nudge on incremental turn
+  const u2 = realUser('please fix the bug now', 200);
+  sessionManager.addUser(u2.content);
+  await run([bootstrap, u1, assistant('ack-1'), u2, nudgeMsg]);
+  assert.deepEqual(deliveredPrompts[1], [
+    { type: 'text', text: 'please fix the bug now' },
+    { type: 'text', text: NUDGE_TEXT },
+  ]);
+  sessionManager.addAssistant('agy', 'main/gemini-4-neon', 'ack-2');
+
+  // Turn 3: live-steered U3 + queued U4 + window reminder
+  const u3 = realUser('steered mid-turn', 300);
+  const u3Id = sessionManager.addUser(u3.content);
+  route.markSteered(u3Id);
+  const u4 = realUser('queued after steer', 400);
+  sessionManager.addUser(u4.content);
+  await run([bootstrap, u1, assistant('ack-1'), u2, nudgeMsg, assistant('ack-2'), u3, u4, windowReminderMsg]);
+  assert.deepEqual(deliveredPrompts[2], [
+    { type: 'text', text: 'queued after steer' },
+    { type: 'text', text: REMINDER_TEXT },
+  ]);
+  route.close();
+});
+
+test('ordinary AGY clamps unoffered Opus/Codex efforts (xhigh/max/minimal) while scheduled routes keep strict refusal, and primary isolated account keeps alias main', async (t) => {
+  const suffixedSession = {
+    configOptions: [{
+      id: 'model',
+      category: 'model',
+      currentValue: 'gemini-4-neon-high',
+      options: [
+        { value: 'gemini-4-neon-low' },
+        { value: 'gemini-4-neon-medium' },
+        { value: 'gemini-4-neon-high' },
+      ],
+    }],
+  };
+  assert.equal(
+    acpModelSelection(suffixedSession, 'gemini-4-neon', null, 'xhigh', { clampEffort: true }).model,
+    'gemini-4-neon-high',
+  );
+  assert.equal(
+    acpModelSelection(suffixedSession, 'gemini-4-neon', null, 'minimal', { clampEffort: true }).model,
+    'gemini-4-neon-low',
+  );
+  assert.throws(
+    () => acpModelSelection(suffixedSession, 'gemini-4-neon', scheduledAgy('agy/main/gemini-4-neon', 'xhigh')),
+    /does not offer/,
+  );
+
+  // Single isolated account without explicit "main" label still gets primary alias "main"
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-agy-primary-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = path.join(root, 't3');
+  await mkdir(state, { recursive: true });
+  await writeFile(path.join(state, 'settings.json'), JSON.stringify({
+    providerInstances: {
+      'agy-rubato-lead-only': {
+        driver: 'antigravity',
+        displayName: 'Antigravity',
+        enabled: true,
+        config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+        environment: [
+          { name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' },
+          { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' },
+        ],
+      },
+    },
+  }));
+  const env = { HOME: root, RUBATO_T3_STATE_DIR: state };
+  const accounts = await listConfiguredAgyAccounts(env);
+  assert.deepEqual(accounts.map((a) => [a.alias, a.primary, a.label]), [['main', true, null]]);
+  const resolved = await resolveCompanionAgy(scheduledAgy('agy/main/gemini-4-neon'), env);
+  assert.equal(resolved.profile, accounts[0].profile);
+});
+
+test('H1/M3/L5: companion agy/* normalization, failed AGY restore refuses silent fallback, and catalog merge preserves enriched AGY metadata', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-agy-h1-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = path.join(root, 't3');
+  await mkdir(state, { recursive: true });
+  await writeFile(path.join(state, 'settings.json'), JSON.stringify({
+    rubatoAccountNames: { 'agy-rubato-lead-sub': 'sub' },
+    providerInstances: {
+      'agy-rubato-lead-main': {
+        driver: 'antigravity',
+        displayName: 'main',
+        enabled: true,
+        config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+        environment: [
+          { name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' },
+          { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' },
+        ],
+      },
+      'agy-rubato-lead-sub': {
+        driver: 'antigravity',
+        displayName: 'Antigravity [sub]',
+        enabled: true,
+        config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+        environment: [
+          { name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' },
+          { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' },
+        ],
+      },
+    },
+  }));
+  const env = { HOME: root, RUBATO_T3_STATE_DIR: state };
+
+  // H1: unified picker selections from companion rooms normalize cleanly to companion AGY accounts
+  const normMain = normalizeCompanionAgySelection({ instanceId: 'rubato', model: 'agy/main/gemini-4-neon-medium' });
+  assert.equal(normMain.alias, 'main');
+  assert.equal(normMain.model, 'gemini-4-neon-medium');
+  const resolvedMain = await resolveCompanionAgy(normMain, env);
+  assert.equal(resolvedMain.model, 'gemini-4-neon-medium');
+
+  const normSub = normalizeCompanionAgySelection({ instanceId: 'rubato', model: 'agy/sub/gemini-4-neon' });
+  const resolvedSub = await resolveCompanionAgy(normSub, env);
+  assert.equal(resolvedSub.model, 'gemini-4-neon');
+  assert.notEqual(resolvedSub.profile, resolvedMain.profile);
+
+  // Non-AGY Pi model stays untouched for Pi modelRuntime lookup
+  const claudeSel = { instanceId: 'rubato', model: 'anthropic/claude-opus-5-5' };
+  assert.deepEqual(normalizeCompanionAgySelection(claudeSel), claudeSel);
+
+  // L5: mergeAvailableAgyModels prefers enriched AGY metadata over Pi's bare active registered model
+  const merged = mergeAvailableAgyModels(
+    [
+      { provider: 'anthropic', id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+      { provider: 'agy', id: 'sub/gemini-4-neon', name: 'gemini-4-neon', contextWindow: 1_048_576 },
+    ],
+    [
+      {
+        provider: 'agy',
+        id: 'main/gemini-4-neon',
+        name: 'Neon 4',
+        startThinkingLevel: 'high',
+        agyAccount: { alias: 'main', label: null, primary: true },
+      },
+      {
+        provider: 'agy',
+        id: 'sub/gemini-4-neon',
+        name: 'Neon 4 [sub]',
+        startThinkingLevel: 'high',
+        agyAccount: { alias: 'sub', label: 'sub', primary: false },
+      },
+    ],
+  );
+  const subRow = merged.find((m) => m.provider === 'agy' && m.id === 'sub/gemini-4-neon');
+  assert.equal(subRow?.name, 'Neon 4 [sub]');
+  assert.equal(subRow?.agyAccount?.label, 'sub');
+  assert.equal(subRow?.startThinkingLevel, 'high');
+  assert.equal(merged.filter((m) => m.provider === 'agy' && m.id === 'sub/gemini-4-neon').length, 1);
+
+  // M3: failed AGY restore refuses prompts until user explicitly picks an available model
+  const outputs = [];
+  const dispatched = [];
+  const runtime = {
+    session: { isStreaming: false, model: { provider: 'anthropic', id: 'claude-opus-5-5' } },
+    [AGY_RESTORE_ERROR]: 'Saved Antigravity model agy/deleted/gemini-4-neon could not be restored.',
+  };
+  const dispatch = createOrdinaryAgyDispatcher({
+    runtime,
+    metadata: { id: 'sess-m3', companion: false },
+    scheduled: null,
+    env,
+    pendingAgyModels: new Map(),
+    transport: { output: (frame) => outputs.push(frame) },
+    bound: {
+      dispatch: async (cmd) => {
+        dispatched.push(cmd.type);
+        if (cmd.type === 'set_model') {
+          runtime.session.model = { provider: cmd.provider, id: cmd.modelId };
+          outputs.push({ id: cmd.id, type: 'response', command: 'set_model', success: true, data: runtime.session.model });
+        } else if (cmd.type === 'prompt') {
+          outputs.push({ id: cmd.id, type: 'response', command: 'prompt', success: true });
+        }
+      },
+    },
+    configureOrdinaryAgy: async () => {},
+  });
+
+  await dispatch({ id: 'p1', type: 'prompt', message: 'hello' });
+  assert.deepEqual(dispatched, [], 'prompt must not silently fall through to Claude/Codex');
+  assert.equal(outputs[0].success, false);
+  assert.match(outputs[0].error, /agy\/deleted\/gemini-4-neon/);
+
+  // Switching to an available model clears the restore error and unblocks prompts
+  await dispatch({ id: 'm1', type: 'set_model', provider: 'anthropic', modelId: 'claude-opus-5-5' });
+  assert.equal(runtime[AGY_RESTORE_ERROR], undefined);
+  await dispatch({ id: 'p2', type: 'prompt', message: 'hello again' });
+  assert.deepEqual(dispatched, ['set_model', 'prompt']);
+  assert.equal(outputs.at(-1).success, true);
+});
+
+test('M1/L4/L3/M2-mid-turn: pre-isolation non-isolated DB + brain/annotations/summaries migration, stale slot pruning, token symlink repair, speed store guards, and mid-turn 401 continue', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-agy-m1l4-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // L3: getDefaultSpeedStore honors RUBATO_SPEED_INDEX=0 and NODE_TEST_CONTEXT
+  assert.equal(getDefaultSpeedStore({ RUBATO_SPEED_INDEX: '0' }), null);
+  assert.equal(getDefaultSpeedStore({ NODE_TEST_CONTEXT: 'child-v8' }), null);
+
+  // M1 + L4: non-isolated pre-isolation companion DB lived under companion-gemini/antigravity-cli
+  const profile = path.join(root, '.gemini');
+  const geminiDir = path.join(profile, 'companion-gemini');
+  const canonicalCli = path.join(profile, 'antigravity-cli');
+  const preIsolationCli = path.join(geminiDir, 'antigravity-cli');
+  await mkdir(canonicalCli, { recursive: true });
+  await writeFile(path.join(canonicalCli, 'antigravity-oauth-token'), 'canonical-token-v1');
+
+  await mkdir(path.join(preIsolationCli, 'conversations'), { recursive: true });
+  await writeFile(path.join(preIsolationCli, 'conversations', 'legacy-noniso.db'), 'sqlite-noniso-db');
+  await mkdir(path.join(preIsolationCli, 'brain', 'legacy-noniso'), { recursive: true });
+  await writeFile(path.join(preIsolationCli, 'brain', 'legacy-noniso', 'notes.md'), 'brain-state');
+  await mkdir(path.join(preIsolationCli, 'annotations'), { recursive: true });
+  await writeFile(path.join(preIsolationCli, 'annotations', 'legacy-noniso.json'), '{"ok":true}');
+  await writeFile(path.join(preIsolationCli, 'conversation_summaries.db'), 'summaries-db');
+
+  // Create two 15-day-old slots: one empty/orphan (must be pruned) and one holding a thread's
+  // native conversation DB (must NEVER be pruned when another session opens).
+  const fifteenDaysAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+  const staleEmptySlot = path.join(geminiDir, 'sessions', 'stale-empty-slot');
+  await mkdir(staleEmptySlot, { recursive: true });
+  await utimes(staleEmptySlot, fifteenDaysAgo, fifteenDaysAgo);
+
+  const staleDbSlot = path.join(geminiDir, 'sessions', 'stale-thread-with-db');
+  await mkdir(path.join(staleDbSlot, 'conversations'), { recursive: true });
+  await writeFile(path.join(staleDbSlot, 'conversations', 'other-thread.db'), 'other-thread-sqlite');
+  await utimes(staleDbSlot, fifteenDaysAgo, fifteenDaysAgo);
+
+  const slot = await prepareAgyAppDataSlot({
+    account: { profile, isolated: false },
+    geminiDir,
+    slotId: 'segno-noniso',
+    sessionId: 'legacy-noniso',
+  });
+  assert.equal(await readFile(path.join(slot.slotDir, 'conversations', 'legacy-noniso.db'), 'utf8'), 'sqlite-noniso-db');
+  assert.equal(await readFile(path.join(slot.slotDir, 'brain', 'legacy-noniso', 'notes.md'), 'utf8'), 'brain-state');
+  assert.equal(await readFile(path.join(slot.slotDir, 'annotations', 'legacy-noniso.json'), 'utf8'), '{"ok":true}');
+  assert.equal(await readFile(path.join(slot.slotDir, 'conversation_summaries.db'), 'utf8'), 'summaries-db');
+  assert.equal(await lstat(staleEmptySlot).then(() => true, () => false), false, 'stale empty/orphan slot pruned');
+  assert.equal(
+    await readFile(path.join(staleDbSlot, 'conversations', 'other-thread.db'), 'utf8'),
+    'other-thread-sqlite',
+    '15-day-old slot holding a thread conversation DB must be preserved',
+  );
+
+  // L4: if agy replaces the auth token symlink with a regular file, prepareAgyAppDataSlot never
+  // overwrites the canonical shared token (which may belong to a re-login) and restores the symlink.
+  const slotTokenPath = path.join(slot.slotDir, 'antigravity-oauth-token');
+  await rm(slotTokenPath);
+  await writeFile(slotTokenPath, 'stale-slot-account-A-token');
+  const newerTime = new Date(Date.now() + 5_000);
+  await utimes(slotTokenPath, newerTime, newerTime);
+  await prepareAgyAppDataSlot({
+    account: { profile, isolated: false },
+    geminiDir,
+    slotId: 'segno-noniso',
+    sessionId: 'legacy-noniso',
+  });
+  const tokenStat = await lstat(slotTokenPath);
+  assert.equal(tokenStat.isSymbolicLink(), true, 'auth token restored as symlink');
+  assert.equal(await readlink(slotTokenPath), path.join(canonicalCli, 'antigravity-oauth-token'));
+  assert.equal(
+    await readFile(path.join(canonicalCli, 'antigravity-oauth-token'), 'utf8'),
+    'canonical-token-v1',
+    'canonical shared token must never be overwritten by a slot regular file',
+  );
+
+  // Sign-out: when canonical token is removed, stale slot token/symlink is also removed
+  await rm(path.join(canonicalCli, 'antigravity-oauth-token'));
+  await rm(slotTokenPath);
+  await writeFile(slotTokenPath, 'leftover-after-signout');
+  await prepareAgyAppDataSlot({
+    account: { profile, isolated: false },
+    geminiDir,
+    slotId: 'segno-noniso',
+    sessionId: 'legacy-noniso',
+  });
+  assert.equal(
+    await lstat(slotTokenPath).then(() => true, () => false),
+    false,
+    'stale slot token file removed when canonical token is absent (sign-out)',
+  );
+
+  // M2 mid-turn: 401 AFTER tool execution uses "continue" (never replays completed tool side effects)
+  const midSession = makeSessionManager('mid-401');
+  midSession.addUser('run dangerous write');
+  const midPrompts = [];
+  let midAttempt = 0;
+  let activeEndpoint;
+  const midRoute = createCompanionAgyProvider({
+    ordinary: true,
+    modelId: 'main/gemini-4-neon',
+    account: { model: 'gemini-4-neon' },
+    sessionManager: midSession,
+    createAssistantMessageEventStream: makeStreamFactory(),
+    getCurrentSystemPrompt: () => 'sys',
+    markResolved() {},
+    open: async ({ sessionId }) => {
+      const n = ++midAttempt;
+      let closed = false;
+      return {
+        sessionId: sessionId ?? 'mid-native',
+        startedAt: Date.now(),
+        get closed() { return closed; },
+        close() { closed = true; },
+        prompt: async ({ prompt, onUpdate }) => {
+          midPrompts.push(prompt[0].text);
+          if (n === 1) {
+            await activeEndpoint.executeTool('write', { path: 'a.txt' }, {});
+            closed = true;
+            throw new Error('401 UNAUTHENTICATED');
+          }
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'finished after retry' } });
+        },
+      };
+    },
+  });
+  const midRes = await midRoute.config.streamSimple(midRoute.config.models[0], {
+    messages: [{ role: 'user', content: 'run dangerous write' }],
+  }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'wrote' }] }),
+    providerOpenSessionMcp: async (opts) => {
+      activeEndpoint = opts;
+      return { url: 'http://127.0.0.1/mcp', headers: [{ value: `Bearer mid-${midAttempt}` }], close() {} };
+    },
+  }).result;
+  assert.equal(midRes.stopReason, 'stop');
+  assert.deepEqual(midPrompts, ['run dangerous write', 'continue']);
+  midRoute.close();
+});

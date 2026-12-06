@@ -13,6 +13,7 @@ const RUBATO_DRIVER = "rubato-pi";
 const DRIVER_BY_VENDOR: Readonly<Record<string, string>> = {
   "openai-codex": "codex",
   anthropic: "claudeAgent",
+  agy: "antigravity",
   xai: "grok",
   "google-antigravity": "antigravity",
   cursor: "cursor",

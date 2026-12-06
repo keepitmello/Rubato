@@ -13,6 +13,13 @@ import { messageListBytes, requestByteSize, REQUEST_BYTE_WARNING, REQUEST_BYTE_C
 import { SOURCE, CHECKPOINT_NOTE, INIT_ENTRY, NOTE_ENTRY, NUDGE_ENTRY, PREPARE_ENTRY, REMINDER_ENTRY, initialWindow, nextWindow,
   branchWindow, decodeBootstrap, encodeBootstrap, isWindowCompaction, lastUserId, messageText, notePath } from "./protocol.mjs";
 
+/**
+ * Process-global hook attached to `sessionManager` by multi-step single-turn transports
+ * (such as official `agy acp`) that only report official `usage_update` at turn end.
+ * Using `Symbol.for` ensures `pi-server` and built `rubato-pi` candidates share the key.
+ */
+export const IN_FLIGHT_CONTEXT_USAGE = Symbol.for("rubato.contextNotes.inFlightUsage");
+
 const NOTES_TOOLS_TEXT = `Write notes for yourself after this conversation is gone. Keep ${CHECKPOINT_NOTE} short, start it
 after the first unit of work, and rewrite it whenever it stops being true: the user's goal,
 their standing requirements and corrections, decisions in force, what was tried and failed
@@ -339,13 +346,32 @@ export class ContextNotesController {
     const estimated = estimate(messages, systemPrompt + toolDefinitions);
     const live = Number(this.ctx.getContextUsage?.()?.tokens);
     const sampled = Number.isFinite(live) && live > 0 ? live : 0;
+    const inFlight = typeof this.ctx.sessionManager?.[IN_FLIGHT_CONTEXT_USAGE] === "function"
+      ? this.ctx.sessionManager[IN_FLIGHT_CONTEXT_USAGE]()
+      : null;
+    const inFlightLive = Number(inFlight?.liveUsed);
+    const baseSampled = Number.isFinite(inFlightLive) && inFlightLive > 0 ? inFlightLive : sampled;
+    const deltaTokens = Number.isFinite(inFlight?.deltaTokens) && inFlight.deltaTokens > 0
+      ? Math.ceil(inFlight.deltaTokens)
+      : 0;
+    const deltaBytes = Number.isFinite(inFlight?.deltaBytes) && inFlight.deltaBytes > 0
+      ? Math.ceil(inFlight.deltaBytes)
+      : 0;
     // Both the experiment budget and the physical safety line follow the engine
     // meter when it exists. A byte heuristic of a different message list must not
     // declare the window full while the footer still shows it half-empty.
-    const tokens = sampled > 0 ? sampled : estimated;
+    const tokens = (baseSampled > 0 ? baseSampled : estimated) + deltaTokens;
     const budget = windowBudget(this.ctx.model, this.config);
-    return { tokens, estimated, ...budget, requestBytes, fixedBytes, remaining: Math.max(0, (budget.target ?? budget.full) - tokens),
-      sampled: sampled > 0 };
+    return {
+      tokens,
+      estimated: estimated + deltaTokens,
+      ...budget,
+      requestBytes: requestBytes + deltaBytes,
+      fixedBytes,
+      remaining: Math.max(0, (budget.target ?? budget.full) - tokens),
+      sampled: baseSampled > 0,
+      ...(deltaTokens > 0 ? { inFlightEstimatedTokens: deltaTokens } : {}),
+    };
   }
 
   /**
