@@ -163,6 +163,28 @@ export function agyAccounts(
   return accounts;
 }
 
+const PICKER_TAG = /\[([^\]]+)\]\s*$/;
+
+/**
+ * The `[tag]` an account's Gemini rows carry in the Rubato picker ("Neon 4 [sub2]"), read back off
+ * the rows, or null when it has none (the primary login's rows are plain "Neon 4"). The engine tags
+ * a login with its custom name, else the `[tag]` in its display name, else that name
+ * (pi-server companion-agy.mjs `agyAccountRawLabel`).
+ */
+export function agyPickerTag(
+  account: Pick<AgyAccount, "key" | "name">,
+  customName: string | undefined,
+  pickerNames: ReadonlyArray<string>,
+): string | null {
+  const tags = new Set(pickerNames.flatMap((name) => {
+    const tag = PICKER_TAG.exec(name)?.[1]?.trim();
+    return tag ? [tag] : [];
+  }));
+  const named = account.name?.trim();
+  const candidates = [customName?.trim(), named ? PICKER_TAG.exec(named)?.[1]?.trim() : undefined, named, account.key];
+  return candidates.find((candidate): candidate is string => Boolean(candidate) && tags.has(candidate!)) ?? null;
+}
+
 /** The nav line's numbers. A login still being checked counts as connected, as its row says "Checking…". */
 export function agyAccountsSummary(accounts: ReadonlyArray<AgyAccount>): {
   readonly connected: number;

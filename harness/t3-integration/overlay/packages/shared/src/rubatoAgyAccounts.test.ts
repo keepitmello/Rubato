@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   agyAccounts,
   agyAccountsSummary,
+  agyPickerTag,
   agySignInView,
   agyUnifiedAccountAliases,
   agyUnifiedAliasForInstance,
@@ -410,5 +411,18 @@ describe("unified AGY migration & favorites normalization", () => {
       instanceId: "rubato",
       model: "agy/main/gemini-4-neon",
     });
+  });
+});
+
+describe("agyPickerTag", () => {
+  const picker = ["Neon 4", "Argon 4", "Neon 4 [sub]", "Argon 4 [sub]", "Neon 4 [sub2]"];
+  it("reads each login's picker tag back off the Gemini rows", () => {
+    expect(agyPickerTag({ key: "agy-rubato-lead-sub", name: "sub" }, undefined, picker)).toBe("sub");
+    expect(agyPickerTag({ key: "agy-rubato-lead-sub2", name: "Antigravity [sub2]" }, undefined, picker)).toBe("sub2");
+    expect(agyPickerTag({ key: "agy-rubato-lead-x", name: "Antigravity [x]" }, "sub2", picker)).toBe("sub2");
+  });
+  it("gives the login whose rows are plain no tag", () => {
+    expect(agyPickerTag({ key: "agy-rubato-lead-main", name: "main" }, undefined, picker)).toBeNull();
+    expect(agyPickerTag({ key: "agy-cli", name: null }, undefined, picker)).toBeNull();
   });
 });
