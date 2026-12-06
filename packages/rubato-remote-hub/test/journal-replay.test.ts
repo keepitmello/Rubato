@@ -62,4 +62,25 @@ describe("event journal, replay, snapshot, and retention", () => {
     expect(journal.replay(SESSION_ID, 0).type).toBe("snapshot.required")
     expect(journal.replay(SESSION_ID, 1)).toMatchObject({ type: "events", events: [{ seq: 2 }] })
   })
+
+  test("prunes sessions that are gone and quiet past retention, and keeps live or recent ones", async () => {
+    const { utimes, readdir } = await import("node:fs/promises")
+    const temporary = await temporaryDirectory()
+    cleanups.push(temporary.cleanup)
+    const journalPath = join(temporary.path, "journal")
+    const snapshotPath = join(temporary.path, "snapshots")
+    const journal = new EventJournal(journalPath, snapshotPath, HOST_ID, { maxAgeMs: 60_000 })
+    await journal.load()
+    const [live, dead, recent] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333"] as never[]
+    for (const id of [live, dead, recent]) await journal.append(id, "session.changed", { id })
+    await journal.drain()
+    const old = new Date(Date.now() - 3_600_000)
+    for (const id of [live, dead]) await utimes(join(journalPath, `${id}.jsonl`), old, old)
+
+    expect(await journal.prune(new Set([live]))).toEqual([dead])
+    expect((await readdir(journalPath)).sort()).toEqual([`${live}.jsonl`, `${recent}.jsonl`])
+    expect(journal.lastSeq(dead)).toBe(0)
+  })
 })
+

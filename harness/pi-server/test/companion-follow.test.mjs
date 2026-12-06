@@ -470,3 +470,19 @@ test('the notice says how a lead\'s goal ended: done, blocked with its reason, o
   assert.equal(noticeText('completed', { final, goal: { status: 'active' } }), 'Finished its turn.\n\nIts answer:\nall green');
   assert.equal(noticeText('completed', { final }), 'Finished its turn.\n\nIts answer:\nall green');
 });
+
+test('a conversation let go gives back what inspecting it held, once no other handoff still follows it', async () => {
+  const w = world();
+  const released = [];
+  const f = w.follower({ followsOn: () => false, release: (id) => released.push(id) });
+  f.follow('child', 'parent-a', { key: 'a', messageId: 'm1' });
+  f.follow('child', 'parent-b', { key: 'b', messageId: 'm2' });
+  f.follow('other', 'parent-a', { messageId: 'm3' });
+  w.state.set('child', { status: 'idle', handoff: 'before', final: { entryId: 'f1', text: 'done' } });
+  w.state.set('other', { status: 'running' });
+  await f.poll();
+  assert.deepEqual(f.following(), ['other']);
+  assert.deepEqual(released, ['child'], 'released once, after its last handoff');
+  await f.close();
+  assert.deepEqual(released, ['child', 'other'], 'closing gives back the rest');
+});

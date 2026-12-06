@@ -21,6 +21,13 @@ const AGY_DISPOSE = Symbol('rubato.hosted.agy-dispose');
 const AGY_STEER_SUB = Symbol('rubato.hosted.agy-steer-sub');
 const AGY_USER_STEER = Symbol('rubato.hosted.agy-user-steer');
 export const AGY_RESTORE_ERROR = Symbol('rubato.hosted.agy-restore-error');
+/**
+ * The model and thinking level the branch held before the runtime opened. Opening resolves the
+ * model before Rubato registers the `agy` provider, so an AGY selection falls back to the default:
+ * an empty thread even records that fallback as its latest model_change, which would hide the AGY
+ * choice from the restore below.
+ */
+const SAVED_SELECTION = Symbol('rubato.hosted.saved-selection');
 
 /**
  * Parses an ordinary unified Pi-AGY model selection (`provider: 'agy'`, `modelId: 'main/gemini-4-neon'`
@@ -428,6 +435,9 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
       const sessionManager = SessionManager.open(metadata.file, path.dirname(metadata.file));
       if (sessionManager.getSessionId() !== metadata.id) throw new Error('Persisted session identity changed before open');
       assertSessionCwdExists(sessionManager, metadata.cwd);
+      const branch = sessionManager.getBranch();
+      const saved = { model: branch.findLast(entry => entry.type === 'model_change'),
+        thinkingLevel: branch.findLast(entry => entry.type === 'thinking_level_change')?.thinkingLevel };
       // Use the persisted cwd; never process.chdir in a shared host.
       const cwd = sessionManager.getCwd();
       const api = await hosted.loadTerminalApi();
@@ -441,6 +451,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
         await runtime.dispose();
         throw new Error(errors.map(item => item.message).join('\n'));
       }
+      runtime[SAVED_SELECTION] = saved;
       return runtime;
     },
   };
@@ -460,7 +471,8 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
           try { runtime = await (creation?.createRuntime ? creation.createRuntime() : hosted.createRuntime(metadata)); }
           finally { creation = undefined; } // Startup's UI/trust callback must not pin a detached terminal.
           announceUnloadOnDispose(runtime);
-          const entries = runtime.session.sessionManager.getEntries();
+          // The live branch, as set_companion_model reads it: a rewound branch keeps its own model.
+          const entries = runtime.session.sessionManager.getBranch();
           const routeEntry = entries.findLast(entry => entry.type === 'custom' && entry.customType === SCHEDULED_AGY_ENTRY);
           if (metadata.companion || routeEntry) {
             try {
@@ -480,12 +492,14 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
             }
           } else {
             // Ordinary Pi thread resumed on a persisted AGY model: restore its ACP route automatically.
-            const branch = runtime.session.sessionManager.getBranch();
-            const lastModel = branch.findLast(entry => entry.type === 'model_change');
+            const saved = runtime[SAVED_SELECTION];
+            const lastModel = saved ? saved.model : entries.findLast(entry => entry.type === 'model_change');
             const ordinaryAgy = lastModel ? parseOrdinaryAgyModel(lastModel.provider, lastModel.modelId) : null;
             if (ordinaryAgy) {
               try {
                 await configureOrdinaryAgyModel(runtime, metadata, ordinaryAgy, scope.env);
+                // Opening clamped the level against the fallback model; the AGY model takes the saved one.
+                if (saved?.thinkingLevel && runtime.session.thinkingLevel !== saved.thinkingLevel) runtime.session.setThinkingLevel(saved.thinkingLevel);
                 runtime[AGY_RESTORE_ERROR] = undefined;
               } catch (error) {
                 // Never silently fall back to Claude/Codex when the persisted AGY account cannot restore:

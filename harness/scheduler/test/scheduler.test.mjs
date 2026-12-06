@@ -931,3 +931,25 @@ test('rescheduling a conditional one-off while its matched run is still in progr
   assert.equal(checks, 1);
   assert.equal(wakes, 1);
 });
+
+test('a run cut mid-turn by an engine restart is left for the engine to resume, then judged interrupted, never a success', async () => {
+  const { reconcileRun, verdictFromMessages, RESUME_GRACE_MS } = await import('../src/runner.mjs');
+  const messages = [{ role: 'user', content: 'go' }, { role: 'assistant', stopReason: 'toolUse', content: [] }];
+  assert.equal(verdictFromMessages(messages).status, 'failed');
+  assert.equal(verdictFromMessages(messages).reason, 'interrupted');
+  const engine = { connect: async () => ({
+    list: async () => [{ sessionId: 's1', runtimeId: null, status: 'stored' }],
+    transcript: async () => ({ messages }),
+    detach: async () => {}, close: async () => {},
+  }) };
+  const updates = [];
+  const row = { id: 'r1', sessionId: 's1', status: 'running' };
+  const startedAt = 1_000_000;
+  const run = (at) => reconcileRun({ row, engine, update: async (patch) => updates.push(patch),
+    resumeGraceUntil: startedAt + RESUME_GRACE_MS, now: () => at });
+  assert.equal(await run(startedAt + 1_000), undefined);
+  assert.deepEqual(updates, [], 'inside the grace the row stays running');
+  await run(startedAt + RESUME_GRACE_MS + 1);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].reason, 'interrupted');
+});

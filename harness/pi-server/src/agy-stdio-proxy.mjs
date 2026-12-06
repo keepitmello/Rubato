@@ -33,13 +33,25 @@ function postJson(body) {
   });
 }
 
-// AGY closing stdin means it is gone and no answer can reach it: drop the requests still waiting
-// (the engine sees them close) so this process ends with AGY instead of with its slowest tool.
+// A client may write its requests and close stdin while it still reads the answers, so the end of
+// stdin alone ends nothing. Once AGY itself is gone (this process was orphaned) no answer can reach
+// it: drop the requests still waiting (the engine sees them close) so this process ends with AGY
+// instead of with its slowest tool.
+const parent = process.ppid;
+const parentGone = () => {
+  if (process.ppid !== parent) return true;
+  try { process.kill(parent, 0); return false; } catch (error) { return error?.code !== 'EPERM'; }
+};
 let closed = false;
 const lines = createInterface({ input: process.stdin });
 lines.once('close', () => {
-  closed = true;
-  for (const req of inFlight) req.destroy();
+  const watch = setInterval(() => {
+    if (!parentGone()) return;
+    clearInterval(watch);
+    closed = true;
+    for (const req of inFlight) req.destroy();
+  }, 250);
+  watch.unref();
 });
 for await (const line of lines) {
   if (closed) break;
