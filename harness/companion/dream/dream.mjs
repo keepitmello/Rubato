@@ -30,11 +30,13 @@ import { appendFileSync, closeSync, createWriteStream, existsSync, mkdirSync, op
 import { homedir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { NOTE_ENTRY } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
 import { COMPANION_ENTRY, memoryPiecePath, readPieces, readProfile, readState, renderProfile } from '../companion.mjs';
 import { usesProductTexts } from '../registry.mjs';
 import { REPLY_TOOL, SAY_TOOL, commitOwned, landsInside, ensureHomeRepo, localDate, searchSegnoMemory, segnoPaths, segnoSearchEnv } from '../home.mjs';
+import { recordComponentHealth } from '../health.mjs';
 import { resolveMsearchExec } from '../../msearch/msearch.mjs';
 
 /** Re-indexes Segno's memory for its search (home.mjs searchSegnoMemory); the engine's service passes it. */
@@ -150,6 +152,43 @@ export const TRANSCRIPT_BUDGET_CHARS = 250_000;
 export const CHILD_TIMEOUT_MS = 90 * 60_000;
 /** A lock older than this belongs to a dream that died without cleaning up. */
 const STALE_LOCK_MS = 2 * 60 * 60_000;
+/** Supervised extraction/snapshot child timeout. */
+export const WORKER_CHILD_TIMEOUT_MS = 5 * 60_000;
+/** Reduced lookback window (hours) used for the single same-day retry after a worker crash. */
+export const REDUCED_LOOKBACK_HOURS = 24;
+export const DREAM_PHASES = Object.freeze(['export', 'plan', 'child', 'bring-home', 'index']);
+const WORKER_CHILD_SCRIPT = fileURLToPath(new URL('./worker-child.mjs', import.meta.url));
+const LIVE_LOCK_TOKENS = new Set();
+const LOCK_TOKENS_BY_KEY = new Map();
+/** Explicit allowlist of non-secret env keys safe to pass to worker-child.mjs. */
+const WORKER_ENV_ALLOWLIST = new Set([
+  'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
+  'TMPDIR', 'TEMP', 'TMP',
+  'PATH', 'Path', 'PATHEXT', 'LANG', 'LC_ALL', 'TZ',
+  'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'COMSPEC', 'WINDIR', 'APPDATA', 'LOCALAPPDATA',
+  'MSEARCH_STATE_DIR',
+  'RUBATO_HOME',
+  'RUBATO_COMPANION_HOME',
+  'RUBATO_COMPANION_ID',
+  'RUBATO_COMPANION_LAYOUT',
+  'RUBATO_COMPANION_PROMPT_FILES',
+  'RUBATO_COMPANION_SEARCH_PATHS',
+  'RUBATO_COMPANION_SEARCH_EXCLUDE',
+  'RUBATO_PI_CODING_AGENT_DIR',
+  'PI_CODING_AGENT_DIR',
+]);
+
+export function sanitizeWorkerEnv(env = {}) {
+  const clean = {};
+  if (!env || typeof env !== 'object') return clean;
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value !== 'string') continue;
+    if (WORKER_ENV_ALLOWLIST.has(key) || key.startsWith('RUBATO_COMPANION_DREAM_')) {
+      clean[key] = value;
+    }
+  }
+  return clean;
+}
 const DAY_MS = 24 * 60 * 60_000;
 const INSTRUCTIONS = path.join(import.meta.dirname, 'dream.md');
 /**
@@ -253,9 +292,11 @@ function dreamTimeOn(at) {
 export function dreamDue({ at, state = {}, enabled, busy }) {
   if (!enabled) return { due: false, reason: 'the companion is off' };
   if (at < dreamTimeOn(at)) return { due: false, reason: `before ${String(DREAM_AT.hour).padStart(2, '0')}:${String(DREAM_AT.minute).padStart(2, '0')}` };
-  if (state.lastAttemptDate === localDate(at)) return { due: false, reason: 'already dreamed today' };
+  const today = localDate(at);
+  const retryPending = state.crashRetryPending?.date === today && state.crashRetryDate !== today;
+  if (state.lastAttemptDate === today && !retryPending) return { due: false, reason: 'already dreamed today' };
   if (busy) return { due: false, reason: 'Segno is in a turn' };
-  return { due: true };
+  return retryPending ? { due: true, retry: true } : { due: true };
 }
 
 function blockDue(lastAt, hours, at, manual) {
@@ -756,20 +797,39 @@ function processAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error?.code === 'EPERM'; }
 }
 
+function isLockOwnerAlive(held) {
+  if (!held || typeof held !== 'object') return false;
+  if (typeof held.token === 'string' && LIVE_LOCK_TOKENS.has(held.token)) return true;
+  if (held.pid === process.pid) {
+    // A lock carrying a token from the same PID that is absent from LIVE_LOCK_TOKENS belongs to a dead worker thread.
+    return typeof held.token !== 'string';
+  }
+  return processAlive(held.pid);
+}
+
 /**
  * Takes the dream lock for a run that started at `at`. A lock is taken over only when it is old and
- * the process that holds it is gone: a dream can run past STALE_LOCK_MS while its models retry.
+ * the process that holds it is gone, OR immediately when a v2 worker token / runId proves the
+ * owning thread or process died.
  */
-export function takeLock(file, at) {
+export function takeLock(file, at, { runId, token } = {}) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const lockToken = typeof token === 'string' && token ? token : randomBytes(8).toString('hex');
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      writeFileSync(file, JSON.stringify({ pid: process.pid, at }) + '\n', { flag: 'wx', mode: 0o600 });
+      const payload = { pid: process.pid, at, token: lockToken, ...(runId ? { runId } : {}) };
+      writeFileSync(file, JSON.stringify(payload) + '\n', { flag: 'wx', mode: 0o600 });
+      LIVE_LOCK_TOKENS.add(lockToken);
+      LOCK_TOKENS_BY_KEY.set(`${file}\0${at}`, lockToken);
       return true;
     } catch (error) {
       if (error?.code !== 'EEXIST') throw error;
       const held = readJson(file);
-      if (!(Number.isFinite(held?.at) && at - held.at > STALE_LOCK_MS) || (held.pid !== process.pid && processAlive(held.pid))) return false;
+      const hasV2Identity = typeof held?.token === 'string' || typeof held?.runId === 'string';
+      const ownerAlive = isLockOwnerAlive(held);
+      const staleByAge = Number.isFinite(held?.at) && at - held.at > STALE_LOCK_MS;
+      const reclaimable = !ownerAlive && (hasV2Identity || staleByAge);
+      if (!reclaimable) return false;
       rmSync(file, { force: true });
     }
   }
@@ -778,8 +838,86 @@ export function takeLock(file, at) {
 
 /** Lets go of the lock this process took for the run that started at `at`, and of no one else's. */
 export function releaseLock(file, at) {
+  const key = `${file}\0${at}`;
+  const token = LOCK_TOKENS_BY_KEY.get(key);
+  if (token) {
+    LIVE_LOCK_TOKENS.delete(token);
+    LOCK_TOKENS_BY_KEY.delete(key);
+  }
   const held = readJson(file);
-  if (held?.pid === process.pid && held.at === at) rmSync(file, { force: true });
+  if (held?.pid === process.pid && held.at === at && (!token || !held.token || held.token === token)) {
+    rmSync(file, { force: true });
+  }
+}
+
+/**
+ * Scans `<home>/dream/runs/<id>/run.json` for abandoned `running` runs whose owning thread or
+ * process died. Marks each `crashed` at its last recorded phase, releases any matching stale lock
+ * immediately (instead of waiting 2h STALE_LOCK_MS), schedules at most one reduced-lookback
+ * same-day retry, and records the failure in `<home>/health.json`.
+ */
+export function recoverCrashedDreams({ env = process.env, now = Date.now } = {}) {
+  const at = now();
+  const paths = dreamPaths(env);
+  let entries;
+  try { entries = readdirSync(paths.runs, { withFileTypes: true }); } catch { return []; }
+  const recovered = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const runDir = path.join(paths.runs, entry.name);
+    const runFile = path.join(runDir, 'run.json');
+    const run = readJson(runFile);
+    if (!run || run.status !== 'running') continue;
+    const ownerAlive = isLockOwnerAlive({ pid: run.pid, token: run.lockToken });
+    if (ownerAlive) continue;
+    const phase = typeof run.phase === 'string' && run.phase ? run.phase : 'unknown';
+    const reason = `dream worker crashed during phase ${phase}`;
+    const crashed = {
+      ...run,
+      status: 'crashed',
+      crashedPhase: phase,
+      finishedAt: localIso(at),
+      reason,
+    };
+    writeJson(runFile, crashed);
+    rmSync(path.join(runDir, 'home'), { recursive: true, force: true });
+    rmSync(path.join(runDir, 'snapshot-base'), { recursive: true, force: true });
+    for (const mode of ['export', 'snapshot', 'bring-home']) {
+      rmSync(path.join(runDir, `worker-${mode}-req.json`), { force: true });
+      rmSync(path.join(runDir, `worker-${mode}-res.json`), { force: true });
+    }
+    const held = readJson(paths.lock);
+    if (held && (held.runId === run.runId || (run.lockToken && held.token === run.lockToken) || !isLockOwnerAlive(held))) {
+      rmSync(paths.lock, { force: true });
+    }
+    recovered.push(crashed);
+  }
+  if (recovered.length) {
+    recovered.sort((a, b) => String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')));
+    const latest = recovered.at(-1);
+    const today = localDate(at);
+    const runDay = typeof latest.startedAt === 'string' ? latest.startedAt.slice(0, 10) : today;
+    const state = readDreamState(env);
+    const allowRetry = runDay === today && state.crashRetryDate !== today;
+    writeJson(paths.state, {
+      ...state,
+      activeRunId: null,
+      lastRunId: latest.runId,
+      lastRunAt: latest.startedAt ?? state.lastRunAt,
+      lastStatus: 'crashed',
+      lastCrashedPhase: latest.crashedPhase,
+      crashRetryPending: allowRetry
+        ? { date: today, lookbackHours: REDUCED_LOOKBACK_HOURS, crashedRunId: latest.runId, phase: latest.crashedPhase }
+        : null,
+    });
+    recordComponentHealth('dream', {
+      ok: false,
+      error: latest.reason,
+      at,
+      details: { runId: latest.runId, phase: latest.crashedPhase, status: 'crashed' },
+    }, env);
+  }
+  return recovered;
 }
 
 /** The child's argv: a print-mode engine run with file tools only and no extensions (Rubato's dream childArgs). */
@@ -800,6 +938,50 @@ export const spawnLogged = ({ command, args, cwd, env, logPath, timeoutMs }) => 
   child.on('close', (code) => { clearTimeout(timer); log.end(); resolve({ code }); });
 });
 
+/** Default supervised child runner for worker-child.mjs (extraction / snapshot / bring-home). */
+export const spawnWorkerChild = ({ command, args, cwd, env, logPath, timeoutMs = WORKER_CHILD_TIMEOUT_MS }) => new Promise((resolve) => {
+  const log = createWriteStream(logPath, { flags: 'a' });
+  const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  child.stdout.pipe(log, { end: false });
+  child.stderr.pipe(log, { end: false });
+  const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
+  child.on('error', (error) => log.write(`\nworker spawn error: ${String(error)}\n`));
+  child.on('close', (code) => { clearTimeout(timer); log.end(); resolve({ code }); });
+});
+
+async function runWorkerTask({ mode, req, runDir, env, spawnWorker, timeoutMs }) {
+  const reqPath = path.join(runDir, `worker-${mode}-req.json`);
+  const resPath = path.join(runDir, `worker-${mode}-res.json`);
+  const logPath = path.join(runDir, `worker-${mode}.log`);
+  const safeReq = req && typeof req === 'object' && 'env' in req
+    ? { ...req, env: sanitizeWorkerEnv(req.env) }
+    : req;
+  writeJson(reqPath, safeReq);
+  rmSync(resPath, { force: true });
+  const childEnvironment = {
+    ...sanitizeWorkerEnv(process.env),
+    ...(process.versions?.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+  };
+  try {
+    const exit = await spawnWorker({
+      command: process.execPath,
+      args: [WORKER_CHILD_SCRIPT, mode, reqPath, resPath],
+      cwd: runDir,
+      env: childEnvironment,
+      logPath,
+      timeoutMs,
+    });
+    const res = readJson(resPath);
+    if (exit?.code !== 0 || !res) {
+      throw new Error(`dream worker-child (${mode}) failed: ${lastLine(logPath, exit?.code ?? null, res)}`);
+    }
+    return res;
+  } finally {
+    rmSync(reqPath, { force: true });
+    rmSync(resPath, { force: true });
+  }
+}
+
 /**
  * One dream over Segno's home. `launch` is how to start an engine child ({ command, prefixArgs, env });
  * `spawnChild` runs it (tests pass a fake that edits files the way a model would); `sessionFiles` lists
@@ -814,28 +996,48 @@ export const spawnLogged = ({ command, args, cwd, env, logPath, timeoutMs }) => 
  */
 export async function runCompanionDream({ env = process.env, launch, spawnChild = spawnLogged, models = DREAM_MODELS,
   now = Date.now, manual = false, launchModel, childEnv = (value) => value, timeoutMs = CHILD_TIMEOUT_MS,
+  workerTimeoutMs = WORKER_CHILD_TIMEOUT_MS, spawnWorker = spawnWorkerChild, onPhase,
   defaultsDir = companionDefaultsDir(env), sessionFiles = () => segnoSessionFiles(env), reindex, search } = {}) {
   const at = now();
   const paths = dreamPaths(env);
   const home = segnoPaths(env).home;
   const resident = path.relative(home, memoryPiecePath(env)).split(path.sep).join('/');
   const writable = dreamWritable(env);
+  // Recover any abandoned running dream from a crashed worker before checking locks or state.
+  recoverCrashedDreams({ env, now });
   const state = readDreamState(env);
   // Everything the dream writes for itself (state, lock, ledger, log, runs and the copy of the home)
   // stays inside the home too: a link anywhere on those paths runs nothing.
   const outward = [paths.state, paths.lock, paths.checks, path.join(paths.log, `${localDate(at)}.md`), path.join(paths.runs, 'run')]
     .find((target) => !landsInside(home, target));
   if (outward) return { status: 'failed', reason: `${outward} leads outside Segno's home through a link` };
-  if (!takeLock(paths.lock, at)) return { status: 'busy', reason: 'another dream is running' };
   const runId = `dream-${localIso(at).replace(/[:+]/g, '-')}-${randomBytes(3).toString('hex')}`;
+  const lockToken = randomBytes(8).toString('hex');
+  if (!takeLock(paths.lock, at, { runId, token: lockToken })) return { status: 'busy', reason: 'another dream is running' };
   const runDir = path.join(paths.runs, runId);
   const outDir = path.join(runDir, 'out');
-  const base = { runId, startedAt: localIso(at), manual };
+  const runFile = path.join(runDir, 'run.json');
+  const today = localDate(at);
+  const retryInfo = state.crashRetryPending?.date === today && state.crashRetryDate !== today ? state.crashRetryPending : null;
+  const base = { runId, startedAt: localIso(at), manual, ...(retryInfo ? { retry: true, lookbackHours: retryInfo.lookbackHours ?? REDUCED_LOOKBACK_HOURS } : {}) };
   let record;
+  let currentPhase = 'export';
+  const markPhase = async (phase) => {
+    currentPhase = phase;
+    writeJson(runFile, { ...base, status: 'running', phase, pid: process.pid, lockToken, updatedAt: localIso(now()) });
+    if (onPhase) await onPhase(phase, { runId, runDir, runFile });
+  };
   try {
     mkdirSync(outDir, { recursive: true, mode: 0o700 });
+    // Write pre-work running ledger BEFORE heavy work or state mutations so crashes are observable.
+    await markPhase('export');
     // Today counts as tried from here on: a failure does not start the model again every minute.
-    writeJson(paths.state, { ...state, lastAttemptDate: localDate(at) });
+    writeJson(paths.state, {
+      ...state,
+      activeRunId: runId,
+      lastAttemptDate: today,
+      ...(retryInfo ? { crashRetryDate: today, crashRetryPending: null } : {}),
+    });
     ensureHomeRepo(env);
     seedResidentMemory({ env, defaultsDir });
 
@@ -844,18 +1046,34 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     // the last distill, for Segno's own words (Roo's voice samples come from the raw talk each night).
     const markOf = (block) => Date.parse(state.blocks?.[block]?.lastAt ?? '');
     const since = markOf(plan.blocks.selfReview.due ? 'selfReview' : 'distill');
-    const transcript = exportTranscript(sessionFiles(), Number.isFinite(since) ? since : at - FIRST_LOOKBACK_DAYS * DAY_MS);
+    const defaultSince = Number.isFinite(since) ? since : at - FIRST_LOOKBACK_DAYS * DAY_MS;
+    const lookbackHours = retryInfo?.lookbackHours ?? REDUCED_LOOKBACK_HOURS;
+    const sinceMs = retryInfo ? Math.max(defaultSince, at - lookbackHours * 3_600_000) : defaultSince;
+    const budgetChars = retryInfo ? Math.floor(TRANSCRIPT_BUDGET_CHARS / 2) : TRANSCRIPT_BUDGET_CHARS;
+    const files = sessionFiles();
+    const transcriptPath = path.join(runDir, 'transcript.md');
+    const workNotesPath = path.join(runDir, 'work-notes.md');
+    const exported = await runWorkerTask({
+      mode: 'export',
+      req: { env, files, sinceMs, budgetChars, transcriptPath, workNotesPath },
+      runDir,
+      env,
+      spawnWorker,
+      timeoutMs: workerTimeoutMs,
+    });
+    const transcript = exported.transcript;
     if (transcript.messages > 0) {
-      plan.transcript = path.join(runDir, 'transcript.md');
+      plan.transcript = transcriptPath;
       plan.transcriptFor = plan.blocks.selfReview.due ? 'selfReview' : 'voice';
-      writeFileSync(plan.transcript, transcript.markdown, { mode: 0o600 });
     }
+
+    await markPhase('plan');
     // The seen-mail ledger is the run's copy; it comes home only with the held list it feeds (Roo
     // writes both in one run), so a dream that fails or cannot bring held.md home sees the mail again.
     const checksFile = path.join(runDir, 'checks.json');
     if (existsSync(paths.checks)) writeFileSync(checksFile, readFileSync(paths.checks), { mode: 0o600 });
     plan.checks = { mail: commandExists('himalaya', env), calendar: commandExists('khal', env), file: checksFile };
-    plan.workNotes = exportWorkNotes(env, path.join(runDir, 'work-notes.md'), sessionFiles());
+    plan.workNotes = exported.workNotes;
     plan.layout = Object.fromEntries(['resident', 'held', 'status', 'diary', 'memory'].map(key =>
       [key, path.relative(home, segnoPaths(env)[key]).split(path.sep).join('/')]));
     plan.dated = hasDatedItems(home, env);
@@ -875,10 +1093,20 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     writeJson(path.join(runDir, 'plan.json'), plan);
 
     // The dream works on its own copy of the home, so nothing it does lands in the live home until
-    // the run is over, and then only its own places do (bringHome).
+    // the run is over, and then only its own places do (bringHome). Heavy snapshot/copy runs in
+    // a supervised child process so the 512MB resident worker thread stays thin.
     const workHome = path.join(runDir, 'home');
-    const started = snapshot(home, env);
-    materialize(workHome, started);
+    const baseDir = path.join(runDir, 'snapshot-base');
+    const snapped = await runWorkerTask({
+      mode: 'snapshot',
+      req: { env, home, workHome, baseDir, resident },
+      runDir,
+      env,
+      spawnWorker,
+      timeoutMs: workerTimeoutMs,
+    });
+
+    await markPhase('child');
     const attempts = [];
     let ok = false;
     for (const [index, rung] of models.entries()) {
@@ -901,10 +1129,18 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
       record = { ...base, status: 'failed', reason: 'every model failed; see child-*.log', attempts };
       return record;
     }
+
+    await markPhase('bring-home');
     const result = readJson(path.join(outDir, 'result.json')) ?? {};
     const guardState = readDreamState(env).memoryGuard ?? {};
-    const { applied, refused, conflicts, guarded } = bringHome({ home, base: started, dreamed: snapshot(workHome, env), scratch: runDir, writable,
-      guard: (rel, live, next) => (rel === resident ? guardResidentMemory(live, next, guardState.baselineChars) : undefined) });
+    const { applied, refused, conflicts, guarded } = await runWorkerTask({
+      mode: 'bring-home',
+      req: { env, home, baseDir, workHome, runDir, resident, baselineChars: guardState.baselineChars },
+      runDir,
+      env,
+      spawnWorker,
+      timeoutMs: workerTimeoutMs,
+    });
     const message = oneLine(result.message) || `${plan.runDate} 꿈`;
     const commit = applied.length ? commitOwned(applied, `dream: ${message}`, { env }) : undefined;
     const blocks = result.blocks && typeof result.blocks === 'object' ? result.blocks : {};
@@ -917,10 +1153,12 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     const locked = guarded.filter((item) => String(item.reason).startsWith('locked')).map((item) => item.path);
     const held = conflicts.length > 0 || refused.length > 0 || locked.length > 0;
     if (!held) advance(env, { at, plan, blocks, result, transcript: plan.transcriptFor === 'selfReview' ? transcript : undefined });
-    if (applied.includes(resident)) ratchetResident(env, home, started.get(resident));
+    if (applied.includes(resident)) ratchetResident(env, home, snapped.residentBefore ?? undefined);
     if (existsSync(checksFile) && ![...conflicts, ...refused, ...locked].includes(plan.layout.held)) {
       writeFileSync(paths.checks, readFileSync(checksFile), { mode: 0o600 });
     }
+
+    await markPhase('index');
     // Roo's first step, done last here: what the dream wrote is searchable for Segno from now on.
     const index = applied.length && reindex ? firstLineOf(reindex(env)) : undefined;
     // Sunday: Roo's search check, recorded whether or not there was anything to check.
@@ -938,7 +1176,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
       marker: lastLine(path.join(runDir, `child-${attempts.length}.log`), 0) };
     return record;
   } catch (error) {
-    record = { ...base, status: 'failed', reason: String(error?.message ?? error) };
+    record = { ...base, status: 'failed', phase: currentPhase, reason: String(error?.message ?? error) };
     return record;
   } finally {
     const finishedAt = now();
@@ -948,9 +1186,24 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
       // The copy of the home was the dream's workbench; what it wrote is home or reported by now, and
       // nothing reads it after the run. Left behind, it grew by a whole home every night.
       rmSync(path.join(runDir, 'home'), { recursive: true, force: true });
-      writeJson(path.join(runDir, 'run.json'), record);
-      writeJson(paths.state, { ...readDreamState(env), lastRunAt: base.startedAt, lastRunId: runId, lastStatus: record.status,
-        lastAttemptDate: localDate(at) });
+      rmSync(path.join(runDir, 'snapshot-base'), { recursive: true, force: true });
+      writeJson(runFile, record);
+      writeJson(paths.state, {
+        ...readDreamState(env),
+        activeRunId: null,
+        lastRunAt: base.startedAt,
+        lastRunId: runId,
+        lastStatus: record.status,
+        lastAttemptDate: today,
+      });
+      const okStatus = record.status === 'done' || record.status === 'noop' || record.status === 'partial';
+      recordComponentHealth('dream', {
+        ok: okStatus,
+        degraded: record.status === 'partial',
+        error: okStatus ? (record.status === 'partial' ? 'dream completed partially' : null) : (record.reason || 'dream failed'),
+        at: finishedAt,
+        details: { runId, status: record.status },
+      }, env);
     } finally { releaseLock(paths.lock, at); }
   }
 }

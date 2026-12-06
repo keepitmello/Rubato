@@ -9,7 +9,13 @@ export async function start(ctx) {
   const sessionExists = async (id) => (await readdir(path.join(ctx.agentDir, 'sessions')).catch(() => []))
     .some((name) => name.endsWith(`_${id}.jsonl`));
   const tower = startControlTower({ env: ctx.env, onError: ctx.onError, connect: () => ctx.connect(), sessionExists,
-    notify: (to, text, what) => ctx.host.wake({ to, what, text }) });
+    notify: (to, text, what, options) => ctx.host.wake({
+      to,
+      what,
+      text,
+      ...(options?.messageId ? { messageId: options.messageId } : {}),
+      ...(typeof options?.urgent === 'boolean' ? { urgent: options.urgent } : {}),
+    }) });
   return {
     /** Checks now instead of at the next poll (settings were just saved). */
     poke: () => tower.poke(),

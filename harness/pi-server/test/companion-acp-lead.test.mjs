@@ -462,7 +462,11 @@ test('companion steer.allow whitelist validates kinds, persists via writeSetting
     assert.throws(() => writeSettings({ steer: { allow: ['bogus'] } }, env), /steer\.allow entries must be one of/);
     assert.throws(() => writeSettings({ steer: { allow: 'inbox' } }, env), /steer\.allow must be a list/);
 
-    assert.equal(steerKeyForDelivery({ kind: 'wake', what: 'inbox' }), 'inbox');
+    assert.equal(steerKeyForDelivery({ kind: 'wake', what: 'inbox' }), 'inbox', 'legacy unclassified inbox wakes preserve steering');
+    assert.equal(steerKeyForDelivery({ kind: 'wake', what: 'inbox', urgent: true }), 'inbox', 'urgent inbox wakes may steer');
+    assert.equal(steerKeyForDelivery({ kind: 'wake', what: 'inbox', urgent: false }), undefined, 'explicitly routine inbox wakes queue for idle');
+    assert.equal(steerKeyForDelivery({ kind: 'wake', what: 'inbox', class: 'act' }), undefined, 'class=act inbox wakes queue for idle');
+    assert.equal(steerKeyForDelivery({ kind: 'wake', what: 'inbox', class: 'info' }), undefined, 'class=info inbox wakes queue for idle');
     assert.equal(steerKeyForDelivery({ kind: 'notice' }), 'notice');
     assert.equal(steerKeyForDelivery({ kind: 'channel' }), 'channel');
     assert.equal(steerKeyForDelivery({ kind: 'message' }), undefined);

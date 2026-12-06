@@ -23,7 +23,7 @@
 // schedule.mjs). Those files are staged beside this one because the runtime build cannot reach
 // harness/companion.
 import { openInbox, INBOX_STATUSES } from "./inbox.mjs";
-import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, retainReplyMedia, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
+import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, isReadOnlyCanonPath, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, retainReplyMedia, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
 import { formatTargetText, isDirectUserTarget, readReplyTargets, sendViaTgdSocket } from "./reply-targets.mjs";
 import { CALL_SAY_TOOL } from "./call.mjs";
 import { installRecentUserWords } from "./recent-user-words.mjs";
@@ -88,12 +88,11 @@ export function createReplyWait() {
   };
 }
 
-const replyParameters = (media, targets = {}) => {
-  const targetList = Object.entries(targets)
-    .map(([alias, cfg]) => (cfg.label ? `${alias} (${cfg.label})` : alias));
-  const toDescription = targetList.length
-    ? `Optional destination alias from settings.json (reply.targets). Omit or use "user" for the user; configured destinations: ${targetList.join(", ")}.`
-    : 'Optional destination alias from settings.json (reply.targets). Omit or use "user" to reply to the user.';
+const REPLY_TO_DESCRIPTION =
+  'Optional destination alias configured in settings.json (reply.targets). Omit or use "user" to reply to the user. ' +
+  "Unknown aliases return the configured destinations in the error message.";
+
+const replyParameters = (media) => {
   return {
     type: "object", additionalProperties: false,
     properties: {
@@ -101,7 +100,7 @@ const replyParameters = (media, targets = {}) => {
       files: { type: "array", maxItems: 10, items: { type: "string" }, description: media
         ? "Absolute file paths to attach: pictures, videos, documents, HTML pages. The app shows pictures and videos in the message and the rest as attachments that open; the connected messenger sends them too."
         : "Absolute file paths to attach: pictures, videos, documents, HTML pages. The app shows pictures and videos in the message and the rest as attachments that open." },
-      to: { type: "string", minLength: 1, description: toDescription },
+      to: { type: "string", minLength: 1, description: REPLY_TO_DESCRIPTION },
       ...(media ? {
         voice: { anyOf: [{ type: "boolean" }, { type: "string", enum: ["only"] }], description: "true adds a voice note; only sends voice in the messenger and keeps the words in the app." },
         voice_text: { type: "string", minLength: 1, description: "Words to read aloud if different from text." },
@@ -125,6 +124,9 @@ export const LINKED_WRITE_REFUSAL = "That path reaches outside my home through a
 /** What Segno reads when a write is aimed outside its home. */
 export const OUTSIDE_WRITE_REFUSAL = "I write nothing outside my home. Work in a project or another folder goes to a lead " +
   "(session_create or session_send); my own records stay in my home.";
+/** What Segno reads when a write targets a read-only entry in canon.jsonc. */
+export const CANON_WRITE_REFUSAL = "That path is a read-only canonical reference declared in canon.jsonc. " +
+  "It is read-only for me: if it is wrong, I ask the owning lead or user to update it.";
 
 /**
  * Why a write tool call may not run, or undefined: Segno writes only inside its home (user,
@@ -138,7 +140,9 @@ export function writeRefusal(event, { cwd, env = process.env } = {}) {
     const file = path.resolve(cwd || home, target.trim().replace(/^@/, ""));
     const rel = path.relative(home, file);
     if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return OUTSIDE_WRITE_REFUSAL;
-    return landsInside(home, file) ? undefined : LINKED_WRITE_REFUSAL;
+    if (!landsInside(home, file)) return LINKED_WRITE_REFUSAL;
+    if (isReadOnlyCanonPath(file, env)) return CANON_WRITE_REFUSAL;
+    return undefined;
   };
   const field = WRITING_TOOLS[event?.toolName];
   if (field) return refusal(event.input?.[field]);
@@ -153,13 +157,33 @@ export function writeRefusal(event, { cwd, env = process.env } = {}) {
 /** pi.registerTool that also answers each renamed tool's former name (LEGACY_TOOL_NAMES). */
 function registerWithLegacyNames(pi) {
   const legacy = new Map(Object.entries(LEGACY_TOOL_NAMES).map(([old, name]) => [name, old]));
+  const legacyNames = new Set(Object.keys(LEGACY_TOOL_NAMES));
+  // Activate legacy aliases only when explicitly invoked by name (never at startup, never in tool_search).
+  pi.registerLazyToolActivator?.((name) => {
+    if (!legacyNames.has(name)) return false;
+    const active = pi.getActiveTools();
+    if (!active.includes(name)) pi.setActiveTools([...active, name]);
+    return true;
+  });
   return (tool) => {
     pi.registerTool(tool);
     const old = legacy.get(tool.name);
     if (old) {
       const { exposure: _direct, ...rest } = tool;
-      pi.registerTool({ ...rest, name: old, searchKeywords: [old],
-        description: `Former name of ${tool.name}, the same tool. Call ${tool.name}.` });
+      pi.registerTool({
+        ...rest,
+        name: old,
+        // Direct + defaultActive:false keeps legacy aliases out of both the initial prompt prefix
+        // and the tool_search catalog (ToolSearchService indexes exposure === "search"), while
+        // mcpExposure:"search" + the lazy activator above keeps them callable on demand in both
+        // Native Pi (resolveInactiveTool / executeTool) and AGY ACP (call_tool) without listing
+        // them in AGY's direct MCP tool set.
+        exposure: "direct",
+        defaultActive: false,
+        mcpExposure: "search",
+        searchKeywords: [],
+        description: `Former name of ${tool.name}, the same tool. Call ${tool.name}.`,
+      });
     }
   };
 }
@@ -286,7 +310,7 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
           "a line ending in ':' stay with their bubble; text with no blank line is one bubble. " +
           "Files you want to show or hand over (a picture, a video, a document, an HTML page) go with this same tool, never as a path in the words. " +
           (media ? "Voice uses it too. Include text, voice_text or files. Media delivery failures are reported; do not claim they arrived. " : ""),
-        parameters: replyParameters(media, readReplyTargets(env)),
+        parameters: replyParameters(media),
         async execute(_id, params, _signal, _onUpdate, ctx) {
           const files = attachableFiles(params.files);
           if (!isDirectUserTarget(params.to)) {
@@ -299,7 +323,7 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
             const targets = readReplyTargets(env);
             const target = targets[alias];
             if (!target) {
-              const known = Object.keys(targets);
+              const known = Object.entries(targets).map(([key, cfg]) => (cfg.label ? `${key} (${cfg.label})` : key));
               throw new Error(known.length
                 ? `Unknown reply destination ${JSON.stringify(alias)}. Configured: ${known.join(", ")}.`
                 : `Unknown reply destination ${JSON.stringify(alias)}. No external destinations are configured in settings.json (reply.targets).`);

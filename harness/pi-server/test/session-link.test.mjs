@@ -1221,6 +1221,12 @@ test("a messenger's message carries the files it saved from Telegram to the conv
   assert.deepEqual(delivered.map((item) => item.data.attachments), [[photo], undefined], 'a message without files carries none');
   assert.equal(delivered[0].data.from.messageId, 41);
   await assert.rejects(env.link.channel({ to: segno.id, from: { channel: 'telegram' }, text: 'x', attachments: 'nope' }), { code: 'invalid' });
+
+  // Caller-supplied idempotent messageId on channel() is preserved (matching wake()).
+  await env.link.channel({ to: segno.id, from: { channel: 'telegram', chatId: '777', isUser: true }, text: 'idempotent msg', messageId: 'chan:tg:777:99' });
+  const after = await env.deliveries(segno.id);
+  assert.equal(after.at(-1).data.messageId, 'chan:tg:777:99');
+  await assert.rejects(env.link.channel({ to: segno.id, from: { channel: 'telegram' }, text: 'bad id', messageId: '   ' }), { code: 'invalid' });
 });
 
 test("the companion's Telegram tools reach the messenger through the facade the runtime holds, with their whole request", async (t) => {
