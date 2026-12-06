@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { CALL_EFFORTS, CALL_SAY_TOOL, CALL_USER_TOOL, CUT_MARK, DEFAULT_SPOKEN_PER_SECOND, heardPrefix, spokenPerSecond, CALL_WAIT_TOOL, CALL_PASS_TOOL, DEFAULT_CALL_EFFORT, createCompanionCall,
+import { CALL_EFFORTS, CALL_SAY_TOOL, CALL_USER_TOOL, DEFAULT_SPOKEN_PER_SECOND, cutAnchor, heardPrefix, spokenPerSecond, CALL_PASS_TOOL, DEFAULT_CALL_EFFORT, createCompanionCall,
   createCompanionCallFactories, stableSentenceCut } from '../../pi-runtime/features/companion-home/call.mjs';
 import { createReplyWait } from '../../pi-runtime/features/companion-home/index.mjs';
 import { SESSION_MESSAGE_TYPE } from '../../pi-runtime/features/session-link/message.mjs';
@@ -18,7 +18,7 @@ async function fixture(t, { home, config = {}, script, level = 'high' } = {}) {
   const thinking = { level, changes: [] };
   let busy = false, aborts = 0;
   const ctx = { sessionManager: { getSessionId: () => 'same-native-conversation' }, model: { id: 'fake-model' },
-    isIdle: () => !busy, abort: async () => { aborts++; busy = false; }, ui: { notify() {} } };
+    isIdle: () => !busy, abort: () => { aborts++; busy = false; }, ui: { notify() {} } };
   const emit = (name, data = {}) => {
     if (name === 'agent_settled') busy = false;
     for (const handler of handlers.get(name) ?? []) handler(data, ctx);
@@ -102,37 +102,55 @@ test('ordinary assistant text is never a spoken fallback and a successful call r
   assert.equal(waiting.settled(), false, 'reply reminder does not send the spoken answer into the app or Telegram');
 });
 
-test('opportunities are machine context; wait/pass/end emit no speech and keep the same conversation', async t => {
-  let count = 0;
+test('opportunities and live reply turns accept call_pass silently and emit no speech', async t => {
   const box = await fixture(t, { script: ({ emit, machine }) => {
-    assert.equal(machine, true);
-    count++;
-    toolEnd(emit, count === 1 ? CALL_WAIT_TOOL : CALL_PASS_TOOL,
-      count === 1 ? { after_seconds: 5, reason: 'a concrete pending thought' } : {}, `op-${count}`);
+    toolEnd(emit, CALL_PASS_TOOL, {}, machine ? 'op-pass' : 'reply-pass');
   } });
   const watch = await fetch(`${box.base}/call/health?watch=1&callId=c1`);
   assert.equal(capabilityActive('call', { env: { RUBATO_COMPANION_HOME: box.home } }), true);
-  const rows = await eventsOf(await box.post('/call/opportunity', { turnId: 'opportunity-1', reason: 'look again' }));
-  assert.equal(rows.at(-1).source, CALL_WAIT_TOOL);
-  assert.equal(rows.at(-1).waitMs, 5000);
-  assert.equal(rows.at(-1).text, '');
+  const opRows = await eventsOf(await box.post('/call/opportunity', { turnId: 'opportunity-1', reason: 'look again' }));
+  assert.equal(opRows.at(-1).source, CALL_PASS_TOOL);
+  assert.equal(opRows.at(-1).text, '');
   assert.equal(box.messages.filter(item => item.message.role === 'user').length, 0);
-  assert.equal((await eventsOf(await box.post('/call/opportunity', { turnId: 'opportunity-2' }))).at(-1).source, CALL_PASS_TOOL);
+  const replyRows = await eventsOf(await box.post('/call/turn', { text: '음… 그러니까', turnId: 'reply-pass-1' }));
+  assert.equal(replyRows.at(-1).source, CALL_PASS_TOOL);
+  assert.equal(replyRows.at(-1).text, '');
+  assert.equal(replyRows.some(row => row.t === 'delta'), false);
+  const executed = await box.tools.get(CALL_PASS_TOOL).execute('reply-pass', {});
+  assert.equal(executed.isError, undefined);
+  assert.equal(executed.terminate, true);
+  const betweenPass = await box.tools.get(CALL_PASS_TOOL).execute('between-pass', {});
+  assert.equal(betweenPass.isError, undefined);
+  assert.equal(betweenPass.terminate, true);
   assert.equal((await (await box.post('/call/end', { callId: 'c1' })).json()).ended, true);
   assert.equal(capabilityActive('call', { env: { RUBATO_COMPANION_HOME: box.home } }), false);
   await watch.body.cancel();
   assert.equal(box.messages.at(-1).message.details.kind, 'wake');
   assert.equal(box.messages.at(-1).options.triggerTurn, false);
+  const closedPass = await box.tools.get(CALL_PASS_TOOL).execute('closed-pass', {});
+  assert.equal(closedPass.isError, true);
 });
 
-test('cancelling a turn stops its words but not the work, and a replay after restart never repeats a human turn or its speech', async t => {
+test('cancelling a pure unspoken ghost turn aborts it, while active tool work is never aborted, and replay after restart never repeats speech', async t => {
   const box = await fixture(t);
   const response = await box.post('/call/turn', { text: 'do not repeat', turnId: 'durable-turn' });
   await new Promise(resolve => setImmediate(resolve));
   const cancelled = await (await box.post('/call/cancel', { turnId: 'durable-turn' })).json();
   assert.equal(cancelled.cancelled, true);
   await eventsOf(response);
-  assert.equal(box.aborts(), 0, 'the conversation keeps running, as when the person types over it in chat');
+  assert.equal(box.aborts(), 1, 'a pure unspoken ghost turn with no tools running is aborted immediately');
+
+  // When a non-call tool is running, cancelling the turn never aborts that tool work.
+  const working = await box.post('/call/turn', { text: 'find it', turnId: 'working-turn' });
+  await new Promise(resolve => setImmediate(resolve));
+  box.emit('tool_execution_start', { toolName: 'bash', toolCallId: 'tool-1' });
+  const cancelledWork = await (await box.post('/call/cancel', { turnId: 'working-turn' })).json();
+  assert.equal(cancelledWork.cancelled, true);
+  await eventsOf(working);
+  assert.equal(box.aborts(), 1, 'active tool work is never aborted');
+  box.emit('tool_execution_end', { toolName: 'bash', toolCallId: 'tool-1' });
+  box.emit('agent_settled');
+
   await box.bridge.close();
   const again = await fixture(t, { home: box.home });
   const replay = await eventsOf(await again.post('/call/turn', { text: 'do not repeat', turnId: 'durable-turn' }));
@@ -140,8 +158,8 @@ test('cancelling a turn stops its words but not the work, and a replay after res
   assert.equal(replay.at(-1).source, 'none');
   assert.equal(again.messages.length, 0);
   const files = readdirSync(path.join(box.home, 'call/turns'));
-  assert.equal(files.length, 1);
-  assert.equal(JSON.parse(readFileSync(path.join(box.home, 'call/turns', files[0]), 'utf8')).status, 'interrupted');
+  assert.equal(files.length, 2);
+  assert.ok(files.every(f => JSON.parse(readFileSync(path.join(box.home, 'call/turns', f), 'utf8')).status === 'interrupted'));
 });
 
 test('another real user message cancels the voice turn, so its later tools cannot become speech', async t => {
@@ -276,9 +294,11 @@ test('how much of a reply was heard is counted in spoken characters and ends on 
   assert.equal(spokenPerSecond([]), DEFAULT_SPOKEN_PER_SECOND);
   assert.equal(spokenPerSecond([{ text: '가나다 라마, 바사아자차!', seconds: 2 }]), 5);
   assert.equal(spokenPerSecond([{ text: '가나다', seconds: 1 }]), DEFAULT_SPOKEN_PER_SECOND, 'too short to measure the voice by');
+  assert.equal(cutAnchor('좀 풀리는 중이면 다행이다.'), '좀 풀리는 중이면 다행이다.');
+  assert.match(cutAnchor('입금 기록은 들어갔는데 잔액 반영이 중간에 실패하면 돈이 반만 들어간 상태가 남습니다. 그래서 둘 다 되거나 둘 다 안 되게 한 트랜잭션으로 묶었습니다.', 30), /^…/);
 });
 
-test('a cut-off reply reads back only as far as it was heard, with nothing added to the person\'s words', async t => {
+test('a cut-off reply appends a hidden system cut note without mutating past messages or the person\'s words', async t => {
   const reply = '좀 풀리는 중이면 다행이다. 근데 PCCP 있는 거 알지? 오늘은 좀 자자!';
   let lines = 0;
   const script = ({ emit, machine }) => { if (!machine && ++lines === 1) toolEnd(emit, CALL_SAY_TOOL, { text: reply }, 'long'); else if (!machine) emit('agent_settled'); };
@@ -289,24 +309,22 @@ test('a cut-off reply reads back only as far as it was heard, with nothing added
   await eventsOf(await box.post('/call/turn', { text: '아까', turnId: 'cut-1', cut }));
   const human = box.messages.filter(item => item.message.role === 'user').map(item => item.message.content);
   assert.deepEqual(human, ['[voice] 조금 풀렸어', '[voice] 아까'], 'the person\'s words arrive as they were said');
+  const notes = box.messages.filter(item => item.message.customType === SESSION_MESSAGE_TYPE).map(item => item.message.details.text);
+  assert.ok(notes.some(text => text.includes('좀 풀리는 중이면 다행이다.') && text.includes('끼어들어 끊겼어')), 'append-only cut note reports how far the reply was heard');
 
+  // Repeating the same cut on a subsequent turn does not emit a duplicate cut note.
+  await eventsOf(await box.post('/call/turn', { text: '그래서', turnId: 'cut-2', cut }));
+  const cutNotes = box.messages.filter(item => item.message.details?.text?.includes('끼어들어 끊겼어'));
+  assert.equal(cutNotes.length, 1, 'same cut reply is noted once');
+
+  // Past messages are never mutated on context readBack (prompt cache stays intact).
   const said = { role: 'assistant', content: [{ type: 'thinking', thinking: 'plan' },
     { type: 'toolCall', id: 'long', name: CALL_SAY_TOOL, arguments: { text: reply } }] };
-  const other = { role: 'assistant', content: [{ type: 'toolCall', id: 'other', name: CALL_SAY_TOOL, arguments: { text: '다른 말.' } }] };
-  const history = [{ role: 'user', content: '[voice] 조금 풀렸어' }, said, other, { role: 'user', content: '[voice] 아까' }];
-  const sent = box.readBack(history);
-  assert.equal(sent[1].content[1].arguments.text, `좀 풀리는 중이면 다행이다.${CUT_MARK}`);
-  assert.equal(sent[1].content[0], said.content[0]);
-  assert.equal(sent[2], other, 'words heard in full are untouched');
-  assert.equal(said.content[1].arguments.text, reply, 'the stored conversation keeps what was written');
-  assert.deepEqual(box.readBack(history), sent, 'every request reads it back the same way');
-  const untouched = [other];
-  assert.equal(box.readBack(untouched), untouched);
+  const history = [{ role: 'user', content: '[voice] 조금 풀렸어' }, said, { role: 'user', content: '[voice] 아까' }];
+  assert.equal(box.readBack(history), history, 'past assistant toolCalls are never rewritten');
 
-  // The same reading after the engine restarts, so the cached prompt is not broken again.
   await box.bridge.close();
   const again = await fixture(t, { home: box.home });
-  assert.deepEqual(again.readBack(history), sent);
   assert.equal((await box.post('/call/turn', { text: '아까', turnId: 'cut-1', cut: { ...cut, heardSeconds: 3 } }).catch(() => ({ status: 'closed' }))).status, 'closed');
   assert.equal((await again.post('/call/turn', { text: '아까', turnId: 'cut-1', cut: { ...cut, heardSeconds: 3 } })).status, 409,
     'the same turn id with a different cut is different input');
@@ -317,7 +335,8 @@ test('the call brief explains a cut-in and leaves how to carry the talk to the c
   await eventsOf(await box.post('/call/turn', { text: 'hello', turnId: 'brief-1' }));
   const brief = box.messages[0].message.details.text;
   assert.doesNotMatch(brief, /공백/, "a quiet line is the companion's own to read (its voice tone file)");
-  assert.match(brief, new RegExp(`들린 데까지만 남고 끝에 ${CUT_MARK}가 붙어`));
+  assert.doesNotMatch(brief, /call_pass/, 'quiet-turn guidance stays in each companion voice tone file, not pushed twice');
+  assert.match(brief, /다음 말 위에 어디까지 들렸는지 표시돼/);
   assert.doesNotMatch(brief, /기계가 연 기회/);
 });
 
@@ -416,10 +435,152 @@ test('a line heard while the companion works steers into that work and never sto
 
 test('live call tools stay direct for low latency while call_user defers to tool_search', async t => {
   const box = await fixture(t);
-  for (const name of [CALL_SAY_TOOL, CALL_WAIT_TOOL, CALL_PASS_TOOL]) {
+  for (const name of [CALL_SAY_TOOL, CALL_PASS_TOOL]) {
     assert.equal(box.tools.get(name).exposure, 'direct', `${name} stays direct during live calls`);
   }
+  assert.equal(box.tools.has('call_wait'), false, 'unused call_wait tool is removed');
   const ring = box.tools.get(CALL_USER_TOOL);
   assert.equal(ring.exposure, undefined, 'call_user defers to tool_search');
   assert.ok(Array.isArray(ring.searchKeywords) && ring.searchKeywords.length > 0);
+});
+
+test('steered voice turn inside an ongoing work run (between tools) and post-message teardown are never aborted', async t => {
+  const box = await fixture(t);
+  // Ongoing work run: bash ran and finished, model is thinking about its next step (session still busy).
+  box.emit('message_start', { message: { role: 'user', content: 'background task' } });
+  box.pi.sendUserMessage('background task', {});
+  box.emit('tool_execution_start', { toolName: 'bash', toolCallId: 'bg-1' });
+  box.emit('tool_execution_end', { toolName: 'bash', toolCallId: 'bg-1' });
+
+  // Voice line A steers into the still-busy work run, arms, and is then superseded by voice line B.
+  const first = await box.post('/call/turn', { text: '잠깐만', turnId: 'inter-tool-a' });
+  const second = box.post('/call/turn', { text: '천천히 해', turnId: 'inter-tool-b' });
+  await eventsOf(first);
+  assert.equal(box.aborts(), 0, 'a steered voice turn inside ongoing work never aborts the run');
+  while (!box.bridge.active?.armed) await new Promise(resolve => setTimeout(resolve, 5));
+  box.emit('agent_settled');
+  await eventsOf(await second);
+
+  // Teardown phase: assistant message already finished (message_end); cancel must not mark run aborted.
+  const teardown = await box.post('/call/turn', { text: '하나만', turnId: 'teardown-1' });
+  while (!box.bridge.active?.armed) await new Promise(resolve => setTimeout(resolve, 5));
+  box.emit('message_end', { message: { role: 'assistant', content: [] } });
+  await box.post('/call/cancel', { turnId: 'teardown-1' });
+  await eventsOf(teardown);
+  assert.equal(box.aborts(), 0, 'cancelling after assistant message_end never aborts teardown');
+  box.emit('agent_settled');
+});
+
+test('a ghost turn cancelled before message_start (before_agent_start window) aborts on entry and suppresses straggling speech', async t => {
+  const home = mkdtempSync(path.join(tmpdir(), 'call-pending-'));
+  const handlers = new Map(), tools = new Map(), queued = [];
+  let busy = false, aborts = 0;
+  const ctx = {
+    sessionManager: { getSessionId: () => 'pending-ghost' },
+    isIdle: () => !busy,
+    abort: () => { aborts++; setTimeout(() => { busy = false; emit('agent_settled'); }, 15); },
+  };
+  const emit = (name, data = {}) => { for (const h of handlers.get(name) ?? []) h(data, ctx); };
+  const pi = {
+    on(name, handler) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
+    registerTool(tool) { tools.set(tool.name, tool); },
+    sendMessage() {},
+    sendUserMessage(content) {
+      queued.push(content);
+      busy = true;
+      // Simulate async before_agent_start hook delaying message_start(user) by 30ms.
+      setTimeout(() => emit('message_start', { message: { role: 'user', content } }), 30);
+    },
+  };
+  const bridge = createCompanionCall(pi, { env: { HOME: home, RUBATO_COMPANION_HOME: home },
+    config: { enabled: true, host: '127.0.0.1', port: 0, turnTimeoutMs: 5000 } });
+  await bridge.start(ctx);
+  t.after(async () => { await bridge.close(); rmSync(home, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${bridge.address().port}`;
+  const watchRes = await fetch(`${base}/call/health?watch=1&callId=c-pending`);
+  const watch = watchItems(watchRes);
+
+  const first = fetch(`${base}/call/turn`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: '앞 조각', turnId: 'pre-arm-1' }) });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  // Cancelled BEFORE message_start(user) fires (still inside before_agent_start).
+  const cancelRes = await (await fetch(`${base}/call/cancel`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ turnId: 'pre-arm-1' }) })).json();
+  assert.equal(cancelRes.cancelled, true);
+  await eventsOf(await first);
+  // Any straggling call_say delta before agent_settled must not leak onto sayBetween.
+  sayEnd(emit, 0, 'straggler', '유령 말이 새면 안 돼.');
+
+  // Second turn arrives immediately and waits cleanly for the pending ghost abort to settle.
+  const second = fetch(`${base}/call/turn`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: '뒷 조각까지 끝', turnId: 'pre-arm-2' }) });
+  // Wait for turn 2 to arm, then answer it.
+  for (const end = Date.now() + 2000; !bridge.active?.armed;) {
+    if (Date.now() > end) assert.fail('turn 2 never armed after pending ghost abort');
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.equal(aborts, 1, 'pre-arm ghost turn was aborted as soon as message_start arrived');
+  sayEnd(emit, 0, 'real-say', '잘 들었어.');
+  emit('agent_settled');
+  const rows = await eventsOf(await second);
+  assert.equal(rows.filter(r => r.t === 'delta').map(r => r.text).join(''), '잘 들었어.');
+  assert.equal(watch.items.some(item => item.t === 'say'), false, 'straggling ghost speech never leaked to sayBetween');
+  await fetch(`${base}/call/end`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ callId: 'c-pending' }) });
+  await watchRes.body?.cancel().catch(() => {});
+  await watch.done.catch(() => {});
+});
+
+test('a pre-arm ghost that never enters times out quickly, and a run stolen before before_agent_start is never aborted', async t => {
+  // 1. Pre-arm ghost whose prompt never reaches message_start (e.g. auth/input failure) releases quickly.
+  const home = mkdtempSync(path.join(tmpdir(), 'call-never-enters-'));
+  const handlers = new Map(), tools = new Map();
+  let busy = false, aborts = 0, dropFirst = true;
+  const ctx = {
+    sessionManager: { getSessionId: () => 'never-enters' },
+    isIdle: () => !busy,
+    abort: () => { aborts++; busy = false; },
+  };
+  const emit = (name, data = {}) => { for (const h of handlers.get(name) ?? []) h(data, ctx); };
+  const pi = {
+    on(name, handler) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
+    registerTool(tool) { tools.set(tool.name, tool); },
+    sendMessage() {},
+    sendUserMessage(content) {
+      if (dropFirst) { dropFirst = false; return; }
+      busy = true;
+      emit('before_agent_start', { prompt: content });
+      emit('message_start', { message: { role: 'user', content } });
+    },
+  };
+  const bridge = createCompanionCall(pi, { env: { HOME: home, RUBATO_COMPANION_HOME: home },
+    config: { enabled: true, host: '127.0.0.1', port: 0, turnTimeoutMs: 5000, pendingGhostTimeoutMs: 60 } });
+  await bridge.start(ctx);
+  t.after(async () => { await bridge.close(); rmSync(home, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${bridge.address().port}`;
+
+  const dropped = await fetch(`${base}/call/turn`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: '사라진 프롬프트', turnId: 'drop-1' }) });
+  await fetch(`${base}/call/cancel`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ turnId: 'drop-1' }) });
+  await eventsOf(dropped);
+
+  const t0 = Date.now();
+  const next = fetch(`${base}/call/turn`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: '다음 말', turnId: 'drop-2' }) });
+  for (const end = Date.now() + 1000; !bridge.active?.armed;) {
+    if (Date.now() > end) assert.fail('next turn stayed blocked past pendingGhostTimeoutMs');
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.ok(Date.now() - t0 < 500, 'released on short entry cap instead of full turnTimeoutMs');
+  sayEnd(emit, 0, 'ok-say', '응!');
+  emit('agent_settled');
+  await eventsOf(await next);
+
+  // 2. Run stolen by another trigger during pre-prompt window: before_agent_start has the other prompt.
+  const box = await fixture(t);
+  box.emit('before_agent_start', { prompt: 'telegram wake' });
+  const stolen = await box.post('/call/turn', { text: '목소리', turnId: 'stolen-1' });
+  await box.post('/call/cancel', { turnId: 'stolen-1' });
+  await eventsOf(stolen);
+  assert.equal(box.aborts(), 0, 'a turn whose run was opened by another prompt is never aborted');
 });

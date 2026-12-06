@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after } from "node:test";
 
 import { resolvePiRuntime } from "../../resolve-runtime.mjs";
-import { CALL_SAY_TOOL, createCompanionCall } from "./call.mjs";
+import { CALL_PASS_TOOL, CALL_SAY_TOOL, createCompanionCall } from "./call.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
 const packageDir = resolvePiRuntime({ root: resolve(featureDir, "../..") }).codingAgentDir;
@@ -77,10 +77,10 @@ async function liveCall(t, name) {
   };
   const requests = [];
   let script = [];
-  session.agent.streamFunction = (_model, context) => {
+  session.agent.streamFunction = (model, context, options) => {
     requests.push(JSON.parse(JSON.stringify(context.messages)));
     const next = script[requests.length - 1];
-    if (next) return next();
+    if (next) return next(model, context, options);
     const done = assistant([{ type: "text", text: "unscripted request" }], "stop");
     const stream = new AssistantMessageEventStream();
     stream.push({ type: "start", partial: { ...done, content: [] } });
@@ -174,18 +174,22 @@ test("a line spoken while the companion works steers into that work, which finis
   await open.close();
 });
 
-test("words written for a line the person talked over stay unspoken, and the newer line is answered", async (t) => {
+test("a pure unspoken ghost turn cancelled by the client is aborted immediately and the newer line is answered cleanly", async (t) => {
   const call = await liveCall(t, "talked-over");
   const { step } = call;
-  let secondQueued;
-  const queued = new Promise((done) => { secondQueued = done; });
+  let firstAborted = false;
   call.setScript([
-    // Still writing the answer to the first line when the person keeps talking.
-    () => {
-      const stream = step([CALL_SAY_TOOL, "stale", "앱을 만들었다고? 폰이야, 맥이야?"]);
-      const held = new (stream.constructor)();
-      void queued.then(async () => { for await (const event of stream) held.push(event); });
-      return held;
+    // Still generating (no speech or tools yet) when the client cancels this ghost fragment.
+    (_model, _context, options) => {
+      const held = step([CALL_SAY_TOOL, "stale", "앱을 만들었다고? 폰이야, 맥이야?"]);
+      const stream = new (held.constructor)();
+      options?.signal?.addEventListener("abort", () => {
+        firstAborted = true;
+        stream.push({ type: "error", reason: "aborted", error: { role: "assistant", content: [], api: "openai-completions",
+          provider: "call-test", model: "fake", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "aborted", timestamp: Date.now() } });
+      }, { once: true });
+      return stream;
     },
     () => step([CALL_SAY_TOOL, "answer", "모바일 앱! 이제 폰만 있으면 어디서든 나 부를 수 있네."]),
   ]);
@@ -195,21 +199,39 @@ test("words written for a line the person talked over stay unspoken, and the new
   client.abort();
   await first.body?.cancel().catch(() => {});
   const second = call.turn("모바일 앱.", "second");
-  while (!call.session.getSteeringMessages().length) await wait();
-  secondQueued();
 
   const rows = await eventsOf(await second);
+  assert.equal(firstAborted, true, "pure unspoken ghost generation is aborted instead of running to completion");
   assert.equal(rows.filter((row) => row.t === "delta").map((row) => row.text).join(""), "모바일 앱! 이제 폰만 있으면 어디서든 나 부를 수 있네.");
   assert.doesNotMatch(JSON.stringify(rows), /폰이야, 맥이야/, "words that answered only the older line stay unspoken");
   const seen = call.requests[1];
-  const stale = seen.find((message) => message.role === "toolResult" && message.toolCallId === "stale");
-  assert.match(JSON.stringify(stale.content), /newer line comes in right after this/);
+  assert.equal(seen.some((message) => message.role === "toolResult" && message.toolCallId === "stale"), false, "no wasted Not spoken toolResult");
   assert.match(JSON.stringify(seen.at(-1)), /\[voice\] 모바일 앱\./);
   await wait(50);
   assert.equal(call.session.isIdle, true);
 });
 
-test("a reply the person cut off reaches the model only as far as it was heard", async (t) => {
+test("call_pass on a live reply turn ends cleanly with no speech and no extra LLM turn", async (t) => {
+  const call = await liveCall(t, "reply-pass");
+  const { step } = call;
+  call.setScript([
+    () => step([CALL_PASS_TOOL, "pass-1", {}]),
+    () => step([CALL_SAY_TOOL, "say-2", "이제 끝났구나, 잘 들었어!"]),
+  ]);
+  const firstRows = await eventsOf(await call.turn("음 그러니까 제가 설명하고 싶은 건", "frag-1"));
+  assert.equal(firstRows.at(-1).source, CALL_PASS_TOOL);
+  assert.equal(firstRows.some((row) => row.t === "delta"), false);
+  await wait(50);
+  assert.equal(call.requests.length, 1, "call_pass terminates immediately with no follow-up LLM retry");
+  assert.equal(call.session.isIdle, true);
+
+  const secondRows = await eventsOf(await call.turn("결국 원자성 얘기였어요.", "frag-2"));
+  assert.equal(secondRows.filter((row) => row.t === "delta").map((row) => row.text).join(""), "이제 끝났구나, 잘 들었어!");
+  await wait(50);
+  assert.equal(call.session.isIdle, true);
+});
+
+test("a reply the person cut off is reported via an append-only system note without mutating past messages", async (t) => {
   const call = await liveCall(t, "cut-read-back");
   const { step } = call;
   const reply = "좀 풀리는 중이면 다행이다. 근데 PCCP 있는 거 알지? 오늘은 좀 자자!";
@@ -223,7 +245,9 @@ test("a reply the person cut off reaches the model only as far as it was heard",
     headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "아까", turnId: "line-2", cut }) }));
   assert.equal(rows.at(-1).source, CALL_SAY_TOOL);
   const said = call.requests[1].find((message) => message.role === "assistant").content.find((block) => block.id === "long");
-  assert.equal(said.arguments.text, "좀 풀리는 중이면 다행이다.—");
-  assert.equal(JSON.stringify(call.requests[1].at(-1)).includes("끊겼"), false, "the person's words carry no note");
-  assert.match(JSON.stringify(call.session.messages), /오늘은 좀 자자!/, "the stored conversation keeps what was written");
+  assert.equal(said.arguments.text, reply, "historical call_say is never mutated so prompt cache stays intact");
+  assert.equal(JSON.stringify(call.requests[1].at(-1)).includes("끊겼"), false, "the person's user message itself stays clean");
+  const cutMsg = call.requests[1].find((message) => JSON.stringify(message).includes("끼어들어 끊겼어"));
+  assert.ok(cutMsg, "append-only cut note reaches the model right ahead of the person's line");
+  assert.match(JSON.stringify(cutMsg), /좀 풀리는 중이면 다행이다\./);
 });
