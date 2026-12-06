@@ -325,35 +325,6 @@ export function isLocalAgyInstanceConfig(
   );
 }
 
-/** What the first-run page calls Rubato's Antigravity logins together. */
-export const AGY_ACP_AGENT_NAME = "Antigravity (ACP)";
-
-/**
- * The first-run agent list with Rubato's local Antigravity instances (each login, and each agy
- * agent on it) as one "Antigravity (ACP)" row: Rubato runs them all through one route, and their
- * logins live on Settings > Providers. The row stands for a ready login's lead when there is one.
- */
-export function collapseLocalAgyProviders<
-  P extends { readonly instanceId: string; readonly displayName?: string | undefined },
->(
-  providers: ReadonlyArray<P> | null | undefined,
-  instances: Readonly<Record<string, (AgyInstanceInput & { readonly driver?: unknown }) | undefined>> | undefined,
-  isReady: (provider: P) => boolean,
-): ReadonlyArray<P> | null | undefined {
-  if (!providers) return providers;
-  const local = providers.filter((provider) => isLocalAgyInstanceConfig(instances?.[provider.instanceId]));
-  if (local.length === 0) return providers;
-  const lead = (provider: P) => localAgyAgentOf(instances?.[provider.instanceId]) === LEAD_AGENT;
-  const chosen =
-    local.find((provider) => lead(provider) && isReady(provider)) ??
-    local.find(isReady) ??
-    local.find(lead) ??
-    local[0]!;
-  return providers.flatMap((provider) =>
-    provider === chosen ? [{ ...provider, displayName: AGY_ACP_AGENT_NAME }] : local.includes(provider) ? [] : [provider],
-  );
-}
-
 /** The `RUBATO_LOCAL_AGY_AGENT` name on a local Antigravity instance, or null for any other instance. */
 export function localAgyAgentOf(
   instance: (AgyInstanceInput & { readonly driver?: unknown }) | null | undefined,

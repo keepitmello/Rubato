@@ -5,6 +5,10 @@
 // visibility switch that was the one T3 setting worth keeping. The route keeps
 // its search params so T3's links to it (with environmentId/instanceId) still land.
 export const providerOverlays = [
+  'apps/web/src/components/onboarding/RubatoWelcomeAgents.tsx',
+  'apps/web/src/components/onboarding/rubatoWelcomeAgents.logic.ts',
+  'apps/web/src/components/onboarding/rubatoWelcomeAgents.logic.test.ts',
+  'apps/web/src/components/settings/rubatoProviderNames.ts',
   // Also serves Settings > General > About (/rubato/app); about-edits.mjs holds its page.
   'apps/server/src/RubatoServiceRoute.ts',
   'apps/web/src/state/rubatoAuth.ts',
@@ -67,14 +71,17 @@ const t3RouteBody = [
 ].join('\n');
 
 export const providerEdits = {
-  // First run: Rubato's local Antigravity logins and their agy agents read as one agent
-  // (rubatoAgyAccounts.ts collapseLocalAgyProviders); the logins live on Settings > Providers.
+  // First run: the agents are Rubato's own connections (Claude Code, Codex, Antigravity ACP), since
+  // every model runs on the Rubato engine and T3's own Claude Code and Codex drivers stay off.
+  // RubatoWelcomeAgents.tsx reads the same sign-ins as Settings > Providers.
   'apps/web/src/components/onboarding/WelcomePage.tsx': [
     ['import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";',
-      'import { collapseLocalAgyProviders } from "@t3tools/shared/rubatoAgyAccounts";\n'],
+      'import { RubatoWelcomeAgents, useRubatoWelcomeAgents } from "./RubatoWelcomeAgents";\n'],
+    ['  const agentReady = useWelcomeAgents(environmentId).readyCount > 0;',
+      '  const rubatoAgents = useRubatoWelcomeAgents(environmentId);\n  const agentReady = rubatoAgents.ready;', 'replace'],
     [
-      '  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));\n  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));\n  const managedPolicy = serverConfig?.managedPolicy;',
-      '  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));\n  const providers = collapseLocalAgyProviders(\n    useAtomValue(serverEnvironment.providersValueAtom(environmentId)),\n    serverConfig?.settings?.providerInstances,\n    (provider) => welcomeAgentState(provider, serverConfig?.settings) === "ready",\n  );\n  const managedPolicy = serverConfig?.managedPolicy;',
+      '              <AgentsSection\n                environmentId={environmentId}\n                label={label}\n                isPrimary={isPrimary}\n                onImportSourceEnabled={() => scans[0]?.refresh()}\n              />',
+      '              <WelcomeSection title={gt`Agents`}>\n                <RubatoWelcomeAgents environmentId={environmentId} agents={rubatoAgents} />\n              </WelcomeSection>',
       'replace',
     ],
   ],
