@@ -54,6 +54,7 @@ import {
   type CompanionPiece,
   type CompanionPieceId,
   type CompanionDreamModel,
+  type CompanionSettings,
   type CompanionSettingsPatch,
   type CompanionSummaries,
   type DocsCadence,
@@ -1199,6 +1200,93 @@ function TelegramDetails({
   );
 }
 
+/**
+ * companion.mjs DEFAULT_ASK_FIRST as the page shows it in each language. Until the person writes their
+ * own, the engine keeps its English default; a draft equal to the shown default saves as the default.
+ */
+const ASK_FIRST_DEFAULT: Record<"en" | "ko", string> = {
+  en: [
+    "- Screens and design: screens, wording, anything customers or merchants see",
+    "- Hard-to-reverse changes: money and ledger rules, database structure, APIs promised outside",
+    "- Forks with a large difference in cost or time",
+    "- Conflicts with my standing principles, as it remembers them",
+    "- Four or more team members, or work that runs past a day",
+  ].join("\n"),
+  ko: [
+    "- 화면과 디자인: 화면, 문구, 고객이나 업체가 보는 것",
+    "- 되돌리기 힘든 변경: 돈·장부 규칙, DB 구조, 밖에 약속하는 API",
+    "- 비용이나 시간이 크게 갈리는 갈림길",
+    "- 기억해 둔 내 원칙과 부딪히는 것",
+    "- 팀원이 4명 이상이거나 하루를 넘길 일",
+  ].join("\n"),
+};
+
+/** What the companion approves for the person, and what it asks first (settings approval.askFirst; intent segno-lead-depth). */
+function AskFirstSection({
+  settings,
+  busy,
+  language,
+  save,
+}: {
+  settings: CompanionSettings;
+  busy: boolean;
+  language: "en" | "ko";
+  save: (patch: CompanionSettingsPatch) => Promise<boolean>;
+}) {
+  const own = settings.approval?.askFirst ?? null;
+  const shownDefault = ASK_FIRST_DEFAULT[language];
+  const current = own ?? shownDefault;
+  const [draft, setDraft] = useState(current);
+  useEffect(() => setDraft(current), [current]);
+  const changed = draft.trim() !== current.trim();
+  const store = (text: string | null) =>
+    save({ approval: { askFirst: text === null || text.trim() === shownDefault.trim() ? null : text } });
+  return (
+    <Section
+      id="rubato-companion-ask-first"
+      title="What it approves for you"
+      footer="Asking it in conversation changes this text too."
+    >
+      <Row
+        id="rubato-companion-ask-first-outside"
+        title="Anything sent outside"
+        description="Messages, releases, payments and deletions"
+        control={<span className="text-[13px] text-muted-foreground">Always asks</span>}
+      />
+      <Row
+        id="rubato-companion-ask-first-list"
+        title="Ask me first"
+        description="One per line. Its leads mark what touches these in their plans, and it asks you instead of approving."
+      >
+        <div className="mt-3 flex flex-col gap-2">
+          <Textarea
+            className="min-h-36"
+            value={draft}
+            aria-label="Ask me first"
+            spellCheck={false}
+            disabled={busy}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            {own !== null ? (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void store(null)}>
+                <RotateCcwIcon className="size-3.5" />
+                Back to default
+              </Button>
+            ) : null}
+            <Button size="sm" variant="ghost" disabled={busy || !changed} onClick={() => setDraft(current)}>
+              Discard
+            </Button>
+            <Button size="sm" disabled={busy || !changed} onClick={() => void store(draft)}>
+              Save
+            </Button>
+          </div>
+        </div>
+      </Row>
+    </Section>
+  );
+}
+
 function telegramState(telegram: TelegramStatus): string {
   if (telegram.bot.token == null) return "No bot yet";
   if (telegram.pairing.status === "paired") return telegram.settings.enabled ? "Connected" : "Off";
@@ -1547,6 +1635,8 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
       />
 
       <CompanionModelSection companion={companion} environmentId={environmentId} threadId={threadId} />
+
+      <AskFirstSection settings={settings} busy={busy} language={language} save={save} />
 
       <Section id="rubato-companion-life" title="Life">
         <Row

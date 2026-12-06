@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  DEFAULT_SETTINGS, HEARTBEAT_MINUTES, PIECES, defaultPiecePath, REFLECT_NOTE_LIMIT, SEEDED_PIECES, basePiecePath, clearPersonaReviewRequest, composeCompanionPrompt,
+  ASK_FIRST_LIMIT, DEFAULT_ASK_FIRST, DEFAULT_SETTINGS, HEARTBEAT_MINUTES, askFirstText, PIECES, defaultPiecePath, REFLECT_NOTE_LIMIT, SEEDED_PIECES, basePiecePath, clearPersonaReviewRequest, composeCompanionPrompt,
   companionPaths, moveBaseToDefault, pendingDefaultChanges, personalPiecePath, readPersonaReviewRequest, readPieces,
   readSettings, requestPersonaReview, seedPromptPieces, writePiece, writeSettings,
 } from '../companion.mjs';
@@ -151,7 +151,8 @@ test('saved settings merge over what is stored and refuse what the page cannot o
     schedule: { sources: [{ kind: 'ics', location: 'https://cal.example/me.ics' }, { kind: 'markdown', location: '~/plan.md' }] }, location: { source: '~/.claude/roo-channel/state/user.json' }, call: { effort: 'low' },
     dream: { models: [], docs: { cadence: 'weekly', roots: [] } },
     reply: { targets: {} },
-    steer: { allow: [] } });
+    steer: { allow: [] },
+    approval: { askFirst: null } });
   writeSettings({
     reply: {
       targets: {
@@ -440,4 +441,39 @@ test('bundled companion.pi.md no longer contradicts external reply capability', 
   const text = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
   assert.doesNotMatch(text, /내 손으로 다른 사람한테 바로 보내는 길은 없어/);
   assert.match(text, /설정된 외부 방\(`reply`\)/);
+});
+
+test('what the companion asks first: the person writes it; null keeps the default, an empty text means nothing beyond what goes outside (intent segno-lead-depth)', (t) => {
+  const env = sandbox(t);
+  assert.equal(readSettings(env).approval.askFirst, null);
+  assert.equal(askFirstText(readSettings(env)), DEFAULT_ASK_FIRST);
+  assert.match(DEFAULT_ASK_FIRST, /^- Screens and design/m);
+  assert.match(DEFAULT_ASK_FIRST, /^- Four or more team members, or work that runs past a day$/m);
+  writeSettings({ approval: { askFirst: '  - DB 마이그레이션은 묻고, 새 테이블 추가는 알아서 해\n- 화면  ' } }, env);
+  assert.equal(askFirstText(readSettings(env)), '- DB 마이그레이션은 묻고, 새 테이블 추가는 알아서 해\n- 화면', 'the person\'s text is used as written, trimmed');
+  writeSettings({ heartbeat: { everyMinutes: 45 } }, env);
+  assert.match(readSettings(env).approval.askFirst, /DB 마이그레이션/, 'another field\'s save keeps it');
+  writeSettings({ approval: { askFirst: '' } }, env);
+  assert.equal(askFirstText(readSettings(env)), '');
+  writeSettings({ approval: { askFirst: null } }, env);
+  assert.equal(askFirstText(readSettings(env)), DEFAULT_ASK_FIRST, 'null goes back to the default');
+  assert.throws(() => writeSettings({ approval: { askFirst: 3 } }, env), /approval.askFirst must be text/);
+  assert.throws(() => writeSettings({ approval: [] }, env), /approval must be an object/);
+  assert.throws(() => writeSettings({ approval: { askFirst: 'x'.repeat(ASK_FIRST_LIMIT + 1) } }, env), /at most/);
+});
+
+test('the composed prompt carries the person\'s ask-first list right after the companion piece, a personal companion piece too', (t) => {
+  const env = sandbox(t);
+  const prompt = composeCompanionPrompt({ defaultsDir, env });
+  const work = prompt.indexOf('# 내가 사는 법');
+  const list = prompt.indexOf('## 먼저 물어볼 것');
+  assert.ok(work >= 0 && list > work, 'after the work rules');
+  assert.ok(prompt.includes(DEFAULT_ASK_FIRST));
+  writePiece('companion', '# 내가 사는 법\n\n내 방식.', { defaultsDir, env });
+  writeSettings({ approval: { askFirst: '- 화면만 물어봐' } }, env);
+  const own = composeCompanionPrompt({ defaultsDir, env });
+  assert.match(own, /내 방식\.\n\n## 먼저 물어볼 것\n\n[^\n]+\n\n- 화면만 물어봐/);
+  assert.ok(!own.includes(DEFAULT_ASK_FIRST));
+  writeSettings({ approval: { askFirst: '' } }, env);
+  assert.match(composeCompanionPrompt({ defaultsDir, env }), /## 먼저 물어볼 것\n\n[^\n]+\n\n따로 적은 기준은 없어\./);
 });
