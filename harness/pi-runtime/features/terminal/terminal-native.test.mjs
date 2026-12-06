@@ -45,7 +45,7 @@ async function waitUntil(predicate, message, timeoutMs = 5_000) {
 	assert.fail(typeof message === "function" ? message() : message);
 }
 
-test("vendored win32-x64 prebuild installs under senpi-pty without replacing darwin-arm64", () => {
+test("only the running host's vendored prebuild is installed under senpi-pty, never replacing darwin-arm64", () => {
 	const packageRoot = senpiPtyPackageRoot();
 	const darwinPath = contractPrebuildPath(packageRoot, "darwin-arm64");
 	assert.equal(existsSync(darwinPath), true, "pinned senpi-pty must still ship darwin-arm64");
@@ -57,13 +57,21 @@ test("vendored win32-x64 prebuild installs under senpi-pty without replacing dar
 	assert.equal(sha256File(vendorWin32), WIN32_X64_PREBUILD_SHA256);
 	assert.equal(readFileSync(vendorWin32).subarray(0, 2).toString("binary"), "MZ");
 
-	const result = ensureVendoredSenpiPtyPrebuilds();
+	const result = ensureVendoredSenpiPtyPrebuilds({ host: "darwin-arm64" });
 	assert.equal(result.errors.length, 0, result.errors.join("; "));
+	assert.deepEqual(result.installed, [], "a Mac writes nothing into the package (it sits inside the signed app)");
 	assert.equal(sha256File(darwinPath), darwinBefore);
 
-	const win32Path = contractPrebuildPath(packageRoot, "win32-x64");
-	assert.equal(existsSync(win32Path), true);
-	assert.equal(sha256File(win32Path), WIN32_X64_PREBUILD_SHA256);
+	// A Windows host gets its own build, into a package it can write to.
+	const scratchRoot = mkdtempSync(join(tmpdir(), "rubato-senpi-pty-"));
+	try {
+		const windows = ensureVendoredSenpiPtyPrebuilds({ host: "win32-x64", packageRoot: scratchRoot });
+		assert.deepEqual(windows.installed, ["win32-x64"]);
+		const win32Path = contractPrebuildPath(scratchRoot, "win32-x64");
+		assert.equal(sha256File(win32Path), WIN32_X64_PREBUILD_SHA256);
+	} finally {
+		rmSync(scratchRoot, { recursive: true, force: true });
+	}
 });
 
 test(
