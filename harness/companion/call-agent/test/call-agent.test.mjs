@@ -54,7 +54,7 @@ test('a heard turn reaches the companion as voice and its sentences come back in
   assert.match(companion.system.at(-1), /^\[voice\] 통화 종료/);
 });
 
-test('cutting a turn off on this side ends that turn and leaves the companion working', async t => {
+test('cutting a turn off aborts a pure unspoken ghost turn, while leaving active tool work running', async t => {
   const companion = await companionSession(t, () => {});
   const client = createBridge({ url: companion.url });
   const controller = new AbortController();
@@ -68,7 +68,7 @@ test('cutting a turn off on this side ends that turn and leaves the companion wo
     const file = readdirSync(path.join(companion.home, 'call', 'turns')).map(name => path.join(companion.home, 'call', 'turns', name))[0];
     if (JSON.parse(readFileSync(file, 'utf8')).status !== 'running') receipt = path.basename(file);
   }
-  assert.equal(companion.aborts(), 0);
+  assert.equal(companion.aborts(), 1);
   assert.equal(JSON.parse(readFileSync(path.join(companion.home, 'call', 'turns', receipt), 'utf8')).status, 'interrupted');
 });
 
