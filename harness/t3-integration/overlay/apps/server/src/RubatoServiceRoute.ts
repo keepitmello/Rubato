@@ -188,6 +188,15 @@ export const rubatoSoundsRouteLayer = serviceRouteLayer({
   name: "sounds",
 });
 
+// Error reports (reports-edits.mjs): the provider status banner's error and its "Send logs".
+export const rubatoReportsRouteLayer = serviceRouteLayer({
+  route: "/rubato/reports",
+  file: "reports/service.mjs",
+  service: "reportsService",
+  handler: "handleReportsRequest",
+  name: "reports",
+});
+
 // The Stats page (stats-edits.mjs): what the local session logs say, read off the event loop.
 export const rubatoStatsRouteLayer = serviceRouteLayer({
   route: "/rubato/stats",

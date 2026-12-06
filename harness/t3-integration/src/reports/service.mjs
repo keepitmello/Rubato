@@ -1,0 +1,163 @@
+// Error reports, the server half of the app's /rubato/reports route (RubatoServiceRoute.ts). When the
+// provider status banner shows an error, the app reports it by itself: the app version, the OS and the
+// error text, once a day per error. "Send logs" on the banner adds the tail of the engine log and the
+// T3 server log. Both go to the Rubato relay (harness/push-relay, POST /v1/reports), which keeps them
+// in its D1 table for 90 days; the answer's report id is what the person can read out.
+//
+//   POST error { source?, message }   → { sent: false } when this error went out in the last day, else { sent: true, reportId }
+//   POST logs  { source?, message? }  → { reportId }
+//
+// Kept on this machine, under ~/.rubato/reports:
+//   install-id   a random id, so reports from one install can be told apart; nothing else identifies it
+//   sent.json    which errors went out when, for the once-a-day rule
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, openSync, readSync, closeSync, fstatSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { findBundleDir, readBundleManifest } from '../../../rubato-pi/src/runtime-paths.mjs';
+import { resolveSpeedIndexAgentDir } from '../../../rubato-pi/src/speed-index-store.mjs';
+import { t3StateDirOf } from '../../../pi-server/src/companion-agy.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, '..', '..', '..', '..');
+
+export const REPORTS_RELAY = 'https://rubato-push-relay.keepitmello.workers.dev';
+/** One error goes out at most once in this long. */
+export const RESEND_AFTER_MS = 24 * 60 * 60 * 1000;
+/** How much of each log's end a "Send logs" carries; the relay keeps 256 KB. */
+export const ENGINE_LOG_TAIL = 160 * 1024;
+export const SERVER_LOG_TAIL = 64 * 1024;
+const SEND_TIMEOUT_MS = 15_000;
+
+export class ReportsRequestError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+
+/** Keys and tokens a log line can carry, cut down to their first characters. */
+const SECRETS = [
+  /\b(sk-(?:ant-|proj-)?[A-Za-z0-9_-]{4})[A-Za-z0-9_-]{12,}/g,
+  /\b(AIza[A-Za-z0-9_-]{4})[A-Za-z0-9_-]{20,}/g,
+  /\b(gh[pousr]_[A-Za-z0-9]{4})[A-Za-z0-9]{16,}/g,
+  /\b(xox[abprs]-[A-Za-z0-9]{2})[A-Za-z0-9-]{10,}/g,
+  /\b(ya29\.[A-Za-z0-9_-]{4})[A-Za-z0-9._-]{16,}/g,
+  /(\bBearer\s+[A-Za-z0-9._~+/-]{4})[A-Za-z0-9._~+/=-]{12,}/gi,
+  /("(?:access_?token|refresh_?token|id_?token|api_?key|apiKey|token|secret|password|authorization)"\s*:\s*"[^"]{0,4})[^"]*"/gi,
+];
+
+export function redact(text) {
+  return SECRETS.reduce((value, pattern) => value.replace(pattern, (_match, kept) => `${kept}…[redacted]${kept.startsWith('"') ? '"' : ''}`), text);
+}
+
+/** The last `bytes` of a file, starting at a whole line; null when it cannot be read. */
+export function tail(file, bytes) {
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - bytes);
+    const buffer = Buffer.alloc(size - start);
+    readSync(fd, buffer, 0, buffer.length, start);
+    const text = buffer.toString('utf8');
+    return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
+  } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
+}
+
+function appVersion(env) {
+  const bundleDir = findBundleDir({ env });
+  if (bundleDir) { try { return readBundleManifest(bundleDir).version; } catch { /* no manifest */ } }
+  try { return `${JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).version}-dev`; } catch { return 'unknown'; }
+}
+
+export function createReportsService(options = {}) {
+  const env = options.env ?? process.env;
+  const home = options.home ?? env.HOME ?? homedir();
+  const dir = options.dir ?? path.join(home, '.rubato', 'reports');
+  const relay = (options.relay ?? env.RUBATO_REPORTS_URL ?? REPORTS_RELAY).replace(/\/+$/, '');
+  const send = options.fetch ?? globalThis.fetch;
+  const now = options.now ?? Date.now;
+  const version = options.version ?? appVersion(env);
+  const agentDir = options.agentDir ?? resolveSpeedIndexAgentDir(env, home) ?? path.join(home, '.rubato-pi', 'agent');
+  const logs = options.logs ?? [
+    { name: 'engine', file: path.join(agentDir, 'logs', 'pi-server.log'), bytes: ENGINE_LOG_TAIL },
+    { name: 'server', file: path.join(t3StateDirOf({ ...env, HOME: home }).state, 'logs', 'server-child.log'), bytes: SERVER_LOG_TAIL },
+  ];
+
+  const sentFile = path.join(dir, 'sent.json');
+  const installId = () => {
+    const file = path.join(dir, 'install-id');
+    try { const id = readFileSync(file, 'utf8').trim(); if (id) return id; } catch { /* first report */ }
+    const id = randomUUID();
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(file, `${id}\n`, { mode: 0o600 });
+    return id;
+  };
+  const readSent = () => { try { return JSON.parse(readFileSync(sentFile, 'utf8')) ?? {}; } catch { return {}; } };
+  const writeSent = (sent) => {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const fresh = Object.fromEntries(Object.entries(sent).filter(([, at]) => now() - at < RESEND_AFTER_MS));
+    writeFileSync(`${sentFile}.tmp`, JSON.stringify(fresh), { mode: 0o600 });
+    renameSync(`${sentFile}.tmp`, sentFile);
+  };
+
+  async function post(body) {
+    const response = await send(`${relay}/v1/reports`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ installId: installId(), appVersion: version, platform: env.RUBATO_REPORT_PLATFORM ?? process.platform,
+        arch: process.arch, ...body }), signal: AbortSignal.timeout(SEND_TIMEOUT_MS) })
+      .catch((error) => { throw new ReportsRequestError(502, 'unreachable', `Could not reach the report server: ${error.message}`); });
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok || typeof answer.reportId !== 'string')
+      throw new ReportsRequestError(502, 'refused', `The report server answered ${response.status}${answer.message ? `: ${answer.message}` : ''}`);
+    return answer.reportId;
+  }
+
+  const text = (value, name, { optional = false } = {}) => {
+    if (optional && (value === undefined || value === null || value === '')) return null;
+    if (typeof value !== 'string' || !value.trim()) throw new ReportsRequestError(400, 'invalid', `${name} is required`);
+    return value.trim();
+  };
+
+  return {
+    async error(input) {
+      const source = text(input.source, 'source', { optional: true });
+      const message = redact(text(input.message, 'message'));
+      const key = createHash('sha256').update(`${version}\0${source ?? ''}\0${message}`).digest('hex').slice(0, 32);
+      const sent = readSent();
+      if (sent[key] !== undefined && now() - sent[key] < RESEND_AFTER_MS) return { sent: false };
+      const reportId = await post({ kind: 'error', source, message });
+      writeSent({ ...sent, [key]: now() });
+      return { sent: true, reportId };
+    },
+    async logs(input) {
+      const source = text(input.source, 'source', { optional: true });
+      const message = redact(text(input.message, 'message', { optional: true }) ?? 'Sent from the app');
+      const parts = logs.map(({ name, file, bytes }) => {
+        const content = existsSync(file) ? tail(file, bytes) : null;
+        return `===== ${name}: ${file}\n${content === null ? '(missing)' : redact(content)}`;
+      });
+      return { reportId: await post({ kind: 'logs', source, message, logs: parts.join('\n') }) };
+    },
+  };
+}
+
+export async function handleReportsRequest(service, request) {
+  if (request.method !== 'POST') return Response.json({ error: { code: 'method', message: 'Use POST.' } }, { status: 405 });
+  const action = new URL(request.url).pathname.split('/').filter(Boolean).at(-1) ?? '';
+  let input = {};
+  try { input = (await request.json()) ?? {}; } catch { input = {}; }
+  try {
+    if (action !== 'error' && action !== 'logs') throw new ReportsRequestError(404, 'unknown-action', `Unknown reports action ${action}`);
+    return Response.json(await service[action](input));
+  } catch (error) {
+    const status = error instanceof ReportsRequestError ? error.status : 500;
+    const code = error instanceof ReportsRequestError ? error.code : 'failed';
+    return Response.json({ error: { code, message: error instanceof Error ? error.message : String(error) } }, { status });
+  }
+}
+
+let shared;
+/** The instance the T3 server uses. */
+export function reportsService() {
+  shared ??= createReportsService();
+  return shared;
+}
