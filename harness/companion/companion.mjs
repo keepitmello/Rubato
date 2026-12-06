@@ -645,6 +645,66 @@ export function writePanel(panel, env = process.env) {
   return true;
 }
 
+/** Shared across all companions: user overrides that promote a companion work thread to ordinary or move it to a chosen companion. */
+export function threadPlacementsPath(env = process.env) {
+  return path.join(path.dirname(registryPath(env)), 'companion-thread-placements.json');
+}
+
+function validSessionId(sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId.trim()) throw new TypeError('sessionId is required.');
+  return sessionId.trim();
+}
+
+function normalizePlacement(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const mode = raw.mode === 'ordinary' || raw.mode === 'companion' ? raw.mode : null;
+  if (!mode) return null;
+  const companionId = typeof raw.companionId === 'string' && raw.companionId.trim() ? raw.companionId.trim() : null;
+  if (mode === 'companion' && !companionId) return null;
+  const updatedAt = Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0;
+  return { mode, companionId, updatedAt };
+}
+
+export function readThreadPlacements(env = process.env) {
+  const data = readJson(threadPlacementsPath(env));
+  const raw = data && typeof data === 'object' && data.placements && typeof data.placements === 'object' ? data.placements : {};
+  const out = {};
+  for (const [sessionId, entry] of Object.entries(raw)) {
+    if (!sessionId) continue;
+    const normalized = normalizePlacement(entry);
+    if (normalized) out[sessionId] = normalized;
+  }
+  return out;
+}
+
+export function promoteThreadToOrdinary(sessionId, { companionId = null, now = Date.now() } = {}, env = process.env) {
+  const id = validSessionId(sessionId);
+  const current = readThreadPlacements(env);
+  const prev = current[id];
+  const rememberedCompanion =
+    typeof companionId === 'string' && companionId.trim()
+      ? companionId.trim()
+      : prev?.companionId ?? null;
+  const next = {
+    ...current,
+    [id]: { mode: 'ordinary', companionId: rememberedCompanion, updatedAt: now },
+  };
+  writeJson(threadPlacementsPath(env), { placements: next });
+  return next;
+}
+
+export function moveThreadToCompanion(sessionId, companionId, { now = Date.now() } = {}, env = process.env) {
+  const id = validSessionId(sessionId);
+  if (typeof companionId !== 'string' || !companionId.trim()) throw new TypeError('companionId is required.');
+  const current = readThreadPlacements(env);
+  const next = {
+    ...current,
+    [id]: { mode: 'companion', companionId: companionId.trim(), updatedAt: now },
+  };
+  writeJson(threadPlacementsPath(env), { placements: next });
+  return next;
+}
+
 function pieceOf(id) {
   if (!PIECE_IDS.has(id)) throw new TypeError(`Unknown prompt piece: ${id}`);
   return PIECES.find((piece) => piece.id === id);
