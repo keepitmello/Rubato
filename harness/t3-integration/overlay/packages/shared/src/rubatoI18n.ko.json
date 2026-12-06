@@ -5274,7 +5274,9 @@
     "Show agents": "에이전트 보기",
     "Hide agents": "에이전트 숨기기",
     "Companion work": "컴패니언 작업",
-    "1 agent": "에이전트 1개"
+    "1 agent": "에이전트 1개",
+    "All Auto": "모두 자동",
+    "1 model picked": "모델 1개 지정"
   },
   "templates": [
     [
@@ -9336,6 +9338,10 @@
     [
       "{0} agents",
       "에이전트 {0}개"
+    ],
+    [
+      "{0} models picked",
+      "모델 {0}개 지정"
     ]
   ]
 }

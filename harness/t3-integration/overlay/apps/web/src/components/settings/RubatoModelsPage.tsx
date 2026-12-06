@@ -52,6 +52,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -63,6 +64,12 @@ const AUTO_MODEL = "__auto__";
 
 const AUTO_EFFORT_OPTIONS: ReadonlyArray<{ readonly id: string; readonly label: string }> =
   DEFAULT_CHOICES.map((id) => ({ id, label: EFFORT_LABEL[id] }));
+
+/** A folded worker set's one-line summary: all on Auto, or how many tiers have a model picked. */
+export function workerModelSummary(picked: ReadonlyArray<string | null | undefined>): string {
+  const count = picked.filter(Boolean).length;
+  return count === 0 ? "All Auto" : count === 1 ? "1 model picked" : `${count} models picked`;
+}
 
 const BROWSER_TIERS: ReadonlyArray<{
   readonly id: BrowserAgentTier;
@@ -262,6 +269,12 @@ export function RubatoModelsPage() {
     updateScopedSettings({ defaultModelSelection: value });
   };
 
+  const compareButton = (
+    <Button size="xs" variant="outline" onClick={() => setShowCompare((open) => !open)}>
+      {showCompare ? "Close comparison" : "Compare models"}
+    </Button>
+  );
+
   return (
     <SettingsPageContainer>
       <SettingsSection id="rubato-default-model" title="Default model">
@@ -346,16 +359,21 @@ export function RubatoModelsPage() {
 
       <EffortDefaultSection effort={effort} />
 
-      <SettingsSection
+      {/* Worker models are a tuning most people leave on Auto, so each set stays folded to one row. */}
+      <FoldedSettingsSection
         id="rubato-browser-task-models"
         title="Browser agent models (ego lite)"
-        headerAction={
-          <Button size="xs" variant="outline" onClick={() => setShowCompare((open) => !open)}>
-            {showCompare ? "Close comparison" : "Compare models"}
-          </Button>
+        summary={
+          browserStatus
+            ? workerModelSummary(
+                BROWSER_TIERS.map(
+                  (tier) => browserStatus.egoModels?.[tier.id] ?? (tier.id === "standard" ? browserStatus.egoModel : null),
+                ),
+              )
+            : null
         }
+        control={compareButton}
       >
-        {showCompare ? <RubatoWorkerModelCompare connectedModels={catalogue} /> : null}
         {browserStatus ? (
           <>
             {BROWSER_TIERS.map((tier) => {
@@ -459,22 +477,19 @@ export function RubatoModelsPage() {
             })}
           </>
         ) : (
-          <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
             <Spinner className="size-3.5" />
             <span>Loading browser worker models…</span>
           </div>
         )}
-      </SettingsSection>
+      </FoldedSettingsSection>
 
       {computerUseStatus?.supported ? (
-        <SettingsSection
+        <FoldedSettingsSection
           id="rubato-computer-use-models"
           title="Computer use models (macOS)"
-          headerAction={
-            <Button size="xs" variant="outline" onClick={() => setShowCompare((open) => !open)}>
-              {showCompare ? "Close comparison" : "Compare models"}
-            </Button>
-          }
+          summary={workerModelSummary(COMPUTER_USE_TIERS.map((tier) => computerUseStatus.models?.[tier.id] ?? null))}
+          control={compareButton}
         >
           {COMPUTER_USE_TIERS.map((tier) => {
             const selected = computerUseStatus.models?.[tier.id] ?? null;
@@ -575,8 +590,9 @@ export function RubatoModelsPage() {
               />
             );
           })}
-        </SettingsSection>
+        </FoldedSettingsSection>
       ) : null}
+      {showCompare ? <RubatoWorkerModelCompare connectedModels={catalogue} /> : null}
 
       <SettingsSection
         id="rubato-worker-models"
