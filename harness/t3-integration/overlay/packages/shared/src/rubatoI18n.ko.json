@@ -1,5 +1,7 @@
 {
   "exact": {
+    "Could not send logs": "로그를 보내지 못했습니다",
+    "Logs sent": "로그를 보냈습니다",
     "Searching <0/>": "<0/> 찾는 중",
     "Searched <0/>": "<0/> 찾음",
     "Reading <0/>": "<0/> 읽는 중",
@@ -8,6 +10,8 @@
     "Edited <0/>": "<0/> 고침",
     "Running <0/>": "<0/> 돌리는 중",
     "Ran <0/>": "<0/> 돌림",
+    "Send logs": "로그 보내기",
+    "Sending logs…": "로그 보내는 중…",
     "Working on <0/>": "<0/> 하는 중",
     "Finished <0/>": "<0/> 마침",
     "Working now": "지금 하는 중",

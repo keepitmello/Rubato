@@ -206,6 +206,7 @@
     "apps/web/src/components/chat/PanelLayoutControls.tsx": "120331c9bd657c89b3d22a74067ccec291ed236153fdd6e9fe28706fbded3100",
     "apps/web/src/components/chat/ProviderInstanceIcon.tsx": "d07ac87dbca29ba67c12021be506bb9734eee46989b5bb7c1fb158494187c6aa",
     "apps/web/src/components/chat/ProviderModelPicker.tsx": "49d94c8fc362313db6150825a63050e90d553ca4d7668e48f504212de3381e33",
+    "apps/web/src/components/chat/ProviderStatusBanner.tsx": "42c268691be698b65a613a06054696c02ea4219fd617b456a7cee3df971ea79c",
     "apps/web/src/components/chat/RightPanelSurfaceContent.tsx": "1b92b5c3c3fedb66481e4a0e16ba45600102cca347014a2c01b36dee4131d8cc",
     "apps/web/src/components/chat/ThreadDetailsBlocks.tsx": "72a577641a4ad5ff8467f3d73d68a6d0852204b62ff888c0a561bb28177fb4bd",
     "apps/web/src/components/chat/ThreadDetailsCard.tsx": "c2c702f66c251cb23ce7689605649c7227471f3390465e8ee85293854e00d191",
