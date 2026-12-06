@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the agy home is prepared with plain file calls before the CLI starts.
 // @effect-diagnostics globalDate:off -- local TTL cache for `agy agents` verification runs outside Effect Clock.
+import { execFile } from "node:child_process";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { access, copyFile, lstat, mkdir, readlink, rm, stat, symlink } from "node:fs/promises";
 import path from "node:path";
@@ -84,6 +85,29 @@ export function localAgyLoginOwner(environment: InstanceEnvironment) {
   return plainValue(environment, LOCAL_AGY_LOGIN);
 }
 
+// Windows keeps the profile and temp folders in its own variables, and Path in any case.
+const AGY_SYSTEM_ENV = [
+  "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL",
+  "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "WINDIR", "TEMP", "TMP",
+  "PATHEXT", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "PROGRAMDATA",
+];
+// T3 thread/MCP identity and Rubato engine/memory configuration needed by rubato-tools MCP.
+const AGY_THREAD_ENV = [
+  "T3CODE_THREAD_ID", "T3CODE_PROJECT_ID", "T3CODE_HOME",
+  "T3_ACP_MCP_URL", "T3_ACP_MCP_TOKEN", "T3_ACP_MCP_SERVER_NAME",
+  "RUBATO_PI_CODING_AGENT_DIR", "RUBATO_MEMORY_ROOT", "RUBATO_MSEARCH_CLI",
+  "MSEARCH_PYTHON", "MSEARCH_REDIS_URL",
+];
+
+function localAgyEnv(home: string, environment: NodeJS.ProcessEnv, keys: ReadonlyArray<string>) {
+  const env = { HOME: home } as Record<string, string>;
+  const wanted = new Set(keys);
+  for (const [key, value] of Object.entries(environment)) {
+    if (value !== undefined && wanted.has(key.toUpperCase()) && key.toUpperCase() !== "HOME") env[key] = value;
+  }
+  return env;
+}
+
 export function localAgySpawn(
   binary: string,
   agent: string,
@@ -93,21 +117,7 @@ export function localAgySpawn(
 ) {
   // Start real agy with its normal home and login, without handing it secrets,
   // provider endpoint overrides, or another agent's environment.
-  // Windows keeps the profile and temp folders in its own variables, and Path in any case.
-  const env = { HOME: home } as Record<string, string>;
-  const wanted = new Set([
-    "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL",
-    "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "WINDIR", "TEMP", "TMP",
-    "PATHEXT", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "PROGRAMDATA",
-    // T3 thread/MCP identity and Rubato engine/memory configuration needed by rubato-tools MCP.
-    "T3CODE_THREAD_ID", "T3CODE_PROJECT_ID", "T3CODE_HOME",
-    "T3_ACP_MCP_URL", "T3_ACP_MCP_TOKEN", "T3_ACP_MCP_SERVER_NAME",
-    "RUBATO_PI_CODING_AGENT_DIR", "RUBATO_MEMORY_ROOT", "RUBATO_MSEARCH_CLI",
-    "MSEARCH_PYTHON", "MSEARCH_REDIS_URL",
-  ]);
-  for (const [key, value] of Object.entries(environment)) {
-    if (value !== undefined && wanted.has(key.toUpperCase()) && key.toUpperCase() !== "HOME") env[key] = value;
-  }
+  const env = localAgyEnv(home, environment, [...AGY_SYSTEM_ENV, ...AGY_THREAD_ENV]);
   env.RUBATO_AGY_WORKSPACE = cwd;
   return {
     command: binary,
@@ -117,6 +127,54 @@ export function localAgySpawn(
     shell: false as const,
     extendEnv: false as const,
   };
+}
+
+/** Startup delay and interval for `agy update`; the new binary is used from the next launch. */
+export const AGY_UPDATE_FIRST_DELAY_MS = 2 * 60 * 1000;
+export const AGY_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const AGY_UPDATE_TIMEOUT_MS = 10 * 60 * 1000;
+const agyUpdateBinaries = new Set<string>();
+
+export function localAgyUpdateSpawn(binary: string, home: string, environment: NodeJS.ProcessEnv) {
+  return { command: binary, args: ["update"], env: localAgyEnv(home, environment, AGY_SYSTEM_ENV) };
+}
+
+type AgyUpdateSpawn = ReturnType<typeof localAgyUpdateSpawn>;
+
+function runAgyUpdate(spawn: AgyUpdateSpawn) {
+  return new Promise<void>((resolve) => {
+    execFile(spawn.command, spawn.args, { env: spawn.env, timeout: AGY_UPDATE_TIMEOUT_MS, windowsHide: true }, () => resolve());
+  });
+}
+
+function scheduleAgyUpdate(run: () => void, delayMs: number) {
+  setTimeout(run, delayMs).unref();
+}
+
+/**
+ * Keeps the shared agy binary current. Rubato's isolated `--gemini-dir` launches skip agy's own
+ * updater, so without this a machine that runs Gemini only through Rubato stays on its install.
+ * One loop per binary per process, however many instances use it.
+ */
+export function keepLocalAgyUpdated(
+  binary: string,
+  home: string,
+  environment: NodeJS.ProcessEnv,
+  deps: {
+    readonly run?: (spawn: AgyUpdateSpawn) => Promise<void>;
+    readonly schedule?: (run: () => void, delayMs: number) => void;
+  } = {},
+) {
+  if (agyUpdateBinaries.has(binary)) return false;
+  agyUpdateBinaries.add(binary);
+  const run = deps.run ?? runAgyUpdate;
+  const schedule = deps.schedule ?? scheduleAgyUpdate;
+  const spawn = localAgyUpdateSpawn(binary, home, environment);
+  const tick = () => {
+    void run(spawn).catch(() => undefined).finally(() => schedule(tick, AGY_UPDATE_INTERVAL_MS));
+  };
+  schedule(tick, AGY_UPDATE_FIRST_DELAY_MS);
+  return true;
 }
 
 export function localAgyWithAgentArgs<Spawn extends {
