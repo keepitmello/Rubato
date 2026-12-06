@@ -7,8 +7,10 @@
 // It never renews or writes a credential. Sessions renew tokens while they use them, and
 // Codex and Anthropic rotate the refresh token on renewal, so a second writer here could
 // strand an account. An account whose token has lapsed reports `probeFailed` until a
-// session uses it again. Antigravity profile logins (or the default local agy login)
-// are read the same way: a lapsed token waits for agy's next run.
+// session uses it again.
+//
+// Antigravity is not read here. Its terms forbid using agy's OAuth login outside the agy
+// runtime, so this never reads agy's token or calls Google's internal quota API.
 //
 // Anthropic setup-token accounts cannot call the usage endpoint (their token lacks the
 // scope, and the endpoint rate-limits them for an hour). Their windows come from the last
@@ -16,7 +18,6 @@
 // (pi-runtime/features/providers/auth-pool/usage-observed.mjs).
 import { observedAccountUsage, anthropicEndpointWindows } from "../pi-runtime/features/providers/auth-pool/usage-observed.mjs";
 import { geminiDailyWindows, readGeminiRequests } from "../rubato-pi/src/gemini-request-count.mjs";
-import { ANTIGRAVITY_USER_AGENT } from "../rubato-pi/src/antigravity-id.mjs";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const SESSION_MINS = 5 * 60;
@@ -257,150 +258,6 @@ async function readGrok({ slot, fetchImpl }) {
   return { windows: grokUsageWindows(body) };
 }
 
-// ── Antigravity ─────────────────────────────────────────────────────────────
-
-const ANTIGRAVITY_ENDPOINTS = ["https://daily-cloudcode-pa.googleapis.com", "https://cloudcode-pa.googleapis.com"];
-const AGY_PROVIDER = "google-antigravity";
-const AGY_ROW = { provider: AGY_PROVIDER, providerLabel: "Antigravity (agy)", account: "agy", source: "agy" };
-
-function quotaWindow(id, label, quota, kind = "other", windowDurationMins) {
-  const remaining = Number(quota?.remainingFraction);
-  if (quota?.remainingFraction === undefined || !Number.isFinite(remaining)) return undefined;
-  const resetsAt = isoFromText(quota.resetTime);
-  return {
-    id,
-    label,
-    kind,
-    usedPercent: (1 - Math.max(0, Math.min(1, remaining))) * 100,
-    ...(resetsAt ? { resetsAt } : {}),
-    ...(windowDurationMins === undefined ? {} : { windowDurationMins }),
-  };
-}
-
-/** `retrieveUserQuotaSummary` → windows, named as T3's Antigravity driver names them. */
-export function antigravitySummaryWindows(summary) {
-  const windows = new Map();
-  const groups = summary?.groups?.some((group) => group.buckets?.length) ? summary.groups : [{ buckets: summary?.buckets }];
-  for (const group of groups ?? []) {
-    for (const bucket of group?.buckets ?? []) {
-      if (!bucket?.bucketId || bucket.disabled) continue;
-      // Only the shared pair is plain "Gemini": Pro accounts also get `gemini-argon-wtu-weekly`
-      // in a group of its own, which would otherwise draw as a second "Gemini · Weekly".
-      const family = /^gemini-(weekly|5h)$/.test(bucket.bucketId) ? "Gemini"
-        : bucket.bucketId.startsWith("3p-") ? "Claude & GPT (shared)"
-          : group.displayName?.trim() || bucket.bucketId;
-      const weekly = bucket.window === "weekly";
-      const session = bucket.window === "5h";
-      const window = quotaWindow(
-        bucket.bucketId,
-        `${family} · ${weekly ? "Weekly" : session ? "5-hour" : bucket.displayName?.trim() || "Quota"}`,
-        bucket,
-        weekly ? "weekly" : session ? "session" : "other",
-        weekly ? WEEK_MINS : session ? SESSION_MINS : undefined,
-      );
-      if (window) windows.set(window.id, window);
-    }
-  }
-  return [...windows.values()];
-}
-
-/** `fetchAvailableModels` → windows, for accounts that have no quota summary. */
-export function antigravityModelWindows(body) {
-  const windows = new Map();
-  for (const [modelId, model] of Object.entries(body?.models ?? {})) {
-    const family = model?.modelProvider === "MODEL_PROVIDER_GOOGLE" || modelId.startsWith("gemini-") ? "Gemini"
-      : model?.modelProvider === "MODEL_PROVIDER_ANTHROPIC" || modelId.startsWith("claude-") ? "Claude"
-        : model?.modelProvider === "MODEL_PROVIDER_OPENAI" || modelId.startsWith("gpt-") ? "GPT"
-          : undefined;
-    if (!family) continue;
-    for (const [suffix, quota] of [["quota", model.quotaInfo], ["weekly", model.weeklyQuotaInfo]]) {
-      if (!quota) continue;
-      const window = quotaWindow(
-        `${family.toLowerCase()}-${suffix}`,
-        `${family} · ${suffix === "weekly" ? "Weekly" : "Reported quota"}`,
-        quota,
-        suffix === "weekly" ? "weekly" : "other",
-        suffix === "weekly" ? WEEK_MINS : undefined,
-      );
-      if (!window) continue;
-      const previous = windows.get(window.id);
-      if (!previous || window.usedPercent > previous.usedPercent) windows.set(window.id, window);
-    }
-  }
-  return [...windows.values()];
-}
-
-async function antigravityWindows({ access, fetchImpl }) {
-  const read = async (operation, parse) => {
-    let lastError;
-    for (const endpoint of ANTIGRAVITY_ENDPOINTS) {
-      try {
-        const windows = parse(await requestJson(fetchImpl, `${endpoint}/v1internal:${operation}`, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${access}`,
-            "content-type": "application/json",
-            "user-agent": ANTIGRAVITY_USER_AGENT,
-          },
-          body: "{}",
-        }, "Antigravity"));
-        if (windows.length > 0) return windows;
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    if (lastError) throw lastError;
-    return [];
-  };
-  let windows = [];
-  try { windows = await read("retrieveUserQuotaSummary", antigravitySummaryWindows); } catch { /* fall back below */ }
-  if (windows.length === 0) windows = await read("fetchAvailableModels", antigravityModelWindows);
-  return windows;
-}
-
-function agyUnavailable(row, checkedAt, message) {
-  return { ...row, usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed", message } } };
-}
-
-/** Each registered profile supplies its own login. Without profiles, use agy's default login. */
-async function readAgyUsage({ readAgyProfiles, readAgyLogin, fetchImpl, now }) {
-  const checkedAt = new Date(now()).toISOString();
-  let profiles;
-  try {
-    profiles = await readAgyProfiles();
-  } catch {
-    // A JSON parse error can quote settings values.
-    return [agyUnavailable(AGY_ROW, checkedAt, "Could not read Antigravity profiles from T3 settings.")];
-  }
-  // The default Keychain can contain the same Google account as one of the
-  // registered profiles. It isn't another profile or a fallback for one.
-  if (!profiles.length) profiles = [{ account: AGY_ROW.account, readLogin: readAgyLogin }];
-  return Promise.all(profiles.map(({ account, accountLabel, readLogin }) => readLocalAgy({
-    row: { ...AGY_ROW, account, ...(accountLabel ? { accountLabel } : {}) },
-    readLogin, fetchImpl, now, checkedAt,
-  })));
-}
-
-async function readLocalAgy({ row, readLogin, fetchImpl, now, checkedAt }) {
-  const unavailable = (message) => agyUnavailable(row, checkedAt, message);
-  let login;
-  try {
-    login = await readLogin();
-  } catch (error) {
-    return unavailable(`agy's login could not be read (${error instanceof Error ? error.message : String(error)}).`);
-  }
-  if (!login?.access) return row.accountLabel ? unavailable("No saved login for this agy profile. Sign in with Google.") : undefined;
-  const expires = login.expiry ? Date.parse(login.expiry) : Number.NaN;
-  if (Number.isFinite(expires) && expires <= now() + 60_000) {
-    return unavailable("agy's token has lapsed. It renews the next time agy runs.");
-  }
-  try {
-    return { ...row, usageLimits: { checkedAt, windows: await antigravityWindows({ access: login.access, fetchImpl }) } };
-  } catch (error) {
-    return unavailable(error instanceof Error ? error.message : String(error));
-  }
-}
-
 // ── Gemini API ──────────────────────────────────────────────────────────────
 
 // Gemini API 는 남은 한도를 알려 주지 않는다. 엔진이 요청마다 센 오늘(태평양 시간) 수를
@@ -428,8 +285,6 @@ export const USAGE_READERS = Object.freeze({
  * @param {(credential: object | undefined, name: string) => object | undefined} input.slotOf
  * @param {object} input.observed  `readObservedUsage(...)`
  * @param {string} [input.geminiRequestsPath]  where the engine counts Gemini API requests
- * @param {() => Promise<readonly { account: string, accountLabel: string, readLogin: () => Promise<{ access: string, expiry?: string } | undefined> }[]>} [input.readAgyProfiles]  registered logins, one per T3 profile owner
- * @param {() => Promise<{ access: string, expiry?: string } | undefined>} [input.readAgyLogin]  the unprofiled agy CLI's login
  */
 export async function collectUsage({
   providers,
@@ -440,8 +295,6 @@ export async function collectUsage({
   geminiRequestsPath,
   fetchImpl = globalThis.fetch,
   now = Date.now,
-  readAgyProfiles = async () => [],
-  readAgyLogin = async () => undefined,
 }) {
   const jobs = [];
   for (const provider of providers) {
@@ -487,8 +340,7 @@ export async function collectUsage({
     }
   }
   // Within a provider, the main account first, then sub and sub2, as the model picker names them.
-  const [otherRows, agyRows] = await Promise.all([Promise.all(jobs), readAgyUsage({ readAgyProfiles, readAgyLogin, fetchImpl, now })]);
-  const rows = [...otherRows, ...agyRows].filter(Boolean);
+  const rows = (await Promise.all(jobs)).filter(Boolean);
   const order = new Map(providers.map((provider, index) => [provider.id, index]));
   const rank = (provider) => order.get(provider) ?? providers.length;
   return {
@@ -531,6 +383,7 @@ function shortDate(iso, timeZone) {
   return `${part("month")}-${part("day")}`;
 }
 
+const AGY_PROVIDER = "google-antigravity";
 const isMainAgy = (row) => !row.accountLabel || row.accountLabel === "main";
 
 const leftOf = (window) => Math.max(0, Math.round(100 - window.usedPercent));
