@@ -20,6 +20,7 @@ import { wire, measure, EVENT_BUDGET, EVENTS_BUDGET, FRAME_BUDGET } from './wire
 import { createThreadRequests } from './thread-requests.mjs';
 import { validExternalOrigin } from './external-follow.mjs';
 import { t3StateDirOf } from './companion-agy.mjs';
+import { claudeSetupTokenPath } from '../../rubato-pi/src/anthropic-setup-token.mjs';
 
 const sameFields = (left, right) => {
   const keys = Object.keys(left);
@@ -338,13 +339,15 @@ export function editSessionList(draft, previous, next) {
 
 /** Official SessionRouter alone deduplicates runtime acquisition. */
 /**
- * The files a folder's model list is made from: sign-ins, model definitions, engine and folder
- * settings, and the app's Antigravity accounts. A change to any of them makes a cached list stale.
+ * The files a folder's model list is made from: sign-ins (the Claude setup-token is its own file,
+ * and it adds the `[sub]` rows), model definitions, engine and folder settings, and the app's
+ * Antigravity accounts. A change to any of them makes a cached list stale.
  */
 export function catalogueInputs(sessionsDir, cwd, env = process.env) {
   const agentDir = path.dirname(sessionsDir);
   const { home, state } = t3StateDirOf(env);
   return [...['auth.json', 'settings.json', 'models.json', 'models-store.json'].map((name) => path.join(agentDir, name)),
+    claudeSetupTokenPath(env, home),
     path.join(state, 'settings.json'), path.join(home, '.rubato', 'rubato.jsonc'), path.join(cwd, '.pi', 'settings.json')];
 }
 /** A cached model list older than this is still answered at once, and rebuilt behind it. */
