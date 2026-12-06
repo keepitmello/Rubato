@@ -25,5 +25,11 @@ name = "REGISTER_LIMIT"
 namespace_id = "7302"
 simple = { limit = 20, period = 60 }
 
+# An app reports an error once a day by itself; "Send logs" is a press of a button.
+[[ratelimits]]
+name = "REPORT_LIMIT"
+namespace_id = "7303"
+simple = { limit = 10, period = 60 }
+
 [observability]
 enabled = false
