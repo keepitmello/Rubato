@@ -71,6 +71,13 @@ export const mobileWorkingAgentsEdits = {
       '        timeLabel={item.timeLabel}\n        showTrailingDivider={rubatoTrailingDivider}\n', 'replace'],
     ['        activationKey={item.key}\n      />\n    );\n  };\n  const v2KeyExtractor',
       '        activationKey={item.key}\n      />\n        )}\n      />\n    );\n  };\n  const v2KeyExtractor', 'replace'],
+    // The companion shelf can be the only content after companion work is filtered out of the thread list.
+    ['  const hasAnyThreads =\n',
+      '  const hasAnyThreads =\n    rubatoListItems !== threadListV2Items ||\n', 'replace'],
+    ['  const hasRowsToLayOut = props.visible && hasAnyThreads && threadListV2Items.length > 0;\n',
+      '  const hasRowsToLayOut = props.visible && hasAnyThreads && rubatoListItems.length > 0;\n', 'replace'],
+    ['  if (Platform.OS === "android" && threadListV2Items.length === 0) {\n',
+      '  if (Platform.OS === "android" && rubatoListItems.length === 0) {\n', 'replace'],
     ['                data={threadListV2Items}\n', '                data={rubatoListItems}\n', 'replace'],
   ],
 };
