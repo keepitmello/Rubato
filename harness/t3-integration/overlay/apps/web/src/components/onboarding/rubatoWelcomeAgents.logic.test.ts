@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ProviderStatus } from "../../state/rubatoAuth";
-import { rubatoAgentState, rubatoAgyRowState } from "./rubatoWelcomeAgents.logic";
+import { rubatoAgentState, rubatoAgyRowState, splitWelcomeAgents } from "./rubatoWelcomeAgents.logic";
 
 const provider = (overrides: Partial<ProviderStatus>): ProviderStatus => ({
   id: "anthropic",
@@ -27,5 +27,19 @@ describe("first-run agents read Rubato's sign-ins", () => {
     expect(rubatoAgyRowState([{ state: "signin" }, { state: "off" }])).toBe("signIn");
     expect(rubatoAgyRowState([{ state: "off" }])).toBe("off");
     expect(rubatoAgyRowState([])).toBe("absent");
+  });
+
+  it("lists Claude, Codex and Antigravity always, any other provider with a sign-in, and the rest under More", () => {
+    const { shown, more } = splitWelcomeAgents([
+      { id: "anthropic", state: "absent" },
+      { id: "openai-codex", state: "ready" },
+      { id: "antigravity-acp", state: "absent" },
+      { id: "xai", state: "ready" },
+      { id: "opengateway", state: "off" },
+      { id: "nanogpt", state: "absent" },
+      { id: "cursor", state: "absent" },
+    ] as const);
+    expect(shown.map((agent) => agent.id)).toEqual(["anthropic", "openai-codex", "antigravity-acp", "xai", "opengateway"]);
+    expect(more.map((agent) => agent.id)).toEqual(["nanogpt", "cursor"]);
   });
 });

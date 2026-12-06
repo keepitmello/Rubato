@@ -69,6 +69,7 @@ import {
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { EffortDefaultSection, ModelEffortControl, useEffortSettings, type EffortState } from "./RubatoEffortSettings";
 import { SettingsPageContainer, SettingsRow, useSettingsSearchTarget } from "./settingsLayout";
+import { ANTIGRAVITY_ACP_NAV_ID, DISPLAY_NAME, displayRank } from "./rubatoProviderNames";
 
 type EnvironmentId = ReturnType<typeof usePrimaryEnvironmentId>;
 type ReadyEnvironmentId = NonNullable<EnvironmentId>;
@@ -76,39 +77,9 @@ type AgyEntries = ReadonlyArray<readonly [string, ProviderInstanceConfig]>;
 
 /** The Rubato driver's instance; its models carry `<provider>/<model>` slugs. */
 const RUBATO_DRIVER = "rubato-pi";
-const ANTIGRAVITY_ACP_NAV_ID = "antigravity-acp";
 const ANTIGRAVITY_DRIVER = "antigravity";
 const LOCAL_AGY_AGENT_ENV = "RUBATO_LOCAL_AGY_AGENT";
 const LOCAL_AGY_ISOLATED_ENV = "RUBATO_LOCAL_AGY_ISOLATED";
-
-// `rubato auth` names providers for the terminal; the page names what people pick.
-const DISPLAY_NAME: Record<string, string> = {
-  anthropic: "Claude",
-  "openai-codex": "Codex",
-  [ANTIGRAVITY_ACP_NAV_ID]: "Antigravity ACP",
-  xai: "Grok",
-  cursor: "Cursor",
-  "b-ai": "b.ai",
-  opengateway: "OpenGateway",
-  nanogpt: "NanoGPT",
-  "google-vertex": "Vertex AI",
-  kiro: "Kiro",
-  "google-antigravity": "Antigravity",
-  opencode: "OpenCode",
-};
-const DISPLAY_ORDER = [
-  "anthropic",
-  "openai-codex",
-  ANTIGRAVITY_ACP_NAV_ID,
-  "xai",
-  "cursor",
-  "b-ai",
-  "opengateway",
-  "nanogpt",
-  "google-vertex",
-  "kiro",
-  "opencode",
-];
 
 const STATE_VIEW: Record<ConnectionState, { label: string; tone: RubatoStatusTone }> = {
   connected: { label: "Connected", tone: "success" },
@@ -294,10 +265,7 @@ export function RubatoProvidersSettingsPanel() {
   const agyList = useMemo(() => agyAccounts(agyEntries, liveById), [agyEntries, liveById]);
 
   const items = useMemo((): PageItem[] => {
-    const rank = (id: string) => {
-      const index = DISPLAY_ORDER.indexOf(id);
-      return index < 0 ? DISPLAY_ORDER.length : index;
-    };
+    const rank = displayRank;
     const list: PageItem[] = (status?.providers ?? []).map((provider) => ({
       kind: "rubato" as const,
       id: provider.id,
