@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -125,22 +125,24 @@ test('syncCliShims installs msearch.cmd alongside rubato-onboard.cmd and rubato-
   assert.deepEqual(names, ['msearch.cmd', 'rubato-auth.cmd', 'rubato-onboard.cmd']);
 });
 
-test('app service packaged manifest mode refuses checkout-only update/restart cleanly with 409', async (t) => {
-  const bundleDir = mkdtempSync(path.join(tmpdir(), 'rb-app-bundle-'));
-  t.after(() => rmSync(bundleDir, { recursive: true, force: true }));
+test('app service packaged manifest mode refuses the checkout update and leaves restart to the app', async (t) => {
+  // A temporary HOME: a packaged restart writes the request the running desktop app takes and acts on.
+  const home = mkdtempSync(path.join(tmpdir(), 'rb-app-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const bundleDir = path.join(home, 'bundle');
+  mkdirSync(bundleDir);
   writeFileSync(
     path.join(bundleDir, 'bundle.json'),
     JSON.stringify({ version: '0.1.18', commit: '1234567890abcdef', t3Commit: 'abcdef123456', platform: 'win32', arch: 'x64', builtAt: '2026-12-04T00:00:00Z' }),
   );
-  const svc = createAppService({ bundleDir, env: { ...process.env } });
+  const svc = createAppService({ bundleDir, env: { ...process.env, HOME: home, USERPROFILE: home } });
   const version = await svc.handle('version');
   assert.equal(version.release, '0.1.18');
   await assert.rejects(
     () => svc.handle('check'),
     (err) => err?.status === 409 && err?.code === 'packaged-app',
   );
-  await assert.rejects(
-    () => svc.handle('restart'),
-    (err) => err?.status === 409 && err?.code === 'packaged-app',
-  );
+  const started = await svc.handle('restart');
+  assert.equal(typeof started.token, 'string');
+  assert.ok(existsSync(path.join(home, '.rubato-pi', 'app-restart', 'request.json')));
 });
