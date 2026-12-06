@@ -111,9 +111,14 @@ describe("agyLoginGroups", () => {
     ]);
   });
 
-  it("omits duplicate local-AGY Antigravity groups when Rubato lists unified agy/* models, while preserving legacy Antigravity threads", () => {
+  it("unconditionally omits all local-AGY Antigravity groups when Rubato lists unified agy/* models, keeping non-local Antigravity intact", () => {
+    const withPlainInstances = {
+      ...(instances as Record<string, unknown>),
+      "antigravity-plain": { driver: "antigravity", displayName: "Custom AGY", environment: [] },
+    } as never;
     const unifiedGroups: ProviderGroup[] = [
       ...groups.filter((g) => g.providerKey !== "rubato"),
+      group("antigravity-plain", "Custom AGY"),
       {
         providerKey: "rubato",
         providerLabel: "Rubato",
@@ -126,38 +131,36 @@ describe("agyLoginGroups", () => {
         ],
       },
     ];
-    // New thread / rubato-pi thread: only Rubato shows (no duplicate Antigravity sections)
+    // New thread / rubato-pi thread: only Rubato + non-local Antigravity show
     const onRubato = agyLoginGroups({
       groups: unifiedGroups,
-      instances,
+      instances: withPlainInstances,
       picked: new Map(),
       displayedInstanceId: "rubato",
       narrowed: false,
     });
-    expect(onRubato.groups.map((g) => g.providerKey)).toEqual(["rubato"]);
+    expect(onRubato.groups.map((g) => g.providerKey)).toEqual(["rubato", "antigravity-plain"]);
 
-    // Search / narrowed on non-legacy thread also omits duplicate local-AGY sections
+    // Search / narrowed omits all local-AGY sections while keeping non-local Antigravity
     const onSearch = agyLoginGroups({
       groups: unifiedGroups,
-      instances,
+      instances: withPlainInstances,
       picked: new Map(),
       displayedInstanceId: undefined,
       narrowed: true,
     });
-    expect(onSearch.groups.map((g) => g.providerKey)).toEqual(["rubato"]);
+    expect(onSearch.groups.map((g) => g.providerKey)).toEqual(["rubato", "antigravity-plain"]);
 
-    // Legacy Antigravity thread: keeps Antigravity groups visible and continuable
-    const onLegacy = agyLoginGroups({
-      groups: unifiedGroups,
-      instances,
-      picked: new Map(),
-      displayedInstanceId: "agy-rubato-lead-sub",
-      narrowed: false,
-    });
-    expect(onLegacy.groups.map((g) => g.providerKey)).toEqual([
-      "rubato",
-      "agy-rubato-lead",
-      "agy-rubato-lead-sub",
-    ]);
+    // Legacy Antigravity thread (lead or custom agent): STILL hides all local-AGY groups unconditionally
+    for (const legacyId of ["agy-rubato-lead", "agy-rubato-lead-sub", "agy-rubato-lead-sub-helena"]) {
+      const onLegacy = agyLoginGroups({
+        groups: unifiedGroups,
+        instances: withPlainInstances,
+        picked: new Map(),
+        displayedInstanceId: legacyId,
+        narrowed: false,
+      });
+      expect(onLegacy.groups.map((g) => g.providerKey)).toEqual(["rubato", "antigravity-plain"]);
+    }
   });
 });

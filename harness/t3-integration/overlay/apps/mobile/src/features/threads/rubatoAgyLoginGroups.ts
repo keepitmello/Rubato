@@ -6,14 +6,16 @@
 // dragged accounts into a custom order on desktop (`rubatoPickerOrder`), phone follows that order;
 // otherwise Rubato's own models lead, with the Antigravity logins under them.
 import type { ServerSettings } from "@t3tools/contracts";
-import { agyPickerAccounts, type AgyPickerAgent } from "@t3tools/shared/rubatoAgyAccounts";
+import {
+  agyPickerAccounts,
+  isLocalAgyInstanceConfig,
+  type AgyPickerAgent,
+} from "@t3tools/shared/rubatoAgyAccounts";
 import { orderPickerItems } from "@t3tools/shared/rubatoAccountPrefs";
 
 import type { ProviderGroup } from "../../lib/modelOptions";
 
 const RUBATO_DRIVER = "rubato-pi";
-const ANTIGRAVITY_DRIVER = "antigravity";
-const LOCAL_AGY_AGENT = "RUBATO_LOCAL_AGY_AGENT";
 
 function hasUnifiedPiAgyModels(groups: ReadonlyArray<ProviderGroup>): boolean {
   return groups.some(
@@ -26,28 +28,13 @@ function hasUnifiedPiAgyModels(groups: ReadonlyArray<ProviderGroup>): boolean {
   );
 }
 
-type PlainInstances = Readonly<
-  Record<
-    string,
-    | {
-        readonly driver?: unknown;
-        readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: unknown }> | undefined;
-      }
-    | undefined
-  >
->;
+type PickerInstances = Parameters<typeof agyPickerAccounts>[0];
 
 function isLocalAgyInstance(
   instances: ServerSettings["providerInstances"] | undefined,
   instanceId: string,
 ): boolean {
-  const inst = (instances as PlainInstances | undefined)?.[instanceId];
-  if (!inst || inst.driver !== ANTIGRAVITY_DRIVER) return false;
-  return Boolean(
-    inst.environment?.some(
-      (entry) => entry.name === LOCAL_AGY_AGENT && typeof entry.value === "string" && entry.value.trim().length > 0,
-    ),
-  );
+  return isLocalAgyInstanceConfig((instances as PickerInstances | undefined)?.[instanceId]);
 }
 
 export interface AgyLoginChoice {
@@ -72,15 +59,12 @@ export function agyLoginGroups(input: {
   /** Each merged login's agent choice, by the section's providerKey (the login's railId). */
   readonly choices: ReadonlyMap<string, AgyLoginChoice>;
 } {
-  // When Rubato already lists unified `agy/*` models and this sheet is not inspecting a legacy
-  // `antigravity` thread, omit the duplicate local-AGY Antigravity sections.
-  const displayedOnLegacyAgy =
-    typeof input.displayedInstanceId === "string" &&
-    (input.instances as PlainInstances | undefined)?.[input.displayedInstanceId]?.driver === ANTIGRAVITY_DRIVER;
-  const activeGroups =
-    !displayedOnLegacyAgy && hasUnifiedPiAgyModels(input.groups)
-      ? input.groups.filter((group) => !isLocalAgyInstance(input.instances, group.providerKey))
-      : input.groups;
+  // Unconditionally omit duplicate local-AGY Antigravity sections whenever Rubato already exposes
+  // unified `agy/*` models (across draft, Pi, and legacy Antigravity threads). Non-local
+  // Antigravity instances (without RUBATO_LOCAL_AGY_AGENT) remain untouched.
+  const activeGroups = hasUnifiedPiAgyModels(input.groups)
+    ? input.groups.filter((group) => !isLocalAgyInstance(input.instances, group.providerKey))
+    : input.groups;
   const byInstance = new Map(activeGroups.map((group) => [group.providerKey, group]));
   const allAccounts = agyPickerAccounts(
     input.instances as Parameters<typeof agyPickerAccounts>[0],
