@@ -1,3 +1,4 @@
+import { eligibleAgyInstances, agyBracketTag, agyAccountRawLabel, primaryAgyInstance, agyInstanceProfile } from '../../../packages/model-core/src/agy-accounts.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, cp, lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
@@ -393,33 +394,6 @@ async function pruneStaleCompanionAgents(folder, keepFileName) {
   } catch { /* best-effort cleanup */ }
 }
 
-function eligibleAgyInstances(instances) {
-  return Object.entries(instances ?? {}).filter(([, inst]) => {
-    const flags = new Map(inst?.environment?.map(({ name, value }) => [name, value]));
-    return inst?.enabled && inst.driver === 'antigravity' && flags.get('RUBATO_LOCAL_AGY_AGENT') === 'rubato-lead' &&
-      !flags.get('RUBATO_LOCAL_AGY_LOGIN') && path.isAbsolute(inst.config?.binaryPath ?? '') &&
-      (!inst.config?.authMethod || inst.config.authMethod === 'oauth-personal');
-  });
-}
-
-function agyBracketTag(inst) {
-  const m = /\[([^\]]+)\]\s*$/.exec(String(inst?.displayName ?? '').trim());
-  return m ? m[1].trim() : '';
-}
-
-function agyAccountRawLabel(instanceId, inst, accountNames) {
-  const flags = new Map(inst?.environment?.map(({ name, value }) => [name, value]));
-  const isolated = /^(1|true)$/i.test(flags.get('RUBATO_LOCAL_AGY_ISOLATED') ?? '');
-  const accountKey = isolated ? instanceId : 'agy-cli';
-  const customName = typeof accountNames?.[accountKey] === 'string' ? accountNames[accountKey].trim() : '';
-  if (customName) return customName;
-  const tag = agyBracketTag(inst);
-  if (tag) return tag;
-  const display = String(inst?.displayName ?? '').trim();
-  if (display && !/^(antigravity|루바토\s*리드)$/i.test(display)) return display;
-  return isolated ? instanceId : 'main';
-}
-
 export function t3StateDirOf(env = process.env) {
   const home = env.HOME || homedir();
   const state = env.RUBATO_T3_STATE_DIR || path.join(env.RUBATO_T3_HOME || env.T3CODE_HOME || path.join(home, '.rubato', 't3-home'), 'userdata');
@@ -448,9 +422,7 @@ export async function listConfiguredAgyAccounts(env = process.env) {
     const customModels = Array.isArray(inst?.config?.customModels)
       ? inst.config.customModels.filter((m) => typeof m === 'string' && GEMINI.test(m.trim())).map((m) => m.trim())
       : [];
-    const profile = isolated
-      ? path.join(state, 'providers', 'antigravity', createHash('sha256').update(instanceId).digest('hex'))
-      : path.join(home, '.gemini');
+    const profile = agyInstanceProfile(instanceId, inst, state, home);
     return {
       instanceId,
       isolated,
@@ -462,10 +434,8 @@ export async function listConfiguredAgyAccounts(env = process.env) {
     };
   });
 
-  const primaryEntry =
-    entries.find((e) => /^(main|default)$/i.test(e.rawLabel)) ??
-    entries.find((e) => !e.isolated) ??
-    entries[0];
+  const primaryId = primaryAgyInstance(settings)?.[0];
+  const primaryEntry = entries.find((entry) => entry.instanceId === primaryId);
 
   const usedAliases = new Set();
   const assignAlias = (entry, isPrimary) => {
@@ -550,22 +520,9 @@ function resolveAgyInstanceEntry(instances, selection, accountNames) {
     return null;
   };
   if (wanted === 'default' || wanted === 'main') {
-    const customMain = pickOne(eligible.filter(([id, inst]) => customLabel(id, inst) === 'main'), wanted);
-    if (customMain) return customMain;
-    const mainMatch = pickOne(eligible.filter(([, inst]) =>
-      String(inst.displayName ?? '').trim().toLowerCase() === 'main' || bracketTag(inst) === 'main'), wanted);
-    if (mainMatch) return mainMatch;
-    const cliMatch = pickOne(eligible.filter(([, inst]) => {
-      const flags = new Map(inst?.environment?.map(({ name, value }) => [name, value]));
-      return !/^(1|true)$/i.test(flags.get('RUBATO_LOCAL_AGY_ISOLATED') ?? '');
-    }), wanted);
-    if (cliMatch) return cliMatch;
-    if (eligible.length === 1) return { resolvedId: eligible[0][0], instance: eligible[0][1] };
-    if (wanted === 'main' && eligible.length > 1) {
-      // When multiple isolated accounts exist without a literal "main" label, match the primary slot.
-      return { resolvedId: eligible[0][0], instance: eligible[0][1] };
-    }
-    throw new Error('Could not resolve default Antigravity account; specify an alias such as agy/main/<model>.');
+    const primary = primaryAgyInstance({ providerInstances: instances, rubatoAccountNames: accountNames });
+    if (primary) return { resolvedId: primary[0], instance: primary[1] };
+    throw new Error('Could not resolve default Antigravity account; configure an eligible official AGY account.');
   }
   const byCustom = pickOne(eligible.filter(([id, inst]) => customLabel(id, inst) === wanted), selection.alias);
   if (byCustom) return byCustom;
@@ -602,8 +559,7 @@ export async function resolveCompanionAgy(selection, env = process.env) {
       (flags.get('RUBATO_LOCAL_AGY_LOGIN') || resolvedId) !== resolvedId) {
     throw new Error('The selected Antigravity instance no longer holds the scheduled login.');
   }
-  const profile = isolated ? path.join(state, 'providers', 'antigravity',
-    createHash('sha256').update(resolvedId).digest('hex')) : path.join(home, '.gemini');
+  const profile = agyInstanceProfile(resolvedId, instance, state, home);
   return { home, profile, isolated, command: config.binaryPath, model: selection.model };
 }
 
