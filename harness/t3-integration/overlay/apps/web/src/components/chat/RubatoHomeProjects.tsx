@@ -47,6 +47,8 @@ import { cn } from "~/lib/utils";
 import { buildSidebarProjectPickerEntries, type SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { useDelegatedUnderParent, useProjects } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentServerConfigsAtom } from "~/state/server";
 import { useUiStateStore } from "~/uiStateStore";
 import { RubatoThreadLine } from "../sidebar/RubatoThreadLine";
 import { useRubatoProjectList } from "../sidebar/rubatoProjectList";
@@ -63,6 +65,7 @@ import {
 } from "../sidebar/rubatoProjectRail.logic";
 import { useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { normalizeWebLegacyAgySelection } from "./rubatoAgyPicker";
 
 // Space kept between the composer stack and the row when the window is short.
 const LIFT_GAP_PX = 24;
@@ -92,13 +95,22 @@ function useSelectDraftProject(draftId: DraftId | null) {
       );
       if (!hasExplicitComposerModelSelection(currentDraft)) {
         applyStickyState(draftId);
-        const environmentSettings = environments.find(
+        const serverConfig = environments.find(
           (environment) => environment.environmentId === project.environmentId,
-        )?.serverConfig?.settings;
-        const defaultModelSelection = environmentSettings
+        )?.serverConfig;
+        const environmentSettings = serverConfig?.settings;
+        const environmentProviders =
+          appAtomRegistry.get(environmentServerConfigsAtom).get(project.environmentId)?.providers ??
+          [];
+        const rawDefaultModelSelection = environmentSettings
           ? resolveProjectSettings(environmentSettings, project.id, project).settings
               .defaultModelSelection
           : project.defaultModelSelection;
+        const defaultModelSelection = normalizeWebLegacyAgySelection(
+          rawDefaultModelSelection,
+          environmentProviders,
+          environmentSettings,
+        );
         if (defaultModelSelection) {
           setModelSelection(draftId, defaultModelSelection, { replaceOptions: true });
         }

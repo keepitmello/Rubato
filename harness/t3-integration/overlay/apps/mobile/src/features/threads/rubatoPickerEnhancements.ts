@@ -1,9 +1,100 @@
 // Rubato: mobile model picker enhancements — persistent section fold states across threads/opens,
 // and a top Favorites section mirroring desktop's favorites view.
-import type { ServerSettings } from "@t3tools/contracts";
+import type { ModelSelection, ProviderInstanceId, ServerSettings } from "@t3tools/contracts";
+import {
+  findUnifiedRubatoPiProvider,
+  isLocalAgyInstanceConfig,
+  normalizeUnifiedAgyFavorites,
+  normalizeUnifiedAgySelection,
+  unifiedAgyFavoriteToggleChanges,
+  type UnifiedAgyFavoriteLike,
+  type UnifiedAgyProviderLike,
+} from "@t3tools/shared/rubatoAgyAccounts";
 
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
 import { agyLoginGroups } from "./rubatoAgyLoginGroups";
+
+type MobileServerConfigLike = {
+  readonly providers: ReadonlyArray<UnifiedAgyProviderLike>;
+  readonly settings?: {
+    readonly providerInstances?: ServerSettings["providerInstances"] | undefined;
+    readonly rubatoAccountNames?: Readonly<Record<string, string>> | undefined;
+  } | undefined;
+} | null | undefined;
+
+/** Maps a legacy local-AGY mobile `ModelSelection` onto its unified `rubato-pi` `agy/<alias>/<model>` route. */
+export function normalizeMobileLegacyAgySelection<T extends ModelSelection | null | undefined>(
+  selection: T,
+  config: MobileServerConfigLike,
+): T {
+  if (!selection || !config) return selection;
+  return normalizeUnifiedAgySelection(selection, {
+    instances: config.settings?.providerInstances as Parameters<typeof normalizeUnifiedAgySelection>[1]["instances"],
+    accountNames: config.settings?.rubatoAccountNames,
+    providers: config.providers,
+  });
+}
+
+/** Whether `instanceId` is a local-AGY `antigravity` instance that should migrate to `rubato-pi` instead of locking. */
+export function isMobileLegacyLocalAgyMigrating(
+  instanceId: string | null | undefined,
+  config: MobileServerConfigLike,
+): boolean {
+  if (!instanceId || !config) return false;
+  const instances = config.settings?.providerInstances as
+    | Readonly<Record<string, Parameters<typeof isLocalAgyInstanceConfig>[0]>>
+    | undefined;
+  return (
+    isLocalAgyInstanceConfig(instances?.[instanceId]) &&
+    findUnifiedRubatoPiProvider(config.providers) !== null
+  );
+}
+
+/** Maps saved legacy local-AGY favorites onto unified `rubato-pi` `agy/*` favorites (deduplicated). */
+export function normalizeMobileFavorites<T extends UnifiedAgyFavoriteLike>(
+  favorites: ReadonlyArray<T>,
+  config: MobileServerConfigLike,
+): ReadonlyArray<T> {
+  if (!config) return favorites;
+  return normalizeUnifiedAgyFavorites(favorites, {
+    instances: config.settings?.providerInstances as Parameters<typeof normalizeUnifiedAgyFavorites>[1]["instances"],
+    accountNames: config.settings?.rubatoAccountNames,
+    providers: config.providers,
+  });
+}
+
+/** Computes `setModelFavorites` patch items for toggling a star without leaving legacy AGY ghost entries. */
+export function mobileFavoriteToggleChanges(
+  rawFavorites: ReadonlyArray<UnifiedAgyFavoriteLike>,
+  option: Pick<ModelOption, "selection">,
+  config: MobileServerConfigLike,
+): {
+  readonly nextFavorite: boolean;
+  readonly changes: ReadonlyArray<{
+    readonly provider: ProviderInstanceId;
+    readonly model: string;
+    readonly favorite: boolean;
+  }>;
+} {
+  const result = unifiedAgyFavoriteToggleChanges(
+    rawFavorites,
+    option.selection.instanceId,
+    option.selection.model,
+    {
+      instances: config?.settings?.providerInstances as Parameters<typeof unifiedAgyFavoriteToggleChanges>[3]["instances"],
+      accountNames: config?.settings?.rubatoAccountNames,
+      providers: config?.providers,
+    },
+  );
+  return {
+    nextFavorite: result.nextFavorite,
+    changes: result.changes.map((entry) => ({
+      provider: entry.provider as ProviderInstanceId,
+      model: entry.model,
+      favorite: entry.favorite,
+    })),
+  };
+}
 
 export const FAVORITES_SECTION_KEY = "@favorites";
 

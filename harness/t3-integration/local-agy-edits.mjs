@@ -16,6 +16,8 @@ const support = 'apps/server/src/provider/acp/AntigravityAcpSupport.ts';
 
 export const localAgyOverlays = [
   'apps/server/src/provider/RubatoLocalAgy.ts',
+  'apps/server/src/orchestration-v2/RubatoLegacyAgyMigration.ts',
+  'apps/server/src/orchestration-v2/RubatoLegacyAgyMigration.test.ts',
   'apps/server/src/provider/RubatoAgyLogin.ts',
   'apps/server/src/provider/RubatoAgyLogin.test.ts',
   'apps/server/src/provider/RubatoAgyTools.ts',
@@ -819,6 +821,288 @@ export const localAgyEdits = {
       '          )\n' +
       '        : Effect.void\n' +
       '      ).pipe(Effect.andThen(Effect.suspend(() => provider.onSignedOut))),\n',
+      'replace',
+    ],
+  ],
+  // Rubato: legacy local-AGY Antigravity threads auto-migrate onto unified rubato-pi agy/*
+  // via cross-provider handoff without locking to antigravity.
+  'apps/web/src/components/ChatView.tsx': [
+    [
+      'import { useComposerSelection } from "./chat/useComposerSelection";\n',
+      'import { useComposerSelection } from "./chat/useComposerSelection";\n' +
+      'import {\n' +
+      '  isWebLegacyLocalAgyMigrating,\n' +
+      '  normalizeWebLegacyAgySelection,\n' +
+      '} from "./chat/rubatoAgyPicker";\n',
+      'replace',
+    ],
+    [
+      '  const lockedProvider = deriveLockedProvider({\n' +
+      '    thread: activeThread,\n' +
+      '    selectedProvider: selectedProviderByThreadId,\n' +
+      '    threadProvider,\n' +
+      '    providers: providerStatuses,\n' +
+      '  });\n' +
+      '  const modelPickerLockedProvider = supportsProviderSwitchingViaHandoff ? null : lockedProvider;\n',
+      '  const rawLockedProvider = deriveLockedProvider({\n' +
+      '    thread: activeThread,\n' +
+      '    selectedProvider: selectedProviderByThreadId,\n' +
+      '    threadProvider,\n' +
+      '    providers: providerStatuses,\n' +
+      '  });\n' +
+      '  const legacyLocalAgyMigrating = isWebLegacyLocalAgyMigrating(\n' +
+      '    activeRuntime?.providerInstanceId ?? activeThread?.modelSelection.instanceId,\n' +
+      '    providerStatuses,\n' +
+      '    settings,\n' +
+      '  );\n' +
+      '  const lockedProvider = legacyLocalAgyMigrating ? null : rawLockedProvider;\n' +
+      '  const modelPickerLockedProvider =\n' +
+      '    supportsProviderSwitchingViaHandoff || legacyLocalAgyMigrating ? null : lockedProvider;\n',
+      'replace',
+    ],
+    [
+      '  const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;\n' +
+      '  const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({\n' +
+      '    entries: providerInstanceEntries,\n' +
+      '    candidateInstanceIds: [\n' +
+      '      selectedProviderByThreadId,\n' +
+      '      activeRuntime?.providerInstanceId,\n' +
+      '      activeThreadModelInstanceId,\n' +
+      '      activeProjectDefaultModelSelection?.instanceId,\n' +
+      '    ],\n' +
+      '    lockedProvider,\n' +
+      '    lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,\n' +
+      '  });\n',
+      '  const normalizedActiveThreadModelSelection = normalizeWebLegacyAgySelection(\n' +
+      '    activeThread?.modelSelection,\n' +
+      '    providerStatuses,\n' +
+      '    settings,\n' +
+      '  );\n' +
+      '  const normalizedProjectDefaultModelSelection = normalizeWebLegacyAgySelection(\n' +
+      '    activeProjectDefaultModelSelection,\n' +
+      '    providerStatuses,\n' +
+      '    settings,\n' +
+      '  );\n' +
+      '  const activeThreadModelInstanceId = normalizedActiveThreadModelSelection?.instanceId;\n' +
+      '  const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({\n' +
+      '    entries: providerInstanceEntries,\n' +
+      '    candidateInstanceIds: [\n' +
+      '      isWebLegacyLocalAgyMigrating(selectedProviderByThreadId, providerStatuses, settings)\n' +
+      '        ? null\n' +
+      '        : selectedProviderByThreadId,\n' +
+      '      legacyLocalAgyMigrating ? null : activeRuntime?.providerInstanceId,\n' +
+      '      activeThreadModelInstanceId,\n' +
+      '      normalizedProjectDefaultModelSelection?.instanceId,\n' +
+      '    ],\n' +
+      '    lockedProvider,\n' +
+      '    lockedInstanceId: legacyLocalAgyMigrating\n' +
+      '      ? undefined\n' +
+      '      : (activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId),\n' +
+      '  });\n',
+      'replace',
+    ],
+    [
+      '    lockedProvider,\n    supportsProviderSwitchingViaHandoff,\n',
+      '    lockedProvider,\n    supportsProviderSwitchingViaHandoff: supportsProviderSwitchingViaHandoff || legacyLocalAgyMigrating,\n',
+      'replace',
+    ],
+  ],
+  'apps/web/src/components/chat/ChatComposer.tsx': [
+    [
+      'import { withEngineRouteModel } from "./rubatoEngineRouteModel";\n',
+      'import { withEngineRouteModel } from "./rubatoEngineRouteModel";\n' +
+      'import {\n' +
+      '  filterWebVisibleComposerProviders,\n' +
+      '  isWebLegacyLocalAgyMigrating,\n' +
+      '  normalizeWebLegacyAgySelection,\n' +
+      '} from "./rubatoAgyPicker";\n',
+      'replace',
+    ],
+    [
+      '  const companionActiveModelSelection = useCompanionActiveModelSelection(activeThread?.id);\n' +
+      '  const effectiveThreadModelSelection = companionActiveModelSelection ?? activeThreadModelSelection;\n' +
+      '  const composerProviderStatuses = withEngineRouteModel(providerStatuses, effectiveThreadModelSelection);\n' +
+      '  const {\n' +
+      '    providerInstanceEntries,\n' +
+      '    selectedProviderEntry,\n' +
+      '    lockedContinuationGroupKey,\n' +
+      '    unavailableProviderInstanceId,\n' +
+      '    selectedInstanceId,\n' +
+      '    selectedProvider,\n' +
+      '    selectedProviderModels,\n' +
+      '    composerModelOptions,\n' +
+      '    selectedModel,\n' +
+      '    composerProviderState,\n' +
+      '  } = useComposerProviderModel({\n' +
+      '    providerStatuses: composerProviderStatuses,\n' +
+      '    settings,\n' +
+      '    activeProjectId,\n' +
+      '    threadRef: composerDraftTarget,\n' +
+      '    threadModelSelection: effectiveThreadModelSelection,\n' +
+      '    projectModelSelection: activeProjectDefaultModelSelection,\n' +
+      '    promptInjectionState: getComposerPromptInjectionState(prompt),\n' +
+      '    threadStarted: threadHasStarted(activeThread),\n' +
+      '    candidateInstanceIds: [\n' +
+      '      companionActiveModelSelection?.instanceId ?? activeThread?.runtime?.providerInstanceId,\n' +
+      '      effectiveThreadModelSelection?.instanceId,\n' +
+      '      activeProjectDefaultModelSelection?.instanceId,\n' +
+      '    ],\n' +
+      '    lockedProvider: companionActiveModelSelection ? null : lockedProvider,\n' +
+      '    lockedInstanceId: companionActiveModelSelection\n' +
+      '      ? undefined\n' +
+      '      : (activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId),\n' +
+      '  });\n',
+      '  const companionActiveModelSelection = useCompanionActiveModelSelection(activeThread?.id);\n' +
+      '  const rawEffectiveThreadModelSelection = companionActiveModelSelection ?? activeThreadModelSelection;\n' +
+      '  const effectiveThreadModelSelection = normalizeWebLegacyAgySelection(\n' +
+      '    rawEffectiveThreadModelSelection,\n' +
+      '    providerStatuses,\n' +
+      '    settings,\n' +
+      '  );\n' +
+      '  const normalizedProjectDefaultModelSelection = normalizeWebLegacyAgySelection(\n' +
+      '    activeProjectDefaultModelSelection,\n' +
+      '    providerStatuses,\n' +
+      '    settings,\n' +
+      '  );\n' +
+      '  const legacyLocalAgyRuntime = isWebLegacyLocalAgyMigrating(\n' +
+      '    activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId,\n' +
+      '    providerStatuses,\n' +
+      '    settings,\n' +
+      '  );\n' +
+      '  const composerProviderStatuses = filterWebVisibleComposerProviders(\n' +
+      '    withEngineRouteModel(providerStatuses, effectiveThreadModelSelection),\n' +
+      '    settings,\n' +
+      '  );\n' +
+      '  const {\n' +
+      '    providerInstanceEntries,\n' +
+      '    selectedProviderEntry,\n' +
+      '    lockedContinuationGroupKey,\n' +
+      '    unavailableProviderInstanceId,\n' +
+      '    selectedInstanceId,\n' +
+      '    selectedProvider,\n' +
+      '    selectedProviderModels,\n' +
+      '    composerModelOptions,\n' +
+      '    selectedModel,\n' +
+      '    composerProviderState,\n' +
+      '  } = useComposerProviderModel({\n' +
+      '    providerStatuses: composerProviderStatuses,\n' +
+      '    settings,\n' +
+      '    activeProjectId,\n' +
+      '    threadRef: composerDraftTarget,\n' +
+      '    threadModelSelection: effectiveThreadModelSelection,\n' +
+      '    projectModelSelection: normalizedProjectDefaultModelSelection,\n' +
+      '    promptInjectionState: getComposerPromptInjectionState(prompt),\n' +
+      '    threadStarted: threadHasStarted(activeThread),\n' +
+      '    candidateInstanceIds: [\n' +
+      '      companionActiveModelSelection?.instanceId ??\n' +
+      '        (legacyLocalAgyRuntime ? undefined : activeThread?.runtime?.providerInstanceId),\n' +
+      '      effectiveThreadModelSelection?.instanceId,\n' +
+      '      normalizedProjectDefaultModelSelection?.instanceId,\n' +
+      '    ],\n' +
+      '    lockedProvider: companionActiveModelSelection || legacyLocalAgyRuntime ? null : lockedProvider,\n' +
+      '    lockedInstanceId:\n' +
+      '      companionActiveModelSelection || legacyLocalAgyRuntime\n' +
+      '        ? undefined\n' +
+      '        : (activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId),\n' +
+      '  });\n',
+      'replace',
+    ],
+  ],
+  'apps/web/src/hooks/useHandleNewThread.ts': [
+    [
+      'import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";\n',
+      'import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";\n' +
+      'import { normalizeUnifiedAgySelection } from "@t3tools/shared/rubatoAgyAccounts";\n',
+      'replace',
+    ],
+    [
+      '    const carryModelSelection = composerModelSelection ?? carrySourceShell?.modelSelection ?? null;\n',
+      '    const targetProviders = environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [];\n' +
+      '    const carryModelSelection = normalizeUnifiedAgySelection(\n' +
+      '      composerModelSelection ?? carrySourceShell?.modelSelection ?? null,\n' +
+      '      {\n' +
+      '        instances: targetServerSettings?.providerInstances,\n' +
+      '        accountNames: targetServerSettings?.rubatoAccountNames,\n' +
+      '        providers: targetProviders,\n' +
+      '      },\n' +
+      '    );\n',
+      'replace',
+    ],
+    [
+      '    const configuredDefaultModelSelection = projectSettings.settings.defaultModelSelection ?? null;\n',
+      '    const configuredDefaultModelSelection = normalizeUnifiedAgySelection(\n' +
+      '      projectSettings.settings.defaultModelSelection ?? null,\n' +
+      '      {\n' +
+      '        instances: targetServerSettings?.providerInstances,\n' +
+      '        accountNames: targetServerSettings?.rubatoAccountNames,\n' +
+      '        providers: targetProviders,\n' +
+      '      },\n' +
+      '    );\n',
+      'replace',
+    ],
+  ],
+  // Server-side safety net: rewrite stale/older-client local-AGY selections onto rubato-pi
+  // and preserve saved/custom AGY agent prompts when migrating legacy AGY threads into Pi.
+  'apps/server/src/orchestration-v2/ThreadMessageIntake.ts': [
+    [
+      'import * as ThreadManagement from "./ThreadManagementService.ts";\n',
+      'import * as ThreadManagement from "./ThreadManagementService.ts";\n' +
+      'import {\n' +
+      '  normalizeDispatchCommandForLegacyAgy,\n' +
+      '  normalizeLaunchInputForLegacyAgy,\n' +
+      '  normalizeSendInputForLegacyAgy,\n' +
+      '} from "./RubatoLegacyAgyMigration.ts";\n',
+      'replace',
+    ],
+    [
+      'export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (\n' +
+      '  incoming: OrchestrationV2Command,\n' +
+      '  sender: { readonly managesProviders: boolean },\n' +
+      ') {\n' +
+      '  const command =\n',
+      'export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (\n' +
+      '  incoming: OrchestrationV2Command,\n' +
+      '  sender: { readonly managesProviders: boolean },\n' +
+      ') {\n' +
+      '  const normalizedIncoming = yield* normalizeDispatchCommandForLegacyAgy(incoming);\n' +
+      '  const command =\n',
+      'replace',
+    ],
+    [
+      '    incoming.type === "message.dispatch"\n' +
+      '      ? yield* withGuestAttachments(incoming)\n' +
+      '      : incoming.type === "queued-run.edit" && !sender.managesProviders\n' +
+      '        ? yield* withQueuedAttachmentsOnSignOutText(incoming)\n' +
+      '        : incoming;\n',
+      '    normalizedIncoming.type === "message.dispatch"\n' +
+      '      ? yield* withGuestAttachments(normalizedIncoming)\n' +
+      '      : normalizedIncoming.type === "queued-run.edit" && !sender.managesProviders\n' +
+      '        ? yield* withQueuedAttachmentsOnSignOutText(normalizedIncoming)\n' +
+      '        : normalizedIncoming;\n',
+      'replace',
+    ],
+    [
+      'export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (\n' +
+      '  input: ThreadManagement.ThreadManagementSendInput,\n' +
+      ') {\n' +
+      '  const threads = yield* ThreadManagement.ThreadManagementService;\n',
+      'export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (\n' +
+      '  rawInput: ThreadManagement.ThreadManagementSendInput,\n' +
+      ') {\n' +
+      '  const input = yield* normalizeSendInputForLegacyAgy(rawInput);\n' +
+      '  const threads = yield* ThreadManagement.ThreadManagementService;\n',
+      'replace',
+    ],
+    [
+      'export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (\n' +
+      '  input: ThreadLaunch.ThreadLaunchInput,\n' +
+      ') {\n' +
+      '  const launches = yield* ThreadLaunch.ThreadLaunchService;\n',
+      'export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (\n' +
+      '  rawInput: ThreadLaunch.ThreadLaunchInput,\n' +
+      ') {\n' +
+      '  const input = yield* normalizeLaunchInputForLegacyAgy(rawInput);\n' +
+      '  const launches = yield* ThreadLaunch.ThreadLaunchService;\n',
       'replace',
     ],
   ],

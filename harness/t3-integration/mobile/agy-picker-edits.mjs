@@ -14,11 +14,160 @@ export const mobileAgyPickerOverlays = [
 ];
 
 const sheet = 'apps/mobile/src/features/threads/ThreadSettingsSheet.tsx';
+const modelOptionsFile = 'apps/mobile/src/lib/modelOptions.ts';
+const composerStateFile = 'apps/mobile/src/state/use-thread-composer-state.ts';
 
 export const mobileAgyPickerEdits = {
+  // Rubato: unconditionally hide local-AGY Antigravity entries in all mobile pickers & /model
+  // popover once unified rubato-pi agy/* models are available, and map legacy local-AGY
+  // selections (saved defaults, sticky selections, legacy threads) onto rubato-pi agy/<alias>/<model>.
+  [modelOptionsFile]: [
+    [
+      'import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";\n',
+      'import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";\n' +
+      'import {\n' +
+      '  hasUnifiedPiAgyModelsInProviders,\n' +
+      '  isLocalAgyInstanceConfig,\n' +
+      '  normalizeUnifiedAgySelection,\n' +
+      '} from "@t3tools/shared/rubatoAgyAccounts";\n',
+      'replace',
+    ],
+    [
+      '  if (!selection || !config) {\n    return selection;\n  }\n',
+      '  if (!selection || !config) {\n    return selection;\n  }\n' +
+      '  selection = normalizeUnifiedAgySelection(selection, {\n' +
+      '    instances: config.settings?.providerInstances as Parameters<typeof normalizeUnifiedAgySelection>[1]["instances"],\n' +
+      '    accountNames: config.settings?.rubatoAccountNames,\n' +
+      '    providers: config.providers,\n' +
+      '  });\n',
+      'replace',
+    ],
+    [
+      '  const options = new Map<string, ModelOption>();\n  const lockedProvider = config?.providers.find(\n',
+      '  const options = new Map<string, ModelOption>();\n' +
+      '  const hideUnifiedLocalAgy = hasUnifiedPiAgyModelsInProviders(config?.providers);\n' +
+      '  const rawProviderInstances = config?.settings?.providerInstances as\n' +
+      '    | Readonly<Record<string, Parameters<typeof isLocalAgyInstanceConfig>[0]>>\n' +
+      '    | undefined;\n' +
+      '  if (hideUnifiedLocalAgy && fallbackModelSelection) {\n' +
+      '    fallbackModelSelection = normalizeUnifiedAgySelection(fallbackModelSelection, {\n' +
+      '      instances: rawProviderInstances,\n' +
+      '      accountNames: config?.settings?.rubatoAccountNames,\n' +
+      '      providers: config?.providers,\n' +
+      '    });\n' +
+      '  }\n' +
+      '  if (\n' +
+      '    hideUnifiedLocalAgy &&\n' +
+      '    providerInstanceId !== undefined &&\n' +
+      '    isLocalAgyInstanceConfig(rawProviderInstances?.[providerInstanceId])\n' +
+      '  ) {\n' +
+      '    providerInstanceId = undefined;\n' +
+      '  }\n' +
+      '  const lockedProvider = config?.providers.find(\n',
+      'replace',
+    ],
+    [
+      '  for (const provider of config?.providers ?? []) {\n    if (\n',
+      '  for (const provider of config?.providers ?? []) {\n' +
+      '    if (\n' +
+      '      hideUnifiedLocalAgy &&\n' +
+      '      provider.driver === "antigravity" &&\n' +
+      '      isLocalAgyInstanceConfig(rawProviderInstances?.[provider.instanceId])\n' +
+      '    ) {\n' +
+      '      continue;\n' +
+      '    }\n' +
+      '    if (\n',
+      'replace',
+    ],
+  ],
   [sheet]: [
     ['import { ModelRow, ChoiceRow } from "./ThreadSettingsRows";\n',
-      'import { agyLoginGroups, type AgyLoginChoice } from "./rubatoAgyLoginGroups";\n'],
+      'import { agyLoginGroups, type AgyLoginChoice } from "./rubatoAgyLoginGroups";\n' +
+      'import {\n' +
+      '  isMobileLegacyLocalAgyMigrating,\n' +
+      '  mobileFavoriteToggleChanges,\n' +
+      '  normalizeMobileFavorites,\n' +
+      '  normalizeMobileLegacyAgySelection,\n' +
+      '} from "./rubatoPickerEnhancements";\n'],
+    [
+      '  const modelFavorites = resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, {\n' +
+      '    favorites: legacyFavorites,\n' +
+      '  }).favorites;\n',
+      '  const rawModelFavorites = resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, {\n' +
+      '    favorites: legacyFavorites,\n' +
+      '  }).favorites;\n' +
+      '  const modelFavorites = normalizeMobileFavorites(rawModelFavorites, config);\n',
+      'replace',
+    ],
+    [
+      '    const previous = pendingFavorites.current.get(key);\n' +
+      '    const previousFavorite =\n' +
+      '      previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)\n' +
+      '        ? previous.favorite\n' +
+      '        : favorites.some(\n' +
+      '            (favorite) =>\n' +
+      '              favorite.provider === option.selection.instanceId &&\n' +
+      '              favorite.model === option.selection.model,\n' +
+      '          );\n' +
+      '    const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };\n' +
+      '    pendingFavorites.current.set(key, pending);\n' +
+      '    void Haptics.selectionAsync();\n' +
+      '    const result = await saveSettings({\n' +
+      '      environmentId: environmentId,\n' +
+      '      input: {\n' +
+      '        patch: {\n' +
+      '          setModelFavorites: [\n' +
+      '            {\n' +
+      '              provider: option.selection.instanceId,\n' +
+      '              model: option.selection.model,\n' +
+      '              favorite: pending.favorite,\n' +
+      '            },\n' +
+      '          ],\n',
+      '    const currentConfig = registry.get(environmentServerConfigsAtom).get(environmentId);\n' +
+      '    const { nextFavorite: computedNext, changes } = mobileFavoriteToggleChanges(\n' +
+      '      favorites,\n' +
+      '      option,\n' +
+      '      currentConfig,\n' +
+      '    );\n' +
+      '    const previous = pendingFavorites.current.get(key);\n' +
+      '    const desiredFavorite =\n' +
+      '      previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)\n' +
+      '        ? !previous.favorite\n' +
+      '        : computedNext;\n' +
+      '    const setModelFavorites = desiredFavorite\n' +
+      '      ? [{ provider: option.selection.instanceId, model: option.selection.model, favorite: true }]\n' +
+      '      : !computedNext\n' +
+      '        ? [...changes]\n' +
+      '        : [{ provider: option.selection.instanceId, model: option.selection.model, favorite: false }];\n' +
+      '    const pending = { favorite: desiredFavorite, settings: currentSettings, pending: true };\n' +
+      '    pendingFavorites.current.set(key, pending);\n' +
+      '    void Haptics.selectionAsync();\n' +
+      '    const result = await saveSettings({\n' +
+      '      environmentId: environmentId,\n' +
+      '      input: {\n' +
+      '        patch: {\n' +
+      '          setModelFavorites,\n',
+      'replace',
+    ],
+    [
+      '  const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;\n' +
+      '  const lockedProviderInstanceId = threadAllowsProviderSwitch({\n' +
+      '    thread: selectedThread,\n' +
+      '    projection: structure?.projection,\n' +
+      '  })\n' +
+      '    ? undefined\n' +
+      '    : modelSelection.instanceId;\n',
+      '  const rawModelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;\n' +
+      '  const modelSelection = normalizeMobileLegacyAgySelection(rawModelSelection, serverConfig);\n' +
+      '  const lockedProviderInstanceId =\n' +
+      '    threadAllowsProviderSwitch({\n' +
+      '      thread: selectedThread,\n' +
+      '      projection: structure?.projection,\n' +
+      '    }) || isMobileLegacyLocalAgyMigrating(rawModelSelection.instanceId, serverConfig)\n' +
+      '      ? undefined\n' +
+      '      : modelSelection.instanceId;\n',
+      'replace',
+    ],
     ['  readonly toggleProvider: (providerKey: string) => void;\n',
       '  readonly toggleProvider: (providerKey: string) => void;\n' +
       '  readonly agyChoices: ReadonlyMap<string, AgyLoginChoice>;\n' +
@@ -117,5 +266,72 @@ export const mobileAgyPickerEdits = {
       'replace'],
     ['    if (item.kind === "notice") {\n',
       '    if (item.kind === "agyAgents") {\n      return <ThreadSettingsAgyAgentChoice item={item} />;\n    }\n'],
+  ],
+  [composerStateFile]: [
+    [
+      'import { threadAllowsProviderSwitch } from "./thread-provider-switching";\n',
+      'import { threadAllowsProviderSwitch } from "./thread-provider-switching";\n' +
+      'import {\n' +
+      '  isMobileLegacyLocalAgyMigrating,\n' +
+      '  normalizeMobileLegacyAgySelection,\n' +
+      '} from "../features/threads/rubatoPickerEnhancements";\n',
+      'replace',
+    ],
+    [
+      '  const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;\n' +
+      '  const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n',
+      '  const rawModelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;\n' +
+      '  const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n' +
+      '  const modelSelection = normalizeMobileLegacyAgySelection(rawModelSelection, serverConfig);\n',
+      'replace',
+    ],
+    [
+      '  const canSwitchThreadProvider = threadAllowsProviderSwitch({\n' +
+      '    thread: selectedThreadShell,\n' +
+      '    projection: selectedThreadProjection?.projection,\n' +
+      '  });\n',
+      '  const canSwitchThreadProvider =\n' +
+      '    threadAllowsProviderSwitch({\n' +
+      '      thread: selectedThreadShell,\n' +
+      '      projection: selectedThreadProjection?.projection,\n' +
+      '    }) || isMobileLegacyLocalAgyMigrating(rawModelSelection?.instanceId, serverConfig);\n',
+      'replace',
+    ],
+    [
+      '        ...(!edit.followsThreadSelection || draft.modelSelection\n' +
+      '          ? { modelSelection: draft.modelSelection ?? thread.modelSelection }\n' +
+      '          : {}),\n',
+      '        ...(!edit.followsThreadSelection || draft.modelSelection\n' +
+      '          ? {\n' +
+      '              modelSelection: normalizeMobileLegacyAgySelection(\n' +
+      '                draft.modelSelection ?? thread.modelSelection,\n' +
+      '                selectedEnvironmentRuntime?.serverConfig,\n' +
+      '              ),\n' +
+      '            }\n' +
+      '          : {}),\n',
+      'replace',
+    ],
+    [
+      '    const modelSelection = draft.modelSelection ?? thread.modelSelection;\n' +
+      '    const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n',
+      '    const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n' +
+      '    const modelSelection = normalizeMobileLegacyAgySelection(\n' +
+      '      draft.modelSelection ?? thread.modelSelection,\n' +
+      '      serverConfig,\n' +
+      '    );\n',
+      'replace',
+    ],
+    [
+      '    // Goal commands belong to the thread itself, not the model or modes picked in the draft.\n' +
+      '    const modelSelection = thread.modelSelection;\n' +
+      '    const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n',
+      '    // Goal commands belong to the thread itself, not the model or modes picked in the draft.\n' +
+      '    const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n' +
+      '    const modelSelection = normalizeMobileLegacyAgySelection(\n' +
+      '      thread.modelSelection,\n' +
+      '      serverConfig,\n' +
+      '    );\n',
+      'replace',
+    ],
   ],
 };
