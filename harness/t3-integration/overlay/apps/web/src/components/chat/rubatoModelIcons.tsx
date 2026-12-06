@@ -24,6 +24,7 @@ const OpenCodeIcon = packageIcon("opencode");
 const VENDOR_ICONS: Record<string, Icon> = {
   "openai-codex": OpenAI,
   anthropic: ClaudeAI,
+  agy: AntigravityIcon,
   xai: GrokIcon,
   "google-antigravity": AntigravityIcon,
   kiro: KiroIcon,
@@ -38,6 +39,7 @@ const VENDOR_ICONS: Record<string, Icon> = {
 const VENDOR_LABELS: Record<string, string> = {
   "openai-codex": "OpenAI",
   anthropic: "Claude",
+  agy: "Antigravity",
   xai: "xAI",
   "google-antigravity": "Antigravity",
   kiro: "Kiro",

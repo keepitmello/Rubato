@@ -12,6 +12,43 @@ import { orderPickerItems } from "@t3tools/shared/rubatoAccountPrefs";
 import type { ProviderGroup } from "../../lib/modelOptions";
 
 const RUBATO_DRIVER = "rubato-pi";
+const ANTIGRAVITY_DRIVER = "antigravity";
+const LOCAL_AGY_AGENT = "RUBATO_LOCAL_AGY_AGENT";
+
+function hasUnifiedPiAgyModels(groups: ReadonlyArray<ProviderGroup>): boolean {
+  return groups.some(
+    (group) =>
+      group.models[0]?.providerDriver === RUBATO_DRIVER &&
+      group.models.some((model) => {
+        const slug = model.selection?.model ?? "";
+        return slug.startsWith("agy/") || model.key.includes(":agy/");
+      }),
+  );
+}
+
+type PlainInstances = Readonly<
+  Record<
+    string,
+    | {
+        readonly driver?: unknown;
+        readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: unknown }> | undefined;
+      }
+    | undefined
+  >
+>;
+
+function isLocalAgyInstance(
+  instances: ServerSettings["providerInstances"] | undefined,
+  instanceId: string,
+): boolean {
+  const inst = (instances as PlainInstances | undefined)?.[instanceId];
+  if (!inst || inst.driver !== ANTIGRAVITY_DRIVER) return false;
+  return Boolean(
+    inst.environment?.some(
+      (entry) => entry.name === LOCAL_AGY_AGENT && typeof entry.value === "string" && entry.value.trim().length > 0,
+    ),
+  );
+}
 
 export interface AgyLoginChoice {
   /** The login's agents that have models here, the lead first. */
@@ -35,10 +72,19 @@ export function agyLoginGroups(input: {
   /** Each merged login's agent choice, by the section's providerKey (the login's railId). */
   readonly choices: ReadonlyMap<string, AgyLoginChoice>;
 } {
-  const byInstance = new Map(input.groups.map((group) => [group.providerKey, group]));
+  // When Rubato already lists unified `agy/*` models and this sheet is not inspecting a legacy
+  // `antigravity` thread, omit the duplicate local-AGY Antigravity sections.
+  const displayedOnLegacyAgy =
+    typeof input.displayedInstanceId === "string" &&
+    (input.instances as PlainInstances | undefined)?.[input.displayedInstanceId]?.driver === ANTIGRAVITY_DRIVER;
+  const activeGroups =
+    !displayedOnLegacyAgy && hasUnifiedPiAgyModels(input.groups)
+      ? input.groups.filter((group) => !isLocalAgyInstance(input.instances, group.providerKey))
+      : input.groups;
+  const byInstance = new Map(activeGroups.map((group) => [group.providerKey, group]));
   const allAccounts = agyPickerAccounts(
     input.instances as Parameters<typeof agyPickerAccounts>[0],
-    input.groups.map((group) => group.providerKey),
+    activeGroups.map((group) => group.providerKey),
     input.accountNames,
   );
   const accountOf = new Map(
@@ -55,7 +101,7 @@ export function agyLoginGroups(input: {
       : base;
   };
   if (input.narrowed) {
-    const groups = input.groups.map((group) => {
+    const groups = activeGroups.map((group) => {
       const account = accountOf.get(group.providerKey);
       const agent = account?.agents.find((candidate) => candidate.instanceId === group.providerKey);
       if (!account) return group;
@@ -66,7 +112,7 @@ export function agyLoginGroups(input: {
     return { groups: arrange(groups), choices };
   }
   const seen = new Set<string>();
-  const groups = input.groups.flatMap((group): ReadonlyArray<ProviderGroup> => {
+  const groups = activeGroups.flatMap((group): ReadonlyArray<ProviderGroup> => {
     const account = accountOf.get(group.providerKey);
     if (!account) return [group];
     if (seen.has(account.railId)) return [];

@@ -18,10 +18,15 @@ function providerAndId(model: string): { readonly provider: string; readonly id:
   if (slash <= 0 || slash === model.length - 1) {
     return { provider: "", id: model.trim().toLowerCase() }
   }
-  return {
-    provider: model.slice(0, slash).toLowerCase(),
-    id: model.slice(slash + 1).toLowerCase(),
+  const provider = model.slice(0, slash).toLowerCase()
+  let id = model.slice(slash + 1).toLowerCase()
+  if (provider === "agy") {
+    const accountSlash = id.indexOf("/")
+    if (accountSlash > 0 && accountSlash < id.length - 1) {
+      id = id.slice(accountSlash + 1)
+    }
   }
+  return { provider, id }
 }
 
 function isSolModel(model: string): boolean {

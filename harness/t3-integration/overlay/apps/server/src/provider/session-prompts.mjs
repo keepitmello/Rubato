@@ -12,6 +12,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 const PROMPT_FILE = /\.(md|markdown|txt)$/i;
+/** Internal Rubato-generated agy agent files excluded from user prompt discovery. */
+const INTERNAL_AGY_AGENT = /^(?:rubato-lead(?:-[0-9a-f]+)?|rubato-teammate|rubato-agent|rubato-companion-[0-9a-f]+|rubato-prompt-[0-9a-f]+)\.md$/i;
 /** pi-server refuses a larger replacement prompt (session-files.mjs SYSTEM_PROMPT_LIMIT). */
 export const SESSION_PROMPT_LIMIT = 512 * 1024;
 export const INLINE_PROMPT_LABEL = '직접 쓴 프롬프트';
@@ -24,11 +26,24 @@ export class SessionPromptError extends Error {
 }
 
 export function sessionPromptPlaces({ home = homedir() } = {}) {
-  return { folder: path.join(home, '.rubato', 'prompts'), extras: [path.join(home, 'Documents', 'SOUL.md')] };
+  return {
+    folder: path.join(home, '.rubato', 'prompts'),
+    extras: [path.join(home, 'Documents', 'SOUL.md')],
+    agyAgentsDir: path.join(home, '.gemini', 'config', 'agents'),
+  };
 }
 
 const labelOf = (file) => path.basename(file).replace(PROMPT_FILE, '');
 const entryOf = (file) => ({ id: `file:${file}`, label: labelOf(file), source: file });
+
+function parseAgentFrontmatter(raw) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
+  if (!match) return { name: undefined, body: raw };
+  const nameLine = /^\s*name:\s*(.+?)\s*$/m.exec(match[1]);
+  const rawName = nameLine?.[1]?.trim();
+  const name = rawName ? rawName.replace(/^(['"])(.*)\1$/, '$2').trim() : undefined;
+  return { name: name || undefined, body: raw.slice(match[0].length) };
+}
 
 async function isFile(file) {
   try { return (await stat(file)).isFile(); } catch { return false; }
@@ -45,7 +60,28 @@ export async function listSessionPrompts(places = sessionPromptPlaces()) {
   }
   files.sort((a, b) => labelOf(a).localeCompare(labelOf(b)));
   for (const extra of places.extras ?? []) if (!files.includes(extra) && await isFile(extra)) files.push(extra);
-  return files.map(entryOf);
+  const entries = files.map(entryOf);
+  // Also discover user-authored custom agy agents (e.g. Helena mode in ~/.gemini/config/agents/helena.md)
+  // so they work directly through Rubato's built-in /system-prompt chip on every model family.
+  if (typeof places.agyAgentsDir === 'string' && places.agyAgentsDir) {
+    let agentNames = [];
+    try { agentNames = await readdir(places.agyAgentsDir); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const agentEntries = [];
+    for (const name of agentNames) {
+      if (name.startsWith('.') || !/\.md$/i.test(name) || INTERNAL_AGY_AGENT.test(name)) continue;
+      const file = path.join(places.agyAgentsDir, name);
+      if (files.includes(file) || !(await isFile(file))) continue;
+      let label = labelOf(file);
+      try {
+        const parsed = parseAgentFrontmatter(await readFile(file, 'utf8'));
+        if (parsed.name) label = parsed.name;
+      } catch { /* keep filename stem */ }
+      agentEntries.push({ id: `file:${file}`, label, source: file });
+    }
+    agentEntries.sort((a, b) => a.label.localeCompare(b.label));
+    entries.push(...agentEntries);
+  }
+  return entries;
 }
 
 // iCloud Optimize can leave Documents files as dataless stubs that fail to read until
@@ -79,7 +115,12 @@ export async function resolveSessionPrompt(choice, places = sessionPromptPlaces(
   if (typeof choice?.id === 'string') {
     const entry = (await listSessionPrompts(places)).find((item) => item.id === choice.id);
     if (!entry) throw new SessionPromptError('not-found', 'That prompt file is no longer in the prompt folder.');
-    return { text: checked(await readPromptFile(entry.source)), label: entry.label, source: entry.source };
+    let content = await readPromptFile(entry.source);
+    if (typeof places.agyAgentsDir === 'string' && places.agyAgentsDir &&
+        path.dirname(entry.source) === places.agyAgentsDir) {
+      content = parseAgentFrontmatter(content).body;
+    }
+    return { text: checked(content), label: entry.label, source: entry.source };
   }
   const text = checked(choice?.text);
   const label = typeof choice?.label === 'string' && choice.label.trim() ? choice.label.trim().slice(0, 200) : INLINE_PROMPT_LABEL;

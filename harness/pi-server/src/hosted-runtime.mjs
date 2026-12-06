@@ -7,13 +7,147 @@ import { buildStockPiArgs, stockPiSupportEnv } from '../../rubato-pi/src/launch.
 import { createSessionLink } from './session-link.mjs';
 import { COMPANION_ROLE, applyGeminiRhythmDefaults } from '../../companion/companion.mjs';
 import { clearCompanionEnv, companionEnv, companionModelSelection, validModelSelection } from '../../companion/registry.mjs';
-import { COMPANION_AGY_PROVIDER, COMPANION_MODEL_ENTRY, createCompanionAgyProvider, resolveCompanionAgy } from './companion-agy.mjs';
+import {
+  COMPANION_AGY_PROVIDER,
+  COMPANION_MODEL_ENTRY,
+  createCompanionAgyProvider,
+  listConfiguredAgyModels,
+  resolveCompanionAgy,
+} from './companion-agy.mjs';
 import { SCHEDULED_AGY_ENTRY, SCHEDULED_ACCOUNT_ERROR, scheduledAgy } from './scheduled-agy.mjs';
 
 const AGY_ROUTE = Symbol('rubato.hosted.agy-route');
 const AGY_DISPOSE = Symbol('rubato.hosted.agy-dispose');
 const AGY_STEER_SUB = Symbol('rubato.hosted.agy-steer-sub');
 const AGY_USER_STEER = Symbol('rubato.hosted.agy-user-steer');
+export const AGY_RESTORE_ERROR = Symbol('rubato.hosted.agy-restore-error');
+
+/**
+ * Parses an ordinary unified Pi-AGY model selection (`provider: 'agy'`, `modelId: 'main/gemini-4-neon'`
+ * or `'sub/gemini-4-neon'` or `'gemini-4-neon'`). Returns null for non-AGY Pi models.
+ */
+export function parseOrdinaryAgyModel(provider, modelId) {
+  if (typeof provider !== 'string' || typeof modelId !== 'string' || !modelId) return null;
+  if (provider !== 'agy' && provider !== 'rubato-agy-cli' && provider !== 'rubato-agy-profile') return null;
+  let selection;
+  try {
+    selection = scheduledAgy(`${provider}/${modelId}`, null);
+  } catch {
+    return null;
+  }
+  if (!selection) return null;
+  return { provider, modelId, selection };
+}
+
+/**
+ * Normalizes a companion model selection so unified picker slugs (`agy/main/gemini-4-neon`,
+ * `agy/sub/gemini-4-neon-medium`) resolve onto the companion's official AGY ACP route.
+ */
+export function normalizeCompanionAgySelection(selection) {
+  if (!selection || typeof selection.model !== 'string' || !selection.model.includes('/')) return selection;
+  const split = selection.model.indexOf('/');
+  const parsed = parseOrdinaryAgyModel(selection.model.slice(0, split), selection.model.slice(split + 1));
+  return parsed ? parsed.selection : selection;
+}
+
+/**
+ * Merges Pi's reported available models with enriched unified AGY catalog rows,
+ * preferring the enriched AGY metadata (`name`, `agyAccount`, `startThinkingLevel`)
+ * over Pi's bare registered active model entry.
+ */
+export function mergeAvailableAgyModels(baseModels, agyModels) {
+  if (!Array.isArray(agyModels) || agyModels.length === 0) return baseModels;
+  const agyByKey = new Map(agyModels.map(m => [`${m.provider}/${m.id}`, m]));
+  const seen = new Set();
+  const merged = [];
+  for (const model of baseModels) {
+    const key = `${model.provider}/${model.id}`;
+    seen.add(key);
+    const enriched = agyByKey.get(key);
+    merged.push(enriched ? { ...model, ...enriched } : model);
+  }
+  for (const model of agyModels) {
+    const key = `${model.provider}/${model.id}`;
+    if (!seen.has(key)) merged.push(model);
+  }
+  return merged;
+}
+
+/**
+ * Wires ordinary mid-thread AGY model switching, `get_available_models` AGY catalog enrichment,
+ * and clean route teardown on switch-back to standard Pi models (Claude/Codex/etc.).
+ */
+export function createOrdinaryAgyDispatcher({
+  runtime,
+  metadata,
+  scheduled,
+  env,
+  bound,
+  transport,
+  pendingAgyModels,
+  configureOrdinaryAgy,
+  listAgyModels = listConfiguredAgyModels,
+}) {
+  return async (command) => {
+    if (!metadata?.companion && !scheduled) {
+      if (command.type === 'get_available_models') {
+        const agyModels = await listAgyModels(env).catch(() => []);
+        if (command.id !== undefined) pendingAgyModels.set(command.id, agyModels);
+        try {
+          return await bound.dispatch(command);
+        } finally {
+          if (command.id !== undefined) pendingAgyModels.delete(command.id);
+        }
+      }
+      if ((command.type === 'prompt' || command.type === 'follow_up' || command.type === 'steer') && runtime[AGY_RESTORE_ERROR]) {
+        return transport.output({
+          id: command.id,
+          type: 'response',
+          command: command.type,
+          success: false,
+          error: runtime[AGY_RESTORE_ERROR],
+        });
+      }
+      if (command.type === 'set_model') {
+        const parsed = parseOrdinaryAgyModel(command.provider, command.modelId);
+        if (parsed) {
+          try {
+            if (runtime.session.isStreaming) {
+              throw new Error('Wait for the current turn to finish before changing models');
+            }
+            await configureOrdinaryAgy(runtime, metadata, parsed, env);
+            runtime[AGY_RESTORE_ERROR] = undefined;
+            return transport.output({
+              id: command.id,
+              type: 'response',
+              command: command.type,
+              success: true,
+              data: runtime.session.model,
+            });
+          } catch (error) {
+            return transport.output({
+              id: command.id,
+              type: 'response',
+              command: command.type,
+              success: false,
+              error: error.message,
+            });
+          }
+        }
+        const result = await bound.dispatch(command);
+        if (runtime.session.model?.provider === command.provider && runtime.session.model?.id === command.modelId) {
+          runtime[AGY_RESTORE_ERROR] = undefined;
+        }
+        if (runtime[AGY_ROUTE] && !parseOrdinaryAgyModel(runtime.session.model?.provider, runtime.session.model?.id)) {
+          runtime[AGY_ROUTE].close();
+          runtime[AGY_ROUTE] = undefined;
+        }
+        return result;
+      }
+    }
+    return bound.dispatch(command);
+  };
+}
 
 /**
  * Routes a person's mid-turn `steer` (from T3 web/mobile or CLI) straight into an active
@@ -134,53 +268,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
   const { runRpcMode } = await load(base + 'modes/rpc/rpc-mode.js');
   const { runMigrations } = await load(base + 'migrations.js');
   const ai = 'node_modules/@earendil-works/pi-ai/dist/';
-  async function configureSessionModel(runtime, metadata, selection, env, scheduled) {
-    if (!selection) return;
-    const modelRuntime = runtime.services.modelRuntime;
-    const account = await resolveCompanionAgy(selection, env).catch(error => {
-      if (!scheduled) throw error;
-      // Plain startup exceptions cross the socket as "Internal server error".
-      // Only account lookup failures warrant telling the scheduler to blame the selection.
-      throw new RemoteServiceError('service_invalid_value', `${SCHEDULED_ACCOUNT_ERROR} ${selection.instanceId}: ${error.message}`);
-    });
-    let provider, modelId, nextRoute;
-    if (account) {
-      const selectionKey = JSON.stringify([account, scheduled]);
-      const current = runtime.session.model;
-      if (runtime[AGY_ROUTE]?.selectionKey === selectionKey && current?.provider === runtime[AGY_ROUTE].provider &&
-          current?.id === (scheduled ? `${scheduled.instanceId}/${selection.model}` : selection.model)) {
-        return { provider: current.provider, id: current.id, contextWindow: current.contextWindow, selection };
-      }
-      const [{ createAssistantMessageEventStream }, { getCurrentSystemPrompt }, { kCursorExecResolved }] = await Promise.all([
-        load(ai + 'index.js'), load(ai + 'utils/transcript.js'), load(ai + 'utils/block-symbols.js'),
-      ]);
-      const route = createCompanionAgyProvider({ companionId: metadata.companionId ?? 'segno',
-        account, scheduled, resolveAccount: scheduled && (() => resolveCompanionAgy(selection, env)), createAssistantMessageEventStream, getCurrentSystemPrompt,
-        sessionManager: runtime.session.sessionManager,
-        markResolved(block) { block[kCursorExecResolved] = true; },
-      });
-      route.selectionKey = selectionKey;
-      nextRoute = route;
-      provider = route.provider;
-      modelId = scheduled ? `${scheduled.instanceId}/${selection.model}` : selection.model;
-      modelRuntime.registerProvider(provider, route.config);
-    } else {
-      const split = selection.model.indexOf('/');
-      if (split < 1) throw new Error('Select a valid companion model');
-      provider = selection.model.slice(0, split);
-      modelId = selection.model.slice(split + 1);
-      if (provider.startsWith(COMPANION_AGY_PROVIDER)) throw new Error('Select the Antigravity account, not its internal route');
-    }
-    const model = modelRuntime.getModel(provider, modelId);
-    try {
-      if (!model) throw new Error(`Companion model is unavailable: ${selection.model}`);
-      if (runtime.session.model?.provider !== provider || runtime.session.model?.id !== modelId) {
-        await runtime.session.setModel(model);
-      }
-    } catch (error) {
-      nextRoute?.close();
-      throw error;
-    }
+  function attachAgyRuntimeLifecycle(runtime, nextRoute) {
     runtime[AGY_ROUTE]?.close();
     runtime[AGY_ROUTE] = nextRoute;
     if (nextRoute && !runtime[AGY_STEER_SUB]) {
@@ -204,6 +292,99 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
       };
       runtime[AGY_DISPOSE] = true;
     }
+  }
+
+  async function configureOrdinaryAgyModel(runtime, metadata, parsed, env) {
+    const modelRuntime = runtime.services.modelRuntime;
+    const account = await resolveCompanionAgy(parsed.selection, env);
+    if (!account) throw new Error(`Antigravity model is unavailable: ${parsed.provider}/${parsed.modelId}`);
+    const selectionKey = JSON.stringify(['ordinary', parsed.provider, parsed.modelId, account]);
+    const current = runtime.session.model;
+    if (runtime[AGY_ROUTE]?.selectionKey === selectionKey &&
+        current?.provider === parsed.provider && current?.id === parsed.modelId) {
+      return { provider: current.provider, id: current.id, contextWindow: current.contextWindow };
+    }
+    const [{ createAssistantMessageEventStream }, { getCurrentSystemPrompt }, { kCursorExecResolved }] = await Promise.all([
+      load(ai + 'index.js'), load(ai + 'utils/transcript.js'), load(ai + 'utils/block-symbols.js'),
+    ]);
+    const route = createCompanionAgyProvider({
+      ordinary: true,
+      companionId: metadata.id,
+      account,
+      modelId: parsed.modelId,
+      getThinkingLevel: () => runtime.session.thinkingLevel,
+      resolveAccount: () => resolveCompanionAgy(parsed.selection, env),
+      createAssistantMessageEventStream,
+      getCurrentSystemPrompt,
+      sessionManager: runtime.session.sessionManager,
+      markResolved(block) { block[kCursorExecResolved] = true; },
+    });
+    route.selectionKey = selectionKey;
+    modelRuntime.registerProvider(parsed.provider, route.config);
+    const model = modelRuntime.getModel(parsed.provider, parsed.modelId);
+    try {
+      if (!model) throw new Error(`Antigravity model is unavailable: ${parsed.provider}/${parsed.modelId}`);
+      if (runtime.session.model?.provider !== parsed.provider || runtime.session.model?.id !== parsed.modelId) {
+        await runtime.session.setModel(model);
+      }
+    } catch (error) {
+      route.close();
+      throw error;
+    }
+    attachAgyRuntimeLifecycle(runtime, route);
+    return { provider: parsed.provider, id: parsed.modelId, contextWindow: model.contextWindow };
+  }
+
+  async function configureSessionModel(runtime, metadata, selection, env, scheduled) {
+    if (!selection) return;
+    const modelRuntime = runtime.services.modelRuntime;
+    const agySelection = scheduled ? selection : normalizeCompanionAgySelection(selection);
+    const account = await resolveCompanionAgy(agySelection, env).catch(error => {
+      if (!scheduled) throw error;
+      // Plain startup exceptions cross the socket as "Internal server error".
+      // Only account lookup failures warrant telling the scheduler to blame the selection.
+      throw new RemoteServiceError('service_invalid_value', `${SCHEDULED_ACCOUNT_ERROR} ${selection.instanceId}: ${error.message}`);
+    });
+    let provider, modelId, nextRoute;
+    if (account) {
+      const selectionKey = JSON.stringify([account, scheduled]);
+      const current = runtime.session.model;
+      const agyModelId = scheduled ? `${scheduled.instanceId}/${selection.model}` : account.model;
+      if (runtime[AGY_ROUTE]?.selectionKey === selectionKey && current?.provider === runtime[AGY_ROUTE].provider &&
+          current?.id === agyModelId) {
+        return { provider: current.provider, id: current.id, contextWindow: current.contextWindow, selection };
+      }
+      const [{ createAssistantMessageEventStream }, { getCurrentSystemPrompt }, { kCursorExecResolved }] = await Promise.all([
+        load(ai + 'index.js'), load(ai + 'utils/transcript.js'), load(ai + 'utils/block-symbols.js'),
+      ]);
+      const route = createCompanionAgyProvider({ companionId: metadata.companionId ?? 'segno',
+        account, scheduled, resolveAccount: scheduled ? (() => resolveCompanionAgy(agySelection, env)) : undefined, createAssistantMessageEventStream, getCurrentSystemPrompt,
+        sessionManager: runtime.session.sessionManager,
+        markResolved(block) { block[kCursorExecResolved] = true; },
+      });
+      route.selectionKey = selectionKey;
+      nextRoute = route;
+      provider = route.provider;
+      modelId = agyModelId;
+      modelRuntime.registerProvider(provider, route.config);
+    } else {
+      const split = selection.model.indexOf('/');
+      if (split < 1) throw new Error('Select a valid companion model');
+      provider = selection.model.slice(0, split);
+      modelId = selection.model.slice(split + 1);
+      if (provider.startsWith(COMPANION_AGY_PROVIDER)) throw new Error('Select the Antigravity account, not its internal route');
+    }
+    const model = modelRuntime.getModel(provider, modelId);
+    try {
+      if (!model) throw new Error(`Companion model is unavailable: ${selection.model}`);
+      if (runtime.session.model?.provider !== provider || runtime.session.model?.id !== modelId) {
+        await runtime.session.setModel(model);
+      }
+    } catch (error) {
+      nextRoute?.close();
+      throw error;
+    }
+    attachAgyRuntimeLifecycle(runtime, nextRoute);
     return { provider, id: modelId, contextWindow: model.contextWindow, selection };
   }
   if (typeof createCliRuntimeFactory !== 'function') throw new Error('Build does not expose the canonical CLI runtime factory');
@@ -297,6 +478,22 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
               await runtime.dispose();
               throw error;
             }
+          } else {
+            // Ordinary Pi thread resumed on a persisted AGY model: restore its ACP route automatically.
+            const branch = runtime.session.sessionManager.getBranch();
+            const lastModel = branch.findLast(entry => entry.type === 'model_change');
+            const ordinaryAgy = lastModel ? parseOrdinaryAgyModel(lastModel.provider, lastModel.modelId) : null;
+            if (ordinaryAgy) {
+              try {
+                await configureOrdinaryAgyModel(runtime, metadata, ordinaryAgy, scope.env);
+                runtime[AGY_RESTORE_ERROR] = undefined;
+              } catch (error) {
+                // Never silently fall back to Claude/Codex when the persisted AGY account cannot restore:
+                // let the user inspect history and switch models, but refuse prompts until resolved.
+                runtime[AGY_RESTORE_ERROR] =
+                  `Saved Antigravity model ${ordinaryAgy.provider}/${ordinaryAgy.modelId} could not be restored (${error?.message ?? error}). Select an available model before sending another message.`;
+              }
+            }
           }
           api.configureHttp(runtime.services.settingsManager);
           // GUI actors need the same native theme/catalog bootstrap even when
@@ -311,8 +508,33 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
           return runtime;
         }),
         runRpcMode: (runtime, transport) => scope.run(async () => {
-          const controller = await runRpcMode(runtime, transport);
+          const pendingAgyModels = new Map();
+          const wrappedTransport = {
+            ...transport,
+            output: (frame) => {
+              if (!metadata.companion && !scheduled && frame?.type === 'response' &&
+                  frame.command === 'get_available_models' && frame.success && Array.isArray(frame.data?.models)) {
+                const agyModels = pendingAgyModels.get(frame.id);
+                if (Array.isArray(agyModels) && agyModels.length > 0) {
+                  const merged = mergeAvailableAgyModels(frame.data.models, agyModels);
+                  return transport.output({ ...frame, data: { ...frame.data, models: merged } });
+                }
+              }
+              return transport.output(frame);
+            },
+          };
+          const controller = await runRpcMode(runtime, wrappedTransport);
           const bound = api.bindUiContext(controller);
+          const ordinaryDispatch = createOrdinaryAgyDispatcher({
+            runtime,
+            metadata,
+            scheduled,
+            env: scope.env,
+            bound,
+            transport,
+            pendingAgyModels,
+            configureOrdinaryAgy: configureOrdinaryAgyModel,
+          });
           return { ...controller,
             dispatch: async command => {
               if (command.type === 'set_model' && (scheduled || (metadata.companion &&
@@ -328,7 +550,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                 return transport.output({ id: command.id, type: 'response', command: command.type,
                   success: true, data: runtime.session.model });
               }
-              if (command.type !== 'set_companion_model') return bound.dispatch(command);
+              if (command.type !== 'set_companion_model') return ordinaryDispatch(command);
               try {
                 if (!metadata.companion) throw new Error('Only a companion room can set its own companion model');
                 if (runtime.session.isStreaming) throw new Error('Wait for the companion to finish before changing its model');

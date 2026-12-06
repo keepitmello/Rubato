@@ -201,4 +201,42 @@ describe("product model catalog", () => {
       `anthropic/${OPUS}-sub`,
     ])
   })
+
+  test("#given unified AGY multi-account Gemini rows #when admitted, sorted, and labeled #then they match Opus 5.5 / Opus 5.5 [sub] conventions", () => {
+    expect(productCatalogLabel({ provider: "agy", id: "main/gemini-4-neon" })).toBe("Neon 4")
+    expect(productCatalogLabel({ provider: "agy", id: "sub/gemini-4-neon" })).toBe("Neon 4 [sub]")
+    expect(productCatalogLabel({ provider: "agy", id: "sub2/gemini-4-neon" })).toBe("Neon 4 [sub2]")
+    expect(productCatalogLabel({ provider: "agy", id: "main/gemini-4-argon" })).toBe("Argon 4")
+    expect(productCatalogLabel({ provider: "agy", id: "sub/gemini-4-argon" })).toBe("Argon 4 [sub]")
+    expect(productCatalogLabel({ provider: "agy", id: "main/gemini-4-hydrogen" })).toBe("Hydrogen 4")
+    expect(productCatalogLabel({
+      provider: "agy",
+      id: "agy-rubato-lead-work/gemini-4-neon",
+      agyAccount: { primary: false, label: "회사" },
+    })).toBe("Neon 4 [회사]")
+    expect(isProductCatalogSlug("agy/main/gemini-4-neon")).toBe(true)
+    expect(isProductCatalogSlug("agy/sub/gemini-4-neon")).toBe(true)
+    expect(isProductCatalogSlug("agy/gemini-4-neon")).toBe(true)
+    expect(isProductCatalogSlug("google-antigravity/gemini-4-neon")).toBe(false)
+
+    const rows = [
+      { provider: "agy", id: "sub2/gemini-4-neon" },
+      { provider: "agy", id: "sub/gemini-4-argon" },
+      { provider: "anthropic", id: `${OPUS}-sub` },
+      { provider: "agy", id: "main/gemini-4-hydrogen" },
+      { provider: "agy", id: "sub/gemini-4-neon" },
+      { provider: "agy", id: "main/gemini-4-neon" },
+      { provider: "anthropic", id: OPUS },
+    ]
+    expect(admitProductCatalogItems(rows).map(pick)).toEqual(rows.map(pick))
+    expect(sortProductCatalogItems(rows).map(pick)).toEqual([
+      `anthropic/${OPUS}`,
+      "agy/main/gemini-4-neon",
+      "agy/main/gemini-4-hydrogen",
+      `anthropic/${OPUS}-sub`,
+      "agy/sub/gemini-4-neon",
+      "agy/sub2/gemini-4-neon",
+      "agy/sub/gemini-4-argon",
+    ])
+  })
 })

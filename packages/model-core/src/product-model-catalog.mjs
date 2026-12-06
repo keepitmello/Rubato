@@ -5,6 +5,7 @@ import { shortModelLabel } from "./model-label.mjs";
 export const PRODUCT_PROVIDER_ORDER = Object.freeze([
   "openai-codex",
   "anthropic",
+  "agy",
   "xai",
   "google-vertex",
   "kiro",
@@ -35,6 +36,7 @@ export const PRODUCT_MODEL_ORDER = Object.freeze({
     "claude-fable-5",
     "claude-opus-4-6",
   ]),
+  agy: Object.freeze(["gemini-4-neon", "gemini-4-argon", "gemini-4-hydrogen"]),
   xai: Object.freeze(["grok-4.7"]),
   "google-vertex": Object.freeze(["gemini-4-argon"]),
   kiro: Object.freeze(["gpt-5.6-sol", "claude-opus-5"]),
@@ -88,6 +90,51 @@ function rankedIndex(values, value) {
  */
 export const ACCOUNT_LANE_SUFFIXES = Object.freeze(["-sub", "-sub2"]);
 
+const AGY_MODEL_LABELS = Object.freeze({
+  "gemini-4-neon": "Neon 4",
+  "gemini-4-argon": "Argon 4",
+  "gemini-4-hydrogen": "Hydrogen 4",
+});
+
+const AGY_ACCOUNT_SEGMENT = /^[\w.:-]+$/;
+const AGY_GEMINI_MODEL = /^gemini-\d[\w.-]*$/;
+
+export function parseAgyCatalogId(id) {
+  if (typeof id !== "string") return { account: null, model: "" };
+  const slash = id.indexOf("/");
+  if (slash < 0) return { account: null, model: id };
+  return { account: id.slice(0, slash), model: id.slice(slash + 1) };
+}
+
+export function isPrimaryAgyCatalogItem(item) {
+  if (item?.agyAccount && typeof item.agyAccount.primary === "boolean") {
+    return item.agyAccount.primary;
+  }
+  const { account } = parseAgyCatalogId(item?.id);
+  if (!account) return true;
+  const lower = account.toLowerCase();
+  return lower === "main" || lower === "default";
+}
+
+function agyAccountLabelOf(item) {
+  if (isPrimaryAgyCatalogItem(item)) return null;
+  if (typeof item?.agyAccount?.label === "string" && item.agyAccount.label.trim()) {
+    return item.agyAccount.label.trim();
+  }
+  const { account } = parseAgyCatalogId(item?.id);
+  return account || null;
+}
+
+function agyAccountSortRank(account) {
+  if (!account) return 0;
+  const lower = account.toLowerCase();
+  if (lower === "main" || lower === "default") return 0;
+  if (lower === "sub") return 1;
+  const subNum = /^sub(\d+)$/.exec(lower);
+  if (subNum) return Number(subNum[1]);
+  return 1000;
+}
+
 export function accountLaneSuffix(id) {
   if (typeof id !== "string") return undefined;
   return ACCOUNT_LANE_SUFFIXES.find((suffix) => id.endsWith(suffix));
@@ -110,6 +157,12 @@ export function catalogSlugs() {
 
 export function isProductCatalogRow(item) {
   if (item == null || item.provider === "openai") return false;
+  if (item.provider === "agy") {
+    const { account, model } = parseAgyCatalogId(item.id);
+    if (account !== null && !AGY_ACCOUNT_SEGMENT.test(account)) return false;
+    const order = PRODUCT_MODEL_ORDER.agy ?? [];
+    return order.includes(model) || (Boolean(item.agyAccount) && AGY_GEMINI_MODEL.test(model));
+  }
   const order = PRODUCT_MODEL_ORDER[item.provider] ?? [];
   return order.includes(item.id) || order.includes(productCatalogBaseId(item.id));
 }
@@ -118,6 +171,9 @@ export function isProductCatalogSlug(model) {
   if (typeof model !== "string") return false;
   const identity = productCatalogIdentity(model);
   if (catalogSlugs().includes(identity)) return true;
+  if (identity.startsWith("agy/")) {
+    return isProductCatalogRow({ provider: "agy", id: identity.slice(4) });
+  }
   if (!accountLaneSuffix(identity)) return false;
   return catalogSlugs().includes(productCatalogBaseId(identity));
 }
@@ -129,7 +185,10 @@ export function admitProductCatalogItems(models, options = {}) {
     if (item?.provider === "openai") continue;
     const slug = typeof item?.provider === "string" && typeof item.id === "string" ? `${item.provider}/${item.id}` : "";
     const presented = slug.length > 0 ? productCatalogIdentity(slug) : "";
-    const catalogHit = presented.length > 0 && isProductCatalogSlug(presented) && productCatalogAliases(presented).includes(slug);
+    const catalogHit = presented.length > 0 && (
+      (item.provider === "agy" && isProductCatalogRow(item)) ||
+      (isProductCatalogSlug(presented) && productCatalogAliases(presented).includes(slug))
+    );
     if (!catalogHit && !options.keep?.(item)) continue;
     const row = catalogHit && presented !== slug
       ? { ...item, id: presented.slice(item.provider.length + 1) }
@@ -144,12 +203,24 @@ export function admitProductCatalogItems(models, options = {}) {
 
 export function sortProductCatalogItems(models) {
   return [...models].sort((a, b) => {
-    const accountRank = Number(Boolean(accountLaneSuffix(a.id))) - Number(Boolean(accountLaneSuffix(b.id)));
+    const rankForAccount = (item) =>
+      item?.provider === "agy" ? Number(!isPrimaryAgyCatalogItem(item)) : Number(Boolean(accountLaneSuffix(item?.id)));
+    const accountRank = rankForAccount(a) - rankForAccount(b);
     if (accountRank !== 0) return accountRank;
     const providerRank = rankedIndex(PRODUCT_PROVIDER_ORDER, a.provider) - rankedIndex(PRODUCT_PROVIDER_ORDER, b.provider);
     if (providerRank !== 0) return providerRank;
     const providerCompare = a.provider.localeCompare(b.provider);
     if (providerCompare !== 0) return providerCompare;
+    if (a.provider === "agy") {
+      const parsedA = parseAgyCatalogId(a.id);
+      const parsedB = parseAgyCatalogId(b.id);
+      const order = PRODUCT_MODEL_ORDER.agy ?? [];
+      const modelRank = rankedIndex(order, parsedA.model) - rankedIndex(order, parsedB.model);
+      if (modelRank !== 0) return modelRank;
+      const laneRank = agyAccountSortRank(parsedA.account) - agyAccountSortRank(parsedB.account);
+      if (laneRank !== 0) return laneRank;
+      return a.id.localeCompare(b.id);
+    }
     const order = PRODUCT_MODEL_ORDER[a.provider] ?? [];
     const ranked = catalogOrderIds(order);
     const modelRank = rankedIndex(ranked, a.id) - rankedIndex(ranked, b.id);
@@ -158,6 +229,12 @@ export function sortProductCatalogItems(models) {
 }
 
 export function productCatalogLabel(item) {
+  if (item?.provider === "agy") {
+    const { model } = parseAgyCatalogId(item.id);
+    const base = AGY_MODEL_LABELS[model.toLowerCase()] ?? shortModelLabel(model);
+    const tag = agyAccountLabelOf(item);
+    return tag ? `${base} [${tag}]` : base;
+  }
   const lane = accountLaneSuffix(item.id);
   if (lane) {
     return `${productCatalogLabel({ ...item, id: productCatalogBaseId(item.id) })} [${lane.slice(1)}]`;

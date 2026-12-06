@@ -29,13 +29,16 @@ test("manual account rows remain last after saved ordering, favorites and search
       import { sortModelsForProviderInstance, sortProviderModelItems } from ${JSON.stringify(join(scratch, "modelOrdering.ts"))};
       const base = { slug: ${JSON.stringify(baseId)}, instanceId: "rubato" };
       const sub = { slug: base.slug + "-sub", instanceId: "rubato" };
+      const agyMain = { slug: "agy/main/gemini-4-neon", instanceId: "rubato" };
+      const agySub = { slug: "agy/sub/gemini-4-neon", instanceId: "rubato" };
       console.log(JSON.stringify([
         sortModelsForProviderInstance([sub, base], { modelOrder: [sub.slug, base.slug], favoriteModels: [sub.slug], groupFavorites: true }).map(x => x.slug),
         sortProviderModelItems([sub, base], { favoriteModelKeys: ["rubato:" + sub.slug], groupFavorites: true }).map(x => x.slug),
+        sortModelsForProviderInstance([agySub, agyMain], { modelOrder: [agySub.slug, agyMain.slug], favoriteModels: [agySub.slug], groupFavorites: true }).map(x => x.slug),
       ]));
     `], { encoding: "utf8" });
     const expected = [baseId, `${baseId}-sub`];
-    assert.deepEqual(JSON.parse(result), [expected, expected]);
+    assert.deepEqual(JSON.parse(result), [expected, expected, ["agy/main/gemini-4-neon", "agy/sub/gemini-4-neon"]]);
     const search = patched(original("apps/web/src/components/chat/ModelPickerContent.tsx"), providerEdits["apps/web/src/components/chat/ModelPickerContent.tsx"]);
     assert.match(search, /return ranked\.toSorted\(\(a, b\) => rubatoAccountModelRank\(a\.slug\) - rubatoAccountModelRank\(b\.slug\)\)/);
   } finally { rmSync(scratch, { recursive: true, force: true }); }

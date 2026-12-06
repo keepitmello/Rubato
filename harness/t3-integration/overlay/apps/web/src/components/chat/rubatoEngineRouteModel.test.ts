@@ -78,4 +78,37 @@ describe("a Rubato thread on an engine-hosted Antigravity route (rubatoEngineRou
     expect(withEngineRouteModel(providers, { instanceId: "agy-rubato-lead-sub" as never, model: "gemini-4-neon" })).toBe(providers);
     expect(withEngineRouteModel(providers, null)).toBe(providers);
   });
+
+  it("preserves ordinary unified Pi-AGY catalog entries with full selectable reasoningEffort options", () => {
+    const unifiedRubato = {
+      ...rubato,
+      models: [
+        ...rubato.models,
+        {
+          slug: "agy/main/gemini-4-neon",
+          name: "Neon 4",
+          subProvider: "agy",
+          isCustom: false,
+          capabilities: capabilities([{
+            id: "reasoningEffort",
+            label: "Reasoning",
+            type: "select",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "medium", label: "Medium" },
+              { id: "high", label: "High", isDefault: true },
+            ],
+            currentValue: "high",
+          }]),
+        },
+      ],
+    } as unknown as ServerProvider;
+    const unifiedProviders = [unifiedRubato, sub];
+    const ordinarySelection: ModelSelection = {
+      instanceId: "rubato" as never,
+      model: "agy/main/gemini-4-neon",
+      options: [{ id: "reasoningEffort", value: "medium" }],
+    };
+    expect(withEngineRouteModel(unifiedProviders, ordinarySelection)).toBe(unifiedProviders);
+  });
 });

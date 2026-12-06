@@ -192,7 +192,8 @@ for await (const l of createInterface({ input: process.stdin })) {
   assert.equal(finalTrace.filter(row => row.method === 'session/new').length, 1,
     'a resume failure must not silently create a new session or replay the input');
   assert.equal(finalTrace.filter(row => row.method === 'session/prompt').length, 3);
-  assert.throws(() => acpModelSelection({ models: { availableModels: [] } }, HYDROGEN), /does not offer/);
+  assert.throws(() => acpModelSelection({ models: { availableModels: [] } }, HYDROGEN), /empty model catalog/i);
+  assert.throws(() => acpModelSelection({ models: { availableModels: [{ modelId: 'gemini-4-argon' }] } }, HYDROGEN), /does not offer/);
 });
 
 test('active ACP prompts and live steers outlive fifteen minutes and still obey user cancellation', async t => {
@@ -333,7 +334,7 @@ for await (const l of createInterface({ input: process.stdin })) {
   }
 });
 
-test('isolated companion accounts enforce file token storage and antigravity-acp app-data-dir', async t => {
+test('isolated companion accounts enforce file token storage and per-session isolated app-data-dir slots', async t => {
   const cwd = await mkdtemp(path.join(tmpdir(), 'rb-companion-iso-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const peer = path.join(cwd, 'peer.mjs');
@@ -366,7 +367,7 @@ for await (const l of createInterface({ input: process.stdin })) {
   assert.equal(captured.env.AGY_ACP_FORCE_FILE_STORAGE, '1');
   assert.equal(captured.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
   assert.ok(captured.args.includes('--app-data-dir'));
-  assert.equal(captured.args[captured.args.indexOf('--app-data-dir') + 1], 'antigravity-acp');
+  assert.match(captured.args[captured.args.indexOf('--app-data-dir') + 1], /^sessions\//);
 });
 
 test('both room types load an MCP-only agent without global tools or customizations', async t => {
@@ -422,8 +423,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
 });
 
-test('usage_update reports tokens, rubatoAgyCompact runs /compact and emits compaction marker, new-window resets native session', async () => {
+test('usage_update reports tokens, rubatoAgyCompact runs native compaction and emits compaction marker, new-window resets native session', async () => {
   const prompts = [];
+  const compactions = [];
   let openedCount = 0;
   let currentUsage = { used: 412_000, size: 1_048_576 };
   const entries = [
@@ -455,6 +457,7 @@ test('usage_update reports tokens, rubatoAgyCompact runs /compact and emits comp
         get closed() { return false; },
         get usage() { return currentUsage; },
         close() {},
+        async compact({ keep }) { compactions.push(keep); return true; },
         async prompt({ prompt, onUpdate }) {
           prompts.push({ sid, text: prompt.map(p => p.text).join('\n') });
           onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
@@ -477,7 +480,8 @@ test('usage_update reports tokens, rubatoAgyCompact runs /compact and emits comp
   assert.equal(out1.usage.input, 412_000);
   assert.equal(out1.usage.totalTokens, 412_000);
   assert.equal(out1.usage.contextWindow, 1_048_576);
-  assert.equal(prompts[0].text, '/compact keep task A');
+  assert.deepEqual(compactions, ['keep task A']);
+  assert.equal(prompts[0].text, 'first');
   assert.ok(out1.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction' && b.raw?.type === 'compaction'));
 
   // new-window compaction must open a fresh AGY native session
@@ -764,8 +768,9 @@ test('stdio MCP proxy env includes ELECTRON_RUN_AS_NODE=1 for packaged Electron 
   }
 });
 
-test('rubatoAgyCompact prefers connection.compact over plain /compact chat prompt', async () => {
+test('rubatoAgyCompact does not send plain chat or claim success when native compaction is unavailable', async () => {
   const compacted = [];
+  let nativeAvailable = true;
   const prompts = [];
   const entries = [{ id: 'u1', type: 'message', message: { role: 'user', content: 'next' } }];
   const route = createCompanionAgyProvider({
@@ -790,7 +795,7 @@ test('rubatoAgyCompact prefers connection.compact over plain /compact chat promp
       close() {},
       async compact({ keep }) {
         compacted.push(keep);
-        return true;
+        return nativeAvailable;
       },
       async prompt({ prompt, onUpdate }) {
         prompts.push(prompt.map(p => p.text).join('\n'));
@@ -798,18 +803,44 @@ test('rubatoAgyCompact prefers connection.compact over plain /compact chat promp
       },
     }),
   });
-  const stream = route.config.streamSimple(route.config.models[0], {
-    messages: [{ role: 'user', content: 'next' }],
-  }, {
-    providerExecCwd: '/tmp',
-    providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
-    providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1:41234/mcp', headers: [{ value: 'Bearer t' }], close() {} }),
-    onPayload: async p => ({ ...p, rubatoAgyCompact: { keep: 'keep login fix' } }),
-  });
-  const out = await stream.result;
+  const run = (messages = [{ role: 'user', content: 'next' }], onPayload = async p => ({ ...p, rubatoAgyCompact: { keep: 'keep login fix' } })) =>
+    route.config.streamSimple(route.config.models[0], {
+      messages,
+    }, {
+      providerExecCwd: '/tmp',
+      providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+      providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1:41234/mcp', headers: [{ value: 'Bearer t' }], close() {} }),
+      onPayload,
+    }).result;
+  const out = await run();
   assert.deepEqual(compacted, ['keep login fix']);
   assert.deepEqual(prompts, ['next']);
   assert.ok(out.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction'));
+  nativeAvailable = false;
+  entries.push({ id: 'u2', type: 'message', message: { role: 'user', content: 'triggering message' } });
+  const unavailable = await run([
+    { role: 'user', content: 'next' },
+    { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
+    { role: 'user', content: 'triggering message' },
+  ]);
+  assert.equal(unavailable.stopReason, 'error');
+  assert.match(unavailable.errorMessage, /context was not compacted/i);
+  assert.deepEqual(prompts, ['next']);
+  assert.ok(!unavailable.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction'));
+
+  // Follow-up turn after compaction failure must NOT drop the triggering user message
+  entries.push({ id: 'u3', type: 'message', message: { role: 'user', content: 'follow-up after error' } });
+  const recovered = await run(
+    [
+      { role: 'user', content: 'next' },
+      { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
+      { role: 'user', content: 'triggering message' },
+      { role: 'user', content: 'follow-up after error' },
+    ],
+    async p => p,
+  );
+  assert.equal(recovered.stopReason, 'stop');
+  assert.deepEqual(prompts, ['next', 'triggering message\nfollow-up after error']);
   route.close();
 });
 

@@ -301,7 +301,11 @@ const sameItem = (a, b) => Object.keys(a).length === Object.keys(b).length &&
 export function withStartThinkingLevels(models, settings, openLevel) {
   if (typeof settings?.getModelThinkingLevel !== 'function') return models;
   return models.map((model) => {
-    const level = settings.getModelThinkingLevel(model.provider, model.id) ?? settings.getDefaultThinkingLevel?.() ?? openLevel;
+    const perModel = settings.getModelThinkingLevel(model.provider, model.id);
+    const level = perModel
+      ?? (model.provider === 'agy' && typeof model.startThinkingLevel === 'string' && model.startThinkingLevel ? model.startThinkingLevel : undefined)
+      ?? settings.getDefaultThinkingLevel?.()
+      ?? openLevel;
     return typeof level === 'string' && level ? { ...model, startThinkingLevel: level } : model;
   });
 }

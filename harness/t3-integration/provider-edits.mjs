@@ -16,6 +16,7 @@ export const providerOverlays = [
   'packages/shared/src/rubatoAgyAccounts.test.ts',
   'packages/shared/src/rubatoAgyPickerAccounts.test.ts',
   'apps/web/src/components/chat/rubatoAgyPicker.ts',
+  'apps/web/src/components/chat/rubatoAgyPicker.test.ts',
   // Titles and summaries: the session-title ladder the Stats card shares.
   'apps/web/src/components/settings/RubatoTitleModels.tsx',
   // Thinking effort: the level new conversations start at (src/auth/effort.mjs), and the line under
@@ -78,11 +79,37 @@ export const providerEdits = {
     // Rubato: one rail icon per Antigravity login, its agy agents a choice above the models (rubatoAgyPicker.ts).
     [
       "import { ModelListRow } from \"./ModelListRow\";\n",
-      "import { useAgyPickerAccounts, useRubatoPickerOrder } from \"./rubatoAgyPicker\";\n",
+      "import { useAgyPickerAccounts, useHiddenUnifiedAgyInstances, useRubatoPickerOrder } from \"./rubatoAgyPicker\";\n",
+    ],
+    [
+      "  const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | \"favorites\">(\n",
+      "  // Rubato: omit duplicate local-AGY Antigravity instances on new/rubato-pi threads once unified agy/* models are present.\n" +
+      "  const hiddenUnifiedAgyIds = useHiddenUnifiedAgyInstances(\n" +
+      "    props.environmentId,\n" +
+      "    instanceEntries,\n" +
+      "    modelOptionsByInstance,\n" +
+      "    props.lockedProvider,\n" +
+      "    props.activeInstanceId,\n" +
+      "  );\n" +
+      "  const unifiedRubatoInstanceId = instanceEntries.find((entry) => entry.driverKind === \"rubato-pi\")?.instanceId;\n" +
+      "  const [rawSelectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | \"favorites\">(\n",
+      'replace',
+    ],
+    [
+      "  const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({\n",
+      "  const selectedInstanceId: ProviderInstanceId | \"favorites\" =\n" +
+      "    rawSelectedInstanceId !== \"favorites\" && hiddenUnifiedAgyIds.has(rawSelectedInstanceId)\n" +
+      "      ? (unifiedRubatoInstanceId ?? rawSelectedInstanceId)\n" +
+      "      : rawSelectedInstanceId;\n",
+    ],
+    [
+      "      const entry = entryByInstanceId.get(instanceId);\n      if (!entry) {\n        continue;\n      }\n",
+      "      const entry = entryByInstanceId.get(instanceId);\n      if (!entry || hiddenUnifiedAgyIds.has(instanceId)) {\n        continue;\n      }\n",
+      'replace',
     ],
     [
       "  const instanceOrder = instanceEntries.map((entry) => entry.instanceId);\n",
-      "  // Rubato: one rail icon per Antigravity login; the agy agents on it are a choice above its\n  // models (rubatoAgyPicker.ts), and the rail order is persisted in ServerSettings.\n  const pickerOrder = useRubatoPickerOrder(props.environmentId);\n  const agyPickerAccounts = useAgyPickerAccounts(\n    props.environmentId,\n    sidebarInstanceEntries.map((entry) => entry.instanceId),\n  );\n  const agyAccountOf = (instanceId: ProviderInstanceId | \"favorites\") =>\n    instanceId === \"favorites\"\n      ? undefined\n      : agyPickerAccounts.find((account) =>\n          account.agents.some((agent) => agent.instanceId === instanceId),\n        );\n  const railIdOf = (instanceId: ProviderInstanceId | \"favorites\"): ProviderInstanceId | \"favorites\" => {\n    const account = agyAccountOf(instanceId);\n    return account ? (account.railId as ProviderInstanceId) : instanceId;\n  };\n  const railEntries = pickerOrder.arrange(\n    sidebarInstanceEntries.flatMap((entry) => {\n      const account = agyAccountOf(entry.instanceId);\n      if (!account) return [entry];\n      return entry.instanceId === account.railId ? [{ ...entry, displayName: account.label }] : [];\n    }),\n  );\n  // A login's icon stays usable while the thread can still continue on one of its agents.\n  const railDisabledInstanceIds = (() => {\n    if (!lockedDisabledInstanceIds) return undefined;\n    const disabled = new Set(lockedDisabledInstanceIds);\n    for (const account of agyPickerAccounts) {\n      if (account.agents.some((agent) => !lockedDisabledInstanceIds.has(agent.instanceId as ProviderInstanceId))) {\n        disabled.delete(account.railId as ProviderInstanceId);\n      }\n    }\n    return disabled;\n  })();\n  const agyAgentChoices =\n    isSearching || selectedInstanceId === \"favorites\"\n      ? undefined\n      : agyAccountOf(selectedInstanceId)?.agents;\n",
+      "  // Rubato: one rail icon per Antigravity login; the agy agents on it are a choice above its\n  // models (rubatoAgyPicker.ts), and the rail order is persisted in ServerSettings.\n  const visibleSidebarEntries = sidebarInstanceEntries.filter(\n    (entry) => !hiddenUnifiedAgyIds.has(entry.instanceId),\n  );\n  const pickerOrder = useRubatoPickerOrder(props.environmentId);\n  const agyPickerAccounts = useAgyPickerAccounts(\n    props.environmentId,\n    visibleSidebarEntries.map((entry) => entry.instanceId),\n  );\n  const agyAccountOf = (instanceId: ProviderInstanceId | \"favorites\") =>\n    instanceId === \"favorites\"\n      ? undefined\n      : agyPickerAccounts.find((account) =>\n          account.agents.some((agent) => agent.instanceId === instanceId),\n        );\n  const railIdOf = (instanceId: ProviderInstanceId | \"favorites\"): ProviderInstanceId | \"favorites\" => {\n    const account = agyAccountOf(instanceId);\n    return account ? (account.railId as ProviderInstanceId) : instanceId;\n  };\n  const railEntries = pickerOrder.arrange(\n    visibleSidebarEntries.flatMap((entry) => {\n      const account = agyAccountOf(entry.instanceId);\n      if (!account) return [entry];\n      return entry.instanceId === account.railId ? [{ ...entry, displayName: account.label }] : [];\n    }),\n  );\n  // A login's icon stays usable while the thread can still continue on one of its agents.\n  const railDisabledInstanceIds = (() => {\n    if (!lockedDisabledInstanceIds) return undefined;\n    const disabled = new Set(lockedDisabledInstanceIds);\n    for (const account of agyPickerAccounts) {\n      if (account.agents.some((agent) => !lockedDisabledInstanceIds.has(agent.instanceId as ProviderInstanceId))) {\n        disabled.delete(account.railId as ProviderInstanceId);\n      }\n    }\n    return disabled;\n  })();\n  const agyAgentChoices =\n    isSearching || selectedInstanceId === \"favorites\"\n      ? undefined\n      : agyAccountOf(selectedInstanceId)?.agents;\n",
     ],
     [
       "        entries: sidebarInstanceEntries,\n        selectedInstanceId,\n        direction: command === \"modelPicker.nextProvider\" ? 1 : -1,\n        disabledInstanceIds: lockedDisabledInstanceIds,",

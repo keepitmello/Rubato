@@ -35,6 +35,13 @@ export function engineRouteModel(
   if (!route || !selection) return null;
   const host = providers.find((provider) => provider.instanceId === selection.instanceId);
   if (host?.driver !== "rubato-pi") return null;
+  // Ordinary unified Pi-AGY threads already exist in Rubato's real catalog with full selectable
+  // reasoningEffort descriptors; leave them untouched unless the thread carries a locked
+  // scheduled/Segno `thought_level` option or the route is absent from the catalog.
+  const hasLockedRouteEffort = selection.options?.some((option) => option.id === EFFORT_OPTION) === true;
+  if (!hasLockedRouteEffort && host.models.some((model) => model.slug === selection.model)) {
+    return null;
+  }
   const antigravity = providers.filter((provider) => provider.driver === "antigravity");
   // An alias (`main`, `sub`) is the account's own short name; an instance id is named as its settings name it.
   const account =

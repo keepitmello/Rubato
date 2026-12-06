@@ -58,7 +58,7 @@ export const rubatoCompanionModelRouteLayer = Layer.unwrap(Effect.gen(function* 
     );
     const agyEffort = typeof effortOption?.value === "string" ? effortOption.value.trim() : "";
     const targetModel =
-      nativeBridge === null &&
+      (nativeBridge === null || modelSelection.model.startsWith("agy/")) &&
       agyEffort &&
       /^(low|medium|high|xhigh|max)$/.test(agyEffort) &&
       !/-(low|medium|high|xhigh|max)$/.test(modelSelection.model)
