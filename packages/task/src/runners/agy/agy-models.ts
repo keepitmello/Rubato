@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { parseAgySettings, primaryAgyProfileArgs } from "@rubato/model-core"
 import { accessSync, constants, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
@@ -134,30 +134,7 @@ export function agyProfileEnv(clean: Record<string, string>, profileArgs: readon
   return profileArgs.includes("--gemini-dir") ? { ...clean, ...ISOLATED_AGY_TOKEN_ENV } : clean
 }
 
-type T3SettingsProviderInstance = {
-  readonly driver?: string
-  readonly displayName?: string
-  readonly enabled?: boolean
-  readonly environment?: ReadonlyArray<{ readonly name?: string; readonly value?: unknown }>
-  readonly config?: { readonly authMethod?: string; readonly binaryPath?: string }
-}
-
-type T3SettingsFile = {
-  readonly providerInstances?: Readonly<Record<string, T3SettingsProviderInstance>>
-  readonly rubatoAccountNames?: Readonly<Record<string, string>>
-}
-
-function instanceEnvValue(instance: T3SettingsProviderInstance, name: string): string | undefined {
-  const entry = instance.environment?.find((item) => item?.name === name)
-  return typeof entry?.value === "string" ? entry.value.trim() || undefined : undefined
-}
-
-/**
- * Resolve `--gemini-dir` / `--app-data-dir` arguments for the single `main` Antigravity ACP
- * account configured in T3 settings, matching ordinary T3 Code threads. Fails closed if T3
- * settings define Antigravity accounts without a unique `main` account so subagents never
- * silently spill onto `sub` accounts or an unrelated default CLI login.
- */
+/** Resolve the same primary account as the engine catalog; never use ambient login when settings exist. */
 export function resolveMainAgyProfileArgs(
   env: NodeJS.ProcessEnv,
   home: string,
@@ -173,38 +150,5 @@ export function resolveMainAgyProfileArgs(
     if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return []
     throw error
   }
-  const settings = JSON.parse(raw) as T3SettingsFile
-  const eligible = Object.entries(settings.providerInstances ?? {}).filter(([, inst]) => {
-    if (!inst?.enabled || inst.driver !== "antigravity") return false
-    if (instanceEnvValue(inst, "RUBATO_LOCAL_AGY_AGENT") !== "rubato-lead") return false
-    if (instanceEnvValue(inst, "RUBATO_LOCAL_AGY_LOGIN") !== undefined) return false
-    const auth = inst.config?.authMethod
-    return !auth || auth === "oauth-personal"
-  })
-  if (eligible.length === 0) return []
-
-  const accountNames = settings.rubatoAccountNames ?? {}
-  const isMain = ([id, inst]: [string, T3SettingsProviderInstance]) => {
-    const named = accountNames[id]?.trim().toLowerCase()
-    if (named) return named === "main"
-    return (inst.displayName ?? "").trim().toLowerCase() === "main"
-  }
-  const mainMatches = eligible.filter(isMain)
-  if (mainMatches.length !== 1) {
-    throw new Error(
-      mainMatches.length === 0
-        ? "No 'main' Antigravity ACP account is configured in T3 settings; refusing to fall back to another account."
-        : `Multiple 'main' Antigravity ACP accounts found (${mainMatches.map(([id]) => id).join(", ")}); refusing to guess.`,
-    )
-  }
-  const [resolvedId, instance] = mainMatches[0]!
-  const isolated = /^(1|true)$/i.test(instanceEnvValue(instance, "RUBATO_LOCAL_AGY_ISOLATED") ?? "")
-  if (!isolated) return []
-  const profileDir = path.join(
-    stateDir,
-    "providers",
-    "antigravity",
-    createHash("sha256").update(resolvedId).digest("hex"),
-  )
-  return ["--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"]
+  return primaryAgyProfileArgs(parseAgySettings(raw), stateDir, home)
 }
