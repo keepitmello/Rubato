@@ -77,33 +77,46 @@ export function useEffortSettings(environmentId: EnvironmentId, onSaved: () => v
 
 /** The top of the page: the level every model starts at unless it has its own. */
 export function EffortDefaultSection({ effort }: { effort: EffortState }) {
-  const current = effort.settings?.defaultLevel ?? null;
   return (
     <SettingsSection id="rubato-thinking-effort" title="Thinking effort">
-      <SettingsRow
-        title="New conversations think at"
-        description="Used for every model unless that model has its own level below. A level a model doesn't offer moves to its nearest one. A level picked in a conversation stays in that conversation."
-        control={
-          <ToggleGroup
-            aria-label="New conversations think at"
-            variant="segmented"
-            className="max-w-full overflow-x-auto"
-            disabled={effort.settings === null || effort.saving}
-            value={current ? [current] : []}
-            onValueChange={(next) => {
-              const level = (next as string[]).find((value) => value !== current);
-              if (isEffortLevel(level)) effort.change({ defaultLevel: level });
-            }}
-          >
-            {DEFAULT_CHOICES.map((level) => (
-              <Toggle key={level} value={level} className="px-2 sm:px-3">
-                {EFFORT_LABEL[level]}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-        }
-      />
+      <EffortDefaultRow effort={effort} />
     </SettingsSection>
+  );
+}
+
+/** The level new conversations start at, as a row for a section that groups it with other new-conversation settings. */
+export function EffortDefaultRow({
+  effort,
+  description = "Used for every model unless that model has its own level below. A level a model doesn't offer moves to its nearest one. A level picked in a conversation stays in that conversation.",
+}: {
+  effort: EffortState;
+  description?: string;
+}) {
+  const current = effort.settings?.defaultLevel ?? null;
+  return (
+    <SettingsRow
+      title="New conversations think at"
+      description={description}
+      control={
+        <ToggleGroup
+          aria-label="New conversations think at"
+          variant="segmented"
+          className="max-w-full overflow-x-auto"
+          disabled={effort.settings === null || effort.saving}
+          value={current ? [current] : []}
+          onValueChange={(next) => {
+            const level = (next as string[]).find((value) => value !== current);
+            if (isEffortLevel(level)) effort.change({ defaultLevel: level });
+          }}
+        >
+          {DEFAULT_CHOICES.map((level) => (
+            <Toggle key={level} value={level} className="px-2 sm:px-3">
+              {EFFORT_LABEL[level]}
+            </Toggle>
+          ))}
+        </ToggleGroup>
+      }
+    />
   );
 }
 
