@@ -9,13 +9,11 @@
 //
 // - server: src/status-board/{scan,service}.mjs behind /rubato/status-board (RubatoServiceRoute.ts);
 //   the clock is session_read's (pi-server session-inspect.mjs lastActivity). /rubato/board-threads
-//   (RubatoStatusBoardThreads.ts) tells which app thread shows an agent's host session; a team an
-//   AGY thread leads records that thread's own id there.
+//   (RubatoStatusBoardThreads.ts) tells which app thread shows an agent's host Pi session.
 // - web: state/rubatoStatusBoard.ts polls it, one poller for every reader;
 //   components/rubatoLiveness.ts is the rule and RubatoBoardClock.tsx the ticking "12s ago".
 export const statusBoardOverlays = [
   'apps/server/src/RubatoStatusBoardThreads.ts',
-  'apps/server/src/provider/RubatoPiSessions.appThread.test.ts',
   'apps/web/src/state/rubatoWorkingAgents.ts',
   'apps/web/src/state/rubatoWorkingAgents.test.ts',
   'apps/web/src/components/sidebar/RubatoThreadAgents.tsx',
