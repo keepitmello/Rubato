@@ -79,11 +79,27 @@ export const providerEdits = {
     // Rubato: one rail icon per Antigravity login, its agy agents a choice above the models (rubatoAgyPicker.ts).
     [
       "import { ModelListRow } from \"./ModelListRow\";\n",
-      "import { useAgyPickerAccounts, useHiddenUnifiedAgyInstances, useRubatoPickerOrder } from \"./rubatoAgyPicker\";\n",
+      "import {\n  useAgyPickerAccounts,\n  useHiddenUnifiedAgyInstances,\n  useNormalizedUnifiedAgyFavorites,\n  useRubatoPickerOrder,\n  useUnifiedAgyToggleFavorite,\n} from \"./rubatoAgyPicker\";\n",
+    ],
+    [
+      "  useEnvironmentModelPreferences,\n  useToggleEnvironmentModelFavorite,\n",
+      "  useEnvironmentModelPreferences,\n",
+      'replace',
+    ],
+    [
+      "  const { favorites } = useEnvironmentModelPreferences(props.environmentId);\n",
+      "  const { favorites: rawFavorites } = useEnvironmentModelPreferences(props.environmentId);\n" +
+      "  const favorites = useNormalizedUnifiedAgyFavorites(\n" +
+      "    props.environmentId,\n" +
+      "    rawFavorites,\n" +
+      "    instanceEntries,\n" +
+      "    modelOptionsByInstance,\n" +
+      "  );\n",
+      'replace',
     ],
     [
       "  const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | \"favorites\">(\n",
-      "  // Rubato: omit duplicate local-AGY Antigravity instances on new/rubato-pi threads once unified agy/* models are present.\n" +
+      "  // Rubato: unconditionally omit duplicate local-AGY Antigravity instances once unified agy/* models are present.\n" +
       "  const hiddenUnifiedAgyIds = useHiddenUnifiedAgyInstances(\n" +
       "    props.environmentId,\n" +
       "    instanceEntries,\n" +
@@ -101,6 +117,16 @@ export const providerEdits = {
       "    rawSelectedInstanceId !== \"favorites\" && hiddenUnifiedAgyIds.has(rawSelectedInstanceId)\n" +
       "      ? (unifiedRubatoInstanceId ?? rawSelectedInstanceId)\n" +
       "      : rawSelectedInstanceId;\n",
+    ],
+    [
+      "  const toggleFavorite = useToggleEnvironmentModelFavorite(props.environmentId);\n",
+      "  const toggleFavorite = useUnifiedAgyToggleFavorite(\n" +
+      "    props.environmentId,\n" +
+      "    rawFavorites,\n" +
+      "    instanceEntries,\n" +
+      "    modelOptionsByInstance,\n" +
+      "  );\n",
+      'replace',
     ],
     [
       "      const entry = entryByInstanceId.get(instanceId);\n      if (!entry) {\n        continue;\n      }\n",

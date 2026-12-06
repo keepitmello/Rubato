@@ -189,8 +189,19 @@ export interface AgyPickerAccount {
 }
 
 const LEAD_AGENT = "rubato-lead";
+const RUBATO_PI_DRIVER = "rubato-pi";
+const ANTIGRAVITY_DRIVER = "antigravity";
+const EFFORT_OPTION_IDS = new Set([
+  "thought_level",
+  "reasoningEffort",
+  "thinking",
+  "effort",
+  "reasoning_effort",
+]);
+const ORDINARY_EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const LEGACY_THINKING_SUFFIX = /^(gemini-\d[\w.-]*?)-(minimal|low|medium|high|xhigh|max)$/i;
 
-type PickerInstances = Readonly<Record<string, (AgyInstanceInput & { readonly driver?: unknown }) | undefined>>;
+type PickerInstances = Readonly<Record<string, (AgyInstanceInput & { readonly driver?: unknown }) | null | undefined>>;
 
 /**
  * The logins among the instances a picker shows, in the picker's order. Pickers show each login
@@ -225,4 +236,422 @@ export function agyPickerAccounts(
       },
     ];
   });
+}
+
+export interface UnifiedAgyModelDescriptor {
+  readonly id: string;
+  readonly type?: string | undefined;
+  readonly options?: ReadonlyArray<{ readonly id: string }> | undefined;
+}
+
+export interface UnifiedAgyModelLike {
+  readonly slug: string;
+  readonly capabilities?: {
+    readonly optionDescriptors?: ReadonlyArray<UnifiedAgyModelDescriptor> | undefined;
+  } | null | undefined;
+}
+
+export interface UnifiedAgyProviderLike {
+  readonly instanceId: string;
+  readonly driver?: unknown;
+  readonly driverKind?: unknown;
+  readonly enabled?: boolean | undefined;
+  readonly models?: ReadonlyArray<UnifiedAgyModelLike> | undefined;
+}
+
+export interface UnifiedAgyOptionSelection {
+  readonly id: string;
+  readonly value: string | boolean;
+}
+
+export interface UnifiedAgySelectionLike {
+  readonly instanceId: string;
+  readonly model: string;
+  readonly options?: ReadonlyArray<UnifiedAgyOptionSelection> | undefined;
+}
+
+export interface UnifiedAgyFavoriteLike {
+  readonly provider: string;
+  readonly model: string;
+}
+
+export interface AgyUnifiedAccountAlias {
+  readonly alias: string;
+  readonly ownerInstanceId: string;
+  readonly primary: boolean;
+  readonly label: string | null;
+}
+
+export interface LegacyLocalAgyMigrationResult {
+  readonly selection: {
+    readonly instanceId: string;
+    readonly model: string;
+    readonly options?: ReadonlyArray<UnifiedAgyOptionSelection> | undefined;
+  };
+  readonly migratedFromInstanceId: string;
+  readonly customAgent: string | null;
+}
+
+/** Whether an instance config is a Rubato local Antigravity instance (carries RUBATO_LOCAL_AGY_AGENT). */
+export function isLocalAgyInstanceConfig(
+  instance: (AgyInstanceInput & { readonly driver?: unknown }) | null | undefined,
+): boolean {
+  return Boolean(
+    instance &&
+    instance.driver === ANTIGRAVITY_DRIVER &&
+    valueOf(instance.environment, LOCAL_AGY_AGENT).length > 0,
+  );
+}
+
+/** The `RUBATO_LOCAL_AGY_AGENT` name on a local Antigravity instance, or null for any other instance. */
+export function localAgyAgentOf(
+  instance: (AgyInstanceInput & { readonly driver?: unknown }) | null | undefined,
+): string | null {
+  if (!instance || instance.driver !== ANTIGRAVITY_DRIVER) return null;
+  return valueOf(instance.environment, LOCAL_AGY_AGENT) || null;
+}
+
+/** A user-authored custom local Antigravity agent name (anything other than `rubato-lead`), or null. */
+export function customLocalAgyAgentOf(
+  instance: (AgyInstanceInput & { readonly driver?: unknown }) | null | undefined,
+): string | null {
+  const agent = localAgyAgentOf(instance);
+  return agent && agent !== LEAD_AGENT ? agent : null;
+}
+
+function agyBracketTag(displayName: string | undefined): string {
+  const match = /\[([^\]]+)\]\s*$/.exec(String(displayName ?? "").trim());
+  return match ? match[1]!.trim() : "";
+}
+
+function agyAccountRawLabel(
+  instanceId: string,
+  instance: AgyInstanceInput,
+  accountNames: Readonly<Record<string, string>> | undefined,
+): string {
+  const isolated = /^(1|true)$/i.test(valueOf(instance.environment, LOCAL_AGY_ISOLATED));
+  const accountKey = isolated ? instanceId : AGY_CLI_ACCOUNT_KEY;
+  const customName = typeof accountNames?.[accountKey] === "string" ? accountNames[accountKey]!.trim() : "";
+  if (customName) return customName;
+  const tag = agyBracketTag(instance.displayName);
+  if (tag) return tag;
+  const display = String(instance.displayName ?? "").trim();
+  if (display && !/^(antigravity|루바토\s*리드)$/i.test(display)) return display;
+  return isolated ? instanceId : "main";
+}
+
+/**
+ * Computes the unified `agy/<alias>/*` account aliases for every local Antigravity login,
+ * matching `companion-agy.mjs` (`listConfiguredAgyAccounts`) primary & alias rules.
+ * Map keys are `"agy-cli"` (for the CLI login) or the isolated login owner's `instanceId`.
+ */
+export function agyUnifiedAccountAliases(
+  instances: PickerInstances | undefined,
+  accountNames?: Readonly<Record<string, string>> | undefined,
+): ReadonlyMap<string, AgyUnifiedAccountAlias> {
+  const eligible = Object.entries(instances ?? {}).filter(([, inst]) => {
+    if (!inst || inst.enabled === false || inst.driver !== ANTIGRAVITY_DRIVER) return false;
+    const cfg = (inst as { readonly config?: { readonly binaryPath?: unknown; readonly authMethod?: unknown } }).config;
+    if (cfg && cfg.binaryPath !== undefined) {
+      const bin = typeof cfg.binaryPath === "string" ? cfg.binaryPath.trim() : "";
+      if (!/^(?:\/|[A-Za-z]:[\\/])/.test(bin)) return false;
+    }
+    if (cfg && cfg.authMethod !== undefined && cfg.authMethod !== "" && cfg.authMethod !== "oauth-personal") {
+      return false;
+    }
+    return (
+      valueOf(inst.environment, LOCAL_AGY_AGENT) === LEAD_AGENT &&
+      !valueOf(inst.environment, LOCAL_AGY_LOGIN)
+    );
+  });
+  if (eligible.length === 0) return new Map();
+
+  const entries = eligible.map(([instanceId, inst]) => {
+    const isolated = /^(1|true)$/i.test(valueOf(inst!.environment, LOCAL_AGY_ISOLATED));
+    const accountKey = isolated ? instanceId : AGY_CLI_ACCOUNT_KEY;
+    const rawLabel = agyAccountRawLabel(instanceId, inst!, accountNames);
+    return { instanceId, isolated, accountKey, rawLabel };
+  });
+
+  const primaryEntry =
+    entries.find((entry) => /^(main|default)$/i.test(entry.rawLabel)) ??
+    entries.find((entry) => !entry.isolated) ??
+    entries[0]!;
+
+  const usedAliases = new Set<string>();
+  const assignAlias = (entry: (typeof entries)[number], isPrimary: boolean): string => {
+    const safe = /^[\w.:-]+$/.test(entry.rawLabel) ? entry.rawLabel.toLowerCase() : "";
+    const candidates = isPrimary ? ["main", safe, entry.instanceId] : [safe, entry.instanceId];
+    for (const candidate of candidates) {
+      if (candidate && !usedAliases.has(candidate)) {
+        usedAliases.add(candidate);
+        return candidate;
+      }
+    }
+    usedAliases.add(entry.instanceId);
+    return entry.instanceId;
+  };
+
+  const ordered = [primaryEntry, ...entries.filter((entry) => entry !== primaryEntry)];
+  const result = new Map<string, AgyUnifiedAccountAlias>();
+  for (const entry of ordered) {
+    const primary = entry === primaryEntry;
+    const alias = assignAlias(entry, primary);
+    result.set(entry.accountKey, {
+      alias,
+      ownerInstanceId: entry.instanceId,
+      primary,
+      label: primary ? null : entry.rawLabel,
+    });
+  }
+  return result;
+}
+
+/** Resolves the unified `agy/<alias>` alias for any local Antigravity instance (lead or custom agent). */
+export function agyUnifiedAliasForInstance(
+  instanceId: string,
+  instances: PickerInstances | undefined,
+  accountNames?: Readonly<Record<string, string>> | undefined,
+): string | null {
+  const inst = instances?.[instanceId];
+  if (!isLocalAgyInstanceConfig(inst)) return null;
+  const aliases = agyUnifiedAccountAliases(instances, accountNames);
+  const isolated = /^(1|true)$/i.test(valueOf(inst!.environment, LOCAL_AGY_ISOLATED));
+  const accountKey = isolated ? agyLoginOwner(instanceId, inst!.environment) : AGY_CLI_ACCOUNT_KEY;
+  const exact = aliases.get(accountKey);
+  if (exact) return exact.alias;
+  // If the login owner is disabled or absent from eligible lead instances, do not synthesize an
+  // alias from displayName: that could collide with another active Google account's alias.
+  return null;
+}
+
+/** Finds the `rubato-pi` provider exposing unified `agy/*` models, or null when none exist. */
+export function findUnifiedRubatoPiProvider<T extends UnifiedAgyProviderLike>(
+  providers: ReadonlyArray<T> | null | undefined,
+): T | null {
+  if (!providers || providers.length === 0) return null;
+  const matches = providers.filter(
+    (provider) =>
+      (provider.driver ?? provider.driverKind) === RUBATO_PI_DRIVER &&
+      provider.enabled !== false &&
+      (provider.models ?? []).some((model) => model.slug.startsWith("agy/")),
+  );
+  return matches[0] ?? null;
+}
+
+export function hasUnifiedPiAgyModelsInProviders(
+  providers: ReadonlyArray<UnifiedAgyProviderLike> | null | undefined,
+): boolean {
+  return findUnifiedRubatoPiProvider(providers) !== null;
+}
+
+function clampReasoningEffort(
+  requested: string,
+  offeredValues: ReadonlyArray<string>,
+): string | undefined {
+  const lower = requested.trim().toLowerCase();
+  const exact = offeredValues.find((value) => value.toLowerCase() === lower);
+  if (exact) return exact;
+  const idx = ORDINARY_EFFORT_ORDER.indexOf(lower as (typeof ORDINARY_EFFORT_ORDER)[number]);
+  if (idx < 0) return undefined;
+  const down = ORDINARY_EFFORT_ORDER.slice(0, idx)
+    .reverse()
+    .find((level) => offeredValues.includes(level));
+  const up = ORDINARY_EFFORT_ORDER.slice(idx + 1).find((level) => offeredValues.includes(level));
+  return idx >= ORDINARY_EFFORT_ORDER.indexOf("high")
+    ? (down ?? up)
+    : (up ?? down);
+}
+
+function extractLegacyEffort(
+  options: ReadonlyArray<UnifiedAgyOptionSelection> | undefined,
+  suffixEffort: string | undefined,
+): string | undefined {
+  for (const option of options ?? []) {
+    if (EFFORT_OPTION_IDS.has(option.id) && typeof option.value === "string" && option.value.trim()) {
+      return option.value.trim().toLowerCase();
+    }
+  }
+  return suffixEffort;
+}
+
+/**
+ * Maps a legacy local-AGY `antigravity` selection onto the corresponding unified `rubato-pi`
+ * `agy/<alias>/<model>` model (translating `thought_level` -> `reasoningEffort`).
+ * Returns null when the selection is not a local-AGY instance or when `rubato-pi` does not
+ * expose unified `agy/*` models; non-local Antigravity instances are never modified.
+ */
+export function mapLegacyLocalAgySelection(
+  selection: UnifiedAgySelectionLike | null | undefined,
+  input: {
+    readonly instances: PickerInstances | undefined;
+    readonly accountNames?: Readonly<Record<string, string>> | undefined;
+    readonly providers: ReadonlyArray<UnifiedAgyProviderLike> | null | undefined;
+  },
+): LegacyLocalAgyMigrationResult | null {
+  if (!selection) return null;
+  const sourceInst = input.instances?.[selection.instanceId];
+  if (!isLocalAgyInstanceConfig(sourceInst)) return null;
+  const rubatoPi = findUnifiedRubatoPiProvider(input.providers);
+  if (!rubatoPi) return null;
+  const piModels = rubatoPi.models ?? [];
+  const agyModels = piModels.filter((model) => model.slug.startsWith("agy/"));
+  if (agyModels.length === 0) return null;
+
+  const alias = agyUnifiedAliasForInstance(selection.instanceId, input.instances, input.accountNames);
+  if (!alias) return null;
+  const rawModel = String(selection.model ?? "").trim();
+  const isDefaultPlaceholder = rawModel === "" || rawModel === "default";
+  const suffixMatch = !isDefaultPlaceholder ? LEGACY_THINKING_SUFFIX.exec(rawModel) : null;
+  const baseModel = suffixMatch ? suffixMatch[1]! : rawModel;
+  const suffixEffort = suffixMatch ? suffixMatch[2]!.toLowerCase() : undefined;
+
+  const findBySlug = (slug: string) => agyModels.find((model) => model.slug === slug);
+  let targetModel: UnifiedAgyModelLike | undefined;
+  let extractedEffort: string | undefined;
+
+  if (!isDefaultPlaceholder) {
+    targetModel = findBySlug(`agy/${alias}/${rawModel}`);
+    if (!targetModel && suffixMatch) {
+      targetModel = findBySlug(`agy/${alias}/${baseModel}`);
+      if (targetModel) extractedEffort = suffixEffort;
+    }
+  }
+  if (!targetModel) {
+    const aliasPrefix = `agy/${alias}/`;
+    targetModel = agyModels.find((model) => model.slug.startsWith(aliasPrefix));
+  }
+  if (!targetModel) return null;
+
+  const effort = extractLegacyEffort(selection.options, extractedEffort);
+  let mappedOptions: ReadonlyArray<UnifiedAgyOptionSelection> | undefined;
+  if (effort) {
+    const descriptor = targetModel.capabilities?.optionDescriptors?.find(
+      (item) => item.id === "reasoningEffort" && item.type === "select" && (item.options?.length ?? 0) > 0,
+    );
+    const resolvedEffort = descriptor?.options
+      ? clampReasoningEffort(
+          effort,
+          descriptor.options.map((option) => option.id),
+        )
+      : effort;
+    if (resolvedEffort) {
+      mappedOptions = [{ id: "reasoningEffort", value: resolvedEffort }];
+    }
+  }
+
+  return {
+    selection: {
+      instanceId: rubatoPi.instanceId,
+      model: targetModel.slug,
+      ...(mappedOptions ? { options: mappedOptions } : {}),
+    },
+    migratedFromInstanceId: selection.instanceId,
+    customAgent: customLocalAgyAgentOf(sourceInst),
+  };
+}
+
+/** Convenience wrapper that returns the mapped `rubato-pi` selection or the original selection unchanged. */
+export function normalizeUnifiedAgySelection<T extends UnifiedAgySelectionLike | null | undefined>(
+  selection: T,
+  input: {
+    readonly instances: PickerInstances | undefined;
+    readonly accountNames?: Readonly<Record<string, string>> | undefined;
+    readonly providers: ReadonlyArray<UnifiedAgyProviderLike> | null | undefined;
+  },
+): T {
+  if (!selection) return selection;
+  const mapped = mapLegacyLocalAgySelection(selection, input);
+  return (mapped ? mapped.selection : selection) as T;
+}
+
+/**
+ * Maps saved legacy local-AGY favorites onto their unified `rubato-pi` `agy/<alias>/<model>`
+ * counterparts and deduplicates against existing `rubato-pi` favorites.
+ */
+export function normalizeUnifiedAgyFavorites<T extends UnifiedAgyFavoriteLike>(
+  favorites: ReadonlyArray<T>,
+  input: {
+    readonly instances: PickerInstances | undefined;
+    readonly accountNames?: Readonly<Record<string, string>> | undefined;
+    readonly providers: ReadonlyArray<UnifiedAgyProviderLike> | null | undefined;
+  },
+): ReadonlyArray<T> {
+  if (favorites.length === 0) return favorites;
+  if (!hasUnifiedPiAgyModelsInProviders(input.providers)) return favorites;
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const favorite of favorites) {
+    const mapped = mapLegacyLocalAgySelection(
+      { instanceId: favorite.provider, model: favorite.model },
+      input,
+    );
+    const normalized = mapped
+      ? ({ ...favorite, provider: mapped.selection.instanceId, model: mapped.selection.model } as T)
+      : favorite;
+    const key = `${normalized.provider}\0${normalized.model}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(normalized);
+  }
+  return out;
+}
+
+/**
+ * Computes the exact `setModelFavorites` patch entries needed to toggle a star on
+ * `(targetProvider, targetModel)` without leaving behind legacy local-AGY ghost entries.
+ */
+export function unifiedAgyFavoriteToggleChanges(
+  rawFavorites: ReadonlyArray<UnifiedAgyFavoriteLike>,
+  targetProvider: string,
+  targetModel: string,
+  input: {
+    readonly instances: PickerInstances | undefined;
+    readonly accountNames?: Readonly<Record<string, string>> | undefined;
+    readonly providers: ReadonlyArray<UnifiedAgyProviderLike> | null | undefined;
+  },
+): {
+  readonly nextFavorite: boolean;
+  readonly changes: ReadonlyArray<{ readonly provider: string; readonly model: string; readonly favorite: boolean }>;
+} {
+  const matched: Array<UnifiedAgyFavoriteLike> = [];
+  const seen = new Set<string>();
+  const pushUnique = (entry: UnifiedAgyFavoriteLike) => {
+    const key = `${entry.provider}\0${entry.model}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    matched.push(entry);
+  };
+  for (const favorite of rawFavorites) {
+    if (favorite.provider === targetProvider && favorite.model === targetModel) {
+      pushUnique(favorite);
+      continue;
+    }
+    const mapped = mapLegacyLocalAgySelection(
+      { instanceId: favorite.provider, model: favorite.model },
+      input,
+    );
+    if (
+      mapped &&
+      mapped.selection.instanceId === targetProvider &&
+      mapped.selection.model === targetModel
+    ) {
+      pushUnique(favorite);
+    }
+  }
+  if (matched.length > 0) {
+    const changes = matched.map((entry) => ({
+      provider: entry.provider,
+      model: entry.model,
+      favorite: false,
+    }));
+    if (!seen.has(`${targetProvider}\0${targetModel}`)) {
+      changes.unshift({ provider: targetProvider, model: targetModel, favorite: false });
+    }
+    return { nextFavorite: false, changes };
+  }
+  return {
+    nextFavorite: true,
+    changes: [{ provider: targetProvider, model: targetModel, favorite: true }],
+  };
 }

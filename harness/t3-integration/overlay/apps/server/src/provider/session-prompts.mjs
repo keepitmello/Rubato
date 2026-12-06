@@ -127,6 +127,32 @@ export async function resolveSessionPrompt(choice, places = sessionPromptPlaces(
   return { text, label };
 }
 
+/**
+ * Resolves a user-authored custom Antigravity agent (e.g. `헬레나` in `~/.gemini/config/agents/helena.md`)
+ * as a Rubato Pi session prompt (`{ text, label, source }`), matching either its YAML frontmatter `name`
+ * or its filename stem. Returns `null` cleanly for `rubato-lead`, empty names, or missing/unreadable files.
+ */
+export async function resolveCustomAgyAgentPrompt(agentName, places = sessionPromptPlaces()) {
+  const wanted = typeof agentName === 'string' ? agentName.trim() : '';
+  if (!wanted || wanted === 'rubato-lead') return null;
+  const agyDir = typeof places?.agyAgentsDir === 'string' ? places.agyAgentsDir : '';
+  if (!agyDir) return null;
+  try {
+    const entries = (await listSessionPrompts(places)).filter(
+      (entry) => path.dirname(entry.source) === agyDir,
+    );
+    const lower = wanted.toLowerCase();
+    const stemOf = (entry) => path.basename(entry.source).replace(/\.md$/i, '');
+    const match =
+      entries.find((entry) => entry.label === wanted || stemOf(entry) === wanted) ??
+      entries.find((entry) => entry.label.toLowerCase() === lower || stemOf(entry).toLowerCase() === lower);
+    if (!match) return null;
+    return await resolveSessionPrompt({ id: match.id }, places);
+  } catch {
+    return null;
+  }
+}
+
 /** Creates the prompt folder when missing and shows it in the OS file manager. */
 export function openFolderInOs(folder, platform = process.platform) {
   if (platform === 'win32') {

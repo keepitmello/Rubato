@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { agyAccounts, agyAccountsSummary, agySignInView, type AgyLiveInput } from "./rubatoAgyAccounts.ts";
+import {
+  agyAccounts,
+  agyAccountsSummary,
+  agySignInView,
+  agyUnifiedAccountAliases,
+  agyUnifiedAliasForInstance,
+  customLocalAgyAgentOf,
+  isLocalAgyInstanceConfig,
+  mapLegacyLocalAgySelection,
+  normalizeUnifiedAgyFavorites,
+  normalizeUnifiedAgySelection,
+  unifiedAgyFavoriteToggleChanges,
+  type AgyLiveInput,
+  type UnifiedAgyProviderLike,
+} from "./rubatoAgyAccounts.ts";
 
 const agent = (value: string) => ({ name: "RUBATO_LOCAL_AGY_AGENT", value });
 const isolated = { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" };
@@ -105,5 +119,296 @@ describe("agyAccounts", () => {
     const off = agyAccounts([[entries[0][0], entries[0][1]]], new Map());
     expect(off[0]!.state).toBe("off");
     expect(agyAccountsSummary(off)).toEqual({ connected: 0, total: 1, off: true });
+  });
+});
+
+describe("unified AGY migration & favorites normalization", () => {
+  const login = (owner: string) => ({ name: "RUBATO_LOCAL_AGY_LOGIN", value: owner });
+  const instances = {
+    rubato: { driver: "rubato-pi", displayName: "Rubato" },
+    "agy-rubato-lead-sub": {
+      driver: "antigravity",
+      displayName: "Antigravity [sub]",
+      enabled: true,
+      environment: [agent("rubato-lead"), isolated],
+    },
+    "agy-rubato-lead-sub-helena": {
+      driver: "antigravity",
+      displayName: "헬레나",
+      enabled: true,
+      environment: [agent("헬레나"), isolated, login("agy-rubato-lead-sub")],
+    },
+    "agy-rubato-lead-sub2": {
+      driver: "antigravity",
+      displayName: "main",
+      enabled: true,
+      environment: [agent("rubato-lead"), isolated],
+    },
+    "agy-rubato-lead-sub3": {
+      driver: "antigravity",
+      displayName: "sub2",
+      enabled: true,
+      environment: [agent("rubato-lead"), isolated],
+    },
+    "antigravity-plain": {
+      driver: "antigravity",
+      displayName: "Third-Party AGY",
+      enabled: true,
+      environment: [],
+    },
+  };
+  const accountNames = {
+    "agy-rubato-lead-sub": "sub",
+    "agy-rubato-lead-sub3": "sub2",
+  };
+  const reasoningCap = {
+    optionDescriptors: [
+      {
+        id: "reasoningEffort",
+        type: "select",
+        options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+      },
+    ],
+  };
+  const providers: ReadonlyArray<UnifiedAgyProviderLike> = [
+    {
+      instanceId: "rubato",
+      driver: "rubato-pi",
+      enabled: true,
+      models: [
+        { slug: "anthropic/claude-opus-5-5", capabilities: reasoningCap },
+        { slug: "agy/main/gemini-4-neon", capabilities: reasoningCap },
+        { slug: "agy/main/gemini-4-hydrogen", capabilities: reasoningCap },
+        { slug: "agy/sub/gemini-4-neon", capabilities: reasoningCap },
+        { slug: "agy/sub2/gemini-4-neon", capabilities: reasoningCap },
+      ],
+    },
+    {
+      instanceId: "antigravity-plain",
+      driver: "antigravity",
+      enabled: true,
+      models: [{ slug: "gemini-4-neon" }],
+    },
+  ];
+
+  it("resolves account aliases matching companion-agy rules including custom agents on shared logins", () => {
+    const aliases = agyUnifiedAccountAliases(instances, accountNames);
+    expect(aliases.get("agy-rubato-lead-sub2")?.alias).toBe("main");
+    expect(aliases.get("agy-rubato-lead-sub")?.alias).toBe("sub");
+    expect(aliases.get("agy-rubato-lead-sub3")?.alias).toBe("sub2");
+    expect(agyUnifiedAliasForInstance("agy-rubato-lead-sub-helena", instances, accountNames)).toBe("sub");
+    expect(isLocalAgyInstanceConfig(instances["agy-rubato-lead-sub2"])).toBe(true);
+    expect(isLocalAgyInstanceConfig(instances["antigravity-plain"])).toBe(false);
+    expect(customLocalAgyAgentOf(instances["agy-rubato-lead-sub2"])).toBeNull();
+    expect(customLocalAgyAgentOf(instances["agy-rubato-lead-sub-helena"])).toBe("헬레나");
+  });
+
+  it("maps legacy local-AGY selections to unified rubato-pi routes and translates thought_level to reasoningEffort", () => {
+    const mainMapped = mapLegacyLocalAgySelection(
+      {
+        instanceId: "agy-rubato-lead-sub2",
+        model: "gemini-4-neon",
+        options: [{ id: "thought_level", value: "medium" }],
+      },
+      { instances, accountNames, providers },
+    );
+    expect(mainMapped).toEqual({
+      selection: {
+        instanceId: "rubato",
+        model: "agy/main/gemini-4-neon",
+        options: [{ id: "reasoningEffort", value: "medium" }],
+      },
+      migratedFromInstanceId: "agy-rubato-lead-sub2",
+      customAgent: null,
+    });
+
+    const helenaMapped = mapLegacyLocalAgySelection(
+      {
+        instanceId: "agy-rubato-lead-sub-helena",
+        model: "gemini-4-neon-high",
+      },
+      { instances, accountNames, providers },
+    );
+    expect(helenaMapped).toEqual({
+      selection: {
+        instanceId: "rubato",
+        model: "agy/sub/gemini-4-neon",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      },
+      migratedFromInstanceId: "agy-rubato-lead-sub-helena",
+      customAgent: "헬레나",
+    });
+
+    // Clamps out-of-range thinking level cleanly (xhigh -> high) and handles default placeholder.
+    const clamped = mapLegacyLocalAgySelection(
+      {
+        instanceId: "agy-rubato-lead-sub3",
+        model: "default",
+        options: [{ id: "thought_level", value: "xhigh" }],
+      },
+      { instances, accountNames, providers },
+    );
+    expect(clamped?.selection).toEqual({
+      instanceId: "rubato",
+      model: "agy/sub2/gemini-4-neon",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    });
+  });
+
+  it("leaves non-local Antigravity selections and environments without unified agy/* untouched", () => {
+    const plainSelection = { instanceId: "antigravity-plain", model: "gemini-4-neon" };
+    expect(
+      normalizeUnifiedAgySelection(plainSelection, { instances, accountNames, providers }),
+    ).toBe(plainSelection);
+
+    const noUnifiedProviders: ReadonlyArray<UnifiedAgyProviderLike> = [
+      { instanceId: "rubato", driver: "rubato-pi", enabled: true, models: [{ slug: "anthropic/claude-opus-5-5" }] },
+    ];
+    const legacySelection = { instanceId: "agy-rubato-lead-sub2", model: "gemini-4-neon" };
+    expect(
+      normalizeUnifiedAgySelection(legacySelection, {
+        instances,
+        accountNames,
+        providers: noUnifiedProviders,
+      }),
+    ).toBe(legacySelection);
+  });
+
+  it("normalizes and deduplicates legacy local-AGY favorites and clears ghost entries on unstar", () => {
+    const rawFavorites = [
+      { provider: "rubato", model: "anthropic/claude-opus-5-5" },
+      { provider: "agy-rubato-lead-sub2", model: "gemini-4-neon" },
+      { provider: "rubato", model: "agy/main/gemini-4-neon" },
+      { provider: "agy-rubato-lead-sub-helena", model: "gemini-4-neon" },
+      { provider: "antigravity-plain", model: "gemini-4-neon" },
+    ];
+    const normalized = normalizeUnifiedAgyFavorites(rawFavorites, {
+      instances,
+      accountNames,
+      providers,
+    });
+    expect(normalized).toEqual([
+      { provider: "rubato", model: "anthropic/claude-opus-5-5" },
+      { provider: "rubato", model: "agy/main/gemini-4-neon" },
+      { provider: "rubato", model: "agy/sub/gemini-4-neon" },
+      { provider: "antigravity-plain", model: "gemini-4-neon" },
+    ]);
+
+    // Unstarring agy/main/gemini-4-neon removes BOTH the unified entry and the legacy entry.
+    const unstarMain = unifiedAgyFavoriteToggleChanges(
+      rawFavorites,
+      "rubato",
+      "agy/main/gemini-4-neon",
+      { instances, accountNames, providers },
+    );
+    expect(unstarMain).toEqual({
+      nextFavorite: false,
+      changes: [
+        { provider: "agy-rubato-lead-sub2", model: "gemini-4-neon", favorite: false },
+        { provider: "rubato", model: "agy/main/gemini-4-neon", favorite: false },
+      ],
+    });
+
+    // Unstarring agy/sub/gemini-4-neon (which only existed as a legacy helena favorite) removes the legacy entry too.
+    const unstarSub = unifiedAgyFavoriteToggleChanges(
+      rawFavorites,
+      "rubato",
+      "agy/sub/gemini-4-neon",
+      { instances, accountNames, providers },
+    );
+    expect(unstarSub).toEqual({
+      nextFavorite: false,
+      changes: [
+        { provider: "rubato", model: "agy/sub/gemini-4-neon", favorite: false },
+        { provider: "agy-rubato-lead-sub-helena", model: "gemini-4-neon", favorite: false },
+      ],
+    });
+
+    // Starring a non-favorited model adds only the unified rubato-pi entry.
+    const starSub2 = unifiedAgyFavoriteToggleChanges(
+      rawFavorites,
+      "rubato",
+      "agy/sub2/gemini-4-neon",
+      { instances, accountNames, providers },
+    );
+    expect(starSub2).toEqual({
+      nextFavorite: true,
+      changes: [{ provider: "rubato", model: "agy/sub2/gemini-4-neon", favorite: true }],
+    });
+  });
+
+  it("never silently falls back across accounts, ignores disabled rubato-pi providers, and drops unclampable efforts", () => {
+    const instances = {
+      "agy-rubato-lead-sub2": {
+        driver: "antigravity",
+        enabled: true,
+        displayName: "Antigravity [sub2]",
+        environment: [
+          { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
+          { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+        ],
+      },
+      "agy-rubato-lead-sub": {
+        driver: "antigravity",
+        enabled: true,
+        displayName: "Antigravity [sub]",
+        environment: [
+          { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
+          { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+        ],
+      },
+    };
+    const accountNames = { "agy-rubato-lead-sub2": "main", "agy-rubato-lead-sub": "sub" };
+    // Only main models exist in rubato-pi; sub has no unified model -> must NOT fall back to main!
+    const mainOnlyProviders = [
+      {
+        instanceId: "rubato",
+        driver: "rubato-pi",
+        enabled: true,
+        models: [
+          {
+            slug: "agy/main/gemini-4-neon",
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  type: "select",
+                  options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+    expect(
+      mapLegacyLocalAgySelection(
+        { instanceId: "agy-rubato-lead-sub", model: "gemini-4-neon" },
+        { instances, accountNames, providers: mainOnlyProviders },
+      ),
+    ).toBeNull();
+
+    // Disabled rubato-pi provider must not be picked as migration target.
+    const disabledProviders = [{ ...mainOnlyProviders[0]!, enabled: false }];
+    expect(
+      mapLegacyLocalAgySelection(
+        { instanceId: "agy-rubato-lead-sub2", model: "gemini-4-neon" },
+        { instances, accountNames, providers: disabledProviders },
+      ),
+    ).toBeNull();
+
+    // Unknown/unclampable effort is dropped instead of passed through invalidly.
+    const mapped = mapLegacyLocalAgySelection(
+      {
+        instanceId: "agy-rubato-lead-sub2",
+        model: "gemini-4-neon",
+        options: [{ id: "thought_level", value: "bogus-level" }],
+      },
+      { instances, accountNames, providers: mainOnlyProviders },
+    );
+    expect(mapped?.selection).toEqual({
+      instanceId: "rubato",
+      model: "agy/main/gemini-4-neon",
+    });
   });
 });
