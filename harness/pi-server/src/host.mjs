@@ -44,7 +44,7 @@ export function directoryWire() {
       return row.value;
     });
     rows = next;
-    return bytes > FRAME_BUDGET ? wire(items) : wired;
+    return bytes > FRAME_BUDGET ? measure(items).value : wired;
   };
 }
 
@@ -120,7 +120,7 @@ class RuntimeHandle {
   // so a subscriber never sees an event without the status it caused.
   publish(edit) {
     const previousStatus = this.state.value.status;
-    const pendingUi = [...this.pendingUi.values()].map((request) => wire(request, EVENT_BUDGET));
+    const pendingUi = [...this.pendingUi.values()].map((request) => measure(request, EVENT_BUDGET).value);
     this.state.change(BACKGROUND_CONTEXT, (draft) => {
       edit?.(draft);
       draft.status = this.closed ? 'unloaded' : this.running ? 'running' : this.pendingUi.size ? 'waiting' : 'idle';

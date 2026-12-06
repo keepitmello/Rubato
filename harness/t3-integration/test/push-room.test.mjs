@@ -226,3 +226,26 @@ test("a companion-created lead stays quiet after a person's message, background 
   assert.equal(delivered.at(-1)[0], 'Bearer loud', 'known ownership does not depend on reading the transcript');
   assert.equal(delivered.length, 4);
 });
+
+test("a run's opener is looked for in the conversation's newest hour first, and read whole only when it is not there", async (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'rubato-push-opener-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const bridge = new RubatoPiBridge({ descriptorPath: path.join(home, 'none.json'), instanceId: 'rubato-test', sessionStateDir: null });
+  t.after(() => bridge.close());
+  const now = Date.UTC(2026, 11, 6, 8);
+  const asked = [];
+  let messages = [];
+  bridge.transcript = async (_id, options) => {
+    asked.push(options);
+    return { messages: messages.filter((message) => !(message.timestamp < (options?.since ?? -Infinity))) };
+  };
+  const startedAt = new Date(now - 1000).toISOString();
+  messages = [{ role: 'user', content: 'old', timestamp: now - 5 * 3_600_000 }, { role: 'user', content: 'go', timestamp: now - 2000 }];
+  assert.deepEqual(await bridge.runOpenerOf('S', startedAt), { kind: 'person' });
+  assert.deepEqual(asked, [{ since: now - 1000 - 3_600_000 }], 'the newest hour named the opener: never read whole');
+  asked.length = 0;
+  messages = [{ role: 'custom', customType: 'rubato-session-message', timestamp: now - 5 * 3_600_000,
+    details: { kind: 'message', from: { sessionId: 'S0', companion: true } } }];
+  assert.deepEqual(await bridge.runOpenerOf('S', startedAt), { kind: 'session', sessionId: 'S0', companion: true });
+  assert.deepEqual(asked, [{ since: now - 1000 - 3_600_000 }, undefined], 'an opener older than the hour is still found');
+});

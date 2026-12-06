@@ -16,7 +16,6 @@ const said = (text, timestamp) => ({ role: 'assistant', stopReason: 'stop', cont
 /** A bridge over a fake engine row and a fake T3 thread that still shows one run going. */
 function setup(t, row, { lostRuns = 1 } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-lost-run-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const stateDir = path.join(dir, 'state');
   mkdirSync(stateDir, { recursive: true });
   writeFileSync(path.join(stateDir, `${encodeURIComponent('T1')}.json`), JSON.stringify({ sessionId: 'S1' }));
@@ -41,7 +40,8 @@ function setup(t, row, { lostRuns = 1 } = {}) {
     if (write) open = 0;
     return found;
   };
-  t.after(() => bridge.close());
+  // Closed before its folder goes: a backfill pass still writing there would leave it non-empty.
+  t.after(async () => { await bridge.close(); rmSync(dir, { recursive: true, force: true }); });
   return { bridge, calls };
 }
 

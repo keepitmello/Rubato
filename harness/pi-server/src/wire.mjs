@@ -16,9 +16,26 @@ export const EVENT_BUDGET = 1024 * 1024;
 /** The whole rolling event window; clients resynchronise from a snapshot when it trims. */
 export const EVENTS_BUDGET = 8 * 1024 * 1024;
 
-const elide = (value, bytes) => `${value.slice(0, KEPT)}… [rubato: elided ${bytes} bytes]`;
+/** Thrown for a reply that stays over its budget once every string worth eliding is: the request fails, the connection lives. */
+export class PayloadTooLargeError extends Error {
+  constructor(bytes, budget) {
+    super(`Reply of ${bytes} bytes exceeds the ${budget}-byte frame budget`);
+    this.name = 'PayloadTooLargeError';
+  }
+}
 
-/** JSON value, encodable text, bounded size — plus the byte cost the caller may need to track. */
+// The cut never splits a surrogate pair: half of an emoji at the cut was a lone surrogate the
+// transport refused, closing the connection on Segno's transcript at every app start (2026-12-06).
+const elide = (value, bytes) => {
+  const end = /[\uD800-\uDBFF]/.test(value[KEPT - 1] ?? '') ? KEPT - 1 : KEPT;
+  return `${value.slice(0, end)}… [rubato: elided ${bytes} bytes]`;
+};
+
+/**
+ * JSON value, encodable text, bounded size — plus the byte cost the caller may need to track.
+ * `bytes` stays over `budget` only when the size is in many small strings, which eliding cannot
+ * shrink (a 68 MB conversation of short messages, 2026-12-06).
+ */
 export function measure(value, budget = FRAME_BUDGET) {
   const text = JSON.stringify(value ?? null);
   if (text === undefined) return { value: null, bytes: 4 };
@@ -41,11 +58,19 @@ export function measure(value, budget = FRAME_BUDGET) {
     for (const item of strings) {
       if (bytes <= budget) break;
       const replacement = elide(item.holder[item.key], item.bytes);
-      bytes -= item.bytes - Buffer.byteLength(replacement);
+      const saved = item.bytes - Buffer.byteLength(replacement);
+      // Largest first, so once a cut saves nothing no later one will.
+      if (saved <= 0) break;
+      bytes -= saved;
       item.holder[item.key] = replacement;
     }
   }
   return { value: carrier.value, bytes };
 }
 
-export const wire = (value, budget = FRAME_BUDGET) => measure(value, budget).value;
+/** `measure`'s value; throws `PayloadTooLargeError` when it cannot be brought within `budget`. */
+export const wire = (value, budget = FRAME_BUDGET) => {
+  const framed = measure(value, budget);
+  if (framed.bytes > budget) throw new PayloadTooLargeError(framed.bytes, budget);
+  return framed.value;
+};

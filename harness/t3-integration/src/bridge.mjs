@@ -308,6 +308,14 @@ export function companionCut(branch, threadId, { messageId, text, createdAt, fai
 }
 /** How often threads with no stream are compared with their sessions (backfill.mjs); T3's own inventory pass is five seconds too. */
 const BACKFILL_MS = 5000;
+/** How far before a run's start its opener is looked for before the whole conversation is read (runOpenerOf). */
+const OPENER_WINDOW_MS = 60 * 60_000;
+/**
+ * The largest companion conversation file read whole for a room never compared before; a larger one
+ * is read from the room's newest bubble on. Parsing Segno's 249 MB file held the engine for up to
+ * 92 s (2026-12-04); an engine without the limit ignores it and reads whole as before.
+ */
+export const COMPANION_WHOLE_MAX_BYTES = 16 * 1024 * 1024;
 /** Inventory passes a thread request waits for its session's thread to appear before it is dropped. */
 export const THREAD_REQUEST_PASSES = 3;
 /**
@@ -371,6 +379,10 @@ export class RubatoPiBridge {
     // threadId -> the session's updatedAt the thread was last brought up to. `streamGaps(threadId)`,
     // bound by the T3 server, answers when the thread had no stream ([{ from, to }] in ms).
     this.backfilled = new Map();
+    // threadId -> the session state a companion's room was last compared up to, kept on disk so the
+    // first pass after a restart reads the conversation only from there: read whole, Segno's (249 MB,
+    // 2026-12-06) held the engine for seconds at every app start and still failed to cross.
+    this.companionCompared = this.readCompanionCompared();
     // The session state (sessionMoved) each thread was last checked for a lost run at (settleLost).
     this.lostChecked = new Map();
     this.backfillTimer = setInterval(() => { void this.backfillDetached().catch(onError); }, backfillMs);
@@ -609,12 +621,26 @@ export class RubatoPiBridge {
     if (typeof sessionId !== 'string' || !sessionId) return false;
     if (await this.companionLeadSession(sessionId)) return true;
     if (openedByPerson) return false;
-    const opener = runOpener((await this.transcript(sessionId))?.messages, startedAt);
+    const opener = await this.runOpenerOf(sessionId, startedAt);
     if (opener?.kind === 'person') return false;
     if (opener?.kind === 'session' && opener.companion) return true;
     if (opener?.kind !== 'session') return false;
     return typeof opener.sessionId === 'string'
       && (await this.companionSession(opener.sessionId) || await this.companionLeadSession(opener.sessionId));
+  }
+  /**
+   * Who opened the run that started at `startedAt` (events.mjs runOpener). The newest stretch of the
+   * conversation names them almost always, read from the file's end; only when it does not is the
+   * conversation read whole.
+   */
+  async runOpenerOf(sessionId, startedAt) {
+    const cutoff = Date.parse(startedAt);
+    if (Number.isFinite(cutoff)) {
+      const recent = await this.transcript(sessionId, { since: cutoff - OPENER_WINDOW_MS }).catch(() => null);
+      const opener = runOpener(recent?.messages, startedAt);
+      if (opener) return opener;
+    }
+    return runOpener((await this.transcript(sessionId))?.messages, startedAt);
   }
   /** The text of the thread's last agent answer as T3 shows it, or null (push/service.mjs, a finish alert). */
   async lastAnswer(threadId) {
@@ -1116,7 +1142,12 @@ export class RubatoPiBridge {
         if (this.backfilled.has(threadId) && moved <= this.backfilled.get(threadId)) continue;
         // A thread is done for this session state only once it was really compared: before the T3
         // server binds its thread reader (the first passes after startup) nothing is.
-        try { if (await this.backfillThread(threadId, sessionId)) this.backfilled.set(threadId, moved); }
+        try {
+          if (await this.backfillThread(threadId, sessionId)) {
+            this.backfilled.set(threadId, moved);
+            if (this.companionRooms?.has(threadId)) this.saveCompanionCompared(threadId, moved);
+          }
+        }
         catch (error) { t3BridgeLog('backfill failed', `${threadId} ${String(error?.message ?? error)}`); }
       }
       await this.settleLost(rows, threads);
@@ -1166,7 +1197,10 @@ export class RubatoPiBridge {
     if (!thread) return false;
     const gaps = this.streamGaps && !everyHole ? await this.streamGaps(threadId) : undefined;
     const companion = await this.companionSession(sessionId);
-    if (companion) this.push?.companionRoom(threadId, this.companionIdOf(sessionId) ?? 'segno');
+    if (companion) {
+      (this.companionRooms ??= new Set()).add(threadId);
+      this.push?.companionRoom(threadId, this.companionIdOf(sessionId) ?? 'segno');
+    }
     if (!companion && Array.isArray(gaps) && !gaps.length) return true;
     const { messages, since } = companion ? await this.companionTranscript(threadId, sessionId, thread.messages) : await this.transcript(sessionId);
     const missing = missingItems(this.importedMessages(sessionId, messages ?? [], threadId, { companion }), shownSince(thread.messages, since),
@@ -1187,14 +1221,17 @@ export class RubatoPiBridge {
   }
   /**
    * A companion's conversation for its backfill (backfill.mjs companionSince). The first pass after
-   * this server starts reads it whole, so a hole from any time is restored; one too large to come
-   * whole is read from the room's newest bubble on, then and from then on.
+   * this server starts reads it from where the last run of the app compared it (companionCompared),
+   * so a hole from any time since is restored. A room never compared before is read whole; one too
+   * large to come whole is read from the room's newest bubble on, then and from then on.
    */
   async companionTranscript(threadId, sessionId, threadMessages) {
     this.wholeTooLarge ??= new Set();
     const compared = this.backfilled.get(threadId);
+    const saved = Number.isFinite(compared) ? undefined : this.companionCompared.get(threadId);
+    if (Number.isFinite(saved)) return this.transcript(sessionId, { since: companionSince([], saved) });
     if (!Number.isFinite(compared) && !this.wholeTooLarge.has(sessionId)) {
-      try { return await this.transcript(sessionId); }
+      try { return await this.transcript(sessionId, { maxBytes: COMPANION_WHOLE_MAX_BYTES }); }
       catch (error) {
         const since = companionSince(threadMessages);
         if (since === undefined) throw error;
@@ -1204,6 +1241,30 @@ export class RubatoPiBridge {
     }
     const since = companionSince(threadMessages, compared);
     return this.transcript(sessionId, since === undefined ? undefined : { since });
+  }
+  companionComparedFile() {
+    return this.sessionStateDir ? path.join(this.sessionStateDir, '.companion-compared.json') : null;
+  }
+  readCompanionCompared() {
+    const file = this.companionComparedFile();
+    try {
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      return new Map(Object.entries(saved ?? {}).filter(([, at]) => Number.isFinite(at)));
+    } catch { return new Map(); }
+  }
+  saveCompanionCompared(threadId, moved) {
+    if (this.closed || this.companionCompared.get(threadId) === moved) return;
+    this.companionCompared.set(threadId, moved);
+    const file = this.companionComparedFile();
+    if (!file) return;
+    // One write at a time, each of the whole map as it is then; they share the temporary name.
+    const write = (this.comparedWrite ?? Promise.resolve()).then(async () => {
+      const temporary = `${file}.${process.pid}.tmp`;
+      await writeFile(temporary, JSON.stringify(Object.fromEntries(this.companionCompared)));
+      await rename(temporary, file);
+    }).catch(this.onError);
+    this.comparedWrite = write;
+    void this.trackWrite(write);
   }
   recover() {
     if (this.closed) return Promise.resolve();
