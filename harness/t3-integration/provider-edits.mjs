@@ -8,6 +8,7 @@ export const providerOverlays = [
   'apps/web/src/components/onboarding/RubatoWelcomeAgents.tsx',
   'apps/web/src/components/onboarding/rubatoWelcomeAgents.logic.ts',
   'apps/web/src/components/onboarding/rubatoWelcomeAgents.logic.test.ts',
+  'apps/web/src/components/settings/rubatoProviderNames.ts',
   // Also serves Settings > General > About (/rubato/app); about-edits.mjs holds its page.
   'apps/server/src/RubatoServiceRoute.ts',
   'apps/web/src/state/rubatoAuth.ts',
