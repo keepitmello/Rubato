@@ -210,7 +210,7 @@ test('the Windows installer removes the engine bundle in place before the old un
   const include = readFileSync(config.nsis.include, 'utf8');
   const macro = (name) => include.match(new RegExp(`!macro ${name}\\n([\\s\\S]*?)!macroend`))?.[1] ?? '';
   assert.match(macro('customCheckAppRunning'), /!insertmacro _CHECK_APP_RUNNING\n\s*RMDir \/r "\$INSTDIR\\resources\\rubato"/);
-  assert.match(macro('customUnInstallCheck'), /\$R0 != 0[\s\S]*RMDir \/r \$installationDir/);
+  assert.match(macro('customUnInstallCheck'), /\$R0 != 0[\s\S]*RMDir \/r \$INSTDIR/);
 });
 
 // T3's desktop starts its backend from <app>/apps/server/dist/bin.mjs (resources/server.asar on
