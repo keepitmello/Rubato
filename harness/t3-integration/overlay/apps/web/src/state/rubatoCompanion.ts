@@ -834,3 +834,7 @@ export function useUiText(text: string): string {
   const language = useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   return useMemo(() => (language === "ko" ? uiText(text) : text), [text, language]);
 }
+
+export function translateUiText(text: string): string {
+  return uiLanguage() === "ko" ? uiText(text) : text;
+}

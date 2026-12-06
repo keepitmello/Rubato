@@ -1,14 +1,203 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
+  type CompanionThreadPlacements,
   importedWorkSessionId,
+  resolveCompanionThreadState,
   withoutCompanionWorkThreads,
 } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useClientSettings } from "../hooks/useSettings";
-import { useReadyEnvironmentId, useRubatoCompanion } from "./rubatoCompanion";
+import { translateUiText, useReadyEnvironmentId, useRubatoCompanion } from "./rubatoCompanion";
 import { postRubato } from "./rubatoHttp";
+
+interface KnownCompanionChoice {
+  readonly id: string;
+  readonly title: string;
+}
+
+let knownCompanions: readonly KnownCompanionChoice[] = [];
+
+export function getKnownCompanions(): readonly KnownCompanionChoice[] {
+  return knownCompanions;
+}
+
+export function buildCompanionMoveMenuItems(
+  environmentId: EnvironmentId,
+  threadId: string,
+) {
+  const info = getCompanionWorkThreadInfo(environmentId, threadId);
+  if (!info.isCompanionWork || !info.sessionId || knownCompanions.length === 0) return [];
+  return [
+    {
+      id: "rubato-move-companion" as const,
+      label: translateUiText("Move to companion"),
+      children: knownCompanions.map((companion) => ({
+        id: `rubato-move-companion:${companion.id}` as const,
+        label: companion.title,
+      })),
+    },
+  ];
+}
+
+interface CompanionWorkStoreSnapshot {
+  readonly launches: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly origins: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  readonly placements: ReadonlyMap<string, CompanionThreadPlacements>;
+}
+
+let snapshot: CompanionWorkStoreSnapshot = {
+  launches: new Map(),
+  origins: new Map(),
+  placements: new Map(),
+};
+const listeners = new Set<() => void>();
+
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getSnapshot(): CompanionWorkStoreSnapshot {
+  return snapshot;
+}
+
+function setEnvironmentPlacements(environmentId: string, nextPlacements: CompanionThreadPlacements) {
+  const prev = snapshot.placements.get(environmentId);
+  if (prev && JSON.stringify(prev) === JSON.stringify(nextPlacements)) return;
+  const nextMap = new Map(snapshot.placements);
+  nextMap.set(environmentId, nextPlacements);
+  snapshot = { ...snapshot, placements: nextMap };
+  emit();
+}
+
+export async function refreshCompanionThreadPlacements(
+  environmentId: EnvironmentId,
+  signal?: AbortSignal,
+): Promise<CompanionThreadPlacements | null> {
+  const answer = await postRubato<{ placements?: CompanionThreadPlacements }>(
+    environmentId,
+    "/rubato/companion",
+    "thread-placements",
+    {},
+    "companion thread placements",
+    signal,
+  );
+  if (!answer.placements) return null;
+  setEnvironmentPlacements(environmentId, answer.placements);
+  return answer.placements;
+}
+
+export async function promoteCompanionThread(
+  environmentId: EnvironmentId,
+  sessionId: string,
+  companionId?: string | null,
+): Promise<CompanionThreadPlacements> {
+  const current = snapshot.placements.get(environmentId) ?? {};
+  const optimistic: CompanionThreadPlacements = {
+    ...current,
+    [sessionId]: {
+      mode: "ordinary",
+      companionId: companionId ?? current[sessionId]?.companionId ?? snapshot.origins.get(environmentId)?.get(sessionId) ?? null,
+      updatedAt: Date.now(),
+    },
+  };
+  setEnvironmentPlacements(environmentId, optimistic);
+  try {
+    const answer = await postRubato<{ placements: CompanionThreadPlacements }>(
+      environmentId,
+      "/rubato/companion",
+      "promote-thread",
+      { sessionId, ...(companionId ? { companionId } : {}) },
+      "promote companion thread",
+    );
+    setEnvironmentPlacements(environmentId, answer.placements);
+    return answer.placements;
+  } catch (error) {
+    setEnvironmentPlacements(environmentId, current);
+    throw error;
+  }
+}
+
+export async function moveThreadToCompanion(
+  environmentId: EnvironmentId,
+  sessionId: string,
+  companionId: string,
+): Promise<CompanionThreadPlacements> {
+  const current = snapshot.placements.get(environmentId) ?? {};
+  const optimistic: CompanionThreadPlacements = {
+    ...current,
+    [sessionId]: { mode: "companion", companionId, updatedAt: Date.now() },
+  };
+  setEnvironmentPlacements(environmentId, optimistic);
+  try {
+    const answer = await postRubato<{ placements: CompanionThreadPlacements }>(
+      environmentId,
+      "/rubato/companion",
+      "move-thread-to-companion",
+      { sessionId, companionId },
+      "move thread to companion",
+    );
+    setEnvironmentPlacements(environmentId, answer.placements);
+    return answer.placements;
+  } catch (error) {
+    setEnvironmentPlacements(environmentId, current);
+    throw error;
+  }
+}
+
+export function getCompanionWorkThreadInfo(environmentId: string | null | undefined, threadId: string | null | undefined) {
+  if (!environmentId || !threadId) {
+    return { sessionId: null, isCompanionWork: false, promoted: false, companionId: null };
+  }
+  const sessionId = importedWorkSessionId(threadId);
+  if (!sessionId) {
+    return { sessionId: null, isCompanionWork: false, promoted: false, companionId: null };
+  }
+  const origin = snapshot.origins.get(environmentId)?.get(sessionId) ?? (snapshot.launches.get(environmentId)?.has(sessionId) ? "segno" : null);
+  const state = resolveCompanionThreadState(sessionId, origin, snapshot.placements.get(environmentId));
+  return { sessionId, ...state };
+}
+
+export function useCompanionThreadPlacements(environmentId: EnvironmentId | null | undefined): CompanionThreadPlacements {
+  const store = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  useEffect(() => {
+    if (!environmentId) return;
+    return startRoomPoll(15_000, async (signal) => {
+      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(4_000)]);
+      await refreshCompanionThreadPlacements(environmentId, requestSignal).catch(() => null);
+    });
+  }, [environmentId]);
+  return (environmentId ? store.placements.get(environmentId) : undefined) ?? {};
+}
+
+export function useCompanionWorkThreadInfo(
+  environmentId: EnvironmentId | null | undefined,
+  threadId: string | null | undefined,
+) {
+  const store = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useMemo(() => {
+    if (!environmentId || !threadId) {
+      return { sessionId: null, isCompanionWork: false, promoted: false, companionId: null };
+    }
+    const sessionId = importedWorkSessionId(threadId);
+    if (!sessionId) {
+      return { sessionId: null, isCompanionWork: false, promoted: false, companionId: null };
+    }
+    const origin =
+      store.origins.get(environmentId)?.get(sessionId) ??
+      (store.launches.get(environmentId)?.has(sessionId) ? "segno" : null);
+    const state = resolveCompanionThreadState(sessionId, origin, store.placements.get(environmentId));
+    return { sessionId, ...state };
+  }, [environmentId, threadId, store]);
+}
 
 export function useSidebarCompanionWork<T extends {
   readonly id: string;
@@ -16,8 +205,10 @@ export function useSidebarCompanionWork<T extends {
 }>(
   allThreads: readonly T[],
 ): readonly T[] {
+  const store = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const primary = useReadyEnvironmentId();
   const { companions } = useRubatoCompanion();
+  knownCompanions = companions.map((c) => ({ id: c.id, title: c.title ?? c.id }));
   // Current and past companion rooms belong to the rail, regardless of the work-thread switch.
   const threadIds = useMemo(() => new Set(companions.flatMap(({ threadId, conversationThreadIds }) =>
     [threadId, ...(conversationThreadIds ?? [])])), [companions]);
@@ -26,7 +217,6 @@ export function useSidebarCompanionWork<T extends {
     return list.length === allThreads.length ? allThreads : list;
   }, [allThreads, threadIds]);
   const show = useClientSettings((settings) => settings.rubatoShowCompanionLeads);
-  const [launches, setLaunches] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
   const environments = useMemo(
     () => JSON.stringify([...new Set(
       threads.filter(({ id }) => importedWorkSessionId(id) !== null).map(({ environmentId }) => environmentId),
@@ -35,7 +225,6 @@ export function useSidebarCompanionWork<T extends {
   );
   const roomIds = JSON.stringify(companions.filter(({ sessionId }) => sessionId).map(({ id }) => id).sort());
   useEffect(() => {
-    if (show) return;
     const ids = JSON.parse(environments) as EnvironmentId[];
     if (!ids.length) return;
     const roomEnvironment = primary && ids.includes(primary) ? primary : null;
@@ -43,12 +232,13 @@ export function useSidebarCompanionWork<T extends {
     const revisions = new Map<string, string>();
     return startRoomPoll(15_000, async (signal) => {
       const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(4_000)]);
-      const results = await Promise.allSettled([
+      const [launchResults, placementResults] = await Promise.all([
+        Promise.allSettled([
         ...ids.map(async (id) => {
           const answer = await postRubato<{ sessionIds: readonly string[] | null }>(
             id, "/rubato/companion", "lead-sessions", {}, "companion work threads", requestSignal,
           );
-          return [id, answer.sessionIds ?? []] as const;
+          return { envId: id, companionId: null as string | null, sessionIds: answer.sessionIds ?? [] };
         }),
         // The room also knows about work forks and older launches without an inventory marker.
         ...(roomEnvironment === null ? [] : rooms.map(async (companionId) => {
@@ -58,22 +248,59 @@ export function useSidebarCompanionWork<T extends {
             "companion work threads", requestSignal,
           );
           if (answer.revision) revisions.set(companionId, answer.revision);
-          return [roomEnvironment, answer.workSessionIds ?? []] as const;
+          return { envId: roomEnvironment, companionId, sessionIds: answer.workSessionIds ?? [] };
         })),
+        ]),
+        Promise.allSettled(
+          ids.map(async (id) => {
+            const answer = await postRubato<{ placements?: CompanionThreadPlacements }>(
+              id, "/rubato/companion", "thread-placements", {}, "companion thread placements", requestSignal,
+            );
+            return { envId: id, placements: answer.placements ?? {} };
+          }),
+        ),
       ]);
       if (signal.aborted) return false;
-      setLaunches((previous) => {
-        let next: Map<string, ReadonlySet<string>> | undefined;
-        for (const result of results) {
-          if (result.status !== "fulfilled") continue;
-          const [id, sessionIds] = result.value;
-          const known = (next ?? previous).get(id);
-          if (!sessionIds.some((sessionId) => !known?.has(sessionId))) continue;
-          (next ??= new Map(previous)).set(id, new Set([...(known ?? []), ...sessionIds]));
+      let nextLaunches: Map<string, ReadonlySet<string>> | undefined;
+      let nextOrigins: Map<string, Map<string, string>> | undefined;
+      let nextPlacements: Map<string, CompanionThreadPlacements> | undefined;
+      for (const result of launchResults) {
+        if (result.status !== "fulfilled") continue;
+        const { envId, companionId, sessionIds } = result.value;
+        const known = (nextLaunches ?? snapshot.launches).get(envId);
+        if (sessionIds.some((sessionId) => !known?.has(sessionId))) {
+          (nextLaunches ??= new Map(snapshot.launches)).set(envId, new Set([...(known ?? []), ...sessionIds]));
         }
-        return next ?? previous;
-      });
+        if (companionId) {
+          const currentOrigins = (nextOrigins ?? snapshot.origins).get(envId);
+          for (const sessionId of sessionIds) {
+            if (currentOrigins?.get(sessionId) === companionId) continue;
+            if (!nextOrigins) nextOrigins = new Map(snapshot.origins);
+            const envMap = new Map(nextOrigins.get(envId) ?? []);
+            envMap.set(sessionId, companionId);
+            nextOrigins.set(envId, envMap);
+          }
+        }
+      }
+      for (const result of placementResults) {
+        if (result.status !== "fulfilled") continue;
+        const { envId, placements } = result.value;
+        const prev = (nextPlacements ?? snapshot.placements).get(envId);
+        if (prev && JSON.stringify(prev) === JSON.stringify(placements)) continue;
+        (nextPlacements ??= new Map(snapshot.placements)).set(envId, placements);
+      }
+      if (nextLaunches || nextOrigins || nextPlacements) {
+        snapshot = {
+          launches: nextLaunches ?? snapshot.launches,
+          origins: nextOrigins ?? snapshot.origins,
+          placements: nextPlacements ?? snapshot.placements,
+        };
+        emit();
+      }
     });
-  }, [environments, primary, roomIds, show]);
-  return useMemo(() => withoutCompanionWorkThreads(threads, launches, show), [threads, launches, show]);
+  }, [environments, primary, roomIds]);
+  return useMemo(
+    () => withoutCompanionWorkThreads(threads, store.launches, show, store.placements),
+    [threads, store.launches, show, store.placements],
+  );
 }

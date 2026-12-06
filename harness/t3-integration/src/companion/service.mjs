@@ -139,8 +139,46 @@ export function createCompanionService(options = {}) {
 
   // What Segno holds for the person: the leads it follows and the endings the person has not
   // closed yet. Segno's inbox is Segno's own worklist and stays out of this panel.
-  function panel(companion, messenger) {
-    const { leads, finished } = companion.readPanel(env);
+  async function panel(companion, messenger) {
+    const activeId = env.RUBATO_COMPANION_ID || 'segno';
+    const placements = companion.readThreadPlacements(env);
+    const ownedHere = (sessionId) => {
+      const p = placements[sessionId];
+      return !p || p.mode !== 'companion' || p.companionId === activeId;
+    };
+    const rawPanel = companion.readPanel(env);
+    let leads = rawPanel.leads.filter((item) => ownedHere(item.sessionId));
+    let finished = rawPanel.finished.filter((item) => ownedHere(item.sessionId));
+
+    // Include leads/endings explicitly moved to this companion from another companion's panel.
+    const movedHereIds = new Set(
+      Object.entries(placements)
+        .filter(([, p]) => p.mode === 'companion' && p.companionId === activeId)
+        .map(([sessionId]) => sessionId),
+    );
+    if (movedHereIds.size > 0) {
+      const seenLeads = new Set(leads.map((item) => item.sessionId));
+      const seenFinished = new Set(finished.map((item) => `${item.sessionId}:${item.at}`));
+      const { companionEnv, listCompanions } = await import(pathToFileURL(registryFile).href);
+      for (const profile of listCompanions(env)) {
+        if (profile.id === activeId) continue;
+        const otherPanel = companion.readPanel(companionEnv(profile.id, env));
+        for (const item of otherPanel.leads) {
+          if (movedHereIds.has(item.sessionId) && !seenLeads.has(item.sessionId)) {
+            seenLeads.add(item.sessionId);
+            leads = [...leads, item];
+          }
+        }
+        for (const item of otherPanel.finished) {
+          const key = `${item.sessionId}:${item.at}`;
+          if (movedHereIds.has(item.sessionId) && !seenFinished.has(key)) {
+            seenFinished.add(key);
+            finished = [...finished, item];
+          }
+        }
+      }
+    }
+
     const { open, dismissed } = companion.splitDismissed(finished, env);
     // A held message the person already answered leaves the panel now; the messenger applies the
     // answer on its next pass.
@@ -190,6 +228,30 @@ export function createCompanionService(options = {}) {
       profiles.delete(id);
       modelCache.delete(id);
       return { ok: true, id: result.id, removedHome: result.removedHome };
+    }
+    if (action === 'thread-placements') {
+      const { companion } = await modules();
+      return { placements: companion.readThreadPlacements(env) };
+    }
+    if (action === 'promote-thread') {
+      const { companion } = await modules();
+      const placements = invalid(() =>
+        companion.promoteThreadToOrdinary(input?.sessionId, {
+          companionId: typeof input?.companionId === 'string' ? input.companionId : null,
+        }, env),
+      );
+      return { placements };
+    }
+    if (action === 'move-thread-to-companion') {
+      const { companion } = await modules();
+      const { listCompanions } = await import(pathToFileURL(registryFile).href);
+      const registrations = listCompanions(env);
+      const targetId = typeof input?.companionId === 'string' ? input.companionId.trim() : '';
+      if (!targetId || !registrations.some((profile) => profile.id === targetId)) {
+        throw new CompanionRequestError(400, 'invalid', 'Unknown companion.');
+      }
+      const placements = invalid(() => companion.moveThreadToCompanion(input?.sessionId, targetId, {}, env));
+      return { placements };
     }
     if (action === 'companions' || input?.companionId !== undefined) {
       const { companionEnv, listCompanions } = await import(pathToFileURL(registryFile).href);
@@ -276,15 +338,15 @@ export function createCompanionService(options = {}) {
       // The task panel beside Segno's chat: what it follows (the control tower's panel.json) and the
       // messages to other people that wait for the person.
       case 'panel':
-        return panel(companion, messenger);
+        return await panel(companion, messenger);
       // The person closes finished work in the panel; the conversations themselves stay.
       case 'dismiss':
         invalid(() => companion.dismissFinished(input.endings, env));
-        return panel(companion, messenger);
+        return await panel(companion, messenger);
       // Restores closed endings back into the finished list.
       case 'restore':
         invalid(() => companion.restoreFinished(input.endings, env));
-        return panel(companion, messenger);
+        return await panel(companion, messenger);
       // Segno's art for one expression of its space, as a data URL (the route answers JSON to
       // authenticated calls).
       case 'art': {
@@ -352,7 +414,45 @@ export function createCompanionService(options = {}) {
         if (!boundaries) throw new CompanionRequestError(400, 'invalid', 'boundaries is missing.');
         const after = Number.isFinite(input.after) ? input.after : -Infinity;
         if (input.versioned === true && sessionId && typeof inner.versioned === 'function') {
-          return inner.versioned(sessionId, { boundaries, after, view: input.view, revision: input.revision });
+          const activeId = env.RUBATO_COMPANION_ID || 'segno';
+          const placements = companion.readThreadPlacements(env);
+          const placementStamp = Object.entries(placements)
+            .filter(([, p]) => p.mode === 'companion')
+            .map(([id, p]) => `${id}=${p.companionId}@${p.updatedAt ?? 0}`)
+            .sort()
+            .join(',');
+          const rawRevision = typeof input.revision === 'string' && input.revision.includes('#p:')
+            ? input.revision.slice(0, input.revision.indexOf('#p:'))
+            : input.revision;
+          const prevStamp = typeof input.revision === 'string' && input.revision.includes('#p:')
+            ? input.revision.slice(input.revision.indexOf('#p:') + 3)
+            : '';
+          const effectiveRevision = prevStamp === placementStamp ? rawRevision : undefined;
+          const result = await inner.versioned(sessionId, { boundaries, after, view: input.view, revision: effectiveRevision });
+          if (!result) return result;
+          const nextRevision = result.revision && placementStamp ? `${result.revision}#p:${placementStamp}` : result.revision;
+          if (result.unchanged === true) return nextRevision === result.revision ? result : { ...result, revision: nextRevision };
+          if (input.view === 'work-ids' || input.view === 'launches') {
+            const movedAway = new Set(
+              Object.entries(placements)
+                .filter(([, p]) => p.mode === 'companion' && p.companionId !== activeId)
+                .map(([id]) => id),
+            );
+            const movedHere = Object.entries(placements)
+              .filter(([, p]) => p.mode === 'companion' && p.companionId === activeId)
+              .map(([id]) => id);
+            const workIds = new Set((result.workSessionIds ?? []).filter((id) => !movedAway.has(id)));
+            for (const id of movedHere) workIds.add(id);
+            return {
+              ...result,
+              revision: nextRevision,
+              workSessionIds: [...workIds],
+              ...(Array.isArray(result.launches)
+                ? { launches: result.launches.filter((item) => !item.sessionId || !movedAway.has(item.sessionId)) }
+                : {}),
+            };
+          }
+          return { ...result, revision: nextRevision };
         }
         return { spans: sessionId ? await inner.summaries(sessionId, boundaries, after) : boundaries.concat(null).map(() => null) };
       }

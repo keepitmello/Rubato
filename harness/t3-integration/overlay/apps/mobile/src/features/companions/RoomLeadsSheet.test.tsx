@@ -7,10 +7,11 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { RoomWorkList } from "./RoomLeadsSheet";
 
 const state = vi.hoisted(() => ({
-  shells: [] as EnvironmentThreadShell[], open: vi.fn(), settle: vi.fn(),
+  shells: [] as EnvironmentThreadShell[], open: vi.fn(), settle: vi.fn(), promote: vi.fn(), move: vi.fn(),
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => state.shells }));
 vi.mock("../../state/threads", () => ({ steadyNavigationThreadShellsAtom: {} }));
+vi.mock("../threads/threadListV2", () => ({ resolveThreadListV2Status: () => "idle" }));
 vi.mock("gt-react-native", () => ({ useGT: () => (text: string) => text }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
@@ -18,11 +19,33 @@ vi.mock("../home/useThreadListActions", () => ({ useThreadListActions: () => ({ 
 vi.mock("../home/ThreadUndoNotice", () => ({ ThreadUndoNotice: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: ({ children }: { children: ReactNode }) => <span>{children}</span> }));
+vi.mock("./companionsStore", () => ({ useCompanions: () => ({ companions: [{ id: "segno", title: "Segno", environmentId: "mac" }] }) }));
+vi.mock("../rubato-shell/threadListVisibility", () => ({
+  useCompanionThreadPlacements: () => ({}),
+  promoteCompanionThread: (...args: unknown[]) => state.promote(...args),
+  moveThreadToCompanion: (...args: unknown[]) => state.move(...args),
+}));
+vi.mock("@react-native-menu/menu", () => ({
+  MenuView: ({ children, actions, onPressAction }: {
+    children: ReactNode;
+    actions: readonly { id: string; title: string }[];
+    onPressAction: (e: { nativeEvent: { event: string } }) => void;
+  }) => (
+    <div>
+      {children}
+      {actions.map((a) => (
+        <button key={a.id} type="button" data-menu={a.id} onClick={() => onPressAction({ nativeEvent: { event: a.id } })}>
+          {a.title}
+        </button>
+      ))}
+    </div>
+  ),
+}));
 vi.mock("react-native-gesture-handler", () => ({ GestureHandlerRootView: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock("react-native-gesture-handler/ReanimatedSwipeable", () => ({
-  default: ({ children, renderLeftActions }: {
-    children: ReactNode; renderLeftActions: (progress: null, drag: null, methods: { close: () => void }) => ReactNode;
-  }) => <div>{children}{renderLeftActions(null, null, { close() {} })}</div>,
+  default: ({ children, renderRightActions }: {
+    children: ReactNode; renderRightActions: (progress: null, drag: null, methods: { close: () => void }) => ReactNode;
+  }) => <div>{children}{renderRightActions(null, null, { close() {} })}</div>,
 }));
 vi.mock("react-native", () => ({
   StyleSheet: { hairlineWidth: 1 },
@@ -59,6 +82,8 @@ it("opens, settles and removes real work instead of showing historical launches 
     expect(host.textContent).not.toMatch(/historic|Starting/);
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Current task, Idle work"]')!.click());
     expect(state.open).toHaveBeenCalledWith(row.id);
+    act(() => host.querySelector<HTMLButtonElement>('button[data-menu="promote"]')!.click());
+    expect(state.promote).toHaveBeenCalledWith(environmentId, "current", null);
     act(() => Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "Settle")!.click());
     expect(state.settle).toHaveBeenCalledWith(row);
     state.shells = [{ ...row, settledOverride: "settled" }];

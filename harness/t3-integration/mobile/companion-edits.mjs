@@ -67,6 +67,7 @@ export const mobileCompanionOverlays = [
   `${companions}/RoomLaunchCard.tsx`,
   `${companions}/RoomLeadsSheet.tsx`,
   `${companions}/RoomLeadsSheet.test.tsx`,
+  `${companions}/CompanionThreadBar.tsx`,
   `${companions}/SessionActivityScreen.tsx`,
   `${companions}/AgentConversationScreen.tsx`,
   `${companions}/sessionActivity.ts`,
@@ -175,6 +176,13 @@ export const mobileCompanionEdits = {
   const menus = [tools === terminalMenu ? gitMenu : null, tools].filter((menu): menu is AppBarMenu => menu !== null);
 `, 'replace'],
     ['      menus={menus}\n', '      menus={menus}\n      trailing={contextRingTrailing}\n', 'replace'],
+  ],
+  'apps/mobile/src/features/threads/ThreadDetailScreen.tsx': [
+    ['import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";\n',
+      'import { CompanionThreadBar } from "../companions/CompanionThreadBar";\n'],
+    ['          <RenderErrorBoundary\n            key={selectedThreadKey}\n',
+      '          <CompanionThreadBar environmentId={props.environmentId} threadId={props.selectedThread.id} />\n',
+      'before'],
   ],
   'packages/client-runtime/package.json': [
     ['    "./state/environmentHttpAuth": {\n',

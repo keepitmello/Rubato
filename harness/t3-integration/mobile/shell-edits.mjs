@@ -587,9 +587,29 @@ export const shellEdits = {
       "            iconUrl={props.modelOption?.providerIconUrl}\n            model={props.selection?.model}\n            provider={props.modelOption?.providerDriver}\n            size={size}", 'replace'],
   ],
   'apps/mobile/src/features/threads/thread-list-v2-items.tsx': [
+    ['import type { MenuAction } from "@react-native-menu/menu";\n',
+      'import { importedWorkSessionId } from "@t3tools/shared/rubatoCompanionWorkThreads";\n'
+        + 'import { moveThreadToCompanion, useCompanionMoveMenuItems } from "../rubato-shell/threadListVisibility";\n'],
     ['    readonly instance: ThreadRowProviderInstance;\n', '    readonly model?: string | undefined;\n'],
     ['          instance: providerInstance,\n', '          model: thread.modelSelection.model,\n'],
     ['            provider={agents.instance.driverKind}\n', '            model={agents.model}\n'],
+    ['  const pinMenuItems = useMemo<MenuAction[]>(\n',
+      '  const companionMoveMenuItems = useCompanionMoveMenuItems(thread);\n',
+      'before'],
+    ['        reorder: reorderMenuItems,\n        pin: pinMenuItems,\n',
+      '        reorder: reorderMenuItems,\n        pin: [...pinMenuItems, ...companionMoveMenuItems],\n',
+      'replace'],
+    ['    pinMenuItems,\n    props.settlementSupported,\n',
+      '    companionMoveMenuItems,\n    pinMenuItems,\n    props.settlementSupported,\n',
+      'replace'],
+    ['      if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);\n',
+      '      if (nativeEvent.event.startsWith("rubato-move-companion:")) {\n'
+        + '        const sessionId = importedWorkSessionId(thread.id);\n'
+        + '        const targetId = nativeEvent.event.slice("rubato-move-companion:".length);\n'
+        + '        if (sessionId && targetId) void moveThreadToCompanion(thread.environmentId, sessionId, targetId);\n'
+        + '        return;\n'
+        + '      }\n',
+      'before'],
   ],
   // Favorite rows in Thread settings (and any model row with showProvider) pass the model slug so
   // Rubato models draw their vendor mark and Antigravity models draw their maker mark.
