@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
-  SEGNO_MEMORY_AGENT, WAKE_WISH_CAP_MS, clearWakeWish, companionHomeFor, ensureSegnoHome, memoryAgentOf, readNote,
-  readRecord, readWakeWish, record, searchSegnoMemoryAsync, segnoPaths, setWakeWish, wakeWishAt, wakeWishState,
+  SEGNO_MEMORY_AGENT, WAKE_WISH_CAP_MS, canonManifestPath, clearWakeWish, companionHomeFor, ensureSegnoHome,
+  isReadOnlyCanonPath, memoryAgentOf, readCanonManifest, readNote, readRecord, readWakeWish, record,
+  searchCanonManifest, searchCanonManifestAsync, searchSegnoMemory, searchSegnoMemoryAsync, segnoPaths, setWakeWish, wakeWishAt, wakeWishState,
 } from '../home.mjs';
 import { companionHome } from '../companion.mjs';
 
@@ -117,4 +118,88 @@ test('searchSegnoMemoryAsync runs without blocking and handles empty query, resu
     run: async () => { throw Object.assign(new Error('not found'), { code: 'ENOENT' }); },
   });
   assert.match(missing, /msearch/);
+});
+
+test('canon.jsonc indexes external and local reference docs read-only without symlinks and returns path:line', async (t) => {
+  const env = sandbox(t);
+  ensureSegnoHome(env);
+  const externalDir = path.join(env.HOME, 'shared-canon');
+  mkdirSync(externalDir, { recursive: true });
+  const guidePath = path.join(externalDir, 'webhook-guide.md');
+  writeFileSync(guidePath, '# Webhook Guide\n\nAllowed callback IPv4 address: 203.0.113.42\nContact ops for rotation.\n');
+
+  writeFileSync(path.join(env.RUBATO_COMPANION_HOME, 'canon.jsonc'), `
+    // Canonical reference manifest
+    [
+      {
+        "id": "webhook-guide",
+        "path": ${JSON.stringify(guidePath)},
+        "title": "Webhook Allowlist Guide",
+        "purpose": "Reference for callback IPv4 and rotation (https://example.invalid/docs)",
+        "readOnly": true,
+      },
+    ]
+  `);
+
+  assert.equal(canonManifestPath(env), path.join(env.RUBATO_COMPANION_HOME, 'canon.jsonc'));
+  const manifest = readCanonManifest(env);
+  assert.equal(manifest.length, 1);
+  assert.equal(manifest[0].id, 'webhook-guide');
+  assert.equal(manifest[0].readOnly, true);
+  assert.equal(isReadOnlyCanonPath(guidePath, env), true);
+
+  const hits = searchCanonManifest('203.0.113.42', { env });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].path, guidePath);
+  assert.equal(hits[0].line, 3);
+
+  const syncRes = searchSegnoMemory('203.0.113.42', {
+    env,
+    run: () => 'NO RELEVANT MEMORY\n',
+  });
+  assert.match(syncRes, /\[canon:webhook-guide\]/);
+  assert.ok(syncRes.includes(`${guidePath}:3`), `expected path:line in output: ${syncRes}`);
+
+  const asyncRes = await searchSegnoMemoryAsync('203.0.113.42', {
+    env,
+    run: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
+  });
+  assert.ok(asyncRes.includes(`${guidePath}:3`), 'canon search still works even when msearch binary is absent');
+  assert.match(asyncRes, /\[주의\].*msearch/, 'missing msearch warning is preserved alongside canon hits (L3)');
+});
+
+test('canon.jsonc string-aware JSONC parsing preserves ,} and ,] and escaped backslashes inside strings (L4) and enforces async search budget (M4)', async (t) => {
+  const env = sandbox(t);
+  ensureSegnoHome(env);
+  const docsDir = path.join(env.HOME, 'canon-budget');
+  mkdirSync(docsDir, { recursive: true });
+  for (let i = 0; i < 10; i += 1) {
+    writeFileSync(path.join(docsDir, `doc-${String(i).padStart(2, '0')}.md`), `budget-token file ${i}\n${'a'.repeat(400)}\n`);
+  }
+
+  writeFileSync(path.join(env.RUBATO_COMPANION_HOME, 'canon.jsonc'), `
+    // Leading comment
+    {
+      "entries": [
+        {
+          "id": "budget-dir",
+          "path": ${JSON.stringify(docsDir)},
+          "title": "Comma brace ,} and bracket ,] plus path C:\\\\docs\\\\guide.md",
+          "purpose": "Literal ,} and ,] inside string must survive trailing-comma stripping",
+          "readOnly": true, // trailing comma with inline comment
+        },
+      ],
+    }
+  `);
+
+  const manifest = readCanonManifest(env);
+  assert.equal(manifest.length, 1);
+  assert.equal(manifest[0].title, 'Comma brace ,} and bracket ,] plus path C:\\docs\\guide.md');
+  assert.match(manifest[0].purpose, /,}.*,\]/);
+
+  // Async search respects maxFiles and maxBytes budgets cleanly.
+  const cappedByFiles = await searchCanonManifestAsync('budget-token', { env, limit: 20, maxFiles: 2 });
+  assert.equal(cappedByFiles.length, 2, 'maxFiles caps the number of files scanned');
+  const cappedByBytes = await searchCanonManifestAsync('budget-token', { env, limit: 20, maxFiles: 10, maxBytes: 500 });
+  assert.equal(cappedByBytes.length, 1, 'maxBytes caps total bytes read across canon files');
 });

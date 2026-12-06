@@ -1373,10 +1373,11 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
      * that may deliver again (a restarted scheduler) passes its own `messageId`, so the conversation
      * takes it once.
      */
-    async wake({ to, what, text, messageId } = {}) {
+    async wake({ to, what, text, messageId, urgent } = {}) {
       requireId(to, 'to'); requireText(text);
       if (!WAKES.includes(what)) throw fail('invalid', `what must be one of ${WAKES.join(', ')}`);
       return deliver(to, { v: 1, messageId: messageIdOf(messageId), kind: 'wake', what,
+        ...(typeof urgent === 'boolean' ? { urgent } : {}),
         from: { sessionId: 'rubato', title: 'Rubato', cwd: '' }, text });
     },
     /**
@@ -1384,12 +1385,12 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
      * companion's Telegram chat. `from.isUser` says whether it is the person the conversation
      * belongs to; anyone else's words arrive without the user's authority.
      */
-    async channel({ to, from, text, attachments } = {}) {
+    async channel({ to, from, text, attachments, messageId } = {}) {
       requireId(to, 'to'); requireText(text);
       if (!from || typeof from !== 'object' || typeof from.channel !== 'string' || !from.channel.trim())
         throw fail('invalid', 'from.channel must name the messenger');
       if (attachments !== undefined && !Array.isArray(attachments)) throw fail('invalid', 'attachments must be a list');
-      return deliver(to, envelope({ messageId: randomUUID(), kind: 'channel',
+      return deliver(to, envelope({ messageId: messageIdOf(messageId), kind: 'channel',
         from: { channel: from.channel.trim(), chatId: from.chatId === undefined || from.chatId === null ? '' : String(from.chatId),
           isUser: from.isUser === true,
           ...(typeof from.name === 'string' && from.name.trim() ? { name: from.name.trim() } : {}),

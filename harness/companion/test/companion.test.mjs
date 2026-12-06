@@ -410,3 +410,34 @@ test('resetting a piece is one step: when its base cannot be removed, the person
   assert.equal(existsSync(personalPiecePath(env, 'user')), false);
   assert.deepEqual(readdirSync(companionPaths(env).prompt).filter((name) => name.includes('.removing')), []);
 });
+
+test('pendingDefaultChanges detects bundled companion.pi.md updates for personalized prompt/companion.md without overwriting', (t) => {
+  const env = sandbox(t);
+  const v1 = defaultsSandbox(t, { companion: '# Companion Rules v1\n\nOriginal bundled wording.\n' });
+  const v2 = defaultsSandbox(t, { companion: '# Companion Rules v2\n\nUpdated bundled wording.\n' });
+
+  // Without a personal prompt/companion.md, the home follows bundled defaults directly (no review card).
+  assert.deepEqual(pendingDefaultChanges({ defaultsDir: v2, env }), []);
+
+  // Legacy personalized prompt/companion.md with no .base/companion.md triggers a one-time review card.
+  mkdirSync(companionPaths(env).prompt, { recursive: true });
+  writeFileSync(personalPiecePath(env, 'companion'), '# My Personalized Companion Rules\n');
+  const first = pendingDefaultChanges({ defaultsDir: v1, env });
+  assert.deepEqual(first.map((change) => change.id), ['companion']);
+  assert.equal(first[0].baseUnknown, true);
+  assert.equal(readFileSync(personalPiecePath(env, 'companion'), 'utf8'), '# My Personalized Companion Rules\n', 'must never overwrite personal file');
+
+  // Moving base to v1 clears the review until v2 arrives.
+  moveBaseToDefault('companion', { defaultsDir: v1, env });
+  assert.deepEqual(pendingDefaultChanges({ defaultsDir: v1, env }), []);
+  const second = pendingDefaultChanges({ defaultsDir: v2, env });
+  assert.deepEqual(second.map((change) => change.id), ['companion']);
+  assert.equal(second[0].baseText, '# Companion Rules v1\n\nOriginal bundled wording.');
+  assert.equal(readFileSync(personalPiecePath(env, 'companion'), 'utf8'), '# My Personalized Companion Rules\n', 'personal file stays untouched');
+});
+
+test('bundled companion.pi.md no longer contradicts external reply capability', () => {
+  const text = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
+  assert.doesNotMatch(text, /내 손으로 다른 사람한테 바로 보내는 길은 없어/);
+  assert.match(text, /설정된 외부 방\(`reply`\)/);
+});
