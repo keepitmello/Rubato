@@ -1,14 +1,27 @@
 # Rubato
 
-**Stop playing middle manager to your coding agents. Stay focused on what you're building.**
+**A multi-model harness where your own agent org works**
+
+> **Stop playing middle manager to your coding agents. Stay focused on what you're building.**
 
 [한국어](README.md) · [Download Releases](https://github.com/keepitmello/Rubato/releases) · [Design Philosophy (Korean)](docs/philosophy/README.md)
 
 Running several coding agents at once gets exhausting fast. You bounce between tabs, remember what each thread knows, rewrite context by hand, and wade through walls of stiff, jargon-heavy status reports. The smarter the models get, the faster your own attention becomes the bottleneck.
 
-**Rubato** is an all-in-one multi-model agent app built to take that weight off your shoulders. Sign in with the model subscriptions you already use, get browser automation, macOS computer use, and battle-tested product skills right out of the box, and talk casually with **Segno** — an always-on Chief of Staff — while coordinated multi-model **taskforces** handle building and real verification behind the scenes.
+Built from [T3 Code](https://github.com/pingdotgg/t3code), **Rubato** unifies Claude, OpenAI Codex, and Gemini (Antigravity) on **a single battle-tested Pi harness** and redesigns the UI around it. Talk casually with **Segno** — an always-on Chief of Staff — while project leads and multi-model **taskforces** handle building and real verification behind the scenes. Browser automation, macOS computer use, and product skills come built in, ready to run on the subscriptions you already pay for.
 
 The name comes from *tempo rubato* ("stolen time" in music): move briskly on straightforward tasks, and take the time and team structure a hard problem actually deserves.
+
+## How It Differs from T3 Code
+
+[T3 Code](https://github.com/pingdotgg/t3code) relays Claude Code, Codex CLI, and Antigravity as separate drivers. Rubato runs all of them on one unified Pi harness, so switching models never breaks your workspace.
+
+| | T3 Code (Upstream) | **Rubato** |
+|---|---|---|
+| **Runtime** | Relays Claude Code, Codex, and Antigravity CLIs separately | **Swaps models on a single Pi harness** |
+| **Context & Memory** | Split across `CLAUDE.md`, `AGENTS.md`, and `.gemini` | **Shared working notes, `dream` memory, and `intent` across every model** |
+| **Model Switching** | Different CLIs require starting a new thread and copying context | **Switch Opus ↔ Codex ↔ Gemini mid-thread** |
+| **Workflow & UI** | Stock multi-CLI chat UI with per-CLI tool differences | **Redesigned UI · consistent tools & skills · Segno & taskforces** |
 
 ## Get Started in Minutes
 
