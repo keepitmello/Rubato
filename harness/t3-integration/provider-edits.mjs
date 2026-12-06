@@ -67,6 +67,17 @@ const t3RouteBody = [
 ].join('\n');
 
 export const providerEdits = {
+  // First run: Rubato's local Antigravity logins and their agy agents read as one agent
+  // (rubatoAgyAccounts.ts collapseLocalAgyProviders); the logins live on Settings > Providers.
+  'apps/web/src/components/onboarding/WelcomePage.tsx': [
+    ['import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";',
+      'import { collapseLocalAgyProviders } from "@t3tools/shared/rubatoAgyAccounts";\n'],
+    [
+      '  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));\n  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));\n  const managedPolicy = serverConfig?.managedPolicy;',
+      '  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));\n  const providers = collapseLocalAgyProviders(\n    useAtomValue(serverEnvironment.providersValueAtom(environmentId)),\n    serverConfig?.settings?.providerInstances,\n    (provider) => welcomeAgentState(provider, serverConfig?.settings) === "ready",\n  );\n  const managedPolicy = serverConfig?.managedPolicy;',
+      'replace',
+    ],
+  ],
   'apps/web/src/modelOrdering.ts': [
     ['import * as Arr from "effect/Array";', 'import { rubatoAccountModelRank } from "./rubatoAccountModelOrder";\n'],
     ['  return Arr.sort(models, Order.combineAll(orders));', '  return Arr.sort(models, Order.combineAll([Order.mapInput(Order.Number, (model: T) => rubatoAccountModelRank(model.slug)), ...orders]));', 'replace'],

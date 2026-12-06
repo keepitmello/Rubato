@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { createPageTranslation, createUiTranslator, type UiDictionary } from "./rubatoI18n";
+import { brandTranslator, createPageTranslation, createUiTranslator, type UiDictionary } from "./rubatoI18n";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -249,5 +249,14 @@ describe("with React rendering the page", () => {
     expect(container.querySelector("button")!.textContent).toBe("Retry");
     expect(container.querySelector("span")!.textContent).toBe("Turn 5");
     await act(async () => root.unmount());
+  });
+});
+
+describe("product name", () => {
+  it("reads T3's English source text with Rubato's name and leaves other text alone", () => {
+    expect(brandTranslator.lookup("Welcome to T3 Code")).toBe("Welcome to Rubato");
+    expect(brandTranslator.lookup("T3 Code can read your <0/> history")).toBe("Rubato can read your <0/> history");
+    expect(brandTranslator.lookup("T3 Connect")).toBeNull();
+    expect(brandTranslator.lookup("Cancel")).toBeNull();
   });
 });
