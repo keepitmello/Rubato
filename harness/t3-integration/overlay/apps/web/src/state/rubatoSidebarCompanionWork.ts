@@ -1,6 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   type CompanionThreadPlacements,
+  type HiddenCompanionWork,
+  hiddenCompanionWork,
   importedWorkSessionId,
   resolveCompanionThreadState,
   withoutCompanionWorkThreads,
@@ -41,7 +43,7 @@ export function buildCompanionMoveMenuItems(
   ];
 }
 
-interface CompanionWorkStoreSnapshot {
+export interface CompanionWorkStoreSnapshot {
   readonly launches: ReadonlyMap<string, ReadonlySet<string>>;
   readonly origins: ReadonlyMap<string, ReadonlyMap<string, string>>;
   readonly placements: ReadonlyMap<string, CompanionThreadPlacements>;
@@ -303,4 +305,27 @@ export function useSidebarCompanionWork<T extends {
     () => withoutCompanionWorkThreads(threads, store.launches, show, store.placements),
     [threads, store.launches, show, store.placements],
   );
+}
+
+/** The companion work the list leaves out, read from the store useSidebarCompanionWork keeps fresh. */
+export function useHiddenCompanionWork<T extends { readonly id: string; readonly environmentId: EnvironmentId }>(
+  allThreads: readonly T[],
+): HiddenCompanionWork<T>[] {
+  const store = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const { companions } = useRubatoCompanion();
+  const show = useClientSettings((settings) => settings.rubatoShowCompanionLeads);
+  const roomThreadIds = useMemo(
+    () => new Set(companions.flatMap(({ threadId, conversationThreadIds }) => [threadId, ...(conversationThreadIds ?? [])])),
+    [companions],
+  );
+  return useMemo(
+    () => hiddenCompanionWork(allThreads, store, show, roomThreadIds as ReadonlySet<string>),
+    [allThreads, store, show, roomThreadIds],
+  );
+}
+
+/** Tests: the launches, origins and placements the server answered. */
+export function __setCompanionWorkForTests(next: Partial<CompanionWorkStoreSnapshot>) {
+  snapshot = { ...snapshot, ...next };
+  emit();
 }

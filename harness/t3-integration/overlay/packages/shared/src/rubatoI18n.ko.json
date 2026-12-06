@@ -5260,7 +5260,10 @@
     "Signs in another Google account through your official agy CLI.": "공식 agy CLI로 다른 Google 계정에 로그인해요.",
     "Pick the system prompt at the bottom of the composer's model menu.": "시스템 프롬프트는 입력창 모델 메뉴 맨 아래에서 골라요.",
     "To use another account, pick a [sub] model or pin an account before starting a new session. Each session keeps its first account.": "다른 계정을 쓰려면 [sub] 모델을 고르거나 계정을 고정한 뒤 새 세션을 시작하세요. 세션은 다시 연결하거나 한도에 닿아도 처음 계정을 그대로 써요.",
-    "Sign in under it to connect a Google account in your browser.": "아래에서 로그인해 브라우저로 Google 계정을 연결하세요."
+    "Sign in under it to connect a Google account in your browser.": "아래에서 로그인해 브라우저로 Google 계정을 연결하세요.",
+    "Show agents": "에이전트 보기",
+    "Hide agents": "에이전트 숨기기",
+    "Companion work": "컴패니언 작업"
   },
   "templates": [
     [

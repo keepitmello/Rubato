@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   type CompanionThreadPlacements,
+  type HiddenCompanionWork,
+  hiddenCompanionWork,
   importedWorkSessionId,
   resolveCompanionThreadState,
   withoutCompanionWorkThreads,
@@ -25,6 +27,7 @@ import { projectKey, toggleProjectVisibility, visibleProjects } from "./threadLi
 
 const NO_PROJECTS: readonly string[] = [];
 const NO_LAUNCHES: ReadonlySet<string> = new Set();
+const NO_ROOMS: ReadonlySet<string> = new Set();
 type ProjectRef = Parameters<typeof projectKey>[0];
 
 function useVisibilityPreferences() {
@@ -328,6 +331,14 @@ export function useThreadListVisibility(visible: boolean) {
     },
     filterThreads<T extends ProjectRef & { readonly id: string }>(items: readonly T[]) {
       return withoutCompanionWorkThreads(visibleProjects(items, hidden), work.launches, showLeads, work.placements);
+    },
+    /**
+     * The companion work filterThreads leaves out, each with its companion, for the end of Working
+     * (workingAgents.tsx); nothing while companion work is listed. Rooms are already gone from the
+     * threads the lists read (companionThreads.ts).
+     */
+    hiddenCompanionWork<T extends { readonly id: string; readonly environmentId: string }>(items: readonly T[]): HiddenCompanionWork<T>[] {
+      return hiddenCompanionWork(items, work, showLeads, NO_ROOMS);
     },
   };
 }

@@ -120,6 +120,11 @@ export function buildSidebarBlockItems(input: {
   readonly active: readonly SidebarListItem[];
   /** Null when the shelf has no threads. */
   readonly working: readonly SidebarListItem[] | null;
+  /**
+   * The companions' leads at work (RubatoCompanionWork.tsx), after Working's own rows: "shown"
+   * with the shelf open, "folded" with it closed, null when none runs. Any keeps the shelf.
+   */
+  readonly companions?: "shown" | "folded" | null;
   readonly snoozed: readonly SidebarListItem[] | null;
   readonly settled: readonly SidebarListItem[];
   readonly settledMore: boolean;
@@ -140,9 +145,10 @@ export function buildSidebarBlockItems(input: {
         items.push(...input.active);
         break;
       case "working":
-        if (input.working !== null) {
+        if (input.working !== null || (input.companions ?? null) !== null) {
           marker("working-header");
-          items.push(...input.working);
+          items.push(...(input.working ?? []));
+          if (input.companions === "shown") marker("rubato-companion-work");
         }
         break;
       case "snoozed":
