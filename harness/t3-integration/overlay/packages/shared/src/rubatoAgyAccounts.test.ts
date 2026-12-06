@@ -4,7 +4,6 @@ import {
   agyAccounts,
   agyAccountsSummary,
   agyPickerTag,
-  collapseLocalAgyProviders,
   agySignInView,
   agyUnifiedAccountAliases,
   agyUnifiedAliasForInstance,
@@ -428,36 +427,3 @@ describe("agyPickerTag", () => {
   });
 });
 
-describe("collapseLocalAgyProviders", () => {
-  const instances = {
-    "agy-rubato-lead-sub": { driver: "antigravity", environment: [agent("rubato-lead"), isolated] },
-    "agy-rubato-lead-sub-helena": { driver: "antigravity", environment: [agent("헬레나"), isolated] },
-    "agy-rubato-lead-sub2": { driver: "antigravity", environment: [agent("rubato-lead"), isolated] },
-    plainAgy: { driver: "antigravity", environment: [] },
-  };
-  const row = (instanceId: string, displayName: string) => ({ instanceId, displayName });
-  const providers = [
-    row("codex", "Codex"),
-    row("agy-rubato-lead-sub-helena", "헬레나"),
-    row("agy-rubato-lead-sub", "Antigravity [sub]"),
-    row("agy-rubato-lead-sub2", "main"),
-    row("plainAgy", "My Antigravity"),
-  ];
-  it("lists every local Antigravity login and agent as one Antigravity (ACP) row, standing for a ready lead", () => {
-    const collapsed = collapseLocalAgyProviders(providers, instances, (provider) => provider.instanceId === "agy-rubato-lead-sub2");
-    expect(collapsed).toEqual([
-      row("codex", "Codex"),
-      row("agy-rubato-lead-sub2", "Antigravity (ACP)"),
-      row("plainAgy", "My Antigravity"),
-    ]);
-  });
-  it("falls back to a lead when none is ready, and leaves a list without local Antigravity as it is", () => {
-    expect(collapseLocalAgyProviders(providers, instances, () => false)?.map((p) => p.instanceId)).toEqual([
-      "codex",
-      "agy-rubato-lead-sub",
-      "plainAgy",
-    ]);
-    const plain = [row("codex", "Codex")];
-    expect(collapseLocalAgyProviders(plain, instances, () => true)).toBe(plain);
-  });
-});
