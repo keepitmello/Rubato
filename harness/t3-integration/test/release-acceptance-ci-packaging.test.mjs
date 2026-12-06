@@ -201,6 +201,18 @@ test('the Windows build is a Rubato NSIS installer on x64 with the same GitHub f
   assert.doesNotMatch(JSON.stringify(config), /T3[ -]?Code|t3code|com\.t3tools/i);
 });
 
+// The old uninstaller moves files 13 characters deeper before deleting them; engine bundle paths
+// past 260 there made every update cancel itself (0.1.18 on Windows). The include is NSIS, so this
+// checks that the hooks the electron-builder templates call are defined with the in-place removals.
+test('the Windows installer removes the engine bundle in place before the old uninstaller runs', async (t) => {
+  const { createRubatoBuilderConfig } = await builder();
+  const config = createRubatoBuilderConfig({ target: 'win32-x64', stagedRubatoDir: scratch(t, 'rb-accept-staged-'), outputDir: scratch(t, 'rb-accept-out-'), env: {} });
+  const include = readFileSync(config.nsis.include, 'utf8');
+  const macro = (name) => include.match(new RegExp(`!macro ${name}\\n([\\s\\S]*?)!macroend`))?.[1] ?? '';
+  assert.match(macro('customCheckAppRunning'), /!insertmacro _CHECK_APP_RUNNING\n\s*RMDir \/r "\$INSTDIR\\resources\\rubato"/);
+  assert.match(macro('customUnInstallCheck'), /\$R0 != 0[\s\S]*RMDir \/r \$installationDir/);
+});
+
 // T3's desktop starts its backend from <app>/apps/server/dist/bin.mjs (resources/server.asar on
 // Windows; DesktopEnvironment.ts at the pin). T3's own packaging assembles that staging app
 // (scripts/build-desktop-artifact.ts); a package without it opens a window with no server.
