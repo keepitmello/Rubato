@@ -5,7 +5,10 @@
  *   1. what the agent is working on (the spawn's own words, uncut), after its team name if any
  *   2. its state (rubatoAgentStatus agentDisplayState) and what goes with it: what it does now,
  *      the job it waits on, its latest report, or how it ended
- *   3. role · model as the picker names it · Speed · turn N (· quiet 3m when stalled)
+ *   3. role · model as the picker names it · Speed · turn N · when it last moved
+ * Whether it is alive is the status board's rule over the same answer (rubatoLiveness.ts):
+ * a member quiet past the threshold reads "Stalled", one whose process is gone "Lost", whatever
+ * its record still says. An agent the board does not read keeps "quiet 3m" from its record.
  * A team member that got a team message since the engine started watching it adds one line
  * between 2 and 3: who sent its latest assignment and the summary they gave it.
  * Taskforces (team_create) sit above plain agents as cards: members first, then the shared
@@ -39,6 +42,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -49,6 +53,17 @@ import { ScrollArea } from "~/components/ui/scroll-area";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { setOpenedInPanel, useOpenedInPanel } from "../rubatoPanelViews";
 import { RubatoAgentSession } from "./RubatoAgentSession";
+import {
+  BOARD_STATE_STEP_MS,
+  type BoardNode,
+  useBoardNodes,
+  useBoardNow,
+  useStatusBoard,
+  type StatusBoard,
+} from "../state/rubatoStatusBoard";
+import { BoardAgo } from "./RubatoBoardClock";
+import { LIVENESS_VISUALS, formatAgo, livenessOf, type Liveness } from "./rubatoLiveness";
+import { useBoardFolders } from "./rubatoBoardFolders";
 import { AgentModelMark } from "./rubatoAgentModelMark";
 import { RubatoInactiveSection } from "./settings/RubatoSettingsPatterns";
 import {
@@ -92,6 +107,67 @@ function useQuietLabel(agent: RuntimeSubagent): string | null {
     return () => clearInterval(id);
   }, [live, agent.updatedAt]);
   return quietLabel(agent, now);
+}
+
+/** The status board's answer, which says for each agent whether it is alive and when it last moved. */
+const BoardContext = createContext<{ board: StatusBoard | null; nodes: ReadonlyMap<string, BoardNode> }>({
+  board: null,
+  nodes: new Map(),
+});
+
+/**
+ * The board's word on a row, when it has one: the liveness rule's state and "12s ago". An
+ * ended agent keeps the row's own ending; the board only adds when it last moved.
+ */
+export function rowLiveness(
+  node: BoardNode | undefined,
+  now: number,
+): { readonly liveness: Liveness; readonly ago: string | null } | null {
+  if (!node) return null;
+  return { liveness: livenessOf(node, now), ago: formatAgo(node.lastActivityAt, now) };
+}
+
+/** The row's liveness, worked out every few seconds; its "12s ago" ticks on its own (BoardAgo). */
+function useRowLiveness(agent: RuntimeSubagent) {
+  const { board, nodes } = useContext(BoardContext);
+  const now = useBoardNow(board, BOARD_STATE_STEP_MS);
+  const node = nodes.get(agent.id);
+  return useMemo(() => {
+    const alive = rowLiveness(node, now);
+    return alive ? { ...alive, at: node?.lastActivityAt ?? null, board } : null;
+  }, [node, now, board]);
+}
+
+/**
+ * A row's state with the board's word: a running agent that stalled or whose process is gone reads
+ * so. Working, resting and ended stay the engine's: it hears a turn start or end, a background job
+ * and a member's wait before the transcript grows, so its word there is newer than the file's tail.
+ * Only what the engine cannot say of a dead or silent child comes from the board.
+ */
+export function liveDisplayState(
+  agent: RuntimeSubagent,
+  inTeam: boolean,
+  alive: ReturnType<typeof rowLiveness>,
+): AgentDisplayState {
+  const state = agentDisplayState(agent, inTeam);
+  if (!alive || isSettled(agent.status)) return state;
+  return alive.liveness === "stalled" || alive.liveness === "lost" ? alive.liveness : state;
+}
+
+/** Each agent's state as its row shows it, for the counts beside them. */
+function useLiveStates(agents: ReadonlyArray<RuntimeSubagent>, inTeam: boolean): AgentDisplayState[] {
+  const { board, nodes } = useContext(BoardContext);
+  const now = useBoardNow(board, BOARD_STATE_STEP_MS);
+  return agents.map((agent) => liveDisplayState(agent, inTeam, rowLiveness(nodes.get(agent.id), now)));
+}
+
+/** "· 12s ago" from the board, coloured as a stalled or lost row reads. */
+function BoardAgoPart({ alive, override }: { alive: NonNullable<ReturnType<typeof useRowLiveness>>; override: Liveness | null }) {
+  return (
+    <span className={cn(override ? LIVENESS_VISUALS[override].textClass : undefined)} data-rubato-ago="">
+      <BoardAgo at={alive.at} board={alive.board} />
+    </span>
+  );
 }
 
 /**
@@ -222,18 +298,21 @@ function AssignmentLine({ agent }: { agent: RuntimeSubagent }) {
 export function AgentMetaLine({
   agent,
   quiet = null,
+  after = null,
   compact = false,
   className,
 }: {
   agent: RuntimeSubagent;
   quiet?: string | null;
+  /** Shown last, after a separator: the status board's "12s ago". */
+  after?: ReactNode;
   compact?: boolean;
   className?: string;
 }) {
   const model = agent.modelLabel ?? formatSubagentModelLabel(agent.model, agent.effort);
   const parts = agentMetaParts(agent);
   const shown = compact ? parts.filter((part, index) => index === 0 || part === model).slice(0, 2) : parts;
-  if (shown.length === 0 && !quiet) return null;
+  if (shown.length === 0 && !quiet && !after) return null;
   return (
     <span className={cn("tabular-nums", className)}>
       {shown.map((part, index) => (
@@ -246,6 +325,12 @@ export function AgentMetaLine({
         <>
           {shown.length > 0 ? <span aria-hidden> · </span> : null}
           <span className="text-warning-foreground">{quiet}</span>
+        </>
+      ) : null}
+      {after ? (
+        <>
+          {shown.length > 0 || quiet ? <span aria-hidden> · </span> : null}
+          {after}
         </>
       ) : null}
     </span>
@@ -276,20 +361,26 @@ function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: 
   const line = agentStateParts(agent, inTeam);
   const assignment = inTeam ? assignmentLabel(agent) : null;
   const quiet = useQuietLabel(agent);
+  const alive = useRowLiveness(agent);
+  // A stalled or lost agent reads as that, even while its record says it runs.
+  const live = liveDisplayState(agent, inTeam, alive);
+  const override = live === "stalled" || live === "lost" ? live : null;
+  const shownLabel = override ? AGENT_STATE_VISUALS[override].label : statusLabel;
   const task = agentTaskLabel(agent);
   const titleParts = agentRowTitleParts(agent, inTeam);
   const title = titleParts.name ?? task;
   return (
     <button
       type="button"
-      aria-label={`${title}: open conversation. ${statusLabel}`}
-      data-state={state}
+      aria-label={`${title}: open conversation. ${shownLabel}`}
+      data-state={live}
+      data-liveness={alive?.liveness}
       data-rubato-list-row=""
       data-rubato-agent-row=""
       onClick={() => openAgent(agent.id)}
       className="flex w-full min-w-0 cursor-pointer items-start gap-2.5 px-4 py-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
     >
-      <AgentModelMark model={agent.model} state={state} className="mt-px" />
+      <AgentModelMark model={agent.model} state={live} className="mt-px" />
       <span className="min-w-0 flex-1">
         <span className="flex min-h-[1.125rem] items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={task} translate="no">
@@ -310,7 +401,11 @@ function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: 
             agent.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground",
           )}
         >
-          <StateLine {...line} />
+          {override ? (
+            <StateLine label={AGENT_STATE_VISUALS[override].label} detail={line.detail} />
+          ) : (
+            <StateLine {...line} />
+          )}
         </span>
         {assignment ? (
           <span className="mt-0.5 block truncate text-[11px] text-muted-foreground/80" title={assignment}>
@@ -319,11 +414,13 @@ function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: 
         ) : null}
         <AgentMetaLine
           agent={agent}
-          quiet={quiet}
+          // The board's clock when it reads this agent; the record's "quiet 3m" otherwise.
+          quiet={alive ? null : quiet}
+          after={alive?.ago ? <BoardAgoPart alive={alive} override={override} /> : null}
           className="mt-0.5 block truncate text-[11px] text-muted-foreground/80"
         />
       </span>
-      <span className="sr-only">{statusLabel}</span>
+      <span className="sr-only">{shownLabel}</span>
     </button>
   );
 }
@@ -345,7 +442,7 @@ export function teamCountsLabel(members: ReadonlyArray<RuntimeSubagent>, inTeam 
 
 /** The same counts with each part its own text, so the Korean interface finds every one. */
 function CountParts({ members, inTeam = false }: { members: ReadonlyArray<RuntimeSubagent>; inTeam?: boolean }) {
-  const parts = teamCountsParts(members, inTeam);
+  const parts = stateCountParts(useLiveStates(members, inTeam));
   if (parts.length === 0) return <span>starting</span>;
   return (
     <span>
@@ -620,13 +717,16 @@ export function findPanelAgent(
 function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam: boolean }) {
   const task = agentTaskLabel(agent);
   const quiet = useQuietLabel(agent);
+  const alive = useRowLiveness(agent);
+  const live = liveDisplayState(agent, inTeam, alive);
+  const override = live === "stalled" || live === "lost" ? live : null;
   const state = agentDisplayState(agent, inTeam);
   const job = state === "background" ? awaitedWorkLabel(agent) : null;
   const assignment = inTeam ? assignmentLabel(agent) : null;
   const titleParts = agentRowTitleParts(agent, inTeam);
   return (
     <div className="flex min-w-0 items-start gap-2.5 py-0.5">
-      <AgentModelMark model={agent.model} state={state} className="mt-0.5" />
+      <AgentModelMark model={agent.model} state={live} className="mt-0.5" />
       <div className="min-w-0 flex-1">
         <p className="line-clamp-3 text-[13px] font-medium [overflow-wrap:anywhere]" translate="no">
           {titleParts.name ? <span>{titleParts.name}</span> : null}
@@ -636,7 +736,9 @@ function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam:
           {titleParts.name ? null : task}
         </p>
         <p className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
-          <span>{agentStatusLabel(agent, state)}</span>
+          <span className={override ? LIVENESS_VISUALS[override].textClass : undefined}>
+            {override ? AGENT_STATE_VISUALS[override].label : agentStatusLabel(agent, state)}
+          </span>
           {job ? (
             <>
               <span aria-hidden>·</span>
@@ -649,7 +751,12 @@ function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam:
               <AgentElapsed agent={agent} />
             </>
           ) : null}
-          {quiet ? (
+          {alive?.ago ? (
+            <>
+              <span aria-hidden>·</span>
+              <BoardAgoPart alive={alive} override={override} />
+            </>
+          ) : quiet ? (
             <>
               <span aria-hidden>·</span>
               <span className="text-warning-foreground">{quiet}</span>
@@ -664,6 +771,51 @@ function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam:
         <AgentMetaLine agent={agent} className="block truncate text-[11px] text-muted-foreground/80" />
       </div>
     </div>
+  );
+}
+
+/** The panel's totals; a running agent the board calls stalled or lost counts as that, not as working. */
+function PanelFooter({ model }: { model: AgentPanelModel }) {
+  const rows = [
+    ...model.workflows.flatMap((group) => teamMembers(group).map((agent) => [agent, true] as const)),
+    ...model.directAgents.map((agent) => [agent, false] as const),
+  ];
+  // Each row counted in the state its own row shows (members as members: resting is "waiting").
+  const states = [
+    ...useLiveStates(rows.filter(([, inTeam]) => inTeam).map(([agent]) => agent), true),
+    ...useLiveStates(rows.filter(([, inTeam]) => !inTeam).map(([agent]) => agent), false),
+  ];
+  const count = (...wanted: AgentDisplayState[]) => states.filter((state) => wanted.includes(state)).length;
+  const working = count("working");
+  const stalled = count("stalled");
+  const lost = count("lost");
+  const background = count("background");
+  const idle = count("waiting", "idle");
+  const settled = count("completed", "failed", "stopped");
+  return (
+    <footer className="flex items-center gap-3 border-t-[0.5px] border-[var(--rb-hairline)] px-4 py-1.5 text-[11px] text-muted-foreground tabular-nums">
+      {working > 0 ? (
+        <span className="flex items-center gap-1.5">
+          <StatusDot state="working" />
+          <span>{`${working} working`}</span>
+        </span>
+      ) : null}
+      {stalled > 0 ? (
+        <span className="flex items-center gap-1.5 text-warning-foreground">
+          <StatusDot state="stalled" />
+          <span>{`${stalled} stalled`}</span>
+        </span>
+      ) : null}
+      {lost > 0 ? (
+        <span className="flex items-center gap-1.5 text-destructive-foreground">
+          <StatusDot state="lost" />
+          <span>{`${lost} lost`}</span>
+        </span>
+      ) : null}
+      {background > 0 ? <span>{`${background} on a job`}</span> : null}
+      {idle > 0 ? <span>{`${idle} idle`}</span> : null}
+      {settled > 0 ? <span>{`${settled} settled`}</span> : null}
+    </footer>
   );
 }
 
@@ -703,10 +855,20 @@ export function RubatoAgentsPanel({
     },
     [model, onOpenThread, setOpened],
   );
+  // The status board's answer for this thread's folder too, for each row's liveness.
+  const { environmentId: boardEnvironmentId, folders } = useBoardFolders();
+  const boardFolders = useMemo(
+    () => (cwd && !folders.includes(cwd) ? [...folders, cwd] : folders),
+    [cwd, folders],
+  );
+  const board = useStatusBoard(boardEnvironmentId, boardFolders, model.hasAgents);
+  const nodes = useBoardNodes(board);
+  const boardValue = useMemo(() => ({ board, nodes }), [board, nodes]);
   const found = openedId ? findPanelAgent(model, openedId) : null;
   if (found) {
     const { agent, inTeam } = found;
     return (
+      <BoardContext.Provider value={boardValue}>
       <RubatoAgentSession
         key={agent.id}
         target={
@@ -719,6 +881,7 @@ export function RubatoAgentsPanel({
         header={<AgentSessionHeader agent={agent} inTeam={inTeam} />}
         onBack={() => setOpened(null)}
       />
+      </BoardContext.Provider>
     );
   }
   if (!model.hasAgents) {
@@ -734,9 +897,9 @@ export function RubatoAgentsPanel({
     );
   }
   const hasTeams = model.workflows.length > 0;
-  const working = model.runningCount + model.waitingCount;
   return (
     <OpenAgentContext.Provider value={openAgent}>
+    <BoardContext.Provider value={boardValue}>
     <div className="flex h-full min-h-0 flex-col">
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-[22px] px-3 pt-4 pb-3">
@@ -754,18 +917,9 @@ export function RubatoAgentsPanel({
           ) : null}
         </div>
       </ScrollArea>
-      <footer className="flex items-center gap-3 border-t-[0.5px] border-[var(--rb-hairline)] px-4 py-1.5 text-[11px] text-muted-foreground tabular-nums">
-        {working > 0 ? (
-          <span className="flex items-center gap-1.5">
-            <StatusDot state="working" />
-            <span>{`${working} working`}</span>
-          </span>
-        ) : null}
-        {model.backgroundCount > 0 ? <span>{`${model.backgroundCount} on a job`}</span> : null}
-        {model.idleCount > 0 ? <span>{`${model.idleCount} idle`}</span> : null}
-        {model.settledCount > 0 ? <span>{`${model.settledCount} settled`}</span> : null}
-      </footer>
+      <PanelFooter model={model} />
     </div>
+    </BoardContext.Provider>
     </OpenAgentContext.Provider>
   );
 }
