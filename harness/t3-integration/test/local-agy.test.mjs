@@ -128,3 +128,33 @@ test('resolveApprovalBridgeNode finds an executable node in PATH and returns und
   );
   assert.equal(wrapped.env?.ELECTRON_RUN_AS_NODE, '1');
 });
+
+test('agy update runs on the shared binary with only the system environment, once per binary', async () => {
+  const { AGY_UPDATE_FIRST_DELAY_MS, AGY_UPDATE_INTERVAL_MS, keepLocalAgyUpdated } = await import('../overlay/apps/server/src/provider/RubatoLocalAgy.ts');
+  const runs = [];
+  const timers = [];
+  const deps = {
+    run: async (spawn) => { runs.push(spawn); },
+    schedule: (run, delayMs) => { timers.push({ run, delayMs }); },
+  };
+  const env = { PATH: '/usr/bin', HOME: '/isolated', T3_ACP_MCP_TOKEN: 'thread-only', GEMINI_API_KEY: 'secret' };
+  assert.equal(keepLocalAgyUpdated('/opt/agy-update-test', '/home/me', env, deps), true);
+  assert.equal(keepLocalAgyUpdated('/opt/agy-update-test', '/home/me', env, deps), false);
+  assert.deepEqual(timers.map((timer) => timer.delayMs), [AGY_UPDATE_FIRST_DELAY_MS]);
+  assert.equal(runs.length, 0);
+
+  timers.shift().run();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(runs, [{ command: '/opt/agy-update-test', args: ['update'], env: { HOME: '/home/me', PATH: '/usr/bin' } }]);
+  assert.deepEqual(timers.map((timer) => timer.delayMs), [AGY_UPDATE_INTERVAL_MS]);
+
+  // A failed check still schedules the next one.
+  const failing = [];
+  keepLocalAgyUpdated('/opt/agy-update-failing', '/home/me', env, {
+    run: async () => { throw new Error('offline'); },
+    schedule: (run, delayMs) => failing.push({ run, delayMs }),
+  });
+  failing.shift().run();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(failing.map((timer) => timer.delayMs), [AGY_UPDATE_INTERVAL_MS]);
+});

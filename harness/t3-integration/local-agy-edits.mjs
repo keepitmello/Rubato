@@ -515,7 +515,7 @@ export const localAgyEdits = {
       'import * as SqlClient from "effect/sql/SqlClient";\n' +
       'import { agyLeadPrompt, agyThreadPrompt, AgyPromptFileError } from "../RubatoAgyThreadPrompt.ts";\n' +
       'import { installLeadSnapshotAgent, installPromptAgent, verifyProfileAgent } from "../agyPrompt.mjs";\n' +
-      'import { hasLocalAgyAgent, isLocalAgyAgentCached, linkLocalAgyProfileConfig, localAgyAgent, localAgyApprovalSpawn, localAgyIsolated, localAgyLoginOwner, localAgyModels, localAgySpawn, localAgyWithAgentArgs, rememberLocalAgyAgent } from "../RubatoLocalAgy.ts";\n' +
+      'import { hasLocalAgyAgent, isLocalAgyAgentCached, keepLocalAgyUpdated, linkLocalAgyProfileConfig, localAgyAgent, localAgyApprovalSpawn, localAgyIsolated, localAgyLoginOwner, localAgyModels, localAgySpawn, localAgyWithAgentArgs, rememberLocalAgyAgent } from "../RubatoLocalAgy.ts";\n' +
       'import { forkParked } from "../../serverActivation.ts";\n' +
       'import { checkAgyLoginAtStartup, forgetAgyProfileToken, gateAgyStartupRefresh, joinAgyLogin, keepAgyProfileToken, recheckAgyLoginSiblings, renewAgyLogin } from "../RubatoAgyLogin.ts";\nimport { expandAgySkillMentions } from "../RubatoAgySkills.ts";\n',
     ],
@@ -776,7 +776,12 @@ export const localAgyEdits = {
     ],
     [
       '    return {\n      instanceId,\n      driverKind: DRIVER,\n      continuationIdentity,\n',
-      `    // An isolated login is checked at start too, one agent at a time, so an agent that shares it
+      `    // Rubato's isolated launches skip agy's own updater, so the shared binary is updated here.
+    if (enabled && localAgent && path.isAbsolute(settings.binaryPath)) {
+      keepLocalAgyUpdated(settings.binaryPath, userHome, processEnvironment);
+    }
+
+    // An isolated login is checked at start too, one agent at a time, so an agent that shares it
     // never stays unchecked with no models, and the quota read can renew its lapsed sign-in.
     if (enabled && localIsolated) {
       yield* joinAgyLogin(profileDirectory, instanceId, {
