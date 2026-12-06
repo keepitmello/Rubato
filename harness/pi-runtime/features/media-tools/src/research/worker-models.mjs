@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { parseAgySettings, primaryAgyProfileArgs } from "../model-core/agy-accounts.mjs";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -85,6 +85,7 @@ const MINIMAL_AGY_ENV_KEYS = new Set([
 		"model_unavailable",
 		"not found on path",
 		"no 'main' antigravity acp account",
+		"no eligible antigravity acp account",
 	].join("|"),
 	"i",
 );
@@ -147,11 +148,6 @@ export function findLocalAgySync(env = process.env, platform = process.platform)
 	return undefined;
 }
 
-function instanceEnvValue(instance, name) {
-	const entry = instance?.environment?.find((item) => item?.name === name);
-	return typeof entry?.value === "string" ? entry.value.trim() || undefined : undefined;
-}
-
 export function resolveMainAgyProfile(env = process.env, home = resolveUserHome(env)) {
 	const stateDir =
 		env.RUBATO_T3_STATE_DIR?.trim()
@@ -164,48 +160,11 @@ export function resolveMainAgyProfile(env = process.env, home = resolveUserHome(
 		if (error?.code === "ENOENT") return { ready: true, args: [] };
 		throw error;
 	}
-	const settings = JSON.parse(raw);
-	const eligible = Object.entries(settings?.providerInstances ?? {}).filter(([, inst]) => {
-		if (!inst?.enabled || inst.driver !== "antigravity") return false;
-		if (instanceEnvValue(inst, "RUBATO_LOCAL_AGY_AGENT") !== "rubato-lead") return false;
-		if (instanceEnvValue(inst, "RUBATO_LOCAL_AGY_LOGIN") !== undefined) return false;
-		const auth = inst.config?.authMethod;
-		return !auth || auth === "oauth-personal";
-	});
-	if (eligible.length === 0) {
-		return {
-			ready: false,
-			args: [],
-			reason: "No enabled 'main' Antigravity ACP account is configured in T3 settings; refusing to fall back to ambient CLI login.",
-		};
+	try {
+		return { ready: true, args: primaryAgyProfileArgs(parseAgySettings(raw), stateDir, home) };
+	} catch (error) {
+		return { ready: false, args: [], reason: error.message };
 	}
-
-	const accountNames = settings?.rubatoAccountNames ?? {};
-	const isMain = ([id, inst]) => {
-		const named = accountNames[id]?.trim().toLowerCase();
-		if (named) return named === "main";
-		return (inst.displayName ?? "").trim().toLowerCase() === "main";
-	};
-	const mainMatches = eligible.filter(isMain);
-	if (mainMatches.length !== 1) {
-		return {
-			ready: false,
-			args: [],
-			reason: mainMatches.length === 0
-				? "No 'main' Antigravity ACP account is configured in T3 settings; refusing to fall back to another account."
-				: `Multiple 'main' Antigravity ACP accounts found (${mainMatches.map(([id]) => id).join(", ")}); refusing to guess.`,
-		};
-	}
-	const [resolvedId, instance] = mainMatches[0];
-	const isolated = /^(1|true)$/i.test(instanceEnvValue(instance, "RUBATO_LOCAL_AGY_ISOLATED") ?? "");
-	if (!isolated) return { ready: true, args: [] };
-	const profileDir = path.join(
-		stateDir,
-		"providers",
-		"antigravity",
-		createHash("sha256").update(resolvedId).digest("hex"),
-	);
-	return { ready: true, args: ["--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"] };
 }
 
 export function resolveMainAgyProfileArgs(env = process.env, home = resolveUserHome(env)) {

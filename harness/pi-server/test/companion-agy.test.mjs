@@ -5,8 +5,30 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
-import { acpModelSelection, createCompanionAgyProvider, HYDROGEN, resolveCompanionAgy, openCompanionAgy } from '../src/companion-agy.mjs';
+import { acpModelSelection, createCompanionAgyProvider, HYDROGEN, listConfiguredAgyAccounts, resolveCompanionAgy, openCompanionAgy } from '../src/companion-agy.mjs';
 import { SCHEDULED_AGY_EFFORTS, scheduledAgy } from '../src/scheduled-agy.mjs';
+
+test('main and default execute the first catalog primary, including isolated default and duplicate labels', async t => {
+  const state = await mkdtemp(path.join(tmpdir(), 'rb-agy-primary-'));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const instance = (displayName, isolated) => ({
+    driver: 'antigravity', enabled: true, displayName,
+    config: { binaryPath: path.resolve('official-agy') },
+    environment: [{ name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' },
+      ...(isolated ? [{ name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' }] : [])],
+  });
+  await writeFile(path.join(state, 'settings.json'), JSON.stringify({ providerInstances: {
+    cli: instance('work', false), first: instance('default', true), second: instance('main', true),
+  } }));
+  const env = { HOME: state, RUBATO_T3_STATE_DIR: state };
+  const [primary] = await listConfiguredAgyAccounts(env);
+  assert.equal(primary.instanceId, 'first');
+  for (const alias of ['main', 'default']) {
+    const actual = await resolveCompanionAgy({ alias, model: HYDROGEN }, env);
+    assert.equal(actual.profile, primary.profile);
+    assert.equal(actual.isolated, true);
+  }
+});
 
 test('Hydrogen base plus Medium stays Medium on the ACP config-option surface', () => {
   const config = { id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-hydrogen' }] };
