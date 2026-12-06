@@ -8,6 +8,7 @@ import { readSessionMetadataFrom, SESSION_METADATA_VERSION } from './session-met
 import { TITLE_ENTRY } from '../../pi-runtime/features/session-title/session-title.mjs';
 import { SYSTEM_PROMPT_REPLACEMENT_ENTRY } from '../../pi-runtime/features/session-prompt/patches.mjs';
 import { SESSION_MESSAGE } from './session-link.mjs';
+import { PayloadTooLargeError } from './wire.mjs';
 import { COMPANION_ENTRY } from '../../companion/companion.mjs';
 import { companionProfile } from '../../companion/registry.mjs';
 import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
@@ -233,7 +234,8 @@ export class SessionFiles {
           if (this.#dirtyFiles.size > 200) this.#needsFullScan = true;
           return;
         }
-        if (filename.endsWith('.tmp')) return;
+        // An AGY turn's live sidecar (companion-agy.mjs) is rewritten many times a turn and is no session.
+        if (filename.endsWith('.tmp') || filename.endsWith('.live.json')) return;
         this.#needsFullScan = true;
       });
       watcher.on('error', () => { this.#stopWatch(); this.#needsFullScan = true; });
@@ -491,8 +493,11 @@ export class SessionFiles {
    * the file's end, and no `model`: a reader that keeps a thread up to date needs only the newest
    * messages, and Segno's whole conversation (100 MB, 22,000 messages) took the engine's thread for
    * over a second and was larger than one reply can carry (2026-11-20).
+   * With `maxBytes`, a whole read of a file larger than that is refused from its size alone
+   * (`PayloadTooLargeError`): parsing Segno's 249 MB file held the engine's thread for up to 92 s
+   * (2026-12-04), for an answer that could not cross anyway.
    */
-  async transcript(id, { since } = {}) {
+  async transcript(id, { since, maxBytes } = {}) {
     const metadata = await this.resolve(id);
     // Read-only: opening a SessionManager can migrate old files. Never rewrite
     // a transcript simply because a presentation client wants to display it.
@@ -500,6 +505,10 @@ export class SessionFiles {
     if (Number.isFinite(since)) {
       const recent = await entriesSince(metadata.file, since, CURRENT_SESSION_VERSION);
       if (recent) return { sessionId: id, since, messages: branchMessages(activeBranch(recent)) };
+    }
+    if (Number.isFinite(maxBytes)) {
+      const { size } = await stat(metadata.file);
+      if (size > maxBytes) throw new PayloadTooLargeError(size, maxBytes);
     }
     const entries = parseSessionEntries(await readFile(metadata.file, 'utf8'))
       .filter((entry) => entry.type !== 'session');

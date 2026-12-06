@@ -10,7 +10,7 @@ import { SessionFiles } from '../src/session-files.mjs';
 import { RpcWorker } from '../src/rpc-worker.mjs';
 import { startSessionServer } from '../src/host.mjs';
 import { SessionClient } from '../src/client.mjs';
-import { wire, measure, FRAME_BUDGET, EVENTS_BUDGET } from '../src/wire.mjs';
+import { wire, measure, FRAME_BUDGET, EVENTS_BUDGET, PayloadTooLargeError } from '../src/wire.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/rpc.mjs', import.meta.url));
 const until = async (predicate) => { for (let i = 0; i < 400; i++) { if (await predicate()) return; await delay(10); } throw new Error('Condition did not settle'); };
@@ -44,6 +44,21 @@ test('an oversized payload loses its largest strings, never its small ones', () 
   assert.equal(framed.value.keep, 'a sentence');
   assert.equal(framed.value.tail, 'also kept');
   assert.match(framed.value.blob, /rubato: elided \d+ bytes/);
+});
+
+test('an elided string is cut beside an emoji, never through it', () => {
+  const framed = measure({ blob: `${'가'.repeat(511)}😀${'x'.repeat(4096)}` }, 1024);
+  assert.match(framed.value.blob, /rubato: elided/);
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(framed.value.blob), 'a lone surrogate was left at the cut');
+});
+
+test('a payload of many small strings is not grown by eliding, and wire refuses it', () => {
+  const many = Array.from({ length: 2000 }, (_, index) => ({ role: 'user', text: `message ${index} ${'y'.repeat(60)}` }));
+  const before = Buffer.byteLength(JSON.stringify(many));
+  const framed = measure(many, 4096);
+  assert.ok(framed.bytes <= before, `${framed.bytes} bytes grew from ${before}`);
+  assert.deepEqual(framed.value, many);
+  assert.throws(() => wire(many, 4096), PayloadTooLargeError);
 });
 
 test('a transcript larger than one frame opens, and the connection survives it', async (t) => {
@@ -86,6 +101,21 @@ test('a live turn with unencodable text and screenshot-sized events keeps its su
   assert.deepEqual(env.errors.map((error) => error.message), []);
 });
 
+test('a transcript too large for one reply fails alone, and the connection survives it', async (t) => {
+  const env = await setup(t);
+  const files = new SessionFiles(env.sessionsDir);
+  const created = await files.create({ cwd: env.root, title: 'Long chat' });
+  const manager = SessionManager.open(created.file, env.sessionsDir);
+  // Over the frame budget in short messages only, as Roo's 68 MB conversation was (2026-12-06).
+  const text = 'z'.repeat(400);
+  for (let index = 0; index < Math.ceil(FRAME_BUDGET / 400) + 500; index++) {
+    manager.appendMessage({ role: index % 2 ? 'assistant' : 'user', timestamp: Date.now(), content: [{ type: 'text', text }] });
+  }
+  const client = await env.client();
+  await assert.rejects(client.transcript(created.id));
+  assert.ok((await client.list()).some((session) => session.sessionId === created.id), 'the same connection still answers');
+});
+
 test('session control RPCs do not inherit the directory AbortSignal timeout', async () => {
   const signals = [];
   const serverId = '00000000-0000-4000-8000-000000000001';
@@ -114,4 +144,20 @@ test('the session list rewires only the rows whose listing changed, and stays wh
   assert.notEqual(second[1], first[1]);
   assert.equal(second[1].touchedAt, 2);
   assert.deepEqual(wireDirectory([{ ...b, touchedAt: 2 }]), wire([{ ...b, touchedAt: 2 }]), 'a removed session leaves the list');
+});
+
+test('a whole transcript larger than the asker allows is refused from its size, and from `since` it still comes', async (t) => {
+  const env = await setup(t);
+  const files = new SessionFiles(env.sessionsDir);
+  const created = await files.create({ cwd: env.root, title: 'Big' });
+  const manager = SessionManager.open(created.file, env.sessionsDir);
+  manager.appendMessage({ role: 'user', timestamp: Date.now(), content: [{ type: 'text', text: 'q'.repeat(8192) }] });
+  manager.appendMessage({ role: 'assistant', timestamp: Date.now(), content: [{ type: 'text', text: 'newest' }],
+    provider: 'anthropic', model: 'claude', stopReason: 'stop' });
+  await assert.rejects(files.transcript(created.id, { maxBytes: 4096 }), PayloadTooLargeError);
+  assert.equal((await files.transcript(created.id, { maxBytes: 1024 * 1024 })).messages.length, 2, 'under the limit it comes whole');
+  const client = await env.client();
+  await assert.rejects(client.transcript(created.id, { maxBytes: 4096 }));
+  const recent = await client.transcript(created.id, { since: Date.now() - 60_000, maxBytes: 4096 });
+  assert.equal(recent.messages.at(-1).content[0].text, 'newest');
 });

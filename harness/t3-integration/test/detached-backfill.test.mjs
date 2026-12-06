@@ -259,10 +259,9 @@ for (const fresh of [false, true]) test(`a companion conversation no stream ever
 });
 
 /** Segno's room after its first pass: the bridge's fakes, the transcripts asked for and what was written. */
-function companionRoom(t, { wholeFails = false } = {}) {
+function companionRoom(t, { wholeFails = false, stateDir: kept } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-backfill-window-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const stateDir = path.join(dir, 'state');
+  const stateDir = kept ?? path.join(dir, 'state');
   mkdirSync(stateDir, { recursive: true });
   const threadId = 'import:rubato-test:srv:S9';
   const reply = (id, text, minute) => [
@@ -278,6 +277,7 @@ function companionRoom(t, { wholeFails = false } = {}) {
     { id: 's1', role: 'user', text: '산책 가자', createdAt: new Date(at(30)).toISOString() }];
   const appended = [];
   const asked = [];
+  const wholeLimits = [];
   const bridge = new RubatoPiBridge({ descriptorPath: path.join(dir, 'none.json'), instanceId: 'rubato-test', sessionStateDir: stateDir,
     backfillMs: 30,
     projectedThread: async (id) => (id === threadId ? { messages: [...room, ...appended.map(([, item]) => ({ id: item.id, role: item.role,
@@ -288,16 +288,19 @@ function companionRoom(t, { wholeFails = false } = {}) {
       modifiedAt: session.at(-1).timestamp, touchedAt: session.at(-1).timestamp }],
     // The engine reads from `since` on and says so (pi-server session-files.mjs transcript).
     transcript: async (id, options) => {
-      asked.push(options);
-      if (!options && wholeFails) throw new Error('Byte transport closed');
+      const whole = !Number.isFinite(options?.since);
+      asked.push(whole ? undefined : options);
+      if (whole) wholeLimits.push(options?.maxBytes);
+      if (whole && wholeFails) throw new Error('Reply of 249000000 bytes exceeds the 16777216-byte frame budget');
       const messages = (id === 'S9' ? session : []).filter((message) => !(message.timestamp < (options?.since ?? -Infinity)));
-      return options ? { sessionId: id, since: options.since, messages } : { sessionId: id, model: null, messages };
+      return whole ? { sessionId: id, model: null, messages } : { sessionId: id, since: options.since, messages };
     },
   });
   bridge.companionSession = async (id) => id === 'S9';
   bridge.inventoryClient = { client: { connected: true }, close: async () => {}, abandon: async () => {} };
-  t.after(() => bridge.close());
-  return { session, appended, asked, reply };
+  // Closed before its folder goes: the room's comparison may still be being saved there.
+  t.after(async () => { await bridge.close(); rmSync(dir, { recursive: true, force: true }); });
+  return { session, appended, asked, reply, bridge, stateDir, wholeLimits };
 }
 
 test("after its first pass a companion's backfill reads its conversation only from just before what it already compared", async (t) => {
@@ -315,7 +318,7 @@ test("after its first pass a companion's backfill reads its conversation only fr
 
 test('a companion conversation too large to come whole is read from its room\'s newest bubble on', async (t) => {
   const { COMPANION_WINDOW_MS } = await import('../src/backfill.mjs');
-  const { session, appended, asked, reply } = companionRoom(t, { wholeFails: true });
+  const { session, appended, asked, reply, wholeLimits } = companionRoom(t, { wholeFails: true });
   session.push(...reply('r2', '다녀왔어', 45));
   assert.ok(await until(() => appended.length >= 1));
   session.push(...reply('r3', '잘 자', 50));
@@ -323,5 +326,20 @@ test('a companion conversation too large to come whole is read from its room\'s 
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.deepEqual(asked, [undefined, { since: at(30) - COMPANION_WINDOW_MS }, { since: at(45) - COMPANION_WINDOW_MS }],
     'whole once; then from the newest bubble, never whole again');
+  const { COMPANION_WHOLE_MAX_BYTES } = await import('../src/bridge.mjs');
+  assert.deepEqual(wholeLimits, [COMPANION_WHOLE_MAX_BYTES], 'the whole read says how large a file it can take');
   assert.deepEqual(appended.map(([, item]) => item.text), ['다녀왔어', '잘 자']);
+});
+
+test('after a restart a companion\'s first pass reads its conversation from where the last run compared it, not whole', async (t) => {
+  const { COMPANION_WINDOW_MS } = await import('../src/backfill.mjs');
+  const first = companionRoom(t);
+  assert.ok(await until(() => first.asked.length >= 1));
+  assert.equal(first.asked[0], undefined, 'a room never compared before is read whole');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await first.bridge.close();
+  const second = companionRoom(t, { stateDir: first.stateDir });
+  assert.ok(await until(() => second.asked.length >= 1));
+  assert.deepEqual(second.asked[0], { since: at(30) - COMPANION_WINDOW_MS }, 'from a margin before the saved comparison');
+  assert.ok(!second.asked.includes(undefined), 'never whole');
 });
