@@ -14,6 +14,16 @@
 //
 // Only a companion session loads this (bootstrap.mjs adds companion-home for RUBATO_PI_ROLE=companion), so a
 // lead or any other conversation never sees it.
+//
+// Once the reads pass, a `session_create` into a folder where the companion already has a lead (one it
+// follows, or one that finished in the last HOLDER_WINDOW_MS, from the panel the control tower keeps) is
+// stopped once more with those leads listed, so the choice between sending to the lead that holds the work
+// and starting a new one is made with them in view. The same folder goes through on the next try in this
+// context window. Rules alone did not do it: Segno read the dispatching skill 224 times in 12-04..06 and
+// still sent an audit's fixes to a new lead instead of the one that built the work (intent segno-lead-depth).
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { companionHomeFor } from "./home.mjs";
 import { opensSkill } from "./prompt-piece-reminder.mjs";
 
 export const DISPATCH_SKILL = "dispatching";
@@ -22,6 +32,42 @@ const SKILLS = [DISPATCH_SKILL, MODEL_SKILL];
 export const SHORT_SEND = 200;
 export const DISPATCH_BLOCK = `일을 넘기기 전에 skill(${DISPATCH_SKILL})(~/.agents/skills/${DISPATCH_SKILL}/SKILL.md)로 브리프를 쓰고 ` +
   `skill(${MODEL_SKILL})(~/.agents/skills/${MODEL_SKILL}/SKILL.md)로 모델을 고른 뒤 다시 보내.`;
+/** How long a finished lead still counts as holding work in its folder. */
+export const HOLDER_WINDOW_MS = 48 * 60 * 60 * 1000;
+const HOLDER_ROWS = 6;
+const STATE_WORD = { running: "작업 중", asked: "나한테 물음", queued: "대기" };
+
+function clock(at) {
+  if (!Number.isFinite(at)) return "";
+  const d = new Date(at);
+  return `${d.getMonth() + 1}-${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** The panel the control tower writes beside the companion's chat (companion.mjs writePanel); empty when unreadable. */
+export function readCompanionPanel(env = process.env) {
+  try {
+    const panel = JSON.parse(readFileSync(path.join(companionHomeFor(env), "panel.json"), "utf8"));
+    return { leads: Array.isArray(panel?.leads) ? panel.leads : [], finished: Array.isArray(panel?.finished) ? panel.finished : [] };
+  } catch {
+    return { leads: [], finished: [] };
+  }
+}
+
+/** The leads that may already hold work in `cwd`: the ones followed now, then the ones finished within the window. */
+export function holdersIn(panel, cwd, now = Date.now()) {
+  const same = (row) => typeof row?.cwd === "string" && path.resolve(row.cwd) === cwd;
+  const live = panel.leads.filter(same).map((row) => `· ${row.title ?? row.sessionId} (${STATE_WORD[row.state] ?? "작업 중"}, ${row.sessionId})`);
+  const done = panel.finished.filter((row) => same(row) && Number.isFinite(row.at) && now - row.at <= HOLDER_WINDOW_MS)
+    .sort((a, b) => b.at - a.at)
+    .map((row) => `· ${row.title ?? row.sessionId} (${row.outcome === "completed" ? "끝남" : row.outcome ?? "끝남"} ${clock(row.at)}, ${row.sessionId})`);
+  return [...live, ...done].slice(0, HOLDER_ROWS);
+}
+
+export function holderBlock(rows) {
+  return `이 폴더엔 내가 맡긴 리드가 이미 있어:\n${rows.join("\n")}\n` +
+    "같은 목표(검수에서 나온 수정, 다음 단계, 오픈 뒤 고칠 것)면 새로 띄우지 말고 session_send로 그 리드에 보내. " +
+    "다른 목표거나, 리드 결과를 따로 검수하거나, 돌던 일과 무관한 긴급 건이면 그대로 다시 띄워.";
+}
 
 /** Whether this call hands over work: a new lead, or a message long enough to be a brief. */
 export function sendsBrief(event) {
@@ -60,14 +106,16 @@ function currentWindow(ctx) {
   return { boundary, reads };
 }
 
-export function installDispatchReminder(pi) {
+export function installDispatchReminder(pi, { env = process.env, readPanel = () => readCompanionPanel(env), now = Date.now } = {}) {
   const read = new Set();
   const reading = new Map();
+  const shownFolders = new Set();
   let windowBoundary;
 
   const resetWindow = () => {
     read.clear();
     reading.clear();
+    shownFolders.clear();
     windowBoundary = undefined;
   };
   const syncWindow = (ctx) => {
@@ -75,8 +123,26 @@ export function installDispatchReminder(pi) {
     if (!window || window.boundary === windowBoundary) return;
     read.clear();
     reading.clear();
+    shownFolders.clear();
     for (const skill of window.reads) read.add(skill);
     windowBoundary = window.boundary;
+  };
+  // The folder a new lead would start in; none when the call names no folder and the session has none.
+  const targetFolder = (event, ctx) => {
+    const own = ctx?.cwd ?? ctx?.sessionManager?.getCwd?.();
+    const base = typeof own === "string" && own ? own : undefined;
+    const asked = typeof event.input?.cwd === "string" && event.input.cwd ? event.input.cwd : undefined;
+    if (asked === undefined) return base && path.resolve(base);
+    return path.isAbsolute(asked) ? path.resolve(asked) : base ? path.resolve(base, asked) : undefined;
+  };
+  const holderCheck = (event, ctx) => {
+    if (event?.toolName !== "session_create") return undefined;
+    const cwd = targetFolder(event, ctx);
+    if (!cwd || shownFolders.has(cwd)) return undefined;
+    const rows = holdersIn(readPanel(), cwd, now());
+    if (rows.length === 0) return undefined;
+    shownFolders.add(cwd);
+    return { block: true, reason: holderBlock(rows) };
   };
 
   for (const event of ["session_start", "session_shutdown", "session_switch", "session_compact", "session_tree"]) {
@@ -88,7 +154,10 @@ export function installDispatchReminder(pi) {
   });
   pi.on("tool_call", (event, ctx) => {
     syncWindow(ctx);
-    if (sendsBrief(event)) return read.has(DISPATCH_SKILL) && read.has(MODEL_SKILL) ? undefined : { block: true, reason: DISPATCH_BLOCK };
+    if (sendsBrief(event)) {
+      if (!read.has(DISPATCH_SKILL) || !read.has(MODEL_SKILL)) return { block: true, reason: DISPATCH_BLOCK };
+      return holderCheck(event, ctx);
+    }
     for (const skill of SKILLS) if (opensSkill(event, skill)) reading.set(event.toolCallId, skill);
     return undefined;
   });

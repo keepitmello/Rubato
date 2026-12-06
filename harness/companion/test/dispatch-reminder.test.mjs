@@ -151,3 +151,65 @@ test('the check is installed in the companion extension, which only a companion 
   feature.factory({ registerTool() {}, on: (name) => seen.push(name), sendMessage() {} });
   assert.ok(seen.filter((name) => name === 'tool_call').length >= 3);
 });
+
+// Leads already holding work in the folder (intent segno-lead-depth): the panel the control tower writes.
+function sessionWithPanel(panel, { cwd = '/Users/x/.rubato/companion', now = Date.parse('2026-12-06T12:00:00Z') } = {}) {
+  const handlers = {};
+  installDispatchReminder({ on: (name, handler) => (handlers[name] ??= []).push(handler) }, { readPanel: () => panel, now: () => now });
+  let id = 0;
+  const ctx = { cwd, sessionManager: { getBranch: () => [] } };
+  const emit = (name, event) => (handlers[name] ?? []).map((handler) => handler(event, ctx)).find(Boolean);
+  return {
+    async call(toolName, input) {
+      const event = { toolCallId: `c${++id}`, toolName, input };
+      const verdict = emit('tool_call', event);
+      if (verdict?.block) return verdict.reason;
+      emit('tool_result', { ...event, content: [{ type: 'text', text: 'ok' }], isError: false });
+      return undefined;
+    },
+    emit,
+  };
+}
+const HOUR = 60 * 60 * 1000;
+const NOW = Date.parse('2026-12-06T12:00:00Z');
+const panel = {
+  leads: [{ sessionId: 'L-run', title: 'Jeju CMS 연동 오픈', cwd: '/repo/hash-game', state: 'running', since: NOW - 3 * HOUR }],
+  finished: [
+    { sessionId: 'L-audit', title: 'Jeju CMS 요율 대조', cwd: '/repo/hash-game', outcome: 'completed', at: NOW - HOUR },
+    { sessionId: 'L-old', title: '지난주 일', cwd: '/repo/hash-game', outcome: 'completed', at: NOW - 72 * HOUR },
+    { sessionId: 'L-other', title: '다른 폴더', cwd: '/repo/vaultone', outcome: 'completed', at: NOW - HOUR },
+  ],
+};
+async function readBoth(run) {
+  await run.call('read', { path: DISPATCHING });
+  await run.call('read', { path: MODEL_GUIDE });
+}
+
+test('a new lead in a folder where Segno already has leads is stopped once with them listed: running first, then finished within 48 hours', async () => {
+  const run = sessionWithPanel(panel, { now: NOW });
+  await readBoth(run);
+  const reason = await run.call('session_create', { cwd: '/repo/hash-game', text: long });
+  assert.match(reason, /^이 폴더엔 내가 맡긴 리드가 이미 있어:\n· Jeju CMS 연동 오픈 \(작업 중, L-run\)\n· Jeju CMS 요율 대조 \(끝남 /);
+  assert.match(reason, /session_send로 그 리드에 보내/);
+  assert.doesNotMatch(reason, /L-old|L-other/, 'older than the window or another folder is not listed');
+  assert.equal(await run.call('session_create', { cwd: '/repo/hash-game', text: long }), undefined, 'the next try in that folder goes through');
+});
+
+test('the holder check comes after the reads, only for session_create, and never for a folder with no leads', async () => {
+  const run = sessionWithPanel(panel, { now: NOW });
+  assert.equal(await run.call('session_create', { cwd: '/repo/hash-game', text: long }), DISPATCH_BLOCK, 'reads first');
+  await readBoth(run);
+  assert.equal(await run.call(...send()), undefined, 'a brief to an existing lead is the wanted path');
+  assert.equal(await run.call('session_create', { cwd: '/repo/empty', text: long }), undefined);
+  assert.equal(await run.call('session_create', { cwd: 'hash-game', text: long }), undefined, 'relative to the companion home, not the repo');
+});
+
+test('a relative folder resolves against the session folder, and a new context window shows the leads again', async () => {
+  const run = sessionWithPanel(panel, { cwd: '/repo', now: NOW });
+  await readBoth(run);
+  assert.match(await run.call('session_create', { cwd: 'hash-game', text: long }), /L-audit/);
+  assert.equal(await run.call('session_create', { cwd: 'hash-game', text: long }), undefined);
+  run.emit('session_compact', {});
+  await readBoth(run);
+  assert.match(await run.call('session_create', { cwd: '/repo/hash-game', text: long }), /L-run/);
+});

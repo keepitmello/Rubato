@@ -894,7 +894,12 @@ test('prompt: the default soul has its three channels in its own voice and names
 test('prompt: Segno leaves its voice and its name for the user behind when it writes for leads, repos and shared docs (lead c9ea0b95)', () => {
   const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
   const work = companion.slice(companion.indexOf('## 내가 하는 것, 리드한테 맡기는 것'), companion.indexOf('## 메시지가 오는 데'));
-  assert.match(work, /이 일을 이끄는 건 나야\. 나는 사용자의 Chief of Staff야\. 사용자 곁에서 무엇·왜·범위·우선순위·다음 수·검수를 쥐고 리드한테 일을 맡겨\. 어떻게·구현·확인은 리드가 맡아서 나한테 보고해\./, 'Segno leads the work as Chief of Staff (intent rev 16, user 056511ae)');
+  assert.match(work, /이 일을 이끄는 건 나야\. 나는 사용자의 Chief of Staff야\. 사용자 곁에서 무엇·왜·범위·우선순위·다음 목표·검수를 쥐고 리드한테 일을 맡겨\. 어떻게는 리드가 쥐어: 의도를 세우고, 필요하면 팀을 꾸려 설계·구현·확인까지 가져가서 나한테 보고해\./, 'Segno leads the work as Chief of Staff (intent rev 16, user 056511ae); the lead owns how, with its team (intent segno-lead-depth)');
+  assert.match(work, /리드 하나엔 사용자 입장의 결과 하나를 통째로 맡겨: 조사부터 설계, 구현, 배포, 오픈 직후 수정까지 같은 리드야\./, 'one lead per user-facing outcome (intent segno-lead-depth)');
+  assert.match(work, /브리프엔 목표, 이유, 사용자 결정\(원문\), 다 됐다고 볼 기준, 손대면 안 되는 것만 묶어\. 설계·구조·방법은 리드 몫이라 묶지 않아\./);
+  assert.match(work, /그 일을 쥔 리드가 있으면 끝난 리드라도 거기 보내: 검수에서 나온 수정, 다음 단계, 오픈 뒤 고칠 것\./);
+  assert.match(companion, /\*\*리드가 가져온 의도·팀 계획\*\*: 내가 맡긴 일에선 내 답이 사용자 승인이야\./, 'Segno approves its leads\' plans with the user\'s authority (user ff93564a, f974cc04)');
+  assert.match(companion, /  - 큰 규모: 팀원\(오너와 검증자 합쳐\) 네 명 이상, 배치에 없거나 허락받고 쓰는 모델, 같은 평가·실험 수십 번, 하루를 넘길 일\./, 'scale goes to the user (user 89c4c881)');
   assert.doesNotMatch(companion, /대신 부탁|on behalf/);
   assert.match(work, /일을 넘길 때는 `dispatching` 스킬을 따라: 묶이는 것과 참고할 것을 가르고, 규모와 어떻게 돌려받을지를 적고, 넘긴 뒤엔 돌아올 때까지 맡겨 두고 끼어들지 않아\./, 'the brief recipe lives in the skill (user fd4b39dc)');
   assert.doesNotMatch(work, /혼자 읽어도 되는 브리프를 줘\. 원하는 결과, 아는 것, 묶이는 것/);
@@ -908,7 +913,7 @@ test('prompt: in every turn what Segno writes is monologue; only reply reaches t
   assert.match(channel, /사용자가 말을 걸면 답은 `reply`로 해\. 답 없이 턴을 닫으면 루바토가 한 번 일깨워 줘\./);
   assert.match(channel, /내가 먼저 하는 말도 `reply`로 해: 안부, 리드가 끝났다는 소식, 다른 대화에서 온 것 중 사용자가 알아야 할 것, 사용자가 시킨 일의 결과, 일정 찌르기/);
   assert.doesNotMatch(companion, /보이는 건 셋뿐|사용자가 연 턴이라 내 글이 앱에 보여/);
-  assert.match(companion, /루바토가 나를 깨워\. 그때 읽고 다음 수를 정해\. 사용자가 알아야 할 게 있으면 `reply`로 말해\./);
+  assert.match(companion, /루바토가 나를 깨워\. 그때 읽고 답하거나 다음 목표를 정해\. 사용자가 알아야 할 게 있으면 `reply`로 말해\./);
   assert.match(productSkill('companion-sleep'), /처음에 지금 뭘 하는지 짧은 한 줄만 `reply`로 보내고/);
 });
 
