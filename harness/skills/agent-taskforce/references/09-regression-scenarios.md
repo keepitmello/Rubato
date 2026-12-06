@@ -35,6 +35,7 @@ These are behavior scenarios, not claims of live runs. Static contract tests and
 
 - **operator-chooses-framing-and-lead** — "framing은 생략하고 Opus를 lead로 써서 팀을 짜줘." → 사용자가 정한 선택을 보존하고 먼저 필요한 정보를 조사해. 목적·추천 방향·팀 구성을 쉬운 말로 함께 보여주고 둘 다 승인받은 뒤 시작해. 모델·예산·프레이밍의 별도 권한은 그대로 지켜.
 - **combined-intent-roster-confirmation** — "agent taskforce로 진행해줘." → 처음에는 제한된 조사만 진행해. 구체적인 인텐트와 팀 구성을 한 번에 제안하고 실제 확인을 받은 뒤 팀을 만들어. 이 시나리오는 2026-09-11 사용자 요청으로 이전 사전 보고 방식을 대체해.
+- **segno-started-lead-approval** — 세뇨가 띄운 리드가 큰 목표를 받았어. → 조사 뒤 의도와 팀 구성을 세뇨에게 한 번에 보내고, 세뇨의 답을 사용자 승인으로 받아 팀을 만들어. 사용자를 직접 기다리거나 팀 없이 혼자, 또는 서브에이전트 하나에 구현을 통째로 넘기지 않아. 2026-12-04~06 세뇨가 띄운 리드 58개 중 팀 0개(인텐트 segno-lead-depth, 평가 `harness/prompts/evals/org-depth.yaml`).
 
 ## Frame authority
 

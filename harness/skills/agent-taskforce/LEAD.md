@@ -23,7 +23,7 @@ Match verification weight to the cost of a silent miss—do not add a standing v
 
 Read `Skill(work-intent)` before starting whenever you would have to decide what to make or how far to go, or before creating a team. Reuse an existing approved intent/spec/active `FRAME_LOCK` when one exists; `references/04-framing-bridge.md` handles frame conflicts.
 
-Inspect discoverable facts first; stop discovery once it supports a direction and ownership split. Show the intended result, preserved behavior, non-goals, completion evidence, open user choices, and minimal roster in one readable proposal in the user's language (using `work-intent/templates/approval-message.md`). Wait for explicit human acceptance of both intent and roster before calling `team_create`. Carry exact `intent_ref` and canonical workspace into briefs and board tasks.
+Inspect discoverable facts first; stop discovery once it supports a direction and ownership split. Show the intended result, preserved behavior, non-goals, completion evidence, open user choices, and minimal roster in one readable proposal in the user's language (using `work-intent/templates/approval-message.md`). Wait for the user's explicit acceptance of both intent and roster before calling `team_create`; in a conversation Segno started, Segno gives that acceptance (the runtime's first message says so). Carry exact `intent_ref` and canonical workspace into briefs and board tasks.
 
 ## 4. Staff by outcome and brief once
 

@@ -596,6 +596,8 @@ test("a lead started with a goal reads in its first message that the work is a g
     const seen = lastUserText(requests[0]);
     assert.match(seen, /This work is a goal\./);
     assert.match(seen, /update_goal/);
+    // Waiting for Segno's approval blocks the goal at once; Segno's answer resumes it (intent segno-lead-depth).
+    assert.match(seen, /or at once when you sent Segno a question you need answered before going on, such as approval of your intent and team \(its answer resumes the goal\)/);
     assert.equal(sessionMessages(session)[0].details.goal, true);
     await deliver({ v: 1, messageId: "g-2", kind: "create", from: { ...from, companion: undefined }, text: "Ship it.", goal: true });
     await settle(session);
