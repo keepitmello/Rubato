@@ -183,7 +183,7 @@ export function companionLeadGroups<T extends CompanionLeadShell, A>(
     return at === -1 ? companions.length : at;
   };
   return [...groups.values()]
-    .toSorted((left, right) => rank(left) - rank(right))
+    .sort((left, right) => rank(left) - rank(right))
     .map((group) => {
       const known = companions[indexOf(group.companionId, group.environmentId)];
       return {
@@ -193,7 +193,7 @@ export function companionLeadGroups<T extends CompanionLeadShell, A>(
           ...(known?.nameless ? { nameless: true } : {}),
           environmentId: group.environmentId,
         },
-        leads: group.leads.toSorted((left, right) => right.thread.createdAt.localeCompare(left.thread.createdAt)),
+        leads: [...group.leads].sort((left, right) => right.thread.createdAt.localeCompare(left.thread.createdAt)),
       };
     });
 }
