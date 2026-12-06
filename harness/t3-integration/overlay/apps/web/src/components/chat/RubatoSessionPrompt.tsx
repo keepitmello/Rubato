@@ -1,7 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { ChevronDownIcon, SparklesIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { ChevronUpIcon, SparklesIcon, XIcon } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import * as Option from "effect/Option";
 import { postRubato } from "~/state/rubatoHttp";
@@ -9,33 +10,33 @@ import { usePreparedConnection } from "~/state/session";
 import { environmentServerConfigsAtom, serverEnvironment } from "~/state/server";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { cn } from "~/lib/utils";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Textarea } from "../ui/textarea";
-import {
-  Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle,
-} from "../ui/dialog";
 import {
   Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger,
 } from "../ui/menu";
+import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useComposerMenuProps } from "./composerEventScope";
 
-// The "시스템 프롬프트" chip above a new conversation's composer, opened with `/prompt`, and the
-// badge a started thread keeps.
-// A Rubato conversation can open with another prompt in place of Rubato's own; that text is
-// its whole system prompt for its whole life. The server half is /rubato/session-prompts
-// (RubatoSessionPrompt.ts); the library is files on the Mac (bridge session-prompts.mjs).
+// A new conversation's system prompt. It is picked rarely, so it lives where a new conversation is
+// set up anyway: a row at the bottom of the composer's model picker (RubatoSessionPromptFooter), and
+// a slash item per registered prompt (`/헬레나`). Another prompt than Rubato's own shows as a chip
+// above the input until the first message; a started thread keeps a badge in its header.
+// Every new conversation starts on Rubato's own prompt.
+// The chosen text is the conversation's whole system prompt for its whole life. The server half is
+// /rubato/session-prompts (RubatoSessionPrompt.ts); the library is registered files on the Mac
+// (session-prompts.mjs).
 
 const ROUTE = "/rubato/session-prompts";
 const WHAT = "system prompts";
-const LAST_CHOICE_KEY = "rubato.sessionPrompt.last";
 const DEFAULT_VALUE = "default";
-const INLINE_VALUE = "inline";
+const SLASH_ID_PREFIX = "slash:prompt:";
 
 export interface SessionPromptEntry {
   readonly id: string;
   readonly label: string;
   readonly source: string;
+  /** The registered file is no longer there. */
+  readonly missing?: true;
 }
 export interface SessionPromptSummary {
   readonly label?: string;
@@ -44,13 +45,14 @@ export interface SessionPromptSummary {
 }
 export type SessionPromptChoice =
   | { readonly kind: "default" }
-  | { readonly kind: "file"; readonly id: string; readonly label: string; readonly source: string }
-  | { readonly kind: "text"; readonly text: string; readonly label: string; readonly source?: string };
+  | { readonly kind: "file"; readonly id: string; readonly label: string; readonly source: string };
 
 const DEFAULT_CHOICE: SessionPromptChoice = { kind: "default" };
 
-// One choice per draft, kept outside React so the send path reads what the chip shows.
+// One choice per draft, kept outside React so the send path and the slash menu read what the row shows.
 const choices = new Map<string, SessionPromptChoice>();
+// The registered prompts per Mac, loaded when a Rubato draft is open.
+const libraries = new Map<string, ReadonlyArray<SessionPromptEntry>>();
 const listeners = new Set<() => void>();
 const notify = () => { for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -58,15 +60,90 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 export function sessionPromptChoice(draftKey: string | null): SessionPromptChoice {
   return (draftKey === null ? undefined : choices.get(draftKey)) ?? DEFAULT_CHOICE;
 }
-function setSessionPromptChoice(draftKey: string, choice: SessionPromptChoice, remember: boolean) {
-  choices.set(draftKey, choice);
-  if (remember) {
-    try { localStorage.setItem(LAST_CHOICE_KEY, choice.kind === "file" ? choice.id : DEFAULT_VALUE); } catch {}
-  }
+function setSessionPromptChoice(draftKey: string, choice: SessionPromptChoice) {
+  if (choice.kind === "default") choices.delete(draftKey);
+  else choices.set(draftKey, choice);
   notify();
 }
-function lastChoiceId(): string | null {
-  try { return localStorage.getItem(LAST_CHOICE_KEY); } catch { return null; }
+
+const EMPTY_LIBRARY: ReadonlyArray<SessionPromptEntry> = [];
+function libraryOf(environmentId: EnvironmentId): ReadonlyArray<SessionPromptEntry> {
+  return libraries.get(environmentId) ?? EMPTY_LIBRARY;
+}
+function setLibrary(environmentId: EnvironmentId, prompts: ReadonlyArray<SessionPromptEntry>) {
+  libraries.set(environmentId, prompts);
+  notify();
+}
+/** The registered prompts the Mac lists; Settings › Prompts shares this list. */
+export async function loadRubatoSessionPrompts(environmentId: EnvironmentId): Promise<ReadonlyArray<SessionPromptEntry>> {
+  const { prompts } = await postRubato<{ prompts: ReadonlyArray<SessionPromptEntry> }>(environmentId, ROUTE, "list", {}, WHAT);
+  setLibrary(environmentId, prompts);
+  return prompts;
+}
+export async function registerRubatoSessionPrompt(environmentId: EnvironmentId, path: string): Promise<SessionPromptEntry> {
+  const { prompt, prompts } = await postRubato<{ prompt: SessionPromptEntry; prompts: ReadonlyArray<SessionPromptEntry> }>(
+    environmentId, ROUTE, "register", { path }, WHAT,
+  );
+  setLibrary(environmentId, prompts);
+  return prompt;
+}
+export async function unregisterRubatoSessionPrompt(environmentId: EnvironmentId, id: string) {
+  const { prompts } = await postRubato<{ prompts: ReadonlyArray<SessionPromptEntry> }>(environmentId, ROUTE, "unregister", { id }, WHAT);
+  setLibrary(environmentId, prompts);
+  for (const [draftKey, choice] of choices) if (choice.kind === "file" && choice.id === id) choices.delete(draftKey);
+  notify();
+  return prompts;
+}
+export async function renameRubatoSessionPrompt(environmentId: EnvironmentId, id: string, label: string) {
+  const { prompts } = await postRubato<{ prompts: ReadonlyArray<SessionPromptEntry> }>(environmentId, ROUTE, "rename", { id, label }, WHAT);
+  setLibrary(environmentId, prompts);
+  const renamed = prompts.find((entry) => entry.id === id);
+  if (renamed) for (const [draftKey, choice] of choices) if (choice.kind === "file" && choice.id === id) choices.set(draftKey, { kind: "file", ...renamed });
+  notify();
+  return prompts;
+}
+/** Live registered prompts for React; settings reads the missing ones too. */
+export function useRubatoSessionPromptLibrary(environmentId: EnvironmentId | null): ReadonlyArray<SessionPromptEntry> {
+  return useSyncExternalStore(subscribe, () => (environmentId === null ? EMPTY_LIBRARY : libraryOf(environmentId)));
+}
+
+/** The desktop app knows where a picked file lives; a browser page does not, so it cannot register one. */
+function pathOfPickedFile(file: File): string | null {
+  try { return window.desktopBridge?.getPathForFile(file) || null; } catch { return null; }
+}
+export const canRegisterSessionPromptFiles = () => typeof window !== "undefined" && window.desktopBridge !== undefined;
+// The input lives outside React: the menu that opens the dialog closes, and may unmount, before a file comes back.
+function pickPromptFile(): Promise<File | undefined> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".md,.markdown,.txt,text/plain,text/markdown";
+    input.style.display = "none";
+    const done = (file: File | undefined) => { input.remove(); resolve(file); };
+    input.addEventListener("change", () => done(input.files?.[0]), { once: true });
+    input.addEventListener("cancel", () => done(undefined), { once: true });
+    document.body.append(input);
+    input.click();
+  });
+}
+/**
+ * Opens the OS file dialog and registers the file picked there. Call it from the click itself;
+ * answers the entry, or null when nothing was registered.
+ */
+export async function pickAndRegisterSessionPrompt(environmentId: EnvironmentId): Promise<SessionPromptEntry | null> {
+  const file = await pickPromptFile();
+  if (!file) return null;
+  const path = pathOfPickedFile(file);
+  if (!path) {
+    toastManager.add({ type: "error", title: "프롬프트를 등록하지 못했어", description: "데스크톱 앱에서 파일을 골라 줘." });
+    return null;
+  }
+  try {
+    return await registerRubatoSessionPrompt(environmentId, path);
+  } catch (cause) {
+    toastManager.add({ type: "error", title: "프롬프트를 등록하지 못했어", description: cause instanceof Error ? cause.message : String(cause) });
+    return null;
+  }
 }
 
 /** Only Rubato and local agy instances can replace their entire system prompt. */
@@ -106,27 +183,18 @@ export async function prepareRubatoSessionPrompt(input: {
   const choice = sessionPromptChoice(input.draftKey);
   if (choice.kind === "default") return;
   if (!rubatoSessionPromptAvailable(input.environmentId, input.draftKey, input.instanceId)) return;
-  const body = choice.kind === "file"
-    ? { id: choice.id }
-    : { text: choice.text, label: choice.label };
   const { prompt } = await postRubato<{ prompt: SessionPromptSummary }>(
     input.environmentId, ROUTE, "prepare",
-    { instanceId: input.instanceId, threadId: input.threadId, ...body }, WHAT,
+    { instanceId: input.instanceId, threadId: input.threadId, id: choice.id }, WHAT,
   );
   summaries.set(summaryKey(input.environmentId, input.threadId), { ...prompt, createdAt: new Date().toISOString() });
   if (input.draftKey !== null) choices.delete(input.draftKey);
 }
 
-function choiceValue(choice: SessionPromptChoice): string {
-  return choice.kind === "default" ? DEFAULT_VALUE : choice.kind === "file" ? choice.id : INLINE_VALUE;
-}
-function choiceLabel(choice: SessionPromptChoice): string {
-  return choice.kind === "default" ? "Rubato 기본" : choice.label;
-}
 const displayPath = (source: string) => source.replace(/^\/Users\/[^/]+/, "~");
 
 /**
- * Whether the composer offers `/prompt` for the draft's selected instance.
+ * Whether the draft's selected instance can open on another prompt.
  * Read outside React because the composer builds its slash menu in a memo.
  */
 export function rubatoSessionPromptAvailable(
@@ -138,273 +206,162 @@ export function rubatoSessionPromptAvailable(
     appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.providerInstances);
 }
 
-// `/prompt` opens the picker of the draft it was typed in. The picker is mounted with the composer.
-const menuRequests = new Set<string>();
-/** Open the system prompt menu above the composer of `draftKey`. */
-export function openRubatoSessionPromptMenu(draftKey: string | null) {
-  if (draftKey === null) return;
-  menuRequests.add(draftKey);
-  notify();
+/** One slash item per registered prompt of a Rubato draft: `/헬레나` opens the conversation on it. */
+export function rubatoSessionPromptSlashItems(
+  environmentId: EnvironmentId,
+  draftKey: string | null,
+  instanceId: string | null,
+) {
+  if (!rubatoSessionPromptAvailable(environmentId, draftKey, instanceId)) return [];
+  return libraryOf(environmentId).filter((entry) => !entry.missing).map((entry) => ({
+    id: `${SLASH_ID_PREFIX}${entry.id}`,
+    type: "slash-command" as const,
+    command: `prompt:${entry.label}` as const,
+    label: `/${entry.label}`,
+    description: "이 시스템 프롬프트로 새 대화 시작",
+  }));
 }
 
-/**
- * Above the composer input of a Rubato draft: a chip naming the system prompt the conversation
- * will open with, and its menu. Rubato's own prompt shows nothing; the chip appears while the menu
- * is open (from `/prompt`) or when another prompt is chosen, including the last file chosen, which
- * a new draft starts on.
- */
-export function RubatoSessionPromptPicker(props: {
-  readonly environmentId: EnvironmentId;
-  readonly draftKey: string | null;
-  readonly instanceId: string | null;
-  /** Where focus goes once the menu closes on a choice: the composer input. */
-  readonly onReturnFocus?: () => void;
-}) {
-  const { environmentId, draftKey, instanceId, onReturnFocus } = props;
+/** A slash item chose a prompt for the draft it was typed in. */
+export function chooseRubatoSessionPromptFromSlash(environmentId: EnvironmentId, draftKey: string | null, itemId: string) {
+  if (draftKey === null || !itemId.startsWith(SLASH_ID_PREFIX)) return;
+  const entry = libraryOf(environmentId).find((item) => item.id === itemId.slice(SLASH_ID_PREFIX.length));
+  if (entry) setSessionPromptChoice(draftKey, { kind: "file", ...entry });
+}
+
+function useSessionPromptDraft(environmentId: EnvironmentId, draftKey: string | null, instanceId: string | null) {
   const configs = useAtomValue(environmentServerConfigsAtom);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const rubato = draftKey !== null && supportsSessionPrompt(configs, environmentId, instanceId, settings?.providerInstances);
+  const choice = useSyncExternalStore(subscribe, () => sessionPromptChoice(draftKey));
+  const library = useRubatoSessionPromptLibrary(rubato ? environmentId : null);
+  return { rubato, choice, library };
+}
+
+/**
+ * Above the composer input of a Rubato draft: a chip naming the prompt the conversation will open
+ * with, only when it is not Rubato's own; ✕ goes back to it. Mounted with the composer, it also
+ * loads the registered prompts the slash items and the picker row list.
+ */
+export function RubatoSessionPromptChip(props: {
+  readonly environmentId: EnvironmentId;
+  readonly draftKey: string | null;
+  readonly instanceId: string | null;
+  /** Where focus goes once the chip is cleared: the composer input. */
+  readonly onReturnFocus?: () => void;
+}) {
+  const { environmentId, draftKey, instanceId, onReturnFocus } = props;
+  const { rubato, choice } = useSessionPromptDraft(environmentId, draftKey, instanceId);
   // The library loads once the Mac's connection is up; a new draft can open before it is.
   const connected = Option.isSome(usePreparedConnection(environmentId));
-  const choice = useSyncExternalStore(subscribe, () => sessionPromptChoice(draftKey));
-  const requested = useSyncExternalStore(subscribe, () => draftKey !== null && menuRequests.has(draftKey));
-  const [open, setOpen] = useState(false);
-  const [library, setLibrary] = useState<ReadonlyArray<SessionPromptEntry> | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [writing, setWriting] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
-  // A menu item that opens a dialog or the file picker keeps focus away from the composer.
-  const focusElsewhere = useRef(false);
-
-  // A list request belongs to the menu that sent it: its failure shows only while that same menu
-  // is still open. A background load (menu null) and an answer that arrives after the menu closed
-  // leave the chip hidden. File errors are set by the file picker and stay their own.
-  const menuCount = useRef(0);
-  const openMenu = useRef(0);
-  const openMenuNow = () => {
-    menuCount.current += 1;
-    openMenu.current = menuCount.current;
-    return menuCount.current;
-  };
-  const load = async (menu: number | null) => {
-    if (!instanceId) return null;
-    try {
-      const { prompts } = await postRubato<{ prompts: ReadonlyArray<SessionPromptEntry> }>(
-        environmentId, ROUTE, "list", { instanceId }, WHAT,
-      );
-      setLibrary(prompts);
-      if (menu !== null && openMenu.current === menu) setError(null);
-      return prompts;
-    } catch (cause) {
-      if (menu !== null && openMenu.current === menu)
-        setError(cause instanceof Error ? cause.message : String(cause));
-      return null;
-    }
-  };
-
-  // A new draft starts on the last file chosen, while that file is still in the library.
   useEffect(() => {
-    if (!rubato || draftKey === null || !connected) return;
-    let cancelled = false;
-    void load(null).then((prompts) => {
-      if (cancelled || !prompts || choices.has(draftKey)) return;
-      const last = lastChoiceId();
-      const entry = prompts.find((item) => item.id === last);
-      if (entry) setSessionPromptChoice(draftKey, { kind: "file", ...entry }, false);
-    });
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rubato, draftKey, environmentId, instanceId, connected]);
+    if (!rubato || !connected) return;
+    void loadRubatoSessionPrompts(environmentId).catch(() => {});
+  }, [rubato, connected, environmentId]);
 
-  useEffect(() => {
-    if (!requested || draftKey === null) return;
-    menuRequests.delete(draftKey);
-    if (!rubato) return;
-    focusElsewhere.current = false;
-    setOpen(true);
-    void load(openMenuNow());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requested, draftKey, rubato]);
-
-  if (!rubato || draftKey === null) return null;
-
-  const replaced = choice.kind !== "default";
-  // The file input and the dialog outlive the chip: both are opened from the menu as it closes.
-  const shown = replaced || open || error !== null;
-
-  const choose = (value: string) => {
-    if (value === DEFAULT_VALUE) return setSessionPromptChoice(draftKey, DEFAULT_CHOICE, true);
-    const entry = library?.find((item) => item.id === value);
-    if (entry) setSessionPromptChoice(draftKey, { kind: "file", ...entry }, true);
-  };
-  const pickFile = async (file: File | undefined) => {
-    if (!file) return;
-    const text = await file.text();
-    if (!text.trim()) { setError(`${file.name} is empty.`); return; }
-    setError(null);
-    setSessionPromptChoice(draftKey, { kind: "text", text, label: file.name.replace(/\.(md|markdown|txt)$/i, ""), source: file.name }, false);
-  };
-  const openFolder = async () => {
-    try { await postRubato(environmentId, ROUTE, "open-folder", { instanceId }, WHAT); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-  };
-
+  if (!rubato || draftKey === null || choice.kind === "default") return null;
   return (
-    <>
-      {shown ? (
-        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs" data-rubato-session-prompt="">
-          <Menu
-            open={open}
-            onOpenChange={(next) => {
-              setOpen(next);
-              if (next) { focusElsewhere.current = false; void load(openMenuNow()); }
-              // A failed list belongs to the menu that asked for it; closing it drops the notice,
-              // so Rubato's own prompt leaves nothing behind.
-              else { openMenu.current = 0; setError(null); }
-            }}
-          >
-            <MenuTrigger
-              render={
-                <button
-                  type="button"
-                  className={cn(
-                    "inline-flex h-6 max-w-72 items-center gap-1.5 rounded-full border pr-2 pl-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                    replaced
-                      ? "border-primary/45 bg-primary/10 text-primary hover:bg-primary/15"
-                      : "border-border bg-background/60 text-muted-foreground hover:bg-accent",
-                  )}
-                />
-              }
-            >
-              <SparklesIcon aria-hidden className="size-3 shrink-0" />
-              <span className="shrink-0 opacity-80">시스템 프롬프트</span>
-              <span aria-hidden className="shrink-0 opacity-50">·</span>
-              <span className="min-w-0 truncate">{choiceLabel(choice)}</span>
-              <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-60" />
-            </MenuTrigger>
-            <MenuPopup
-              align="start"
-              side="top"
-              className="max-h-96 w-80 overflow-y-auto"
-              finalFocus={() => {
-                if (!focusElsewhere.current && onReturnFocus) {
-                  requestAnimationFrame(onReturnFocus);
-                  return false;
-                }
-                return !focusElsewhere.current;
-              }}
-            >
-              <MenuRadioGroup value={choiceValue(choice)} onValueChange={(value) => choose(String(value))}>
-                <MenuRadioItem value={DEFAULT_VALUE} closeOnClick>
-                  <span className="grid gap-0.5 py-0.5">
-                    <span>Rubato 기본</span>
-                    <span className="text-muted-foreground text-xs">레아 · 역할별 프롬프트</span>
-                  </span>
-                </MenuRadioItem>
-                {(library ?? []).map((entry) => (
-                  <MenuRadioItem key={entry.id} value={entry.id} closeOnClick>
-                    <span className="grid min-w-0 gap-0.5 py-0.5">
-                      <span className="truncate">{entry.label}</span>
-                      <span className="truncate font-mono text-muted-foreground text-xs">{displayPath(entry.source)}</span>
-                    </span>
-                  </MenuRadioItem>
-                ))}
-                {choice.kind === "text" ? (
-                  <MenuRadioItem value={INLINE_VALUE} closeOnClick>
-                    <span className="grid min-w-0 gap-0.5 py-0.5">
-                      <span className="truncate">{choice.label}</span>
-                      <span className="text-muted-foreground text-xs">이번 대화만</span>
-                    </span>
-                  </MenuRadioItem>
-                ) : null}
-          </MenuRadioGroup>
-          <MenuSeparator />
-          <MenuItem onClick={() => { focusElsewhere.current = true; setWriting(true); }}>이번 대화만 직접 쓰기…</MenuItem>
-          <MenuItem onClick={() => { focusElsewhere.current = true; fileInput.current?.click(); }}>다른 파일 고르기…</MenuItem>
-          <MenuItem onClick={() => void openFolder()}>프롬프트 폴더 열기</MenuItem>
-        </MenuPopup>
-      </Menu>
-      {replaced ? (
+    <div className="mb-2 flex items-center gap-1 text-xs" data-rubato-session-prompt="">
+      <span
+        title={displayPath(choice.source)}
+        className="inline-flex h-6 max-w-72 items-center gap-1.5 rounded-full border border-primary/45 bg-primary/10 pr-1 pl-2.5 text-primary"
+      >
+        <SparklesIcon aria-hidden className="size-3 shrink-0" />
+        <span className="min-w-0 truncate">{choice.label}</span>
         <button
           type="button"
           aria-label="Rubato 기본 프롬프트로 되돌리기"
-          className="-ml-1 inline-grid size-5 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={() => { setError(null); setSessionPromptChoice(draftKey, DEFAULT_CHOICE, true); onReturnFocus?.(); }}
+          className="inline-grid size-4.5 place-items-center rounded-full outline-none hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => { setSessionPromptChoice(draftKey, DEFAULT_CHOICE); onReturnFocus?.(); }}
         >
           <XIcon aria-hidden className="size-3" />
         </button>
-      ) : null}
-      {error ? <span role="alert" className="text-destructive-foreground">{error}</span> : null}
+      </span>
     </div>
-      ) : null}
-      <input
-        ref={fileInput}
-        type="file"
-        accept=".md,.markdown,.txt,text/plain,text/markdown"
-        className="hidden"
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          void pickFile(file);
-        }}
-      />
-      {writing ? (
-        <WriteSessionPromptDialog
-          initial={choice.kind === "text" && choice.source === undefined ? choice : null}
-          onClose={() => { setWriting(false); onReturnFocus?.(); }}
-          onUse={(text, label) => {
-            setSessionPromptChoice(draftKey, { kind: "text", text, label }, false);
-            setWriting(false);
-            onReturnFocus?.();
-          }}
-        />
-      ) : null}
-    </>
   );
 }
 
-function WriteSessionPromptDialog(props: {
-  readonly initial: { readonly text: string; readonly label: string } | null;
-  readonly onClose: () => void;
-  readonly onUse: (text: string, label: string) => void;
+/**
+ * The bottom row of a Rubato draft's model picker: which system prompt the conversation opens
+ * with, and a menu of Rubato's own, the registered files, registering another and managing them.
+ */
+export function RubatoSessionPromptFooter(props: {
+  readonly environmentId: EnvironmentId;
+  readonly draftKey: string | null;
+  readonly instanceId: string | null;
 }) {
-  const [text, setText] = useState(props.initial?.text ?? "");
-  const [label, setLabel] = useState(props.initial?.label ?? "");
+  const { environmentId, draftKey, instanceId } = props;
+  const { rubato, choice, library } = useSessionPromptDraft(environmentId, draftKey, instanceId);
+  const menuProps = useComposerMenuProps();
+  const navigate = useNavigate();
+  if (!rubato || draftKey === null) return null;
+
+  const available = library.filter((entry) => !entry.missing);
+  const current = choice.kind === "default" ? "Rubato 기본" : choice.label;
+  const choose = (value: string) => {
+    if (value === DEFAULT_VALUE) return setSessionPromptChoice(draftKey, DEFAULT_CHOICE);
+    const entry = available.find((item) => item.id === value);
+    if (entry) setSessionPromptChoice(draftKey, { kind: "file", ...entry });
+  };
+
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
-      <DialogPopup className="max-w-2xl">
-        {/* `contents`: header, panel and footer stay the popup's own rows, as in other dialogs. */}
-        <form className="contents" onSubmit={(event) => { event.preventDefault(); if (text.trim()) props.onUse(text, label.trim() || "직접 쓴 프롬프트"); }}>
-          <DialogHeader>
-            <DialogTitle>이번 대화만 직접 쓰기</DialogTitle>
-            <DialogDescription>
-              여기 쓴 글이 이 대화의 시스템 프롬프트 전부가 돼. 파일로 남지 않아.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogPanel className="space-y-3">
-            <Input
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
-              placeholder="이름 (헤더 배지에 보여)"
-              autoComplete="off"
-              spellCheck={false}
+    <div
+      data-rubato-session-prompt-row=""
+      className="flex items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-1.5 text-muted-foreground text-xs"
+    >
+      <SparklesIcon aria-hidden className="size-3.5 shrink-0" />
+      <span>시스템 프롬프트</span>
+      <Menu
+        onOpenChange={(open) => { if (open) void loadRubatoSessionPrompts(environmentId).catch(() => {}); }}
+      >
+        <MenuTrigger
+          render={
+            <button
+              type="button"
+              aria-label={`시스템 프롬프트: ${current}`}
+              className={cn(
+                "ms-auto flex h-7 min-w-0 max-w-56 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.09] data-popup-open:text-foreground",
+                choice.kind !== "default" && "text-primary hover:text-primary",
+              )}
             />
-            <Textarea
-              autoFocus
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              placeholder="You are…"
-              className="min-h-64 font-mono text-sm"
-              spellCheck={false}
-            />
-          </DialogPanel>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={props.onClose}>취소</Button>
-            <Button type="submit" disabled={!text.trim()}>이 프롬프트로 시작</Button>
-          </DialogFooter>
-        </form>
-      </DialogPopup>
-    </Dialog>
+          }
+        >
+          <span className="min-w-0 truncate">{current}</span>
+          <ChevronUpIcon aria-hidden className="size-3 shrink-0" />
+        </MenuTrigger>
+        <MenuPopup side="top" align="end" className="max-h-96 w-72 overflow-y-auto" {...menuProps}>
+          <MenuRadioGroup value={choice.kind === "default" ? DEFAULT_VALUE : choice.id} onValueChange={(value) => choose(String(value))}>
+            <MenuRadioItem value={DEFAULT_VALUE} closeOnClick>
+              <span className="grid gap-0.5 py-0.5">
+                <span>Rubato 기본</span>
+                <span className="text-muted-foreground text-xs">레아 · 역할별 프롬프트</span>
+              </span>
+            </MenuRadioItem>
+            {available.map((entry) => (
+              <MenuRadioItem key={entry.id} value={entry.id} closeOnClick>
+                <span className="grid min-w-0 gap-0.5 py-0.5">
+                  <span className="truncate">{entry.label}</span>
+                  <span className="truncate font-mono text-muted-foreground text-xs">{displayPath(entry.source)}</span>
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+          <MenuSeparator />
+          {canRegisterSessionPromptFiles() ? (
+            <MenuItem
+              onClick={() => {
+                void pickAndRegisterSessionPrompt(environmentId).then((entry) => {
+                  if (entry) setSessionPromptChoice(draftKey, { kind: "file", ...entry });
+                });
+              }}
+            >
+              파일에서 등록…
+            </MenuItem>
+          ) : null}
+          <MenuItem onClick={() => void navigate({ to: "/settings/prompts" })}>관리…</MenuItem>
+        </MenuPopup>
+      </Menu>
+    </div>
   );
 }
 

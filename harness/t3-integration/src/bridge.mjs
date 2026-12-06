@@ -11,7 +11,7 @@ import { controlCommandFor, rewriteSkillMentions, surfaceFromPiCommands } from '
 import { recordLoadedCode } from './code-fingerprint.mjs';
 import { RubatoRpcConnection, ENGINE_RUN_TEXT, STEP_CONTINUE_TEXT, activeBranch, queuedMessagesInOrder, replyBefore, stepBatch } from './rpc-connection.mjs';
 import { SessionStateFold } from './session-state.mjs';
-import { listSessionPrompts, openSessionPromptFolder, resolveSessionPrompt, SessionPromptError } from './session-prompts.mjs';
+import { resolveSessionPrompt, SessionPromptError } from './session-prompts.mjs';
 import { normalizeAutoCompactSettings } from '../../pi-runtime/features/compaction/auto-compact.mjs';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
@@ -854,11 +854,9 @@ export class RubatoPiBridge {
     })().finally(() => { this.applyingThreadRequests = undefined; });
     return this.applyingThreadRequests;
   }
-  // The new-thread screen's prompt chip (session-prompts.mjs). The library is files on this Mac.
-  sessionPromptLibrary() { return listSessionPrompts(); }
-  openSessionPromptFolder() { return openSessionPromptFolder(); }
-  // The thread's session opens with this prompt as its whole system prompt. Only before the
-  // session exists: a session's prompt never changes after it starts.
+  // A new conversation's system prompt (session-prompts.mjs). The GUI server lists and registers
+  // the files; the bridge reads the chosen one. The thread's session opens with it as its whole
+  // system prompt, only before the session exists: a session's prompt never changes after it starts.
   async prepareSessionPrompt(threadId, choice) {
     if (typeof threadId !== 'string' || !threadId) throw new SessionPromptError('invalid', 'threadId is missing.');
     if (this.sessions.has(threadId) || this.openings.has(threadId))

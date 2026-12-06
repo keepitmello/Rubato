@@ -16,20 +16,40 @@ const configs = {
     ],
   }),
 };
-const LIBRARY = [
-  { id: "file:/Users/me/.rubato/prompts/memo.md", label: "비망록-v1.3", source: "/Users/me/.rubato/prompts/memo.md" },
-];
+const MEMO = { id: "file:/Users/me/prompts/memo.md", label: "비망록-v1.3", source: "/Users/me/prompts/memo.md" };
+const GONE = { id: "file:/Users/me/prompts/gone.md", label: "사라진 것", source: "/Users/me/prompts/gone.md", missing: true as const };
+const HELENA = { id: "file:/Users/me/agents/helena.md", label: "헬레나", source: "/Users/me/agents/helena.md" };
 
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => configs }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => http.navigate }));
 vi.mock("~/rpc/atomRegistry", () => ({ appAtomRegistry: { get: () => configs } }));
 vi.mock("~/state/server", () => ({ environmentServerConfigsAtom: {}, serverEnvironment: { settingsValueAtom: () => ({}) } }));
-const http = vi.hoisted(() => ({ calls: 0, fail: false, connected: true, hold: null as Promise<void> | null }));
+vi.mock("./composerEventScope", () => ({ useComposerMenuProps: () => ({}) }));
+vi.mock("../ui/toast", () => ({ toastManager: { add: (toast: unknown) => http.toasts.push(toast) } }));
+const http = vi.hoisted(() => ({
+  requests: [] as Array<{ action: string; body: Record<string, unknown> }>,
+  library: [] as Array<Record<string, unknown>>,
+  fail: false,
+  connected: true,
+  toasts: [] as unknown[],
+  navigate: (() => {}) as (to: unknown) => void,
+}));
 vi.mock("~/state/rubatoHttp", () => ({
-  postRubato: async (_environmentId: string, _route: string, action: string) => {
-    http.calls += 1;
-    if (http.hold) await http.hold;
+  postRubato: async (_environmentId: string, _route: string, action: string, body: Record<string, unknown>) => {
+    http.requests.push({ action, body });
     if (http.fail) throw new Error("This Mac is not connected.");
-    return action === "list" ? { prompts: LIBRARY } : action === "prepare" ? { prompt: LIBRARY[0] } : {};
+    if (action === "list") return { prompts: http.library };
+    if (action === "register") {
+      const prompt = { id: `file:${body.path}`, label: "새 것", source: body.path };
+      http.library = [...http.library, prompt];
+      return { prompt, prompts: http.library };
+    }
+    if (action === "unregister") {
+      http.library = http.library.filter((entry) => entry.id !== body.id);
+      return { prompts: http.library };
+    }
+    if (action === "prepare") return { prompt: http.library.find((entry) => entry.id === body.id) };
+    return {};
   },
 }));
 vi.mock("~/state/session", async () => {
@@ -38,12 +58,17 @@ vi.mock("~/state/session", async () => {
 });
 
 import {
-  openRubatoSessionPromptMenu,
+  chooseRubatoSessionPromptFromSlash,
+  loadRubatoSessionPrompts,
+  pickAndRegisterSessionPrompt,
   prepareRubatoSessionPrompt,
   RubatoSessionPromptBadge,
   rubatoSessionPromptAvailable,
-  RubatoSessionPromptPicker,
+  RubatoSessionPromptChip,
+  RubatoSessionPromptFooter,
+  rubatoSessionPromptSlashItems,
   sessionPromptChoice,
+  unregisterRubatoSessionPrompt,
 } from "./RubatoSessionPrompt";
 
 const ENV = "env-1" as EnvironmentId;
@@ -52,8 +77,7 @@ let container: HTMLDivElement;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  localStorage.clear();
-  Object.assign(http, { calls: 0, fail: false, connected: true, hold: null });
+  Object.assign(http, { requests: [], library: [MEMO, GONE, HELENA], fail: false, connected: true, toasts: [], navigate: () => {} });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -66,17 +90,21 @@ afterEach(async () => {
 });
 
 const chip = () => container.querySelector("[data-rubato-session-prompt]");
+const row = () => container.querySelector("[data-rubato-session-prompt-row]");
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+const listed = () => http.requests.filter((request) => request.action === "list").length;
 
-async function renderPicker(draftKey: string, instanceId = "rubato") {
-  await act(async () => {
-    root.render(<RubatoSessionPromptPicker environmentId={ENV} draftKey={draftKey} instanceId={instanceId} />);
-  });
+async function render(node: React.ReactNode) {
+  await act(async () => root.render(node));
   await settle();
 }
+const renderChip = (draftKey: string, instanceId = "rubato") =>
+  render(<RubatoSessionPromptChip environmentId={ENV} draftKey={draftKey} instanceId={instanceId} />);
+const renderFooter = (draftKey: string | null, instanceId = "rubato") =>
+  render(<RubatoSessionPromptFooter environmentId={ENV} draftKey={draftKey} instanceId={instanceId} />);
 
-describe("/prompt", () => {
-  it("is offered only for a draft that runs on a Rubato model", () => {
+describe("which drafts can open on another prompt", () => {
+  it("is a draft that runs on a Rubato model or a local agy instance", () => {
     expect(rubatoSessionPromptAvailable(ENV, "draft", "rubato")).toBe(true);
     expect(rubatoSessionPromptAvailable(ENV, "draft", "agy")).toBe(true);
     expect(rubatoSessionPromptAvailable(ENV, "draft", "plain")).toBe(false);
@@ -85,100 +113,103 @@ describe("/prompt", () => {
   });
 });
 
-describe("RubatoSessionPromptPicker", () => {
-  it("ignores a list failure that arrives after its menu closed", async () => {
-    await renderPicker("draft-late");
-    let release!: () => void;
-    http.hold = new Promise<void>((resolve) => { release = resolve; });
-    http.fail = true;
-    await act(async () => openRubatoSessionPromptMenu("draft-late"));
-    await settle();
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    await settle();
-    expect(chip()).toBeNull();
-    await act(async () => release());
-    await settle();
-    expect(chip()).toBeNull();
-  });
-
-  it("drops a failed list's notice when the menu that asked for it closes", async () => {
-    await renderPicker("draft-fail");
-    http.fail = true;
-    await act(async () => openRubatoSessionPromptMenu("draft-fail"));
-    await settle();
-    expect(chip()?.textContent).toContain("This Mac is not connected.");
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    await settle();
-    expect(chip()).toBeNull();
-  });
-
-  it("waits for the Mac's connection and shows no error chip for a background load", async () => {
+describe("the chip above the input", () => {
+  it("shows nothing on Rubato's own prompt and loads the library once the Mac is connected", async () => {
     http.connected = false;
-    await renderPicker("draft-offline");
-    expect(http.calls).toBe(0);
-    expect(chip()).toBeNull();
+    await renderChip("draft-offline");
+    expect(listed()).toBe(0);
     http.connected = true;
-    http.fail = true;
-    await renderPicker("draft-offline");
-    expect(http.calls).toBe(1);
-    // The load failed, but nothing the person asked for is missing: Rubato's own prompt shows nothing.
+    await renderChip("draft-offline");
+    expect(listed()).toBe(1);
     expect(chip()).toBeNull();
   });
 
-  it("shows nothing on Rubato's own prompt until /prompt opens its menu", async () => {
-    await renderPicker("draft-a");
-    expect(chip()).toBeNull();
-
-    await act(async () => openRubatoSessionPromptMenu("draft-a"));
+  it("names a chosen prompt and goes back to Rubato's own with its clear button", async () => {
+    await renderChip("draft-clear");
+    chooseRubatoSessionPromptFromSlash(ENV, "draft-clear", `slash:prompt:${HELENA.id}`);
     await settle();
-    expect(chip()?.textContent).toContain("Rubato 기본");
-    const item = [...document.querySelectorAll('[role="menuitemradio"]')].find((node) =>
-      node.textContent?.includes("비망록-v1.3"),
-    ) as HTMLElement | undefined;
-    expect(item).toBeDefined();
-
-    await act(async () => item!.click());
-    await settle();
-    expect(sessionPromptChoice("draft-a")).toMatchObject({ kind: "file", label: "비망록-v1.3" });
-    expect(chip()?.textContent).toContain("비망록-v1.3");
-  });
-
-  it("keeps a chosen prompt on screen and drops it with the clear button", async () => {
-    localStorage.setItem("rubato.sessionPrompt.last", LIBRARY[0]!.id);
-    await renderPicker("draft-b");
-    expect(chip()?.textContent).toContain("비망록-v1.3");
-
+    expect(chip()?.textContent).toContain("헬레나");
     const clear = container.querySelector<HTMLButtonElement>('[aria-label="Rubato 기본 프롬프트로 되돌리기"]');
     await act(async () => clear!.click());
     await settle();
-    expect(sessionPromptChoice("draft-b")).toEqual({ kind: "default" });
+    expect(sessionPromptChoice("draft-clear")).toEqual({ kind: "default" });
     expect(chip()).toBeNull();
-    expect(localStorage.getItem("rubato.sessionPrompt.last")).toBe("default");
   });
 
-  it("opens a local agy draft with the library choice and keeps its name on the thread", async () => {
-    localStorage.setItem("rubato.sessionPrompt.last", LIBRARY[0]!.id);
-    await renderPicker("draft-agy", "agy");
-    expect(chip()?.textContent).toContain("비망록-v1.3");
+  it("starts every new draft on Rubato's own prompt", async () => {
+    await renderChip("draft-first");
+    chooseRubatoSessionPromptFromSlash(ENV, "draft-first", `slash:prompt:${HELENA.id}`);
+    await renderChip("draft-next");
+    expect(sessionPromptChoice("draft-next")).toEqual({ kind: "default" });
+    expect(chip()).toBeNull();
+  });
+});
+
+describe("the model picker's bottom row", () => {
+  it("appears only for a Rubato draft", async () => {
+    await renderFooter("draft-codex", "codex");
+    expect(row()).toBeNull();
+    await renderFooter(null);
+    expect(row()).toBeNull();
+    await renderFooter("draft-row");
+    expect(row()?.textContent).toContain("시스템 프롬프트");
+    expect(row()?.textContent).toContain("Rubato 기본");
+  });
+});
+
+describe("slash items", () => {
+  it("names each registered prompt that still exists, for a Rubato draft only", async () => {
+    await loadRubatoSessionPrompts(ENV);
+    expect(rubatoSessionPromptSlashItems(ENV, "draft-slash", "rubato").map((item) => [item.label, item.command])).toEqual([
+      ["/비망록-v1.3", "prompt:비망록-v1.3"],
+      ["/헬레나", "prompt:헬레나"],
+    ]);
+    expect(rubatoSessionPromptSlashItems(ENV, "draft-slash", "codex")).toEqual([]);
+    expect(rubatoSessionPromptSlashItems(ENV, null, "rubato")).toEqual([]);
+    chooseRubatoSessionPromptFromSlash(ENV, "draft-slash", "slash:prompt:file:/Users/me/prompts/memo.md");
+    expect(sessionPromptChoice("draft-slash")).toMatchObject({ kind: "file", label: "비망록-v1.3" });
+  });
+});
+
+describe("registering and removing", () => {
+  it("registers the file picked in the OS dialog by where it lives", async () => {
+    vi.stubGlobal("desktopBridge", { getPathForFile: () => "/Users/me/Desktop/new.md" });
+    const appended = vi.spyOn(document.body, "append");
+    const pending = pickAndRegisterSessionPrompt(ENV);
+    const input = appended.mock.calls.flat().find((node): node is HTMLInputElement => node instanceof HTMLInputElement);
+    appended.mockRestore();
+    expect(input?.type).toBe("file");
+    Object.defineProperty(input!, "files", { value: [new File(["You are new."], "new.md")] });
+    input!.dispatchEvent(new Event("change"));
+    const entry = await pending;
+    expect(entry).toMatchObject({ id: "file:/Users/me/Desktop/new.md" });
+    expect(http.requests.find((request) => request.action === "register")?.body).toEqual({ path: "/Users/me/Desktop/new.md" });
+    expect(input!.isConnected).toBe(false);
+  });
+
+  it("drops a draft's choice of a prompt taken off the list", async () => {
+    await loadRubatoSessionPrompts(ENV);
+    chooseRubatoSessionPromptFromSlash(ENV, "draft-removed", `slash:prompt:${MEMO.id}`);
+    await unregisterRubatoSessionPrompt(ENV, MEMO.id);
+    expect(sessionPromptChoice("draft-removed")).toEqual({ kind: "default" });
+  });
+});
+
+describe("starting the conversation", () => {
+  it("hands the chosen file over by id, clears the draft's choice and keeps the name on the thread", async () => {
+    await loadRubatoSessionPrompts(ENV);
+    chooseRubatoSessionPromptFromSlash(ENV, "draft-agy", `slash:prompt:${HELENA.id}`);
     await prepareRubatoSessionPrompt({ environmentId: ENV, draftKey: "draft-agy", threadId: "thread-agy", instanceId: "agy" });
+    expect(http.requests.find((request) => request.action === "prepare")?.body).toEqual({
+      instanceId: "agy", threadId: "thread-agy", id: HELENA.id,
+    });
     expect(sessionPromptChoice("draft-agy")).toEqual({ kind: "default" });
-    await act(async () => root.render(<RubatoSessionPromptBadge environmentId={ENV} threadId="thread-agy" />));
-    expect(container.querySelector("[data-rubato-session-prompt-badge]")?.textContent).toContain("비망록-v1.3");
+    await render(<RubatoSessionPromptBadge environmentId={ENV} threadId="thread-agy" />);
+    expect(container.querySelector("[data-rubato-session-prompt-badge]")?.textContent).toContain("헬레나");
   });
 
-  it("does not open for another draft or a model that is not Rubato", async () => {
-    await renderPicker("draft-c", "codex");
-    await act(async () => openRubatoSessionPromptMenu("draft-c"));
-    await settle();
-    expect(chip()).toBeNull();
-
-    await renderPicker("draft-d");
-    await act(async () => openRubatoSessionPromptMenu("draft-e"));
-    await settle();
-    expect(chip()).toBeNull();
+  it("sends nothing for Rubato's own prompt", async () => {
+    await prepareRubatoSessionPrompt({ environmentId: ENV, draftKey: "draft-plain", threadId: "thread-plain", instanceId: "rubato" });
+    expect(http.requests.some((request) => request.action === "prepare")).toBe(false);
   });
 });
