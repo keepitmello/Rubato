@@ -2,7 +2,13 @@ import type { XmlAST } from "react-native-svg";
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownForNativeParsing } from "./markdownDocument";
-import { resolveMobileSvgDisplaySize, safeSvgTree, svgFenceTitles } from "./rubatoSvgFigure";
+import { splitRubatoMarkdownSegments } from "./rubatoMarkdownSegments";
+import {
+  normalizeSvgFences,
+  resolveMobileSvgDisplaySize,
+  safeSvgTree,
+  svgFenceTitles,
+} from "./rubatoSvgFigure";
 
 const svg = '<svg viewBox="0 0 120 60"><circle cx="30" cy="30" r="20" stroke="currentColor"/></svg>';
 
@@ -106,5 +112,86 @@ describe("resolveMobileSvgDisplaySize", () => {
       width: 24,
       height: 24,
     });
+  });
+});
+
+describe("normalizeSvgFences", () => {
+  it("repairs header-merged <svg> attributes and a missing closing fence without swallowing following prose or tables", () => {
+    const broken = [
+      "### 2. 유령 턴은 왜 생기는 거야?",
+      "",
+      '```svg title="유령 턴이 생기고 6초 이상 밀리는 실제 흐름" viewBox="0 0 660 215" xmlns="http://www.w3.org/2000/svg">',
+      "  <!-- Timeline axis -->",
+      '  <line x1="30" y1="36" x2="630" y2="36" stroke="currentColor" stroke-width="1.5"/>',
+      '  <text x="50" y="22" fill="currentColor" font-size="11">0.0초</text>',
+      "</svg>",
+      "",
+      "1. 말을 멈추고 0.8초 뒤 전송.",
+      "",
+      "| 항목 | 시간 |",
+      "|---|---:|",
+      "| 유령 턴 | +2.4초 |",
+    ].join("\n");
+
+    const repaired = normalizeSvgFences(broken);
+    const expectedSvg = [
+      '<svg viewBox="0 0 660 215" xmlns="http://www.w3.org/2000/svg">',
+      "  <!-- Timeline axis -->",
+      '  <line x1="30" y1="36" x2="630" y2="36" stroke="currentColor" stroke-width="1.5"/>',
+      '  <text x="50" y="22" fill="currentColor" font-size="11">0.0초</text>',
+      "</svg>",
+    ].join("\n");
+
+    expect(repaired).toContain('```svg title="유령 턴이 생기고 6초 이상 밀리는 실제 흐름"\n<svg viewBox="0 0 660 215" xmlns="http://www.w3.org/2000/svg">');
+    expect(repaired).toContain("</svg>\n```\n\n1. 말을 멈추고 0.8초 뒤 전송.");
+    expect(svgFenceTitles(repaired).get(expectedSvg)).toBe("유령 턴이 생기고 6초 이상 밀리는 실제 흐름");
+
+    const segments = splitRubatoMarkdownSegments(repaired);
+    expect(segments.some((segment) => segment.kind === "table")).toBe(true);
+  });
+
+  it("lifts a standalone title line above <svg> into the fence header", () => {
+    const broken = [
+      "```svg",
+      'title="11월 15일 흐름"',
+      '<svg viewBox="0 0 680 150" xmlns="http://www.w3.org/2000/svg">',
+      '  <line x1="48" y1="20" x2="600" y2="20"/>',
+      "</svg>",
+      "```",
+    ].join("\n");
+
+    const repaired = normalizeSvgFences(broken);
+    const expectedSvg = [
+      '<svg viewBox="0 0 680 150" xmlns="http://www.w3.org/2000/svg">',
+      '  <line x1="48" y1="20" x2="600" y2="20"/>',
+      "</svg>",
+    ].join("\n");
+    expect(repaired).toBe(['```svg title="11월 15일 흐름"', expectedSvg, "```"].join("\n"));
+    expect(svgFenceTitles(repaired).get(expectedSvg)).toBe("11월 15일 흐름");
+  });
+
+  it("leaves well-formed svg fences, streaming incomplete blocks, and other code fences untouched", () => {
+    const wellFormed = [
+      '```svg title="A -> B"',
+      '<svg viewBox="0 0 100 50"><rect width="100" height="50"/></svg>',
+      "```",
+    ].join("\n");
+    expect(normalizeSvgFences(wellFormed)).toBe(wellFormed);
+
+    const streaming = [
+      '```svg title="생성 중"',
+      '<svg viewBox="0 0 100 50">',
+      '  <rect width="100"',
+    ].join("\n");
+    expect(normalizeSvgFences(streaming)).toBe(streaming);
+
+    const nestedInMarkdown = [
+      "````markdown",
+      '```svg title="예시" viewBox="0 0 100 50">',
+      "  <rect/>",
+      "</svg>",
+      "````",
+    ].join("\n");
+    expect(normalizeSvgFences(nestedInMarkdown)).toBe(nestedInMarkdown);
   });
 });
