@@ -101,6 +101,38 @@ test('a skill read through its bundle path counts: the agents folder links to it
   assert.equal(await run.call('session_create', { text: long }), undefined);
 });
 
+/** A tool call and its result as the transcript stores them. */
+const recorded = (id, name, args, { isError = false } = {}) => [
+  { id: `a-${id}`, type: 'message', message: { role: 'assistant', content: [{ type: 'toolCall', id, name, arguments: args }] } },
+  { id: `r-${id}`, type: 'message', message: { role: 'toolResult', toolCallId: id, toolName: name, isError, content: [] } },
+];
+
+test('after a restart, reads the transcript shows in this window still count; reads before a cut or failed ones do not', async () => {
+  const restarted = session({ branch: [
+    ...recorded('old', 'read', { path: DISPATCHING }),
+    { id: 'cut', type: 'compaction', summary: 'new window' },
+    ...recorded('d', 'read', { path: DISPATCHING }),
+    ...recorded('m', 'bash', { command: `cat ${MODEL_GUIDE}` }),
+  ] });
+  restarted.emit('session_start', {});
+  assert.equal(await restarted.call('session_create', { text: long }), undefined);
+
+  const beforeCut = session({ branch: [
+    ...recorded('d', 'read', { path: DISPATCHING }),
+    ...recorded('m', 'read', { path: MODEL_GUIDE }),
+    { id: 'cut', type: 'compaction', summary: 'new window' },
+  ] });
+  beforeCut.emit('session_start', {});
+  assert.equal(await beforeCut.call('session_create', { text: long }), DISPATCH_BLOCK, 'a new window needs its own reads');
+
+  const failed = session({ branch: [
+    ...recorded('d', 'read', { path: DISPATCHING }),
+    ...recorded('m', 'read', { path: MODEL_GUIDE }, { isError: true }),
+  ] });
+  failed.emit('session_start', {});
+  assert.equal(await failed.call('session_create', { text: long }), DISPATCH_BLOCK, 'a failed read did not open the skill');
+});
+
 test('the companion descriptions say it before the call, and a lead or other conversation has none', () => {
   const describe = (companion) => Object.fromEntries(createSessionTools(() => ({}), { companion })
     .filter((tool) => ['session_create', 'session_send'].includes(tool.name)).map((tool) => [tool.name, tool.description]));
