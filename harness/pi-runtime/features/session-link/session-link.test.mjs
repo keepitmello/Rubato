@@ -360,6 +360,39 @@ test("session_read formats compact plain text, collapses empty tool steps, and a
   assert.deepEqual(result.details, readData);
 });
 
+test("session_create prints the lead seats in quota order next to the Quota line", async () => {
+  const { link } = fakeLink({
+    create: (args) => ({ sessionId: "01q", title: "Q", cwd: args.cwd, status: "running", quota: "Recommend: Neon > Claude",
+      allocation: "Lead main → agy/main/gemini-4-neon (medium) > anthropic/claude-opus-5-5 (high)" }),
+  });
+  const pi = install(link);
+  const result = await execute(pi, "session_create", { text: "go" });
+  assert.match(result.content[0].text,
+    /\nQuota: Recommend: Neon > Claude\nAllocation now: Lead main → agy\/main\/gemini-4-neon \(medium\) > anthropic\/claude-opus-5-5 \(high\)$/);
+});
+
+test("only the companion's session_create description carries the lead seats from Settings › Models", async (t) => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "rubato-seats-"));
+  const previous = process.env.RUBATO_AGENT_ALLOCATION_CONFIG;
+  t.after(() => {
+    if (previous === undefined) delete process.env.RUBATO_AGENT_ALLOCATION_CONFIG;
+    else process.env.RUBATO_AGENT_ALLOCATION_CONFIG = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.RUBATO_AGENT_ALLOCATION_CONFIG = join(dir, "agent-allocation.json");
+  writeFileSync(process.env.RUBATO_AGENT_ALLOCATION_CONFIG, JSON.stringify({ version: 1, seats: {
+    leadMain: { usual: [{ model: "anthropic/claude-opus-5-5", effort: "high" }], reserve: [] },
+    leadLight: { usual: [{ model: "anthropic/claude-sonnet-5-5", effort: "high" }], reserve: [] },
+  } }));
+  const companion = createSessionTools(() => ({}), { companion: true }).find((tool) => tool.name === "session_create").description;
+  assert.match(companion, /Model allocation from Settings › Models[^\n]*\n- Lead main: usual anthropic\/claude-opus-5-5 \(high\)\n- Lead light: usual anthropic\/claude-sonnet-5-5 \(high\)\n/);
+  const ordinary = createSessionTools(() => ({})).find((tool) => tool.name === "session_create").description;
+  assert.doesNotMatch(ordinary, /Model allocation/);
+});
+
 test("companion dispatch hint matches window-scoped skill reading instead of per-turn", () => {
   const tools = createSessionTools(() => ({}), { companion: true });
   for (const name of ["session_create", "session_send"]) {

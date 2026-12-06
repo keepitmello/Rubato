@@ -1,4 +1,5 @@
-// Settings > Models: server half for Rubato Guide model selection (~/.rubato/guide.json).
+// Settings > Models: server half for the agent allocation (~/.rubato/agent-allocation.json, owned by
+// pi-runtime/features/session-link/agent-allocation.mjs) and Rubato Guide model selection (~/.rubato/guide.json).
 // Browser agent, titles, dream, effort, and companion models keep their own canonical services
 // and are composed together on the unified Settings > Models page.
 import {
@@ -8,8 +9,12 @@ import {
 import {
   resolveDefaultGuideModel,
 } from '../../../pi-runtime/features/media-tools/src/guide/rubato-guide-run.mjs';
+import {
+  readAllocation,
+  writeAllocation,
+} from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
 
-export function createModelsService({ configPath, env = process.env } = {}) {
+export function createModelsService({ configPath, allocationPath, connected, env = process.env } = {}) {
   function buildGuideStatus(settings) {
     return {
       ...settings,
@@ -20,6 +25,12 @@ export function createModelsService({ configPath, env = process.env } = {}) {
 
   return {
     async handle(action, input = {}) {
+      if (action === 'allocation-status') {
+        return readAllocation({ env, configPath: allocationPath, connected });
+      }
+      if (action === 'allocation-update') {
+        return writeAllocation(input, { env, configPath: allocationPath, connected });
+      }
       if (action === 'guide-status') {
         return buildGuideStatus(readGuideSettings({ configPath, env }));
       }

@@ -5,6 +5,8 @@ import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { COMPANION_ENTRY, askFirstText, readSettings, steerKeyForDelivery } from '../../companion/companion.mjs';
 import { readQuotaLine as defaultReadQuotaLine } from '../../companion/quota.mjs';
+import { TOOL_SEATS, formatRules, formatSeatPicks, readAllocation } from '../../pi-runtime/features/session-link/agent-allocation.mjs';
+import { leadPoolStates } from '../../scripts/rubato-usage.mjs';
 import { companionEnv } from '../../companion/registry.mjs';
 import { createAppThreadStore } from './app-threads.mjs';
 import { SessionClient } from './client.mjs';
@@ -439,7 +441,18 @@ export async function forkSessionFile({ source, sessionsDir, title, side = false
  * before the host does (extension factories receive it at runtime creation) and is
  * bound once the server listens; until then every method refuses.
  */
-export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPollMs = 2000, readQuota = defaultReadQuotaLine, appThreads: defaultAppThreads } = {}) {
+/**
+ * The lead seats from Settings › Models in the order to use them now, returned beside the quota
+ * line when a companion starts a lead (agent-allocation.mjs is the setting; this only renders it).
+ */
+export function leadAllocationLine({ usage = null, env = process.env } = {}) {
+  const { allocation } = readAllocation({ env });
+  const pools = usage ? leadPoolStates(usage) : [];
+  return [formatSeatPicks(allocation, TOOL_SEATS.session_create, pools), formatRules(allocation)].filter(Boolean).join(' | ');
+}
+
+export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPollMs = 2000, readQuota = defaultReadQuotaLine,
+  readAllocationLine = () => leadAllocationLine({ usage: readQuota.lastUsage?.() ?? null }), appThreads: defaultAppThreads } = {}) {
   const externalLead = new AsyncLocalStorage();
   let bound;
   const files = new Map();
@@ -1152,8 +1165,10 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       const background = followExternal(created.sessionId, { messageId: first.messageId });
       const described = await describe(created.sessionId);
       const quota = fromCompanion(from) ? await readQuota().catch(() => '') : '';
+      let allocation = '';
+      if (fromCompanion(from)) { try { allocation = readAllocationLine(); } catch { /* the lead already started */ } }
       return { ...background, sessionId: created.sessionId, title: described.title, cwd: described.cwd, status: described.status, ...selected,
-        ...(quota ? { quota } : {}) };
+        ...(quota ? { quota } : {}), ...(allocation ? { allocation } : {}) };
     },
     /** `from` is optional and additive: the first message's sender defaults to the forked conversation. */
     async fork({ sessionId, text, from } = {}) {

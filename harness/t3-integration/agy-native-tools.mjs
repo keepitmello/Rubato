@@ -26,6 +26,7 @@ import {
   listDirectSessionMcpTools,
   listSessionMcpTools,
 } from '../pi-runtime/features/provider-execution/session-mcp.mjs';
+import { allocationSuffix, cachedAllocationReader } from '../pi-runtime/features/session-link/agent-allocation.mjs';
 
 const EXTENSION_RPC_CHANNEL = 'rubato.extension-rpc.event';
 const AGY_SESSION_STATE_TOOLS = new Set([
@@ -356,6 +357,19 @@ export async function createAgyLeadControlServer(session, { getPendingWork } = {
 // its own conversation record.
 export const isSessionRecordTool = name => /^(history_|notes_)/.test(name) ||
   name === 'new_context' || name === 'get_context_remaining';
+
+const readAllocationForTools = cachedAllocationReader();
+
+/**
+ * Agent and team_create descriptions end with the seats from Settings › Models, as native sessions
+ * see them through parity-gaps/slim.mjs. agy reads the stock definition text, so it is added here.
+ */
+export function withAllocationDescription(tool, read = readAllocationForTools) {
+  if (tool?.name !== 'Agent' && tool?.name !== 'team_create') return tool;
+  let suffix = '';
+  try { suffix = allocationSuffix(tool.name, read()); } catch { return tool; }
+  return suffix && typeof tool.description === 'string' ? { ...tool, description: tool.description + suffix } : tool;
+}
 
 /** Match Rubato's own direct lead tool surface for agy's always-loaded prefix. */
 export const agyLeadAlwaysLoadTools = session =>
@@ -1337,7 +1351,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     }
     const tools = createSessionMcpTools({
       signal: active.signal,
-      listTools: () => listSessionMcpTools(session).filter(tool => !isSessionRecordTool(tool.name)),
+      listTools: () => listSessionMcpTools(session).filter(tool => !isSessionRecordTool(tool.name)).map(tool => withAllocationDescription(tool)),
       executeTool: async (name, args, options) => {
         return await session.executeTool(name, args, options);
       },

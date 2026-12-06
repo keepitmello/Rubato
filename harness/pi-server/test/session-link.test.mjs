@@ -10,7 +10,7 @@ import { SessionFiles } from '../src/session-files.mjs';
 import { RpcWorker } from '../src/rpc-worker.mjs';
 import { startSessionServer } from '../src/host.mjs';
 import { SessionClient } from '../src/client.mjs';
-import { createSessionLink, COLD_SEND_TOKENS, LIMITS, TAIL_BYTES } from '../src/session-link.mjs';
+import { createSessionLink, leadAllocationLine, COLD_SEND_TOKENS, LIMITS, TAIL_BYTES } from '../src/session-link.mjs';
 import { SCHEDULED_AGY_ENTRY } from '../src/scheduled-agy.mjs';
 import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
 import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
@@ -24,12 +24,12 @@ const until = async (predicate, message = 'Condition did not settle') => {
 };
 const keys = (value) => Object.keys(value).sort();
 
-async function setup(t, { now, startDelayMs = 0, readQuota = async () => '' } = {}) {
+async function setup(t, { now, startDelayMs = 0, readQuota = async () => '', readAllocationLine = () => '' } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'rb-link-')));
   const sessionsDir = path.join(root, 'sessions');
   const socketPath = path.join(root, 'pi.sock');
   const errors = [];
-  const link = createSessionLink({ pollMs: 20, followPollMs: 20, now, readQuota });
+  const link = createSessionLink({ pollMs: 20, followPollMs: 20, now, readQuota, readAllocationLine });
   const service = await startSessionServer({ socketPath, sessionsDir, idleMs: 5000, pollMs: 50, sessionLink: link,
     workerFactory: (metadata) => {
       const worker = new RpcWorker(metadata, { cliPath: fixture });
@@ -1447,8 +1447,9 @@ test('remove archives an idle thread, refuses to archive a running one, and dele
   assert.ok(env.row(idle.id) && env.row(busy.id));
 });
 
-test('create writes SCHEDULED_AGY_ENTRY for Antigravity Neon models and returns quota for companions', async (t) => {
-  const env = await setup(t, { readQuota: async () => 'Anthropic main 50% | Codex 88% | Neon wk 51%' });
+test('create writes SCHEDULED_AGY_ENTRY for Antigravity Neon models and returns quota and the lead seats for companions', async (t) => {
+  const env = await setup(t, { readQuota: async () => 'Anthropic main 50% | Codex 88% | Neon wk 51%',
+    readAllocationLine: () => 'Lead main → agy/main/gemini-4-neon (medium) > anthropic/claude-opus-5-5 (high)' });
   const segno = await env.make('Segno', { companion: true, titleLocked: true });
   const created = await env.api.create({
     from: segno.id,
@@ -1460,6 +1461,7 @@ test('create writes SCHEDULED_AGY_ENTRY for Antigravity Neon models and returns 
   });
   assert.equal(created.thinking, 'high');
   assert.equal(created.quota, 'Anthropic main 50% | Codex 88% | Neon wk 51%');
+  assert.equal(created.allocation, 'Lead main → agy/main/gemini-4-neon (medium) > anthropic/claude-opus-5-5 (high)');
   const resolved = await env.host.resolveSession(created.sessionId);
   const raw = await readFile(resolved.file, 'utf8');
   const entries = raw.trim().split('\n').map((line) => JSON.parse(line));
@@ -1546,4 +1548,26 @@ test('read and list include in-flight .live.json progress while a session is run
   await until(() => env.row(lead.id).status === 'idle');
   const idleRead = await env.api.read({ sessionId: lead.id });
   assert.ok(!idleRead.messages.some((m) => /Checking Flex88/.test(m.text ?? '')));
+});
+
+test('the lead seats returned to a companion follow the stored setting and the quota behind the line', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'rb-seats-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const config = path.join(dir, 'agent-allocation.json');
+  await writeFile(config, JSON.stringify({ version: 1,
+    seats: {
+      leadMain: { usual: [{ model: 'anthropic/claude-opus-5-5', effort: 'high' }, { model: 'agy/main/gemini-4-neon', effort: 'medium' }],
+        reserve: [{ model: 'anthropic/claude-opus-5-5-sub', effort: 'high' }] },
+      leadLight: { usual: [{ model: 'anthropic/claude-sonnet-5-5', effort: 'high' }], reserve: [] },
+    },
+    rules: [{ kind: 'fixed', work: 'video, design', model: 'anthropic/claude-opus-5-5', effort: 'high' }] }));
+  const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: config };
+  const usage = { accounts: [
+    { provider: 'anthropic', account: 'main', modelSuffix: '', usageLimits: { windows: [{ label: 'Weekly', kind: 'weekly', usedPercent: 100 }] } },
+    { provider: 'google-antigravity', account: 'agy', accountLabel: 'main', usageLimits: { windows: [{ label: 'Gemini · Weekly', kind: 'weekly', usedPercent: 40 }] } },
+  ] };
+  assert.equal(leadAllocationLine({ usage, env }),
+    'Lead main → agy/main/gemini-4-neon (medium) | Lead light → every model is out | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
+  assert.equal(leadAllocationLine({ usage: null, env }),
+    'Lead main → anthropic/claude-opus-5-5 (high) > agy/main/gemini-4-neon (medium) | Lead light → anthropic/claude-sonnet-5-5 (high) | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
 });

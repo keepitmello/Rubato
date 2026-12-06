@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 
 import { DELIVERY_MODES, TEXT_CHARS } from "./message.mjs";
+import { TOOL_SEATS, formatAllocation, readAllocation } from "./agent-allocation.mjs";
 
 // The conversation tools. Each one is a thin call into the engine's `sessionLink`; the engine
 // owns every rule about targets, rate limits and sizes and refuses by throwing an error with a
@@ -248,6 +249,15 @@ async function untilAborted(start, signal) {
     signal.addEventListener("abort", onAbort, { once: true });
     call.then(resolvePromise, reject).finally(() => signal.removeEventListener("abort", onAbort));
   });
+}
+
+/** The lead seats from Settings › Models, read when the companion's tools are built. */
+function leadSeats() {
+  try {
+    return `\n\n${formatAllocation(readAllocation().allocation, TOOL_SEATS.session_create)}`;
+  } catch {
+    return "";
+  }
 }
 
 function define(tool) {
@@ -511,7 +521,7 @@ function sessionTools(getLink, { companion }) {
     define({
       name: "session_create",
       label: "Create conversation",
-      description: "Create a new conversation in a folder and start it with a first message. " + (companion ? COMPANION_CREATE_WHEN : CREATE_WHEN),
+      description: "Create a new conversation in a folder and start it with a first message. " + (companion ? COMPANION_CREATE_WHEN + leadSeats() : CREATE_WHEN),
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -550,8 +560,9 @@ function sessionTools(getLink, { companion }) {
         const runs = result.model || result.thinking
           ? ` It runs on ${result.model ?? "the default model"}${result.thinking ? ` at ${result.thinking} effort` : ""}.` : "";
         const quota = typeof result.quota === "string" && result.quota ? `\nQuota: ${result.quota}` : "";
+        const allocation = typeof result.allocation === "string" && result.allocation ? `\nAllocation now: ${result.allocation}` : "";
         return {
-          content: [text(`Created "${result.title}" (${result.sessionId}) in ${result.cwd}; it is ${result.status}.${runs}${quota}`)],
+          content: [text(`Created "${result.title}" (${result.sessionId}) in ${result.cwd}; it is ${result.status}.${runs}${quota}${allocation}`)],
           details: result,
         };
       },
