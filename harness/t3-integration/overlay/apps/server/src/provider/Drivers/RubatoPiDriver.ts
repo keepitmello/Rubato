@@ -178,8 +178,8 @@ export interface PiBridge {
   openRpc(options: {threadId: string; cwd: string; onRecord: (record: PiRpcRecord) => void;
     onClosed: (error: unknown) => void}): Promise<PiRpcBridgeConnection>;
   projectedMessages: (threadId: string) => Promise<ReadonlyArray<{id: string; text: string; streaming: boolean}>>;
-  /** Writes a message another conversation sent into the thread's session (RubatoPiSessions.ts binds it). */
-  appendSessionMessage: (threadId: string, message: PiSessionMessage) => Promise<void>;
+  /** Writes a message another conversation sent into the thread's session (RubatoPiSessions.ts binds it); answers the run it is in. */
+  appendSessionMessage: (threadId: string, message: PiSessionMessage) => Promise<string | null>;
   /** The message that shows a run the engine started as a turn of its thread; it never reaches Pi (bridge rpc-connection.mjs). */
   readonly engineRunText: string;
   /** The inventory sends `engineRunText` next for this thread: only that one shows the engine's run. */

@@ -19,7 +19,7 @@ const clock = (minute) => ({ role: 'custom', customType: SESSION_MESSAGE_TYPE, d
   details: { v: 1, messageId: `wake-${minute}`, kind: 'wake', what: 'heartbeat', from: { sessionId: 'rubato', title: 'Rubato', cwd: '' }, text: 'tick' } });
 
 /** A bridge whose engine and T3 thread are fakes: `session` is the engine's message list, `thread` what T3 shows. */
-function setup(t, { session, thread, attached = false, gaps }) {
+function setup(t, { session, thread, attached = false, gaps, status }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-backfill-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const stateDir = path.join(dir, 'state');
@@ -32,11 +32,13 @@ function setup(t, { session, thread, attached = false, gaps }) {
   const bridge = new RubatoPiBridge({ descriptorPath: path.join(dir, 'none.json'), instanceId: 'rubato-test', sessionStateDir: stateDir,
     backfillMs: 30,
     projectedThread: async (threadId) => (threadId === 'T1' ? { messages: [...thread, ...appended.map(([, item]) => ({ id: item.id,
-      role: item.role, text: item.text, runId: item.runId ?? null, createdAt: item.createdAt }))], checkpoints: [] } : null),
-    appendSessionMessage: async (threadId, item) => { appended.push([threadId, item]); } });
+      role: item.role, text: item.text, runId: placedRun(item), createdAt: item.createdAt }))], checkpoints: [] } : null),
+    // As the server answers (RubatoPiSessions.ts appendSessionMessage): a message of its own run is in `said:<id>`.
+    appendSessionMessage: async (threadId, item) => { appended.push([threadId, item]); return placedRun(item); } });
   bridge.viaInventory = async (call) => call({
     // The engine's list row (pi-server host.mjs): epoch-ms `modifiedAt` and `touchedAt`; the end-to-end test below reads a real one.
-    list: async () => [{ sessionId: 'S1', cwd: '/w', title: 'lead', modifiedAt: session.at(-1).timestamp, touchedAt: session.at(-1).timestamp }],
+    list: async () => [{ sessionId: 'S1', cwd: '/w', title: 'lead', modifiedAt: session.at(-1).timestamp, touchedAt: session.at(-1).timestamp,
+      ...(status ? { status } : {}) }],
     transcript: async (id) => ({ messages: id === 'S1' ? session : [] }),
   });
   if (gaps) bridge.streamGaps = async () => gaps;
@@ -44,6 +46,8 @@ function setup(t, { session, thread, attached = false, gaps }) {
   t.after(() => bridge.close());
   return { bridge, appended };
 }
+
+const placedRun = (item) => (item.ownRun === true ? `said:${item.id}` : item.runId ?? null);
 
 const until = async (predicate, ms = 2000) => {
   for (const end = Date.now() + ms; Date.now() < end;) { if (predicate()) return true; await new Promise((resolve) => setTimeout(resolve, 20)); }
@@ -54,7 +58,7 @@ const before = [user('풀 해도 돼?', 40), said('응, 받아도 돼.', 41)];
 const shownThread = [{ id: 'u', role: 'user', text: '풀 해도 돼?', runId: 'run-40', createdAt: new Date(at(40)).toISOString() },
   { id: 'a', role: 'assistant', text: '응, 받아도 돼.', runId: 'run-40', createdAt: new Date(at(41)).toISOString() }];
 
-test('turns the engine ran after T3 stopped the idle session reach the thread on their own, in order, once', async (t) => {
+test('turns the engine ran after T3 stopped the idle session reach the thread on their own, in order, once, each as a turn of its own', async (t) => {
   const session = [...before, mail(52), said('검증 통과를 확인할게.', 52, 'toolUse'), said('본 브랜치에 올라갔어.', 53),
     mail(57), said('세뇨 포팅이 다 끝났어.', 58)];
   const { appended } = setup(t, { session, thread: shownThread });
@@ -64,7 +68,44 @@ test('turns the engine ran after T3 stopped the idle session reach the thread on
     [['T1', '검증 통과를 확인할게.'], ['T1', '본 브랜치에 올라갔어.'], ['T1', '세뇨 포팅이 다 끝났어.']],
     'every text once, in order');
   assert.equal(new Set(appended.map(([, item]) => item.id)).size, appended.length);
-  assert.ok(appended.every(([, item]) => item.runId === 'run-40'), 'each goes into the run it followed, where T3 orders it');
+  // run-40 ended on its answer; a turn after it in run-40 would become that run's last message and
+  // fold the answer under "Worked for". Each later turn opens its own run, the rest of it follows.
+  const [first, second, third] = appended.map(([, item]) => item);
+  assert.equal(first.ownRun, true);
+  assert.equal(second.ownRun, undefined);
+  assert.equal(second.runId, `said:${first.id}`, 'the rest of a turn goes into the run its first message opened');
+  assert.equal(third.ownRun, true, 'the next turn opens a run of its own');
+  assert.ok(appended.every(([, item]) => item.runId !== 'run-40'), 'nothing is written after run-40\'s answer');
+});
+
+test("an Antigravity reply saved as one message is matched text by text with the pieces T3 shows, and only a missing piece is written", async (t) => {
+  const turn = { role: 'assistant', stopReason: 'stop', timestamp: at(52), provider: 'agy', model: 'gemini-4-neon', content: [
+    { type: 'text', text: 'Render 배포가 live 됐어. 검증 돌릴게.' }, { type: 'toolCall', id: 'c1', name: 'bash', arguments: {} },
+    { type: 'text', text: '폴링 정상 확인했어.' }, { type: 'toolCall', id: 'c2', name: 'bash', arguments: {} },
+    { type: 'text', text: '다 끝났어. 정리하면 이래.' }] };
+  const session = [...before, user('배포해줘', 50), turn];
+  // T3 showed the turn live, one message per text, until its stream dropped before the last.
+  const thread = [...shownThread,
+    { id: 'u2', role: 'user', text: '배포해줘', runId: 'run-41', createdAt: new Date(at(50)).toISOString() },
+    { id: 'p1', role: 'assistant', text: 'Render 배포가 live 됐어. 검증 돌릴게.', runId: 'run-41', createdAt: new Date(at(52)).toISOString() },
+    { id: 'p2', role: 'assistant', text: '\n\n폴링 정상 확인했어.', runId: 'run-41', createdAt: new Date(at(52)).toISOString() }];
+  const { appended } = setup(t, { session, thread });
+  assert.ok(await until(() => appended.length >= 1));
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.deepEqual(appended.map(([, item]) => [item.text, item.runId]), [['다 끝났어. 정리하면 이래.', 'run-41']],
+    'the shown pieces are not written again as one long message; the missing last one continues its own run');
+});
+
+test('a turn the engine is still running is left to the turn the inventory opens for it', async (t) => {
+  const session = [...before, mail(52), said('검증 통과를 확인할게.', 52, 'toolUse')];
+  const { bridge, appended } = setup(t, { session, thread: shownThread, status: 'running' });
+  await bridge.backfillDetached();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.deepEqual(appended, [], 'written here it would show twice once the inventory adopts the run');
+  // The same session at rest: its last turn is the thread's to write.
+  const rested = setup(t, { session, thread: shownThread, status: 'idle' });
+  await rested.bridge.backfillDetached();
+  assert.deepEqual(rested.appended.map(([, item]) => [item.text, item.ownRun]), [['검증 통과를 확인할게.', true]]);
 });
 
 test("Segno's thread gets back only what Segno said with reply after a time with no stream, never its monologue", async (t) => {
@@ -148,24 +189,33 @@ test('a stream attaching to the thread first writes what it missed, before it ta
   assert.deepEqual(order.slice(0, 3), [['backfill', 'T1', 'S1'], ['attach', 'S1'], ['subscribe']]);
 });
 
-test('a reply recovered after the user already wrote again goes into the run before, so it stands before their new message', async (t) => {
+test('a reply the engine sent on its own is never written after the answer of the turn before it, even once the user wrote again', async (t) => {
   const session = [...before, mail(52), said('본 브랜치에 올라갔어.', 53), user('왜 말을 안 해?', 58)];
   // The user's new message is in the thread already, in its own new run, when the backfill writes.
   const thread = [...shownThread, { id: 'u2', role: 'user', text: '왜 말을 안 해?', runId: 'run-41', createdAt: new Date(at(58)).toISOString() }];
   const { appended } = setup(t, { session, thread });
   assert.ok(await until(() => appended.length >= 1));
-  assert.deepEqual(appended.map(([, item]) => [item.text, item.runId]), [['본 브랜치에 올라갔어.', 'run-40']],
-    'run-40 sorts before run-41 in T3, whatever order the two were written in');
+  // In run-40 it would stand before the new message but hide run-40's answer under "Worked for"; a
+  // run of its own (or the user's running turn, RubatoThreadImporter.ts appendOwnRun) keeps both answers.
+  assert.deepEqual(appended.map(([, item]) => [item.text, item.ownRun, item.runId]), [['본 브랜치에 올라갔어.', true, undefined]]);
 });
 
-test('after a bubble T3 shows outside any run, a recovered reply still goes into the run before it', async (t) => {
+test('mail T3 shows as a bubble outside any run begins a turn: the reply to it is that turn, not the end of the run before', async (t) => {
   const bubble = { role: 'custom', customType: SESSION_MESSAGE_TYPE, display: true, content: 'mail', timestamp: at(50),
     details: { v: 1, messageId: 'm-50', kind: 'message', from: { sessionId: 'teammate', title: 'Teammate', cwd: '' }, text: '끝났어요' } };
   const session = [...before, bubble, said('받았어. 정리할게.', 51)];
   const thread = [...shownThread, { id: 'b', role: 'user', text: '끝났어요', runId: null, createdAt: new Date(at(50)).toISOString() }];
   const { appended } = setup(t, { session, thread });
   assert.ok(await until(() => appended.length >= 1));
-  assert.deepEqual(appended.map(([, item]) => [item.text, item.runId]), [['받았어. 정리할게.', 'run-40']]);
+  assert.deepEqual(appended.map(([, item]) => [item.text, item.ownRun, item.runId]), [['받았어. 정리할게.', true, undefined]]);
+});
+
+test('a reply that continues a turn T3 showed until its stream dropped stays in that turn', async (t) => {
+  const session = [user('풀 해도 돼?', 40), said('확인해 볼게.', 41, 'toolUse'), said('응, 받아도 돼.', 44)];
+  const thread = [shownThread[0], { id: 'a1', role: 'assistant', text: '확인해 볼게.', runId: 'run-40', createdAt: new Date(at(41)).toISOString() }];
+  const { appended } = setup(t, { session, thread });
+  assert.ok(await until(() => appended.length >= 1));
+  assert.deepEqual(appended.map(([, item]) => [item.text, item.runId, item.ownRun]), [['응, 받아도 돼.', 'run-40', undefined]]);
 });
 
 test('every thread a stream attaches to is remembered for the backfill, with or without agents or a speed reading', async (t) => {

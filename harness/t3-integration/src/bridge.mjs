@@ -939,14 +939,38 @@ export class RubatoPiBridge {
   // context, so the server appends those after the import.
   // `companion`: the session is Segno's, whose thread is a chat log of the person's messages and
   // what Segno said with reply or say, and nothing else (said-echo.mjs).
+  // For the backfill (backfill.mjs) an item says where a turn began: `turnStart` marks the first one
+  // after a reply that ended its turn, whatever started the next (the person, team mail, a background
+  // job's end, which shows nothing). A reply saved with several texts (an Antigravity turn is one
+  // message) lists them in `parts`, as T3 shows them one by one.
   importedMessages(sessionId, messages, threadId, { companion = false } = {}) {
     const plain = (message) => ({ id: importedId(this.instanceId, sessionId, message), role: message.role, text: textOf(message),
       createdAt: new Date(message.timestamp).toISOString() });
     if (companion) return companionThreadItems(messages, threadId, plain);
+    // The session's first turn follows no reply, so nothing marks it.
+    let ended = false;
+    let starts = false;
+    const marked = (item) => {
+      if (!starts) return item;
+      starts = false;
+      return { ...item, turnStart: true };
+    };
     return messages.flatMap((message) => {
-      if (['user', 'assistant'].includes(message.role)) return [plain(message)];
+      if (message?.role === 'assistant') {
+        const item = plain(message);
+        const parts = Array.isArray(message.content)
+          ? message.content.filter((part) => part?.type === 'text' && String(part.text ?? '').trim()).map((part) => part.text)
+          : [];
+        ended = message.stopReason !== 'toolUse';
+        return [marked(parts.length > 1 ? { ...item, parts } : item)];
+      }
+      if (message?.role === 'user' || message?.role === 'custom') {
+        if (ended) starts = true;
+        ended = false;
+      }
+      if (message?.role === 'user') return [marked(plain(message))];
       const linked = sessionMessageFrom(message, threadId);
-      return linked ? [linked] : [];
+      return linked ? [marked(linked)] : [];
     });
   }
   deliverSessionMessage(context, item) {
@@ -1141,7 +1165,9 @@ export class RubatoPiBridge {
         // A thread is done for this session state only once it was really compared: before the T3
         // server binds its thread reader (the first passes after startup) nothing is.
         try {
-          if (await this.backfillThread(threadId, sessionId)) {
+          // A turn the engine is still running shows as a turn of its own (RubatoPiInventory.ts).
+          const openTurn = ['running', 'starting', 'waiting'].includes(row?.status);
+          if (await this.backfillThread(threadId, sessionId, { openTurn })) {
             this.backfilled.set(threadId, moved);
             if (this.companionRooms?.has(threadId)) this.saveCompanionCompared(threadId, moved);
           }
@@ -1189,7 +1215,7 @@ export class RubatoPiBridge {
    * `everyHole`: every message the thread lacks counts, wherever T3's log says it had a stream — a
    * run the engine finished on its own before the turn showing it opened (rpc-connection.mjs).
    */
-  async backfillThread(threadId, sessionId, { everyHole = false } = {}) {
+  async backfillThread(threadId, sessionId, { everyHole = false, openTurn = false } = {}) {
     // T3's record of when the thread had no stream; without one (an older T3 server) every hole counts.
     const thread = await this.projectedThread(threadId);
     if (!thread) return false;
@@ -1202,11 +1228,20 @@ export class RubatoPiBridge {
     if (!companion && Array.isArray(gaps) && !gaps.length) return true;
     const { messages, since } = companion ? await this.companionTranscript(threadId, sessionId, thread.messages) : await this.transcript(sessionId);
     const missing = missingItems(this.importedMessages(sessionId, messages ?? [], threadId, { companion }), shownSince(thread.messages, since),
-      companion ? { chatLog: true } : Array.isArray(gaps) ? { gaps } : {});
-    for (const { item, runId } of missing) {
+      companion ? { chatLog: true } : { ...(Array.isArray(gaps) ? { gaps } : {}), openTurn });
+    // A turn the thread does not show gets a run of its own from its first message (or the turn
+    // running in the thread), and the rest of it follows into that run (appendSessionMessage answers it).
+    const turnRuns = new Map();
+    for (const { item, runId, turn } of missing) {
       if (this.closed) return false;
       // Restoring old chat history must not create fresh completion notifications.
       const historical = companion && Date.parse(item.createdAt) < Date.now() - 60_000;
+      if (turn !== undefined) {
+        const run = turnRuns.get(turn);
+        const placed = await this.appendSessionMessage(threadId, backfillItem(run ? item : { ...item, ownRun: true }, threadId, run ?? null));
+        if (!run && typeof placed === 'string') turnRuns.set(turn, placed);
+        continue;
+      }
       await this.appendSessionMessage(threadId, backfillItem(historical ? { ...item, ownRun: false } : item, threadId, runId));
       // What a companion said while its room had no stream is news on the phone too, if it is fresh.
       if (companion && !historical && this.push && item.context?.records?.some((record) => record.kind === SAID_KIND)) {
