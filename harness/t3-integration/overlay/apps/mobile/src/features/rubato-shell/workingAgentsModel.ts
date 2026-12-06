@@ -66,3 +66,21 @@ export function withCompanionWork<I extends ListItem>(
   out.splice(end, 0, block);
   return out;
 }
+
+/**
+ * The markup of an SVG icon data URL, or null for anything else. The Mac checked it before storing
+ * it (harness/companion/line-icon); this refuses anything that could reach outside the drawing.
+ */
+export function companionIconSvg(url: string): string | null {
+  const match = /^data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)$/.exec(url);
+  if (!match) return null;
+  let text: string;
+  try {
+    text = atob(match[1]!);
+  } catch {
+    return null;
+  }
+  if (text.length > 64 * 1024 || !/^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/.test(text)) return null;
+  if (/<(script|foreignObject|image|use|style|a)\b|href\s*=|url\s*\(|javascript:/i.test(text)) return null;
+  return text;
+}

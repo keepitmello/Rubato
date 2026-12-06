@@ -46,9 +46,9 @@ describe("workingAgentsBySession", () => {
       group({ kind: "team", id: "t1", name: "imgbox", members: [node("st_v", { name: "verifier", task: "Check uploads" })] }),
       group({ kind: "agents", id: "a1", members: [node("st_s", { name: "Translate files", task: "Translate files" })] }),
     ]));
-    expect(bySession.get("lead-a")?.map((agent) => [agent.id, agent.name, agent.doing])).toEqual([
-      ["st_v", "verifier", "Check uploads"],
-      ["st_s", null, "Translate files"],
+    expect(bySession.get("lead-a")?.map((agent) => [agent.id, agent.name, agent.team, agent.doing])).toEqual([
+      ["st_v", "verifier", "imgbox", "Check uploads"],
+      ["st_s", null, null, "Translate files"],
     ]);
   });
 

@@ -1,5 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
+import { workingAgentGroups } from "./rubatoWorkingAgents.ts";
+
 import {
   companionLeadGroups,
   hiddenCompanionWork,
@@ -102,6 +104,25 @@ it("groups the leads at work by companion in the companions' order, newest first
     ["Rua", ["rua-lead"]],
     ["gone", ["gone-lead"]],
   ]);
+  expect(groups[2]!.companion).toEqual({ id: "gone", title: "gone", environmentId: "mac" });
+});
+
+it("keeps each Mac's companions apart, even under one id", () => {
+  const groups = companionLeadGroups(
+    [
+      { thread: lead("home-lead", { runtime: running }), companionId: "segno" },
+      { thread: lead("office-lead", { runtime: running, environmentId: "office" }), companionId: "segno" },
+    ],
+    () => [],
+    [
+      { id: "segno", title: "Segno", environmentId: "mac" },
+      { id: "segno", title: "Office Segno", environmentId: "office" },
+    ],
+  );
+  expect(groups.map((group) => [group.companion.title, group.companion.environmentId, group.leads.map((item) => item.thread.id)])).toEqual([
+    ["Segno", "mac", ["home-lead"]],
+    ["Office Segno", "office", ["office-lead"]],
+  ]);
 });
 
 it("keeps a resting lead while an agent it started works, and drops a finished or archived one", () => {
@@ -124,4 +145,14 @@ it("reads the first line of the lead's latest reply without Markdown marks", () 
   expect(said("assistant", "\n## **Review done.** Fixing `two` items\nmore")).toBe("Review done. Fixing two items");
   expect(said("assistant", "- first point")).toBe("first point");
   expect(said("user", "the brief")).toBeNull();
+});
+
+it("puts a team's members together, teams before the plain subagents", () => {
+  const agent = (id: string, team: string | null) => ({ id, hostSessionId: "s", name: id, team, model: null, doing: null });
+  const groups = workingAgentGroups([agent("solo1", null), agent("owner", "imgbox"), agent("review", "imgbox"), agent("x", "docs")]);
+  expect(groups.map((group) => [group.team, group.agents.map((item) => item.id)])).toEqual([
+    ["imgbox", ["owner", "review"]],
+    ["docs", ["x"]],
+    [null, ["solo1"]],
+  ]);
 });
