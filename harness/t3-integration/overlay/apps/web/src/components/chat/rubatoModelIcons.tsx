@@ -78,6 +78,16 @@ export function modelFamilyIcon(slug: string): Icon | null {
   return null;
 }
 
+/** The model maker's glyph for a bare model id ("anthropic/claude-opus-5-5"), else its route's. */
+export function modelVendorIcon(model: string | null | undefined): Icon | null {
+  const slug = model?.trim() ?? "";
+  if (!slug) return null;
+  const familyIcon = modelFamilyIcon(slug);
+  if (familyIcon) return familyIcon;
+  const vendor = vendorForModel({ slug });
+  return vendor ? (VENDOR_ICONS[vendor] ?? null) : null;
+}
+
 /** The model's vendor glyph; a Rubato model of no known vendor gets the Rubato mark. */
 export function iconForProviderModel(
   driverKind: ProviderDriverKind,

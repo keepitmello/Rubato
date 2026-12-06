@@ -23,6 +23,7 @@ import {
   promoteCompanionThread,
   useCompanionThreadPlacements,
 } from "../rubato-shell/threadListVisibility";
+import { AgentModelMark } from "./AgentModelMark";
 import { useCompanions } from "./companionsStore";
 import { roomLeadEndStatus, roomWorkThreads } from "./roomLeadsModel";
 import { BUBBLE_PADDING_X, BUBBLE_RADIUS, ROOM_SIDE } from "./roomLayout";
@@ -215,7 +216,11 @@ function WorkRow(props: {
             onPress={props.onOpen}
           >
             <View className="size-7 items-center justify-center">
-              <View className="size-2 rounded-full" style={{ backgroundColor: ink }} />
+              <AgentModelMark
+                model={thread.modelSelection?.model}
+                dotColor={ink}
+                surfaceColor={theme["--color-grouped-card"]}
+              />
             </View>
             <View className="flex-1 gap-0.5">
               <View className="flex-row items-center gap-2">

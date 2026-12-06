@@ -52,7 +52,8 @@ describe("Rubato spawn rows in the conversation", () => {
     );
     expect(html).toContain("Review the port");
     expect(html).toContain("Reading apply.mjs");
-    expect(html).toContain("Verifier · Opus 5.5 · High · Speed 140 · turn 3");
+    expect(html.replace(/<[^>]*>/g, "")).toContain("Verifier · Opus 5.5 · High · Speed 140 · turn 3");
+    expect(html).toContain('data-rubato-model-mark');
     expect(html).toContain("Working");
     expect(html).toContain('aria-label="Open Review the port"');
     expect(html).toContain("bg-info");
@@ -60,7 +61,8 @@ describe("Rubato spawn rows in the conversation", () => {
 
   it("draws team_create as its taskforce with member counts", () => {
     const html = renderToStaticMarkup(<RubatoSpawnRow spawn={rubatoSpawnFor(state, "call-team")!} />);
-    expect(html).toContain("Taskforce · t3-v2-port");
+    expect(html).toContain(">t3-v2-port<");
+    expect(html).toContain("<span>Taskforce</span>");
     expect(html).toContain("1 waiting");
   });
 
@@ -107,7 +109,7 @@ describe("Rubato spawn rows in the conversation", () => {
     const emptyState: RubatoSessionState = { cache: null, speedIndex: null, agents: [], teams: [] };
     const fallback = rubatoSpawnFor(emptyState, "acp-call-100", fallbackItem)!;
     const html = renderToStaticMarkup(<RubatoSpawnRow spawn={fallback} />);
-    expect(html).toContain("Taskforce · windows-e2e-hardening");
+    expect(html).toContain(">windows-e2e-hardening<");
     expect(html).toContain("windows-e2e-owner");
     expect(html).toContain("windows-e2e-verifier");
     expect(html).toContain("Owner");

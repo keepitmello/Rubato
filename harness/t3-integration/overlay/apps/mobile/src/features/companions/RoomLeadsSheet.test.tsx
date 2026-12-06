@@ -9,6 +9,7 @@ import { RoomWorkList } from "./RoomLeadsSheet";
 const state = vi.hoisted(() => ({
   shells: [] as EnvironmentThreadShell[], open: vi.fn(), settle: vi.fn(), promote: vi.fn(), move: vi.fn(),
 }));
+vi.mock("./AgentModelMark", () => ({ AgentModelMark: () => null }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => state.shells }));
 vi.mock("../../state/threads", () => ({ steadyNavigationThreadShellsAtom: {} }));
 vi.mock("../threads/threadListV2", () => ({ resolveThreadListV2Status: () => "idle" }));
