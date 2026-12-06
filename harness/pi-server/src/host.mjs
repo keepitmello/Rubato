@@ -87,6 +87,24 @@ function endpoint(entries) {
   return { invokeService: routed.invoke.bind(routed), release() { routed.dispose(); provider.dispose(); } };
 }
 
+/**
+ * pi-server answers any error it does not know with "Internal server error", which told neither the
+ * person nor a screenshot why the engine failed. Only the person's own app (and their phone through
+ * it) reaches this socket, so the reason crosses as well; pi-server still logs the error first.
+ */
+export function surfaceErrorReasons(ServerClass) {
+  const original = ServerClass?.prototype?.toProtocolError;
+  if (typeof original !== 'function' || original.surfaced) return false;
+  const toProtocolError = function (error) {
+    const result = original.call(this, error);
+    const reason = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+    return result?.code === 'internal_error' && reason ? { ...result, message: reason } : result;
+  };
+  toProtocolError.surfaced = true;
+  ServerClass.prototype.toProtocolError = toProtocolError;
+  return true;
+}
+
 /** Owns ONE runtime handle acquired by the official SessionRouter. */
 class RuntimeHandle {
   constructor(metadata, worker, { idleMs, changed, adopt }) {
@@ -238,8 +256,8 @@ class RuntimeHandle {
       return wire(response);
     } catch (error) {
       await this.refresh().catch(() => {});
-      // A refusal carries Pi's reason ("Interrupt the current turn…"); left as a plain
-      // error the transport would replace it with "Internal server error".
+      // A refusal carries Pi's reason ("Interrupt the current turn…") as a refusal; left as a
+      // plain error it would cross as an internal error.
       throw error instanceof PiCommandRejected ? invalid(error.message) : error;
     } finally { this.calls--; this.scheduleUnload(); }
   }
@@ -677,6 +695,7 @@ export async function startSessionServer(options) {
   const serverId = options.serverId ?? randomUUID();
   // Each app request runs under its own label, for the stall log (perf-log.mjs).
   labelRequests(Server);
+  surfaceErrorReasons(Server);
   const host = createSessionHost({ ...options, serverId });
   const server = createUnixServer(host, { path: options.socketPath, serverId, mode: 0o600, onError: options.onError,
     maxFrameLength: 32 * 1024 * 1024 });

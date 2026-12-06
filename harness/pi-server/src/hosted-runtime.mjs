@@ -353,8 +353,8 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
     const agySelection = scheduled ? selection : normalizeCompanionAgySelection(selection);
     const account = await resolveCompanionAgy(agySelection, env).catch(error => {
       if (!scheduled) throw error;
-      // Plain startup exceptions cross the socket as "Internal server error".
-      // Only account lookup failures warrant telling the scheduler to blame the selection.
+      // Plain startup exceptions cross the socket as internal errors. Only account lookup
+      // failures warrant telling the scheduler to blame the selection.
       throw new RemoteServiceError('service_invalid_value', `${SCHEDULED_ACCOUNT_ERROR} ${selection.instanceId}: ${error.message}`);
     });
     let provider, modelId, nextRoute;
