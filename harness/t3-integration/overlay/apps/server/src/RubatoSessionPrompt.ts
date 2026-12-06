@@ -12,16 +12,24 @@ import { ServerSettingsService } from "./serverSettings.ts";
 import { localAgyAgent } from "./provider/RubatoLocalAgy.ts";
 import { savePrompt } from "./provider/agyPrompt.mjs";
 import { agyThreadPrompt } from "./provider/RubatoAgyThreadPrompt.ts";
-import { listSessionPrompts, openSessionPromptFolder, resolveSessionPrompt } from "./provider/session-prompts.mjs";
+import {
+  listSessionPrompts,
+  registerSessionPrompt,
+  renameSessionPrompt,
+  resolveSessionPrompt,
+  unregisterSessionPrompt,
+} from "./provider/session-prompts.mjs";
 
-// The new-thread screen's "시스템 프롬프트" chip: a new conversation can open with another prompt
-// in place of Rubato's own, as its whole system prompt. The library and the reading live in the
-// bridge (session-prompts.mjs); these routes authenticate and hand over.
+// A new conversation's system prompt: the row under the composer's model picker, its slash items,
+// the phone's thread settings sheet and Settings › Prompts. A new conversation can open with a
+// registered prompt file in place of Rubato's own, as its whole system prompt. The library lives in
+// session-prompts.mjs; these routes authenticate and hand over.
 //
-//   POST /rubato/session-prompts/list         { instanceId }                  { prompts, folder }
-//   POST /rubato/session-prompts/open-folder  { instanceId }                  { folder }
+//   POST /rubato/session-prompts/list         {}                              { prompts }
+//   POST /rubato/session-prompts/register     { path }                        { prompt, prompts }
+//   POST /rubato/session-prompts/unregister   { id }                          { prompts }
+//   POST /rubato/session-prompts/rename       { id, label }                   { prompts }
 //   POST /rubato/session-prompts/prepare      { instanceId, threadId, id }    { prompt }
-//                                             { instanceId, threadId, text, label? }
 //   POST /rubato/session-prompts/thread       { threadId }                    { prompt | null, started }
 //
 // `prepare` runs just before the thread's first message; the session that message opens is
@@ -64,26 +72,27 @@ export const rubatoSessionPromptRouteLayer = Layer.unwrap(
       return yield* run(bridge);
     });
 
-    const list = (body: Body) =>
-      withBridge(body, (bridge) =>
-        call(
-          async () => ({ prompts: await bridge.sessionPromptLibrary() }),
-          (value) => value,
-        ),
+    const list = () => call(listSessionPrompts, (prompts) => ({ prompts }));
+    const register = (body: Body) =>
+      call(
+        async () => {
+          const prompt = await registerSessionPrompt(body.path);
+          return { prompt, prompts: await listSessionPrompts() };
+        },
+        (value) => value,
       );
-
-    const openFolder = (body: Body) =>
-      withBridge(body, (bridge) => call(() => bridge.openSessionPromptFolder(), (value) => value));
+    const unregister = (body: Body) =>
+      call(() => unregisterSessionPrompt(body.id), (prompts) => ({ prompts }));
+    const rename = (body: Body) =>
+      call(() => renameSessionPrompt(body.id, body.label), (prompts) => ({ prompts }));
 
     const prepare = (body: Body) =>
       withBridge(body, (bridge) => {
         const threadId = text(body, "threadId");
         if (!threadId) return Effect.succeed(failure(400, "invalid", "threadId is missing."));
         const id = text(body, "id");
-        const written = typeof body.text === "string" ? body.text : undefined;
-        const label = text(body, "label");
-        const choice = id ? { id } : { text: written ?? "", ...(label ? { label } : {}) };
-        return call(() => bridge.prepareSessionPrompt(threadId, choice), (prompt) => ({ prompt }));
+        if (!id) return Effect.succeed(failure(400, "invalid", "id is missing."));
+        return call(() => bridge.prepareSessionPrompt(threadId, { id }), (prompt) => ({ prompt }));
       });
 
     const thread = Effect.fn("RubatoSessionPrompt.thread")(function* (body: Body) {
@@ -123,18 +132,18 @@ export const rubatoSessionPromptRouteLayer = Layer.unwrap(
           if (!body || typeof body !== "object") return failure(400, "invalid", "The request has no JSON body.");
           const input = body as Body;
           const instanceId = text(input, "instanceId");
-          if (instanceId && action !== "thread") {
+          if (instanceId && action === "prepare") {
             const instances = (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null)))?.providerInstances;
             const instance = Object.entries(instances ?? {}).find(([id]) => id === instanceId)?.[1];
             if (instance?.driver === "antigravity" && instance.enabled && localAgyAgent(instance.environment)) {
-              if (action === "list") return yield* call(listSessionPrompts, (prompts) => ({ prompts }));
-              if (action === "open-folder") return yield* call(openSessionPromptFolder, (value) => value);
               const threadId = text(input, "threadId");
               if (!threadId) return failure(400, "invalid", "threadId is missing.");
               const existing = yield* sql`SELECT 1 FROM orchestration_v2_projection_provider_threads WHERE thread_id = ${threadId} LIMIT 1`
                 .pipe(Effect.orElseSucceed(() => [true]));
               if (existing.length) return failure(409, "started", "This thread already started.");
-              return yield* call(async () => savePrompt(stateDir, threadId, await resolveSessionPrompt(input)), (prompt) => ({ prompt }));
+              const id = text(input, "id");
+              if (!id) return failure(400, "invalid", "id is missing.");
+              return yield* call(async () => savePrompt(stateDir, threadId, await resolveSessionPrompt({ id })), (prompt) => ({ prompt }));
             }
           }
           return yield* handle(input);
@@ -143,7 +152,9 @@ export const rubatoSessionPromptRouteLayer = Layer.unwrap(
 
     return Layer.mergeAll(
       route("list", list),
-      route("open-folder", openFolder),
+      route("register", register),
+      route("unregister", unregister),
+      route("rename", rename),
       route("prepare", prepare),
       route("thread", thread),
     );
