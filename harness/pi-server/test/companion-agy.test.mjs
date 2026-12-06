@@ -196,6 +196,57 @@ for await (const l of createInterface({ input: process.stdin })) {
   assert.throws(() => acpModelSelection({ models: { availableModels: [{ modelId: 'gemini-4-argon' }] } }, HYDROGEN), /does not offer/);
 });
 
+test('tool images reach the model as a same-turn prompt message, never as an MCP image agy offloads to a stub', async () => {
+  const png = { type: 'image', mimeType: 'image/png', data: Buffer.alloc(20_000, 7).toString('base64') };
+  for (const steerable of [true, false]) {
+    let finish, executeTool, mcpResult, absorbed = false, absorbedBeforeResult;
+    const steered = [];
+    const toolResults = [];
+    const route = createCompanionAgyProvider({
+      companionId: 'test', account: { model: HYDROGEN },
+      createAssistantMessageEventStream: () => ({ push() {}, end: out => finish(out) }),
+      getCurrentSystemPrompt: () => 'Test',
+      markResolved: () => {},
+      open: async () => ({ sessionId: 'img', close() {},
+        ...(steerable ? {
+          steer: blocks => { steered.push(blocks); return true; },
+          // agy takes the steer into the turn a moment later; the tool result must not beat it.
+          steerAbsorbed: () => new Promise(resolve => setTimeout(() => { absorbed = true; resolve(true); }, 20)),
+        } : {}),
+        prompt: async ({ onUpdate }) => {
+          mcpResult = await executeTool('read', { path: '/tmp/shot.png' });
+          absorbedBeforeResult = absorbed;
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'seen' } });
+        } }),
+    });
+    const done = new Promise(resolve => { finish = resolve; });
+    route.config.streamSimple(route.config.models[0], { messages: [{ role: 'user', content: 'read it' }] }, {
+      providerExecCwd: '/tmp',
+      providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'Read image file [image/png]' }, png] }),
+      onToolResult: result => toolResults.push(result),
+      providerOpenSessionMcp: async options => {
+        executeTool = options.executeTool;
+        return { url: 'http://localhost/test', headers: [{ value: 'test' }], close() {} };
+      },
+    });
+    assert.equal((await done).stopReason, 'stop');
+    route.close();
+    assert.ok(!mcpResult.content.some(item => item.type === 'image'), 'agy never receives an MCP image block');
+    assert.equal(mcpResult.content[0].text, 'Read image file [image/png]');
+    assert.deepEqual(toolResults[0].content, [{ type: 'text', text: 'Read image file [image/png]' }, png],
+      'the Rubato transcript keeps the original image');
+    if (steerable) {
+      assert.match(mcpResult.content.at(-1).text, /attached in the next message/);
+      assert.equal(steered.length, 1);
+      assert.match(steered[0][0].text, /`read` tool call.*not a new user message/);
+      assert.deepEqual(steered[0][1], png);
+      assert.equal(absorbedBeforeResult, true, 'the MCP result waits until agy has taken the image into the turn');
+    } else {
+      assert.match(mcpResult.content.at(-1).text, /could not be shown to you\. Do not describe its contents/);
+    }
+  }
+});
+
 test('active ACP prompts and live steers outlive fifteen minutes and still obey user cancellation', async t => {
   const cwd = await mkdtemp(path.join(tmpdir(), 'rb-acp-long-turn-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
@@ -248,6 +299,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     updated = new Promise(resolve => { notify = resolve; });
     assert.equal(conn.steer([{ type: 'text', text: 'also check this' }]), true);
     await updated;
+    assert.equal(await conn.steerAbsorbed(), true, 'the steer is absorbed once agy resolves the running prompt');
     t.mock.timers.tick(60 * 60_000);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(outcome, undefined, 'a live steer has the same lifetime as the turn');
