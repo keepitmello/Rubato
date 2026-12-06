@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { CATALOGUE_REFRESH_MS, startSessionServer } from '../src/host.mjs';
+import { CATALOGUE_REFRESH_MS, catalogueInputs, startSessionServer } from '../src/host.mjs';
+import { claudeSetupTokenPath } from '../../rubato-pi/src/anthropic-setup-token.mjs';
 import { SessionClient } from '../src/client.mjs';
 
 test('a folder model list is answered from the last one while its inputs are unchanged, rebuilt behind it when old, and waited for after a sign-in change', async (t) => {
@@ -42,4 +43,12 @@ test('a folder model list is answered from the last one while its inputs are unc
   models = [{ provider: 'openai-codex', id: 'gpt-6-astra' }];
   await writeFile(auth, '{"signedIn":true}');
   assert.deepEqual(await ids(), ['gpt-6-astra'], 'a changed sign-in waits for a new list');
+});
+
+test('a pasted Claude setup-token, which adds the [sub] rows, makes the kept list stale', () => {
+  const env = { HOME: '/home/someone' };
+  const inputs = catalogueInputs('/home/someone/.pi/agent/sessions', '/work', env);
+  assert.ok(inputs.includes(claudeSetupTokenPath(env, env.HOME)), 'the default setup-token file');
+  const moved = { ...env, RUBATO_CLAUDE_SETUP_TOKEN_FILE: '/elsewhere/token' };
+  assert.ok(catalogueInputs('/home/someone/.pi/agent/sessions', '/work', moved).includes('/elsewhere/token'));
 });
