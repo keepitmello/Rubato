@@ -20,10 +20,12 @@
 //                                            { kind: 'call.ring', callId, uuid, companion, title, reason?, ringUntil }
 //                                            { kind: 'activity', state, end?, urgent? }   that Mac's Live Activity card
 //   GET    /v1/health                        → { ok, configured, fcm }
+//   POST   /v1/reports              (app)    an error report from a Rubato app (reports.mjs)
 // An alert to an Android phone goes out through FCM; a ring or a Live Activity card has no Android
 // form yet and answers { ok: false } as for a phone without that token.
 import { activityPayload, alertPayload, apnsRequest, base64url, PROVIDER_TOKEN_TTL_S, providerTokenIsStale, ringPayload, signProviderToken, tokenIsDead } from './apns.mjs';
 import { accessTokenRequest, FCM_TOKEN_TTL_S, fcmMessage, fcmRequest, fcmTokenIsDead, serviceAccount, signAssertion } from './fcm.mjs';
+import { MAX_REPORT_BODY, readReport, storeReport } from './reports.mjs';
 
 const MAX_BODY = 8 * 1024;
 const MAX_GRANTS_PER_DEVICE = 20;
@@ -53,9 +55,9 @@ function bearer(request) {
   return match[1];
 }
 
-async function readJson(request) {
+async function readJson(request, max = MAX_BODY) {
   const text = await request.text();
-  if (text.length > MAX_BODY) throw new HttpError(413, 'too-large');
+  if (text.length > max) throw new HttpError(413, 'too-large');
   try {
     const value = JSON.parse(text || '{}');
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
@@ -127,7 +129,7 @@ function collapseId(value) {
 /**
  * `env`: DB (D1), APNS_TEAM_ID, APNS_KEY_ID, APNS_PRIVATE_KEY (secret), FCM_SERVICE_ACCOUNT (secret, the
  * Firebase service account JSON), BUNDLE_IDS (comma list),
- * optional PUSH_LIMIT and REGISTER_LIMIT rate limiters. `fetch` reaches APNs; `now` is injectable for tests.
+ * optional PUSH_LIMIT, REGISTER_LIMIT and REPORT_LIMIT rate limiters. `fetch` reaches APNs; `now` is injectable for tests.
  */
 export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.now } = {}) {
   const db = env.DB;
@@ -350,6 +352,12 @@ export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.no
     return json({ ok: true });
   }
 
+  async function report(request) {
+    await limited(env.REPORT_LIMIT, request.headers.get('cf-connecting-ip') ?? 'unknown');
+    const value = readReport(await readJson(request, MAX_REPORT_BODY), (status, code, message) => { throw new HttpError(status, code, message); });
+    return json({ reportId: await storeReport(db, value, now()) });
+  }
+
   return async function handle(request) {
     try {
       const { pathname } = new URL(request.url);
@@ -358,6 +366,7 @@ export function createRelay(env, { fetch: send = globalThis.fetch, now = Date.no
       if (parts[0] !== 'v1') throw new HttpError(404, 'not-found');
       if (parts.length === 2 && parts[1] === 'health' && method === 'GET') return json({ ok: true, configured: configured(), fcm: fcmAccount !== null });
       if (parts.length === 2 && parts[1] === 'push' && method === 'POST') return await push(request);
+      if (parts.length === 2 && parts[1] === 'reports' && method === 'POST') return await report(request);
       if (parts[1] === 'devices') {
         const [, , id, sub, grantId] = parts;
         if (parts.length === 2 && method === 'POST') return await register(request);
