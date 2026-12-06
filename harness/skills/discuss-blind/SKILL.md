@@ -20,7 +20,7 @@ Skip it for narrow mechanical checks, bugs with a single clear fix, or reviews o
 
 Before sending the first blind prompt, fix your own position if you already have one (in your existing note or a short scratch file) so hindsight does not blur what changed after reading the peer's answer.
 
-Give the peer the situation, measured facts, hard constraints, user goals, and pointers to the code or data to inspect. Leave out your own design, preferred option, and leading questions.
+Give the peer the situation, measured facts, operational scale (who uses and maintains it, expected load, single-user local tool vs shared service), hard constraints, user goals, and pointers to the code or data to inspect. Leave out your own design, preferred option, and leading questions.
 
 - Anchored brief (avoid): *"We plan to split the nightly job into three small-model stages; does that look right?"* — locks the peer into both the split and the model size.
 - Blind brief (prefer): *"Nightly runs hit 40k tokens and stall on large files; hard constraints are X and Y; inspect `msearch/` and propose the structure you would build."* — lets the peer surface a different bottleneck altogether.
@@ -45,7 +45,7 @@ When a peer's blind answer points to a factual claim, a constraint gap, or a bug
 
 In the follow-up round, share your own proposal (or the other peers' round-1 outputs) along with any facts you just verified. Focus the exchange on the concrete divergences: where the designs disagree, what each side handles poorly, and whether a hybrid or reframed structure covers both.
 
-Aim for a stronger decision, not performative disagreement or polite compromise. Stop once positions converge or the remaining split is a genuine user choice (scope, risk, cost, or taste). One blind round plus one comparison round is usually enough; take another round only if a genuinely new structural option emerges and needs testing.
+Aim for a stronger decision, not performative disagreement, polite compromise, or an additive union of every peer's safeguards. Actively cut complexity that does not earn its maintenance cost at the stated operational scale; a simpler structure that preserves the hard invariants beats a heavier one built for hypothetical scale. Stop once positions converge or the remaining split is a genuine user choice (scope, risk, cost, or taste). One blind round plus one comparison round is usually enough; take another round only if a genuinely new structural option emerges and needs testing.
 
 ## What to bring back to the user
 
@@ -62,5 +62,6 @@ Discussing a direction does not authorize code changes or an unapproved scope sh
 
 - Model choice and approval: `Skill(model-guide)`
 - General subagent handoff rules: `Skill(dispatching)`
+- Keeping the final structure minimal and maintainable: `Skill(keep-simple)`
 - Reframing when a valid critique would blunt the user's aim: `Skill(metaframe)`
 - Moving an approved direction into multi-owner execution: `Skill(agent-taskforce)`
