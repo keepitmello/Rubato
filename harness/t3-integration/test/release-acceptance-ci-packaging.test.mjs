@@ -310,6 +310,28 @@ test('Restart in a packaged app drains, then relaunches; it is refused during a 
   assert.deepEqual(order, ['stop:true', 'relaunch', 'quit'], 'the engine is drained before the app quits');
 });
 
+test('Restart with a downloaded release installs it and reopens into it instead of relaunching the old app', async () => {
+  const mod = await releaseUpdates();
+  const order = [];
+  const app = { isPackaged: true, relaunch: () => order.push('relaunch'), quit: () => order.push('quit') };
+  const ok = hooks(true);
+  ok.hooks.stopBundledEngine = async (options) => { order.push(`stop:${options.drain}`); };
+  ok.hooks.terminateDetachedWorkers = async () => { order.push('workers'); };
+  ok.hooks.updateDownloaded = () => true;
+  ok.hooks.installDownloadedUpdate = () => { order.push('install'); };
+  assert.equal((await mod.restartPackagedRubatoApp(app, ok.hooks)).accepted, true);
+  assert.deepEqual(order, ['stop:true', 'workers', 'install']);
+});
+
+test('quitting a packaged app installs a downloaded release (Windows reopened the old version)', async () => {
+  const { integrationEdits } = await import(pathToFileURL(path.join(integration, 'apply.mjs')).href);
+  const updates = integrationEdits['apps/desktop/src/updates/DesktopUpdates.ts'] ?? [];
+  const edit = updates.find(([anchor]) => anchor.includes('setAutoInstallOnAppQuit(false)'));
+  assert.ok(edit, 'DesktopUpdates no longer leaves install-on-quit off');
+  assert.match(edit[1], /setAutoInstallOnAppQuit\(environment\.isPackaged\)/);
+  assert.equal(edit[2], 'replace');
+});
+
 test('an install started elsewhere still drains the engine on before-quit-for-update', async () => {
   const mod = await releaseUpdates();
   const listeners = new Map();
