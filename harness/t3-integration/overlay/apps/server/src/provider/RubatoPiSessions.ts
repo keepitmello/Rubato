@@ -502,7 +502,9 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
       return yield* new RubatoThreadImportError({ detail: "The thread writer is not running" });
     }
     const thread = ThreadId.make(threadId);
-    if ((yield* orchestrator.value.getTurnItem({ threadId: thread, itemId: TurnItemId.make(item.id) })) !== null) return;
+    // Answers the run the message is in, so a backfill writes the rest of a turn after it (bridge backfill.mjs).
+    const written = yield* orchestrator.value.getTurnItem({ threadId: thread, itemId: TurnItemId.make(item.id) });
+    if (written !== null) return written.runId ?? null;
     const context = Schema.decodeUnknownOption(OrchestrationMessageContext)(item.context);
     const senderSession = senderSessionOf(item.context);
     const senderThreadId = senderSession === null ? null
@@ -516,7 +518,7 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
       ...(senderThreadId === null ? {} : { senderThreadId: ThreadId.make(senderThreadId) }),
     };
     const placed = item.ownRun === true ? yield* appendOwnRun(thread, message, ordinal) : null;
-    if (placed === true) return;
+    if (placed === true) return saidRunId(message.id);
     // A live message goes into the run it arrived in or after, so it shows where it arrived
     // (sessionMessageRun); with no run it would sit above every turn.
     const runId = placed ?? message.runId ?? (item.ownRun === true ? null : sessionMessageRun(
@@ -524,6 +526,7 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
         Effect.mapError(importFailure("Could not read the thread's runs")))).runs)?.id ?? null);
     yield* importer.value.appendSessionMessage({ threadId: thread, ordinal: yield* ordinal(),
       message: runId === null ? message : { ...message, runId } });
+    return runId;
   });
   /**
    * The engine says the thread's session is at rest and last moved at `quietSince` (epoch ms), yet T3
