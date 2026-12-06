@@ -545,6 +545,35 @@ describe("live dictation", () => {
     h.socket.event(completed("turn_2", "두 번째 문장"));
     await expect(result).resolves.toBe("첫 번째 문장 두 번째 문장");
   });
+  it("waits for a pause commit's first server event when stopped before it is acknowledged", async () => {
+    const h = harness();
+    const prepared = await startRecording(h);
+    const quiet = Array.from({ length: 12_000 }, () => 0);
+    for (let elapsed = 0; elapsed < LIVE_PAUSE_COMMIT_MIN_AUDIO_MS; elapsed += 500) {
+      h.hear(quiet);
+      h.advance(500);
+    }
+    // Speak after thinking, then stop during the natural pause before a delta or ack arrives.
+    h.hear(Array.from({ length: 12_000 }, () => 5_000));
+    h.hear(quiet);
+    h.hear(quiet);
+    expect(h.socket.sent.filter((event) => event.type === "input_audio_buffer.commit")).toHaveLength(1);
+    await h.live.recorder.stop();
+    let delivered = false;
+    const result = prepared.transcribe(h.live.recorder.uri!, { signal: new AbortController().signal })
+      .then((text) => { delivered = true; return text; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(delivered).toBe(false);
+
+    h.socket.event({ type: "input_audio_buffer.committed", item_id: "last_item" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(delivered).toBe(false);
+    h.socket.event(completed("last_item", "마지막 문장"));
+    await expect(result).resolves.toBe("마지막 문장");
+    expect(h.socket.sent.filter((event) => event.type === "input_audio_buffer.commit")).toHaveLength(1);
+    h.live.deleteRecording(h.live.recorder.uri!);
+  });
+
 });
 
 describe("live audio", () => {
