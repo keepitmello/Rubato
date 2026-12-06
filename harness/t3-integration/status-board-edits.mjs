@@ -5,7 +5,10 @@
 // - the sidebar's Working section: a thread stays there while an agent it started is at work,
 //   and each such agent is a line under its card (state/rubatoWorkingAgents.ts,
 //   sidebar/RubatoThreadAgents.tsx). Settings > General > Sidebar turns that off (client setting
-//   rubatoWorkingAgents, on by default).
+//   rubatoWorkingAgents, on by default). Folded, those agents are one row of logos.
+// - the end of the Working section: the leads companions started, which the thread list leaves
+//   out, under their companion while they run (state/rubatoCompanionLeads.ts,
+//   sidebar/RubatoCompanionWork.tsx).
 //
 // - server: src/status-board/{scan,service}.mjs behind /rubato/status-board (RubatoServiceRoute.ts);
 //   the clock is session_read's (pi-server session-inspect.mjs lastActivity). /rubato/board-threads
@@ -18,6 +21,11 @@ export const statusBoardOverlays = [
   'apps/web/src/state/rubatoWorkingAgents.test.ts',
   'apps/web/src/components/sidebar/RubatoThreadAgents.tsx',
   'apps/web/src/components/sidebar/RubatoThreadAgents.browser.test.tsx',
+  'apps/web/src/components/sidebar/RubatoCompanionWork.tsx',
+  'apps/web/src/components/sidebar/rubatoSidebarFold.ts',
+  'apps/web/src/state/rubatoCompanionLeads.ts',
+  // The phone reads the same agents (mobile/working-agents-edits.mjs).
+  'packages/shared/src/rubatoWorkingAgents.ts',
   'apps/web/src/state/rubatoStatusBoard.ts',
   'apps/web/src/components/rubatoLiveness.ts',
   'apps/web/src/components/rubatoLiveness.test.ts',
@@ -27,6 +35,10 @@ export const statusBoardOverlays = [
 ];
 
 export const statusBoardEdits = {
+  'packages/shared/package.json': [
+    ['    "./textDirection": {\n',
+      '    "./rubatoWorkingAgents": {\n      "types": "./src/rubatoWorkingAgents.ts",\n      "import": "./src/rubatoWorkingAgents.ts"\n    },\n'],
+  ],
   'apps/server/src/server.ts': [
     ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoStatusBoardRouteLayer } from "./RubatoServiceRoute.ts";\nimport { rubatoStatusBoardThreadsRouteLayer } from "./RubatoStatusBoardThreads.ts";\n'],
     ['    DeviceHubProxy.layer,\n', '    rubatoStatusBoardRouteLayer,\n    rubatoStatusBoardThreadsRouteLayer,\n'],
@@ -50,9 +62,53 @@ export const statusBoardEdits = {
       '',
     ].join('\n')],
   ],
+  'apps/web/src/components/Sidebar.logic.ts': [
+    ['  | "rubato-settled-more";\n', [
+      '  | "rubato-settled-more"',
+      '  // Rubato: the companions\' leads at work, after Working\'s rows (status-board-edits.mjs).',
+      '  | "rubato-companion-work";',
+      '',
+    ].join('\n'), 'replace'],
+  ],
   'apps/web/src/components/Sidebar.tsx': [
     ['import { RubatoRecentBox } from "./sidebar/RubatoRecentBox";\n',
-      'import { useWorkingAgentThreadKeys } from "../state/rubatoWorkingAgents";\n'],
+      'import { useWorkingAgentThreadKeys } from "../state/rubatoWorkingAgents";\n'
+        + 'import { useCompanionLeadGroups } from "../state/rubatoCompanionLeads";\n'
+        + 'import { RubatoCompanionWork } from "./sidebar/RubatoCompanionWork";\n'],
+    ['  const rubatoBlocks = useRubatoSidebarBlocks(threadListRef);\n', [
+      '  const rubatoBlocks = useRubatoSidebarBlocks(threadListRef);',
+      '  // Rubato: the companions\' leads at work, at the end of Working (status-board-edits.mjs).',
+      '  const rubatoCompanionLeads = useCompanionLeadGroups();',
+      '  const rubatoCompanionLeadCount = rubatoCompanionLeads.reduce((sum, group) => sum + group.leads.length, 0);',
+      '',
+    ].join('\n'), 'replace'],
+    ['      working: workingThreads.length > 0 ? rowsOf(visibleWorkingThreads, "working") : null,\n', [
+      '      working: workingThreads.length > 0 ? rowsOf(visibleWorkingThreads, "working") : null,',
+      '      companions:',
+      '        !workingShelfEnabled || rubatoCompanionLeadCount === 0 ? null : workingShelfExpanded ? "shown" : "folded",',
+      '',
+    ].join('\n'), 'replace'],
+    ['`Working`}\n                              count={workingThreads.length}\n',
+      '`Working`}\n                              count={workingThreads.length + rubatoCompanionLeadCount}\n',
+      'replace'],
+    ['                        case "rubato-settled-more":\n', [
+      '                        case "rubato-companion-work":',
+      '                          items.push(',
+      '                            <SortableSidebarMarker',
+      '                              key="rubato-companion-work"',
+      '                              marker="rubato-companion-work"',
+      '                              data-testid="sidebar-rubato-companion-work"',
+      '                            >',
+      '                              <RubatoCompanionWork',
+      '                                groups={rubatoCompanionLeads}',
+      '                                activeThreadKey={routeThreadKey}',
+      '                                {...(isMobile ? { onNavigate: () => setOpenMobile(false) } : {})}',
+      '                              />',
+      '                            </SortableSidebarMarker>,',
+      '                          );',
+      '                          break;',
+      '',
+    ].join('\n')],
     ['  // Snooze wakes, the queued-turn grace and the Working shelf\'s exit grace depend\n',
       '  /** Rubato: threads with an agent at work, which stay in Working (status-board-edits.mjs). */\n'
         + '  readonly rubatoAgentThreads: ReadonlySet<string>;\n'],
