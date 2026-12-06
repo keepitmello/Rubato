@@ -419,13 +419,11 @@ function convertMessages(transformedMessages, isOAuthToken, cacheControl, allowE
 	);
 	next = replaceOnce(
 		next,
-		`        else if (msg.role === "assistant") {
-            flushPendingSystemMessages();
-            const blocks = [];
+		// providers moves the assistant-branch flush below the empty check, so match only
+		// the lines both layouts share.
+		`            const blocks = [];
             for (const block of msg.content) {`,
-		`        else if (msg.role === "assistant") {
-            flushPendingSystemMessages();
-            const blocks = [];
+		`            const blocks = [];
             const pairedNativeIds = pairedAnthropicNativeIds(msg.content);
             for (const block of msg.content) {`,
 		"convert-messages-paired",
