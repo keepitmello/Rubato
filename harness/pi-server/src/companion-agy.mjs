@@ -1169,6 +1169,12 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
     sessionManager?.appendCustomEntry(COMPANION_AGY_SESSION_ENTRY, state);
   };
   const steeredIds = new Set();
+  // Only the newest 64 are ever saved, so only those are kept: a long-lived room does not grow it.
+  const steered = (id) => {
+    steeredIds.delete(id);
+    steeredIds.add(id);
+    while (steeredIds.size > 64) steeredIds.delete(steeredIds.values().next().value);
+  };
   return {
     provider,
     steer({ text, images, messageId, entryId } = {}) {
@@ -1188,7 +1194,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
       if (accepted) {
         const trackId = (typeof messageId === 'string' && messageId) || (typeof entryId === 'string' && entryId) || '';
         if (trackId) {
-          steeredIds.add(trackId);
+          steered(trackId);
           if (saved) save({ ...saved, steeredMessageIds: [...steeredIds].slice(-64) });
         }
       }
@@ -1196,7 +1202,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
     },
     markSteered(id) {
       if (typeof id !== 'string' || !id) return;
-      steeredIds.add(id);
+      steered(id);
       if (saved) save({ ...saved, steeredMessageIds: [...steeredIds].slice(-64) });
     },
     close() {
@@ -1267,7 +1273,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             if (checkpoint.id !== latest?.id || state.owner !== owner) state = undefined;
           }
           if (state?.key !== key) state = undefined;
-          for (const id of state?.steeredMessageIds ?? []) steeredIds.add(id);
+          for (const id of state?.steeredMessageIds ?? []) steered(id);
           const alreadySteered = entry =>
             (typeof entry?.id === 'string' && steeredIds.has(entry.id)) ||
             (entry?.type === 'custom_message' && typeof entry.details?.messageId === 'string' && steeredIds.has(entry.details.messageId));

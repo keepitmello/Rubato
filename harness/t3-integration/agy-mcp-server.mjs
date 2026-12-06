@@ -715,16 +715,34 @@ export async function runStdioServer(input = process.stdin, output = process.std
   }
   disconnected = true;
   for (const finish of pending.values()) finish(undefined);
-  // The client is gone, so no answer can reach it: stop the running tools, and give one that
-  // ignores the signal a bounded time before the caller closes the runtime under it.
+  // A client may close stdin and still read the answers, so the running tools finish. Once the
+  // client itself is gone (`overrides.clientGone`) no answer can reach it: stop them, and give one
+  // that ignores the signal a bounded time before the caller closes the runtime under it.
+  const settled = Promise.allSettled([...inFlight]).then(() => true);
+  if (typeof overrides.clientGone !== "function") { await settled; return; }
+  let watch, grace;
+  const gone = new Promise(resolve => {
+    const check = () => { if (overrides.clientGone()) resolve(false); };
+    watch = setInterval(check, CLIENT_CHECK_MS);
+    watch.unref?.();
+    check();
+  });
+  const finished = await Promise.race([settled, gone]).finally(() => clearInterval(watch));
+  if (finished) return;
   for (const call of running.values()) call.abort(new Error("MCP client disconnected"));
-  let timer;
-  await Promise.race([
-    Promise.allSettled([...inFlight]),
-    new Promise(resolve => { timer = setTimeout(resolve, DISCONNECT_GRACE_MS); timer.unref?.(); }),
-  ]).finally(() => clearTimeout(timer));
+  await Promise.race([settled, new Promise(resolve => { grace = setTimeout(resolve, DISCONNECT_GRACE_MS); grace.unref?.(); })])
+    .finally(() => clearTimeout(grace));
 }
 export const DISCONNECT_GRACE_MS = 5000;
+const CLIENT_CHECK_MS = 250;
+
+/** Whether the process that started this one (the MCP client) has gone: this one was orphaned. */
+export function parentGone(parent = process.ppid) {
+  return () => {
+    if (process.ppid !== parent) return true;
+    try { process.kill(parent, 0); return false; } catch (error) { return error?.code !== "EPERM"; }
+  };
+}
 
 // Compare real paths: launched through a symlinked checkout, argv[1] keeps the link while
 // import.meta.url is resolved, and a plain comparison would exit without serving anything.
@@ -786,7 +804,7 @@ const SLOW = Symbol("slow");
 if (isMain) {
   const writeProtocol = process.stdout.write.bind(process.stdout);
   process.stdout.write = process.stderr.write.bind(process.stderr);
-  const overrides = {};
+  const overrides = { clientGone: parentGone() };
   let opened;
   if (!process.argv.includes("--legacy-four-tools")) {
     // Start lazily after MCP initialize so a cold Rubato runtime cannot time out the handshake.

@@ -1,4 +1,4 @@
-import { readFile, readdir } from "node:fs/promises"
+import { readFile, readdir, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
 import {
   REMOTE_PROTOCOL_NAME,
@@ -136,6 +136,29 @@ export class EventJournal {
 
   summaries(): readonly LiveSessionSummary[] {
     return [...this.#snapshots.values()].map(({ summary }) => summary)
+  }
+
+  /**
+   * Forgets the sessions that are no longer live and have written nothing within the retention
+   * window, and deletes their files: every hub start otherwise read all of them again (565 MB
+   * of journals from sessions dead for months on one machine).
+   */
+  async prune(liveIds: ReadonlySet<LiveSessionId>): Promise<readonly LiveSessionId[]> {
+    const cutoff = this.#now() - this.#maxAgeMs
+    const pruned: LiveSessionId[] = []
+    for (const id of await this.#storedSessionIds()) {
+      if (liveIds.has(id) || this.#chains.has(id)) continue
+      const touched = await Promise.all([this.#journalPath(id), this.#snapshotPath(id)].map((file) =>
+        stat(file).then((info) => info.mtimeMs, () => 0)))
+      if (Math.max(...touched) >= cutoff) continue
+      await rm(this.#journalPath(id), { force: true })
+      await rm(this.#snapshotPath(id), { force: true })
+      this.#events.delete(id)
+      this.#highWater.delete(id)
+      this.#snapshots.delete(id)
+      pruned.push(id)
+    }
+    return pruned
   }
 
   async drain(): Promise<void> {

@@ -725,8 +725,9 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     catch {
       return (await need().appThreads?.handoffOrder(id, messageId, finalId)) ?? 'after';
     }
-    const stats = await stat(file).catch(() => undefined);
-    const key = `${file}:${stats?.size}:${stats?.mtimeMs}:${messageId}:${finalId}`;
+    // The transcript only grows, and the final is already in it, so the order of the two never
+    // changes: keyed without size, a running lead's appends do not re-read the whole file each poll.
+    const key = `${file}:${messageId}:${finalId}`;
     if (cache.get(id)?.key === key) return cache.get(id).order;
     const text = await readFile(file, 'utf8').catch(() => '');
     const order = handoffOrderInTranscript(text, messageId, finalId);
@@ -779,6 +780,11 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     const asked = new Map();
     const orders = new Map();
     return createFollower({ store, onError, pollMs: followPollMs, awaiting: awaitedWork,
+      // A worker listened to keeps its whole runtime reachable: let go of it with the follow.
+      release: (id) => {
+        listeners.get(id)?.stop();
+        for (const map of [listeners, seen, asked, orders]) map.delete(id);
+      },
       ...(external ? { noticeTries: Infinity, strictStore: true } : {}),
       // Another companion answers once; its later turns are not work handed to it (companion-follow.mjs).
       followsOn: (id) => !external && !fromCompanion(id),
