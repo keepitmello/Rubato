@@ -17,7 +17,7 @@ import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useS
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { useRubatoCompanion } from "../../state/rubatoCompanion";
+import { useCompanionAvatar, useCompanionIcon, useRubatoCompanion } from "../../state/rubatoCompanion";
 import { __setCompanionWorkForTests } from "../../state/rubatoSidebarCompanionWork";
 import { type BoardNode, type StatusBoard, useStatusBoard } from "../../state/rubatoStatusBoard";
 import { __setSessionThreadsForTests } from "../../state/rubatoWorkingAgents";
@@ -82,6 +82,14 @@ const BOARD: StatusBoard = {
     log: [],
   }],
 };
+// Two companions someone made on this Mac: one drew its own line icon, one has only a picture.
+const ICON = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2L22 22" stroke="currentColor"/></svg>')}`;
+const PICTURE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const otherLead = (id: string, title: string): EnvironmentThreadShell =>
+  makeThreadFixture({
+    environmentId: ENV, id: ThreadId.make(`import:pi:${id}`), projectId: project.id, title,
+    runtime: { status: "running", activeRunId: "run-2" } as never,
+  });
 // A lead Segno started: an imported thread the list leaves out, at work.
 const SEGNO_LEAD = "import:pi:segno-session";
 const segnoLead = (): EnvironmentThreadShell => {
@@ -106,12 +114,22 @@ async function renderSidebar(workingAgents: boolean) {
   __resetSidebarFoldsForTests();
   vi.mocked(useRubatoCompanion).mockReturnValue({
     status: null, threadId: null, selectedId: "segno",
-    companions: [{ id: "segno", title: "Segno", threadId: null, conversationThreadIds: [] } as never],
+    companions: [
+      { id: "segno", title: "Segno", threadId: null, conversationThreadIds: [] } as never,
+      { id: "drawn", title: "Drawn", threadId: null, conversationThreadIds: [] } as never,
+      { id: "pictured", title: "Pictured", threadId: null, conversationThreadIds: [] } as never,
+    ],
   });
-  __setCompanionWorkForTests({ launches: new Map([[ENV, new Set(["segno-session"])]]), origins: new Map(), placements: new Map() });
+  vi.mocked(useCompanionIcon).mockImplementation((id) => (id === "drawn" ? ICON : null));
+  vi.mocked(useCompanionAvatar).mockImplementation((id) => (id === "pictured" || id === "segno" ? PICTURE : null));
+  __setCompanionWorkForTests({
+    launches: new Map([[ENV, new Set(["segno-session", "drawn-session", "pictured-session"])]]),
+    origins: new Map([[ENV, new Map([["drawn-session", "drawn"], ["pictured-session", "pictured"]])]]),
+    placements: new Map(),
+  });
   vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV);
   vi.mocked(useProjects).mockReturnValue([project]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([thread("lead-thread", "Upload check lead"), thread("other", "Unrelated notes"), segnoLead()]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([thread("lead-thread", "Upload check lead"), thread("other", "Unrelated notes"), segnoLead(), otherLead("drawn-session", "Drawn's errand"), otherLead("pictured-session", "Pictured's errand")]);
   vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: scopeThreadRef(ENV, ThreadId.make("other")) });
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null, activeThread: null, defaultProjectRef: null, defaultProjectFallbackReady: true,
@@ -143,9 +161,14 @@ describe("agents under Working threads", () => {
       const toggle = list.querySelector<HTMLButtonElement>("[data-rubato-thread-agents-toggle]")!;
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
       expect(toggle.querySelectorAll("[data-rubato-model-mark]")).toHaveLength(2);
+      // Who they are, in words: a team's members are its team, not loose agents.
+      expect(toggle.textContent).toContain("Team imgbox");
       expect(list.querySelector("[data-rubato-thread-agent]")).toBeNull();
       await userEvent.click(toggle);
       await vi.waitFor(() => expect(list.querySelector("[data-rubato-thread-agent]")).not.toBeNull());
+      // Unfolded, the logos are on the lines only; the row above keeps the words.
+      expect(toggle.querySelector("[data-rubato-model-mark]")).toBeNull();
+      expect(toggle.textContent).toContain("Team imgbox");
       // Only the agents whose turn is open, each with its name and what it last said; silence is not judged.
       expect([...list.querySelectorAll("[data-rubato-thread-agent]")].map((line) => line.getAttribute("data-rubato-thread-agent"))).toEqual([
         "st_verifier",
@@ -177,15 +200,24 @@ describe("agents under Working threads", () => {
       expect(group.querySelector("[data-rubato-companion-header]")!.textContent).toContain("Segno");
       const line = group.querySelector<HTMLButtonElement>("[data-rubato-companion-lead-toggle]")!;
       expect(line.textContent).toContain("N:1 member migration");
-      // Folded: the lead's logo and its agent's, nothing it said.
+      // Folded: the lead's logo first, its team's boxed apart, nothing it said.
       expect(line.querySelectorAll("[data-rubato-model-mark]")).toHaveLength(2);
+      expect(line.querySelectorAll("[data-rubato-lead-team] [data-rubato-model-mark]")).toHaveLength(1);
       expect(group.textContent).not.toContain("Review is back");
 
       await userEvent.click(line);
       await vi.waitFor(() => expect(group.textContent).toContain("Review is back, fixing two items"));
       expect(group.querySelector('[data-rubato-thread-agent="st_review"]')!.textContent).toContain("Verdict: REQUEST CHANGES");
+      expect(group.querySelector('[data-rubato-agent-group="migrate"]')!.textContent).toContain("Team migrate");
       await userEvent.click(group.querySelector("[data-rubato-companion-lead-open]")!);
       await vi.waitFor(() => expect(decodeURIComponent(screen.router!.state.location.pathname)).toBe(`/${ENV}/${SEGNO_LEAD}`));
+
+      // Every companion's mark: its own SVG icon first, else (the built-in companion's drawing, else)
+      // its picture, whoever made it.
+      const header = (id: string) => box.querySelector(`[data-rubato-companion-group="${id}"] [data-rubato-companion-header]`)!;
+      expect(header("drawn").querySelector("[data-rubato-companion-svg] svg")).not.toBeNull();
+      expect(header("pictured").querySelector('[data-rubato-companion-face="picture"]')).not.toBeNull();
+      expect(header("segno").querySelector("[data-rubato-segno-icon]")).not.toBeNull();
 
       // The companion's header folds its leads away.
       await userEvent.click(group.querySelector("[data-rubato-companion-header]")!);
