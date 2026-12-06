@@ -23,6 +23,14 @@ export type PauseManager = Pick<TaskManager, "interruptTask" | "list">
 export type SendResultDetails =
   | { readonly kind: "steered"; readonly agentId: string; readonly status: TaskStatus; readonly delivered: "steer" }
   | { readonly kind: "revived"; readonly agentId: string; readonly run_epoch: number }
+  | {
+      readonly kind: "cold_context"
+      readonly agentId: string
+      readonly cache_state: "cold" | "unknown"
+      readonly context_tokens: number
+      readonly limit: number
+      readonly reason: string
+    }
   | { readonly kind: "capacity_deferred"; readonly agentId: string; readonly reason: string }
   | { readonly kind: "queued"; readonly agentId: string; readonly queue_position: number }
   | { readonly kind: "not_continuable"; readonly agentId: string; readonly reason: string; readonly suggestion: string }

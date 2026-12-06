@@ -2,7 +2,9 @@ import { join } from "node:path"
 
 import { log } from "@rubato/utils"
 
+import { defaultSignaller } from "../lifecycle/context"
 import { registerLifecycleReattachPorts, type ReattachResult, type RespawnResult } from "../lifecycle/port"
+import { beginLocalReclamation } from "../lifecycle/reconcile-reclamation"
 import { RunnerError } from "../runners/in-process/runner-error"
 import { RpcProcessRunner } from "../runners/rpc-process"
 import type { RpcChildHandle, RpcRunnerSpec } from "../runners/types"
@@ -10,8 +12,18 @@ import { createTaskRecord, isSpawnSpecV1, parseTaskId, syncTaskIdFloor } from ".
 import { resolvedReasoningFields } from "../state/resolved-reasoning"
 import { TaskIdSpaceExhaustedError } from "../state/id"
 import type { TaskRecord, TaskRunStats } from "../state"
-import { createSteeringEngine } from "../steering"
-import type { CancelOptions, CancelOutcome, DestructionPort, InterruptOutcome, SendInput, SendOutcome, SteeringEngine, SteeringPort } from "../steering"
+import { createSteeringEngine, findLatestChildSessionPath, inspectSessionColdCache } from "../steering"
+import type {
+  CancelOptions,
+  CancelOutcome,
+  DestructionPort,
+  InterruptOutcome,
+  PersistedReviveResult,
+  SendInput,
+  SendOutcome,
+  SteeringEngine,
+  SteeringPort,
+} from "../steering"
 import { discardManagedHandle, type ManagedChildHandle, type ManagedChildListener } from "./child-handle"
 import { TaskConcurrency } from "./concurrency"
 import { admitSpill } from "./spill-admission"
@@ -92,6 +104,20 @@ const GENERIC_START_FAILURE_MESSAGE = "Task runner failed to start."
 const START_ATTEMPTS = 2
 const START_RETRY_DELAY_MS = 100
 
+function isPidAlive(pid: number | undefined): boolean {
+  if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return false
+  return defaultSignaller.isAlive(pid)
+}
+
+function isTeamMemberTaskRecord(record: TaskRecord): boolean {
+  if (typeof record.name === "string" && record.name.startsWith("team:")) return true
+  if (record.notification.aggregate_woken_epoch !== undefined) return true
+  if (record.spawn_spec !== undefined && isSpawnSpecV1(record.spawn_spec)) {
+    return record.spawn_spec.member_scoped_tool_names !== undefined
+  }
+  return false
+}
+
 function startFailureKind(error: unknown): string {
   return RunnerError.is(error) ? error.failure.kind : "unclassified"
 }
@@ -147,6 +173,7 @@ class TaskManagerImpl implements TaskManager {
   readonly #released = new Map<string, number>()
   readonly #waiters = new Map<string, TaskWaiter[]>()
   readonly #background = new Set<string>()
+  readonly #persistedReviving = new Set<string>()
   readonly #steering: SteeringEngine
   readonly #outcome: OutcomeTracker
 
@@ -186,6 +213,11 @@ class TaskManagerImpl implements TaskManager {
         return removed
       },
       reserveForRevive: (taskId) => this.#reserveForRevive(taskId),
+      inspectReviveCache: (record) => {
+        const sessionPath = findLatestChildSessionPath(options.store.stateDir, record.task_id)
+        return inspectSessionColdCache(sessionPath, this.#now(), record.model)
+      },
+      revivePersisted: (record, message) => this.#revivePersisted(record, message),
       destruction: options.destruction ?? NOOP_DESTRUCTION,
       runStatsSnapshot: (taskId) => this.#runStats.get(taskId)?.snapshot(this.#now()),
       now: this.#now,
@@ -855,6 +887,208 @@ class TaskManagerImpl implements TaskManager {
         this.#runStats.set(taskId, createRunStatsTracker(this.#now(), this.#now))
         this.#outcome.trackOutcome(taskId, live.handle, live.model, epoch)
       },
+    }
+  }
+
+  async #revivePersisted(record: TaskRecord, message: string): Promise<PersistedReviveResult> {
+    const taskId = record.task_id
+    if (this.#live.has(taskId) || this.#persistedReviving.has(taskId)) {
+      return {
+        ok: false,
+        kind: "not_continuable",
+        reason: `Agent ${taskId} already has an active or resuming session in this process.`,
+      }
+    }
+    if (record.killed === true) {
+      return {
+        ok: false,
+        kind: "not_continuable",
+        reason: `Agent ${taskId} was forcibly killed and cannot be resumed.`,
+      }
+    }
+    if (isTeamMemberTaskRecord(record)) {
+      return {
+        ok: false,
+        kind: "not_continuable",
+        reason: `Agent ${taskId} belongs to a team run; use team_send or team_replace_member instead.`,
+      }
+    }
+    const sessionPath = findLatestChildSessionPath(this.#options.store.stateDir, taskId)
+    if (sessionPath === undefined) {
+      return {
+        ok: false,
+        kind: "not_continuable",
+        reason: `Agent ${taskId} has no persisted session transcript to resume.`,
+      }
+    }
+    this.#persistedReviving.add(taskId)
+    const releaseReclamationLock = beginLocalReclamation({ store: this.#options.store }, taskId)
+    if (releaseReclamationLock === undefined) {
+      this.#persistedReviving.delete(taskId)
+      return {
+        ok: false,
+        kind: "not_continuable",
+        reason: `Agent ${taskId} is already being reclaimed by session reconciliation.`,
+      }
+    }
+    try {
+      // Claim exclusive ownership on disk BEFORE respawning so concurrent session-resume
+      // reconciliation or another live host process cannot launch a duplicate session.
+      const priorEpoch = record.notification.run_epoch
+      let claimRejectReason: string | undefined
+      let claimedBefore: TaskRecord | undefined
+      const claimed = this.#options.store.mutate(taskId, (fresh) => {
+        if (fresh.killed === true) {
+          claimRejectReason = `Agent ${taskId} was forcibly killed and cannot be resumed.`
+          return fresh
+        }
+        if (isTeamMemberTaskRecord(fresh)) {
+          claimRejectReason = `Agent ${taskId} belongs to a team run; use team_send or team_replace_member instead.`
+          return fresh
+        }
+        if (fresh.notification.run_epoch !== priorEpoch) {
+          claimRejectReason = `Agent ${taskId} changed state before resume could start.`
+          return fresh
+        }
+        if (
+          fresh.residency_state === "resident" &&
+          fresh.host_pid !== undefined &&
+          fresh.host_pid !== this.#hostPid &&
+          isPidAlive(fresh.host_pid)
+        ) {
+          claimRejectReason = `Agent ${taskId} is still owned by another live host process (pid ${fresh.host_pid}).`
+          return fresh
+        }
+        if (fresh.execution_mode === "process" && isPidAlive(fresh.pid)) {
+          claimRejectReason = `Agent ${taskId} still has a live child process (pid ${fresh.pid}).`
+          return fresh
+        }
+        claimedBefore = fresh
+        return {
+          ...fresh,
+          residency_state: "resident",
+          host_pid: this.#hostPid,
+          updated_at: nowIso(this.#now),
+        }
+      })
+      if (claimed === null || claimRejectReason !== undefined || claimedBefore === undefined) {
+        return {
+          ok: false,
+          kind: "not_continuable",
+          reason: claimRejectReason ?? `Agent ${taskId} could not be claimed for resume.`,
+        }
+      }
+      const snapshotBeforeClaim = claimedBefore
+      const rollbackClaim = (): void => {
+        try {
+          this.#options.store.mutate(taskId, (fresh) => {
+            if (fresh.host_pid !== this.#hostPid || fresh.notification.run_epoch !== priorEpoch) return fresh
+            return snapshotBeforeClaim
+          })
+        } catch { /* best-effort rollback */ }
+      }
+
+      const epoch = priorEpoch + 1
+      if (!this.#concurrency.tryAcquire(claimed.model, taskId, epoch)) {
+        rollbackClaim()
+        return {
+          ok: false,
+          kind: "capacity_deferred",
+          reason: "Task capacity is full; retry explicitly.",
+        }
+      }
+      let slotReleased = false
+      const releaseSlot = (): void => {
+        if (slotReleased) return
+        slotReleased = true
+        this.#concurrency.releaseLease(taskId, epoch)
+      }
+
+      const respawned = await respawnManagedTask({
+        record: claimed,
+        sessionPath,
+        stateDir: this.#options.store.stateDir,
+        runners: this.#options.runners,
+        rpcRunner: this.#rpcRespawnRunner,
+        skipAutoContinue: true,
+        ...(this.#options.trustedRespawnLaunch === undefined
+          ? {}
+          : { trustedLaunch: this.#options.trustedRespawnLaunch }),
+      })
+      if (!respawned.ok) {
+        rollbackClaim()
+        releaseSlot()
+        return {
+          ok: false,
+          kind: "not_continuable",
+          reason: `Failed to resume ${taskId} from its saved session: ${respawned.reason}`,
+        }
+      }
+      const handle = respawned.handle
+
+      // Re-verify fresh on-disk state after async respawn before committing so we never
+      // clobber a concurrent cancel/state transition that landed while respawning.
+      let commitRejected: string | undefined
+      const committed = this.#options.store.mutate(taskId, (fresh) => {
+        if (
+          fresh.host_pid !== this.#hostPid ||
+          fresh.residency_state !== "resident" ||
+          fresh.notification.run_epoch !== priorEpoch ||
+          fresh.killed === true
+        ) {
+          commitRejected = `Agent ${taskId} changed state while resuming.`
+          return fresh
+        }
+        const { final_response: _final, error_message: _error, run_stats: _stats, killed: _killed, ...rest } = fresh
+        return {
+          ...rest,
+          status: "running",
+          residency_state: "resident",
+          host_pid: this.#hostPid,
+          updated_at: nowIso(this.#now),
+          notification: { ...fresh.notification, run_epoch: epoch },
+          ...(handle.pid === undefined ? {} : { pid: handle.pid }),
+        }
+      })
+      if (committed === null || commitRejected !== undefined) {
+        try { await discardManagedHandle(handle) } catch { /* best-effort cleanup */ }
+        releaseSlot()
+        return {
+          ok: false,
+          kind: "not_continuable",
+          reason: commitRejected ?? `Agent ${taskId} changed state while resuming.`,
+        }
+      }
+
+      const unsubscribe = this.#subscribeChildFacts(handle, taskId)
+      this.#live.set(taskId, { handle, model: committed.model, unsubscribe })
+      this.#attachChildSubscribers(taskId, handle)
+      this.#runStats.set(taskId, createRunStatsTracker(this.#now(), this.#now))
+      this.#outcome.trackOutcome(taskId, handle, committed.model, epoch)
+      try {
+        await handle.followUp(message)
+      } catch (error) {
+        unsubscribe()
+        if (this.#live.get(taskId)?.handle === handle) this.#live.delete(taskId)
+        this.#runStats.delete(taskId)
+        try {
+          this.#options.store.mutate(taskId, (fresh) => {
+            if (fresh.host_pid !== this.#hostPid || fresh.notification.run_epoch !== epoch) return fresh
+            return snapshotBeforeClaim
+          })
+        } catch { /* best-effort rollback */ }
+        try { await discardManagedHandle(handle) } catch { /* best-effort cleanup */ }
+        releaseSlot()
+        throw error
+      }
+      this.#options.store.appendEvent(taskId, {
+        type: "revived",
+        payload: { run_epoch: epoch, cause: "persisted_resume" },
+      })
+      return { ok: true, run_epoch: epoch }
+    } finally {
+      releaseReclamationLock()
+      this.#persistedReviving.delete(taskId)
     }
   }
 
