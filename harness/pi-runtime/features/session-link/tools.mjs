@@ -1,6 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 
-import { DELIVERY_MODES } from "./message.mjs";
+import { DELIVERY_MODES, TEXT_CHARS } from "./message.mjs";
 
 // The conversation tools. Each one is a thin call into the engine's `sessionLink`; the engine
 // owns every rule about targets, rate limits and sizes and refuses by throwing an error with a
@@ -479,7 +479,7 @@ function sessionTools(getLink, { companion }) {
         required: ["sessionId", "text"],
         properties: {
           sessionId: { type: "string", minLength: 1, description: "Target session id from session_list." },
-          text: { type: "string", minLength: 1, description: "The message, at most 8000 characters." },
+          text: { type: "string", minLength: 1, description: `The message, at most ${TEXT_CHARS} characters.` },
           mode: { type: "string", enum: [...DELIVERY_MODES], description: "How a working conversation takes it: steer (default; into the running turn, for anything about the work in progress) " +
             "or queue (after the current run, for a separate next task). An idle conversation starts a turn either way." },
           ...(companion ? { allowCold: { type: "boolean", description: "Send even though the target's cache is cold and its context is above 100000 tokens. Default false." } } : {}),
@@ -517,7 +517,7 @@ function sessionTools(getLink, { companion }) {
         additionalProperties: false,
         required: ["text"],
         properties: {
-          text: { type: "string", minLength: 1, description: "The first message for the new conversation, at most 8000 characters." },
+          text: { type: "string", minLength: 1, description: `The first message for the new conversation, at most ${TEXT_CHARS} characters.` },
           ...(companion ? { goal: { type: "boolean", description: "Start the lead with a goal (default false): its first message is the objective, and Rubato keeps starting the lead's next turn whenever one ends, until the lead itself calls the goal complete or blocked. " +
             "Use it for work that must run to the end by itself; leave it off for a short question or a read-only check, where the lead's one answer is the whole job. You are told when the goal completes, blocks, or the turn is stopped." } } : {}),
           ...(companion ? { role: { type: "string", pattern: "^[a-z][a-z0-9-]{0,47}$", description: "Name of a lead role in your home (prompt/lead-roles/<name>.md). Its instructions join the lead's system prompt for the life of this conversation; text is just the first task." } } : {}),
@@ -566,7 +566,7 @@ function sessionTools(getLink, { companion }) {
         additionalProperties: false,
         properties: {
           sessionId: { type: "string", minLength: 1, description: "Session id to fork; omit for this conversation." },
-          text: { type: "string", minLength: 1, description: "Optional first message for the fork, at most 8000 characters." },
+          text: { type: "string", minLength: 1, description: `Optional first message for the fork, at most ${TEXT_CHARS} characters.` },
         },
       },
       async execute(_id, params, signal, _onUpdate, ctx) {

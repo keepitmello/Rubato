@@ -35,6 +35,8 @@ export const WAKES = Object.freeze(["heartbeat", "greeting", "wake", "recall", "
 export const SYSTEM_ANCHOR = "<system>";
 // Legacy reply recognized by the server when following a lead, not an instruction to the model.
 export const LEAD_ACK = "[handoff acknowledged]";
+/** The longest message one delivery carries: a full brief fits, a pasted transcript does not. */
+export const TEXT_CHARS = 20000;
 const LEAD_REPORT = "When the result is ready, give it in your final answer; that alone reaches Segno. " +
   "Use session_send only when Segno needs a result, a question (including approval), or a blocker before you finish, not for progress.";
 // A lead started with a goal (session_create goal) keeps getting turns until it ends the goal itself.
