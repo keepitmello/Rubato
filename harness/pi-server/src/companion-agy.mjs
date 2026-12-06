@@ -420,7 +420,7 @@ function agyAccountRawLabel(instanceId, inst, accountNames) {
   return isolated ? instanceId : 'main';
 }
 
-function t3StateDirOf(env = process.env) {
+export function t3StateDirOf(env = process.env) {
   const home = env.HOME || homedir();
   const state = env.RUBATO_T3_STATE_DIR || path.join(env.RUBATO_T3_HOME || env.T3CODE_HOME || path.join(home, '.rubato', 't3-home'), 'userdata');
   return { home, state };
