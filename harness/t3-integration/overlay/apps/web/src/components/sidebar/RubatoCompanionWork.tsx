@@ -1,6 +1,6 @@
 // The companions' leads at work, at the end of the sidebar's Working section
 // (state/rubatoCompanionLeads.ts, status-board-edits.mjs). Three levels, each a step quieter:
-//   a companion   its face, its name and how many leads it runs; folds its leads away
+//   a companion   its rail icon, its name and how many leads it runs; folds its leads away
 //   a lead        one line: its model's logo, its title, its agents' logos, when it last moved;
 //                 a click unfolds what it last said, a line per agent and "Open conversation"
 //   an agent      the same line as under a card of the person's own (RubatoThreadAgents.tsx)
@@ -13,9 +13,9 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { type CompanionLead, type CompanionLeadGroup, threadKeyOfLead } from "../../state/rubatoCompanionLeads";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { RubatoCompanionFace } from "../chat/RubatoCompanionFace";
 import { AgentModelMark } from "../rubatoAgentModelMark";
 import { AgentLines, AgentMarks, useOpenThreadAgent } from "./RubatoThreadAgents";
+import { RubatoCompanionRailIcon } from "./RubatoSegnoIcon";
 import { rubatoThreadTimeLabel } from "./RubatoThreadLine";
 import { useSidebarFold } from "./rubatoSidebarFold";
 
@@ -54,7 +54,7 @@ function CompanionGroup(props: { group: CompanionLeadGroup; activeThreadKey: str
         onClick={toggle}
         className="flex h-7 w-full min-w-0 items-center gap-2 rounded-[7px] px-2 text-left text-sidebar-foreground/85 outline-hidden hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <RubatoCompanionFace companion={companion} className="size-4 shrink-0 text-[9px]" />
+        <RubatoCompanionRailIcon companion={companion} className="size-[18px] text-[9px]" />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium" translate="no">
           {companion.title}
         </span>
