@@ -9,38 +9,46 @@ Choose an existing session holding the relevant code and context first (see `Ski
 
 Explicit user choices always win: the user's lead model, named models, allowed providers and effort stay until the user changes them.
 
-## Default allocation
+## Where the allocation is
 
-Check quota first, then pick the tier.
+The person sets which models fill each seat in Settings › Models › Agent allocation. Rubato shows it where the choice is made, so read it there instead of keeping a copy:
 
-**1. Spread by quota.** Read the latest `Quota:` line from `session_create` (or run `rubato auth usage` when none is recent) and follow its `Recommend:` order—it already weighs daily headroom before reset and current burn pace across **Claude**, **Google (Neon)**, and **Codex** main accounts. Several concurrent sessions split across both so neither drains while the other resets unused. Any account with a window at `0%` is out until reset; an unreadable account is not proof of room. For Claude, spend the main account before `-sub` (`anthropic/claude-opus-5-5-sub`), since `-sub` is shared with family and should keep headroom rather than draining to zero. Gemini Task sits outside this spread on its own quota; use it whenever the work fits it (below).
+- The `session_create` description lists the lead seats; its result adds the `Quota:` line and `Allocation now:`, the lead seats in the order to use them now.
+- The `Agent` description lists the subagent seats; the `team_create` description lists the owner and verifier seats.
+- `rubato auth usage` prints the quota and every seat in the order to use now, plus the rules.
 
-**2. Pick the tier and effort.**
+## Pick the seat
 
-| Tier | When to use | Claude | Google (Neon) | Codex (workers only) | Gemini Task |
-|---|---|---|---|---|---|
-| **Primary** | Design, architecture, planning, implementation, ownership, independent verification | Opus 5.5 (`high`) | Neon (`medium`) | Astra 6 (`openai-codex/gpt-6-astra`) | Carbon |
-| **Light** | Bounded read-only checks, drafts, trivial subagents | Sonnet 5.5 (`high`) | Neon (`low`) | Sol (`openai-codex/gpt-6.1-sol`) | Neon |
+- **Main** seats take design, architecture, planning, implementation, ownership of an outcome and independent verification.
+- **Light** seats take bounded read-only checks, drafts and quick lookups.
+- A lead (chosen by the companion) carries a goal to the end; an owner (chosen by the lead) builds one outcome; a verifier checks it apart from the builder; a subagent takes one delegated brief.
 
-- **Opus 5.5 and Neon** are the primary pool for both workers and reviewers. Use the table's effort by default; override it only when the user asks or the task clearly calls for it.
-- **Gemini Task** (`gemini_task` tool or `gemini-task` CLI, Skill(gemini-task)) runs on a separate Google AI Ultra quota that can be spent freely. Task mode always runs at low effort, so it takes no effort setting; Carbon at that level does Primary-tier work. It is about 3–4× slower than a Rubato session and is not one: no role contract, notes, session tools, Telegram sending or approvals. Use it when nobody is waiting on the result and the work fits in a connected folder; otherwise use the Claude or Neon column. (정우용, 2026-12-01)
-- **Codex (Astra 6 / Sol)** is available in the Primary/Light worker pool above, but **do not assign Astra 6 or Sol as a verifier or reviewer** (use Opus 5.5 or Neon for independent verification instead; use Codex for review only when the user explicitly names it).
-- **Fable** requires explicit user approval naming the outcome, model and effort before assignment (an approved intent/roster proposal covers its stated scope and retries on that outcome; a new outcome or higher effort needs fresh approval).
-- **Grok**: only when the user names it.
+Do not grade the work by difficulty to pick a provider inside a seat; the quota decides that.
 
-For a subagent, pick from the table above and spawn it; checking usage is enough. For a team, put each member's model (and any explicit effort override) in the intent/roster proposal with a one-line reason.
+## Spread by quota
 
-If the chosen route is unavailable or out of quota, pick another approved route from the table, keep the same acceptance criteria, and report both what was requested and what actually ran.
+Within a seat, usual models take turns by the `Recommend:` order of the latest `Quota:` line (or `rubato auth usage` when none is recent). It weighs daily headroom before reset and current burn pace, so concurrent sessions split across pools and neither drains while the other resets unused. A model whose account shows a window at `0%` is out until reset; an unreadable account is not proof of room. Use a reserve model only when every usual model in the seat is out.
 
-## Neon route
+Use each entry's effort by default; override it only when the user asks or the task clearly calls for it.
 
-`agy/main/gemini-4-neon`
+## Rules in the allocation
+
+- A fixed model for a kind of work applies in any seat, ahead of the quota spread.
+- A model kept out of a seat is not assigned there, even when its quota is best; use it there only when the user names it.
+- A model used only with permission needs explicit user approval naming the outcome, model and effort before assignment. An approved intent/roster proposal covers its stated scope and retries on that outcome; a new outcome or higher effort needs fresh approval. Other models need no separate model approval.
+- A note says something the person wants weighed, such as a tool with its own quota.
+
+A tool that runs outside Rubato sessions, such as Gemini Task (`Skill(gemini-task)`), is not a seat. It has no role contract, notes, session tools or approvals and runs slower, so use it only when nobody is waiting on the result, the work fits a connected folder and the allocation's notes allow it.
+
+For a subagent, pick by the seat and spawn it; checking quota is enough. For a team, put each member's model (and any explicit effort override) in the intent/roster proposal with a one-line reason.
+
+If the chosen route is unavailable or out of quota, take the next model the seat allows, keep the same acceptance criteria, and report both what was requested and what actually ran.
 
 ## Advice and independent verification
 
 - **Advice** is a bounded question whose answer can change the owner's next action; any approved model can answer while the owner keeps the outcome.
-- **Independent verification** uses a fresh session reading the authoritative artifacts and acceptance criteria, never the builder's own session. Pick its model by the same quota spread, not a fixed provider; report whether it was cross-family.
+- **Independent verification** uses a fresh session reading the authoritative artifacts and acceptance criteria, never the builder's own session. Pick its model from the verifier seat by the same quota spread, not a fixed provider; report whether it was cross-family.
 
 ## Updating this guide
 
-When real outcomes justify changing the allocation, update the table above directly rather than appending exceptions. Keep completed turns, budget returns, accepted outcomes, measurement failures and user rework separate when judging results.
+This guide holds how to judge. When real outcomes suggest a different allocation, tell the user what you saw; the person changes Settings › Models. Keep completed turns, budget returns, accepted outcomes, measurement failures and user rework separate when judging results.
