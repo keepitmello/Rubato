@@ -530,7 +530,7 @@ describe("createAgyManagedRunner", () => {
               { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
               { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
             ],
-            config: { authMethod: "oauth-personal" },
+            config: { authMethod: "oauth-personal", binaryPath: fake.binPath },
           },
           "agy-rubato-lead-sub2": {
             driver: "antigravity",
@@ -540,7 +540,7 @@ describe("createAgyManagedRunner", () => {
               { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
               { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
             ],
-            config: { authMethod: "oauth-personal" },
+            config: { authMethod: "oauth-personal", binaryPath: fake.binPath },
           },
           "agy-rubato-lead-sub3": {
             driver: "antigravity",
@@ -550,7 +550,7 @@ describe("createAgyManagedRunner", () => {
               { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
               { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
             ],
-            config: { authMethod: "oauth-personal" },
+            config: { authMethod: "oauth-personal", binaryPath: fake.binPath },
           },
         },
       }),
@@ -582,7 +582,49 @@ describe("createAgyManagedRunner", () => {
     expect(fake.readEnv().FILE_TOKEN_STORAGE).toBe("1")
   })
 
-  test("fails closed when T3 settings define Antigravity accounts without a 'main' account", async () => {
+  for (const member of [false, true]) {
+    for (const isolated of [false, true]) {
+      test(`catalog primary reaches the ${member ? "team member" : "Agent"} process (isolated=${isolated})`, async () => {
+        const fake = makeFakeAgy()
+        const stateDir = path.join(fake.home, ".rubato", "t3-home", "userdata")
+        mkdirSync(stateDir, { recursive: true })
+        const instance = (displayName: string, ownProfile: boolean) => ({
+          driver: "antigravity", enabled: true, displayName,
+          config: { binaryPath: fake.binPath },
+          environment: [
+            { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
+            ...(ownProfile ? [{ name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" }] : []),
+          ],
+        })
+        writeFileSync(path.join(stateDir, "settings.json"), JSON.stringify({ providerInstances: {
+          "agy-rubato-lead": instance(isolated ? "work" : "루바토 리드", false),
+          "agy-rubato-lead-sub": instance(isolated ? "default" : "코드스미스", true),
+        } }))
+        const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+        const handle = await runner.start(makeSpec(fake.cwd, {
+          taskId: "task-catalog-primary",
+          ...(member ? { memberEnv: {
+            RUBATO_TASK_MEMBER: "11111111-1111-4111-8111-111111111111::owner",
+            RUBATO_PI_ROLE: "owner",
+          } } : {}),
+        }))
+        expect((await handle.waitForOutcome()).status).toBe("completed")
+        await handle.dispose()
+        const profileArgs = isolated ? [
+          "--gemini-dir",
+          path.join(stateDir, "providers", "antigravity", createHash("sha256").update("agy-rubato-lead-sub").digest("hex")),
+          "--app-data-dir", "antigravity-acp",
+        ] : []
+        expect(fake.readEnv().args).toEqual([
+          "acp", ...profileArgs, "--sandbox", "--agent", member ? "rubato-teammate" : "rubato-agent",
+        ])
+        expect(fake.readEnv().FILE_TOKEN_STORAGE).toBe(isolated ? "1" : null)
+        expect(fake.readEnv().PI_ROLE).toBe(member ? "owner" : "agent")
+      })
+    }
+  }
+
+  test("uses the first isolated account when none is literally named main", async () => {
     const fake = makeFakeAgy()
     const stateDir = path.join(fake.home, ".rubato", "t3-home", "userdata")
     mkdirSync(stateDir, { recursive: true })
@@ -599,16 +641,18 @@ describe("createAgyManagedRunner", () => {
               { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
               { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
             ],
-            config: { authMethod: "oauth-personal" },
+            config: { authMethod: "oauth-personal", binaryPath: fake.binPath },
           },
         },
       }),
     )
 
     const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
-    await expect(runner.start(makeSpec(fake.cwd, { taskId: "task-no-main" }))).rejects.toThrow(
-      "No 'main' Antigravity ACP account is configured in T3 settings",
-    )
+    const handle = await runner.start(makeSpec(fake.cwd, { taskId: "task-no-main" }))
+    expect((await handle.waitForOutcome()).status).toBe("completed")
+    await handle.dispose()
+    expect(fake.readEnv().args).toContain(path.join(stateDir, "providers", "antigravity",
+      createHash("sha256").update("agy-rubato-lead-sub").digest("hex")))
   })
 
   test("runs team members with rubato-teammate (never rubato-lead) and refuses to fall back to rubato-lead", async () => {
