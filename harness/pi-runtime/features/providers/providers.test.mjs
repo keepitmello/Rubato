@@ -336,6 +336,7 @@ test("stock lazy streams expose inner local-work", async () => {
 
 const openAICompletionsLazy = await import(pathToFileURL(join(piAiRoot, "dist/api/openai-completions.lazy.js")).href);
 const anthropicMessagesLazy = await import(pathToFileURL(join(piAiRoot, "dist/api/anthropic-messages.lazy.js")).href);
+const anthropicMessages = await import(pathToFileURL(join(piAiRoot, "dist/api/anthropic-messages.js")).href);
 
 async function withFetchCount(run) {
   const original = globalThis.fetch;
@@ -901,4 +902,44 @@ test("a prompt after a tree move records the active account row, or the move off
   assert.equal(await promptOn([asked(), answeredBy(base.id)], lane), lane.id);
   assert.equal(await promptOn([], lane, { fromRoot: true }), lane.id);
   assert.equal(await promptOn([lane.id, asked(), answeredBy(base.id)], lane), lane.id);
+});
+
+// A silent reply converts to no Anthropic blocks. A system update held for the next assistant
+// must not be released in front of the following user message: Anthropic rejects the whole
+// request with "role 'system' must precede an 'assistant' message or end the array".
+test("a system update before a silent reply waits for the next real assistant on the Anthropic wire", async () => {
+  const claude = {
+    ...model({ provider: "anthropic", id: "claude-sonnet-5-5", api: "anthropic-messages", baseUrl: "https://api.anthropic.com" }),
+    compat: { supportsMidConvoSystemMessages: true, supportsMidConvoToolChanges: true, supportsMidConvoEffort: true },
+  };
+  const tool = (name) => ({ name, description: name, parameters: { type: "object", properties: {} } });
+  const user = (text) => ({ role: "user", content: [{ type: "text", text }], timestamp: 1 });
+  const answer = (content) => ({
+    role: "assistant", content, api: claude.api, provider: claude.provider, model: claude.id,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { ...ZERO_COST, total: 0 } },
+    stopReason: "stop", timestamp: 1,
+  });
+  const messages = [
+    { role: "system", content: "base", toolsAdded: [tool("read")], timestamp: 1 },
+    user("wake 1"),
+    { role: "system", content: "", toolsAdded: [tool("companion_settings")], toolsRemoved: [tool("schedule")], timestamp: 1 },
+    answer([{ type: "text", text: "" }]),
+    user("wake 2"),
+    answer([{ type: "text", text: "hello" }]),
+    user("wake 3"),
+  ];
+  const client = {
+    beta: { messages: { create: () => ({ asResponse: async () => new Response(textSse("ok"), { headers: { "content-type": "text/event-stream" } }) }) } },
+  };
+  let payload;
+  const result = await anthropicMessages.stream(claude, { systemPrompt: "base", messages, tools: [tool("read"), tool("companion_settings")] }, {
+    apiKey: "sk-ant-api-test-not-real",
+    client,
+    onPayload: (next) => { payload = next; return next; },
+  }).result();
+  assert.equal(result.stopReason, "stop");
+
+  const wire = payload.messages.filter((message) => !(message.role === "system" && message.content.length === 0 && message.output_config));
+  assert.deepEqual(wire.map((message) => message.role), ["user", "user", "system", "assistant", "user"]);
+  assert.deepEqual(wire[2].content.map((block) => block.type), ["tool_removal", "tool_addition"]);
 });
