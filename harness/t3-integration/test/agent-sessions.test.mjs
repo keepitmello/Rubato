@@ -226,6 +226,7 @@ test('readChildTranscript falls back to task record and event log for AGY childr
       path.join(stateDir, 'events', 'st_agychild.jsonl'),
       [
         JSON.stringify({ timestamp: at, type: 'tool_use', payload: { tool: 'bash', is_error: false } }),
+        JSON.stringify({ timestamp: at, type: 'assistant_error', payload: { message: 'quota exhausted' } }),
       ].join('\n') + '\n',
     );
     const transcript = await readChildTranscript({ cwd: dir, taskId: 'st_agychild' });
@@ -233,6 +234,12 @@ test('readChildTranscript falls back to task record and event log for AGY childr
     assert.equal(transcript.items.some((item) => item.kind === 'user' && item.text.includes('Audit Windows packaging')), true);
     assert.equal(transcript.items.some((item) => item.kind === 'tool' && item.name === 'bash'), true);
     assert.equal(transcript.items.some((item) => item.kind === 'assistant' && item.text.includes('Build finished cleanly.')), true);
+    // The panel's shapes: epoch-ms times (the files hold ISO strings), a finished tool row as the
+    // lead's thread draws it, and a failure as an error row.
+    for (const item of transcript.items) assert.equal(item.at, Date.parse(at), `${item.kind} at`);
+    const tool = transcript.items.find((item) => item.kind === 'tool');
+    assert.deepEqual(tool, { kind: 'tool', id: 'event-0', name: 'bash', ...toolPresentation('bash'), input: '', output: '', message: 0, at: Date.parse(at) });
+    assert.deepEqual(transcript.items.find((item) => item.kind === 'error'), { kind: 'error', text: 'quota exhausted', message: 0, at: Date.parse(at) });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
