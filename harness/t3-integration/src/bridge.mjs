@@ -41,10 +41,11 @@ const CACHE_PROBE_RETRY_MS = 5 * 60_000;
 // engine's policies are in pi-runtime statusline.mjs resolveCachePolicy).
 const LONGEST_CACHE_MS = 60 * 60_000;
 // 세션 디렉터리에는 사람이 연 대화만 쌓이지 않는다. 벤치·프로브·스모크가
-// 임시 폴더에서 같은 엔진을 돌리고, 그 폴더는 곧 사라진다. T3 는 세션의 cwd
-// 로 프로젝트를 만들기 때문에, 그것을 그대로 넘기면 사이드바에 열 수도 없는
-// 프로젝트가 생긴다. 사용자가 지웠던 'xai-priority-bench', 'proj-verify',
-// 'cwd' 프로젝트가 그렇게 생긴 것이다.
+// 임시 폴더에서 같은 엔진을 돌리고, 그 폴더는 곧 사라진다. 그것을 그대로
+// 넘기면 열 수도 없는 폴더의 스레드가 '프로젝트 없음'에 쌓인다. (예전에는 세션
+// 폴더마다 프로젝트까지 만들어서, 사용자가 'xai-priority-bench', 'proj-verify',
+// 'cwd' 같은 프로젝트를 지워야 했다. 지금은 RubatoPiInventory.ts 가 프로젝트를
+// 만들지 않는다.)
 //
 // 판단은 구조만 본다. 그 폴더가 아직 있는가, 임시 폴더인가. 첫 메시지 문구로
 // 기계를 맞히려 들지 않는다 — 프롬프트가 바뀌면 사람 대화를 지운다.

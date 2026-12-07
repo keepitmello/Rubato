@@ -1,10 +1,11 @@
 /**
  * Rubato sessions started elsewhere (the CLI, the scheduler, another window) show as threads,
  * on T3's V2 orchestrator. Every few seconds the engine's session list is compared with the
- * threads: a session no thread shows yet becomes one with its stored history. A companion's
- * lead uses its folder's project if registered, otherwise the shared "No project" home with
- * its original working directory. Other sessions keep the folder-project import policy. Its first
- * turn from T3 continues that same session. Which sessions count is the bridge's rule
+ * threads: a session no thread shows yet becomes one with its stored history. The project list
+ * holds only the projects the person added, so an import never creates one: a session goes to
+ * its folder's project, to the project its folder is inside or is a git worktree of, and
+ * otherwise to the shared "No project" home, keeping its own working directory (sessionLocation).
+ * Its first turn from T3 continues that same session. Which sessions count is the bridge's rule
  * (bridge.mjs inventory: live ones, and ones in existing folders; ordinary temp runs stay out).
  *
  * It never starts a model turn and never owns Pi workers or conversation files. A thread the
@@ -25,7 +26,12 @@
  * route the engine runs as its model and the route's effort (bridge engine-route.mjs); the composer
  * names both. A thread imported before it carried them gets them once (engineThreadModelSelection).
  */
-import { CommandId, MessageId, ModelSelection, OrchestrationMessageContext, ProjectId, ThreadId, type ProviderInstanceId } from "@t3tools/contracts";
+import { CommandId, MessageId, ModelSelection, OrchestrationMessageContext, ThreadId, type ProviderInstanceId } from "@t3tools/contracts";
+// A sync read of one `.git` per folder level, in a pure helper the tests drive with a fake disk.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
+import { readFileSync, statSync } from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
+import * as path from "node:path";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
@@ -71,9 +77,6 @@ const nextPass = Effect.gen(function* () {
 export const engineRunning = (entry: Pick<PiSummary, "status">) =>
   entry.status === "running" || entry.status === "starting" || entry.status === "waiting";
 
-/** A folder name for a session's project: the last path part, Unix or Windows. */
-export const projectTitleOf = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
-
 /** A stored session with no messages yet: the engine's list counts them (pi-server session-metadata.mjs). */
 export const emptySession = (entry: Pick<PiSummary, "status" | "messageCount" | "companionLead">) =>
   entry.messageCount === 0 && entry.companionLead !== true && !engineRunning(entry);
@@ -110,14 +113,87 @@ export const engineThreadModelSelection = (
   return { instanceId: instanceId as ProviderInstanceId, model: route.model, ...(route.options.length ? { options: [...route.options] } : {}) };
 };
 
-/** A removed project stays removed. Use the existing projectless thread home instead. */
-export const companionLeadLocation = Effect.fn("RubatoPiInventory.companionLeadLocation")(function* (
+/** What a folder's `.git` is: a repository's own directory, a pointer file (worktree, submodule), or nothing. */
+export type GitEntry = { readonly kind: "dir" } | { readonly kind: "file"; readonly text: string } | null;
+
+const readGitEntry = (dir: string): GitEntry => {
+  const at = path.join(dir, ".git");
+  try {
+    if (statSync(at).isDirectory()) return { kind: "dir" };
+    return { kind: "file", text: readFileSync(at, "utf8") };
+  } catch {
+    return null;
+  }
+};
+
+const comparable = (value: string) => {
+  const cleaned = path.resolve(value).replace(/[\\/]+$/, "");
+  return process.platform === "win32" ? cleaned.toLowerCase() : cleaned;
+};
+const inside = (root: string, target: string) => target === root || target.startsWith(`${root}${path.sep}`);
+
+/**
+ * The repository a folder is in, as its main checkout's root and the folder's place there: a git
+ * worktree (an agent's checkout, T3's managed worktrees) counts as its main checkout. A pointer
+ * file that is not a worktree's (a submodule's names `.git/modules`) makes its folder a repository
+ * of its own. Null outside any repository.
+ */
+const repositoryOf = (cwd: string, gitEntryAt: (dir: string) => GitEntry) => {
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    const entry = gitEntryAt(dir);
+    if (entry?.kind === "dir") return { root: dir, folder: path.resolve(cwd) };
+    if (entry?.kind === "file") {
+      const gitdir = /^gitdir:\s*(.+)$/m.exec(entry.text)?.[1]?.trim();
+      const main = gitdir ? /^(.*)[\\/]\.git[\\/]worktrees[\\/][^\\/]+[\\/]?$/.exec(path.resolve(dir, gitdir))?.[1] : undefined;
+      return main ? { root: main, folder: path.join(main, path.relative(dir, cwd)) } : { root: dir, folder: path.resolve(cwd) };
+    }
+    if (path.dirname(dir) === dir) return null;
+  }
+};
+
+/**
+ * The registered project root a session folder that is not one itself belongs to: a project in
+ * the same repository (its root or a folder of it) that holds the folder, the deepest first. A
+ * folder only inside a project's folder is not enough: a project at the home folder would take
+ * every companion home, scratch folder and unrelated repository under it.
+ */
+export const projectRootOfFolder = (
   cwd: string,
-  projects: Pick<ProjectService["Service"], "getByWorkspaceRoot">,
+  roots: readonly string[],
+  gitEntryAt: (dir: string) => GitEntry = readGitEntry,
+): string | null => {
+  const repository = repositoryOf(cwd, gitEntryAt);
+  if (repository === null) return null;
+  const repoRoot = comparable(repository.root);
+  const folder = comparable(repository.folder);
+  return roots
+    .filter((root) => inside(repoRoot, comparable(root)) && inside(comparable(root), folder))
+    .toSorted((a, b) => comparable(b).length - comparable(a).length)[0] ?? null;
+};
+
+/**
+ * Where an imported session's thread goes. Sessions run in throwaway folders, worktrees and
+ * companion homes; giving each its own project filled the person's list with folders they never
+ * added. A project the person removed stays removed: an ordinary session in its folder gets no
+ * thread (null), as before; a companion's lead still shows, under No project.
+ */
+export const sessionLocation = Effect.fn("RubatoPiInventory.sessionLocation")(function* (
+  cwd: string,
+  options: { readonly companionLead: boolean },
+  projects: Pick<ProjectService["Service"], "getByWorkspaceRoot" | "listShells">,
   folders: Pick<ManagedProjectFolders["Service"], "ensureScratchProject">,
+  gitEntryAt: (dir: string) => GitEntry = readGitEntry,
 ) {
-  const project = yield* projects.getByWorkspaceRoot(cwd);
-  if (Option.isSome(project)) return { projectId: project.value.id };
+  const own = yield* projects.getByWorkspaceRoot(cwd);
+  if (Option.isSome(own)) return { projectId: own.value.id };
+  if (!options.companionLead) {
+    const removed = yield* projects.getByWorkspaceRoot(cwd, { includeDeleted: true });
+    if (Option.isSome(removed)) return null;
+  }
+  const shells = yield* projects.listShells();
+  const root = projectRootOfFolder(cwd, shells.map((shell) => shell.workspaceRoot), gitEntryAt);
+  const holder = root === null ? undefined : shells.find((shell) => shell.workspaceRoot === root);
+  if (holder) return { projectId: holder.id, worktreePath: cwd };
   const { projectId } = yield* folders.ensureScratchProject;
   return { projectId, worktreePath: cwd };
 });
@@ -140,13 +216,6 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
     SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} LIMIT 1
   `.pipe(Effect.map((rows) => rows.length > 0));
 
-  const projectFor = Effect.fn("RubatoPiInventory.projectFor")(function* (cwd: string) {
-    const existing = yield* projects.value.getByWorkspaceRoot(cwd, { includeDeleted: true });
-    if (Option.isSome(existing)) return existing.value.deletedAt ? null : existing.value;
-    return yield* projects.value.create({ commandId: CommandId.make(`rubato-inventory:${yield* uuid}`),
-      projectId: ProjectId.make(yield* uuid), title: projectTitleOf(cwd), workspaceRoot: cwd });
-  });
-
   // Sessions a thread already shows, or that can never get one, are settled for this server's
   // life: a pass over a thousand old sessions then reads nothing for them. Without this every
   // five-second pass asked the database about each one again (the live V2 server spent ~70% CPU).
@@ -164,12 +233,8 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
     if ((yield* threadOfPiSession(entry.sessionId)) !== null) { settledSessions.add(entry.sessionId); return; }
     const threadId = importedPiThreadId(instance.instanceId, entry.serverId, entry.sessionId);
     if (yield* knownThread(threadId)) { settledSessions.add(entry.sessionId); return; }
-    if (entry.companionLead === true && Option.isNone(folders)) return;
-    const location = yield* (
-      entry.companionLead === true && Option.isSome(folders)
-        ? companionLeadLocation(entry.cwd, projects.value, folders.value)
-        : projectFor(entry.cwd).pipe(Effect.map((project) => project === null ? null : { projectId: project.id }))
-    );
+    if (Option.isNone(folders)) return;
+    const location = yield* sessionLocation(entry.cwd, { companionLead: entry.companionLead === true }, projects.value, folders.value);
     if (location === null) { settledSessions.add(entry.sessionId); return; }
     const saved = yield* tryBridge("transcript", () => bridge.transcript(entry.sessionId));
     const snapshot = yield* instance.snapshot.getSnapshot;
