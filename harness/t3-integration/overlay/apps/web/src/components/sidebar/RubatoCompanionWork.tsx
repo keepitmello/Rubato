@@ -220,7 +220,8 @@ function LeadRow(props: {
             {status}
           </div>
           <div className="mt-1 flex h-5 min-w-0 items-center">{title}</div>
-          <div className="mt-0.5 flex h-5 min-w-0 items-center gap-1.5 text-xs">
+          {/* As tall as a thread card's bottom line, so every folded card in Working is one height. */}
+          <div className="mt-0.5 flex h-4 min-w-0 items-center gap-1.5 text-xs">
             {agents ?? said}
             <span className="flex-1" />
             {leadLogo}
