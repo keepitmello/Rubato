@@ -1,12 +1,13 @@
 // Rubato: what runs under the phone's thread list, as on the desktop's sidebar (apps/web
 // RubatoThreadAgents.tsx, RubatoCompanionWork.tsx):
-// - under a thread that has agents at work, one row of their models' logos and who they are ("Team
-//   imgbox", "2 agents"); a tap leaves the words and unfolds a line per agent by team (its logo, its
-//   name in its team, what it last said), and a line opens that agent;
+// - in a thread's row that has agents at work, their models' logos and who they are ("Team imgbox",
+//   "2 agents") on the row's bottom line left of the provider's logo, so the row keeps its height; a
+//   tap unfolds a line per agent by team below the row (its logo, its name in its team, what it last
+//   said), and a line opens that agent;
 // - at the end of Working, the leads companions started, which the list leaves out, under their
-//   companion's mark (its SVG icon, else its picture) while they run: a lead is one line (its model's logo, its title, its agents'
-//   logos boxed apart from it, when it last moved), and a tap unfolds what it last said, its agents
-//   by team and "Open".
+//   companion's mark (its SVG icon, else its picture) while they run: as a card a lead is two lines,
+//   as tall as the person's own rows (its project's icon, title and status; its agents or last words
+//   beside its model's logo), and its agents unfold below it.
 // The agents come from the Mac's status board (packages/shared rubatoWorkingAgents.ts), asked while
 // the list is on screen. The folds are kept in the phone's preferences.
 import { useAtomValue } from "@effect/atom-react";
@@ -290,6 +291,8 @@ function AgentLines(props: { agents: readonly WorkingAgent[]; environmentId: str
                 environmentId: props.environmentId,
                 threadId: props.threadId,
                 taskId: agent.id,
+                // The agent's conversation file is found under its project folder.
+                ...(agent.cwd ? { cwd: agent.cwd } : {}),
                 title: agent.name ?? l("에이전트", "Agent"),
                 model: agent.model,
                 live: true,
@@ -325,17 +328,18 @@ function AgentsSummary(props: {
       accessibilityState={{ expanded: props.open }}
       accessibilityLabel={props.open ? l("에이전트 숨기기", "Hide agents") : l("에이전트 보기", "Show agents")}
       onPress={props.onToggle}
-      hitSlop={6}
+      // On a row's bottom line it is no taller than the line, so the touch area reaches past it.
+      hitSlop={props.slim ? 6 : { top: 10, bottom: 10, left: 6, right: 6 }}
       className={
         props.slim
           ? "flex-row items-center gap-1.5 rounded-[5px] bg-subtle px-1 py-0.5 active:opacity-60"
-          : "min-h-[28px] min-w-0 flex-shrink flex-row items-center gap-2 active:opacity-60"
+          : "min-w-0 flex-shrink flex-row items-center gap-1.5 active:opacity-60"
       }
     >
       {/* Unfolded, the lines below show the logos, and this names the first group they fall in. */}
       {props.open && !props.slim ? null : <AgentMarks agents={props.agents} max={props.slim ? LEAD_MARKS_SHOWN : MARKS_SHOWN} size={14} />}
       {props.slim ? null : (
-        <Text numberOfLines={1} className="min-w-0 flex-shrink text-sm text-foreground-muted">
+        <Text numberOfLines={1} className="min-w-0 flex-shrink text-xs text-foreground-muted">
           {(props.open ? groups.slice(0, 1) : groups).map(groupLabel).join(" · ")}
         </Text>
       )}
@@ -345,41 +349,42 @@ function AgentsSummary(props: {
 }
 
 /**
- * A thread row with the agents it runs inside it: folded, one line under its title with their logos
- * and who they are; unfolded, a line per agent by team. Rows without agents at work render as they
- * are; with them, the row's divider moves below the agents.
+ * A thread row with the agents it runs inside it: folded, their logos and who they are on the row's
+ * bottom line, left of the provider's logo, so the row keeps the height of one without agents;
+ * unfolded, a line per agent by team below it, and the row's divider moves below them.
  */
 export function ThreadRowWithAgents(props: {
   environmentId: string;
   threadId: string;
   pane: Pane;
   showTrailingDivider: boolean;
-  renderRow: (showTrailingDivider: boolean) => ReactElement;
+  renderRow: (showTrailingDivider: boolean, agentsSummary?: ReactElement) => ReactElement;
 }) {
   const agents = useThreadAgents(props.environmentId, props.threadId);
   const [open, toggle] = usePhoneFold(`agents:${props.environmentId}:${props.threadId}`, false);
   if (agents.length === 0) return props.renderRow(props.showTrailingDivider);
+  const summary = (
+    <AgentsSummary
+      environmentId={props.environmentId}
+      threadId={props.threadId}
+      agents={agents}
+      open={open}
+      onToggle={toggle}
+    />
+  );
+  if (!open) return props.renderRow(props.showTrailingDivider, summary);
   return (
     <View className={props.pane === "sidebar" ? undefined : "bg-screen"}>
-      {props.renderRow(false)}
-      {/* Under the title, past the project's icon, as a line of the row. */}
-      <View className={props.pane === "sidebar" ? "-mt-2 pb-2 pl-9 pr-3" : "-mt-2.5 pb-2.5 pl-11 pr-5"}>
-        <AgentsSummary
+      {props.renderRow(false, summary)}
+      {/* Past the project's icon, under the row. */}
+      <View className={props.pane === "sidebar" ? "-mt-1 pb-2 pl-9 pr-3" : "-mt-1.5 pb-2.5 pl-11 pr-5"}>
+        <AgentGroups
+          groups={workingAgentGroups(agents)}
+          firstHeading={false}
           environmentId={props.environmentId}
           threadId={props.threadId}
-          agents={agents}
-          open={open}
-          onToggle={toggle}
+          pane={props.pane}
         />
-        {open ? (
-          <AgentGroups
-            groups={workingAgentGroups(agents)}
-            firstHeading={false}
-            environmentId={props.environmentId}
-            threadId={props.threadId}
-            pane={props.pane}
-          />
-        ) : null}
       </View>
       {props.showTrailingDivider && props.pane !== "sidebar" ? <View className="ml-5 h-px bg-border-subtle" /> : null}
     </View>
@@ -546,7 +551,7 @@ function LeadRow(props: {
     />
   ) : null;
   const said = !hasAgents && lead.said ? (
-    <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-muted">
+    <Text numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-muted">
       {lead.said}
     </Text>
   ) : null;
@@ -581,18 +586,18 @@ function LeadRow(props: {
         accessibilityRole="button"
         accessibilityLabel={thread.title}
         onPress={() => props.onSelectThread(thread)}
-        className={density === "slim" ? "min-h-[44px] justify-center active:opacity-60" : "gap-1 py-2 active:opacity-60"}
+        className={density === "slim" ? "min-h-[44px] justify-center active:opacity-60" : density === "card" ? "gap-1 py-2.5 active:opacity-60" : "gap-1 py-2 active:opacity-60"}
       >
         {density === "card" ? (
+          // As tall as the person's own rows: the project's icon, the title and its status, then its
+          // agents or last words beside the lead's logo.
           <>
-            <View className="flex-row items-center gap-1.5">
-              {projectIcon}
-              {projectName}
-              <View className="flex-1" />
+            <View className="flex-row items-center gap-2">
+              {projectIcon ? <View style={{ width: 20, alignItems: "center" }}>{projectIcon}</View> : null}
+              {title}
               {status}
             </View>
-            <View className="flex-row items-center">{title}</View>
-            <View className="min-h-[22px] flex-row items-center gap-2">
+            <View className={`flex-row items-center gap-2${project ? " pl-7" : ""}`}>
               {summary ?? said}
               <View className="flex-1" />
               {leadLogo}

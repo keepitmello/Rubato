@@ -1,5 +1,5 @@
 // What runs under the phone's thread list, as on the desktop's sidebar (status-board-edits.mjs):
-// a thread's agents at work folded to their logos inside its row, and the leads companions started,
+// a thread's agents at work folded to their logos on its row's bottom line, and the leads companions started,
 // which the list leaves out, at the end of Working under their companion as cards, two lines or one
 // (Settings > Threads > List display; rubato-shell/workingAgents.tsx, workingAgentsModel.ts). The
 // folds and that choice are kept in the phone's preferences. The agents come from the Mac's /rubato/status-board and /rubato/board-threads.
@@ -20,6 +20,30 @@ export const mobileWorkingAgentsEdits = {
       '  if (Array.isArray(parsed.rubatoSidebarFolds)) {\n    preferences.rubatoSidebarFolds = parsed.rubatoSidebarFolds.filter((key): key is string => typeof key === "string");\n  }\n'
         + '  if (parsed.rubatoCompanionDensity === "card" || parsed.rubatoCompanionDensity === "mid" || parsed.rubatoCompanionDensity === "slim") {\n'
         + '    preferences.rubatoCompanionDensity = parsed.rubatoCompanionDensity;\n  }\n'],
+  ],
+  // A row's agents at work sit at the start of the line with the provider's logo, so the row keeps
+  // its height; in a layout without that logo, under the title.
+  'apps/mobile/src/features/threads/thread-list-v2-items.tsx': [
+    ['  readonly snoozePresetMinute: string | undefined;\n  readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;\n  readonly project: EnvironmentProject | null;\n',
+      '  /** Rubato: the agents this thread runs, folded to one line (rubato-shell/workingAgents.tsx). */\n'
+        + '  readonly rubatoAgentsSummary?: ReactNode;\n'],
+    ['    <ThreadRowLines\n      content={rowItemContent}\n      layout={rowLayout}\n',
+      '    <ThreadRowLines\n      content={rowItemContent}\n      layout={rowLayout}\n      rubatoAgentsSummary={props.rubatoAgentsSummary}\n', 'replace'],
+    ['  readonly belowTitle?: ReactNode;\n}) {\n',
+      '  readonly belowTitle?: ReactNode;\n  /** Rubato: the agents at work, at the start of the provider logo\'s line. */\n  readonly rubatoAgentsSummary?: ReactNode;\n}) {\n', 'replace'],
+    ['  const slotTime = layout.top.at(-1)?.id === "time" ? layout.top.at(-1) : undefined;\n',
+      '  const rubatoSummaryLine = props.rubatoAgentsSummary\n'
+        + '    ? ((["bottom", "middle", "top"] as const).find((line) => lines[line]?.some((token) => token.id === "agents")) ?? null)\n'
+        + '    : null;\n'
+        + '  const rubatoBelowTitle = props.rubatoAgentsSummary && rubatoSummaryLine === null\n'
+        + '    ? props.rubatoAgentsSummary\n'
+        + '    : props.belowTitle;\n'],
+    ['              {line === errorLine && props.error ? (\n',
+      '              {line === rubatoSummaryLine ? (\n'
+        + '                <View className="min-w-0 shrink flex-row items-center">{props.rubatoAgentsSummary}</View>\n'
+        + '              ) : null}\n'],
+    ['            {isTitleLine && props.belowTitle ? (\n              <View className="mt-1" style={{ paddingLeft: titleTextInset }}>\n                {props.belowTitle}\n',
+      '            {isTitleLine && rubatoBelowTitle ? (\n              <View className="mt-1" style={{ paddingLeft: titleTextInset }}>\n                {rubatoBelowTitle}\n', 'replace'],
   ],
   'apps/mobile/src/features/home/HomeRouteScreen.tsx': [
     ['          onSelectThread={handleSelectThread}\n',
@@ -66,13 +90,13 @@ export const mobileWorkingAgentsEdits = {
       '        threadId={thread.id}',
       '        pane={sidebarSurface ? "sidebar" : "screen"}',
       '        showTrailingDivider={item.showTrailingDivider}',
-      '        renderRow={(rubatoTrailingDivider) => (',
+      '        renderRow={(rubatoTrailingDivider, rubatoAgentsSummary) => (',
       '      <ThreadListV2Row',
       '        rowLayout={rowLayout}',
       '',
     ].join('\n'), 'replace'],
     ['        timeLabel={item.timeLabel}\n        showTrailingDivider={item.showTrailingDivider}\n',
-      '        timeLabel={item.timeLabel}\n        showTrailingDivider={rubatoTrailingDivider}\n', 'replace'],
+      '        timeLabel={item.timeLabel}\n        showTrailingDivider={rubatoTrailingDivider}\n        rubatoAgentsSummary={rubatoAgentsSummary}\n', 'replace'],
     ['        activationKey={item.key}\n      />\n    );\n  };\n  const v2KeyExtractor',
       '        activationKey={item.key}\n      />\n        )}\n      />\n    );\n  };\n  const v2KeyExtractor', 'replace'],
     ['                data={threadListV2Items}\n', '                data={rubatoListItems}\n', 'replace'],
