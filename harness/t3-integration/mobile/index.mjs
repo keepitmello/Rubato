@@ -16,6 +16,7 @@
 //   tailscale-edits.mjs    Add environment: Tailscale on this phone too, and a link to it
 //   session-prompt-edits.mjs  a new task's system prompt in its thread settings sheet
 //   working-agents-edits.mjs  agents under their threads and companions' leads at the end of Working
+//   subagent-vendor-edits.mjs  a subagent's row and avatar show its model's company, not Rubato
 //   project-list-edits.mjs  swipe to remove a project, Settings > Projects as the project list
 //
 // Two files must never edit one file at the same anchor: apply.mjs undoes an edit by
@@ -39,6 +40,7 @@ import { mobilePickerPrefsEdits, mobilePickerPrefsOverlays } from './picker-pref
 import { mobileBrandingEdits, mobileBrandingOverlays } from './branding-edits.mjs';
 import { mobileSessionPromptEdits, mobileSessionPromptOverlays } from './session-prompt-edits.mjs';
 import { mobileWorkingAgentsEdits, mobileWorkingAgentsOverlays } from './working-agents-edits.mjs';
+import { mobileSubagentVendorEdits, mobileSubagentVendorOverlays } from './subagent-vendor-edits.mjs';
 import { mobileProjectListEdits, mobileProjectListOverlays } from './project-list-edits.mjs';
 
 const tables = [
@@ -61,6 +63,7 @@ const tables = [
   [mobileBrandingEdits, mobileBrandingOverlays],
   [mobileSessionPromptEdits, mobileSessionPromptOverlays],
   [mobileWorkingAgentsEdits, mobileWorkingAgentsOverlays],
+  [mobileSubagentVendorEdits, mobileSubagentVendorOverlays],
   [mobileProjectListEdits, mobileProjectListOverlays],
 ];
 

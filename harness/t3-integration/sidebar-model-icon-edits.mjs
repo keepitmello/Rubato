@@ -4,6 +4,8 @@
 // 인스턴스의 아이콘을 그리는데, Rubato 한 인스턴스에는 여러 회사의 모델이 실려 있어서
 // 모든 Rubato 스레드가 앱 로고로 보였다. 모델 선택기와 같은 매핑(rubatoModelIcons)으로
 // 스레드가 쓰는 모델의 회사 로고를 그린다. 모델을 모르면 기존 인스턴스 아이콘 그대로다.
+// 채팅의 서브에이전트·팀원 아바타(묶음 머리와 각 줄)와 호버 카드도 같은 매핑으로 회사 로고를
+// 그리고, 호버 카드는 "Anthropic · Opus 5.5"처럼 회사 이름을 앞에 붙인다.
 export const sidebarModelIconOverlays = [
   'apps/web/src/components/sidebar/rubatoThreadModelIcon.ts',
   'apps/web/src/components/sidebar/rubatoThreadModelIcon.test.ts',
@@ -52,5 +54,53 @@ export const sidebarModelIconEdits = {
   'apps/web/src/components/CommandPaletteThreadItems.tsx': [
     ['            driverKind={providerEntry?.driverKind ?? null}\n',
       '            model={thread.modelSelection.model}\n'],
+  ],
+  // A subagent's avatar in the chat (a folded group's strip and each row) draws its model's
+  // company, not the Rubato instance's logo.
+  'apps/web/src/components/chat/V2LifecycleRow.tsx': [
+    ['import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";\n',
+      'import type { Icon } from "../Icons";\nimport { threadModelIcon } from "../sidebar/rubatoThreadModelIcon";\n'],
+    ['function SubagentAvatar({\n  driver,\n',
+      'function SubagentAvatar({\n  modelIcon: ModelIcon,\n  driver,\n', 'replace'],
+    ['  status?: OrchestrationV2TurnItem["status"] | undefined;\n  className?: string;\n}) {\n',
+      '  status?: OrchestrationV2TurnItem["status"] | undefined;\n  className?: string;\n'
+        + '  /** Rubato: the model\'s company logo, drawn in place of the provider instance\'s. */\n'
+        + '  modelIcon?: Icon | null | undefined;\n}) {\n', 'replace'],
+    ['      {driver ? (\n        <ProviderInstanceIcon\n',
+      '      {ModelIcon ? (\n        <ModelIcon className="size-3.5 text-foreground" />\n      ) : driver ? (\n        <ProviderInstanceIcon\n', 'replace'],
+    ['  driver,\n  remote,\n  ...props\n}: {\n',
+      '  driver,\n  remote,\n  model,\n  ...props\n}: {\n', 'replace'],
+    ['  remote?: OrchestrationV2RemoteTaskChild | undefined;\n  status?: OrchestrationV2TurnItem["status"] | undefined;\n}) {\n',
+      '  remote?: OrchestrationV2RemoteTaskChild | undefined;\n  status?: OrchestrationV2TurnItem["status"] | undefined;\n'
+        + '  /** Rubato: the subagent\'s model, so a Rubato subagent draws its company\'s logo. */\n'
+        + '  model?: string | null | undefined;\n}) {\n', 'replace'],
+    ['  const anyInstanceBadge = useAtomValue(providersAtom, (providers) =>\n',
+      '  const modelDriver = providerDriver ?? (remote === undefined ? driver : undefined) ?? null;\n'
+        + '  const ModelIcon = model ? threadModelIcon(modelDriver, model) : null;\n'],
+    ['      showBadge={showBadge}\n      anyInstanceBadge={anyInstanceBadge}\n',
+      '      showBadge={ModelIcon ? false : showBadge}\n      anyInstanceBadge={anyInstanceBadge}\n      modelIcon={ModelIcon}\n', 'replace'],
+    ['        remote={remote}\n        status={status ?? undefined}\n',
+      '        remote={remote}\n        status={status ?? undefined}\n        model={agent?.model ?? agent?.modelSelection?.model}\n', 'replace'],
+  ],
+  'apps/web/src/components/chat/TimelineV2EventRow.tsx': [
+    ['      completedAt: live?.completedAt ?? item.completedAt,\n    };\n',
+      '      completedAt: live?.completedAt ?? item.completedAt,\n      model: live?.model ?? live?.modelSelection?.model ?? null,\n    };\n', 'replace'],
+    ['            {agents.slice(0, 3).map(({ item, status }) => (\n',
+      '            {agents.slice(0, 3).map(({ item, status, model }) => (\n', 'replace'],
+    ['                remote={item.remoteChild}\n                status={agents.length === 1 ? status : undefined}\n',
+      '                remote={item.remoteChild}\n                status={agents.length === 1 ? status : undefined}\n                model={model}\n', 'replace'],
+  ],
+  // A subagent's hover card names its model's company beside that company's logo.
+  'apps/web/src/components/chat/SubagentTooltipContent.tsx': [
+    ['import { cn } from "~/lib/utils";\n',
+      'import { threadModelIcon } from "../sidebar/rubatoThreadModelIcon";\nimport { subagentCompanyLabel } from "../rubatoAgentPanelModel";\n'],
+    ['  const driver = props.provider?.driver ?? props.driver;\n',
+      '  const driver = props.provider?.driver ?? props.driver;\n'
+        + '  const ModelIcon = driver && modelSlug ? threadModelIcon(driver, modelSlug) : null;\n'
+        + '  const company = driver === "rubato-pi" ? subagentCompanyLabel(modelSlug) : null;\n', 'replace'],
+    ['        {driver ? (\n          <ProviderInstanceIcon\n',
+      '        {ModelIcon ? (\n          <ModelIcon className="size-3 shrink-0 opacity-60" aria-hidden />\n        ) : driver ? (\n          <ProviderInstanceIcon\n', 'replace'],
+    ['            {showInstanceBadge ? `${modelLabel} · ${entry.displayName}` : modelLabel}\n',
+      '            {company\n              ? `${company} · ${modelLabel}`\n              : showInstanceBadge\n                ? `${modelLabel} · ${entry.displayName}`\n                : modelLabel}\n', 'replace'],
   ],
 };

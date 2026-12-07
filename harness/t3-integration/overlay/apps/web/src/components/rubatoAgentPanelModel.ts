@@ -17,6 +17,7 @@ import {
   type SubagentUsage,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { OrchestrationV2Subagent } from "@t3tools/contracts";
+import { rubatoProviderLabelOf } from "@t3tools/shared/rubatoProviderLabels";
 
 import type { RubatoSessionAgent, RubatoSessionState } from "../state/rubatoSessionState";
 
@@ -384,10 +385,31 @@ export function mergeRubatoAgents(
 export function formatSubagentModelLabel(model: string | null, effort: string | null): string | null {
   if (!model) return null;
   const compact = model
+    .replace(/^[^/]+\//, "")
     .replace(/^claude-/, "")
     .replace(/-\d{8}$/, "")
     .replace(/-latest$/, "");
   return effort ? `${compact} · ${effort}` : compact;
+}
+
+/** The company a model runs through, as the picker names it ("Anthropic" for anthropic/…). */
+export function subagentCompanyLabel(model: string | null | undefined): string | null {
+  const slug = model?.trim() ?? "";
+  const slash = slug.indexOf("/");
+  return slash > 0 ? rubatoProviderLabelOf(slug.slice(0, slash)) : null;
+}
+
+/**
+ * An agent's model as its cards and rows say it: the company it runs through, then the model
+ * ("Anthropic · Opus 5.5 · High"), since one Rubato provider carries every company's models.
+ */
+export function agentModelText(
+  agent: Pick<RubatoSubagent, "model" | "modelLabel" | "effort">,
+): string | null {
+  const model = agent.modelLabel ?? formatSubagentModelLabel(agent.model, agent.effort ?? null);
+  if (!model) return null;
+  const company = subagentCompanyLabel(agent.model);
+  return company ? `${company} · ${model}` : model;
 }
 
 export function formatSpeedLabel(score: number | null | undefined): string {

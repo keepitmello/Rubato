@@ -3,7 +3,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { RubatoSessionState } from "../state/rubatoSessionState";
 import {
+  agentModelText,
   deriveAgentPanelModel,
+  formatSubagentModelLabel,
   mergeRubatoAgents,
   rubatoAgentsFromProjectedSubagents,
   rubatoAgentsFromSessionState,
@@ -172,5 +174,23 @@ describe("Agents panel rows from the server's session state", () => {
     // The richer session row wins on duplicate id.
     expect(combined.directAgents.find((agent) => agent.id === "st_solo")?.label).toBe("Review the port");
     expect(combined.liveCount).toBe(2);
+  });
+});
+
+describe("agentModelText", () => {
+  it("names the company a Rubato model runs through before the model", () => {
+    expect(agentModelText({ model: "anthropic/claude-opus-5-5-sub", modelLabel: "Opus 5.5 [sub] · High", effort: "high" })).toBe(
+      "Anthropic · Opus 5.5 [sub] · High",
+    );
+    expect(agentModelText({ model: "openai-codex/gpt-6-astra", modelLabel: null, effort: null })).toBe("OpenAI · gpt-6-astra");
+  });
+
+  it("keeps a model with no known route as it is", () => {
+    expect(agentModelText({ model: "gemini-4-neon", modelLabel: null, effort: "medium" })).toBe("gemini-4-neon · medium");
+    expect(agentModelText({ model: null, modelLabel: null, effort: null })).toBeNull();
+  });
+
+  it("drops the route from a raw slug so the company is not said twice", () => {
+    expect(formatSubagentModelLabel("anthropic/claude-opus-5-5-sub", "high")).toBe("opus-5-5-sub · high");
   });
 });
