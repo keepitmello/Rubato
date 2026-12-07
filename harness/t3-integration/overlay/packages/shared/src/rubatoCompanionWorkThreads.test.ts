@@ -148,7 +148,7 @@ it("reads the first line of the lead's latest reply without Markdown marks", () 
 });
 
 it("puts a team's members together, teams before the plain subagents", () => {
-  const agent = (id: string, team: string | null) => ({ id, hostSessionId: "s", name: id, team, model: null, doing: null });
+  const agent = (id: string, team: string | null) => ({ id, hostSessionId: "s", name: id, team, model: null, doing: null, cwd: null });
   const groups = workingAgentGroups([agent("solo1", null), agent("owner", "imgbox"), agent("review", "imgbox"), agent("x", "docs")]);
   expect(groups.map((group) => [group.team, group.agents.map((item) => item.id)])).toEqual([
     ["imgbox", ["owner", "review"]],

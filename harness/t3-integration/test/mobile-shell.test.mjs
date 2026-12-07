@@ -72,3 +72,17 @@ test('the phone opens on companions, then threads and usage, with pull requests 
   for (const icon of ['rubato_companions', 'rubato_threads'])
     await readFile(new URL(`../overlay/apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/${icon}.xml`, import.meta.url));
 });
+
+test('a thread\'s folded agents sit on its row\'s logo line, so the row keeps the height of one without agents', {skip: !process.env.T3_SOURCE}, async () => {
+  const pin = JSON.parse(await readFile(new URL('../upstream.json', import.meta.url), 'utf8'));
+  const relative = 'apps/mobile/src/features/threads/thread-list-v2-items.tsx';
+  const text = mobileEdits[relative].reduce(
+    (out, [anchor, addition, mode]) => mode === 'replace' ? out.replace(anchor, addition) : out.replace(anchor, addition + anchor),
+    execFileSync('git', ['-C', process.env.T3_SOURCE, 'show', `${pin.upstreamCommit}:${relative}`], {encoding: 'utf8', maxBuffer: 1 << 28}));
+  // The line that holds the provider's logo takes the summary first; no line is added for it.
+  assert.match(text, /rubatoSummaryLine = props\.rubatoAgentsSummary\n\s+\? \(\(\["bottom", "middle", "top"\] as const\)\.find\(\(line\) => lines\[line\]\?\.some\(\(token\) => token\.id === "agents"\)\)/);
+  assert.match(text, /\{line === rubatoSummaryLine \? \(\n\s+<View className="min-w-0 shrink flex-row items-center">\{props\.rubatoAgentsSummary\}<\/View>/);
+  assert.match(text, /<ThreadRowLines\n\s+content=\{rowItemContent\}\n\s+layout=\{rowLayout\}\n\s+rubatoAgentsSummary=\{props\.rubatoAgentsSummary\}/);
+  const home = mobileEdits['apps/mobile/src/features/home/HomeScreen.tsx'].map(([, addition]) => addition).join('\n');
+  assert.ok(home.includes('rubatoAgentsSummary={rubatoAgentsSummary}'));
+});
