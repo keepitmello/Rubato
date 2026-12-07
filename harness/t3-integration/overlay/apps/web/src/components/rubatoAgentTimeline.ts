@@ -55,10 +55,11 @@ export function agentTimeline(
   const turnItems: OrchestrationV2TurnItem[] = [];
   const runs: Run[] = [];
   // Rows order by time, and pieces of one message share a timestamp; every piece takes
-  // the next millisecond so the file order holds.
+  // the next millisecond so the file order holds. A time that is not a number (an older
+  // server sent ISO strings) is skipped, so one bad entry cannot take the app down.
   let clock = 0;
   const stamp = (at: number | undefined) => {
-    clock = Math.max(clock + 1, at ?? 0);
+    clock = Math.max(clock + 1, typeof at === "number" && Number.isFinite(at) ? at : 0);
     return new Date(clock).toISOString();
   };
   const runAt = (createdAt: string): Run => {
