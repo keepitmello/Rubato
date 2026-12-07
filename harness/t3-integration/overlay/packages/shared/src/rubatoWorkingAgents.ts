@@ -17,6 +17,8 @@ export interface WorkingAgent {
   readonly model: string | null;
   /** What it last said, the tool it waits on, or the task it was given. */
   readonly doing: string | null;
+  /** The project folder the board found it in, where its conversation file lives; the phone sends it to open the agent. */
+  readonly cwd: string | null;
 }
 
 /** The parts of the board's answer this reads. */
@@ -24,6 +26,7 @@ export interface WorkingAgentBoard {
   readonly groups?: ReadonlyArray<{
     readonly kind: string;
     readonly name?: string | null;
+    readonly cwd?: string | null;
     readonly members: ReadonlyArray<{
       readonly name?: string | null;
       readonly model: string | null;
@@ -52,6 +55,7 @@ export function workingAgentsBySession(board: WorkingAgentBoard | null): Readonl
         team: group.kind === "team" ? (group.name ?? "team") : null,
         model: node.model,
         doing: node.narration ?? node.pendingTool ?? node.task,
+        cwd: group.cwd ?? null,
       };
       const list = bySession.get(host);
       if (list) list.push(agent);
