@@ -155,44 +155,53 @@ async function readTaskEventTranscript(stateDir, taskId, version) {
   if (taskInfo) {
     try { record = JSON.parse(await readFile(taskFile, 'utf8')); } catch {}
   }
+  // The panel takes `at` as epoch ms, as transcriptItems gives it; the task record and the
+  // event log write ISO strings.
+  const when = (value) => {
+    const at = Date.parse(typeof value === 'string' ? value : '');
+    return Number.isFinite(at) ? { at } : {};
+  };
   const promptText = record?.spawn_spec?.prompt ?? record?.prompt;
   if (typeof promptText === 'string' && promptText.trim()) {
     const body = briefOf(promptText);
-    if (body.trim()) {
-      items.push({ kind: 'user', text: bounded(body, LIMITS.text), ...(record?.created_at ? { at: record.created_at } : {}) });
-    }
+    if (body.trim()) items.push({ kind: 'user', text: bounded(body, LIMITS.text), ...when(record?.created_at) });
   }
   let sawAssistantText = false;
+  let messages = 0;
   if (eventsInfo) {
     let raw = '';
     try { raw = await readFile(eventsFile, 'utf8'); } catch {}
-    let messages = 0;
-    for (const line of raw.split('\n')) {
+    for (const [index, line] of raw.split('\n').entries()) {
       if (!line.trim()) continue;
       let entry;
       try { entry = JSON.parse(line); } catch { continue; }
-      const at = typeof entry.timestamp === 'string' ? entry.timestamp : undefined;
+      const at = when(entry.timestamp);
       const payload = entry.payload ?? {};
       if (entry.type === 'assistant_message' && typeof payload.text === 'string' && payload.text.trim()) {
         sawAssistantText = true;
-        items.push({ kind: 'assistant', text: bounded(payload.text, LIMITS.text), message: messages++, ...(at ? { at } : {}) });
+        items.push({ kind: 'assistant', text: bounded(payload.text, LIMITS.text), message: messages++, ...at });
       } else if (entry.type === 'tool_use' && typeof payload.tool === 'string') {
+        // The log keeps a finished call's name and outcome only, so it lands done with no text.
         items.push({
           kind: 'tool',
+          id: `event-${index}`,
           name: payload.tool,
-          title: payload.tool,
+          ...toolPresentation(payload.tool),
+          input: '',
+          output: '',
           ...(payload.is_error ? { isError: true } : {}),
-          ...(at ? { at } : {}),
+          message: messages,
+          ...at,
         });
       } else if (entry.type === 'assistant_error' && typeof payload.message === 'string' && payload.message.trim()) {
-        items.push({ kind: 'assistant', text: bounded(payload.message, LIMITS.text), isError: true, message: messages++, ...(at ? { at } : {}) });
+        items.push({ kind: 'error', text: bounded(payload.message, LIMITS.toolOutput), message: messages++, ...at });
       } else if (entry.type === 'team_message_delivered' && typeof payload.from === 'string') {
-        items.push({ kind: 'user', text: `[team message from ${payload.from}]`, ...(at ? { at } : {}) });
+        items.push({ kind: 'user', text: `[team message from ${payload.from}]`, ...at });
       }
     }
   }
   if (!sawAssistantText && typeof record?.final_response === 'string' && record.final_response.trim()) {
-    items.push({ kind: 'assistant', text: bounded(record.final_response, LIMITS.text), ...(record.updated_at ? { at: record.updated_at } : {}) });
+    items.push({ kind: 'assistant', text: bounded(record.final_response, LIMITS.text), message: messages, ...when(record.updated_at) });
   }
   return { found: items.length > 0 || taskInfo !== null, version: current, items };
 }
