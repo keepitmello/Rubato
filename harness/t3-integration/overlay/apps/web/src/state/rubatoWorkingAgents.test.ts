@@ -32,6 +32,8 @@ describe("workingAgentsBySession", () => {
     expect([...bySession.keys()]).toEqual(["lead-a"]);
     expect(bySession.get("lead-a")?.map((agent) => agent.id)).toEqual(["st_a"]);
     expect(bySession.get("lead-a")?.[0]?.doing).toBe("Comparing screenshots");
+    // The folder its conversation lives in, which the phone sends to open it.
+    expect(bySession.get("lead-a")?.[0]?.cwd).toBe("/work");
   });
 
   it("keeps an agent that has been silent for a long time: silence is not judged", () => {
