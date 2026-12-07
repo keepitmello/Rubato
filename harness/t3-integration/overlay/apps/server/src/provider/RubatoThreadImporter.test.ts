@@ -17,8 +17,8 @@ import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStor
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { RubatoThreadImporter, SAID_RUN_PREFIX, isRubatoRun, isSaidRun, layer as importerLayer, saidRunId, sessionMessageRecords,
   sessionMessageRun } from "./RubatoThreadImporter.ts";
-import { LEAD_MARK_GRACE_MS, companionLeadLocation, emptySession, engineRunning, engineThreadModelSelection,
-  leadMarkPending } from "./RubatoPiInventory.ts";
+import { LEAD_MARK_GRACE_MS, emptySession, engineRunning, engineThreadModelSelection, leadMarkPending,
+  projectRootOfFolder, sessionLocation, type GitEntry } from "./RubatoPiInventory.ts";
 import { gapsFromProviderEvents } from "./RubatoPiSessions.ts";
 
 const context = { version: 1 as const, records: [{
@@ -221,6 +221,68 @@ describe("a turn the engine runs while T3 holds no stream (RubatoPiInventory.ts)
   });
 });
 
+describe("where an imported session goes (only the person adds projects)", () => {
+  const scratchId = ProjectId.make("no-project");
+  const shell = (id: string, workspaceRoot: string) => ({ id: ProjectId.make(id), workspaceRoot }) as never;
+  // A small disk: the home folder is a project, demo-app is a repository with a worktree outside it,
+  // writing-workbench holds career-tracker, its own repository and project.
+  const disk: Record<string, GitEntry> = {
+    "/u/repos/demo-app": { kind: "dir" },
+    "/u/.rubato/t3-home/worktrees/demo-app/feat-x": { kind: "file", text: "gitdir: /u/repos/demo-app/.git/worktrees/feat-x\n" },
+    "/u/repos/writing": { kind: "dir" },
+    "/u/repos/writing/career": { kind: "dir" },
+    "/u/repos/kazum": { kind: "dir" },
+    "/u/repos/lab": { kind: "dir" },
+    "/u/repos/lab/sub": { kind: "file", text: "gitdir: ../.git/modules/sub" },
+  };
+  const gitAt = (dir: string) => disk[dir] ?? null;
+  const roots = ["/u", "/u/repos/demo-app", "/u/repos/writing", "/u/repos/writing/career", "/u/repos/lab"];
+
+  it("finds the project of a folder in the same repository, a worktree's by its main checkout", () => {
+    expect(projectRootOfFolder("/u/repos/demo-app/src", roots, gitAt)).toBe("/u/repos/demo-app");
+    expect(projectRootOfFolder("/u/.rubato/t3-home/worktrees/demo-app/feat-x/src", roots, gitAt)).toBe("/u/repos/demo-app");
+    expect(projectRootOfFolder("/u/repos/writing/career/notes", roots, gitAt)).toBe("/u/repos/writing/career");
+  });
+
+  it("does not hand a folder to a project it is only somewhere under", () => {
+    // The home folder project would otherwise take every companion home, scratch run and other repository.
+    expect(projectRootOfFolder("/u/.rubato/companions/companion-e7c3a57f", roots, gitAt)).toBeNull();
+    expect(projectRootOfFolder("/u/repos/kazum", roots, gitAt)).toBeNull();
+    expect(projectRootOfFolder("/private/tmp/demo-app-flex88", roots, gitAt)).toBeNull();
+    // A submodule is a repository of its own.
+    expect(projectRootOfFolder("/u/repos/lab/sub", roots, gitAt)).toBeNull();
+  });
+
+  const place = (cwd: string, options: { companionLead: boolean; own?: "active" | "removed"; shells?: never[] }) =>
+    Effect.runPromise(sessionLocation(cwd, { companionLead: options.companionLead }, {
+      getByWorkspaceRoot: (_root, lookup) => options.own === "active" && lookup?.includeDeleted !== true
+        ? Effect.succeedSome({ id: ProjectId.make("own") } as never)
+        : options.own === "removed" && lookup?.includeDeleted === true
+          ? Effect.succeedSome({ id: ProjectId.make("removed"), deletedAt: "2026-12-01T00:00:00.000Z" } as never)
+          : Effect.succeedNone,
+      listShells: () => Effect.succeed(options.shells ?? []),
+    }, { ensureScratchProject: Effect.succeed({ projectId: scratchId }) }, gitAt));
+
+  it("puts a session from an unregistered folder under No project, keeping its folder", async () => {
+    for (const companionLead of [false, true]) {
+      expect(await place("/private/tmp/demo-app-flex88", { companionLead }))
+        .toEqual({ projectId: scratchId, worktreePath: "/private/tmp/demo-app-flex88" });
+    }
+  });
+
+  it("uses the session folder's own project, and the holding project with the folder as its checkout", async () => {
+    expect(await place("/w", { companionLead: false, own: "active" })).toEqual({ projectId: "own" });
+    const cwd = "/u/.rubato/t3-home/worktrees/demo-app/feat-x";
+    expect(await place(cwd, { companionLead: false, shells: [shell("home", "/u"), shell("demo-app", "/u/repos/demo-app")] }))
+      .toEqual({ projectId: "demo-app", worktreePath: cwd });
+  });
+
+  it("keeps a removed project's folder out for an ordinary session, but still shows a companion's lead", async () => {
+    expect(await place("/gone", { companionLead: false, own: "removed" })).toBeNull();
+    expect(await place("/gone", { companionLead: true, own: "removed" })).toEqual({ projectId: scratchId, worktreePath: "/gone" });
+  });
+});
+
 describe("a lead opened by a companion", () => {
   const cwd = "/work/unregistered";
   const scratchId = ProjectId.make("no-project");
@@ -233,11 +295,12 @@ describe("a lead opened by a companion", () => {
     const ids = Layer.succeed(IdAllocator.IdAllocatorV2, { derive: { providerThread: () => "native-lead" } } as never);
     await Effect.runPromise(Effect.gen(function* () {
       const importer = yield* RubatoThreadImporter;
-      const location = yield* companionLeadLocation(cwd, { getByWorkspaceRoot: (root, options) => {
+      const location = yield* sessionLocation(cwd, { companionLead: true }, { getByWorkspaceRoot: (root, options) => {
         expect(root).toBe(cwd);
         expect(options?.includeDeleted).not.toBe(true);
         return Effect.succeedNone;
-      } }, { ensureScratchProject: Effect.succeed({ projectId: scratchId }) });
+      }, listShells: () => Effect.succeed([]) }, { ensureScratchProject: Effect.succeed({ projectId: scratchId }) });
+      if (location === null) throw new Error("a lead always has a place");
       yield* importer.importPiSessionThread({ ...location, threadId: ThreadId.make("lead"),
         title: "Lead", sessionId: "existing-pi-session",
         modelSelection: { instanceId: ProviderInstanceId.make("rubato-pi"), model: "claude" },
@@ -251,8 +314,8 @@ describe("a lead opened by a companion", () => {
   });
 
   it("uses a registered project without allocating a projectless home", async () => {
-    const location = await Effect.runPromise(companionLeadLocation(cwd,
-      { getByWorkspaceRoot: () => Effect.succeedSome({ id: registeredId } as never) },
+    const location = await Effect.runPromise(sessionLocation(cwd, { companionLead: true },
+      { getByWorkspaceRoot: () => Effect.succeedSome({ id: registeredId } as never), listShells: () => Effect.die("unexpected list") },
       { ensureScratchProject: Effect.die("unexpected projectless home") }));
     expect(location).toEqual({ projectId: registeredId });
   });
