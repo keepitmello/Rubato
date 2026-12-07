@@ -17,8 +17,8 @@
  * where it can also be stopped or told something.
  */
 import {
+  agentModelText,
   formatSpeedLabel,
-  formatSubagentModelLabel,
   type AgentPanelModel,
   type AgentPanelWorkflowGroup,
   type RubatoSubagent as RuntimeSubagent,
@@ -178,7 +178,7 @@ export function agentMetaParts(agent: RuntimeSubagent): string[] {
   const task = agentTaskLabel(agent).trim().toLocaleLowerCase();
   const role =
     agent.role && agent.role.trim().toLocaleLowerCase() !== task ? capitalize(agent.role) : null;
-  const model = agent.modelLabel ?? formatSubagentModelLabel(agent.model, agent.effort);
+  const model = agentModelText(agent);
   const turns = agent.usage?.turns;
   return [
     role,
@@ -282,7 +282,7 @@ export function AgentMetaLine({
   compact?: boolean;
   className?: string;
 }) {
-  const model = agent.modelLabel ?? formatSubagentModelLabel(agent.model, agent.effort);
+  const model = agentModelText(agent);
   const parts = agentMetaParts(agent);
   const shown = compact ? parts.filter((part, index) => index === 0 || part === model).slice(0, 2) : parts;
   if (shown.length === 0 && !after) return null;

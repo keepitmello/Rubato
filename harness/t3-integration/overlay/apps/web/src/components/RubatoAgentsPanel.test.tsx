@@ -68,7 +68,7 @@ describe("RubatoAgentsPanel", () => {
     const html = render([agent({ id: "st_a" })]);
     expect(html).toContain("Isolated T3 sandbox for the Agents panel redesign");
     expect(html).not.toContain("opus-5-5 · high ·");
-    expect(agentMetaParts(agent({ id: "st_a" }))).toEqual(["Opus 5.5 · High", "Speed 176", "turn 14"]);
+    expect(agentMetaParts(agent({ id: "st_a" }))).toEqual(["Anthropic · Opus 5.5 · High", "Speed 176", "turn 14"]);
     expect(html).not.toMatch(/tools/);
   });
 
@@ -107,10 +107,10 @@ describe("RubatoAgentsPanel", () => {
     expect(textOf(html)).toContain("1 working · 1 done");
     expect(html).toContain(">1/2 done<");
     expect(html).toContain(">1 in progress<");
-    expect(textOf(html)).toContain("Owner · Opus 5.5 · High");
-    expect(textOf(html)).toContain("Verifier · Opus 5.5 · High");
+    expect(textOf(html)).toContain("Owner · Anthropic · Opus 5.5 · High");
+    expect(textOf(html)).toContain("Verifier · Anthropic · Opus 5.5 · High");
     // Each part is its own text for the Korean interface; the model is a name and stays as written.
-    expect(html).toContain('<span translate="no">Opus 5.5 · High</span>');
+    expect(html).toContain('<span translate="no">Anthropic · Opus 5.5 · High</span>');
     expect(html).toContain("<span>Owner</span>");
   });
 
