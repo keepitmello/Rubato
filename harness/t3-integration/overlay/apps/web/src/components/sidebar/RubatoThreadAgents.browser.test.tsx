@@ -206,6 +206,9 @@ describe("agents under Working threads", () => {
       expect(lead.textContent).toContain("N:1 member migration");
       expect(lead.querySelectorAll("[data-rubato-model-mark]")).toHaveLength(2);
       expect(group.textContent).not.toContain("Review is back");
+      // Folded, it is as tall as the person's own Working card, team or not.
+      const ownCard = working[0]!.querySelector<HTMLElement>('[style*="--sidebar-card-height"]')!;
+      expect(lead.getBoundingClientRect().height).toBe(ownCard.getBoundingClientRect().height);
 
       // Its team unfolds inside it: what the lead last said first, then its agents; one team, no heading.
       const before = screen.router!.state.location.pathname;
