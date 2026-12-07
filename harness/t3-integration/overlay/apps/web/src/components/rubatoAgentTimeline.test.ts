@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { withWriting, type AgentTranscriptItem } from "../state/rubatoAgents";
 import { deriveMessagesTimelineRows } from "./chat/MessagesTimeline.logic";
 import { agentTimeline } from "./rubatoAgentTimeline";
+
+// The timeline logic imports the diff worker pool, whose worker module needs a browser `self`.
+vi.mock("@pierre/diffs/worker/worker.js?worker", () => ({ default: class {} }));
 
 const t0 = Date.parse("2026-10-03T00:00:00Z");
 const tool = (id: string, name: string, itemType: "dynamic_tool_call" | "command_execution") =>
@@ -118,6 +121,15 @@ describe("agentTimeline", () => {
       entry.kind === "message" ? [entry.message] : [],
     );
     expect(after.at(-1)).toMatchObject({ id: said.at(-1)?.id, streaming: false });
+  });
+
+  it("a time that is not epoch ms is skipped instead of crashing the panel", () => {
+    // An older server sent the task log's ISO strings as `at`.
+    const items = [
+      { kind: "user", text: "Judge the plan", at: "2026-12-07T04:44:48.374Z" },
+      { kind: "assistant", text: "GO.", message: 0, at: Number.NaN },
+    ] as unknown as AgentTranscriptItem[];
+    expect(rows(items, false).map(shape)).toEqual(["user: Judge the plan", "assistant: GO."]);
   });
 
   it("nothing being written leaves the file's items as they are", () => {
