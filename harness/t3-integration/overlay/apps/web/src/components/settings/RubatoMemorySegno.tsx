@@ -30,6 +30,7 @@ import {
   BackLink,
   DetailHero,
   Dots,
+  InlineText,
   ListRow,
   Loading,
   MemoryList,
@@ -37,6 +38,7 @@ import {
   monthDay,
   Muted,
   namedInInterface,
+  NoteLines,
   Quiet,
   RowTitle,
 } from "./RubatoMemoryParts";
@@ -194,7 +196,7 @@ function SegnoBody({
                 }
               >
                 <RowTitle clamp={2}>
-                  <span translate="no">{day.headline || day.date}</span>
+                  <InlineText text={day.headline || day.date} />
                 </RowTitle>
                 <Muted>
                   <Dots parts={[day.daily ? "Daily record" : null, day.diary ? "Diary" : null]} />
@@ -218,7 +220,7 @@ function SegnoBody({
             {view.weekly.map((week) => (
               <ListRow key={week.week} onClick={() => onRead(week.path)} trailing={<span translate="no">{week.week.replace(/^\d{4}-/, "")}</span>}>
                 <RowTitle clamp={2}>
-                  <span translate="no">{week.headline}</span>
+                  <InlineText text={week.headline} />
                 </RowTitle>
               </ListRow>
             ))}
@@ -235,18 +237,14 @@ function SegnoBody({
                 key={entity.path}
                 type="button"
                 role="listitem"
-                title={entity.summary ?? undefined}
+                title={entity.summary ? entity.summary.replace(/\*\*|`/g, "") : undefined}
                 className="min-w-0 cursor-pointer rounded-[var(--rb-radius-menu)] px-4 py-2 text-left transition-colors hover:bg-[var(--rb-fill-quiet)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 onClick={() => onRead(entity.path)}
               >
                 <span translate="no" className="block truncate text-[13px] text-foreground">
                   {entity.name}
                 </span>
-                {entity.summary ? (
-                  <span translate="no" className="mt-0.5 block truncate text-xs text-muted-foreground">
-                    {entity.summary}
-                  </span>
-                ) : null}
+                {entity.summary ? <InlineText text={entity.summary} className="mt-0.5 block truncate text-xs text-muted-foreground" /> : null}
               </button>
             ))}
           </div>
@@ -286,9 +284,7 @@ function LineRow({
         )
       }
     >
-      <RowTitle clamp={2} className="whitespace-normal">
-        <span translate="no">{item.text}</span>
-      </RowTitle>
+      <NoteLines text={item.text} />
       {proposal || item.refs || item.sent ? (
         <Muted>
           <Dots parts={[proposal ? "Proposal" : null, item.refs ? { keep: item.refs } : null, item.sent ? `Sent to ${view.title}` : null, item.sent ? ago(item.sent) : null]} />
@@ -362,7 +358,7 @@ function RecordDetail({ data, view, path, onClose }: { data: MemoryPageData; vie
     <>
       <BackLink label={view.title} onClick={onClose} />
       <DetailHero
-        title={<span translate="no">{title}</span>}
+        title={<InlineText text={title} />}
         line={
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
             {kind ? <span>{kind}</span> : null}

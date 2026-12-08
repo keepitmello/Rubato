@@ -17,7 +17,7 @@ import {
   placeCompanionLines,
   projectLine,
   questionTitle,
-  relativeTime, dreamGlance, recordName, weekTotals } from "./RubatoMemoryPage.logic";
+  relativeTime, dreamGlance, inlineMarkdown, leadAndRest, recordName, weekTotals } from "./RubatoMemoryPage.logic";
 
 const store = (name: string, fields: Partial<MemoryStoreSummary> = {}): MemoryStoreSummary => ({
   store: name,
@@ -256,5 +256,26 @@ describe("the overview's summary cards", () => {
     expect(recordName("memory/weekly/2026-W44.md")).toEqual({ kind: "weekly", label: "W44" });
     expect(recordName("memory/entities/수찬.md")).toEqual({ kind: "entity", label: "수찬" });
     expect(recordName("memory/status.md")).toEqual({ kind: "other", label: "status" });
+  });
+});
+
+describe("a companion's notes read as text", () => {
+  it("turns bold, code and links into pieces and leaves the rest as written", () => {
+    expect(inlineMarkdown("**라이브 2개 org:** `vaultone_m1` 반영, [사용자 기억](user.md)에서 본다 * 1")).toEqual([
+      { kind: "strong", text: "라이브 2개 org:" },
+      { kind: "text", text: " " },
+      { kind: "code", text: "vaultone_m1" },
+      { kind: "text", text: " 반영, 사용자 기억에서 본다 * 1" },
+    ]);
+    expect(inlineMarkdown("plain")).toEqual([{ kind: "text", text: "plain" }]);
+    // Code inside bold stays in the bold piece; the row reads it again for the code.
+    expect(inlineMarkdown("**`S-2883` 재제작:** 끝")).toEqual([{ kind: "strong", text: "`S-2883` 재제작:" }, { kind: "text", text: " 끝" }]);
+  });
+
+  it("takes a leading bold label as the title and the rest as its summary", () => {
+    expect(leadAndRest("**레포 분리 완료 (12-07):** `vaultone` 분리 완료.")).toEqual({ lead: "레포 분리 완료 (12-07)", rest: "`vaultone` 분리 완료." });
+    expect(leadAndRest("**기타 유지/백로그**: 카줌 보류")).toEqual({ lead: "기타 유지/백로그", rest: "카줌 보류" });
+    expect(leadAndRest("코드스미스 확인이 **필요**하다.")).toEqual({ lead: null, rest: "코드스미스 확인이 **필요**하다." });
+    expect(leadAndRest("**굵은 줄만**")).toEqual({ lead: null, rest: "**굵은 줄만**" });
   });
 });
