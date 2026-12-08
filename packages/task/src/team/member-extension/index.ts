@@ -208,7 +208,7 @@ export default async function registerMemberExtension(pi: ExtensionAPI): Promise
   pi.on("agent_start", () => { busy = true })
   pi.on("agent_settled", () => {
     busy = false
-    if (runtime.started) runSafely("poll", runtime.poller.pollOnce())
+    if (runtime.started) runSafely("poll", runtime.poller.pollOnce({ settledAt: Date.now() }))
   })
   pi.on("session_shutdown", () => {
     busy = false
