@@ -3,12 +3,11 @@
 // modal on the phone so reading tool details never disturbs the chat scroll position.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { phoneLocale } from "./copy";
 import {
@@ -219,9 +218,10 @@ export const RoomSpanLine = memo(function RoomSpanLine(props: {
 });
 
 /**
- * Native pageSheet showing every piece of a tapped span (user 62b9c71e chose the look): calls in a row
- * share one inset-grouped card whose rows read as a quiet verb and what it worked on, and the
- * companion's thoughts run between the cards, so the turn reads as think → work → think.
+ * Native pageSheet showing every piece of a tapped span, as an activity log (DESIGN.md, user
+ * a21f51e9 chose it over cards): one chronological list on the sheet itself, no cards and no
+ * dividers. Calls in a row sit close together and each thought opens a little air above it, so the
+ * turn reads as think → work → think without the list feeling boxed in.
  */
 export function RoomInnerSheet(props: {
   readonly environmentId: EnvironmentId;
@@ -244,10 +244,11 @@ export function RoomInnerSheet(props: {
     const range = items ? innerTimeRange(items) : null;
     if (!range) return "";
     const from = clockFormatter.format(range.from);
+    const duration = spanDuration(range.to - range.from, isKorean);
+    if (live) return isKorean ? `${from}부터 · ${duration}` : `Since ${from} · ${duration}`;
     const to = clockFormatter.format(range.to);
-    const times = from === to ? from : `${from} – ${to}`;
-    return `${times} · ${spanDuration(range.to - range.from, isKorean)}`;
-  }, [items, isKorean]);
+    return `${from === to ? from : `${from} – ${to}`} · ${duration}`;
+  }, [items, isKorean, live]);
   const title = live ? (isKorean ? "지금 하는 중" : "Working now") : isKorean ? "작업 내역" : "Activity";
 
   return (
@@ -300,11 +301,7 @@ export function RoomInnerSheet(props: {
 
         <ScrollView
           style={{ flex: 1 }}
-          contentContainerStyle={{
-            paddingHorizontal: ROOM_SIDE,
-            paddingTop: 4,
-            paddingBottom: Math.max(28, insets.bottom + 12),
-          }}
+          contentContainerStyle={{ paddingTop: 4, paddingBottom: Math.max(28, insets.bottom + 12) }}
         >
           {items === null ? (
             <View className="items-center py-12" style={{ gap: 10 }}>
@@ -327,7 +324,7 @@ export function RoomInnerSheet(props: {
             blocks.map((block, index) => (
               <View key={blockKey(block, index)} style={{ marginTop: gapBefore(blocks[index - 1], block) }}>
                 {block.kind === "tools" ? (
-                  <ToolGroup items={block.items} isKorean={isKorean} />
+                  block.items.map((item, at) => <ToolRow key={pieceKey(item, at)} item={item} isKorean={isKorean} />)
                 ) : (
                   <InnerPiece item={block.item} isKorean={isKorean} />
                 )}
@@ -344,47 +341,33 @@ function blockKey(block: InnerBlock, index: number): string {
   return block.kind === "tools" ? pieceKey(block.items[0]!, index) : pieceKey(block.item, index);
 }
 
-/** Space above a block: a card sits close under the thought that led to it, a new thought or wake breathes. */
+/** Space above a block: calls sit close under the thought that led to them; a new thought or wake breathes. */
 function gapBefore(previous: InnerBlock | undefined, block: InnerBlock): number {
-  if (!previous) return 4;
-  if (block.kind === "tools") return previous.kind === "piece" && previous.item.kind !== "compaction" ? 8 : 16;
-  if (block.item.kind === "wake") return 26;
-  return 18;
+  if (!previous) return block.kind === "piece" && block.item.kind === "wake" ? 12 : 6;
+  if (block.kind === "tools") return previous.kind === "piece" && previous.item.kind !== "compaction" ? 2 : 10;
+  if (block.item.kind === "wake") return 24;
+  return 14;
 }
 
-/** Text a group's rows start on: the card's 16 pt inset, the icon's column and its gap. */
-const ROW_INSET = 16;
+/** The list's margin, the icon's column and its gap: every title starts on one line. */
+const MARGIN = 20;
 const ICON_COLUMN = 22;
-const ROW_TEXT = ROW_INSET + ICON_COLUMN + 14;
-const groupRadius = Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios;
+const TEXT_START = MARGIN + ICON_COLUMN + 14;
 const MONO = Platform.OS === "ios" ? "Menlo" : "monospace";
 
-function ToolGroup(props: { readonly items: ReadonlyArray<Extract<RoomInnerItem, { kind: "tool" }>>; readonly isKorean: boolean }) {
-  return (
-    <View className="bg-grouped-card" style={{ borderRadius: groupRadius, overflow: "hidden" }}>
-      {props.items.map((item, index) => (
-        <ToolRow key={pieceKey(item, index)} item={item} first={index === 0} isKorean={props.isKorean} />
-      ))}
-    </View>
-  );
-}
-
-function ToolRow(props: { readonly item: Extract<RoomInnerItem, { kind: "tool" }>; readonly first: boolean; readonly isKorean: boolean }) {
+function ToolRow(props: { readonly item: Extract<RoomInnerItem, { kind: "tool" }>; readonly isKorean: boolean }) {
   const { item, isKorean } = props;
   const [open, setOpen] = useState(false);
   const theme = useUniwindTheme();
   const state = item.done === undefined ? "running" : item.isError ? "failed" : "done";
   const hasDetail = Boolean(item.input || item.output);
   const display = toolRowDisplay(item, isKorean);
-  // Only a real failure is red (DESIGN.md §2); a running call takes the theme's accent.
+  // Only a real failure is red (DESIGN.md); a running call takes the theme's accent.
   const iconColor =
     state === "failed" ? theme["--color-danger-foreground"] : state === "running" ? theme["--color-primary"] : theme["--color-icon-muted"];
 
   return (
     <View>
-      {props.first ? null : (
-        <View style={{ marginLeft: ROW_TEXT, height: StyleSheet.hairlineWidth, backgroundColor: theme["--color-border"] }} />
-      )}
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open, disabled: !hasDetail }}
@@ -392,27 +375,28 @@ function ToolRow(props: { readonly item: Extract<RoomInnerItem, { kind: "tool" }
         onPress={() => setOpen((value) => !value)}
         style={({ pressed }) => ({
           flexDirection: "row",
-          alignItems: "center",
-          minHeight: 52,
-          paddingHorizontal: ROW_INSET,
+          alignItems: "flex-start",
+          paddingHorizontal: MARGIN,
+          paddingVertical: 9,
           backgroundColor: pressed ? theme["--color-card-alt"] : "transparent",
         })}
       >
-        <View style={{ width: ICON_COLUMN, marginRight: 14, alignItems: "center" }}>
+        {/* The mark and the time sit on the title's line, so a second line hangs under the words. */}
+        <View style={{ width: ICON_COLUMN, marginRight: 14, height: 21, alignItems: "center", justifyContent: "center" }}>
           <SymbolView name={display.icon} size={17} weight="regular" tintColor={iconColor} />
         </View>
-        <View style={{ flex: 1, minWidth: 0, paddingVertical: 8, gap: 1 }}>
-          <Text style={{ fontSize: 15, lineHeight: 20 }} numberOfLines={open ? 3 : 1}>
+        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+          <Text style={{ fontSize: 15.5, lineHeight: 21 }} numberOfLines={open ? 3 : 1}>
             {display.verb ? <Text className="text-foreground-muted">{`${display.verb} `}</Text> : null}
-            <Text className="font-medium text-foreground">{display.primary}</Text>
+            <Text className="text-foreground">{display.primary}</Text>
           </Text>
           {display.secondary ? (
-            <Text className="text-foreground-muted" style={{ fontSize: 12, lineHeight: 16 }} numberOfLines={1}>
+            <Text className="text-foreground-muted" style={{ fontSize: 13, lineHeight: 17 }} numberOfLines={1}>
               {display.secondary}
             </Text>
           ) : null}
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 10 }}>
+        <View style={{ height: 21, flexDirection: "row", alignItems: "center", gap: 5, marginLeft: 10 }}>
           {state === "running" ? (
             <ActivityIndicator size="small" color={theme["--color-primary"]} />
           ) : (
@@ -420,19 +404,19 @@ function ToolRow(props: { readonly item: Extract<RoomInnerItem, { kind: "tool" }
               style={{
                 fontSize: 13,
                 fontVariant: ["tabular-nums"],
-                color: state === "failed" ? theme["--color-danger-foreground"] : theme["--color-foreground-muted"],
+                color: state === "failed" ? theme["--color-danger-foreground"] : theme["--color-foreground-tertiary"],
               }}
             >
               {state === "failed" ? (isKorean ? "실패" : "Failed") : toolDuration(item.done! - item.at, isKorean)}
             </Text>
           )}
-          {hasDetail ? (
-            <SymbolView name={open ? "chevron.down" : "chevron.right"} size={11} weight="semibold" tintColor={theme["--color-chevron"]} />
+          {hasDetail && (open || state === "failed") ? (
+            <SymbolView name={open ? "chevron.down" : "chevron.right"} size={10} weight="semibold" tintColor={iconColor} />
           ) : null}
         </View>
       </Pressable>
       {open && hasDetail ? (
-        <View style={{ paddingLeft: ROW_TEXT, paddingRight: ROW_INSET, paddingBottom: 14, gap: 6 }}>
+        <View style={{ paddingLeft: TEXT_START, paddingRight: MARGIN, paddingBottom: 8, gap: 6 }}>
           {item.input ? <CodeBox text={item.input} label={isKorean ? "입력" : "Input"} /> : null}
           {item.output ? <CodeBox text={item.output} label={isKorean ? "결과" : "Output"} muted /> : null}
         </View>
@@ -464,19 +448,19 @@ function CodeBox(props: { readonly text: string; readonly label: string; readonl
 }
 
 /** A long thought shows its first lines until it is opened. */
-function ClampedText(props: { readonly text: string; readonly tone: "muted" | "body" | "danger"; readonly isKorean: boolean }) {
+function ClampedText(props: { readonly text: string; readonly tone: "thought" | "body" | "danger"; readonly isKorean: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const theme = useUniwindTheme();
   const long = props.text.length > 360 || props.text.split("\n").length > 6;
   const color =
     props.tone === "danger"
       ? theme["--color-danger-foreground"]
-      : props.tone === "muted"
-        ? theme["--color-foreground-muted"]
+      : props.tone === "thought"
+        ? theme["--color-foreground-secondary"]
         : theme["--color-foreground"];
   return (
     <View style={{ gap: 4 }}>
-      <Text style={{ fontSize: 14, lineHeight: 19, color }} numberOfLines={long && !expanded ? 6 : undefined}>
+      <Text style={{ fontSize: 15, lineHeight: 22, color }} numberOfLines={long && !expanded ? 6 : undefined}>
         {props.text}
       </Text>
       {long ? (
@@ -495,7 +479,7 @@ function WakeHeader(props: { readonly item: Extract<RoomInnerItem, { kind: "wake
   const [open, setOpen] = useState(false);
   const hasText = Boolean(props.item.text?.trim());
   return (
-    <View style={{ paddingHorizontal: ROW_INSET, gap: 6 }}>
+    <View style={{ paddingHorizontal: MARGIN, gap: 6 }}>
       <Pressable
         disabled={!hasText}
         accessibilityState={{ expanded: open, disabled: !hasText }}
@@ -514,13 +498,14 @@ function WakeHeader(props: { readonly item: Extract<RoomInnerItem, { kind: "wake
           {clockFormatter.format(props.item.at)}
         </Text>
       </Pressable>
-      {open && hasText ? <ClampedText text={props.item.text} tone="muted" isKorean={props.isKorean} /> : null}
+      {open && hasText ? <ClampedText text={props.item.text} tone="thought" isKorean={props.isKorean} /> : null}
     </View>
   );
 }
 
 function InnerPiece(props: { readonly item: Exclude<RoomInnerItem, { kind: "tool" }>; readonly isKorean: boolean }) {
   const { item, isKorean } = props;
+  const theme = useUniwindTheme();
   switch (item.kind) {
     case "wake":
       return <WakeHeader item={item} isKorean={isKorean} />;
@@ -528,17 +513,23 @@ function InnerPiece(props: { readonly item: Exclude<RoomInnerItem, { kind: "tool
     case "text":
     case "error":
       return (
-        <View style={{ paddingHorizontal: ROW_INSET }}>
-          <ClampedText text={item.text} tone={item.kind === "error" ? "danger" : item.kind === "text" ? "body" : "muted"} isKorean={isKorean} />
+        <View style={{ paddingHorizontal: MARGIN }}>
+          <ClampedText text={item.text} tone={item.kind === "error" ? "danger" : item.kind === "text" ? "body" : "thought"} isKorean={isKorean} />
         </View>
       );
     case "message":
+      // Another conversation spoke: its name on the list's line, its words hanging under it like a row's.
       return (
-        <View className="bg-grouped-card" style={{ borderRadius: groupRadius, paddingHorizontal: ROW_INSET, paddingVertical: 12, gap: 4 }}>
-          <Text className="font-semibold text-foreground-muted" style={{ fontSize: 13 }}>
-            {item.from || (isKorean ? "다른 대화" : "Another conversation")}
-          </Text>
-          <ClampedText text={item.text} tone="body" isKorean={isKorean} />
+        <View style={{ flexDirection: "row", alignItems: "flex-start", paddingHorizontal: MARGIN }}>
+          <View style={{ width: ICON_COLUMN, marginRight: 14, height: 21, alignItems: "center", justifyContent: "center" }}>
+            <SymbolView name="person.2" size={17} weight="regular" tintColor={theme["--color-icon-muted"]} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text className="text-foreground-muted" style={{ fontSize: 15.5, lineHeight: 21 }} numberOfLines={1}>
+              {item.from || (isKorean ? "다른 대화" : "Another conversation")}
+            </Text>
+            <ClampedText text={item.text} tone="body" isKorean={isKorean} />
+          </View>
         </View>
       );
     case "compaction":
