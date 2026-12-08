@@ -7,7 +7,7 @@ import { COMPANION_ENTRY, askFirstText, readSettings, steerKeyForDelivery } from
 import { readQuotaLine as defaultReadQuotaLine } from '../../companion/quota.mjs';
 import { TOOL_SEATS, formatRules, formatSeatPicks, readAllocation } from '../../pi-runtime/features/session-link/agent-allocation.mjs';
 import { leadPoolStates } from '../../scripts/rubato-usage.mjs';
-import { companionEnv } from '../../companion/registry.mjs';
+import { DEFAULT_COMPANION_ID, companionEnv, companionProfile } from '../../companion/registry.mjs';
 import { createAppThreadStore } from './app-threads.mjs';
 import { SessionClient } from './client.mjs';
 import { createFollower } from './companion-follow.mjs';
@@ -843,8 +843,21 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       }
       if (query !== undefined && typeof query !== 'string') throw fail('invalid', 'query must be a string');
       const needle = query?.trim().toLowerCase();
+      // A companion's conversation answers to the names people call it by (registry title and
+      // aliases) and to "companion": a lead told "세뇨가 한 거" found Segno's only by guessing its folder.
+      const names = new Map();
+      const companionNames = (item) => {
+        if (item.companion !== true) return null;
+        const id = item.companionId ?? DEFAULT_COMPANION_ID;
+        if (!names.has(id)) {
+          try { const profile = companionProfile(id); names.set(id, [profile.title, ...(profile.aliases ?? [])]); }
+          catch { names.set(id, [id]); }
+        }
+        return names.get(id);
+      };
       const matches = rows().filter((item) => (!cwds || cwds.has(item.cwd)) && (!needle ||
-        [item.title, item.cwd, item.sessionId].some((value) => String(value ?? '').toLowerCase().includes(needle))));
+        [item.title, item.cwd, item.sessionId, ...(companionNames(item) ? ['companion', ...companionNames(item)] : [])]
+          .some((value) => String(value ?? '').toLowerCase().includes(needle))));
       const live = (item) => item.runtimeId !== null && item.runtimeId !== undefined;
       const appList = (await need().appThreads?.list({ cwd, query })) ?? [];
       const piIds = new Set(matches.map((item) => item.sessionId));
@@ -863,8 +876,10 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
           if (live) { liveCount = live.entries.length; liveUpdatedAt = live.updatedAt; }
         }
         const modifiedAt = entry.item.modifiedAt ?? null;
+        const companion = companionNames(entry.item);
         return {
           sessionId: entry.item.sessionId, title: entry.item.title, cwd: entry.item.cwd,
+          ...(companion ? { companion: companion.join(' / ') } : {}),
           status: entry.item.status, live: entry.isLive,
           updatedAt: liveUpdatedAt ? Math.max(modifiedAt ?? 0, liveUpdatedAt) : modifiedAt,
           messageCount: (entry.item.messageCount ?? 0) + liveCount,

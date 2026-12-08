@@ -87,6 +87,7 @@ function formatSessionList(result) {
     const parts = [
       s.sessionId,
       s.title ? `"${s.title}"` : null,
+      s.companion ? `companion ${s.companion}` : null,
       s.status || null,
       s.model || null,
       s.cwd || null,
@@ -316,15 +317,17 @@ function sessionTools(getLink, { companion }) {
       name: "session_list",
       label: "List conversations",
       description: "List other Rubato conversations on this Mac: live (loaded) ones first, then the most recently updated. " +
-        "Use query to find one by title, folder or session id before reading or messaging it; to find one by what was said in it, use session_search. " +
-        "Each row carries sessionId, title, cwd, status, messageCount, cache and contextTokens. " + CACHE_FIELDS + " " +
+        "Use query to find one by title, folder or session id, or a companion's conversation (such as Segno's) by its name, before reading or messaging it; " +
+        "to find one by what was said in it, use session_search. " +
+        "Each row carries sessionId, title, cwd, status, messageCount, cache and contextTokens; a companion's conversation also carries companion, its names. " +
+        CACHE_FIELDS + " " +
         "Subagents and team members are not listed here: " +
         "session_read of the conversation that started them lists them with their st_ ids.",
       parameters: {
         type: "object",
         additionalProperties: false,
         properties: {
-          query: { type: "string", minLength: 1, description: "Optional case-insensitive match on title, folder or session id." },
+          query: { type: "string", minLength: 1, description: "Optional case-insensitive match on title, folder, session id or a companion's name." },
           cwd: { type: "string", minLength: 1, description: "Optional exact absolute folder to list conversations of." },
           limit: integer("Maximum rows (default 20, max 50).", 1, 50),
         },
