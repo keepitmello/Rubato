@@ -259,8 +259,8 @@ export function openInbox({ env = process.env, now = Date.now } = {}) {
   const file = inboxPath(env);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA busy_timeout = 5000');
+  db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   migrateSchema(db);
   const at = () => new Date(now()).toISOString();
