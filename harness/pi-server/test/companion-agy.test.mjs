@@ -632,6 +632,10 @@ test('agent_thought_chunk emits thinking blocks and writes/cleans live progress 
   assert.ok(events.some(e => e.type === 'thinking_delta' && e.delta === 'checking memory'));
   assert.ok(events.some(e => e.type === 'thinking_end'));
   assert.ok(out.content.some(b => b.type === 'thinking' && b.thinking === 'checking memory'));
+  // One message holds the whole turn, so each part keeps its own time for the room (companion/inner.mjs).
+  const times = out.content.filter(b => ['thinking', 'toolCall', 'text'].includes(b.type)).map(b => b.timestamp);
+  assert.equal(times.length, 3);
+  assert.ok(times.every((at, i) => Number.isFinite(at) && at >= out.timestamp && (i === 0 || at >= times[i - 1])));
   assert.ok(observedLive?.entries?.[0]?.message?.content?.some(b => b.type === 'thinking'));
   assert.ok(observedLive?.entries?.[0]?.message?.content?.some(b => b.type === 'toolCall' && b.name === 'msearch'));
   await assert.rejects(readFile(`${sessionFile}.live.json`, 'utf8'), { code: 'ENOENT' });
