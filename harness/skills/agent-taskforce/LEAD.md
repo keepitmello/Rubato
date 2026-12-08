@@ -30,7 +30,7 @@ Inspect discoverable facts first; stop discovery once it supports a direction an
 Read the active runtime adapter and `Skill(model-guide)`. Name each member's model, outcome, write boundary, and evidence path. Preserve the user-chosen lead model; all authorized models can own or verify, subject to `model-guide` fitness notes.
 
 - **Integration:** When outputs combine, assign technical integration and the shared write surface to one existing owner—never invent a separate integrator role or pull integration back into the lead.
-- **Briefs:** Write one self-contained brief with `Skill(dispatching)` and `templates/task-brief.md`, leaving local method to the owner. Name affected peers so they coordinate directly.
+- **Briefs:** Write one self-contained brief with `Skill(dispatching)` and `templates/task-brief.md`, leaving local method, edge cases and unknown external behavior to the owner. Keep lead approval in a brief for what is beyond the owner's authority, and give changes to a shared surface to its integration owner. Name affected peers so they coordinate directly.
 - **Continuity & roster changes:** Keep approved owners through fixes and rechecks. Like-for-like recovery uses `team_replace_member`; adding an outcome/member uses `team_add_member` (material scope/roster/cost additions get a concise delta confirmation first); removing a finished member needs no proposal.
 
 ## 5. Operate while the team runs (and break stalled loops)

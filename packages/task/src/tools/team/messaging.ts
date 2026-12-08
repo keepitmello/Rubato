@@ -31,7 +31,7 @@ export type TeamSendDetails =
 export type TeamSendInput = { readonly to: string; readonly body: string; readonly delivery: MessageDelivery; readonly summary?: string }
 
 const DELIVERY_DESCRIPTION =
-  "Required (no default). Use 'queue' for checkpoints, reviews, answers, and follow-up asks so the recipient finishes its current turn first (wakes immediately if idle). Use 'steer' only when failing to interrupt mid-turn would waste work or cause harm (user direction change/stop, wrong premise/file/DB, or retracting a prior checkpoint)."
+  "Required (no default). Use 'queue' for checkpoints, reviews, answers, and follow-up asks so the recipient finishes its current turn first; an idle member is woken once mail to it has been quiet for a minute, so several messages land as one turn. Use 'steer' only when failing to interrupt mid-turn would waste work or cause harm (user direction change/stop, wrong premise/file/DB, or retracting a prior checkpoint)."
 
 export const TeamSendParams = Type.Object({
   team_run_id: Type.String({ description: "Team run id (returned by team_create)." }),
@@ -44,7 +44,7 @@ export const TeamSendParams = Type.Object({
 export type TeamSendToolInput = Static<typeof TeamSendParams>
 
 const SEND_DESCRIPTION = [
-  "Send a durable team mailbox message to a member, the lead, or '*' (lead-only broadcast). Always choose delivery explicitly ('queue' or 'steer'): 'queue' waits for the recipient's current turn to finish (or wakes it if idle); 'steer' interrupts at the next tool boundary.",
+  "Send a durable team mailbox message to a member, the lead, or '*' (lead-only broadcast). Always choose delivery explicitly ('queue' or 'steer'): 'queue' waits for the recipient's current turn to finish, or reaches an idle member once mail to it has been quiet for a minute; 'steer' interrupts at the next tool boundary.",
   "Default to 'queue' for routine updates, checkpoints, and follow-ups; use 'steer' only for urgent direction changes, stops, or preventing wasted/harmful work.",
   "Send only what the recipient must act on, in a few lines; do not acknowledge or thank a message that asks nothing.",
   "This is team mail, not an Agent session: use AgentSend to continue a spawned Agent.",

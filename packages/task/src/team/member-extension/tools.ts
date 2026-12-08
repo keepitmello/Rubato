@@ -11,7 +11,7 @@ import { buildTeamMessage } from "../messaging/message"
 import { TEAM_LEAD_SENTINEL } from "../normalize"
 
 const MEMBER_DELIVERY_DESCRIPTION =
-  "Required (no default). Use 'queue' for checkpoints, review findings, answers, and handoffs so the peer finishes its current turn first (wakes immediately if idle). Use 'steer' only when failing to interrupt mid-turn would cause the peer to keep wasting work or cause harm (wrong premise/target/DB or retracting a checkpoint)."
+  "Required (no default). Use 'queue' for checkpoints, review findings, answers, and handoffs so the peer finishes its current turn first; an idle peer is woken once mail to it has been quiet for a minute, so several messages land as one turn. Use 'steer' only when failing to interrupt mid-turn would cause the peer to keep wasting work or cause harm (wrong premise/target/DB or retracting a checkpoint)."
 
 export const MemberTaskSendParams = Type.Object({
   to: Type.String({ description: "Recipient member name or lead." }),
@@ -109,7 +109,7 @@ export function createMemberTaskSendTool(
     label: "Team Send",
     // A member's work is team_send and the board, so they must be live from the first turn.
     exposure: "direct",
-    description: "Send a durable team mailbox message. Always choose delivery explicitly ('queue' or 'steer'): 'queue' delivers after the recipient finishes its current turn (or wakes it if idle); 'steer' interrupts at the next tool boundary. Use 'queue' for checkpoints, review findings, answers, and handoffs; use 'steer' only when failing to interrupt immediately would waste work or cause harm (wrong premise/target or retracted checkpoint). Keep routine progress on the board; do not acknowledge a message that asks nothing. Contact the lead only for decisions beyond peer authority, unresolvable failures, or user-facing corrections. Use a few lines plus artifact/revision links. Enqueued is not evidence of receipt or action.",
+    description: "Send a durable team mailbox message. Always choose delivery explicitly ('queue' or 'steer'): 'queue' delivers after the recipient finishes its current turn, or to an idle recipient once mail to it has been quiet for a minute; 'steer' interrupts at the next tool boundary. Use 'queue' for checkpoints, review findings, answers, and handoffs; use 'steer' only when failing to interrupt immediately would waste work or cause harm (wrong premise/target or retracted checkpoint). Keep routine progress on the board; do not acknowledge a message that asks nothing. Contact the lead only for decisions beyond peer authority, unresolvable failures, or user-facing corrections. Use a few lines plus artifact/revision links. Enqueued is not evidence of receipt or action.",
     parameters: MemberTaskSendParams,
     execute: (_toolCallId, params) => runMemberTaskSend(deps, params),
   })

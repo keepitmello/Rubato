@@ -6,7 +6,7 @@ import { loadRuntimeState, transitionRuntimeState } from "@rubato/team-core/team
 
 import { addTeamMember, type AddTeamMemberDeps } from "./add-member"
 import { readMemberTaskMap } from "./member-map"
-import { createMemberSelfPoller } from "./member-extension/self-poller"
+import { QUEUE_MAX_HOLD_MS, createMemberSelfPoller } from "./member-extension/self-poller"
 import { runMemberTaskSend } from "./member-extension/tools"
 import { createTeamMemberRespawnLaunchResolver } from "./member-respawn"
 import { normalizeSenpiTeamSpec } from "./normalize"
@@ -56,6 +56,8 @@ function endpoint(h: Harness, name: string, taskId: string, spawnRoster: readonl
   const injected: string[] = []
   const isCurrentMember = async () => (await readMemberTaskMap(h.runtimeDir))[name] === taskId
   const poller = createMemberSelfPoller({
+    // These cases are about who receives mail, not when: read it as if the queue hold has passed.
+    now: () => Date.now() + QUEUE_MAX_HOLD_MS,
     teamRunId: h.teamRunId, memberName: name, config: h.config, sessionDir, isCurrentMember,
     inject(content, messageId) {
       injected.push(content)

@@ -13,7 +13,7 @@ import type { Message } from "@rubato/team-core/types"
 
 import type { PersistedTaskEvent } from "../../store"
 import { buildPeerMessageEnvelope } from "../messaging/message"
-import { createMemberSelfPoller } from "./self-poller"
+import { QUEUE_MAX_HOLD_MS, QUEUE_QUIET_MS, createMemberSelfPoller } from "./self-poller"
 
 const TEAM_RUN_ID = "11111111-1111-4111-8111-111111111111"
 const roots: string[] = []
@@ -206,5 +206,58 @@ describe("member self-poller", () => {
     expect(harness.injected).toEqual([])
     expect(existsSync(join(harness.inboxDir, `${value.messageId}.json`))).toBe(false)
     expect(existsSync(join(harness.inboxDir, "processed", `${value.messageId}.json`))).toBe(true)
+  })
+  test("#given queued mail arriving in a burst #when an idle member polls #then it waits for a quiet minute and delivers the burst as one turn", async () => {
+    // given
+    const harness = createHarness()
+    let now = 1_000_000_000
+    const first = { ...message("33333333-3333-4333-8333-333333333333", "decision one"), delivery: "queue" as const, timestamp: now - 10_000 }
+    const second = { ...message("44444444-4444-4444-8444-444444444444", "decision two"), delivery: "queue" as const, timestamp: now - 5_000 }
+    await seed(harness, first)
+    await seed(harness, second)
+    const calls: (readonly string[] | undefined)[] = []
+    const selfPoller = createMemberSelfPoller({
+      teamRunId: TEAM_RUN_ID,
+      memberName: "alice",
+      config: harness.config,
+      sessionDir: harness.sessionDir,
+      inject: (content, _id, _delivery, ids) => { harness.injected.push(content); calls.push(ids) },
+      isBusy: () => false,
+      now: () => now,
+    })
+
+    // when / then: still inside the quiet window
+    await selfPoller.pollOnce()
+    expect(harness.injected).toEqual([])
+
+    // when / then: a quiet minute after the newest
+    now = second.timestamp + QUEUE_QUIET_MS
+    await selfPoller.pollOnce()
+    expect(calls).toEqual([[first.messageId, second.messageId]])
+  })
+
+  test("#given queued mail that keeps arriving #when the oldest has waited the maximum hold #then it is delivered without a quiet minute", async () => {
+    // given
+    const harness = createHarness()
+    const now = 2_000_000_000
+    const oldest = { ...message("55555555-5555-4555-8555-555555555555"), delivery: "queue" as const, timestamp: now - QUEUE_MAX_HOLD_MS }
+    const newest = { ...message("66666666-6666-4666-8666-666666666666"), delivery: "queue" as const, timestamp: now - 1_000 }
+    await seed(harness, oldest)
+    await seed(harness, newest)
+    const selfPoller = createMemberSelfPoller({
+      teamRunId: TEAM_RUN_ID,
+      memberName: "alice",
+      config: harness.config,
+      sessionDir: harness.sessionDir,
+      inject: (content) => harness.injected.push(content),
+      isBusy: () => false,
+      now: () => now,
+    })
+
+    // when
+    await selfPoller.pollOnce()
+
+    // then
+    expect(harness.injected).toHaveLength(1)
   })
 })

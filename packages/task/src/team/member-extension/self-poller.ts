@@ -25,6 +25,21 @@ const DEAD_PID_LEASE_STALE_MS = 0
 const RESERVED_PREFIX = ".delivering-"
 const RESERVED_SUFFIX = ".json"
 
+/**
+ * Queued mail wakes an idle member only after it stops arriving for this long, so a burst (a lead
+ * relaying several decisions, peers reporting the same news) lands as one turn instead of a turn per
+ * message: one PG team member got three lead messages within a minute and restarted for each.
+ */
+export const QUEUE_QUIET_MS = 60_000
+/** A steady stream still reaches the member once its oldest queued message has waited this long. */
+export const QUEUE_MAX_HOLD_MS = 180_000
+
+export function queuedBatchSettled(messages: readonly Pick<Message, "timestamp">[], now: number): boolean {
+  if (messages.length === 0) return false
+  const stamps = messages.map((message) => message.timestamp)
+  return now - Math.max(...stamps) >= QUEUE_QUIET_MS || now - Math.min(...stamps) >= QUEUE_MAX_HOLD_MS
+}
+
 export type MemberSelfPollerDeps = {
   readonly teamRunId: string
   readonly memberName: string
@@ -35,6 +50,7 @@ export type MemberSelfPollerDeps = {
   readonly appendEvent?: (event: PersistedTaskEvent) => void
   readonly afterInject?: (message: Message) => Promise<void>
   readonly isCurrentMember?: () => Promise<boolean>
+  readonly now?: () => number
 }
 
 export type MemberPollFilter = Readonly<{ from?: string }>
@@ -109,7 +125,7 @@ export function createMemberSelfPoller(deps: MemberSelfPollerDeps): MemberSelfPo
         for (const message of immediate) {
           await processMessage(deps, message, state)
         }
-        if (queued.length > 0 && !(deps.isBusy?.() ?? false)) {
+        if (queued.length > 0 && !(deps.isBusy?.() ?? false) && queuedBatchSettled(queued, deps.now?.() ?? Date.now())) {
           await processQueuedBatch(deps, queued, state)
         }
       })
