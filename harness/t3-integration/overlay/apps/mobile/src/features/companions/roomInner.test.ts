@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { roomSpans, spanDuration, spanSummaryParts, toolDisplayName } from "./roomInner";
+import { innerBlocks, innerTimeRange, roomSpans, spanDuration, spanSummaryParts, toolDisplayName, toolDuration, toolRowDisplay } from "./roomInner";
 import type { RoomItem } from "./roomModel";
 
 function bubble(overrides: Partial<Extract<RoomItem, { kind: "bubble" }>> & { id: string; side: "me" | "companion"; at: number }): RoomItem {
@@ -106,5 +106,54 @@ describe("spanDuration and toolDisplayName", () => {
   it("strips internal MCP tool prefixes", () => {
     expect(toolDisplayName("mcp_rubato-tools_memory_search")).toBe("memory_search");
     expect(toolDisplayName("rubato-tools.bash")).toBe("bash");
+  });
+});
+
+describe("the sheet's tool rows", () => {
+  const tool = (name: string, summary: string, input = "", at = 0, done?: number) =>
+    ({ kind: "tool", id: name, name, summary, input, at, ...(done === undefined ? {} : { done }) }) as const;
+
+  it("reads a call as a quiet verb, what it worked on and where", () => {
+    expect(toolRowDisplay(tool("read", "/Users/wy/.claude/segno/memory/work/lbt-ops.md"), true)).toEqual({
+      icon: "doc.text",
+      verb: "읽기",
+      primary: "lbt-ops.md",
+      secondary: "segno/memory/work",
+    });
+    expect(toolRowDisplay(tool("Run mcp_rubato-tools_edit", "notes/q.md"), false)).toEqual({
+      icon: "pencil",
+      verb: "Edit",
+      primary: "q.md",
+      secondary: "notes",
+    });
+    expect(toolRowDisplay(tool("bash", "스킬 폴더 확인", JSON.stringify({ command: "ls -la ~/.agents\nwc -l", description: "스킬 폴더 확인" })), true)).toEqual({
+      icon: "terminal",
+      verb: "터미널",
+      primary: "스킬 폴더 확인",
+      secondary: "ls -la ~/.agents",
+    });
+    expect(toolRowDisplay(tool("bash", "ls", JSON.stringify({ command: "ls" })), true)).toEqual({ icon: "terminal", verb: "터미널", primary: "ls" });
+    expect(toolRowDisplay(tool("companion_commit", ""), true)).toEqual({ icon: "git.commit", verb: "", primary: "기록" });
+    expect(toolRowDisplay(tool("odd_tool", "thing"), false)).toEqual({ icon: "wrench.and.screwdriver", verb: "odd tool", primary: "thing" });
+  });
+
+  it("says how long a call took in tenths, seconds, then minutes", () => {
+    expect(toolDuration(40, true)).toBe("0.1초");
+    expect(toolDuration(240, false)).toBe("0.2s");
+    expect(toolDuration(12_400, true)).toBe("12초");
+    expect(toolDuration(185_000, false)).toBe("3m");
+  });
+
+  it("groups calls in a row into one card and keeps thoughts between them", () => {
+    const blocks = innerBlocks([
+      { kind: "thinking", text: "현황부터", at: 1 },
+      tool("read", "a.md", "", 2, 3),
+      tool("bash", "ls", "", 4, 9),
+      { kind: "thinking", text: "리드를 띄우자", at: 10 },
+      tool("reply", "응", "", 11),
+    ]);
+    expect(blocks.map((block) => (block.kind === "tools" ? block.items.length : block.item.kind))).toEqual(["thinking", 2, "thinking", 1]);
+    expect(innerTimeRange([tool("read", "a.md", "", 2, 30), { kind: "text", text: "x", at: 12 }])).toEqual({ from: 2, to: 30 });
+    expect(innerTimeRange([])).toBeNull();
   });
 });
