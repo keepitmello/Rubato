@@ -15,7 +15,7 @@ import { SCHEDULED_AGY_ENTRY } from '../src/scheduled-agy.mjs';
 import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
 import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
 import { askFirstText, readSettings } from '../../companion/companion.mjs';
-import { companionEnv } from '../../companion/registry.mjs';
+import { companionEnv, companionProfile } from '../../companion/registry.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/rpc.mjs', import.meta.url));
 const until = async (predicate, message = 'Condition did not settle') => {
@@ -120,6 +120,22 @@ test('list: frozen row shape, live sessions first, query and cwd filters, limit 
   assert.equal(limited.sessions.length, 2);
   assert.equal(limited.truncated, true);
   assert.equal((await env.api.list({ limit: 500 })).sessions.length, 4, 'limit is capped, not refused');
+});
+
+test('list: a companion conversation answers to its names and to "companion", so a lead told about 세뇨 finds it', async (t) => {
+  const previous = process.env.RUBATO_COMPANIONS_FILE;
+  process.env.RUBATO_COMPANIONS_FILE = path.join(tmpdir(), `rb-no-registry-${randomUUID()}.json`);
+  t.after(() => { if (previous === undefined) delete process.env.RUBATO_COMPANIONS_FILE; else process.env.RUBATO_COMPANIONS_FILE = previous; });
+  const env = await setup(t);
+  const segno = await env.make('Chats', { companion: true });
+  const lead = await env.make('Lead');
+  const { title, aliases } = companionProfile('segno');
+  assert.ok(aliases.length > 0);
+  for (const query of [...aliases, title.toLowerCase(), 'Companion'])
+    assert.deepEqual((await env.api.list({ query })).sessions.map((item) => item.sessionId), [segno.id], query);
+  const rows = (await env.api.list()).sessions;
+  assert.equal(rows.find((item) => item.sessionId === segno.id).companion, [title, ...aliases].join(' / '));
+  assert.equal('companion' in rows.find((item) => item.sessionId === lead.id), false, 'other rows keep their shape');
 });
 
 test('read: frozen shape, visible roles only, tool names without tool output, bounded and truncated text', async (t) => {

@@ -66,7 +66,8 @@ export function registryPath(env = process.env) {
 }
 
 export function listCompanions(env = process.env) {
-  const builtin = { id: DEFAULT_COMPANION_ID, title: 'Segno',
+  // `aliases`: other names people call it by, so a lead's session_list finds its conversation by them.
+  const builtin = { id: DEFAULT_COMPANION_ID, title: 'Segno', aliases: ['세뇨'],
     home: path.resolve(env.RUBATO_DEFAULT_COMPANION_HOME || env.RUBATO_COMPANION_HOME || path.join(env.HOME || homedir(), '.rubato', 'companion')),
     memoryAgent: 'segno', telegram: false };
   let data;
