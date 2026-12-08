@@ -7,6 +7,16 @@
       WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
     ${EndIf}
   !endif
+  ; Some installs start the app from a hand-made %USERPROFILE%\.rubato\Launch-Rubato.vbs. One baked in a
+  ; path an update replaced, and from then on it failed with "file not found" instead of opening the
+  ; app. Every install and update rewrites that file, when it is there, to open this app.
+  ${If} ${FileExists} "$PROFILE\.rubato\Launch-Rubato.vbs"
+    Push $0
+    FileOpen $0 "$PROFILE\.rubato\Launch-Rubato.vbs" w
+    FileWrite $0 `CreateObject("WScript.Shell").Run """$appExe""", 1, False$\r$\n`
+    FileClose $0
+    Pop $0
+  ${EndIf}
 !macroend
 
 ; An update runs the old version's uninstaller, which first moves every installed file into its

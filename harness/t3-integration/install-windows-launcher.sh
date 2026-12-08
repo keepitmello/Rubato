@@ -15,6 +15,10 @@ printf '%s\r\n' \
   'sh.CurrentDirectory = sh.ExpandEnvironmentStrings("%USERPROFILE%")' \
   "sh.Run \"\"\"$bash_exe\"\" -l \"\"$(cygpath -m "$HERE/start-gui.sh")\"\"\", 0, False" \
   > "$launcher"
+# Some installs start the app from a hand-made ~/.rubato/Launch-Rubato.vbs. One baked in a path an
+# update replaced and then failed with "file not found"; when it is there, it becomes this launcher.
+legacy="$HOME/.rubato/Launch-Rubato.vbs"
+[ ! -f "$legacy" ] || cp "$launcher" "$legacy"
 shortcut="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/Rubato.lnk"
 powershell.exe -NoProfile -Command "\$s = (New-Object -ComObject WScript.Shell).CreateShortcut('$(cygpath -w "$shortcut")')
 \$s.TargetPath = \"\$env:WINDIR\\System32\\wscript.exe\"
