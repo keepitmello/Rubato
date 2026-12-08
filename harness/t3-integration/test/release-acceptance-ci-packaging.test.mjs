@@ -213,6 +213,17 @@ test('the Windows installer removes the engine bundle in place before the old un
   assert.match(macro('customUnInstallCheck'), /\$R0 != 0[\s\S]*RMDir \/r \$INSTDIR/);
 });
 
+// A hand-made ~/.rubato/Launch-Rubato.vbs on one install ran a path an update replaced, so the app
+// stopped opening with "file not found". Install and update rewrite it to open the installed app.
+test('the Windows installer points an existing Launch-Rubato.vbs at the installed app', async (t) => {
+  const { createRubatoBuilderConfig } = await builder();
+  const config = createRubatoBuilderConfig({ target: 'win32-x64', stagedRubatoDir: scratch(t, 'rb-accept-staged-'), outputDir: scratch(t, 'rb-accept-out-'), env: {} });
+  const include = readFileSync(config.nsis.include, 'utf8');
+  const install = include.match(/!macro customInstall\n([\s\S]*?)!macroend/)?.[1] ?? '';
+  assert.match(install, /\$\{If\} \$\{FileExists\} "\$PROFILE\\\.rubato\\Launch-Rubato\.vbs"\n\s*Push \$0\n\s*FileOpen \$0 "\$PROFILE\\\.rubato\\Launch-Rubato\.vbs" w/);
+  assert.match(install, /FileWrite \$0 `CreateObject\("WScript\.Shell"\)\.Run """\$appExe""", 1, False\$\\r\$\\n`\n\s*FileClose \$0\n\s*Pop \$0/);
+});
+
 // T3's desktop starts its backend from <app>/apps/server/dist/bin.mjs (resources/server.asar on
 // Windows; DesktopEnvironment.ts at the pin). T3's own packaging assembles that staging app
 // (scripts/build-desktop-artifact.ts); a package without it opens a window with no server.
