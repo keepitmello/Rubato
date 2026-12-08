@@ -154,6 +154,7 @@
     "apps/server/src/project/AgentSessionImporter.test.ts": "601fda8692f363508da689608648e52842d6e7b4d2faf5039bd406ad5444f5f3",
     "apps/server/src/project/AgentSessionImporter.ts": "5b0452daf505bc75495808e62200b74de10b8499d4570e68e0a726b6bdc4e7b3",
     "apps/server/src/project/ProjectService.ts": "311f628367a71e13eeb0cc2c58883ec519b9190498cb42d22a11684efbea15e8",
+    "apps/server/src/provider/AntigravityProvider.ts": "d0e81bdc67e828a673f768008bd035ad1fde6a9776033a086c64341356c6eb74",
     "apps/server/src/provider/Drivers/AntigravityDriver.ts": "de23f819c87c04005f474c0bb311bd4c4e72b425a7663ea82600cada1a5129c2",
     "apps/server/src/provider/ProviderRegistry.ts": "b65e88847b98bafe0eb0db828259a280be8d73fe8497e808697e0b6977a04600",
     "apps/server/src/provider/acp/AntigravityAcpSupport.ts": "181a34bc4f982a923c3dc0f4ef748c8f0739ea665806a652ced685d17a4948ba",
