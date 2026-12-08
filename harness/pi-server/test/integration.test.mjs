@@ -159,6 +159,31 @@ test('idle unload waits while a background command would still wake the session,
   });
 });
 
+test('a live watch keeps a detached runtime and is reopened by the next engine, though it holds no run', async (t) => {
+  const { sessionsToResume } = await import('../src/drain.mjs');
+  const env = await setup(t, { idleMs: 30, pollMs: 0 });
+  const client = await env.client();
+  const session = await client.create({ cwd: env.root, title: 'Watching a vendor room' });
+  await client.attach(session.sessionId);
+  const original = await client.snapshot();
+  await client.command({ type: 'prompt', message: 'watching-terminal' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
+  await client.detach();
+  await delay(150);
+  const held = (await client.list()).find((entry) => entry.sessionId === session.sessionId);
+  assert.equal(held.runtimeId, original.runtimeId, 'unloading would kill the watch, and its next event would never come');
+  assert.deepEqual(await sessionsToResume(env.host), [{ sessionId: session.sessionId, continue: false }],
+    'a restart reopens the session so the terminal extension restarts its watch');
+  await client.attach(session.sessionId);
+  await client.command({ type: 'prompt', message: 'unwatched-terminal' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
+  await client.detach();
+  await until(async () => {
+    const item = (await client.list()).find((entry) => entry.sessionId === session.sessionId);
+    return item?.runtimeId === null;
+  });
+});
+
 test('a scheduled cache refresh keeps a detached runtime; switching a session off lets only that one go', async (t) => {
   const env = await setup(t, { idleMs: 30, pollMs: 0 });
   const client = await env.client();

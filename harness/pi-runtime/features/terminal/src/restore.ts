@@ -3,8 +3,9 @@
  * parse every persisted manifest must survive, plus `restoreTerminalState`, which
  * replays the manifest after a restart. Each monitor is classified by its durability
  * class and handed to that class's handler; ephemeral monitors and background sessions
- * are always lost, and an expired watch never reaches its handler. Both durable
- * handler slots ship as stubs reporting `lost` — later phases plug the real ones in.
+ * are always lost, and an expired watch never reaches its handler. The real durable
+ * handlers live with the monitor tool (`createMonitorRestoreHandlers`); the defaults
+ * here report `lost` for a caller that cannot restart anything.
  */
 
 import { InvalidSidecarStoreError, type SidecarStore, type SidecarStoreRef } from "./host/sidecar-store.ts";
@@ -94,6 +95,7 @@ function parseMonitor(entry: unknown): ManifestMonitor {
 		deliveryPaused: bool(entry, "deliveryPaused"),
 		wakeCount: num(entry, "wakeCount"),
 		fireWindow: fireWindow(entry.fireWindow),
+		...(entry.maxWakes === undefined ? {} : { maxWakes: num(entry, "maxWakes") }),
 	};
 }
 
@@ -116,20 +118,30 @@ export function parseTerminalManifest(raw: unknown, ref: SidecarStoreRef): Termi
 	};
 }
 
-export type RestoreOutcome = "restored" | "lost" | "muted" | "attachedElsewhere";
+/** `fired`: what the watch waited for already happened while nothing watched (a file appeared or changed). */
+export type RestoreOutcome = "restored" | "lost" | "fired" | "muted" | "attachedElsewhere";
 
 export interface RestoreHandlerResult {
 	readonly outcome: RestoreOutcome;
 }
 
-export type RestoreHandler = (monitor: ManifestMonitor) => RestoreHandlerResult | Promise<RestoreHandlerResult>;
+export interface RestoreHandlerContext {
+	readonly nowMs: number;
+	/** When the previous generation last wrote the manifest: its shutdown, or its last transition before a crash. */
+	readonly downSinceMs: number;
+}
+
+export type RestoreHandler = (
+	monitor: ManifestMonitor,
+	context: RestoreHandlerContext,
+) => RestoreHandlerResult | Promise<RestoreHandlerResult>;
 
 export interface RestoreHandlers {
 	readonly "restartable-command": RestoreHandler;
 	readonly "checkpointed-file": RestoreHandler;
 }
 
-/** Stub durability handlers: every durable monitor is reported lost until later phases land. */
+/** Default durability handlers for a caller that cannot restart watches: every durable monitor is lost. */
 export const stubRestoreHandlers: RestoreHandlers = {
 	"restartable-command": () => ({ outcome: "lost" }),
 	"checkpointed-file": () => ({ outcome: "lost" }),
@@ -138,10 +150,15 @@ export const stubRestoreHandlers: RestoreHandlers = {
 export interface RestoreDigest {
 	restored: number;
 	lost: number;
+	fired: number;
 	expired: number;
 	muted: number;
 	attachedElsewhere: number;
 	storeError: boolean;
+	/** Whether a manifest from an earlier generation existed at all. */
+	found: boolean;
+	/** What each counted watch was for, in manifest order (background sessions by command). */
+	described: { restored: string[]; lost: string[]; fired: string[] };
 }
 
 export interface RestoreTerminalStateOptions {
@@ -154,10 +171,13 @@ export async function restoreTerminalState(options: RestoreTerminalStateOptions)
 	const digest: RestoreDigest = {
 		restored: 0,
 		lost: 0,
+		fired: 0,
 		expired: 0,
 		muted: 0,
 		attachedElsewhere: 0,
 		storeError: false,
+		found: false,
+		described: { restored: [], lost: [], fired: [] },
 	};
 	let state: TerminalManifest | null;
 	try {
@@ -167,7 +187,9 @@ export async function restoreTerminalState(options: RestoreTerminalStateOptions)
 		return { ...digest, storeError: true };
 	}
 	if (state === null) return digest;
+	digest.found = true;
 	const now = (options.now ?? Date.now)();
+	const context: RestoreHandlerContext = { nowMs: now, downSinceMs: state.updatedAt };
 	const handlers: RestoreHandlers = { ...stubRestoreHandlers, ...options.handlers };
 	for (const monitor of state.monitors) {
 		if (monitor.expiresAt !== null && monitor.expiresAt < now) {
@@ -176,12 +198,20 @@ export async function restoreTerminalState(options: RestoreTerminalStateOptions)
 		}
 		if (monitor.durabilityClass === "ephemeral") {
 			digest.lost += 1;
+			digest.described.lost.push(monitor.description);
 			continue;
 		}
-		const outcome = (await handlers[monitor.durabilityClass](monitor)).outcome;
+		let outcome: RestoreOutcome;
+		try {
+			outcome = (await handlers[monitor.durabilityClass](monitor, context)).outcome;
+		} catch {
+			outcome = "lost";
+		}
 		digest[outcome] += 1;
+		if (outcome === "restored" || outcome === "lost" || outcome === "fired") digest.described[outcome].push(monitor.description);
 	}
 	// Background sessions carry no durable identity: every one of them is lost.
 	digest.lost += state.backgroundSessions.length;
+	for (const background of state.backgroundSessions) digest.described.lost.push(background.command);
 	return digest;
 }

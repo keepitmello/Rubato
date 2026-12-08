@@ -38,7 +38,8 @@ export const resumeFilePath = (serverDir) => path.join(serverDir, 'resume.json')
 
 /**
  * What the next engine takes up: a session whose run is in flight continues it; a lead whose
- * children still work is reopened so the task extension revives them.
+ * children still work is reopened so the task extension revives them, and one with live watches
+ * is reopened so the terminal extension restarts them (pendingWork counts both).
  */
 export async function sessionsToResume(host) {
   const sessions = [];

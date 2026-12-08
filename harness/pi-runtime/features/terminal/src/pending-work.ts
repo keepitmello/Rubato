@@ -37,6 +37,12 @@ export interface HeldMonitor {
 export interface TerminalPendingWork {
 	readonly active: number;
 	readonly undelivered: number;
+	/**
+	 * Live watches, reported or not, persistent or not. A one-shot run does not wait on them
+	 * (`active` decides that); a resident host keeps the runtime loaded while any runs and an
+	 * engine restart reopens the session so they are restarted, since unloading kills them.
+	 */
+	readonly watching: number;
 }
 
 /**
@@ -49,6 +55,7 @@ export interface TerminalPendingWork {
  * has had the turn the monitor was set up to give it, and a watch such as `tail -f <log>` never
  * exits by itself, so holding on would idle the run until the watcher's deadline. Its later
  * events still arrive while other work holds the run; re-arming a paused monitor holds again.
+ * `watching` is not held work: it tells a resident host that unloading would kill a watch.
  */
 export function terminalPendingWork(input: {
 	readonly delivers: boolean;
@@ -57,7 +64,8 @@ export function terminalPendingWork(input: {
 	readonly queuedMonitorEvents: boolean;
 	readonly nowMs: number;
 }): TerminalPendingWork {
-	if (!input.delivers) return { active: 0, undelivered: 0 };
+	const watching = input.monitors.length;
+	if (!input.delivers) return { active: 0, undelivered: 0, watching };
 	const backgrounds = input.backgrounds.filter(
 		(entry) => entry.bounded || input.nowMs < entry.startedAtMs + UNBOUNDED_BACKGROUND_HOLD_MS,
 	).length;
@@ -65,7 +73,7 @@ export function terminalPendingWork(input: {
 		(entry) =>
 			!entry.reported && (!entry.persistent || input.nowMs < entry.startedAtMs + PERSISTENT_MONITOR_HOLD_MS),
 	).length;
-	return { active: backgrounds + monitors, undelivered: input.queuedMonitorEvents ? 1 : 0 };
+	return { active: backgrounds + monitors, undelivered: input.queuedMonitorEvents ? 1 : 0, watching };
 }
 
 export interface AwaitedWake {

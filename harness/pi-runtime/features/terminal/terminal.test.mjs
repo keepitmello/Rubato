@@ -296,20 +296,20 @@ test("a one-shot json run is woken by a background completion and holds only whi
 	});
 	await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
 	const pending = () => rpc.get("rubato.terminal.pending-work")();
-	assert.deepEqual(pending(), { active: 0, undelivered: 0 });
+	assert.deepEqual(pending(), { active: 0, undelivered: 0, watching: 0 });
 
 	const started = await tools.get("bash").execute("call-1", {
 		command: "printf 'waiting\\n'; read -t 1 _ || true; printf 'RESULT-X 7\\n'",
 		run_in_background: true,
 	});
 	assert.match(started.details?.bash_id ?? "", /^bash_\d+$/);
-	assert.deepEqual(pending(), { active: 1, undelivered: 0 }, "a running background session holds the run");
+	assert.deepEqual(pending(), { active: 1, undelivered: 0, watching: 0 }, "a running background session holds the run");
 	const deadline = Date.now() + 5_000;
 	while (sent.length === 0 && Date.now() < deadline) await delay(25);
 	assert.equal(sent.length, 1, "the completion reaches the agent in json mode");
 	assert.match(sent[0].message.content, /RESULT-X 7/);
 	assert.equal(sent[0].options.triggerTurn, true);
-	assert.deepEqual(pending(), { active: 0, undelivered: 0 });
+	assert.deepEqual(pending(), { active: 0, undelivered: 0, watching: 0 });
 });
 
 test("a session the agent stops with kill_bash sends no completion notice", async (t) => {
@@ -348,12 +348,12 @@ test("a session the agent stops with kill_bash sends no completion notice", asyn
 
 	const started = await tools.get("bash").execute("call-1", { command: "exec sleep 30", run_in_background: true });
 	const id = started.details?.bash_id;
-	assert.deepEqual(pending(), { active: 1, undelivered: 0 });
+	assert.deepEqual(pending(), { active: 1, undelivered: 0, watching: 0 });
 	await tools.get("kill_bash").execute("call-2", { bash_id: id });
 	const deadline = Date.now() + 2_000;
 	while (pending().active > 0 && Date.now() < deadline) await delay(25);
 	await delay(100);
-	assert.deepEqual(pending(), { active: 0, undelivered: 0 }, "the stopped session no longer holds the run");
+	assert.deepEqual(pending(), { active: 0, undelivered: 0, watching: 0 }, "the stopped session no longer holds the run");
 	assert.equal(sent.length, 0, "the agent already knows it stopped the session");
 });
 
@@ -419,7 +419,7 @@ test("a wait (bash sleep or monitor) set while a background session runs ends wi
 	writeFileSync(flag("tests"), "");
 	const testsNotice = await waitForNotice(/TESTS-DONE/);
 	assert.equal(testsNotice.options.triggerTurn, true, "the session the agent waited on wakes it");
-	assert.deepEqual(pending(), { active: 0, undelivered: 0 }, "the overtaken wait no longer holds the run");
+	assert.deepEqual(pending(), { active: 0, undelivered: 0, watching: 0 }, "the overtaken wait no longer holds the run");
 	writeFileSync(flag("wait"), "");
 	const waitNotice = await waitForNotice(/WAIT-DONE/);
 	assert.equal(waitNotice.options.triggerTurn, false, "the wait is recorded without a second wake");
@@ -444,7 +444,7 @@ test("a wait (bash sleep or monitor) set while a background session runs ends wi
 	assert.match(textOf(watch), new RegExp(`while ${buildId} still running`));
 	writeFileSync(flag("build"), "");
 	assert.equal((await waitForNotice(/BUILD-DONE/)).options.triggerTurn, true);
-	assert.deepEqual(pending(), { active: 0, undelivered: 0 }, "the overtaken watch no longer holds the run");
+	assert.deepEqual(pending(), { active: 0, undelivered: 0, watching: 0 }, "the overtaken watch no longer holds the run");
 	writeFileSync(flag("watch"), "");
 	await waitForNotice(/wait for the build\): [\s\S]*watcher/);
 	const watchNotices = sent.filter((entry) => /wait for the build/.test(entry.message.content));
@@ -528,7 +528,7 @@ test("a monitor the agent stops with kill_bash sends no watcher-killed event", a
 	assert.equal(pending().active, 2);
 	await tools.get("kill_bash").execute("call-5", { all: true });
 	await waitForIdle();
-	assert.deepEqual(pending(), { active: 0, undelivered: 0 });
+	assert.deepEqual(pending(), { active: 0, undelivered: 0, watching: 0 });
 	assert.deepEqual(sent, [], "command and file monitors stopped by kill_bash all:true do not report");
 });
 
@@ -550,10 +550,10 @@ test("one-shot holds end for work that has no deadline of its own", async () => 
 		queuedMonitorEvents: true,
 		nowMs: 0,
 	};
-	assert.deepEqual(terminalPendingWork(input), { active: 4, undelivered: 1 });
-	assert.deepEqual(terminalPendingWork({ ...input, nowMs: PERSISTENT_MONITOR_HOLD_MS }), { active: 3, undelivered: 1 });
-	assert.deepEqual(terminalPendingWork({ ...input, nowMs: UNBOUNDED_BACKGROUND_HOLD_MS }), { active: 2, undelivered: 1 });
-	assert.deepEqual(terminalPendingWork({ ...input, delivers: false }), { active: 0, undelivered: 0 });
+	assert.deepEqual(terminalPendingWork(input), { active: 4, undelivered: 1, watching: 3 });
+	assert.deepEqual(terminalPendingWork({ ...input, nowMs: PERSISTENT_MONITOR_HOLD_MS }), { active: 3, undelivered: 1, watching: 3 });
+	assert.deepEqual(terminalPendingWork({ ...input, nowMs: UNBOUNDED_BACKGROUND_HOLD_MS }), { active: 2, undelivered: 1, watching: 3 });
+	assert.deepEqual(terminalPendingWork({ ...input, delivers: false }), { active: 0, undelivered: 0, watching: 3 });
 });
 
 test("a monitor holds a one-shot json run until it reports, not until its watch command exits", async (t) => {
@@ -604,14 +604,14 @@ test("a monitor holds a one-shot json run until it reports, not until its watch 
 	assert.match(started.details?.bash_id ?? "", /^bash_\d+$/);
 	await delay(300);
 	assert.equal(sent.length, 0);
-	assert.deepEqual(pending(), { active: 1, undelivered: 0 }, "a monitor the agent is waiting on holds the run");
+	assert.deepEqual(pending(), { active: 1, undelivered: 0, watching: 1 }, "a monitor the agent is waiting on holds the run");
 
 	writeFileSync(gate, "");
 	const deadline = Date.now() + 8_000;
 	while (sent.length === 0 && Date.now() < deadline) await delay(25);
 	assert.equal(sent.length, 1, "the waited-on event reaches the agent in json mode");
 	assert.match(sent[0].message.content, /Monitor event\(check completion\): EXIT 0/);
-	assert.deepEqual(pending(), { active: 0, undelivered: 0 }, "once it has reported, a still-running watch no longer holds the run");
+	assert.deepEqual(pending(), { active: 0, undelivered: 0, watching: 1 }, "once it has reported, a still-running watch no longer holds the run, but still keeps a resident runtime");
 });
 
 async function startTerminal(t, terminalSettings) {

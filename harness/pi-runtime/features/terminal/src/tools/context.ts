@@ -2,6 +2,7 @@ import type { TerminalManager } from "../manager.ts";
 import type { MonitorEvent, MonitorRegistry } from "../monitor-registry.ts";
 import type { TerminalRuntimeSession } from "../runtime-session.ts";
 import type { TimeoutAction } from "../settings.ts";
+import type { IntermediateWakeBudget } from "../wake-budget.ts";
 
 /** Shared dependencies handed to every terminal tool factory. */
 export interface TerminalToolContext {
@@ -31,6 +32,8 @@ export interface TerminalToolContext {
 	readonly runningBackgroundIds?: () => readonly string[];
 	/** Session-scoped monitor state, sharing the terminal manager's bash-id namespace. */
 	readonly monitorRegistry?: MonitorRegistry;
+	/** The session's intermediate-wake allowance, where a monitor's `max_wakes` grant is recorded. */
+	readonly wakeBudget?: IntermediateWakeBudget;
 	/** Receives filtered monitor line and terminal-summary events. */
 	readonly onMonitorEvent?: (event: MonitorEvent) => void;
 	/** Resets session-global wake-budget delivery for a fresh or explicitly rearmed monitor. */
