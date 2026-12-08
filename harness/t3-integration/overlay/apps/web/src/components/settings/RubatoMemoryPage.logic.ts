@@ -348,3 +348,41 @@ export function recordName(path: string): { readonly kind: "daily" | "diary" | "
   if (path.includes("/entities/")) return { kind: "entity", label: file };
   return { kind: "other", label: file };
 }
+
+export type InlinePiece = { readonly kind: "text" | "strong" | "code"; readonly text: string };
+
+const INLINE = /\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\([^)\s]*\)/g;
+
+/**
+ * A companion's or a model's one-line note as a person reads it: **bold** and `code` become
+ * pieces the row styles, a [link](target) keeps its words. Anything else stays as written.
+ */
+export function inlineMarkdown(text: string): InlinePiece[] {
+  const pieces: InlinePiece[] = [];
+  let last = 0;
+  const push = (kind: InlinePiece["kind"], value: string) => {
+    if (value === "") return;
+    const previous = pieces.at(-1);
+    if (kind === "text" && previous?.kind === "text") pieces[pieces.length - 1] = { kind, text: previous.text + value };
+    else pieces.push({ kind, text: value });
+  };
+  for (const match of text.matchAll(INLINE)) {
+    push("text", text.slice(last, match.index));
+    if (match[1] !== undefined) push("strong", match[1]);
+    else if (match[2] !== undefined) push("code", match[2]);
+    else push("text", match[3] ?? "");
+    last = match.index + match[0].length;
+  }
+  push("text", text.slice(last));
+  return pieces;
+}
+
+/**
+ * A note that opens with a bold label ("**Repo split done (12-07):** the rest") reads as a row:
+ * the label is the title, the rest its summary. Notes without one keep a single line.
+ */
+export function leadAndRest(text: string): { readonly lead: string | null; readonly rest: string } {
+  const match = /^\s*\*\*(.+?)\*\*\s*:?\s*([\s\S]*)$/.exec(text);
+  if (!match || match[2]!.trim() === "") return { lead: null, rest: text };
+  return { lead: match[1]!.replace(/\s*:\s*$/, ""), rest: match[2]!.trim() };
+}

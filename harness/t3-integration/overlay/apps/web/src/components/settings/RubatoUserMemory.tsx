@@ -46,7 +46,7 @@ import {
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { RubatoStatusTag } from "./RubatoSettingsPatterns";
 import type { PlacedLines } from "./RubatoMemoryPage.logic";
-import { ago, DetailHero, ListRow, MemoryList, MemorySection, Muted, Quiet, RowTitle } from "./RubatoMemoryParts";
+import { ago, DetailHero, InlineText, ListRow, MemoryList, MemorySection, Muted, Quiet, RowTitle } from "./RubatoMemoryParts";
 import { SessionRules } from "./RubatoSessionRules";
 
 // Memory > Me. What Rubato remembers about the person, read as a short summary by topic, and a
@@ -473,7 +473,7 @@ function CompanionLine({
       <RowTitle clamp={2} className="whitespace-normal">
         <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <RubatoStatusTag>{`${companion.title} only`}</RubatoStatusTag>
-          <span translate="no">{line.text}</span>
+          <InlineText text={line.text} />
         </span>
       </RowTitle>
       <Muted>
@@ -912,7 +912,7 @@ function RememberedItem({
     >
       <RowTitle clamp={2} className="whitespace-normal">
         <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span translate="no">{item.text}</span>
+          <InlineText text={item.text} />
           {changed && ask?.state !== "working" ? <RubatoStatusTag tone="success">Just changed</RubatoStatusTag> : null}
         </span>
       </RowTitle>

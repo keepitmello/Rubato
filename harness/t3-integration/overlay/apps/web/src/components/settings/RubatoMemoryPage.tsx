@@ -48,12 +48,14 @@ import {
   AnswerBox,
   ago,
   Dots,
+  InlineText,
   ListRow,
   Loading,
   MemoryList,
   MemorySection,
   Muted,
   namedInInterface,
+  NoteLines,
   Quiet,
   reportError,
   RowTitle,
@@ -366,7 +368,7 @@ function GlanceView({
                   </div>
                   {line ? (
                     <Muted className="line-clamp-2 text-[13px] leading-[18px]">
-                      <span translate="no">{line}</span>
+                      <InlineText text={line} />
                     </Muted>
                   ) : (
                     <Muted className="truncate text-[13px] leading-[18px]">
@@ -477,9 +479,7 @@ function NeedsYouList({
                   )
                 }
               >
-                <RowTitle clamp={2}>
-                  <span translate="no">{item.text}</span>
-                </RowTitle>
+                <NoteLines text={item.text} />
                 <Muted className="truncate">
                   <span>{`${segnoTitle} asks`}</span>
                   {item.refs ? <span translate="no">{` · ${item.refs}`}</span> : null}
@@ -501,9 +501,7 @@ function NeedsYouList({
           if (item.kind === "proposal")
             return (
               <ListRow key={item.id} onClick={() => onGo("segno", { segno: null })} trailing="Proposal">
-                <RowTitle clamp={2}>
-                  <span translate="no">{item.text}</span>
-                </RowTitle>
+                <NoteLines text={item.text} />
                 <Muted className="truncate">
                   <span>{`${segnoTitle} suggests a line for its prompt`}</span>
                   {item.refs ? <span translate="no">{` · ${item.refs}`}</span> : null}
@@ -518,10 +516,14 @@ function NeedsYouList({
                 trailing={item.overlap.relation === "conflict" ? <span className="text-warning-foreground">Conflict</span> : "Overlap"}
               >
                 <RowTitle clamp={2}>
-                  <span>{`${segnoTitle} only:`}</span> <span translate="no">“{item.line}”</span>
+                  <span>{`${segnoTitle} only:`}</span> <span translate="no">“</span>
+                  <InlineText text={item.line} />
+                  <span translate="no">”</span>
                 </RowTitle>
                 <Muted className="line-clamp-2">
-                  <span>Every agent:</span> <span translate="no">“{item.shared}”</span>
+                  <span>Every agent:</span> <span translate="no">“</span>
+                  <InlineText text={item.shared} />
+                  <span translate="no">”</span>
                   {item.overlap.note ? <span translate="no">{` · ${item.overlap.note}`}</span> : null}
                 </Muted>
               </ListRow>
@@ -628,14 +630,14 @@ function MemorySearchResults({
                 <span translate="no">{hit.description ?? hit.path}</span>
               </RowTitle>
               <Muted className="truncate">
-                <span translate="no">{hit.preview}</span>
+                <InlineText text={hit.preview} />
               </Muted>
             </ListRow>
           ))}
           {results.segno.map((hit) => (
             <ListRow key={`segno:${hit.path}:${hit.line}`} trailing={segnoTitle} onClick={() => onGo("segno", { segno: { path: hit.path } })}>
               <RowTitle>
-                <span translate="no">{hit.text}</span>
+                <InlineText text={hit.text} />
               </RowTitle>
               <Muted className="truncate">
                 <span translate="no">{hit.path}</span>

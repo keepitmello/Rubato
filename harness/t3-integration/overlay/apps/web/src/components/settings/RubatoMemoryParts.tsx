@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import { cn } from "../../lib/utils";
 import { uiLanguage, uiText } from "../../rubatoI18n";
-import { relativeTime } from "./RubatoMemoryPage.logic";
+import { inlineMarkdown, leadAndRest, relativeTime } from "./RubatoMemoryPage.logic";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -245,6 +245,63 @@ export function ListRow({
 /** The first line of a row in body colour, one line or two. */
 export function RowTitle({ children, className, clamp = 1 }: { children: ReactNode; className?: string; clamp?: 1 | 2 }) {
   return <div className={cn("text-foreground", clamp === 1 ? "truncate" : "line-clamp-2", className)}>{children}</div>;
+}
+
+/**
+ * Someone's note in a row, read as text: bold in body weight, code in the app's inline code face,
+ * links as their words. Always marked translate="no": it is the person's or a model's writing.
+ */
+export function InlineText({ text, className }: { text: string; className?: string }) {
+  return (
+    <span translate="no" className={className}>
+      <InlinePieces text={text} />
+    </span>
+  );
+}
+
+function InlinePieces({ text, nested = false }: { text: string; nested?: boolean }) {
+  return (
+    <>
+      {inlineMarkdown(text).map((piece, index) =>
+        // Pieces have no identity beyond their place in the note.
+        piece.kind === "strong" && !nested ? (
+          <strong key={index} className="font-semibold text-foreground">
+            <InlinePieces text={piece.text} nested />
+          </strong>
+        ) : piece.kind === "code" ? (
+          <code key={index} className="rounded-[4px] bg-[var(--rb-fill-control)] px-1 py-px font-mono text-[0.92em]">
+            {piece.text}
+          </code>
+        ) : (
+          <span key={index}>{piece.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+/**
+ * A note as a browse row's words (DESIGN.md 2.4): a leading bold label becomes the title and the rest
+ * its muted summary; a note without one is the title, one or two lines.
+ */
+export function NoteLines({ text, clamp = 2 }: { text: string; clamp?: 1 | 2 }) {
+  const { lead, rest } = leadAndRest(text);
+  if (lead === null)
+    return (
+      <RowTitle clamp={clamp} className="whitespace-normal">
+        <InlineText text={rest} />
+      </RowTitle>
+    );
+  return (
+    <>
+      <RowTitle className="font-medium">
+        <InlineText text={lead} />
+      </RowTitle>
+      <Muted className="line-clamp-2 text-[13px] leading-[18px]">
+        <InlineText text={rest} />
+      </Muted>
+    </>
+  );
 }
 
 /** A list folded under its name (empty stores): plain, on the browse axis. */
