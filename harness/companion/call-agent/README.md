@@ -107,4 +107,9 @@ A companion needs both, and the page says which is missing:
 - The companion speaks whenever the call is open. Its first `call_say` after a heard line answers
   that line; any later one, while it keeps working, comes over the open call stream as `say` /
   `say_end` and plays once the person is not talking (`createSpeechBetween` in `bridge.mjs`).
+- Silences carry small low tones on their own `background_audio` track (`cues.mjs`): one note when
+  a turn goes to the companion, two equal notes while it works in silence (3.5 s in, then every
+  4 s), three falling notes when it hands work to another session or agent. The open call stream
+  says when the companion works (`work`, `busy`) and hands off (`handoff`); cues never play over
+  either voice. A silent bed keeps LiveKit's mixer alive, which otherwise ends after the first cue.
 - The worker does not refuse calls when the Mac is busy (`loadFunc` is 0): one person, one call.

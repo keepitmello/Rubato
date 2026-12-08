@@ -29,7 +29,7 @@ async function companionSession(t, behaviour) {
   const bridge = createCompanionCall(pi, { env, config: { enabled: true, host: '127.0.0.1', port: 0, turnTimeoutMs: 5000 } });
   await bridge.start(ctx);
   t.after(async () => { await bridge.close(); rmSync(home, { recursive: true, force: true }); });
-  return { url: `http://127.0.0.1:${bridge.address().port}`, heard, system, home, aborts: () => aborts };
+  return { url: `http://127.0.0.1:${bridge.address().port}`, heard, system, home, emit, aborts: () => aborts };
 }
 
 const say = text => emit => {
