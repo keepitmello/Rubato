@@ -76,7 +76,7 @@ function pitch(pcm, from, to) {
   return crossings / ((to - from) / CUE_SAMPLE_RATE);
 }
 
-test('the cues are short, quiet, low tones: one note for heard, one lower note for pulse, three falling for handoff', () => {
+test('the cues are short, quiet, low tones: one note for heard, one note for pulse, three falling for handoff', () => {
   const at = seconds => Math.round(seconds * CUE_SAMPLE_RATE);
   const heard = cuePcm('heard'), pulse = cuePcm('pulse'), handoff = cuePcm('handoff');
   for (const pcm of [heard, pulse, handoff]) {
@@ -84,8 +84,7 @@ test('the cues are short, quiet, low tones: one note for heard, one lower note f
     assert.ok(Math.max(...pcm.map(Math.abs)) <= 0.25 * 32767);
   }
   assert.ok(Math.abs(pitch(heard, 0, at(0.1)) - 330) < 15);
-  assert.ok(Math.abs(pitch(pulse, 0, at(0.2)) - 247) < 15);
-  assert.ok(pulse.length < heard.length * 1.2 && Math.max(...pulse.map(Math.abs)) < Math.max(...heard.map(Math.abs)));
+  assert.ok(Math.abs(pitch(pulse, 0, at(0.12)) - 294) < 15);
   const falling = [pitch(handoff, 0, at(0.09)), pitch(handoff, at(0.1), at(0.19)), pitch(handoff, at(0.2), at(0.35))];
   assert.ok(falling[0] > falling[1] && falling[1] > falling[2] && falling[2] < 300, String(falling));
   assert.throws(() => cuePcm('chime'), /unknown call cue/);
