@@ -564,6 +564,14 @@ function CompanionStrip({
 // ── Model ─────────────────────────────────────────────────────────────────────────────────────
 
 const COMPANION_AGY_EFFORTS = ["low", "medium", "high"] as const;
+const COMPANION_AGY_XHIGH_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
+const COMPANION_AGY_XHIGH_MODELS = new Set(["gemini-4-neon", "gemini-4-hydrogen"]);
+const COMPANION_AGY_EFFORT_LABELS: Record<string, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra High",
+};
 const AGY_EFFORT_PATTERN = /^(gemini-.+)-(low|medium|high|xhigh|max)$/;
 
 function CompanionModelSection({
@@ -599,6 +607,9 @@ function CompanionModelSection({
   const isActiveGemini = Boolean(
     active && geminiAccounts.some((account) => account.instanceId === active.instanceId),
   );
+  const companionAgyEfforts = COMPANION_AGY_XHIGH_MODELS.has(activeBaseModel)
+    ? COMPANION_AGY_XHIGH_EFFORTS
+    : COMPANION_AGY_EFFORTS;
 
   const switchTo = async (instanceId: string, model: string, effort?: string) => {
     if (environmentId === null || threadId === null || switching) return;
@@ -712,12 +723,12 @@ function CompanionModelSection({
               }}
             >
               <SelectTrigger size="sm" className="w-auto min-w-24" aria-label="Thinking effort" disabled={disabled}>
-                <SelectValue>{activeEffort}</SelectValue>
+                <SelectValue>{COMPANION_AGY_EFFORT_LABELS[activeEffort] ?? activeEffort}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                {COMPANION_AGY_EFFORTS.map((level) => (
+                {companionAgyEfforts.map((level) => (
                   <SelectItem key={level} value={level}>
-                    {level}
+                    {COMPANION_AGY_EFFORT_LABELS[level] ?? level}
                   </SelectItem>
                 ))}
               </SelectPopup>

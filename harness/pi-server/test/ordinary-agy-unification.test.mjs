@@ -592,6 +592,18 @@ test('listConfiguredAgyModels and createOrdinaryAgyDispatcher handle multi-accou
     ['agy/sub/gemini-4-neon', 'Neon 4 [sub]', 'high'],
     ['agy/sub2/gemini-4-neon', 'Neon 4 [sub2]', 'high'],
   ]);
+  assert.deepEqual(
+    models.find((m) => m.id === 'main/gemini-4-neon')?.thinkingLevelMap,
+    { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
+  );
+  assert.deepEqual(
+    models.find((m) => m.id === 'main/gemini-4-hydrogen')?.thinkingLevelMap,
+    { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
+  );
+  assert.deepEqual(
+    models.find((m) => m.id === 'main/gemini-4-argon')?.thinkingLevelMap,
+    { low: 'low', medium: 'medium', high: 'high' },
+  );
 
   // Resolving aliases including rubatoAccountNames works cleanly
   const resolvedSub = await resolveCompanionAgy(scheduledAgy('agy/sub/gemini-4-neon'), env);
