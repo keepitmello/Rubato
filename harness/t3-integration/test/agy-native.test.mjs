@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   agyLogDirectory, batchEnd, clearCut, createAgyNative, isBareCompactPrompt, keptThrough, languageServerPort,
-  readCut, toolBatches, writeBatches, writeCut,
+  readCut, revertToTurnEnd, toolBatches, writeBatches, writeCut,
 } from '../agy-native.mjs';
 
 // agy's own step shapes (GetCascadeTrajectorySteps, agy 1.5.16), trimmed to what is read.
@@ -24,6 +24,27 @@ const steps = [
 
 test('calls one model response made answer together; a lone call is its own batch', () => {
   assert.deepEqual(toolBatches(steps), { a: 'b', b: 'b', c: 'c' });
+});
+
+test('a turn rewind reverts agy to the end of the kept turn and checks what agy kept', async () => {
+  const fake = (store, { keepAll = false } = {}) => {
+    const reverts = [];
+    return { reverts, steps: async () => store.slice(),
+      revert: async (_id, index) => { reverts.push(index); if (!keepAll) store.splice(index + 1); } };
+  };
+  const cut = fake(steps.slice());
+  assert.equal(await revertToTurnEnd(cut, 's', '2026-11-24T11:00:05.000Z'), true);
+  assert.deepEqual(cut.reverts, [1]);
+  // Nothing after the kept turn: nothing to revert.
+  const whole = fake(steps.slice());
+  assert.equal(await revertToTurnEnd(whole, 's', '2026-11-24T11:00:20.000Z'), false);
+  assert.deepEqual(whole.reverts, []);
+  // A time inside a turn would cut it in half.
+  const inside = fake(steps.slice());
+  await assert.rejects(revertToTurnEnd(inside, 's', '2026-11-24T11:00:12.500Z'), /does not start a turn/);
+  assert.deepEqual(inside.reverts, []);
+  // agy answered but kept more than asked.
+  await assert.rejects(revertToTurnEnd(fake(steps.slice(), { keepAll: true }), 's', '2026-11-24T11:00:05.000Z'), /kept 9 steps/);
 });
 
 test('a time keeps the steps agy made by then; a tool call keeps through its batch', () => {

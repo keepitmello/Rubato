@@ -291,6 +291,23 @@ export function keptThrough(steps, keep) {
   return last < steps.length - 1 ? last : undefined;
 }
 
+/**
+ * Reverts `sessionId` to the end of the turn that finished by `throughTime`, as a turn rewind on a
+ * Rubato session does. The first step dropped must be the next turn's user input, so a time that
+ * falls inside a turn never cuts it in half. Answers whether anything was cut.
+ */
+export async function revertToTurnEnd(server, sessionId, throughTime) {
+  const steps = await server.steps(sessionId);
+  const last = keptThrough(steps, { throughTime });
+  if (last === undefined) return false;
+  if (steps[last + 1]?.type !== USER_INPUT)
+    throw new Error(`agy's step ${last + 1} after ${throughTime} does not start a turn.`);
+  await server.revert(sessionId, last);
+  const kept = (await server.steps(sessionId)).length;
+  if (kept !== last + 1) throw new Error(`agy kept ${kept} steps, not the ${last + 1} the rewind asked for.`);
+  return true;
+}
+
 const SETTINGS = new Set(['session/set_model', 'session/set_mode', 'session/set_config_option']);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
