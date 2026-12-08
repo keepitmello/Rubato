@@ -46,13 +46,16 @@ import {
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { RubatoStatusTag } from "./RubatoSettingsPatterns";
 import type { PlacedLines } from "./RubatoMemoryPage.logic";
-import { ago } from "./RubatoMemoryParts";
+import { ago, DetailHero, ListRow, MemoryList, MemorySection, Muted, Quiet, RowTitle } from "./RubatoMemoryParts";
 import { SessionRules } from "./RubatoSessionRules";
 
-// Settings > Memory > About you. What Rubato remembers about the person, read as a short summary by
-// topic, and a conversation with a model about it: ask why, correct, narrow, forget, or tell it
-// something new. Every answer shows what actually changed in the memory, read back from the store.
-// Text written by the user or a model is marked translate="no" so the Korean interface leaves it alone.
+// Memory > Me. What Rubato remembers about the person, read as a short summary by topic, and a
+// conversation with a model about it: ask why, correct, narrow, forget, or tell it something new.
+// Every answer shows what actually changed in the memory, read back from the store. The view is a
+// detail about the person (DESIGN.md 2.6): the summary leads, the lines follow as plain lists by
+// topic, and what the person sets (rules for new sessions, the personality) sits in grouped cards
+// at the bottom. Text written by the user or a model is marked translate="no" so the Korean
+// interface leaves it alone.
 
 type EnvironmentId = Parameters<typeof rubatoMemory.userView>[0];
 type Focus = { readonly path: string; readonly text: string };
@@ -82,12 +85,15 @@ export function UserMemoryPanel({
   environmentId,
   highlight,
   companion = null,
+  checkingOverlaps = false,
   footer = null,
 }: {
   environmentId: EnvironmentId;
   /** A remembered line to bring into view (a search result opened from the overview). */
   highlight: string | null;
   companion?: CompanionLinesForMe | null;
+  /** The companion's lines are being compared with the shared memory. */
+  checkingOverlaps?: boolean;
   footer?: ReactNode;
 }) {
   const [view, setView] = useState<UserMemoryView | null>(null);
@@ -184,22 +190,25 @@ export function UserMemoryPanel({
 
   if (view === null) {
     return (
-      <SettingsSection id="memory-you" title="What Rubato remembers about you">
+      <section id="memory-you" className="space-y-3">
+        <DetailHero title="What Rubato remembers about you" />
         {loadError ? (
-          <SettingsRow
-            title="Could not load what Rubato remembers"
-            description={loadError}
-            control={
-              <Button size="xs" variant="outline" onClick={() => void load()}>
-                <RefreshCwIcon className="size-3" />
-                Try again
-              </Button>
-            }
-          />
+          <div className="space-y-2 px-4">
+            <p className="text-[13px] text-foreground">Could not load what Rubato remembers</p>
+            <p translate="no" className="text-xs text-muted-foreground">
+              {loadError}
+            </p>
+            <Button size="xs" variant="outline" onClick={() => void load()}>
+              <RefreshCwIcon className="size-3" />
+              Try again
+            </Button>
+          </div>
         ) : (
-          <SettingsRow title="Loading what Rubato remembers" control={<Spinner className="size-4" />} />
+          <Quiet>
+            <Spinner className="size-3.5" /> Loading what Rubato remembers
+          </Quiet>
         )}
-      </SettingsSection>
+      </section>
     );
   }
 
@@ -222,45 +231,52 @@ export function UserMemoryPanel({
   const topicIds = [...new Set([...view.topics.map((topic) => topic.id), ...forgottenHere.map((ask) => topicOf(ask.focus!.path))])];
   return (
     <>
-      <SessionRules topics={view.topics} save={async (rule, loadRule) => {
-        try { await rubatoMemory.userRule(environmentId, rule.path, rule.blob, loadRule); }
-        finally { await load(); }
-      }} />
-      <SettingsSection id="memory-you" title="What Rubato remembers about you">
-        <SettingsRow
-          title={overviewLine(view)}
-          description={
-            view.count === 0
-              ? "As you work, the daily dream notes lasting things about you, like how you like answers and how you decide, and keeps them here. You can also tell Rubato directly below."
-              : "Agents can look up these memories when a question needs them."
+      <section id="memory-you" className="space-y-4">
+        <DetailHero
+          title="What Rubato remembers about you"
+          line={overviewLine(view)}
+          note={
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>
+                {view.count === 0
+                  ? "As you work, the daily dream notes lasting things about you, like how you like answers and how you decide, and keeps them here. You can also tell Rubato directly below."
+                  : "Agents can look up these memories when a question needs them."}
+              </span>
+              <DreamState view={view} />
+            </span>
           }
-          status={<DreamState view={view} />}
         />
+        {checkingOverlaps ? (
+          <Quiet className="py-0 text-xs">
+            <Spinner className="size-3" /> Checking where the two overlap…
+          </Quiet>
+        ) : null}
         {refreshError !== null ? (
-          <SettingsRow
-            className="bg-warning/8"
-            title={<span className="text-warning-foreground">Could not refresh what Rubato remembers</span>}
-            description={
-              <span className="block">
+          <div role="status" className="mx-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[var(--rb-radius-control)] bg-warning/8 px-3 py-2 text-xs">
+            <span className="min-w-0 flex-1">
+              <span className="block text-warning-foreground">Could not refresh what Rubato remembers</span>
+              <span className="block text-muted-foreground">
                 <span>Showing what was last read. Trying again every few seconds.</span>{" "}
                 <span translate="no">{refreshError.split("\n")[0]}</span>
               </span>
-            }
-            control={
-              <Button size="xs" variant="outline" onClick={() => void load()}>
-                <RefreshCwIcon className="size-3" />
-                Try again
-              </Button>
-            }
-          />
+            </span>
+            <Button size="xs" variant="outline" onClick={() => void load()}>
+              <RefreshCwIcon className="size-3" />
+              Try again
+            </Button>
+          </div>
         ) : null}
         {view.legacyProfile === "waiting" ? (
-          <SettingsRow
-            title="Your old user.md will move in here"
-            description="The next dream turns it into the lines below. The file itself stays as it is, and it is no longer added to every conversation."
-          />
+          <div className="mx-4 rounded-[var(--rb-radius-control)] bg-[var(--rb-fill-quiet)] px-3 py-2 text-xs">
+            <span className="block text-foreground">Your old user.md will move in here</span>
+            <span className="block text-muted-foreground">
+              The next dream turns it into the lines below. The file itself stays as it is, and it is no longer added to every conversation.
+            </span>
+          </div>
         ) : null}
-        <SettingsRow title="Ask or tell Rubato" description="Ask about anything it remembers, or say something new to remember. To change one line, use the buttons next to it.">
+        <div className="px-4">
+          <h3 className="text-[13px] font-semibold text-foreground">Ask or tell Rubato</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">Ask about anything it remembers, or say something new to remember. To change one line, use the buttons next to it.</p>
           <Composer
             textareaRef={composerRef}
             text={text}
@@ -285,59 +301,75 @@ export function UserMemoryPanel({
             onEdit={editAgain}
             onRecord={(ask) => void recordForget(ask)}
           />
-        </SettingsRow>
-      </SettingsSection>
+        </div>
+      </section>
 
       {topicIds.map((id) => {
         const topic = view.topics.find((entry) => entry.id === id) ?? { id, title: null, items: [] };
         return (
-          <SettingsSection key={id} id={`memory-you-${id || "other"}`} title={topicTitle(topic)}>
-            {topic.items.map((item) => (
-              <Fragment key={item.path}>
-                <RememberedItem
-                  item={item}
-                  changed={changed.get(item.path) ?? null}
-                  ask={inlineAsk(item.path)}
-                  highlighted={highlight === item.path}
-                  busy={busy}
-                  onSend={(request) => send(request, { path: item.path, text: item.text }, { fromComposer: false })}
-                  onEdit={editAgain}
-                />
-                {(companion?.placed.besideShared.get(item.path) ?? []).map(({ line, overlap }) => (
-                  <CompanionLine
-                    key={line.id}
-                    companion={companion!}
-                    line={line}
-                    overlap={companion!.kept.has(overlapKey(overlap)) ? null : overlap}
+          <MemorySection key={id} id={`memory-you-${id || "other"}`} title={topicTitle(topic)} aside={topic.items.length > 0 ? <span>{topic.items.length}</span> : undefined}>
+            <MemoryList>
+              {topic.items.map((item) => (
+                <Fragment key={item.path}>
+                  <RememberedItem
+                    item={item}
+                    changed={changed.get(item.path) ?? null}
+                    ask={inlineAsk(item.path)}
+                    highlighted={highlight === item.path}
                     busy={busy}
-                    onShare={() => send(shareRequest(companion!.title, line.text), null, { fromComposer: false })}
+                    onSend={(request) => send(request, { path: item.path, text: item.text }, { fromComposer: false })}
+                    onEdit={editAgain}
                   />
-                ))}
-              </Fragment>
-            ))}
-            {forgottenHere
-              .filter((ask) => topicOf(ask.focus!.path) === id)
-              .map((ask) => (
-                <ForgottenRow key={ask.id} ask={ask} onRecord={() => void recordForget(ask)} />
+                  {(companion?.placed.besideShared.get(item.path) ?? []).map(({ line, overlap }) => (
+                    <CompanionLine
+                      key={line.id}
+                      companion={companion!}
+                      line={line}
+                      overlap={companion!.kept.has(overlapKey(overlap)) ? null : overlap}
+                      busy={busy}
+                      onShare={() => send(shareRequest(companion!.title, line.text), null, { fromComposer: false })}
+                    />
+                  ))}
+                </Fragment>
               ))}
-          </SettingsSection>
+              {forgottenHere
+                .filter((ask) => topicOf(ask.focus!.path) === id)
+                .map((ask) => (
+                  <ForgottenRow key={ask.id} ask={ask} onRecord={() => void recordForget(ask)} />
+                ))}
+            </MemoryList>
+          </MemorySection>
         );
       })}
 
       {companion && companion.placed.alone.length > 0 ? (
-        <SettingsSection id={`memory-you-${companion.id}`} title={`Only ${companion.title} knows`}>
-          {companion.placed.alone.map((line) => (
-            <CompanionLine
-              key={line.id}
-              companion={companion}
-              line={line}
-              overlap={null}
-              busy={busy}
-              onShare={() => send(shareRequest(companion.title, line.text), null, { fromComposer: false })}
-            />
-          ))}
-        </SettingsSection>
+        <MemorySection id={`memory-you-${companion.id}`} title={`Only ${companion.title} knows`} aside={<span>{companion.placed.alone.length}</span>}>
+          <MemoryList>
+            {companion.placed.alone.map((line) => (
+              <CompanionLine
+                key={line.id}
+                companion={companion}
+                line={line}
+                overlap={null}
+                busy={busy}
+                onShare={() => send(shareRequest(companion.title, line.text), null, { fromComposer: false })}
+                alone
+              />
+            ))}
+          </MemoryList>
+        </MemorySection>
       ) : null}
+
+      <SessionRules
+        topics={view.topics}
+        save={async (rule, loadRule) => {
+          try {
+            await rubatoMemory.userRule(environmentId, rule.path, rule.blob, loadRule);
+          } finally {
+            await load();
+          }
+        }}
+      />
       {footer}
     </>
   );
@@ -367,12 +399,15 @@ function CompanionLine({
   overlap,
   busy,
   onShare,
+  alone = false,
 }: {
   companion: CompanionLinesForMe;
   line: SegnoAboutLine;
   overlap: MemoryOverlap | null;
   busy: boolean;
   onShare: () => Promise<boolean>;
+  /** In its own list rather than under the shared line it touches. */
+  alone?: boolean;
 }) {
   const [mode, setMode] = useState<"idle" | "ask" | "share">("idle");
   const [draft, setDraft] = useState("");
@@ -407,18 +442,41 @@ function CompanionLine({
   };
   const sent = line.sent && Date.parse(line.sent) > Date.parse(line.updatedAt ?? "1970-01-01") ? line.sent : null;
   return (
-    <SettingsRow
+    <ListRow
       data-companion-line={line.id}
-      className={cn("ps-6 sm:ps-8", overlap && "bg-muted/40")}
-      title={
-        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <RubatoStatusTag>{`${companion.title} only`}</RubatoStatusTag>
-          <span translate="no" className="font-normal">
-            {line.text}
-          </span>
+      className={cn(!alone && "ps-9", overlap && "rounded-[var(--rb-radius-menu)] bg-muted/40")}
+      actions={
+        <span className="flex flex-wrap justify-end gap-0.5" data-row-hover-action={overlap || mode !== "idle" ? undefined : ""}>
+          <Button size="xs" variant={overlap ? "default" : "ghost"} disabled={busy || sending || shared} onClick={() => setMode(mode === "share" ? "idle" : "share")}>
+            <ArrowRightIcon className="size-3" />
+            Share with all agents
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={!companion.canAsk || sending}
+            title={companion.canAsk ? undefined : `${companion.title} is not in the app right now.`}
+            aria-expanded={mode === "ask"}
+            onClick={() => setMode(mode === "ask" ? "idle" : "ask")}
+          >
+            <PencilIcon className="size-3" />
+            {`Ask ${companion.title} to change`}
+          </Button>
+          {overlap ? (
+            <Button size="xs" variant="ghost" onClick={() => companion.onKeep(overlap)}>
+              Keep both
+            </Button>
+          ) : null}
         </span>
       }
-      description={
+    >
+      <RowTitle clamp={2} className="whitespace-normal">
+        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <RubatoStatusTag>{`${companion.title} only`}</RubatoStatusTag>
+          <span translate="no">{line.text}</span>
+        </span>
+      </RowTitle>
+      <Muted>
         <span className="block space-y-1.5">
           <span className="block">
             {`${companion.title} noticed`}
@@ -445,34 +503,9 @@ function CompanionLine({
           ) : null}
           {shared ? <span className="block text-xs text-success-foreground">Sent to the shared memory. The answer shows above.</span> : null}
         </span>
-      }
-      control={
-        <span className="flex flex-wrap justify-end gap-0.5">
-          <Button size="xs" variant={overlap ? "default" : "ghost"} disabled={busy || sending || shared} onClick={() => setMode(mode === "share" ? "idle" : "share")}>
-            <ArrowRightIcon className="size-3" />
-            Share with all agents
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={!companion.canAsk || sending}
-            title={companion.canAsk ? undefined : `${companion.title} is not in the app right now.`}
-            aria-expanded={mode === "ask"}
-            onClick={() => setMode(mode === "ask" ? "idle" : "ask")}
-          >
-            <PencilIcon className="size-3" />
-            {`Ask ${companion.title} to change`}
-          </Button>
-          {overlap ? (
-            <Button size="xs" variant="ghost" onClick={() => companion.onKeep(overlap)}>
-              Keep both
-            </Button>
-          ) : null}
-        </span>
-      }
-    >
+      </Muted>
       {mode === "share" ? (
-        <div role="group" aria-label="Confirm sharing" className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-xs">
+        <div role="group" aria-label="Confirm sharing" className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-xs">
           <span className="min-w-0 flex-1">
             {`Every lead, teammate and ${companion.title} will know this. Rubato writes it into the shared memory in English and keeps your words as they are.`}
           </span>
@@ -487,7 +520,7 @@ function CompanionLine({
       ) : null}
       {mode === "ask" ? (
         <form
-          className="space-y-2 pb-3"
+          className="mt-2 space-y-2"
           onSubmit={(event) => {
             event.preventDefault();
             void ask();
@@ -519,7 +552,7 @@ function CompanionLine({
           </div>
         </form>
       ) : null}
-    </SettingsRow>
+    </ListRow>
   );
 }
 
@@ -532,17 +565,25 @@ function ForgottenRow({ ask, onRecord }: { ask: UserMemoryAsk; onRecord: () => v
   const before = ask.result?.changes.find((change) => change.path === ask.focus?.path)?.before ?? ask.focus?.text ?? "";
   const problems = problemTexts(ask);
   return (
-    <SettingsRow
-      className="bg-muted/30"
-      title={
+    <ListRow
+      className="rounded-[var(--rb-radius-menu)] bg-muted/30"
+      actions={
+        needsForgetRecorded(ask) ? (
+          <Button size="xs" variant="outline" onClick={onRecord}>
+            Note it as forgotten
+          </Button>
+        ) : undefined
+      }
+    >
+      <RowTitle clamp={2} className="whitespace-normal">
         <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span translate="no" className="font-normal text-muted-foreground line-through">
+          <span translate="no" className="text-muted-foreground line-through">
             {before}
           </span>
           <RubatoStatusTag>Forgotten</RubatoStatusTag>
         </span>
-      }
-      description={
+      </RowTitle>
+      <Muted>
         <span className="block space-y-1">
           {problems.length === 0 ? (
             <span className="flex items-center gap-1">
@@ -563,15 +604,8 @@ function ForgottenRow({ ask, onRecord }: { ask: UserMemoryAsk; onRecord: () => v
             </span>
           ) : null}
         </span>
-      }
-      control={
-        needsForgetRecorded(ask) ? (
-          <Button size="xs" variant="outline" onClick={onRecord}>
-            Note it as forgotten
-          </Button>
-        ) : undefined
-      }
-    />
+      </Muted>
+    </ListRow>
   );
 }
 
@@ -855,26 +889,12 @@ function RememberedItem({
   };
 
   return (
-    <SettingsRow
+    <ListRow
       data-memory-path={item.path}
-      className={cn(highlighted && "bg-info/8", changed && ask?.state !== "working" && "bg-success/6")}
-      title={
-        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span translate="no" className="font-normal">
-            {item.text}
-          </span>
-          {changed && ask?.state !== "working" ? <RubatoStatusTag tone="success">Just changed</RubatoStatusTag> : null}
-        </span>
-      }
-      description={basis ?? undefined}
-      control={
-        <span
-          className={cn(
-            "flex flex-wrap justify-end gap-0.5 transition-opacity",
-            // Where a pointer can hover, a line's actions wait for it (or for keyboard focus), so the list reads as a list.
-            !why && mode === "idle" && "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/settings-row:opacity-100 [@media(hover:hover)]:focus-within:opacity-100",
-          )}
-        >
+      className={cn((highlighted || (changed && ask?.state !== "working")) && "rounded-[var(--rb-radius-menu)]", highlighted && "bg-info/8", changed && ask?.state !== "working" && "bg-success/6")}
+      actions={
+        // Where a pointer can hover, a line's actions wait for it (or for keyboard focus), so the list reads as a list.
+        <span className="flex flex-wrap justify-end gap-0.5" data-row-hover-action={!why && mode === "idle" ? "" : undefined}>
           <Button size="xs" variant="ghost" aria-expanded={why} onClick={() => setWhy(!why)}>
             <MessageCircleQuestionIcon className="size-3" />
             Why?
@@ -890,8 +910,15 @@ function RememberedItem({
         </span>
       }
     >
+      <RowTitle clamp={2} className="whitespace-normal">
+        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <span translate="no">{item.text}</span>
+          {changed && ask?.state !== "working" ? <RubatoStatusTag tone="success">Just changed</RubatoStatusTag> : null}
+        </span>
+      </RowTitle>
+      {basis ? <Muted>{basis}</Muted> : null}
       {why ? (
-        <div className="space-y-2 pb-3">
+        <div className="mt-2 space-y-2">
           {item.evidence.length === 0 ? (
             <p className="text-xs text-muted-foreground">No words of yours were kept for this one.</p>
           ) : (
@@ -922,7 +949,7 @@ function RememberedItem({
       ) : null}
       {mode === "correct" ? (
         <form
-          className="space-y-2 pb-3"
+          className="mt-2 space-y-2"
           onSubmit={(event) => {
             event.preventDefault();
             void submit(draft);
@@ -955,7 +982,7 @@ function RememberedItem({
         </form>
       ) : null}
       {mode === "forget" ? (
-        <div role="group" aria-label="Confirm forgetting" className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/6 px-2.5 py-2 text-xs">
+        <div role="group" aria-label="Confirm forgetting" className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/6 px-2.5 py-2 text-xs">
           <span className="min-w-0 flex-1">Forget this? Rubato removes it and will not learn it again from old conversations.</span>
           <Button size="xs" variant="destructive" disabled={busy} onClick={() => void submit(uiText(presetRequest("forget")))}>
             Forget
@@ -966,11 +993,11 @@ function RememberedItem({
         </div>
       ) : null}
       {ask ? (
-        <ol className="pb-3">
+        <ol className="mt-2">
           <AskCard ask={ask} busy={busy} compact onRetry={() => void onSend(ask.text)} onEdit={() => onEdit(ask)} />
         </ol>
       ) : null}
-    </SettingsRow>
+    </ListRow>
   );
 }
 

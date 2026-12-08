@@ -619,3 +619,144 @@ button[data-rubato-list-row]:hover:not(:disabled) {
   color: var(--muted-foreground);
   font-weight: 400;
 }
+
+/* ---- Screen kinds besides settings (DESIGN.md section 2), first used by the memory page ---- */
+
+/* Browse: a header on the text axis, then rows on the plain background. A divider runs from the
+   text to the row's end; it steps aside around a row with a hover or selection fill. */
+[data-rubato-browse-section] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+[data-rubato-browse-header] {
+  display: flex;
+  min-height: 1.5rem;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline: var(--rb-card-inset);
+}
+[data-rubato-browse-header] h2 {
+  color: var(--foreground);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  letter-spacing: -0.01em;
+}
+[data-rubato-browse-footer] {
+  padding-inline: var(--rb-card-inset);
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  line-height: 0.875rem;
+}
+[data-rubato-browse] > * {
+  position: relative;
+}
+[data-rubato-browse] > * + *::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--rb-card-inset);
+  right: 0;
+  height: 0.5px;
+  background: var(--rb-hairline);
+  pointer-events: none;
+}
+[data-rubato-browse-row][data-opens] {
+  border-radius: var(--rb-radius-menu);
+  outline: none;
+  transition: background-color 120ms ease-out;
+}
+[data-rubato-browse-row][data-opens]:hover {
+  background: var(--rb-fill-quiet);
+}
+[data-rubato-browse-row][data-selected] {
+  background: var(--rb-fill-control);
+}
+[data-rubato-browse-row][data-opens]:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+[data-rubato-browse] > [data-opens]:is(:hover, [data-selected], :focus-visible)::before,
+[data-rubato-browse] > [data-opens]:is(:hover, [data-selected], :focus-visible) + *::before {
+  opacity: 0;
+}
+/* A row's quieter actions wait for a pointer over it or keyboard focus inside it. */
+@media (hover: hover) {
+  [data-rubato-browse-row] [data-row-hover-action]:not(:focus-within) {
+    opacity: 0;
+    transition: opacity 120ms ease-out;
+  }
+  [data-rubato-browse-row]:is(:hover, :focus-within) [data-row-hover-action] {
+    opacity: 1;
+  }
+}
+
+/* Summary: one value per card, opaque like a grouped card, cards of different sizes in a 12px grid. */
+[data-rubato-summary-card] {
+  border-radius: var(--rb-radius-card);
+  background: var(--card);
+  box-shadow:
+    0 0 0 0.5px var(--rb-hairline-strong),
+    inset 0 0.5px 0 var(--rb-rim),
+    var(--rb-shadow-card);
+  transition: background-color 120ms ease-out;
+}
+button[data-rubato-summary-card]:hover {
+  background: color-mix(in oklab, var(--card), var(--foreground) 3%);
+}
+button[data-rubato-summary-card]:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--ring),
+    inset 0 0.5px 0 var(--rb-rim);
+}
+
+/* Detail: the primary actions as equal buttons in the tint colour, on the content layer. */
+[data-rubato-detail-action] {
+  display: inline-flex;
+  min-width: 5.75rem;
+  height: 3.25rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: var(--rb-radius-control);
+  background: var(--rb-fill-control);
+  color: var(--primary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1rem;
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+[data-rubato-detail-action="compact"] {
+  min-width: 4.75rem;
+  height: 2.875rem;
+  gap: 3px;
+  font-size: 0.6875rem;
+}
+[data-rubato-detail-action][data-destructive] {
+  color: var(--destructive-foreground);
+}
+[data-rubato-detail-action]:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--foreground) 11%, transparent);
+}
+[data-rubato-detail-action]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+[data-rubato-detail-action]:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+/* Activity log: one plain chronological list, no card and no dividers; spacing does the grouping. */
+[data-rubato-activity] {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

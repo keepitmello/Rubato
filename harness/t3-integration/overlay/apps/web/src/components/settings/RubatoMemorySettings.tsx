@@ -34,13 +34,13 @@ import {
 import ChatMarkdown from "../ChatMarkdown";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
 import { Button } from "../ui/button";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { addedContent, chatPrompt, projectForStore } from "./RubatoMemorySettings.logic";
+import { Loading, ListRow, MemoryFold, MemoryList, MemorySection, Quiet } from "./RubatoMemoryParts";
 import { RubatoStatusTag, type RubatoStatusTone } from "./RubatoSettingsPatterns";
 import { SettingsRow } from "./settingsLayout";
 
@@ -115,17 +115,20 @@ const NOTE_LABEL: Record<DreamChange["notes"][number]["kind"], string> = {
 
 const CARDS_SHOWN = 8;
 
-/** One dream run: what it says it did, one card per file it changed, and its report folded below. */
+/**
+ * One dream run as a detail (DESIGN.md 2.6): the caller's hero (given the run once it is read), then
+ * what the run says it did, each file it changed, the models it tried and its report.
+ */
 export function RunView({
   environmentId,
   store,
   runId,
-  onAsk,
+  hero,
 }: {
   environmentId: EnvironmentId;
   store: StoreView;
   runId: string;
-  onAsk: (run: DreamRunDetail) => void;
+  hero: (detail: DreamRunDetail | null) => ReactNode;
 }) {
   const [detail, setDetail] = useState<DreamRunDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -146,129 +149,150 @@ export function RunView({
     };
   }, [environmentId, store.store, runId]);
 
-  if (error) return <p className="text-sm text-destructive-foreground">{error}</p>;
+  if (error)
+    return (
+      <>
+        {hero(null)}
+        <Quiet error>{error}</Quiet>
+      </>
+    );
   if (!detail)
     return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Spinner className="size-3.5" /> Loading
-      </div>
+      <>
+        {hero(null)}
+        <Loading />
+      </>
     );
 
-  const cards = showAll ? detail.changes : detail.changes.slice(0, CARDS_SHOWN);
+  const rows = showAll ? detail.changes : detail.changes.slice(0, CARDS_SHOWN);
   return (
-    <div className="space-y-3">
-      {detail.summary ? <p className="text-sm text-foreground/90">{detail.summary}</p> : null}
+    <>
+      {hero(detail)}
+      {detail.summary ? (
+        <MemorySection title="What it did">
+          <p translate="no" className="px-4 text-[13px] leading-5 text-foreground">
+            {detail.summary}
+          </p>
+        </MemorySection>
+      ) : null}
 
-      {detail.changes.length === 0 ? (
-        detail.diffNote && detail.diffNote !== "truncated" ? (
-          <p className="text-sm text-muted-foreground">Could not read the changes: {detail.diffNote}</p>
-        ) : null
-      ) : (
-        <ul className="space-y-2">
-          {cards.map((change) => (
-            <ChangeCard key={change.path} change={change} />
-          ))}
-        </ul>
-      )}
-      {detail.changes.length > CARDS_SHOWN ? (
-        <Button size="xs" variant="ghost" onClick={() => setShowAll(!showAll)}>
-          {showAll ? "Show fewer" : `Show all ${detail.changes.length} files`}
-        </Button>
-      ) : null}
-      {detail.diffNote === "truncated" ? (
-        <p className="text-xs text-muted-foreground">The changes are too large to show in full.</p>
-      ) : null}
+      <MemorySection title="Files it changed" aside={<span className="tabular-nums">{detail.changes.length}</span>}>
+        {detail.changes.length === 0 ? (
+          <Quiet>{detail.diffNote && detail.diffNote !== "truncated" ? `Could not read the changes: ${detail.diffNote}` : "No changes."}</Quiet>
+        ) : (
+          <MemoryList>
+            {rows.map((change) => (
+              <ChangeRow key={change.path} change={change} />
+            ))}
+          </MemoryList>
+        )}
+        {detail.changes.length > CARDS_SHOWN ? (
+          <div className="px-2.5">
+            <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => setShowAll(!showAll)}>
+              {showAll ? "Show fewer" : `Show all ${detail.changes.length} files`}
+            </Button>
+          </div>
+        ) : null}
+        {detail.diffNote === "truncated" ? <Quiet className="text-xs">The changes are too large to show in full.</Quiet> : null}
+      </MemorySection>
 
       {detail.attempts.some((attempt) => !attempt.ok) ? (
-        <div className="space-y-1 rounded-lg border border-border/60 px-3 py-2 text-xs">
-          <p className="text-muted-foreground">Models tried, in order</p>
-          <ol className="space-y-0.5">
-            {detail.attempts.map((attempt, index) => (
-              // The same model can sit on the ladder once; position is still the clearer key.
-              <li key={index} className="flex gap-2">
-                <span className={cn("shrink-0 font-mono", attempt.ok ? "text-success-foreground" : "text-destructive-foreground")}>
-                  {attempt.ok ? "✓" : "✗"} {attempt.model}
-                </span>
-                {attempt.error ? <span className="min-w-0 break-words text-muted-foreground">{attempt.error}</span> : null}
-              </li>
-            ))}
-          </ol>
-        </div>
+        <MemorySection title="Models tried, in order">
+          <ModelAttempts attempts={detail.attempts} />
+        </MemorySection>
       ) : null}
 
       {detail.report ? (
-        <div className="text-xs text-muted-foreground">
-          <Fold label="The dream's report">
-            <div className="max-h-[28rem] overflow-y-auto rounded-lg border border-border/60 px-3 py-2 text-sm text-foreground">
-              <ChatMarkdown text={detail.report} cwd={undefined} />
-            </div>
-          </Fold>
-        </div>
+        <MemoryFold title="The dream's report">
+          <div className="px-4 pt-1 text-[13px]">
+            <ChatMarkdown text={detail.report} cwd={undefined} />
+          </div>
+        </MemoryFold>
       ) : null}
-      <Button size="xs" variant="ghost" onClick={() => onAsk(detail)}>
-        <MessageSquareIcon className="size-3.5" />
-        Ask in chat about this run
-      </Button>
-    </div>
+    </>
   );
 }
 
-function ChangeCard({ change }: { change: DreamChange }) {
+/** The models a dream tried, in order: which answered and what the others said. */
+export function ModelAttempts({ attempts }: { attempts: ReadonlyArray<{ readonly model: string; readonly ok: boolean; readonly error?: string }> }) {
+  if (attempts.length === 0) return <Quiet className="text-xs">No model was tried.</Quiet>;
+  return (
+    <ol className="space-y-1 px-4 text-xs">
+      {attempts.map((attempt, index) => (
+        // The same model can sit on the ladder once; position is still the clearer key.
+        <li key={index} className="flex gap-2">
+          <span translate="no" className={cn("shrink-0 font-mono", attempt.ok ? "text-success-foreground" : "text-destructive-foreground")}>
+            {attempt.ok ? "✓" : "✗"} {attempt.model}
+          </span>
+          {attempt.error ? (
+            <span translate="no" className="min-w-0 break-words text-muted-foreground">
+              {attempt.error}
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** One file a dream changed: its kind, path and size of change; it opens the new text or the diff in place. */
+function ChangeRow({ change }: { change: DreamChange }) {
   const [open, setOpen] = useState(false);
   const kind = CHANGE_LABEL[change.change];
   const preview = change.change === "added" && change.path.endsWith(".md") ? addedContent(change.diff) : null;
   return (
-    <li className="rounded-lg border border-border/60 bg-background/40">
-      <div className="flex items-start gap-2 px-3 pt-2 pb-1.5">
-        <button
-          type="button"
-          className="min-w-0 flex-1 text-left"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <ChevronRightIcon
-              className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
-            />
-            <RubatoStatusTag tone={kind.tone}>{kind.label}</RubatoStatusTag>
-            <span className="truncate font-mono text-xs" title={change.path}>
-              {change.path}
-            </span>
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              {change.added > 0 ? `+${change.added}` : ""}
-              {change.added > 0 && change.removed > 0 ? " " : ""}
-              {change.removed > 0 ? `−${change.removed}` : ""}
-            </span>
-          </span>
-          {change.description ? <span className="mt-1 block text-sm">{change.description}</span> : null}
-          {change.from ? <span className="block text-xs text-muted-foreground">Moved from {change.from}</span> : null}
-        </button>
+    <ListRow
+      trailing={
+        <span>
+          {change.added > 0 ? `+${change.added}` : ""}
+          {change.added > 0 && change.removed > 0 ? " " : ""}
+          {change.removed > 0 ? `−${change.removed}` : ""}
+        </span>
+      }
+    >
+      <button type="button" className="flex w-full min-w-0 cursor-pointer items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <ChevronRightIcon aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+        <RubatoStatusTag tone={kind.tone}>{kind.label}</RubatoStatusTag>
+        <span translate="no" className="truncate font-mono text-xs text-foreground" title={change.path}>
+          {change.path}
+        </span>
+      </button>
+      <div className="ps-5.5">
+        {change.description ? (
+          <p translate="no" className="mt-1 text-[13px] text-foreground">
+            {change.description}
+          </p>
+        ) : null}
+        {change.from ? (
+          <p className="text-xs text-muted-foreground">
+            <span>Moved from</span> <span translate="no">{change.from}</span>
+          </p>
+        ) : null}
+        {change.notes.length > 0 ? (
+          <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+            {change.notes.map((note, index) => (
+              // A report can say the same thing twice; position is the identity.
+              <li key={index}>
+                <span className="font-medium text-foreground/80">{NOTE_LABEL[note.kind]}:</span> <span translate="no">{note.text}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {open ? (
+          <div className="mt-2">
+            {preview ? (
+              <div className="max-h-[28rem] overflow-y-auto rounded-[var(--rb-radius-control)] bg-muted/30 px-3 py-2 text-[13px]">
+                <ChatMarkdown text={preview} cwd={undefined} />
+              </div>
+            ) : (
+              <DiffView diff={change.diff} />
+            )}
+          </div>
+        ) : null}
       </div>
-      {change.notes.length > 0 ? (
-        <ul className="space-y-0.5 px-3 pb-2 ps-8 text-xs text-muted-foreground">
-          {change.notes.map((note, index) => (
-            // A report can say the same thing twice; position is the identity.
-            <li key={index}>
-              <span className="font-medium text-foreground/80">{NOTE_LABEL[note.kind]}:</span> {note.text}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {open ? (
-        <div className="border-t border-border/60 px-3 py-2">
-          {preview ? (
-            <div className="max-h-[28rem] overflow-y-auto text-sm">
-              <ChatMarkdown text={preview} cwd={undefined} />
-            </div>
-          ) : (
-            <DiffView diff={change.diff} />
-          )}
-        </div>
-      ) : null}
-    </li>
+    </ListRow>
   );
 }
-
 
 export function DiffView({ diff }: { diff: string }) {
   if (!diff) return <p className="text-sm text-muted-foreground">No changes.</p>;
@@ -303,6 +327,9 @@ export function FileViewer({
   onAsk,
   onSaved,
   withoutHeading = false,
+  editing,
+  onEditingChange,
+  onEditable,
 }: {
   environmentId: EnvironmentId;
   store: string;
@@ -311,12 +338,28 @@ export function FileViewer({
   onSaved: () => void;
   /** The page already shows the file's question above it: leave its first `# ` heading out of the body. */
   withoutHeading?: boolean;
+  /** Editing started from the caller's own Edit action; with it the viewer shows no buttons of its own. */
+  editing?: boolean;
+  onEditingChange?: (editing: boolean) => void;
+  /** Whether the file can be edited here (false when it is too large). */
+  onEditable?: (editable: boolean) => void;
 }) {
   const [content, setContent] = useState<{ text: string; truncated: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const controlled = onEditingChange !== undefined;
+  useEffect(() => {
+    if (content) onEditable?.(!content.truncated);
+  }, [content, onEditable]);
+  useEffect(() => {
+    if (controlled && editing && content && !content.truncated && draft === null) setDraft(content.text);
+  }, [controlled, editing, content, draft]);
+  const stopEditing = () => {
+    setDraft(null);
+    onEditingChange?.(false);
+  };
   useEffect(() => {
     let cancelled = false;
     rubatoMemory
@@ -339,7 +382,7 @@ export function FileViewer({
       const result = await rubatoMemory.saveFile(environmentId, store, path, draft, message.trim() || undefined);
       toastManager.add({ type: "success", title: result.commit ? `Saved ${path}` : `No changes to ${path}` });
       setContent({ text: result.content, truncated: false });
-      setDraft(null);
+      stopEditing();
       setMessage("");
       onSaved();
     } catch (cause) {
@@ -375,7 +418,7 @@ export function FileViewer({
             placeholder="What you changed (optional, kept in the history)"
             aria-label="Commit message"
           />
-          <Button size="xs" variant="ghost" disabled={saving} onClick={() => setDraft(null)}>
+          <Button size="xs" variant="ghost" disabled={saving} onClick={stopEditing}>
             Cancel
           </Button>
           <Button size="xs" disabled={saving || draft === content.text} onClick={() => void save()}>
@@ -387,6 +430,17 @@ export function FileViewer({
     );
   const stripped = path.endsWith(".md") ? content.text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "") : null;
   const body = stripped !== null && withoutHeading ? stripped.replace(/^\s*#\s+.*\r?\n/, "") : stripped;
+  if (controlled)
+    return (
+      <div className="px-4 text-[13px]">
+        {body !== null ? (
+          <ChatMarkdown text={body} cwd={undefined} />
+        ) : (
+          <pre className="font-mono text-xs whitespace-pre-wrap">{content.text}</pre>
+        )}
+        {content.truncated ? <p className="mt-2 text-xs text-muted-foreground">Showing the first 1 MB.</p> : null}
+      </div>
+    );
   return (
     <div>
       <div className="flex justify-end gap-1 px-3 pt-2">
@@ -549,23 +603,5 @@ export function DreamModelsEditor({
         </div>
       ) : null}
     </SettingsRow>
-  );
-}
-
-function Fold({ label, children }: { label: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="flex items-center gap-1 rounded-sm py-0.5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <ChevronRightIcon
-          aria-hidden
-          className={cn("size-3 transition-transform motion-reduce:transition-none", open && "rotate-90")}
-        />
-        {label}
-      </CollapsibleTrigger>
-      <CollapsiblePanel>
-        <div className="pt-1 pb-2">{children}</div>
-      </CollapsiblePanel>
-    </Collapsible>
   );
 }

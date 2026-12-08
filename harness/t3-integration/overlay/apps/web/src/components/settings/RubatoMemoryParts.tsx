@@ -1,6 +1,8 @@
-// Small pieces the memory page's views share: a grouped card with its section header, a row,
-// relative times in the interface language, and what the person put away on this device.
-import { ChevronRightIcon } from "lucide-react";
+// Small pieces the memory page's views share, one set per kind of screen (DESIGN.md section 2):
+// grouped cards and rows where the person changes values, summary cards, browse lists on the plain
+// background, a detail's hero and actions, and an activity log; plus relative times in the
+// interface language and what the person put away on this device.
+import { ChevronLeftIcon, ChevronRightIcon, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
@@ -8,11 +10,14 @@ import { uiLanguage, uiText } from "../../rubatoI18n";
 import { relativeTime } from "./RubatoMemoryPage.logic";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import type { SegnoMemoryView } from "../../state/rubatoSegnoMemory";
 import { RubatoSettingsGroupSection } from "./RubatoSettingsPatterns";
+
+// --- Settings & forms (DESIGN.md 2.1): only where the person changes values.
 
 export function MemoryCard({
   title,
@@ -111,6 +116,356 @@ export function MemoryRow({
 
 export function Muted({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn("mt-0.5 text-xs text-muted-foreground", className)}>{children}</div>;
+}
+
+/** A quiet line for loading, empty and error states, on the browse list's text axis. */
+export function Quiet({ children, className, error = false }: { children: ReactNode; className?: string; error?: boolean }) {
+  return (
+    <p className={cn("flex items-center gap-2 px-4 py-2 text-[13px]", error ? "text-destructive-foreground" : "text-muted-foreground", className)}>
+      {children}
+    </p>
+  );
+}
+
+export function Loading({ label = "Loading" }: { label?: string }) {
+  return (
+    <Quiet>
+      <Spinner className="size-3.5" /> {label}
+    </Quiet>
+  );
+}
+
+// --- Browse (DESIGN.md 2.4): a header, then rows on the plain background with dividers inset from the text.
+
+/** A titled part of a browse or summary screen: the header and its trailing note share the rows' text axis. */
+export function MemorySection({
+  title,
+  aside,
+  footer,
+  children,
+  className,
+  id,
+}: {
+  title?: ReactNode;
+  aside?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  id?: string;
+}) {
+  return (
+    <section id={id} data-rubato-browse-section="" className={cn("min-w-0", className)}>
+      {title !== undefined || aside !== undefined ? (
+        <div data-rubato-browse-header="">
+          {title !== undefined ? <h2 className="min-w-0 truncate">{title}</h2> : <span />}
+          {aside !== undefined ? <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">{aside}</div> : null}
+        </div>
+      ) : null}
+      {children}
+      {footer ? <p data-rubato-browse-footer="">{footer}</p> : null}
+    </section>
+  );
+}
+
+/** Rows of one list: no card, a 0.5px divider from the text to the end between rows (rubatoPolish.css). */
+export function MemoryList({ children, className, label }: { children: ReactNode; className?: string; label?: string }) {
+  return (
+    <div data-rubato-browse="" role="list" aria-label={label} className={className}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * One item of a browse list: its words, a trailing time or place on the title's line, and actions.
+ * With onClick the row opens something (Enter or Space from the keyboard); controls inside it act on their own.
+ */
+export function ListRow({
+  children,
+  trailing,
+  actions,
+  onClick,
+  selected = false,
+  className,
+  ...rest
+}: {
+  children: ReactNode;
+  /** Calm text at the first line's end: a time, a count, the place it belongs to. */
+  trailing?: ReactNode;
+  actions?: ReactNode;
+  onClick?: () => void;
+  selected?: boolean;
+  className?: string;
+} & Record<`data-${string}`, string | undefined>) {
+  const body = (
+    <>
+      <div className="min-w-0 flex-1">{children}</div>
+      {trailing !== undefined && trailing !== null && trailing !== "" ? (
+        <div className="shrink-0 text-xs leading-[18px] whitespace-nowrap text-muted-foreground tabular-nums">{trailing}</div>
+      ) : null}
+      {actions ? <div className="-my-1 flex shrink-0 items-center gap-1 self-center">{actions}</div> : null}
+    </>
+  );
+  const classes = cn("group/row flex min-h-11 items-start gap-3 px-4 py-2.5 text-[13px] leading-[18px]", className);
+  if (!onClick)
+    return (
+      <div {...rest} role="listitem" data-rubato-browse-row="" className={classes}>
+        {body}
+      </div>
+    );
+  return (
+    <div
+      {...rest}
+      role="listitem"
+      data-rubato-browse-row=""
+      data-opens=""
+      data-selected={selected ? "" : undefined}
+      aria-current={selected ? "true" : undefined}
+      tabIndex={0}
+      className={cn(classes, "cursor-pointer")}
+      onClick={(event) => {
+        // A button or a field inside the row does its own thing.
+        const target = event.target as HTMLElement;
+        if (target !== event.currentTarget && target.closest("button, a, input, textarea, form") !== null) return;
+        onClick();
+      }}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onClick();
+        }
+      }}
+    >
+      {body}
+    </div>
+  );
+}
+
+/** The first line of a row in body colour, one line or two. */
+export function RowTitle({ children, className, clamp = 1 }: { children: ReactNode; className?: string; clamp?: 1 | 2 }) {
+  return <div className={cn("text-foreground", clamp === 1 ? "truncate" : "line-clamp-2", className)}>{children}</div>;
+}
+
+/** A list folded under its name (empty stores): plain, on the browse axis. */
+export function MemoryFold({ title, count, children }: { title: ReactNode; count?: number; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="flex min-h-9 w-full cursor-pointer items-center gap-1.5 rounded-[var(--rb-radius-control)] px-4 text-left text-[13px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <ChevronRightIcon aria-hidden className={cn("size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")} />
+        <span className="font-medium">{title}</span>
+        {count !== undefined ? <span className="text-xs tabular-nums">{count}</span> : null}
+      </CollapsibleTrigger>
+      <CollapsiblePanel>{children}</CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
+// --- Summary (DESIGN.md 2.5): one value per card, the number as the headline, its label tinted by role.
+
+export type SummaryTone = "primary" | "info" | "success" | "muted";
+
+const TONE_TEXT: Record<SummaryTone, string> = {
+  primary: "text-primary",
+  info: "text-info-foreground",
+  success: "text-success-foreground",
+  muted: "text-muted-foreground",
+};
+
+export function SummaryCard({
+  label,
+  tone,
+  value,
+  unit,
+  sub,
+  onClick,
+  className,
+  children,
+}: {
+  label: ReactNode;
+  tone: SummaryTone;
+  /** The headline: a count or a time. */
+  value: ReactNode;
+  /** A word after the number, in the label's size. */
+  unit?: ReactNode;
+  sub?: ReactNode;
+  /** Where the card leads: the view that holds what it counts. */
+  onClick?: () => void;
+  className?: string;
+  children?: ReactNode;
+}) {
+  const body = (
+    <>
+      <span className={cn("flex items-center gap-0.5 text-xs leading-4 font-semibold", TONE_TEXT[tone])}>
+        {label}
+        {onClick ? <ChevronRightIcon aria-hidden className="size-3.5 opacity-60" /> : null}
+      </span>
+      <span className="mt-2 flex min-w-0 items-baseline gap-1.5">
+        <span className="truncate text-[28px] leading-8 font-bold tracking-tight text-foreground tabular-nums">{value}</span>
+        {unit ? <span className="min-w-0 truncate text-[13px] text-muted-foreground">{unit}</span> : null}
+      </span>
+      {sub ? <span className="mt-1 block min-w-0 truncate text-xs leading-4 text-muted-foreground">{sub}</span> : null}
+      {children}
+    </>
+  );
+  const classes = cn("flex min-w-0 flex-col items-stretch p-4 text-left", className);
+  return onClick ? (
+    <button type="button" data-rubato-summary-card="" className={cn(classes, "cursor-pointer")} onClick={onClick}>
+      {body}
+    </button>
+  ) : (
+    <div data-rubato-summary-card="" className={classes}>
+      {body}
+    </div>
+  );
+}
+
+// --- Detail (DESIGN.md 2.6): the thing leads, then its actions as a row of equal buttons.
+
+export function BackLink({ label, onClick }: { label: ReactNode; onClick: () => void }) {
+  return (
+    <div className="-mb-3">
+      <Button size="xs" variant="ghost" className="ms-2.5 text-muted-foreground" onClick={onClick}>
+        <ChevronLeftIcon className="size-3.5" />
+        {label}
+      </Button>
+    </div>
+  );
+}
+
+export function DetailHero({
+  title,
+  line,
+  note,
+  actions,
+  size = "page",
+}: {
+  title: ReactNode;
+  /** One line of what it is. */
+  line?: ReactNode;
+  note?: ReactNode;
+  actions?: ReactNode;
+  /** The page's own subject, or the item open beside its list. */
+  size?: "page" | "pane";
+}) {
+  return (
+    <header className="min-w-0 px-4">
+      <h2 className={cn("tracking-tight text-foreground", size === "page" ? "text-[22px] leading-7 font-bold" : "text-[17px] leading-6 font-semibold")}>{title}</h2>
+      {line ? <div className="mt-1 text-[13px] leading-[18px] text-muted-foreground">{line}</div> : null}
+      {note ? <div className="mt-1 text-xs leading-4 text-muted-foreground">{note}</div> : null}
+      {actions ? <div className={size === "page" ? "pt-4" : "pt-3"}>{actions}</div> : null}
+    </header>
+  );
+}
+
+export interface DetailAction {
+  readonly label: string;
+  readonly icon: LucideIcon;
+  readonly onClick: () => void;
+  readonly disabled?: boolean | undefined;
+  readonly busy?: boolean | undefined;
+  readonly destructive?: boolean | undefined;
+  readonly title?: string | undefined;
+  readonly ariaLabel?: string | undefined;
+}
+
+/** A detail's primary actions: equal buttons in one row, on the content layer (not glass). */
+export function DetailActions({ actions, compact = false }: { actions: ReadonlyArray<DetailAction | null | false>; compact?: boolean }) {
+  const shown = actions.filter((action): action is DetailAction => Boolean(action));
+  return (
+    <div className="flex flex-wrap gap-2">
+      {shown.map((action) => {
+        const Icon = action.icon;
+        return (
+          <button
+            key={action.label}
+            type="button"
+            data-rubato-detail-action={compact ? "compact" : ""}
+            data-destructive={action.destructive ? "" : undefined}
+            disabled={action.disabled}
+            title={action.title}
+            aria-label={action.ariaLabel}
+            onClick={action.onClick}
+          >
+            {action.busy ? <Spinner className="size-4" /> : <Icon aria-hidden className="size-4" />}
+            <span className="max-w-full truncate">{action.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// --- Activity log (DESIGN.md 2.3): what happened, in order, as one plain list.
+
+export function ActivityList({ children, label }: { children: ReactNode; label?: string }) {
+  return (
+    <ol data-rubato-activity="" aria-label={label}>
+      {children}
+    </ol>
+  );
+}
+
+/**
+ * One change in a history: a plain symbol for its kind, the muted verb and the target in body colour,
+ * an optional second line, the time at the end. With onToggle the row opens its details in place.
+ */
+export function ActivityRow({
+  icon: Icon,
+  verb,
+  target,
+  second,
+  trailing,
+  open,
+  onToggle,
+  children,
+  ...rest
+}: {
+  icon: LucideIcon;
+  verb: ReactNode;
+  target?: ReactNode;
+  second?: ReactNode;
+  trailing?: ReactNode;
+  open?: boolean;
+  onToggle?: () => void;
+  children?: ReactNode;
+} & Record<`data-${string}`, string | undefined>) {
+  const line = (
+    <>
+      <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1">
+        <span className="block">
+          <span className="text-muted-foreground">{verb}</span>
+          {target ? (
+            <>
+              {" "}
+              <span className="text-foreground">{target}</span>
+            </>
+          ) : null}
+        </span>
+        {second ? <span className="mt-0.5 block text-xs leading-4 text-muted-foreground">{second}</span> : null}
+      </span>
+      {trailing ? <span className="shrink-0 text-xs leading-[18px] whitespace-nowrap text-muted-foreground tabular-nums">{trailing}</span> : null}
+    </>
+  );
+  return (
+    <li {...rest} data-rubato-activity-row="">
+      {onToggle ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          className="flex w-full cursor-pointer items-start gap-3 rounded-[var(--rb-radius-control)] px-4 py-[7px] text-left text-[13px] leading-[18px] transition-colors hover:bg-[var(--rb-fill-quiet)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={onToggle}
+        >
+          {line}
+        </button>
+      ) : (
+        <div className="flex items-start gap-3 px-4 py-[7px] text-[13px] leading-[18px]">{line}</div>
+      )}
+      {open && children ? <div className="ps-[2.625rem] pe-4 pt-1 pb-2">{children}</div> : null}
+    </li>
+  );
 }
 
 // Relative times in the interface language as it is now (the dictionary cannot template every unit).

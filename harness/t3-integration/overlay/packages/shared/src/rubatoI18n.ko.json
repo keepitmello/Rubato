@@ -5347,7 +5347,24 @@
     "Guide model": "가이드 모델",
     "Model that answers rubato_guide help queries.": "rubato_guide 도움말 질문에 답하는 모델입니다.",
     "Conversation model and each companion's dream models.": "대화 모델과 컴패니언별 꿈 모델을 관리합니다.",
-    "Open Companion": "컴패니언 열기"
+    "Open Companion": "컴패니언 열기",
+    "This week": "이번 주",
+    "Every agent reads these": "모든 에이전트가 읽어요",
+    "Open on its board": "현황판에 열린 일",
+    "answers changed": "건 바뀜",
+    "Decisions": "판단",
+    "Facts": "사실",
+    "Notes": "참고",
+    "This memory": "이 기억",
+    "Once a day it reads the new sessions and tidies this memory.": "하루에 한 번 새 세션을 읽고 이 기억을 정리해요.",
+    "It is archived to ~/.rubato/backups first.": "지우기 전에 ~/.rubato/backups에 보관해요.",
+    "Dreaming now": "꿈 실행 중",
+    "from": "이전 위치",
+    "What it did": "한 일",
+    "Files it changed": "바꾼 파일",
+    "Open memory": "기억 열기",
+    "Dream of": "꿈 실행",
+    "Moved from": "옮기기 전"
   },
   "templates": [
     [
@@ -9421,6 +9438,34 @@
     [
       "Thinking effort for {0}",
       "{0} 추론 강도"
+    ],
+    [
+      "{0} keeps {1} of its own",
+      "{0} 혼자 아는 것 {1}개"
+    ],
+    [
+      "Open on its board · {0} questions",
+      "현황판에 열린 일 · 질문 {0}개"
+    ],
+    [
+      "{0} saves by the dream",
+      "꿈이 저장 {0}번"
+    ],
+    [
+      "{0} by sessions",
+      "세션 {0}번"
+    ],
+    [
+      "{0} by you",
+      "직접 {0}번"
+    ],
+    [
+      "In {0} projects, last {1} days",
+      "최근 {1}일, 프로젝트 {0}곳"
+    ],
+    [
+      "{0} dream daily",
+      "{0}곳 매일 꿈"
     ]
   ]
 }

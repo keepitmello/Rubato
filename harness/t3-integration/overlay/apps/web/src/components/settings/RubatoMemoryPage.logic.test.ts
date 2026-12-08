@@ -17,8 +17,7 @@ import {
   placeCompanionLines,
   projectLine,
   questionTitle,
-  relativeTime,
-} from "./RubatoMemoryPage.logic";
+  relativeTime, dreamGlance, recordName, weekTotals } from "./RubatoMemoryPage.logic";
 
 const store = (name: string, fields: Partial<MemoryStoreSummary> = {}): MemoryStoreSummary => ({
   store: name,
@@ -227,5 +226,35 @@ describe("memory page address", () => {
   it("lands where it left off", () => {
     const search = { view: "projects", store: "rubato", file: "decisions/x.md" } as const;
     expect(memorySearchFor(memoryAddress(memorySearch(search)))).toEqual(search);
+  });
+});
+
+describe("the overview's summary cards", () => {
+  it("counts the week's answers by kind and who saved them", () => {
+    const totals = weekTotals([
+      { writers: { dream: 2, session: 1, you: 0 }, files: [{ path: "a.md", change: "added", kind: "decision", title: null }, { path: "b.md", change: "modified", kind: "reference", title: null }] },
+      { writers: { dream: 0, session: 0, you: 1 }, files: [{ path: "c.md", change: "deleted", kind: "skill", title: null }] },
+      { writers: { dream: 0, session: 0, you: 0 }, files: [] },
+    ]);
+    expect(totals).toEqual({ files: 3, projects: 2, kinds: { decision: 1, reference: 1, other: 1 }, writers: { dream: 2, session: 1, you: 1 } });
+  });
+
+  it("reads the dream's state from the stores that hold memory", () => {
+    const store = (name: string, extra: object) => ({ store: name, enabled: true, lastRun: null, running: null, empty: false, files: 3, ...extra });
+    const glance = dreamGlance([
+      store("a", { lastRun: { runId: "1", status: "done", finishedAt: "2026-12-08T10:00:00Z", attempts: [], landed: true } }),
+      store("b", { lastRun: { runId: "2", status: "failed", finishedAt: "2026-12-09T01:00:00Z", attempts: [], landed: false } }),
+      store("c", { enabled: false, running: { source: "gui" } }),
+      store("empty", { empty: true, files: 0, lastRun: { runId: "3", status: "failed", finishedAt: "2026-12-10T00:00:00Z", attempts: [], landed: false } }),
+    ]);
+    expect(glance).toEqual({ lastAt: "2026-12-09T01:00:00Z", failed: ["b"], running: ["c"], on: 2 });
+  });
+
+  it("names a companion record by its day, week or file", () => {
+    expect(recordName("memory/2026-12-07.md")).toEqual({ kind: "daily", label: "12-07" });
+    expect(recordName("memory/diary/2026-12-07.md")).toEqual({ kind: "diary", label: "12-07" });
+    expect(recordName("memory/weekly/2026-W44.md")).toEqual({ kind: "weekly", label: "W44" });
+    expect(recordName("memory/entities/수찬.md")).toEqual({ kind: "entity", label: "수찬" });
+    expect(recordName("memory/status.md")).toEqual({ kind: "other", label: "status" });
   });
 });
