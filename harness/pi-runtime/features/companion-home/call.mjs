@@ -11,6 +11,12 @@ import { buildEnvelope, SESSION_MESSAGE_TYPE } from "../session-link/message.mjs
 export const CALL_SAY_TOOL = "call_say";
 export const CALL_PASS_TOOL = "call_pass";
 export const CALL_TOOLS = Object.freeze([CALL_SAY_TOOL, CALL_PASS_TOOL]);
+/**
+ * Tools that hand work to another session or agent. When one succeeds during a call, the call
+ * hears a `handoff` event and plays its cue (harness/companion/call-agent/cues.mjs).
+ */
+export const CALL_HANDOFF_TOOLS = Object.freeze(["session_create", "session_send", "Agent", "AgentSend", "team_create",
+  "browser_agent", "deep_research", "gemini_task"]);
 /** Rings the person; it is not a move inside a call turn, so it is not one of CALL_TOOLS. */
 export const CALL_USER_TOOL = "call_user";
 /** The call service (harness/companion/call-agent/control.mjs) that rings the person's devices. */
@@ -672,11 +678,15 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       completeTool(turn, stream.toolCall.name, stream.toolCall.arguments, stream.toolCall.id, stream.contentIndex);
   });
   function eventTiming(turn, kind, more = {}) { event(turn, { t: "timing", kind, at: Date.now(), ...more }); }
+  // Whether the companion is working, for the call's "still working" cue.
+  pi.on("agent_start", () => callEvent({ t: "work", busy: true }));
   for (const kind of ["tool_execution_start", "tool_execution_end"]) pi.on(kind, event => {
     if (!CALL_TOOLS.includes(event.toolName)) {
       if (kind === "tool_execution_start") activeTools.add(event.toolCallId);
       else activeTools.delete(event.toolCallId);
     }
+    if (kind === "tool_execution_end" && !event.isError && CALL_HANDOFF_TOOLS.includes(event.toolName))
+      callEvent({ t: "handoff", tool: event.toolName });
     if (!active?.armed || CALL_TOOLS.includes(event.toolName)) return;
     if (kind === "tool_execution_start") active.toolsBeforeSay.push(event.toolName);
     eventTiming(active, kind, { toolName: event.toolName, toolCallId: event.toolCallId, ...(event.isError ? { isError: true } : {}) });
@@ -684,6 +694,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
   pi.on("agent_settled", () => {
     activeTools.clear();
     abortingGhost = false;
+    callEvent({ t: "work", busy: false });
     if (pendingGhost) { const ghost = pendingGhost; pendingGhost = null; ghost.finishEntry(); }
     const waiters = settleWaiters; settleWaiters = [];
     for (const resolve of waiters) resolve();

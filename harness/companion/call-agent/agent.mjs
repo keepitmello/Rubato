@@ -7,12 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { ReadableStream } from 'node:stream/web';
 import { fileURLToPath } from 'node:url';
-import { AgentSessionEventTypes, ServerOptions, cli, defineAgent, inference, llm, log, voice } from '@livekit/agents';
+import { AgentSessionEventTypes, AudioByteStream, ServerOptions, cli, defineAgent, inference, llm, log, voice } from '@livekit/agents';
 import * as elevenlabs from '@livekit/agents-plugin-elevenlabs';
 import * as fishaudio from '@livekit/agents-plugin-fishaudio';
 import * as openai from '@livekit/agents-plugin-openai';
 import { createBridge, createSpeechBetween, cutFrom } from './bridge.mjs';
 import { readElevenLabsKey, readLiveKitCloud, readOpenAiKey, resolveCompanion, voiceChoices } from './companion.mjs';
+import { CUE_SAMPLE_RATE, createCues, cuePcm } from './cues.mjs';
 import { AGENT_NAME } from './livekit.mjs';
 
 /** Tells the call service (control.mjs) what was said and when the call ended; best effort. */
@@ -89,9 +90,10 @@ export function voiceEngine(companion, picked) {
 }
 
 class CompanionVoice extends voice.Agent {
-  constructor({ companion, bridge, callId, timings, report }) {
+  constructor({ companion, bridge, callId, timings, report, cues }) {
     super({ instructions: '' });
     this.companion = companion; this.bridge = bridge; this.callId = callId; this.timings = timings; this.report = report;
+    this.cues = cues;
   }
 
   async llmNode(chatCtx) {
@@ -104,6 +106,7 @@ class CompanionVoice extends voice.Agent {
     const controller = new AbortController();
     const timing = { callId: this.callId, companion: this.companion.id, turnId, heard, turnAt: Date.now() };
     this.timings.current = timing;
+    this.cues?.heard();
     // The companion wrote its whole reply before it played; when the person cut in, its words read
     // back only as far as they were heard.
     const cut = cutFrom(chatCtx.items);
@@ -112,8 +115,8 @@ class CompanionVoice extends voice.Agent {
     const stream = sentences(events, { signal: controller.signal,
       onFirst: () => { timing.firstSentenceAt ??= Date.now(); },
       onSentence: text => void this.report('said', text),
-      onEnd: value => { timing.endedAt = Date.now(); timing.result = value.t === 'done' ? value.source : value.message; },
-      onCancel: () => { timing.cancelled = true; controller.abort(); void this.bridge.cancel(turnId); } });
+      onEnd: value => { timing.endedAt = Date.now(); timing.result = value.t === 'done' ? value.source : value.message; this.cues?.turnEnded(); },
+      onCancel: () => { timing.cancelled = true; this.cues?.turnEnded(); controller.abort(); void this.bridge.cancel(turnId); } });
     return stream;
   }
 
@@ -156,6 +159,30 @@ process.on('uncaughtException', error => {
   throw error;
 });
 
+const CUE_FRAMES = new Map();
+/** A cue as 100 ms audio frames for the background player's mixer, padded to whole frames. */
+export async function* cueFrames(kind) {
+  const block = CUE_SAMPLE_RATE / 10;
+  if (!CUE_FRAMES.has(kind)) {
+    const pcm = cuePcm(kind);
+    const padded = new Int16Array(Math.ceil(pcm.length / block) * block);
+    padded.set(pcm);
+    const bytes = new AudioByteStream(CUE_SAMPLE_RATE, 1, block);
+    CUE_FRAMES.set(kind, [...bytes.write(padded), ...bytes.flush()]);
+  }
+  yield* CUE_FRAMES.get(kind);
+}
+
+/**
+ * Endless silence under the cues. LiveKit's mixer ends for good once every stream it carries has
+ * finished, so without a stream that never ends only the first cue of a call would play.
+ */
+export async function* cueBed() {
+  const block = CUE_SAMPLE_RATE / 10;
+  const [quiet] = new AudioByteStream(CUE_SAMPLE_RATE, 1, block).write(new Int16Array(block));
+  for (;;) yield quiet;
+}
+
 export default defineAgent({
   entry: async ctx => {
     const logger = log();
@@ -168,6 +195,12 @@ export default defineAgent({
     const bridge = createBridge(companion.bridge);
     const callId = job.callId ?? ctx.room.name ?? randomUUID();
     const report = reporter(job.callId);
+    // Small sounds for the companion's silences (cues.mjs), on their own track next to its voice.
+    let background = null, callOver = false;
+    const cues = createCues({ play: kind => {
+      if (!background) return;
+      try { background.play(cueFrames(kind)); } catch (error) { logger.warn({ error: String(error), kind }, 'could not play a call cue'); }
+    } });
     // What the companion says while it works, between heard lines; it plays once the session runs.
     let session, sessionStarted;
     const started = new Promise(resolve => { sessionStarted = resolve; });
@@ -178,8 +211,18 @@ export default defineAgent({
     });
     // Echo mode tests the audio path without reaching the companion's conversation at all.
     const opened = process.env.RUBATO_CALL_ECHO === '1' ? { health: {}, end: async () => {} }
-      : await bridge.open(callId, { onEvent: event => { logger.debug({ event }, 'bridge'); between.event(event); } });
-    ctx.addShutdownCallback(async () => { between.close(); await opened.end(); await report('ended'); });
+      : await bridge.open(callId, { onEvent: event => {
+        logger.debug({ event }, 'bridge');
+        between.event(event);
+        if (event?.t === 'work') cues.work(event.busy);
+        else if (event?.t === 'handoff') cues.handoff();
+      } });
+    cues.work(opened.health.busy);
+    ctx.addShutdownCallback(async () => {
+      callOver = true; cues.close(); between.close();
+      await background?.close().catch(() => {});
+      await opened.end(); await report('ended');
+    });
     const timings = { current: null };
     logger.info({ voice: engine.choice.id }, 'call voice');
 
@@ -213,9 +256,11 @@ export default defineAgent({
       logger.debug({ from: ev.oldState, to: ev.newState }, 'user state');
       if (ev.newState === 'listening' && ev.oldState === 'speaking') timings.speechEndedAt = Date.now();
       between.personSpeaking(ev.newState === 'speaking');
+      cues.person(ev.newState === 'speaking');
     });
     session.on(AgentSessionEventTypes.AgentStateChanged, ev => {
       logger.debug({ from: ev.oldState, to: ev.newState }, 'agent state');
+      cues.companion(ev.newState === 'speaking');
       const timing = timings.current;
       if (!timing || ev.newState !== 'speaking' || timing.speakingAt) return;
       timing.speakingAt = Date.now();
@@ -242,9 +287,16 @@ export default defineAgent({
     session.on(AgentSessionEventTypes.EotPrediction, ev => record({ callId, companion: companion.id, at: Date.now(),
       detector: turnDetector.model, probability: ev.probability, threshold: ev.threshold, waitMs: ev.delayMs, words: wordsSoFar }, TURN_END_LOG));
 
-    await session.start({ agent: new CompanionVoice({ companion, bridge, callId, timings, report }), room: ctx.room });
+    await session.start({ agent: new CompanionVoice({ companion, bridge, callId, timings, report, cues }), room: ctx.room });
     sessionStarted();
     logger.info({ companion: companion.id, callId, session: opened.health.sessionId }, 'call open');
+    // The cue track publishes alongside the hello; a cue before it is ready is simply not played.
+    const player = new voice.BackgroundAudioPlayer({ ambientSound: cueBed() });
+    void player.start({ room: ctx.room }).then(() => {
+      if (callOver) { void player.close().catch(() => {}); return; }
+      background = player; cues.start();
+    },
+      error => logger.warn({ error: String(error) }, 'call cues unavailable'));
     // Whoever placed the call, the companion speaks first: it picks up the person's call with its
     // own hello, or opens the one it placed. Its own words each time, read by its own voice.
     void speakFirst({ session, bridge, report, logger, stillFirst: () => timings.current === null, why: job.calledBy === 'companion'
