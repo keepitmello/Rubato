@@ -191,7 +191,7 @@ export type InnerToolIcon =
   | "person.2"
   | "wrench.and.screwdriver";
 
-/** One tool row of the sheet: a quiet verb, the thing it worked on, and where (user 62b9c71e chose this look). */
+/** One tool row of the sheet: a quiet verb, the thing it worked on, and where (user 62b9c71e, a21f51e9). */
 export interface InnerToolDisplay {
   readonly icon: InnerToolIcon;
   readonly verb: string;
@@ -274,7 +274,7 @@ export function toolDuration(ms: number, isKorean: boolean): string {
   return spanDuration(ms, isKorean);
 }
 
-/** The sheet's blocks: calls in a row share one grouped card; everything else stands on its own. */
+/** The sheet's blocks: calls in a row sit together under the thought that led to them; everything else stands on its own. */
 export type InnerBlock =
   | { readonly kind: "tools"; readonly items: ReadonlyArray<Extract<RoomInnerItem, { kind: "tool" }>> }
   | { readonly kind: "piece"; readonly item: Exclude<RoomInnerItem, { kind: "tool" }> };
