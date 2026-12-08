@@ -178,3 +178,126 @@ export function toolDisplayName(name: string): string {
     .replace(/\?$/, "")
     .trim();
 }
+
+/** The sheet's icon for a kind of work (SF Symbols with an Android twin in AppSymbol.android). */
+export type InnerToolIcon =
+  | "doc.text"
+  | "pencil"
+  | "terminal"
+  | "magnifyingglass"
+  | "globe"
+  | "bubble.left"
+  | "git.commit"
+  | "person.2"
+  | "wrench.and.screwdriver";
+
+/** One tool row of the sheet: a quiet verb, the thing it worked on, and where (user 62b9c71e chose this look). */
+export interface InnerToolDisplay {
+  readonly icon: InnerToolIcon;
+  readonly verb: string;
+  readonly primary: string;
+  readonly secondary?: string;
+}
+
+type ToolFamily = { readonly icon: InnerToolIcon; readonly ko: string; readonly en: string; readonly path?: boolean };
+
+const TOOL_FAMILIES: ReadonlyArray<readonly [RegExp, ToolFamily]> = [
+  [/^(read|ls|find|glob)$/, { icon: "doc.text", ko: "읽기", en: "Read", path: true }],
+  [/^(write)$/, { icon: "pencil", ko: "작성", en: "Write", path: true }],
+  [/^(edit|multi_edit|apply_patch)$/, { icon: "pencil", ko: "편집", en: "Edit", path: true }],
+  [/^(bash|shell|powershell|bash_output|bash_input|kill_bash)$/, { icon: "terminal", ko: "터미널", en: "Terminal" }],
+  [/^(eval)$/, { icon: "terminal", ko: "코드 실행", en: "Code" }],
+  [/^(grep|rg|ast_grep)$/, { icon: "magnifyingglass", ko: "검색", en: "Search" }],
+  [/^(memory_search|msearch|recall)$/, { icon: "magnifyingglass", ko: "기억 검색", en: "Memory" }],
+  [/^(tool_search)$/, { icon: "magnifyingglass", ko: "도구 찾기", en: "Find tool" }],
+  [/^(session_search|history_search_contents)$/, { icon: "magnifyingglass", ko: "대화 검색", en: "Search chats" }],
+  [/^(web_search)$/, { icon: "globe", ko: "웹 검색", en: "Web search" }],
+  [/^(webfetch|web_fetch|fetch)$/, { icon: "globe", ko: "웹 읽기", en: "Web page" }],
+  [/^(browser_agent|aside|deep_research|outpost)$/, { icon: "globe", ko: "브라우저", en: "Browser" }],
+  [/^(reply|say|call_say)$/, { icon: "bubble.left", ko: "답장", en: "Reply" }],
+  [/^(companion_commit|segno_commit)$/, { icon: "git.commit", ko: "기록", en: "Commit" }],
+  [/^(notes_|memory_|companion_record|companion_piece)/, { icon: "pencil", ko: "메모", en: "Note" }],
+  [/^(session_|team_|agent)/, { icon: "person.2", ko: "대화", en: "Chat" }],
+];
+
+/** A path as its file name and the last few folders above it, without the home folder. */
+function splitPath(raw: string): { readonly name: string; readonly folder?: string } | null {
+  const normalized = raw.trim().replaceAll("\\", "/");
+  if (!normalized.includes("/") || /\s/.test(normalized)) return null;
+  const parts = normalized.replace(/^~?\/(?:Users|home)\/[^/]+\//, "").split("/").filter(Boolean);
+  const name = parts.pop();
+  if (!name) return null;
+  const folder = parts.slice(-3).join("/");
+  return folder ? { name, folder } : { name };
+}
+
+/** The command a terminal call ran, from its input, when its summary is a description instead. */
+function commandOf(input: string, summary: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(input);
+    const command = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>).command : undefined;
+    if (typeof command !== "string") return undefined;
+    const line = command.trim().split("\n", 1)[0]!.trim();
+    return line && line !== summary ? line : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function toolRowDisplay(
+  item: { readonly name: string; readonly summary: string; readonly input: string },
+  isKorean: boolean,
+): InnerToolDisplay {
+  const tool = toolDisplayName(item.name).toLowerCase();
+  const family = TOOL_FAMILIES.find(([pattern]) => pattern.test(tool))?.[1];
+  const summary = item.summary.trim().split("\n", 1)[0]!.trim();
+  const verb = family ? (isKorean ? family.ko : family.en) : tool.replace(/_/g, " ");
+  const icon = family?.icon ?? "wrench.and.screwdriver";
+  if (!summary) return { icon, verb: "", primary: verb };
+  if (family?.path) {
+    const split = splitPath(summary);
+    if (split) return split.folder ? { icon, verb, primary: split.name, secondary: split.folder } : { icon, verb, primary: split.name };
+  }
+  if (icon === "terminal") {
+    const command = commandOf(item.input, summary);
+    if (command) return { icon, verb, primary: summary, secondary: command };
+  }
+  return { icon, verb, primary: summary };
+}
+
+/** How long one call took: tenths under a second, whole seconds under a minute, then as a span. */
+export function toolDuration(ms: number, isKorean: boolean): string {
+  if (ms < 60_000) {
+    const seconds = ms < 1_000 ? Math.max(0.1, Math.round(ms / 100) / 10) : Math.round(ms / 1000);
+    return isKorean ? `${seconds}초` : `${seconds}s`;
+  }
+  return spanDuration(ms, isKorean);
+}
+
+/** The sheet's blocks: calls in a row share one grouped card; everything else stands on its own. */
+export type InnerBlock =
+  | { readonly kind: "tools"; readonly items: ReadonlyArray<Extract<RoomInnerItem, { kind: "tool" }>> }
+  | { readonly kind: "piece"; readonly item: Exclude<RoomInnerItem, { kind: "tool" }> };
+
+export function innerBlocks(items: ReadonlyArray<RoomInnerItem>): InnerBlock[] {
+  const blocks: InnerBlock[] = [];
+  for (const item of items) {
+    const last = blocks.at(-1);
+    if (item.kind !== "tool") blocks.push({ kind: "piece", item });
+    else if (last?.kind === "tools") blocks[blocks.length - 1] = { kind: "tools", items: [...last.items, item] };
+    else blocks.push({ kind: "tools", items: [item] });
+  }
+  return blocks;
+}
+
+/** When the span's pieces began and last moved, or null while it has none. */
+export function innerTimeRange(items: ReadonlyArray<RoomInnerItem>): { readonly from: number; readonly to: number } | null {
+  if (items.length === 0) return null;
+  let from = Infinity;
+  let to = -Infinity;
+  for (const item of items) {
+    from = Math.min(from, item.at);
+    to = Math.max(to, item.kind === "tool" && item.done !== undefined ? item.done : item.at);
+  }
+  return { from, to };
+}
