@@ -9,8 +9,9 @@
 // strand an account. An account whose token has lapsed reports `probeFailed` until a
 // session uses it again.
 //
-// Antigravity is not read here. Its terms forbid using agy's OAuth login outside the agy
-// runtime, so this never reads agy's token or calls Google's internal quota API.
+// Antigravity is read with agy's own `agy usage --json`, one run per signed-in profile
+// (t3-integration/overlay/apps/server/src/provider/agyUsage.mjs). Its terms forbid using
+// agy's OAuth login outside agy, so this never reads agy's token or calls Google itself.
 //
 // Anthropic setup-token accounts cannot call the usage endpoint (their token lacks the
 // scope, and the endpoint rate-limits them for an hour). Their windows come from the last
@@ -258,6 +259,35 @@ async function readGrok({ slot, fetchImpl }) {
   return { windows: grokUsageWindows(body) };
 }
 
+// ── Antigravity ─────────────────────────────────────────────────────────────
+
+const AGY_PROVIDER = "google-antigravity";
+const AGY_ROW = { provider: AGY_PROVIDER, providerLabel: "Antigravity (agy)", account: "agy", source: "agy" };
+
+/** One row per T3 Antigravity login. Without one, the login agy already holds, if any. */
+async function readAgyRows({ readAgyProfiles, readAgy, now }) {
+  let profiles;
+  try {
+    profiles = await readAgyProfiles();
+  } catch {
+    // A JSON parse error can quote settings values.
+    const checkedAt = new Date(now()).toISOString();
+    return [{ ...AGY_ROW, usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed", message: "Could not read Antigravity profiles from T3 settings." } } }];
+  }
+  if (!profiles.length) {
+    const usage = await readAgy({});
+    // No agy sign-in on this machine is no Antigravity account, not a failure.
+    if (usage.unavailable && /sign in|not installed/i.test(usage.unavailable.message)) return [];
+    return [{ ...AGY_ROW, usageLimits: usage }];
+  }
+  return Promise.all(profiles.map(async ({ account, accountLabel, profileDirectory, executable }) => ({
+    ...AGY_ROW,
+    account,
+    ...(accountLabel ? { accountLabel } : {}),
+    usageLimits: await readAgy({ profileDirectory, ...(executable ? { executable } : {}) }),
+  })));
+}
+
 // ── Gemini API ──────────────────────────────────────────────────────────────
 
 // Gemini API 는 남은 한도를 알려 주지 않는다. 엔진이 요청마다 센 오늘(태평양 시간) 수를
@@ -285,6 +315,8 @@ export const USAGE_READERS = Object.freeze({
  * @param {(credential: object | undefined, name: string) => object | undefined} input.slotOf
  * @param {object} input.observed  `readObservedUsage(...)`
  * @param {string} [input.geminiRequestsPath]  where the engine counts Gemini API requests
+ * @param {() => Promise<readonly { account: string, accountLabel?: string, profileDirectory: string, executable?: string }[]>} [input.readAgyProfiles]  T3 Antigravity logins, one per profile owner
+ * @param {(input: { profileDirectory?: string, executable?: string }) => Promise<object>} [input.readAgy]  `agy usage --json` (agyUsage.mjs); without it Antigravity is skipped
  */
 export async function collectUsage({
   providers,
@@ -295,6 +327,8 @@ export async function collectUsage({
   geminiRequestsPath,
   fetchImpl = globalThis.fetch,
   now = Date.now,
+  readAgyProfiles = async () => [],
+  readAgy,
 }) {
   const jobs = [];
   for (const provider of providers) {
@@ -340,7 +374,8 @@ export async function collectUsage({
     }
   }
   // Within a provider, the main account first, then sub and sub2, as the model picker names them.
-  const rows = (await Promise.all(jobs)).filter(Boolean);
+  const [otherRows, agyRows] = await Promise.all([Promise.all(jobs), readAgy ? readAgyRows({ readAgyProfiles, readAgy, now }) : []]);
+  const rows = [...otherRows, ...agyRows].filter(Boolean);
   const order = new Map(providers.map((provider, index) => [provider.id, index]));
   const rank = (provider) => order.get(provider) ?? providers.length;
   return {
@@ -383,7 +418,6 @@ function shortDate(iso, timeZone) {
   return `${part("month")}-${part("day")}`;
 }
 
-const AGY_PROVIDER = "google-antigravity";
 const isMainAgy = (row) => !row.accountLabel || row.accountLabel === "main";
 
 const leftOf = (window) => Math.max(0, Math.round(100 - window.usedPercent));

@@ -3,7 +3,10 @@
 //
 // TTY 에서는 명령어를 치지 않는다. 화살표로 고르고 Enter 로 들어가고 Esc 로 나온다.
 // 붙여넣기가 본질인 자리(API 키, setup-token)만 줄 입력을 쓴다.
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { readAgyUsage } from "../t3-integration/overlay/apps/server/src/provider/agyUsage.mjs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
@@ -965,8 +968,46 @@ export async function usageJson(ctx, overrides = {}) {
     slotOf: (credential, name) => findSlot(credential, name),
     observed: readObservedUsage(usageObservedPath(authJsonPath(env, ctx.home))),
     geminiRequestsPath: geminiRequestsPath(authJsonPath(env, ctx.home)),
+    readAgyProfiles: () => readAgyProfiles(env, homeOf(ctx)),
+    readAgy: (input) => readAgyUsage({ env, home: homeOf(ctx), ...input }),
     ...overrides,
   });
+}
+
+/** T3's Antigravity logins: one per isolated profile owner, as its driver keys them. */
+async function readAgyProfiles(env, home) {
+  const state = env.RUBATO_T3_STATE_DIR || join(env.RUBATO_T3_HOME || env.T3CODE_HOME || join(home, ".rubato", "t3-home"), "userdata");
+  let settings;
+  try {
+    settings = JSON.parse(await readFile(join(state, "settings.json"), "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  const instances = new Map(Object.entries(settings?.providerInstances ?? {}));
+  const label = (value) => typeof value === "string" ? value.trim() : "";
+  const profiles = new Map();
+  for (const [id, instance] of instances) {
+    if (instance?.driver !== "antigravity" || !instance.enabled || instance.config?.enabled === false
+      || (instance.config?.authMethod ?? "oauth-personal") !== "oauth-personal") continue;
+    const flags = Array.isArray(instance.environment) ? instance.environment : [];
+    const flag = (name) => label(flags.find((entry) => entry?.name === `RUBATO_LOCAL_AGY_${name}`)?.value);
+    if (!flag("AGENT") || !/^(1|true)$/i.test(flag("ISOLATED"))) continue;
+    // Match T3's Antigravity driver: alias agents share the owner's profile. The directory
+    // is keyed by the instance ID, not by its editable display name (e.g. "main").
+    const account = flag("LOGIN") || id;
+    if (profiles.has(account)) continue;
+    const accountLabel = label(settings.rubatoAccountNames?.[account]) || label(instances.get(account)?.displayName) || account;
+    const key = createHash("sha256").update(account).digest("hex");
+    const executable = label(instances.get(account)?.config?.binaryPath ?? instance.config?.binaryPath);
+    profiles.set(account, {
+      account,
+      accountLabel,
+      profileDirectory: join(state, "providers", "antigravity", key),
+      ...(executable ? { executable } : {}),
+    });
+  }
+  return [...profiles.values()];
 }
 
 export function createJsonInteraction({ stdin = process.stdin, stdout = process.stdout } = {}) {

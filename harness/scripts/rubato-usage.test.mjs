@@ -257,33 +257,53 @@ test("direct google-antigravity usage is disconnected and makes no requests", as
   assert.deepEqual(rows, []);
 });
 
-test("usageJson never reads agy logins or asks Google for Antigravity quota", async () => {
-  // Antigravity Terms §6(a): agy's OAuth login is not used outside the agy runtime.
+test("usageJson asks agy for each Antigravity login, never Google directly", async () => {
+  // Antigravity Terms §6(a): agy's OAuth login is not used outside agy, so agy reads it.
   const home = join(scratch, "agy-home");
   const state = join(home, ".rubato", "t3-home", "userdata");
-  const agy = (displayName) => ({
-    driver: "antigravity", displayName, enabled: true, config: { authMethod: "oauth-personal" },
+  const agy = (displayName, owner) => ({
+    driver: "antigravity", displayName, enabled: true, config: { authMethod: "oauth-personal", binaryPath: "/opt/agy" },
     environment: [
       { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
       { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+      ...(owner ? [{ name: "RUBATO_LOCAL_AGY_LOGIN", value: owner }] : []),
     ],
   });
   mkdirSync(state, { recursive: true });
   writeFileSync(join(state, "settings.json"), JSON.stringify({
-    providerInstances: { "agy-main": agy("main"), "agy-sub": agy("sub") },
+    providerInstances: { "agy-main": agy("main"), "agy-sub": agy("sub"), "agy-sub-helena": agy("헬레나", "agy-sub") },
   }));
-  for (const id of ["agy-main", "agy-sub"]) {
-    const tokenFile = join(state, "providers", "antigravity",
-      createHash("sha256").update(id).digest("hex"), "antigravity-acp", "antigravity-oauth-token");
-    mkdirSync(dirname(tokenFile), { recursive: true });
-    writeFileSync(tokenFile, JSON.stringify({ token: { access_token: `token-${id}`, expiry: new Date(NOW + 3_600_000).toISOString() } }));
-  }
+  const profileOf = (id) => join(state, "providers", "antigravity", createHash("sha256").update(id).digest("hex"));
+  const asked = [];
+  const readAgy = async (input) => {
+    asked.push(input);
+    return { checkedAt: new Date(NOW).toISOString(), windows: [{ id: "gemini-weekly", label: "Gemini · Weekly", kind: "weekly", usedPercent: 40 }] };
+  };
   const { fetchImpl, calls } = fakeFetch({});
   const result = await usageJson({ env: { HOME: home }, home, credentials: { read: async () => undefined } }, {
-    providers: [], fetchImpl, now: () => NOW,
+    providers: [], fetchImpl, now: () => NOW, readAgy,
   });
   assert.deepEqual(calls, []);
-  assert.deepEqual(result.accounts, []);
+  // The alias shares its owner's login, so it is not read again.
+  assert.deepEqual(asked, [
+    { profileDirectory: profileOf("agy-main"), executable: "/opt/agy" },
+    { profileDirectory: profileOf("agy-sub"), executable: "/opt/agy" },
+  ]);
+  assert.deepEqual(result.accounts.map((row) => [row.provider, row.account, row.accountLabel, row.usageLimits.windows[0].usedPercent]), [
+    ["google-antigravity", "agy-main", "main", 40],
+    ["google-antigravity", "agy-sub", "sub", 40],
+  ]);
+});
+
+test("without T3 logins, the agy login on this machine is one row, and none when signed out", async () => {
+  const input = (usage) => ({
+    providers: [], accountsOf: async () => [], credentialOf: async () => undefined, slotOf: () => undefined,
+    observed: { accounts: {} }, now: () => NOW, readAgy: async () => usage,
+  });
+  const signedIn = { checkedAt: new Date(NOW).toISOString(), windows: [{ id: "gemini-weekly", label: "Gemini · Weekly", kind: "weekly", usedPercent: 55 }] };
+  assert.deepEqual((await collectUsage(input(signedIn))).accounts.map((row) => [row.provider, row.account]), [["google-antigravity", "agy"]]);
+  const signedOut = { checkedAt: signedIn.checkedAt, windows: [], unavailable: { reason: "unsupported", message: "Sign in with Google to see Antigravity limits." } };
+  assert.deepEqual((await collectUsage(input(signedOut))).accounts, []);
 });
 
 test("usageJson reads accounts and observations from the agent directory", async () => {

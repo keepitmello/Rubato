@@ -25,6 +25,10 @@ export const localAgyOverlays = [
   'apps/server/src/provider/RubatoAgySkills.ts',
   'apps/server/src/provider/RubatoAgySkills.test.ts',
   'apps/server/src/provider/Drivers/RubatoLocalAgyDriver.test.ts',
+  'apps/server/src/provider/agyUsage.mjs',
+  'apps/server/src/provider/agyUsage.d.mts',
+  'apps/server/src/provider/antigravityUsageLimits.ts',
+  'apps/server/src/provider/antigravityUsageLimits.test.ts',
   'apps/server/src/preview/RubatoPortScannerFilter.ts',
   'apps/server/src/preview/RubatoPortScannerFilter.test.ts',
   'apps/web/src/components/chat/rubatoToolPresentation.ts',
@@ -308,7 +312,7 @@ export const localAgyEdits = {
   // agy 1.5.16 keeps a Google sign-in in one OS keyring entry for every profile, and ignores both
   // switches T3 sets to avoid it (AGY_ACP_FORCE_FILE_STORAGE, a fake SSH_CONNECTION): a second
   // account's sign-in replaced the first one's. AGY_CLI_FORCE_FILE_TOKEN_STORAGE keeps it in the
-  // profile's own file.
+  // profile's own file, where the usage probe reads it.
   'apps/server/src/provider/antigravityAuthSupport.ts': [
     [
       '  "AGY_ACP_FORCE_FILE_STORAGE",\n',
@@ -333,6 +337,162 @@ export const localAgyEdits = {
       'replace',
     ],
   ],
+  // Upstream removed Antigravity usage-limit probing in 96423cb5e2 (#43026) because it used
+  // agy's OAuth token directly. Rubato restores the provider/driver wiring here and reads the
+  // limits with the official `agy usage --json` instead (antigravityUsageLimits.ts, agyUsage.mjs).
+  'apps/server/src/provider/AntigravityProvider.ts': [
+    [
+      '  type ServerProviderSlashCommand,\n} from "@t3tools/contracts";\n',
+      '  type ServerProviderSlashCommand,\n  type ServerProviderUsageLimits,\n} from "@t3tools/contracts";\n',
+      'replace',
+    ],
+    [
+      'import * as DateTime from "effect/DateTime";\n',
+      'import * as Context from "effect/Context";\nimport * as DateTime from "effect/DateTime";\nimport * as Deferred from "effect/Deferred";\nimport * as FiberHandle from "effect/FiberHandle";\n',
+      'replace',
+    ],
+    [
+      'import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";\n',
+      'import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";\nimport { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";\n',
+      'replace',
+    ],
+    [
+      'const AUTH_UNCHECKED_MESSAGE =\n  "Antigravity is installed. Google account access is not checked yet.";\n',
+      'const AUTH_UNCHECKED_MESSAGE =\n  "Antigravity is installed. Google account access is not checked yet.";\nconst PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {\n  defaultValue: () => false,\n});\n',
+      'replace',
+    ],
+    [
+      '  readonly supportsTextGeneration: Effect.Effect<boolean>;\n',
+      '  readonly supportsTextGeneration: Effect.Effect<boolean>;\n  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;\n  readonly clearUsage?: Effect.Effect<void>;\n',
+      'replace',
+    ],
+    [
+      '  const getSnapshot = SubscriptionRef.get(metadata).pipe(\n    Effect.flatMap((state) => options.stampIdentity(state.draft)),\n  );\n',
+      '  const getSnapshot = SubscriptionRef.get(metadata).pipe(\n    Effect.flatMap((state) => options.stampIdentity(state.draft)),\n  );\n\n' +
+      '  const usageRead = yield* FiberHandle.make();\n' +
+      '  const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();\n' +
+      '  const scope = yield* Effect.scope;\n' +
+      '  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* () {\n' +
+      '    if (!options.probeUsage || (yield* PublishingUsage)) return;\n' +
+      '    yield* FiberHandle.run(\n' +
+      '      usageRead,\n' +
+      '      options.probeUsage.pipe(\n' +
+      '        Effect.flatMap((probed) =>\n' +
+      '          SubscriptionRef.update(metadata, (state) => ({\n' +
+      '            ...state,\n' +
+      '            draft: {\n' +
+      '              ...state.draft,\n' +
+      '              usageLimits: resolveUsageLimitsAfterProbe({\n' +
+      '                published: state.draft.usageLimits,\n' +
+      '                probed,\n' +
+      '              }),\n' +
+      '            },\n' +
+      '          })),\n' +
+      '        ),\n' +
+      '        Effect.andThen(\n' +
+      '          Deferred.await(republish).pipe(\n' +
+      '            Effect.flatten,\n' +
+      '            Effect.provideService(PublishingUsage, true),\n' +
+      '            Effect.ignoreCause({ log: true }),\n' +
+      '            Effect.forkIn(scope),\n' +
+      '          ),\n' +
+      '        ),\n' +
+      '      ),\n' +
+      '      { onlyIfMissing: true, startImmediately: false },\n' +
+      '    );\n' +
+      '  });\n' +
+      '  const resetUsage = Effect.gen(function* () {\n' +
+      '    yield* FiberHandle.clear(usageRead);\n' +
+      '    if (options.clearUsage) yield* options.clearUsage;\n' +
+      '  });\n',
+      'replace',
+    ],
+    [
+      '          checkedAt: updatedAt,\n          ...(missingInstallation\n',
+      '          checkedAt: updatedAt,\n          usageLimits: missingInstallation ? undefined : draft.usageLimits,\n          ...(missingInstallation\n',
+      'replace',
+    ],
+    [
+      '    return yield* options.stampIdentity(next.draft);\n  });\n',
+      '    if (initialized !== undefined) yield* refreshUsage();\n    return yield* options.stampIdentity(next.draft);\n  });\n',
+      'replace',
+    ],
+    [
+      '  const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (\n',
+      '  yield* Deferred.succeed(republish, managed.refresh);\n\n  const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (\n',
+      'replace',
+    ],
+    [
+      '    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);\n  });\n',
+      '    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);\n    if (!(yield* SubscriptionRef.get(metadata)).draft.usageLimits) yield* refreshUsage();\n  });\n',
+      'replace',
+    ],
+    [
+      '  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {\n    if (!settings.enabled) return;\n',
+      '  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {\n    yield* resetUsage;\n    if (!settings.enabled) return;\n',
+      'replace',
+    ],
+    [
+      '          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,\n          supportsTextGeneration: false,\n        },\n      } satisfies AntigravityProviderState,\n    ]);\n',
+      '          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,\n          supportsTextGeneration: false,\n          usageLimits: undefined,\n        },\n      } satisfies AntigravityProviderState,\n    ]);\n',
+      'replace',
+    ],
+    [
+      '    onSignedOut: clearAccountMetadata(),\n',
+      '    onSignedIn: resetUsage.pipe(\n' +
+      '      Effect.andThen(\n' +
+      '        SubscriptionRef.update(metadata, (state) => {\n' +
+      '          const { usageLimits: _previousAccount, ...draft } = state.draft;\n' +
+      '          return { ...state, draft };\n' +
+      '        }),\n' +
+      '      ),\n' +
+      '      Effect.andThen(\n' +
+      '        Deferred.await(republish).pipe(\n' +
+      '          Effect.flatten,\n' +
+      '          Effect.provideService(PublishingUsage, true),\n' +
+      '        ),\n' +
+      '      ),\n' +
+      '      Effect.asVoid,\n' +
+      '    ),\n' +
+      '    onSignedOut: clearAccountMetadata(),\n',
+      'replace',
+    ],
+  ],
+  'packages/shared/src/usageLimits.ts': [
+    [
+      '    case "codex": {\n',
+      '    case "antigravity": {\n' +
+      '      const family = model.match(/^(gemini|claude|gpt)-/)?.[1];\n' +
+      '      return exhausted.find((window) => {\n' +
+      '        const pool = window.id.match(/^(gemini|claude|gpt|3p)-/)?.[1];\n' +
+      '        return (\n' +
+      '          pool === undefined ||\n' +
+      '          family === undefined ||\n' +
+      '          pool === family ||\n' +
+      '          (pool === "3p" && (family === "claude" || family === "gpt"))\n' +
+      '        );\n' +
+      '      });\n' +
+      '    }\n' +
+      '    case "codex": {\n',
+      'replace',
+    ],
+    [
+      'export function displayLimitWindows(pool: LimitPool) {\n  if (pool.driver !== "cursor") return pool.windows;\n',
+      'export function displayLimitWindows(pool: LimitPool) {\n' +
+      '  if (pool.driver === "antigravity") {\n' +
+      '    return [...pool.windows].sort(\n' +
+      '      (left, right) =>\n' +
+      '        Number(!left.id.startsWith("gemini-")) - Number(!right.id.startsWith("gemini-")) ||\n' +
+      '        left.id\n' +
+      '          .replace(/-(5h|weekly|quota)$/, "")\n' +
+      '          .localeCompare(right.id.replace(/-(5h|weekly|quota)$/, "")) ||\n' +
+      '        WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind],\n' +
+      '    );\n' +
+      '  }\n' +
+      '  if (pool.driver !== "cursor") return pool.windows;\n',
+      'replace',
+    ],
+  ],
   [support]: [
     [
       '  readonly authMethod?: AntigravityAuthMethod;\n',
@@ -351,6 +511,7 @@ export const localAgyEdits = {
   [driver]: [
     [
       'import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";\n',
+      'import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";\n' +
       'import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";\n' +
       'import * as SqlClient from "effect/sql/SqlClient";\n' +
       'import { agyLeadPrompt, agyThreadPrompt, AgyPromptFileError } from "../RubatoAgyThreadPrompt.ts";\n' +
@@ -540,6 +701,22 @@ export const localAgyEdits = {
         };
       }
 `,
+    ],
+    [
+      '    const provider = yield* makeAntigravityProvider(settings, {\n',
+      '    // Rubato: limits come from agy\'s own `agy usage --json` (antigravityUsageLimits.ts). Only\n' +
+      '    // Google sign-ins have them; the login agy already holds is read without a profile.\n' +
+      '    const usage =\n' +
+      '      auth.authMethod === "oauth-personal" || auth.authMethod === "oauth-business"\n' +
+      '        ? yield* makeAntigravityUsageProbe({\n' +
+      '            executablePath: settings.binaryPath,\n' +
+      '            baseEnv: processEnvironment,\n' +
+      '            ...(localExistingLogin ? {} : { profileDirectory }),\n' +
+      '          })\n' +
+      '        : undefined;\n' +
+      '    const provider = yield* makeAntigravityProvider(settings, {\n' +
+      '      ...(usage ? { probeUsage: usage.probe, clearUsage: usage.clear } : {}),\n',
+      'replace',
     ],
     [
       '      supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(',
