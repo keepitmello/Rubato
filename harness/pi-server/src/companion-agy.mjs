@@ -32,6 +32,8 @@ export const AGY_RUNTIME_MAX_AGE_MS = 55 * 60 * 1000;
 const EMPTY_CATALOG_RETRY_MS = 500;
 const IMAGE_TOKEN_ESTIMATE = 1600;
 const AGY_THINKING_LEVEL_MAP = Object.freeze({ low: 'low', medium: 'medium', high: 'high' });
+const AGY_XHIGH_THINKING_LEVEL_MAP = Object.freeze({ low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' });
+const AGY_XHIGH_MODELS = new Set(['gemini-4-neon', 'gemini-4-hydrogen']);
 const ORDINARY_EFFORT_ORDER = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const CONTEXT_NOTES_REMINDER_TAG = /^<(context_notes_nudge|context_window_reminder|context_request_bytes_reminder)>[\s\S]*<\/\1>$/;
 const CONTEXT_NOTES_BOOTSTRAP_PREFIX = '<rubato_context_window_v1>\n';
@@ -375,6 +377,12 @@ const GEMINI = /^gemini-\d[\w.-]*$/;
 // A model id that carries its effort (`gemini-4-neon-high`, how older Antigravity catalogs list it):
 // any effort a route can be created at, so a suffixed request means the same as that effort asked separately.
 const EFFORT_SUFFIX = new RegExp(`^(gemini-.+)-(${SCHEDULED_AGY_EFFORTS.join('|')})$`);
+
+/** Thinking levels exposed in Rubato pickers for an Antigravity Gemini model. */
+export function agyThinkingLevelMap(model) {
+  const base = typeof model === 'string' ? (EFFORT_SUFFIX.exec(model)?.[1] ?? model) : '';
+  return { ...(AGY_XHIGH_MODELS.has(base) ? AGY_XHIGH_THINKING_LEVEL_MAP : AGY_THINKING_LEVEL_MAP) };
+}
 const envKeys = new Set(['PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'USERPROFILE',
   'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'COMSPEC', 'PATHEXT']);
 const STALE_COMPANION_AGENT_MS = 7 * 24 * 60 * 60 * 1000;
@@ -489,7 +497,7 @@ export async function listConfiguredAgyModels(env = process.env) {
         name: productCatalogLabel({ provider: 'agy', id, agyAccount }),
         api: 'rubato-ordinary-acp',
         reasoning: true,
-        thinkingLevelMap: { ...AGY_THINKING_LEVEL_MAP },
+        thinkingLevelMap: agyThinkingLevelMap(geminiModel),
         startThinkingLevel: geminiModel === 'gemini-4-neon' ? 'high' : 'medium',
         input: ['text', 'image'],
         contextWindow: 1_048_576,
@@ -1207,7 +1215,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
         name: account.model,
         input: ['text', 'image'],
         reasoning: Boolean(ordinary),
-        ...(ordinary ? { thinkingLevelMap: { ...AGY_THINKING_LEVEL_MAP } } : {}),
+        ...(ordinary ? { thinkingLevelMap: agyThinkingLevelMap(account.model) } : {}),
         contextWindow: 1_048_576,
         maxTokens: ordinary ? 65_536 : 8192,
         cost,
