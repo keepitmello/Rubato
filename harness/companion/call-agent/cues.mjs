@@ -2,7 +2,7 @@
 // "still working" rather than a dropped line. They are low pure tones in the spirit of Rubato's
 // completion chime but a different shape, so a call never sounds like a finished thread:
 //   heard   one note, when a turn of the person's goes to the companion
-//   pulse   two equal notes, while the companion works in silence (3.5 s in, then every 4 s)
+//   pulse   one lower, softer note, while the companion works in silence (3.5 s in, then every 4 s)
 //   handoff three falling notes, when the companion hands work to another session or agent
 //           (the bridge decides which tools count: CALL_HANDOFF_TOOLS in companion-home/call.mjs)
 // Nothing here speaks; every word on the call is still the companion's own.
@@ -15,7 +15,7 @@ export const PULSE_EVERY_MS = 4_000;
 // Each cue is notes of [start seconds, frequency Hz, decay seconds], played at a peak level.
 const SHAPES = {
   heard: { peak: 0.24, notes: [[0, 330, 0.05]] },
-  pulse: { peak: 0.18, notes: [[0, 294, 0.035], [0.13, 294, 0.035, 0.8]] },
+  pulse: { peak: 0.16, notes: [[0, 247, 0.06]] },
   handoff: { peak: 0.24, notes: [[0, 392, 0.04], [0.1, 330, 0.04], [0.2, 262, 0.07]] },
 };
 
