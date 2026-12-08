@@ -27,6 +27,7 @@ const RUBATO_AGY_IDLE_TS = path.join(ROOT, "overlay/apps/server/src/provider/Rub
 test("collectSessionPendingWork and control server /pending-work cover agents, teams, bash/monitor, research, and detached eval", async (t) => {
   let taskActive = 1;
   let terminalActive = 0;
+  let terminalWatching = 0;
   let researchActive = 0;
   const detachedEvalIds = new Set();
 
@@ -36,7 +37,7 @@ test("collectSessionPendingWork and control server /pending-work cover agents, t
         {
           rpcHandlers: new Map([
             ["rubato.task.pending-work", async () => ({ active: taskActive, undelivered: 0 })],
-            ["rubato.terminal.pending-work", async () => ({ active: terminalActive, undelivered: 0 })],
+            ["rubato.terminal.pending-work", async () => ({ active: terminalActive, undelivered: 0, watching: terminalWatching })],
             ["rubato.terminal.awaited-wakes", async () => ({
               items: terminalActive > 0 ? [{ id: "mon_1", description: "deploy watcher" }] : [],
             })],
@@ -86,15 +87,24 @@ test("collectSessionPendingWork and control server /pending-work cover agents, t
   assert.equal(body.pending, true);
   assert.equal(body.items[0].id, "eval:cell_42");
 
-  // 5. All background work settled -> eligible for idle sleep.
+  // 5. A live watch that already reported holds no turn, but sleeping would kill it.
   detachedEvalIds.clear();
+  terminalWatching = 1;
+  body = await probe();
+  assert.equal(body.pending, true);
+  assert.equal(body.active, 0);
+  assert.equal(body.watching, 1);
+  assert.deepEqual(body.items, []);
+
+  // 6. All background work settled -> eligible for idle sleep.
+  terminalWatching = 0;
   body = await probe();
   assert.equal(body.pending, false);
   assert.equal(body.active, 0);
   assert.equal(body.undelivered, 0);
   assert.deepEqual(body.items, []);
 
-  // 6. Auth & Origin protections on /pending-work.
+  // 7. Auth & Origin protections on /pending-work.
   const noAuth = await fetch(`${server.url}/pending-work`);
   assert.equal(noAuth.status, 403);
   const badOrigin = await fetch(`${server.url}/pending-work`, {

@@ -45,6 +45,8 @@ export interface ManifestMonitor {
 	readonly deliveryPaused: boolean;
 	readonly wakeCount: number;
 	readonly fireWindow: { startMs: number; count: number };
+	/** Intermediate wakes granted to this watch (monitor `max_wakes`); absent means the default. */
+	readonly maxWakes?: number;
 }
 
 export interface ManifestBackgroundSession {
@@ -69,6 +71,7 @@ export interface CommandMonitorSpec {
 	readonly filter?: string;
 	readonly cwd?: string;
 	readonly persistent: boolean;
+	readonly maxWakes?: number;
 }
 
 export interface FileMonitorSpec {
@@ -119,6 +122,19 @@ export class TerminalManifestWriter {
 
 	recordRegister(registration: MonitorRegistration): Promise<void> {
 		this.#entries.set(registration.monitorId, this.#entryFor(registration));
+		return this.#persist();
+	}
+
+	/** A watch's raised wake allowance, so a restored watch keeps it. */
+	recordWakeGrant(monitorId: string, maxWakes: number): Promise<void> {
+		const entry = this.#entries.get(monitorId);
+		if (!entry || entry.maxWakes === maxWakes) return Promise.resolve();
+		this.#entries.set(monitorId, { ...entry, maxWakes });
+		return this.#persist();
+	}
+
+	/** Persist what this generation holds now, replacing a previous generation's entries. */
+	commit(): Promise<void> {
 		return this.#persist();
 	}
 
@@ -226,6 +242,7 @@ export class TerminalManifestWriter {
 			deliveryPaused: false,
 			wakeCount: 0,
 			fireWindow: { startMs: createdAt, count: 0 },
+			...(spec.kind === "command" && spec.maxWakes !== undefined ? { maxWakes: spec.maxWakes } : {}),
 		};
 	}
 

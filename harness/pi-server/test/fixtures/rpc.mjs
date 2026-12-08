@@ -11,6 +11,8 @@ let ui;
 let pendingWork = 0;
 /** Background commands and monitors whose completion would wake the session (terminal pending-work). */
 let terminalWork = 0;
+/** Live watches that already reported: they hold no run but die if the runtime unloads. */
+let terminalWatching = 0;
 // The cache warmer's live state as `get_cache_warming` reports it.
 let warming = { enabled: true, hours: 2, state: 'inactive' };
 // The service-tier extension's live state; `/fast on|off` and `/ultrafast on|off` flip it like
@@ -108,6 +110,10 @@ lines.on('line', (line) => {
       }
       else if (command.message === 'busy-terminal' || command.message === 'idle-terminal') {
         terminalWork = command.message === 'busy-terminal' ? 1 : 0;
+        timer = setTimeout(settle, 10);
+      }
+      else if (command.message === 'watching-terminal' || command.message === 'unwatched-terminal') {
+        terminalWatching = command.message === 'watching-terminal' ? 1 : 0;
         timer = setTimeout(settle, 10);
       }
       else if (command.message === 'busy-children' || command.message === 'idle-children') {
@@ -242,7 +248,7 @@ lines.on('line', (line) => {
       if (command.name === 'fixture.goal.pending') { goalPending = command.data; data = null; break; }
       if (command.name === 'fixture.goal.calls') { data = goalCalls; break; }
       if (command.name === 'fixture.pending-work') { pendingWork = command.data; data = null; break; }
-      if (command.name === 'rubato.terminal.pending-work') { data = { active: terminalWork, undelivered: 0 }; break; }
+      if (command.name === 'rubato.terminal.pending-work') { data = { active: terminalWork, undelivered: 0, watching: terminalWatching }; break; }
       if (command.name !== 'rubato.task.pending-work') { emit({ id: command.id, type: 'response', command: command.type, success: false, error: 'Unknown extension RPC request' }); return; }
       data = { active: pendingWork }; break;
     default: emit({ id: command.id, type: 'response', command: command.type, success: false, error: 'Unsupported fixture command' }); return;

@@ -209,8 +209,10 @@ class RuntimeHandle {
    * approved children are still executing keeps its runtime: unloading would suspend
    * the children with it. So does a lead that ended its turn on a background command or
    * monitor: their completion wakes it with the turn that carries its result, and an
-   * unloaded runtime takes that wake with it. Ask the runtime once; a runtime that cannot
-   * answer (no task or terminal extension, request error) unloads as before. Deferral
+   * unloaded runtime takes that wake with it. Any live watch keeps it too, even one that
+   * already reported or never ends by itself (a chat room watched with `persistent`):
+   * unloading kills the watch, and its next event would never come. Ask the runtime once;
+   * a runtime that cannot answer (no task or terminal extension, request error) unloads as before. Deferral
    * re-arms the same idle timer, so the work's own deadlines decide when the lead may go.
    */
   async unloadWhenIdle() {
@@ -237,7 +239,7 @@ class RuntimeHandle {
     ]);
     const count = (value) => { const number = Number(value); return Number.isFinite(number) && number > 0 ? number : 0; };
     const warmingDue = ['scheduled', 'refreshing'].includes(warming?.status?.state) ? 1 : 0;
-    return count(tasks?.active) + count(terminal?.active) + warmingDue + count(autoCompact?.active);
+    return count(tasks?.active) + count(terminal?.active) + count(terminal?.watching) + warmingDue + count(autoCompact?.active);
   }
   async command(command) {
     if (!command || !COMMANDS.has(command.type)) throw invalid('Unsupported command for an attached session');

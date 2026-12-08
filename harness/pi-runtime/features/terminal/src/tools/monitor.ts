@@ -1,9 +1,14 @@
 import { StringEnum } from "../host-sdk.ts";
+import { stat } from "node:fs/promises";
+import { resolve } from "node:path";
 import { type Static, Type } from "typebox";
 import { APPROVED_MONITOR_PARENT } from "../monitor-permission.ts";
 import { MonitorRegistry } from "../monitor-registry.ts";
+import type { RestoreHandlers, RestoreOutcome } from "../restore.ts";
+import type { TerminalRuntimeSession } from "../runtime-session.ts";
 import { DEFAULT_COLS, DEFAULT_ROWS, TERMINAL_MONITOR_TOOL } from "../shared.ts";
-import type { MonitorRegistration, TerminalManifestWriter } from "../terminal-manifest.ts";
+import type { ManifestMonitor, MonitorRegistration, TerminalManifestWriter } from "../terminal-manifest.ts";
+import { INTERMEDIATE_WAKE_LIMIT, intermediateWakeSubjects, MAX_GRANTED_WAKE_LIMIT } from "../wake-budget.ts";
 import {
 	errorResult,
 	overtakenWaitNote,
@@ -30,7 +35,8 @@ export const MAX_MONITOR_TIMEOUT_MS = 3_600_000;
 export const monitorSchema = Type.Object({
 	action: Type.Optional(
 		StringEnum(["create", "rearm"] as const, {
-			description: "Defaults to create. rearm resumes delivery but does not refill the intermediate wake limit; only new user input does.",
+			description:
+				"Defaults to create. rearm resumes delivery but does not refill the intermediate wake limit; only new user input does. rearm with bash_id and max_wakes raises that watch's limit.",
 		}),
 	),
 	description: Type.Optional(
@@ -70,6 +76,13 @@ export const monitorSchema = Type.Object({
 	),
 	persistent: Type.Optional(
 		Type.Boolean({ description: "Keep watching until the command exits or kill_bash stops its bash_id." }),
+	),
+	max_wakes: Type.Optional(
+		Type.Number({
+			minimum: INTERMEDIATE_WAKE_LIMIT,
+			maximum: MAX_GRANTED_WAKE_LIMIT,
+			description: `Command branch: how many event batches may wake you before this watch goes quiet until the user next speaks (default ${INTERMEDIATE_WAKE_LIMIT}, at most ${MAX_GRANTED_WAKE_LIMIT}). Raise it only for an external stream you must answer as each event arrives, such as a chat room or an order's status; never for progress of your own build, test or deploy, whose completion already wakes you.`,
+		}),
 	),
 	bash_id: Type.Optional(
 		Type.String({ description: "Rearm: paused monitor id (mon_ or bash_id) to resume; omit for all paused." }),
@@ -113,17 +126,40 @@ function compileFilter(filter: string | undefined): RegExp | undefined {
 	return new RegExp(filter);
 }
 
+/** Record a watch's raised allowance against the job it watches; returns the granted limit. */
+function grantWakes(
+	ctx: TerminalToolContext,
+	runtime: TerminalRuntimeSession,
+	id: string,
+	requested: number,
+): number | undefined {
+	return ctx.wakeBudget?.grant(intermediateWakeSubjects(runtime, id), requested);
+}
+
+function wakeAllowanceNote(granted: number | undefined): string {
+	return granted === undefined
+		? ""
+		: `\nThis watch may wake you up to ${granted} times before going quiet until the user next speaks; its exit still wakes you.`;
+}
+
 async function createMonitor(
 	ctx: TerminalToolContext,
 	registry: MonitorRegistry,
 	input: MonitorCreateInput,
 	execCtx: { cwd?: string } | undefined,
+	restoreAs?: { readonly monitorId: string },
 ): Promise<TerminalToolResult> {
 	let filter: RegExp | undefined;
 	try {
 		filter = compileFilter(input.filter);
 	} catch {
 		return errorResult(`Invalid monitor filter regex: ${input.filter}`);
+	}
+	const sleepWait = classifySleepWait(input.command);
+	if (sleepWait && input.max_wakes !== undefined) {
+		return errorResult(
+			"max_wakes is for external event streams. This command is a sleep-wait on your own work, whose completion already wakes you; drop max_wakes.",
+		);
 	}
 
 	const cwd = execCtx?.cwd ?? ctx.cwd;
@@ -134,8 +170,10 @@ async function createMonitor(
 		// Asking again means the agent wants this watch's next events, including how it ends.
 		if (same.paused) registry.rearm(same.id);
 		ctx.onMonitorRearmed?.(same.id);
+		const granted = input.max_wakes === undefined ? undefined : grantWakes(ctx, same.runtime, same.id, input.max_wakes);
+		if (granted !== undefined) recordWakeGrant(manifestSessionKey(ctx), same.monitorId, granted);
 		return textResult(
-			`Monitor already watching this command with ID: ${same.monitorId}; reusing it with its original description and remaining deadline; no second watcher started.`,
+			`Monitor already watching this command with ID: ${same.monitorId}; reusing it with its original description and remaining deadline; no second watcher started.${wakeAllowanceNote(granted)}`,
 			{ details: { monitor_id: same.monitorId, bash_id: same.id, monitor: true, reused: true } },
 		);
 	}
@@ -146,18 +184,19 @@ async function createMonitor(
 		cwd: execCtx?.cwd,
 		...(persistent ? {} : { timeoutMs: resolveTimeoutMs(input.timeout_ms) }),
 	});
-	const sleepWait = classifySleepWait(input.command);
 	const waitingOn = sleepWait ? runningBackgroundSessions(ctx) : [];
 	if (sleepWait) runtime.waitingOn = waitingOn.map((entry) => entry.runtime);
 	ctx.onMonitorRearmed?.(id);
 	const monitorId = registry.register({
 		id,
+		...(restoreAs ? { monitorId: restoreAs.monitorId } : {}),
 		description: input.description,
 		runtime,
 		filter,
 		persistent,
 	});
 	ctx.manager.bindMonitorId(monitorId, id);
+	const granted = input.max_wakes === undefined ? undefined : grantWakes(ctx, runtime, id, input.max_wakes);
 	// The tool call site is the only place the branch inputs (command, persistent, filter)
 	// live; hand the captured spec to the session's manifest writer for durable recording.
 	handMonitorSpec(manifestSessionKey(ctx), {
@@ -169,10 +208,11 @@ async function createMonitor(
 			filter: input.filter,
 			cwd: execCtx?.cwd,
 			persistent: input.persistent === true,
+			...(granted !== undefined ? { maxWakes: granted } : {}),
 		},
 	});
 	const note = waitingOn.length > 0 ? `\n${overtakenWaitNote(waitingOn)}` : "";
-	return textResult(`Monitor started with ID: ${monitorId}${note}`, {
+	return textResult(`Monitor started with ID: ${monitorId}${note}${wakeAllowanceNote(granted)}`, {
 		details: { monitor_id: monitorId, bash_id: id, monitor: true },
 	});
 }
@@ -198,6 +238,88 @@ function manifestSessionKey(ctx: TerminalToolContext): string | undefined {
 function handMonitorSpec(sessionKey: string | undefined, registration: MonitorRegistration): void {
 	const writer = sessionKey === undefined ? undefined : manifestWriters.get(sessionKey);
 	void writer?.recordRegister(registration);
+}
+
+function recordWakeGrant(sessionKey: string | undefined, monitorId: string, maxWakes: number): void {
+	const writer = sessionKey === undefined ? undefined : manifestWriters.get(sessionKey);
+	void writer?.recordWakeGrant(monitorId, maxWakes);
+}
+
+/** Whether a watched file changed in a way the restored watch could no longer see. */
+async function firedWhileDown(monitor: ManifestMonitor, downSinceMs: number): Promise<boolean> {
+	if (monitor.path === undefined) return false;
+	const info = await stat(resolve(monitor.cwd ?? "/", monitor.path)).catch(() => undefined);
+	if (monitor.event === "create") return info !== undefined;
+	if (info === undefined) return false;
+	const checkpoint = monitor.lastCheckpoint;
+	if (checkpoint !== null)
+		return checkpoint.mtimeMs !== info.mtimeMs || checkpoint.size !== info.size || checkpoint.ino !== info.ino;
+	return info.mtimeMs > downSinceMs;
+}
+
+/**
+ * Bring persisted watches back after a restart under their original "mon_" ids. A persistent
+ * command watch is restarted with its command, filter, cwd and granted wakes; its output during
+ * the gap is gone, so the command's own cursor (or a fresh read) decides what it reports next.
+ * A file watch resumes for what is left of its deadline, or reports `fired` when the file
+ * already appeared or changed while nothing watched it.
+ */
+export function createMonitorRestoreHandlers(ctx: TerminalToolContext): RestoreHandlers {
+	const outcomeOf = (result: TerminalToolResult): RestoreOutcome => (result.isError ? "lost" : "restored");
+	return {
+		"restartable-command": async (monitor) => {
+			const registry = ctx.monitorRegistry;
+			if (!registry || monitor.command === undefined) return { outcome: "lost" };
+			try {
+				const input = {
+					description: monitor.description,
+					command: monitor.command,
+					persistent: true,
+					...(monitor.filter !== undefined ? { filter: monitor.filter } : {}),
+					...(monitor.maxWakes !== undefined ? { max_wakes: monitor.maxWakes } : {}),
+				};
+				const execCtx = monitor.cwd !== undefined ? { cwd: monitor.cwd } : undefined;
+				return { outcome: outcomeOf(await createMonitor(ctx, registry, input, execCtx, { monitorId: monitor.monitorId })) };
+			} catch {
+				return { outcome: "lost" };
+			}
+		},
+		"checkpointed-file": async (monitor, { nowMs, downSinceMs }) => {
+			const registry = ctx.monitorRegistry;
+			if (!registry || monitor.path === undefined || monitor.cwd === undefined || monitor.expiresAt === null)
+				return { outcome: "lost" };
+			if (await firedWhileDown(monitor, downSinceMs)) return { outcome: "fired" };
+			const event = monitor.event ?? "create";
+			const timeoutMs = Math.max(1, monitor.expiresAt - nowMs);
+			try {
+				const { id, monitorId } = await registry.registerFile({
+					monitorId: monitor.monitorId,
+					description: monitor.description,
+					path: monitor.path,
+					event,
+					timeoutMs,
+					cwd: monitor.cwd,
+					...(monitor.approvedParent !== undefined ? { approvedParent: monitor.approvedParent } : {}),
+				});
+				ctx.manager.bindMonitorId(monitorId, id);
+				handMonitorSpec(manifestSessionKey(ctx), {
+					monitorId,
+					spec: {
+						kind: "file",
+						description: monitor.description,
+						path: monitor.path,
+						event,
+						timeoutMs,
+						cwd: monitor.cwd,
+						...(monitor.approvedParent !== undefined ? { approvedParent: monitor.approvedParent } : {}),
+					},
+				});
+				return { outcome: "restored" };
+			} catch {
+				return { outcome: "lost" };
+			}
+		},
+	};
 }
 
 export function createMonitorTool(ctx: TerminalToolContext) {
@@ -233,6 +355,28 @@ export function createMonitorTool(ctx: TerminalToolContext) {
 		): Promise<TerminalToolResult> {
 			const registry = getRegistry();
 			if (input.action === "rearm") {
+				if (input.max_wakes !== undefined) {
+					if (input.bash_id === undefined || input.bash_id.length === 0)
+						return errorResult("Raising max_wakes needs the bash_id of the one watch it applies to.");
+					const bashId = resolveTerminalId(ctx.manager, input.bash_id);
+					const watch = registry.liveCommandWatches().find((entry) => entry.id === bashId);
+					if (!watch) return errorResult(`No active command monitor found with id: ${bashId}`);
+					if (watch.runtime.waitingOn !== undefined)
+						return errorResult(
+							"max_wakes is for external event streams. This monitor is a sleep-wait on your own work, whose completion already wakes you.",
+						);
+					const granted = grantWakes(ctx, watch.runtime, watch.id, input.max_wakes);
+					if (granted !== undefined) recordWakeGrant(manifestSessionKey(ctx), watch.monitorId, granted);
+					const dropped = registry.mutedDropped(bashId);
+					const resumed = watch.paused && registry.rearm(bashId) === "rearmed";
+					if (resumed) ctx.onMonitorRearmed?.(bashId);
+					const state = resumed
+						? dropped > 0
+							? ` and re-armed (${dropped} line(s) dropped while muted)`
+							: " and re-armed"
+						: "";
+					return textResult(`Monitor ${bashId} allowance raised${state}.${wakeAllowanceNote(granted)}`);
+				}
 				if (input.bash_id === undefined || input.bash_id.length === 0) {
 					const resumed = registry.resume();
 					if (resumed.length === 0) return textResult("No paused monitors to re-arm.");
@@ -260,8 +404,8 @@ export function createMonitorTool(ctx: TerminalToolContext) {
 			const commandInput = isCreateInput(input);
 			if (fileInput && commandInput) return errorResult("monitor accepts either command or path, not both.");
 			if (fileInput) {
-				if (input.filter !== undefined || input.persistent)
-					return errorResult("Native file monitors do not support filter or persistent.");
+				if (input.filter !== undefined || input.persistent || input.max_wakes !== undefined)
+					return errorResult("Native file monitors do not support filter, persistent or max_wakes.");
 				if (!ctx.monitorRegistry)
 					return errorResult("Native file monitors require a lifecycle-owned monitor registry.");
 				try {

@@ -16,7 +16,7 @@ import {
 	terminalPendingWork,
 	UNBOUNDED_BACKGROUND_HOLD_MS,
 } from "./pending-work.ts";
-import { type RestoreDigest, type RestoreHandlers, type RestoreOutcome, restoreTerminalState } from "./restore.ts";
+import { type RestoreDigest, restoreTerminalState, stubRestoreHandlers } from "./restore.ts";
 import type { TerminalRuntimeSession } from "./runtime-session.ts";
 import {
 	claimParkedBundle,
@@ -27,14 +27,19 @@ import {
 } from "./session-bundle.ts";
 import { loadTerminalSettings, type ResolvedTerminalSettings, TERMINAL_SETTINGS_DEFAULTS } from "./settings.ts";
 import { TERMINAL_BASH_TOOL, TERMINAL_COMPANION_TOOLS } from "./shared.ts";
-import { type ManifestMonitor, TerminalManifestWriter } from "./terminal-manifest.ts";
+import { TerminalManifestWriter } from "./terminal-manifest.ts";
 import { createPtyBashTool } from "./tools/bash.ts";
 import { createBashInputTool } from "./tools/bash-input.ts";
 import { createBashOutputTool } from "./tools/bash-output.ts";
 import { createBashResizeTool } from "./tools/bash-resize.ts";
 import type { TerminalToolContext } from "./tools/context.ts";
 import { createKillBashTool } from "./tools/kill-bash.ts";
-import { bindTerminalManifestWriter, createMonitorTool, unbindTerminalManifestWriter } from "./tools/monitor.ts";
+import {
+	bindTerminalManifestWriter,
+	createMonitorRestoreHandlers,
+	createMonitorTool,
+	unbindTerminalManifestWriter,
+} from "./tools/monitor.ts";
 
 interface TerminalExtensionState {
 	bundle: TerminalSessionBundle | null;
@@ -174,6 +179,9 @@ function buildToolContext(pi: ExtensionAPI, state: TerminalExtensionState, host:
 		get monitorRegistry() {
 			return requireBundle().monitors;
 		},
+		get wakeBudget() {
+			return requireBundle().wakeBudget;
+		},
 		getEnv: () => (host.getShellEnv ?? getShellEnv)(),
 		getSessionContext: () => state.ctx,
 		// Exit listeners registered before a reload reach the post-reload owner through the
@@ -241,30 +249,36 @@ function clauseWithDescriptions(label: string, count: number, descriptions: read
  * are attributed per manifest entry so the sentence stays a single message however many
  * monitors there are. Empty clauses are omitted; undefined when there is nothing to report.
  */
-function restoreDigestSentence(
-	digest: RestoreDigest,
-	restoredDescriptions: readonly string[],
-	lostDescriptions: readonly string[],
-): string | undefined {
+function restoreDigestSentence(digest: RestoreDigest): string | undefined {
 	const clauses: string[] = [];
-	if (digest.restored > 0) clauses.push(clauseWithDescriptions("restored", digest.restored, restoredDescriptions));
-	if (digest.lost > 0) clauses.push(clauseWithDescriptions("lost", digest.lost, lostDescriptions));
+	if (digest.restored > 0)
+		clauses.push(clauseWithDescriptions("restarted", digest.restored, digest.described.restored));
+	if (digest.fired > 0)
+		clauses.push(clauseWithDescriptions("already happened while down", digest.fired, digest.described.fired));
+	if (digest.lost > 0) clauses.push(clauseWithDescriptions("lost", digest.lost, digest.described.lost));
 	if (digest.expired > 0) clauses.push(`expired ${digest.expired}`);
 	if (digest.muted > 0) clauses.push(`${digest.muted} still muted`);
 	if (clauses.length === 0) return undefined;
-	return `Terminal state after restart: ${clauses.join("; ")}.`;
+	const restarted =
+		digest.restored > 0
+			? " Restarted watches keep their monitor ids and run their command again; output from the gap was not seen, so check what you were waiting for if it matters. Do not create a second watcher for them."
+			: "";
+	return `Terminal state after restart: ${clauses.join("; ")}.${restarted}`;
 }
 
 /**
  * Non-reload startup: acquire the persistence lease, then restore from the manifest and
  * deliver EXACTLY ONE coalesced digest. A live foreign holder keeps its lease and gets one
  * attached-elsewhere reminder; an unreadable manifest fails closed with one notice and no
- * restore attempt. Only the lease owner records manifest state afterwards.
+ * restore attempt. Only the lease owner restarts watches and records manifest state, so two
+ * processes never run the same watch. A one-shot run (print/json) restarts nothing: a watch
+ * it brought back would hold the run open.
  */
 async function adoptPersistedTerminalState(
 	pi: ExtensionAPI,
 	state: TerminalExtensionState,
 	sessionKey: string,
+	toolCtx: TerminalToolContext,
 ): Promise<void> {
 	const ctx = state.ctx;
 	const dir = terminalStateDir(ctx);
@@ -284,27 +298,9 @@ async function adoptPersistedTerminalState(
 	state.recordedBackgroundIds.clear();
 	bindTerminalManifestWriter(sessionKey, writer);
 
-	// Restoration handlers: this generation does not re-spawn persisted commands on its own,
-	// so every durable entry reports lost; the outcomes still flow through the orchestrator.
-	const outcomesById = new Map<string, RestoreOutcome>();
-	const reportLost = (monitor: ManifestMonitor): { outcome: RestoreOutcome } => {
-		outcomesById.set(monitor.monitorId, "lost");
-		return { outcome: "lost" };
-	};
-	const handlers: RestoreHandlers = { "restartable-command": reportLost, "checkpointed-file": reportLost };
-	const nowMs = Date.now();
-	const digest = await restoreTerminalState({ manifest: writer.store, handlers, now: () => nowMs });
-
-	let manifest = null;
-	let unreadable = digest.storeError;
-	if (!unreadable) {
-		try {
-			manifest = await writer.store.read();
-		} catch {
-			unreadable = true;
-		}
-	}
-	if (unreadable) {
+	const handlers = NON_INTERACTIVE_MODES.has(ctx.mode) ? stubRestoreHandlers : createMonitorRestoreHandlers(toolCtx);
+	const digest = await restoreTerminalState({ manifest: writer.store, handlers });
+	if (digest.storeError) {
 		sendTerminalReminder(
 			pi,
 			state,
@@ -312,17 +308,10 @@ async function adoptPersistedTerminalState(
 		);
 		return;
 	}
-	if (manifest === null) return; // nothing was ever persisted for this session
-
-	const restoredDescriptions: string[] = [];
-	const lostDescriptions: string[] = [];
-	for (const monitor of manifest.monitors) {
-		if (monitor.expiresAt !== null && monitor.expiresAt < nowMs) continue;
-		if (outcomesById.get(monitor.monitorId) === "restored") restoredDescriptions.push(monitor.description);
-		else lostDescriptions.push(monitor.description);
-	}
-	for (const background of manifest.backgroundSessions) lostDescriptions.push(background.command);
-	const sentence = restoreDigestSentence(digest, restoredDescriptions, lostDescriptions);
+	if (!digest.found) return; // nothing was ever persisted for this session
+	// What was not restarted must not be reported again by the next generation.
+	await writer.commit();
+	const sentence = restoreDigestSentence(digest);
 	if (sentence !== undefined) sendTerminalReminder(pi, state, sentence);
 }
 
@@ -465,7 +454,7 @@ export function registerTerminalExtension(pi: ExtensionAPI, host: TerminalExtens
 				bindTerminalManifestWriter(sessionKey, writer);
 			}
 		} else if (sessionKey !== undefined) {
-			await adoptPersistedTerminalState(pi, state, sessionKey);
+			await adoptPersistedTerminalState(pi, state, sessionKey, toolCtx);
 		}
 		syncToolset(pi, state);
 	});

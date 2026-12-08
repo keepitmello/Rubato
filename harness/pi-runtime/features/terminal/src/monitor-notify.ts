@@ -3,7 +3,14 @@ import { getTerminalNotificationDelivery, type TerminalNotifierDeps } from "./no
 import { sanitizeTerminalOutput } from "./output-format.ts";
 import type { MonitorDeliverySettings } from "./settings.ts";
 import type { TerminalRuntimeSession } from "./runtime-session.ts";
-import { IntermediateWakeBudget, intermediateWakeSubjects, INTERMEDIATE_WAKE_LIMIT, WAKE_LIMIT_NOTICE, type WakeDecision } from "./wake-budget.ts";
+import {
+	IntermediateWakeBudget,
+	intermediateWakeSubjects,
+	INTERMEDIATE_WAKE_LIMIT,
+	MONITOR_WAKE_GRANT_HINT,
+	WAKE_LIMIT_NOTICE,
+	type WakeDecision,
+} from "./wake-budget.ts";
 
 const SYSTEM_REMINDER_OPEN = "<system-reminder>";
 const SYSTEM_REMINDER_CLOSE = "</system-reminder>";
@@ -256,9 +263,12 @@ export class MonitorNotifier {
 		// waking an idle session for it buys a turn that says "nothing to do". Neither does a wait
 		// whose background session already ended and woke the agent itself.
 		const quiet = injectedIds.size > 0 && [...injectedIds].every(id => decisions.get(id) === "quiet");
-		const reachesBudget = [...decisions.values()].includes("last");
+		const reaching = [...decisions].filter(([, decision]) => decision === "last").map(([id]) => id);
+		const reachesBudget = reaching.length > 0;
+		// A sleep-wait watches the session's own job, whose completion already wakes it: no grant.
+		const grantable = reaching.some(id => this.#deps.getRuntime?.(id)?.waitingOn === undefined);
 		const pauseNotice = reachesBudget
-			? WAKE_LIMIT_NOTICE
+			? grantable ? `${WAKE_LIMIT_NOTICE} ${MONITOR_WAKE_GRANT_HINT}` : WAKE_LIMIT_NOTICE
 			: "";
 		const content = this.#buildMessage(selected, overflowCount, pauseNotice, settings.maxCharsPerInjection);
 

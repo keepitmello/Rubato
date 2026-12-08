@@ -175,6 +175,8 @@ export async function collectSessionPendingWork(session, { detachedEvalIds } = {
   const items = [];
   let active = 0;
   let undelivered = 0;
+  // Live watches do not hold a turn open, but sleeping the thread would kill them.
+  let watching = 0;
   if (Array.isArray(extensions)) for (const ext of extensions) {
     const handlers = ext?.rpcHandlers;
     if (!handlers || typeof handlers.entries !== 'function') continue;
@@ -205,6 +207,9 @@ export async function collectSessionPendingWork(session, { detachedEvalIds } = {
         if (typeof res?.undelivered === 'number' && Number.isFinite(res.undelivered) && res.undelivered > 0) {
           undelivered += Math.floor(res.undelivered);
         }
+        if (typeof res?.watching === 'number' && Number.isFinite(res.watching) && res.watching > 0) {
+          watching += Math.floor(res.watching);
+        }
       } catch { /* best-effort */ }
     }
   }
@@ -214,7 +219,7 @@ export async function collectSessionPendingWork(session, { detachedEvalIds } = {
       items.push({ id: `eval:${cellId}`, description: `Detached eval cell ${cellId}` });
     }
   }
-  return { items, active, undelivered };
+  return { items, active, undelivered, watching };
 }
 
 function trackEvalDetachment(activeDetachedEvals, args, result) {
@@ -267,9 +272,11 @@ export async function handleAgyLeadControlRequest(session, req, res, { getPendin
   const pathname = typeof req.url === 'string' ? req.url.split('?')[0] : '';
   if (pathname === '/pending-work' && (req.method === 'GET' || req.method === 'POST')) {
     const work = getPendingWork ? await getPendingWork() : await collectSessionPendingWork(session);
-    const pending = work.active > 0 || work.undelivered > 0 || work.items.length > 0;
+    // `pending` keeps the thread awake (RubatoAgyIdle.ts); a live watch dies if it sleeps.
+    const watching = work.watching ?? 0;
+    const pending = work.active > 0 || work.undelivered > 0 || work.items.length > 0 || watching > 0;
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ pending, active: work.active, undelivered: work.undelivered, items: work.items }));
+    res.end(JSON.stringify({ pending, active: work.active, undelivered: work.undelivered, watching, items: work.items }));
     return;
   }
   if (req.method !== 'POST') {
