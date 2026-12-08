@@ -6,7 +6,7 @@ import { COMPANION_AGY_SESSION_ENTRY, COMPANION_MODEL_ENTRY, createCompanionAgyP
 function manager() {
   let id = 'room', entries = [], branch = [], sequence = 0;
   const append = entry => {
-    entry = { ...entry, id: `entry-${++sequence}` };
+    entry = { ...entry, id: `entry-${++sequence}`, timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, sequence)).toISOString() };
     entries.push(entry); branch.push(entry);
     return entry.id;
   };
@@ -27,7 +27,8 @@ function fixture(t, options = {}) {
   const sessionManager = options.sessionManager ?? manager();
   const account = options.account ?? { home: '/tmp', profile: '/tmp/test-agy', model: HYDROGEN };
   const opened = [], prompts = [], calls = [], connections = [];
-  let endpoint, endpointCount = 0, endpointClosed = false, system = 'Stable system', fail = false;
+  const rewinds = [];
+  let endpoint, endpointCount = 0, endpointClosed = false, system = 'Stable system', fail = false, rewindFails = false;
   let duringPrompt;
   const route = createCompanionAgyProvider({
     ...options.provider,
@@ -44,6 +45,11 @@ function fixture(t, options = {}) {
         sessionId: input.sessionId ?? `native-${opened.length}`,
         closed: false,
         close() { this.closed = true; },
+        async rewind(keep) {
+          rewinds.push({ sessionId: this.sessionId, ...keep });
+          if (rewindFails) throw new Error('agy did not report its language server');
+          return true;
+        },
         async prompt(input) {
           prompts.push(input.prompt);
           await duringPrompt?.(input);
@@ -76,10 +82,11 @@ function fixture(t, options = {}) {
     return output;
   };
   return {
-    route, sessionManager, account, opened, prompts, calls, connections, stream,
+    route, sessionManager, account, opened, prompts, calls, connections, rewinds, stream,
     get endpoint() { return endpoint; }, get endpointCount() { return endpointCount; },
     get endpointClosed() { return endpointClosed; },
     set system(value) { system = value; }, set fail(value) { fail = value; },
+    set rewindFails(value) { rewindFails = value; },
     set duringPrompt(value) { duringPrompt = value; },
     messages: () => sessionManager.getBranch().flatMap(entry => entry.type === 'message' ? [entry.message]
       : entry.type === 'custom_message' ? [{ role: 'user', content: entry.content }] : []),
@@ -111,8 +118,49 @@ test('ordinary companion turns and wakes keep one connection and one MCP, sendin
   assert.equal(restarted.opened[0].sessionId, 'native-1');
   assert.deepEqual(restarted.prompts[0], [{ type: 'text', text: 'After restart' }]);
   restarted.sessionManager.rewind(firstCheckpoint);
+  const survivingTurnEnd = restarted.sessionManager.getBranch().at(-1);
+  assert.equal(survivingTurnEnd.data.phase, 'ready');
   await restarted.turn('Different branch');
-  assert.equal(restarted.opened.at(-1).sessionId, undefined, 'a rewind cannot reuse an advanced native session');
+  // A rewind cuts agy's own conversation back to the surviving turn's end, then reopens it.
+  assert.deepEqual(restarted.rewinds, [{ sessionId: 'native-1', throughTime: survivingTurnEnd.timestamp }]);
+  assert.deepEqual(restarted.opened.slice(-2).map(input => input.sessionId), ['native-1', 'native-1']);
+  assert.equal(restarted.connections.at(-2).closed, true, 'the process that cut is not reused');
+  assert.deepEqual(restarted.prompts.at(-1), [{ type: 'text', text: 'Different branch' }]);
+  // The next turn continues the cut conversation without cutting again.
+  await restarted.turn('And on');
+  assert.equal(restarted.rewinds.length, 1);
+  assert.equal(restarted.opened.at(-1).sessionId, 'native-1');
+  assert.deepEqual(restarted.prompts.at(-1), [{ type: 'text', text: 'And on' }]);
+});
+
+test('a rewind that agy cannot cut starts a new native session from the transcript', async t => {
+  const f = fixture(t);
+  await f.turn('First');
+  const firstCheckpoint = f.sessionManager.getBranch().length;
+  await f.turn('Second');
+  f.sessionManager.rewind(firstCheckpoint);
+  f.rewindFails = true;
+  const output = await f.turn('Edited second');
+  assert.equal(output.stopReason, 'stop');
+  assert.equal(f.rewinds.length, 1);
+  assert.equal(f.opened.at(-1).sessionId, undefined, 'never runs on the uncut conversation');
+  assert.match(f.prompts.at(-1)[0].text, /Rubato conversation history/);
+  assert.equal(f.prompts.at(-1).at(-1).text, 'Edited second');
+});
+
+test('a rewind onto a turn that did not finish does not cut a native session', async t => {
+  const f = fixture(t);
+  await f.turn('First');
+  f.fail = true;
+  await f.turn('Broken turn');
+  const afterBroken = f.sessionManager.getBranch().length;
+  f.fail = false;
+  await f.turn('Next');
+  f.sessionManager.rewind(afterBroken);
+  await f.turn('Edited next');
+  assert.equal(f.rewinds.length, 0);
+  assert.equal(f.opened.at(-1).sessionId, undefined);
+  assert.match(f.prompts.at(-1)[0].text, /Rubato conversation history/);
 });
 
 test('fork, account, model, context edits and system-prompt changes cannot attach to the old native session', async t => {

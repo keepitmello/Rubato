@@ -16,6 +16,7 @@ import {
   compactConversationViaLanguageServer,
   findLanguageServerPort,
   languageServerClient,
+  revertToTurnEnd,
 } from '../../t3-integration/agy-native.mjs';
 import { createAgySpeedTracker, defaultAgySpeedStateDir } from '../../t3-integration/src/agy-speed.mjs';
 import { SCHEDULED_AGY_EFFORTS } from './scheduled-agy.mjs';
@@ -777,6 +778,17 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
     const child = spawnProcess(account.command, args, { env, cwd, stdio: 'pipe' });
     const logDir = agyLogDirectory(args, account.home);
     let cachedLanguageServer;
+    // The server comes up with the first opened session; its log line can trail the open briefly.
+    const languageServer = async (waitMs = 0) => {
+      if (cachedLanguageServer || !child?.pid) return cachedLanguageServer;
+      const deadline = now() + waitMs;
+      for (;;) {
+        const port = await findLanguageServerPort(logDir, child.pid);
+        if (port) return (cachedLanguageServer = languageServerClient(port));
+        if (now() >= deadline) return undefined;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    };
     const resolvedSpeedStore = speedStore === undefined ? getDefaultSpeedStore() : speedStore;
     const speedTracker = resolvedSpeedStore
       ? createAgySpeedTracker({
@@ -883,12 +895,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
         return false;
       },
       async compact({ keep = '', signal } = {}) {
-        if (!child?.pid) return false;
-        if (!cachedLanguageServer) {
-          const port = await findLanguageServerPort(logDir, child.pid);
-          if (!port) return false;
-          cachedLanguageServer = languageServerClient(port);
-        }
+        if (!await languageServer()) return false;
         const outcome = await compactConversationViaLanguageServer({
           server: cachedLanguageServer,
           sessionId,
@@ -899,6 +906,15 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
           throw new Error(`Antigravity compaction stopped: ${outcome.stopReason}`);
         }
         return true;
+      },
+      /**
+       * Cuts this native conversation back to the end of the turn that finished by `throughTime`.
+       * agy keeps the old conversation in memory, so the caller reopens the session afterwards.
+       */
+      async rewind({ throughTime }) {
+        const server = await languageServer(15_000);
+        if (!server) throw new Error('agy did not report its language server');
+        return revertToTurnEnd(server, sessionId, throughTime);
       },
       steer(steerPrompt) {
         if (!active || active.signal?.aborted || connection.closed) return false;
@@ -1236,12 +1252,22 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             systemPrompt, edit, windowBoundary, choice, interveningOtherModel]);
           const checkpoint = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_AGY_SESSION_ENTRY);
           let state = sessionManager ? checkpoint?.data : saved;
+          const lastBranchMessage = branch?.findLast(entry => entry.type === 'message')?.message;
+          const continuingAfterTools = lastBranchMessage?.role === 'toolResult';
+          // A rewind (an edited message) leaves this branch's last checkpoint behind a native
+          // session that has gone on. When that checkpoint closed a finished turn, agy's own
+          // conversation is cut back to the end of that turn and continued, so agy keeps its own
+          // context and cache instead of re-reading the conversation as quoted text.
+          let nativeRewind;
           if (state && sessionManager) {
             const latest = sessionManager.getEntries().findLast(entry => entry.type === 'custom' &&
               entry.customType === COMPANION_AGY_SESSION_ENTRY && entry.data?.sessionId === state.sessionId);
-            // A copied fork or a rewind must not attach to a native session that
-            // has advanced on another branch, even if its prompt is unchanged.
-            if (checkpoint.id !== latest?.id || state.owner !== owner) state = undefined;
+            // A copied fork must not attach to a native session that has advanced on another
+            // branch, and a rewind reattaches only after that session is cut back.
+            if (checkpoint.id !== latest?.id && state.owner === owner && state.phase === 'ready' &&
+                state.key === key && !continuingAfterTools && typeof checkpoint.timestamp === 'string') {
+              nativeRewind = { throughTime: checkpoint.timestamp };
+            } else if (checkpoint.id !== latest?.id || state.owner !== owner) state = undefined;
           }
           if (state?.key !== key) state = undefined;
           for (const id of state?.steeredMessageIds ?? []) steered(id);
@@ -1254,8 +1280,6 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             (entry.type === 'message' && (entry.message.role === 'user' || entry.message.role === 'custom' ||
               (entry.message.role === 'bashExecution' && !entry.message.excludeFromContext))));
           const input = userEntries?.at(-1)?.id ?? digest(context.messages.filter(isRealUserMessage));
-          const lastBranchMessage = branch?.findLast(entry => entry.type === 'message')?.message;
-          const continuingAfterTools = lastBranchMessage?.role === 'toolResult';
           // A turn a restart stopped (`drained`): its native session already has the input.
           const resumingDrained = state?.phase === 'drained' && state.submitted === input;
           let resumeOnly = false;
@@ -1285,7 +1309,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           if (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed || connectionAged) {
             closeConnection();
           }
-          const prompt = resumeOnly ? [{ type: 'text', text: DRAINED_RESUME_PROMPT }]
+          let prompt = resumeOnly ? [{ type: 'text', text: DRAINED_RESUME_PROMPT }]
             : transcriptPrompt(context.messages, state?.submitted ? newUserSelection : undefined);
           const payload = (await options.onPayload?.({ model: model.id, transport: 'acp' }, model)) ?? {};
           const requestedEffort = ordinary
@@ -1498,6 +1522,23 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 thinkingIndex = undefined;
               }
             };
+            if (nativeRewind && state?.sessionId) {
+              // The live process holds the uncut conversation in memory: cut, then reopen.
+              closeConnection();
+              try {
+                const cutting = await openConnection(state.sessionId);
+                try {
+                  if (typeof cutting.rewind !== 'function') throw new Error('this Antigravity connection cannot rewind');
+                  await cutting.rewind(nativeRewind);
+                } finally { cutting.close(); }
+              } catch (error) {
+                signal.throwIfAborted();
+                // Never run on the uncut conversation: start over from Rubato's own transcript.
+                console.error(`companion-agy: native rewind of ${state.sessionId} failed; starting a new Antigravity conversation: ${error?.message ?? error}`);
+                state = undefined;
+                prompt = transcriptPrompt(context.messages, undefined);
+              }
+            }
             if (!connection) {
               connection = await openConnection(state?.sessionId);
               liveKey = key;
