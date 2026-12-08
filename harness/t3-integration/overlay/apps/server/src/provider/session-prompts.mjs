@@ -127,6 +127,15 @@ async function seedFiles(places) {
   return files;
 }
 
+// The route serves concurrent requests, but they edit one registry. Serialize the whole
+// read/modify/write, including the first read that seeds it, not just the file replacement.
+let registryQueue = Promise.resolve();
+function withRegistry(operation) {
+  const result = registryQueue.then(operation);
+  registryQueue = result.then(() => {}, () => {});
+  return result;
+}
+
 async function writeRegistry(places, prompts) {
   await mkdir(path.dirname(places.registry), { recursive: true });
   const temporary = `${places.registry}.${process.pid}.${Date.now()}.tmp`;
@@ -158,7 +167,7 @@ async function readRegistry(places) {
  */
 export async function listSessionPrompts(places = sessionPromptPlaces()) {
   const entries = [];
-  for (const item of await readRegistry(places)) {
+  for (const item of await withRegistry(() => readRegistry(places))) {
     const entry = { id: idOf(item.path), label: item.label, source: item.path };
     entries.push(await isFile(item.path) ? entry : { ...entry, missing: true });
   }
@@ -174,20 +183,24 @@ export async function registerSessionPrompt(file, places = sessionPromptPlaces()
     throw new SessionPromptError('invalid', 'A prompt file is a Markdown or text file (.md, .markdown, .txt).');
   if (!(await isFile(resolved))) throw new SessionPromptError('not-found', `${resolved} is not a file.`);
   checked(await promptTextOf(resolved));
-  const prompts = await readRegistry(places);
-  const existing = prompts.find((item) => item.path === resolved);
-  if (existing) return { id: idOf(resolved), label: existing.label, source: resolved };
-  const label = await defaultLabel(resolved);
-  await writeRegistry(places, [...prompts, { path: resolved, label }]);
-  return { id: idOf(resolved), label, source: resolved };
+  return withRegistry(async () => {
+    const prompts = await readRegistry(places);
+    const existing = prompts.find((item) => item.path === resolved);
+    if (existing) return { id: idOf(resolved), label: existing.label, source: resolved };
+    const label = await defaultLabel(resolved);
+    await writeRegistry(places, [...prompts, { path: resolved, label }]);
+    return { id: idOf(resolved), label, source: resolved };
+  });
 }
 
 /** Takes a file off the list; the file itself stays where it is. */
 export async function unregisterSessionPrompt(id, places = sessionPromptPlaces()) {
-  const prompts = await readRegistry(places);
-  const next = prompts.filter((item) => idOf(item.path) !== id);
-  if (next.length === prompts.length) throw new SessionPromptError('not-found', 'That prompt is not registered.');
-  await writeRegistry(places, next);
+  await withRegistry(async () => {
+    const prompts = await readRegistry(places);
+    const next = prompts.filter((item) => idOf(item.path) !== id);
+    if (next.length === prompts.length) throw new SessionPromptError('not-found', 'That prompt is not registered.');
+    await writeRegistry(places, next);
+  });
   return listSessionPrompts(places);
 }
 
@@ -195,10 +208,12 @@ export async function unregisterSessionPrompt(id, places = sessionPromptPlaces()
 export async function renameSessionPrompt(id, label, places = sessionPromptPlaces()) {
   const name = cleanLabel(label);
   if (!name) throw new SessionPromptError('invalid', 'The name is empty.');
-  const prompts = await readRegistry(places);
-  const index = prompts.findIndex((item) => idOf(item.path) === id);
-  if (index < 0) throw new SessionPromptError('not-found', 'That prompt is not registered.');
-  await writeRegistry(places, prompts.map((item, at) => (at === index ? { ...item, label: name } : item)));
+  await withRegistry(async () => {
+    const prompts = await readRegistry(places);
+    const index = prompts.findIndex((item) => idOf(item.path) === id);
+    if (index < 0) throw new SessionPromptError('not-found', 'That prompt is not registered.');
+    await writeRegistry(places, prompts.map((item, at) => (at === index ? { ...item, label: name } : item)));
+  });
   return listSessionPrompts(places);
 }
 
