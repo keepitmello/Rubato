@@ -16,14 +16,14 @@ function clocked() {
   return { cues, played, at };
 }
 
-test('a heard turn gets one note, and a silent wait pulses at 3.5 s and then every 4 s until the companion speaks', () => {
+test('a heard turn gets one note, and a silent wait pulses strong-soft-soft at 3.5 s and then every 4 s until the companion speaks', () => {
   const { cues, played, at } = clocked();
   cues.heard();
-  at(FIRST_PULSE_MS + PULSE_EVERY_MS * 2 + 100);
+  at(FIRST_PULSE_MS + PULSE_EVERY_MS * 3 + 100);
   cues.companion(true);
   at(20_000);
-  assert.deepEqual(played, [[0, 'heard'], [FIRST_PULSE_MS, 'pulse'], [FIRST_PULSE_MS + PULSE_EVERY_MS, 'pulse'],
-    [FIRST_PULSE_MS + PULSE_EVERY_MS * 2, 'pulse']]);
+  assert.deepEqual(played, [[0, 'heard'], [FIRST_PULSE_MS, 'pulse'], [FIRST_PULSE_MS + PULSE_EVERY_MS, 'pulse-soft'],
+    [FIRST_PULSE_MS + PULSE_EVERY_MS * 2, 'pulse-soft'], [FIRST_PULSE_MS + PULSE_EVERY_MS * 3, 'pulse']]);
 });
 
 test('a quick answer hears only the first note, and nothing ever plays over either voice', () => {
@@ -50,7 +50,17 @@ test('while the companion keeps working after it spoke, the pulse counts from th
   at(4_000 + FIRST_PULSE_MS + PULSE_EVERY_MS + 100);
   cues.work(false);
   at(30_000);
-  assert.deepEqual(played, [[0, 'heard'], [4_000 + FIRST_PULSE_MS, 'pulse'], [4_000 + FIRST_PULSE_MS + PULSE_EVERY_MS, 'pulse']]);
+  assert.deepEqual(played, [[0, 'heard'], [4_000 + FIRST_PULSE_MS, 'pulse'], [4_000 + FIRST_PULSE_MS + PULSE_EVERY_MS, 'pulse-soft']]);
+});
+
+test('the pattern starts over from strong after the companion speaks', () => {
+  const { cues, played, at } = clocked();
+  cues.work(true);
+  at(FIRST_PULSE_MS + PULSE_EVERY_MS + 100);
+  cues.companion(true); cues.companion(false);
+  const back = FIRST_PULSE_MS + PULSE_EVERY_MS + 100;
+  at(back + FIRST_PULSE_MS + 100);
+  assert.deepEqual(played.map(([, kind]) => kind), ['pulse', 'pulse-soft', 'pulse']);
 });
 
 test('a handoff waits for the companion to stop talking, and a passed turn leaves the line quiet', () => {
@@ -85,6 +95,10 @@ test('the cues are short, quiet, low tones: one note for heard, one note for pul
   }
   assert.ok(Math.abs(pitch(heard, 0, at(0.1)) - 330) < 15);
   assert.ok(Math.abs(pitch(pulse, 0, at(0.12)) - 294) < 15);
+  const soft = cuePcm('pulse-soft'), top = pcm => Math.max(...pcm.map(Math.abs));
+  assert.equal(soft.length, pulse.length);
+  assert.ok(Math.abs(top(soft) / top(pulse) - 0.6) < 0.01);
+  assert.ok(Math.abs(pitch(soft, 0, at(0.12)) - 294) < 15);
   const falling = [pitch(handoff, 0, at(0.09)), pitch(handoff, at(0.1), at(0.19)), pitch(handoff, at(0.2), at(0.35))];
   assert.ok(falling[0] > falling[1] && falling[1] > falling[2] && falling[2] < 300, String(falling));
   assert.throws(() => cuePcm('chime'), /unknown call cue/);
