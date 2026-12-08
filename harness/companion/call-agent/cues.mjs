@@ -2,7 +2,8 @@
 // "still working" rather than a dropped line. They are low pure tones in the spirit of Rubato's
 // completion chime but a different shape, so a call never sounds like a finished thread:
 //   heard   one note, when a turn of the person's goes to the companion
-//   pulse   one note of the earlier two-note pulse, while the companion works in silence (3.5 s in, then every 4 s)
+//   pulse   one note while the companion works in silence (3.5 s in, then every 4 s), in a
+//           strong-soft-soft pattern: `pulse`, `pulse-soft`, `pulse-soft`, again from strong after any sound
 //   handoff three falling notes, when the companion hands work to another session or agent
 //           (the bridge decides which tools count: CALL_HANDOFF_TOOLS in companion-home/call.mjs)
 // Nothing here speaks; every word on the call is still the companion's own.
@@ -11,11 +12,14 @@ export const CUE_SAMPLE_RATE = 48_000;
 /** Silence before the first pulse, and between pulses after that. */
 export const FIRST_PULSE_MS = 3_500;
 export const PULSE_EVERY_MS = 4_000;
+/** The pulse pattern through one silence; it starts over after any other sound. */
+export const PULSE_PATTERN = Object.freeze(['pulse', 'pulse-soft', 'pulse-soft']);
 
 // Each cue is notes of [start seconds, frequency Hz, decay seconds], played at a peak level.
 const SHAPES = {
   heard: { peak: 0.24, notes: [[0, 330, 0.05]] },
   pulse: { peak: 0.18, notes: [[0, 294, 0.035]] },
+  'pulse-soft': { peak: 0.18 * 0.6, notes: [[0, 294, 0.035]] },
   handoff: { peak: 0.24, notes: [[0, 392, 0.04], [0.1, 330, 0.04], [0.2, 262, 0.07]] },
 };
 
@@ -49,11 +53,12 @@ export function createCues({ play, now = Date.now } = {}) {
   let personSpeaking = false, companionSpeaking = false;
   // A heard turn waits for the companion's first words; `busy` is its run, as the bridge reports.
   let waiting = false, busy = false, handoffDue = false;
-  let lastSoundAt = now(), lastWasPulse = false;
+  let lastSoundAt = now(), pulses = 0;
   let timer = null;
-  const sound = () => { lastSoundAt = now(); lastWasPulse = false; };
+  const sound = () => { lastSoundAt = now(); pulses = 0; };
   const quiet = () => !personSpeaking && !companionSpeaking;
-  const emit = kind => { play(kind); lastSoundAt = now(); lastWasPulse = kind === 'pulse'; };
+  const emit = kind => { play(kind); sound(); };
+  const pulse = () => { play(PULSE_PATTERN[pulses % PULSE_PATTERN.length]); lastSoundAt = now(); pulses++; };
   const cues = {
     /** A turn of the person's just went to the companion. */
     heard() { waiting = true; if (quiet()) emit('heard'); else sound(); },
@@ -71,7 +76,7 @@ export function createCues({ play, now = Date.now } = {}) {
       if (!quiet()) return;
       if (handoffDue) { handoffDue = false; emit('handoff'); return; }
       if (!waiting && !busy) return;
-      if (now() - lastSoundAt >= (lastWasPulse ? PULSE_EVERY_MS : FIRST_PULSE_MS)) emit('pulse');
+      if (now() - lastSoundAt >= (pulses ? PULSE_EVERY_MS : FIRST_PULSE_MS)) pulse();
     },
     start(everyMs = 250) { timer ??= setInterval(() => cues.tick(), everyMs); timer.unref?.(); return cues; },
     close() { if (timer) clearInterval(timer); timer = null; },
