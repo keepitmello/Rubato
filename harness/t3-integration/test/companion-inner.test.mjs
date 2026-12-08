@@ -310,3 +310,25 @@ test('AGY MCP prefixes and structured summaries work cleanly in companion bubble
     '완료 · 컴패니언 도구 폴리싱',
   );
 });
+
+test('a turn Antigravity writes as one message splits at a message the person steered in: later work lands after it', async (t) => {
+  const dir = sessionDir(t);
+  const file = path.join(dir, 'agent', 'sessions', '2026-10-31T00-00-00-000Z_S9.jsonl');
+  // companion-agy.mjs writes the whole turn at its end, stamped with when it began; each part keeps its own time.
+  const a = person(null, '근황 정리해줘', 1000);
+  const steer = person(a.id, '리드 띄워도 되고', 5000);
+  const b = said(steer.id, 1100, [
+    { type: 'thinking', thinking: '현황부터 보자.', timestamp: 1200 },
+    { type: 'toolCall', id: 'c1', name: 'read', arguments: { path: 'memory/status.md' }, timestamp: 1300 },
+    { type: 'thinking', thinking: '리드를 띄우자.', timestamp: 5200 },
+    { type: 'toolCall', id: 'c2', name: 'bash', arguments: { command: 'ls' }, timestamp: 5300 },
+  ]);
+  const c = result(b.id, 1400, 'c1', '# 현황');
+  const d = result(c.id, 5400, 'c2', 'ok');
+  writeFileSync(file, [a, steer, b, c, d].map(line).join(''));
+  const items = await createSessionReader(file).items();
+  const [, before, after] = splitSpans(items, [1000, 5000]).map(spanSummary);
+  assert.deepEqual([before.thinking, before.tools], [1, 1]);
+  assert.deepEqual([after.thinking, after.tools, after.from], [1, 1, 5200]);
+  assert.deepEqual(liveSteps(items, 5000).map((step) => step.label), ['ls']);
+});

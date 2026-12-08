@@ -1380,7 +1380,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           const executeTool = async (toolName, args, toolOptions) => {
             toolsRunning += 1;
             const toolCallId = `agy-${randomUUID()}`;
-            const call = { type: 'toolCall', id: toolCallId, name: toolName, arguments: args };
+            // One message holds the whole turn, so each part keeps its own time: the room places
+            // the work after a message the person steered in below that message (companion/inner.mjs).
+            const call = { type: 'toolCall', id: toolCallId, name: toolName, arguments: args, timestamp: now() };
             markResolved(call);
             output.content.push(call);
             receivedOutputInTurn = true;
@@ -1586,7 +1588,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 closeText();
                 if (thinkingIndex === undefined) {
                   thinkingIndex = output.content.length;
-                  output.content.push({ type: 'thinking', thinking: '' });
+                  output.content.push({ type: 'thinking', thinking: '', timestamp: now() });
                   stream.push({ type: 'thinking_start', contentIndex: thinkingIndex, partial: output });
                 }
                 output.content[thinkingIndex].thinking += update.content.text;
@@ -1600,7 +1602,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               closeThinking();
               if (textIndex === undefined) {
                 textIndex = output.content.length;
-                output.content.push({ type: 'text', text: '' });
+                output.content.push({ type: 'text', text: '', timestamp: now() });
                 stream.push({ type: 'text_start', contentIndex: textIndex, partial: output });
               }
               output.content[textIndex].text += update.content.text;

@@ -140,11 +140,13 @@ function entryItems(entry) {
   if (message.role === 'assistant' && Array.isArray(message.content)) {
     const items = [];
     for (const part of message.content) {
-      if (part?.type === 'thinking' && part.thinking?.trim()) items.push({ kind: 'thinking', text: bounded(part.thinking.trim(), LIMITS.thinking), at });
-      else if (part?.type === 'text' && part.text?.trim()) items.push({ kind: 'text', text: bounded(part.text.trim(), LIMITS.text), at });
+      // Antigravity writes a whole turn as one message, each part with its own time (companion-agy.mjs).
+      const partAt = atOf(part?.timestamp) ?? at;
+      if (part?.type === 'thinking' && part.thinking?.trim()) items.push({ kind: 'thinking', text: bounded(part.thinking.trim(), LIMITS.thinking), at: partAt });
+      else if (part?.type === 'text' && part.text?.trim()) items.push({ kind: 'text', text: bounded(part.text.trim(), LIMITS.text), at: partAt });
       else if (part?.type === 'toolCall') {
         const tool = { kind: 'tool', id: String(part.id ?? ''), name: String(part.name ?? 'tool'),
-          summary: toolSummary(part.name, part.arguments), input: bounded(inputOf(part.arguments), LIMITS.input), at };
+          summary: toolSummary(part.name, part.arguments), input: bounded(inputOf(part.arguments), LIMITS.input), at: partAt };
         const args = part.arguments && typeof part.arguments === 'object' ? part.arguments : {};
         if (LAUNCH_TOOLS[tool.name]) Object.defineProperty(tool, 'launch', { enumerable: false, writable: true,
           value: { tool: LAUNCH_TOOLS[tool.name], title: typeof args.title === 'string' ? args.title : null,
@@ -160,7 +162,7 @@ function entryItems(entry) {
         items.push(tool);
       }
     }
-    if (message.stopReason === 'error' && message.errorMessage) items.push({ kind: 'error', text: bounded(String(message.errorMessage), LIMITS.output), at });
+    if (message.stopReason === 'error' && message.errorMessage) items.push({ kind: 'error', text: bounded(String(message.errorMessage), LIMITS.output), at: items.at(-1)?.at ?? at });
     return items;
   }
   if (message.role === 'toolResult') {
