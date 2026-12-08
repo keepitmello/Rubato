@@ -1,6 +1,6 @@
 {
   "name": "rubato",
-  "version": "0.1.38",
+  "version": "0.1.39",
   "description": "Fast, lightweight multi-model agent harness for everyday work",
   "type": "module",
   "workspaces": [
