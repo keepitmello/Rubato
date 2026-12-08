@@ -1,9 +1,9 @@
-// Dream: where each store stands now (on or off, the last run, what it read and changed, why it
-// failed) and the model ladder. A run's own changes open on demand; there is no list of every run.
-import { PlayIcon } from "lucide-react";
+// Dream: the model ladder and each store's daily dream are what the person changes here, so they stay
+// grouped settings cards (DESIGN.md 2.1): on or off, run now, the last run, and why a run failed.
+// What one run changed opens as a detail of that run (2.6); there is no list of every run.
+import { FolderOpenIcon, MessageSquareIcon, PlayIcon } from "lucide-react";
 import { useState } from "react";
 
-import { cn } from "../../lib/utils";
 import { rubatoMemory, type DreamModel, type MemoryStoreSummary } from "../../state/rubatoMemory";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -11,8 +11,8 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { listedStores } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
-import { ago, Dots, MemoryCard, MemoryRow, Muted, reportError, shortStamp } from "./RubatoMemoryParts";
-import { DreamModelsEditor, RunView } from "./RubatoMemorySettings";
+import { ago, BackLink, DetailActions, DetailHero, Dots, MemoryCard, MemoryRow, Muted, reportError, shortStamp } from "./RubatoMemoryParts";
+import { DreamModelsEditor, ModelAttempts, RunView, tildePath, useAskInChat } from "./RubatoMemorySettings";
 import { RubatoInactiveSection } from "./RubatoSettingsPatterns";
 
 type Health = "ok" | "failed" | "off" | "running" | "never";
@@ -24,8 +24,10 @@ function healthOf(store: MemoryStoreSummary): Health {
   return store.lastRun.status === "failed" ? "failed" : "ok";
 }
 
-export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenStore: (store: string) => void }) {
+export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; onOpenStore: (store: string) => void; onTop: () => void }) {
+  // The failure folded open under its row ("Why"), and the store whose last run is open as a detail.
   const [open, setOpen] = useState<string | null>(null);
+  const [run, setRun] = useState<string | null>(null);
   const stores = data.stores ? listedStores(data.stores).toSorted((a, b) => Number(b.enabled) - Number(a.enabled) || a.store.localeCompare(b.store)) : null;
 
   const setModels = async (models: readonly DreamModel[]) => {
@@ -59,6 +61,21 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
       reportError("Could not start the dream", cause);
     }
   };
+
+  const opened = run ? stores?.find((store) => store.store === run) : undefined;
+  if (opened?.lastRun)
+    return (
+      <RunDetail
+        data={data}
+        store={opened}
+        onBack={() => {
+          setRun(null);
+          onTop();
+        }}
+        onOpenStore={onOpenStore}
+      />
+    );
+
   const segno = data.segno;
   const segnoDream = segno?.dream ?? null;
   const storeRow = (store: MemoryStoreSummary) => {
@@ -73,7 +90,14 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
           actions={
             <>
               {last?.landed && last.changed ? (
-                <Button size="xs" variant={expanded ? "secondary" : "ghost"} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : store.store)}>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setRun(store.store);
+                    onTop();
+                  }}
+                >
                   What it changed
                 </Button>
               ) : null}
@@ -101,7 +125,7 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
           </button>
           <Muted className="truncate">
             {store.running ? (
-              <span>{`Dreaming now${store.running.startedAt ? `, started ${ago(store.running.startedAt)}` : ""}`}</span>
+              <span className="text-primary">{`Dreaming now${store.running.startedAt ? `, started ${ago(store.running.startedAt)}` : ""}`}</span>
             ) : last ? (
               <Dots
                 parts={[
@@ -121,13 +145,9 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
             </Muted>
           ) : null}
         </MemoryRow>
-        {expanded && last ? (
-          <div className="px-4 pb-4">
-            {failed ? (
-              <Attempts attempts={last.attempts} />
-            ) : (
-              <RunView environmentId={data.environmentId} store={store} runId={last.runId} onAsk={() => onOpenStore(store.store)} />
-            )}
+        {expanded && last && failed ? (
+          <div className="pb-3">
+            <ModelAttempts attempts={last.attempts} />
           </div>
         ) : null}
       </div>
@@ -201,8 +221,8 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
               ) : null}
             </MemoryRow>
             {open === "__companion" ? (
-              <div className="px-4 pb-4">
-                <Attempts attempts={segnoDream.attempts} />
+              <div className="pb-3">
+                <ModelAttempts attempts={segnoDream.attempts} />
               </div>
             ) : null}
           </div>
@@ -217,26 +237,43 @@ export function DreamView({ data, onOpenStore }: { data: MemoryPageData; onOpenS
   );
 }
 
-function Attempts({ attempts }: { attempts: ReadonlyArray<{ readonly model: string; readonly ok: boolean; readonly error?: string }> }) {
-  if (attempts.length === 0) return <p className="text-xs text-muted-foreground">No model was tried.</p>;
+/** A store's last dream run as a detail: which store and when, what it read and changed, then the run itself. */
+function RunDetail({ data, store, onBack, onOpenStore }: { data: MemoryPageData; store: MemoryStoreSummary; onBack: () => void; onOpenStore: (store: string) => void }) {
+  const home = data.memoryRoot?.endsWith("/.rubato/memory") ? data.memoryRoot.slice(0, -"/.rubato/memory".length) : null;
+  const ask = useAskInChat(data.environmentId, store, home);
+  const last = store.lastRun!;
   return (
-    <div className="space-y-1 rounded-lg border border-border/60 px-3 py-2 text-xs">
-      <p className="text-muted-foreground">Models tried, in order</p>
-      <ol className="space-y-0.5">
-        {attempts.map((attempt, index) => (
-          // The same model can sit on the ladder once; position is still the clearer key.
-          <li key={index} className="flex gap-2">
-            <span className={cn("shrink-0 font-mono", attempt.ok ? "text-success-foreground" : "text-destructive-foreground")}>
-              {attempt.ok ? "✓" : "✗"} {attempt.model}
-            </span>
-            {attempt.error ? (
-              <span translate="no" className="min-w-0 break-words text-muted-foreground">
-                {attempt.error}
-              </span>
-            ) : null}
-          </li>
-        ))}
-      </ol>
-    </div>
+    <>
+      <BackLink label="Dream" onClick={onBack} />
+      <RunView
+        environmentId={data.environmentId}
+        store={store}
+        runId={last.runId}
+        hero={(detail) => (
+          <DetailHero
+            title={<span translate="no">{store.store}</span>}
+            line={
+              <Dots
+                parts={[
+                  { lead: "Dream of", keep: shortStamp(last.finishedAt ?? last.startedAt) },
+                  `Read ${last.sessions ?? 0} sessions`,
+                  `Changed ${last.changed ?? 0} questions`,
+                  last.model ? { keep: last.model } : null,
+                ]}
+              />
+            }
+            note={store.roots?.[0] ? <span translate="no">{tildePath(store.roots[0], home)}</span> : undefined}
+            actions={
+              <DetailActions
+                actions={[
+                  { label: "Ask in chat", icon: MessageSquareIcon, disabled: detail === null, onClick: () => detail && void ask({ run: detail }) },
+                  { label: "Open memory", icon: FolderOpenIcon, onClick: () => onOpenStore(store.store) },
+                ]}
+              />
+            }
+          />
+        )}
+      />
+    </>
   );
 }

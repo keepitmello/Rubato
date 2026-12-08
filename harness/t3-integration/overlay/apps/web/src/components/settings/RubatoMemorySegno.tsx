@@ -1,7 +1,9 @@
 // Segno: what it holds for the person (status board), what it wants to ask, what it keeps about the
-// two of them, its dated records and the people and companies it knows. Read-only: answering a
-// question or asking for a change goes to Segno's conversation as the person's message.
-import { XIcon } from "lucide-react";
+// two of them, its dated records and the people and companies it knows, each a browse list on the
+// plain background (DESIGN.md 2.4). One record opens as a detail with how it changed (2.6, 2.3).
+// Read-only: answering a question or asking for a change goes to Segno's conversation as the
+// person's message.
+import { BookOpenIcon, GitCommitHorizontalIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { uiText } from "../../rubatoI18n";
@@ -18,9 +20,26 @@ import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { oldestRef } from "./RubatoMemoryPage.logic";
+import { oldestRef, recordName } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
-import { AnswerBox, ago, Dots, MemoryCard, MemoryRow, monthDay, Muted, namedInInterface } from "./RubatoMemoryParts";
+import {
+  ActivityList,
+  ActivityRow,
+  AnswerBox,
+  ago,
+  BackLink,
+  DetailHero,
+  Dots,
+  ListRow,
+  Loading,
+  MemoryList,
+  MemorySection,
+  monthDay,
+  Muted,
+  namedInInterface,
+  Quiet,
+  RowTitle,
+} from "./RubatoMemoryParts";
 import { DiffView } from "./RubatoMemorySettings";
 import { RubatoFilterBar } from "./RubatoSettingsPatterns";
 
@@ -63,27 +82,24 @@ export function SegnoView({
   const reload = other ? async () => setOther(namedInInterface(await rubatoSegnoMemory.memory(data.environmentId, companionId))) : data.reloadSegno;
   const choices = companions.filter((entry) => entry.hasMemory);
 
-  if (data.segnoError && !view) return <p className="text-sm text-destructive-foreground">{data.segnoError}</p>;
-  if (!view)
-    return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Spinner className="size-3.5" /> Loading
-      </p>
-    );
+  if (data.segnoError && !view) return <Quiet error>{data.segnoError}</Quiet>;
+  if (!view) return <Loading />;
+  if (target) return <RecordDetail data={data} view={view} path={target.path} onClose={() => onTarget(null)} />;
   return (
     <>
       {choices.length > 1 ? (
-        <RubatoFilterBar
-          ariaLabel="Companion"
-          options={choices.map((entry) => ({ value: entry.id, label: uiText(entry.title) }))}
-          value={companionId}
-          onValueChange={(id) => {
-            setCompanionId(id);
-            onTarget(null);
-          }}
-        />
+        <div className="px-4">
+          <RubatoFilterBar
+            ariaLabel="Companion"
+            options={choices.map((entry) => ({ value: entry.id, label: uiText(entry.title) }))}
+            value={companionId}
+            onValueChange={(id) => {
+              setCompanionId(id);
+              onTarget(null);
+            }}
+          />
+        </div>
       ) : null}
-      {target ? <RecordReader data={data} companionId={view.id} path={target.path} onClose={() => onTarget(null)} /> : null}
       <SegnoBody data={data} view={view} onRead={(path) => onTarget({ path })} onChanged={reload} />
     </>
   );
@@ -114,101 +130,128 @@ function SegnoBody({
   return (
     <>
       {!sender.ready ? (
-        <p className="px-4 text-xs text-muted-foreground">
+        <p className="-mb-3 px-4 text-xs text-muted-foreground">
           {`${view.title} is not in the app right now, so answers cannot be sent. Turn it on in Settings › Companion.`}
         </p>
       ) : null}
 
-      {view.status?.sections.map((section) => (
-        <MemoryCard key={section.title} title={section.title || "Status board"} aside={view.status?.updatedAt ? <span>{`Updated ${ago(view.status.updatedAt)}`}</span> : undefined}>
-          {section.items.map((item) => (
-            <LineRow key={item.id} view={view} item={item} mode="change" canSend={sender.ready} onSend={send} />
-          ))}
-        </MemoryCard>
+      {view.status?.sections.map((section, index) => (
+        <MemorySection
+          key={section.title}
+          title={section.title ? <span translate="no">{section.title}</span> : "Status board"}
+          aside={index === 0 && view.status?.updatedAt ? <span>{`Updated ${ago(view.status.updatedAt)}`}</span> : undefined}
+        >
+          <MemoryList>
+            {section.items.map((item) => (
+              <LineRow key={item.id} view={view} item={item} mode="change" canSend={sender.ready} onSend={send} />
+            ))}
+          </MemoryList>
+        </MemorySection>
       ))}
 
-      <MemoryCard title="Questions for you" aside={<Dots parts={[`${questions.length} items`, oldestRef(questions) ? `Oldest from ${oldestRef(questions)}` : null]} />} footer={questions.length > 0 ? `Answers go to ${view.title}'s conversation as your message.` : undefined}>
-        {questions.length === 0 ? (
-          <MemoryRow>
-            <span className="text-muted-foreground">{`${view.title} has nothing to ask.`}</span>
-          </MemoryRow>
+      <MemorySection
+        title="Questions for you"
+        aside={<Dots parts={[`${questions.length} items`, oldestRef(questions) ? `Oldest from ${oldestRef(questions)}` : null]} />}
+        footer={questions.length > 0 ? `Answers go to ${view.title}'s conversation as your message.` : undefined}
+      >
+        {questions.length === 0 ? <Quiet>{`${view.title} has nothing to ask.`}</Quiet> : null}
+        {questions.length > 0 ? (
+          <MemoryList>
+            {questions.map((item) => (
+              <LineRow key={item.id} view={view} item={item} mode="answer" proposal={item.proposal} canSend={sender.ready} onSend={send} />
+            ))}
+          </MemoryList>
         ) : null}
-        {questions.map((item) => (
-          <LineRow key={item.id} view={view} item={item} mode="answer" proposal={item.proposal} canSend={sender.ready} onSend={send} />
-        ))}
-      </MemoryCard>
+      </MemorySection>
 
       {us.length > 0 ? (
-        <MemoryCard title="Between the two of you">
-          {us.map((item) => (
-            <LineRow key={item.id} view={view} item={item} mode="change" canSend={sender.ready} onSend={send} />
-          ))}
-        </MemoryCard>
+        <MemorySection title="Between the two of you">
+          <MemoryList>
+            {us.map((item) => (
+              <LineRow key={item.id} view={view} item={item} mode="change" canSend={sender.ready} onSend={send} />
+            ))}
+          </MemoryList>
+        </MemorySection>
       ) : null}
 
-      <MemoryCard title="Records" aside={<Dots parts={[`${view.records.length} days`, `${diaries} diary days`, `${view.weekly.length} weeks`]} />}>
-        {view.records.length === 0 ? (
-          <MemoryRow>
-            <span className="text-muted-foreground">No records yet.</span>
-          </MemoryRow>
+      <MemorySection title="Records" aside={<Dots parts={[`${view.records.length} days`, `${diaries} diary days`]} />}>
+        {view.records.length === 0 ? <Quiet>No records yet.</Quiet> : null}
+        {view.records.length > 0 ? (
+          <MemoryList>
+            {records.map((day) => (
+              <ListRow
+                key={day.date}
+                data-record={day.date}
+                onClick={() => onRead((day.daily ?? day.diary)!)}
+                trailing={<span translate="no">{monthDay(day.date)}</span>}
+                actions={
+                  day.daily && day.diary ? (
+                    <Button size="xs" variant="ghost" onClick={() => onRead(day.diary!)}>
+                      <BookOpenIcon className="size-3" />
+                      Diary
+                    </Button>
+                  ) : undefined
+                }
+              >
+                <RowTitle clamp={2}>
+                  <span translate="no">{day.headline || day.date}</span>
+                </RowTitle>
+                <Muted>
+                  <Dots parts={[day.daily ? "Daily record" : null, day.diary ? "Diary" : null]} />
+                </Muted>
+              </ListRow>
+            ))}
+          </MemoryList>
         ) : null}
-        {records.map((day) => (
-          <MemoryRow
-            key={day.date}
-            actions={
-              <>
-                {day.daily ? (
-                  <Button size="xs" variant="ghost" onClick={() => onRead(day.daily!)}>
-                    Read
-                  </Button>
-                ) : null}
-                {day.diary ? (
-                  <Button size="xs" variant="ghost" onClick={() => onRead(day.diary!)}>
-                    Diary
-                  </Button>
-                ) : null}
-              </>
-            }
-          >
-            <div translate="no" className="line-clamp-2">
-              {day.headline || day.date}
-            </div>
-            <Muted>
-              <span className="tabular-nums" translate="no">{monthDay(day.date)}</span>
-              {" · "}
-              <Dots parts={[day.daily ? "Daily record" : null, day.diary ? "Diary" : null]} />
-            </Muted>
-          </MemoryRow>
-        ))}
         {view.records.length > RECORDS_SHOWN ? (
-          <MemoryRow onClick={() => setShowAll(!showAll)}>
-            <span className="text-xs text-muted-foreground">{showAll ? "Show fewer" : `All ${view.records.length} days`}</span>
-          </MemoryRow>
-        ) : null}
-        {view.weekly.map((week) => (
-          <MemoryRow key={week.week} actions={<Button size="xs" variant="ghost" onClick={() => onRead(week.path)}>Read</Button>}>
-            <div translate="no" className="line-clamp-2">
-              {week.headline}
-            </div>
-            <Muted>
-              <span translate="no" className="tabular-nums">{week.week.replace(/^\d{4}-/, "")}</span>
-              {" · "}
-              <span>Weekly look back</span>
-            </Muted>
-          </MemoryRow>
-        ))}
-      </MemoryCard>
-
-      <MemoryCard title="People and companies" aside={<span>{view.entities.length}</span>}>
-        <div className="flex flex-wrap gap-1.5 px-4 py-3">
-          {view.entities.length === 0 ? <span className="text-sm text-muted-foreground">None yet.</span> : null}
-          {view.entities.map((entity) => (
-            <Button key={entity.path} size="xs" variant="outline" title={entity.summary ?? undefined} onClick={() => onRead(entity.path)}>
-              <span translate="no">{entity.name}</span>
+          <div className="px-2.5">
+            <Button size="xs" variant="ghost" className="text-muted-foreground" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+              {showAll ? "Show fewer" : `All ${view.records.length} days`}
             </Button>
-          ))}
-        </div>
-      </MemoryCard>
+          </div>
+        ) : null}
+      </MemorySection>
+
+      {view.weekly.length > 0 ? (
+        <MemorySection title="Weekly look back" aside={<span>{`${view.weekly.length} weeks`}</span>}>
+          <MemoryList>
+            {view.weekly.map((week) => (
+              <ListRow key={week.week} onClick={() => onRead(week.path)} trailing={<span translate="no">{week.week.replace(/^\d{4}-/, "")}</span>}>
+                <RowTitle clamp={2}>
+                  <span translate="no">{week.headline}</span>
+                </RowTitle>
+              </ListRow>
+            ))}
+          </MemoryList>
+        </MemorySection>
+      ) : null}
+
+      <MemorySection title="People and companies" aside={<span>{view.entities.length}</span>}>
+        {view.entities.length === 0 ? <Quiet>None yet.</Quiet> : null}
+        {view.entities.length > 0 ? (
+          <div role="list" className="grid grid-cols-1 gap-x-2 sm:grid-cols-2 xl:grid-cols-3">
+            {view.entities.map((entity) => (
+              <button
+                key={entity.path}
+                type="button"
+                role="listitem"
+                title={entity.summary ?? undefined}
+                className="min-w-0 cursor-pointer rounded-[var(--rb-radius-menu)] px-4 py-2 text-left transition-colors hover:bg-[var(--rb-fill-quiet)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={() => onRead(entity.path)}
+              >
+                <span translate="no" className="block truncate text-[13px] text-foreground">
+                  {entity.name}
+                </span>
+                {entity.summary ? (
+                  <span translate="no" className="mt-0.5 block truncate text-xs text-muted-foreground">
+                    {entity.summary}
+                  </span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </MemorySection>
     </>
   );
 }
@@ -231,11 +274,11 @@ function LineRow({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <MemoryRow
+    <ListRow
       data-segno-line={item.id}
       actions={
         open ? null : (
-          <span className={mode === "change" ? "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:focus-within:opacity-100" : undefined}>
+          <span data-row-hover-action={mode === "change" ? "" : undefined}>
             <Button size="xs" variant={mode === "answer" && !item.sent ? "outline" : "ghost"} disabled={!canSend} onClick={() => setOpen(true)}>
               {mode === "answer" ? (proposal ? "Reply" : "Answer") : `Ask ${view.title}`}
             </Button>
@@ -243,31 +286,34 @@ function LineRow({
         )
       }
     >
-      <div className="min-w-0">
-        <div>
-          <span translate="no">{item.text}</span>
-          <Muted>
-            <Dots parts={[proposal ? "Proposal" : null, item.refs ? { keep: item.refs } : null, item.sent ? `Sent to ${view.title}` : null, item.sent ? ago(item.sent) : null]} />
-          </Muted>
-          {open ? (
-            <AnswerBox
-              companion={view.title}
-              placeholder={mode === "answer" ? undefined : `What should ${view.title} change or know? It goes to ${view.title}'s conversation as your message.`}
-              onCancel={() => setOpen(false)}
-              onSend={async (text) => {
-                await onSend(mode === "answer" ? answerText(item.text, text) : changeRequestText(item.text, text), item.id);
-                setOpen(false);
-              }}
-            />
-          ) : null}
-        </div>
-      </div>
-    </MemoryRow>
+      <RowTitle clamp={2} className="whitespace-normal">
+        <span translate="no">{item.text}</span>
+      </RowTitle>
+      {proposal || item.refs || item.sent ? (
+        <Muted>
+          <Dots parts={[proposal ? "Proposal" : null, item.refs ? { keep: item.refs } : null, item.sent ? `Sent to ${view.title}` : null, item.sent ? ago(item.sent) : null]} />
+        </Muted>
+      ) : null}
+      {open ? (
+        <AnswerBox
+          companion={view.title}
+          placeholder={mode === "answer" ? undefined : `What should ${view.title} change or know? It goes to ${view.title}'s conversation as your message.`}
+          onCancel={() => setOpen(false)}
+          onSend={async (text) => {
+            await onSend(mode === "answer" ? answerText(item.text, text) : changeRequestText(item.text, text), item.id);
+            setOpen(false);
+          }}
+        />
+      ) : null}
+    </ListRow>
   );
 }
 
-/** One record of the companion's, as it is now, with how it changed. */
-function RecordReader({ data, companionId, path, onClose }: { data: MemoryPageData; companionId: string; path: string; onClose: () => void }) {
+const RECORD_KIND = { daily: "Daily record", diary: "Diary", weekly: "Weekly look back", entity: null, other: null } as const;
+
+/** One record of the companion's as a detail: its name, what it is, its text, and how it changed. */
+function RecordDetail({ data, view, path, onClose }: { data: MemoryPageData; view: SegnoMemoryView; path: string; onClose: () => void }) {
+  const companionId = view.id;
   const [file, setFile] = useState<{ content: string; updatedAt: string | null } | null>(null);
   const [commits, setCommits] = useState<readonly SegnoCommit[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -306,23 +352,32 @@ function RecordReader({ data, companionId, path, onClose }: { data: MemoryPageDa
     }
   };
   const body = file?.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "") ?? "";
+  const name = recordName(path);
+  const day = view.records.find((entry) => entry.daily === path || entry.diary === path);
+  const week = view.weekly.find((entry) => entry.path === path);
+  const entity = view.entities.find((entry) => entry.path === path);
+  const title = entity?.name ?? (name.kind === "daily" && day?.headline ? day.headline : week?.headline ?? name.label);
+  const kind = RECORD_KIND[name.kind];
   return (
-    <MemoryCard
-      title={
-        <span translate="no" className="font-mono text-xs">
-          {path}
-        </span>
-      }
-      aside={
-        <>
-          {file?.updatedAt ? <span>{`Updated ${ago(file.updatedAt)}`}</span> : null}
-          <Button size="icon-xs" variant="ghost" aria-label="Close" onClick={onClose}>
-            <XIcon className="size-3.5" />
-          </Button>
-        </>
-      }
-    >
-      <div className="max-h-[32rem] overflow-y-auto px-4 py-2.5 text-[13px]">
+    <>
+      <BackLink label={view.title} onClick={onClose} />
+      <DetailHero
+        title={<span translate="no">{title}</span>}
+        line={
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+            {kind ? <span>{kind}</span> : null}
+            {kind && name.kind !== "entity" ? <span translate="no" className="tabular-nums">{name.label}</span> : null}
+            {kind ? <span aria-hidden>·</span> : null}
+            {file?.updatedAt ? <span>{`Updated ${ago(file.updatedAt)}`}</span> : null}
+          </span>
+        }
+        note={
+          <span translate="no" className="font-mono text-[11px]">
+            {path}
+          </span>
+        }
+      />
+      <section className="px-4 text-[13px]">
         {error ? <p className="text-destructive-foreground">{error}</p> : null}
         {!file && !error ? (
           <p className="flex items-center gap-2 text-muted-foreground">
@@ -330,27 +385,25 @@ function RecordReader({ data, companionId, path, onClose }: { data: MemoryPageDa
           </p>
         ) : null}
         {file ? <ChatMarkdown text={body} cwd={undefined} /> : null}
-      </div>
+      </section>
       {commits && commits.length > 0 ? (
-        <div className="px-4 py-2">
-          <p className="pb-1 text-xs text-muted-foreground">How it changed</p>
-          <ul className="space-y-1">
+        <MemorySection title="How it changed" aside={<span>{`${commits.length} changes`}</span>}>
+          <ActivityList label="How it changed">
             {commits.slice(0, 8).map((commit) => (
-              <li key={commit.sha} className="text-xs">
-                <button type="button" className="flex w-full items-baseline gap-3 text-left hover:text-foreground" aria-expanded={diff?.sha === commit.sha} onClick={() => void showDiff(commit.sha)}>
-                  <span className="w-24 shrink-0 text-muted-foreground">{ago(commit.at)}</span>
-                  <span translate="no" className="min-w-0 flex-1 truncate">
-                    {commit.subject}
-                  </span>
-                </button>
-                {diff?.sha === commit.sha ? (
-                  <div className="py-2">{diff.text === null ? <Spinner className="size-3.5" /> : <DiffView diff={diff.text} />}</div>
-                ) : null}
-              </li>
+              <ActivityRow
+                key={commit.sha}
+                icon={GitCommitHorizontalIcon}
+                verb={<span translate="no" className="text-foreground">{commit.subject}</span>}
+                trailing={ago(commit.at)}
+                open={diff?.sha === commit.sha}
+                onToggle={() => void showDiff(commit.sha)}
+              >
+                {diff?.sha === commit.sha ? diff.text === null ? <Spinner className="size-3.5" /> : <DiffView diff={diff.text} /> : null}
+              </ActivityRow>
             ))}
-          </ul>
-        </div>
+          </ActivityList>
+        </MemorySection>
       ) : null}
-    </MemoryCard>
+    </>
   );
 }

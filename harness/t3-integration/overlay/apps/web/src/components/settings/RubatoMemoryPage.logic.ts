@@ -297,3 +297,54 @@ export function oldestRef(items: ReadonlyArray<{ readonly refs: string | null }>
   const dates = items.flatMap((item) => [...(item.refs ?? "").matchAll(/\b(\d{2})-(\d{2})\b/g)].map((match) => `${match[1]}-${match[2]}`));
   return dates.length === 0 ? null : dates.toSorted()[0]!;
 }
+
+/** The overview's week card: answers changed in the window, by kind, and who saved them. */
+export function weekTotals(projects: ReadonlyArray<Pick<ProjectChanges, "files" | "writers">>): {
+  readonly files: number;
+  readonly projects: number;
+  readonly kinds: { readonly decision: number; readonly reference: number; readonly other: number };
+  readonly writers: { readonly dream: number; readonly session: number; readonly you: number };
+} {
+  const kinds = { decision: 0, reference: 0, other: 0 };
+  const writers = { dream: 0, session: 0, you: 0 };
+  for (const project of projects) {
+    for (const file of project.files) kinds[file.kind === "decision" ? "decision" : file.kind === "reference" ? "reference" : "other"] += 1;
+    writers.dream += project.writers.dream;
+    writers.session += project.writers.session;
+    writers.you += project.writers.you;
+  }
+  return { files: kinds.decision + kinds.reference + kinds.other, projects: projects.filter((project) => project.files.length > 0).length, kinds, writers };
+}
+
+/** The overview's dream card: when a dream last ended, which ones failed, which run now, how many are on. */
+export function dreamGlance(stores: ReadonlyArray<Pick<MemoryStoreSummary, "store" | "enabled" | "lastRun" | "running" | "empty" | "files">>): {
+  readonly lastAt: string | null;
+  readonly failed: readonly string[];
+  readonly running: readonly string[];
+  readonly on: number;
+} {
+  const listed = listedStores(stores);
+  let lastAt: string | null = null;
+  for (const store of listed) {
+    const at = store.lastRun?.finishedAt ?? store.lastRun?.startedAt ?? null;
+    if (at && (!lastAt || at > lastAt)) lastAt = at;
+  }
+  return {
+    lastAt,
+    failed: listed.filter((store) => store.lastRun?.status === "failed").map((store) => store.store),
+    running: listed.filter((store) => store.running !== null).map((store) => store.store),
+    on: listed.filter((store) => store.enabled).length,
+  };
+}
+
+/** A companion record's name as a person reads it: the day, the week, or the file's own name. */
+export function recordName(path: string): { readonly kind: "daily" | "diary" | "weekly" | "entity" | "other"; readonly label: string } {
+  const file = path.replace(/^.*\//, "").replace(/\.md$/, "");
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(file);
+  if (day && path.includes("/diary/")) return { kind: "diary", label: `${day[2]}-${day[3]}` };
+  if (day) return { kind: "daily", label: `${day[2]}-${day[3]}` };
+  const week = /^\d{4}-(W\d{2})$/.exec(file);
+  if (week) return { kind: "weekly", label: week[1]! };
+  if (path.includes("/entities/")) return { kind: "entity", label: file };
+  return { kind: "other", label: file };
+}
