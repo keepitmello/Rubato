@@ -1,0 +1,349 @@
+// The packaged app's release updater (overlay RubatoReleaseUpdater.ts) against a stand-in
+// electron-updater: one check at a time, each version downloads once, an install never checks or
+// downloads again, macOS unpacks only at install, Windows keeps install-on-quit, a call refuses
+// the install, a failed install brings the app back, and the next launch says when it did not apply.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const { createRubatoReleaseUpdater, compareReleaseVersions, NOT_APPLIED_MESSAGE } = await import(
+  pathToFileURL(path.join(here, '..', 'overlay', 'apps', 'desktop', 'src', 'updates', 'RubatoReleaseUpdater.ts')).href
+);
+
+const FEED = { provider: 'github', owner: 'keepitmello', repo: 'Rubato' };
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+/** A stand-in electron-updater whose check and download the test resolves by hand. */
+function fakeUpdater({ latest = '0.1.48', current = '0.1.47' } = {}) {
+  const listeners = new Map();
+  const calls = { check: 0, download: 0, quitAndInstall: [], feed: [] };
+  const fake = {
+    autoDownload: true,
+    autoInstallOnAppQuit: true,
+    allowDowngrade: true,
+    allowPrerelease: true,
+    latest,
+    checkError: null,
+    downloadError: null,
+    holdDownload: false,
+    pendingDownload: null,
+    onQuitAndInstall: null,
+    setFeedURL(options) { calls.feed.push(options); },
+    on(event, listener) { listeners.set(event, [...(listeners.get(event) ?? []), listener]); },
+    emit(event, ...args) { for (const listener of listeners.get(event) ?? []) listener(...args); },
+    async checkForUpdates() {
+      calls.check += 1;
+      await tick();
+      if (fake.checkError) { const error = fake.checkError; fake.emit('error', error); throw error; }
+      if (compareReleaseVersions(fake.latest, current) > 0) fake.emit('update-available', { version: fake.latest });
+      else fake.emit('update-not-available', { version: current });
+      return { updateInfo: { version: fake.latest } };
+    },
+    async downloadUpdate() {
+      calls.download += 1;
+      const version = fake.latest;
+      if (fake.holdDownload) await new Promise((resolve) => { fake.pendingDownload = resolve; });
+      await tick();
+      if (fake.downloadError) throw fake.downloadError;
+      fake.emit('download-progress', { percent: 50.4 });
+      fake.emit('update-downloaded', { version });
+      return [];
+    },
+    quitAndInstall(isSilent, isForceRunAfter) {
+      calls.quitAndInstall.push([isSilent, isForceRunAfter]);
+      fake.onQuitAndInstall?.();
+    },
+  };
+  return { fake, calls };
+}
+
+function makeUpdater(options = {}) {
+  const { fake, calls } = fakeUpdater(options);
+  const events = [];
+  let record = options.record ?? null;
+  const timers = [];
+  const updater = createRubatoReleaseUpdater({
+    updater: fake,
+    feed: FEED,
+    currentVersion: options.current ?? '0.1.47',
+    platform: options.platform ?? 'darwin',
+    disabledReason: options.disabledReason ?? null,
+    prepareInstall: async () => {
+      events.push('prepare');
+      return options.prepare ? options.prepare() : { allowed: true };
+    },
+    recoverInstall: async () => { events.push('recover'); },
+    readInstallRecord: async () => record,
+    writeInstallRecord: async (value) => { record = value; events.push(`record:${value.targetVersion}`); },
+    clearInstallRecord: async () => { record = null; events.push('clear-record'); },
+    setTimer: (callback, ms) => {
+      const timer = { callback, ms, cancelled: false, cancel() { timer.cancelled = true; } };
+      timers.push(timer);
+      return timer;
+    },
+  });
+  return { updater, fake, calls, events, timers, record: () => record };
+}
+
+test('release versions compare as semver', () => {
+  assert.equal(compareReleaseVersions('0.1.48', '0.1.47'), 1);
+  assert.equal(compareReleaseVersions('0.1.10', '0.1.9'), 1);
+  assert.equal(compareReleaseVersions('v0.2.0', '0.10.0'), -1);
+  assert.equal(compareReleaseVersions('0.1.48-rc.1', '0.1.48'), -1);
+  assert.equal(compareReleaseVersions('0.1.48', '0.1.48'), 0);
+});
+
+test('macOS: the updater never downloads on its own and Squirrel unpacks only at install', () => {
+  const { updater, fake, calls, timers } = makeUpdater({ platform: 'darwin' });
+  updater.start();
+  assert.equal(fake.autoDownload, false);
+  assert.equal(fake.autoInstallOnAppQuit, false);
+  assert.equal(fake.allowDowngrade, false);
+  assert.equal(fake.allowPrerelease, false);
+  assert.deepEqual(calls.feed, [FEED]);
+  assert.equal(timers[0].ms, 45_000, 'the first check waits for startup');
+});
+
+test('Windows: quitting the app still installs a downloaded release (NSIS install-on-quit)', () => {
+  const { updater, fake } = makeUpdater({ platform: 'win32' });
+  updater.start();
+  assert.equal(fake.autoDownload, false);
+  assert.equal(fake.autoInstallOnAppQuit, true);
+});
+
+test('other platforms leave electron-updater alone and say why', () => {
+  const { updater, fake, calls } = makeUpdater({ platform: 'linux', disabledReason: 'Automatic updates are available on macOS and Windows.' });
+  updater.start();
+  assert.equal(updater.getState().phase, 'disabled');
+  assert.equal(fake.autoDownload, true, 'untouched');
+  assert.deepEqual(calls.feed, []);
+});
+
+test('one check at a time: concurrent checks share the first, and the offer downloads once', async () => {
+  const { updater, calls } = makeUpdater();
+  updater.start();
+  const [a, b, c] = await Promise.all([updater.check('startup'), updater.check('manual'), updater.check('menu')]);
+  assert.equal(calls.check, 1, 'one electron-updater check');
+  assert.equal(calls.download, 1, 'one download');
+  assert.equal(a.phase, 'downloaded');
+  assert.equal(b, c);
+  assert.equal(updater.getState().downloadedVersion, '0.1.48');
+  // A later check that finds the same release does not download it again.
+  await updater.check('poll');
+  assert.equal(calls.check, 2);
+  assert.equal(calls.download, 1);
+  assert.equal(updater.getState().phase, 'downloaded');
+});
+
+test('no check runs while a download runs; progress shows', async () => {
+  const { updater, fake, calls } = makeUpdater();
+  updater.start();
+  fake.holdDownload = true;
+  const first = updater.check('manual');
+  while (!fake.pendingDownload) await tick();
+  assert.equal(updater.getState().phase, 'downloading');
+  assert.equal(updater.getState().downloadPercent, 0);
+  const second = updater.check('manual');
+  assert.equal(calls.check, 1, 'the second press waits for the download');
+  fake.pendingDownload();
+  await Promise.all([first, second]);
+  assert.equal(calls.check, 1);
+  assert.equal(updater.getState().phase, 'downloaded');
+});
+
+test('nothing new: up to date', async () => {
+  const { updater, calls } = makeUpdater({ latest: '0.1.47' });
+  updater.start();
+  assert.equal((await updater.check('manual')).phase, 'up-to-date');
+  assert.equal(calls.download, 0);
+});
+
+test('a failed check is an error, and a failed download retries on the next check', async () => {
+  const { updater, fake, calls } = makeUpdater();
+  updater.start();
+  fake.checkError = new Error('HttpError: 404 https://github.com/keepitmello/Rubato/releases/download/v0.1.48/latest-mac.yml');
+  const failed = await updater.check('manual');
+  assert.equal(failed.phase, 'error');
+  assert.equal(failed.errorContext, 'check');
+  assert.doesNotMatch(failed.message, /https:/, 'no feed URL in the message');
+  fake.checkError = null;
+  fake.downloadError = new Error('socket hang up');
+  const downloadFailed = await updater.check('manual');
+  assert.equal(downloadFailed.phase, 'error');
+  assert.equal(downloadFailed.errorContext, 'download');
+  fake.downloadError = null;
+  assert.equal((await updater.check('manual')).phase, 'downloaded');
+  assert.equal(calls.download, 2);
+});
+
+test('install drains first, records the target, then quits into the release without checking or downloading', async () => {
+  const { updater, calls, events, record } = makeUpdater();
+  updater.start();
+  await updater.check('manual');
+  const before = { check: calls.check, download: calls.download };
+  const result = await updater.install('manual');
+  assert.equal(result.accepted, true);
+  assert.deepEqual(events, ['prepare', 'record:0.1.48']);
+  assert.deepEqual(calls.quitAndInstall, [[true, true]]);
+  assert.deepEqual({ check: calls.check, download: calls.download }, before, 'no second check or download during install');
+  assert.deepEqual(record(), { fromVersion: '0.1.47', targetVersion: '0.1.48' });
+  assert.equal(updater.getState().phase, 'installing');
+  // Nothing else runs while installing.
+  await updater.check('poll');
+  assert.equal(calls.check, before.check);
+});
+
+test('a second install while one runs is refused', async () => {
+  const { updater, calls } = makeUpdater({ prepare: () => new Promise((resolve) => setTimeout(() => resolve({ allowed: true }), 20)) });
+  updater.start();
+  await updater.check('manual');
+  const first = updater.install('sidebar');
+  const second = await updater.install('settings');
+  assert.equal(second.accepted, false);
+  assert.match(second.reason, /already installing/);
+  assert.equal((await first).accepted, true);
+  assert.equal(calls.quitAndInstall.length, 1);
+});
+
+test('nothing downloaded: install is refused without touching the engine', async () => {
+  const { updater, events, calls } = makeUpdater();
+  updater.start();
+  const result = await updater.install('manual');
+  assert.equal(result.accepted, false);
+  assert.deepEqual(events, []);
+  assert.equal(calls.quitAndInstall.length, 0);
+});
+
+test('a companion call refuses the install; the release stays ready', async () => {
+  const { updater, events, calls, record } = makeUpdater({ prepare: () => ({ allowed: false, reason: 'A companion call is on.' }) });
+  updater.start();
+  await updater.check('manual');
+  const result = await updater.install('manual');
+  assert.equal(result.accepted, false);
+  assert.equal(result.reason, 'A companion call is on.');
+  assert.deepEqual(events, ['prepare']);
+  assert.equal(calls.quitAndInstall.length, 0);
+  assert.equal(record(), null);
+  assert.equal(updater.getState().phase, 'downloaded');
+  assert.equal(updater.getState().errorContext, 'install');
+});
+
+test('macOS: Squirrel failing to unpack brings the app back and keeps the release to retry', async () => {
+  const { updater, fake, events, record } = makeUpdater({ platform: 'darwin' });
+  updater.start();
+  await updater.check('manual');
+  assert.equal((await updater.install('manual')).accepted, true);
+  fake.emit('error', new Error('Update bundle no longer exists'));
+  await tick(); await tick();
+  assert.deepEqual(events, ['prepare', 'record:0.1.48', 'clear-record', 'recover']);
+  assert.equal(record(), null);
+  const state = updater.getState();
+  assert.equal(state.phase, 'downloaded');
+  assert.equal(state.errorContext, 'install');
+  assert.match(state.message, /no longer exists/);
+});
+
+test('macOS: an app still running long after quitAndInstall counts the install as failed', async () => {
+  const { updater, timers, events } = makeUpdater({ platform: 'darwin' });
+  updater.start();
+  await updater.check('manual');
+  await updater.install('manual');
+  const installTimer = timers.find((timer) => timer.ms === 5 * 60_000);
+  assert.ok(installTimer, 'a timeout guards the unpack');
+  installTimer.callback();
+  await tick(); await tick();
+  assert.ok(events.includes('recover'));
+  assert.equal(updater.getState().phase, 'downloaded');
+});
+
+test('Windows: an installer error reported synchronously is a refused install', async () => {
+  const { updater, fake, events } = makeUpdater({ platform: 'win32' });
+  updater.start();
+  await updater.check('manual');
+  fake.onQuitAndInstall = () => fake.emit('error', new Error("No update filepath provided, can't quit and install"));
+  const result = await updater.install('manual');
+  await tick();
+  assert.equal(result.accepted, false);
+  assert.ok(events.includes('recover'));
+});
+
+test('the next launch says when the last install did not apply, once', async () => {
+  const stale = makeUpdater({ record: { fromVersion: '0.1.47', targetVersion: '0.1.48' } });
+  stale.updater.start();
+  await tick();
+  assert.equal(stale.updater.getState().notAppliedVersion, '0.1.48');
+  assert.equal(stale.updater.getState().message, NOT_APPLIED_MESSAGE('0.1.48', '0.1.47'));
+  assert.equal(stale.record(), null, 'read once');
+  const applied = makeUpdater({ current: '0.1.48', latest: '0.1.48', record: { fromVersion: '0.1.47', targetVersion: '0.1.48' } });
+  applied.updater.start();
+  await tick();
+  assert.equal(applied.updater.getState().notAppliedVersion, null);
+  assert.equal(applied.record(), null);
+});
+
+test("a phone's update checks, downloads and installs in one go", async () => {
+  const { updater, calls } = makeUpdater({ platform: 'win32' });
+  updater.start();
+  const result = await updater.updateNow('phone');
+  assert.equal(result.accepted, true);
+  assert.deepEqual({ check: calls.check, download: calls.download, install: calls.quitAndInstall.length }, { check: 1, download: 1, install: 1 });
+  const again = await updater.updateNow('phone');
+  assert.equal(again.accepted, false, 'not twice');
+});
+
+test("a phone's update on a current app says it is current", async () => {
+  const { updater, calls } = makeUpdater({ latest: '0.1.47' });
+  updater.start();
+  const result = await updater.updateNow('phone');
+  assert.equal(result.accepted, false);
+  assert.match(result.reason, /newest version/);
+  assert.equal(calls.quitAndInstall.length, 0);
+});
+
+test('a newer release while one is downloaded downloads once more and installs the newest', async () => {
+  const { updater, fake, calls } = makeUpdater();
+  updater.start();
+  await updater.check('startup');
+  fake.latest = '0.1.49';
+  await updater.check('poll');
+  assert.equal(calls.download, 2);
+  assert.equal(updater.getState().downloadedVersion, '0.1.49');
+  await updater.check('poll');
+  assert.equal(calls.download, 2);
+});
+
+test('state listeners hear every change', async () => {
+  const { updater } = makeUpdater();
+  const phases = [];
+  updater.subscribe((state) => phases.push(state.phase));
+  updater.start();
+  await updater.check('manual');
+  assert.deepEqual(phases.filter((phase, index) => phase !== phases[index - 1]), ['checking', 'available', 'downloading', 'downloaded']);
+});
+
+test('quitAndInstall throwing is a refused install that brings the app back', async () => {
+  const { updater, fake, events } = makeUpdater({ platform: 'darwin' });
+  updater.start();
+  await updater.check('manual');
+  fake.onQuitAndInstall = () => { throw new Error('boom'); };
+  const result = await updater.install('manual');
+  assert.equal(result.accepted, false);
+  assert.match(result.reason, /boom/);
+  assert.ok(events.includes('recover'));
+  assert.equal(updater.getState().phase, 'downloaded');
+});
+
+test('polling keeps going after a refused install, so the release is offered again', async () => {
+  const { updater, timers, calls } = makeUpdater({ prepare: () => ({ allowed: false, reason: 'A companion call is on.' }) });
+  updater.start();
+  await updater.check('manual');
+  await updater.install('manual');
+  const startup = timers[0];
+  assert.equal(startup.cancelled, false, 'install does not stop the poll');
+  startup.callback();
+  await tick(); await tick(); await tick();
+  assert.equal(calls.check, 2, 'the scheduled check still runs');
+  assert.ok(timers.some((timer) => timer.ms === 4 * 60 * 60_000 && !timer.cancelled), 'and the next poll is scheduled');
+});

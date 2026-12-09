@@ -329,6 +329,13 @@ export async function resolveReleasePlan({
   hasExpoToken = false,
   prevHasAndroidApk = false,
 } = {}) {
+  // A desktop release tag always ships both desktop OSes so every electron-updater feed
+  // (latest-mac.yml and latest.yml) exists. Skip inputs only apply to manual dispatch runs.
+  if (currentTag) {
+    skipMacos = false;
+    skipWindows = false;
+  }
+
   const resolvedRepo = path.resolve(repoRoot);
   const headUpstreamRaw = JSON.parse(
     await readFile(path.join(resolvedRepo, "harness/t3-integration/upstream.json"), "utf8"),

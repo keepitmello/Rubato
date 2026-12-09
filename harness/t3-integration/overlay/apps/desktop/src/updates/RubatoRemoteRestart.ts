@@ -1,30 +1,40 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off -- A plain file watch in Electron main, outside the Effect runtime.
-// A paired phone restarts a packaged Rubato through two files, because the server that hears the
-// phone runs as this app's child and cannot quit it. The server (src/app/service.mjs restart-app)
-// writes request.json; this app takes it, writes result.json "running" with its pid, and restarts
-// (RubatoReleaseUpdates.ts restartPackagedRubatoApp). The app that comes up next finds that
-// "running" from a pid that is gone and marks it "succeeded", which the phone reads as done.
+// A paired phone restarts or updates a packaged Rubato through files, because the server that hears
+// the phone runs as this app's child and cannot quit it. The server (src/app/service.mjs restart-app,
+// update-app) writes request.json with the kind; this app takes it, writes result.json "running"
+// with its pid, and restarts (RubatoReleaseUpdates.ts restartPackagedRubatoApp) or updates
+// (RubatoReleaseUpdater.ts updateNow). The app that comes up next finds that "running" from a pid
+// that is gone and marks it "succeeded" (an update only when this app is the release it went to),
+// which the phone reads as done. updater.json carries the updater's live state for update-status.
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
+export type RemoteAppCommandKind = "restart" | "update";
+
 export interface RemoteRestartRequest {
   readonly token: string;
   readonly requestedAt: string;
+  /** Absent in requests from servers before updates moved here: a restart. */
+  readonly kind?: RemoteAppCommandKind;
 }
 
 export interface RemoteRestartResult {
   readonly token: string;
-  readonly kind: "restart";
+  readonly kind: RemoteAppCommandKind;
   readonly status: "running" | "succeeded" | "failed";
   readonly message: string | null;
   readonly pid: number;
   readonly at: string;
+  /** The release the app ran when it took the request. */
+  readonly fromVersion?: string | null;
 }
 
 /** A request older than this was left by an app that never took it; the phone gave up on it. */
 export const REMOTE_RESTART_REQUEST_MAX_AGE_MS = 60_000;
 const POLL_MS = 1_500;
+export const REMOTE_UPDATER_STATE_FILE = "updater.json";
 
 /** Same place as service.mjs remoteRestartDirectory: the server inherits this app's environment. */
 export function remoteRestartDirectory(env: NodeJS.ProcessEnv = process.env): string {
@@ -60,8 +70,46 @@ async function writeJson(file: string, value: unknown): Promise<void> {
   await rename(temporary, file);
 }
 
+/** Whether `current` is a later release than `from`: an update that applied. */
+function isNewerRelease(current: string, from: string): boolean {
+  const parse = (value: string) => (/^v?(\d+)\.(\d+)\.(\d+)/.exec(value) ?? []).slice(1, 4).map(Number);
+  const a = parse(current);
+  const b = parse(from);
+  if (a.length !== 3 || b.length !== 3) return current !== from;
+  for (let index = 0; index < 3; index += 1) if (a[index] !== b[index]) return a[index]! > b[index]!;
+  return false;
+}
+
+/**
+ * The updater's live state for the phone (service.mjs update-status). Written synchronously and
+ * whole, so the server never reads half a file; failures only cost the phone a progress line.
+ */
+export function writeRemoteUpdaterState(
+  state: unknown,
+  options: { readonly directory?: string; readonly pid?: number; readonly now?: () => number } = {},
+): void {
+  const directory = options.directory ?? remoteRestartDirectory();
+  const file = path.join(directory, REMOTE_UPDATER_STATE_FILE);
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const temporary = `${file}.${process.pid}.tmp`;
+    writeFileSync(
+      temporary,
+      JSON.stringify({ state, pid: options.pid ?? process.pid, at: new Date((options.now ?? Date.now)()).toISOString() }),
+      { mode: 0o600 },
+    );
+    renameSync(temporary, file);
+  } catch (error) {
+    console.warn("RubatoRemoteRestart: could not write the updater state:", error);
+  }
+}
+
 export function watchRemoteRestart(options: {
   readonly restart: () => Promise<{ readonly accepted: boolean; readonly reason?: string }>;
+  /** Check, download and install the newest release; absent where the app cannot update itself. */
+  readonly update?: () => Promise<{ readonly accepted: boolean; readonly reason?: string }>;
+  /** This app's release, to tell an update that applied from one that reopened the old app. */
+  readonly version?: string;
   readonly directory?: string;
   readonly pid?: number;
   readonly alive?: (pid: number) => boolean;
@@ -75,19 +123,33 @@ export function watchRemoteRestart(options: {
   const requestPath = path.join(directory, "request.json");
   const resultPath = path.join(directory, "result.json");
   let polling = false;
-  const result = (token: string, status: RemoteRestartResult["status"], message: string | null = null) =>
+  const result = (
+    token: string,
+    kind: RemoteAppCommandKind,
+    status: RemoteRestartResult["status"],
+    message: string | null = null,
+  ) =>
     writeJson(resultPath, {
-      token, kind: "restart", status, message, pid, at: new Date(now()).toISOString(),
+      token, kind, status, message, pid, at: new Date(now()).toISOString(), fromVersion: options.version ?? null,
     } satisfies RemoteRestartResult);
 
   async function poll(): Promise<void> {
     if (polling) return;
     polling = true;
     try {
-      // The restart this app came up from: its "running" came from an app that is gone now.
+      // The restart or update this app came up from: its "running" came from an app that is gone now.
       const last = await readJson<RemoteRestartResult>(resultPath);
       if (last?.status === "running" && last.pid !== pid && !isAlive(last.pid)) {
-        await result(last.token, "succeeded");
+        const kind = last.kind === "update" ? "update" : "restart";
+        const notApplied =
+          kind === "update" && options.version && last.fromVersion && !isNewerRelease(options.version, last.fromVersion);
+        await writeJson(resultPath, {
+          ...last,
+          kind,
+          status: notApplied ? "failed" : "succeeded",
+          message: notApplied ? `The update did not apply; Rubato reopened on ${options.version}.` : null,
+          at: new Date(now()).toISOString(),
+        } satisfies RemoteRestartResult);
       }
       const request = await readJson<RemoteRestartRequest>(requestPath);
       if (!request) return;
@@ -99,16 +161,19 @@ export function watchRemoteRestart(options: {
       }
       const requestedAt = Date.parse(request.requestedAt);
       if (typeof request.token !== "string" || !(now() - requestedAt <= REMOTE_RESTART_REQUEST_MAX_AGE_MS)) return;
-      await result(request.token, "running");
-      let answer: Awaited<ReturnType<typeof options.restart>>;
+      const kind: RemoteAppCommandKind = request.kind === "update" ? "update" : "restart";
+      await result(request.token, kind, "running");
+      const run = kind === "update" ? options.update : options.restart;
+      let answer: { readonly accepted: boolean; readonly reason?: string };
       try {
-        answer = await options.restart();
+        answer = run ? await run() : { accepted: false, reason: "This Rubato app cannot update itself." };
       } catch (error) {
         answer = { accepted: false, reason: error instanceof Error ? error.message : String(error) };
       }
-      if (!answer.accepted) await result(request.token, "failed", answer.reason ?? "Rubato did not restart.");
+      if (!answer.accepted)
+        await result(request.token, kind, "failed", answer.reason ?? (kind === "update" ? "Rubato did not update." : "Rubato did not restart."));
     } catch (error) {
-      console.warn("RubatoRemoteRestart: could not read the phone's restart request:", error);
+      console.warn("RubatoRemoteRestart: could not read the phone's request:", error);
     } finally {
       polling = false;
     }

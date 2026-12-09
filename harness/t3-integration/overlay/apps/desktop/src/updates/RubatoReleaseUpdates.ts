@@ -1,9 +1,19 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off -- Electron packaged-release updater & restart bridge.
 import { execFile } from "node:child_process";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type * as Electron from "electron";
 import { autoUpdater } from "electron-updater";
-import { canRestartNow, stopBundledEngine } from "../rubato/RubatoEngineLifecycle.ts";
-import { watchRemoteRestart } from "./RubatoRemoteRestart.ts";
+import { canRestartNow, startBundledEngine, stopBundledEngine } from "../rubato/RubatoEngineLifecycle.ts";
+import { watchRemoteRestart, writeRemoteUpdaterState } from "./RubatoRemoteRestart.ts";
+import {
+  createRubatoReleaseUpdater,
+  type InstallRecord,
+  type ReleaseUpdaterBackend,
+  type RubatoReleaseInstallResult,
+  type RubatoReleaseState,
+  type RubatoReleaseUpdater,
+} from "./RubatoReleaseUpdater.ts";
 
 export interface RubatoUpdateEventSource {
   on(event: string, listener: (...args: unknown[]) => void): unknown;
@@ -18,15 +28,29 @@ export const RUBATO_GITHUB_RELEASE_FEED = {
 
 export const RUBATO_RELEASE_INFO_CHANNEL = "rubato:release:info";
 export const RUBATO_RELEASE_RESTART_CHANNEL = "rubato:release:restart";
+export const RUBATO_RELEASE_STATE_CHANNEL = "rubato:release:state";
+export const RUBATO_RELEASE_GET_STATE_CHANNEL = "rubato:release:get-state";
+export const RUBATO_RELEASE_CHECK_CHANNEL = "rubato:release:check";
+export const RUBATO_RELEASE_INSTALL_CHANNEL = "rubato:release:install";
+/** userData file naming the release an install meant to start (RubatoReleaseUpdater.ts). */
+export const RUBATO_RELEASE_INSTALL_RECORD_FILE = "rubato-release-install.json";
 
 export interface RubatoReleaseLifecycleHooks {
   canRestartNow?: () => boolean | Promise<boolean> | { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>;
   stopBundledEngine?: (options: { drain: boolean }) => Promise<unknown> | unknown;
   terminateDetachedWorkers?: () => Promise<unknown> | unknown;
-  /** Whether electron-updater holds a downloaded release. */
-  updateDownloaded?: () => boolean;
-  /** Quits into the downloaded release and reopens it. */
-  installDownloadedUpdate?: () => void;
+  /** The release updater a restart installs through when it holds a downloaded release. */
+  releaseUpdater?: Pick<RubatoReleaseUpdater, "getState" | "install"> | null;
+}
+
+/**
+ * What T3's side stops before an install and brings back after a failed one: its backends, SSH
+ * tunnels and the update markers its servers read. DesktopUpdates registers it
+ * (desktop-release-edits.mjs), since only it holds those services.
+ */
+export interface RubatoReleaseShutdownHook {
+  readonly prepare: () => Promise<void>;
+  readonly recover: () => Promise<void>;
 }
 
 export interface RubatoReleasePrepareResult {
@@ -50,8 +74,22 @@ const DEFAULT_BLOCKED_REASON =
 let engineDrainedForUpdate = false;
 const hookedEventSources = new WeakSet<object>();
 let releaseIpcRegistered = false;
-// Set by electron-updater's update-downloaded, including a download cached by an earlier run.
-let updateDownloaded = false;
+let sharedUpdater: RubatoReleaseUpdater | null = null;
+let shutdownHook: RubatoReleaseShutdownHook | null = null;
+
+/** Called by T3's DesktopUpdates.configure in the packaged app. */
+export function registerRubatoReleaseShutdown(hook: RubatoReleaseShutdownHook): void {
+  shutdownHook = hook;
+}
+
+/** The packaged app's release updater; null before the first window or outside a packaged app. */
+export function rubatoReleaseUpdater(): RubatoReleaseUpdater | null {
+  return sharedUpdater;
+}
+
+/** Why T3's own updater stays off in a packaged Rubato (desktop-release-edits.mjs). */
+export const RUBATO_RELEASE_OWNS_UPDATES =
+  "Rubato installs its own updates (Settings > General > About, or the sidebar update button).";
 
 export function isPackagedRubatoBuild(app?: Pick<Electron.App, "isPackaged">): boolean {
   return Boolean(app?.isPackaged);
@@ -225,10 +263,39 @@ export function registerBeforeQuitForUpdateHook(
 }
 
 /**
- * Clean app + bundled engine restart for Settings > About 'Restart' in packaged mode.
- * Zero local rebuild checks: drains the bundled engine, then installs a downloaded release and
- * reopens into it, or else calls app.relaunch() + app.quit(). Relaunching while install-on-quit
- * runs would race the Windows installer against the old app.
+ * Everything an install stops first: refuses during a call, drains the bundled engine, ends
+ * detached workers, then stops T3's backends and tunnels.
+ */
+export async function prepareFullReleaseInstall(
+  hooks?: RubatoReleaseLifecycleHooks,
+): Promise<RubatoReleasePrepareResult> {
+  const verdict = await prepareForReleaseUpdateInstall(hooks);
+  if (!verdict.allowed) return verdict;
+  if (shutdownHook) {
+    await shutdownHook.prepare().catch((error) => {
+      console.warn("RubatoReleaseUpdates: could not stop T3 backends before the install:", error);
+    });
+  }
+  return { allowed: true };
+}
+
+/** After an install that left the app running: T3's backends, then the bundled engine. */
+export async function recoverFromFailedReleaseInstall(): Promise<void> {
+  engineDrainedForUpdate = false;
+  if (shutdownHook) {
+    await shutdownHook.recover().catch((error) => {
+      console.warn("RubatoReleaseUpdates: could not restart T3 backends after a failed install:", error);
+    });
+  }
+  await startBundledEngine().catch((error) => {
+    console.warn("RubatoReleaseUpdates: could not restart the bundled engine after a failed install:", error);
+  });
+}
+
+/**
+ * Settings > About's Restart and a phone's restart in a packaged app. With a downloaded release
+ * it installs that release and reopens into it (relaunching while Windows installs on quit would
+ * race the installer against the old app); otherwise it drains the engine and relaunches.
  */
 export async function restartPackagedRubatoApp(
   app: Pick<Electron.App, "isPackaged" | "relaunch" | "quit">,
@@ -237,54 +304,183 @@ export async function restartPackagedRubatoApp(
   if (!app.isPackaged) {
     return { accepted: false, reason: "Packaged restart is only available in packaged builds." };
   }
+  const releaser = hooks?.releaseUpdater !== undefined ? hooks.releaseUpdater : sharedUpdater;
+  const phase = releaser?.getState().phase;
+  if (phase === "installing") return { accepted: false, reason: "The update is already installing." };
+  if (releaser && phase === "downloaded") {
+    const result = await releaser.install("restart");
+    return result.accepted ? { accepted: true } : { accepted: false, reason: result.reason ?? DEFAULT_BLOCKED_REASON };
+  }
   const verdict = await evaluateCanRestart(hooks);
   if (!verdict.allowed) {
     return { accepted: false, reason: verdict.reason ?? DEFAULT_BLOCKED_REASON };
   }
   const stop = hooks?.stopBundledEngine ?? stopBundledEngine;
   await stop({ drain: true });
-  if ((hooks?.updateDownloaded ?? (() => updateDownloaded))()) {
-    const terminateWorkers = hooks?.terminateDetachedWorkers ?? terminateDetachedBundleWorkers;
-    await Promise.resolve(terminateWorkers()).catch((error) => {
-      console.warn("RubatoReleaseUpdates: failed to terminate detached bundle workers:", error);
-    });
-    engineDrainedForUpdate = true;
-    (hooks?.installDownloadedUpdate ?? (() => autoUpdater.quitAndInstall(true, true)))();
-    return { accepted: true };
-  }
   app.relaunch();
   app.quit();
   return { accepted: true };
 }
 
-/**
- * Registers packaged-mode IPC handlers (`rubato:release:info`, `rubato:release:restart`) and the
- * paired phone's restart request.
- */
-export function attachRubatoReleaseIpc(
-  electron: Pick<typeof Electron, "app" | "ipcMain">,
+/** The install record beside the app's other data, read by the next launch. */
+export function installRecordStore(directory: string) {
+  const file = path.join(directory, RUBATO_RELEASE_INSTALL_RECORD_FILE);
+  return {
+    async read(): Promise<InstallRecord | null> {
+      try {
+        const value = JSON.parse(await readFile(file, "utf8")) as Partial<InstallRecord>;
+        return typeof value.fromVersion === "string" && typeof value.targetVersion === "string"
+          ? { fromVersion: value.fromVersion, targetVersion: value.targetVersion }
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    async write(record: InstallRecord): Promise<void> {
+      await mkdir(directory, { recursive: true });
+      await writeFile(file, JSON.stringify(record));
+    },
+    async clear(): Promise<void> {
+      await rm(file, { force: true });
+    },
+  };
+}
+
+type ReleaseElectron = Pick<typeof Electron, "app" | "ipcMain"> &
+  Partial<Pick<typeof Electron, "BrowserWindow" | "autoUpdater" | "dialog">>;
+
+function broadcast(electron: ReleaseElectron, state: RubatoReleaseState) {
+  for (const window of electron.BrowserWindow?.getAllWindows() ?? []) {
+    if (!window.isDestroyed()) window.webContents.send(RUBATO_RELEASE_STATE_CHANNEL, state);
+  }
+}
+
+/** Builds the packaged app's updater over electron-updater. */
+export function createPackagedReleaseUpdater(
+  electron: ReleaseElectron,
   hooks?: RubatoReleaseLifecycleHooks,
-): void {
+  backend: ReleaseUpdaterBackend = autoUpdater as unknown as ReleaseUpdaterBackend,
+): RubatoReleaseUpdater {
+  const records = installRecordStore(electron.app.getPath("userData"));
+  return createRubatoReleaseUpdater({
+    updater: backend,
+    feed: RUBATO_GITHUB_RELEASE_FEED,
+    currentVersion: electron.app.getVersion(),
+    platform: process.platform,
+    disabledReason:
+      process.platform === "darwin" || process.platform === "win32"
+        ? null
+        : "Automatic updates are available on macOS and Windows.",
+    prepareInstall: () => prepareFullReleaseInstall(hooks),
+    recoverInstall: recoverFromFailedReleaseInstall,
+    readInstallRecord: records.read,
+    writeInstallRecord: records.write,
+    clearInstallRecord: records.clear,
+    onState: (state) => {
+      broadcast(electron, state);
+      writeRemoteUpdaterState(state);
+    },
+    log: (message, detail) => console.log(`[rubato-release] ${message}${detail ? ` ${JSON.stringify(detail)}` : ""}`),
+  });
+}
+
+/**
+ * The app menu's "Check for Updates...": checks, then says what it found and offers the next step.
+ * Resolves false outside a packaged app so the caller can fall back.
+ */
+export async function checkRubatoReleaseFromMenu(
+  dialog: Pick<typeof Electron.dialog, "showMessageBox"> | undefined,
+): Promise<boolean> {
+  const updater = sharedUpdater;
+  if (!updater || !dialog) return false;
+  const state = await updater.check("menu");
+  const show = (options: Electron.MessageBoxOptions) => dialog.showMessageBox(options);
+  switch (state.phase) {
+    case "up-to-date":
+      await show({ type: "info", title: "You're up to date", message: `Rubato ${state.currentVersion} is the newest version.`, buttons: ["OK"] });
+      break;
+    case "downloading":
+    case "available":
+      await show({
+        type: "info",
+        title: "Update downloading",
+        message: `Rubato ${state.availableVersion ?? ""} is downloading.`.replace("  ", " "),
+        detail: "Restart Rubato from the sidebar's update button or Settings > General once it is ready.",
+        buttons: ["OK"],
+      });
+      break;
+    case "downloaded": {
+      const { response } = await show({
+        type: "info",
+        title: "Update ready",
+        message: `Rubato ${state.downloadedVersion} is ready to install.`,
+        detail: "Rubato waits for running work, then restarts into the new version.",
+        buttons: ["Restart", "Later"],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response === 0) {
+        const result = await updater.install("menu");
+        if (!result.accepted)
+          await show({ type: "warning", title: "Could not install the update", message: result.reason ?? "Try again.", buttons: ["OK"] });
+      }
+      break;
+    }
+    case "installing":
+      break;
+    default:
+      await show({
+        type: "warning",
+        title: "Update check failed",
+        message: "Could not check for updates.",
+        detail: state.message ?? "Try again later.",
+        buttons: ["OK"],
+      });
+  }
+  return true;
+}
+
+function toRestartResult(result: RubatoReleaseInstallResult): RubatoReleaseRestartResult {
+  return result.accepted ? { accepted: true } : { accepted: false, reason: result.reason ?? "The update did not start." };
+}
+
+/**
+ * Registers the packaged release updater, its IPC (`rubato:release:*`) and the paired phone's
+ * restart and update requests (RubatoRemoteRestart.ts).
+ */
+export function attachRubatoReleaseIpc(electron: ReleaseElectron, hooks?: RubatoReleaseLifecycleHooks): void {
   if (releaseIpcRegistered) return;
   releaseIpcRegistered = true;
 
-  if (electron.app.isPackaged && typeof (electron.app as unknown as Partial<RubatoUpdateEventSource>).on === "function") {
-    registerBeforeQuitForUpdateHook(electron.app as unknown as RubatoUpdateEventSource, hooks);
+  const packaged = Boolean(electron.app.isPackaged);
+  if (packaged) {
+    // Both electron-updater installers announce the quit on Electron's native autoUpdater.
+    registerBeforeQuitForUpdateHook(electron.autoUpdater as unknown as RubatoUpdateEventSource | undefined, hooks);
+    sharedUpdater = createPackagedReleaseUpdater(electron, hooks);
+    sharedUpdater.start();
   }
-  if (electron.app.isPackaged) autoUpdater.on("update-downloaded", () => { updateDownloaded = true; });
+  const updater = sharedUpdater;
 
   electron.ipcMain.handle(RUBATO_RELEASE_INFO_CHANNEL, (): RubatoReleaseInfo => ({
-    isPackaged: Boolean(electron.app.isPackaged),
+    isPackaged: packaged,
     version: electron.app.getVersion(),
   }));
-
+  electron.ipcMain.handle(RUBATO_RELEASE_GET_STATE_CHANNEL, () => updater?.getState() ?? null);
+  electron.ipcMain.handle(RUBATO_RELEASE_CHECK_CHANNEL, async () => (updater ? updater.check("manual") : null));
+  electron.ipcMain.handle(RUBATO_RELEASE_INSTALL_CHANNEL, async () =>
+    updater ? updater.install("manual") : { accepted: false, reason: "Updates install only in the packaged app.", state: null },
+  );
   electron.ipcMain.handle(RUBATO_RELEASE_RESTART_CHANNEL, async (): Promise<RubatoReleaseRestartResult> => {
     return restartPackagedRubatoApp(electron.app, hooks);
   });
 
-  // A paired phone's restart (RubatoRemoteRestart.ts): the same restart as Settings > About's.
-  if (electron.app.isPackaged) {
-    watchRemoteRestart({ restart: () => restartPackagedRubatoApp(electron.app, hooks) });
+  // A paired phone's restart or update: the same calls as Settings > About's.
+  if (packaged && updater) {
+    watchRemoteRestart({
+      version: electron.app.getVersion(),
+      restart: () => restartPackagedRubatoApp(electron.app, hooks),
+      update: async () => toRestartResult(await updater.updateNow("phone")),
+    });
   }
 }
 
@@ -292,5 +488,7 @@ export function attachRubatoReleaseIpc(
 export function resetRubatoReleaseUpdateStateForTests(): void {
   engineDrainedForUpdate = false;
   releaseIpcRegistered = false;
-  updateDownloaded = false;
+  sharedUpdater?.stop();
+  sharedUpdater = null;
+  shutdownHook = null;
 }

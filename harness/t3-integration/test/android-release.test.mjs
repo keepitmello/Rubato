@@ -176,7 +176,8 @@ test('the packaged app refuses the checkout updater instead of starting a runner
     checkForUpdate: async () => { ran = true; return { available: false }; } });
   await assert.rejects(app.handle('check'), (error) => error.status === 409 && error.code === 'packaged-app');
   await assert.rejects(app.handle('restart-now'), (error) => error.status === 409 && error.code === 'not-running');
-  assert.deepEqual(await app.handle('restart-status'), { busy: false, job: null, result: null, log: null });
+  // The packaged status also names the release and the app updater's live state (none while the app is not running).
+  assert.deepEqual(await app.handle('restart-status'), { busy: false, job: null, result: null, log: null, release: '0.1.1', updater: null });
   // A packaged restart is a request the app itself takes (remote-restart.test.mjs), not the checkout runner.
   const started = await app.handle('restart');
   assert.equal(typeof started.token, 'string');
