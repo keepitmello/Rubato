@@ -223,6 +223,28 @@ describe("rubatoExtensions", () => {
       );
       expect(assistantMessages.length).toBeGreaterThanOrEqual(1);
 
+      // A live team member that rests (idle) keeps hasActiveSubagents true until settled.
+      yield* ext.handleSubagentRecord({
+        type: "rubato_subagent",
+        taskId: "st_team_member",
+        memberName: "updater-owner",
+        workflowName: "rubato-updater",
+        parentAgentId: "call_team",
+        label: "Implement fix",
+        status: "idle",
+      });
+      expect(ext.hasActiveSubagents()).toBe(true);
+      yield* ext.handleSubagentRecord({
+        type: "rubato_subagent",
+        taskId: "st_team_member",
+        memberName: "updater-owner",
+        workflowName: "rubato-updater",
+        parentAgentId: "call_team",
+        label: "Implement fix",
+        status: "completed",
+      });
+      expect(ext.hasActiveSubagents()).toBe(false);
+
       // Todo plan projection & superseding
       yield* ext.handleTodoRecord({
         type: "rubato_todo",

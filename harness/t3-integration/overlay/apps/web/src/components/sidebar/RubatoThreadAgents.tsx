@@ -33,7 +33,12 @@ export function AgentMarks({ agents, max = MARKS_SHOWN }: { agents: readonly Wor
   return (
     <span className="flex shrink-0 items-center gap-1 [--rb-mark-surface:transparent]">
       {agents.slice(0, max).map((agent) => (
-        <AgentModelMark key={agent.id} model={agent.model} size="sm" />
+        <AgentModelMark
+          key={agent.id}
+          model={agent.model}
+          size="sm"
+          {...(agent.working === false ? { className: "opacity-55" } : {})}
+        />
       ))}
       {extra > 0 ? <span className="text-xs tabular-nums text-muted-foreground">+{extra}</span> : null}
     </span>
@@ -116,7 +121,7 @@ export function AgentLines({
             onPointerDown={keep}
             className="flex h-5 w-full min-w-0 items-center gap-1.5 rounded-sm text-left text-xs [--rb-mark-surface:transparent] hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <AgentModelMark model={agent.model} state="working" size="sm" />
+            <AgentModelMark model={agent.model} state={agent.working === false ? "waiting" : "working"} size="sm" />
             {agent.name ? (
               <span className="shrink-0 text-foreground/85" translate="no">
                 {agent.name}

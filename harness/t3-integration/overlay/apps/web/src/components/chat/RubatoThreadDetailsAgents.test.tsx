@@ -102,6 +102,21 @@ describe("summarizeThreadDetailsAgents", () => {
     expect(summary.agents.map((row) => row.id)).toEqual(["solo"]);
   });
 
+  it("omits failed or cancelled members from a running team roster", () => {
+    const summary = summarizeThreadDetailsAgents(
+      deriveAgentPanelModel({
+        agents: [
+          team("t1", "running", "updater"),
+          member("m-failed", "t1", "failed", "owner"),
+          member("m-cancelled", "t1", "cancelled", "owner"),
+          member("m-live", "t1", "idle", "owner"),
+          member("m-verifier", "t1", "running", "verifier"),
+        ],
+      }),
+    );
+    expect(summary.teams[0]?.members.map((m) => m.id)).toEqual(["m-live", "m-verifier"]);
+  });
+
   it("draws a member without a role as an owner", () => {
     const summary = summarizeThreadDetailsAgents(
       deriveAgentPanelModel({

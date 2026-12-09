@@ -186,6 +186,11 @@ export class SessionStateFold {
       this.changed();
       return;
     }
+    if (event.type === 'task.replaced') {
+      const taskId = nonempty(payload.taskId);
+      if (taskId && this.agents.delete(taskId)) this.changed();
+      return;
+    }
     if (!['task.started', 'task.updated', 'task.progress', 'task.completed'].includes(event.type)) return;
     const taskId = nonempty(payload.taskId);
     if (!taskId) return;
@@ -228,26 +233,44 @@ export class SessionStateFold {
     this.agents.set(taskId, row);
     this.changed();
   }
-  /** An agent is working, or resting on work of its own that will wake it: its next change is still to come. */
+  /** An agent is working, or belongs to a live (not yet shut down) team, or rests on awaited work. */
   hasAgentsUnderWay() {
+    const liveTeamIds = new Set(
+      [...this.agents.values()]
+        .filter((row) => row.taskType === 'local_workflow' && (row.status === 'running' || row.status === 'idle'))
+        .map((row) => row.taskId),
+    );
     return [...this.agents.values()].some((row) => row.taskType !== 'local_workflow'
-      && (row.status === 'running' || row.status === 'waiting' || (row.status === 'idle' && row.awaiting?.length > 0)));
+      && (row.status === 'running'
+        || row.status === 'waiting'
+        || (row.status === 'idle' && (row.awaiting?.length > 0 || liveTeamIds.has(row.parentAgentId)))));
   }
   setCache(value) { this.cache = value ?? null; }
   snapshot() {
     const rows = [...this.agents.values()];
     const teams = rows.filter((row) => row.taskType === 'local_workflow');
-    const teamIds = new Set(teams.map((team) => team.taskId));
+    const teamById = new Map(teams.map((team) => [team.taskId, team]));
+    const isTeamLive = (team) => Boolean(team && team.status !== 'completed' && team.status !== 'failed' && team.status !== 'stopped');
+    // For any live team, drop failed/stopped ghost rows (e.g., an earlier failed attempt saved before replacement).
+    const hiddenGhostIds = new Set();
+    for (const row of rows) {
+      if (row.taskType === 'local_workflow') continue;
+      const parentTeam = teamById.get(row.parentAgentId);
+      if (isTeamLive(parentTeam) && (row.status === 'failed' || row.status === 'stopped')) {
+        hiddenGhostIds.add(row.taskId);
+      }
+    }
+    const visibleAgents = rows.filter((row) => row.taskType !== 'local_workflow' && !hiddenGhostIds.has(row.taskId));
     const agentOf = ({ taskType: _type, workflowName: _workflow, board: _board, summary: _summary, ...row }) =>
-      ({ ...row, ...(teamIds.has(row.parentAgentId) ? { teamRunId: row.parentAgentId } : {}) });
+      ({ ...row, ...(teamById.has(row.parentAgentId) ? { teamRunId: row.parentAgentId } : {}) });
     return {
       speedIndex: this.speedIndex,
-      agents: rows.filter((row) => row.taskType !== 'local_workflow').map(agentOf),
+      agents: visibleAgents.map(agentOf),
       teams: teams.map((team) => ({
         teamRunId: team.taskId, name: team.workflowName ?? team.label ?? 'Team', status: team.status,
         ...(team.runtimeTeamRunId ? { runtimeTeamRunId: team.runtimeTeamRunId } : {}),
         ...(team.spawnToolCallId ? { spawnToolCallId: team.spawnToolCallId } : {}),
-        members: rows.filter((row) => row.parentAgentId === team.taskId).map((row) => row.taskId),
+        members: visibleAgents.filter((row) => row.parentAgentId === team.taskId).map((row) => row.taskId),
         board: team.board ?? { tasks: [] }, startedAt: team.startedAt, updatedAt: team.updatedAt,
         ...(team.completedAt ? { completedAt: team.completedAt } : {}),
       })),

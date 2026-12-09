@@ -902,9 +902,15 @@ export class EventProjection {
       team.done = false; team.terminal = undefined; team.resting = false;
       this.progressTask(team, { description: 'running', status: 'running' });
     }
-    // The replaced attempt keeps its row under the team but no longer decides how the team ends.
+    // Drop the replaced attempt from the live team roster so failed/replaced rows do not linger.
     const previous = details.kind === 'replaced' ? nonempty(details.previous_task_id) : undefined;
-    if (previous && previous !== memberId && this.children.get(previous) === team.toolUseId) this.children.delete(previous);
+    if (previous && previous !== memberId && this.children.get(previous) === team.toolUseId) {
+      this.children.delete(previous);
+      const prevTask = this.tasks.get(previous);
+      if (prevTask) {
+        this.taskEvent('task.replaced', { taskId: previous, replacedBy: memberId, parentAgentId: team.taskId }, prevTask);
+      }
+    }
     this.rememberChild(memberId, team.toolUseId);
     const child = this.startTask(memberId, { taskId: memberId,
       label: nonempty(member.task_summary) || nonempty(member.name), taskType: 'subagent',

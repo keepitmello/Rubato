@@ -465,6 +465,7 @@ interface TrackedRubatoSubagent {
   readonly parentProviderThreadId: ProviderThreadId | null;
   readonly parentProviderTurnId: ProviderTurnId | null;
   readonly startedAt: DateTime.Utc;
+  readonly isTeamMember: boolean;
   status: OrchestrationV2Subagent["status"];
   modelSelection: ModelSelection;
   childOrdinal: number;
@@ -769,6 +770,7 @@ export function createRubatoAdapterExtensions(deps: RubatoAdapterExtensionDeps) 
         parentProviderThreadId: ctx.providerThread.id,
         parentProviderTurnId: ctx.providerTurnId,
         startedAt,
+        isTeamMember: Boolean(update.workflowName || update.parentAgentId),
         status: update.status,
         modelSelection,
         childOrdinal: 0,
@@ -993,6 +995,7 @@ export function createRubatoAdapterExtensions(deps: RubatoAdapterExtensionDeps) 
   const hasActiveSubagents = () => {
     for (const tracked of subagents.values()) {
       if (ACTIVE_SUBAGENT_STATUSES.has(tracked.status)) return true;
+      if (tracked.isTeamMember && tracked.status === "idle") return true;
     }
     return false;
   };

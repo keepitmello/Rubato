@@ -235,13 +235,15 @@ function useMarkSurface(pane: Pane) {
   return pane === "sidebar" ? theme["--color-drawer"] : theme["--color-screen"];
 }
 
-/** The agents' logos side by side, the ones past `max` as "+n"; all of them work, so no state dot. */
+/** The agents' logos side by side, the ones past `max` as "+n"; idle live team members dim slightly. */
 function AgentMarks(props: { agents: readonly WorkingAgent[]; max: number; size?: number }) {
   const extra = props.agents.length - props.max;
   return (
     <View className="flex-row items-center gap-1.5">
       {props.agents.slice(0, props.max).map((agent) => (
-        <ProviderIcon key={agent.id} provider="rubato-pi" model={agent.model} size={props.size ?? 16} />
+        <View key={agent.id} style={agent.working === false ? { opacity: 0.55 } : undefined}>
+          <ProviderIcon provider="rubato-pi" model={agent.model} size={props.size ?? 16} />
+        </View>
       ))}
       {extra > 0 ? <Text className="text-xs tabular-nums text-foreground-muted">+{extra}</Text> : null}
     </View>
@@ -295,13 +297,18 @@ function AgentLines(props: { agents: readonly WorkingAgent[]; environmentId: str
                 ...(agent.cwd ? { cwd: agent.cwd } : {}),
                 title: agent.name ?? l("에이전트", "Agent"),
                 model: agent.model,
-                live: true,
+                live: agent.working !== false,
               }),
             )
           }
           className="min-h-[36px] flex-row items-center gap-2 active:opacity-60"
         >
-          <AgentModelMark model={agent.model} dotColor={theme["--color-primary"]} surfaceColor={surface} size={16} />
+          <AgentModelMark
+            model={agent.model}
+            dotColor={agent.working === false ? theme["--color-foreground-muted"] : theme["--color-primary"]}
+            surfaceColor={surface}
+            size={16}
+          />
           {agent.name ? <Text className="text-sm text-foreground">{agent.name}</Text> : null}
           <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-muted">
             {agent.doing ?? ""}

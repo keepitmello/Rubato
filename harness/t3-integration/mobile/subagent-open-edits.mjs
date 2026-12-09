@@ -9,6 +9,10 @@ export const mobileSubagentOpenOverlays = [
   'apps/mobile/src/features/threads/rubatoSubagentOpen.ts',
   'apps/mobile/src/features/threads/rubatoSubagentTask.ts',
   'apps/mobile/src/features/threads/rubatoSubagentTask.test.ts',
+  'apps/mobile/src/features/threads/rubatoThreadAgentsModel.ts',
+  'apps/mobile/src/features/threads/rubatoThreadAgentsModel.test.ts',
+  'apps/mobile/src/features/threads/rubatoThreadAgents.ts',
+  'apps/mobile/src/features/threads/RubatoThreadAgentsSheetBody.tsx',
 ];
 
 export const mobileSubagentOpenEdits = {
@@ -40,5 +44,28 @@ export const mobileSubagentOpenEdits = {
         + '                  )\n'
         + '                    return;\n'
         + '                  if (target === null) return;\n', 'replace'],
+  ],
+  'apps/mobile/src/features/threads/ThreadDetailScreen.tsx': [
+    ['import { useThreadTurnSubagents } from "./ThreadAgentsSheet";\n',
+      'import { useRubatoAgentsPillSegment } from "./rubatoThreadAgents";\n'],
+    ['  const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);\n',
+      '  const agentsSegment = useRubatoAgentsPillSegment(\n'
+        + '    props.selectedThreadDetailRef,\n'
+        + '    resolveSubagentPillSegment(turnSubagents, messages),\n'
+        + '  );\n', 'replace'],
+  ],
+  'apps/mobile/src/features/threads/ThreadAgentsSheet.tsx': [
+    ['import { useOpenThreadInspector } from "./thread-inspector-navigation";\n',
+      'import { RubatoThreadAgentsSheetBody, useRubatoThreadAgentsSheetView } from "./RubatoThreadAgentsSheetBody";\n'],
+    ['  const turn = useThreadTurnSubagents(target);\n',
+      '  const rubatoAgentsView = useRubatoThreadAgentsSheetView(target);\n'],
+    ['      {subagents.length === 0 ? (\n',
+      '      {rubatoAgentsView.handled ? (\n'
+        + '        <RubatoThreadAgentsSheetBody\n'
+        + '          environmentId={target.environmentId}\n'
+        + '          threadId={target.threadId}\n'
+        + '          derived={rubatoAgentsView.derived}\n'
+        + '        />\n'
+        + '      ) : subagents.length === 0 ? (\n', 'replace'],
   ],
 };

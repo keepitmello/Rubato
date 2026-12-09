@@ -177,6 +177,92 @@ describe("Agents panel rows from the server's session state", () => {
   });
 });
 
+describe("activeBadgeCount and Rubato projected deduplication", () => {
+  it("counts idle members of an active team in activeBadgeCount until the team settles", () => {
+    const restingTeam: RubatoSessionState = {
+      speedIndex: null,
+      cache: null,
+      teams: [{ teamRunId: "team-1", name: "release", status: "idle", members: ["st_a", "st_b"], board: { tasks: [] } }],
+      agents: [
+        { taskId: "st_a", title: "owner", memberName: "owner", role: "owner", status: "idle", teamRunId: "team-1", startedAt: "2026-10-18T00:00:00Z", updatedAt: "2026-10-18T00:01:00Z" },
+        { taskId: "st_b", title: "verifier", memberName: "verifier", role: "verifier", status: "idle", teamRunId: "team-1", startedAt: "2026-10-18T00:00:00Z", updatedAt: "2026-10-18T00:01:00Z" },
+      ],
+    };
+    const liveModel = deriveAgentPanelModel({ agents: rubatoAgentsFromSessionState(restingTeam) });
+    expect(liveModel.liveCount).toBe(0);
+    expect(liveModel.activeBadgeCount).toBe(2);
+
+    const endedTeam: RubatoSessionState = {
+      ...restingTeam,
+      teams: [{ teamRunId: "team-1", name: "release", status: "completed", members: ["st_a", "st_b"], board: { tasks: [] } }],
+      agents: restingTeam.agents.map((a) => ({ ...a, status: "completed" as const })),
+    };
+    const endedModel = deriveAgentPanelModel({ agents: rubatoAgentsFromSessionState(endedTeam) });
+    expect(endedModel.activeBadgeCount).toBe(0);
+  });
+
+  it("deduplicates Rubato projected node ids against bare taskIds and drops evicted failed ghosts", () => {
+    const state: RubatoSessionState = {
+      speedIndex: null,
+      cache: null,
+      teams: [{ teamRunId: "team-1", name: "updater", status: "running", members: ["st_owner"], board: { tasks: [] } }],
+      agents: [
+        { taskId: "st_owner", title: "owner", memberName: "owner", role: "owner", status: "idle", teamRunId: "team-1", startedAt: "2026-10-18T00:00:00Z", updatedAt: "2026-10-18T00:01:00Z" },
+      ],
+    };
+    const projected = rubatoAgentsFromProjectedSubagents([
+      {
+        id: "node:provider:rubato-pi:native-item:rubato%3Asubagent%3Ast_owner" as never,
+        threadId: "t1" as never,
+        runId: null,
+        parentNodeId: "root" as never,
+        origin: "provider_native",
+        createdBy: "agent",
+        driver: "rubato-pi" as never,
+        providerInstanceId: "rubato" as never,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Work",
+        title: "owner",
+        model: "anthropic/claude-opus-5-5-sub",
+        status: "idle",
+        result: null,
+        startedAt: DateTime.makeUnsafe("2026-10-18T00:00:00Z"),
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-10-18T00:01:00Z"),
+        promptOmitted: false,
+        resultOmitted: false,
+      } as never,
+      {
+        id: "node:provider:rubato-pi:native-item:rubato%3Asubagent%3Ast_failed_old" as never,
+        threadId: "t1" as never,
+        runId: null,
+        parentNodeId: "root" as never,
+        origin: "provider_native",
+        createdBy: "agent",
+        driver: "rubato-pi" as never,
+        providerInstanceId: "rubato" as never,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Old attempt",
+        title: "owner",
+        model: "anthropic/claude-opus-5-5",
+        status: "failed",
+        result: "auth blocked",
+        startedAt: DateTime.makeUnsafe("2026-10-18T00:00:00Z"),
+        completedAt: DateTime.makeUnsafe("2026-10-18T00:00:05Z"),
+        updatedAt: DateTime.makeUnsafe("2026-10-18T00:00:05Z"),
+        promptOmitted: false,
+        resultOmitted: false,
+      } as never,
+    ]);
+    const merged = mergeRubatoAgents(rubatoAgentsFromSessionState(state), projected);
+    expect(merged.map((a) => a.id)).toEqual(["team-1", "st_owner"]);
+  });
+});
+
 describe("agentModelText", () => {
   it("names the company a Rubato model runs through before the model", () => {
     expect(agentModelText({ model: "anthropic/claude-opus-5-5-sub", modelLabel: "Opus 5.5 [sub] · High", effort: "high" })).toBe(

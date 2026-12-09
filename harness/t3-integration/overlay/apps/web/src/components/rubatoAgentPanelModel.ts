@@ -87,6 +87,8 @@ export interface AgentPanelModel {
   readonly totalTokens: number;
   readonly hasAgents: boolean;
   readonly liveCount: number;
+  /** Running/waiting agents plus live idle members of active (not shut down) teams, for the launcher badge. */
+  readonly activeBadgeCount: number;
 }
 
 const EMPTY_PANEL_MODEL: AgentPanelModel = {
@@ -100,6 +102,7 @@ const EMPTY_PANEL_MODEL: AgentPanelModel = {
   totalTokens: 0,
   hasAgents: false,
   liveCount: 0,
+  activeBadgeCount: 0,
 };
 
 const byFirstSeen = (a: RubatoSubagent, b: RubatoSubagent) =>
@@ -190,6 +193,18 @@ export function deriveAgentPanelModel({
     totalTokens += agent.usage?.totalTokens ?? 0;
   }
 
+  let liveTeamIdleCount = 0;
+  for (const group of workflowGroups) {
+    if (isTerminalSubagentStatus(group.workflow.status)) continue;
+    const allMembers = [
+      ...group.phases.flatMap((phase) => phase.members),
+      ...group.unphasedMembers,
+    ];
+    for (const member of allMembers) {
+      if (member.status === "idle") liveTeamIdleCount += 1;
+    }
+  }
+
   return {
     workflows: workflowGroups,
     // Updates must never reshuffle rows that remain visible.
@@ -202,6 +217,7 @@ export function deriveAgentPanelModel({
     totalTokens,
     hasAgents: true,
     liveCount: runningCount + waitingCount,
+    activeBadgeCount: runningCount + waitingCount + liveTeamIdleCount,
   };
 }
 
@@ -368,14 +384,38 @@ function selectionEffort(selection: OrchestrationV2Subagent["modelSelection"]): 
  * Merges Rubato session-state agents with T3 projected subagents, preferring the richer
  * session-state row when both carry the same id.
  */
+const RUBATO_PROJECTED_SUBAGENT_ID = /(?:rubato%3Asubagent%3A|rubato:subagent:)(st_[0-9a-zA-Z_-]+)/;
+
+function rubatoTaskIdOf(id: string): string | null {
+  const match = RUBATO_PROJECTED_SUBAGENT_ID.exec(id);
+  return match?.[1] ?? null;
+}
+
 export function mergeRubatoAgents(
   sessionAgents: ReadonlyArray<RubatoSubagent>,
   projectedAgents: ReadonlyArray<RubatoSubagent>,
 ): RubatoSubagent[] {
   if (projectedAgents.length === 0) return [...sessionAgents];
   if (sessionAgents.length === 0) return [...projectedAgents];
-  const seen = new Set(sessionAgents.map((agent) => agent.id));
-  return [...sessionAgents, ...projectedAgents.filter((agent) => !seen.has(agent.id))];
+  const seen = new Set<string>();
+  for (const agent of sessionAgents) {
+    seen.add(agent.id);
+    const bare = rubatoTaskIdOf(agent.id);
+    if (bare) seen.add(bare);
+  }
+  return [
+    ...sessionAgents,
+    ...projectedAgents.filter((agent) => {
+      if (seen.has(agent.id)) return false;
+      const bare = rubatoTaskIdOf(agent.id);
+      if (bare) {
+        if (seen.has(bare)) return false;
+        // Drop orphaned failed/cancelled Rubato projected rows that session-state already evicted (e.g. replaced attempts).
+        if (agent.status === "failed" || agent.status === "cancelled" || agent.status === "interrupted") return false;
+      }
+      return true;
+    }),
+  ];
 }
 
 /**
