@@ -380,8 +380,8 @@ export function createOnboardingService({
         return { providers: [] };
       }),
       Promise.resolve().then(readBrowser).catch(() => ({
-        effectiveBackend: platform === 'win32' ? 'ego' : 'aside',
-        asideSupported: platform !== 'win32',
+        effectiveBackend: 'aside',
+        asideSupported: true,
         installed: { aside: false, ego: false },
       })),
       Promise.resolve().then(readCompanion).catch(() => ({ settings: { enabled: false }, items: [] })),
@@ -398,14 +398,14 @@ export function createOnboardingService({
       ...(authError ? { authError } : {}),
     };
 
-    const activeBackend = browser?.effectiveBackend ?? (platform === 'win32' ? 'ego' : 'aside');
+    const activeBackend = browser?.effectiveBackend ?? 'aside';
     const browserInstalled = activeBackend === 'ego'
       ? Boolean(browser?.installed?.ego)
       : Boolean(browser?.installed?.aside);
     const browserStep = {
       done: browserInstalled,
       backend: activeBackend,
-      asideSupported: Boolean(browser?.asideSupported ?? platform !== 'win32'),
+      asideSupported: Boolean(browser?.asideSupported ?? true),
       installed: {
         aside: Boolean(browser?.installed?.aside),
         ego: Boolean(browser?.installed?.ego),

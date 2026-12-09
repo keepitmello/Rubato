@@ -86,7 +86,8 @@ test("headless agent onboarding completes models, browser, memory key, and segno
     const data = JSON.parse(io.out());
     assert.equal(data.platform, "win32");
     assert.equal(data.steps.models.done, false);
-    assert.equal(data.steps.browser.done, true);
+    assert.equal(data.steps.browser.backend, "aside");
+    assert.equal(data.steps.browser.done, false);
     assert.equal(data.steps.segno.done, false);
     assert.ok(data.missing.includes("models"));
     assert.ok(data.nextActions.some((a) => a.step === "models"));
