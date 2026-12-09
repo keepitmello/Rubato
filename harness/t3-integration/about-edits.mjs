@@ -5,6 +5,7 @@
 export const aboutOverlays = [
   'apps/web/src/state/rubatoApp.ts',
   'apps/web/src/components/settings/RubatoAboutSection.tsx',
+  'apps/web/src/components/settings/RubatoMobileAppRow.tsx',
   'apps/web/src/state/rubatoApp.test.tsx',
   'apps/web/src/state/rubatoPush.ts',
   'apps/web/src/components/settings/RubatoCompanionThreadNotifications.tsx',
@@ -30,6 +31,8 @@ export const aboutEdits = {
       ].join('\n')],
   ],
   'apps/web/src/components/settings/SettingsPanels.tsx': [
+    ['import { MobileAppSettingsRow } from "./MobileAppSettingsRow";\n',
+      'import { RubatoMobileAppRow } from "./RubatoMobileAppRow";\n', 'replace'],
     ['import { useDesktopUpdateState } from "../../state/desktopUpdate";\n',
       'import { RubatoAboutSection } from "./RubatoAboutSection";\n'
         + 'import { RubatoCompanionThreadNotifications, RubatoDesktopFocusNotifications } from "./RubatoCompanionThreadNotifications";\n'],
@@ -45,6 +48,8 @@ export const aboutEdits = {
         '',
       ].join('\n'),
       'replace'],
+    ['        <MobileAppSettingsRow />\n',
+      '        <RubatoMobileAppRow />\n', 'replace'],
   ],
   'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
     ['import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";\n',

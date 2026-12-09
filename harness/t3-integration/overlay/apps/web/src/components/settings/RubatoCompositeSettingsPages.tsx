@@ -13,6 +13,7 @@ import { LabsSettingsPanel } from "./LabsSettingsPanel";
 import { RubatoAboutSection } from "./RubatoAboutSection";
 import { RubatoAutoCompactSettingsRows } from "./RubatoAutoCompactSettings";
 import { RubatoBrowserAgentSettingsSection } from "./RubatoBrowserAgentSettings";
+import { RubatoPhoneConnectWizard } from "./RubatoPhoneConnectWizard";
 import { RubatoPhoneSettingsPanel } from "./RubatoPhoneSettings";
 import { RubatoSectionScope } from "./rubatoSectionFilter";
 import { RubatoSectionSizesSection } from "./RubatoSectionSizes";
@@ -62,6 +63,7 @@ export function RubatoBrowserPage() {
 export function RubatoConnectionsAndDevicesPage() {
   return (
     <SettingsPageContainer>
+      <RubatoPhoneConnectWizard />
       <RubatoSectionScope>
         <RubatoPhoneSettingsPanel />
       </RubatoSectionScope>

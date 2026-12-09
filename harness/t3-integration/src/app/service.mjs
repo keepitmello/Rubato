@@ -28,6 +28,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { androidReleaseSource, readAndroidBuild } from './android-release.mjs';
+import { getMobileSetupStatus, installTailscale, openTailscaleApp } from './mobile-setup.mjs';
 import { findBundleDir, readBundleManifest } from '../../../rubato-pi/src/runtime-paths.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -299,6 +300,16 @@ export function createAppService(options = {}) {
   };
   Object.assign(actions, {
     android: async () => ({ android: (await androidBuild({ waitMs: releaseWaitMs }))?.info ?? null }),
+    'mobile-setup': async () => {
+      const local = readAndroidBuild(androidDir) ?? (await release.cached());
+      return getMobileSetupStatus({
+        env: childEnv,
+        releaseVersion: manifest?.version ?? null,
+        androidInfo: local?.info ?? null,
+      });
+    },
+    'tailscale-install': () => installTailscale({ env: childEnv }),
+    'tailscale-open': () => openTailscaleApp({ env: childEnv }),
   });
   return {
     /** The APK to send for `android-apk`, or an error the phone can show. */
@@ -317,9 +328,10 @@ export function createAppService(options = {}) {
 
 export async function handleAppRequest(service, request) {
   const action = new URL(request.url).pathname.split('/').filter(Boolean).at(-1) ?? '';
-  if (request.method !== 'POST' && (request.method !== 'GET' || action === 'restart-app'))
+  const postOnly = action === 'restart-app' || action === 'tailscale-install' || action === 'tailscale-open';
+  if (request.method !== 'POST' && (request.method !== 'GET' || postOnly))
     return Response.json({
-      error: { code: 'method', message: action === 'restart-app' ? 'Use POST.' : 'Use GET or POST.' },
+      error: { code: 'method', message: postOnly ? 'Use POST.' : 'Use GET or POST.' },
     }, { status: 405 });
   try {
     if (action === 'android-apk') {
