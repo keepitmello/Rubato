@@ -7,7 +7,10 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { readBrowserAgentSettings } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
+import {
+  asideCliSearchDirs,
+  readBrowserAgentSettings,
+} from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
 import { readWorkerProgressSteps, stopWorker, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
 
 const execFileDefault = promisify(execFileCb);
@@ -35,9 +38,9 @@ export function parseMarkedJson(stdout) {
   return null;
 }
 
-function withLocalBinEnv(baseEnv = process.env) {
+function withLocalBinEnv(baseEnv = process.env, platform = process.platform) {
   const env = { ...baseEnv };
-  if (process.platform !== "win32") {
+  if (platform !== "win32") {
     const home = env.HOME ?? env.USERPROFILE ?? os.homedir();
     const localBin = path.join(home, ".local", "bin");
     const brewBin = "/opt/homebrew/bin";
@@ -46,6 +49,13 @@ function withLocalBinEnv(baseEnv = process.env) {
       if (!parts.includes(dir)) parts.unshift(dir);
     }
     env.PATH = parts.join(":");
+  } else {
+    const pathKey = Object.keys(env).findLast((k) => k.toUpperCase() === "PATH") ?? "PATH";
+    const parts = String(env[pathKey] ?? "").split(";").filter(Boolean);
+    for (const dir of [...asideCliSearchDirs({ platform: "win32", env })].reverse()) {
+      if (!parts.some((p) => p.toLowerCase() === dir.toLowerCase())) parts.unshift(dir);
+    }
+    env[pathKey] = parts.join(";");
   }
   return env;
 }
@@ -372,14 +382,10 @@ export function createBrowserMirrorService({
 
   function snapshotAsidePersonalTabs(entry) {
     if (entry.backend !== "aside") return;
-    if (platform !== "darwin") {
-      entry.snapshotState = "failed";
-      return;
-    }
     entry.snapshotState = "pending";
     const script = `const list = await listBrowserTabs(); console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ids: Array.isArray(list) ? list.map((t) => String(t.targetId ?? t.id ?? "")).filter(Boolean) : [] }));`;
     void execFile("aside", ["repl", "--", script], {
-      env: withLocalBinEnv(env),
+      env: withLocalBinEnv(env, platform),
       timeout: 3_500,
       maxBuffer: 2 * 1024 * 1024,
       windowsHide: true,
@@ -497,7 +503,7 @@ export function createBrowserMirrorService({
           } else {
             if (!entry.asideSessionId) throw new Error("Aside 작업을 아직 멈출 수 없어. 작업이 끝난 뒤 조작해줘.");
             await execFile("aside", ["session", "stop", entry.asideSessionId], {
-              env: withLocalBinEnv(env),
+              env: withLocalBinEnv(env, platform),
               timeout: INPUT_TIMEOUT_MS,
               windowsHide: true,
             });
@@ -623,7 +629,7 @@ export function createBrowserMirrorService({
   }
 
   async function runCaptureOnce(backend, excludeTargetIds = []) {
-    const runEnv = withLocalBinEnv(env);
+    const runEnv = withLocalBinEnv(env, platform);
     let stdout = "";
     if (backend === "ego") {
       const script = buildEgoCaptureScript({ targetId: selectedTargetId, spaceId: selectedSpaceId });
@@ -635,9 +641,6 @@ export function createBrowserMirrorService({
       });
       stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
     } else {
-      if (platform !== "darwin") {
-        return { ok: false, empty: true, backend, tabs: [], error: "Aside is only available on macOS." };
-      }
       const script = buildAsideCaptureScript({ targetId: selectedTargetId, excludeTargetIds });
       const res = await execFile("aside", ["repl", "--", script], {
         env: runEnv,
@@ -772,7 +775,7 @@ export function createBrowserMirrorService({
       if (backend === "aside" && active?.asideSessionId) {
         try {
           await execFile("aside", ["session", "steer", active.asideSessionId, "--", prompt], {
-            env: withLocalBinEnv(env),
+            env: withLocalBinEnv(env, platform),
             timeout: INPUT_TIMEOUT_MS,
             windowsHide: true,
           });
@@ -798,7 +801,7 @@ export function createBrowserMirrorService({
       return failed ?? { ok: false, error: "워커를 멈췄어. 새 화면을 확인한 뒤 다시 조작해줘." };
     }
 
-    const runEnv = withLocalBinEnv(env);
+    const runEnv = withLocalBinEnv(env, platform);
     try {
       let stdout = "";
       if (backend === "ego") {
@@ -810,9 +813,6 @@ export function createBrowserMirrorService({
         });
         stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
       } else {
-        if (platform !== "darwin") {
-          return { ok: false, error: "Aside is only available on macOS." };
-        }
         const script = buildAsideInputScript(action, input, { targetId: selectedTargetId });
         const res = await execFile("aside", ["repl", "--", script], {
           env: runEnv,
@@ -909,7 +909,7 @@ export function createBrowserMirrorService({
           "-movflags", "+faststart",
           mp4Path,
         ],
-        { env: withLocalBinEnv(env), timeout: FFMPEG_TIMEOUT_MS, windowsHide: true },
+        { env: withLocalBinEnv(env, platform), timeout: FFMPEG_TIMEOUT_MS, windowsHide: true },
       );
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     } catch (error) {

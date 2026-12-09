@@ -26,7 +26,7 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 
 ### Tools & Permissions
 - **Browser** — `Settings › Browser` (`/settings/browser`)
-  - **Browser agent**: Choose between `Aside` (macOS only) and `ego (lite)` (macOS + Windows default; `Aside` is dimmed/disabled on Windows). Model & reasoning effort live in `Settings › Models`.
+  - **Browser agent**: Choose between `Aside` (default on macOS and Windows) and `ego (lite)` (selectable on macOS and Windows). Model & reasoning effort live in `Settings › Models`.
   - Built-in preview browser access, browsing, and recordings.
 - **Permissions & Computer Use** — `Settings › Permissions & Computer Use` (`/settings/permissions`)
   - macOS Screen Recording, Accessibility, Automation permissions and Cua Driver computer-use setup.
@@ -77,7 +77,7 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 ## 3. Core Capabilities & Tools
 
 - **Multi-model Teams & Subagents**: `Agent` (single child), `team_create` (multi-agent team with owners + independent verifier). Guided by `agent-taskforce`, `dispatching`, and `model-guide` skills.
-- **Browser Agent (`browser_agent`)**: delegates web research and signed-in site work to `Aside` (macOS) or `ego (lite)` (macOS + Windows lightweight worker with zero thread-list clutter).
+- **Browser Agent (`browser_agent`)**: delegates web research and signed-in site work to `Aside` (macOS + Windows) or `ego (lite)` (macOS + Windows lightweight worker with zero thread-list clutter).
 - **Deep Research (`deep_research`)**: submits deep analysis/synthesis to ChatGPT Pro via `outpost`.
 - **Gemini Task (`gemini_task`)**: macOS-only async delegation to Gemini.app Task mode via `gemini-task-bridge`.
 - **Computer Use**: native OS GUI control via **Cua Driver** (`macos-computer-use` skill on macOS via `/Applications/CuaDriver.app`; `cua-driver` on Windows).
@@ -109,7 +109,7 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 ## 5. Common Troubleshooting
 
 - **Memory search returns 0 results or fails**: Run `msearch --doctor`. Check 4 items: (1) Redis 8.4.0 + Search 8.4.2 on port 6380 (macOS: `harness/msearch/redis-service.sh --apply`; Windows/Linux: Docker container `rubato-msearch-redis` — make sure Docker Desktop is running), (2) Python 3.13.2 venv (`uv`), (3) JDK 17 (`brew install openjdk@17` / `winget install Microsoft.OpenJDK.17`), (4) `OPENAI_API_KEY` in `~/.rubato/msearch/.env`.
-- **`browser_agent` fails on Windows or with ego (lite)**: Make sure `ego (lite)` is installed and its first-run onboarding is finished so `ego-browser` is on PATH. Verify with `ego-browser nodejs -e "console.log('ready')"`. On Windows, `Aside` is unsupported; use `ego (lite)`.
+- **`browser_agent` fails on Windows or with ego (lite)**: For `ego (lite)`, make sure it is installed and first-run onboarding is finished so `ego-browser` is on PATH (`ego-browser nodejs -e "console.log('ready')"`). For `Aside` on Windows, install Aside and its CLI (`%LOCALAPPDATA%\Aside\CLI\current\aside.exe` or on PATH).
 - **Cua Driver (Computer use) says daemon not running or socket stuck (macOS)**: Check `Settings › Permissions & Computer Use` to grant Screen Recording + Accessibility + Automation, or restart `/Applications/CuaDriver.app`.
 - **Provider login expired / model unavailable**: Re-authenticate in `Settings › Providers`.
 - **App behaves stale after an update**: Restart via `Settings › About` or `rubato restart`.
@@ -148,7 +148,7 @@ Agents can perform any Rubato configuration directly via config files, CLI comma
 ### Browser Agent
 - **Config**: `~/.rubato/browser-agent.json`
   - `{ "backend": "aside" | "ego", "egoModel": "<provider/model>" (omit for Auto), "egoThinking": "low" }`
-  - Windows always forces `backend: "ego"`.
+  - Defaults to `aside` on both macOS and Windows; either `aside` or `ego` can be selected on both OSes.
 
 ### Scheduled Tasks
 - **Store & CLI**: `@rubato/schedule-core` / `rubato schedule ...` (`harness/t3-integration/src/schedule/service.mjs`, `harness/scheduler/`).

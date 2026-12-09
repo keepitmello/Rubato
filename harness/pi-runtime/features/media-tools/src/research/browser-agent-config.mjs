@@ -108,11 +108,34 @@ export function browserAgentConfigPath(env = process.env) {
 }
 
 export function asideSupportedOnPlatform(platform = process.platform) {
-	return platform !== "win32";
+	void platform;
+	return true;
 }
 
 export function defaultBackendForPlatform(platform = process.platform) {
-	return asideSupportedOnPlatform(platform) ? "aside" : "ego";
+	void platform;
+	return "aside";
+}
+
+export function asideCliSearchDirs({ platform = process.platform, env = process.env } = {}) {
+	const home = env.HOME ?? env.USERPROFILE ?? homedir();
+	const dirs = [];
+	if (platform === "win32") {
+		const installDir = typeof env.ASIDE_CLI_INSTALL_DIR === "string" ? env.ASIDE_CLI_INSTALL_DIR.trim() : "";
+		if (installDir) {
+			dirs.push(join(installDir, "current"), installDir);
+		}
+		const localAppData = (typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim())
+			? env.LOCALAPPDATA.trim()
+			: (home ? join(home, "AppData", "Local") : "");
+		if (localAppData) {
+			dirs.push(join(localAppData, "Aside", "CLI", "current"), join(localAppData, "Aside", "CLI"));
+		}
+	}
+	if (home) {
+		dirs.push(join(home, ".local", "bin"));
+	}
+	return [...new Set(dirs)];
 }
 
 function readRaw(configPath) {

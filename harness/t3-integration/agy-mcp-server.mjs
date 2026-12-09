@@ -171,12 +171,20 @@ export async function findExecutable(name, env = process.env, platform = process
   const isAbsolute = windows ? path.win32.isAbsolute : path.posix.isAbsolute;
   const dirs = (pathValue ?? "").split(windows ? ";" : ":").filter((entry) => isAbsolute(entry));
   const home = env.HOME || (windows ? env.USERPROFILE : undefined) || homedir();
+  if (windows && name === "aside") {
+    const installDir = typeof env.ASIDE_CLI_INSTALL_DIR === "string" ? env.ASIDE_CLI_INSTALL_DIR.trim() : "";
+    if (installDir) dirs.push(path.win32.join(installDir, "current"), installDir);
+    const localAppData = (typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim())
+      ? env.LOCALAPPDATA.trim()
+      : (home ? path.win32.join(home, "AppData", "Local") : "");
+    if (localAppData) dirs.push(path.win32.join(localAppData, "Aside", "CLI", "current"), path.win32.join(localAppData, "Aside", "CLI"));
+  }
   if (home) dirs.push(path.join(home, ".local", "bin"));
   if (!windows) dirs.push("/opt/homebrew/bin", "/usr/local/bin");
   const names = windows ? [`${name}.exe`, `${name}.cmd`, name] : [name];
   for (const dir of [...new Set(dirs)]) {
     for (const candidateName of names) {
-      const candidate = path.join(dir, candidateName);
+      const candidate = (windows ? path.win32 : path.posix).join(dir, candidateName);
       try {
         await access(candidate, windows ? constants.F_OK : constants.X_OK);
         return candidate;
@@ -397,7 +405,7 @@ async function runBrowserAgent(args, deps) {
     return toolResult("browser_agent: that model is not available on the configured Aside account.", true);
   }
   const aside = await deps.findExecutable("aside", deps.env);
-  if (!aside) return toolResult("browser_agent: `aside` CLI was not found on PATH or ~/.local/bin.", true);
+  if (!aside) return toolResult("browser_agent: `aside` CLI was not found on PATH, ~/.local/bin, or %LOCALAPPDATA%\\Aside\\CLI\\current.", true);
 
   const cliArgs = [
     "exec",

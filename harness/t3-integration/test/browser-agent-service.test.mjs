@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -37,12 +37,12 @@ test("macOS service supports switching between aside and ego and saving ego mode
   assert.equal(s1.egoThinking, "minimal");
 });
 
-test("Windows service defaults to ego and rejects aside with 400", async (t) => {
+test("Windows service defaults to aside and allows switching between aside and ego", async (t) => {
   const configPath = makeTmp(t);
   const service = createBrowserAgentService({
     configPath,
     platform: "win32",
-    detectInstalled: () => ({ aside: false, ego: true }),
+    detectInstalled: () => ({ aside: true, ego: true }),
   });
 
   const statusRes = await handleBrowserAgentRequest(
@@ -51,17 +51,48 @@ test("Windows service defaults to ego and rejects aside with 400", async (t) => 
   );
   assert.equal(statusRes.status, 200);
   const statusBody = await statusRes.json();
-  assert.equal(statusBody.effectiveBackend, "ego");
-  assert.equal(statusBody.asideSupported, false);
+  assert.equal(statusBody.effectiveBackend, "aside");
+  assert.equal(statusBody.asideSupported, true);
+  assert.deepEqual(statusBody.installed, { aside: true, ego: true });
 
-  const badRes = await handleBrowserAgentRequest(
+  const switchRes = await handleBrowserAgentRequest(
+    service,
+    new Request("http://local/rubato/browser-agent/update", {
+      method: "POST",
+      body: JSON.stringify({ backend: "ego" }),
+    }),
+  );
+  assert.equal(switchRes.status, 200);
+  const switchBody = await switchRes.json();
+  assert.equal(switchBody.effectiveBackend, "ego");
+  assert.equal(switchBody.asideSupported, true);
+
+  const switchBackRes = await handleBrowserAgentRequest(
     service,
     new Request("http://local/rubato/browser-agent/update", {
       method: "POST",
       body: JSON.stringify({ backend: "aside" }),
     }),
   );
-  assert.equal(badRes.status, 400);
-  const badBody = await badRes.json();
-  assert.equal(badBody.error.code, "aside-unsupported");
+  assert.equal(switchBackRes.status, 200);
+  const switchBackBody = await switchBackRes.json();
+  assert.equal(switchBackBody.effectiveBackend, "aside");
+});
+
+test("Windows service detects Aside CLI under LOCALAPPDATA\\Aside\\CLI\\current\\aside.exe", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rubato-ba-win-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const localAppData = join(dir, "AppData", "Local");
+  const currentDir = join(localAppData, "Aside", "CLI", "current");
+  mkdirSync(currentDir, { recursive: true });
+  writeFileSync(join(currentDir, "aside.exe"), "");
+
+  const service = createBrowserAgentService({
+    configPath: join(dir, "browser-agent.json"),
+    platform: "win32",
+    env: { USERPROFILE: dir, LOCALAPPDATA: localAppData, PATH: "" },
+  });
+  const status = await service.handle("status");
+  assert.equal(status.asideSupported, true);
+  assert.equal(status.installed.aside, true);
 });

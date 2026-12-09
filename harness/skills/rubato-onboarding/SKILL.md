@@ -54,13 +54,12 @@ The JSON output reports `platform`, `completedCount`, `totalCount`, `allDone`, `
   ```
 
 ### Step 2: Browser Agent (`browser`)
-- On Windows, `ego` (ego lite) is the required backend (`Aside` is macOS-only):
+- Both `aside` (Aside, default) and `ego` (ego lite) are supported on macOS and Windows:
   ```bash
-  <onboard> set-browser --backend ego --json
+  <onboard> set-browser --backend ego --json     # or --backend aside
   <onboard> install-ego --download-only --json
   ```
-  On Windows you can run the downloaded `egoliteSetup.exe` silently or launch it for the user, then verify `ego-browser` is on PATH.
-- On macOS, choose `--backend ego` or `--backend aside`. For Aside, apply the bundled soul guide:
+  On Windows for `ego`, run the downloaded `egoliteSetup.exe` silently or launch it for the user, then verify `ego-browser` is on PATH. For `aside`, install Aside for Windows and verify `aside.exe` is in `%LOCALAPPDATA%\Aside\CLI\current` or on PATH, then apply the bundled soul guide:
   ```bash
   <onboard> apply-browser-soul --target auto --json
   ```

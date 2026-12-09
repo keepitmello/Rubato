@@ -136,22 +136,42 @@ test("captureFrame and sendInput dispatch to ego-browser and aside cleanly", asy
   svc.dispose();
 });
 
-test("Aside capture and click stay disabled outside macOS", async () => {
+test("Aside capture and click work on Windows and Linux too", async () => {
   for (const platform of ["linux", "win32"]) {
     const calls = [];
     const svc = createBrowserMirrorService({
       platform,
       readSettings: () => ({ effectiveBackend: "aside" }),
-      execFile: async (...args) => { calls.push(args); },
+      execFile: async (cmd, args, opts) => {
+        calls.push([cmd, args, opts]);
+        if (cmd === "aside" && args[2].includes("screenshot")) {
+          return {
+            stdout: `RUBATO_MIRROR_JSON:${JSON.stringify({
+              ok: true,
+              backend: "aside",
+              targetId: "t-win",
+              url: "https://aside.win.example",
+              title: "Aside Win",
+              viewport: { width: 1280, height: 720 },
+              mimeType: "image/png",
+              imageBase64: "iVBORw0KGgo=",
+              tabs: [{ targetId: "t-win", title: "Aside Win", url: "https://aside.win.example", active: true }],
+            })}\n`,
+            stderr: "",
+          };
+        }
+        return { stdout: `RUBATO_MIRROR_JSON:${JSON.stringify({ ok: true })}\n`, stderr: "" };
+      },
     });
     try {
       const capture = await svc.captureFrame({ backend: "aside", force: true });
-      assert.equal(capture.ok, false);
-      assert.match(capture.error, /only available on macOS/);
+      assert.equal(capture.ok, true);
+      assert.equal(capture.url, "https://aside.win.example");
       const click = await svc.sendInput({ action: "click", x: 1, y: 2 });
-      assert.equal(click.ok, false);
-      assert.match(click.error, /only available on macOS/);
-      assert.deepEqual(calls, []);
+      assert.equal(click.ok, true);
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0][0], "aside");
+      assert.equal(calls[1][0], "aside");
     } finally {
       svc.dispose();
     }

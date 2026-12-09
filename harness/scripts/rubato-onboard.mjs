@@ -259,7 +259,7 @@ function buildGuide(platform = process.platform) {
       `1. Inspect current state: ${cmd} status --json`,
       `2. Connect >=1 model provider: ${cmd} auth set-key <provider> --key-env <VAR> --json  (or set-setup-token / login <provider> oauth --json)`,
       `   Optional thinking effort: ${cmd} set-effort medium --json`,
-      `3. Browser agent: ${cmd} set-browser --backend ${platform === "win32" ? "ego" : "ego|aside"} --json  (+ install-ego --download-only / apply-browser-soul)`,
+      `3. Browser agent: ${cmd} set-browser --backend ego|aside --json  (+ install-ego --download-only / apply-browser-soul)`,
       `4. Computer use: ensure cua-driver is installed and running (macOS also needs Accessibility + Screen Recording permissions).`,
       `5. Memory search (msearch): ${cmd} setup-memory-redis --json, ${cmd} setup-memory-venv --json, install JDK 17, and ${cmd} set-memory-key --key-env OPENAI_API_KEY --json`,
       `6. Segno companion: ${cmd} enable-segno --json`,

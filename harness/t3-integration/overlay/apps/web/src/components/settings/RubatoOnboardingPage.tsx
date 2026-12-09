@@ -545,9 +545,7 @@ export function RubatoOnboardingPage() {
           summary={
             browser.done
               ? `${browser.backend === "ego" ? "ego (lite)" : "Aside"} is ready. It handles fresh web research and work on sites you're signed in to.`
-              : isWin
-                ? "On Windows, ego (lite) is the default browser. Install it with the button below, then check again."
-                : "Choose and install the browser you want: ego (lite) or Aside."
+              : "Choose and install the browser you want: ego (lite) or Aside."
           }
           done={browser.done}
           error={stepErrors.browser}

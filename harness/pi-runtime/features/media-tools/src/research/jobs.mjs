@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
 	DEFAULT_BROWSER_TIER,
+	asideCliSearchDirs,
 	normalizeBrowserTier,
 	readBrowserAgentSettings,
 	resolveEgoModelCandidatesForTier,
@@ -271,6 +272,16 @@ function launch(command, args, cwd, stdout, stderr, done, options = {}) {
 		try {
 			const env = { ...process.env };
 			delete env.OUTPOST_FORCE;
+			if (process.platform === "win32" && command === "aside") {
+				const pathKey = Object.keys(env).findLast((k) => k.toUpperCase() === "PATH") ?? "PATH";
+				const parts = String(env[pathKey] ?? "").split(";").filter(Boolean);
+				for (const dir of [...asideCliSearchDirs({ platform: "win32", env })].reverse()) {
+					if (existsSync(dir) && !parts.some((p) => p.toLowerCase() === dir.toLowerCase())) {
+						parts.unshift(dir);
+					}
+				}
+				env[pathKey] = parts.join(";");
+			}
 			if (options?.stripElectronNode) {
 				delete env.ELECTRON_RUN_AS_NODE;
 			} else if (command === process.execPath && process.versions?.electron) {

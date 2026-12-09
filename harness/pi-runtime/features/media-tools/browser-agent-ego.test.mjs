@@ -24,7 +24,7 @@ function makeTmpDir(t) {
 	return dir;
 }
 
-test("browser-agent config defaults to aside on macOS and ego on Windows", (t) => {
+test("browser-agent config defaults to aside on both macOS and Windows", (t) => {
 	const dir = makeTmpDir(t);
 	const configPath = join(dir, "browser-agent.json");
 
@@ -35,24 +35,28 @@ test("browser-agent config defaults to aside on macOS and ego on Windows", (t) =
 	assert.equal(mac.egoThinking, DEFAULT_EGO_THINKING);
 
 	const win = readBrowserAgentSettings({ configPath, platform: "win32" });
-	assert.equal(win.effectiveBackend, "ego");
-	assert.equal(win.asideSupported, false);
+	assert.equal(win.effectiveBackend, "aside");
+	assert.equal(win.asideSupported, true);
 });
 
-test("browser-agent config rejects aside on Windows and overrides saved aside to ego on Windows", (t) => {
+test("browser-agent config allows selecting aside or ego on Windows", (t) => {
 	const dir = makeTmpDir(t);
 	const configPath = join(dir, "browser-agent.json");
 
-	assert.throws(
-		() => writeBrowserAgentSettings({ backend: "aside" }, { configPath, platform: "win32" }),
-		(err) => err instanceof BrowserAgentSettingsError && err.code === "aside-unsupported",
+	const winAside = writeBrowserAgentSettings(
+		{ backend: "aside", egoModel: "anthropic/claude-haiku-5-5", egoThinking: "medium" },
+		{ configPath, platform: "win32" },
 	);
+	assert.equal(winAside.effectiveBackend, "aside");
+	assert.equal(winAside.asideSupported, true);
 
-	writeBrowserAgentSettings({ backend: "aside", egoModel: "anthropic/claude-haiku-5-5", egoThinking: "medium" }, { configPath, platform: "darwin" });
 	const winRead = readBrowserAgentSettings({ configPath, platform: "win32" });
-	assert.equal(winRead.effectiveBackend, "ego");
+	assert.equal(winRead.effectiveBackend, "aside");
 	assert.equal(winRead.egoModel, "anthropic/claude-haiku-5-5");
 	assert.equal(winRead.egoThinking, "medium");
+
+	const winEgo = writeBrowserAgentSettings({ backend: "ego" }, { configPath, platform: "win32" });
+	assert.equal(winEgo.effectiveBackend, "ego");
 });
 
 test("ego-browser-run helpers normalize effort and parse pi JSON stream", () => {

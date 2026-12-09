@@ -10,6 +10,7 @@ import {
   VALID_BACKENDS,
   VALID_BROWSER_TIERS,
   VALID_THINKING_LEVELS,
+  asideCliSearchDirs,
   readBrowserAgentSettings,
   writeBrowserAgentSettings,
 } from '../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
@@ -20,6 +21,11 @@ function hasExecutable(name, { platform = process.platform, env = process.env } 
     const localBin = path.join(home, '.local', 'bin', name);
     if (existsSync(localBin)) return true;
   } else {
+    if (name === 'aside') {
+      for (const dir of asideCliSearchDirs({ platform, env })) {
+        if (existsSync(path.join(dir, 'aside.exe'))) return true;
+      }
+    }
     const localBinExe = path.join(home, '.local', 'bin', `${name}.exe`);
     if (existsSync(localBinExe)) return true;
   }
@@ -35,7 +41,7 @@ export function createBrowserAgentService({
   detectInstalled,
 } = {}) {
   const probeInstalled = detectInstalled ?? (() => ({
-    aside: platform !== 'win32' && hasExecutable('aside', { platform, env }),
+    aside: hasExecutable('aside', { platform, env }),
     ego: hasExecutable('ego-browser', { platform, env }),
   }));
 
