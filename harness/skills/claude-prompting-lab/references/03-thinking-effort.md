@@ -19,11 +19,14 @@ Always test on the actual workload. Lower effort can reduce tool calls as well a
 
 Current Claude 5-family models use adaptive thinking and effort rather than the older universal pattern of manually assigning `budget_tokens`. Defaults and the ability to disable thinking differ by model. Check the current migration guide and model page before emitting API code.
 
+Thinking is always on for Fable 5.1/5.2 and Opus 5.5; Sonnet 5.5 turns it off only with `between_tools`; Haiku 5.5 accepts `disabled` only at `high` or below (`02-model-deltas.md`). Prose that asks for less thinking ("answer directly", "don't overthink") barely works at `medium` and above on Fable 5.2, Sonnet 5.5 and Haiku 5.5: lower effort instead. Thinking counts toward `max_tokens`, so a cap sized for a thinking-off route can stop before any text.
+
 When a tool loop returns thinking blocks, preserve them exactly as required by the API. Do not edit or fabricate protected thinking content.
 
 ## Do not request hidden chain of thought
 
 Visible reasoning is not a reliable transcript of the model's internal causal process, and current models do not expose raw hidden reasoning. Asking for it can trigger refusals or produce plausible but unfaithful explanations.
+On Fable 5/5.1/5.2, Opus 5/5.5, Sonnet 5.5 and Haiku 5.5 the refusal is concrete: an instruction, skill or schema field that asks for written-out reasoning can return `stop_reason: "refusal"` with category `reasoning_extraction`, which fallback does not retry. Read `display: "summarized"` thinking blocks where the product needs a view of the reasoning.
 
 Ask for inspectable work products instead:
 
@@ -49,7 +52,7 @@ The model may discover a better reasoning route than a human-authored procedure.
 
 ## Self-checking
 
-A narrow final check against explicit criteria helps many models. Some models, such as Opus 5, often self-verify without prompting, and inherited verification instructions can cause excessive work; others skip checks at low effort. Apply the model delta.
+A narrow final check against explicit criteria helps many models. From Opus 5 on, models often self-verify without prompting, and inherited "double-check" instructions or per-step reviewers add cost without accuracy (a re-lookup ritual measured +23% cost, a per-call reviewer +89%, on Anthropic's support-desk benchmark). Sonnet 5.5 and Haiku 5.5 coding agents at low effort can skip real checks instead; there, name the specific check rather than a generic ritual. Apply the model delta.
 
 ## Task budgets and hard limits
 

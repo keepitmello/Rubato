@@ -29,6 +29,19 @@ test("Shift+Tab cycle skips off/minimal", () => {
   assert.deepEqual(supportedThinkingLevels({ id: "gpt-4.1", reasoning: false }), ["off"]);
   assert.deepEqual(supportedThinkingLevels({ id: "claude-haiku-5-5", reasoning: true }), ["low", "medium", "high"]);
   assert.deepEqual(supportedThinkingLevels({
+    id: "claude-haiku-5-5",
+    reasoning: true,
+    thinkingLevelMap: {
+      off: null,
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+    },
+  }), ["low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(supportedThinkingLevels({
     id: "gpt-5.6-sol",
     reasoning: true,
     thinkingLevelMap: {

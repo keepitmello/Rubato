@@ -4,3 +4,4 @@ Anthropic courses,https://github.com/anthropics/courses,"API fundamentals, promp
 Prompt engineering interactive tutorial,https://github.com/anthropics/prompt-eng-interactive-tutorial,Foundational exercises; treat model-specific code as legacy until checked.
 Agent Skills repository,https://github.com/anthropics/skills,"Current skill examples, specification, template, skill creator, and Claude API skill."
 Official Claude Code plugins,https://github.com/anthropics/claude-plugins-official,Production plugin and skill-creator patterns.
+claude-api skill shared guides,https://github.com/anthropics/skills/tree/main/skills/claude-api/shared,"prompt-audit.md, harness-audit.md, model-migration.md, models.md and cost-optimization.md: current per-model facts and the audit procedures this skill summarizes; re-read the target model's migration section before quoting a fact."

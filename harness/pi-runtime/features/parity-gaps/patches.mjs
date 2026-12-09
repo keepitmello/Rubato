@@ -158,6 +158,21 @@ export function patchToolDescriptions(source) {
   );
 }
 
+export function patchAgentSessionToolDescriptions(source) {
+  let next = replaceOnce(
+    source,
+    "import { formatNoApiKeyFoundMessage, formatNoModelSelectedMessage } from \"./auth-guidance.js\";\n",
+    "import { formatNoApiKeyFoundMessage, formatNoModelSelectedMessage } from \"./auth-guidance.js\";\nimport { slimToolDescription } from \"../rubato-features/parity-gaps/slim.mjs\";\n",
+    "agent-session-slim-import",
+  );
+  return replaceOnce(
+    next,
+    "description: definition.description,",
+    "description: slimToolDescription(definition.name, definition.description),",
+    "agent-session-slim-getAllTools",
+  );
+}
+
 function patch(id, packageName, path, preimageSha256, apply) {
   return Object.freeze({ id, packageName, version: VERSION, path, preimageSha256, apply });
 }
@@ -169,6 +184,7 @@ export const patches = Object.freeze([
   patch("estimate-provider-native", PI_AI, "dist/utils/estimate.js", "ad08d86f790f6113d82610d9b0d5007eb8ebd27245409cc7262aed0b43613ced", patchEstimateProviderNative),
   patch("auth-storage", AGENT, "dist/core/auth-storage.js", "0b45029901579032b19273a1427f63b622df8e1aaf9ea185eb932c0d4898998c", patchAuthStorage),
   patch("tool-descriptions", AGENT, "dist/core/tools/tool-definition-wrapper.js", "02fe785c52294d14216605d40d5592ac2accd1a3125891523e2a6c87feb5810c", patchToolDescriptions),
+  patch("agent-session-tool-descriptions", AGENT, "dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSessionToolDescriptions),
 ]);
 
 export const files = Object.freeze([

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { handleMcpRequest, listToolsWithCache } from '../agy-mcp-server.mjs';
+import { defaultCacheStamp, handleMcpRequest, listToolsWithCache } from '../agy-mcp-server.mjs';
 import {
   agyLeadAlwaysLoadTools,
   agyMemberAlwaysLoadTools,
@@ -28,8 +28,15 @@ import {
   syncAgyTurnBoundary,
   formatAgyChildWakePayload,
   withAllocationDescription,
+  withSlimToolDescription,
 } from '../agy-native-tools.mjs';
+import { SLIM_DESCRIPTIONS, slimToolDescription } from '../../pi-runtime/features/parity-gaps/slim.mjs';
 import { allocationSuffix, normalizeAllocation } from '../../pi-runtime/features/session-link/agent-allocation.mjs';
+import {
+  BROKEN_ENV_TOOL_DESCRIPTION,
+  REPORT_BROKEN_ENV_TOOL,
+  createBrokenEnvTool,
+} from '../../pi-runtime/features/prompt-rules/broken-env.mjs';
 import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from '../../pi-runtime/features/tool-search/tool.mjs';
 
@@ -851,4 +858,97 @@ test('agy sees the Agent and team_create descriptions end with the seats from Se
   assert.equal(withAllocationDescription(bash, read), bash);
   const broken = { name: 'Agent', description: 'Start one child agent.' };
   assert.equal(withAllocationDescription(broken, () => { throw new Error('unreadable'); }), broken);
+});
+
+test('native Pi and AGY ACP regular + companion expose identical slim descriptions without all-caps boosters', () => {
+  const allocation = normalizeAllocation({
+    seats: {
+      leadMain: { usual: [{ model: 'anthropic/claude-opus-5-5', effort: 'high' }], reserve: [] },
+      leadLight: { usual: [{ model: 'agy/main/gemini-4-neon', effort: 'low' }], reserve: [] },
+    },
+    rules: [],
+  });
+  const read = () => allocation;
+  const sym = Symbol.for('rubato.toolDescriptionSuffix.v1');
+  const prev = globalThis[sym];
+  globalThis[sym] = (name) => allocationSuffix(name, allocation);
+  try {
+    const rawTools = [
+      { name: 'Agent', description: 'Verbose stock Agent prose MUST be replaced', parameters: schema },
+      { name: 'team_create', description: 'Verbose stock team_create prose MUST be replaced', parameters: schema },
+      { name: 'bash', description: 'Verbose stock bash prose', parameters: schema },
+      { name: 'todo', description: 'Verbose stock todo prose', parameters: schema },
+      { name: 'monitor', description: 'Verbose stock monitor prose', parameters: schema },
+      { name: 'reply', description: 'Send a message to the user.', parameters: schema },
+    ];
+    const regularMcp = createSessionMcpTools({
+      listTools: () => rawTools.map(entry => withSlimToolDescription(entry, read)),
+      executeTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    });
+    // Companion AGY ACP reads session.getAllTools(), which parity-gaps patches via slimToolDescription.
+    const companionSession = {
+      getCallableToolNames: () => ['Agent', 'bash', 'reply'],
+      getAllTools: () => rawTools
+        .filter(entry => ['Agent', 'bash', 'reply'].includes(entry.name))
+        .map(entry => ({ ...entry, description: slimToolDescription(entry.name, entry.description), exposure: 'direct' })),
+      getToolDefinition: () => undefined,
+    };
+    const companionMcp = createSessionMcpTools({
+      listTools: () => listSessionMcpTools(companionSession),
+      executeTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    });
+
+    const pressurePattern = /\b(MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/;
+    for (const listed of regularMcp.list()) {
+      const expected = slimToolDescription(listed.name, rawTools.find(t => t.name === listed.name).description);
+      assert.equal(listed.description, expected, `regular AGY ACP matches native Pi for ${listed.name}`);
+      assert.doesNotMatch(listed.description, pressurePattern, `${listed.name} has no all-caps pressure boosters`);
+    }
+    for (const listed of companionMcp.list()) {
+      const expected = slimToolDescription(listed.name, rawTools.find(t => t.name === listed.name).description);
+      assert.equal(listed.description, expected, `companion AGY ACP matches native Pi for ${listed.name}`);
+      assert.doesNotMatch(listed.description, pressurePattern, `companion ${listed.name} has no all-caps pressure boosters`);
+    }
+    // Already-slimmed tools from patched session.getAllTools() are idempotent through withSlimToolDescription.
+    const alreadySlimAgent = { name: 'Agent', description: slimToolDescription('Agent', 'raw'), parameters: schema };
+    assert.equal(withSlimToolDescription(alreadySlimAgent, read).description, alreadySlimAgent.description);
+    assert.equal(withSlimToolDescription({ name: 'bash', description: 'raw' }, read).description, SLIM_DESCRIPTIONS.bash);
+    assert.match(defaultCacheStamp(), /parity-gaps\/slim\.mjs:/);
+  } finally {
+    if (prev === undefined) delete globalThis[sym];
+    else globalThis[sym] = prev;
+  }
+});
+
+test('AGY ACP exposes report_broken_environment directly for teammates/unattended runs and via search for interactive leads', () => {
+  const interactiveTool = createBrokenEnvTool({ env: {} });
+  const unattendedTool = createBrokenEnvTool({ env: { RUBATO_UNATTENDED: '1' } });
+  assert.equal(interactiveTool.exposure, 'search');
+  assert.equal(unattendedTool.exposure, 'direct');
+  assert.equal(withSlimToolDescription(interactiveTool).description, SLIM_DESCRIPTIONS[REPORT_BROKEN_ENV_TOOL]);
+  assert.equal(withSlimToolDescription(interactiveTool).description, BROKEN_ENV_TOOL_DESCRIPTION);
+  assert.match(withSlimToolDescription(interactiveTool).description, /Fix issues within your own scope directly instead of reporting them\./);
+
+  const makeSession = (brokenTool, { exposure = brokenTool.exposure, callable = ['read'] } = {}) => ({
+    getCallableToolNames: () => callable,
+    getAllTools: () => [
+      { name: 'read', description: 'Read a file.', parameters: schema, exposure: 'direct' },
+      { ...brokenTool, exposure, allowLazyActivation: true },
+    ],
+    getToolDefinition: () => undefined,
+  });
+
+  // Interactive lead: searchable, NOT always-loaded
+  const leadSession = makeSession(interactiveTool);
+  assert.equal(agyLeadAlwaysLoadTools(leadSession, {}).includes(REPORT_BROKEN_ENV_TOOL), false);
+  assert.equal(listSessionMcpTools(leadSession).some(t => t.name === REPORT_BROKEN_ENV_TOOL), true);
+
+  // Unattended lead/worker: always-loaded whether tool-search classifies it as search or direct
+  const unattendedSearchSession = makeSession(unattendedTool, { exposure: 'search' });
+  const unattendedDirectSession = makeSession(unattendedTool, { exposure: 'direct', callable: ['read', REPORT_BROKEN_ENV_TOOL] });
+  assert.equal(agyLeadAlwaysLoadTools(unattendedSearchSession, { RUBATO_UNATTENDED: '1' }).includes(REPORT_BROKEN_ENV_TOOL), true);
+  assert.equal(agyLeadAlwaysLoadTools(unattendedDirectSession, { RUBATO_UNATTENDED: '1' }).includes(REPORT_BROKEN_ENV_TOOL), true);
+
+  // AGY team member: always-loaded via TEAM_MEMBER_DIRECT_TOOLS
+  assert.equal(agyMemberAlwaysLoadTools(makeSession(interactiveTool)).includes(REPORT_BROKEN_ENV_TOOL), true);
 });

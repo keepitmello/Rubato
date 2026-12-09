@@ -13,12 +13,24 @@ What gets frozen is not the truth of the product but **the frame to hold during 
 
 1. The decision question is stated — not "what kind of user is this product for?" but "which of frame A and frame B do we adopt for the next experiment?"
 2. Actually important alternatives were compared on the same criteria. You do not fill a candidate count, and keeping the current direction and not executing are also comparable options.
-3. The chosen frame avoids all disqualifying reasons **applicable to that operating tier** (the PROBE and STANDARD lists are in SKILL.md under "Write the checklist and judge it")
+3. The chosen frame avoids all disqualifying reasons **applicable to that operating tier** (the PROBE and STANDARD lists are in `02-tiers-and-verdicts.md` under "Disqualifiers by tier")
 4. The remaining uncertainty can be expressed as an experiment
 5. The next experiment gives more discriminating information than further brainstorming
 6. The decision-maker approves the frame version
 
 The freeze is issued in the `templates/frame-lock.md` format. But **PROBE may skip issuing it** — the checklist's experiment contract (§6) and caps (§7) serve as the freeze (canonical: the rule at the top of the frame-lock template).
+
+## Document placement, implementers and new cycles
+
+Put the actual document at `docs/frame/<frame_id>.md` and the provided original idea at `docs/frame/raw-brief-<frame_id>.md`.
+If an authoritative file already preserves the original idea, reference it without distorting the original text.
+The short PROBE path and the conditions for skipping `FRAME_LOCK` follow the existing contract.
+
+Implementers do not make the user define the product again. `dispatching` passes fixed conditions and provisional methods separately.
+Screens and interaction feel follow the owner's actual-run verification and the user-judgment rules.
+
+Learning inside variable elements updates the §6 cycle. Keep earlier results reachable through `prior_cycle_ref`;
+new criteria apply to future judgments and do not turn a past failure into a pass.
 
 ## Operating rules during implementation
 

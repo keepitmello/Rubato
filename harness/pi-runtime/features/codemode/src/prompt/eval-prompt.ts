@@ -29,7 +29,7 @@ export interface EvalPromptOptions {
 	readonly hostLine?: string;
 	/** Identity of the in-process js kernel; a bun runtime swaps the Node.js worker line for the Bun one. */
 	readonly jsRuntime?: EvalRuntimeInfo;
-	/** Absolute path of the active bun-1-4 skill; rendered as a MUST READ pointer only on a bun kernel. */
+	/** Absolute path of the active bun-1-4 skill; rendered as a skill pointer only on a bun kernel. */
 	readonly bunSkillPath?: string;
 }
 
@@ -87,7 +87,7 @@ Host: {{hostLine}} — cells execute here; \`tool.<name>()\` shell commands must
 A cell that outlives the foreground window detaches (kernel stays busy; other languages can continue) and completes as one notification. Do not re-run a detached cell; peek or stop with \`eval({ action: "peek", cell_id })\` / \`eval({ action: "stop", cell_id })\`.
 
 {{#if py}}Python runs on a live event loop: use top-level \`await\`; \`asyncio.run(…)\` raises.{{/if}}
-{{#if js}}{{#if jsBun}}JS runs in-process on Bun {{jsVersion}}: top-level \`await\`/\`return\`; \`Bun.*\` including \`new Bun.WebView()\` before curl or a browser CLI.{{#if bunSkillPath}} MUST READ the bun-1-4 skill at {{bunSkillPath}} before your first js cell.{{/if}}{{else}}JS runs under Node.js worker: top-level \`await\`/\`return\`; \`fetch\`/\`Buffer\` available.{{/if}}{{/if}}
+{{#if js}}{{#if jsBun}}JS runs in-process on Bun {{jsVersion}}: top-level \`await\`/\`return\`; \`Bun.*\` including \`new Bun.WebView()\` before curl or a browser CLI.{{#if bunSkillPath}} Read the bun-1-4 skill at {{bunSkillPath}} before your first js cell.{{/if}}{{else}}JS runs under Node.js worker: top-level \`await\`/\`return\`; \`fetch\`/\`Buffer\` available.{{/if}}{{/if}}
 {{#if rb}}Ruby: sync, keyword args{{#if spawns}} (e.g. \`output("id", limit: 2)\`){{/if}}; last expression auto-displays unless \`nil\`, assignment, or definition.{{/if}}
 {{#if jl}}Julia: sync, keyword args{{#if spawns}} (e.g. \`output("id", limit=2)\`){{/if}}; last expression auto-displays unless assignment or definition.{{/if}}
 On error, fix and re-run only the failing step; a normal error keeps state; timeout/stop says if the kernel restarted.
@@ -109,7 +109,7 @@ return { edited: target, callers: lines(uses).filter((f) => f !== target), test:
 {{/if}}</instruction>
 
 <prelude>
-{{#ifAll py js}}Same helpers + arg order. Python: sync, trailing kwargs. JS: async, ONE trailing object literal (extras throw).{{else}}{{#if py}}Sync; options = trailing kwargs.{{/if}}{{#if js}}Async/\`await\`able; options = ONE trailing object literal, never positional (extras throw).{{/if}}{{/ifAll}}{{#if rb}} Ruby: sync, trailing keyword args.{{/if}}{{#if jl}} Julia: sync, trailing keyword args.{{/if}}
+{{#ifAll py js}}Same helpers + arg order. Python: sync, trailing kwargs. JS: async, one trailing object literal (extras throw).{{else}}{{#if py}}Sync; options = trailing kwargs.{{/if}}{{#if js}}Async/\`await\`able; options = one trailing object literal, never positional (extras throw).{{/if}}{{/ifAll}}{{#if rb}} Ruby: sync, trailing keyword args.{{/if}}{{#if jl}} Julia: sync, trailing keyword args.{{/if}}
 \`\`\`
 display(value) → None
 print(value, ...) → None

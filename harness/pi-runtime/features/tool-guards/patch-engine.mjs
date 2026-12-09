@@ -245,13 +245,13 @@ export function buildPartialFailureText(result) {
     "Failed:",
     ...failureLines,
     result.recoveryInstructions.mustReadFiles.length > 0
-      ? `Recovery: MUST read ${result.recoveryInstructions.mustReadFiles.join(" and ")} before retrying.`
+      ? `Recovery: read ${result.recoveryInstructions.mustReadFiles.join(" and ")} before retrying.`
       : "",
     result.appliedFiles.length > 0
       ? "Earlier file actions in this patch were already applied."
       : "No file actions were applied.",
     result.recoveryInstructions.mustNotReadFiles.length > 0
-      ? "Recovery: MUST NOT reread other files from this patch unless a specific dependency requires it."
+      ? "Recovery: do not reread other files from this patch unless a specific dependency requires it."
       : "",
   ].filter(Boolean).join("\n");
 }

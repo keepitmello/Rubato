@@ -54,7 +54,13 @@ export function resolvePiChildProviderProfile({ root, agentDir, includeContextNo
   const prerequisites = [join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "rubato-features", "provider-execution", "extension.mjs")]
   if (includeContextNotes) prerequisites.push(join(root, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "rubato-features", "context-notes", "src", "extensions", "context-notes.mjs"))
   if (includeGuards) prerequisites.push(join(root, "rubato-features", "tool-guards", "index.mjs"))
-  if (includeRolePrompt) prerequisites.push(join(root, "rubato-features", "prompt-rules", "role-prompt.mjs"))
+  if (includeRolePrompt) {
+    prerequisites.push(
+      join(root, "rubato-features", "prompt-rules", "role-prompt.mjs"),
+      join(root, "rubato-features", "prompt-rules", "elapsed-time.mjs"),
+      join(root, "rubato-features", "prompt-rules", "broken-env.mjs"),
+    )
+  }
   for (const entry of [...entries, ...prerequisites]) {
     if (!existsSync(entry)) throw new Error(`stock child provider profile entry is missing: ${entry}`)
   }
@@ -124,7 +130,16 @@ export async function loadPiChildInProcessFactories({
       factories.push({ name: "child-guards", factory: createStockChildGuardExtension() })
     } else if (isChildRolePromptExtensionPath(entry)) {
       const { createStockChildRolePromptExtension } = await import(pathToFileURL(entry).href)
-      factories.push({ name: "rubato-role-prompt", factory: createStockChildRolePromptExtension({ env }) })
+      let childEnv = env
+      if (!childEnv?.RUBATO_RUN_STARTED_AT) {
+        const activeRuns = globalThis[Symbol.for("rubato.elapsedTime.activeRuns")]
+        const cwdKey = typeof settingsManager?.getCwd === "function" ? `cwd:${settingsManager.getCwd()}` : undefined
+        const inherited = activeRuns instanceof Map && cwdKey ? activeRuns.get(cwdKey) : undefined
+        if (Number.isFinite(inherited) && inherited > 0) {
+          childEnv = { ...childEnv, RUBATO_RUN_STARTED_AT: String(inherited) }
+        }
+      }
+      factories.push({ name: "rubato-role-prompt", factory: createStockChildRolePromptExtension({ env: childEnv }) })
     } else if (isChildServiceTierExtensionPath(entry)) {
       const { createServiceTierFeature } = await import(pathToFileURL(entry).href)
       // In-process children share the parent process. The tier rides the factory option,

@@ -47,7 +47,7 @@ Record what the model may read, write, execute, send, purchase, publish, or dele
 
 Check the exact model ID and the documentation snapshot. Model-family advice is not enough when defaults differ across versions. Refresh official sources when:
 
-- the model or API feature was released after 2026-11-30;
+- the model or API feature was released after 2026-12-09;
 - the user says “latest,” “current,” or “today”;
 - the model ID, thinking behavior, effort levels, or tool feature is uncertain;
 - a prompt worked on one generation but regressed after migration.
@@ -76,3 +76,4 @@ Infer missing values when the risk is low. Obtain or state these fields when the
 | long context, memory, Claude Code, subagents, multi-agent | `05-context-memory-agents.md` |
 | J-space, persona, constitution, CoT research | `06-research-translation.md` |
 | prompt regression, benchmark, release gate | `07-evals-and-migration.md` |
+| auditing old prompts, skills, tool descriptions or harness code against a newer model; boosters, rituals, budgets, delegation mandates | `07-evals-and-migration.md` (Harness and prompt audit) |

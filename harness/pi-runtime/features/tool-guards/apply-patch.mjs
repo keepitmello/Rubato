@@ -43,7 +43,6 @@ Your patch language is a stripped-down, file-oriented diff format designed to be
 *** End Patch
 
 Within that envelope, you get a sequence of file operations.
-You MUST include a header to specify the action you are taking.
 Each operation starts with one of three headers:
 
 *** Add File: <path> - create a new file. Every following line is a + line (the initial contents).
@@ -52,10 +51,10 @@ Each operation starts with one of three headers:
 
 May be immediately followed by *** Move to: <new path> if you want to rename the file.
 Then one or more hunks, each introduced by @@ (optionally followed by a hunk header).
-Within a hunk each line starts with:
+Within a hunk, prefix unchanged context lines with a space, removed lines with \`-\`, and added lines with \`+\`.
 
 For instructions on [context_before] and [context_after]:
-- By default, show 3 lines of code immediately above and 3 lines immediately below each change. If a change is within 3 lines of a previous change, do NOT duplicate the first change's [context_after] lines in the second change's [context_before] lines.
+- By default, show 3 lines of code immediately above and 3 lines immediately below each change. If a change is within 3 lines of a previous change, do not duplicate the first change's [context_after] lines in the second change's [context_before] lines.
 - If 3 lines of context is insufficient to uniquely identify the snippet of code within the file, use the @@ operator to indicate the class or function to which the snippet belongs.
 - If a code block is repeated so many times that a single @@ statement is insufficient, use multiple @@ statements to jump to the right context.
 
@@ -71,12 +70,12 @@ MoveTo := "*** Move to: " newPath NEWLINE
 Hunk := "@@" [ header ] NEWLINE { HunkLine } [ "*** End of File" NEWLINE ]
 HunkLine := (" " | "-" | "+") text NEWLINE
 
-It is important to remember:
-- You must include a header with your intended action (Add/Delete/Update).
-- You must prefix new lines with + even when creating a new file.
-- File references can only be relative, NEVER ABSOLUTE.`;
+Requirements:
+- Include an Add, Delete, or Update header for every file operation.
+- Prefix every new line with + when creating a new file.
+- Use relative file paths rather than absolute paths.`;
 export const APPLY_PATCH_JSON_DESCRIPTION = `Pass the entire patch as the \`input\` string argument.\n${DESCRIPTION_BODY}`;
-export const APPLY_PATCH_FREEFORM_DESCRIPTION = "Use the `apply_patch` tool to edit files. This is a FREEFORM tool, so do not wrap the patch in JSON.";
+export const APPLY_PATCH_FREEFORM_DESCRIPTION = "Use the `apply_patch` tool to edit files. Send the raw patch text directly as freeform input; do not wrap it in JSON.";
 
 const APPLY_PATCH_PARAMETERS = Type.Object({
   input: Type.String({ description: "The entire contents of the apply_patch command" }),

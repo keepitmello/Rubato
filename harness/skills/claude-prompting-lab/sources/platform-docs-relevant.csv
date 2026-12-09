@@ -108,3 +108,7 @@ model_guides,Models & pricing,Claude Haiku 5.5 migration guide,,https://platform
 thinking_effort,Messages,Preserved thinking,,https://platform.claude.com/docs/en/build-with-claude/preserved-thinking.md,2026-11-30
 thinking_effort,Messages,Per-message effort,,https://platform.claude.com/docs/en/build-with-claude/effort-per-message.md,2026-11-30
 model_guides,Models & pricing,Optimizing for cost and intelligence,,https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence.md,2026-11-30
+thinking_effort,Messages,Prefix checks,Prefix checks on thinking blocks,https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks.md,2026-12-09
+thinking_effort,Messages,Change tools or instructions,Change tools or instructions without failing the prefix check,https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/change-tools-or-instructions.md,2026-12-09
+thinking_effort,Messages,Fix the 400 error,Fix a thinking block bound to a different conversation,https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/fix-bound-to-a-different-conversation.md,2026-12-09
+context_memory,Messages,Keep thinking blocks valid,Compaction and preserved thinking,https://platform.claude.com/docs/en/build-with-claude/compaction-thinking-blocks.md,2026-12-09
