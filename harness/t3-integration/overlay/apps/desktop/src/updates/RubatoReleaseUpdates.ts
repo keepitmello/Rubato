@@ -10,7 +10,6 @@ import {
   createRubatoReleaseUpdater,
   type InstallRecord,
   type ReleaseUpdaterBackend,
-  type RubatoReleaseInstallResult,
   type RubatoReleaseState,
   type RubatoReleaseUpdater,
 } from "./RubatoReleaseUpdater.ts";
@@ -440,8 +439,22 @@ export async function checkRubatoReleaseFromMenu(
   return true;
 }
 
-function toRestartResult(result: RubatoReleaseInstallResult): RubatoReleaseRestartResult {
-  return result.accepted ? { accepted: true } : { accepted: false, reason: result.reason ?? "The update did not start." };
+async function installFromPhone(updater: RubatoReleaseUpdater): Promise<RubatoReleaseRestartResult> {
+  const result = await updater.updateNow("phone");
+  if (!result.accepted) {
+    return { accepted: false, reason: result.reason ?? "The update did not start." };
+  }
+  // Success quits this process; the next launch records it. If install recovery leaves
+  // this process running, tell the watcher to clear the phone's running request.
+  return new Promise((resolve) => {
+    const settleIfFailed = (state: RubatoReleaseState) => {
+      if (state.phase === "installing") return;
+      unsubscribe();
+      resolve({ accepted: false, reason: state.message ?? "The update did not install." });
+    };
+    const unsubscribe = updater.subscribe(settleIfFailed);
+    settleIfFailed(updater.getState());
+  });
 }
 
 /**
@@ -479,7 +492,7 @@ export function attachRubatoReleaseIpc(electron: ReleaseElectron, hooks?: Rubato
     watchRemoteRestart({
       version: electron.app.getVersion(),
       restart: () => restartPackagedRubatoApp(electron.app, hooks),
-      update: async () => toRestartResult(await updater.updateNow("phone")),
+      update: () => installFromPhone(updater),
     });
   }
 }
