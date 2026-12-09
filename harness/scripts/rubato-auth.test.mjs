@@ -20,6 +20,7 @@ import {
   slotPresence,
   statusJson,
   storeApiKey,
+  usageJson,
   writeSetupToken,
 } from "./rubato-auth.mjs";
 import { moveCursor, normalizeKey, renderMenu } from "./auth-menu.mjs";
@@ -391,6 +392,40 @@ test("disable --json hides a provider without touching its login, and enable bri
   assert.equal(status.providers.find((provider) => provider.id === "anthropic").disabled, false);
   assert.deepEqual(await run("enable", "xai"), { ok: true, disabled: [] });
   assert.equal((await run("status")).providers.find((provider) => provider.id === "xai").disabled, false);
+});
+
+test("usageJson skips disabled providers so hidden logins do not probe or warn, and enable brings them back", async () => {
+  const dir = tempHome();
+  const env = isolatedEnv(dir);
+  writeFileSync(join(dir, "auth.json"), JSON.stringify({
+    cursor: { type: "oauth", access: "expired-cursor-token", refresh: "r" },
+    "openai-codex": { type: "oauth", access: "codex-token", refresh: "r" },
+  }));
+  const run = async (...args) => {
+    const { stdout, text } = capture();
+    await main([...args, "--json"], { stdout, env, home: dir });
+    return JSON.parse(text().trim().split("\n").at(-1));
+  };
+  const calledUrls = [];
+  const fetchImpl = async (url) => {
+    calledUrls.push(String(url));
+    if (String(url).includes("cursor.sh")) return new Response("unauthorized", { status: 401 });
+    if (String(url).includes("rate-limit-reset-credits")) return new Response(JSON.stringify({ reset_credits: [] }), { status: 200 });
+    return new Response(JSON.stringify({
+      plan_type: "plus",
+      rate_limit: { primary_window: { used_percent: 10, limit_window_seconds: 18000, reset_at: 1796805000 } },
+    }), { status: 200 });
+  };
+
+  await run("disable", "cursor");
+  const hidden = await usageJson({ env, home: dir }, { fetchImpl, readAgyProfiles: async () => [] });
+  assert.deepEqual(hidden.accounts.map((row) => row.provider), ["openai-codex"]);
+  assert.equal(calledUrls.some((url) => url.includes("cursor.sh")), false, "disabled provider is not probed");
+
+  await run("enable", "cursor");
+  const shown = await usageJson({ env, home: dir }, { fetchImpl, readAgyProfiles: async () => [] });
+  assert.deepEqual(shown.accounts.map((row) => row.provider), ["openai-codex", "cursor"]);
+  assert.equal(shown.accounts.find((row) => row.provider === "cursor")?.usageLimits.unavailable?.reason, "probeFailed");
 });
 
 test("login --json asks for the key over the line contract and stores it", async () => {
