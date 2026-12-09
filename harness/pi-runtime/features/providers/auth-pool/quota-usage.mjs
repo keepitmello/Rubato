@@ -3,7 +3,9 @@ import { anthropicEndpointWindows, observedAccountUsage, readObservedUsage, reco
 
 // The endpoint spends no inference quota. Setup-tokens cannot read it; their
 // real response headers are already recorded by the stream observer.
-export function createQuotaUsageReader({ path, fetchImpl = globalThis.fetch, now = Date.now, ttlMs = 60_000 } = {}) {
+export const QUOTA_USAGE_TTL_MS = 5 * 60_000;
+
+export function createQuotaUsageReader({ path, fetchImpl = globalThis.fetch, now = Date.now, ttlMs = QUOTA_USAGE_TTL_MS } = {}) {
   const cache = new Map();
   return async function read(credential, signal) {
     const observed = readObservedUsage(path);

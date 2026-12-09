@@ -17,10 +17,15 @@
 // scope, and the endpoint rate-limits them for an hour). Their windows come from the last
 // real call's response headers, which the credential pool records
 // (pi-runtime/features/providers/auth-pool/usage-observed.mjs).
-import { observedAccountUsage, anthropicEndpointWindows } from "../pi-runtime/features/providers/auth-pool/usage-observed.mjs";
+import {
+  anthropicEndpointWindows,
+  observedAccountUsage,
+  recordObservedUsage,
+} from "../pi-runtime/features/providers/auth-pool/usage-observed.mjs";
 import { geminiDailyWindows, readGeminiRequests } from "../rubato-pi/src/gemini-request-count.mjs";
 
 const REQUEST_TIMEOUT_MS = 10_000;
+export const ANTHROPIC_USAGE_MAX_AGE_MS = 5 * 60_000;
 const SESSION_MINS = 5 * 60;
 const WEEK_MINS = 7 * 24 * 60;
 const MONTH_MINS = 30 * 24 * 60;
@@ -170,11 +175,15 @@ async function readCodex({ slot, fetchImpl }) {
 /** `api.anthropic.com/api/oauth/usage` → windows. `utilization` is already a percentage. */
 export const anthropicUsageWindows = anthropicEndpointWindows;
 
-async function readAnthropic({ slot, account, observed, fetchImpl }) {
+async function readAnthropic({ slot, account, observed, observedPath, fetchImpl, now = Date.now }) {
   const seen = observedAccountUsage(observed, "anthropic", account.name);
   const fromObservation = () => seen
     ? { windows: seen.windows, checkedAt: seen.observedAt }
     : undefined;
+  const seenAt = seen ? Date.parse(seen.observedAt) : NaN;
+  if (seen && Number.isFinite(seenAt) && now() - seenAt < ANTHROPIC_USAGE_MAX_AGE_MS) {
+    return fromObservation();
+  }
   if (!slot?.access) {
     const known = fromObservation();
     if (known) return known;
@@ -184,7 +193,11 @@ async function readAnthropic({ slot, account, observed, fetchImpl }) {
     const body = await requestJson(fetchImpl, "https://api.anthropic.com/api/oauth/usage", {
       headers: { authorization: `Bearer ${slot.access}`, "anthropic-beta": "oauth-2025-04-20" },
     }, "Anthropic");
-    return { windows: anthropicUsageWindows(body) };
+    const windows = anthropicUsageWindows(body);
+    if (observedPath && windows.length > 0) {
+      try { recordObservedUsage(observedPath, "anthropic", account.name, windows, now()); } catch { /* cache write is best-effort */ }
+    }
+    return { windows };
   } catch (error) {
     const known = fromObservation();
     if (known) return known;
@@ -324,6 +337,7 @@ export async function collectUsage({
   credentialOf,
   slotOf,
   observed,
+  observedPath,
   geminiRequestsPath,
   fetchImpl = globalThis.fetch,
   now = Date.now,
@@ -343,7 +357,7 @@ export async function collectUsage({
         const checkedAt = new Date(now()).toISOString();
         let result;
         try {
-          result = await reader({ slot, account, credential, observed, geminiRequestsPath, fetchImpl, now });
+          result = await reader({ slot, account, credential, observed, observedPath, geminiRequestsPath, fetchImpl, now });
         } catch (error) {
           return {
             provider: provider.id,

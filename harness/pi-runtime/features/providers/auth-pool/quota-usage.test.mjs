@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createQuotaUsageReader } from "./quota-usage.mjs";
+import { createQuotaUsageReader, QUOTA_USAGE_TTL_MS } from "./quota-usage.mjs";
 
 test("OAuth usage is cached; external setup-token uses real-call observations without a probe", async () => {
   const dir = mkdtempSync(join(tmpdir(), "quota-usage-"));
@@ -26,7 +26,7 @@ test("OAuth usage is cached; external setup-token uses real-call observations wi
     assert.deepEqual(usage["setup-token"].windows, windows);
     await Promise.all([read(credential), read(credential)]);
     assert.equal(calls, 1);
-    now += 60_001;
+    now += QUOTA_USAGE_TTL_MS + 1;
     observed.accounts["anthropic/setup-token"].windows[0].usedPercent = 99;
     writeFileSync(path, JSON.stringify(observed));
     assert.equal((await read(credential))["setup-token"].windows[0].usedPercent, 99);
@@ -42,7 +42,7 @@ test("usage failures fall back to observations and never refresh OAuth credentia
   const dir = mkdtempSync(join(tmpdir(), "quota-failure-"));
   try {
     const path = join(dir, "usage.json");
-    const seen = { observedAt: new Date(Date.now() - 120_000).toISOString(), windows: [{ id: "five_hour", usedPercent: 20 }] };
+    const seen = { observedAt: new Date(Date.now() - QUOTA_USAGE_TTL_MS - 60_000).toISOString(), windows: [{ id: "five_hour", usedPercent: 20 }] };
     writeFileSync(path, JSON.stringify({ accounts: { "anthropic/default": seen } }));
     let calls = 0;
     const read = createQuotaUsageReader({ path, fetchImpl: async () => { calls++; return new Response(null, { status: 429 }); } });

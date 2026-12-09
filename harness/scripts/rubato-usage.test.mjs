@@ -10,6 +10,7 @@ import {
   readObservedUsage,
 } from "../pi-runtime/features/providers/auth-pool/usage-observed.mjs";
 import {
+  ANTHROPIC_USAGE_MAX_AGE_MS,
   formatUsageOneLine,
   formatUsageText,
   recommendLeadPools,
@@ -239,6 +240,49 @@ test("an OAuth account whose read fails falls back to its last reply", async () 
   assert.equal(rows[0].usageLimits.unavailable, undefined);
   assert.equal(rows[0].usageLimits.windows[0].usedPercent, 3);
   assert.equal(rows[0].usageLimits.checkedAt, "2026-10-17T17:00:00.000Z");
+});
+
+test("an OAuth account reuses fresh observed reply headers without calling the usage endpoint, and caches endpoint reads", async () => {
+  const observedPath = join(scratch, "anthropic-shared-cache", "usage-observed.json");
+  let now = NOW;
+  const { fetchImpl, calls } = fakeFetch({
+    "https://api.anthropic.com/api/oauth/usage": {
+      body: { five_hour: { utilization: 17, resets_at: "2026-10-17T21:00:00Z" } },
+    },
+  });
+  const run = (observed) => collectUsage({
+    providers: [{ id: "anthropic", label: "Anthropic" }],
+    accountsOf: async () => [{ name: "default", source: "login" }],
+    credentialOf: async () => ({ type: "oauth", accounts: [{ name: "default", access: "oauth-a" }] }),
+    slotOf: (credential, name) => credential.accounts.find((slot) => slot.name === name),
+    observed,
+    observedPath,
+    fetchImpl,
+    now: () => now,
+  });
+
+  // Fresh real-call observation (< 5m): skips the OAuth usage endpoint completely.
+  const freshReplyAt = new Date(now - ANTHROPIC_USAGE_MAX_AGE_MS + 30_000).toISOString();
+  const first = await run({
+    accounts: { "anthropic/default": { observedAt: freshReplyAt, windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 41 }] } },
+  });
+  assert.equal(calls.length, 0, "fresh observation must not hit the OAuth usage endpoint");
+  assert.equal(first.accounts[0].usageLimits.windows[0].usedPercent, 41);
+  assert.equal(first.accounts[0].usageLimits.checkedAt, freshReplyAt);
+
+  // Stale observation (>= 5m): probes once and writes the shared cache file.
+  const staleReplyAt = new Date(now - ANTHROPIC_USAGE_MAX_AGE_MS - 1_000).toISOString();
+  const second = await run({
+    accounts: { "anthropic/default": { observedAt: staleReplyAt, windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 41 }] } },
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(second.accounts[0].usageLimits.windows[0].usedPercent, 17);
+
+  // Within 5m of that endpoint read, another caller reading the shared file makes no network call.
+  now += ANTHROPIC_USAGE_MAX_AGE_MS - 10_000;
+  const third = await run(readObservedUsage(observedPath));
+  assert.equal(calls.length, 1, "shared cache suppresses repeat endpoint probes within the TTL");
+  assert.equal(third.accounts[0].usageLimits.windows[0].usedPercent, 17);
 });
 
 test("direct google-antigravity usage is disconnected and makes no requests", async () => {
