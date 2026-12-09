@@ -1,6 +1,6 @@
-// Settings > Onboarding (Getting started): non-blocking 5-item setup checklist
-// (1. Models, 2. Browser agent, 3. Computer use & permissions, 4. Memory search, 5. Segno).
-// Users can skip everything and explore first; the Settings icon highlight clears once 5/5 are complete.
+// Settings > Onboarding (Getting started): non-blocking 4-item setup checklist
+// (1. Models, 2. Browser agent, 3. Computer use & permissions, 4. Segno).
+// Users can skip everything and explore first; the Settings icon highlight clears once 4/4 are complete.
 // Any incomplete or failed step can launch a pre-filled troubleshooting thread with a chosen model.
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -8,7 +8,7 @@ import type { ModelSelection } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CircleDashedIcon, DownloadIcon, RefreshCwIcon, WrenchIcon } from "lucide-react";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
@@ -31,7 +31,6 @@ import { primaryServerProvidersAtom } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { RubatoBrowserAgentSettingsSection } from "./RubatoBrowserAgentSettings";
@@ -41,7 +40,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsPageContainer } from "./settingsLayout";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
-type StepKey = "browser" | "computerUse" | "memory" | "segno";
+type StepKey = "browser" | "computerUse" | "segno";
 
 function reportError(title: string, error: unknown) {
   toastManager.add({
@@ -56,7 +55,6 @@ function reportError(title: string, error: unknown) {
 const STEP_TITLES: Readonly<Record<StepKey, { readonly en: string; readonly ko: string }>> = {
   browser: { en: "Browser agent", ko: "브라우저 에이전트" },
   computerUse: { en: "Computer use & permissions", ko: "컴퓨터 사용 및 권한" },
-  memory: { en: "Memory search", ko: "기억 검색" },
   segno: { en: "Segno (companion)", ko: "세뇨 (컴패니언)" },
 };
 
@@ -196,7 +194,7 @@ function SubStatusList({ items }: { readonly items: readonly SubStatusItem[] }) 
   );
 }
 
-/** Settings nav dot while any of the 5 onboarding items is incomplete. */
+/** Settings nav dot while any of the 4 onboarding items is incomplete. */
 export function RubatoOnboardingDot() {
   const environmentId = useReadyEnvironmentId();
   const { status } = useRubatoOnboarding(environmentId);
@@ -224,7 +222,6 @@ export function RubatoOnboardingPage() {
   const { status, loading, refresh } = useRubatoOnboarding(environmentId);
   const dismissed = useRubatoOnboardingDismissed();
   const [busy, setBusy] = useState<string | null>(null);
-  const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [stepErrors, setStepErrors] = useState<Partial<Record<StepKey, string | undefined>>>({});
   const [helperSelection, setHelperSelection] = useState<ModelSelection | null>(null);
   const scopedSettings = useScopedSettings();
@@ -343,20 +340,6 @@ export function RubatoOnboardingPage() {
     }
   };
 
-  const onSaveMemoryKey = (event: FormEvent) => {
-    event.preventDefault();
-    if (!apiKeyDraft.trim()) return;
-    void runAction(
-      "memory-key",
-      "memory",
-      async () => {
-        await rubatoOnboarding.saveMemoryKey(environmentId, apiKeyDraft.trim());
-        setApiKeyDraft("");
-      },
-      "Saved the OpenAI embedding key",
-    );
-  };
-
   if (loading && !status) {
     return (
       <SettingsPageContainer>
@@ -376,7 +359,7 @@ export function RubatoOnboardingPage() {
     );
   }
 
-  const { models, browser, computerUse, memory, segno } = status.steps;
+  const { models, browser, computerUse, segno } = status.steps;
   const isWin = status.platform === "win32";
   const pct = Math.round((status.completedCount / Math.max(1, status.totalCount)) * 100);
 
@@ -639,54 +622,9 @@ export function RubatoOnboardingPage() {
           ) : null}
         </StepCard>
 
-        {/* 4. Memory search */}
+        {/* 4. Segno */}
         <StepCard
           index={4}
-          title={STEP_TITLES.memory.en}
-          summary={
-            memory.done
-              ? memory.apiKey
-                ? "Built-in SQLite hybrid search is ready with your own OpenAI API key."
-                : "Ready out of the box with built-in SQLite search and Rubato's AI gateway (no Docker, Redis, JDK, Python, or API key needed)."
-              : "Built-in SQLite memory search needs either Rubato's AI gateway or an OpenAI API key."
-          }
-          done={memory.done}
-          error={stepErrors.memory}
-          action={
-            <>
-              {renderFixButton("memory", !memory.done || Boolean(stepErrors.memory))}
-            </>
-          }
-        >
-          <SubStatusList
-            items={[
-              { label: "Built-in SQLite search", ok: Boolean(memory.embedded && memory.sqlite) },
-              {
-                label: memory.apiKey ? "Personal OpenAI API key" : "Built-in Rubato AI gateway",
-                ok: Boolean(memory.apiKey || memory.gateway),
-              },
-            ]}
-          />
-          {!memory.apiKey ? (
-            <form className="mt-3 flex items-center gap-2" onSubmit={onSaveMemoryKey}>
-              <Input
-                type="password"
-                value={apiKeyDraft}
-                onChange={(e) => setApiKeyDraft(e.target.value)}
-                placeholder="Optional: sk-... (own OpenAI API key)"
-                className="h-8 max-w-xs text-xs"
-                disabled={busy !== null}
-              />
-              <Button type="submit" size="sm" variant="outline" disabled={busy !== null || !apiKeyDraft.trim()}>
-                Save key
-              </Button>
-            </form>
-          ) : null}
-        </StepCard>
-
-        {/* 5. Segno */}
-        <StepCard
-          index={5}
           title={STEP_TITLES.segno.en}
           summary={
             segno.done

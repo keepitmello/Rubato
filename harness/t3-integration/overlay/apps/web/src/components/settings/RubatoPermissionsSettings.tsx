@@ -309,11 +309,6 @@ function CuaDriverSection({
 }
 
 const SERVICES: Record<RubatoServiceId, { title: string; description: string }> = {
-  msearch: {
-    title: "Memory search",
-    description:
-      "Redis with its search module on port 6380. Agents search Rubato's memory through it (msearch) to find earlier decisions.",
-  },
   engine: {
     title: "Rubato engine",
     description:
@@ -402,9 +397,8 @@ function ServicesSection({
                 : undefined)
             }
             control={
-              // A running memory search has nothing to restart: its setup only fills gaps. A running
-              // engine is restarted by Settings › Update, which lets its turns finish first.
-              !canStart(service) || ((service.id === "msearch" || service.id === "engine") && isUp(service)) ? null : (
+              // A running engine is restarted by Settings › Update, which lets its turns finish first.
+              !canStart(service) || (service.id === "engine" && isUp(service)) ? null : (
                 <Button
                   size="xs"
                   variant={isUp(service) ? "ghost" : "default"}

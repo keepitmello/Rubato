@@ -1,11 +1,11 @@
 ---
 name: rubato-onboarding
-description: Complete Rubato's 5-step onboarding (models/auth, browser agent, computer use, memory search, Segno companion) via CLI, or help a user get the Rubato mobile app (Android APK / TestFlight) and pair their phone over Tailscale. Use when setting up Rubato or connecting a phone on Windows, macOS, or Linux.
+description: Complete Rubato's 4-step onboarding (models/auth, browser agent, computer use, Segno companion) via CLI, or help a user get the Rubato mobile app (Android APK / TestFlight) and pair their phone over Tailscale. Use when setting up Rubato or connecting a phone on Windows, macOS, or Linux.
 ---
 
 # Rubato Headless Onboarding
 
-Complete all 5 Rubato onboarding steps through the cross-platform `rubato-onboard` CLI — no GUI clicks required.
+Complete all 4 Rubato onboarding steps through the cross-platform `rubato-onboard` CLI — no GUI clicks required. (Memory search works out of the box with built-in Node SQLite + Rubato's AI gateway, so no setup step is needed.)
 
 ## 1. Locate the CLI
 
@@ -29,7 +29,7 @@ All commands below use `<onboard>` as shorthand for whichever command you found.
 <onboard> status --json
 ```
 
-The JSON output reports `platform`, `completedCount`, `totalCount`, `allDone`, `steps` (`models`, `browser`, `computerUse`, `memory`, `segno`), `missing`, `nextActions`, and `paths`. Skip steps whose `done` is already `true`.
+The JSON output reports `platform`, `completedCount`, `totalCount`, `allDone`, `steps` (`models`, `browser`, `computerUse`, `segno`), `missing`, `nextActions`, and `paths`. Skip steps whose `done` is already `true`.
 
 ## 3. Complete Each Missing Step Headlessly
 
@@ -69,14 +69,7 @@ The JSON output reports `platform`, `completedCount`, `totalCount`, `allDone`, `
 - **Windows**: install `cua-driver.exe` into `%LOCALAPPDATA%\cua-driver\cua-driver.exe` (or on PATH) and start its daemon.
 - **macOS**: install `CuaDriver.app` in `/Applications` (or `cua-driver` in `~/.local/bin`), start it, and verify `cua-driver permissions status --json` shows both Accessibility and Screen Recording granted (the OS permission toggle is the one step that requires the user's approval).
 
-### Step 4: Memory Search (`memory`)
-Memory search works **out of the box** with zero external installs — embedded Node SQLite (FTS5 + vector hybrid search) keeps all memory files and indexes strictly local, and Rubato's built-in AI gateway handles embeddings and short Korean-to-English query translation without Docker, Redis, JDK 17, Python venv, or a personal `OPENAI_API_KEY`.
-- Optional: if the user prefers to use their own `OPENAI_API_KEY` directly (or explicitly disabled `RUBATO_AI_GATEWAY_URL`):
-  ```bash
-  <onboard> set-memory-key --key-env OPENAI_API_KEY --json
-  ```
-
-### Step 5: Segno Companion (`segno`)
+### Step 4: Segno Companion (`segno`)
 ```bash
 <onboard> enable-segno --json
 ```
@@ -87,7 +80,7 @@ Memory search works **out of the box** with zero external installs — embedded 
 <onboard> verify --json
 ```
 
-Exits `0` when all 5 steps pass (`1` with remaining items otherwise). To verify a subset (for example when the user wants to skip `computerUse` or `memory`):
+Exits `0` when all 4 steps pass (`1` with remaining items otherwise). To verify a subset (for example when the user wants to skip `computerUse`):
 
 ```bash
 <onboard> verify --require models,browser,segno --json

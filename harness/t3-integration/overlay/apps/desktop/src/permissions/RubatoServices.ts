@@ -16,7 +16,7 @@ const LAUNCHCTL = "/bin/launchctl";
 interface ServiceSpec {
   readonly id: RubatoServiceId;
   /** The launchd label, when the service has a fixed one. */
-  readonly label?: string;
+  readonly label: string;
   /** Shown only when this machine has it set up (an Aside proxy, a speed-data upload). */
   readonly optional?: boolean;
   /** Runs on a schedule and exits between runs instead of staying up. */
@@ -24,7 +24,6 @@ interface ServiceSpec {
 }
 
 export const RUBATO_SERVICES: readonly ServiceSpec[] = [
-  { id: "msearch" },
   // The profile engine: conversations, Segno and scheduled tasks (pi-server launchd.mjs).
   { id: "engine", label: "com.keepitmello.rubato.engine" },
   // The profile engine runs the hub (pi-server/src/hub-supervisor.mjs); this label is only the
@@ -119,26 +118,9 @@ async function lastErrorLine(plist: string): Promise<string | null> {
   }
 }
 
-// msearch runs embedded on Node's built-in SQLite (no external Redis daemon);
-// its liveness check verifies `node:sqlite` and that the local DB can open.
-async function msearchState(harness: string): Promise<RubatoServiceState> {
-  const entry = path.join(harness, "msearch", "msearch.mjs");
-  if (!(await exists(entry))) return { id: "msearch", status: "missing", detail: null };
-  const env = process.versions.electron ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env;
-  const healthy = await exec(process.execPath, [entry, "--health"], { timeout: 10_000, env }).then(
-    () => true,
-    () => false,
-  );
-  return { id: "msearch", status: healthy ? "running" : "stopped", detail: null };
-}
-
-export async function readServices(harness: string | null): Promise<RubatoServiceState[]> {
+export async function readServices(_harness?: string | null): Promise<RubatoServiceState[]> {
   const states: RubatoServiceState[] = [];
   for (const spec of RUBATO_SERVICES) {
-    if (spec.id === "msearch") {
-      if (harness) states.push(await msearchState(harness));
-      continue;
-    }
     if (spec.id === "remote-hub") {
       const supervised = await supervisedHubState();
       if (supervised) {
@@ -148,7 +130,7 @@ export async function readServices(harness: string | null): Promise<RubatoServic
     }
     const plist = path.join(agents(), `${spec.label}.plist`);
     const installed = await exists(plist);
-    const job = parseLaunchctlPrint(await launchctlPrint(spec.label!));
+    const job = parseLaunchctlPrint(await launchctlPrint(spec.label));
     if (spec.optional && !installed && !job.loaded) continue;
     const status = serviceStatus(job, installed, spec.periodic);
     states.push({ id: spec.id, status, detail: status === "failed" ? await lastErrorLine(plist) : null });
@@ -166,14 +148,6 @@ const quoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 export async function startService(harness: string | null, id: RubatoServiceId): Promise<void> {
   const spec = RUBATO_SERVICES.find((candidate) => candidate.id === id);
   if (!spec) throw new Error("Unknown service");
-  if (id === "msearch") {
-    if (!harness) throw new Error("The Rubato checkout is unknown");
-    // Embedded SQLite msearch needs no external daemon; refresh its local index on demand.
-    const entry = path.join(harness, "msearch", "msearch.mjs");
-    const env = process.versions.electron ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env;
-    await exec(process.execPath, [entry, "--index"], { timeout: 180_000, env, maxBuffer: 4 * 1024 * 1024 });
-    return;
-  }
   if (id === "remote-hub" && (await exists(path.join(remoteState(), "hub-service.json")))) {
     if (!harness) throw new Error("The Rubato checkout is unknown");
     // Asks the profile engine for a fresh hub, and starts the engine when it is down.
