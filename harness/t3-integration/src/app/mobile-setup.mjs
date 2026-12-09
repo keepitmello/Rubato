@@ -4,6 +4,7 @@
 // Tailscale on this machine and their phone, and know when Tailscale HTTPS is ready for pairing.
 // iOS TestFlight stays inactive until a public TestFlight invite link is configured here.
 import { execFile as execFileCallback, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createWriteStream, existsSync as fsExistsSync } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -38,6 +39,22 @@ export function resolveApkDownloadUrl(releaseVersion) {
     return `${RUBATO_ANDROID_RELEASE_BASE_URL}/${encodeURIComponent(tag)}/Rubato.apk`;
   }
   return RUBATO_ANDROID_LATEST_APK_URL;
+}
+
+export function getMobileApkInfo(options = {}) {
+  const releaseVersion = options.releaseVersion ?? null;
+  const androidInfo = options.androidInfo ?? null;
+  const testflightUrl =
+    options.testflightUrl !== undefined ? options.testflightUrl : RUBATO_TESTFLIGHT_PUBLIC_URL;
+  return {
+    apk: {
+      downloadUrl: resolveApkDownloadUrl(releaseVersion),
+      latestUrl: RUBATO_ANDROID_LATEST_APK_URL,
+      releaseVersion,
+      versionCode: androidInfo?.versionCode ?? null,
+    },
+    testflightUrl,
+  };
 }
 
 function defaultExecFile(file, args, options) {
@@ -75,10 +92,11 @@ function defaultSpawnDetached(file, args, options = {}) {
 
 export function candidateTailscaleBinaries(platform = process.platform, env = process.env) {
   if (platform === 'darwin') {
+    // Prefer CLI wrappers over the app bundle executable so macOS never treats the call as a GUI launch.
     return [
-      '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
-      '/opt/homebrew/bin/tailscale',
       '/usr/local/bin/tailscale',
+      '/opt/homebrew/bin/tailscale',
+      '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
       'tailscale',
     ];
   }
@@ -145,7 +163,11 @@ export function parseTailscaleStatusJson(stdout) {
   };
 }
 
-export function parseTailscaleServeJson(stdout) {
+/**
+ * Only treats Tailscale Serve as ready when the root (`/`) handler is bound on the HTTPS
+ * serve port (default 443) for this host — ignoring unrelated ports like :7443 (calls).
+ */
+export function parseTailscaleServeJson(stdout, dnsName = null, servePort = 443) {
   let parsed;
   try {
     parsed = JSON.parse(stdout);
@@ -155,7 +177,17 @@ export function parseTailscaleServeJson(stdout) {
   if (!parsed || typeof parsed !== 'object') return { serveReady: false };
   const web = parsed.Web;
   if (!web || typeof web !== 'object') return { serveReady: false };
-  for (const hostConfig of Object.values(web)) {
+
+  const suffix = `:${servePort}`;
+  const expectedKey =
+    typeof dnsName === 'string' && dnsName.trim().length > 0
+      ? `${dnsName.trim().replace(/\.+$/, '').toLowerCase()}${suffix}`
+      : null;
+
+  for (const [hostPort, hostConfig] of Object.entries(web)) {
+    const normalized = hostPort.toLowerCase();
+    const portMatches = expectedKey ? normalized === expectedKey : normalized.endsWith(suffix);
+    if (!portMatches) continue;
     const handlers = hostConfig && typeof hostConfig === 'object' ? hostConfig.Handlers : null;
     if (handlers && typeof handlers === 'object' && Object.hasOwn(handlers, '/')) {
       return { serveReady: true };
@@ -173,6 +205,8 @@ export function classifyTailscaleState({
   serveReady,
 }) {
   if (!installed) return 'not-installed';
+  if (backendState === 'Stopped') return 'stopped';
+  if (backendState === 'NeedsMachineAuth') return 'needs-approval';
   if (backendState !== 'Running' || !online) return 'needs-login';
   if (!dnsName || httpsEnabled === false) return 'needs-https';
   if (!serveReady) return 'enabling-serve';
@@ -184,9 +218,8 @@ export async function getMobileSetupStatus(options = {}) {
   const env = options.env ?? process.env;
   const existsSync = options.existsSync ?? fsExistsSync;
   const execFile = options.execFile ?? defaultExecFile;
-  const releaseVersion = options.releaseVersion ?? null;
-  const androidInfo = options.androidInfo ?? null;
-  const testflightUrl = options.testflightUrl !== undefined ? options.testflightUrl : RUBATO_TESTFLIGHT_PUBLIC_URL;
+  const servePort = options.servePort ?? 443;
+  const { apk, testflightUrl } = getMobileApkInfo(options);
 
   const appPath = findTailscaleAppPath(platform, env, existsSync);
   const candidates = candidateTailscaleBinaries(platform, env);
@@ -208,9 +241,13 @@ export async function getMobileSetupStatus(options = {}) {
   let parsedStatus = null;
   let serveReady = false;
 
+  // Tailscale.app/Contents/MacOS/Tailscale inspects terminal env vars to decide GUI vs CLI mode;
+  // setting TAILSCALE_BE_CLI=1 guarantees headless CLI execution inside packaged Electron apps.
+  const cliEnv = platform === 'darwin' ? { ...env, TAILSCALE_BE_CLI: '1' } : env;
+
   if (binary) {
-    const statusRes = await execFile(binary, ['status', '--json'], {
-      env,
+    const statusRes = await execFile(binary, ['status', '--json', '--peers=false'], {
+      env: cliEnv,
       timeout: STATUS_TIMEOUT_MS,
       maxBuffer: 2 * 1024 * 1024,
     });
@@ -219,12 +256,12 @@ export async function getMobileSetupStatus(options = {}) {
       parsedStatus = parseTailscaleStatusJson(statusRes.stdout);
       if (parsedStatus?.backendState === 'Running') {
         const serveRes = await execFile(binary, ['serve', 'status', '--json'], {
-          env,
+          env: cliEnv,
           timeout: STATUS_TIMEOUT_MS,
           maxBuffer: 1024 * 1024,
         });
         if (serveRes.ok) {
-          serveReady = parseTailscaleServeJson(serveRes.stdout).serveReady;
+          serveReady = parseTailscaleServeJson(serveRes.stdout, parsedStatus.dnsName, servePort).serveReady;
         }
       }
     }
@@ -248,12 +285,7 @@ export async function getMobileSetupStatus(options = {}) {
 
   return {
     platform,
-    apk: {
-      downloadUrl: resolveApkDownloadUrl(releaseVersion),
-      latestUrl: RUBATO_ANDROID_LATEST_APK_URL,
-      releaseVersion,
-      versionCode: androidInfo?.versionCode ?? null,
-    },
+    apk,
     testflightUrl,
     tailscale: {
       state,
@@ -274,10 +306,10 @@ export async function getMobileSetupStatus(options = {}) {
   };
 }
 
-async function downloadFile(url, destPath, fetchImpl) {
+async function downloadFile(url, destPath, fetchImpl, timeoutMs = INSTALLER_DOWNLOAD_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), INSTALLER_DOWNLOAD_TIMEOUT_MS);
-  const tmpPath = `${destPath}.${process.pid}.part`;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const tmpPath = `${destPath}.${process.pid}.${randomUUID()}.part`;
   try {
     const response = await fetchImpl(url, { redirect: 'follow', signal: controller.signal });
     if (!response.ok || !response.body) {
@@ -300,13 +332,16 @@ export async function installTailscale(options = {}) {
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const spawnDetached = options.spawnDetached ?? defaultSpawnDetached;
   const tmpRoot = options.tmpdir ?? path.join(os.tmpdir(), 'rubato-tailscale-setup');
+  const timeoutMs = options.timeoutMs ?? INSTALLER_DOWNLOAD_TIMEOUT_MS;
+  const runDir = path.join(tmpRoot, randomUUID());
 
   if (platform === 'darwin') {
     try {
       const pkgPath = await downloadFile(
         TAILSCALE_MAC_PKG_URL,
-        path.join(tmpRoot, 'Tailscale-latest-macos.pkg'),
+        path.join(runDir, 'Tailscale-latest-macos.pkg'),
         fetchImpl,
+        timeoutMs,
       );
       await spawnDetached('open', [pkgPath]);
       return { action: 'opened-installer', url: TAILSCALE_MAC_PKG_URL, filePath: pkgPath };
@@ -319,8 +354,9 @@ export async function installTailscale(options = {}) {
     try {
       const exePath = await downloadFile(
         TAILSCALE_WIN_EXE_URL,
-        path.join(tmpRoot, 'tailscale-setup-latest.exe'),
+        path.join(runDir, 'tailscale-setup-latest.exe'),
         fetchImpl,
+        timeoutMs,
       );
       await spawnDetached(exePath, []);
       return { action: 'opened-installer', url: TAILSCALE_WIN_EXE_URL, filePath: exePath };

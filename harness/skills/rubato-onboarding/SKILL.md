@@ -1,6 +1,6 @@
 ---
 name: rubato-onboarding
-description: Complete Rubato's 5-step onboarding (models/auth, browser agent, computer use, memory search, Segno companion) headlessly via CLI without touching the GUI. Use when setting up Rubato from another agent harness (Claude Code, Codex, Antigravity, Cursor, OpenCode) on Windows, macOS, or Linux.
+description: Complete Rubato's 5-step onboarding (models/auth, browser agent, computer use, memory search, Segno companion) via CLI, or help a user get the Rubato mobile app (Android APK / TestFlight) and pair their phone over Tailscale. Use when setting up Rubato or connecting a phone on Windows, macOS, or Linux.
 ---
 
 # Rubato Headless Onboarding
@@ -96,3 +96,19 @@ Exits `0` when all 5 steps pass (`1` with remaining items otherwise). To verify 
 ```bash
 <onboard> verify --require models,browser,segno --json
 ```
+
+## 5. Mobile App & Phone Pairing (Android APK + Tailscale)
+
+When a user asks for the Rubato mobile app or help pairing their phone:
+
+- **Never direct users to T3 Connect, Clerk login, or the upstream T3 Code App Store / Google Play apps.** Rubato does not use T3 Connect; it uses Rubato's own mobile app paired over Tailscale HTTPS.
+- **Android APK (ready now)**:
+  - Direct download link: `https://github.com/keepitmello/Rubato/releases/latest/download/Rubato.apk`
+  - In the desktop app, the QR code for `Rubato.apk` is in **Settings → About** and at the top of **Settings → Connections & Devices**.
+- **iPhone (TestFlight)**:
+  - Public TestFlight invite link is not live yet. Tell the user Android APK works now and iOS TestFlight public link is coming soon — never suggest installing T3 Code from the App Store.
+- **Tailscale is mandatory** (so the phone keeps reaching the desktop away from home; do not set up a Wi-Fi-only pairing):
+  1. Install Tailscale on this desktop (`https://pkgs.tailscale.com/stable/Tailscale-latest-macos.pkg` on macOS, `https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe` on Windows, or via the one-click button in **Settings → Connections & Devices**) and sign in.
+  2. Install Tailscale on the Android phone (`https://play.google.com/store/apps/details?id=com.tailscale.ipn`) and sign in with the **same account**.
+  3. If MagicDNS / HTTPS Certificates are not enabled on the user's tailnet yet, enable them once at `https://login.tailscale.com/admin/dns`.
+  4. Open **Settings → Connections & Devices** in Rubato desktop: once step 2 shows Tailscale HTTPS ready, click **Create pairing QR** and scan it inside the Rubato Android app (**Add environment → Scan QR code**).

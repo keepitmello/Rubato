@@ -1,7 +1,5 @@
-// Settings > Phone. The page, its route and its server route are ours; the edits
-// below only register them: a nav entry and search item, a device-only page, the
-// route in the generated tree, and the HTTP route on the server. The server half
-// links this Mac to T3's relay so the T3 app on a phone gets notifications.
+// Settings > Phone route alias (points to RubatoPhoneConnectWizard).
+// Push notifications use Rubato's own push relay (RubatoPush.ts) and Tailscale pairing.
 //
 // A phone paired on a server before T3 split its permissions reads files again
 // (RubatoLegacyGrants.ts): every verified session passes through it. A session's
@@ -9,9 +7,6 @@
 export const phoneOverlays = [
   'apps/server/src/RubatoLegacyGrants.ts',
   'apps/server/src/RubatoLegacyGrants.test.ts',
-  'apps/server/src/RubatoPhone.ts',
-  'apps/web/src/state/rubatoPhone.ts',
-  'apps/web/src/components/settings/RubatoPhoneSettings.tsx',
   'apps/web/src/routes/_chat.settings.phone.tsx',
 ];
 
@@ -26,10 +21,6 @@ export const phoneEdits = {
         + '    verifyWebSocketToken: Effect.fn("RubatoLegacyGrants.verifyWebSocketToken")((token) =>\n'
         + '      Effect.map(verifyWebSocketToken(token), restoreLegacyFileRead)),\n',
       'replace'],
-  ],
-  'apps/server/src/server.ts': [
-    ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoPhoneRouteLayer } from "./RubatoPhone.ts";\n'],
-    ['    DeviceHubProxy.layer,\n', '    rubatoPhoneRouteLayer,\n'],
   ],
   // T3 never widens a recorded grant; Rubato gives an old server's grant file reading back.
   'apps/server/src/auth/SessionStore.test.ts': [
@@ -53,7 +44,7 @@ export const phoneEdits = {
         '    id: "rubato-phone",',
         '    title: "Phone",',
         '    to: "/settings/phone",',
-        '    searchTerms: ["phone iphone mobile push notifications live activities t3 connect relay 핸드폰 휴대폰 아이폰 알림 연결"],',
+        '    searchTerms: ["phone android apk mobile tailscale qr pair 핸드폰 휴대폰 안드로이드 연결"],',
         '  },',
         '',
       ].join('\n')],
