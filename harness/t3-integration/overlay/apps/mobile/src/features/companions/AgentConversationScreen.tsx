@@ -1,11 +1,20 @@
-// Rubato: one agent's whole conversation on the phone, drawn by the thread's own feed (ThreadFeed),
-// so it reads like the lead's thread: the brief as the person's bubble, thoughts and tool calls
-// folded the same way, answers in the same markdown. The rows are the desktop Agents panel's
-// (packages/shared rubatoAgentTranscript.ts), read from /rubato/agents (src/agents/service.mjs).
-// It opens from the Working list, from a conversation's session activity, and from a subagent card.
-import { useIsFocused, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
+// Rubato: one agent's whole conversation on the phone, as the person's own thread looks: the
+// thread's bar, its feed (ThreadFeed) and its composer (ThreadComposer). The brief reads as the
+// person's bubble, thoughts and tool calls fold the same way, answers render the same markdown. The
+// rows are the desktop Agents panel's (packages/shared rubatoAgentTranscript.ts), read from
+// /rubato/agents (src/agents/service.mjs); a message goes to the agent as the panel's does
+// (`send`, left as a note in the lead's conversation without waking it), and Stop stops it.
+// It opens from the Working list, a conversation's session activity, and a subagent card.
+import { useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
 import type { LegendListRef } from "@legendapp/list/react-native";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  AuthOrchestrationOperateScope,
+  MessageId,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import {
   agentTurnItems,
   agentTurnOpen,
@@ -15,18 +24,27 @@ import {
 } from "@t3tools/shared/rubatoAgentTranscript";
 import { useLocale, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { View } from "react-native";
+import { View, type LayoutChangeEvent } from "react-native";
+import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppText as Text } from "../../components/ui/AppText";
+import { useComposerBottomInset } from "../../components/ComposerSurface";
+import { AppBar } from "../../components/ui/AppBar";
+import * as Dialog from "../../components/ui/Dialog";
 import { buildThreadFeed, createThreadFeedCache, type ThreadFeedLatestRun } from "../../lib/threadActivity";
-import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
+import { useThreadShell } from "../../state/entities";
+import { useEnvironmentScope } from "../../state/session";
+import {
+  getComposerDraftSnapshot,
+  insertComposerDraftText,
+  setComposerDraftText,
+} from "../../state/use-composer-drafts";
+import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
+import { ComposerPopoverHost } from "../threads/ComposerPopoverHost";
+import { ThreadComposer } from "../threads/ThreadComposer";
 import { ThreadFeed } from "../threads/ThreadFeed";
 import type { ThreadContentPresentation } from "../threads/threadContentPresentation";
-import { AgentModelMark } from "./AgentModelMark";
 import { phoneLocale } from "./copy";
 import { startRoomPoll } from "./roomPoll";
 import { postRubato } from "./rubatoHttp";
@@ -40,51 +58,60 @@ export type AgentConversationParams = {
   readonly taskId: string;
   readonly title: string;
   readonly model: string | null;
+  /** Whether it was at work when opened. */
   readonly live?: boolean;
 };
 
-const POLL_MS = 3_000;
+const AGENTS_ROUTE = "/rubato/agents";
+/** Asked this often while the agent works, and slower while it waits, so a message that wakes it shows. */
+const POLL_MS = { working: 2_500, waiting: 8_000 } as const;
+const FEED_END_GAP = 12;
 const NO_ITEMS: readonly AgentTranscriptItem[] = [];
+/** The Rubato provider, which runs every Rubato agent whatever company its model is from. */
+const RUBATO_DRIVER = "rubato-pi";
 
 export function AgentConversationScreen(_props: StaticScreenProps<AgentConversationParams>) {
   const { params } = useRoute<RouteProp<Record<string, AgentConversationParams>>>();
+  const navigation = useNavigation();
   const focused = useIsFocused();
-  const insets = useSafeAreaInsets();
-  const theme = useUniwindTheme();
   const resolve = useMessages();
   const locale = useLocale();
   const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
+  const environmentId = params.environmentId as EnvironmentId;
   const [transcript, setTranscript] = useState<readonly AgentTranscriptItem[] | null>(null);
+  const [controllable, setControllable] = useState<boolean | null>(null);
   const [failed, setFailed] = useState(false);
+  // A message sent from here wakes the agent even when it was idle when opened.
+  const [sent, setSent] = useState(0);
 
   useEffect(() => {
     if (!focused) return;
     let saved: readonly AgentTranscriptItem[] = NO_ITEMS;
     let version: string | undefined;
-    return startRoomPoll(POLL_MS, async (signal) => {
+    return startRoomPoll(POLL_MS.working, async (signal) => {
       try {
         const result = await postRubato<AgentTranscript>(
-          params.environmentId as EnvironmentId, "/rubato/agents", "transcript",
+          environmentId, AGENTS_ROUTE, "transcript",
           { threadId: params.threadId, taskId: params.taskId,
-            ...(params.cwd ? { cwd: params.cwd } : {}), ...(version ? { version } : {}),
-            ...(params.live ? { live: true } : {}) }, { signal, timeoutMs: 8_000 },
+            ...(params.cwd ? { cwd: params.cwd } : {}), ...(version ? { version } : {}), live: true },
+          { signal, timeoutMs: 8_000 },
         );
         if (signal.aborted) return false;
         version = result.version;
         if (!result.unchanged) saved = result.items ?? NO_ITEMS;
         const next = withWriting(saved, result.writing);
         setTranscript(next);
+        setControllable(result.controllable);
         setFailed(false);
-        // A finished agent's file does not change; a working one is asked again.
-        return params.live && agentTurnOpen(next) ? undefined : false;
+        return agentTurnOpen(next) ? POLL_MS.working : POLL_MS.waiting;
       } catch {
         if (!signal.aborted) setFailed(true);
       }
     });
-  }, [focused, params]);
+  }, [focused, environmentId, params.threadId, params.taskId, params.cwd, sent]);
 
   const items = transcript ?? NO_ITEMS;
-  const live = params.live === true && transcript !== null && agentTurnOpen(items);
+  const live = transcript !== null && (params.live === true || sent > 0) && agentTurnOpen(items);
   const { visibleTurnItems, runs } = useMemo(
     () => agentTurnItems(items, { taskId: params.taskId, threadId: params.threadId }),
     [items, params.taskId, params.threadId],
@@ -105,58 +132,147 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
         ? { kind: "unavailable", title: l("대화를 불러오지 못했어.", "Could not load the conversation."), detail: "" }
         : { kind: "loading" };
 
+  // The composer belongs to a thread. The agent's is the lead's, under the agent's name and model,
+  // so the bar, the model chip and the folder read as the agent's own.
+  const runtime = useRemoteEnvironmentRuntime(environmentId);
+  const serverConfig = runtime?.serverConfig ?? null;
+  const lead = useThreadShell(scopeThreadRef(environmentId, params.threadId as ThreadId));
+  const rubatoInstance = serverConfig?.providers.find((provider) => provider.driver === RUBATO_DRIVER)?.instanceId;
+  const agentThread: EnvironmentThreadShell | null = lead
+    ? {
+        ...lead,
+        id: `rubato-agent:${params.taskId}` as ThreadId,
+        title: params.title,
+        modelSelection: {
+          instanceId: rubatoInstance ?? lead.modelSelection.instanceId,
+          model: params.model ?? lead.modelSelection.model,
+        },
+        pullRequests: [],
+      }
+    : null;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const draftKey = `rubato-agent:${params.environmentId}:${params.taskId}`;
+  const target = { threadId: params.threadId, taskId: params.taskId };
+  const failAlert = (title: string, error: unknown) =>
+    Dialog.alert(title, error instanceof Error ? error.message : String(error));
+  const sendToAgent = async (): Promise<MessageId | null> => {
+    const message = getComposerDraftSnapshot(draftKey).text.trim();
+    if (!message) return null;
+    try {
+      await postRubato(environmentId, AGENTS_ROUTE, "send", { ...target, message });
+    } catch (error) {
+      failAlert(l("에이전트에게 보내지 못했어", "Could not send to the agent"), error);
+      return null;
+    }
+    setComposerDraftText(draftKey, "");
+    setSent((count) => count + 1);
+    return MessageId.make(`rubato-agent-send:${params.taskId}:${Date.now()}`);
+  };
+  const stopAgent = () => {
+    void postRubato(environmentId, AGENTS_ROUTE, "stop", target).then(
+      () => setSent((count) => count + 1),
+      (error: unknown) => failAlert(l("에이전트를 멈추지 못했어", "Could not stop the agent"), error),
+    );
+  };
+  const textOnly = async () => {
+    Dialog.alert(l("글만 보낼 수 있어", "Text only"), l("에이전트에게는 글만 보낼 수 있어.", "An agent takes text messages only."));
+  };
+
   const listRef = useRef<LegendListRef | null>(null);
   const freeze = useSharedValue(false);
+  const composerBottomInset = useComposerBottomInset();
+  const [composerHeight, setComposerHeight] = useState(0);
   const contentInsetEndAdjustment = useSharedValue(0);
-  const threadId = params.threadId as ThreadId;
+  const onComposerLayout = (event: LayoutChangeEvent) => {
+    const height = event.nativeEvent.layout.height;
+    contentInsetEndAdjustment.set(height);
+    setComposerHeight(height);
+  };
+  const popoverHeight = useSharedValue(0);
+  const subtitle = live
+    ? l("작업 중", "Working")
+    : [params.model, serverConfig?.environment.label].filter(Boolean).join(" · ");
 
   return (
     <View className="flex-1 bg-screen">
-      <NativeStackScreenOptions options={{ title: params.title }} optionsVersion={[params.title]} />
-      <View className="flex-1">
-        <ThreadFeed
-          environmentId={params.environmentId as EnvironmentId}
-          threadId={threadId}
-          detailRef={null}
-          threadTitle={params.title}
-          workspaceRoot={params.cwd ?? null}
-          feed={feed}
-          contentPresentation={contentPresentation}
-          latestRun={latestRun}
-          activeWorkStartedAt={live ? (last?.startedAt ?? null) : null}
-          queuedMessages={[]}
-          dispatchingMessageId={null}
-          onEditPendingMessage={null}
-          listRef={listRef}
-          freeze={freeze}
-          anchorMessageId={null}
-          contentInsetEndAdjustment={contentInsetEndAdjustment}
-          keyboardOffset={0}
-          contentBottomInset={16}
-          usesAutomaticContentInsets={NATIVE_LIQUID_GLASS_SUPPORTED}
-        />
-      </View>
-      {/* Who this is, as a subagent's own thread shows it under its feed. */}
-      <View className="px-4 pt-2" style={{ paddingBottom: Math.max(insets.bottom, 12) }}>
-        <View className="flex-row items-center gap-3 rounded-[20px] border-[0.5px] border-border-subtle bg-card-alt px-4 py-2.5">
-          <AgentModelMark
-            model={params.model}
-            dotColor={live ? theme["--color-primary"] : theme["--color-foreground-muted"]}
-            surfaceColor={theme["--color-card-alt"]}
-            size={18}
-          />
-          <View className="min-w-0 flex-1 gap-0.5">
-            <Text numberOfLines={1} className="font-t3-bold text-sm text-foreground">
-              {params.model ?? l("에이전트", "Agent")}
-            </Text>
-            <Text numberOfLines={1} className="font-sans text-xs text-foreground-secondary">
-              {transcript === null
-                ? failed ? l("대화를 불러오지 못했어", "Could not load the conversation") : l("불러오는 중…", "Loading…")
-                : live ? l("작업 중", "Working") : l("쉬는 중", "Idle")}
-            </Text>
-          </View>
-        </View>
-      </View>
+      <AppBar title={params.title} subtitle={subtitle} onBack={() => navigation.goBack()} hideBottomBorder />
+      <ThreadFeed
+        environmentId={environmentId}
+        threadId={params.threadId as ThreadId}
+        detailRef={null}
+        threadTitle={params.title}
+        workspaceRoot={params.cwd ?? null}
+        feed={feed}
+        contentPresentation={contentPresentation}
+        latestRun={latestRun}
+        activeWorkStartedAt={live ? (last?.startedAt ?? null) : null}
+        queuedMessages={[]}
+        dispatchingMessageId={null}
+        onEditPendingMessage={null}
+        listRef={listRef}
+        freeze={freeze}
+        anchorMessageId={null}
+        contentInsetEndAdjustment={contentInsetEndAdjustment}
+        keyboardOffset={composerBottomInset}
+        contentBottomInset={composerHeight + FEED_END_GAP}
+        usesAutomaticContentInsets={NATIVE_LIQUID_GLASS_SUPPORTED}
+      />
+      {agentThread ? (
+        <KeyboardStickyView
+          pointerEvents="box-none"
+          style={{ position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }}
+          offset={{ closed: 0, opened: composerBottomInset }}
+        >
+          <ComposerPopoverHost hidden={false} popoverHeight={popoverHeight}>
+            <View pointerEvents="box-none" style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}>
+              <View onLayout={onComposerLayout}>
+                <ThreadComposer
+                  canOperateThread={canOperate}
+                  placeholder={l("에이전트에게 말하기", "Message the agent")}
+                  connectionState={runtime?.connectionState ?? "available"}
+                  environmentLabel={serverConfig?.environment.label ?? null}
+                  selectedThread={agentThread}
+                  hasCompactableConversation={false}
+                  serverConfig={serverConfig}
+                  queueCount={0}
+                  activeThreadBusy={false}
+                  redirectsApproval={false}
+                  canStopThread={live && controllable === true}
+                  environmentId={environmentId}
+                  projectCwd={params.cwd ?? null}
+                  sendBlockedReason={
+                    controllable === false
+                      ? l("이 에이전트를 띄운 대화가 꺼져 있어 기록만 볼 수 있어", "Its conversation is not running; read only")
+                      : null
+                  }
+                  draftKey={draftKey}
+                  followUpBehavior="steer"
+                  canSteerActiveTurn={false}
+                  hidden={false}
+                  bottomInset={composerBottomInset}
+                  onChangeDraftMessage={(value) => setComposerDraftText(draftKey, value)}
+                  onPickDraftMedia={textOnly}
+                  onPickDraftFiles={textOnly}
+                  onNativePasteImages={async () => {
+                    await textOnly();
+                    return true;
+                  }}
+                  onNativePasteText={async (paste) =>
+                    insertComposerDraftText(draftKey, paste.text, { text: paste.value, ...paste.selection })
+                  }
+                  onRemoveDraftImage={() => undefined}
+                  onStopThread={stopAgent}
+                  onResumeQueue={null}
+                  onSendMessage={sendToAgent}
+                  onShowUsageLimits={() => undefined}
+                  canSwitchProvider={false}
+                  onOpenSettings={() => undefined}
+                />
+              </View>
+            </View>
+          </ComposerPopoverHost>
+        </KeyboardStickyView>
+      ) : null}
     </View>
   );
 }
