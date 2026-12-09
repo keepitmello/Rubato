@@ -4,7 +4,10 @@
 
 > **Stop playing middle manager to your coding agents. Stay focused on what you're building.**
 
-[한국어](README.md) · [Download Releases](https://github.com/keepitmello/Rubato/releases) · [Design Philosophy (Korean)](docs/philosophy/README.md)
+[![Download for macOS (Apple Silicon)](https://img.shields.io/badge/macOS_%28Apple_Silicon%29-Download-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.dmg)
+[![Download for Windows (x64)](https://img.shields.io/badge/Windows_%28x64%29-Download-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.exe)
+
+<sub>Single installer that always downloads and installs the latest Rubato release. · [한국어](README.md) · [Release notes & all versions](https://github.com/keepitmello/Rubato/releases) · [Design Philosophy (Korean)](docs/philosophy/README.md)</sub>
 
 Running several coding agents at once gets exhausting fast. You bounce between tabs, remember what each thread knows, rewrite context by hand, and wade through walls of stiff, jargon-heavy status reports. The smarter the models get, the faster your own attention becomes the bottleneck.
 
@@ -86,11 +89,13 @@ With most harnesses, installing the tool is just the beginning of a weekend spen
 
 Everything ships inside one desktop installer — engine, tools, and skills included. No Git, Node.js, pnpm, or terminal build required.
 
-1. **Download the app** — Grab the installer for **macOS** (`.dmg`) or **Windows** (`.exe`) from [GitHub Releases](https://github.com/keepitmello/Rubato/releases).
+1. **Download and run the installer** — Always fetches and installs the latest version automatically, then opens Rubato:
+   - **macOS (Apple Silicon)**: [Download Rubato-Installer.dmg](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.dmg) → open the file and double-click **Install Rubato**.
+   - **Windows (x64)**: [Download Rubato-Installer.exe](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.exe) → run the downloaded file. *(If Windows SmartScreen appears while unsigned, click **More info → Run anyway**.)*
 2. **Connect your subscriptions** — Sign in under **Settings → Providers** with the accounts or API keys you already pay for (Claude, OpenAI Codex, Cursor, xAI, Kiro, Antigravity) and start talking right away.
 3. **Pair your phone (optional)** — Turn on [Tailscale](https://tailscale.com/download) on your computer and phone, then scan the QR code in **Settings → Connections** from the **iOS** (TestFlight) or **Android** app to pick up your desktop sessions from anywhere.
 
-Close the window anytime — Rubato stays quietly in your macOS menu bar or Windows system tray so ongoing runs, schedules, and mobile access stay alive. Updates download in the background while you work and wait for active tasks to finish cleanly before restarting.
+Close the window anytime — Rubato stays quietly in your macOS menu bar or Windows system tray so ongoing runs, schedules, and mobile access stay alive. Updates download in the background while you work and wait for active tasks to finish cleanly before restarting. *(Looking for release notes or versioned archives? See [GitHub Releases](https://github.com/keepitmello/Rubato/releases).)*
 
 ## Going Deeper
 

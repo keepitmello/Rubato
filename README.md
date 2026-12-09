@@ -4,7 +4,10 @@
 
 > **에이전트 관리자가 되지 마세요. 만들려는 제품에만 집중하세요.**
 
-[English](README.en.md) · [설치 파일 다운로드 (Releases)](https://github.com/keepitmello/Rubato/releases) · [설계 철학](docs/philosophy/README.md)
+[![macOS (Apple Silicon) 다운로드](https://img.shields.io/badge/macOS_%28Apple_Silicon%29-%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.dmg)
+[![Windows (x64) 다운로드](https://img.shields.io/badge/Windows_%28x64%29-%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.exe)
+
+<sub>실행하면 항상 최신 버전의 Rubato를 자동으로 받아 설치합니다. · [English](README.en.md) · [릴리스 노트 · 전체 버전](https://github.com/keepitmello/Rubato/releases) · [설계 철학](docs/philosophy/README.md)</sub>
 
 코딩 에이전트를 여러 개 돌려보면 금방 피곤해집니다. 창을 오가며 진행 상황을 확인하고 각 세션이 뭘 아는지 기억해 다시 설명해야 합니다. 거기에 에이전트들이 어렵고 딱딱한 말로 쏟아내는 장문의 보고서까지 읽다 보면 정작 내가 지쳐서 병목이 됩니다.
 
@@ -86,11 +89,13 @@ Rubato의 [기억](docs/philosophy/memory.md)은 몇 달을 함께 일해도 첫
 
 따로 Git이나 Node.js를 깔거나 터미널에서 빌드할 필요가 없습니다. 앱 하나에 엔진과 기본 기능, 스킬이 모두 들어 있습니다.
 
-1. **설치** — [GitHub Releases](https://github.com/keepitmello/Rubato/releases)에서 **macOS**(`.dmg`) 또는 **Windows**(`.exe`) 설치 파일을 받아 실행합니다.
+1. **설치** — 아래 설치 파일을 받아 실행하면 항상 최신 버전을 자동으로 내려받아 설치하고 실행까지 마칩니다.
+   - **macOS (Apple Silicon)**: [Rubato-Installer.dmg 바로 받기](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.dmg) → 파일을 열고 **Install Rubato**를 더블클릭합니다.
+   - **Windows (x64)**: [Rubato-Installer.exe 바로 받기](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.exe) → 받은 파일을 바로 실행합니다. *(파란 Windows 보안 안내창이 뜨면 **추가 정보 → 실행**을 누르세요.)*
 2. **계정 연결** — **설정 → Providers**에서 평소 쓰는 구독 계정이나 API 키(Claude, OpenAI Codex, Cursor, xAI, Kiro, Antigravity)에 로그인하면 바로 대화를 시작할 수 있습니다.
 3. **모바일 연결 (선택)** — 데스크톱과 폰에 [Tailscale](https://tailscale.com/download)을 켠 뒤 **iOS**(TestFlight)나 **Android** 앱으로 **설정 → Connections**의 QR 코드를 찍으면 밖에서도 내 데스크톱 화면 그대로 이어서 씁니다.
 
-창을 닫아도 맥 메뉴바와 윈도우 시스템 트레이에 조용히 남아 하던 일과 원격 연결을 계속 이어갑니다. 업데이트도 작업 도중 백그라운드에서 받아 두었다가 진행 중인 실행이 안전하게 끝난 뒤 깔끔하게 올라갑니다.
+창을 닫아도 맥 메뉴바와 윈도우 시스템 트레이에 조용히 남아 하던 일과 원격 연결을 계속 이어갑니다. 업데이트도 작업 도중 백그라운드에서 받아 두었다가 진행 중인 실행이 안전하게 끝난 뒤 깔끔하게 올라갑니다. *(버전별 릴리스 노트나 이전 버전은 [GitHub Releases](https://github.com/keepitmello/Rubato/releases)에서 확인할 수 있습니다.)*
 
 ## 더 깊이 읽기
 

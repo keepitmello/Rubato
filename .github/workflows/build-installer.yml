@@ -1,0 +1,210 @@
+name: Build Rubato Online Installers (macOS & Windows)
+
+on:
+  push:
+    branches:
+      - rubato/base
+    paths:
+      - 'harness/t3-integration/installer/**'
+      - '.github/workflows/build-installer.yml'
+      - 'harness/t3-integration/assets/Rubato.icns'
+      - 'harness/t3-integration/assets/Rubato.ico'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build, test, and verify installers without publishing to the installer GitHub Release'
+        required: false
+        default: false
+        type: boolean
+      skip_macos:
+        description: 'Skip building the macOS online installer (Rubato-Installer.dmg)'
+        required: false
+        default: false
+        type: boolean
+      skip_windows:
+        description: 'Skip building the Windows online installer (Rubato-Installer.exe)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos-installer:
+    name: Build macOS Online Installer (Universal DMG)
+    if: ${{ !inputs.skip_macos }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout Rubato
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run macOS installer and workflow contract tests
+        shell: bash
+        env:
+          RUBATO_LIVE_NETWORK_TEST: '1'
+          RUBATO_DMGBUILD_VENV: ${{ runner.temp }}/dmgbuild-venv
+        run: |
+          node --test harness/t3-integration/test/installer-macos.test.mjs
+          node --test harness/t3-integration/test/installer-workflow.test.mjs
+
+      - name: Run Windows C++ core tests on macOS (ASan/UBSan)
+        shell: bash
+        run: bash harness/t3-integration/installer/windows/tests/run-core-tests.sh --offline
+
+      - name: Build, sign, notarize, and package Rubato-Installer.dmg
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RUBATO_DMGBUILD_VENV: ${{ runner.temp }}/dmgbuild-venv
+        run: |
+          OUT_DIR="${RUNNER_TEMP}/installer-macos"
+          SIGN_FLAGS=()
+          if [[ -z "${CSC_LINK:-}" || -z "${CSC_KEY_PASSWORD:-}" || -z "${APPLE_API_KEY:-}" || -z "${APPLE_API_KEY_ID:-}" || -z "${APPLE_API_ISSUER:-}" ]]; then
+            if [[ "${DRY_RUN:-}" == "true" ]]; then
+              SIGN_FLAGS+=(--unsigned --no-notarize)
+            else
+              echo "::error::macOS installer releases require CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER secrets (refusing to publish an unsigned macOS installer)." >&2
+              exit 1
+            fi
+          else
+            SIGN_FLAGS+=(--require-signing)
+          fi
+
+          bash harness/t3-integration/installer/macos/build-macos-installer.sh \
+            --output-dir "${OUT_DIR}" \
+            "${SIGN_FLAGS[@]}"
+
+          test -f "${OUT_DIR}/Rubato-Installer.dmg"
+          lipo -info "${OUT_DIR}/Install Rubato.app/Contents/MacOS/Install Rubato"
+          ls -lh "${OUT_DIR}/Rubato-Installer.dmg"
+          shasum -a 256 "${OUT_DIR}/Rubato-Installer.dmg"
+
+      - name: Upload macOS installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rubato-Installer-macos
+          compression-level: 0
+          path: ${{ runner.temp }}/installer-macos/Rubato-Installer.dmg
+          if-no-files-found: error
+
+  windows-installer:
+    name: Build Windows Online Installer (Native EXE)
+    if: ${{ !inputs.skip_windows }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Rubato
+        uses: actions/checkout@v4
+
+      - name: Build, test, and optionally sign Rubato-Installer.exe
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
+        run: ./harness/t3-integration/installer/windows/build.ps1 -OutDir "${{ runner.temp }}/installer-windows" -PreviewDir "${{ runner.temp }}/installer-previews"
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rubato-Installer-windows
+          compression-level: 0
+          path: ${{ runner.temp }}/installer-windows/Rubato-Installer.exe
+          if-no-files-found: error
+
+      - name: Upload Windows installer UI previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rubato-Installer-windows-previews
+          path: ${{ runner.temp }}/installer-previews/*.png
+          if-no-files-found: warn
+
+  publish-installer:
+    name: Publish Online Installers (tag installer, non-latest)
+    needs: [macos-installer, windows-installer]
+    if: ${{ !inputs.dry_run && !failure() && !cancelled() && (needs.macos-installer.result == 'success' || needs.macos-installer.result == 'skipped') && (needs.windows-installer.result == 'success' || needs.windows-installer.result == 'skipped') && (needs.macos-installer.result == 'success' || needs.windows-installer.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Rubato
+        uses: actions/checkout@v4
+
+      - name: Download installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: installer-assets
+          pattern: Rubato-Installer-*
+          merge-multiple: true
+
+      - name: Publish installers to fixed 'installer' tag without changing Latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ASSETS=()
+          if [[ -f installer-assets/Rubato-Installer.dmg ]]; then
+            ASSETS+=(installer-assets/Rubato-Installer.dmg)
+          fi
+          if [[ -f installer-assets/Rubato-Installer.exe ]]; then
+            ASSETS+=(installer-assets/Rubato-Installer.exe)
+          fi
+          if [[ ${#ASSETS[@]} -eq 0 ]]; then
+            echo "::error::No Rubato-Installer.dmg or Rubato-Installer.exe artifacts found to publish" >&2
+            exit 1
+          fi
+          ls -lh "${ASSETS[@]}"
+          sha256sum "${ASSETS[@]}"
+
+          RELEASE_NOTES=$'Permanent single-file online installers for Rubato.\n\nRunning either installer automatically downloads, SHA-512 verifies, installs, and launches the latest Rubato desktop release:\n\n- **macOS (Apple Silicon)**: `Rubato-Installer.dmg`\n- **Windows (x64)**: `Rubato-Installer.exe`\n\n> This tag is intentionally non-latest (`--latest=false`) so GitHub\'s `releases/latest` feed continues serving versioned auto-update metadata.'
+
+          if gh release view installer >/dev/null 2>&1; then
+            for attempt in 1 2 3; do
+              if gh release upload installer "${ASSETS[@]}" --clobber; then
+                break
+              fi
+              if [[ "${attempt}" -eq 3 ]]; then
+                exit 1
+              fi
+              sleep 3
+            done
+            gh release edit installer --latest=false
+          else
+            gh release create installer "${ASSETS[@]}" \
+              --target "${GITHUB_SHA}" \
+              --title "Rubato Online Installer" \
+              --notes "${RELEASE_NOTES}" \
+              --latest=false
+          fi
+
+          {
+            echo "## Published Rubato Online Installers (\`installer\` tag, \`--latest=false\`)"
+            echo ""
+            for f in "${ASSETS[@]}"; do
+              name="$(basename "${f}")"
+              hash="$(sha256sum "${f}" | awk '{print $1}')"
+              echo "- **${name}**: \`https://github.com/keepitmello/Rubato/releases/download/installer/${name}\` (\`sha256: ${hash}\`)"
+            done
+          } >> "${GITHUB_STEP_SUMMARY}"
