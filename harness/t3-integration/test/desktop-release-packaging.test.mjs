@@ -722,10 +722,14 @@ test("desktop-release-edits: overlay exists and all edits apply cleanly at pinne
   );
   assert.ok(releaseUpdates.includes("canRestartNow"), "the release updater must integrate canRestartNow()");
   assert.ok(releaseUpdates.includes("stopBundledEngine"), "the release updater must integrate stopBundledEngine()");
-  // A phone's restart goes through the same guarded restart as Settings > About's.
+  // A phone's restart and update go through the same guarded calls as Settings > About's.
   assert.ok(
-    releaseUpdates.includes("watchRemoteRestart({ restart: () => restartPackagedRubatoApp(electron.app, hooks) })"),
+    releaseUpdates.includes("restart: () => restartPackagedRubatoApp(electron.app, hooks)"),
     "a phone's restart must use restartPackagedRubatoApp",
+  );
+  assert.ok(
+    releaseUpdates.includes('update: async () => toRestartResult(await updater.updateNow("phone"))'),
+    "a phone's update must use the release updater",
   );
 
   const t3Source = process.env.T3_SOURCE || path.join(homedir(), ".rubato", "t3-source");
@@ -781,9 +785,9 @@ test("desktop-release.yml & release-cache-warm.yml workflow contracts", async ()
   assert.ok(yml.includes("Carry forward verified Rubato.apk + Rubato.json when mobile is unchanged"));
   assert.match(
     yml,
-    /\bpublish-release:\n[\s\S]*?needs:\s*\[build-macos,\s*build-windows,\s*build-android\]/,
+    /\bpublish-release:\n[\s\S]*?needs:\s*\[preflight,\s*build-macos,\s*build-windows,\s*build-android\]/,
   );
-  assert.match(yml, /if:\s*\$\{\{\s*!inputs\.dry_run\b/);
+  assert.match(yml, /if:\s*(?:>-\s*)?\$\{\{\s*!inputs\.dry_run\b/);
 
   // Cache architecture: restore-only on tag runs, no raw actions/cache@v4 write contention
   assert.equal(yml.includes("uses: actions/cache@v4"), false, "desktop-release.yml must use actions/cache/restore@v4 (+ conditional save on rubato/base) to prevent dead tag cache writes and macOS/iOS collisions");
@@ -825,9 +829,9 @@ test("desktop-release.yml & release-cache-warm.yml workflow contracts", async ()
 
   // Per-platform immediate publish + npm/Electron caches + skip_windows option
   assert.match(yml, /\bskip_windows:/);
-  assert.ok(yml.includes("Publish macOS assets to GitHub Release immediately"));
-  assert.ok(yml.includes("Publish Windows assets to GitHub Release immediately"));
-  assert.ok(yml.includes("Publish Android APK to GitHub Release immediately"));
+  assert.equal(yml.includes("to GitHub Release immediately"), false, "build jobs must not publish to the release themselves");
+  assert.equal((yml.match(/gh release create/g) ?? []).length, 1, "only publish-release creates a release");
+  assert.equal((yml.match(/gh release upload/g) ?? []).length, 1, "only publish-release uploads assets");
   assert.ok(yml.includes("~/Library/Caches/electron-builder"));
   assert.ok(yml.includes("~/AppData/Local/electron-builder/Cache"));
 });
@@ -1000,6 +1004,22 @@ test("resolve-release-plan: classifies mobile changes, computes none/js-only/nat
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+});
+
+test("resolve-release-plan: a desktop tag always runs macOS and Windows; manual skips only apply without a tag", async () => {
+  const { resolveReleasePlan } = await import("../packaging/resolve-release-plan.mjs");
+  const base = { repoRoot: REPO_ROOT, prevTag: "v0.1.6", repoChangedFilesOverride: ["harness/companion/companion.mjs"] };
+  const tagged = await resolveReleasePlan({ ...base, currentTag: "v0.1.7", skipMacos: true, skipWindows: true });
+  assert.equal(tagged.runMacos, true);
+  assert.equal(tagged.runWindows, true);
+  const forced = await resolveReleasePlan({ ...base, currentTag: "v0.1.7", forceAllPlatforms: true, skipWindows: true });
+  assert.equal(forced.runWindows, true);
+  const manual = await resolveReleasePlan({ ...base, skipMacos: true });
+  assert.equal(manual.runMacos, false);
+  assert.equal(manual.runWindows, true);
+  const manualWin = await resolveReleasePlan({ ...base, skipWindows: true });
+  assert.equal(manualWin.runMacos, true);
+  assert.equal(manualWin.runWindows, false);
 });
 
 test("findStrippedImportTargets flags shipped code that imports a stripped file", async (t) => {

@@ -5,7 +5,7 @@
 
 ## 1. Legacy Custom GUI Updater & Restart Plumbing (Remove)
 
-Replaced by packaged `electron-builder` bundles + standard `electron-updater` (`DesktopUpdates.ts` + `RubatoReleaseUpdates.ts`) and bundled engine lifecycle (`RubatoEngineLifecycle.ts`).
+Replaced by packaged `electron-builder` bundles + `electron-updater` driven by Rubato's own release updater (`RubatoReleaseUpdater.ts` + `RubatoReleaseUpdates.ts`; T3's `DesktopUpdates.ts` stays off in packaged builds) and bundled engine lifecycle (`RubatoEngineLifecycle.ts`).
 
 - `harness/t3-integration/gui-update.mjs`
 - `harness/t3-integration/gui-update.sh`

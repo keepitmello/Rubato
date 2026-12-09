@@ -300,7 +300,7 @@ export function authorizedUpdateWindow(event: IpcMainInvokeEvent) {
 }
 
 export function attachRubatoUpdates(window: BrowserWindow, electron: ElectronServices, settingsPath: string, applicationUrl: string) {
-  // Packaged builds use T3's standard electron-updater (DesktopUpdates.ts) against keepitmello/Rubato.
+  // Packaged builds update through RubatoReleaseUpdater.ts (electron-updater, keepitmello/Rubato).
   if (electron.app?.isPackaged || process.platform !== "darwin" || process.env.VITE_DEV_SERVER_URL) return;
   const windowId = window.webContents.id;
   windows.set(windowId, window);

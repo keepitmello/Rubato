@@ -1,8 +1,18 @@
-// Rubato: restarting a paired computer's Rubato from the phone (harness/t3-integration/src/app/
-// service.mjs: restart-app, restart-status, restart-now). A Mac running Rubato from source rebuilds
-// first through its restart job; a packaged app on macOS or Windows restarts itself
-// (RubatoRemoteRestart.ts). The phone's connection drops while the computer restarts, so this reads
-// the status again until the computer answers with this restart's result.
+// Rubato: restarting or updating a paired computer's Rubato from the phone (harness/t3-integration/
+// src/app/service.mjs: restart-app, update-app, restart-status, restart-now). A Mac running Rubato
+// from source rebuilds first through its restart job; a packaged app on macOS or Windows restarts
+// or updates itself through its own release updater (RubatoRemoteRestart.ts). The phone's
+// connection drops while the computer restarts, so this reads the status again until the computer
+// answers with this job's result.
+
+/** The packaged app's release updater as the status carries it (desktop RubatoReleaseUpdater.ts). */
+export interface MacUpdaterState {
+  readonly phase: string;
+  readonly availableVersion?: string | null;
+  readonly downloadedVersion?: string | null;
+  readonly downloadPercent?: number | null;
+  readonly message?: string | null;
+}
 
 /** What /rubato/app/restart-status answers (service.mjs restartStatus). */
 export interface MacRestartStatus {
@@ -16,7 +26,12 @@ export interface MacRestartStatus {
   } | null;
   /** The restart job's log on that computer; null for a packaged app, which keeps none. */
   readonly log: string | null;
+  /** A packaged app's release, and its updater's live state while that app runs. */
+  readonly release?: string | null;
+  readonly updater?: MacUpdaterState | null;
 }
+
+export type MacJobKind = "restart" | "update";
 
 export type MacRestartView =
   | { readonly phase: "idle" }
@@ -57,23 +72,54 @@ export function describeMacRestart(
   return { phase: "building" };
 }
 
-export function macRestartLine(view: MacRestartView): string | null {
+/** What a running update is doing, from the computer's updater; null when it did not say. */
+export function macUpdaterLine(updater: MacUpdaterState | null | undefined): string | null {
+  if (!updater) return null;
+  const version = updater.downloadedVersion ?? updater.availableVersion ?? null;
+  const named = version ? `Rubato ${version}` : "the new release";
+  switch (updater.phase) {
+    case "checking":
+      return "Looking for the new release…";
+    case "available":
+    case "downloading":
+      return updater.downloadPercent != null
+        ? `Downloading ${named} (${Math.round(updater.downloadPercent)}%)…`
+        : `Downloading ${named}…`;
+    case "downloaded":
+      return `${named.charAt(0).toUpperCase()}${named.slice(1)} is downloaded. Waiting for running work to finish…`;
+    case "installing":
+      return `Installing ${named}. Rubato reopens when it is done…`;
+    default:
+      return null;
+  }
+}
+
+export function macRestartLine(
+  view: MacRestartView,
+  kind: MacJobKind = "restart",
+  updater?: MacUpdaterState | null,
+): string | null {
+  const update = kind === "update";
   switch (view.phase) {
     case "idle":
       return null;
     case "building":
-      return "Getting Rubato ready to restart…";
+      return update ? (macUpdaterLine(updater) ?? "Getting the update ready…") : "Getting Rubato ready to restart…";
     case "reconnecting":
-      return "Rubato is restarting. This phone reconnects when it is back…";
+      return update
+        ? "Rubato is installing the update and reopening. This phone reconnects when it is back…"
+        : "Rubato is restarting. This phone reconnects when it is back…";
     case "draining":
       return view.now
         ? "Restarting now…"
         : "Waiting for running work to finish before restarting.";
     case "succeeded":
-      return "Rubato restarted.";
+      return update ? "Rubato updated." : "Rubato restarted.";
     case "unconfirmed":
-      return "This phone could not confirm the restart. Check whether Rubato is open on that computer.";
+      return update
+        ? "This phone could not confirm the update. Check whether Rubato is open on that computer."
+        : "This phone could not confirm the restart. Check whether Rubato is open on that computer.";
     case "failed":
-      return `The restart failed${view.message ? `: ${view.message.replace(/\.?$/, ".")}` : "."}${view.log ? ` The log on that computer is at ${view.log}.` : ""}`;
+      return `The ${update ? "update" : "restart"} failed${view.message ? `: ${view.message.replace(/\.?$/, ".")}` : "."}${view.log ? ` The log on that computer is at ${view.log}.` : ""}`;
   }
 }

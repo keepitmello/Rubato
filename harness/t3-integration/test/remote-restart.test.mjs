@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -97,4 +98,106 @@ test('a packaged app still leaves updating to the app itself', async (t) => {
   await assert.rejects(f.service.handle('check'), { code: 'packaged-app' });
   await assert.rejects(f.service.handle('restart-now'), { code: 'not-running' });
   assert.equal((await f.service.handle('version')).release, '0.1.28');
+});
+
+// ---------------------------------------------------------------- a phone's update (macOS & Windows)
+
+for (const platform of ['darwin', 'win32']) {
+  test(`a phone's update reaches the packaged app's release updater, and the new release reports it done (${platform})`, async (t) => {
+    const f = await packaged(t);
+    const started = await f.service.handle('update-app');
+    assert.equal(started.kind, 'update');
+    assert.equal((await f.service.handle('update-status')).busy, true);
+    await assert.rejects(f.service.handle('restart-app'), { code: 'restarting', message: /An update/ });
+
+    let updates = 0;
+    let restarts = 0;
+    let oldAlive = true;
+    const oldApp = desktop.watchRemoteRestart({
+      directory: f.directory, pid: 4242, alive: () => oldAlive, intervalMs: 60_000, version: '0.1.47',
+      restart: async () => { restarts += 1; return { accepted: true }; },
+      update: async () => {
+        updates += 1;
+        // The updater publishes its progress while it downloads and installs.
+        desktop.writeRemoteUpdaterState({ phase: 'installing', downloadedVersion: '0.1.48' }, { directory: f.directory, pid: process.pid });
+        return { accepted: true };
+      },
+    });
+    t.after(() => oldApp.stop());
+    await oldApp.ready;
+    assert.deepEqual({ updates, restarts }, { updates: 1, restarts: 0 });
+    let status = await f.service.handle('update-status');
+    assert.deepEqual(status.result, { token: started.token, kind: 'update', status: 'running', message: null });
+    assert.equal(status.updater.phase, 'installing', 'the phone sees the live updater state');
+    await assert.rejects(f.service.handle('update-app'), { code: 'restarting' }, 'no second update while one runs');
+
+    oldAlive = false;
+    const newApp = desktop.watchRemoteRestart({
+      directory: f.directory, pid: 4343, alive: () => false, intervalMs: 60_000, version: '0.1.48',
+      restart: async () => { throw new Error('no restart'); },
+      update: async () => { throw new Error('no second update'); },
+    });
+    t.after(() => newApp.stop());
+    await newApp.ready;
+    status = await f.service.handle('update-status');
+    assert.deepEqual(status.result, { token: started.token, kind: 'update', status: 'succeeded', message: null });
+  });
+}
+
+test("an update that reopened the old release is reported failed, not done", async (t) => {
+  const f = await packaged(t);
+  const started = await f.service.handle('update-app');
+  const oldApp = desktop.watchRemoteRestart({
+    directory: f.directory, pid: 4242, alive: () => true, intervalMs: 60_000, version: '0.1.47',
+    restart: async () => ({ accepted: true }), update: async () => ({ accepted: true }),
+  });
+  await oldApp.ready;
+  oldApp.stop();
+  const reopened = desktop.watchRemoteRestart({
+    directory: f.directory, pid: 4343, alive: () => false, intervalMs: 60_000, version: '0.1.47',
+    restart: async () => ({ accepted: true }), update: async () => ({ accepted: true }),
+  });
+  t.after(() => reopened.stop());
+  await reopened.ready;
+  const status = await f.service.handle('update-status');
+  assert.equal(status.result.token, started.token);
+  assert.equal(status.result.status, 'failed');
+  assert.match(status.result.message, /did not apply/);
+});
+
+test("an update the app refuses (a call, nothing newer) comes back with its reason", async (t) => {
+  const f = await packaged(t);
+  const started = await f.service.handle('update-app');
+  const app = desktop.watchRemoteRestart({
+    directory: f.directory, pid: 4242, alive: () => true, intervalMs: 60_000, version: '0.1.48',
+    restart: async () => ({ accepted: true }),
+    update: async () => ({ accepted: false, reason: 'Rubato 0.1.48 is the newest version.' }),
+  });
+  t.after(() => app.stop());
+  await app.ready;
+  const status = await f.service.handle('update-status');
+  assert.deepEqual(status.result, { token: started.token, kind: 'update', status: 'failed', message: 'Rubato 0.1.48 is the newest version.' });
+});
+
+test('an older request without a kind is still a restart', async (t) => {
+  const f = await packaged(t);
+  await mkdir(f.directory, { recursive: true });
+  await writeFile(path.join(f.directory, 'request.json'), JSON.stringify({ token: 'legacy', requestedAt: new Date().toISOString() }));
+  let restarts = 0;
+  const app = desktop.watchRemoteRestart({
+    directory: f.directory, pid: 4242, alive: () => true, intervalMs: 60_000,
+    restart: async () => { restarts += 1; return { accepted: true }; },
+    update: async () => { throw new Error('not an update'); },
+  });
+  t.after(() => app.stop());
+  await app.ready;
+  assert.equal(restarts, 1);
+});
+
+test('update-app needs POST and the maintain scope, like restart-app', async () => {
+  const route = readFileSync(path.join(here, '..', 'overlay', 'apps', 'server', 'src', 'RubatoServiceRoute.ts'), 'utf8');
+  assert.match(route, /action === "restart-app" \|\| action === "update-app"[^\n]*\n\s*\? \[AuthEnvironmentMaintainScope\]/);
+  const { handleAppRequest } = await import('../src/app/service.mjs');
+  const response = await handleAppRequest({ handle: async () => ({}) }, new Request('http://x/rubato/app/update-app', { method: 'GET' }));
+  assert.equal(response.status, 405);
 });

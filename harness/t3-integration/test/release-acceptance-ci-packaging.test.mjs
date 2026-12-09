@@ -92,10 +92,12 @@ test('the release workflow runs on version tags and by hand, and builds macOS ar
   assert.match(JSON.stringify(win.steps), /--target win32-x64/);
   const publish = wf.jobs['publish-release'];
   assert.ok(publish, 'a publish-release job');
-  assert.deepEqual([...publish.needs].sort(), [macName, winName, android[0]].sort(), 'publish-release reconciles all three builds');
-  assert.match(JSON.stringify(mac.steps), /gh release upload/, 'macOS job publishes immediately when ready');
-  assert.match(JSON.stringify(win.steps), /gh release upload/, 'Windows job publishes immediately when ready');
-  assert.match(JSON.stringify(android[1].steps), /gh release upload/, 'Android job publishes immediately when ready');
+  assert.deepEqual([...publish.needs].sort(), ['preflight', macName, winName, android[0]].sort(), 'publish-release reconciles the plan and all three builds');
+  for (const [label, job] of [['macOS', mac], ['Windows', win], ['Android', android[1]]]) {
+    assert.doesNotMatch(JSON.stringify(job.steps), /gh release (create|upload|edit)/, `${label} build job must only upload workflow artifacts`);
+  }
+  assert.match(JSON.stringify(android[1].steps), /gh release download/, 'Android carry-forward from the previous tag stays');
+  assert.match(JSON.stringify(android[1].steps), /upload-artifact/, 'Android job still hands its APK over as a workflow artifact');
 });
 
 test('a tag release never publishes an unsigned macOS app (missing signing secrets fail the build)', { skip: !posix && 'bash' }, (t) => {
@@ -147,9 +149,10 @@ test('the published release carries the updater feeds, installers and the Androi
   const uploads = Object.values(wf.jobs).flatMap((job) => job.steps.filter((step) => /upload-artifact/.test(step.uses ?? '')).map((step) => String(step.with?.path ?? ''))).join('\n');
   for (const want of [/\*\.dmg/, /\*\.zip/, /latest-mac\.yml/, /\*\.exe/, /latest\.yml/, /\*\.blockmap/, /Rubato\.apk/, /Rubato\.json/])
     assert.match(uploads, want, `release assets include ${want}`);
-  const publish = Object.values(wf.jobs).find((job) => job.steps.some((step) => /gh release (create|upload)/.test(step.run ?? '')));
+  const publish = wf.jobs['publish-release'];
   const script = publish.steps.map((step) => step.run ?? '').join('\n');
-  assert.doesNotMatch(script, /--draft|--prerelease/, 'electron-updater (releaseType release) and the desktop APK fetch only see published releases');
+  assert.doesNotMatch(script, /--prerelease/);
+  assert.match(script, /gh release edit[^\n]*--draft=false --latest/, 'electron-updater (releaseType release) and the desktop APK fetch only see published releases, so the draft is flipped public');
   assert.equal(wf.permissions?.contents ?? publish.permissions?.contents, 'write');
 });
 
@@ -346,26 +349,55 @@ test('Restart in a packaged app drains, then relaunches; it is refused during a 
   assert.deepEqual(order, ['stop:true', 'relaunch', 'quit'], 'the engine is drained before the app quits');
 });
 
-test('Restart with a downloaded release installs it and reopens into it instead of relaunching the old app', async () => {
+test('Restart with a downloaded release installs it through the release updater instead of relaunching the old app', async () => {
   const mod = await releaseUpdates();
   const order = [];
   const app = { isPackaged: true, relaunch: () => order.push('relaunch'), quit: () => order.push('quit') };
   const ok = hooks(true);
   ok.hooks.stopBundledEngine = async (options) => { order.push(`stop:${options.drain}`); };
-  ok.hooks.terminateDetachedWorkers = async () => { order.push('workers'); };
-  ok.hooks.updateDownloaded = () => true;
-  ok.hooks.installDownloadedUpdate = () => { order.push('install'); };
+  ok.hooks.releaseUpdater = {
+    getState: () => ({ phase: 'downloaded' }),
+    install: async (source) => { order.push(`install:${source}`); return { accepted: true, state: null }; },
+  };
   assert.equal((await mod.restartPackagedRubatoApp(app, ok.hooks)).accepted, true);
-  assert.deepEqual(order, ['stop:true', 'workers', 'install']);
+  assert.deepEqual(order, ['install:restart'], 'the updater drains and installs; no relaunch races the installer');
+  // While installing, a restart is refused rather than racing it.
+  ok.hooks.releaseUpdater.getState = () => ({ phase: 'installing' });
+  const refused = await mod.restartPackagedRubatoApp(app, ok.hooks);
+  assert.equal(refused.accepted, false);
+  assert.match(refused.reason, /already installing/);
 });
 
-test('quitting a packaged app installs a downloaded release (Windows reopened the old version)', async () => {
+test('a packaged Rubato turns the T3 updater off and lends its backend shutdown to the release updater', async () => {
   const { integrationEdits } = await import(pathToFileURL(path.join(integration, 'apply.mjs')).href);
   const updates = integrationEdits['apps/desktop/src/updates/DesktopUpdates.ts'] ?? [];
-  const edit = updates.find(([anchor]) => anchor.includes('setAutoInstallOnAppQuit(false)'));
-  assert.ok(edit, 'DesktopUpdates no longer leaves install-on-quit off');
-  assert.match(edit[1], /setAutoInstallOnAppQuit\(environment\.isPackaged\)/);
-  assert.equal(edit[2], 'replace');
+  const additions = updates.map(([, addition]) => addition).join('\n');
+  assert.match(additions, /return RUBATO_RELEASE_OWNS_UPDATES;/, 'T3 DesktopUpdates is disabled in a packaged Rubato');
+  assert.match(additions, /registerRubatoReleaseShutdown\(/, 'T3 lends its backend and tunnel shutdown');
+  assert.match(additions, /sshEnvironment\.closeAllTunnels/);
+  assert.doesNotMatch(additions, /setAutoDownload\(|setAutoInstallOnAppQuit\(|prepareForReleaseUpdateInstall/, 'T3 no longer drives electron-updater for Rubato');
+  // Windows install-on-quit lives in the release updater now (commit a8e7ec34c).
+  const updater = readFileSync(path.join(integration, 'overlay/apps/desktop/src/updates/RubatoReleaseUpdater.ts'), 'utf8');
+  assert.match(updater, /updater\.autoInstallOnAppQuit = !isMac;/);
+  assert.match(updater, /updater\.autoDownload = false;/);
+});
+
+test('the release updater installs only after the engine drained and T3 backends stopped', async () => {
+  const mod = await releaseUpdates();
+  const order = [];
+  mod.registerRubatoReleaseShutdown({
+    prepare: async () => { order.push('t3-shutdown'); },
+    recover: async () => { order.push('t3-recover'); },
+  });
+  const ok = hooks(true);
+  ok.hooks.stopBundledEngine = async () => { order.push('engine-drain'); };
+  ok.hooks.terminateDetachedWorkers = async () => { order.push('workers'); };
+  assert.equal((await mod.prepareFullReleaseInstall(ok.hooks)).allowed, true);
+  assert.deepEqual(order, ['engine-drain', 'workers', 't3-shutdown']);
+  order.length = 0;
+  const call = hooks(false);
+  assert.equal((await mod.prepareFullReleaseInstall(call.hooks)).allowed, false);
+  assert.deepEqual(order, [], 'a call stops nothing');
 });
 
 test('an install started elsewhere still drains the engine on before-quit-for-update', async () => {
@@ -385,8 +417,13 @@ test('the release updater is wired into the applied desktop app', async () => {
   assert.ok(integrationOverlays.includes('apps/desktop/src/updates/RubatoReleaseUpdates.ts'), 'RubatoReleaseUpdates.ts is an overlay file');
   for (const file of ['RubatoEngineLifecycle.ts', 'RubatoTray.ts', 'RubatoLegacyMigration.ts'])
     assert.ok(integrationOverlays.includes(`apps/desktop/src/rubato/${file}`), `${file} is an overlay file`);
+  assert.ok(integrationOverlays.includes('apps/desktop/src/updates/RubatoReleaseUpdater.ts'), 'RubatoReleaseUpdater.ts is an overlay file');
   const updates = integrationEdits['apps/desktop/src/updates/DesktopUpdates.ts'] ?? [];
-  assert.ok(updates.some(([anchor, addition]) => /prepareForReleaseUpdateInstall/.test(addition)), 'DesktopUpdates drains through prepareForReleaseUpdateInstall before quitAndInstall');
+  assert.ok(updates.some(([, addition]) => /registerRubatoReleaseShutdown/.test(addition)), 'DesktopUpdates lends its shutdown to the release updater');
+  const windowEdits = integrationEdits['apps/desktop/src/window/DesktopWindow.ts'] ?? [];
+  assert.ok(windowEdits.some(([, addition]) => /attachRubatoReleaseIpc\(Electron\)/.test(addition)), 'the first window attaches the release updater');
+  const menuEdits = integrationEdits['apps/desktop/src/window/DesktopApplicationMenu.ts'] ?? [];
+  assert.ok(menuEdits.some(([, addition]) => /checkRubatoReleaseFromMenu/.test(addition)), 'Check for Updates asks the release updater');
   assert.ok('apps/desktop/src/updates/DesktopUpdates.ts' in pinned.targets, 'upstream.json lists DesktopUpdates.ts with the pin hash');
 });
 
@@ -431,4 +468,26 @@ test('Settings › About in a packaged app shows the release from bundle.json an
   await service.handle('restart').catch(() => {});
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert.equal(existsSync(ran), false, 'a packaged app restarts through the app (drain + relaunch), not the checkout updater (gui-update.sh)');
+});
+
+test('publish-release builds a draft, uploads and verifies every asset, and only then flips it public in one step', () => {
+  const publish = workflow().jobs['publish-release'];
+  const steps = publish.steps.map((step) => ({ name: step.name ?? '', run: step.run ?? '' }));
+  const indexOf = (re) => steps.findIndex((step) => re.test(step.run));
+  const create = indexOf(/gh release create[^\n]*--draft|gh release create[\s\S]*?--draft/);
+  const upload = indexOf(/gh release upload[\s\S]*--clobber/);
+  const verify = steps.findIndex((step) => /latest-mac\.yml/.test(step.run) && /latest\.yml/.test(step.run) && /Rubato\.apk/.test(step.run));
+  const publishIdx = indexOf(/gh release edit[^\n]*--draft=false/);
+  assert.ok(create >= 0, 'release is created as a draft');
+  assert.ok(upload >= create, 'assets are uploaded after the draft exists');
+  assert.ok(verify > upload, 'verification runs after upload');
+  assert.ok(publishIdx > verify, 'publishing happens only after verification');
+  assert.match(steps[publishIdx].run, /--draft=false --latest/);
+  assert.equal(steps.filter((step) => /--draft=false/.test(step.run)).length, 1, 'exactly one public flip');
+  assert.match(steps[create].run, /already public[\s\S]*exit 1/, 'a public release for the tag fails loudly instead of being mutated');
+  assert.match(steps[verify].run, /GITHUB_REF_TYPE[\s\S]*REQUIRE_MAC="true"[\s\S]*REQUIRE_WIN="true"/, 'tag releases require both manifests');
+  const cond = String(publish.if);
+  assert.match(cond, /run_macos != 'true' \|\| needs\.build-macos\.result == 'success'/, 'planned macOS must succeed');
+  assert.match(cond, /run_windows != 'true' \|\| needs\.build-windows\.result == 'success'/, 'planned Windows must succeed');
+  assert.match(cond, /!inputs\.dry_run/);
 });

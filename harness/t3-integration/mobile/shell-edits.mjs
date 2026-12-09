@@ -551,14 +551,31 @@ export const shellEdits = {
         + '              environmentId={environmentId}\n'
         + '              label={environment.environmentLabel}\n'
         + '              connected={connected}\n'
-        + '              supported={\n'
-        + '                !outdated &&\n'
-        + '                (config?.environment.platform.os === "darwin" ||\n'
-        + '                  config?.environment.platform.os === "windows") &&\n'
-        + '                config.environment.capabilities.serverSelfUpdate === "desktop-managed" &&\n'
-        + '                config.providers.some((provider) => provider.driver === "rubato-pi")\n'
-        + '              }\n'
+        + '              supported={!outdated && rubatoDesktopHost}\n'
+        + '              targetVersion={checkedRelease?.targetVersion ?? null}\n'
         + '            />\n'],
+    // A packaged Rubato on macOS or Windows updates through its own release updater
+    // (MacRestartSection update-app), never T3's server update (DesktopRemoteUpdates).
+    ['  const updatesDenial = managedUpdatesDenial(managedPolicy, messages);\n',
+      '  const updatesDenial = managedUpdatesDenial(managedPolicy, messages);\n'
+        + '  // Rubato: a packaged Rubato on macOS or Windows updates and restarts from MacRestartSection.\n'
+        + '  const rubatoDesktopHost =\n'
+        + '    (config?.environment.platform.os === "darwin" ||\n'
+        + '      config?.environment.platform.os === "windows") &&\n'
+        + '    config.environment.capabilities.serverSelfUpdate === "desktop-managed" &&\n'
+        + '    config.providers.some((provider) => provider.driver === "rubato-pi");\n', 'replace'],
+    ['    if (disabled || !targetVersion || !capabilities || !supportsEnvironmentUpdate(capabilities))\n',
+      '    if (\n'
+        + '      disabled ||\n'
+        + '      rubatoDesktopHost ||\n'
+        + '      !targetVersion ||\n'
+        + '      !capabilities ||\n'
+        + '      !supportsEnvironmentUpdate(capabilities)\n'
+        + '    )\n', 'replace'],
+    ['                    !updatesDenial &&\n                    !supportsEnvironmentUpdate(config.environment.capabilities) ? (\n',
+      '                    !updatesDenial &&\n                    !rubatoDesktopHost &&\n                    !supportsEnvironmentUpdate(config.environment.capabilities) ? (\n', 'replace'],
+    ['                  !updatesDenial &&\n                  supportsEnvironmentUpdate(config.environment.capabilities) ? (\n',
+      '                  !updatesDenial &&\n                  !rubatoDesktopHost &&\n                  supportsEnvironmentUpdate(config.environment.capabilities) ? (\n', 'replace'],
     // Rubato's release check needs the computer's platform (it reads that platform's update feed)
     // and its Rubato release: a packaged app before 0.1.28 reports T3's server version instead.
     ['                        const fromVersion = config.environment.serverVersion;\n',

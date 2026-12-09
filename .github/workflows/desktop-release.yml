@@ -346,33 +346,6 @@ jobs:
             ${{ runner.temp }}/release-macos/latest-mac.yml
           if-no-files-found: error
 
-      - name: Publish macOS assets to GitHub Release immediately
-        if: ${{ !inputs.dry_run }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          if ! gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release create "${TAG}" --title "Rubato ${TAG}" --generate-notes || true
-          fi
-          shopt -s nullglob
-          ASSETS=(
-            "${RUNNER_TEMP}/release-macos"/*.dmg
-            "${RUNNER_TEMP}/release-macos"/*.zip
-            "${RUNNER_TEMP}/release-macos"/*.blockmap
-            "${RUNNER_TEMP}/release-macos/latest-mac.yml"
-          )
-          for attempt in 1 2 3; do
-            if gh release upload "${TAG}" "${ASSETS[@]}" --clobber; then
-              break
-            fi
-            if [[ "${attempt}" -eq 3 ]]; then
-              exit 1
-            fi
-            sleep 3
-          done
-
   build-windows:
     name: Build Windows (x64)
     needs: [preflight]
@@ -551,32 +524,6 @@ jobs:
             ${{ runner.temp }}/release-windows/*.blockmap
             ${{ runner.temp }}/release-windows/latest.yml
           if-no-files-found: error
-
-      - name: Publish Windows assets to GitHub Release immediately
-        if: ${{ !inputs.dry_run }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          if ! gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release create "${TAG}" --title "Rubato ${TAG}" --generate-notes || true
-          fi
-          shopt -s nullglob
-          ASSETS=(
-            "${RUNNER_TEMP}/release-windows"/*.exe
-            "${RUNNER_TEMP}/release-windows"/*.blockmap
-            "${RUNNER_TEMP}/release-windows/latest.yml"
-          )
-          for attempt in 1 2 3; do
-            if gh release upload "${TAG}" "${ASSETS[@]}" --clobber; then
-              break
-            fi
-            if [[ "${attempt}" -eq 3 ]]; then
-              exit 1
-            fi
-            sleep 3
-          done
 
   build-android:
     name: Build Android APK (arm64-v8a)
@@ -775,32 +722,6 @@ jobs:
             ~/.rubato/t3-mobile-build/Rubato.json
           if-no-files-found: error
 
-      - name: Publish Android APK to GitHub Release immediately
-        if: ${{ !inputs.dry_run }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "${{ inputs.version }}" ]]; then
-            TAG="v${{ inputs.version }}"
-          else
-            TAG="v$(node -p 'require("./package.json").version')"
-          fi
-          if ! gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release create "${TAG}" --title "Rubato ${TAG}" --generate-notes || true
-          fi
-          for attempt in 1 2 3; do
-            if gh release upload "${TAG}" "$HOME/.rubato/t3-mobile-build/Rubato.apk" "$HOME/.rubato/t3-mobile-build/Rubato.json" --clobber; then
-              break
-            fi
-            if [[ "${attempt}" -eq 3 ]]; then
-              exit 1
-            fi
-            sleep 3
-          done
-
   build-ios:
     name: Build iOS (TestFlight)
     needs: [preflight]
@@ -993,9 +914,15 @@ jobs:
           bash harness/t3-integration/mobile/update-mobile.sh --platform all "Release ${{ needs.preflight.outputs.tag }}"
 
   publish-release:
-    name: Publish GitHub Release
-    needs: [build-macos, build-windows, build-android]
-    if: ${{ !inputs.dry_run && !failure() && !cancelled() && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') && (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') && (needs.build-macos.result == 'success' || needs.build-windows.result == 'success' || needs.build-android.result == 'success') }}
+    name: Publish GitHub Release (draft, verify, then public)
+    needs: [preflight, build-macos, build-windows, build-android]
+    # Planned desktop/Android jobs must have succeeded: "skipped" is only acceptable when the plan did not ask for that job.
+    if: >-
+      ${{ !inputs.dry_run && !cancelled() && needs.preflight.result == 'success'
+      && (needs.preflight.outputs.run_macos == 'true' || needs.preflight.outputs.run_windows == 'true' || needs.preflight.outputs.run_android == 'true' || needs.preflight.outputs.carry_android_from != '')
+      && (needs.preflight.outputs.run_macos != 'true' || needs.build-macos.result == 'success')
+      && (needs.preflight.outputs.run_windows != 'true' || needs.build-windows.result == 'success')
+      && ((needs.preflight.outputs.run_android != 'true' && needs.preflight.outputs.carry_android_from == '') || needs.build-android.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Rubato
@@ -1008,23 +935,109 @@ jobs:
           pattern: release-*
           merge-multiple: true
 
-      - name: Create or update GitHub Release
+      - name: Create draft release and upload every asset
+        id: draft
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "${{ inputs.version }}" ]]; then
-            TAG="v${{ inputs.version }}"
-          else
-            TAG="v$(node -p 'require("./package.json").version')"
-          fi
+          set -euo pipefail
+          TAG="${{ needs.preflight.outputs.tag }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           ls -la release-assets
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" release-assets/* --clobber
-          else
-            gh release create "${TAG}" release-assets/* \
-              --title "Rubato ${TAG}" \
-              --generate-notes
+
+          # `gh release view <tag>` cannot see drafts, so look the tag up in the full release list.
+          EXISTING="$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate \
+            --jq ".[] | select(.tag_name == \"${TAG}\") | (.draft | tostring)")"
+          if grep -qx 'false' <<<"${EXISTING}"; then
+            echo "::error::Release ${TAG} is already public. Refusing to mutate a public release; delete it (or bump the version) and rerun."
+            exit 1
           fi
+          if [[ -z "${EXISTING}" ]]; then
+            gh release create "${TAG}" --draft --target "${GITHUB_SHA}" \
+              --title "Rubato ${TAG}" --generate-notes
+          else
+            echo "Reusing existing draft release ${TAG}"
+          fi
+
+          shopt -s nullglob
+          ASSETS=(release-assets/*)
+          if [[ "${#ASSETS[@]}" -eq 0 ]]; then
+            echo "::error::No release assets were downloaded"
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            if gh release upload "${TAG}" "${ASSETS[@]}" --clobber; then
+              break
+            fi
+            if [[ "${attempt}" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep 3
+          done
+
+      - name: Verify draft has every required asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_MACOS: ${{ needs.preflight.outputs.run_macos }}
+          RUN_WINDOWS: ${{ needs.preflight.outputs.run_windows }}
+          RUN_ANDROID: ${{ needs.preflight.outputs.run_android }}
+          CARRY_ANDROID_FROM: ${{ needs.preflight.outputs.carry_android_from }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.draft.outputs.tag }}"
+          REMOTE="$(gh release view "${TAG}" --json assets --jq '.assets[].name')"
+          echo "Draft assets for ${TAG}:"; echo "${REMOTE}"
+
+          # A desktop tag release always ships both OSes; only a manual dispatch with explicit skips may ship one.
+          REQUIRE_MAC="${RUN_MACOS}"
+          REQUIRE_WIN="${RUN_WINDOWS}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            REQUIRE_MAC="true"
+            REQUIRE_WIN="true"
+          fi
+
+          MISSING=0
+          need_name() {
+            if ! grep -qxF "$1" <<<"${REMOTE}"; then
+              echo "::error::Draft ${TAG} is missing required asset: $1"
+              MISSING=1
+            fi
+          }
+          need_glob() {
+            if ! grep -qE "$1" <<<"${REMOTE}"; then
+              echo "::error::Draft ${TAG} is missing a required asset matching $1"
+              MISSING=1
+            fi
+          }
+
+          if [[ "${REQUIRE_MAC}" == "true" ]]; then
+            need_name latest-mac.yml
+            need_glob '\.zip$'
+            need_glob '\.dmg$'
+          fi
+          if [[ "${REQUIRE_WIN}" == "true" ]]; then
+            need_name latest.yml
+            need_glob '\.exe$'
+          fi
+          if [[ "${RUN_ANDROID}" == "true" || -n "${CARRY_ANDROID_FROM}" ]]; then
+            need_name Rubato.apk
+            need_name Rubato.json
+          fi
+          # Every file we collected (including blockmaps) must have landed on the draft.
+          for f in release-assets/*; do
+            need_name "$(basename "${f}")"
+          done
+          if [[ "${MISSING}" -ne 0 ]]; then
+            echo "::error::Release ${TAG} stays a draft because assets are missing."
+            exit 1
+          fi
+
+      - name: Publish release (draft -> public, latest)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release edit "${{ steps.draft.outputs.tag }}" --draft=false --latest

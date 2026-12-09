@@ -8,8 +8,12 @@
 //             it restarts the engine and reloads the app when its code changed
 //   restart-app  a paired phone explicitly asks the desktop app to quit and reopen (in a packaged
 //             app, on macOS or Windows, through RubatoRemoteRestart.ts)
+//   update-app  a paired phone asks a packaged app (macOS or Windows) to install the newest
+//             release: the app's own updater checks, downloads, drains and reopens into it
+//             (RubatoReleaseUpdater.ts updateNow), through the same request file as restart-app
 //   restart-status  that job's result, so the page can tell a failed restart, and what a
-//             running job waits on (its build, or running work finishing)
+//             running job waits on (its build, or running work finishing); in a packaged app also
+//             the app updater's live state (updater.json). update-status answers the same
 //   restart-now     the running update or restart stops waiting for running work and
 //             restarts the engine at once (gui-update.mjs requestNow)
 //   android   the newest Android app this desktop can hand a paired phone: the one this machine
@@ -252,9 +256,10 @@ export function createAppService(options = {}) {
   }
 
   // The packaged app has no checkout for gui-update.sh to pull and rebuild: its updates belong to
-  // the app (electron-updater; a phone asks it through T3's desktop-managed server update), and so
-  // does its restart. This server runs as the app's child and cannot quit it, so a phone's restart
-  // is a request file the app takes (RubatoRemoteRestart.ts), and its answer a result file.
+  // the app's own release updater (RubatoReleaseUpdater.ts), and so does its restart. This server
+  // runs as the app's child and cannot quit it, so a phone's restart or update is a request file
+  // the app takes (RubatoRemoteRestart.ts), its answer a result file, and the updater's progress
+  // updater.json.
   const packagedRefusal = () => {
     throw new AppRequestError(409, 'packaged-app', 'This Rubato app updates through the app itself.');
   };
@@ -266,37 +271,52 @@ export function createAppService(options = {}) {
   const freshRequest = (request) => typeof request?.token === 'string'
     && Date.now() - Date.parse(request.requestedAt) <= REMOTE_RESTART_REQUEST_MAX_AGE_MS;
   const runningResult = (result) => result?.status === 'running' && pidAlive(result.pid);
-  async function packagedRestart() {
+  /** The app updater's last state, while the app that wrote it runs. */
+  const readUpdater = () => {
+    const written = readJsonFile(path.join(restartDirectory, 'updater.json'));
+    return written?.state && typeof written.state === 'object' && pidAlive(written.pid) ? written.state : null;
+  };
+  function packagedRequest(kind) {
     const [request, result] = readRestart();
-    if (freshRequest(request) || runningResult(result))
-      throw new AppRequestError(409, 'restarting', 'A restart is already running.');
+    if (freshRequest(request) || runningResult(result)) {
+      const running = (freshRequest(request) ? request.kind : result?.kind) === 'update' ? 'An update' : 'A restart';
+      throw new AppRequestError(409, 'restarting', `${running} is already running.`);
+    }
+    if (kind === 'update' && readUpdater()?.phase === 'installing')
+      throw new AppRequestError(409, 'restarting', 'An update is already installing.');
     mkdirSync(restartDirectory, { recursive: true, mode: 0o700 });
     const token = randomUUID();
     const startedAt = new Date().toISOString();
     const file = path.join(restartDirectory, 'request.json');
     const temporary = `${file}.${process.pid}.tmp`;
-    writeFileSync(temporary, JSON.stringify({ token, requestedAt: startedAt }), { mode: 0o600 });
+    writeFileSync(temporary, JSON.stringify({ token, requestedAt: startedAt, kind }), { mode: 0o600 });
     renameSync(temporary, file);
-    return { token, startedAt, log: null };
+    return { token, startedAt, kind, log: null };
   }
   async function packagedRestartStatus() {
     const [request, result] = readRestart();
     return {
       busy: freshRequest(request) || runningResult(result),
       job: null,
-      result: result ? { token: result.token ?? null, kind: 'restart', status: result.status ?? null,
-        message: result.message ?? null } : null,
+      result: result ? { token: result.token ?? null, kind: result.kind === 'update' ? 'update' : 'restart',
+        status: result.status ?? null, message: result.message ?? null } : null,
       log: null,
+      release: manifest.version ?? null,
+      updater: readUpdater(),
     };
   }
+  const sourceUpdateRefusal = () => {
+    throw new AppRequestError(409, 'source-checkout', 'Run rubato update on this computer to update it.');
+  };
   const actions = manifest ? {
-    version, check: packagedRefusal, restart: packagedRestart, 'restart-app': packagedRestart,
-    'restart-status': packagedRestartStatus, 'restart-now': () => {
+    version, check: packagedRefusal, restart: () => packagedRequest('restart'),
+    'restart-app': () => packagedRequest('restart'), 'update-app': () => packagedRequest('update'),
+    'restart-status': packagedRestartStatus, 'update-status': packagedRestartStatus, 'restart-now': () => {
       throw new AppRequestError(409, 'not-running', 'No update or restart is running.');
     },
   } : {
-    version, check, restart, 'restart-app': () => restart(true),
-    'restart-status': restartStatus, 'restart-now': restartNow,
+    version, check, restart, 'restart-app': () => restart(true), 'update-app': sourceUpdateRefusal,
+    'restart-status': restartStatus, 'update-status': restartStatus, 'restart-now': restartNow,
   };
   Object.assign(actions, {
     android: async () => ({ android: (await androidBuild({ waitMs: releaseWaitMs }))?.info ?? null }),
@@ -335,7 +355,7 @@ export function createAppService(options = {}) {
 
 export async function handleAppRequest(service, request) {
   const action = new URL(request.url).pathname.split('/').filter(Boolean).at(-1) ?? '';
-  const postOnly = action === 'restart-app' || action === 'tailscale-install' || action === 'tailscale-open';
+  const postOnly = action === 'restart-app' || action === 'update-app' || action === 'tailscale-install' || action === 'tailscale-open';
   if (request.method !== 'POST' && (request.method !== 'GET' || postOnly))
     return Response.json({
       error: { code: 'method', message: postOnly ? 'Use POST.' : 'Use GET or POST.' },

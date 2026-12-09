@@ -3,9 +3,9 @@ import * as Option from "effect/Option";
 import { useEffect, useState } from "react";
 
 import { APP_VERSION } from "../../branding";
-import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { rubatoApp, useRubatoUpdateCheck, type RubatoRestartStatus, type RubatoVersion } from "../../state/rubatoApp";
+import { describeRubatoRelease, runRubatoReleaseAction, useRubatoRelease } from "../../state/rubatoRelease";
 import { usePreparedConnection } from "../../state/session";
 import { RubatoIcon } from "../RubatoIcon";
 import { Badge } from "../ui/badge";
@@ -172,7 +172,7 @@ function usePackagedReleaseInfo() {
 export function RubatoAboutSection() {
   const environmentId = useRubatoEnvironment();
   const packagedRelease = usePackagedReleaseInfo();
-  const desktopUpdateState = useDesktopUpdateState();
+  const release = useRubatoRelease();
   const updater = useDesktopUpdater();
   const [version, setVersion] = useState<RubatoVersion | null>(null);
   const [versionError, setVersionError] = useState<string | null>(null);
@@ -181,7 +181,7 @@ export function RubatoAboutSection() {
   const [restartError, setRestartError] = useState<string | null>(null);
   const [hurrying, setHurrying] = useState(false);
   const [packagedRestarting, setPackagedRestarting] = useState(false);
-  const [packagedChecking, setPackagedChecking] = useState(false);
+  const [packagedPending, setPackagedPending] = useState<"check" | "install" | null>(null);
   const [showChanges, setShowChanges] = useState(false);
 
   useEffect(() => {
@@ -197,27 +197,14 @@ export function RubatoAboutSection() {
 
   if (packagedRelease?.isPackaged) {
     const desktopBridge = typeof window === "undefined" ? undefined : window.desktopBridge;
-    const handleCheckPackagedUpdate = async () => {
-      if (!desktopBridge?.checkForUpdate) return;
-      setPackagedChecking(true);
-      try {
-        await desktopBridge.checkForUpdate();
-      } catch (error) {
-        reportError("Could not check for updates", error);
-      } finally {
-        setPackagedChecking(false);
-      }
-    };
-    const handleInstallPackagedUpdate = async () => {
-      if (!desktopBridge?.installUpdate) return;
-      try {
-        const res = await desktopBridge.installUpdate(desktopUpdateState?.downloadedVersion ?? undefined);
-        if (!res.accepted && res.state.message) {
-          reportError("Could not install update", res.state.message);
-        }
-      } catch (error) {
-        reportError("Could not install update", error);
-      }
+    // The same release updater as the sidebar's update button (state/rubatoRelease.ts).
+    const view = release.state ? describeRubatoRelease(release.state) : null;
+    const runRelease = async (action: "check" | "install") => {
+      if (!release.bridge || packagedPending !== null) return;
+      setPackagedPending(action);
+      const error = await runRubatoReleaseAction(release.bridge, action);
+      setPackagedPending(null);
+      if (error) reportError(action === "install" ? "Could not install the update" : "Could not check for updates", error);
     };
     const handlePackagedRestart = async () => {
       const bridge = desktopBridge?.rubatoRelease;
@@ -236,19 +223,10 @@ export function RubatoAboutSection() {
       }
     };
 
-    const status = desktopUpdateState?.status ?? "idle";
-    const updateText =
-      status === "downloading"
-        ? `Downloading update${desktopUpdateState?.downloadPercent != null ? ` (${Math.round(desktopUpdateState.downloadPercent)}%)` : "…"}`
-        : status === "downloaded"
-          ? `Version ${desktopUpdateState?.downloadedVersion ?? ""} is ready to install.`
-          : status === "available"
-            ? `Version ${desktopUpdateState?.availableVersion ?? ""} is available.`
-            : status === "checking" || packagedChecking
-              ? "Checking for updates…"
-              : status === "error"
-                ? (desktopUpdateState?.message ?? "Update check failed.")
-                : "Up to date.";
+    const phase = release.state?.phase ?? "idle";
+    const checkBusy = packagedPending !== null || (view?.busy ?? false);
+    const installing = phase === "installing" || packagedPending === "install";
+    const updateText = view === null ? "Reading the updater…" : view.line;
 
     return (
       <>
@@ -264,16 +242,24 @@ export function RubatoAboutSection() {
         />
         <SettingsRow
           title="Updates"
-          description={updateText}
+          description={
+            view?.tone === "error" ? <span className="text-destructive">{updateText}</span> : updateText
+          }
           control={
             <span className="flex items-center gap-2">
-              <Button size="sm" variant="outline" disabled={status === "checking" || status === "downloading" || packagedChecking} onClick={() => void handleCheckPackagedUpdate()}>
-                {status === "checking" || packagedChecking ? <Spinner className="size-3.5" /> : null}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={checkBusy || phase === "disabled" || release.bridge === undefined}
+                onClick={() => void runRelease("check")}
+              >
+                {phase === "checking" || packagedPending === "check" ? <Spinner className="size-3.5" /> : null}
                 Check
               </Button>
-              {status === "downloaded" ? (
-                <Button size="sm" onClick={() => void handleInstallPackagedUpdate()}>
-                  Restart to update
+              {phase === "downloaded" || phase === "installing" ? (
+                <Button size="sm" disabled={installing} onClick={() => void runRelease("install")}>
+                  {installing ? <Spinner className="size-3.5" /> : null}
+                  {installing ? "Installing…" : "Restart to update"}
                 </Button>
               ) : null}
             </span>
@@ -283,7 +269,7 @@ export function RubatoAboutSection() {
           title="Restart"
           description={restartError ? <span className="text-destructive">{restartError}</span> : "Restart Rubato and its bundled engine."}
           control={
-            <Button size="sm" variant="outline" disabled={packagedRestarting} onClick={() => void handlePackagedRestart()}>
+            <Button size="sm" variant="outline" disabled={packagedRestarting || installing} onClick={() => void handlePackagedRestart()}>
               {packagedRestarting ? <Spinner className="size-3.5" /> : null}
               Restart
             </Button>
