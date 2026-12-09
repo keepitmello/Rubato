@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -19,7 +19,7 @@ test("onboarding status counts all 5 steps and only sets allDone when 5/5 comple
       egoModel: "xai/grok-4.7",
     }),
     checkComputerUse: () => ({ done: true, installed: true, running: true, permissionsGranted: true, platform: "win32" }),
-    checkMemory: () => ({ done: true, redis: true, python: true, java: true, apiKey: true, expectedJava: "17", dockerAvailable: true, uvAvailable: true }),
+    checkMemory: () => ({ done: true, embedded: true, sqlite: true, gateway: true, gatewayUrl: "https://rubato-ai-gateway.keepitmello.workers.dev", apiKey: false, mode: "gateway" }),
     getCompanionStatus: async () => ({ settings: { enabled: segnoEnabled } }),
     enableCompanion: async () => { segnoEnabled = true; },
   });
@@ -43,7 +43,7 @@ test("handleOnboardingRequest serves status over HTTP and returns 404 on unknown
     getAuthStatus: async () => ({ providers: [] }),
     getBrowserStatus: async () => ({ effectiveBackend: "aside", asideSupported: true, installed: { aside: false, ego: false } }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "darwin" }),
-    checkMemory: () => ({ done: false, redis: false, python: false, java: false, apiKey: false, expectedJava: "17", dockerAvailable: true, uvAvailable: false }),
+    checkMemory: () => ({ done: false, embedded: true, sqlite: true, gateway: false, gatewayUrl: null, apiKey: false, mode: "unavailable" }),
     getCompanionStatus: async () => ({ settings: { enabled: false } }),
   });
 
@@ -63,38 +63,22 @@ test("handleOnboardingRequest serves status over HTTP and returns 404 on unknown
   assert.equal(missing.status, 404);
 });
 
-test("onboarding memory probe detects user-home ~/.rubato/msearch/.venv and redis-cli ping fallback", async (t) => {
+test("onboarding memory probe passes zero-dependency out of the box without Redis, Docker, JDK, Python, or OPENAI_API_KEY", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "rubato-onb-msearch-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
   const home = join(root, "home");
   const harnessDir = join(root, "bundled-harness");
   const msearchDir = join(harnessDir, "msearch");
-  const userVenvBin = join(home, ".rubato", "msearch", ".venv", "bin");
-  const fakeBin = join(root, "fakebin");
   mkdirSync(msearchDir, { recursive: true });
-  mkdirSync(userVenvBin, { recursive: true });
-  mkdirSync(fakeBin, { recursive: true });
-
-  writeFileSync(join(msearchDir, "runtime.lock"), "JAVA_MAJOR=17\n");
-  writeFileSync(join(msearchDir, "msearch_env.py"), "# stub\n");
-  const fakePy = join(userVenvBin, "python");
-  writeFileSync(fakePy, "#!/bin/sh\nexit 0\n");
-  chmodSync(fakePy, 0o755);
-  const fakeRedisCli = join(fakeBin, "redis-cli");
-  writeFileSync(fakeRedisCli, "#!/bin/sh\necho PONG\n");
-  chmodSync(fakeRedisCli, 0o755);
-  const fakeJava = join(fakeBin, "java");
-  writeFileSync(fakeJava, '#!/bin/sh\necho \'openjdk version "17.0.12"\' >&2\n');
-  chmodSync(fakeJava, 0o755);
+  writeFileSync(join(msearchDir, "msearch.mjs"), "// embedded msearch entrypoint\n");
 
   const service = createOnboardingService({
     platform: "darwin",
     harnessDir,
     env: {
       HOME: home,
-      PATH: `${fakeBin}:/usr/bin:/bin`,
-      OPENAI_API_KEY: "sk-test",
+      PATH: "/nonexistent-empty-path",
     },
     getAuthStatus: async () => ({ providers: [{ id: "anthropic", state: "connected" }] }),
     getBrowserStatus: async () => ({ effectiveBackend: "ego", asideSupported: true, installed: { aside: false, ego: true } }),
@@ -103,10 +87,11 @@ test("onboarding memory probe detects user-home ~/.rubato/msearch/.venv and redi
   });
 
   const status = await service.handle("status");
-  assert.equal(status.steps.memory.redis, true);
-  assert.equal(status.steps.memory.python, true);
-  assert.equal(status.steps.memory.java, true);
-  assert.equal(status.steps.memory.apiKey, true);
+  assert.equal(status.steps.memory.embedded, true);
+  assert.equal(status.steps.memory.sqlite, true);
+  assert.equal(status.steps.memory.gateway, true);
+  assert.equal(status.steps.memory.apiKey, false);
+  assert.equal(status.steps.memory.mode, "gateway");
   assert.equal(status.steps.memory.done, true);
 });
 
@@ -120,34 +105,40 @@ test("onboarding memory probe detects OPENAI_API_KEY in msearch-state/.env (incl
   const stateDir = join(home, ".rubato", "memory", "msearch-state");
   mkdirSync(msearchDir, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
-  writeFileSync(join(msearchDir, "runtime.lock"), "JAVA_MAJOR=17\n");
+  writeFileSync(join(msearchDir, "msearch.mjs"), "// embedded msearch entrypoint\n");
 
   const service = createOnboardingService({
     platform: "darwin",
     harnessDir,
-    env: { HOME: home, PATH: "/usr/bin:/bin" },
+    env: { HOME: home, PATH: "/usr/bin:/bin", RUBATO_AI_GATEWAY_URL: "" },
     getAuthStatus: async () => ({ providers: [] }),
     getBrowserStatus: async () => ({ effectiveBackend: "aside", asideSupported: true, installed: { aside: false, ego: false } }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "darwin" }),
     getCompanionStatus: async () => ({ settings: { enabled: false } }),
   });
 
-  // Initially no key
-  assert.equal((await service.handle("status")).steps.memory.apiKey, false);
+  // Initially no key and gateway disabled -> unavailable
+  const initial = await service.handle("status");
+  assert.equal(initial.steps.memory.apiKey, false);
+  assert.equal(initial.steps.memory.done, false);
 
   // Shell export syntax in ~/.rubato/memory/msearch-state/.env is detected
   writeFileSync(join(stateDir, ".env"), "export OPENAI_API_KEY='sk-from-state'\n");
-  assert.equal((await service.handle("status")).steps.memory.apiKey, true);
+  const fromEnvFile = await service.handle("status");
+  assert.equal(fromEnvFile.steps.memory.apiKey, true);
+  assert.equal(fromEnvFile.steps.memory.mode, "custom-key");
+  assert.equal(fromEnvFile.steps.memory.done, true);
 
   // Saving via onboarding overwrites the key in msearch-state/.env
   const saved = await service.handle("save-memory-key", { apiKey: "sk-updated" });
   assert.equal(saved.steps.memory.apiKey, true);
+  assert.equal(saved.steps.memory.done, true);
 });
 
 test("stage-rubato-bundle keeps harness/msearch runtime files and strips .venv and __pycache__", () => {
   assert.equal(shouldStripPath("harness/msearch/msearch", "darwin", "arm64"), false);
-  assert.equal(shouldStripPath("harness/msearch/redis-service.sh", "darwin", "arm64"), false);
-  assert.equal(shouldStripPath("harness/msearch/msearch_env.py", "darwin", "arm64"), false);
+  assert.equal(shouldStripPath("harness/msearch/msearch.mjs", "darwin", "arm64"), false);
+  assert.equal(shouldStripPath("harness/msearch/src/store.mjs", "darwin", "arm64"), false);
   assert.equal(shouldStripPath("harness/msearch/.venv/bin/python", "darwin", "arm64"), true);
   assert.equal(shouldStripPath("harness/msearch/__pycache__/msearch_env.cpython-313.pyc", "darwin", "arm64"), true);
   assert.equal(shouldStripPath("harness/prompts/browser-soul.md", "darwin", "arm64"), false);
@@ -177,7 +168,7 @@ test("apply-browser-soul applies bundled browser-soul.md to Aside profiles with 
     getAuthStatus: async () => ({ providers: [] }),
     getBrowserStatus: async () => ({ effectiveBackend: "aside", asideSupported: true, installed: { aside: true, ego: false } }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "darwin" }),
-    checkMemory: () => ({ done: false, redis: false, python: false, java: false, apiKey: false, expectedJava: "17", dockerAvailable: true, uvAvailable: false }),
+    checkMemory: () => ({ done: false, embedded: true, sqlite: true, gateway: false, gatewayUrl: null, apiKey: false, mode: "unavailable" }),
     getCompanionStatus: async () => ({ settings: { enabled: false } }),
   });
 
@@ -215,7 +206,7 @@ test("apply-browser-soul returns actionable error when Aside dir is missing or t
     getAuthStatus: async () => ({ providers: [] }),
     getBrowserStatus: async () => ({ effectiveBackend: "ego", asideSupported: true, installed: { aside: false, ego: true } }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "darwin" }),
-    checkMemory: () => ({ done: false, redis: false, python: false, java: false, apiKey: false, expectedJava: "17", dockerAvailable: true, uvAvailable: false }),
+    checkMemory: () => ({ done: false, embedded: true, sqlite: true, gateway: false, gatewayUrl: null, apiKey: false, mode: "unavailable" }),
     getCompanionStatus: async () => ({ settings: { enabled: false } }),
   });
 
@@ -236,7 +227,7 @@ test("onboarding status preserves authError on models step instead of silently s
     getAuthStatus: async () => { throw new Error("rubato auth could not start: spawn /bin/sh ENOENT"); },
     getBrowserStatus: async () => ({ effectiveBackend: "ego", asideSupported: false, installed: { aside: false, ego: false } }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "win32" }),
-    checkMemory: () => ({ done: false, redis: false, python: false, java: false, apiKey: false, expectedJava: "17", dockerAvailable: true, uvAvailable: false }),
+    checkMemory: () => ({ done: false, embedded: true, sqlite: true, gateway: false, gatewayUrl: null, apiKey: false, mode: "unavailable" }),
     getCompanionStatus: async () => ({ settings: { enabled: false } }),
   });
 

@@ -119,12 +119,16 @@ async function lastErrorLine(plist: string): Promise<string | null> {
   }
 }
 
-// msearch's backend may run under any label (an older hand-made agent), so it is
-// judged by its port, through the same check the installer uses.
+// msearch runs embedded on Node's built-in SQLite (no external Redis daemon);
+// its liveness check verifies `node:sqlite` and that the local DB can open.
 async function msearchState(harness: string): Promise<RubatoServiceState> {
-  const script = path.join(harness, "msearch", "redis-service.sh");
-  if (!(await exists(script))) return { id: "msearch", status: "missing", detail: null };
-  const healthy = await exec(script, ["--check"], { timeout: 10_000 }).then(() => true, () => false);
+  const entry = path.join(harness, "msearch", "msearch.mjs");
+  if (!(await exists(entry))) return { id: "msearch", status: "missing", detail: null };
+  const env = process.versions.electron ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env;
+  const healthy = await exec(process.execPath, [entry, "--health"], { timeout: 10_000, env }).then(
+    () => true,
+    () => false,
+  );
   return { id: "msearch", status: healthy ? "running" : "stopped", detail: null };
 }
 
@@ -164,8 +168,10 @@ export async function startService(harness: string | null, id: RubatoServiceId):
   if (!spec) throw new Error("Unknown service");
   if (id === "msearch") {
     if (!harness) throw new Error("The Rubato checkout is unknown");
-    // Installs Redis and its dependencies when they are missing, so it can take minutes.
-    await loginShell(`${quoted(path.join(harness, "msearch", "redis-service.sh"))} --apply`, 1_200_000);
+    // Embedded SQLite msearch needs no external daemon; refresh its local index on demand.
+    const entry = path.join(harness, "msearch", "msearch.mjs");
+    const env = process.versions.electron ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env;
+    await exec(process.execPath, [entry, "--index"], { timeout: 180_000, env, maxBuffer: 4 * 1024 * 1024 });
     return;
   }
   if (id === "remote-hub" && (await exists(path.join(remoteState(), "hub-service.json")))) {

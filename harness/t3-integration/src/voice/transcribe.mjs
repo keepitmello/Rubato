@@ -56,6 +56,7 @@ export class TranscriptionError extends Error {
 }
 
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const MAX_GATEWAY_AUDIO_BYTES = 10 * 1024 * 1024;
 
 /**
  * 이 세대부터 언어를 배열로 받는다. 단수 `language` 와 함께 보내면 오류다.
@@ -94,6 +95,8 @@ function appendTranscriptionFields(form, { model, languages, keywords }) {
 export async function transcribeAudio({
   fetchImpl = fetch,
   apiKey,
+  gatewayUrl = null,
+  deviceId = null,
   model,
   audio,
   filename = 'voice.m4a',
@@ -104,30 +107,40 @@ export async function transcribeAudio({
   baseUrl = 'https://api.openai.com/v1',
   timeoutMs = 120000,
 } = {}) {
-  if (!apiKey) throw new TranscriptionError('missing-api-key', 'No OpenAI API key is configured on this Mac');
-  if (!model) throw new TranscriptionError('missing-model', 'No transcription model is configured (voice.model)');
+  const useGateway = !apiKey && typeof gatewayUrl === 'string' && gatewayUrl.trim() !== '';
+  if (!apiKey && !useGateway) throw new TranscriptionError('missing-api-key', 'No OpenAI API key is configured on this Mac');
+  const effectiveModel = useGateway ? 'gpt-transcribe' : model;
+  if (!effectiveModel) throw new TranscriptionError('missing-model', 'No transcription model is configured (voice.model)');
   if (!audio || audio.length === 0) throw new TranscriptionError('empty-audio', 'The upload contained no audio');
-  if (audio.length > MAX_AUDIO_BYTES) {
-    throw new TranscriptionError('audio-too-large', `Audio exceeds ${MAX_AUDIO_BYTES} bytes`);
+  const maxBytes = useGateway ? MAX_GATEWAY_AUDIO_BYTES : MAX_AUDIO_BYTES;
+  if (audio.length > maxBytes) {
+    throw new TranscriptionError('audio-too-large', `Audio exceeds ${maxBytes} bytes`);
   }
 
   const form = new FormData();
   form.append('file', new Blob([audio], { type: contentType }), filename);
-  form.append('model', model);
+  form.append('model', effectiveModel);
   const keywords = transcriptionKeywords(hints);
-  const modern = model.startsWith(LANGUAGES_ARRAY_PREFIX);
+  const modern = effectiveModel.startsWith(LANGUAGES_ARRAY_PREFIX);
   // 새 모델은 힌트를 `keywords` 로 받으므로 프롬프트에 같은 말을 겹쳐 넣지 않는다.
   const instructions = prompt ?? buildTranscriptionPrompt({ hints: modern ? [] : hints, languages });
   if (instructions) form.append('prompt', instructions);
   if (languages.length) {
-    appendTranscriptionFields(form, { model, languages, keywords: modern ? keywords : [] });
+    appendTranscriptionFields(form, { model: effectiveModel, languages, keywords: modern ? keywords : [] });
   }
+
+  const targetUrl = useGateway
+    ? `${gatewayUrl.replace(/\/+$/, '')}/v1/voice/transcribe`
+    : `${baseUrl}/audio/transcriptions`;
+  const headers = useGateway
+    ? (deviceId ? { 'x-rubato-device-id': deviceId } : {})
+    : { authorization: `Bearer ${apiKey}` };
 
   let response;
   try {
-    response = await fetchImpl(`${baseUrl}/audio/transcriptions`, {
+    response = await fetchImpl(targetUrl, {
       method: 'POST',
-      headers: { authorization: `Bearer ${apiKey}` },
+      headers,
       body: form,
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -137,6 +150,9 @@ export async function transcribeAudio({
   if (!response.ok) {
     // 본문에 키가 들어오지 않는다. 그래도 길이는 자른다.
     const detail = await response.text().catch(() => '');
+    if (useGateway && response.status === 429) {
+      throw new TranscriptionError('rate-limited', 'Daily built-in voice limit reached', 429);
+    }
     throw new TranscriptionError(
       'transcription-rejected',
       `Transcription failed with ${response.status}: ${detail.slice(0, 300)}`,

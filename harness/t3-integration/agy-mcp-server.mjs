@@ -27,7 +27,6 @@ const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_FETCH_BYTES = 5 * 1024 * 1024;
 const MAX_TOOL_TEXT_CHARS = 24_000;
 const BLOCKED_ASIDE_MODELS = new Set(["openai/gpt-5.6-sol", "cursor/gpt-5.6-sol"]);
-const REPO_MSEARCH_SCRIPT = fileURLToPath(new URL("../msearch/memory-search.py", import.meta.url));
 const REPO_MSEARCH_MJS = fileURLToPath(new URL("../msearch/msearch.mjs", import.meta.url));
 
 export const TOOLS = Object.freeze([
@@ -280,13 +279,7 @@ async function runMemorySearch(args, deps) {
       cliArgs = [REPO_MSEARCH_MJS, ...cliArgs];
       if (process.versions?.electron) childEnv.ELECTRON_RUN_AS_NODE = "1";
     } catch {
-      try {
-        await access(REPO_MSEARCH_SCRIPT, constants.R_OK);
-        command = process.platform === "win32" ? "python" : "python3";
-        cliArgs = [REPO_MSEARCH_SCRIPT, ...cliArgs];
-      } catch {
-        return toolResult("memory_search: msearch CLI is not installed on PATH or ~/.local/bin.", true);
-      }
+      return toolResult("memory_search: msearch CLI is not installed on PATH or ~/.local/bin.", true);
     }
   }
 

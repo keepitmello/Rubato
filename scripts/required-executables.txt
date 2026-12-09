@@ -1,11 +1,6 @@
 # Tracked files that must stay 100755. A rewrite that drops +x fails CI and pre-push.
 .githooks/pre-commit
-harness/msearch/memory-index.py
-harness/msearch/memory-search.py
 harness/msearch/msearch
-harness/msearch/msearch_doctor.py
-harness/msearch/msearch_env.py
-harness/msearch/test-runtime.sh
 harness/prompts/build.sh
 harness/rubato-pi/bin/rubato-pi.mjs
 harness/rubato-pi/scripts/select-node.mjs

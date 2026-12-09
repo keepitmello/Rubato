@@ -31,9 +31,9 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 - **Permissions & Computer Use** — `Settings › Permissions & Computer Use` (`/settings/permissions`)
   - macOS Screen Recording, Accessibility, Automation permissions and Cua Driver computer-use setup.
 - **Voice** — `Settings › Voice` (`/settings/voice`)
-  - macOS live composer dictation: OpenAI transcription API key, transcription model (`gpt-transcribe`), dictation languages, and iPhone Shortcut token. Stored in `~/.rubato/voice.json`.
+  - Live composer dictation works out of the box via Rubato's built-in AI gateway (no personal API key required, rate-limited per device); users can optionally enter their own `OPENAI_API_KEY` to connect directly to OpenAI. Stored in `~/.rubato/voice.json`.
 - **Connections & Devices** — `Settings › Connections & Devices` (`/settings/connections`)
-  - **Phone (Mobile Pairing)** over Tailscale, linked remote environments, sharing & access approval, and iOS/Android simulators.
+  - **Connect Android phone** (3-step guided setup: `Rubato.apk` direct QR -> mandatory Tailscale one-click install/sign-in + Android Play Store QR -> Tailscale HTTPS pairing QR; iPhone TestFlight public link coming soon). Rubato does NOT use T3 Connect or T3 Code's App Store / Google Play apps. Also holds linked remote environments and iOS/Android simulators.
 
 ### Appearance & Alerts
 - **Display & Sidebar** — `Settings › Display & Sidebar` (`/settings/appearance`)
@@ -94,7 +94,7 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 - `~/.rubato/browser-agent.json` — browser backend (`aside` | `ego`), `egoModel`, `egoThinking`
 - `~/.rubato/guide.json` — Rubato Guide model (`{ "model": "provider/model" | null }`, `null` = auto-pick connected fast model)
 - `~/.rubato/voice.json` — voice dictation key, model, languages, Shortcut token
-- `~/.rubato/msearch/.env` — `OPENAI_API_KEY` for memory search embeddings
+- `~/.rubato/memory/msearch-state/` — local embedded SQLite index (`msearch-rubato.sqlite`) and optional `.env` (`OPENAI_API_KEY` override; unnecessary by default because the built-in Rubato AI gateway handles embeddings and query translation)
 - `~/.rubato-pi/agent/auth.json` — provider OAuth credentials (check presence only; never print tokens)
 
 ### CLI Commands
@@ -108,7 +108,7 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 
 ## 5. Common Troubleshooting
 
-- **Memory search returns 0 results or fails**: Run `msearch --doctor`. Check 4 items: (1) Redis 8.4.0 + Search 8.4.2 on port 6380 (macOS: `harness/msearch/redis-service.sh --apply`; Windows/Linux: Docker container `rubato-msearch-redis` — make sure Docker Desktop is running), (2) Python 3.13.2 venv (`uv`), (3) JDK 17 (`brew install openjdk@17` / `winget install Microsoft.OpenJDK.17`), (4) `OPENAI_API_KEY` in `~/.rubato/msearch/.env`.
+- **Memory search returns 0 results or fails**: Run `msearch --doctor`. Memory search is embedded in Node (`node:sqlite` FTS5 + vector hybrid) and uses Rubato's built-in AI gateway by default — it does **not** require Docker, Redis, JDK 17, Python, or a personal `OPENAI_API_KEY`. Check network access to the gateway (or optional local `OPENAI_API_KEY`) and run `msearch --reindex` if the local SQLite index looks stale.
 - **`browser_agent` fails on Windows or with ego (lite)**: For `ego (lite)`, make sure it is installed and first-run onboarding is finished so `ego-browser` is on PATH (`ego-browser nodejs -e "console.log('ready')"`). For `Aside` on Windows, install Aside and its CLI (`%LOCALAPPDATA%\Aside\CLI\current\aside.exe` or on PATH).
 - **Cua Driver (Computer use) says daemon not running or socket stuck (macOS)**: Check `Settings › Permissions & Computer Use` to grant Screen Recording + Accessibility + Automation, or restart `/Applications/CuaDriver.app`.
 - **Provider login expired / model unavailable**: Re-authenticate in `Settings › Providers`.
@@ -159,4 +159,4 @@ Agents can perform any Rubato configuration directly via config files, CLI comma
 - **Sounds**: `harness/t3-integration/src/sounds/service.mjs` (`/rubato/sounds/*`).
 
 ### Onboarding & Diagnostics
-- **Onboarding service**: `/rubato/onboarding/*` (`status`, `install-ego`, `save-memory-key`, `setup-msearch-redis`, `enable-segno`).
+- **Onboarding service**: `/rubato/onboarding/*` (`status`, `install-ego`, `save-memory-key`, `enable-segno`).

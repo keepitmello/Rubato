@@ -130,29 +130,15 @@ export function buildNextActions(status, { platform = status.platform ?? process
     missing.push("memory");
     const subMissing = [];
     const commands = [];
-    if (!memory.redis) {
-      subMissing.push("redis");
-      commands.push(`${cmd} setup-memory-redis --json`);
-    }
-    if (!memory.python) {
-      subMissing.push("python");
-      commands.push(`${cmd} setup-memory-venv --json`);
-    }
-    if (!memory.java) {
-      subMissing.push(`java${memory.expectedJava}`);
-      commands.push(
-        isWin
-          ? `winget install EclipseAdoptium.Temurin.${memory.expectedJava}.JDK`
-          : `brew install openjdk@${memory.expectedJava}`,
-      );
-    }
-    if (!memory.apiKey) {
-      subMissing.push("openaiApiKey");
+    if (!memory.embedded) subMissing.push("embeddedMsearch");
+    if (!memory.sqlite) subMissing.push("nodeSqlite");
+    if (!memory.apiKey && !memory.gateway) {
+      subMissing.push("openaiApiKeyOrGateway");
       commands.push(`${cmd} set-memory-key --key-env OPENAI_API_KEY --json`);
     }
     nextActions.push({
       step: "memory",
-      reason: `Memory search prerequisites missing: ${subMissing.join(", ")}.`,
+      reason: `Built-in memory search is unavailable (${subMissing.join(", ")}).`,
       commands,
     });
   }
@@ -238,7 +224,7 @@ function formatStatusText(report) {
   lines.push(`  [${s.models.done ? "x" : " "}] 1. models       — ${s.models.done ? `${s.models.connectedCount} connected (${s.models.connectedProviders.join(", ")})` : s.models.authError ? `error: ${s.models.authError}` : "none connected"}`);
   lines.push(`  [${s.browser.done ? "x" : " "}] 2. browser      — backend=${s.browser.backend}, ego=${s.browser.installed.ego ? "installed" : "missing"}, aside=${s.browser.installed.aside ? "installed" : "missing"}`);
   lines.push(`  [${s.computerUse.done ? "x" : " "}] 3. computerUse  — installed=${s.computerUse.installed}, running=${s.computerUse.running}, permissions=${s.computerUse.permissionsGranted}`);
-  lines.push(`  [${s.memory.done ? "x" : " "}] 4. memory       — redis=${s.memory.redis}, python=${s.memory.python}, java${s.memory.expectedJava}=${s.memory.java}, apiKey=${s.memory.apiKey}`);
+  lines.push(`  [${s.memory.done ? "x" : " "}] 4. memory       — embedded=${s.memory.embedded}, sqlite=${s.memory.sqlite}, mode=${s.memory.mode}`);
   lines.push(`  [${s.segno.done ? "x" : " "}] 5. segno        — enabled=${s.segno.enabled}`);
   if (report.nextActions.length > 0) {
     lines.push("", "Next actions:");
@@ -261,7 +247,7 @@ function buildGuide(platform = process.platform) {
       `   Optional thinking effort: ${cmd} set-effort medium --json`,
       `3. Browser agent: ${cmd} set-browser --backend ego|aside --json  (+ install-ego --download-only / apply-browser-soul)`,
       `4. Computer use: ensure cua-driver is installed and running (macOS also needs Accessibility + Screen Recording permissions).`,
-      `5. Memory search (msearch): ${cmd} setup-memory-redis --json, ${cmd} setup-memory-venv --json, install JDK 17, and ${cmd} set-memory-key --key-env OPENAI_API_KEY --json`,
+      `5. Memory search (msearch): ready out of the box with embedded SQLite + Rubato's AI gateway (no Docker/Redis/JDK/Python/API key needed; optional personal key via ${cmd} set-memory-key --key-env OPENAI_API_KEY --json)`,
       `6. Segno companion: ${cmd} enable-segno --json`,
       `7. Verify: ${cmd} verify --json  (exits 0 when complete; supports --require models,browser,segno)`,
     ],
@@ -283,9 +269,7 @@ function usageText(platform = process.platform) {
     "              [--ego-model <p/m>] [--json]",
     "  apply-browser-soul [--target auto|aside|ego]     Apply bundled browser-soul.md",
     "  install-ego [--download-only] [--json]           Download (and optionally launch) ego (lite) installer",
-    "  set-memory-key (--key|--key-env|--key-stdin)     Save OPENAI_API_KEY for memory search embeddings",
-    "  setup-memory-redis [--json]                      Start local Redis (Docker on Windows, launchd on macOS)",
-    "  setup-memory-venv [--json]                       Create/sync ~/.rubato/msearch/.venv from requirements.lock",
+    "  set-memory-key (--key|--key-env|--key-stdin)     Save an optional personal OPENAI_API_KEY for direct memory embeddings",
     "  enable-segno [--json]                            Enable Segno companion",
     "  disable-segno [--json]                           Disable Segno companion",
     "",
@@ -440,22 +424,6 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       const payload = { ok: true, status };
       if (asJson) reply(payload);
       else stdout.write(`Saved OPENAI_API_KEY to ${status.paths.msearchStateDir}.\n`);
-      return 0;
-    }
-
-    if (command === "setup-memory-redis") {
-      const status = enrichStatus(await onboardingSvc.handle("setup-msearch-redis"));
-      const payload = { ok: true, status };
-      if (asJson) reply(payload);
-      else stdout.write(`Memory search Redis setup complete (redis=${status.steps.memory.redis}).\n`);
-      return 0;
-    }
-
-    if (command === "setup-memory-venv") {
-      const result = await onboardingSvc.handle("setup-msearch-venv");
-      const payload = { ok: true, ...result, status: enrichStatus(result.status) };
-      if (asJson) reply(payload);
-      else stdout.write(`Memory search Python venv ready at ${result.venvDir} (${result.installer}).\n`);
       return 0;
     }
 

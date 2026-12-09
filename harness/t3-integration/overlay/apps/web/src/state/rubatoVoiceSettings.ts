@@ -9,8 +9,11 @@ export interface VoiceSettingsStatus {
   readonly configPath: string;
   /** voice.json exists but is not JSON this page can merge into. */
   readonly configError: "invalid" | "unreadable" | null;
-  /** A model, a Shortcut token and a key: the composer microphone works. */
+  /** Built-in gateway or a personal OpenAI key is ready: the composer microphone works. */
   readonly ready: boolean;
+  /** "custom-key": personal OpenAI key; "gateway": built-in Rubato voice; "unavailable": neither configured. */
+  readonly mode?: "custom-key" | "gateway" | "unavailable";
+  readonly gatewayUrl?: string | null;
   readonly model: string | null;
   readonly defaultModel: string;
   readonly apiKey: {

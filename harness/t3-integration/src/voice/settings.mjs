@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { resolveAiGatewayUrl } from './gateway.mjs';
 
 /** 설정에 모델이 없을 때 쓰는 파일 전사 모델. 근거와 세대 차이는 transcribe.mjs 에 있다. */
 export const DEFAULT_VOICE_MODEL = 'gpt-transcribe';
@@ -170,11 +171,15 @@ export function voiceSettingsStatus(configPath, env = process.env) {
   const { config, error } = readRaw(configPath);
   const savedKey = typeof config?.openaiApiKey === 'string' && config.openaiApiKey.trim() !== '' ? config.openaiApiKey : null;
   const key = savedKey ?? (env.OPENAI_API_KEY || null);
+  const gatewayUrl = resolveAiGatewayUrl(env);
   const usable = voiceConfigUsable(config);
+  const usingGateway = key === null && gatewayUrl !== null;
   return {
     configPath,
     configError: error,
-    ready: usable && key !== null,
+    ready: error === null && (key !== null || usingGateway),
+    mode: key !== null ? 'custom-key' : usingGateway ? 'gateway' : 'unavailable',
+    gatewayUrl,
     model: typeof config?.model === 'string' && config.model.trim() !== '' ? config.model : null,
     defaultModel: DEFAULT_VOICE_MODEL,
     apiKey: {

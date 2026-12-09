@@ -55,13 +55,12 @@ async function fixture(t, { platform = "win32" } = {}) {
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform }),
     checkMemory: () => ({
       done: existsSync(path.join(env.MSEARCH_STATE_DIR, ".env")),
-      redis: true,
-      python: true,
-      java: true,
+      embedded: true,
+      sqlite: true,
+      gateway: false,
+      gatewayUrl: null,
       apiKey: existsSync(path.join(env.MSEARCH_STATE_DIR, ".env")),
-      expectedJava: "17",
-      dockerAvailable: true,
-      uvAvailable: true,
+      mode: existsSync(path.join(env.MSEARCH_STATE_DIR, ".env")) ? "custom-key" : "unavailable",
     }),
   });
   return { home, env, platform, authService, browserService, companionService, onboardingService };

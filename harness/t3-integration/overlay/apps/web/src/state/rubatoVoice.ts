@@ -84,6 +84,9 @@ async function failureFrom(
   if (code === "missing-api-key") return inSettings("Add an OpenAI API key for voice input.");
   if (code === "api-key-rejected") return inSettings("OpenAI did not accept the voice input API key.");
   if (code === "model-not-found") return inSettings("OpenAI does not know the voice input model.");
+  if (response.status === 429 || code === "rate-limited") {
+    return inSettings("Daily built-in voice limit reached. Add your own OpenAI API key in Settings for unlimited voice input.");
+  }
   if (response.status === 503 || code === "voice-not-configured" || code === "missing-model") {
     return inSettings("Voice input is not set up yet.");
   }

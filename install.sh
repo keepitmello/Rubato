@@ -146,13 +146,6 @@ BUN="$(find_bun || true)"
 if [ -n "$BUN" ]; then ok "bun 1.4+ : $BUN ($("$BUN" --version))"
 else err "bun 1.4+ 가 없다"; add_manual "$(on_windows_else "winget install Oven-sh.Bun" "curl -fsSL https://bun.sh/install | bash")"; fi
 
-UV="$(find_uv || true)"
-if [ "$ONLY_SHELL" -eq 1 ]; then
-  : # 셸만 갱신할 때는 Python 도구를 요구하지 않는다.
-elif [ -n "$UV" ]; then ok "uv : $UV ($("$UV" --version))"
-else say "uv 없음 (msearch venv 를 새로 만들 때만 필요)"; fi
-
-
 if [ -z "$NODE24" ] || [ -z "$BUN" ]; then
   err "필수 도구가 없어 여기서 멈춘다"
   printf '\n%s== 남은 일 ==%s\n' "$BOLD" "$RST"
@@ -509,82 +502,16 @@ fi
 
 if [ "$ONLY_SHELL" -eq 0 ]; then
 
-head_ "단계 4.3 · msearch 파이썬 환경"
-# 4.2 의 심링크는 명령을 PATH 에 놓을 뿐이다. msearch 는 redis/dotenv/openai/konlpy
-# 위에서 돌기 때문에, 심링크만 걸어 두면 "명령은 있는데 첫 줄에서 죽는" 상태가 된다 —
-# 절반만 설치된 그 상태가 실제로 한 머신에서 오래 갔다.
-# 최근 배포판의 시스템 파이썬은 PEP 668 로 전역 설치를 막으므로(EXTERNALLY-MANAGED)
-# 전역 pip 를 강행하지 않고 msearch 옆에 잠긴 venv 를 원자적으로 세운다. 설치가
-# 중간에 끊겨도 완성 전 venv 는 런처가 볼 수 없다.
-MSEARCH_VENV="$HARNESS/msearch/.venv"
-MSEARCH_LOCK="$HARNESS/msearch/requirements.lock"
-msearch_env_ok() { "$1" "$HARNESS/msearch/msearch_env.py" >/dev/null 2>&1; }
-# A venv keeps its interpreter in bin/ on macOS·Linux and in Scripts/ on Windows.
-venv_python() { if [ -f "$1/Scripts/python.exe" ]; then printf '%s\n' "$1/Scripts/python.exe"; else printf '%s\n' "$1/bin/python"; fi; }
-
-if [ -x "$(venv_python "$MSEARCH_VENV")" ] && msearch_env_ok "$(venv_python "$MSEARCH_VENV")"; then
-  ok "msearch venv 가 잠금과 맞다 ($MSEARCH_VENV)"
-elif [ "$APPLY" -eq 0 ]; then
-  plan "runtime.lock의 Python으로 $MSEARCH_LOCK 그대로 venv 를 세운다"
-else
-  MSEARCH_VENV_TMP="$(mktemp -d "$HARNESS/msearch/.venv.tmp.XXXXXX")"
-  MSEARCH_PYTHON_VERSION="$(awk -F= '$1 == "PYTHON_VERSION" { print $2 }' "$HARNESS/msearch/runtime.lock")"
-  # 실패를 조용히 삼키지 않는다. 한 머신에서 uv 가 20개월 묵어 --managed-python 을
-  # 모르는 바람에 venv 가 안 서는데, warn 한 줄만 남아 아무도 원인을 못 찾았다.
-  # 그 사이 검색은 이틀 넘게 죽어 있었다. 에러 원문을 그대로 보여준다.
-  MSEARCH_SETUP_LOG="$(mktemp "${TMPDIR:-/tmp}/msearch-setup.XXXXXX")"
-  if [ -n "$UV" ] &&
-     "$UV" venv --python "$MSEARCH_PYTHON_VERSION" --managed-python --seed "$MSEARCH_VENV_TMP" >>"$MSEARCH_SETUP_LOG" 2>&1 &&
-     "$UV" pip install --python "$(venv_python "$MSEARCH_VENV_TMP")" -q -r "$MSEARCH_LOCK" >>"$MSEARCH_SETUP_LOG" 2>&1 &&
-     msearch_env_ok "$(venv_python "$MSEARCH_VENV_TMP")"; then
-    rm -rf "$MSEARCH_VENV"
-    mv "$MSEARCH_VENV_TMP" "$MSEARCH_VENV"
-    rm -f "$MSEARCH_SETUP_LOG"
-    ok "msearch venv 를 잠금대로 세웠다 ($MSEARCH_VENV)"
-  else
-    rm -rf "$MSEARCH_VENV_TMP"
-    warn "msearch venv 를 못 세웠다"
-    if [ -s "$MSEARCH_SETUP_LOG" ]; then
-      tail -n 5 "$MSEARCH_SETUP_LOG" | sed 's/^/      /'
-    fi
-    if [ -z "$UV" ]; then
-      add_manual "uv 설치: $(on_windows_else "winget install astral-sh.uv" "curl -LsSf https://astral.sh/uv/install.sh | sh")"
-    elif grep -q 'managed-python' "$MSEARCH_SETUP_LOG" 2>/dev/null; then
-      add_manual "uv 가 낡았다: uv self update 후 다시 실행: ./install.sh --apply"
-    else
-      add_manual "harness/msearch/runtime.lock을 확인한 뒤 다시 실행: ./install.sh --apply"
-    fi
-    rm -f "$MSEARCH_SETUP_LOG"
-  fi
-fi
-
-# 검색 백엔드인 Redis + Search 는 msearch/redis-service.sh 가 6380 에 세우고 launchd 에
-# 건다(macOS. 다른 OS 는 Docker 컨테이너). 처음엔 손설치였는데, 재부팅이나 brew 정리 뒤 조용히 죽은 채로 남아
-# msearch 가 아무것도 못 찾았다. launchd 작업은 HOME 이 아니라 계정에 하나라서 시험·
-# 샌드박스 HOME 에서는 건드리지 않는다. 전체 판정(키·색인 포함)은 msearch --doctor 다.
-. "$HARNESS/scripts/account-home.sh"
+head_ "단계 4.3 · msearch 내장 검색과 Tailscale"
+# msearch 는 이제 Node 24+ 내장 SQLite(FTS5 + 벡터)와 기본 Rubato AI 게이트웨이로 동작해
+# Python/Redis/Docker/JDK 설치가 필요 없다. 상태 확인은 msearch --doctor 로 한다.
 if [ "$APPLY" -eq 0 ]; then
-  "$HARNESS/msearch/redis-service.sh" 2>&1 | sed 's/^  /    /'
-elif [ -n "${RUBATO_NO_MSEARCH_REDIS-}" ]; then
-  say "msearch 검색 백엔드는 건너뛴다 (RUBATO_NO_MSEARCH_REDIS)"
-elif ! rubato_home_is_account_home; then
-  say "msearch 검색 백엔드는 건너뛴다 (이 HOME 은 이 계정의 홈이 아니다)"
-elif REDIS_OUT="$("$HARNESS/msearch/redis-service.sh" --apply 2>&1)"; then
-  ok "$(printf '%s' "$REDIS_OUT" | tail -n 1 | sed 's/^ *//')"
+  plan "msearch 는 Node 내장 SQLite + 기본 AI 게이트웨이로 바로 동작한다 (외부 DB/Python/JDK 불필요)"
+elif "$NODE24" "$HARNESS/msearch/msearch.mjs" --health >/dev/null 2>&1; then
+  ok "msearch 내장 SQLite 검색 준비됨 (외부 의존성 없음)"
 else
-  warn "msearch 검색 백엔드를 못 세웠다"
-  printf '%s\n' "$REDIS_OUT" | tail -n 6 | sed 's/^/      /'
-  add_manual "msearch 검색 백엔드: harness/msearch/redis-service.sh --apply 를 다시 실행한다"
+  warn "msearch 상태 점검 필요 — msearch --doctor 로 확인해라"
 fi
-# msearch 의 한국어 형태소 분석(KoNLPy)은 JDK 를 쓴다. 손으로 까는 것이라 없으면 남은 일에 적는다.
-MSEARCH_JAVA="$(awk -F= '$1 == "JAVA_MAJOR" { print $2 }' "$HARNESS/msearch/runtime.lock")"
-if java -version 2>&1 | grep -q "version \"$MSEARCH_JAVA"; then
-  ok "JDK $MSEARCH_JAVA (msearch)"
-else
-  warn "JDK $MSEARCH_JAVA 가 PATH 에 없다 (msearch 의 한국어 검색)"
-  add_manual "JDK $MSEARCH_JAVA: $(on_windows_else "winget install Microsoft.OpenJDK.$MSEARCH_JAVA" "brew install openjdk@$MSEARCH_JAVA")"
-fi
-say "검색 키(OPENAI_API_KEY)와 색인 상태는 msearch --doctor 로 본다"
 # 폰은 Tailscale 로 이 데스크톱에 붙는다. 집 밖에서도 되는 길이 기본이라 손으로 깔 것을 남은 일에 적는다.
 if command -v tailscale >/dev/null 2>&1 || [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ] \
   || [ -x "/c/Program Files/Tailscale/tailscale.exe" ]; then

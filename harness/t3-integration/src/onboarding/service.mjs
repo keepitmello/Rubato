@@ -4,12 +4,14 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { builtinModules } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { authService } from '../auth/service.mjs';
 import { browserAgentService } from '../browser-agent/service.mjs';
 import { companionService } from '../companion/service.mjs';
+import { resolveAiGatewayUrl } from '../voice/gateway.mjs';
 import { findAsideSoulTargets } from '../../../scripts/apply-browser-soul.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -58,20 +60,6 @@ function resolveCuaDriverBin({ platform = process.platform, env = process.env } 
   }
   const localBin = path.join(home, '.local', 'bin', 'cua-driver');
   return existsSync(localBin) ? localBin : 'cua-driver';
-}
-
-function readRuntimeLock(harnessDir) {
-  const lockPath = path.join(harnessDir, 'msearch', 'runtime.lock');
-  const values = {};
-  try {
-    for (const raw of readFileSync(lockPath, 'utf8').split(/\r?\n/)) {
-      const line = raw.trim();
-      if (!line || line.startsWith('#') || !line.includes('=')) continue;
-      const [k, v] = line.split('=', 2);
-      values[k.trim()] = v.trim();
-    }
-  } catch { /* ignore */ }
-  return values;
 }
 
 function expandHome(value, home) {
@@ -166,95 +154,28 @@ function probeComputerUse({ platform = process.platform, env = process.env } = {
   };
 }
 
-function probeMemorySearch({ platform = process.platform, env = process.env, harnessDir = HARNESS_DIR } = {}) {
-  const home = env.HOME ?? env.USERPROFILE ?? homedir();
+function probeMemorySearch({ env = process.env, harnessDir = HARNESS_DIR } = {}) {
   const msearchDir = path.join(harnessDir, 'msearch');
-  const lock = readRuntimeLock(harnessDir);
-  const expectedJava = lock.JAVA_MAJOR || '17';
+  const embedded = existsSync(path.join(msearchDir, 'msearch.mjs'));
+  const sqlite = builtinModules.includes('sqlite') || builtinModules.includes('node:sqlite');
 
-  // 1. Redis (macOS Homebrew launchd / Windows·Linux Docker)
-  let redis = false;
-  if (platform === 'win32') {
-    const d = spawnSync('docker', ['exec', env.MSEARCH_REDIS_CONTAINER || 'rubato-msearch-redis', 'redis-cli', 'ping'], {
-      encoding: 'utf8', timeout: 3_000, env, windowsHide: true,
-    });
-    redis = d.status === 0 && (d.stdout || '').trim().toUpperCase() === 'PONG';
-    if (!redis) {
-      const port = env.MSEARCH_REDIS_PORT || '6380';
-      const cli = spawnSync('redis-cli', ['-p', String(port), 'ping'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
-      redis = cli.status === 0 && (cli.stdout || '').trim().toUpperCase() === 'PONG';
-    }
-  } else {
-    const script = path.join(msearchDir, 'redis-service.sh');
-    if (existsSync(script)) {
-      const r = spawnSync('bash', [script, '--check'], { stdio: 'ignore', timeout: 4_000, env, windowsHide: true });
-      redis = r.status === 0;
-    }
-    if (!redis) {
-      const port = env.MSEARCH_REDIS_PORT || '6380';
-      const cli = spawnSync('redis-cli', ['-p', String(port), 'ping'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
-      redis = cli.status === 0 && (cli.stdout || '').trim().toUpperCase() === 'PONG';
-    }
-  }
-
-  // 2. Python venv matching requirements.lock (repo checkout .venv or user-home ~/.rubato/msearch/.venv)
-  const userVenvDir = env.MSEARCH_VENV_DIR || path.join(home, '.rubato', 'msearch', '.venv');
-  const venvCandidates = [
-    ...(env.MSEARCH_PYTHON ? [env.MSEARCH_PYTHON] : []),
-    ...[path.join(msearchDir, '.venv'), userVenvDir].map((dir) =>
-      platform === 'win32'
-        ? path.join(dir, 'Scripts', 'python.exe')
-        : path.join(dir, 'bin', 'python'),
-    ),
-  ];
-  const envCheckScript = path.join(msearchDir, 'msearch_env.py');
-  let python = false;
-  for (const venvPy of venvCandidates) {
-    if (!venvPy || !existsSync(venvPy)) continue;
-    if (existsSync(envCheckScript)) {
-      const pyCheck = spawnSync(venvPy, [envCheckScript], { stdio: 'ignore', timeout: 4_000, env, windowsHide: true });
-      if (pyCheck.status === 0) {
-        python = true;
-        break;
-      }
-    }
-  }
-
-  // 3. JDK 17 (KoNLPy)
-  let java = false;
-  const javaCandidates = [
-    ...(env.JAVA_HOME ? [path.join(env.JAVA_HOME, 'bin', platform === 'win32' ? 'java.exe' : 'java')] : []),
-    'java',
-  ];
-  for (const javaBin of javaCandidates) {
-    const javaOut = spawnSync(javaBin, ['-version'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
-    const verText = `${javaOut.stderr || ''}${javaOut.stdout || ''}`;
-    if (javaOut.status === 0 && verText.includes(`version "${expectedJava}`)) {
-      java = true;
-      break;
-    }
-  }
-
-  // 4. OpenAI API key for embeddings
+  // Optional personal OpenAI API key; when absent, Rubato's built-in AI gateway handles embeddings & query translation.
   const stateEnvFile = path.join(resolveMsearchStateDir({ env }), '.env');
-  const legacyEnvFile = path.join(home, '.rubato', 'msearch', '.env');
   let apiKey = Boolean(env.OPENAI_API_KEY && env.OPENAI_API_KEY.trim());
   if (!apiKey) {
-    apiKey = envFileHasOpenAiKey(stateEnvFile) || envFileHasOpenAiKey(legacyEnvFile);
+    apiKey = envFileHasOpenAiKey(stateEnvFile);
   }
-
-  const dockerAvailable = platform === 'win32' ? hasExecutable('docker', { platform, env }) : true;
-  const uvAvailable = hasExecutable('uv', { platform, env });
+  const gatewayUrl = resolveAiGatewayUrl(env);
+  const gateway = !apiKey && gatewayUrl !== null;
 
   return {
-    done: Boolean(redis && python && java && apiKey),
-    redis,
-    python,
-    java,
+    done: Boolean(embedded && sqlite && (apiKey || gateway)),
+    embedded,
+    sqlite,
+    gateway,
+    gatewayUrl,
     apiKey,
-    expectedJava,
-    dockerAvailable,
-    uvAvailable,
+    mode: apiKey ? 'custom-key' : gateway ? 'gateway' : 'unavailable',
   };
 }
 
@@ -300,56 +221,6 @@ export async function launchEgoInstaller({ platform = process.platform, download
     child.unref();
   }
   return { launched: true, path: dest, url };
-}
-
-export function setupMsearchVenv({ platform = process.platform, env = process.env, harnessDir = HARNESS_DIR } = {}) {
-  const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  const msearchDir = path.join(harnessDir, 'msearch');
-  const reqFile = path.join(msearchDir, 'requirements.lock');
-  if (!existsSync(reqFile)) {
-    throw new OnboardingError('msearch-requirements-missing', `msearch requirements.lock not found: ${reqFile}`, 500);
-  }
-  const venvDir = env.MSEARCH_VENV_DIR || path.join(home, '.rubato', 'msearch', '.venv');
-  mkdirSync(path.dirname(venvDir), { recursive: true });
-  const venvPy = platform === 'win32'
-    ? path.join(venvDir, 'Scripts', 'python.exe')
-    : path.join(venvDir, 'bin', 'python');
-
-  if (hasExecutable('uv', { platform, env })) {
-    const lock = readRuntimeLock(harnessDir);
-    const pySpec = lock.PYTHON_VERSION || '3.12';
-    const create = spawnSync('uv', ['venv', '--python', pySpec, venvDir], {
-      encoding: 'utf8', timeout: 120_000, env, windowsHide: true,
-    });
-    if (create.status !== 0) {
-      throw new OnboardingError('venv-create-failed', (create.stderr || create.stdout || 'uv venv failed').trim(), 500);
-    }
-    const install = spawnSync('uv', ['pip', 'install', '--python', venvPy, '-r', reqFile], {
-      encoding: 'utf8', timeout: 300_000, env, windowsHide: true,
-    });
-    if (install.status !== 0) {
-      throw new OnboardingError('venv-install-failed', (install.stderr || install.stdout || 'uv pip install failed').trim(), 500);
-    }
-    return { venvDir, python: venvPy, installer: 'uv' };
-  }
-
-  const basePy = platform === 'win32' ? 'python' : 'python3';
-  if (!hasExecutable(basePy, { platform, env })) {
-    throw new OnboardingError('python-missing', 'Neither uv nor Python was found on PATH. Install uv or Python 3.12+ first.', 400);
-  }
-  const create = spawnSync(basePy, ['-m', 'venv', venvDir], {
-    encoding: 'utf8', timeout: 120_000, env, windowsHide: true,
-  });
-  if (create.status !== 0) {
-    throw new OnboardingError('venv-create-failed', (create.stderr || create.stdout || 'python -m venv failed').trim(), 500);
-  }
-  const install = spawnSync(venvPy, ['-m', 'pip', 'install', '-r', reqFile], {
-    encoding: 'utf8', timeout: 300_000, env, windowsHide: true,
-  });
-  if (install.status !== 0) {
-    throw new OnboardingError('venv-install-failed', (install.stderr || install.stdout || 'pip install failed').trim(), 500);
-  }
-  return { venvDir, python: venvPy, installer: 'pip' };
 }
 
 export function createOnboardingService({
@@ -483,35 +354,6 @@ export function createOnboardingService({
       if (action === 'enable-segno') {
         await turnOnCompanion();
         return buildStatus();
-      }
-      if (action === 'setup-msearch-redis') {
-        const script = path.join(harnessDir, 'msearch', 'redis-service.sh');
-        if (platform !== 'win32' && existsSync(script)) {
-          const out = spawnSync('bash', [script, '--apply'], { encoding: 'utf8', timeout: 60_000, env, windowsHide: true });
-          if (out.status !== 0) {
-            throw new OnboardingError('redis-setup-failed', (out.stderr || out.stdout || 'Redis setup failed').trim(), 500);
-          }
-        } else if (platform === 'win32') {
-          const lock = readRuntimeLock(harnessDir);
-          const image = `redis:${lock.REDIS_VERSION || '8.4.0'}`;
-          const container = env.MSEARCH_REDIS_CONTAINER || 'rubato-msearch-redis';
-          const port = env.MSEARCH_REDIS_PORT || '6380';
-          const out = spawnSync('docker', [
-            'run', '-d', '--name', container, '--restart', 'unless-stopped',
-            '-p', `127.0.0.1:${port}:6379`, image, 'redis-server', '--save', '300 10', '--dir', '/data',
-          ], { encoding: 'utf8', timeout: 60_000, env, windowsHide: true });
-          if (out.status !== 0) {
-            const start = spawnSync('docker', ['start', container], { encoding: 'utf8', timeout: 20_000, env, windowsHide: true });
-            if (start.status !== 0) {
-              throw new OnboardingError('redis-setup-failed', (out.stderr || start.stderr || 'Docker Redis setup failed. Is Docker Desktop running?').trim(), 500);
-            }
-          }
-        }
-        return buildStatus();
-      }
-      if (action === 'setup-msearch-venv') {
-        const result = setupMsearchVenv({ platform, env, harnessDir });
-        return { ...result, status: await buildStatus() };
       }
       throw new OnboardingError('unknown-action', `Unknown onboarding action: ${action}`, 404);
     },

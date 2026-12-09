@@ -59,6 +59,7 @@ export function audioFilenameFor(contentType) {
 /** Transcription failures a person can fix, by code. Provider bodies are never reflected. */
 function transcriptionFailure(error) {
   if (error.code === 'missing-api-key' || error.code === 'missing-model') return json({ error: { code: error.code } }, 503);
+  if (error.code === 'rate-limited') return json({ error: { code: 'rate-limited' } }, 429);
   if (error.code === 'transcription-rejected' && (error.status === 401 || error.status === 403)) {
     return json({ error: { code: 'api-key-rejected' } }, 502);
   }

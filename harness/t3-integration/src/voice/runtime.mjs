@@ -9,8 +9,9 @@ import { cleanupTranscript, DEFAULT_CLEANUP_MODEL } from './cleanup.mjs';
 import { mintLiveTranscription } from './live.mjs';
 import { handleVoiceRequest, bearerMatches } from './http.mjs';
 import {
-  createVoiceConfigReader, handleVoiceSettingsRequest, voiceApiKey, voiceConfigUsable, voiceLanguages,
+  createVoiceConfigReader, DEFAULT_VOICE_MODEL, handleVoiceSettingsRequest, voiceApiKey, voiceConfigUsable, voiceLanguages,
 } from './settings.mjs';
+import { resolveAiGatewayUrl, resolveVoiceDeviceId } from './gateway.mjs';
 
 /**
  * The voice service T3's server mounts at `/rubato/voice/*` (overlay RubatoVoice.ts).
@@ -32,9 +33,20 @@ export function createVoiceRuntime({ config, configPath, statePath, env = proces
   };
   const readConfig = configPath ? createVoiceConfigReader(configPath) : () => ({ config, error: null });
   if (!configPath && !voiceConfigUsable(config)) throw new Error('Voice token must contain at least 32 characters');
+  const deviceId = resolveVoiceDeviceId(env);
+  const resolveAuth = (settings) => {
+    const apiKey = voiceApiKey(settings, env);
+    return { apiKey, gatewayUrl: apiKey ? null : resolveAiGatewayUrl(env), deviceId };
+  };
   const current = () => {
-    const value = readConfig().config;
-    return voiceConfigUsable(value) ? value : null;
+    const { config: value, error } = readConfig();
+    if (error) return null;
+    if (voiceConfigUsable(value)) return value;
+    // Out-of-the-box desktop dictation works without voice.json when the built-in gateway or env key is available.
+    if (configPath && (voiceApiKey(value, env) || resolveAiGatewayUrl(env))) {
+      return { ...(value ?? {}), model: value?.model?.trim() || DEFAULT_VOICE_MODEL, token: value?.token ?? null };
+    }
+    return null;
   };
   const presence = createPresenceTracker();
   const store = createSessionStore({ filename: statePath });
@@ -43,7 +55,7 @@ export function createVoiceRuntime({ config, configPath, statePath, env = proces
     submitter: createSubmitter(t3),
     transcriber: (audio) => {
       const settings = current();
-      return transcribeAudio({ ...audio, apiKey: voiceApiKey(settings, env), model: settings?.model,
+      return transcribeAudio({ ...audio, ...resolveAuth(settings), model: settings?.model,
         languages: voiceLanguages(settings), hints: hintsFor(env) });
     },
   });
@@ -64,10 +76,11 @@ export function createVoiceRuntime({ config, configPath, statePath, env = proces
     handle(request, desktopAuthenticated = false) {
       const settings = current();
       if (!settings) return Promise.resolve(notConfigured());
-      const live = () => mintLiveTranscription({ apiKey: voiceApiKey(settings, env),
+      const auth = resolveAuth(settings);
+      const live = () => mintLiveTranscription({ ...auth,
         languages: voiceLanguages(settings), hints: hintsFor(env) });
       const cleanup = (input) => cleanupTranscript({
-        apiKey: voiceApiKey(settings, env),
+        ...auth,
         model: typeof settings.cleanupModel === 'string' && settings.cleanupModel.trim()
           ? settings.cleanupModel.trim() : DEFAULT_CLEANUP_MODEL,
         transcript: input?.transcript,

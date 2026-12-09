@@ -1,0 +1,41 @@
+name = "rubato-ai-gateway"
+main = "src/worker.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# OPENAI_API_KEY is stored as a Worker secret via `wrangler secret put OPENAI_API_KEY`.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rubato-ai-gateway"
+database_id = "6f14b71b-d911-4dc9-ac25-643b93c47ffa"
+migrations_dir = "migrations"
+
+# Per-minute burst limits (distinct namespace_ids from rubato-push-relay's 7301-7303).
+[[ratelimits]]
+name = "EMBED_LIMIT"
+namespace_id = "7401"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "TRANSLATE_LIMIT"
+namespace_id = "7402"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "VOICE_TRANSCRIBE_LIMIT"
+namespace_id = "7403"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "VOICE_LIVE_LIMIT"
+namespace_id = "7404"
+simple = { limit = 15, period = 60 }
+
+[[ratelimits]]
+name = "VOICE_CLEANUP_LIMIT"
+namespace_id = "7405"
+simple = { limit = 30, period = 60 }
+
+[observability]
+enabled = false
