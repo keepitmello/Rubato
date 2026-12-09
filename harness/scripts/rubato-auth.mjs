@@ -962,12 +962,14 @@ export async function usageJson(ctx, overrides = {}) {
   const env = ctx.env ?? process.env;
   const credentials = credentialsOf(ctx);
   const disabled = readDisabledProviders({ home: homeOf(ctx) });
+  const observedPath = usageObservedPath(authJsonPath(env, ctx.home));
   return collectUsage({
     providers: PROVIDERS.filter((provider) => !disabled.has(provider.id)),
     accountsOf: (providerId) => listProviderAccounts(providerId, ctx),
     credentialOf: (providerId) => credentials.read(providerId),
     slotOf: (credential, name) => findSlot(credential, name),
-    observed: readObservedUsage(usageObservedPath(authJsonPath(env, ctx.home))),
+    observed: readObservedUsage(observedPath),
+    observedPath,
     geminiRequestsPath: geminiRequestsPath(authJsonPath(env, ctx.home)),
     readAgyProfiles: () => readAgyProfiles(env, homeOf(ctx)),
     readAgy: (input) => readAgyUsage({ env, home: homeOf(ctx), ...input }),
