@@ -1,6 +1,6 @@
 # Cua Driver
 
-Measured on this machine (macOS 27, Cua Driver 0.29.1; harness and raw results in rubato-lab `bench/computer-use/`): tree reads, element clicks, menu invocation, typing and window screenshots all succeeded with the target app in front and behind the user's current app, without taking focus. A tree read takes about 0.4–0.5 s.
+Verified against Cua Driver 0.71.1 on macOS (baseline measurements in rubato-lab `bench/computer-use/`): tree reads, element clicks, menu invocation, typing, batched `run_steps`, and window screenshots work with the target app in front or behind the user's current app without taking focus.
 
 ## Daemon and permissions
 
@@ -14,14 +14,17 @@ cua-driver permissions grant            # walks through the macOS prompts; needs
 
 ## Observing
 
-- `get_window_state` needs `pid` and `window_id` (from `list_windows` or `launch_app`). It returns a base64 screenshot unless `"include_screenshot": false`. With the screenshot a GitHub Desktop window was 1.9 MB of output, without it 0.3 MB, and with `"query": "<label>"` 5 KB. Ask for the screenshot only when you need to look.
+- `get_window_state` needs `pid` and `window_id` (from `list_windows` or `launch_app`). Pass `"include_screenshot": false` and `"query": "<label>"` (or `"since": "latest"` after a step) for compact markdown trees (`- [N] ...`, addressed as `"element_token": "<snapshot_id>:N"`). When you need to inspect pixels, pass `"screenshot_out_file": "/tmp/....png"` (or CLI `--screenshot-out-file`) and view it with `read`.
 - Electron and Chromium apps: the driver turns on their web accessibility tree itself. A fresh Linear window read as 154 elements, login buttons included.
+- Modal sheets and file pickers (`NSOpenPanel`, Go-to-Folder, confirmation sheets) appear as separate windows in `list_windows({pid, on_screen_only: false})`. Target the sheet's own `window_id` rather than sending keys to the parent window.
 - Some apps expose a window only to WindowServer, with no accessibility window (Calculator while it sits in the Stage Manager strip). Bring the app forward and read again before falling back to coordinates.
 
 ## Acting
 
-- `type_text` inserts through accessibility first, so it is immune to the input source (Korean IME) and reaches background windows. Check the field value afterwards anyway: it once reported success on an app whose focused element took nothing.
-- `hotkey` defaults to background delivery. Menu key equivalents (cmd+c, cmd+s, cmd+w) need `"delivery_mode": "foreground"`, which fronts the window briefly and restores the previous app. A key combo is never read back.
+- Prefer `run_steps` with `"observe": {}` whenever you know one or more actions and want the updated state back in one round-trip.
+- `type_text` inserts through accessibility first, so it is immune to the input source (Korean IME) and reaches background windows. Prefer `type_text` over `set_value` in search/Go-to-Folder fields so completion and validation fire, and verify the field value when needed.
+- `press_key` (`key`, optional `modifiers`) and `hotkey` (`keys`) default to background delivery. Menu key equivalents (cmd+c, cmd+shift+g) and confirmation Return in modal sheets typically need `"delivery_mode": "foreground"`, which fronts the window briefly and restores the previous app.
+- `clipboard_write` can place plain text, an image (`image_path`), or a file URL (`file_path`) directly on the clipboard without shell helpers.
 - `invoke_menu` takes the exact menu path in the app's language, e.g. `["파일", "신규"]` for TextEdit File > New on a Korean system.
 
 ## Stage Manager

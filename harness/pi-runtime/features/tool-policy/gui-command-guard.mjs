@@ -1,11 +1,10 @@
-// Structural guard blocking direct GUI automation shell hacks (osascript, cliclick,
-// xdotool, AutoHotkey, PowerShell SendKeys, etc.) across all session paths.
-// Allowed: cua-driver (used by computer_use) and screencapture.
+// Structural guard blocking blind GUI input synthesis commands (osascript UI scripting,
+// cliclick, xdotool, AutoHotkey, PowerShell SendKeys, etc.) across all session paths.
+// Allowed: cua-driver (used by computer_use), screencapture, and non-UI osascript
+// (such as notifications or reading app data like Notes/Calendar/Finder selection).
 
 export const BLOCKED_GUI_COMMANDS = Object.freeze([
-  "osascript",
   "cliclick",
-  "automator",
   "xdotool",
   "ydotool",
   "wtype",
@@ -18,6 +17,25 @@ export const BLOCKED_GUI_COMMANDS = Object.freeze([
 ]);
 
 const BLOCKED_COMMAND_SET = new Set(BLOCKED_GUI_COMMANDS);
+
+// Patterns indicating osascript is being used for blind GUI/UI scripting rather than
+// data queries or notifications.
+const OSASCRIPT_GUI_INPUT_RE = new RegExp(
+  [
+    "\\bSystem\\s+Events\\b",
+    "\\bkeystroke\\b",
+    "\\bkey\\s+code\\b",
+    "\\bclick\\s+(?:at\\b|button\\b|menu\\b|UI\\s+element|checkbox\\b|radio\\b|row\\b|cell\\b|bestBtn\\b|[A-Za-z_][A-Za-z0-9_]*)",
+    "\\bperform\\s+action\\b",
+    "\\bUI\\s+elements?\\b",
+    "\\bCGEvent\\w*",
+    "\\bAXRaise\\b|\\bAXPress\\b|\\bAXConfirm\\b|\\bAXFocused\\b",
+    "\\bset\\s+focused\\s+of\\b",
+    "\\bmenu\\s+item\\b[\\s\\S]{0,80}\\bof\\s+menu\\b",
+    "\\bbutton\\b[\\s\\S]{0,80}\\bof\\s+(?:window|sheet|group)\\b",
+  ].join("|"),
+  "i",
+);
 
 const COMMAND_WRAPPERS = new Set([
   "env",
@@ -83,6 +101,9 @@ const EVAL_SUBPROCESS_CALL_RE = new RegExp(
   `\\b(?:execSync|execFileSync|spawnSync|exec|execFile|spawn|system|popen|run|Popen|check_output|check_call|call)\\s*\\([\\s\\S]{0,400}?["'\`](?:[^"'\`]*[\\/\\\\])?(${BLOCKED_NAME_PATTERN})(?:\\.exe)?(?:\\b|["'\`\\s])`,
   "i",
 );
+
+const EVAL_OSASCRIPT_CALL_RE =
+  /\b(?:execSync|execFileSync|spawnSync|exec|execFile|spawn|system|popen|run|Popen|check_output|check_call|call)\s*\(([\s\S]{0,800})\)/gi;
 
 const EVAL_POWERSHELL_INJECTION_RE =
   /\b(?:execSync|execFileSync|spawnSync|exec|execFile|spawn|system|popen|run|Popen|check_output|check_call|call)\s*\([\s\S]{0,500}?\b(SendKeys|SendWait|WScript\.Shell|mouse_event|keybd_event|SendInput|SetCursorPos)\b/i;
@@ -261,7 +282,7 @@ function tokenizeSegment(segment) {
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const SHELL_KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "time"]);
 
-function inspectSegment(segment, depth) {
+function inspectSegment(segment, fullCommand, depth) {
   if (depth > 4) return null;
   const tokens = tokenizeSegment(segment);
   if (tokens.length === 0) return null;
@@ -308,6 +329,19 @@ function inspectSegment(segment, depth) {
     return { command: cmd, detail: `Direct invocation of '${cmd}'` };
   }
 
+  // osascript is allowed for non-UI tasks (notifications, reading Notes/Calendar/Finder),
+  // but blocked whenever it performs blind GUI scripting / input synthesis.
+  if (cmd === "osascript") {
+    const restText = tokens.slice(idx + 1).map(stripQuotes).join(" ");
+    const hasHeredoc = /<</.test(segment);
+    const bodyToCheck = hasHeredoc ? `${restText}\n${fullCommand}` : restText;
+    const guiHit = OSASCRIPT_GUI_INPUT_RE.exec(bodyToCheck);
+    if (guiHit) {
+      return { command: "osascript", detail: `GUI scripting via osascript ('${guiHit[0].trim()}')` };
+    }
+    return null;
+  }
+
   if (INLINE_SHELL_RUNNERS.has(cmd) || INLINE_SHELL_RUNNERS.has(`${cmd}.exe`)) {
     for (let i = idx + 1; i < tokens.length - 1; i++) {
       const flag = stripQuotes(tokens[i]);
@@ -327,6 +361,12 @@ function inspectSegment(segment, depth) {
         const match = INLINE_EXEC_BLOCKED_RE.exec(code);
         if (match) {
           return { command: match[1].toLowerCase(), detail: `Inline '${cmd} ${flag}' invoking '${match[1]}'` };
+        }
+        if (/\bosascript\b/i.test(code)) {
+          const guiHit = OSASCRIPT_GUI_INPUT_RE.exec(code);
+          if (guiHit) {
+            return { command: "osascript", detail: `Inline '${cmd} ${flag}' GUI scripting via osascript ('${guiHit[0].trim()}')` };
+          }
         }
         const psMatch = POWERSHELL_GUI_INJECTION_RE.exec(code);
         if (psMatch) {
@@ -357,14 +397,15 @@ function inspectSegment(segment, depth) {
 }
 
 /**
- * Detect whether a shell command invokes a blocked non-cua-driver GUI automation tool.
- * Allows `cua-driver` and `screencapture`, and ignores plain text mentions in grep/rg/git/echo.
+ * Detect whether a shell command invokes blind GUI input synthesis outside cua-driver.
+ * Allows `cua-driver`, `screencapture`, non-UI `osascript` (notifications, data queries),
+ * and plain text mentions in grep/rg/git/echo.
  */
 export function detectBlockedGuiCommand(command, depth = 0) {
   if (typeof command !== "string" || !command.trim() || depth > 4) return null;
   const { segments, substitutions } = splitShellSegments(command);
   for (const seg of segments) {
-    const hit = inspectSegment(seg, depth);
+    const hit = inspectSegment(seg, command, depth);
     if (hit) return hit;
   }
   for (const sub of substitutions) {
@@ -375,7 +416,7 @@ export function detectBlockedGuiCommand(command, depth = 0) {
 }
 
 /**
- * Detect whether `eval` cell code directly executes a blocked GUI automation command
+ * Detect whether `eval` cell code directly executes blind GUI input synthesis
  * via Node `child_process` or Python `subprocess`/`os.system`.
  * Note: `tool.bash(...)` inside `eval` is also checked by the `bash` tool_call guard.
  */
@@ -385,6 +426,17 @@ export function detectBlockedGuiEvalCode(code) {
   if (match) {
     return { command: match[1].toLowerCase(), detail: `Direct subprocess execution of '${match[1]}' inside eval` };
   }
+  EVAL_OSASCRIPT_CALL_RE.lastIndex = 0;
+  let osaCall;
+  while ((osaCall = EVAL_OSASCRIPT_CALL_RE.exec(code)) !== null) {
+    const callArgs = osaCall[1];
+    if (/\bosascript\b/i.test(callArgs)) {
+      const guiHit = OSASCRIPT_GUI_INPUT_RE.exec(callArgs);
+      if (guiHit) {
+        return { command: "osascript", detail: `Direct subprocess osascript GUI scripting ('${guiHit[0].trim()}') inside eval` };
+      }
+    }
+  }
   const psMatch = EVAL_POWERSHELL_INJECTION_RE.exec(code);
   if (psMatch) {
     return { command: psMatch[1], detail: `Direct GUI injection '${psMatch[1]}' inside eval` };
@@ -393,7 +445,7 @@ export function detectBlockedGuiEvalCode(code) {
 }
 
 function formatBlockReason(hit) {
-  return `Blocked GUI automation command '${hit.command}' (${hit.detail}). Direct GUI shell commands outside cua-driver are structurally disabled. Use the computer_use tool (cua-driver) for GUI control; screencapture remains allowed.`;
+  return `Blocked blind GUI input command '${hit.command}' (${hit.detail}). Direct GUI clicking/key-injection shell commands outside cua-driver are structurally disabled. Use the computer_use tool (cua-driver) for GUI control; screencapture and non-UI osascript remain allowed.`;
 }
 
 export function createGuiCommandGuardExtension() {

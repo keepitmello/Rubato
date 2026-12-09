@@ -27,15 +27,12 @@ In Rubato, find `computer_use` with `tool_search` and hand the native app task t
 
 ## Calling it
 
-Arguments go as JSON on stdin. Put the same `"session"` label on every call of one task: element tokens belong to a session, and each CLI call is otherwise its own session, so a token from the previous call comes back `stale_element_token`.
+Pass JSON arguments as a positional argument or on stdin—never pass `--json` to `cua-driver call` (only `cua-driver permissions status --json` uses `--json`). Put the same `"session"` label on every call of one task so `element_token` values stay valid. For full Cua Driver tool schemas and workflow patterns, see the bundled `cua-driver` skill (`cua-driver list-tools` / `cua-driver describe <tool>`).
 
 ```bash
-printf '%s' '{"session":"t1","pid":<pid>}' | cua-driver call list_windows --json
-printf '%s' '{"session":"t1","pid":<pid>,"window_id":<id>,"include_screenshot":false,"query":"<label>"}' \
-  | cua-driver call get_window_state --json
-printf '%s' '{"session":"t1","pid":<pid>,"window_id":<id>,"element_token":"<token>"}' | cua-driver call click --json
-printf '%s' '{"session":"t1","pid":<pid>,"window_id":<id>,"element_token":"<token>","text":"..."}' \
-  | cua-driver call type_text --json
+cua-driver call list_windows '{"session":"t1","pid":<pid>,"on_screen_only":false}'
+cua-driver call get_window_state '{"session":"t1","pid":<pid>,"window_id":<id>,"include_screenshot":false,"query":"<label>"}'
+cua-driver call run_steps '{"session":"t1","pid":<pid>,"window_id":<id>,"steps":[{"tool":"type_text","args":{"element_token":"<token>","text":"..."}},{"tool":"press_key","args":{"key":"return","delivery_mode":"foreground"}}],"observe":{}}'
 ```
 
-Prefer element tokens over coordinates. `cua-driver list-tools` lists every tool and `cua-driver describe <tool>` prints its schema.
+Prefer element tokens, `run_steps`, and `invoke_menu` over single-step calls or coordinates. When a modal sheet or file picker opens (`NSOpenPanel`, Go-to-Folder), re-list windows for that `pid` and target the sheet's own `window_id`.
