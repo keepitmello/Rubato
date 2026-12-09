@@ -1115,16 +1115,18 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
      * runtime before its first message, so the first turn already runs on them. The model clamps
      * an unsupported level to its nearest one; the answer reports what took effect.
      */
-    async create({ from, cwd, title, text, model, thinking, role, goal } = {}) {
+    async create({ from, cwd, title, text, model, thinking, role, goal, fresh } = {}) {
       requireId(from, 'from'); requireText(text);
       if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw fail('invalid', 'cwd must be an absolute path');
       if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.length > 512)) throw fail('invalid', 'title must be a non-empty string of at most 512 characters');
       if (model !== undefined && (typeof model !== 'string' || !/^[^/\s]+\/\S+$/.test(model))) throw fail('invalid', 'model must be "provider/model-id"');
       if (thinking !== undefined && !EFFORT_LEVELS.includes(thinking)) throw fail('invalid', `thinking must be one of ${EFFORT_LEVELS.join(', ')}`);
       if (goal !== undefined && typeof goal !== 'boolean') throw fail('invalid', 'goal must be a boolean');
+      if (fresh !== undefined && typeof fresh !== 'boolean') throw fail('invalid', 'fresh must be a boolean');
       const origin = await sender(from);
       if (role !== undefined && !origin.companion) throw fail('not_companion', 'Only a companion conversation can select a lead role');
       if (goal === true && !origin.companion) throw fail('not_companion', 'Only a companion conversation can start a lead with a goal');
+      if (fresh === true && !origin.companion) throw fail('not_companion', 'Only a companion conversation can pass fresh');
       let agy;
       if (model !== undefined) {
         try { agy = scheduledAgy(model, thinking); }

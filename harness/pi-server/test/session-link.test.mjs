@@ -16,6 +16,7 @@ import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
 import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
 import { askFirstText, readSettings } from '../../companion/companion.mjs';
 import { companionEnv, companionProfile } from '../../companion/registry.mjs';
+import { installDispatchReminder } from '../../pi-runtime/features/companion-home/dispatch-reminder.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/rpc.mjs', import.meta.url));
 const until = async (predicate, message = 'Condition did not settle') => {
@@ -1586,4 +1587,68 @@ test('the lead seats returned to a companion follow the stored setting and the q
     'Lead main → agy/main/gemini-4-neon (medium) | Lead light → every model is out | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
   assert.equal(leadAllocationLine({ usage: null, env }),
     'Lead main → anthropic/claude-opus-5-5 (high) > agy/main/gemini-4-neon (medium) | Lead light → anthropic/claude-sonnet-5-5 (high) | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
+});
+
+test('session_create accepts fresh: true for companions only and rejects non-boolean fresh', async (t) => {
+  const env = await setup(t);
+  const segno = await env.make('Segno', { companion: true });
+  const lead = await env.make('Lead');
+
+  const created = await env.api.create({ from: segno.id, cwd: env.root, title: 'Fresh topic', text: 'start fresh work', fresh: true });
+  assert.ok(created.sessionId);
+  await assert.rejects(env.api.create({ from: segno.id, cwd: env.root, text: 'bad type', fresh: 'yes' }), { code: 'invalid' });
+  await assert.rejects(env.api.create({ from: lead.id, cwd: env.root, text: 'lead fresh', fresh: true }), { code: 'not_companion' });
+});
+
+test('dispatch-reminder uses real sessionLink.list cache facts: cold >100k leads refused by session_send do not block session_create, warm leads do', async (t) => {
+  const env = await setup(t);
+  const segno = await env.make('Segno', { companion: true });
+  const big = { input: 200, output: 300, cacheRead: 290_000, cacheWrite: 500, totalTokens: 291_000 };
+  const nowMs = Date.now();
+  const coldBig = await writeSession(env.sessionsDir, env.root, [user('go'), answered('anthropic', big, { at: nowMs - 5 * 60 * MINUTE })]);
+  const warmBig = await writeSession(env.sessionsDir, env.root, [user('go'), answered('anthropic', big, { at: nowMs - 10 * MINUTE })]);
+  await env.listed(coldBig.id);
+  await env.listed(warmBig.id);
+
+  // Confirm session_send refuses coldBig with cold_context.
+  await assert.rejects(env.api.send({ from: segno.id, to: coldBig.id, text: 'follow up' }), { code: 'cold_context' });
+
+  const makeGuard = (finished) => {
+    const handlers = {};
+    installDispatchReminder(
+      { on: (name, handler) => (handlers[name] ??= []).push(handler) },
+      { sessionLink: env.api, readPanel: () => ({ leads: [], finished }), now: () => nowMs },
+    );
+    const ctx = { cwd: env.root, sessionManager: { getBranch: () => [] } };
+    let seq = 0;
+    const call = async (toolName, input) => {
+      const event = { toolCallId: `e${++seq}`, toolName, input };
+      for (const h of handlers.tool_call ?? []) {
+        const verdict = await h(event, ctx);
+        if (verdict?.block) return verdict.reason;
+      }
+      for (const h of handlers.tool_result ?? []) await h({ ...event, content: [], isError: false }, ctx);
+      return undefined;
+    };
+    return { call };
+  };
+
+  const coldOnly = makeGuard([{ sessionId: coldBig.id, title: 'Cold Big', cwd: env.root, outcome: 'completed', at: nowMs - 2 * 60 * MINUTE }]);
+  await coldOnly.call('read', { path: '/Users/x/.agents/skills/dispatching/SKILL.md' });
+  await coldOnly.call('read', { path: '/Users/x/.agents/skills/model-guide/SKILL.md' });
+  assert.equal(await coldOnly.call('session_create', { cwd: env.root, text: 'new topic' }), undefined,
+    'cold >100k finished lead does not block session_create');
+
+  const withWarm = makeGuard([
+    { sessionId: coldBig.id, title: 'Cold Big', cwd: env.root, outcome: 'completed', at: nowMs - 2 * 60 * MINUTE },
+    { sessionId: warmBig.id, title: 'Warm Big', cwd: env.root, outcome: 'completed', at: nowMs - 10 * MINUTE },
+  ]);
+  await withWarm.call('read', { path: '/Users/x/.agents/skills/dispatching/SKILL.md' });
+  await withWarm.call('read', { path: '/Users/x/.agents/skills/model-guide/SKILL.md' });
+  assert.equal(await withWarm.call('session_create', { cwd: env.root, text: 'separate topic', fresh: true }), undefined,
+    'fresh: true bypasses even when a warm lead exists');
+  const reason = await withWarm.call('session_create', { cwd: env.root, text: 'same folder without fresh' });
+  assert.match(reason, new RegExp(warmBig.id));
+  assert.doesNotMatch(reason, new RegExp(coldBig.id));
+  assert.match(reason, /fresh: true/);
 });

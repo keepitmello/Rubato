@@ -196,7 +196,7 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
     factory: (pi) => {
       installRecentUserWords(pi);
       installPromptPieceReminder(pi, { env });
-      installDispatchReminder(pi, { env });
+      installDispatchReminder(pi, { env, sessionLink });
       installSourceClues(pi, { env });
       const registerTool = registerWithLegacyNames(pi);
       registerTool({

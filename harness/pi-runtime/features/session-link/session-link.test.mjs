@@ -8,6 +8,7 @@ import { loadPiFeatures, PI_FEATURE_NAMES } from "../../feature-catalog.mjs";
 import { CANDIDATE_FEATURE_NAMES } from "../rubato-components/candidate-main.mjs";
 import { COMPANION_DIRECT_SESSION_TOOLS, COMPANION_ONLY_TOOLS, COMPANION_WITHHELD_TOOLS, DELIVERY_MODES, DELIVER_REQUEST, EFFORT_LEVELS, SESSION_MESSAGE_TYPE, SESSION_TOOL_NAMES, buildEnvelope, createSessionLinkFactories, createSessionTools, parseDelivery, sessionMessageHeader } from "./index.mjs";
 import { LEAD_ACK } from "./message.mjs";
+import { createSessionMcpTools } from "../provider-execution/session-mcp.mjs";
 
 initTheme("dark");
 
@@ -682,6 +683,43 @@ test("only the companion can select a session_create role", async () => {
   assert.equal(install(link).tools.get("session_create").parameters.properties.role, undefined);
   await execute(pi, "session_create", { role: "ops", text: "first task" });
   assert.equal(calls.at(-1).args.role, "ops");
+});
+
+test("only the companion's session_create describes, exposes over MCP, and passes fresh", async () => {
+  const { link, calls } = fakeLink({ create: (args) => ({ sessionId: "01new", title: "Fresh", cwd: args.cwd, status: "running" }) });
+  const pi = fakePi();
+  createSessionLinkFactories({ sessionLink: link, companion: true })[0].factory(pi);
+  const createTool = pi.tools.get("session_create");
+  assert.match(createTool.description, /running or cache-warm lead/);
+  assert.match(createTool.description, /fresh: true/);
+  assert.equal(createTool.parameters.properties.fresh.type, "boolean");
+  assert.ok(!createTool.parameters.required.includes("fresh"));
+
+  await execute(pi, "session_create", { text: "start normal" });
+  assert.equal("fresh" in calls.at(-1).args, false, "no fresh flag unless asked");
+  await execute(pi, "session_create", { text: "start explicit false", fresh: false });
+  assert.equal("fresh" in calls.at(-1).args, false);
+  await execute(pi, "session_create", { text: "start fresh", fresh: true });
+  assert.equal(calls.at(-1).args.fresh, true);
+
+  // Companion MCP server declaration carries the exact same fresh schema and description.
+  const mcpTools = createSessionMcpTools({
+    listTools: () => [...pi.tools.values()],
+    executeTool: (name, args) => execute(pi, name, args),
+    alwaysLoad: ["session_create"],
+    deferredInvoker: true,
+  });
+  const declared = mcpTools.list().find((tool) => tool.name === "session_create");
+  assert.equal(declared.inputSchema.properties.fresh.type, "boolean");
+  assert.match(declared.description, /fresh: true/);
+  const mcpResult = await mcpTools.call("session_create", { text: "from mcp", fresh: true });
+  assert.notEqual(mcpResult.isError, true);
+  assert.equal(calls.at(-1).args.fresh, true);
+
+  // Ordinary lead sessions do not see fresh.
+  const lead = createSessionTools(() => ({})).find((tool) => tool.name === "session_create");
+  assert.doesNotMatch(lead.description, /\bfresh\b/);
+  assert.equal(lead.parameters.properties.fresh, undefined);
 });
 
 test("only the companion's session_send describes and passes allowCold, for a cold conversation with a large context", async () => {

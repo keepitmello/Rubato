@@ -15,12 +15,17 @@
 // Only a companion session loads this (bootstrap.mjs adds companion-home for RUBATO_PI_ROLE=companion), so a
 // lead or any other conversation never sees it.
 //
-// Once the reads pass, a `session_create` into a folder where the companion already has a lead (one it
-// follows, or one that finished in the last HOLDER_WINDOW_MS, from the panel the control tower keeps) is
-// stopped once more with those leads listed, so the choice between sending to the lead that holds the work
-// and starting a new one is made with them in view. The same folder goes through on the next try in this
-// context window. Rules alone did not do it: Segno read the dispatching skill 224 times in 12-04..06 and
-// still sent an audit's fixes to a new lead instead of the one that built the work (intent segno-lead-depth).
+// Once the reads pass, a `session_create` (unless `fresh: true`) into a folder where the companion
+// already has an active lead (followed in the panel, or currently running/waiting in session_list)
+// or a recently finished lead whose prompt cache is still warm (`cache.state === "warm"`, matching
+// `session_list` and `session_send`'s `cold_context` gate) is stopped once more with those leads
+// listed, so the choice between sending to the lead that holds the work and starting a new one is
+// made with them in view. Cold or unknown-cache finished leads are excluded so the guard never
+// nudges the companion into a `session_send` `cold_context` refusal loop. Passing `fresh: true`
+// skips this pause from the first call; otherwise the same folder goes through on the next try in
+// this context window. Rules alone did not do it: Segno read the dispatching skill 224 times in
+// 12-04..06 and still sent an audit's fixes to a new lead instead of the one that built the work
+// (intent segno-lead-depth).
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { companionHomeFor } from "./home.mjs";
@@ -36,11 +41,28 @@ export const DISPATCH_BLOCK = `일을 넘기기 전에 skill(${DISPATCH_SKILL})(
 export const HOLDER_WINDOW_MS = 48 * 60 * 60 * 1000;
 const HOLDER_ROWS = 6;
 const STATE_WORD = { running: "작업 중", asked: "나한테 물음", queued: "대기" };
+const ACTIVE_STATUS = new Set(["starting", "running", "waiting"]);
 
 function clock(at) {
   if (!Number.isFinite(at)) return "";
   const d = new Date(at);
   return `${d.getMonth() + 1}-${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Whether a session's prompt cache (as `session_list` reports it) is warm right now. */
+export function isWarmCache(cache, nowMs = Date.now()) {
+  if (cache?.state !== "warm") return false;
+  if (Number.isFinite(cache.expiresAt) && cache.expiresAt <= nowMs) return false;
+  return true;
+}
+
+function formatWarmCache(cache, nowMs) {
+  if (!isWarmCache(cache, nowMs)) return "";
+  const mins = Number.isFinite(cache.expiresAt)
+    ? Math.max(0, Math.floor((cache.expiresAt - nowMs) / 60000))
+    : Number.isFinite(cache.minutesLeft) ? cache.minutesLeft : null;
+  const warm = Number.isFinite(cache.warmingUntil) ? ", 워밍" : "";
+  return mins === null ? `, 캐시 warm${warm}` : `, 캐시 ${mins}m${warm}`;
 }
 
 /** The panel the control tower writes beside the companion's chat (companion.mjs writePanel); empty when unreadable. */
@@ -53,20 +75,41 @@ export function readCompanionPanel(env = process.env) {
   }
 }
 
-/** The leads that may already hold work in `cwd`: the ones followed now, then the ones finished within the window. */
-export function holdersIn(panel, cwd, now = Date.now()) {
+/**
+ * The leads that still hold reusable work in `cwd`: the ones active now (followed in the panel, or
+ * live-active in `sessions`), followed by recently finished leads whose prompt cache is warm.
+ * Cold or unknown-cache finished leads are left out so we never point the companion at a lead
+ * whose cache has cooled (or that `session_send` would refuse with `cold_context`).
+ */
+export function holdersIn(panel, cwd, now = Date.now(), sessions = null) {
   const same = (row) => typeof row?.cwd === "string" && path.resolve(row.cwd) === cwd;
+  const byId = sessions instanceof Map ? sessions
+    : Array.isArray(sessions) ? new Map(sessions.map((item) => [item?.sessionId, item]))
+    : null;
   const live = panel.leads.filter(same).map((row) => `· ${row.title ?? row.sessionId} (${STATE_WORD[row.state] ?? "작업 중"}, ${row.sessionId})`);
-  const done = panel.finished.filter((row) => same(row) && Number.isFinite(row.at) && now - row.at <= HOLDER_WINDOW_MS)
-    .sort((a, b) => b.at - a.at)
-    .map((row) => `· ${row.title ?? row.sessionId} (${row.outcome === "completed" ? "끝남" : row.outcome ?? "끝남"} ${clock(row.at)}, ${row.sessionId})`);
-  return [...live, ...done].slice(0, HOLDER_ROWS);
+  const liveIds = new Set(panel.leads.filter(same).map((row) => row.sessionId));
+  const reopened = [];
+  const warmDone = [];
+  const recentFinished = panel.finished
+    .filter((row) => same(row) && !liveIds.has(row.sessionId) && Number.isFinite(row.at) && now - row.at <= HOLDER_WINDOW_MS)
+    .sort((a, b) => b.at - a.at);
+  for (const row of recentFinished) {
+    const info = byId?.get(row.sessionId);
+    if (info && ACTIVE_STATUS.has(info.status)) {
+      const word = info.status === "waiting" ? STATE_WORD.asked : STATE_WORD.running;
+      reopened.push(`· ${row.title ?? row.sessionId} (${word}, ${row.sessionId})`);
+    } else if (isWarmCache(info?.cache, now)) {
+      const label = row.outcome === "completed" ? "끝남" : row.outcome ?? "끝남";
+      warmDone.push(`· ${row.title ?? row.sessionId} (${label} ${clock(row.at)}${formatWarmCache(info.cache, now)}, ${row.sessionId})`);
+    }
+  }
+  return [...live, ...reopened, ...warmDone].slice(0, HOLDER_ROWS);
 }
 
 export function holderBlock(rows) {
   return `이 폴더엔 내가 맡긴 리드가 이미 있어:\n${rows.join("\n")}\n` +
     "같은 목표(검수에서 나온 수정, 다음 단계, 오픈 뒤 고칠 것)면 새로 띄우지 말고 session_send로 그 리드에 보내. " +
-    "다른 목표거나, 리드 결과를 따로 검수하거나, 돌던 일과 무관한 긴급 건이면 그대로 다시 띄워.";
+    "다른 목표거나, 리드 결과를 따로 검수하거나, 돌던 일과 무관한 긴급 건이면 fresh: true로 띄우거나 그대로 다시 띄워.";
 }
 
 /** Whether this call hands over work: a new lead, or a message long enough to be a brief. */
@@ -106,11 +149,14 @@ function currentWindow(ctx) {
   return { boundary, reads };
 }
 
-export function installDispatchReminder(pi, { env = process.env, readPanel = () => readCompanionPanel(env), now = Date.now } = {}) {
+export function installDispatchReminder(pi, { env = process.env, sessionLink, readPanel = () => readCompanionPanel(env), listSessions, now = Date.now } = {}) {
   const read = new Set();
   const reading = new Map();
   const shownFolders = new Set();
   let windowBoundary;
+  const fetchSessions = listSessions ?? (typeof sessionLink?.list === "function"
+    ? async (cwd) => (await sessionLink.list({ cwd, limit: 50 }))?.sessions ?? []
+    : null);
 
   const resetWindow = () => {
     read.clear();
@@ -135,11 +181,22 @@ export function installDispatchReminder(pi, { env = process.env, readPanel = () 
     if (asked === undefined) return base && path.resolve(base);
     return path.isAbsolute(asked) ? path.resolve(asked) : base ? path.resolve(base, asked) : undefined;
   };
-  const holderCheck = (event, ctx) => {
+  const holderCheck = async (event, ctx) => {
     if (event?.toolName !== "session_create") return undefined;
+    if (event.input?.fresh === true) return undefined;
     const cwd = targetFolder(event, ctx);
     if (!cwd || shownFolders.has(cwd)) return undefined;
-    const rows = holdersIn(readPanel(), cwd, now());
+    const panel = readPanel();
+    const at = now();
+    const hasRecentFinished = panel.finished.some(
+      (row) => typeof row?.cwd === "string" && path.resolve(row.cwd) === cwd && Number.isFinite(row.at) && at - row.at <= HOLDER_WINDOW_MS,
+    );
+    let sessions = null;
+    if (hasRecentFinished && fetchSessions) {
+      try { sessions = await fetchSessions(cwd); }
+      catch { sessions = null; }
+    }
+    const rows = holdersIn(panel, cwd, at, sessions);
     if (rows.length === 0) return undefined;
     shownFolders.add(cwd);
     return { block: true, reason: holderBlock(rows) };
@@ -156,7 +213,8 @@ export function installDispatchReminder(pi, { env = process.env, readPanel = () 
     syncWindow(ctx);
     if (sendsBrief(event)) {
       if (!read.has(DISPATCH_SKILL) || !read.has(MODEL_SKILL)) return { block: true, reason: DISPATCH_BLOCK };
-      return holderCheck(event, ctx);
+      if (event?.toolName === "session_create") return holderCheck(event, ctx);
+      return undefined;
     }
     for (const skill of SKILLS) if (opensSkill(event, skill)) reading.set(event.toolCallId, skill);
     return undefined;

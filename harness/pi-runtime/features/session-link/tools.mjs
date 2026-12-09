@@ -308,7 +308,9 @@ const DISPATCH_HINT = "Handing over work is stopped until, in this context windo
 
 const CREATE_WHEN = "Use it only when the user explicitly asked for a new conversation; to hand work to an existing one use session_send.";
 const COMPANION_CREATE_WHEN = "Use it to start a lead for a piece of work in that project's folder, with a self-contained brief as the first message; " +
-  "to hand more work to an existing one use session_send. When it finishes, stops or fails, you are told with a message, so end your turn after starting it. " + DISPATCH_HINT;
+  "to hand more work to an existing one use session_send. " +
+  "If that folder already has a running or cache-warm lead, the first call without fresh: true is paused once to list it; pass fresh: true when starting a clearly separate topic. " +
+  "When it finishes, stops or fails, you are told with a message, so end your turn after starting it. " + DISPATCH_HINT;
 
 function sessionTools(getLink, { companion }) {
   const link = () => getLink();
@@ -534,6 +536,7 @@ function sessionTools(getLink, { companion }) {
           ...(companion ? { goal: { type: "boolean", description: "Start the lead with a goal (default false): its first message is the objective, and Rubato keeps starting the lead's next turn whenever one ends, until the lead itself calls the goal complete or blocked. " +
             "Use it for work that must run to the end by itself; leave it off for a short question or a read-only check, where the lead's one answer is the whole job. You are told when the goal completes, blocks, or the turn is stopped." } } : {}),
           ...(companion ? { role: { type: "string", pattern: "^[a-z][a-z0-9-]{0,47}$", description: "Name of a lead role in your home (prompt/lead-roles/<name>.md). Its instructions join the lead's system prompt for the life of this conversation; text is just the first task." } } : {}),
+          ...(companion ? { fresh: { type: "boolean", description: "Start a new lead immediately without pausing to list running or cache-warm leads already in that folder. Use for a clearly separate topic. Default false." } } : {}),
           cwd: { type: "string", minLength: 1, description: "Folder for the new conversation; defaults to this conversation's folder." },
           title: { type: "string", minLength: 1, description: "Optional title for the new conversation." },
           model: { type: "string", minLength: 1, description: "Optional model it runs on, as provider/model-id (anthropic/claude-opus-5-5) or just the model id " +
@@ -557,6 +560,7 @@ function sessionTools(getLink, { companion }) {
           text: params.text,
           ...(companion && params.role !== undefined ? { role: params.role } : {}),
           ...(companion && params.goal !== undefined ? { goal: params.goal } : {}),
+          ...(companion && params.fresh === true ? { fresh: true } : {}),
           ...(model === undefined ? {} : { model }),
           ...(params.effort === undefined ? {} : { thinking: params.effort }),
         }), signal);
