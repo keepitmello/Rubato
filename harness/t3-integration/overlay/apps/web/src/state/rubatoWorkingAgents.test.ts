@@ -54,6 +54,60 @@ describe("workingAgentsBySession", () => {
     ]);
   });
 
+  it("keeps live idle members of an active team visible and drops failed/stopped/ended teams and members", () => {
+    const bySession = workingAgentsBySession(board([
+      group({
+        kind: "team",
+        id: "t-live",
+        name: "updater",
+        status: "active",
+        members: [
+          node("st_owner", { name: "owner", turnOpen: false, lifecycle: "live", status: "completed", narration: "Sent to verifier" }),
+          node("st_verifier", { name: "verifier", turnOpen: true, lifecycle: "live", status: "running", narration: "Checking" }),
+          node("st_err", { name: "broken", turnOpen: false, lifecycle: "failed", status: "failed" }),
+          node("st_err_live", { name: "ghost", turnOpen: true, lifecycle: "live", status: "failed" }),
+        ],
+      }),
+      group({
+        kind: "team",
+        id: "t-done",
+        name: "finished",
+        status: "completed",
+        members: [node("st_old", { name: "old", turnOpen: false, lifecycle: "live" })],
+      }),
+      group({
+        kind: "team",
+        id: "t-failed",
+        name: "crashed",
+        status: "failed",
+        members: [node("st_crash", { name: "crash", turnOpen: true, lifecycle: "live" })],
+      }),
+    ]));
+    expect(bySession.get("lead-a")?.map((agent) => [agent.id, agent.name, agent.team, agent.working])).toEqual([
+      ["st_owner", "owner", "updater", false],
+      ["st_verifier", "verifier", "updater", true],
+    ]);
+  });
+
+  it("keeps an active team visible even when every live member is resting (idle)", () => {
+    const bySession = workingAgentsBySession(board([
+      group({
+        kind: "team",
+        id: "t-idle",
+        name: "release",
+        status: "active",
+        members: [
+          node("st_a", { name: "owner", turnOpen: false, lifecycle: "live", status: "completed" }),
+          node("st_b", { name: "verifier", turnOpen: false, lifecycle: "live", status: "completed" }),
+        ],
+      }),
+    ]));
+    expect(bySession.get("lead-a")?.map((agent) => [agent.id, agent.working])).toEqual([
+      ["st_a", false],
+      ["st_b", false],
+    ]);
+  });
+
   it("leaves out a subagent a member started, which no thread shows", () => {
     const nested = node("st_n", { open: { hostSessionId: null, agentId: "st_n", history: true, reason: "nested" } });
     expect(workingAgentsBySession(board([group({ members: [nested] })])).size).toBe(0);

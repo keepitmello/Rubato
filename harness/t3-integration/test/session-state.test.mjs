@@ -270,3 +270,50 @@ test('createSessionStateService serves persisted AGY team/agent/board state when
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('replacing a failed team member drops the old attempt from snapshot and keeps the live team under way while idle', () => {
+  const fold = new SessionStateFold({ threadId: 't-replace', sessionId: 's-replace' });
+  fold.feed({ type: 'agent_start' });
+  fold.feed({
+    type: 'tool_execution_end',
+    toolName: 'team_create',
+    toolCallId: 'call_team',
+    isError: false,
+    result: { details: { kind: 'created', team_name: 'updater', team_run_id: 'run_u', members } },
+  });
+  tick(fold, { task_id: 'st_owner', status: 'failed', error: 'token blocked' });
+  // Failed member does not linger in live team roster even before replacement.
+  assert.deepEqual(fold.snapshot().teams[0].members, ['st_verifier']);
+  assert.equal(fold.snapshot().agents.some((a) => a.taskId === 'st_owner'), false);
+
+  fold.feed({
+    type: 'tool_execution_end',
+    toolName: 'team_replace_member',
+    toolCallId: 'call_rep',
+    isError: false,
+    result: {
+      details: {
+        kind: 'replaced',
+        team_run_id: 'run_u',
+        previous_task_id: 'st_owner',
+        member: { name: 'owner', task_id: 'st_owner_2', role: 'owner', task_summary: 'Retry owner' },
+      },
+    },
+  });
+  tick(fold, { task_id: 'st_owner_2', status: 'completed', residency_state: 'resident', final_response: 'Ready.' });
+  tick(fold, { task_id: 'st_verifier', status: 'completed', residency_state: 'resident', final_response: 'Standing by.' });
+  const snap = fold.snapshot();
+  assert.deepEqual(snap.teams[0].members.sort(), ['st_owner_2', 'st_verifier']);
+  assert.equal(snap.agents.some((a) => a.taskId === 'st_owner'), false);
+  // Both members are idle, but the team is still alive until deleted/settled.
+  assert.equal(fold.hasAgentsUnderWay(), true);
+
+  fold.feed({
+    type: 'tool_execution_end',
+    toolName: 'team_delete',
+    toolCallId: 'call_del',
+    isError: false,
+    result: { details: { kind: 'deleted', team_run_id: 'run_u' } },
+  });
+  assert.equal(fold.hasAgentsUnderWay(), false);
+});

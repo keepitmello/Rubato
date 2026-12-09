@@ -55,7 +55,7 @@ const panelProps = (indent) => lines(
   `${indent}agentsAvailable={activeThreadRef !== null}`,
   `${indent}// Rubato: no badge while the roster itself is on screen.`,
   `${indent}liveAgentCount={`,
-  `${indent}  rightPanelOpen && activeRightPanelSurface?.kind === "agents" ? 0 : agentPanelModel.liveCount`,
+  `${indent}  rightPanelOpen && activeRightPanelSurface?.kind === "agents" ? 0 : agentPanelModel.activeBadgeCount`,
   `${indent}}`,
   '');
 

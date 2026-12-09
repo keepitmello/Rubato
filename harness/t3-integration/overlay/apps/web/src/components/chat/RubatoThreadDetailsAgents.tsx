@@ -86,24 +86,27 @@ export function summarizeThreadDetailsAgents(
   limit: number = AGENT_ROW_LIMIT,
 ): ThreadDetailsAgentsSummary {
   const running = model.workflows.filter((group) => !isSettled(group.workflow.status));
-  const teams = running.map((group) => {
-    const all = teamMembers(group).map((member) => ({
-      id: member.id,
-      name: member.memberName ?? agentTaskLabel(member),
-      role: memberRole(member),
-      model: member.model ?? null,
-      state: agentDisplayState(member, true),
-      job: awaitedWorkLabel(member),
-    }));
+  const teams = running.flatMap((group) => {
+    const all = teamMembers(group)
+      .filter((member) => member.status !== "failed" && member.status !== "cancelled" && member.status !== "interrupted")
+      .map((member) => ({
+        id: member.id,
+        name: member.memberName ?? agentTaskLabel(member),
+        role: memberRole(member),
+        model: member.model ?? null,
+        state: agentDisplayState(member, true),
+        job: awaitedWorkLabel(member),
+      }));
+    if (all.length === 0) return [];
     const members = [
       ...all.filter((member) => member.role === "owner"),
       ...all.filter((member) => member.role === "verifier"),
     ];
-    return {
+    return [{
       id: group.workflow.id,
       name: group.workflow.workflowName ?? agentTaskLabel(group.workflow),
       members,
-    };
+    }];
   });
   const live = model.directAgents.filter((agent) => isUnderWay(agent));
   return {

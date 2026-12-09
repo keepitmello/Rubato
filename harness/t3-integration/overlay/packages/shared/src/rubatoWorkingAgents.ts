@@ -19,6 +19,8 @@ export interface WorkingAgent {
   readonly doing: string | null;
   /** The project folder the board found it in, where its conversation file lives; the phone sends it to open the agent. */
   readonly cwd: string | null;
+  /** True while its own turn is open; false for a live team member currently resting (idle) between messages. */
+  readonly working?: boolean;
 }
 
 /** The parts of the board's answer this reads. */
@@ -26,10 +28,12 @@ export interface WorkingAgentBoard {
   readonly groups?: ReadonlyArray<{
     readonly kind: string;
     readonly name?: string | null;
+    readonly status?: string | null;
     readonly cwd?: string | null;
     readonly members: ReadonlyArray<{
       readonly name?: string | null;
       readonly model: string | null;
+      readonly status?: string | null;
       readonly task: string | null;
       readonly narration: string | null;
       readonly pendingTool: string | null;
@@ -40,22 +44,34 @@ export interface WorkingAgentBoard {
   }>;
 }
 
-/** Each host session's agents at work, in the board's order. */
+const LIVE_TEAM_STATUS = new Set(["creating", "active", "shutdown_requested"]);
+const TERMINAL_ERROR_STATUS = new Set(["failed", "error", "stopped", "cancelled", "interrupted"]);
+
+/**
+ * Each host session's live team roster and working plain subagents, in the board's order.
+ * A live team stays visible with all of its live members (including idle ones) until the team is
+ * shut down or fails; errored, stopped, lost, or ended members and ended teams never linger.
+ */
 export function workingAgentsBySession(board: WorkingAgentBoard | null): ReadonlyMap<string, readonly WorkingAgent[]> {
   const bySession = new Map<string, WorkingAgent[]>();
   for (const group of board?.groups ?? []) {
+    const isTeam = group.kind === "team";
+    if (isTeam && group.status != null && !LIVE_TEAM_STATUS.has(group.status)) continue;
     for (const node of group.members) {
       const host = node.open?.hostSessionId;
       const id = node.open?.agentId;
-      if (!host || !id || node.lifecycle !== "live" || !node.turnOpen) continue;
+      if (!host || !id || node.lifecycle !== "live") continue;
+      if (node.status != null && TERMINAL_ERROR_STATUS.has(node.status)) continue;
+      if (!isTeam && !node.turnOpen) continue;
       const agent: WorkingAgent = {
         id,
         hostSessionId: host,
-        name: group.kind === "team" ? (node.name ?? null) : null,
-        team: group.kind === "team" ? (group.name ?? "team") : null,
+        name: isTeam ? (node.name ?? null) : null,
+        team: isTeam ? (group.name ?? "team") : null,
         model: node.model,
         doing: node.narration ?? node.pendingTool ?? node.task,
         cwd: group.cwd ?? null,
+        working: node.turnOpen,
       };
       const list = bySession.get(host);
       if (list) list.push(agent);
