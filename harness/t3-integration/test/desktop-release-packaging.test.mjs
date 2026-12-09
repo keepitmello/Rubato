@@ -728,7 +728,8 @@ test("desktop-release-edits: overlay exists and all edits apply cleanly at pinne
     "a phone's restart must use restartPackagedRubatoApp",
   );
   assert.ok(
-    releaseUpdates.includes('update: async () => toRestartResult(await updater.updateNow("phone"))'),
+    releaseUpdates.includes("update: () => installFromPhone(updater)") &&
+      releaseUpdates.includes('updater.updateNow("phone")'),
     "a phone's update must use the release updater",
   );
 
