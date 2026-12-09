@@ -53,7 +53,7 @@ export type MemberSelfPollerDeps = {
   readonly now?: () => number
 }
 
-export type MemberPollFilter = Readonly<{ from?: string }>
+export type MemberPollFilter = Readonly<{ from?: string; settledAt?: number }>
 
 export type MemberSelfPoller = {
   pollOnce(filter?: MemberPollFilter): Promise<void>
@@ -125,8 +125,14 @@ export function createMemberSelfPoller(deps: MemberSelfPollerDeps): MemberSelfPo
         for (const message of immediate) {
           await processMessage(deps, message, state)
         }
-        if (queued.length > 0 && !(deps.isBusy?.() ?? false) && queuedBatchSettled(queued, deps.now?.() ?? Date.now())) {
-          await processQueuedBatch(deps, queued, state)
+        if (queued.length > 0 && !(deps.isBusy?.() ?? false)) {
+          // Mail already waiting when a turn ended can go straight through. Mail that
+          // arrived after settlement still gets the idle quiet window.
+          const settledAt = filter.settledAt
+          const ready = queuedBatchSettled(queued, deps.now?.() ?? Date.now())
+            ? queued
+            : queued.filter((message) => settledAt !== undefined && message.timestamp <= settledAt)
+          if (ready.length > 0) await processQueuedBatch(deps, ready, state)
         }
       })
     },
