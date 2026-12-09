@@ -1652,3 +1652,116 @@ test('dispatch-reminder uses real sessionLink.list cache facts: cold >100k leads
   assert.doesNotMatch(reason, new RegExp(coldBig.id));
   assert.match(reason, /fresh: true/);
 });
+
+test('session tools resolve companion aliases for default and user-registered companions across native and external leads', async (t) => {
+  const env = await setup(t);
+  const rooHome = path.join(env.root, 'roo-home');
+  const appHome = path.join(env.root, 'haneul-home');
+  const idleHome = path.join(env.root, 'idle-home');
+  const dupHome = path.join(env.root, 'dup-home');
+  await Promise.all([rooHome, appHome, idleHome, dupHome].map((dir) => mkdir(dir, { recursive: true })));
+  const registry = path.join(env.root, 'companions.json');
+  const previous = process.env.RUBATO_COMPANIONS_FILE;
+  process.env.RUBATO_COMPANIONS_FILE = registry;
+  t.after(() => { if (previous === undefined) delete process.env.RUBATO_COMPANIONS_FILE; else process.env.RUBATO_COMPANIONS_FILE = previous; });
+  await writeFile(registry, JSON.stringify({
+    companions: [
+      { id: 'roo', title: 'Roo', aliases: ['루'], home: rooHome, memoryAgent: 'roo' },
+      { id: 'companion-a1b2c3d4', title: '하늘', home: appHome, memoryAgent: 'companion-a1b2c3d4', madeInApp: true },
+      { id: 'companion-idle0001', title: '미시작', home: idleHome, memoryAgent: 'companion-idle0001', madeInApp: true },
+    ],
+  }));
+
+  const segno = await env.make('Segno', { companion: true });
+  const rooOld = await env.make('Roo old', { companion: true, companionId: 'roo' });
+  const rooActive = await env.make('Roo active', { companion: true, companionId: 'roo' });
+  const haneul = await env.make('하늘', { companion: true, companionId: 'companion-a1b2c3d4' });
+  const lead = await env.make('Lead');
+  // state.json marks the active conversation after rotation, overriding older companion rows.
+  await writeFile(path.join(rooHome, 'state.json'), JSON.stringify({ sessionId: rooActive.id }));
+  await Promise.all([segno, rooOld, rooActive, haneul, lead].map((s) => env.listed(s.id)));
+
+  // Native lead sends to default companion via "companion" and Korean alias without looking up UUID.
+  const sentDefault = await env.api.send({ from: lead.id, to: 'companion', text: '세뇨한테 바로 보냄' });
+  assert.equal(sentDefault.to.sessionId, segno.id);
+  assert.equal(sentDefault.to.companion, true);
+  const sentKorean = await env.api.send({ from: lead.id, to: '세뇨', text: '별칭으로 보냄' });
+  assert.equal(sentKorean.to.sessionId, segno.id);
+
+  // User-registered companion resolves via companion:<id>, title, and alias, honoring active state.json.
+  const sentRooById = await env.api.send({ from: lead.id, to: 'companion:roo', text: '루한테 보냄' });
+  assert.equal(sentRooById.to.sessionId, rooActive.id);
+  assert.equal(sentRooById.to.companion, true);
+  const sentRooByAlias = await env.api.send({ from: lead.id, to: '루', text: '루 별칭으로 보냄' });
+  assert.equal(sentRooByAlias.to.sessionId, rooActive.id);
+
+  // App-created companion (generated companion-<hex> id) resolves by title as well as companion:<id>.
+  const sentHaneul = await env.api.send({ from: lead.id, to: '하늘', text: '하늘아 안녕' });
+  assert.equal(sentHaneul.to.sessionId, haneul.id);
+  assert.equal(sentHaneul.to.companion, true);
+
+  // External (AGY ACP) ordinary lead uses the exact same companion alias resolution.
+  const agySent = await env.link.fromExternalLead(
+    { sessionId: 'agy-thread-1', threadId: 'agy-thread-1', title: 'AGY Lead', cwd: env.root, origin: null },
+    'send',
+    { to: 'companion:하늘', text: 'AGY 일반 세션에서 보냄' },
+  );
+  assert.equal(agySent.to.sessionId, haneul.id);
+  assert.equal(agySent.to.companion, true);
+
+  // Companion-to-companion messaging works via aliases, while self-send and management stay blocked.
+  const peerMsg = await env.api.send({ from: segno.id, to: 'companion:roo', text: '세뇨가 루한테' });
+  assert.equal(peerMsg.to.sessionId, rooActive.id);
+  await assert.rejects(env.api.send({ from: segno.id, to: 'companion', text: 'self' }), { code: 'self_send' });
+  await assert.rejects(env.api.stop({ from: segno.id, sessionId: 'companion' }), { code: 'self' });
+  await assert.rejects(env.api.stop({ from: segno.id, sessionId: 'companion:roo' }), { code: 'companion' });
+  await assert.rejects(env.api.rename({ from: segno.id, sessionId: '루', title: 'Nope' }), { code: 'companion' });
+  await assert.rejects(env.api.remove({ from: segno.id, sessionId: '하늘' }), { code: 'companion' });
+
+  // read, search, wait, and list all work with companion aliases.
+  const appendUser = async (file, id, text) => {
+    const lines = (await readFile(file, 'utf8')).trim().split('\n').map(JSON.parse);
+    const leaf = lines.at(-1)?.id ?? null;
+    await appendFile(file, `${JSON.stringify({ ...user(text), id, parentId: leaf, timestamp: stamp() })}\n`);
+  };
+  await appendUser(segno.file, 'p1', 'alias-probe in segno');
+  await appendUser(rooActive.file, 'p2', 'alias-probe in roo');
+  const readRoo = await env.api.read({ sessionId: '루' });
+  assert.equal(readRoo.session.sessionId, rooActive.id);
+  const waited = await env.api.wait({ targets: [{ sessionId: 'companion' }, { sessionId: 'companion:roo' }], timeoutMs: 0 });
+  assert.deepEqual(waited.polls.map((p) => p.sessionId), [segno.id, rooActive.id]);
+  const searchedSegno = await env.api.search({ query: 'alias-probe', sessionId: 'companion' });
+  assert.deepEqual(searchedSegno.results.map(idOf), [segno.id]);
+  const searchedRoo = await env.api.search({ query: 'alias-probe', sessionId: '루' });
+  assert.deepEqual(searchedRoo.results.map(idOf), [rooActive.id]);
+  const listedById = await env.api.list({ query: 'companion:roo' });
+  assert.ok(listedById.sessions.some((s) => s.sessionId === rooActive.id));
+
+  // Clear runtime errors for companions with no conversation yet, unknown aliases, and duplicate titles.
+  await assert.rejects(env.api.send({ from: lead.id, to: '미시작', text: 'hi' }), (err) => {
+    assert.equal(err.code, 'unknown_session');
+    assert.match(err.message, /has no conversation yet/);
+    return true;
+  });
+  await assert.rejects(env.api.send({ from: lead.id, to: 'companion:ghost', text: 'hi' }), (err) => {
+    assert.equal(err.code, 'unknown_session');
+    assert.match(err.message, /companion:roo/);
+    assert.match(err.message, /companion:companion-a1b2c3d4/);
+    return true;
+  });
+  await writeFile(registry, JSON.stringify({
+    companions: [
+      { id: 'roo', title: 'Roo', aliases: ['루'], home: rooHome, memoryAgent: 'roo' },
+      { id: 'companion-a1b2c3d4', title: '하늘', home: appHome, memoryAgent: 'companion-a1b2c3d4', madeInApp: true },
+      { id: 'companion-deadbeef', title: '하늘', home: dupHome, memoryAgent: 'companion-deadbeef', madeInApp: true },
+    ],
+  }));
+  await assert.rejects(env.api.read({ sessionId: '하늘' }), (err) => {
+    assert.equal(err.code, 'invalid');
+    assert.match(err.message, /companion:companion-a1b2c3d4/);
+    assert.match(err.message, /companion:companion-deadbeef/);
+    return true;
+  });
+  const disambiguated = await env.api.read({ sessionId: 'companion:companion-a1b2c3d4' });
+  assert.equal(disambiguated.session.sessionId, haneul.id);
+});

@@ -129,6 +129,57 @@ export function companionProfile(id = DEFAULT_COMPANION_ID, env = process.env) {
   return profile;
 }
 
+export function companionAliases(profile) {
+  return Array.isArray(profile?.aliases)
+    ? profile.aliases.filter((value) => typeof value === 'string' && value.trim()).map((value) => value.trim())
+    : [];
+}
+
+export function formatCompanionTarget(profile) {
+  const aliases = companionAliases(profile);
+  return aliases.length
+    ? `${profile.title} (companion:${profile.id}, aliases: ${aliases.join(', ')})`
+    : `${profile.title} (companion:${profile.id})`;
+}
+
+function matchCompanionProfiles(query, profiles) {
+  const needle = query.toLowerCase();
+  const byId = profiles.find((profile) => profile.id.toLowerCase() === needle);
+  if (byId) return { kind: 'matched', profile: byId };
+  const byTitle = profiles.filter((profile) => profile.title.toLowerCase() === needle);
+  if (byTitle.length === 1) return { kind: 'matched', profile: byTitle[0] };
+  if (byTitle.length > 1) return { kind: 'ambiguous', query, matches: byTitle, profiles };
+  const byAlias = profiles.filter((profile) => companionAliases(profile).some((alias) => alias.toLowerCase() === needle));
+  if (byAlias.length === 1) return { kind: 'matched', profile: byAlias[0] };
+  if (byAlias.length > 1) return { kind: 'ambiguous', query, matches: byAlias, profiles };
+  return null;
+}
+
+/**
+ * Resolves a companion target string (`"companion"`, `"companion:<id|name|alias>"`, or a bare
+ * registered companion id/title/alias) against the live companion registry.
+ */
+export function resolveCompanionProfile(ref, env = process.env) {
+  if (typeof ref !== 'string') return { kind: 'none' };
+  const trimmed = ref.trim();
+  if (!trimmed) return { kind: 'none' };
+  const lower = trimmed.toLowerCase();
+  const explicit = lower === 'companion' || lower.startsWith('companion:');
+  let profiles;
+  try { profiles = listCompanions(env); }
+  catch (error) {
+    if (explicit) throw error;
+    return { kind: 'none' };
+  }
+  if (lower === 'companion') return { kind: 'matched', profile: profiles[0] };
+  if (lower.startsWith('companion:')) {
+    const query = trimmed.slice('companion:'.length).trim();
+    if (!query) return { kind: 'unknown', query: '', profiles };
+    return matchCompanionProfiles(query, profiles) ?? { kind: 'unknown', query, profiles };
+  }
+  return matchCompanionProfiles(trimmed, profiles) ?? { kind: 'none' };
+}
+
 /**
  * The model a companion was made to open its first conversation on (registry `modelSelection`,
  * written with its entry before its control tower first runs), or null: Segno, a hand-registered
