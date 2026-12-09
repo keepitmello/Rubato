@@ -645,42 +645,26 @@ export function RubatoOnboardingPage() {
           title={STEP_TITLES.memory.en}
           summary={
             memory.done
-              ? "Finds past decisions and context with hybrid search, even across sessions."
-              : isWin
-                ? "On Windows this needs a Docker container (Redis), Python (uv), JDK 17 and an OpenAI key."
-                : "Memory search turns on once Redis, Python (uv), JDK 17 and an OpenAI embedding key are ready."
+              ? memory.apiKey
+                ? "Built-in SQLite hybrid search is ready with your own OpenAI API key."
+                : "Ready out of the box with built-in SQLite search and Rubato's AI gateway (no Docker, Redis, JDK, Python, or API key needed)."
+              : "Built-in SQLite memory search needs either Rubato's AI gateway or an OpenAI API key."
           }
           done={memory.done}
           error={stepErrors.memory}
           action={
             <>
-              {!memory.redis ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy !== null}
-                  onClick={() =>
-                    void runAction(
-                      "setup-redis",
-                      "memory",
-                      () => rubatoOnboarding.setupMsearchRedis(environmentId),
-                      "Started Redis for memory search.",
-                    )
-                  }
-                >
-                  {busy === "setup-redis" ? "Setting up…" : isWin ? "Start Docker Redis" : "Set up Redis"}
-                </Button>
-              ) : null}
               {renderFixButton("memory", !memory.done || Boolean(stepErrors.memory))}
             </>
           }
         >
           <SubStatusList
             items={[
-              { label: isWin ? "Docker Redis" : "Redis", ok: memory.redis, name: true },
-              { label: "Python venv", ok: memory.python, name: true },
-              { label: `JDK ${memory.expectedJava} (Korean)`, ok: memory.java },
-              { label: "OpenAI embedding key", ok: memory.apiKey },
+              { label: "Built-in SQLite search", ok: Boolean(memory.embedded && memory.sqlite) },
+              {
+                label: memory.apiKey ? "Personal OpenAI API key" : "Built-in Rubato AI gateway",
+                ok: Boolean(memory.apiKey || memory.gateway),
+              },
             ]}
           />
           {!memory.apiKey ? (
@@ -689,7 +673,7 @@ export function RubatoOnboardingPage() {
                 type="password"
                 value={apiKeyDraft}
                 onChange={(e) => setApiKeyDraft(e.target.value)}
-                placeholder="sk-... (OpenAI API Key)"
+                placeholder="Optional: sk-... (own OpenAI API key)"
                 className="h-8 max-w-xs text-xs"
                 disabled={busy !== null}
               />
@@ -697,14 +681,6 @@ export function RubatoOnboardingPage() {
                 Save key
               </Button>
             </form>
-          ) : null}
-          {!memory.java ? (
-            <p className="mt-2 text-[11px] text-muted-foreground">
-              Install JDK {memory.expectedJava}:{" "}
-              <code className="rounded bg-muted px-1 py-0.5">
-                {isWin ? `winget install Microsoft.OpenJDK.${memory.expectedJava}` : `brew install openjdk@${memory.expectedJava}`}
-              </code>
-            </p>
           ) : null}
         </StepCard>
 

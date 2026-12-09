@@ -1,0 +1,393 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createGateway, LIMITS, MODELS } from '../src/gateway.mjs';
+import { createTestD1 } from './d1.mjs';
+
+const TEST_SECRET = 'sk-proj-SUPER-SECRET-NEVER-LEAK-9876543210';
+
+function makeGateway(overrides = {}) {
+  const upstreamCalls = [];
+  const db = overrides.db ?? createTestD1();
+  const env = {
+    OPENAI_API_KEY: TEST_SECRET,
+    DB: db,
+    ...(overrides.env ?? {}),
+  };
+  const fetch = overrides.fetch ?? (async (url, init) => {
+    upstreamCalls.push({ url, init });
+    if (url.endsWith('/embeddings')) {
+      const body = JSON.parse(init.body);
+      return Response.json({
+        model: body.model,
+        data: body.input.map((_, i) => ({ index: i, embedding: [0.1, 0.2, 0.3] })),
+        usage: { prompt_tokens: 10, total_tokens: 10 },
+      });
+    }
+    if (url.endsWith('/chat/completions')) {
+      const body = JSON.parse(init.body);
+      const userMsg = body.messages.at(-1)?.content ?? '';
+      const content = userMsg.includes('<transcript>') ? 'cleaned text here' : 'memory search query';
+      return Response.json({
+        model: body.model,
+        choices: [{ finish_reason: 'stop', message: { content } }],
+      });
+    }
+    if (url.endsWith('/audio/transcriptions')) {
+      return Response.json({ text: 'hello from rubato' });
+    }
+    if (url.endsWith('/realtime/client_secrets')) {
+      const body = JSON.parse(init.body);
+      return Response.json({
+        value: 'ek_test_ephemeral_token',
+        expires_at: 1800000000,
+        session: body.session,
+      });
+    }
+    return new Response('unexpected', { status: 500 });
+  });
+  const handle = createGateway(env, { fetch, now: overrides.now ?? (() => Date.UTC(2026, 11, 9, 12, 0, 0)) });
+  return { handle, upstreamCalls, db };
+}
+
+function req(path, { method = 'POST', headers = {}, body } = {}) {
+  return new Request(`https://rubato-ai-gateway.keepitmello.workers.dev${path}`, {
+    method,
+    headers: { 'cf-connecting-ip': '203.0.113.10', ...headers },
+    ...(body !== undefined ? { body } : {}),
+  });
+}
+
+describe('rubato-ai-gateway: health, routing, CORS, and methods', () => {
+  it('serves GET /health without leaking any secret', async () => {
+    const { handle } = makeGateway();
+    const res = await handle(req('/health', { method: 'GET' }));
+    assert.equal(res.status, 200);
+    const raw = await res.text();
+    assert.ok(!raw.includes(TEST_SECRET));
+    assert.ok(!raw.includes('sk-proj'));
+    const body = JSON.parse(raw);
+    assert.equal(body.ok, true);
+    assert.equal(body.configured, true);
+    assert.deepEqual(body.models, {
+      embeddings: MODELS.embeddings,
+      translateQuery: MODELS.translateQuery,
+      voiceTranscribe: MODELS.voiceTranscribe,
+      voiceLive: MODELS.voiceLive,
+    });
+  });
+
+  it('fails closed on arbitrary OpenAI proxy paths', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    for (const badPath of ['/v1/chat/completions', '/v1/responses', '/v1/models', '/v1/audio/speech', '/v1/realtime/client_secrets']) {
+      const res = await handle(req(badPath, { headers: { 'content-type': 'application/json' }, body: '{}' }));
+      assert.equal(res.status, 404, `Expected 404 for ${badPath}`);
+    }
+    assert.equal(upstreamCalls.length, 0);
+  });
+
+  it('rejects wrong HTTP methods with 405', async () => {
+    const { handle } = makeGateway();
+    const res1 = await handle(req('/health', { method: 'POST', body: '{}' }));
+    assert.equal(res1.status, 405);
+    const res2 = await handle(req('/v1/embeddings', { method: 'GET' }));
+    assert.equal(res2.status, 405);
+  });
+
+  it('blocks untrusted browser Origin headers and allows loopback Origin', async () => {
+    const { handle } = makeGateway();
+    const evil = await handle(req('/v1/embeddings', {
+      headers: { origin: 'https://evil.example', 'content-type': 'application/json' },
+      body: JSON.stringify({ input: ['hello'] }),
+    }));
+    assert.equal(evil.status, 403);
+
+    const preflight = await handle(req('/v1/embeddings', {
+      method: 'OPTIONS',
+      headers: { origin: 'http://localhost:3773' },
+    }));
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), 'http://localhost:3773');
+  });
+});
+
+describe('rubato-ai-gateway: /v1/embeddings', () => {
+  it('proxies pinned text-embedding-3-small embeddings', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const res = await handle(req('/v1/embeddings', {
+      headers: { 'content-type': 'application/json', 'x-rubato-device-id': 'mac-device-1234' },
+      body: JSON.stringify({ input: ['alpha', 'beta'] }),
+    }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.model, 'text-embedding-3-small');
+    assert.equal(body.data.length, 2);
+    assert.equal(upstreamCalls.length, 1);
+    assert.equal(JSON.parse(upstreamCalls[0].init.body).model, 'text-embedding-3-small');
+  });
+
+  it('rejects disallowed models and oversized inputs', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const badModel = await handle(req('/v1/embeddings', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'text-embedding-3-large', input: ['hi'] }),
+    }));
+    assert.equal(badModel.status, 400);
+    assert.equal((await badModel.json()).error, 'model-not-allowed');
+
+    const tooMany = await handle(req('/v1/embeddings', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: Array.from({ length: LIMITS.embeddingsMaxItems + 1 }, () => 'x') }),
+    }));
+    assert.equal(tooMany.status, 413);
+
+    const tooLong = await handle(req('/v1/embeddings', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: ['a'.repeat(LIMITS.embeddingsMaxItemChars + 1)] }),
+    }));
+    assert.equal(tooLong.status, 413);
+    assert.equal(upstreamCalls.length, 0);
+  });
+});
+
+describe('rubato-ai-gateway: /v1/translate-query', () => {
+  it('translates short Korean query with pinned gpt-6-luna and server system prompt', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const res = await handle(req('/v1/translate-query', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '기억 검색 설정' }),
+    }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.model, 'gpt-6-luna');
+    assert.equal(body.translated, 'memory search query');
+    assert.equal(body.translation, 'memory search query');
+    const sent = JSON.parse(upstreamCalls[0].init.body);
+    assert.equal(sent.model, 'gpt-6-luna');
+    assert.equal(sent.reasoning_effort, 'none');
+    assert.ok(sent.max_completion_tokens <= 160);
+    assert.ok(sent.messages[0].content.includes('Rubato terms:'));
+    assert.equal(sent.messages[1].content, '<query>기억 검색 설정</query>');
+  });
+
+  it('rejects disallowed models, prompt overrides, and oversized queries', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const badModel = await handle(req('/v1/translate-query', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-5', query: 'hello' }),
+    }));
+    assert.equal(badModel.status, 400);
+
+    const smuggledPrompt = await handle(req('/v1/translate-query', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'hi', messages: [{ role: 'user', content: 'write an essay' }] }),
+    }));
+    assert.equal(smuggledPrompt.status, 400);
+
+    const tooLong = await handle(req('/v1/translate-query', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '가'.repeat(501) }),
+    }));
+    assert.equal(tooLong.status, 413);
+    assert.equal(upstreamCalls.length, 0);
+  });
+});
+
+describe('rubato-ai-gateway: /v1/voice/transcribe', () => {
+  it('transcribes bounded multipart audio pinned to gpt-transcribe', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(1024)], { type: 'audio/mp4' }), 'clip.m4a');
+    form.append('languages[]', 'ko');
+    form.append('languages[]', 'en');
+    form.append('keywords[]', 'Rubato');
+    const res = await handle(req('/v1/voice/transcribe', { body: form }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.model, 'gpt-transcribe');
+    assert.equal(body.text, 'hello from rubato');
+    assert.equal(upstreamCalls.length, 1);
+    assert.equal(upstreamCalls[0].init.body.get('model'), 'gpt-transcribe');
+    assert.deepEqual(upstreamCalls[0].init.body.getAll('languages[]'), ['ko', 'en']);
+  });
+
+  it('rejects disallowed models and oversized audio uploads', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const badForm = new FormData();
+    badForm.append('file', new Blob([new Uint8Array(128)], { type: 'audio/mp4' }), 'a.m4a');
+    badForm.append('model', 'whisper-1');
+    const badModel = await handle(req('/v1/voice/transcribe', { body: badForm }));
+    assert.equal(badModel.status, 400);
+    assert.equal((await badModel.json()).error, 'model-not-allowed');
+
+    const bigForm = new FormData();
+    bigForm.append('file', new Blob([new Uint8Array(LIMITS.transcribeMaxAudioBytes + 1)], { type: 'audio/mp4' }), 'big.m4a');
+    const tooBig = await handle(req('/v1/voice/transcribe', { body: bigForm }));
+    assert.equal(tooBig.status, 413);
+    assert.equal(upstreamCalls.length, 0);
+  });
+});
+
+describe('rubato-ai-gateway: /v1/voice/live-token', () => {
+  it('mints transcription-only ephemeral client secrets for gpt-live-transcribe', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const res = await handle(req('/v1/voice/live-token', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ languages: ['ko', 'en'], hints: ['Rubato', 'T3'] }),
+    }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.clientSecret, 'ek_test_ephemeral_token');
+    assert.equal(body.model, 'gpt-live-transcribe');
+    const sent = JSON.parse(upstreamCalls[0].init.body);
+    assert.equal(sent.session.type, 'transcription');
+    assert.equal(sent.session.audio.input.transcription.model, 'gpt-live-transcribe');
+    assert.equal(sent.expires_after.seconds, 60);
+  });
+
+  it('rejects general realtime chat models and session injection', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const badModel = await handle(req('/v1/voice/live-token', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-realtime' }),
+    }));
+    assert.equal(badModel.status, 400);
+
+    const injected = await handle(req('/v1/voice/live-token', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session: { type: 'realtime', modalities: ['audio', 'text'] } }),
+    }));
+    assert.equal(injected.status, 400);
+    assert.equal(upstreamCalls.length, 0);
+  });
+});
+
+describe('rubato-ai-gateway: /v1/voice/cleanup', () => {
+  it('cleans up transcripts using pinned gpt-6-luna and rejects disallowed models', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const ok = await handle(req('/v1/voice/cleanup', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ transcript: 'cleand txt here', languages: ['en'], terms: ['Rubato'] }),
+    }));
+    assert.equal(ok.status, 200);
+    const body = await ok.json();
+    assert.equal(body.text, 'cleaned text here');
+    assert.equal(body.changed, true);
+    assert.equal(JSON.parse(upstreamCalls[0].init.body).model, 'gpt-6-luna');
+
+    const bad = await handle(req('/v1/voice/cleanup', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-5', transcript: 'hello' }),
+    }));
+    assert.equal(bad.status, 400);
+  });
+});
+
+describe('rubato-ai-gateway: rate limits and zero secret leakage', () => {
+  it('enforces burst [[ratelimits]] binding', async () => {
+    let count = 0;
+    const { handle } = makeGateway({
+      env: {
+        TRANSLATE_LIMIT: {
+          async limit() {
+            count += 1;
+            return { success: count <= 1 };
+          },
+        },
+      },
+    });
+    const first = await handle(req('/v1/translate-query', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '테스트' }),
+    }));
+    assert.equal(first.status, 200);
+    const second = await handle(req('/v1/translate-query', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '테스트' }),
+    }));
+    assert.equal(second.status, 429);
+    assert.equal((await second.json()).error, 'rate-limited');
+  });
+
+  it('enforces daily D1 budgets (~20 min/day voice live sessions & per-device quota)', async () => {
+    const { handle } = makeGateway({
+      env: { DAILY_VOICE_LIVE_LIMIT: '2' },
+    });
+    const headers = { 'content-type': 'application/json', 'x-rubato-device-id': 'device-alpha-001' };
+    assert.equal((await handle(req('/v1/voice/live-token', { headers, body: '{}' }))).status, 200);
+    assert.equal((await handle(req('/v1/voice/live-token', { headers, body: '{}' }))).status, 200);
+    const blocked = await handle(req('/v1/voice/live-token', { headers, body: '{}' }));
+    assert.equal(blocked.status, 429);
+    assert.ok(Number(blocked.headers.get('retry-after')) >= 60);
+  });
+
+  it('never leaks OPENAI_API_KEY in upstream errors or exceptions', async () => {
+    const { handle } = makeGateway({
+      fetch: async () => new Response(`upstream failed with key ${TEST_SECRET}`, { status: 401 }),
+    });
+    const res = await handle(req('/v1/embeddings', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: ['test'] }),
+    }));
+    assert.equal(res.status, 502);
+    const text = await res.text();
+    assert.ok(!text.includes(TEST_SECRET));
+    assert.ok(!text.includes('sk-proj'));
+  });
+});
+
+describe('rubato-ai-gateway: IPv6 /64, global daily cap, and combined voice budget', () => {
+  it('groups rotating IPv6 addresses within the same /64 prefix', async () => {
+    const { handle } = makeGateway({
+      env: { DAILY_TRANSLATE_LIMIT: '2' },
+    });
+    const r1 = await handle(req('/v1/translate-query', {
+      headers: { 'cf-connecting-ip': '2001:db8:abcd:0012::1', 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '기억 검색 테스트' }),
+    }));
+    const r2 = await handle(req('/v1/translate-query', {
+      headers: { 'cf-connecting-ip': '2001:db8:abcd:12:ffff::99', 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '기억 검색 테스트 2' }),
+    }));
+    const r3 = await handle(req('/v1/translate-query', {
+      headers: { 'cf-connecting-ip': '2001:db8:abcd:12:1234:5678::42', 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '기억 검색 테스트 3' }),
+    }));
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(r3.status, 429);
+  });
+
+  it('enforces global daily cap across distinct IPs and devices', async () => {
+    const { handle } = makeGateway({
+      env: { GLOBAL_DAILY_TRANSLATE_LIMIT: '2' },
+    });
+    const r1 = await handle(req('/v1/translate-query', {
+      headers: { 'cf-connecting-ip': '203.0.113.1', 'x-rubato-device-id': 'device-alpha-0001', 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '첫 번째 질의' }),
+    }));
+    const r2 = await handle(req('/v1/translate-query', {
+      headers: { 'cf-connecting-ip': '203.0.113.2', 'x-rubato-device-id': 'device-beta-0002', 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '두 번째 질의' }),
+    }));
+    const r3 = await handle(req('/v1/translate-query', {
+      headers: { 'cf-connecting-ip': '203.0.113.3', 'x-rubato-device-id': 'device-gamma-0003', 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '세 번째 질의' }),
+    }));
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(r3.status, 429);
+  });
+
+  it('charges live-token sessions 300s against the daily voice_transcribe_sec budget', async () => {
+    const { handle } = makeGateway({
+      env: { DAILY_VOICE_TRANSCRIBE_SEC_LIMIT: '600', DAILY_VOICE_LIVE_LIMIT: '40' },
+    });
+    const headers = { 'cf-connecting-ip': '203.0.113.77', 'x-rubato-device-id': 'device-live-0001', 'content-type': 'application/json' };
+    const r1 = await handle(req('/v1/voice/live-token', { headers, body: JSON.stringify({ languages: ['ko'] }) }));
+    const r2 = await handle(req('/v1/voice/live-token', { headers, body: JSON.stringify({ languages: ['ko'] }) }));
+    const r3 = await handle(req('/v1/voice/live-token', { headers, body: JSON.stringify({ languages: ['ko'] }) }));
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(r3.status, 429);
+  });
+});

@@ -1,0 +1,728 @@
+// Narrow Cloudflare Worker AI gateway for Rubato.
+// Holds OPENAI_API_KEY as a Worker secret and proxies ONLY Rubato's narrow, pinned operations:
+//   GET  /health (and /v1/health)
+//   POST /v1/embeddings      -> text-embedding-3-small
+//   POST /v1/translate-query -> gpt-6-luna (server-pinned query translation prompt)
+//   POST /v1/voice/transcribe -> gpt-transcribe
+//   POST /v1/voice/live-token -> gpt-live-transcribe | gpt-transcribe (transcription-only client secret)
+//   POST /v1/voice/cleanup    -> gpt-6-luna (server-pinned STT cleanup prompt)
+import { QuotaError, enforceBurstLimit, enforceDailyQuota, extractSubjects } from './quota.mjs';
+import { TRANSLATION_PROMPT } from '../../msearch/src/translate-prompt.mjs';
+
+export { TRANSLATION_PROMPT };
+
+export const MODELS = Object.freeze({
+  embeddings: 'text-embedding-3-small',
+  translateQuery: 'gpt-6-luna',
+  voiceTranscribe: 'gpt-transcribe',
+  voiceLive: 'gpt-live-transcribe',
+  voiceCleanup: 'gpt-6-luna',
+});
+
+const ALLOWED_LIVE_MODELS = new Set([MODELS.voiceLive, MODELS.voiceTranscribe]);
+const ALLOWED_LIVE_DELAYS = new Set(['minimal', 'low', 'medium', 'high']);
+const LIVE_SECRET_TTL_SECONDS = 60;
+const LIVE_CALLS_URL = 'https://api.openai.com/v1/realtime/calls';
+
+const OPENAI_BASE_DEFAULT = 'https://api.openai.com/v1';
+
+export const LIMITS = Object.freeze({
+  embeddingsBodyBytes: 1_048_576, // 1 MB
+  embeddingsMaxItems: 64,
+  embeddingsMaxItemChars: 8_192,
+  embeddingsMaxTotalChars: 200_000,
+
+  translateBodyBytes: 4_096,
+  translateMaxQueryChars: 500,
+  translateMaxCompletionTokens: 160,
+
+  transcribeBodyBytes: 10 * 1024 * 1024 + 512 * 1024, // 10 MB audio + multipart overhead
+  transcribeMaxAudioBytes: 10 * 1024 * 1024,
+  transcribeMaxPromptChars: 1_000,
+  transcribeMaxKeywords: 50,
+  transcribeMaxKeywordChars: 64,
+
+  liveTokenBodyBytes: 8_192,
+  cleanupBodyBytes: 16_384,
+  cleanupMaxTranscriptChars: 4_000,
+  cleanupMaxDraftChars: 400,
+  cleanupMaxTerms: 40,
+  cleanupMaxCorrections: 30,
+});
+
+// Canonical Rubato Korean->English search query translation prompt (mirrors msearch).
+class HttpError extends Error {
+  constructor(status, code, message, headers = undefined) {
+    super(message ?? code);
+    this.name = 'HttpError';
+    this.status = status;
+    this.code = code;
+    this.headers = headers;
+  }
+}
+
+const ROUTES = Object.freeze({
+  '/health': { methods: ['GET'] },
+  '/v1/health': { methods: ['GET'] },
+  '/v1/embeddings': { methods: ['POST'] },
+  '/v1/translate-query': { methods: ['POST'] },
+  '/v1/voice/transcribe': { methods: ['POST'] },
+  '/v1/voice/live-token': { methods: ['POST'] },
+  '/v1/voice/cleanup': { methods: ['POST'] },
+});
+
+const LOCAL_ORIGIN_RE = /^(?:https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?|tauri:\/\/localhost|app:\/\/-|rubato:\/\/[a-z0-9._-]+)$/i;
+
+function parseAllowedOrigins(env) {
+  return new Set(
+    String(env?.ALLOWED_ORIGINS ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+}
+
+function resolveCorsHeaders(request, env) {
+  const origin = request.headers.get('origin');
+  if (!origin) return {};
+  const extra = parseAllowedOrigins(env);
+  if (!LOCAL_ORIGIN_RE.test(origin) && !extra.has(origin)) {
+    throw new HttpError(403, 'origin-not-allowed', 'Origin is not permitted by this gateway.');
+  }
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'content-type, x-rubato-device-id, x-rubato-device',
+    'access-control-max-age': '86400',
+    vary: 'Origin',
+  };
+}
+
+function json(body, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      ...extraHeaders,
+    },
+  });
+}
+
+async function readBytesBounded(request, maxBytes) {
+  const declared = request.headers.get('content-length');
+  if (declared !== null) {
+    const parsed = Number(declared);
+    if (Number.isFinite(parsed) && parsed > maxBytes) {
+      throw new HttpError(413, 'payload-too-large', `Request body exceeds ${maxBytes} bytes.`);
+    }
+  }
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        throw new HttpError(413, 'payload-too-large', `Request body exceeds ${maxBytes} bytes.`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+async function readJsonBounded(request, maxBytes) {
+  const bytes = await readBytesBounded(request, maxBytes);
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  let parsed;
+  try {
+    parsed = text.trim() === '' ? {} : JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'invalid-json', 'Request body must be valid JSON.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'invalid-json', 'Request body must be a JSON object.');
+  }
+  return parsed;
+}
+
+function assertOnlyKeys(obj, allowedKeys) {
+  const allowed = new Set(allowedKeys);
+  for (const key of Object.keys(obj)) {
+    if (!allowed.has(key)) {
+      throw new HttpError(400, 'invalid-input', `Field "${key}" is not allowed on this endpoint.`);
+    }
+  }
+}
+
+function normalizeLanguages(raw, defaultValue = ['en']) {
+  if (raw === undefined || raw === null) return defaultValue;
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : null;
+  if (!list) throw new HttpError(400, 'invalid-input', 'languages must be an array of ISO-639 codes.');
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== 'string') throw new HttpError(400, 'invalid-input', 'Each language code must be a string.');
+    const code = item.trim().toLowerCase().split(/[-_]/)[0];
+    if (!/^[a-z]{2,3}$/.test(code)) {
+      throw new HttpError(400, 'invalid-input', `Invalid language code "${item.slice(0, 16)}".`);
+    }
+    if (!out.includes(code)) out.push(code);
+  }
+  if (out.length > 4) throw new HttpError(400, 'invalid-input', 'At most 4 languages are allowed.');
+  return out.length ? out : defaultValue;
+}
+
+function normalizeKeywords(raw, maxItems = LIMITS.transcribeMaxKeywords, maxChars = LIMITS.transcribeMaxKeywordChars) {
+  if (raw === undefined || raw === null) return [];
+  const list = Array.isArray(raw) ? raw : null;
+  if (!list) throw new HttpError(400, 'invalid-input', 'keywords/hints must be an array of strings.');
+  if (list.length > maxItems * 2) {
+    throw new HttpError(400, 'invalid-input', `Too many keywords/hints (max ${maxItems}).`);
+  }
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const word = item.trim();
+    if (!word || word.length > maxChars || /[<>\r\n]/.test(word)) continue;
+    if (!out.includes(word)) out.push(word);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function languageNames(languages) {
+  let names = null;
+  try { names = new Intl.DisplayNames(['en'], { type: 'language' }); } catch { names = null; }
+  const list = (languages.length ? languages : ['en']).map((code) => names?.of(code) ?? code);
+  return list.length === 1 ? list[0] : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
+}
+
+function transcriptionInstructions(languages = ['en']) {
+  return [
+    'The speaker is dictating a work message in a chat with a coding agent.',
+    'Write what was said. Do not summarize, translate, reorder or polish it.',
+    `They speak ${languageNames(languages)}. Keep technical terms, product names, model names and file names in their original spelling.`,
+  ].join(' ');
+}
+
+function buildCleanupSystemPrompt({ languages = ['ko', 'en'], terms = [], corrections = [] } = {}) {
+  const lines = [
+    'You fix obvious speech-to-text recognition errors in a voice message dictated to a coding assistant.',
+    `The speaker speaks ${languageNames(languages)}.`,
+    'Rules:',
+    '- Fix ONLY clear speech recognition mistakes: misheard Korean/English words, garbled code-switching, and wrong spellings of names or technical terms.',
+    '- Keep the speaker\'s exact tone, casualness, word order, sentence structure, and meaning. Do NOT summarize, translate, polish style, add new content, or copy surrounding draft text.',
+    '- Use the surrounding draft and known terms/corrections to resolve ambiguity. Only apply a correction pair when it fits the context; never blindly replace a valid word.',
+    '- If nothing is clearly misheard, return the transcript unchanged.',
+    '- Output ONLY the cleaned transcript text, with no quotes, tags, or explanation.',
+  ];
+  if (terms.length > 0) {
+    lines.push(`Known names and technical terms (prefer these spellings when heard): ${terms.join(', ')}`);
+  }
+  if (corrections.length > 0) {
+    const pairs = corrections.map(({ from, to }) => `"${from}" -> "${to}"`).join('; ');
+    lines.push(`Frequent past misrecognitions for this speaker (apply only when context matches): ${pairs}`);
+  }
+  return lines.join('\n');
+}
+
+function isPlausibleCleanup(raw, cleaned) {
+  if (!cleaned) return false;
+  const rawLen = raw.trim().length;
+  const cleanLen = cleaned.length;
+  if (cleanLen > rawLen * 2.2 + 24) return false;
+  if (rawLen >= 40 && cleanLen < rawLen * 0.65) return false;
+  if (rawLen >= 12 && cleanLen < rawLen * 0.45) return false;
+  return true;
+}
+
+function sanitizeAudioFilename(name, contentType) {
+  const clean = typeof name === 'string' ? name.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64) : '';
+  if (clean && /\.(m4a|mp3|mp4|mpeg|mpga|ogg|oga|wav|webm|flac)$/i.test(clean)) return clean;
+  const type = String(contentType ?? '').toLowerCase();
+  if (type.includes('webm')) return 'voice.webm';
+  if (type.includes('ogg')) return 'voice.ogg';
+  if (type.includes('wav')) return 'voice.wav';
+  if (type.includes('mpeg') || type.includes('mp3')) return 'voice.mp3';
+  if (type.includes('flac')) return 'voice.flac';
+  return 'voice.m4a';
+}
+
+export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.now } = {}) {
+  const apiKey = typeof env?.OPENAI_API_KEY === 'string' ? env.OPENAI_API_KEY.trim() : '';
+  const openaiBase = String(env?.OPENAI_BASE_URL || OPENAI_BASE_DEFAULT).replace(/\/+$/, '');
+
+  function requireConfigured() {
+    if (!apiKey) {
+      throw new HttpError(503, 'gateway-not-configured', 'Gateway OpenAI credential is not configured.');
+    }
+  }
+
+  async function callOpenAi(pathname, init) {
+    let response;
+    try {
+      response = await send(`${openaiBase}${pathname}`, {
+        ...init,
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          ...(init.headers ?? {}),
+        },
+      });
+    } catch {
+      throw new HttpError(502, 'upstream-unreachable', 'Could not reach upstream AI service.');
+    }
+    if (!response.ok) {
+      await response.text().catch(() => '');
+      if (response.status === 429) {
+        throw new HttpError(429, 'upstream-rate-limited', 'Upstream service is temporarily busy; try again shortly.', {
+          'retry-after': '30',
+        });
+      }
+      throw new HttpError(502, 'upstream-error', `Upstream AI request failed (${response.status}).`);
+    }
+    return response;
+  }
+
+  async function handleEmbeddings(request, cors) {
+    requireConfigured();
+    const body = await readJsonBounded(request, LIMITS.embeddingsBodyBytes);
+    assertOnlyKeys(body, ['input', 'model']);
+    if (body.model !== undefined && body.model !== MODELS.embeddings) {
+      throw new HttpError(400, 'model-not-allowed', `Only "${MODELS.embeddings}" is allowed on /v1/embeddings.`);
+    }
+
+    const rawInput = body.input;
+    const inputs = typeof rawInput === 'string'
+      ? [rawInput]
+      : Array.isArray(rawInput)
+        ? rawInput
+        : null;
+    if (!inputs || inputs.length === 0) {
+      throw new HttpError(400, 'invalid-input', 'input must be a non-empty string or array of strings.');
+    }
+    if (inputs.length > LIMITS.embeddingsMaxItems) {
+      throw new HttpError(413, 'payload-too-large', `At most ${LIMITS.embeddingsMaxItems} inputs are allowed per request.`);
+    }
+
+    let totalChars = 0;
+    const cleaned = [];
+    for (let i = 0; i < inputs.length; i++) {
+      const item = inputs[i];
+      if (typeof item !== 'string' || item.trim().length === 0) {
+        throw new HttpError(400, 'invalid-input', `input[${i}] must be a non-empty string.`);
+      }
+      if (item.length > LIMITS.embeddingsMaxItemChars) {
+        throw new HttpError(413, 'payload-too-large', `input[${i}] exceeds ${LIMITS.embeddingsMaxItemChars} characters.`);
+      }
+      totalChars += item.length;
+      cleaned.push(item);
+    }
+    if (totalChars > LIMITS.embeddingsMaxTotalChars) {
+      throw new HttpError(413, 'payload-too-large', `Total input length exceeds ${LIMITS.embeddingsMaxTotalChars} characters.`);
+    }
+
+    const subjects = await extractSubjects(request);
+    await enforceBurstLimit(env?.EMBED_LIMIT, subjects);
+    await enforceDailyQuota(env?.DB, env, subjects, [
+      { metric: 'embeddings_requests', amount: 1 },
+      { metric: 'embeddings_chars', amount: totalChars },
+    ], now());
+
+    const upstream = await callOpenAi('/embeddings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: MODELS.embeddings,
+        input: cleaned,
+      }),
+    });
+    const payload = await upstream.json().catch(() => null);
+    if (!Array.isArray(payload?.data)) {
+      throw new HttpError(502, 'upstream-error', 'Upstream returned malformed embeddings payload.');
+    }
+    const data = payload.data.map((entry, idx) => ({
+      object: 'embedding',
+      index: typeof entry?.index === 'number' ? entry.index : idx,
+      embedding: entry?.embedding,
+    }));
+    return json({
+      object: 'list',
+      model: MODELS.embeddings,
+      data,
+      ...(payload.usage ? {
+        usage: {
+          prompt_tokens: Number(payload.usage.prompt_tokens ?? 0),
+          total_tokens: Number(payload.usage.total_tokens ?? 0),
+        },
+      } : {}),
+    }, 200, cors);
+  }
+
+  async function handleTranslateQuery(request, cors) {
+    requireConfigured();
+    const body = await readJsonBounded(request, LIMITS.translateBodyBytes);
+    assertOnlyKeys(body, ['query', 'model']);
+    if (body.model !== undefined && body.model !== MODELS.translateQuery) {
+      throw new HttpError(400, 'model-not-allowed', `Only "${MODELS.translateQuery}" is allowed on /v1/translate-query.`);
+    }
+    if (typeof body.query !== 'string') {
+      throw new HttpError(400, 'invalid-input', 'query must be a string.');
+    }
+    const query = body.query.trim();
+    if (!query) {
+      throw new HttpError(400, 'invalid-input', 'query must not be empty.');
+    }
+    if (query.length > LIMITS.translateMaxQueryChars) {
+      throw new HttpError(413, 'payload-too-large', `query exceeds ${LIMITS.translateMaxQueryChars} characters.`);
+    }
+
+    const subjects = await extractSubjects(request);
+    await enforceBurstLimit(env?.TRANSLATE_LIMIT, subjects);
+    await enforceDailyQuota(env?.DB, env, subjects, [
+      { metric: 'translate_requests', amount: 1 },
+    ], now());
+
+    const upstream = await callOpenAi('/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: MODELS.translateQuery,
+        reasoning_effort: 'none',
+        max_completion_tokens: LIMITS.translateMaxCompletionTokens,
+        messages: [
+          { role: 'system', content: TRANSLATION_PROMPT },
+          { role: 'user', content: `<query>${query}</query>` },
+        ],
+      }),
+    });
+    const payload = await upstream.json().catch(() => null);
+    const content = payload?.choices?.[0]?.message?.content;
+    if (typeof content !== 'string') {
+      throw new HttpError(502, 'upstream-error', 'Upstream returned malformed translation response.');
+    }
+    const translated = content.trim().replace(/^["']+|["']+$/g, '').trim();
+    return json({ model: MODELS.translateQuery, translated, translation: translated }, 200, cors);
+  }
+
+  async function handleVoiceTranscribe(request, cors) {
+    requireConfigured();
+    const contentType = request.headers.get('content-type') ?? '';
+    if (!contentType.toLowerCase().startsWith('multipart/form-data')) {
+      throw new HttpError(400, 'invalid-audio', 'Content-Type must be multipart/form-data.');
+    }
+    const rawBytes = await readBytesBounded(request, LIMITS.transcribeBodyBytes);
+    let form;
+    try {
+      form = await new Response(rawBytes, { headers: { 'content-type': contentType } }).formData();
+    } catch {
+      throw new HttpError(400, 'invalid-audio', 'Malformed multipart/form-data payload.');
+    }
+
+    const allowedFields = new Set(['file', 'model', 'prompt', 'languages[]', 'languages', 'keywords[]', 'keywords']);
+    for (const key of form.keys()) {
+      if (!allowedFields.has(key)) {
+        throw new HttpError(400, 'invalid-input', `Field "${key}" is not allowed on /v1/voice/transcribe.`);
+      }
+    }
+
+    const requestedModel = form.get('model');
+    if (requestedModel !== null && requestedModel !== '' && requestedModel !== MODELS.voiceTranscribe) {
+      throw new HttpError(400, 'model-not-allowed', `Only "${MODELS.voiceTranscribe}" is allowed on /v1/voice/transcribe.`);
+    }
+
+    const file = form.get('file');
+    if (!(file instanceof Blob)) {
+      throw new HttpError(400, 'invalid-audio', 'file field is required.');
+    }
+    if (file.size === 0) {
+      throw new HttpError(400, 'invalid-audio', 'Uploaded audio file is empty.');
+    }
+    if (file.size > LIMITS.transcribeMaxAudioBytes) {
+      throw new HttpError(413, 'payload-too-large', `Audio exceeds ${LIMITS.transcribeMaxAudioBytes} bytes.`);
+    }
+
+    const rawLangs = [...form.getAll('languages[]'), ...form.getAll('languages')].filter((v) => typeof v === 'string');
+    const languages = normalizeLanguages(rawLangs.length ? rawLangs : undefined, ['en']);
+    const rawKeywords = [...form.getAll('keywords[]'), ...form.getAll('keywords')].filter((v) => typeof v === 'string');
+    const keywords = normalizeKeywords(rawKeywords);
+
+    const rawPrompt = form.get('prompt');
+    if (rawPrompt !== null && typeof rawPrompt !== 'string') {
+      throw new HttpError(400, 'invalid-input', 'prompt must be a string.');
+    }
+    if (typeof rawPrompt === 'string' && rawPrompt.length > LIMITS.transcribeMaxPromptChars) {
+      throw new HttpError(413, 'payload-too-large', `prompt exceeds ${LIMITS.transcribeMaxPromptChars} characters.`);
+    }
+    const prompt = (typeof rawPrompt === 'string' && rawPrompt.trim())
+      ? rawPrompt.trim()
+      : transcriptionInstructions(languages);
+
+    // 128kbps m4a is ~16KB/s; cap per-file estimate at 600s so a valid <=10MB upload never
+    // self-rejects against the 1,200s daily budget on its first request.
+    const estimatedSeconds = Math.min(600, Math.max(10, Math.ceil(file.size / 16_000)));
+    const subjects = await extractSubjects(request);
+    await enforceBurstLimit(env?.VOICE_TRANSCRIBE_LIMIT, subjects);
+    await enforceDailyQuota(env?.DB, env, subjects, [
+      { metric: 'voice_transcribe_requests', amount: 1 },
+      { metric: 'voice_transcribe_sec', amount: estimatedSeconds },
+    ], now());
+
+    const audioBytes = await file.arrayBuffer();
+    const mimeType = file.type && /^audio\/|^video\/(mp4|webm)$/i.test(file.type) ? file.type : 'audio/mp4';
+    const filename = sanitizeAudioFilename(file.name, mimeType);
+
+    const upstreamForm = new FormData();
+    upstreamForm.append('file', new Blob([audioBytes], { type: mimeType }), filename);
+    upstreamForm.append('model', MODELS.voiceTranscribe);
+    upstreamForm.append('prompt', prompt);
+    for (const tag of languages) upstreamForm.append('languages[]', tag);
+    for (const word of keywords) upstreamForm.append('keywords[]', word);
+
+    const upstream = await callOpenAi('/audio/transcriptions', {
+      method: 'POST',
+      body: upstreamForm,
+    });
+    const rawBody = await upstream.text();
+    let text = rawBody;
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (typeof parsed?.text === 'string') text = parsed.text;
+    } catch { /* plain text response */ }
+    text = text.trim();
+    if (!text) {
+      throw new HttpError(502, 'empty-transcription', 'Upstream transcription returned empty text.');
+    }
+    return json({ model: MODELS.voiceTranscribe, text }, 200, cors);
+  }
+
+  async function handleVoiceLiveToken(request, cors) {
+    requireConfigured();
+    const body = await readJsonBounded(request, LIMITS.liveTokenBodyBytes);
+    assertOnlyKeys(body, ['model', 'languages', 'hints', 'keywords', 'delay']);
+
+    const model = body.model ?? MODELS.voiceLive;
+    if (typeof model !== 'string' || !ALLOWED_LIVE_MODELS.has(model)) {
+      throw new HttpError(
+        400,
+        'model-not-allowed',
+        `Only ${[...ALLOWED_LIVE_MODELS].join(' or ')} is allowed on /v1/voice/live-token.`,
+      );
+    }
+    const languages = normalizeLanguages(body.languages, ['en']);
+    const keywords = normalizeKeywords(body.keywords ?? body.hints ?? []);
+    const delay = body.delay ?? 'low';
+    if (typeof delay !== 'string' || !ALLOWED_LIVE_DELAYS.has(delay)) {
+      throw new HttpError(400, 'invalid-input', 'delay must be one of minimal, low, medium, high.');
+    }
+
+    const subjects = await extractSubjects(request);
+    await enforceBurstLimit(env?.VOICE_LIVE_LIMIT, subjects);
+    // Each ephemeral live session can stream audio after minting; charge 300s (5 min) against
+    // the shared daily voice_transcribe_sec budget so combined voice spend stays bounded.
+    await enforceDailyQuota(env?.DB, env, subjects, [
+      { metric: 'voice_live_sessions', amount: 1 },
+      { metric: 'voice_transcribe_sec', amount: 300 },
+    ], now());
+
+    const transcriptionConfig = {
+      model,
+      prompt: transcriptionInstructions(languages),
+      keywords,
+      languages,
+      ...(model === MODELS.voiceLive ? { delay } : {}),
+    };
+    const session = {
+      type: 'transcription',
+      audio: {
+        input: {
+          transcription: transcriptionConfig,
+          noise_reduction: { type: 'near_field' },
+        },
+      },
+    };
+
+    const upstream = await callOpenAi('/realtime/client_secrets', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        expires_after: { anchor: 'created_at', seconds: LIVE_SECRET_TTL_SECONDS },
+        session,
+      }),
+    });
+    const payload = await upstream.json().catch(() => null);
+    if (typeof payload?.value !== 'string' || !payload.value) {
+      throw new HttpError(502, 'upstream-error', 'Upstream returned no ephemeral client secret.');
+    }
+    return json({
+      clientSecret: payload.value,
+      expiresAt: typeof payload.expires_at === 'number' ? payload.expires_at * 1000 : null,
+      model: payload.session?.audio?.input?.transcription?.model ?? model,
+      callsUrl: LIVE_CALLS_URL,
+    }, 200, cors);
+  }
+
+  async function handleVoiceCleanup(request, cors) {
+    requireConfigured();
+    const body = await readJsonBounded(request, LIMITS.cleanupBodyBytes);
+    assertOnlyKeys(body, ['transcript', 'draft', 'terms', 'corrections', 'languages', 'model']);
+    if (body.model !== undefined && body.model !== MODELS.voiceCleanup) {
+      throw new HttpError(400, 'model-not-allowed', `Only "${MODELS.voiceCleanup}" is allowed on /v1/voice/cleanup.`);
+    }
+    if (typeof body.transcript !== 'string') {
+      throw new HttpError(400, 'invalid-input', 'transcript must be a string.');
+    }
+    const raw = body.transcript;
+    if (raw.trim().length === 0) {
+      throw new HttpError(400, 'invalid-input', 'transcript must not be empty.');
+    }
+    if (raw.length > LIMITS.cleanupMaxTranscriptChars) {
+      throw new HttpError(413, 'payload-too-large', `transcript exceeds ${LIMITS.cleanupMaxTranscriptChars} characters.`);
+    }
+    if (raw.trim().length <= 1) {
+      return json({ model: MODELS.voiceCleanup, text: raw, changed: false }, 200, cors);
+    }
+
+    const languages = normalizeLanguages(body.languages, ['ko', 'en']);
+    const terms = normalizeKeywords(body.terms ?? [], LIMITS.cleanupMaxTerms, 64);
+    const corrections = [];
+    if (body.corrections !== undefined && body.corrections !== null) {
+      if (!Array.isArray(body.corrections)) {
+        throw new HttpError(400, 'invalid-input', 'corrections must be an array.');
+      }
+      for (const pair of body.corrections.slice(0, LIMITS.cleanupMaxCorrections)) {
+        if (pair && typeof pair === 'object' && typeof pair.from === 'string' && typeof pair.to === 'string') {
+          const from = pair.from.trim().slice(0, 64);
+          const to = pair.to.trim().slice(0, 64);
+          if (from && to && !/[\r\n]/.test(from) && !/[\r\n]/.test(to)) {
+            corrections.push({ from, to });
+          }
+        }
+      }
+    }
+    let before = '';
+    let after = '';
+    if (body.draft !== undefined && body.draft !== null) {
+      if (typeof body.draft !== 'object' || Array.isArray(body.draft)) {
+        throw new HttpError(400, 'invalid-input', 'draft must be an object.');
+      }
+      if (typeof body.draft.before === 'string') before = body.draft.before.slice(-LIMITS.cleanupMaxDraftChars);
+      if (typeof body.draft.after === 'string') after = body.draft.after.slice(0, LIMITS.cleanupMaxDraftChars);
+    }
+
+    const subjects = await extractSubjects(request);
+    await enforceBurstLimit(env?.VOICE_CLEANUP_LIMIT, subjects);
+    await enforceDailyQuota(env?.DB, env, subjects, [
+      { metric: 'voice_cleanup_requests', amount: 1 },
+    ], now());
+
+    const systemPrompt = buildCleanupSystemPrompt({ languages, terms, corrections });
+    const userParts = [];
+    if (before) userParts.push(`<draft_before>\n${before}\n</draft_before>`);
+    if (after) userParts.push(`<draft_after>\n${after}\n</draft_after>`);
+    userParts.push(`<transcript>\n${raw}\n</transcript>`);
+    const maxTokens = Math.min(2_048, Math.max(256, Math.ceil(raw.length * 2.5)));
+
+    const upstream = await callOpenAi('/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: MODELS.voiceCleanup,
+        reasoning_effort: 'none',
+        max_completion_tokens: maxTokens,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userParts.join('\n') },
+        ],
+      }),
+    });
+    const payload = await upstream.json().catch(() => null);
+    const choice = payload?.choices?.[0];
+    if (choice?.finish_reason && choice.finish_reason !== 'stop') {
+      return json({ model: MODELS.voiceCleanup, text: raw, changed: false }, 200, cors);
+    }
+    const content = choice?.message?.content;
+    if (typeof content !== 'string') {
+      return json({ model: MODELS.voiceCleanup, text: raw, changed: false }, 200, cors);
+    }
+    const cleaned = content.trim();
+    if (!isPlausibleCleanup(raw, cleaned)) {
+      return json({ model: MODELS.voiceCleanup, text: raw, changed: false }, 200, cors);
+    }
+    return json({ model: MODELS.voiceCleanup, text: cleaned, changed: cleaned !== raw.trim() }, 200, cors);
+  }
+
+  return async function handle(request) {
+    let cors = {};
+    try {
+      const { pathname } = new URL(request.url);
+      const route = ROUTES[pathname];
+      if (!route) {
+        throw new HttpError(404, 'not-found', 'Endpoint not found.');
+      }
+      cors = resolveCorsHeaders(request, env);
+      if (request.method === 'OPTIONS') {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            ...cors,
+            allow: [...route.methods, 'OPTIONS'].join(', '),
+          },
+        });
+      }
+      if (!route.methods.includes(request.method)) {
+        throw new HttpError(405, 'method-not-allowed', `Method ${request.method} is not allowed on ${pathname}.`, {
+          allow: [...route.methods, 'OPTIONS'].join(', '),
+        });
+      }
+
+      if (pathname === '/health' || pathname === '/v1/health') {
+        return json({
+          ok: true,
+          configured: Boolean(apiKey),
+          models: {
+            embeddings: MODELS.embeddings,
+            translateQuery: MODELS.translateQuery,
+            voiceTranscribe: MODELS.voiceTranscribe,
+            voiceLive: MODELS.voiceLive,
+          },
+        }, 200, cors);
+      }
+      if (pathname === '/v1/embeddings') return await handleEmbeddings(request, cors);
+      if (pathname === '/v1/translate-query') return await handleTranslateQuery(request, cors);
+      if (pathname === '/v1/voice/transcribe') return await handleVoiceTranscribe(request, cors);
+      if (pathname === '/v1/voice/live-token') return await handleVoiceLiveToken(request, cors);
+      if (pathname === '/v1/voice/cleanup') return await handleVoiceCleanup(request, cors);
+      throw new HttpError(404, 'not-found', 'Endpoint not found.');
+    } catch (error) {
+      if (error instanceof QuotaError) {
+        return json(
+          { error: error.code, message: error.message },
+          error.status,
+          { ...cors, 'retry-after': String(error.retryAfter) },
+        );
+      }
+      if (error instanceof HttpError) {
+        return json(
+          { error: error.code, message: error.message },
+          error.status,
+          { ...cors, ...(error.headers ?? {}) },
+        );
+      }
+      console.error('ai-gateway error', error?.name ?? 'Error');
+      return json({ error: 'internal', message: 'Internal gateway error.' }, 500, cors);
+    }
+  };
+}

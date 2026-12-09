@@ -53,11 +53,57 @@ export function liveSessionConfig({ model = LIVE_TRANSCRIPTION_MODEL, hints = DE
 export async function mintLiveTranscription({
   fetchImpl = fetch,
   apiKey,
+  gatewayUrl = null,
+  deviceId = null,
   baseUrl = 'https://api.openai.com/v1',
   timeoutMs = 15000,
   ...session
 } = {}) {
-  if (!apiKey) throw new TranscriptionError('missing-api-key', 'No OpenAI API key is configured on this Mac');
+  const useGateway = !apiKey && typeof gatewayUrl === 'string' && gatewayUrl.trim() !== '';
+  if (!apiKey && !useGateway) throw new TranscriptionError('missing-api-key', 'No OpenAI API key is configured on this Mac');
+
+  if (useGateway) {
+    const headers = { 'content-type': 'application/json', ...(deviceId ? { 'x-rubato-device-id': deviceId } : {}) };
+    const gwBody = {
+      model: session.model ?? LIVE_TRANSCRIPTION_MODEL,
+      languages: session.languages ?? ['en'],
+      hints: transcriptionKeywords(session.hints ?? DEFAULT_HINTS),
+      delay: LIVE_TRANSCRIPTION_DELAY,
+    };
+    let response;
+    try {
+      response = await fetchImpl(`${gatewayUrl.replace(/\/+$/, '')}/v1/voice/live-token`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(gwBody),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (cause) {
+      throw new TranscriptionError('transcription-unreachable', `Live transcription setup failed: ${cause?.message ?? cause}`);
+    }
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      if (response.status === 429) {
+        throw new TranscriptionError('rate-limited', 'Daily built-in voice limit reached', 429);
+      }
+      throw new TranscriptionError(
+        'transcription-rejected',
+        `Live transcription setup failed with ${response.status}: ${detail.slice(0, 300)}`,
+        response.status,
+      );
+    }
+    const payload = await response.json().catch(() => null);
+    if (typeof payload?.clientSecret !== 'string' || !payload.clientSecret) {
+      throw new TranscriptionError('transcription-rejected', 'Live transcription setup returned no secret');
+    }
+    return {
+      clientSecret: payload.clientSecret,
+      expiresAt: typeof payload.expiresAt === 'number' ? payload.expiresAt : null,
+      model: payload.model ?? LIVE_TRANSCRIPTION_MODEL,
+      callsUrl: payload.callsUrl ?? LIVE_CALLS_URL,
+    };
+  }
+
   let response;
   try {
     response = await fetchImpl(`${baseUrl}/realtime/client_secrets`, {

@@ -1,0 +1,13 @@
+{
+  "name": "rubato-ai-gateway",
+  "private": true,
+  "type": "module",
+  "description": "Narrow Cloudflare Worker AI gateway for Rubato: proxies only text-embedding-3-small embeddings, gpt-6-luna query translation and voice cleanup, gpt-transcribe file transcription, and gpt-live-transcribe ephemeral realtime tokens.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "deploy": "wrangler deploy"
+  }
+}

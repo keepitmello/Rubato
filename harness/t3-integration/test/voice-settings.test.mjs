@@ -33,19 +33,29 @@ test('saving a key writes a private file with a token and the default model, and
 
 test('status never carries the key, and says where the key comes from', () => {
   const configPath = tempConfig();
-  assert.deepEqual(voiceSettingsStatus(configPath, {}).apiKey, { source: null, preview: null });
-  assert.equal(voiceSettingsStatus(configPath, {}).ready, false);
+  const gatewayDefault = voiceSettingsStatus(configPath, {});
+  assert.deepEqual(gatewayDefault.apiKey, { source: null, preview: null });
+  assert.equal(gatewayDefault.ready, true);
+  assert.equal(gatewayDefault.mode, 'gateway');
+
+  const disabledGateway = voiceSettingsStatus(configPath, { RUBATO_AI_GATEWAY_URL: '' });
+  assert.equal(disabledGateway.ready, false);
+  assert.equal(disabledGateway.mode, 'unavailable');
+
   updateVoiceConfig(configPath, { model: DEFAULT_VOICE_MODEL });
   const fromEnvironment = voiceSettingsStatus(configPath, { OPENAI_API_KEY: KEY });
   assert.equal(fromEnvironment.apiKey.source, 'environment');
   assert.equal(fromEnvironment.ready, true);
+  assert.equal(fromEnvironment.mode, 'custom-key');
   updateVoiceConfig(configPath, { openaiApiKey: KEY });
   const saved = voiceSettingsStatus(configPath, {});
   assert.equal(saved.apiKey.source, 'settings');
   assert.equal(saved.apiKey.preview, 'sk-…ghij');
+  assert.equal(saved.mode, 'custom-key');
   assert.equal(JSON.stringify(saved).includes(KEY), false);
   updateVoiceConfig(configPath, { openaiApiKey: null });
   assert.equal(voiceSettingsStatus(configPath, {}).apiKey.source, null);
+  assert.equal(voiceSettingsStatus(configPath, {}).mode, 'gateway');
 });
 
 test('the settings route rejects a partial key by field and leaves the file as it was', async () => {
@@ -70,7 +80,8 @@ test('a broken voice.json is reported, not overwritten', async () => {
 test('the runtime picks up a saved key without restarting', async (t) => {
   const configPath = tempConfig();
   const runtime = createVoiceRuntime({
-    configPath, statePath: path.join(path.dirname(configPath), 'voice-state.json'), env: {},
+    configPath, statePath: path.join(path.dirname(configPath), 'voice-state.json'),
+    env: { RUBATO_AI_GATEWAY_URL: '' },
     environmentId: 'env', readThread: async () => null, readProject: async () => null, listThreads: async () => [],
     dispatch: async () => ({ runs: [] }), readRun: async () => null, appendNotice: async () => {},
   });
@@ -87,6 +98,25 @@ test('the runtime picks up a saved key without restarting', async (t) => {
   assert.equal(runtime.acceptsToken(`Bearer ${token}`), true);
   await runtime.handleSettings(settingsRequest('rotate-token'));
   assert.equal(runtime.acceptsToken(`Bearer ${token}`), false);
+});
+
+test('desktop voice works out of the box via built-in gateway without voice.json or OPENAI_API_KEY', async (t) => {
+  const configPath = tempConfig();
+  const runtime = createVoiceRuntime({
+    configPath, statePath: path.join(path.dirname(configPath), 'voice-state.json'), env: {},
+    environmentId: 'env', readThread: async () => null, readProject: async () => null, listThreads: async () => [],
+    dispatch: async () => ({ runs: [] }), readRun: async () => null, appendNotice: async () => {},
+  });
+  t.after(() => runtime.close());
+  const open = await runtime.handle(new Request('http://local/rubato/voice/session', {
+    method: 'POST', body: JSON.stringify({ mode: 'draft' }), headers: { 'content-type': 'application/json' },
+  }), true);
+  assert.equal(open.status, 200);
+  // Unauthenticated callers are still rejected until a Shortcut token exists.
+  const unauth = await runtime.handle(new Request('http://local/rubato/voice/session', {
+    method: 'POST', body: JSON.stringify({ mode: 'draft' }), headers: { 'content-type': 'application/json' },
+  }), false);
+  assert.equal(unauth.status, 401);
 });
 
 test('a browser upload without a filename header is named after its content type, and POST cancel closes it', async (t) => {

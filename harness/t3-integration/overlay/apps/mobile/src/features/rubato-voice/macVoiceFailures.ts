@@ -8,6 +8,9 @@ export function macVoiceFailureMessage(status: number | null, code: string): str
   if (code === "missing-api-key") return `Add an OpenAI API key for voice input. ${MAC_VOICE_SETUP_HINT}`;
   if (code === "api-key-rejected") return `OpenAI did not accept the voice input API key. ${MAC_VOICE_SETUP_HINT}`;
   if (code === "model-not-found") return `OpenAI does not know the voice input model. ${MAC_VOICE_SETUP_HINT}`;
+  if (status === 429 || code === "rate-limited") {
+    return `Daily built-in voice limit reached. Add your own OpenAI API key for unlimited voice input. ${MAC_VOICE_SETUP_HINT}`;
+  }
   if (status === 503 || code === "voice-not-configured" || code === "missing-model" || code === "voice-unavailable") {
     return `Voice input is not set up on your Mac yet. ${MAC_VOICE_SETUP_HINT}`;
   }

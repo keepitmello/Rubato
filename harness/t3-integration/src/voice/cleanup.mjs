@@ -55,6 +55,8 @@ function isPlausibleCleanup(raw, cleaned) {
 export async function cleanupTranscript({
   fetchImpl = fetch,
   apiKey,
+  gatewayUrl = null,
+  deviceId = null,
   model = DEFAULT_CLEANUP_MODEL,
   transcript,
   draft = null,
@@ -65,16 +67,46 @@ export async function cleanupTranscript({
   timeoutMs = null,
 } = {}) {
   const raw = typeof transcript === 'string' ? transcript : '';
-  if (!apiKey || raw.trim().length <= 1) return { text: raw, changed: false };
+  const useGateway = !apiKey && typeof gatewayUrl === 'string' && gatewayUrl.trim() !== '';
+  if ((!apiKey && !useGateway) || raw.trim().length <= 1) return { text: raw, changed: false };
+
+  const effectiveTimeoutMs =
+    typeof timeoutMs === 'number' && timeoutMs > 0
+      ? timeoutMs
+      : Math.min(8_000, DEFAULT_CLEANUP_TIMEOUT_MS + Math.floor(raw.length / 400) * 1_000);
+
+  if (useGateway) {
+    const headers = { 'content-type': 'application/json', ...(deviceId ? { 'x-rubato-device-id': deviceId } : {}) };
+    const trimmedDraft = draft && typeof draft === 'object'
+      ? {
+          before: typeof draft.before === 'string' ? draft.before.slice(-DRAFT_CONTEXT_CHARS) : '',
+          after: typeof draft.after === 'string' ? draft.after.slice(0, DRAFT_CONTEXT_CHARS) : '',
+        }
+      : undefined;
+    let response;
+    try {
+      response = await fetchImpl(`${gatewayUrl.replace(/\/+$/, '')}/v1/voice/cleanup`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ transcript: raw, draft: trimmedDraft, terms, corrections, languages }),
+        signal: AbortSignal.timeout(effectiveTimeoutMs),
+      });
+    } catch {
+      return { text: raw, changed: false };
+    }
+    if (!response?.ok) return { text: raw, changed: false };
+    const payload = await response.json().catch(() => null);
+    const content = payload?.text;
+    if (typeof content !== 'string') return { text: raw, changed: false };
+    const cleaned = content.trim();
+    if (!isPlausibleCleanup(raw, cleaned)) return { text: raw, changed: false };
+    return { text: cleaned, changed: cleaned !== raw.trim() };
+  }
 
   const systemPrompt = buildCleanupSystemPrompt({ languages, terms, corrections });
   const userPrompt = buildCleanupUserPrompt({ transcript: raw, draft });
   // 긴 발화(수 분)에서 max_completion_tokens 에 걸려 끝이 잘리지 않게 넉넉히 잡는다.
   const maxTokens = Math.min(8192, Math.max(256, Math.ceil(raw.length * 2.5)));
-  const effectiveTimeoutMs =
-    typeof timeoutMs === 'number' && timeoutMs > 0
-      ? timeoutMs
-      : Math.min(8_000, DEFAULT_CLEANUP_TIMEOUT_MS + Math.floor(raw.length / 400) * 1_000);
   const body = {
     model,
     messages: [

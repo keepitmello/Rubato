@@ -1,133 +1,29 @@
 #!/usr/bin/env node
-// Cross-platform entry point for msearch (Windows, macOS, Linux).
-// Mirrors harness/msearch/msearch without requiring /bin/bash.
-import { spawnSync } from 'node:child_process';
+// msearch — 기억 검색 한 줄 진입점 (Windows, macOS, Linux).
+//
+// Node 24+ 하나로 돈다: 색인은 Node 내장 SQLite(FTS5 BM25 + 벡터), 한국어는 조사·어미를 떼는
+// 질의 처리와 FTS5 앞부분 일치로 찾는다. Docker·Redis·JDK·Python 은 쓰지 않는다.
+// 임베딩·번역은 OPENAI_API_KEY 가 있으면 OpenAI 로, 없으면 Rubato AI 게이트웨이로 간다.
 import { existsSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const MSEARCH_MJS = fileURLToPath(import.meta.url);
 export const MSEARCH_DIR = path.dirname(MSEARCH_MJS);
 
-const HELP_TEXT = [
+export const HELP_TEXT = [
   'msearch — 기억 검색 한 줄 진입점.',
   '',
   "  msearch '찾을 내용'      현재 프로젝트 기억과 사용자에 대한 기억에서 검색",
   "  msearch -u '내용'       사용자에 대한 기억에서만 검색",
   "  msearch -a '내용'       모든 기억에서 검색",
+  "  msearch --scope <id> '내용'  한 저장소로 좁혀서",
   '  msearch --list-scopes    색인된 저장소 목록',
   '  msearch --index          색인 갱신 (바뀐 파일만)',
   '  msearch --reindex        전체 재색인',
-  '  msearch --doctor         설치 상태 진단',
+  '  msearch --doctor         설치 상태 진단 (--json 이면 구조화된 결과)',
   '',
 ].join('\n');
-
-function resolveHome(env) {
-  return env.HOME || env.USERPROFILE || homedir();
-}
-
-function pythonChildEnv(env, msearchDir) {
-  const existingPyPath = env.PYTHONPATH ? `${msearchDir}${path.delimiter}${env.PYTHONPATH}` : msearchDir;
-  return { ...env, PYTHONUTF8: '1', PYTHONPATH: existingPyPath };
-}
-
-function checkEnvLock(pyCmd, pyArgs, msearchDir, env) {
-  const envScript = path.join(msearchDir, 'msearch_env.py');
-  if (!existsSync(envScript)) return false;
-  const res = spawnSync(pyCmd, [...pyArgs, envScript], {
-    stdio: 'ignore',
-    env: pythonChildEnv(env, msearchDir),
-    windowsHide: true,
-    timeout: 15_000,
-  });
-  return res.status === 0;
-}
-
-function canRunPython(cmd, args, env) {
-  const res = spawnSync(cmd, [...args, '-c', 'import sys; print(sys.executable)'], {
-    stdio: 'ignore',
-    env,
-    windowsHide: true,
-    timeout: 5_000,
-  });
-  return res.status === 0;
-}
-
-/**
- * Pick the Python interpreter for msearch following harness/msearch/msearch order:
- * 1. Explicit MSEARCH_PYTHON
- * 2. Bundled <msearchDir>/.venv or user ~/.rubato/msearch/.venv that passes msearch_env.py
- * 3. System Python fallback (python / py -3 / python3 on Windows, python3 on POSIX)
- */
-export function resolveMsearchPython({
-  msearchDir = MSEARCH_DIR,
-  env = process.env,
-  platform = process.platform,
-} = {}) {
-  const explicit = typeof env.MSEARCH_PYTHON === 'string' ? env.MSEARCH_PYTHON.trim() : '';
-  if (explicit) {
-    return {
-      command: explicit,
-      prefixArgs: [],
-      envOk: checkEnvLock(explicit, [], msearchDir, env),
-    };
-  }
-
-  const home = resolveHome(env);
-  const userVenv = (env.MSEARCH_VENV_DIR && env.MSEARCH_VENV_DIR.trim()) || path.join(home, '.rubato', 'msearch', '.venv');
-  for (const venvDir of [path.join(msearchDir, '.venv'), userVenv]) {
-    if (!venvDir) continue;
-    const candidates = platform === 'win32'
-      ? [path.join(venvDir, 'Scripts', 'python.exe'), path.join(venvDir, 'bin', 'python')]
-      : [path.join(venvDir, 'bin', 'python'), path.join(venvDir, 'Scripts', 'python.exe')];
-    for (const venvPy of candidates) {
-      if (existsSync(venvPy) && checkEnvLock(venvPy, [], msearchDir, env)) {
-        return { command: venvPy, prefixArgs: [], envOk: true };
-      }
-    }
-  }
-
-  const fallbacks = platform === 'win32'
-    ? [['python', []], ['py', ['-3']], ['python3', []]]
-    : [['python3', []]];
-  for (const [cmd, prefixArgs] of fallbacks) {
-    if (canRunPython(cmd, prefixArgs, env)) {
-      return { command: cmd, prefixArgs, envOk: checkEnvLock(cmd, prefixArgs, msearchDir, env) };
-    }
-  }
-  const defaultCmd = platform === 'win32' ? 'python' : 'python3';
-  return { command: defaultCmd, prefixArgs: [], envOk: false };
-}
-
-function pingRedis(py, msearchDir, env, timeoutSec) {
-  const code = [
-    'import sys, msearch_config, redis',
-    timeoutSec
-      ? `redis.Redis.from_url(msearch_config.REDIS_URL, socket_connect_timeout=${timeoutSec}, socket_timeout=${timeoutSec}).ping()`
-      : 'redis.from_url(msearch_config.REDIS_URL).ping()',
-  ].join('; ');
-  const res = spawnSync(py.command, [...py.prefixArgs, '-c', code], {
-    stdio: 'ignore',
-    env: pythonChildEnv(env, msearchDir),
-    windowsHide: true,
-    timeout: 10_000,
-  });
-  return res.status === 0;
-}
-
-function runPythonScript(py, scriptPath, args, msearchDir, env) {
-  const res = spawnSync(py.command, [...py.prefixArgs, scriptPath, ...args], {
-    stdio: 'inherit',
-    env: pythonChildEnv(env, msearchDir),
-    windowsHide: true,
-  });
-  if (res.error) {
-    process.stderr.write(`msearch: failed to start Python (${py.command}): ${res.error.message}\n`);
-    return 1;
-  }
-  return typeof res.status === 'number' ? res.status : 1;
-}
 
 /**
  * Resolve how any Node caller should execute msearch cleanly across macOS/Linux/Windows.
@@ -148,6 +44,8 @@ export function resolveMsearchExec(
     fallbackMjs = MSEARCH_MJS,
   } = {},
 ) {
+  // MSEARCH_BIN may still point at an older Python wrapper on some machines; UTF-8 keeps its Korean output
+  // readable on Windows pipes. Harmless for the Node entry point.
   const baseEnv = { ...env, PYTHONUTF8: '1' };
   const target = typeof bin === 'string' && bin.trim() ? bin.trim() : 'msearch';
   const runNodeScript = (scriptPath) => ({
@@ -178,50 +76,55 @@ export function resolveMsearchExec(
   return { command: target, args: [...args], env: baseEnv, shell: false, windowsHide: true };
 }
 
-export function runMsearchCli(argv = process.argv.slice(2), { msearchDir = MSEARCH_DIR, env = process.env, platform = process.platform } = {}) {
+/** The checks a session start runs: can search run here at all (node:sqlite with FTS5, the index openable). */
+async function health(env, stderr) {
+  const { nodeVersionOk, MIN_NODE } = await import('./src/doctor.mjs');
+  if (!nodeVersionOk()) {
+    stderr.write(`Node ${process.versions.node} 은 node:sqlite 가 없다 — Node ${MIN_NODE.join('.')}+ 필요 (msearch --doctor)\n`);
+    return 1;
+  }
+  try {
+    const { loadConfig } = await import('./src/config.mjs');
+    const { openStore } = await import('./src/store.mjs');
+    const store = await openStore(loadConfig(env));
+    store.get("SELECT count(*) AS n FROM chunks_fts WHERE chunks_fts MATCH 'msearch'");
+    store.close();
+    return 0;
+  } catch (error) {
+    stderr.write(`색인 DB 를 못 연다: ${error?.message ?? error} (msearch --doctor)\n`);
+    return 1;
+  }
+}
+
+/** One msearch command. Returns the exit code. */
+export async function runMsearchCli(argv = process.argv.slice(2), {
+  env = process.env, cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr, fetchImpl = globalThis.fetch,
+} = {}) {
   const first = argv[0] ?? '';
   if (first === '' || first === '-h' || first === '--help') {
-    process.stdout.write(HELP_TEXT);
+    stdout.write(HELP_TEXT);
     return 0;
   }
-
-  const py = resolveMsearchPython({ msearchDir, env, platform });
-  const doctor = path.join(msearchDir, 'msearch_doctor.py');
-
-  if (first === '--doctor') {
-    return runPythonScript(py, doctor, argv.slice(1), msearchDir, env);
-  }
-
-  if (first === '--health') {
-    if (!py.envOk) {
-      process.stderr.write('python 환경이 잠금과 다르다 (msearch --doctor)\n');
+  try {
+    if (first === '--doctor') {
+      const { runDoctorCli } = await import('./src/doctor.mjs');
+      return await runDoctorCli(argv.slice(1), { env, stdout, fetchImpl });
+    }
+    if (first === '--health') return await health(env, stderr);
+    if (first === '--index' || first === '--reindex') {
+      const { runIndexCli } = await import('./src/cli.mjs');
+      return await runIndexCli({ incremental: first === '--index', env, stdout, stderr, fetchImpl });
+    }
+    const { runSearchCli } = await import('./src/cli.mjs');
+    return await runSearchCli(argv, { env, cwd, stdout, stderr, fetchImpl });
+  } catch (error) {
+    if (error?.code === 'ERR_UNKNOWN_BUILTIN_MODULE' || /node:sqlite/.test(String(error?.message))) {
+      stderr.write(`msearch: 이 Node(${process.versions.node})에는 node:sqlite 가 없다. Node 22.13+ 가 필요하다 (msearch --doctor).\n`);
       return 1;
     }
-    if (!pingRedis(py, msearchDir, env, 2)) {
-      process.stderr.write('Redis 가 응답하지 않는다 (msearch --doctor)\n');
-      return 1;
-    }
-    return 0;
+    stderr.write(`msearch: ${error?.stack ?? error}\n`);
+    return 1;
   }
-
-  if (!py.envOk) {
-    process.stderr.write('msearch: Python 환경이 저장소 잠금과 다릅니다.\n\n');
-    return runPythonScript(py, doctor, [], msearchDir, env);
-  }
-
-  if (first === '--index') {
-    return runPythonScript(py, path.join(msearchDir, 'memory-index.py'), ['--incremental'], msearchDir, env);
-  }
-  if (first === '--reindex') {
-    return runPythonScript(py, path.join(msearchDir, 'memory-index.py'), ['--force'], msearchDir, env);
-  }
-
-  if (!pingRedis(py, msearchDir, env, 0)) {
-    process.stderr.write('msearch: 검색 백엔드에 연결하지 못했습니다.\n\n');
-    return runPythonScript(py, doctor, [], msearchDir, env);
-  }
-
-  return runPythonScript(py, path.join(msearchDir, 'memory-search.py'), argv, msearchDir, env);
 }
 
 function isDirectEntrypoint() {
@@ -237,5 +140,7 @@ function isDirectEntrypoint() {
 }
 
 if (isDirectEntrypoint()) {
-  process.exitCode = runMsearchCli(process.argv.slice(2));
+  const code = await runMsearchCli(process.argv.slice(2));
+  // stdout 이 파이프일 때 다 비운 뒤에 끝낸다.
+  process.exitCode = code;
 }

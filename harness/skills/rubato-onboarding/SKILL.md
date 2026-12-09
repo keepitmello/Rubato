@@ -70,15 +70,11 @@ The JSON output reports `platform`, `completedCount`, `totalCount`, `allDone`, `
 - **macOS**: install `CuaDriver.app` in `/Applications` (or `cua-driver` in `~/.local/bin`), start it, and verify `cua-driver permissions status --json` shows both Accessibility and Screen Recording granted (the OS permission toggle is the one step that requires the user's approval).
 
 ### Step 4: Memory Search (`memory`)
-Four prerequisites: Redis, Python venv, JDK 17, and `OPENAI_API_KEY`.
-```bash
-<onboard> setup-memory-redis --json        # Docker container on Windows, launchd on macOS
-<onboard> setup-memory-venv --json         # Creates ~/.rubato/msearch/.venv from requirements.lock
-<onboard> set-memory-key --key-env OPENAI_API_KEY --json
-```
-- If `steps.memory.java` is `false`, install JDK 17:
-  - Windows: `winget install EclipseAdoptium.Temurin.17.JDK`
-  - macOS: `brew install openjdk@17`
+Memory search works **out of the box** with zero external installs — embedded Node SQLite (FTS5 + vector hybrid search) keeps all memory files and indexes strictly local, and Rubato's built-in AI gateway handles embeddings and short Korean-to-English query translation without Docker, Redis, JDK 17, Python venv, or a personal `OPENAI_API_KEY`.
+- Optional: if the user prefers to use their own `OPENAI_API_KEY` directly (or explicitly disabled `RUBATO_AI_GATEWAY_URL`):
+  ```bash
+  <onboard> set-memory-key --key-env OPENAI_API_KEY --json
+  ```
 
 ### Step 5: Segno Companion (`segno`)
 ```bash

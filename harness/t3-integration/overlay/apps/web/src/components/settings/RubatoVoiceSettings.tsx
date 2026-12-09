@@ -28,6 +28,9 @@ function keyDescription(status: VoiceSettingsStatus): string {
   const { source, preview } = status.apiKey;
   if (source === "settings") return `Saved on this Mac: ${preview ?? "…"}. Only this Mac sends it, to OpenAI.`;
   if (source === "environment") return `Using OPENAI_API_KEY from the app's environment: ${preview ?? "…"}. A key saved here takes its place.`;
+  if (status.mode === "gateway") {
+    return "Optional. Built-in Rubato voice works without an API key; add your own OpenAI API key for direct unlimited transcription.";
+  }
   return "Transcription needs an OpenAI API key. It stays on this Mac.";
 }
 
@@ -98,7 +101,9 @@ export function RubatoVoiceSettingsSection() {
     void run("Could not save the model", () => rubatoVoiceSettings.saveModel(environmentId, model));
   };
 
-  const statusBadge = status?.ready ? (
+  const statusBadge = status?.mode === "gateway" ? (
+    <Badge variant="success">Built-in</Badge>
+  ) : status?.ready ? (
     <Badge variant="success">Ready</Badge>
   ) : status?.apiKey.source === null ? (
     <Badge variant="outline">Needs an API key</Badge>
@@ -132,7 +137,11 @@ export function RubatoVoiceSettingsSection() {
           <SettingsRow
             id="rubato-voice-status"
             title="Dictation"
-            description="The microphone beside the composer records on this Mac. OpenAI turns the recording into text at the cursor."
+            description={
+              status.mode === "gateway"
+                ? "Built-in Rubato voice (no API key needed). The microphone beside the composer transcribes through Rubato's gateway with a daily limit."
+                : "The microphone beside the composer records on this Mac. OpenAI turns the recording into text at the cursor."
+            }
             status={statusBadge}
           />
           <SettingsRow

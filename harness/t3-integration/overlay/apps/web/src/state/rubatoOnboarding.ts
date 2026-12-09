@@ -43,13 +43,12 @@ export interface OnboardingStatus {
     };
     readonly memory: {
       readonly done: boolean;
-      readonly redis: boolean;
-      readonly python: boolean;
-      readonly java: boolean;
+      readonly embedded: boolean;
+      readonly sqlite: boolean;
+      readonly gateway: boolean;
+      readonly gatewayUrl: string | null;
       readonly apiKey: boolean;
-      readonly expectedJava: string;
-      readonly dockerAvailable: boolean;
-      readonly uvAvailable: boolean;
+      readonly mode: "custom-key" | "gateway" | "unavailable";
     };
     readonly segno: {
       readonly done: boolean;
@@ -180,11 +179,6 @@ export const rubatoOnboarding = {
   },
   async saveMemoryKey(env: EnvironmentId | null, apiKey: string): Promise<OnboardingStatus> {
     const next = await call<OnboardingStatus>(env, "save-memory-key", { apiKey });
-    publish(next);
-    return next;
-  },
-  async setupMsearchRedis(env: EnvironmentId | null): Promise<OnboardingStatus> {
-    const next = await call<OnboardingStatus>(env, "setup-msearch-redis");
     publish(next);
     return next;
   },
