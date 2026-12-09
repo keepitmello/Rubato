@@ -13,7 +13,8 @@ A row in System Settings can read "on" and still be denied: the grant is bound t
 - `ax_window_unresolved`: the window exists for WindowServer but has no accessibility window. Bring the app forward and read again; with Stage Manager on, strip windows often have none. If it stays empty, stop instead of guessing coordinates.
 - `window_id_not_found` / `window_owner_pid_mismatch`: list windows again; the window closed or belongs to another process.
 - An app that runs but has no window at all, and `open -a` brings none up (seen with System Settings), is stuck. Quitting and reopening it is the fix. Do that yourself only for an app with no unsaved work, such as System Settings; otherwise ask the user.
-- `Missing required integer field`: `call` takes JSON on stdin, not flags.
+- `unknown option '--json'`: `cua-driver call` always returns JSON and has no `--json` flag (only `cua-driver permissions status --json` takes `--json`). Pass JSON as a positional argument or on stdin.
+- Unrelated system/permission dialog on screen (e.g. another app's `SecurityAgent` prompt): never type into or dismiss it, but continue acting on the target app if its controls remain reachable; stop only when the target interaction itself is blocked.
 - `"status":"refused"`: nothing was dispatched. Read again and retry once.
 - Any other failure during or after dispatch: treat delivery as unknown. Observe before deciding anything.
 - Expected state is already present: do not repeat the mutation.

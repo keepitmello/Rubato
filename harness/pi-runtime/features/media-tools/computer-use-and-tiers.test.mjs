@@ -340,3 +340,16 @@ test("resolveWorkerNode prefers standalone Node under Electron and falls back cl
 		{ command: electronBin, stripElectronNode: false },
 	);
 });
+
+test("buildCuaWorkerSystemPrompt matches cua-driver 0.71+ CLI contract without stale --json flag", () => {
+	const prompt = buildCuaWorkerSystemPrompt("cua-test-1");
+	assert.doesNotMatch(prompt, /cua-driver call <tool> --json/);
+	assert.match(prompt, /"session":"cua-test-1"/);
+	assert.match(prompt, /\brun_steps\b/);
+	assert.match(prompt, /\bpress_key\b/);
+	assert.match(prompt, /\bclipboard_write\b/);
+	assert.match(prompt, /since":"latest"/);
+	assert.match(prompt, /list_windows/);
+	assert.match(prompt, /window_id/);
+	assert.match(prompt, /SecurityAgent/);
+});
