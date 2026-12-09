@@ -36,7 +36,7 @@ export const PRODUCT_MODEL_ORDER = Object.freeze({
     "claude-fable-5",
     "claude-opus-4-6",
   ]),
-  agy: Object.freeze(["gemini-4-neon", "gemini-4-argon", "gemini-4-hydrogen"]),
+  agy: Object.freeze(["gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-4-hydrogen"]),
   xai: Object.freeze(["grok-4.7"]),
   "google-vertex": Object.freeze(["gemini-4-argon"]),
   kiro: Object.freeze(["gpt-5.6-sol", "claude-opus-5"]),
@@ -92,6 +92,7 @@ export const ACCOUNT_LANE_SUFFIXES = Object.freeze(["-sub", "-sub2"]);
 
 const AGY_MODEL_LABELS = Object.freeze({
   "gemini-4-neon": "Neon 4",
+  "gemini-4-carbon": "Carbon 4",
   "gemini-4-argon": "Argon 4",
   "gemini-4-hydrogen": "Hydrogen 4",
 });

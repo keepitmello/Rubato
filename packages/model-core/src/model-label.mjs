@@ -34,6 +34,7 @@ const EXACT_LABELS = Object.freeze({
   "gpt-daybreak-blue-latest-fast": "Daybreak Blue",
   "kimi-k3": "Kimi K3",
   "gemini-4-argon": "Gemini 4 Argon",
+  "gemini-4-carbon": "Gemini 4 Carbon",
   "gemini-4-hydrogen": "Gemini 4 Hydrogen",
   "gemini-4-neon": "Gemini 4 Neon",
   "deepseek-v4.1-flash": "v4.1 Flash",

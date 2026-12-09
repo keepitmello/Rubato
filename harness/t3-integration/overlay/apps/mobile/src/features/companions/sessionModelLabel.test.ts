@@ -7,6 +7,8 @@ describe("session activity model labels", () => {
     ["openai-codex/GPT-6.2-Sol", undefined, "6.2 sol"],
     ["rubato-agy-cli/agy-rubato-lead/Gemini 4 Neon", "medium", "4 neon medium"],
     ["gemini-4-neon-high", undefined, "4 neon high"],
+    ["rubato-agy-cli/agy-rubato-lead/Gemini 4 Carbon", "medium", "4 carbon medium"],
+    ["gemini-4-carbon-high", undefined, "4 carbon high"],
     ["anthropic/claude-opus-4-6", "medium", "Claude Opus 4.6 medium"],
   ])("formats %s without the provider path", (model, effort, expected) => {
     expect(sessionModelLabel(model, effort)).toBe(expected);

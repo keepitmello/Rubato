@@ -592,6 +592,11 @@ test('listConfiguredAgyModels and createOrdinaryAgyDispatcher handle multi-accou
     ['agy/sub/gemini-4-neon', 'Neon 4 [sub]', 'high'],
     ['agy/sub2/gemini-4-neon', 'Neon 4 [sub2]', 'high'],
   ]);
+  assert.deepEqual(models.filter((m) => m.id.endsWith('/gemini-4-carbon')).map((m) => [`${m.provider}/${m.id}`, m.name, m.startThinkingLevel]), [
+    ['agy/main/gemini-4-carbon', 'Carbon 4', 'medium'],
+    ['agy/sub/gemini-4-carbon', 'Carbon 4 [sub]', 'medium'],
+    ['agy/sub2/gemini-4-carbon', 'Carbon 4 [sub2]', 'medium'],
+  ]);
   assert.deepEqual(
     models.find((m) => m.id === 'main/gemini-4-neon')?.thinkingLevelMap,
     { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
@@ -602,6 +607,10 @@ test('listConfiguredAgyModels and createOrdinaryAgyDispatcher handle multi-accou
   );
   assert.deepEqual(
     models.find((m) => m.id === 'main/gemini-4-argon')?.thinkingLevelMap,
+    { low: 'low', medium: 'medium', high: 'high' },
+  );
+  assert.deepEqual(
+    models.find((m) => m.id === 'main/gemini-4-carbon')?.thinkingLevelMap,
     { low: 'low', medium: 'medium', high: 'high' },
   );
 

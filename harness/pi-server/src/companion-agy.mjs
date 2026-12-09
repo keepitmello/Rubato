@@ -489,7 +489,7 @@ export async function listConfiguredAgyAccounts(env = process.env) {
 /** Unified Pi catalog rows for every configured AGY Google account and Gemini model. */
 export async function listConfiguredAgyModels(env = process.env) {
   const accounts = await listConfiguredAgyAccounts(env);
-  const baseModels = PRODUCT_MODEL_ORDER.agy ?? ['gemini-4-neon', 'gemini-4-argon', 'gemini-4-hydrogen'];
+  const baseModels = PRODUCT_MODEL_ORDER.agy ?? ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-4-hydrogen'];
   const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const rows = [];
   for (const account of accounts) {
