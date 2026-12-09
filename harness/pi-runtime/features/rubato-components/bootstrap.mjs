@@ -12,7 +12,7 @@ import { createServiceTierFeature } from "../service-tier/extension.mjs";
 import terminal from "../terminal/src/index.ts";
 import mediaTools from "../media-tools/src/index.mjs";
 import { loopGuardExtension, registerApplyPatchExtension, toolPairGuardExtension } from "../tool-guards/index.mjs";
-import { createBashTimeoutExtension, createHooksExtension, createPermissionExtension } from "../tool-policy/index.mjs";
+import { createBashTimeoutExtension, createGuiCommandGuardExtension, createHooksExtension, createPermissionExtension } from "../tool-policy/index.mjs";
 import { createProvidersExtension } from "../../node_modules/@earendil-works/pi-ai/dist/rubato-features/providers/extension.mjs";
 import { createProviderExecution } from "../../node_modules/@earendil-works/pi-ai/dist/rubato-features/provider-execution/extension.mjs";
 import { createGptAccountExtension } from "../../node_modules/@earendil-works/pi-ai/dist/rubato-features/providers/auth-pool/gpt-account.mjs";
@@ -106,6 +106,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
       ...createSessionLinkFactories({ sessionLink, companion: false }),
       ...createAdapterHookFactories().filter((item) => item.name !== "rubato-measurement"),
       { name: "rubato-bash-timeout", factory: createBashTimeoutExtension() },
+      { name: "rubato-gui-command-guard", factory: createGuiCommandGuardExtension() },
       { name: "terminal", factory: (pi) => terminal(pi, { ...terminalOptions, createSettingsManager: () => settings }) },
       { name: "media-tools", factory: (pi) => mediaTools(pi, { createSettingsManager: () => settings }) },
       { name: "codemode", factory: (pi) => codemode(pi, codemodeOptions) },
@@ -173,6 +174,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
     ...createRemoteSurfaceFactories({ env, hosted }),
     ...createTuiInputFactories(),
     { name: "rubato-bash-timeout", factory: createBashTimeoutExtension() },
+    { name: "rubato-gui-command-guard", factory: createGuiCommandGuardExtension() },
     // The companion gets no watch tool either: it learns of other conversations from their messages.
     { name: "terminal", factory: (pi) => terminal(env.RUBATO_PI_ROLE === "companion" ? withoutTools(pi, COMPANION_WITHHELD_TERMINAL_TOOLS) : pi,
       { ...terminalOptions, createSettingsManager: () => settings }) },
@@ -257,6 +259,7 @@ export function createRubatoChildExtensionFactories({ cwd, agentDir, settingsMan
     { name: "rubato-todo", factory: createTodoExtension() },
     { name: "rubato-goal", factory: createGoalExtension({ agentDir, env }) },
     { name: "rubato-bash-timeout", factory: createBashTimeoutExtension() },
+    { name: "rubato-gui-command-guard", factory: createGuiCommandGuardExtension() },
     { name: "terminal", factory: (pi) => terminal(pi, { createSettingsManager: () => settings }) },
     { name: "media-tools", factory: (pi) => mediaTools(pi, { createSettingsManager: () => settings }) },
     { name: "codemode", factory: (pi) => codemode(pi) },

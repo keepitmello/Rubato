@@ -31,3 +31,11 @@ export {
   createBashTimeoutExtension,
   resolveBashTimeoutDefaults,
 } from "./bash-timeout.mjs";
+
+export {
+  BLOCKED_GUI_COMMANDS,
+  createGuiCommandGuardExtension,
+  detectBlockedGuiCommand,
+  detectBlockedGuiEvalCode,
+  guiCommandGuardExtension,
+} from "./gui-command-guard.mjs";
