@@ -961,8 +961,9 @@ export function formatAllocationNow(usage, env = process.env) {
 export async function usageJson(ctx, overrides = {}) {
   const env = ctx.env ?? process.env;
   const credentials = credentialsOf(ctx);
+  const disabled = readDisabledProviders({ home: homeOf(ctx) });
   return collectUsage({
-    providers: PROVIDERS,
+    providers: PROVIDERS.filter((provider) => !disabled.has(provider.id)),
     accountsOf: (providerId) => listProviderAccounts(providerId, ctx),
     credentialOf: (providerId) => credentials.read(providerId),
     slotOf: (credential, name) => findSlot(credential, name),
