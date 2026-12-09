@@ -1,17 +1,14 @@
-// Settings > Onboarding ("시작하기"): aggregates real setup status across the 5 checklist items
-// (1. Models, 2. Browser agent, 3. Computer use & permissions, 4. Memory search, 5. Segno)
+// Settings > Onboarding ("시작하기"): aggregates real setup status across the 4 checklist items
+// (1. Models, 2. Browser agent, 3. Computer use & permissions, 4. Segno)
 // and provides one-click local setup helpers for macOS and Windows.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-import { builtinModules } from 'node:module';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { authService } from '../auth/service.mjs';
 import { browserAgentService } from '../browser-agent/service.mjs';
 import { companionService } from '../companion/service.mjs';
-import { resolveAiGatewayUrl } from '../voice/gateway.mjs';
 import { findAsideSoulTargets } from '../../../scripts/apply-browser-soul.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -60,34 +57,6 @@ function resolveCuaDriverBin({ platform = process.platform, env = process.env } 
   }
   const localBin = path.join(home, '.local', 'bin', 'cua-driver');
   return existsSync(localBin) ? localBin : 'cua-driver';
-}
-
-function expandHome(value, home) {
-  if (value === '~') return home;
-  if (value.startsWith('~/') || value.startsWith('~\\')) {
-    return path.join(home, value.slice(2));
-  }
-  return value;
-}
-
-/** Matches msearch_config.py STATE_DIR resolution: MSEARCH_STATE_DIR > ROO_MEMORY_STATE_DIR > <root>/../msearch-state. */
-export function resolveMsearchStateDir({ env = process.env } = {}) {
-  const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  const explicit = env.MSEARCH_STATE_DIR?.trim() || env.ROO_MEMORY_STATE_DIR?.trim();
-  if (explicit) return expandHome(explicit, home);
-  const rootRaw = env.MSEARCH_ROOT?.trim() || env.ROO_MEMORY_ROOT?.trim();
-  const memoryRoot = rootRaw ? expandHome(rootRaw, home) : path.join(home, '.rubato', 'memory', 'agents');
-  return path.join(path.dirname(memoryRoot), 'msearch-state');
-}
-
-function envFileHasOpenAiKey(filePath) {
-  if (!existsSync(filePath)) return false;
-  try {
-    const content = readFileSync(filePath, 'utf8');
-    return /^\s*(?:export\s+)?OPENAI_API_KEY\s*=\s*["']?[^\s"'#]+/m.test(content);
-  } catch {
-    return false;
-  }
 }
 
 function probeBrowserSoul({ env = process.env, harnessDir = HARNESS_DIR } = {}) {
@@ -154,52 +123,6 @@ function probeComputerUse({ platform = process.platform, env = process.env } = {
   };
 }
 
-function probeMemorySearch({ env = process.env, harnessDir = HARNESS_DIR } = {}) {
-  const msearchDir = path.join(harnessDir, 'msearch');
-  const embedded = existsSync(path.join(msearchDir, 'msearch.mjs'));
-  const sqlite = builtinModules.includes('sqlite') || builtinModules.includes('node:sqlite');
-
-  // Optional personal OpenAI API key; when absent, Rubato's built-in AI gateway handles embeddings & query translation.
-  const stateEnvFile = path.join(resolveMsearchStateDir({ env }), '.env');
-  let apiKey = Boolean(env.OPENAI_API_KEY && env.OPENAI_API_KEY.trim());
-  if (!apiKey) {
-    apiKey = envFileHasOpenAiKey(stateEnvFile);
-  }
-  const gatewayUrl = resolveAiGatewayUrl(env);
-  const gateway = !apiKey && gatewayUrl !== null;
-
-  return {
-    done: Boolean(embedded && sqlite && (apiKey || gateway)),
-    embedded,
-    sqlite,
-    gateway,
-    gatewayUrl,
-    apiKey,
-    mode: apiKey ? 'custom-key' : gateway ? 'gateway' : 'unavailable',
-  };
-}
-
-function saveMemoryApiKey(apiKey, { env = process.env } = {}) {
-  if (typeof apiKey !== 'string' || !apiKey.trim()) {
-    throw new OnboardingError('invalid-key', 'OpenAI API key is required.');
-  }
-  const dir = resolveMsearchStateDir({ env });
-  const envFile = path.join(dir, '.env');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  let lines = [];
-  if (existsSync(envFile)) {
-    try {
-      lines = readFileSync(envFile, 'utf8')
-        .split(/\r?\n/)
-        .filter((line) => !/^\s*(?:export\s+)?OPENAI_API_KEY\s*=/.test(line));
-    } catch { lines = []; }
-  }
-  lines.push(`OPENAI_API_KEY=${apiKey.trim()}`);
-  const tmp = `${envFile}.${randomUUID()}.tmp`;
-  writeFileSync(tmp, `${lines.filter(Boolean).join('\n')}\n`, { mode: 0o600 });
-  renameSync(tmp, envFile);
-}
-
 export async function launchEgoInstaller({ platform = process.platform, downloadOnly = false } = {}) {
   const url = platform === 'win32' ? EGO_INSTALLER_URLS.win32 : EGO_INSTALLER_URLS.darwin;
   const filename = platform === 'win32' ? 'egoliteSetup.exe' : 'egolite.dmg';
@@ -232,7 +155,6 @@ export function createOnboardingService({
   getCompanionStatus,
   enableCompanion,
   checkComputerUse,
-  checkMemory,
   installEgo,
 } = {}) {
   const readAuth = getAuthStatus ?? (async () => authService().handle('status'));
@@ -240,7 +162,6 @@ export function createOnboardingService({
   const readCompanion = getCompanionStatus ?? (async () => companionService().handle('status'));
   const turnOnCompanion = enableCompanion ?? (async () => companionService().handle('save-settings', { patch: { enabled: true } }));
   const readCua = checkComputerUse ?? (() => probeComputerUse({ platform, env }));
-  const readMemory = checkMemory ?? (() => probeMemorySearch({ platform, env, harnessDir }));
   const runInstallEgo = installEgo ?? ((opts = {}) => launchEgoInstaller({ platform, ...opts }));
 
   async function buildStatus() {
@@ -286,7 +207,6 @@ export function createOnboardingService({
     };
 
     const computerUseStep = await Promise.resolve().then(readCua);
-    const memoryStep = await Promise.resolve().then(readMemory);
 
     const segnoEnabled = Boolean(
       companion?.settings?.enabled
@@ -301,10 +221,9 @@ export function createOnboardingService({
       models: modelsStep,
       browser: browserStep,
       computerUse: computerUseStep,
-      memory: memoryStep,
       segno: segnoStep,
     };
-    const ordered = [modelsStep, browserStep, computerUseStep, memoryStep, segnoStep];
+    const ordered = [modelsStep, browserStep, computerUseStep, segnoStep];
     const completedCount = ordered.filter((s) => s.done).length;
     const totalCount = ordered.length;
 
@@ -346,10 +265,6 @@ export function createOnboardingService({
           throw new OnboardingError('browser-soul-failed', message, 500);
         }
         return { ...parsed, status: await buildStatus() };
-      }
-      if (action === 'save-memory-key') {
-        saveMemoryApiKey(input?.apiKey, { env });
-        return buildStatus();
       }
       if (action === 'enable-segno') {
         await turnOnCompanion();

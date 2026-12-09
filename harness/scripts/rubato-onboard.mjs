@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Headless, cross-platform CLI for Rubato onboarding (macOS, Windows, Linux).
 // Designed so another agent in another harness (Claude Code, Codex, Antigravity,
-// Cursor, OpenCode, etc.) can diagnose, configure, and verify all 5 Rubato
+// Cursor, OpenCode, etc.) can diagnose, configure, and verify all 4 Rubato
 // onboarding steps without touching the GUI.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -11,10 +11,7 @@ import { createAuthService } from "../t3-integration/src/auth/service.mjs";
 import { createEffortSettings } from "../t3-integration/src/auth/effort.mjs";
 import { createBrowserAgentService } from "../t3-integration/src/browser-agent/service.mjs";
 import { createCompanionService } from "../t3-integration/src/companion/service.mjs";
-import {
-  createOnboardingService,
-  resolveMsearchStateDir,
-} from "../t3-integration/src/onboarding/service.mjs";
+import { createOnboardingService } from "../t3-integration/src/onboarding/service.mjs";
 import {
   BUNDLE_MANIFEST,
   packagedRuntimeEnv,
@@ -26,7 +23,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HARNESS_DIR = path.resolve(HERE, "..");
 const REPO_OR_BUNDLE_ROOT = path.resolve(HARNESS_DIR, "..");
 
-const VALID_STEPS = new Set(["models", "browser", "computerUse", "memory", "segno"]);
+const VALID_STEPS = new Set(["models", "browser", "computerUse", "segno"]);
 
 /**
  * When invoked directly from a packaged bundle (`<bundle>/harness/scripts/rubato-onboard.mjs`),
@@ -63,7 +60,7 @@ export function buildNextActions(status, { platform = status.platform ?? process
   const isWin = platform === "win32";
   const missing = [];
   const nextActions = [];
-  const { models, browser, computerUse, memory, segno } = status.steps;
+  const { models, browser, computerUse, segno } = status.steps;
 
   if (!models.done) {
     missing.push("models");
@@ -124,23 +121,6 @@ export function buildNextActions(status, { platform = status.platform ?? process
           "cua-driver permissions status --json",
         ];
     nextActions.push({ step: "computerUse", reason, commands });
-  }
-
-  if (!memory.done) {
-    missing.push("memory");
-    const subMissing = [];
-    const commands = [];
-    if (!memory.embedded) subMissing.push("embeddedMsearch");
-    if (!memory.sqlite) subMissing.push("nodeSqlite");
-    if (!memory.apiKey && !memory.gateway) {
-      subMissing.push("openaiApiKeyOrGateway");
-      commands.push(`${cmd} set-memory-key --key-env OPENAI_API_KEY --json`);
-    }
-    nextActions.push({
-      step: "memory",
-      reason: `Built-in memory search is unavailable (${subMissing.join(", ")}).`,
-      commands,
-    });
   }
 
   if (!segno.done) {
@@ -224,8 +204,7 @@ function formatStatusText(report) {
   lines.push(`  [${s.models.done ? "x" : " "}] 1. models       — ${s.models.done ? `${s.models.connectedCount} connected (${s.models.connectedProviders.join(", ")})` : s.models.authError ? `error: ${s.models.authError}` : "none connected"}`);
   lines.push(`  [${s.browser.done ? "x" : " "}] 2. browser      — backend=${s.browser.backend}, ego=${s.browser.installed.ego ? "installed" : "missing"}, aside=${s.browser.installed.aside ? "installed" : "missing"}`);
   lines.push(`  [${s.computerUse.done ? "x" : " "}] 3. computerUse  — installed=${s.computerUse.installed}, running=${s.computerUse.running}, permissions=${s.computerUse.permissionsGranted}`);
-  lines.push(`  [${s.memory.done ? "x" : " "}] 4. memory       — embedded=${s.memory.embedded}, sqlite=${s.memory.sqlite}, mode=${s.memory.mode}`);
-  lines.push(`  [${s.segno.done ? "x" : " "}] 5. segno        — enabled=${s.segno.enabled}`);
+  lines.push(`  [${s.segno.done ? "x" : " "}] 4. segno        — enabled=${s.segno.enabled}`);
   if (report.nextActions.length > 0) {
     lines.push("", "Next actions:");
     for (const item of report.nextActions) {
@@ -247,9 +226,8 @@ function buildGuide(platform = process.platform) {
       `   Optional thinking effort: ${cmd} set-effort medium --json`,
       `3. Browser agent: ${cmd} set-browser --backend ego|aside --json  (+ install-ego --download-only / apply-browser-soul)`,
       `4. Computer use: ensure cua-driver is installed and running (macOS also needs Accessibility + Screen Recording permissions).`,
-      `5. Memory search (msearch): ready out of the box with embedded SQLite + Rubato's AI gateway (no Docker/Redis/JDK/Python/API key needed; optional personal key via ${cmd} set-memory-key --key-env OPENAI_API_KEY --json)`,
-      `6. Segno companion: ${cmd} enable-segno --json`,
-      `7. Verify: ${cmd} verify --json  (exits 0 when complete; supports --require models,browser,segno)`,
+      `5. Segno companion: ${cmd} enable-segno --json`,
+      `6. Verify: ${cmd} verify --json  (exits 0 when complete; supports --require models,browser,segno)`,
     ],
   };
 }
@@ -269,7 +247,6 @@ function usageText(platform = process.platform) {
     "              [--ego-model <p/m>] [--json]",
     "  apply-browser-soul [--target auto|aside|ego]     Apply bundled browser-soul.md",
     "  install-ego [--download-only] [--json]           Download (and optionally launch) ego (lite) installer",
-    "  set-memory-key (--key|--key-env|--key-stdin)     Save an optional personal OPENAI_API_KEY for direct memory embeddings",
     "  enable-segno [--json]                            Enable Segno companion",
     "  disable-segno [--json]                           Disable Segno companion",
     "",
@@ -337,7 +314,6 @@ export async function main(argv = process.argv.slice(2), io = {}) {
         harnessDir,
         bundleDir: env.RUBATO_BUNDLE_DIR || null,
         t3Home: env.RUBATO_T3_HOME || env.T3CODE_HOME || path.join(home, ".rubato", "t3-home"),
-        msearchStateDir: resolveMsearchStateDir({ env }),
       },
     };
   };
@@ -414,16 +390,6 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       const payload = { ok: true, ...result, status: enrichStatus(result.status) };
       if (asJson) reply(payload);
       else stdout.write(`ego (lite) installer ${result.launched ? "launched" : "downloaded"}: ${result.path}\n`);
-      return 0;
-    }
-
-    if (command === "set-memory-key") {
-      const apiKey = await resolveSecretFromFlags(flags, { keyName: "key", env, stdin });
-      const raw = await onboardingSvc.handle("save-memory-key", { apiKey });
-      const status = enrichStatus(raw);
-      const payload = { ok: true, status };
-      if (asJson) reply(payload);
-      else stdout.write(`Saved OPENAI_API_KEY to ${status.paths.msearchStateDir}.\n`);
       return 0;
     }
 

@@ -41,15 +41,6 @@ export interface OnboardingStatus {
       readonly permissionsGranted: boolean;
       readonly platform: string;
     };
-    readonly memory: {
-      readonly done: boolean;
-      readonly embedded: boolean;
-      readonly sqlite: boolean;
-      readonly gateway: boolean;
-      readonly gatewayUrl: string | null;
-      readonly apiKey: boolean;
-      readonly mode: "custom-key" | "gateway" | "unavailable";
-    };
     readonly segno: {
       readonly done: boolean;
       readonly enabled: boolean;
@@ -120,7 +111,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** Whether onboarding has been fetched and still has incomplete items (< 5/5). */
+/** Whether onboarding has been fetched and still has incomplete items (< 4/4). */
 export function isRubatoOnboardingIncomplete(): boolean {
   return !cachedDismissed && cachedStatus !== null && !cachedStatus.allDone;
 }
@@ -176,11 +167,6 @@ export const rubatoOnboarding = {
     }>(env, "apply-browser-soul", target ? { target } : {});
     if (res.status) publish(res.status);
     return res;
-  },
-  async saveMemoryKey(env: EnvironmentId | null, apiKey: string): Promise<OnboardingStatus> {
-    const next = await call<OnboardingStatus>(env, "save-memory-key", { apiKey });
-    publish(next);
-    return next;
   },
   async enableSegno(env: EnvironmentId | null): Promise<OnboardingStatus> {
     const next = await call<OnboardingStatus>(env, "enable-segno");

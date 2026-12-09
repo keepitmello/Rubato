@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createOnboardingService, handleOnboardingRequest } from "../src/onboarding/service.mjs";
 import { shouldStripPath } from "../packaging/stage-rubato-bundle.mjs";
 
-test("onboarding status counts all 5 steps and only sets allDone when 5/5 complete", async () => {
+test("onboarding status counts all 4 steps and only sets allDone when 4/4 complete", async () => {
   let segnoEnabled = false;
   const service = createOnboardingService({
     platform: "win32",
@@ -19,20 +19,20 @@ test("onboarding status counts all 5 steps and only sets allDone when 5/5 comple
       egoModel: "xai/grok-4.7",
     }),
     checkComputerUse: () => ({ done: true, installed: true, running: true, permissionsGranted: true, platform: "win32" }),
-    checkMemory: () => ({ done: true, embedded: true, sqlite: true, gateway: true, gatewayUrl: "https://rubato-ai-gateway.keepitmello.workers.dev", apiKey: false, mode: "gateway" }),
     getCompanionStatus: async () => ({ settings: { enabled: segnoEnabled } }),
     enableCompanion: async () => { segnoEnabled = true; },
   });
 
   const before = await service.handle("status");
-  assert.equal(before.completedCount, 4);
-  assert.equal(before.totalCount, 5);
+  assert.equal(before.completedCount, 3);
+  assert.equal(before.totalCount, 4);
   assert.equal(before.allDone, false);
   assert.equal(before.steps.segno.done, false);
+  assert.equal("memory" in before.steps, false);
 
   const after = await service.handle("enable-segno");
-  assert.equal(after.completedCount, 5);
-  assert.equal(after.totalCount, 5);
+  assert.equal(after.completedCount, 4);
+  assert.equal(after.totalCount, 4);
   assert.equal(after.allDone, true);
   assert.equal(after.steps.segno.done, true);
 });
@@ -43,7 +43,6 @@ test("handleOnboardingRequest serves status over HTTP and returns 404 on unknown
     getAuthStatus: async () => ({ providers: [] }),
     getBrowserStatus: async () => ({ effectiveBackend: "aside", asideSupported: true, installed: { aside: false, ego: false } }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "darwin" }),
-    checkMemory: () => ({ done: false, embedded: true, sqlite: true, gateway: false, gatewayUrl: null, apiKey: false, mode: "unavailable" }),
     getCompanionStatus: async () => ({ settings: { enabled: false } }),
   });
 
@@ -61,78 +60,6 @@ test("handleOnboardingRequest serves status over HTTP and returns 404 on unknown
     new Request("http://local/rubato/onboarding/nope", { method: "POST", body: "{}" }),
   );
   assert.equal(missing.status, 404);
-});
-
-test("onboarding memory probe passes zero-dependency out of the box without Redis, Docker, JDK, Python, or OPENAI_API_KEY", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "rubato-onb-msearch-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const home = join(root, "home");
-  const harnessDir = join(root, "bundled-harness");
-  const msearchDir = join(harnessDir, "msearch");
-  mkdirSync(msearchDir, { recursive: true });
-  writeFileSync(join(msearchDir, "msearch.mjs"), "// embedded msearch entrypoint\n");
-
-  const service = createOnboardingService({
-    platform: "darwin",
-    harnessDir,
-    env: {
-      HOME: home,
-      PATH: "/nonexistent-empty-path",
-    },
-    getAuthStatus: async () => ({ providers: [{ id: "anthropic", state: "connected" }] }),
-    getBrowserStatus: async () => ({ effectiveBackend: "ego", asideSupported: true, installed: { aside: false, ego: true } }),
-    checkComputerUse: () => ({ done: true, installed: true, running: true, permissionsGranted: true, platform: "darwin" }),
-    getCompanionStatus: async () => ({ settings: { enabled: true } }),
-  });
-
-  const status = await service.handle("status");
-  assert.equal(status.steps.memory.embedded, true);
-  assert.equal(status.steps.memory.sqlite, true);
-  assert.equal(status.steps.memory.gateway, true);
-  assert.equal(status.steps.memory.apiKey, false);
-  assert.equal(status.steps.memory.mode, "gateway");
-  assert.equal(status.steps.memory.done, true);
-});
-
-test("onboarding memory probe detects OPENAI_API_KEY in msearch-state/.env (including export syntax) and saves there", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "rubato-onb-msearch-key-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const home = join(root, "home");
-  const harnessDir = join(root, "bundled-harness");
-  const msearchDir = join(harnessDir, "msearch");
-  const stateDir = join(home, ".rubato", "memory", "msearch-state");
-  mkdirSync(msearchDir, { recursive: true });
-  mkdirSync(stateDir, { recursive: true });
-  writeFileSync(join(msearchDir, "msearch.mjs"), "// embedded msearch entrypoint\n");
-
-  const service = createOnboardingService({
-    platform: "darwin",
-    harnessDir,
-    env: { HOME: home, PATH: "/usr/bin:/bin", RUBATO_AI_GATEWAY_URL: "" },
-    getAuthStatus: async () => ({ providers: [] }),
-    getBrowserStatus: async () => ({ effectiveBackend: "aside", asideSupported: true, installed: { aside: false, ego: false } }),
-    checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "darwin" }),
-    getCompanionStatus: async () => ({ settings: { enabled: false } }),
-  });
-
-  // Initially no key and gateway disabled -> unavailable
-  const initial = await service.handle("status");
-  assert.equal(initial.steps.memory.apiKey, false);
-  assert.equal(initial.steps.memory.done, false);
-
-  // Shell export syntax in ~/.rubato/memory/msearch-state/.env is detected
-  writeFileSync(join(stateDir, ".env"), "export OPENAI_API_KEY='sk-from-state'\n");
-  const fromEnvFile = await service.handle("status");
-  assert.equal(fromEnvFile.steps.memory.apiKey, true);
-  assert.equal(fromEnvFile.steps.memory.mode, "custom-key");
-  assert.equal(fromEnvFile.steps.memory.done, true);
-
-  // Saving via onboarding overwrites the key in msearch-state/.env
-  const saved = await service.handle("save-memory-key", { apiKey: "sk-updated" });
-  assert.equal(saved.steps.memory.apiKey, true);
-  assert.equal(saved.steps.memory.done, true);
 });
 
 test("stage-rubato-bundle keeps harness/msearch runtime files and strips .venv and __pycache__", () => {
@@ -168,7 +95,6 @@ test("apply-browser-soul applies bundled browser-soul.md to Aside profiles with 
     getAuthStatus: async () => ({ providers: [] }),
     getBrowserStatus: async () => ({ effectiveBackend: "aside", asideSupported: true, installed: { aside: true, ego: false } }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "darwin" }),
-    checkMemory: () => ({ done: false, embedded: true, sqlite: true, gateway: false, gatewayUrl: null, apiKey: false, mode: "unavailable" }),
     getCompanionStatus: async () => ({ settings: { enabled: false } }),
   });
 
@@ -206,7 +132,6 @@ test("apply-browser-soul returns actionable error when Aside dir is missing or t
     getAuthStatus: async () => ({ providers: [] }),
     getBrowserStatus: async () => ({ effectiveBackend: "ego", asideSupported: true, installed: { aside: false, ego: true } }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "darwin" }),
-    checkMemory: () => ({ done: false, embedded: true, sqlite: true, gateway: false, gatewayUrl: null, apiKey: false, mode: "unavailable" }),
     getCompanionStatus: async () => ({ settings: { enabled: false } }),
   });
 
@@ -227,7 +152,6 @@ test("onboarding status preserves authError on models step instead of silently s
     getAuthStatus: async () => { throw new Error("rubato auth could not start: spawn /bin/sh ENOENT"); },
     getBrowserStatus: async () => ({ effectiveBackend: "ego", asideSupported: false, installed: { aside: false, ego: false } }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform: "win32" }),
-    checkMemory: () => ({ done: false, embedded: true, sqlite: true, gateway: false, gatewayUrl: null, apiKey: false, mode: "unavailable" }),
     getCompanionStatus: async () => ({ settings: { enabled: false } }),
   });
 

@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -33,9 +32,7 @@ async function fixture(t, { platform = "win32" } = {}) {
     RUBATO_AUTH_POOL_STATE: path.join(home, ".rubato-pi", "agent", "pool.json"),
     RUBATO_CLAUDE_ACCOUNT: "sub",
     RUBATO_CLAUDE_SETUP_TOKEN_FILE: path.join(home, ".claude", "auth", "setup-token-sub"),
-    MSEARCH_STATE_DIR: path.join(home, ".rubato", "msearch-state"),
     TEST_KIRO_KEY: "kiro-headless-secret-key",
-    TEST_OPENAI_KEY: "sk-headless-memory-key",
     TEST_CLAUDE_TOKEN: "sk-ant-oat-headless-token",
   };
   const authService = createAuthService({ env });
@@ -53,20 +50,11 @@ async function fixture(t, { platform = "win32" } = {}) {
     getCompanionStatus: () => companionService.handle("status"),
     enableCompanion: () => companionService.handle("save-settings", { patch: { enabled: true } }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform }),
-    checkMemory: () => ({
-      done: existsSync(path.join(env.MSEARCH_STATE_DIR, ".env")),
-      embedded: true,
-      sqlite: true,
-      gateway: false,
-      gatewayUrl: null,
-      apiKey: existsSync(path.join(env.MSEARCH_STATE_DIR, ".env")),
-      mode: existsSync(path.join(env.MSEARCH_STATE_DIR, ".env")) ? "custom-key" : "unavailable",
-    }),
   });
   return { home, env, platform, authService, browserService, companionService, onboardingService };
 }
 
-test("headless agent onboarding completes models, browser, memory key, and segno via JSON CLI without GUI", async (t) => {
+test("headless agent onboarding completes models, browser, and segno via JSON CLI without GUI", async (t) => {
   const f = await fixture(t, { platform: "win32" });
   const deps = {
     env: f.env,
@@ -77,7 +65,7 @@ test("headless agent onboarding completes models, browser, memory key, and segno
     onboardingService: f.onboardingService,
   };
 
-  // 1. Initial status shows models, memory, segno incomplete with actionable nextActions.
+  // 1. Initial status shows models, browser, segno incomplete with actionable nextActions.
   {
     const io = capture();
     const code = await onboardMain(["status", "--json"], { ...deps, ...io });
@@ -124,18 +112,7 @@ test("headless agent onboarding completes models, browser, memory key, and segno
     assert.equal(res.browser.effectiveBackend, "ego");
   }
 
-  // 4. Save memory OpenAI key via env var.
-  {
-    const io = capture();
-    const code = await onboardMain(["set-memory-key", "--key-env", "TEST_OPENAI_KEY", "--json"], { ...deps, ...io });
-    assert.equal(code, 0);
-    assert.equal(io.out().includes("sk-headless-memory-key"), false);
-    const res = JSON.parse(io.out());
-    assert.equal(res.ok, true);
-    assert.equal(res.status.steps.memory.done, true);
-  }
-
-  // 5. Enable Segno companion.
+  // 4. Enable Segno companion.
   {
     const io = capture();
     const code = await onboardMain(["enable-segno", "--json"], { ...deps, ...io });
@@ -145,10 +122,10 @@ test("headless agent onboarding completes models, browser, memory key, and segno
     assert.equal(res.status.steps.segno.done, true);
   }
 
-  // 6. verify --require passes for completed subset, fails for incomplete computerUse.
+  // 5. verify --require passes for completed subset, fails for incomplete computerUse.
   {
     const io = capture();
-    const code = await onboardMain(["verify", "--require", "models,browser,memory,segno", "--json"], { ...deps, ...io });
+    const code = await onboardMain(["verify", "--require", "models,browser,segno", "--json"], { ...deps, ...io });
     assert.equal(code, 0);
     const res = JSON.parse(io.out());
     assert.equal(res.ok, true);

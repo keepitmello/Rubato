@@ -159,4 +159,4 @@ Agents can perform any Rubato configuration directly via config files, CLI comma
 - **Sounds**: `harness/t3-integration/src/sounds/service.mjs` (`/rubato/sounds/*`).
 
 ### Onboarding & Diagnostics
-- **Onboarding service**: `/rubato/onboarding/*` (`status`, `install-ego`, `save-memory-key`, `enable-segno`).
+- **Onboarding service**: `/rubato/onboarding/*` (`status`, `install-ego`, `enable-segno`).
