@@ -25,6 +25,7 @@ import {
   resolveAgyUserHome,
   resolveMainAgyProfileArgs,
 } from "./agy-models"
+import { AGY_TRANSCRIPT_FILE, agyToolName, createAgyTranscript, type AgyTranscript } from "./agy-transcript"
 
 const execFileAsync = promisify(execFile)
 
@@ -434,6 +435,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #currentOutcome: Promise<RunnerOutcome> | undefined
   #steeredPrompts: Promise<unknown>[] = []
   #inboxPoller: AgyMemberInboxPoller | undefined
+  #transcript: AgyTranscript | undefined
+  readonly #toolNames = new Map<string, string>()
   #controlClose: (() => void) | undefined
   #awaitingWakes: readonly ChildAwaitedWake[] = []
   #pendingWorkCount = 0
@@ -559,6 +562,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         prompt: [{ type: "text", text: promptText }],
       },
     })
+    this.#transcript?.user(promptText)
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject, timer: undefined })
     })
@@ -630,9 +634,14 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #handleSessionUpdate(params: JsonRpcRecord): void {
     const update = isRecord(params.update) ? params.update : params
     const kind = typeof update.sessionUpdate === "string" ? update.sessionUpdate : ""
+    if (kind === "agent_thought_chunk") {
+      this.#transcript?.thought(extractTextContent(update.content))
+      return
+    }
     if (kind === "agent_message_chunk") {
       const delta = extractTextContent(update.content)
       if (delta.length > 0) {
+        this.#transcript?.text(delta)
         this.#turnText += delta
         this.#lastText = this.#turnText
         this.#emit({
@@ -656,18 +665,29 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         toolName,
         args: update.rawInput,
       })
+      if (toolCallId !== undefined) {
+        this.#toolNames.set(toolCallId, toolName)
+        this.#transcript?.toolCall(toolCallId, agyToolName(update.title, update.kind), update.rawInput)
+      }
       return
     }
     if (kind === "tool_call_update") {
       const status = typeof update.status === "string" ? update.status : ""
       if (status === "completed" || status === "failed" || status === "cancelled") {
         const toolCallId = typeof update.toolCallId === "string" ? update.toolCallId : undefined
+        const toolName = toolCallId === undefined ? undefined : this.#toolNames.get(toolCallId)
+        if (toolCallId !== undefined) this.#toolNames.delete(toolCallId)
         this.#emit({
           type: "tool_execution_end",
           ...(toolCallId === undefined ? {} : { toolCallId }),
+          // The task log keeps a tool only by its name (manager/transcript-log.ts).
+          ...(toolName === undefined ? {} : { toolName }),
           result: update.rawOutput ?? update.content,
           isError: status === "failed",
         })
+        if (toolCallId !== undefined) {
+          this.#transcript?.toolResult(toolCallId, update.rawOutput ?? update.content, status === "failed")
+        }
       }
     }
   }
@@ -729,25 +749,33 @@ class AgyAcpChildHandle implements ManagedChildHandle {
             result = await this.#steeredPrompts.shift()
           }
         } catch (error: unknown) {
-          if (this.#aborted) return { status: "cancelled" }
+          if (this.#aborted) {
+            this.#transcript?.endTurn("aborted")
+            return { status: "cancelled" }
+          }
           const message = error instanceof Error ? error.message : String(error)
+          this.#transcript?.endTurn("error", message)
           return {
             status: "error",
             failure: { kind: "child-turn-failed", message, cause: error },
           }
         }
         this.#promptActive = false
-        if (this.#aborted || this.#disposed) return { status: "cancelled" }
         const stopReason = isRecord(result) && typeof result.stopReason === "string" ? result.stopReason : undefined
-        if (stopReason === "cancelled") return { status: "cancelled" }
+        if (this.#aborted || this.#disposed || stopReason === "cancelled") {
+          this.#transcript?.endTurn("aborted")
+          return { status: "cancelled" }
+        }
         const turnText = this.#turnText.trim() || extractTextContent(isRecord(result) ? result.output : undefined).trim()
         latestText = turnText
         if (turnText.length > 0) this.#lastText = turnText
         // The official CLI can surface exhausted subscription quota as an
         // ordinary text chunk followed by end_turn. That is not completed work.
         if (/^⚠\s*Individual quota reached\./.test(turnText)) {
+          this.#transcript?.endTurn("error", turnText)
           return { status: "error", failure: { kind: "child-turn-failed", message: turnText } }
         }
+        this.#transcript?.endTurn("stop")
         this.#emit({
           type: "message_end",
           message: { role: "assistant", content: [{ type: "text", text: turnText }], stopReason: stopReason ?? "end_turn" },
@@ -818,6 +846,11 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         : {}),
       ...(this.#awaitingWakes.length > 0 ? { awaiting: this.#awaitingWakes } : {}),
     })
+  }
+
+  /** Where what this child is told and says is written for the Agents panel (agy-transcript.ts). */
+  attachTranscript(transcript: AgyTranscript): void {
+    this.#transcript = transcript
   }
 
   attachControlClose(close: () => void): void {
@@ -1123,6 +1156,10 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
           throw new Error("agy acp session/new returned no sessionId")
         }
         handle.sessionId = sessionResult.sessionId
+        handle.attachTranscript(createAgyTranscript(path.join(spec.stateDir, AGY_TRANSCRIPT_FILE), {
+          sessionId: sessionResult.sessionId,
+          cwd: spec.cwd,
+        }))
 
         let configOptions = sessionResult.configOptions
         if (spec.model !== undefined) {

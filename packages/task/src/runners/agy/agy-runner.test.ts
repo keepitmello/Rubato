@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -14,6 +14,7 @@ import { writeMemberTaskMap } from "../../team/member-map"
 import { TEAM_MESSAGE_CUSTOM_TYPE } from "../../team/messaging/message"
 import { resolveTeamRuntimeDirs } from "../../team/storage"
 import { AGY_AGENT_MODELS, createAgyManagedRunner, isAgyAgentModel, wrapRunnerWithAgy } from "./index"
+import { AGY_TRANSCRIPT_FILE, agyToolName } from "./agy-transcript"
 
 const tempDirs: string[] = []
 
@@ -289,6 +290,13 @@ test("cancelling a steered turn cancels the original outcome rather than complet
   }
 })
 
+test("agyToolName reads Rubato's MCP tools by their own name", () => {
+  expect(agyToolName("Run mcp_rubato-tools_bash curl -sSL https://x", "other")).toBe("bash")
+  expect(agyToolName("rubato-tools.session_search", undefined)).toBe("session_search")
+  expect(agyToolName("Read file", "read")).toBe("Read file")
+  expect(agyToolName(undefined, "execute")).toBe("execute")
+})
+
 describe("createAgyManagedRunner", () => {
   test("an AGY quota notice is not reported as completed work", async () => {
     const fake = makeFakeAgy({ quota: true })
@@ -365,6 +373,19 @@ describe("createAgyManagedRunner", () => {
       status: "completed",
       finalResponse: "Followup:Check edge cases",
     })
+
+    // What the child was told and said lands in a Pi-format file beside its state dir, in order, so
+    // the Agents panel can read an AGY child like any other (agy-transcript.ts).
+    const lines = readFileSync(path.join(fake.cwd, ".state", AGY_TRANSCRIPT_FILE), "utf8").trim().split("\n").map((line) => JSON.parse(line))
+    expect(lines[0]).toMatchObject({ type: "session", id: "sess-1", cwd: fake.cwd })
+    const messages = lines.slice(1).map((entry) => entry.message)
+    expect(messages.map((message) => message.role)).toEqual(["user", "assistant", "toolResult", "assistant", "user", "assistant"])
+    expect(messages[0].content).toEqual([{ type: "text", text: "Review this change" }])
+    expect(messages[1]).toMatchObject({ stopReason: "toolUse", content: [{ type: "toolCall", id: "tc-1", name: "read_file" }] })
+    expect(messages[2]).toMatchObject({ toolCallId: "tc-1", toolName: "read_file", isError: false, content: [{ type: "text", text: "ok" }] })
+    expect(messages[3]).toMatchObject({ stopReason: "stop", content: [{ type: "text", text: "Reply(Review this change): allow-once" }] })
+    expect(messages[5].content).toEqual([{ type: "text", text: "Followup:Check edge cases" }])
+    expect(existsSync(path.join(fake.cwd, ".state", "sessions"))).toBe(false)
 
     await handle.dispose()
   })

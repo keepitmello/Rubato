@@ -238,6 +238,7 @@
     "apps/web/src/components/chat/useComposerSelection.ts": "361ca0e172421097d04753bba0b66214276af21b7075d8f37792a127b6e08853",
     "apps/web/src/components/chat/useComposerSend.ts": "3c2e2a71c461d81c7629a5831842b7b5e0075bb9be8456ff3f7e0c35f8228fc6",
     "apps/web/src/components/chat/useRightPanelActions.ts": "6f4095604a5b27c18e07fd639f9f13c84ce8c6a481a0a2c935efccccfecb5218",
+    "apps/web/src/components/chat/useThreadLifecycle.tsx": "0e5ffb7a5c00ac55cd13795c841672b0cc00e9ccefd360e823183346f3472020",
     "apps/web/src/components/chat/useTimelineFollow.ts": "70eaea4076ae31fbe8a3b6f6c88a8485c79fee63ee308883352c4ff5a053dac8",
     "apps/web/src/components/chat/useTimelineRewind.ts": "d1696b4df5b420f5c08192fc4b1d2bcf3c16de7ea936c7ad768327a2bee07d56",
     "apps/web/src/components/chat/useWorktreeSetup.ts": "aa7a5ee76482c2c897be8634921bd9bec301d4a594e4fa96d49d9d766dc13e29",

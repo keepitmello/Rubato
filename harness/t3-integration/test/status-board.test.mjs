@@ -167,6 +167,23 @@ test('groups come newest-created first, ties by id', async (t) => {
   assert.deepEqual(board.groups.map((group) => group.id), ['run-c', 'run-a', 'run-b']);
 });
 
+test('an agy acp child reads from the file its runner writes: its last words, an open turn, its activity', async (t) => {
+  const f = await fixture(t);
+  await f.record('st_7', { status: 'running', pid: 107, model: 'agy/gemini-4-neon' });
+  const dir = path.join(f.state, 'children', 'st_7');
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, 'acp-transcript.jsonl');
+  await writeFile(file, line({ type: 'session', version: 3, id: 'sess-1', cwd: f.cwd })
+    + assistant(-5_000, [said('Checking the release feed.'), call('bash', { command: 'curl -sSL x' })], 'toolUse'));
+  await utimes(file, new Date(NOW - 5_000), new Date(NOW - 5_000));
+  const board = await readStatusBoard({ cwds: [f.cwd], now: NOW, agentDir: f.agentDir, alive: () => true });
+  const [member] = board.groups[0].members;
+  assert.equal(member.narration, 'Checking the release feed.');
+  assert.equal(member.pendingTool, 'bash');
+  assert.equal(member.turnOpen, true);
+  assert.equal(member.lastActivityAt, NOW - 5_000);
+});
+
 test('a long transcript is read from its end only', async (t) => {
   const f = await fixture(t);
   await f.record('st_9', { status: 'running', pid: 109 });

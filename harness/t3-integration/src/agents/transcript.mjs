@@ -3,14 +3,16 @@
 // finished agent of a thread that is not attached still be read.
 //
 // Where the file is mirrors the task package: packages/task/src/store/state-dir.ts picks
-// the state dir and runners/rpc/spawn.ts nests children/<id>/sessions/<id>/ under it.
-import { readdir, readFile, stat } from 'node:fs/promises';
+// the state dir and runners/rpc/spawn.ts nests children/<id>/sessions/<id>/ under it; an agy acp
+// child's runner writes children/<id>/acp-transcript.jsonl instead (session-inspect.mjs).
+import { readFile, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { toolPresentation } from '../events.mjs';
+import { agentTranscriptFiles } from '../../../pi-server/src/session-inspect.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
@@ -139,14 +141,20 @@ export function transcriptItems(text) {
   return items;
 }
 
-async function readTaskEventTranscript(stateDir, taskId, version) {
+// A child that left no conversation file (an AGY child from before its runner wrote one) still has
+// its record and the task log (packages/task/src/manager/transcript-log.ts): its brief, each answer
+// it finished, the tools it ran by name and its failures. The log carries no times, so the rows take
+// the record's.
+const TASK_LOG = { assistant: 'assistant_message', tool: 'tool_execution', error: 'child_error' };
+
+async function readTaskLogTranscript(stateDir, taskId, version) {
   const taskFile = path.join(stateDir, 'tasks', `${taskId}.json`);
-  const eventsFile = path.join(stateDir, 'events', `${taskId}.jsonl`);
+  const logFile = path.join(stateDir, 'logs', `${taskId}.jsonl`);
   const parts = [];
   let taskInfo = null;
-  let eventsInfo = null;
+  let logInfo = null;
   try { taskInfo = await stat(taskFile); parts.push(`task:${taskInfo.size}:${Math.trunc(taskInfo.mtimeMs)}`); } catch {}
-  try { eventsInfo = await stat(eventsFile); parts.push(`events:${eventsInfo.size}:${Math.trunc(eventsInfo.mtimeMs)}`); } catch {}
+  try { logInfo = await stat(logFile); parts.push(`log:${logInfo.size}:${Math.trunc(logInfo.mtimeMs)}`); } catch {}
   if (parts.length === 0) return { found: false, version: '', items: [] };
   const current = `tasklog:${parts.join('|')}`;
   if (version && version === current) return { found: true, version: current, unchanged: true };
@@ -155,8 +163,7 @@ async function readTaskEventTranscript(stateDir, taskId, version) {
   if (taskInfo) {
     try { record = JSON.parse(await readFile(taskFile, 'utf8')); } catch {}
   }
-  // The panel takes `at` as epoch ms, as transcriptItems gives it; the task record and the
-  // event log write ISO strings.
+  // The panel takes `at` as epoch ms, as transcriptItems gives it; the task record writes ISO strings.
   const when = (value) => {
     const at = Date.parse(typeof value === 'string' ? value : '');
     return Number.isFinite(at) ? { at } : {};
@@ -166,21 +173,21 @@ async function readTaskEventTranscript(stateDir, taskId, version) {
     const body = briefOf(promptText);
     if (body.trim()) items.push({ kind: 'user', text: bounded(body, LIMITS.text), ...when(record?.created_at) });
   }
+  const at = when(record?.updated_at ?? record?.created_at);
   let sawAssistantText = false;
   let messages = 0;
-  if (eventsInfo) {
+  if (logInfo) {
     let raw = '';
-    try { raw = await readFile(eventsFile, 'utf8'); } catch {}
+    try { raw = await readFile(logFile, 'utf8'); } catch {}
     for (const [index, line] of raw.split('\n').entries()) {
       if (!line.trim()) continue;
       let entry;
       try { entry = JSON.parse(line); } catch { continue; }
-      const at = when(entry.timestamp);
       const payload = entry.payload ?? {};
-      if (entry.type === 'assistant_message' && typeof payload.text === 'string' && payload.text.trim()) {
+      if (entry.type === TASK_LOG.assistant && typeof payload.text === 'string' && payload.text.trim()) {
         sawAssistantText = true;
         items.push({ kind: 'assistant', text: bounded(payload.text, LIMITS.text), message: messages++, ...at });
-      } else if (entry.type === 'tool_use' && typeof payload.tool === 'string') {
+      } else if (entry.type === TASK_LOG.tool && typeof payload.tool === 'string') {
         // The log keeps a finished call's name and outcome only, so it lands done with no text.
         items.push({
           kind: 'tool',
@@ -193,15 +200,13 @@ async function readTaskEventTranscript(stateDir, taskId, version) {
           message: messages,
           ...at,
         });
-      } else if (entry.type === 'assistant_error' && typeof payload.message === 'string' && payload.message.trim()) {
+      } else if (entry.type === TASK_LOG.error && typeof payload.message === 'string' && payload.message.trim()) {
         items.push({ kind: 'error', text: bounded(payload.message, LIMITS.toolOutput), message: messages++, ...at });
-      } else if (entry.type === 'team_message_delivered' && typeof payload.from === 'string') {
-        items.push({ kind: 'user', text: `[team message from ${payload.from}]`, ...at });
       }
     }
   }
   if (!sawAssistantText && typeof record?.final_response === 'string' && record.final_response.trim()) {
-    items.push({ kind: 'assistant', text: bounded(record.final_response, LIMITS.text), message: messages, ...when(record.updated_at) });
+    items.push({ kind: 'assistant', text: bounded(record.final_response, LIMITS.text), message: messages, ...at });
   }
   return { found: items.length > 0 || taskInfo !== null, version: current, items };
 }
@@ -214,15 +219,12 @@ export async function readChildTranscript({ cwd, taskId, version, home } = {}) {
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw Object.assign(new Error('cwd must be an absolute path'), { status: 400 });
   if (typeof taskId !== 'string' || !TASK_ID.test(taskId)) throw Object.assign(new Error('Unknown agent id'), { status: 400 });
   const stateDir = await taskStateDir(cwd, { home });
-  const dir = path.join(stateDir, 'children', taskId, 'sessions', taskId);
-  let names;
-  try { names = (await readdir(dir)).filter((name) => name.endsWith('.jsonl')).sort(); }
-  catch { return readTaskEventTranscript(stateDir, taskId, version); }
-  if (names.length === 0) return readTaskEventTranscript(stateDir, taskId, version);
-  const files = await Promise.all(names.map(async (name) => ({ name, info: await stat(path.join(dir, name)) })));
-  const current = files.map(({ name, info }) => `${name}:${info.size}:${Math.trunc(info.mtimeMs)}`).join('|');
+  const paths = await agentTranscriptFiles(stateDir, taskId);
+  if (paths.length === 0) return readTaskLogTranscript(stateDir, taskId, version);
+  const files = await Promise.all(paths.map(async (file) => ({ file, info: await stat(file) })));
+  const current = files.map(({ file, info }) => `${path.basename(file)}:${info.size}:${Math.trunc(info.mtimeMs)}`).join('|');
   if (version && version === current) return { found: true, version: current, unchanged: true };
   const items = [];
-  for (const { name } of files) items.push(...transcriptItems(await readFile(path.join(dir, name), 'utf8')));
-  return { found: names.length > 0, version: current, items };
+  for (const { file } of files) items.push(...transcriptItems(await readFile(file, 'utf8')));
+  return { found: true, version: current, items };
 }

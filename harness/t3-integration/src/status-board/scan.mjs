@@ -6,6 +6,7 @@
 //   <state>/teams/runtime/<run>/state.json, task-members.json, tasks/<n>.json   a team and its board
 //   <state>/tasks/st_X.json                                                    a subagent's record
 //   <state>/children/st_X/sessions/st_X/*.jsonl                                its transcript
+//   <state>/children/st_X/acp-transcript.jsonl                                 an agy acp child's transcript
 //   <state>/logs/st_X.jsonl                                                    its tool and message counts
 //   <agentDir>/sessions/[<cwd dir>/]<time>_<uuid>.jsonl                          a lead's transcript
 //
@@ -21,7 +22,7 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { agentSessionDir, jsonlFiles, lastActivity, taskStateDirs } from '../../../pi-server/src/session-inspect.mjs';
+import { agentTranscriptFiles, jsonlFiles, lastActivity, taskStateDirs } from '../../../pi-server/src/session-inspect.mjs';
 import { taskStateDir } from '../agents/transcript.mjs';
 
 export const BOARD_LIMITS = Object.freeze({
@@ -247,7 +248,7 @@ function runnerPid(record) {
 }
 
 async function childNode(stateDir, taskId, record, { cwd, alive = processAlive }) {
-  const files = await jsonlFiles(agentSessionDir(stateDir, taskId));
+  const files = await agentTranscriptFiles(stateDir, taskId);
   const transcript = files.at(-1);
   const [facts, tally, lastAt] = await Promise.all([
     transcript ? tailFacts(transcript, cwd) : null,

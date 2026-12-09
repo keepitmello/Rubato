@@ -206,40 +206,57 @@ test('the bridge asks the thread\'s attached session for what a child is writing
   }
 });
 
-test('readChildTranscript falls back to task record and event log for AGY children without Pi session files', async () => {
+test('an agy acp child is read from the file its runner writes beside its state dir', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'rubato-agy-acp-transcript-'));
+  try {
+    const stateDir = await taskStateDir(dir);
+    const child = path.join(stateDir, 'children', 'st_agyacp');
+    await mkdir(child, { recursive: true });
+    await writeFile(path.join(child, 'acp-transcript.jsonl'), SESSION + '\n');
+    const transcript = await readChildTranscript({ cwd: dir, taskId: 'st_agyacp' });
+    assert.equal(transcript.found, true);
+    assert.deepEqual(transcript.items, transcriptItems(SESSION));
+    assert.equal((await readChildTranscript({ cwd: dir, taskId: 'st_agyacp', version: transcript.version })).unchanged, true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a child with no conversation file falls back to its record and the task log the manager writes', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'rubato-agy-transcript-'));
   try {
     const stateDir = await taskStateDir(dir);
     await mkdir(path.join(stateDir, 'tasks'), { recursive: true });
-    await mkdir(path.join(stateDir, 'events'), { recursive: true });
+    await mkdir(path.join(stateDir, 'logs'), { recursive: true });
     await writeFile(
       path.join(stateDir, 'tasks', 'st_agychild.json'),
       JSON.stringify({
         task_id: 'st_agychild',
-        prompt: 'Audit Windows packaging on wy-desktop',
+        spawn_spec: { prompt: 'Audit Windows packaging on wy-desktop' },
         created_at: at,
         updated_at: at,
         final_response: 'Build finished cleanly.',
       }),
     );
+    // The shapes packages/task/src/manager/transcript-log.ts appends (store/event-log.ts: no times).
     await writeFile(
-      path.join(stateDir, 'events', 'st_agychild.jsonl'),
+      path.join(stateDir, 'logs', 'st_agychild.jsonl'),
       [
-        JSON.stringify({ timestamp: at, type: 'tool_use', payload: { tool: 'bash', is_error: false } }),
-        JSON.stringify({ timestamp: at, type: 'assistant_error', payload: { message: 'quota exhausted' } }),
+        JSON.stringify({ type: 'transition_applied', payload: { status: 'running' } }),
+        JSON.stringify({ type: 'tool_execution', payload: { tool: 'bash', is_error: false } }),
+        JSON.stringify({ type: 'child_error', payload: { message: 'quota exhausted', stop_reason: 'error' } }),
       ].join('\n') + '\n',
     );
     const transcript = await readChildTranscript({ cwd: dir, taskId: 'st_agychild' });
     assert.equal(transcript.found, true);
-    assert.equal(transcript.items.some((item) => item.kind === 'user' && item.text.includes('Audit Windows packaging')), true);
-    assert.equal(transcript.items.some((item) => item.kind === 'tool' && item.name === 'bash'), true);
-    assert.equal(transcript.items.some((item) => item.kind === 'assistant' && item.text.includes('Build finished cleanly.')), true);
-    // The panel's shapes: epoch-ms times (the files hold ISO strings), a finished tool row as the
+    assert.deepEqual(transcript.items.map((item) => item.kind), ['user', 'tool', 'error', 'assistant']);
+    assert.equal(transcript.items[0].text, 'Audit Windows packaging on wy-desktop');
+    assert.equal(transcript.items[3].text, 'Build finished cleanly.');
+    // The panel's shapes: epoch-ms times (the record holds ISO strings), a finished tool row as the
     // lead's thread draws it, and a failure as an error row.
     for (const item of transcript.items) assert.equal(item.at, Date.parse(at), `${item.kind} at`);
-    const tool = transcript.items.find((item) => item.kind === 'tool');
-    assert.deepEqual(tool, { kind: 'tool', id: 'event-0', name: 'bash', ...toolPresentation('bash'), input: '', output: '', message: 0, at: Date.parse(at) });
-    assert.deepEqual(transcript.items.find((item) => item.kind === 'error'), { kind: 'error', text: 'quota exhausted', message: 0, at: Date.parse(at) });
+    assert.deepEqual(transcript.items[1], { kind: 'tool', id: 'event-1', name: 'bash', ...toolPresentation('bash'), input: '', output: '', message: 0, at: Date.parse(at) });
+    assert.deepEqual(transcript.items[2], { kind: 'error', text: 'quota exhausted', message: 0, at: Date.parse(at) });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
