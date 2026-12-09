@@ -355,7 +355,9 @@ test("computerUseSupportedOnPlatform enables macOS and Windows and buildWorkerEn
 		{ USERPROFILE: "C:\\Users\\wy", LOCALAPPDATA: "C:\\Users\\wy\\AppData\\Local", Path: "C:\\Windows\\System32" },
 		"win32",
 	);
-	assert.ok(winEnv.Path.includes("cua-driver"));
+	assert.ok(winEnv.Path.includes(join("C:\\Users\\wy\\AppData\\Local", "Programs", "Cua", "cua-driver", "bin")));
+	assert.ok(winEnv.Path.includes(join("C:\\Users\\wy", ".cua-driver", "packages", "current")));
+	assert.ok(winEnv.Path.includes(join("C:\\Users\\wy\\AppData\\Local", "cua-driver")));
 	assert.ok(winEnv.Path.includes("C:\\Windows\\System32"));
 	assert.equal(winEnv.PATH, undefined);
 });
