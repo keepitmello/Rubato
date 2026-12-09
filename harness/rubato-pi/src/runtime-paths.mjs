@@ -1,7 +1,10 @@
 // Where Rubato's runtime files are, for the packaged desktop app and for a source checkout.
 //
 // The packaged app carries Rubato inside its resources (`<resourcesPath>/rubato`, or
-// RUBATO_BUNDLE_DIR). That folder mirrors the repository's relative layout — `harness/...`,
+// RUBATO_BUNDLE_DIR). A Windows build carries it as one archive instead
+// (`<resourcesPath>/rubato-bundle.tar.zst` + `rubato-bundle.json`), which the app unpacks on its first
+// launch into `%LOCALAPPDATA%/Rubato/rt/<first 12 of its SHA-256>` (the desktop overlay's
+// RubatoBundleUnpack.ts) and hands on as RUBATO_BUNDLE_DIR. That folder mirrors the repository's relative layout — `harness/...`,
 // `packages/...` — so every relative import in pi-server, the T3 bridge and the engine features
 // resolves exactly as it does in a checkout, and the prebuilt engine sits beside it:
 //
@@ -31,6 +34,10 @@ export const ENGINE_OWNER_ENV = "RUBATO_ENGINE_OWNER";
 /** The bridge module the T3 server loads; overrides the path saved in its settings (RubatoPiDriver.ts). */
 export const BRIDGE_MODULE_ENV = "RUBATO_BRIDGE_MODULE";
 export const BUNDLE_MANIFEST = "bundle.json";
+/** Beside the archive in a Windows build's resources: { schema: 1, archive, version, commit, sha256, ... }. */
+export const ARCHIVE_MANIFEST = "rubato-bundle.json";
+/** Written into an unpacked archive's folder last, before it is moved into place: { schema: 1, sha256, ... }. */
+export const READY_MARKER = ".rubato-bundle-ready.json";
 /** Under the state dir (~/.rubato-pi): the bundled prompts and skills as the running version left them. */
 export const SYNCED_BUNDLE_DIRNAME = "bundle";
 
@@ -46,17 +53,43 @@ function stateHome(env) {
   try { return userInfo().homedir; } catch { return homedir(); }
 }
 
+/** Where a Windows build unpacks its runtime archives: `%LOCALAPPDATA%/Rubato/rt`. */
+export function unpackedRuntimeBase(env = process.env) {
+  const local = nonEmpty(env.LOCALAPPDATA) ? env.LOCALAPPDATA : join(stateHome(env), "AppData", "Local");
+  return join(local, "Rubato", "rt");
+}
+
+/**
+ * The unpacked folder of a Windows build's runtime archive, when the app already unpacked it
+ * completely (its ready marker names the archive's SHA-256 and bundle.json is there); else null.
+ */
+export function findUnpackedArchiveDir({ env = process.env, resourcesPath = process.resourcesPath, exists = existsSync,
+  readText = (file) => readFileSync(file, "utf8") } = {}) {
+  if (!nonEmpty(resourcesPath)) return null;
+  const manifestFile = join(resourcesPath, ARCHIVE_MANIFEST);
+  if (!exists(manifestFile)) return null;
+  let sha256;
+  try { sha256 = JSON.parse(readText(manifestFile))?.sha256; } catch { return null; }
+  if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(sha256)) return null;
+  const dir = join(unpackedRuntimeBase(env), sha256.slice(0, 12).toLowerCase());
+  let marker;
+  try { marker = JSON.parse(readText(join(dir, READY_MARKER))); } catch { return null; }
+  if (typeof marker?.sha256 !== "string" || marker.sha256.toLowerCase() !== sha256.toLowerCase()) return null;
+  return exists(join(dir, BUNDLE_MANIFEST)) ? dir : null;
+}
+
 /**
  * The packaged bundle folder, or null for a source checkout. A non-empty RUBATO_BUNDLE_DIR is
  * authoritative (a missing manifest there fails in readBundleManifest instead of falling back to
  * a checkout); otherwise a packaged Electron's `<resourcesPath>/rubato` counts when it has its
- * manifest.
+ * manifest, and then a Windows build's unpacked runtime archive (findUnpackedArchiveDir).
  */
-export function findBundleDir({ env = process.env, resourcesPath = process.resourcesPath, exists = existsSync } = {}) {
+export function findBundleDir({ env = process.env, resourcesPath = process.resourcesPath, exists = existsSync, readText } = {}) {
   if (nonEmpty(env[BUNDLE_DIR_ENV])) return resolve(env[BUNDLE_DIR_ENV]);
   if (nonEmpty(resourcesPath)) {
     const candidate = join(resourcesPath, "rubato");
     if (exists(join(candidate, BUNDLE_MANIFEST))) return candidate;
+    return findUnpackedArchiveDir({ env, resourcesPath, exists, ...(readText ? { readText } : {}) });
   }
   return null;
 }

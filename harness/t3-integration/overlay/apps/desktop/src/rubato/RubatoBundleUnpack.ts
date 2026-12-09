@@ -1,0 +1,711 @@
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off globalConsole:off extendsNativeError:off -- A plain Electron-side helper, outside the Effect runtime.
+// A Windows build ships Rubato's runtime as one archive (`resources/rubato-bundle.tar.zst` with
+// `resources/rubato-bundle.json`) so NSIS installs ~110 files instead of ~28,000. On the first
+// launch of that build the app unpacks it once into `%LOCALAPPDATA%\Rubato\rt\<12-char hash>`,
+// a short path well under Windows' 260-character limit, and points RUBATO_BUNDLE_DIR there; every
+// later launch finds the ready folder and starts at once.
+//
+// The unpack never leaves a half runtime behind: it extracts into `.staging-<hash>-<pid>`, checks
+// the archive's SHA-256 and `bundle.json`, writes `.rubato-bundle-ready.json`, and only then renames
+// the staging folder into place. A power cut mid-unpack leaves Rubato.exe and the archive intact,
+// and the next launch starts over. One process unpacks at a time (`.extract-<hash>.lock`); another
+// one waits for the ready marker.
+//
+// The archive format is packaging's (harness/rubato-pi/src/bundle-archive.mjs): a POSIX/PAX tar
+// compressed with zstd, entries relative to the bundle root. This reader lives in the Electron main
+// bundle because that module is inside the archive it reads.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
+
+export const BUNDLE_DIR_ENV = "RUBATO_BUNDLE_DIR";
+export const ARCHIVE_MANIFEST = "rubato-bundle.json";
+export const READY_MARKER = ".rubato-bundle-ready.json";
+export const BUNDLE_MANIFEST = "bundle.json";
+/** A lock or staging folder older than this belongs to a process that is no longer unpacking. */
+export const STALE_LOCK_MS = 10 * 60_000;
+
+export interface ArchivedBundleManifest {
+  readonly schema: 1;
+  /** The archive's file name beside the manifest in `resources`. */
+  readonly archive: string;
+  readonly version: string;
+  readonly commit: string;
+  /** Lowercase hex SHA-256 of the archive file as shipped. */
+  readonly sha256: string;
+  /** Regular files in the archive, when packaging recorded it (progress only). */
+  readonly fileCount: number | null;
+  /** Bytes of those files unpacked, when packaging recorded it (progress and disk-space message). */
+  readonly unpackedBytes: number | null;
+}
+
+export type ArchivedBundlePlan =
+  /** No archive: a macOS or legacy build with `resources/rubato`, a pinned RUBATO_BUNDLE_DIR, or a source checkout. */
+  | { readonly kind: "none" }
+  | { readonly kind: "ready"; readonly manifest: ArchivedBundleManifest; readonly bundleDir: string }
+  | {
+      readonly kind: "unpack";
+      readonly manifest: ArchivedBundleManifest;
+      readonly archivePath: string;
+      readonly baseDir: string;
+      readonly bundleDir: string;
+    };
+
+export interface UnpackProgress {
+  /** `waiting`: another Rubato process holds the lock. `extracting`: files are being written. `finishing`: checking and moving into place. */
+  readonly phase: "waiting" | "extracting" | "finishing";
+  readonly files: number;
+  readonly totalFiles: number | null;
+  readonly bytes: number;
+  /** 0..1, or null while it is not known (waiting). */
+  readonly fraction: number | null;
+}
+
+const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+const count = (value: unknown): number | null =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+/** `%LOCALAPPDATA%\Rubato\rt` (or `~/AppData/Local/Rubato/rt` when LOCALAPPDATA is unset). */
+export function runtimeBaseDir(env: NodeJS.ProcessEnv, home: string = NodeOS.homedir()): string {
+  const local = nonEmpty(env.LOCALAPPDATA) ? env.LOCALAPPDATA : NodePath.join(home, "AppData", "Local");
+  return NodePath.join(local, "Rubato", "rt");
+}
+
+export const shortHash = (sha256: string): string => sha256.slice(0, 12).toLowerCase();
+
+/** `resources/rubato-bundle.json`, checked; null when the build has no archive. Throws when it is there but unusable. */
+export function readArchivedBundleManifest(resourcesPath: string): ArchivedBundleManifest | null {
+  const file = NodePath.join(resourcesPath, ARCHIVE_MANIFEST);
+  let text: string;
+  try { text = NodeFS.readFileSync(file, "utf8"); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  let value: Record<string, unknown>;
+  try { value = JSON.parse(text) as Record<string, unknown>; } catch (error) {
+    throw new BundleArchiveError("corrupt", `${file} is not JSON: ${(error as Error).message}`);
+  }
+  const archive = value.archive;
+  if (value.schema !== 1) throw new BundleArchiveError("corrupt", `${file} has schema ${String(value.schema)}, expected 1`);
+  if (!nonEmpty(archive) || archive !== NodePath.basename(archive) || /[\\/:]|^\.\.?$/.test(archive)) {
+    throw new BundleArchiveError("corrupt", `${file} names no archive file`);
+  }
+  if (typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(value.sha256)) {
+    throw new BundleArchiveError("corrupt", `${file} has no SHA-256`);
+  }
+  for (const key of ["version", "commit"]) {
+    if (!nonEmpty(value[key])) throw new BundleArchiveError("corrupt", `${file} has no ${key}`);
+  }
+  return {
+    schema: 1, archive, version: value.version as string, commit: value.commit as string,
+    sha256: value.sha256.toLowerCase(), fileCount: count(value.fileCount), unpackedBytes: count(value.unpackedBytes),
+  };
+}
+
+/** Whether `dir` holds a finished unpack of the archive with this SHA-256. */
+export function isReadyBundleDir(dir: string, sha256: string): boolean {
+  try {
+    const marker = JSON.parse(NodeFS.readFileSync(NodePath.join(dir, READY_MARKER), "utf8")) as { sha256?: unknown };
+    return typeof marker.sha256 === "string" && marker.sha256.toLowerCase() === sha256.toLowerCase()
+      && NodeFS.existsSync(NodePath.join(dir, BUNDLE_MANIFEST));
+  } catch { return false; }
+}
+
+/** What this launch has to do before the runtime can be resolved. Reads a few small files; never unpacks. */
+export function planArchivedBundle(options: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly resourcesPath: string | undefined;
+  readonly home?: string;
+}): ArchivedBundlePlan {
+  const { env, resourcesPath } = options;
+  if (nonEmpty(env[BUNDLE_DIR_ENV]) || !nonEmpty(resourcesPath)) return { kind: "none" };
+  if (NodeFS.existsSync(NodePath.join(resourcesPath, "rubato", BUNDLE_MANIFEST))) return { kind: "none" };
+  const manifest = readArchivedBundleManifest(resourcesPath);
+  if (!manifest) return { kind: "none" };
+  const baseDir = runtimeBaseDir(env, options.home);
+  const bundleDir = NodePath.join(baseDir, shortHash(manifest.sha256));
+  if (isReadyBundleDir(bundleDir, manifest.sha256)) return { kind: "ready", manifest, bundleDir };
+  return { kind: "unpack", manifest, archivePath: NodePath.join(resourcesPath, manifest.archive), baseDir, bundleDir };
+}
+
+
+export type BundleArchiveErrorKind = "corrupt" | "disk-full" | "access" | "other";
+
+export class BundleArchiveError extends Error {
+  readonly kind: BundleArchiveErrorKind;
+  constructor(kind: BundleArchiveErrorKind, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "BundleArchiveError";
+    this.kind = kind;
+  }
+}
+
+/** Which message the person sees for a failed unpack. */
+export function classifyUnpackError(error: unknown): BundleArchiveErrorKind {
+  if (error instanceof BundleArchiveError) return error.kind;
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  if (code === "ENOSPC" || code === "EDQUOT") return "disk-full";
+  if (code === "EPERM" || code === "EACCES" || code === "EBUSY" || code === "EROFS") return "access";
+  // node:zlib reports zstd's own names (ZSTD_error_corruption_detected, ZSTD_error_srcSize_wrong, ...).
+  if (typeof code === "string" && code.startsWith("ZSTD_error_") && code !== "ZSTD_error_memory_allocation") return "corrupt";
+  if (code === "Z_DATA_ERROR" || code === "Z_BUF_ERROR") return "corrupt";
+  return "other";
+}
+
+
+export const isProcessAlive = (pid: number): boolean => {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+const delay = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
+const TRANSIENT = new Set(["EBUSY", "EPERM", "EACCES", "ENOTEMPTY", "EMFILE", "ENFILE"]);
+
+/** fs.rm with Windows' antivirus and indexer locks in mind. */
+export async function removeTree(target: string): Promise<void> {
+  await NodeFSP.rm(target, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
+}
+
+/** A rename that waits out short-lived Windows locks (antivirus scanning fresh files). */
+async function renameWithRetry(from: string, to: string, attempts = 12): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try { await NodeFSP.rename(from, to); return; } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (attempt >= attempts || !TRANSIENT.has(code)) throw error;
+      await delay(Math.min(2_000, 100 * attempt));
+    }
+  }
+}
+
+
+interface LockOwner { readonly pid: number; readonly startedAt: number }
+
+async function readLock(file: string): Promise<{ owner: LockOwner | null; mtimeMs: number } | null> {
+  let stat: NodeFS.Stats;
+  try { stat = await NodeFSP.stat(file); } catch { return null; }
+  try {
+    const value = JSON.parse(await NodeFSP.readFile(file, "utf8")) as Partial<LockOwner>;
+    const pid = count(value.pid);
+    const startedAt = typeof value.startedAt === "number" ? value.startedAt : stat.mtimeMs;
+    return { owner: pid === null ? null : { pid, startedAt }, mtimeMs: stat.mtimeMs };
+  } catch { return { owner: null, mtimeMs: stat.mtimeMs }; }
+}
+
+export interface LockDeps {
+  readonly pid: number;
+  readonly now: () => number;
+  readonly isAlive: (pid: number) => boolean;
+}
+
+/** Whether a lock no longer guards a live unpack: its process is gone, or it is older than STALE_LOCK_MS. */
+export function lockIsStale(lock: { owner: LockOwner | null; mtimeMs: number }, deps: LockDeps): boolean {
+  const age = deps.now() - (lock.owner?.startedAt ?? lock.mtimeMs);
+  if (age > STALE_LOCK_MS) return true;
+  // Unreadable: another process may be writing it this instant. Give it a few seconds.
+  if (!lock.owner) return deps.now() - lock.mtimeMs > 5_000;
+  if (lock.owner.pid === deps.pid) return true;
+  return !deps.isAlive(lock.owner.pid);
+}
+
+async function tryTakeLock(file: string, deps: LockDeps): Promise<boolean> {
+  try {
+    const handle = await NodeFSP.open(file, "wx");
+    try { await handle.writeFile(`${JSON.stringify({ pid: deps.pid, startedAt: deps.now() })}\n`); } finally { await handle.close(); }
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+}
+
+async function releaseLock(file: string, pid: number): Promise<void> {
+  const lock = await readLock(file);
+  if (lock?.owner?.pid === pid) await NodeFSP.rm(file, { force: true }).catch(() => {});
+}
+
+
+const BLOCK = 512;
+
+function parseOctal(field: Buffer): number {
+  // Base-256 for sizes over 8 GiB (GNU/star); never needed here but cheap to read.
+  if ((field[0] ?? 0) & 0x80) {
+    let value = (field[0] ?? 0) & 0x7f;
+    for (let i = 1; i < field.length; i += 1) value = value * 256 + (field[i] ?? 0);
+    return value;
+  }
+  const text = field.toString("latin1").replace(/\0.*$/s, "").trim();
+  if (text === "") return 0;
+  if (!/^[0-7]+$/.test(text)) throw new BundleArchiveError("corrupt", `bad tar number "${text}"`);
+  return Number.parseInt(text, 8);
+}
+
+const cString = (field: Buffer): string => {
+  const end = field.indexOf(0);
+  return field.subarray(0, end === -1 ? field.length : end).toString("utf8");
+};
+
+function headerChecksumOk(block: Buffer): boolean {
+  const stored = parseOctal(block.subarray(148, 156));
+  let sum = 0;
+  for (let i = 0; i < BLOCK; i += 1) sum += i >= 148 && i < 156 ? 0x20 : (block[i] ?? 0);
+  return sum === stored;
+}
+
+/** PAX extended header records: `<len> <key>=<value>\n`. */
+export function parsePaxRecords(data: Buffer): Map<string, string> {
+  const records = new Map<string, string>();
+  let at = 0;
+  while (at < data.length) {
+    const space = data.indexOf(0x20, at);
+    if (space === -1) break;
+    const length = Number.parseInt(data.subarray(at, space).toString("latin1"), 10);
+    if (!Number.isSafeInteger(length) || length <= 0 || at + length > data.length) {
+      throw new BundleArchiveError("corrupt", "bad PAX record");
+    }
+    const record = data.subarray(space + 1, at + length - 1).toString("utf8");
+    const eq = record.indexOf("=");
+    if (eq > 0) records.set(record.slice(0, eq), record.slice(eq + 1));
+    at += length;
+  }
+  return records;
+}
+
+/**
+ * The relative path an entry may be written to, or an error. Rejects absolute paths, drive letters,
+ * `..`, backslashes (a separator on Windows), colons (NTFS streams) and NUL.
+ */
+export function safeEntryPath(name: string): string {
+  let path = name;
+  while (path.startsWith("./")) path = path.slice(2);
+  path = path.replace(/\/+$/, "");
+  if (path === "" || path === ".") return "";
+  if (/[\0\\:]/.test(path) || path.startsWith("/") || /^[A-Za-z]:/.test(path)) {
+    throw new BundleArchiveError("corrupt", `unsafe path in archive: ${JSON.stringify(name)}`);
+  }
+  const parts = path.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === "..")) {
+    throw new BundleArchiveError("corrupt", `unsafe path in archive: ${JSON.stringify(name)}`);
+  }
+  return parts.join("/");
+}
+
+const inside = (root: string, target: string): boolean => {
+  const rel = NodePath.relative(root, target);
+  return rel === "" || (!rel.startsWith("..") && !NodePath.isAbsolute(rel));
+};
+
+export interface ExtractStats { files: number; directories: number; links: number; bytes: number }
+
+export interface ExtractOptions {
+  /** Called with the running totals as entries finish (not throttled). */
+  readonly onEntry?: (stats: Readonly<ExtractStats>) => void;
+  /** Files at most this big are buffered and written in parallel; larger ones stream. */
+  readonly smallFileBytes?: number;
+  /** Parallel small-file writes. */
+  readonly concurrency?: number;
+}
+
+/**
+ * Writes a decompressed tar stream into `root`, which must exist. Regular files, directories,
+ * symlinks and hard links that stay inside `root`; anything else is rejected.
+ */
+export async function extractTar(source: AsyncIterable<Buffer>, root: string, options: ExtractOptions = {}): Promise<ExtractStats> {
+  const smallFileBytes = options.smallFileBytes ?? 1024 * 1024;
+  const concurrency = options.concurrency ?? 48;
+  const posix = process.platform !== "win32";
+  const stats: ExtractStats = { files: 0, directories: 0, links: 0, bytes: 0 };
+  const made = new Set<string>([root]);
+  const pending = new Set<Promise<void>>();
+  let failure: unknown = null;
+  const deferredLinks: Array<{ kind: "symlink" | "hardlink"; at: string; target: string; linkText: string }> = [];
+
+  const ensureDir = async (dir: string) => {
+    if (made.has(dir)) return;
+    await NodeFSP.mkdir(dir, { recursive: true });
+    for (let at = dir; !made.has(at) && inside(root, at); at = NodePath.dirname(at)) made.add(at);
+  };
+  const track = (work: Promise<void>) => {
+    const settled = work.then(() => { pending.delete(settled); }, (error: unknown) => { pending.delete(settled); failure ??= error; });
+    pending.add(settled);
+  };
+  const drainTo = async (limit: number) => {
+    while (pending.size > limit) await Promise.race(pending);
+    if (failure) throw failure;
+  };
+  const entryFinished = (kind: "file" | "dir" | "link", bytes = 0) => {
+    if (kind === "file") { stats.files += 1; stats.bytes += bytes; } else if (kind === "dir") stats.directories += 1; else stats.links += 1;
+    options.onEntry?.(stats);
+  };
+
+  // A pull reader over the stream: whole blocks, or data handed out in pieces.
+  const iterator = source[Symbol.asyncIterator]();
+  let buffered: Buffer[] = [];
+  let bufferedBytes = 0;
+  let ended = false;
+  const fill = async (bytes: number) => {
+    while (bufferedBytes < bytes && !ended) {
+      const next = await iterator.next();
+      if (next.done) { ended = true; break; }
+      const chunk = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value as Uint8Array);
+      if (chunk.length) { buffered.push(chunk); bufferedBytes += chunk.length; }
+    }
+    return bufferedBytes >= bytes;
+  };
+  const take = (bytes: number): Buffer => {
+    const joined = buffered.length === 1 ? buffered[0]! : Buffer.concat(buffered, bufferedBytes);
+    const out = joined.subarray(0, bytes);
+    const rest = joined.subarray(bytes);
+    buffered = rest.length ? [rest] : [];
+    bufferedBytes = rest.length;
+    return out;
+  };
+  const readExact = async (bytes: number): Promise<Buffer> => {
+    if (!(await fill(bytes))) throw new BundleArchiveError("corrupt", "archive ends in the middle of an entry");
+    return Buffer.from(take(bytes));
+  };
+  /** Hands `bytes` of entry data to `sink` piece by piece, then skips the block padding. */
+  const pipeData = async (bytes: number, sink: (piece: Buffer) => Promise<void> | void) => {
+    let left = bytes;
+    while (left > 0) {
+      if (bufferedBytes === 0 && !(await fill(1))) throw new BundleArchiveError("corrupt", "archive ends in the middle of a file");
+      const piece = take(Math.min(left, bufferedBytes));
+      left -= piece.length;
+      await sink(piece);
+    }
+    const pad = (BLOCK - (bytes % BLOCK)) % BLOCK;
+    if (pad) await readExact(pad);
+  };
+
+  // Writes still in flight when something fails must finish before the caller removes staging.
+  try {
+    return await readEntries();
+  } catch (error) {
+    await Promise.allSettled(pending);
+    throw error;
+  }
+
+  async function readEntries(): Promise<ExtractStats> {
+  let pax = new Map<string, string>();
+  let globalPax = new Map<string, string>();
+  let gnuLongName: string | null = null;
+  let gnuLongLink: string | null = null;
+
+  for (;;) {
+    if (!(await fill(BLOCK))) {
+      if (bufferedBytes === 0) break; // no end-of-archive blocks; tolerated, the hash already vouches for the bytes
+      throw new BundleArchiveError("corrupt", "archive ends inside a header");
+    }
+    const header = Buffer.from(take(BLOCK));
+    if (header.every((byte) => byte === 0)) break;
+    if (!headerChecksumOk(header)) throw new BundleArchiveError("corrupt", "tar header checksum mismatch");
+    const type = String.fromCharCode(header[156] ?? 0x30);
+    const ustar = header.subarray(257, 262).toString("latin1") === "ustar";
+    let name = cString(header.subarray(0, 100));
+    const prefix = ustar ? cString(header.subarray(345, 500)) : "";
+    if (prefix) name = `${prefix}/${name}`;
+    let linkName = cString(header.subarray(157, 257));
+    let size = parseOctal(header.subarray(124, 136));
+    let mode = parseOctal(header.subarray(100, 108)) & 0o7777;
+
+    if (type === "x" || type === "g") {
+      const records = parsePaxRecords(await readExact(size).then(async (data) => {
+        const pad = (BLOCK - (size % BLOCK)) % BLOCK;
+        if (pad) await readExact(pad);
+        return data;
+      }));
+      if (type === "g") globalPax = new Map([...globalPax, ...records]); else pax = records;
+      continue;
+    }
+    if (type === "L" || type === "K") {
+      const data = await readExact(size);
+      const pad = (BLOCK - (size % BLOCK)) % BLOCK;
+      if (pad) await readExact(pad);
+      const text = cString(data);
+      if (type === "L") gnuLongName = text; else gnuLongLink = text;
+      continue;
+    }
+    const ext = new Map([...globalPax, ...pax]);
+    pax = new Map();
+    if (gnuLongName !== null) { name = gnuLongName; gnuLongName = null; }
+    if (gnuLongLink !== null) { linkName = gnuLongLink; gnuLongLink = null; }
+    if (ext.has("path")) name = ext.get("path")!;
+    if (ext.has("linkpath")) linkName = ext.get("linkpath")!;
+    if (ext.has("size")) {
+      const paxSize = Number(ext.get("size"));
+      if (!Number.isSafeInteger(paxSize) || paxSize < 0) throw new BundleArchiveError("corrupt", "bad PAX size");
+      size = paxSize;
+    }
+    if (mode === 0) mode = type === "5" ? 0o755 : 0o644;
+
+    const relative = safeEntryPath(name);
+    const at = relative === "" ? root : NodePath.join(root, ...relative.split("/"));
+    if (!inside(root, at)) throw new BundleArchiveError("corrupt", `unsafe path in archive: ${JSON.stringify(name)}`);
+
+    if (type === "5") {
+      if (size) await pipeData(size, () => {});
+      await ensureDir(at);
+      entryFinished("dir");
+      continue;
+    }
+    if (relative === "") throw new BundleArchiveError("corrupt", "archive entry without a name");
+    if (type === "0" || type === "\0" || type === "7") {
+      await ensureDir(NodePath.dirname(at));
+      const fileMode = posix ? mode & 0o777 : undefined;
+      if (size <= smallFileBytes) {
+        const pieces: Buffer[] = [];
+        await pipeData(size, (piece) => { pieces.push(Buffer.from(piece)); });
+        const data = pieces.length === 1 ? pieces[0]! : Buffer.concat(pieces, size);
+        await drainTo(concurrency - 1);
+        track(NodeFSP.writeFile(at, data, fileMode === undefined ? undefined : { mode: fileMode }).then(() => entryFinished("file", size)));
+      } else {
+        const handle = await NodeFSP.open(at, "w", fileMode);
+        try {
+          await pipeData(size, async (piece) => {
+            for (let offset = 0; offset < piece.length;) offset += (await handle.write(piece, offset)).bytesWritten;
+          });
+        } finally { await handle.close(); }
+        entryFinished("file", size);
+      }
+      continue;
+    }
+    if (type === "2" || type === "1") {
+      if (size) await pipeData(size, () => {});
+      if (!nonEmpty(linkName)) throw new BundleArchiveError("corrupt", `link without a target: ${relative}`);
+      // A symlink target is relative to its folder, a hard link's to the archive root; both must stay inside.
+      const target = type === "2"
+        ? (linkName.startsWith("/") || /^[A-Za-z]:/.test(linkName) || linkName.includes("\\") ? null : NodePath.resolve(NodePath.dirname(at), linkName))
+        : NodePath.join(root, ...safeEntryPath(linkName).split("/"));
+      if (!target || !inside(root, target)) throw new BundleArchiveError("corrupt", `link escapes the bundle: ${relative} -> ${linkName}`);
+      await ensureDir(NodePath.dirname(at));
+      deferredLinks.push({ kind: type === "2" ? "symlink" : "hardlink", at, target, linkText: linkName });
+      continue;
+    }
+    throw new BundleArchiveError("corrupt", `unsupported tar entry type "${type}" for ${relative}`);
+  }
+  // The end-of-archive blocks can come before the last compressed bytes; read the rest so the
+  // caller's hash of the archive covers every byte.
+  while (!(await iterator.next()).done) { /* trailing padding */ }
+  await drainTo(0);
+  // Links last, so their targets exist. Windows needs a privilege for symlinks, so there a link
+  // becomes a copy of its target; a link to another link waits a pass until that one is there.
+  let waiting = deferredLinks;
+  while (waiting.length) {
+    const next: typeof waiting = [];
+    for (const link of waiting) {
+      if (link.kind === "symlink") {
+        try { await NodeFSP.symlink(link.linkText, link.at); } catch (error) {
+          if (posix) throw error;
+          if (!NodeFS.existsSync(link.target)) { next.push(link); continue; }
+          await NodeFSP.cp(link.target, link.at, { recursive: true, dereference: true });
+        }
+      } else {
+        if (!NodeFS.existsSync(link.target)) { next.push(link); continue; }
+        try { await NodeFSP.link(link.target, link.at); } catch { await NodeFSP.copyFile(link.target, link.at); }
+      }
+      entryFinished("link");
+    }
+    // A link whose target never appears points nowhere in the bundle either: leave it out.
+    if (next.length === waiting.length) break;
+    waiting = next;
+  }
+  return stats;
+  }
+}
+
+
+export interface UnpackDeps extends LockDeps {
+  /** How often a waiting process looks for the other one's result. */
+  readonly pollMs: number;
+  /** Minimum time between progress calls while extracting. */
+  readonly progressEveryMs: number;
+}
+
+export const defaultUnpackDeps = (): UnpackDeps => ({
+  pid: process.pid, now: Date.now, isAlive: isProcessAlive, pollMs: 250, progressEveryMs: 80,
+});
+
+const lockPath = (baseDir: string, hash: string) => NodePath.join(baseDir, `.extract-${hash}.lock`);
+export const stagingPrefix = (hash: string) => `.staging-${hash}-`;
+
+async function removeOwnStaleStaging(baseDir: string, hash: string, keep: string): Promise<void> {
+  let names: string[] = [];
+  try { names = await NodeFSP.readdir(baseDir); } catch { return; }
+  for (const name of names) {
+    if (!name.startsWith(stagingPrefix(hash))) continue;
+    const full = NodePath.join(baseDir, name);
+    if (full === keep) continue;
+    await removeTree(full).catch(() => {});
+  }
+}
+
+/**
+ * Unpacks the archive into `plan.bundleDir` (see the top of this file) and resolves with it.
+ * Safe to run in several processes at once and to interrupt at any point.
+ */
+export async function unpackArchivedBundle(
+  plan: Extract<ArchivedBundlePlan, { kind: "unpack" }>,
+  options: { readonly onProgress?: (progress: UnpackProgress) => void; readonly deps?: Partial<UnpackDeps> } = {},
+): Promise<string> {
+  const deps: UnpackDeps = { ...defaultUnpackDeps(), ...options.deps };
+  const { manifest, baseDir, bundleDir, archivePath } = plan;
+  const hash = shortHash(manifest.sha256);
+  const lock = lockPath(baseDir, hash);
+  const report = options.onProgress ?? (() => {});
+  await NodeFSP.mkdir(baseDir, { recursive: true });
+
+  // Take the lock, or wait for whoever holds it.
+  let announcedWait = false;
+  for (;;) {
+    if (isReadyBundleDir(bundleDir, manifest.sha256)) return bundleDir;
+    if (await tryTakeLock(lock, deps)) break;
+    const held = await readLock(lock);
+    if (held && lockIsStale(held, deps)) {
+      // Two processes may both see it stale; only one wins the next `wx` open.
+      await NodeFSP.rm(lock, { force: true }).catch(() => {});
+      continue;
+    }
+    if (!announcedWait) { announcedWait = true; report({ phase: "waiting", files: 0, totalFiles: manifest.fileCount, bytes: 0, fraction: null }); }
+    await delay(deps.pollMs);
+  }
+
+  const staging = NodePath.join(baseDir, `${stagingPrefix(hash)}${deps.pid}`);
+  try {
+    if (isReadyBundleDir(bundleDir, manifest.sha256)) return bundleDir;
+    // Whatever an interrupted run left: staging folders of this hash, and a target without its marker.
+    await removeOwnStaleStaging(baseDir, hash, "");
+    if (NodeFS.existsSync(bundleDir)) {
+      const trash = NodePath.join(baseDir, `.trash-${hash}-${deps.pid}-${deps.now()}`);
+      await renameWithRetry(bundleDir, trash).then(() => removeTree(trash).catch(() => {}), () => removeTree(bundleDir));
+    }
+    await NodeFSP.mkdir(staging, { recursive: true });
+
+    const archiveSize = (await NodeFSP.stat(archivePath)).size;
+    const hasher = NodeCrypto.createHash("sha256");
+    let readBytes = 0;
+    let lastReport = 0;
+    const fraction = (files: number) => {
+      const byFiles = manifest.fileCount ? files / manifest.fileCount : null;
+      return Math.min(0.99, byFiles ?? (archiveSize ? readBytes / archiveSize : 0));
+    };
+    report({ phase: "extracting", files: 0, totalFiles: manifest.fileCount, bytes: 0, fraction: 0 });
+
+    const input = NodeFS.createReadStream(archivePath, { highWaterMark: 1024 * 1024 });
+    input.on("data", (chunk) => { hasher.update(chunk as Buffer); readBytes += (chunk as Buffer).length; });
+    const decompress = NodeZlib.createZstdDecompress();
+    const decompressed = input.pipe(decompress);
+    input.once("error", (error) => decompress.destroy(error));
+    let stats: ExtractStats;
+    try {
+      stats = await extractTar(decompressed as AsyncIterable<Buffer>, staging, {
+        onEntry: (current) => {
+          const now = deps.now();
+          if (now - lastReport < deps.progressEveryMs) return;
+          lastReport = now;
+          // Packaging counts symlinks as files (bundle-archive.mjs fileCount).
+          const files = current.files + current.links;
+          report({ phase: "extracting", files, totalFiles: manifest.fileCount, bytes: current.bytes, fraction: fraction(files) });
+        },
+      });
+    } finally {
+      input.destroy();
+      decompress.destroy();
+    }
+    if (readBytes < archiveSize) {
+      for await (const chunk of NodeFS.createReadStream(archivePath, { start: readBytes })) { hasher.update(chunk as Buffer); }
+    }
+    report({ phase: "finishing", files: stats.files + stats.links, totalFiles: manifest.fileCount, bytes: stats.bytes, fraction: 1 });
+    const digest = hasher.digest("hex");
+    if (digest !== manifest.sha256) {
+      throw new BundleArchiveError("corrupt", `SHA-256 mismatch (archive ${digest}, expected ${manifest.sha256})`);
+    }
+    if (!NodeFS.existsSync(NodePath.join(staging, BUNDLE_MANIFEST))) {
+      throw new BundleArchiveError("corrupt", "archive has no bundle.json at its root");
+    }
+    await NodeFSP.writeFile(NodePath.join(staging, READY_MARKER), `${JSON.stringify({
+      schema: 1, sha256: manifest.sha256, version: manifest.version, commit: manifest.commit,
+      files: stats.files, bytes: stats.bytes, unpackedAt: new Date(deps.now()).toISOString(),
+    }, null, 2)}\n`);
+    try { await renameWithRetry(staging, bundleDir); } catch (error) {
+      if (!isReadyBundleDir(bundleDir, manifest.sha256)) throw error;
+    }
+    return bundleDir;
+  } catch (error) {
+    if (error instanceof BundleArchiveError) throw error;
+    const kind = classifyUnpackError(error);
+    throw new BundleArchiveError(kind, (error as Error)?.message ?? String(error), { cause: error });
+  } finally {
+    await removeTree(staging).catch(() => {});
+    await releaseLock(lock, deps.pid);
+  }
+}
+
+
+/** What the person is shown while the archive unpacks (RubatoUpdateSplash.ts in the app). */
+export interface UnpackUi {
+  progress(progress: UnpackProgress): void;
+  /** Shows the failure; resolves with the person's choice. */
+  fail(error: BundleArchiveError): Promise<"retry" | "close">;
+  /** The runtime is ready; the app goes on starting. */
+  done(): void;
+}
+
+export type PrepareResult =
+  | { readonly status: "none" }
+  | { readonly status: "ready"; readonly bundleDir: string; readonly unpacked: boolean }
+  | { readonly status: "closed" };
+
+/**
+ * Before the runtime is resolved: a build with an archive gets its unpacked folder into
+ * `env.RUBATO_BUNDLE_DIR`, unpacking first when needed (with `createUi` shown only then).
+ * Anything else is left alone. `closed` means the person chose Close after a failure.
+ */
+export async function prepareArchivedBundle(options: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly resourcesPath: string | undefined;
+  readonly home?: string;
+  readonly createUi?: (manifest: ArchivedBundleManifest) => UnpackUi;
+  readonly unpack?: typeof unpackArchivedBundle;
+  readonly log?: (line: string) => void;
+}): Promise<PrepareResult> {
+  const log = options.log ?? (() => {});
+  const unpack = options.unpack ?? unpackArchivedBundle;
+  let ui: UnpackUi | null = null;
+  for (;;) {
+    let plan: ArchivedBundlePlan;
+    try { plan = planArchivedBundle(options); } catch (error) {
+      plan = { kind: "none" };
+      const failure = error instanceof BundleArchiveError ? error : new BundleArchiveError(classifyUnpackError(error), String(error), { cause: error });
+      log(`rubato bundle: ${failure.message}`);
+      if (!options.createUi) throw failure;
+      ui ??= options.createUi({ schema: 1, archive: "", version: "", commit: "", sha256: "", fileCount: null, unpackedBytes: null });
+      if ((await ui.fail(failure)) === "close") return { status: "closed" };
+      continue;
+    }
+    if (plan.kind === "none") { ui?.done(); return { status: "none" }; }
+    if (plan.kind === "ready") {
+      options.env[BUNDLE_DIR_ENV] = plan.bundleDir;
+      ui?.done();
+      return { status: "ready", bundleDir: plan.bundleDir, unpacked: false };
+    }
+    ui ??= options.createUi?.(plan.manifest) ?? null;
+    const started = Date.now();
+    try {
+      const bundleDir = await unpack(plan, { onProgress: (progress) => ui?.progress(progress) });
+      log(`rubato bundle: unpacked ${plan.manifest.version} into ${bundleDir} in ${Date.now() - started} ms`);
+      options.env[BUNDLE_DIR_ENV] = bundleDir;
+      ui?.done();
+      return { status: "ready", bundleDir, unpacked: true };
+    } catch (error) {
+      const failure = error instanceof BundleArchiveError ? error : new BundleArchiveError(classifyUnpackError(error), String(error), { cause: error });
+      log(`rubato bundle: unpacking ${plan.archivePath} failed (${failure.kind}): ${failure.message}`);
+      if (!ui) throw failure;
+      if ((await ui.fail(failure)) === "close") return { status: "closed" };
+    }
+  }
+}

@@ -111,7 +111,7 @@ Rubato가 왜 이렇게 일하는지 궁금하다면 아래 글에서 자세한 
 
 ## 로컬 소스 실행 (기여자용)
 
-일반 사용자는 [Releases](https://github.com/keepitmello/Rubato/releases) 설치 파일만 받으면 됩니다. Rubato 자체의 엔진이나 프롬프트, 화면을 직접 고치며 테스트할 때만 로컬 개발 모드를 사용합니다(Node 24+, Bun 1.4+, pnpm 필요).
+일반 사용자는 위의 [바로 시작하기](#바로-시작하기)에서 설치 파일만 받아 실행하면 됩니다. Rubato 자체의 엔진이나 프롬프트, 화면을 직접 고치며 테스트할 때만 로컬 개발 모드를 사용합니다(Node 24+, Bun 1.4+, pnpm 필요).
 
 ```bash
 git clone --branch rubato/base https://github.com/keepitmello/Rubato.git

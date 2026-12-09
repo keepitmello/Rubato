@@ -28,6 +28,8 @@ const ACCOUNT_HOME = realpathSync(userInfo().homedir);
 const LIFECYCLE = path.join(integration, 'overlay/apps/desktop/src/rubato/RubatoEngineLifecycle.ts');
 const TRAY = path.join(integration, 'overlay/apps/desktop/src/rubato/RubatoTray.ts');
 const MIGRATION = path.join(integration, 'overlay/apps/desktop/src/rubato/RubatoLegacyMigration.ts');
+const UNPACK = path.join(integration, 'overlay/apps/desktop/src/rubato/RubatoBundleUnpack.ts');
+const ARCHIVER = path.join(repo, 'harness/rubato-pi/src/bundle-archive.mjs');
 const LEGACY_LABELS = ['com.keepitmello.rubato.engine', 'com.keepitmello.rubato.gui-update'];
 const posix = process.platform !== 'win32';
 // The engine runs on the app's Electron in node mode. RUBATO_ACCEPT_ELECTRON names a real Electron
@@ -74,7 +76,10 @@ function occupyAppProfile(box) {
 const STAGER = path.join(integration, 'packaging', 'stage-rubato-bundle.mjs');
 const MIRROR = ['harness/pi-server', 'harness/rubato-pi', 'harness/t3-integration/src', 'harness/prompts', 'harness/skills',
   'harness/companion', 'harness/pi-runtime', 'harness/scripts', 'harness/push-relay', 'packages',
-  'harness/t3-integration/overlay/apps/server/src/provider/session-prompts.mjs'];
+  // The whole folder, as the stager ships it (stage-rubato-bundle.mjs): harness/scripts/rubato-auth.mjs imports agyUsage.mjs from it.
+  'harness/t3-integration/overlay/apps/server/src/provider', 'harness/scheduler', 'harness/msearch',
+  // The engine imports top-level integration modules (agy-lead.mjs, agy-native.mjs, ...) by relative path.
+  ...readdirSync(integration).filter((name) => name.endsWith('.mjs')).map((name) => `harness/t3-integration/${name}`)];
 
 function scratch(prefix) {
   const out = mkdtempSync(path.join(tmpdir(), prefix));
@@ -201,6 +206,19 @@ function startPackagedEngine(t, box, dir, extraArgs = [], extraEnv = {}) {
 }
 
 // ================================================================ contract
+
+test('a Windows first launch unpacks before the connecting window opens, and boots the runtime before the server starts', async () => {
+  const { integrationEdits } = await import(pathToFileURL(path.join(integration, 'apply.mjs')).href);
+  const edits = integrationEdits['apps/desktop/src/app/DesktopApp.ts'] ?? [];
+  // Edits apply in order, each [anchor, addition] inserting before its anchor (apply.mjs).
+  const splashAt = edits.findIndex(([, to, mode]) => mode === 'replace' && to.includes('yield* desktopWindow.showConnectingSplash;'));
+  const unpackAt = edits.findIndex(([, addition, mode]) => mode !== 'replace' && addition.includes('prepareRubatoBundleForApp()'));
+  const bootAt = edits.findIndex(([, addition, mode]) => mode !== 'replace' && addition.includes('bootPackagedRubato('));
+  assert.ok(splashAt >= 0 && unpackAt > splashAt, 'the unpack step is anchored on the connecting window apply.mjs puts in place');
+  assert.ok(edits[splashAt][1].endsWith(edits[unpackAt][0]), 'the unpack step lands right before the connecting window');
+  assert.match(edits[bootAt][0], /yield\* primaryBackend\.start;/, 'the boot lands right before the server starts');
+  assert.doesNotMatch(edits[bootAt][1], /prepareRubatoBundleForApp/, 'the archive is prepared once, before the connecting window');
+});
 
 test('one runtime path resolver honours RUBATO_BUNDLE_DIR', () => {
   const found = spawnSync('grep', ['-rl', '--include=*.mjs', '--include=*.ts', 'RUBATO_BUNDLE_DIR', 'harness/rubato-pi/src', 'harness/pi-server/src',
@@ -382,6 +400,71 @@ test('Quit stops the app-owned bundled engine through a drain, without killing i
     assert.equal(existsSync(path.join(server, 'owner.lock')), false, 'profile lock released');
     assert.equal(box.systemNodeCalls(), '', 'nothing ran node from PATH');
     assert.equal(box.launchctlCalls(), '', 'nothing called launchctl');
+  });
+
+/** Every file, folder and link under `root` with what it holds: a file's SHA-256 and mode, a link's target. */
+function treeOf(root, skip = new Set()) {
+  const out = {};
+  walk(root, (file, entry) => {
+    const relative = path.relative(root, file).split(path.sep).join('/');
+    if (skip.has(relative)) return;
+    const info = lstatSync(file);
+    if (info.isSymbolicLink()) out[relative] = `link -> ${readlinkSync(file)}`;
+    else if (info.isDirectory()) out[relative] = 'dir';
+    else out[relative] = `${createHash('sha256').update(readFileSync(file)).digest('hex')} ${(info.mode & 0o111) ? 'x' : '-'}`;
+  });
+  return out;
+}
+
+test('a Windows build\'s runtime archive (packaging\'s packBundleArchive) unpacks on first launch and the app boots its engine from it',
+  { skip: !posix && 'POSIX process tree; the unpack itself runs in the desktop unit tests on Windows CI', timeout: 300_000 }, async (t) => {
+    const { dir } = await shippedBundle();
+    const box = sandbox(t);
+    const { packBundleArchive } = await import(pathToFileURL(ARCHIVER).href);
+    const resources = path.join(box.home, 'Programs', 'Rubato', 'resources');
+    const packed = await packBundleArchive(dir, { archivePath: path.join(resources, 'rubato-bundle.tar.zst'),
+      manifestPath: path.join(resources, 'rubato-bundle.json') });
+    const unpack = await load(UNPACK, ['prepareArchivedBundle', 'planArchivedBundle']);
+    const mod = await load(LIFECYCLE, ['createEngineLifecycle', 'bootPackagedRubato', 'killProcessTree']);
+    const env = { ...box.env, LOCALAPPDATA: path.join(box.home, 'AppData', 'Local') };
+    const phases = new Set();
+    let done = 0;
+    const ui = { progress: (progress) => phases.add(progress.phase), fail: async (error) => assert.fail(`unpack failed: ${error.message}`), done: () => { done += 1; } };
+    const { deps, lines } = lifecycleDeps(mod, env, { resourcesPath: resources, stopTimeoutMs: 30_000 });
+    const lifecycle = mod.createEngineLifecycle(deps);
+    t.after(() => lifecycle.stop({ force: true }).catch(() => {}));
+    // The app's order (bundled-runtime-edits.mjs): the archive step, then the boot.
+    const unpackStarted = Date.now();
+    const prepared = await unpack.prepareArchivedBundle({ env, resourcesPath: resources, createUi: () => ui });
+    const unpackMs = Date.now() - unpackStarted;
+    assert.equal(prepared.status, 'ready');
+    const boot = await mod.bootPackagedRubato({
+      serverSettingsPath: path.join(box.home, 't3', 'userdata', 'settings.json'), lifecycle, env, runNode: async () => 0,
+    });
+    const target = path.join(env.LOCALAPPDATA, 'Rubato', 'rt', packed.sha256.slice(0, 12));
+    assert.equal(boot.mode, 'packaged');
+    assert.equal(env.RUBATO_BUNDLE_DIR, target, 'the app hands the unpacked runtime on as RUBATO_BUNDLE_DIR');
+    assert.ok(phases.has('extracting') && done === 1, `the window followed the unpack: ${[...phases]} done=${done}`);
+    assert.deepEqual(treeOf(target, new Set(['.rubato-bundle-ready.json'])), treeOf(dir), 'the unpacked runtime is the staged bundle, byte for byte');
+    console.log(`# unpacked ${packed.fileCount} entries (${(packed.archiveBytes / 1e6).toFixed(1)} MB archive) in ${unpackMs} ms`);
+
+    // Every later reader finds it the same way, also without RUBATO_BUNDLE_DIR (runtime-paths.mjs inside it).
+    const { resolveRuntimePaths } = await import(pathToFileURL(path.join(target, 'harness/rubato-pi/src/runtime-paths.mjs')).href);
+    const { RUBATO_BUNDLE_DIR: _pinned, ...unpinned } = env;
+    assert.equal(resolveRuntimePaths({ env: unpinned, resourcesPath: resources }).bundleDir, target);
+    assert.equal(resolveRuntimePaths({ env, resourcesPath: resources }).mode, 'packaged');
+    assert.equal(unpack.planArchivedBundle({ env: unpinned, resourcesPath: resources }).kind, 'ready', 'the next launch takes the fast path');
+
+    // And the engine the app starts runs from there.
+    const started = await boot.engineStarted;
+    assert.equal(started?.status, 'running', `${JSON.stringify(started)}\n${lines.join('\n')}`);
+    const server = path.join(box.home, '.rubato-pi', 'agent', 'server');
+    const log = () => { try { return readFileSync(path.join(box.home, '.rubato-pi', 'agent', 'logs', 'pi-server.log'), 'utf8').slice(-4000); } catch { return lines.join('\n'); } };
+    for (const deadline = Date.now() + 90_000; Date.now() < deadline && !existsSync(path.join(server, 'pi.sock')) && alive(started.pid);) await delay(200);
+    assert.ok(existsSync(path.join(server, 'pi.sock')), `the engine from the unpacked runtime serves its profile\n${log()}`);
+    assert.ok(lines.some((line) => line.includes(path.join(target, 'harness', 'pi-server', 'src', 'cli.mjs'))), lines.join('\n'));
+    assert.deepEqual(await lifecycle.stop({ drain: true }), { stopped: true, killed: false }, log());
+    assert.equal(box.systemNodeCalls(), '', 'nothing ran node from PATH');
   });
 
 /** A stand-in engine: starts a grandchild, records each start, crashes or ignores a stop when asked to. */

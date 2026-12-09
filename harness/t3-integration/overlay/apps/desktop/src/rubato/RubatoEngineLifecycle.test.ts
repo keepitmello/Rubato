@@ -9,6 +9,8 @@ import {
   bootPackagedRubato,
   createEngineLifecycle,
   ENGINE_STOP_MESSAGE,
+  findBundleDir,
+  isPackagedRubatoAt,
   killProcessTree,
   type EngineLifecycleDeps,
   type RubatoRuntimePaths,
@@ -208,6 +210,23 @@ describe("packaged boot", () => {
     await lifecycle.stop({ force: true });
   });
 
+  it("hands the resolved runtime to onBooted after the settings are written", async () => {
+    const f = fixture();
+    const lifecycle = createEngineLifecycle(f.deps);
+    const order: string[] = [];
+    const booted: unknown[] = [];
+    const boot = await bootPackagedRubato({
+      serverSettingsPath: NodePath.join(f.root, "t3-home", "userdata", "settings.json"), lifecycle, env: f.env,
+      runNode: async () => { order.push("settings"); return 0; },
+      onBooted: (paths) => { order.push("booted"); booted.push(paths); },
+    });
+    expect(boot.mode).toBe("packaged");
+    expect(order).toEqual(["settings", "booted"]);
+    expect(booted).toEqual([f.paths]);
+    await boot.engineStarted;
+    await lifecycle.stop({ force: true });
+  });
+
   it("does nothing in a source build", async () => {
     const f = fixture();
     const lifecycle = createEngineLifecycle({ ...f.deps, resourcesPath: undefined });
@@ -217,5 +236,42 @@ describe("packaged boot", () => {
     expect(boot.mode).toBe("dev");
     expect(await boot.engineStarted).toBeNull();
     expect(ran).toBe(false);
+  });
+});
+
+describe("a Windows build's runtime archive", () => {
+  function archived(ready: boolean) {
+    const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rb-archived-")));
+    roots.push(root);
+    const resources = NodePath.join(root, "resources");
+    NodeFS.mkdirSync(resources, { recursive: true });
+    const sha256 = "ab".repeat(32);
+    NodeFS.writeFileSync(NodePath.join(resources, "rubato-bundle.json"), JSON.stringify({
+      schema: 1, archive: "rubato-bundle.tar.zst", version: "0.1.44", commit: "c0ffee", sha256 }));
+    const env: NodeJS.ProcessEnv = { LOCALAPPDATA: NodePath.join(root, "AppData", "Local") };
+    const dir = NodePath.join(root, "AppData", "Local", "Rubato", "rt", sha256.slice(0, 12));
+    if (ready) {
+      NodeFS.mkdirSync(dir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(dir, "bundle.json"), "{}");
+      NodeFS.writeFileSync(NodePath.join(dir, ".rubato-bundle-ready.json"), JSON.stringify({ schema: 1, sha256 }));
+    }
+    return { resources, env, dir };
+  }
+
+  it("counts as a packaged app before RUBATO_BUNDLE_DIR is set, unpacked or not yet", () => {
+    const fresh = archived(false);
+    expect(isPackagedRubatoAt(fresh.env, fresh.resources)).toBe(true);
+    expect(findBundleDir(fresh.env, fresh.resources)).toBeNull();
+    const unpacked = archived(true);
+    expect(unpacked.env.RUBATO_BUNDLE_DIR).toBeUndefined();
+    expect(isPackagedRubatoAt(unpacked.env, unpacked.resources)).toBe(true);
+    expect(findBundleDir(unpacked.env, unpacked.resources)).toBe(unpacked.dir);
+  });
+
+  it("is not mistaken for one in a source build", () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rb-plain-"));
+    roots.push(root);
+    expect(isPackagedRubatoAt({}, root)).toBe(false);
+    expect(isPackagedRubatoAt({}, undefined)).toBe(false);
   });
 });

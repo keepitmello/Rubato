@@ -14,6 +14,11 @@ import { fileURLToPath } from "node:url";
 import { RUBATO_PRODUCT_NAME, writeRubatoBuilderConfig } from "./electron-builder.rubato.mjs";
 import { DEFAULT_REPO_ROOT, parseTarget, pruneStagedNodeModules, stageRubatoBundle } from "./stage-rubato-bundle.mjs";
 import { verifyDesktopPackage } from "./verify-desktop-package.mjs";
+import {
+  BUNDLE_ARCHIVE_FILENAME,
+  BUNDLE_ARCHIVE_MANIFEST,
+  packBundleArchive,
+} from "../../rubato-pi/src/bundle-archive.mjs";
 
 function runCommand(cmd, args, { cwd, env }) {
   const res = spawnSync(cmd, args, {
@@ -560,6 +565,19 @@ export async function buildDesktopRelease({
     engineDir,
   });
 
+  let rubatoArchiveDir;
+  let archive = null;
+  if (parsed.platform === "win32") {
+    rubatoArchiveDir = path.join(resolvedStage, "rubato-archive");
+    await rm(rubatoArchiveDir, { recursive: true, force: true });
+    await mkdir(rubatoArchiveDir, { recursive: true });
+    archive = await packBundleArchive(stagedRubatoDir, {
+      archivePath: path.join(rubatoArchiveDir, BUNDLE_ARCHIVE_FILENAME),
+      manifestPath: path.join(rubatoArchiveDir, BUNDLE_ARCHIVE_MANIFEST),
+      manifestMeta: staged.bundle,
+    });
+  }
+
   const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
   const { appRootDir, serverAsarPath, serverAsarUnpackedPath } = await stageElectronAppRoot({
     resolvedT3,
@@ -575,6 +593,7 @@ export async function buildDesktopRelease({
   const { config } = await writeRubatoBuilderConfig(builderConfigPath, {
     target: parsed.key,
     stagedRubatoDir,
+    rubatoArchiveDir,
     serverAsarPath,
     serverAsarUnpackedPath,
     outputDir: resolvedOutput,
@@ -630,6 +649,7 @@ export async function buildDesktopRelease({
     outputDir: resolvedOutput,
     unpackedAppPath,
     staged,
+    archive,
     config,
     verification,
   };

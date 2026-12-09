@@ -37,6 +37,11 @@ import {
   desktopReleaseOverlays,
   desktopReleaseTargetHashes,
 } from "../desktop-release-edits.mjs";
+import {
+  BUNDLE_ARCHIVE_FILENAME,
+  BUNDLE_ARCHIVE_MANIFEST,
+  packBundleArchive,
+} from "../../rubato-pi/src/bundle-archive.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INTEGRATION_DIR = path.resolve(HERE, "..");
@@ -548,19 +553,25 @@ test("verify-desktop-package: validates macOS .app and Windows win-unpacked and 
     assert.ok(macFail.errors.some((e) => e.includes("Branding leak")));
     assert.ok(macFail.errors.some((e) => e.includes("forbidden/wrong-platform")));
 
-    // 3. Valid Windows win-unpacked
+    // 3. Valid Windows win-unpacked (single-archive runtime bundle)
     const winApp = path.join(scratch, "dist-win/win-unpacked");
     const winRes = path.join(winApp, "resources");
     await mkdir(winRes, { recursive: true });
     await writeFile(path.join(winApp, "Rubato.exe"), "exe");
     await writeFile(path.join(winRes, "app-update.yml"), "provider: github\nowner: keepitmello\nrepo: Rubato\n");
     await writeFile(path.join(winRes, "server.asar"), FAKE_BACKEND_ASAR);
-    await stageRubatoBundle({
-      outputDir: path.join(winRes, "rubato"),
+    const winStaged = path.join(scratch, "staged-win-rubato");
+    const stagedWin = await stageRubatoBundle({
+      outputDir: winStaged,
       target: "win32-x64",
       version: "0.2.0",
       repoRoot: REPO_ROOT,
       engineDir: fakeEngine,
+    });
+    await packBundleArchive(winStaged, {
+      archivePath: path.join(winRes, BUNDLE_ARCHIVE_FILENAME),
+      manifestPath: path.join(winRes, BUNDLE_ARCHIVE_MANIFEST),
+      manifestMeta: stagedWin.bundle,
     });
     const winArtifacts = path.join(scratch, "dist-win");
     await writeFile(path.join(winArtifacts, "Rubato-0.2.0-x64.exe"), "nsis");
@@ -573,6 +584,31 @@ test("verify-desktop-package: validates macOS .app and Windows win-unpacked and 
       artifactsDir: winArtifacts,
     });
     assert.equal(winPass.ok, true, `Expected Windows verify pass, got: ${winPass.errors.join("; ")}`);
+    assert.ok(winPass.checks.some((c) => c.includes("Windows bundle archive verified & extracted")));
+    assert.ok(winPass.checks.some((c) => c.includes("zero loose resources/rubato")));
+
+    // 4. Windows verifier rejects leaked loose resources/rubato/ and tampered archive SHA-256
+    await mkdir(path.join(winRes, "rubato"), { recursive: true });
+    const winLooseFail = await verifyDesktopPackage({
+      appPath: winApp,
+      target: "win32-x64",
+      expectedVersion: "0.2.0",
+    });
+    assert.equal(winLooseFail.ok, false);
+    assert.ok(winLooseFail.errors.some((e) => e.includes("Unexpected loose rubato directory")));
+    await rm(path.join(winRes, "rubato"), { recursive: true, force: true });
+
+    const origArchive = await readFile(path.join(winRes, BUNDLE_ARCHIVE_FILENAME));
+    const tampered = Buffer.from(origArchive);
+    tampered[tampered.length - 1] ^= 0xff;
+    await writeFile(path.join(winRes, BUNDLE_ARCHIVE_FILENAME), tampered);
+    const winTamperFail = await verifyDesktopPackage({
+      appPath: winApp,
+      target: "win32-x64",
+      expectedVersion: "0.2.0",
+    });
+    assert.equal(winTamperFail.ok, false);
+    assert.ok(winTamperFail.errors.some((e) => e.includes("extraction/integrity failed")));
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -1116,4 +1152,48 @@ test("verifyDesktopPackage rejects Windows server.asar with backslash links or m
   assert.equal(res.ok, false);
   assert.ok(res.errors.some((e) => /backslash symlink/i.test(e)), `expected backslash symlink error, got: ${res.errors.join("; ")}`);
   assert.ok(res.errors.some((e) => /server\.asar\.unpacked is missing/i.test(e)), `expected missing unpacked error, got: ${res.errors.join("; ")}`);
+});
+
+test("Windows single-archive builder config ships only rubato-bundle.tar.zst + rubato-bundle.json while macOS stays unpacked", () => {
+  const winCfg = createRubatoBuilderConfig({
+    target: "win32-x64",
+    rubatoArchiveDir: "/tmp/stage/rubato-archive",
+    outputDir: "/tmp/out-win",
+    repoRoot: REPO_ROOT,
+    env: {},
+  });
+  assert.ok(
+    winCfg.extraResources.some(
+      (r) => r.to === BUNDLE_ARCHIVE_FILENAME && path.resolve(r.from) === path.resolve("/tmp/stage/rubato-archive", BUNDLE_ARCHIVE_FILENAME),
+    ),
+    "Windows build must ship rubato-bundle.tar.zst",
+  );
+  assert.ok(
+    winCfg.extraResources.some(
+      (r) => r.to === BUNDLE_ARCHIVE_MANIFEST && path.resolve(r.from) === path.resolve("/tmp/stage/rubato-archive", BUNDLE_ARCHIVE_MANIFEST),
+    ),
+    "Windows build must ship rubato-bundle.json",
+  );
+  assert.equal(
+    winCfg.extraResources.some((r) => r.to === "rubato" || r.to === "rubato/node_modules"),
+    false,
+    "Windows archive build must NOT ship loose resources/rubato/ files",
+  );
+
+  // macOS ignores rubatoArchiveDir and stays 100% unpacked Resources/rubato/
+  const macCfg = createRubatoBuilderConfig({
+    target: "darwin-arm64",
+    stagedRubatoDir: "/tmp/stage/rubato",
+    rubatoArchiveDir: "/tmp/stage/rubato-archive",
+    outputDir: "/tmp/out-mac",
+    repoRoot: REPO_ROOT,
+    env: {},
+  });
+  assert.ok(macCfg.extraResources.some((r) => r.to === "rubato"));
+  assert.ok(macCfg.extraResources.some((r) => r.to === "rubato/node_modules"));
+  assert.equal(
+    macCfg.extraResources.some((r) => r.to === BUNDLE_ARCHIVE_FILENAME || r.to === BUNDLE_ARCHIVE_MANIFEST),
+    false,
+    "macOS build must stay unpacked for codesign --deep and notarization",
+  );
 });

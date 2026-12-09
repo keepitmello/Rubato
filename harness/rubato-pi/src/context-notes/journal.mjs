@@ -6,7 +6,9 @@ import { dirname } from "node:path";
 export function flushSessionJournal(manager, entryId) {
   const path = manager.getSessionFile?.();
   if (!path) throw new Error("세션 파일이 없는 실행에서는 복구 가능한 작업 노트를 저장할 수 없어요. 세션 저장을 켜서 실행해 주세요.");
-  const fd = openSync(path, "r");
+  // Open read-write so Windows FlushFileBuffers (fsyncSync) succeeds without EPERM;
+  // this handle is never written to.
+  const fd = openSync(path, "r+");
   try {
     const size = statSync(path).size;
     // Notes are capped at 1 MB UTF-8. JSON escaping may expand this up to 6 MB.

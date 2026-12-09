@@ -111,7 +111,7 @@ Close the window anytime — Rubato stays quietly in your macOS menu bar or Wind
 
 ## Local Source Mode (For Contributors)
 
-Everyday users only need the installers on [Releases](https://github.com/keepitmello/Rubato/releases). If you are modifying Rubato's own engine, prompts, or desktop UI, run against your local checkout (requires Node 24+, Bun 1.4+, and pnpm):
+Everyday users only need the single-file installers in [Getting Started](#getting-started) above. If you are modifying Rubato's own engine, prompts, or desktop UI, run against your local checkout (requires Node 24+, Bun 1.4+, and pnpm):
 
 ```bash
 git clone --branch rubato/base https://github.com/keepitmello/Rubato.git

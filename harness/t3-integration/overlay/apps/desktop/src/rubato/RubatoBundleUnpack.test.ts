@@ -1,0 +1,360 @@
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- A plain vitest file for a plain Electron-side helper.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
+import { afterEach, describe, expect, it } from "vite-plus/test";
+
+import {
+  BUNDLE_DIR_ENV,
+  BundleArchiveError,
+  extractTar,
+  isReadyBundleDir,
+  planArchivedBundle,
+  prepareArchivedBundle,
+  READY_MARKER,
+  runtimeBaseDir,
+  safeEntryPath,
+  STALE_LOCK_MS,
+  unpackArchivedBundle,
+  type ArchivedBundlePlan,
+  type UnpackProgress,
+  type UnpackUi,
+} from "./RubatoBundleUnpack.ts";
+
+
+interface Entry { name: string; type?: "0" | "5" | "2" | "1"; data?: Buffer | string; mode?: number; link?: string; rawName?: boolean }
+
+function header(name: string, type: string, size: number, mode: number, link = ""): Buffer {
+  const block = Buffer.alloc(512);
+  block.write(name.slice(0, 100), 0, "utf8");
+  block.write(`${mode.toString(8).padStart(7, "0")}\0`, 100, "latin1");
+  block.write("0000000\0", 108, "latin1");
+  block.write("0000000\0", 116, "latin1");
+  block.write(`${size.toString(8).padStart(11, "0")}\0`, 124, "latin1");
+  block.write(`${Math.floor(Date.now() / 1000).toString(8).padStart(11, "0")}\0`, 136, "latin1");
+  block.write("        ", 148, "latin1");
+  block.write(type, 156, "latin1");
+  block.write(link.slice(0, 100), 157, "utf8");
+  block.write("ustar\0", 257, "latin1");
+  block.write("00", 263, "latin1");
+  let sum = 0;
+  for (const byte of block) sum += byte;
+  block.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+  return block;
+}
+const pad = (buffer: Buffer) => Buffer.concat([buffer, Buffer.alloc((512 - (buffer.length % 512)) % 512)]);
+function paxRecord(key: string, value: string): string {
+  const body = ` ${key}=${value}\n`;
+  let length = Buffer.byteLength(body) + 1;
+  while (String(length).length + Buffer.byteLength(body) !== length) length = String(length).length + Buffer.byteLength(body);
+  return `${length}${body}`;
+}
+export function tarOf(entries: Entry[]): Buffer {
+  const blocks: Buffer[] = [];
+  for (const entry of entries) {
+    const type = entry.type ?? "0";
+    const data = Buffer.from(entry.data ?? "");
+    const size = type === "0" ? data.length : 0;
+    const needsPax = !entry.rawName && (Buffer.byteLength(entry.name) > 100 || /[^\x20-\x7e]/.test(entry.name) || (entry.link?.length ?? 0) > 100);
+    if (needsPax) {
+      const records = Buffer.from(paxRecord("path", entry.name) + (entry.link ? paxRecord("linkpath", entry.link) : ""));
+      blocks.push(header("PaxHeader", "x", records.length, 0o644), pad(records));
+    }
+    blocks.push(header(needsPax ? entry.name.slice(-90).replace(/[^\x20-\x7e]/g, "_") : entry.name, type, size, entry.mode ?? (type === "5" ? 0o755 : 0o644), entry.link ?? ""));
+    if (size) blocks.push(pad(data));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return Buffer.concat(blocks);
+}
+
+
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) NodeFS.rmSync(root, { recursive: true, force: true }); });
+
+const LONG_DIR = Array.from({ length: 14 }, (_, i) => `node_modules-${i}-${"x".repeat(12)}`).join("/");
+const BIG = Buffer.alloc(1_600_000, 7);
+const DEFAULT_ENTRIES: Entry[] = [
+  { name: "bundle.json", data: JSON.stringify({ version: "0.1.44", commit: "c0ffee" }) },
+  { name: "harness/", type: "5" },
+  { name: "harness/rubato-pi/src/runtime-paths.mjs", data: "export const x = 1;\n" },
+  { name: "harness/scripts/run.sh", data: "#!/bin/sh\necho hi\n", mode: 0o755 },
+  { name: "harness/empty.txt", data: "" },
+  { name: `${LONG_DIR}/deep/file-with-a-rather-long-name.js`, data: "deep\n" },
+  { name: "harness/skills/한글-스킬/SKILL.md", data: "한글\n" },
+  { name: "engine/pi/big.bin", data: BIG },
+  { name: "engine/pi/link-to-runtime-paths.mjs", type: "2", link: "../../harness/rubato-pi/src/runtime-paths.mjs" },
+];
+
+function fixture(entries: Entry[] = DEFAULT_ENTRIES, options: { corruptSha?: boolean; raw?: Buffer } = {}) {
+  const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rb-unpack-")));
+  roots.push(root);
+  const resources = NodePath.join(root, "resources");
+  NodeFS.mkdirSync(resources, { recursive: true });
+  const archive = options.raw ?? NodeZlib.zstdCompressSync(tarOf(entries));
+  NodeFS.writeFileSync(NodePath.join(resources, "rubato-bundle.tar.zst"), archive);
+  const sha256 = options.corruptSha ? "0".repeat(64) : NodeCrypto.createHash("sha256").update(archive).digest("hex");
+  // As packaging counts: regular files and symlinks (bundle-archive.mjs fileCount).
+  const files = entries.filter((entry) => ["0", "2"].includes(entry.type ?? "0")).length;
+  NodeFS.writeFileSync(NodePath.join(resources, "rubato-bundle.json"), JSON.stringify({
+    schema: 1, archive: "rubato-bundle.tar.zst", version: "0.1.44", commit: "c0ffee", sha256, fileCount: files, unpackedBytes: 2_000_000,
+  }));
+  const env: NodeJS.ProcessEnv = { LOCALAPPDATA: NodePath.join(root, "AppData", "Local") };
+  const plan = () => planArchivedBundle({ env, resourcesPath: resources });
+  const unpackPlan = () => {
+    const value = plan();
+    if (value.kind !== "unpack") throw new Error(`expected an unpack plan, got ${value.kind}`);
+    return value;
+  };
+  const base = runtimeBaseDir(env);
+  const target = NodePath.join(base, sha256.slice(0, 12));
+  return { root, resources, env, sha256, plan, unpackPlan, base, target };
+}
+
+const leftovers = (base: string) => (NodeFS.existsSync(base) ? NodeFS.readdirSync(base).filter((name) => name.startsWith(".")) : []);
+
+
+describe("planArchivedBundle", () => {
+  it("leaves macOS / legacy builds, a pinned RUBATO_BUNDLE_DIR and a checkout alone", () => {
+    const f = fixture();
+    NodeFS.mkdirSync(NodePath.join(f.resources, "rubato"));
+    NodeFS.writeFileSync(NodePath.join(f.resources, "rubato", "bundle.json"), "{}");
+    expect(planArchivedBundle({ env: f.env, resourcesPath: f.resources }).kind).toBe("none");
+    NodeFS.rmSync(NodePath.join(f.resources, "rubato"), { recursive: true });
+    expect(planArchivedBundle({ env: { ...f.env, [BUNDLE_DIR_ENV]: "/pinned" }, resourcesPath: f.resources }).kind).toBe("none");
+    expect(planArchivedBundle({ env: f.env, resourcesPath: undefined }).kind).toBe("none");
+    expect(planArchivedBundle({ env: f.env, resourcesPath: NodePath.join(f.root, "elsewhere") }).kind).toBe("none");
+    expect(f.plan().kind).toBe("unpack");
+  });
+
+  it("puts the runtime in LOCALAPPDATA\\Rubato\\rt\\<12 chars of the hash>", () => {
+    const f = fixture();
+    expect(f.unpackPlan().bundleDir).toBe(NodePath.join(f.root, "AppData", "Local", "Rubato", "rt", f.sha256.slice(0, 12)));
+    expect(runtimeBaseDir({}, "/home/u")).toBe(NodePath.join("/home/u", "AppData", "Local", "Rubato", "rt"));
+  });
+
+  it("refuses a manifest that names a path instead of a file", () => {
+    const f = fixture();
+    NodeFS.writeFileSync(NodePath.join(f.resources, "rubato-bundle.json"), JSON.stringify({ schema: 1, archive: "../x.tar.zst", version: "1", commit: "c", sha256: "a".repeat(64) }));
+    expect(() => f.plan()).toThrow(BundleArchiveError);
+  });
+});
+
+describe("unpackArchivedBundle", () => {
+  it("unpacks every entry, marks the folder ready and leaves nothing else behind", async () => {
+    const f = fixture();
+    const progress: UnpackProgress[] = [];
+    const dir = await unpackArchivedBundle(f.unpackPlan(), { onProgress: (value) => progress.push(value), deps: { progressEveryMs: 0 } });
+    expect(dir).toBe(f.target);
+    expect(JSON.parse(NodeFS.readFileSync(NodePath.join(dir, "bundle.json"), "utf8")).version).toBe("0.1.44");
+    expect(NodeFS.readFileSync(NodePath.join(dir, "harness", "rubato-pi", "src", "runtime-paths.mjs"), "utf8")).toBe("export const x = 1;\n");
+    expect(NodeFS.readFileSync(NodePath.join(dir, ...LONG_DIR.split("/"), "deep", "file-with-a-rather-long-name.js"), "utf8")).toBe("deep\n");
+    expect(NodePath.join(dir, ...LONG_DIR.split("/"), "deep", "file-with-a-rather-long-name.js").length).toBeGreaterThan(260);
+    expect(NodeFS.readFileSync(NodePath.join(dir, "harness", "skills", "한글-스킬", "SKILL.md"), "utf8")).toBe("한글\n");
+    expect(NodeFS.statSync(NodePath.join(dir, "harness", "empty.txt")).size).toBe(0);
+    expect(NodeFS.readFileSync(NodePath.join(dir, "engine", "pi", "big.bin")).equals(BIG)).toBe(true);
+    expect(NodeFS.readFileSync(NodePath.join(dir, "engine", "pi", "link-to-runtime-paths.mjs"), "utf8")).toBe("export const x = 1;\n");
+    if (process.platform !== "win32") expect(NodeFS.statSync(NodePath.join(dir, "harness", "scripts", "run.sh")).mode & 0o111).not.toBe(0);
+    const marker = JSON.parse(NodeFS.readFileSync(NodePath.join(dir, READY_MARKER), "utf8"));
+    expect(marker).toMatchObject({ schema: 1, sha256: f.sha256, version: "0.1.44" });
+    expect(isReadyBundleDir(dir, f.sha256)).toBe(true);
+    expect(leftovers(f.base)).toEqual([]);
+    expect(progress[0]).toMatchObject({ phase: "extracting", files: 0, totalFiles: 8 });
+    expect(progress.at(-1)).toMatchObject({ phase: "finishing", files: 8, fraction: 1 });
+    // The next launch takes the fast path.
+    expect(f.plan()).toEqual({ kind: "ready", manifest: expect.anything(), bundleDir: f.target });
+  });
+
+  it("refuses an archive whose SHA-256 does not match, and leaves no runtime, staging or lock", async () => {
+    const f = fixture(DEFAULT_ENTRIES, { corruptSha: true });
+    await expect(unpackArchivedBundle(f.unpackPlan())).rejects.toMatchObject({ kind: "corrupt" });
+    expect(NodeFS.existsSync(f.target)).toBe(false);
+    expect(leftovers(f.base)).toEqual([]);
+  });
+
+  it("refuses damaged compressed data", async () => {
+    const good = NodeZlib.zstdCompressSync(tarOf(DEFAULT_ENTRIES));
+    const damaged = Buffer.from(good);
+    for (let i = 40; i < damaged.length; i += 97) damaged[i] = (damaged[i] ?? 0) ^ 0xff;
+    const f = fixture(DEFAULT_ENTRIES, { raw: damaged });
+    await expect(unpackArchivedBundle(f.unpackPlan())).rejects.toMatchObject({ kind: "corrupt" });
+    expect(NodeFS.existsSync(f.target)).toBe(false);
+    expect(leftovers(f.base)).toEqual([]);
+  });
+
+  it("refuses an archive without bundle.json at its root", async () => {
+    const f = fixture([{ name: "harness/x.js", data: "1" }]);
+    await expect(unpackArchivedBundle(f.unpackPlan())).rejects.toThrow(/bundle\.json/);
+    expect(NodeFS.existsSync(f.target)).toBe(false);
+  });
+
+  it.each([
+    ["a parent path", { name: "../escaped.txt", data: "x", rawName: true }],
+    ["a nested parent path", { name: "harness/../../escaped.txt", data: "x", rawName: true }],
+    ["an absolute path", { name: "/tmp/escaped.txt", data: "x", rawName: true }],
+    ["a drive letter", { name: "C:/escaped.txt", data: "x", rawName: true }],
+    ["a backslash", { name: "harness\\..\\..\\escaped.txt", data: "x", rawName: true }],
+    ["an NTFS stream", { name: "bundle.json:evil", data: "x", rawName: true }],
+    ["a symlink out of the bundle", { name: "harness/out", type: "2", link: "../../../escaped" }],
+    ["an absolute symlink", { name: "harness/out", type: "2", link: "/etc/passwd" }],
+    ["a hard link out of the bundle", { name: "harness/out", type: "1", link: "../escaped" }],
+  ] as Array<[string, Entry]>)("refuses %s", async (_label, entry) => {
+    const f = fixture([DEFAULT_ENTRIES[0]!, entry]);
+    await expect(unpackArchivedBundle(f.unpackPlan())).rejects.toMatchObject({ kind: "corrupt" });
+    expect(NodeFS.existsSync(f.target)).toBe(false);
+    expect(NodeFS.existsSync(NodePath.join(f.root, "escaped.txt"))).toBe(false);
+    expect(NodeFS.existsSync(NodePath.join(f.base, "escaped.txt"))).toBe(false);
+    expect(leftovers(f.base)).toEqual([]);
+  });
+
+  it("finishes after a power cut: stale staging and a target without its marker are replaced", async () => {
+    const f = fixture();
+    const hash = f.sha256.slice(0, 12);
+    NodeFS.mkdirSync(NodePath.join(f.base, `.staging-${hash}-424242`, "harness"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(f.base, `.staging-${hash}-424242`, "harness", "half.js"), "half");
+    NodeFS.mkdirSync(f.target, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(f.target, "bundle.json"), "{\"stale\":true}");
+    NodeFS.writeFileSync(NodePath.join(f.base, `.extract-${hash}.lock`), JSON.stringify({ pid: 424242, startedAt: Date.now() }));
+    const plan = f.unpackPlan();
+    const dir = await unpackArchivedBundle(plan, { deps: { isAlive: () => false } });
+    expect(isReadyBundleDir(dir, f.sha256)).toBe(true);
+    expect(JSON.parse(NodeFS.readFileSync(NodePath.join(dir, "bundle.json"), "utf8")).version).toBe("0.1.44");
+    expect(leftovers(f.base)).toEqual([]);
+  });
+
+  it("lets one process unpack while another waits for its result", async () => {
+    const f = fixture();
+    const plan = f.unpackPlan();
+    const seen: Record<string, string[]> = { a: [], b: [] };
+    const deps = (pid: number) => ({ pid, isAlive: () => true, pollMs: 10 });
+    const [a, b] = await Promise.all([
+      unpackArchivedBundle(plan, { deps: deps(1001), onProgress: (p) => seen.a!.push(p.phase) }),
+      unpackArchivedBundle(plan, { deps: deps(1002), onProgress: (p) => seen.b!.push(p.phase) }),
+    ]);
+    expect(a).toBe(f.target);
+    expect(b).toBe(f.target);
+    const extracted = [seen.a!, seen.b!].filter((phases) => phases.includes("extracting"));
+    const waited = [seen.a!, seen.b!].filter((phases) => phases.includes("waiting") && !phases.includes("extracting"));
+    expect(extracted).toHaveLength(1);
+    expect(waited).toHaveLength(1);
+    expect(leftovers(f.base)).toEqual([]);
+  });
+
+  it("takes over a lock whose process is gone or which is older than ten minutes", async () => {
+    const f = fixture();
+    const lock = NodePath.join(f.base, `.extract-${f.sha256.slice(0, 12)}.lock`);
+    NodeFS.mkdirSync(f.base, { recursive: true });
+    NodeFS.writeFileSync(lock, JSON.stringify({ pid: 777, startedAt: Date.now() - STALE_LOCK_MS - 1_000 }));
+    // Alive by pid but too old (a reused pid): taken over.
+    expect(await unpackArchivedBundle(f.unpackPlan(), { deps: { isAlive: () => true, pollMs: 5 } })).toBe(f.target);
+    expect(NodeFS.existsSync(lock)).toBe(false);
+  });
+});
+
+describe("extractTar", () => {
+  it("reads PAX long names, GNU long names and ustar prefixes", async () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rb-tar-"));
+    roots.push(root);
+    const gnu = Buffer.from(`${"g".repeat(150)}/gnu.txt\0`);
+    const prefixed = header("prefixed.txt", "0", 3, 0o644);
+    prefixed.write("some/prefix/dir", 345, "utf8");
+    prefixed.write("        ", 148, "latin1");
+    let sum = 0;
+    for (const byte of prefixed) sum += byte;
+    prefixed.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+    const tar = Buffer.concat([
+      tarOf([{ name: `${"p".repeat(120)}/pax.txt`, data: "pax" }]).subarray(0, -1024),
+      header("././@LongLink", "L", gnu.length, 0o644), pad(gnu), header("ignored", "0", 3, 0o644), pad(Buffer.from("gnu")),
+      prefixed, pad(Buffer.from("pre")),
+      Buffer.alloc(1024),
+    ]);
+    async function* chunks() { for (let i = 0; i < tar.length; i += 333) yield tar.subarray(i, i + 333); }
+    const stats = await extractTar(chunks(), root);
+    expect(stats.files).toBe(3);
+    expect(NodeFS.readFileSync(NodePath.join(root, "p".repeat(120), "pax.txt"), "utf8")).toBe("pax");
+    expect(NodeFS.readFileSync(NodePath.join(root, "g".repeat(150), "gnu.txt"), "utf8")).toBe("gnu");
+    expect(NodeFS.readFileSync(NodePath.join(root, "some", "prefix", "dir", "prefixed.txt"), "utf8")).toBe("pre");
+  });
+
+  it("normalises safe names and rejects the rest", () => {
+    expect(safeEntryPath("./harness/x.js")).toBe("harness/x.js");
+    expect(safeEntryPath("harness/dir/")).toBe("harness/dir");
+    for (const bad of ["../x", "a/../../x", "/x", "C:/x", "c:x", "a\\b", "a//b", "a/./b", "a:b", "a\0b"]) {
+      expect(() => safeEntryPath(bad), bad).toThrow(BundleArchiveError);
+    }
+  });
+});
+
+describe("prepareArchivedBundle", () => {
+  const recordingUi = (choices: Array<"retry" | "close">) => {
+    const calls: string[] = [];
+    const ui: UnpackUi = {
+      progress: (p) => { if (!calls.includes(`progress:${p.phase}`)) calls.push(`progress:${p.phase}`); },
+      fail: async (error) => { calls.push(`fail:${error.kind}`); return choices.shift() ?? "close"; },
+      done: () => { calls.push("done"); },
+    };
+    return { ui, calls };
+  };
+
+  it("unpacks once with the window, then finds the runtime ready without one", async () => {
+    const f = fixture();
+    const { ui, calls } = recordingUi([]);
+    let created = 0;
+    const first = await prepareArchivedBundle({ env: f.env, resourcesPath: f.resources, createUi: () => { created += 1; return ui; } });
+    expect(first).toEqual({ status: "ready", bundleDir: f.target, unpacked: true });
+    expect(f.env[BUNDLE_DIR_ENV]).toBe(f.target);
+    expect(calls).toContain("done");
+    expect(created).toBe(1);
+    const env = { ...f.env };
+    delete env[BUNDLE_DIR_ENV];
+    const second = await prepareArchivedBundle({ env, resourcesPath: f.resources, createUi: () => { created += 1; return ui; } });
+    expect(second).toEqual({ status: "ready", bundleDir: f.target, unpacked: false });
+    expect(env[BUNDLE_DIR_ENV]).toBe(f.target);
+    expect(created).toBe(1);
+  });
+
+  it("does nothing for a build without an archive", async () => {
+    const env: NodeJS.ProcessEnv = {};
+    expect(await prepareArchivedBundle({ env, resourcesPath: undefined, createUi: () => { throw new Error("no window"); } })).toEqual({ status: "none" });
+    expect(env[BUNDLE_DIR_ENV]).toBeUndefined();
+  });
+
+  it("lets the window go when a retry finds nothing left to unpack", async () => {
+    const f = fixture();
+    NodeFS.writeFileSync(NodePath.join(f.resources, "rubato-bundle.json"), "{ not json");
+    const calls: string[] = [];
+    const ui: UnpackUi = {
+      progress: () => {},
+      // The person fixes the install (here: a legacy layout appears) and tries again.
+      fail: async () => {
+        calls.push("fail");
+        NodeFS.rmSync(NodePath.join(f.resources, "rubato-bundle.json"));
+        return "retry";
+      },
+      done: () => { calls.push("done"); },
+    };
+    expect(await prepareArchivedBundle({ env: f.env, resourcesPath: f.resources, createUi: () => ui })).toEqual({ status: "none" });
+    expect(calls).toEqual(["fail", "done"]);
+  });
+
+  it("shows a failure, retries on Try again, and reports Close", async () => {
+    const f = fixture();
+    const { ui, calls } = recordingUi(["retry"]);
+    let attempts = 0;
+    const unpack = async (plan: Extract<ArchivedBundlePlan, { kind: "unpack" }>, options?: Parameters<typeof unpackArchivedBundle>[1]) => {
+      attempts += 1;
+      if (attempts === 1) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+      return unpackArchivedBundle(plan, options);
+    };
+    expect(await prepareArchivedBundle({ env: f.env, resourcesPath: f.resources, createUi: () => ui, unpack })).toMatchObject({ status: "ready" });
+    expect(calls).toEqual(expect.arrayContaining(["fail:disk-full", "done"]));
+    expect(attempts).toBe(2);
+
+    const g = fixture(DEFAULT_ENTRIES, { corruptSha: true });
+    const closing = recordingUi(["close"]);
+    expect(await prepareArchivedBundle({ env: g.env, resourcesPath: g.resources, createUi: () => closing.ui })).toEqual({ status: "closed" });
+    expect(closing.calls).toContain("fail:corrupt");
+    expect(g.env[BUNDLE_DIR_ENV]).toBeUndefined();
+  });
+});

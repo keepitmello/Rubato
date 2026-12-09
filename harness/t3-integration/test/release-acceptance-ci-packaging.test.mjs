@@ -202,15 +202,28 @@ test('the Windows build is a Rubato NSIS installer on x64 with the same GitHub f
 });
 
 // The old uninstaller moves files 13 characters deeper before deleting them; engine bundle paths
-// past 260 there made every update cancel itself (0.1.18 on Windows). The include is NSIS, so this
-// checks that the hooks the electron-builder templates call are defined with the in-place removals.
-test('the Windows installer removes the engine bundle in place before the old uninstaller runs', async (t) => {
+// past 260 there made every update cancel itself (0.1.18 on Windows), and legacy <=0.1.43 installs
+// had ~28,000 loose files that made synchronous RMDir /r block NSIS for ~5 minutes. The include
+// renames $INSTDIR\resources\rubato out of $INSTDIR in O(1) on the same NTFS volume and falls back
+// to RMDir /r on error.
+test('the Windows installer moves the legacy engine bundle out in O(1) with RMDir fallback before the old uninstaller runs', async (t) => {
   const { createRubatoBuilderConfig } = await builder();
   const config = createRubatoBuilderConfig({ target: 'win32-x64', stagedRubatoDir: scratch(t, 'rb-accept-staged-'), outputDir: scratch(t, 'rb-accept-out-'), env: {} });
   const include = readFileSync(config.nsis.include, 'utf8');
   const macro = (name) => include.match(new RegExp(`!macro ${name}\\n([\\s\\S]*?)!macroend`))?.[1] ?? '';
-  assert.match(macro('customCheckAppRunning'), /!insertmacro _CHECK_APP_RUNNING\n\s*RMDir \/r "\$INSTDIR\\resources\\rubato"/);
+  const checkRunning = macro('customCheckAppRunning');
+  assert.match(checkRunning, /!insertmacro _CHECK_APP_RUNNING[\s\S]*Rename "\$INSTDIR\\resources\\rubato" "\$1\\\.rubato-old-bundle-\$0-\$2"/);
+  assert.match(checkRunning, /\$\{If\} \$\{Errors\}[\s\S]*RMDir \/r "\$INSTDIR\\resources\\rubato"/);
   assert.match(macro('customUnInstallCheck'), /\$R0 != 0[\s\S]*RMDir \/r \$INSTDIR/);
+});
+
+test('the Windows archive build ships only rubato-bundle.tar.zst and rubato-bundle.json while macOS stays unpacked', async (t) => {
+  const { createRubatoBuilderConfig } = await builder();
+  const archiveDir = scratch(t, 'rb-accept-win-archive-');
+  const winConfig = createRubatoBuilderConfig({ target: 'win32-x64', rubatoArchiveDir: archiveDir, outputDir: scratch(t, 'rb-accept-out-'), env: {} });
+  assert.ok(winConfig.extraResources.some((entry) => entry.to === 'rubato-bundle.tar.zst'));
+  assert.ok(winConfig.extraResources.some((entry) => entry.to === 'rubato-bundle.json'));
+  assert.equal(winConfig.extraResources.some((entry) => entry.to === 'rubato' || entry.to === 'rubato/node_modules'), false);
 });
 
 // A hand-made ~/.rubato/Launch-Rubato.vbs on one install ran a path an update replaced, so the app
@@ -378,8 +391,21 @@ test('the release updater is wired into the applied desktop app', async () => {
 });
 
 test('packaged-mode desktop and server code never shells out through /bin/bash or /bin/sh', () => {
-  const files = [RELEASE_UPDATES, ...['RubatoEngineLifecycle.ts', 'RubatoTray.ts', 'RubatoLegacyMigration.ts'].map((file) => path.join(integration, 'overlay/apps/desktop/src/rubato', file)),
-    path.join(repo, 'harness/rubato-pi/src/runtime-paths.mjs'), path.join(integration, 'src/app/android-release.mjs')];
+  const files = [
+    RELEASE_UPDATES,
+    ...[
+      'RubatoEngineLifecycle.ts',
+      'RubatoTray.ts',
+      'RubatoLegacyMigration.ts',
+      'RubatoBundleUnpack.ts',
+      'RubatoUpdateSplash.ts',
+      'RubatoUpdateSplashView.ts',
+      'RubatoUpdateCleanup.ts',
+    ].map((file) => path.join(integration, 'overlay/apps/desktop/src/rubato', file)),
+    path.join(repo, 'harness/rubato-pi/src/runtime-paths.mjs'),
+    path.join(repo, 'harness/rubato-pi/src/bundle-archive.mjs'),
+    path.join(integration, 'src/app/android-release.mjs'),
+  ];
   for (const file of files) {
     assert.ok(existsSync(file), `${path.relative(repo, file)} has not landed`);
     assert.doesNotMatch(readFileSync(file, 'utf8'), /['"]\/bin\/(ba)?sh['"]/, path.relative(repo, file));

@@ -6,6 +6,11 @@
 //     RubatoLegacyMigration.ts). A source build (no bundle) does none of this.
 //   - Quitting, a signal or a relaunch stops that engine after the window and server are down, and
 //     waits while running tool calls drain, so nothing outlives the app.
+//   - A Windows build ships its runtime as one archive. Before anything resolves the bundle, the app
+//     unpacks it once into %LOCALAPPDATA%\Rubato\rt\<hash> behind an update-finishing window, or finds
+//     it ready, and points RUBATO_BUNDLE_DIR there (RubatoBundleUnpack.ts, RubatoUpdateSplash.ts).
+//     Close in that window after a failure quits the app before the server starts. A few minutes
+//     after boot, old runtimes and install leftovers are removed in the background (RubatoUpdateCleanup.ts).
 //   - Closing the window hides it; a menu bar / system tray icon keeps Open, Check for Updates and
 //     Quit (RubatoTray.ts). Packaged app only.
 //
@@ -20,6 +25,14 @@ export const bundledRuntimeOverlays = [
   'apps/desktop/src/rubato/RubatoTray.test.ts',
   'apps/desktop/src/rubato/RubatoLegacyMigration.ts',
   'apps/desktop/src/rubato/RubatoLegacyMigration.test.ts',
+  'apps/desktop/src/rubato/RubatoBundleUnpack.ts',
+  'apps/desktop/src/rubato/RubatoBundleUnpack.test.ts',
+  'apps/desktop/src/rubato/RubatoUpdateSplash.ts',
+  'apps/desktop/src/rubato/RubatoUpdateSplash.test.ts',
+  'apps/desktop/src/rubato/RubatoUpdateSplashView.ts',
+  'apps/desktop/src/rubato/RubatoUpdateSplashIcon.ts',
+  'apps/desktop/src/rubato/RubatoUpdateCleanup.ts',
+  'apps/desktop/src/rubato/RubatoUpdateCleanup.test.ts',
 ];
 
 const stopEngine = (indent) => [
@@ -32,7 +45,26 @@ export const bundledRuntimeEdits = {
   'apps/desktop/src/app/DesktopApp.ts': [
     ['import { m } from "../i18n/messages.ts";',
       'import { bootPackagedRubato } from "../rubato/RubatoEngineLifecycle.ts";\n' +
-      'import { migrateLegacyLaunchAgentsForApp } from "../rubato/RubatoLegacyMigration.ts";\n'],
+      'import { migrateLegacyLaunchAgentsForApp } from "../rubato/RubatoLegacyMigration.ts";\n' +
+      'import { scheduleRubatoUpdateCleanup } from "../rubato/RubatoUpdateCleanup.ts";\n' +
+      'import { prepareRubatoBundleForApp } from "../rubato/RubatoUpdateSplash.ts";\n'],
+    // Before the connecting window (apply.mjs shows it on every launch): a Windows build's first launch
+    // unpacks its runtime behind its own update window, so the two never stand on screen together.
+    ['  // Rubato: native launches show progress even before the server is ready.\n  yield* desktopWindow.showConnectingSplash;',
+      [
+        '  // Rubato: a Windows build unpacks its runtime archive on its first launch and points',
+        '  // RUBATO_BUNDLE_DIR at it; Close after a failure quits the app (bundled-runtime-edits.mjs).',
+        '  const rubatoBundleFailure = yield* Effect.promise(() =>',
+        '    prepareRubatoBundleForApp().then((ready) => (ready ? null : "closed"), (error: unknown) => String(error)),',
+        '  );',
+        '  if (rubatoBundleFailure === "closed") {',
+        '    return false;',
+        '  }',
+        '  if (rubatoBundleFailure !== null) {',
+        '    yield* logBootstrapWarning("bootstrap could not prepare the bundled Rubato runtime", { error: rubatoBundleFailure });',
+        '  }',
+        '',
+      ].join('\n')],
     ['  yield* primaryBackend.start;\n  yield* logBootstrapInfo("bootstrap backend start requested");',
       [
         '  // Rubato: a packaged app resolves its bundle and writes the server\'s provider wiring before the',
@@ -41,6 +73,7 @@ export const bundledRuntimeEdits = {
         '    bootPackagedRubato({',
         '      serverSettingsPath: environment.serverSettingsPath,',
         '      migrate: () => migrateLegacyLaunchAgentsForApp(),',
+        '      onBooted: (paths) => { scheduleRubatoUpdateCleanup({ activeDir: paths.bundleDir }); },',
         '    }).then(() => null, (error: unknown) => String(error)),',
         '  );',
         '  if (rubatoBootFailure !== null) {',

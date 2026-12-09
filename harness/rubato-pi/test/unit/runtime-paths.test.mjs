@@ -6,8 +6,8 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  BRIDGE_MODULE_ENV, BUNDLE_DIR_ENV, ENGINE_OWNER_ENV, appOwnsEngine, bundleFingerprint, findBundleDir,
-  packagedRuntimeEnv, readBundleManifest, resolveRuntimePaths, sourceRoot, syncBundledAssets, syncCliShims,
+  ARCHIVE_MANIFEST, BRIDGE_MODULE_ENV, BUNDLE_DIR_ENV, ENGINE_OWNER_ENV, READY_MARKER, appOwnsEngine, bundleFingerprint,
+  findBundleDir, findUnpackedArchiveDir, packagedRuntimeEnv, unpackedRuntimeBase, readBundleManifest, resolveRuntimePaths, sourceRoot, syncBundledAssets, syncCliShims,
 } from "../../src/runtime-paths.mjs";
 
 const manifest = { version: "0.1.1", commit: "abc1234def", t3Commit: "59651c17", platform: "darwin", arch: "arm64", builtAt: "2026-12-01T00:00:00Z" };
@@ -83,6 +83,58 @@ test("RUBATO_BUNDLE_DIR is authoritative, and a bundle without a usable manifest
   assert.throws(() => readBundleManifest(empty), /has no commit/);
   // Resources without bundle.json (a dev Electron) are not a bundle.
   assert.equal(findBundleDir({ env: {}, resourcesPath: join(f.root, "nowhere") }), null);
+});
+
+// A Windows build ships the runtime as one archive and unpacks it on first launch (desktop overlay
+// RubatoBundleUnpack.ts): resources hold rubato-bundle.json, the runtime lives under LOCALAPPDATA.
+async function archivedBundle(t, { ready = true, markerSha, withManifest = true } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "rb-paths-archive-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const resources = join(root, "resources");
+  await mkdir(resources, { recursive: true });
+  const sha256 = "ABCDEF0123456789".toLowerCase() + "0".repeat(48);
+  await writeFile(join(resources, ARCHIVE_MANIFEST), JSON.stringify({ schema: 1, archive: "rubato-bundle.tar.zst", version: "0.1.44", commit: "c0ffee", sha256 }));
+  const localAppData = join(root, "AppData", "Local");
+  const dir = join(localAppData, "Rubato", "rt", sha256.slice(0, 12));
+  await mkdir(dir, { recursive: true });
+  if (withManifest) await writeFile(join(dir, "bundle.json"), JSON.stringify({ ...manifest, version: "0.1.44", platform: "win32", arch: "x64" }));
+  if (ready) await writeFile(join(dir, READY_MARKER), JSON.stringify({ schema: 1, sha256: markerSha ?? sha256 }));
+  return { root, resources, dir, localAppData, sha256, home: join(root, "home") };
+}
+
+test("a Windows build's unpacked runtime archive is the bundle once it is completely unpacked", async (t) => {
+  const f = await archivedBundle(t);
+  const env = { HOME: f.home, LOCALAPPDATA: f.localAppData };
+  assert.equal(unpackedRuntimeBase(env), join(f.localAppData, "Rubato", "rt"));
+  assert.equal(findBundleDir({ env, resourcesPath: f.resources }), f.dir);
+  const paths = resolveRuntimePaths({ env, resourcesPath: f.resources });
+  assert.equal(paths.mode, "packaged");
+  assert.equal(paths.bundleDir, f.dir);
+  assert.equal(paths.manifest.version, "0.1.44");
+  assert.equal(paths.piServerCli, join(f.dir, "harness", "pi-server", "src", "cli.mjs"));
+  assert.equal(packagedRuntimeEnv(paths)[BUNDLE_DIR_ENV], f.dir);
+  // Without LOCALAPPDATA the folder is under the home's AppData\Local, as the app computes it.
+  assert.equal(unpackedRuntimeBase({ USERPROFILE: "/u" }), join("/u", "AppData", "Local", "Rubato", "rt"));
+});
+
+test("an archive that is not unpacked, half unpacked or unpacked from another build resolves to no bundle", async (t) => {
+  for (const [label, options] of [["no ready marker", { ready: false }], ["marker of another archive", { markerSha: "f".repeat(64) }],
+    ["no bundle.json", { withManifest: false }]]) {
+    const f = await archivedBundle(t, options);
+    const env = { HOME: f.home, LOCALAPPDATA: f.localAppData };
+    assert.equal(findUnpackedArchiveDir({ env, resourcesPath: f.resources }), null, label);
+    assert.equal(findBundleDir({ env, resourcesPath: f.resources }), null, label);
+    assert.equal(resolveRuntimePaths({ env, resourcesPath: f.resources }).mode, "dev", label);
+  }
+});
+
+test("resources/rubato and RUBATO_BUNDLE_DIR still come before an archive", async (t) => {
+  const f = await archivedBundle(t);
+  const env = { HOME: f.home, LOCALAPPDATA: f.localAppData };
+  await mkdir(join(f.resources, "rubato"));
+  await writeFile(join(f.resources, "rubato", "bundle.json"), JSON.stringify(manifest));
+  assert.equal(findBundleDir({ env, resourcesPath: f.resources }), join(f.resources, "rubato"));
+  assert.equal(findBundleDir({ env: { ...env, [BUNDLE_DIR_ENV]: "/pinned" }, resourcesPath: f.resources }), resolve("/pinned"));
 });
 
 test("bundled prompts and skills sync into ~/.rubato-pi once per build, and skills link where readers look", async (t) => {
