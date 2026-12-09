@@ -7,6 +7,7 @@ import test from 'node:test';
 import { CANON_WRITE_REFUSAL, LEGACY_TOOL_NAMES, OUTSIDE_WRITE_REFUSAL, REPLY_REMINDER, REPLY_REMINDER_TYPE, createCompanionHomeFactories, createReplyWait, writeRefusal } from '../../pi-runtime/features/companion-home/index.mjs';
 import { openInbox } from '../inbox.mjs';
 import { REPLY_TOOL, SAY_TOOL, readRecord, readWakeWish, sentMessages } from '../home.mjs';
+import { searchSegnoMemoryAsync } from '../home.mjs';
 import { TGD_SEND_CMD } from '../reply-targets.mjs';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 
@@ -556,4 +557,41 @@ test('legacy aliases (segno_*) are hidden from initial prefix, tool_search catal
   const nativeRes = await runTool('segno_record', { kind: 'daily', text: 'via Native legacy alias' }, { activateInactiveTool: true });
   assert.equal(nativeRes.isError, false);
   assert.match(readRecord('daily', { env }), /via Native legacy alias/);
+});
+
+test('companion_search supports scope=own (default), rubato, user, and all without leaking companion env into global Rubato search', async (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'rubato-search-scope-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  mkdirSync(path.join(home, 'memory'), { recursive: true });
+  const env = {
+    ...process.env,
+    RUBATO_COMPANION_HOME: home,
+    RUBATO_COMPANION_ID: 'roo',
+    RUBATO_COMPANION_SEARCH_PATHS: 'memory/',
+    MSEARCH_BIN: 'msearch',
+  };
+  const calls = [];
+  const run = async (_cmd, args, opts) => {
+    calls.push({ args, env: opts.env });
+    return opts.env.MSEARCH_CHANNEL ? { stdout: 'OWN_HIT' } : { stdout: `GLOBAL_HIT(${args.at(-2)})` };
+  };
+
+  const ownOut = await searchSegnoMemoryAsync('크래프톤', { env, run });
+  assert.equal(ownOut, 'OWN_HIT');
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].env.MSEARCH_CHANNEL?.startsWith('roo'));
+  assert.ok(calls[0].env.MSEARCH_ROOT);
+
+  const rubatoOut = await searchSegnoMemoryAsync('크래프톤', { scope: 'rubato', env, run });
+  assert.equal(rubatoOut, '[rubato-memory]\nGLOBAL_HIT(-a)');
+  assert.equal(calls[1].env.MSEARCH_CHANNEL, undefined);
+  assert.equal(calls[1].env.MSEARCH_ROOT, undefined);
+  assert.equal(calls[1].env.MSEARCH_INCLUDE, undefined);
+
+  const userOut = await searchSegnoMemoryAsync('크래프톤', { scope: 'user', env, run });
+  assert.equal(userOut, '[rubato-user-memory]\nGLOBAL_HIT(-u)');
+  assert.equal(calls[2].args.at(-2), '-u');
+
+  const allOut = await searchSegnoMemoryAsync('크래프톤', { scope: 'all', env, run });
+  assert.equal(allOut, 'OWN_HIT\n\n[rubato-memory]\nGLOBAL_HIT(-a)');
 });
