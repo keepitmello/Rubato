@@ -36,7 +36,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { RubatoBrowserAgentSettingsSection } from "./RubatoBrowserAgentSettings";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
-import { RubatoStatusTag } from "./RubatoSettingsPatterns";
+import { RubatoGroupedCard, RubatoListRow, RubatoStatusTag } from "./RubatoSettingsPatterns";
 import { SettingsGroup } from "./SettingsGroup";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsPageContainer } from "./settingsLayout";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -747,6 +747,22 @@ export function RubatoOnboardingPage() {
           }
         />
       </div>
+
+      <RubatoGroupedCard className="mt-6">
+        <RubatoListRow
+          title="Use Rubato on your Android phone"
+          subtitle="Install Rubato.apk, set up Tailscale in one click, and scan to pair."
+          control={
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void navigate({ to: "/settings/connections" })}
+            >
+              Connect phone
+            </Button>
+          }
+        />
+      </RubatoGroupedCard>
     </SettingsPageContainer>
   );
 }

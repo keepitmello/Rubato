@@ -22,6 +22,7 @@ export const tailscaleOverlays = [
   'apps/server/src/RubatoTailscaleServe.ts',
   'apps/server/src/RubatoTailscaleServe.test.ts',
   'apps/web/src/components/settings/RubatoTailscaleSetup.tsx',
+  'apps/web/src/components/settings/RubatoPhoneConnectWizard.tsx',
   'apps/web/src/components/settings/rubatoPairingEndpoint.test.ts',
 ];
 

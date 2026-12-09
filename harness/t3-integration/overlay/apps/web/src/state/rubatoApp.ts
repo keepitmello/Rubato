@@ -44,6 +44,47 @@ export interface RubatoRestartStatus {
   readonly log: string;
 }
 
+export type RubatoTailscaleSetupState =
+  | "not-installed"
+  | "needs-login"
+  | "needs-https"
+  | "enabling-serve"
+  | "ready";
+
+export interface RubatoMobileSetupStatus {
+  readonly platform: string;
+  readonly apk: {
+    readonly downloadUrl: string;
+    readonly latestUrl: string;
+    readonly releaseVersion: string | null;
+    readonly versionCode: number | null;
+  };
+  readonly testflightUrl: string | null;
+  readonly tailscale: {
+    readonly state: RubatoTailscaleSetupState;
+    readonly installed: boolean;
+    readonly backendState: string | null;
+    readonly online: boolean;
+    readonly dnsName: string | null;
+    readonly httpsUrl: string | null;
+    readonly tailscaleIp: string | null;
+    readonly httpsEnabled: boolean | null;
+    readonly serveReady: boolean;
+    readonly canAutoInstall: boolean;
+    readonly downloadUrl: string;
+    readonly dnsAdminUrl: string;
+    readonly androidAppUrl: string;
+    readonly iosAppUrl: string;
+  };
+}
+
+export interface RubatoTailscaleActionResult {
+  readonly action: "opened-installer" | "opened-app" | "open-url";
+  readonly url?: string;
+  readonly filePath?: string;
+  readonly appPath?: string;
+}
+
 function call<T>(environmentId: EnvironmentId | null, action: string): Promise<T> {
   return postRubato<T>(environmentId, APP_ROUTE, action, {}, "Rubato settings");
 }
@@ -55,6 +96,11 @@ export const rubatoApp = {
   restartStatus: (env: EnvironmentId | null) => call<RubatoRestartStatus>(env, "restart-status"),
   /** The running update or restart stops waiting for running work. */
   restartNow: (env: EnvironmentId | null) => call<{ token: string }>(env, "restart-now"),
+  mobileSetup: (env: EnvironmentId | null) => call<RubatoMobileSetupStatus>(env, "mobile-setup"),
+  installTailscale: (env: EnvironmentId | null) =>
+    call<RubatoTailscaleActionResult>(env, "tailscale-install"),
+  openTailscale: (env: EnvironmentId | null) =>
+    call<RubatoTailscaleActionResult>(env, "tailscale-open"),
 };
 
 export interface RubatoUpdateCheckState {
