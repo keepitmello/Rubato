@@ -236,6 +236,32 @@ describe("member self-poller", () => {
     expect(calls).toEqual([[first.messageId, second.messageId]])
   })
 
+  test("queued mail already waiting at turn settlement does not wait for idle quiet", async () => {
+    const harness = createHarness()
+    const settledAt = 1_000_000_000
+    let busy = true
+    const queued = { ...message("77777777-7777-4777-8777-777777777777"), delivery: "queue" as const, timestamp: settledAt - 1_000 }
+    const later = { ...message("88888888-8888-4888-8888-888888888888"), delivery: "queue" as const, timestamp: settledAt + 1 }
+    await seed(harness, queued)
+    const received: string[] = []
+    const selfPoller = createMemberSelfPoller({
+      teamRunId: TEAM_RUN_ID,
+      memberName: "alice",
+      config: harness.config,
+      sessionDir: harness.sessionDir,
+      inject: (_content, id) => received.push(id),
+      isBusy: () => busy,
+      now: () => settledAt + 10,
+    })
+
+    await selfPoller.pollOnce()
+    expect(received).toEqual([])
+    busy = false
+    await seed(harness, later)
+    await selfPoller.pollOnce({ settledAt })
+    expect(received).toEqual([queued.messageId])
+  })
+
   test("#given queued mail that keeps arriving #when the oldest has waited the maximum hold #then it is delivered without a quiet minute", async () => {
     // given
     const harness = createHarness()
