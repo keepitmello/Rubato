@@ -189,6 +189,11 @@ test("the conversation tools carry the frozen names and descriptions that state 
   assert.match(describe("session_read"), /a subagent or team member by its st_ id \(the agentId the Agent tool returned/);
   assert.match(pi.tools.get("session_read").parameters.properties.sessionId.description, /the agentId Agent returned goes here/);
   assert.match(pi.tools.get("session_search").parameters.properties.sessionId.description, /the agentId Agent returned/);
+  for (const name of ["session_read", "session_search", "session_send", "session_fork", "session_cache_warming"]) {
+    assert.match(pi.tools.get(name).parameters.properties.sessionId.description, /"companion"/, name);
+    assert.match(pi.tools.get(name).parameters.properties.sessionId.description, /"companion:<id>"/, name);
+  }
+  assert.match(pi.tools.get("session_wait").parameters.properties.targets.items.properties.sessionId.description, /"companion:<id>"/);
   assert.match(describe("session_list"), /Subagents and team members are not listed here/);
 });
 

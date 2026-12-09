@@ -215,7 +215,7 @@ export function findRipgrep(agentDir) {
  */
 async function candidateLines(rg, term, roots) {
   if (!rg || !roots.length) return undefined;
-  const args = ['--null', '--no-heading', '--line-number', '--byte-offset', '--only-matching', '--ignore-case', '--fixed-strings',
+  const args = ['--with-filename', '--null', '--no-heading', '--line-number', '--byte-offset', '--only-matching', '--ignore-case', '--fixed-strings',
     '--no-ignore', '--hidden', '--max-count', String(INSPECT_LIMITS.linesPerFile), '--glob', '*.jsonl', '--regexp', term, '--', ...roots];
   const output = await new Promise((resolve) => {
     execFile(rg, args, { maxBuffer: 64 * 1024 * 1024, encoding: 'buffer', windowsHide: true }, (error, stdout) => {

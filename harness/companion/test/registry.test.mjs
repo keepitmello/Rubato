@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { PIECES, composeCompanionPrompt, readState, stageArtFile, writeSettings } from '../companion.mjs';
 import { commitOwned, ensureSegnoHome, record, segnoSearchEnv } from '../home.mjs';
-import { companionEnv, listCompanions } from '../registry.mjs';
+import { DEFAULT_COMPANION_ID, companionEnv, formatCompanionTarget, listCompanions, resolveCompanionProfile } from '../registry.mjs';
 import { workerEnv } from '../../pi-server/src/hosted-runtime.mjs';
 import { residentServices } from '../../pi-server/src/resident-services.mjs';
 import { replaceSystemPrompt } from '../../rubato-pi/src/system-prompt.mjs';
@@ -160,4 +160,45 @@ test('a home alias cannot evade isolation and private skills only enter their co
   symlinkSync(segno, alias, 'dir');
   profile.home = alias; save();
   assert.throws(() => listCompanions(env), /distinct absolute home/);
+});
+
+test('resolveCompanionProfile matches default, companion:<id>, and user-registered names/aliases without ambiguity', t => {
+  const { env, profile, save } = box(t);
+  const secondHome = path.join(env.HOME, 'app-companion');
+  mkdirSync(secondHome, { recursive: true });
+  const appMade = { id: 'companion-a1b2c3d4', title: '하늘', home: secondHome, memoryAgent: 'companion-a1b2c3d4', madeInApp: true };
+  profile.title = 'Roo';
+  profile.aliases = ['루', '루루'];
+  writeFileSync(env.RUBATO_COMPANIONS_FILE, JSON.stringify({ companions: [profile, appMade] }));
+
+  assert.equal(resolveCompanionProfile('companion', env).profile?.id, DEFAULT_COMPANION_ID);
+  assert.equal(resolveCompanionProfile('COMPANION', env).profile?.id, DEFAULT_COMPANION_ID);
+  assert.equal(resolveCompanionProfile('companion:segno', env).profile?.id, DEFAULT_COMPANION_ID);
+  assert.equal(resolveCompanionProfile('companion:세뇨', env).profile?.id, DEFAULT_COMPANION_ID);
+  assert.equal(resolveCompanionProfile('세뇨', env).profile?.id, DEFAULT_COMPANION_ID);
+
+  for (const ref of ['companion:other', 'companion:Roo', 'companion:루', 'other', 'roo', '루', '루루']) {
+    assert.equal(resolveCompanionProfile(ref, env).profile?.id, 'other', ref);
+  }
+  for (const ref of ['companion:companion-a1b2c3d4', 'companion:하늘', 'companion-a1b2c3d4', '하늘']) {
+    assert.equal(resolveCompanionProfile(ref, env).profile?.id, 'companion-a1b2c3d4', ref);
+  }
+
+  const unknown = resolveCompanionProfile('companion:missing', env);
+  assert.equal(unknown.kind, 'unknown');
+  assert.equal(unknown.query, 'missing');
+  assert.ok(unknown.profiles.map(formatCompanionTarget).some((line) => line.includes('companion:companion-a1b2c3d4')));
+
+  assert.equal(resolveCompanionProfile('01a258d7-9f2b-76eb-9ec2-888f98c579a3', env).kind, 'none');
+
+  // Two user-registered companions sharing the same display title report ambiguity; companion:<id> disambiguates.
+  const dupHome = path.join(env.HOME, 'dup-companion');
+  mkdirSync(dupHome, { recursive: true });
+  const dup = { id: 'companion-deadbeef', title: '하늘', home: dupHome, memoryAgent: 'companion-deadbeef', madeInApp: true };
+  writeFileSync(env.RUBATO_COMPANIONS_FILE, JSON.stringify({ companions: [profile, appMade, dup] }));
+  const ambiguous = resolveCompanionProfile('하늘', env);
+  assert.equal(ambiguous.kind, 'ambiguous');
+  assert.deepEqual(ambiguous.matches.map((p) => p.id), ['companion-a1b2c3d4', 'companion-deadbeef']);
+  assert.equal(resolveCompanionProfile('companion:하늘', env).kind, 'ambiguous');
+  assert.equal(resolveCompanionProfile('companion:companion-deadbeef', env).profile?.id, 'companion-deadbeef');
 });
