@@ -51,7 +51,7 @@ export function normalizeComputerUseTier(tier, fallback = DEFAULT_COMPUTER_USE_T
 }
 
 export function computerUseSupportedOnPlatform(platform = process.platform) {
-	return platform === "darwin";
+	return platform === "darwin" || platform === "win32";
 }
 
 export function resolveDefaultComputerUseModel(env = process.env, tier = DEFAULT_COMPUTER_USE_TIER) {

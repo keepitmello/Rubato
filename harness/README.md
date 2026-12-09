@@ -58,7 +58,7 @@ cd Rubato
 자동화를 보고 요청한다. 앱은 머신마다 한 번 만드는 로컬 인증서
 (`~/.rubato/signing/`, `t3-integration/mac-signing.sh`)로 서명되므로
 `rubato update`·`rubato restart`가 앱을 다시 만들어도 준 권한이 유지된다.
-다른 앱을 조작하는 컴퓨터 유즈는 **Cua Driver**(`macos-computer-use` 스킬)가 맡고,
+다른 앱을 조작하는 컴퓨터 유즈는 **Cua Driver**(`cua-computer-use` 스킬)가 맡고,
 같은 화면의 Computer use 칸에서 설치·실행·권한을 맞춘다. Cua Driver는 자기 데몬
 앱의 권한을 쓰고, Rubato 앱이 켜질 때 같이 켜진다.
 

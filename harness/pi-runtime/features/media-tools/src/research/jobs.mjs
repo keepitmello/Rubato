@@ -184,7 +184,7 @@ export async function prepareResearch(name, params, cwd, run) {
 	}
 	if (name === COMPUTER_USE) {
 		if (!computerUseSupportedOnPlatform()) {
-			throw new Error("computer_use is only available on macOS.");
+			throw new Error("computer_use is only available on macOS and Windows.");
 		}
 		const prompt = (params.prompt ?? "").trim();
 		if (!prompt) throw new Error("A computer-use task is required.");

@@ -493,7 +493,7 @@ export function RubatoModelsPage() {
       {computerUseStatus?.supported ? (
         <FoldedSettingsSection
           id="rubato-computer-use-models"
-          title="Computer use models (macOS)"
+          title="Computer use models"
           summary={workerModelSummary(COMPUTER_USE_TIERS.map((tier) => computerUseStatus.models?.[tier.id] ?? null))}
           control={compareButton}
         >
