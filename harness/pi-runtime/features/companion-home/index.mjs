@@ -256,15 +256,27 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
         exposure: "direct",
         searchKeywords: ["search", "memory", "recall", "remember", "msearch", "기억", "검색", "찾기"],
         description:
-          "Search your own memory — your daily records, diary, canonical pages and resident memory in your home's " +
-          "memory/: hybrid meaning and keyword search, newest writes included. Ask with " +
-          "the people, events, time and key words you are after, not the user's whole sentence.",
+          "Search your own memory — your daily records, diary, canonical pages, resident memory and canon.jsonc " +
+          "references: hybrid meaning and keyword search, newest writes included. Pass scope='rubato', 'user', or " +
+          "'all' when you also need Rubato's shared/project memories across repos (keep default 'own' for everyday chat). " +
+          "Ask with the people, events, time and key words you are after, not the user's whole sentence.",
         parameters: {
           type: "object", additionalProperties: false, required: ["query"],
-          properties: { query: { type: "string", minLength: 1 } },
+          properties: {
+            query: { type: "string", minLength: 1 },
+            scope: {
+              type: "string",
+              enum: ["own", "rubato", "user", "all"],
+              description:
+                "own (default): only your own memory and canon.jsonc references. " +
+                "rubato: Rubato's shared/project memory across repos. " +
+                "user: only Rubato's shared user memory. " +
+                "all: both your own memory/canon and Rubato's shared/project memory.",
+            },
+          },
         },
         async execute(_id, params) {
-          return { content: [text(await searchSegnoMemoryAsync(params.query, { env }))] };
+          return { content: [text(await searchSegnoMemoryAsync(params.query, { scope: params.scope, env }))] };
         },
       });
 

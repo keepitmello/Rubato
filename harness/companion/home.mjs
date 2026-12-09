@@ -34,8 +34,23 @@ import { fileURLToPath } from 'node:url';
 const execFileAsync = promisify(execFile);
 const HOME_HERE = path.dirname(fileURLToPath(import.meta.url));
 
-function resolveSegnoMsearchInvocation(args, env, { platform = process.platform } = {}) {
-  const searchEnv = { ...segnoSearchEnv(env), PYTHONUTF8: '1' };
+export const SEARCH_SCOPES = Object.freeze(['own', 'rubato', 'user', 'all']);
+
+export function normalizeSearchScope(scope) {
+  const clean = typeof scope === 'string' ? scope.trim().toLowerCase() : '';
+  return SEARCH_SCOPES.includes(clean) ? clean : 'own';
+}
+
+export function rubatoGlobalSearchEnv(env = process.env) {
+  const next = { ...env, PYTHONUTF8: '1' };
+  for (const key of ['MSEARCH_ROOT', 'MSEARCH_INCLUDE', 'MSEARCH_EXCLUDE', 'MSEARCH_CHANNEL', 'MSEARCH_INDEX']) {
+    delete next[key];
+  }
+  return next;
+}
+
+function resolveSegnoMsearchInvocation(args, env, { platform = process.platform, globalMemory = false } = {}) {
+  const searchEnv = globalMemory ? rubatoGlobalSearchEnv(env) : { ...segnoSearchEnv(env), PYTHONUTF8: '1' };
   const rawBin = (env.MSEARCH_BIN || env.RUBATO_MSEARCH_CLI || 'msearch').trim();
   const runNode = (script) => ({
     command: process.execPath,
@@ -904,44 +919,104 @@ function mergeMemoryAndCanonHits(memoryOut, memoryOk, canonHits) {
  * instead (the dream's step after it rewrote canonical pages). Returns msearch's own output; a missing
  * msearch or a failure is said in words, never thrown, so a search never breaks a turn.
  */
-export function searchSegnoMemory(query, { index = false, env = process.env, run = execFileSync } = {}) {
-  const args = index ? ['--index'] : ['-a', String(query ?? '').trim()];
-  if (!index && !args[1]) return '무엇을 찾을지 한두 마디로 줘.';
-  try {
-    const spec = resolveSegnoMsearchInvocation(args, env);
-    const out = String(run(spec.command, spec.args, { cwd: segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
+function formatMsearchError(error) {
+  return error?.code === 'ENOENT'
+    ? '기억 검색(msearch)이 이 기계에 없어. 설치는 Rubato install.sh, 상태는 `msearch --doctor`.'
+    : (`${error?.stdout ?? ''}`.trim()
+      || `기억 검색이 실패했어: ${String(error?.stderr ?? error?.message ?? error).trim().split('\n').slice(-3).join(' / ')}`);
+}
+
+function mergeOwnAndGlobalResults(ownOut, globalOut) {
+  const hasOwn = Boolean(ownOut && ownOut !== 'NO RELEVANT MEMORY');
+  const hasGlobal = Boolean(globalOut && globalOut !== 'NO RELEVANT MEMORY');
+  if (!hasOwn && !hasGlobal) return 'NO RELEVANT MEMORY';
+  if (!hasGlobal) return ownOut;
+  const globalBlock = `[rubato-memory]\n${globalOut}`;
+  if (!hasOwn) return globalBlock;
+  return `${ownOut}\n\n${globalBlock}`;
+}
+
+export function searchSegnoMemory(query, { index = false, scope = 'own', env = process.env, run = execFileSync } = {}) {
+  const cleanQuery = String(query ?? '').trim();
+  if (!index && !cleanQuery) return '무엇을 찾을지 한두 마디로 줘.';
+  const mode = index ? 'own' : normalizeSearchScope(scope);
+  const runOnce = (args, globalMemory) => {
+    const spec = resolveSegnoMsearchInvocation(args, env, { globalMemory });
+    return String(run(spec.command, spec.args, { cwd: globalMemory ? (env.HOME || homedir()) : segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
       timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...(spec.shell ? { shell: true } : {}) })).trim() || 'NO RELEVANT MEMORY';
-    return index ? out : mergeMemoryAndCanonHits(out, true, searchCanonManifest(args[1], { env }));
-  } catch (error) {
-    const fallback = error?.code === 'ENOENT'
-      ? '기억 검색(msearch)이 이 기계에 없어. 설치는 Rubato install.sh, 상태는 `msearch --doctor`.'
-      : (`${error?.stdout ?? ''}`.trim()
-        || `기억 검색이 실패했어: ${String(error?.stderr ?? error?.message ?? error).trim().split('\n').slice(-3).join(' / ')}`);
-    return index ? fallback : mergeMemoryAndCanonHits(fallback, false, searchCanonManifest(args[1], { env }));
+  };
+  const runOwn = () => {
+    const args = index ? ['--index'] : ['-a', cleanQuery];
+    try {
+      const out = runOnce(args, false);
+      return index ? out : mergeMemoryAndCanonHits(out, true, searchCanonManifest(cleanQuery, { env }));
+    } catch (error) {
+      const fallback = formatMsearchError(error);
+      return index ? fallback : mergeMemoryAndCanonHits(fallback, false, searchCanonManifest(cleanQuery, { env }));
+    }
+  };
+  const runGlobal = (flag) => {
+    try {
+      return runOnce([flag, cleanQuery], true);
+    } catch (error) {
+      return formatMsearchError(error);
+    }
+  };
+  if (mode === 'own') return runOwn();
+  if (mode === 'user') {
+    const out = runGlobal('-u');
+    return out === 'NO RELEVANT MEMORY' ? out : `[rubato-user-memory]\n${out}`;
   }
+  if (mode === 'rubato') {
+    const out = runGlobal('-a');
+    return out === 'NO RELEVANT MEMORY' ? out : `[rubato-memory]\n${out}`;
+  }
+  return mergeOwnAndGlobalResults(runOwn(), runGlobal('-a'));
 }
 
 /**
  * Non-blocking version of `searchSegnoMemory` for async tool execution so slow msearch
  * runs do not stall the session server event loop.
  */
-export async function searchSegnoMemoryAsync(query, { index = false, env = process.env, run = execFileAsync } = {}) {
-  const args = index ? ['--index'] : ['-a', String(query ?? '').trim()];
-  if (!index && !args[1]) return '무엇을 찾을지 한두 마디로 줘.';
-  try {
-    const spec = resolveSegnoMsearchInvocation(args, env);
-    const result = await run(spec.command, spec.args, { cwd: segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
+export async function searchSegnoMemoryAsync(query, { index = false, scope = 'own', env = process.env, run = execFileAsync } = {}) {
+  const cleanQuery = String(query ?? '').trim();
+  if (!index && !cleanQuery) return '무엇을 찾을지 한두 마디로 줘.';
+  const mode = index ? 'own' : normalizeSearchScope(scope);
+  const runOnce = async (args, globalMemory) => {
+    const spec = resolveSegnoMsearchInvocation(args, env, { globalMemory });
+    const result = await run(spec.command, spec.args, { cwd: globalMemory ? (env.HOME || homedir()) : segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
       timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, ...(spec.shell ? { shell: true } : {}) });
     const raw = typeof result === 'string' ? result : result?.stdout ?? '';
-    const out = String(raw).trim() || 'NO RELEVANT MEMORY';
-    return index ? out : mergeMemoryAndCanonHits(out, true, await searchCanonManifestAsync(args[1], { env }));
-  } catch (error) {
-    const fallback = error?.code === 'ENOENT'
-      ? '기억 검색(msearch)이 이 기계에 없어. 설치는 Rubato install.sh, 상태는 `msearch --doctor`.'
-      : (`${error?.stdout ?? ''}`.trim()
-        || `기억 검색이 실패했어: ${String(error?.stderr ?? error?.message ?? error).trim().split('\n').slice(-3).join(' / ')}`);
-    return index ? fallback : mergeMemoryAndCanonHits(fallback, false, await searchCanonManifestAsync(args[1], { env }));
+    return String(raw).trim() || 'NO RELEVANT MEMORY';
+  };
+  const runOwn = async () => {
+    const args = index ? ['--index'] : ['-a', cleanQuery];
+    try {
+      const out = await runOnce(args, false);
+      return index ? out : mergeMemoryAndCanonHits(out, true, await searchCanonManifestAsync(cleanQuery, { env }));
+    } catch (error) {
+      const fallback = formatMsearchError(error);
+      return index ? fallback : mergeMemoryAndCanonHits(fallback, false, await searchCanonManifestAsync(cleanQuery, { env }));
+    }
+  };
+  const runGlobal = async (flag) => {
+    try {
+      return await runOnce([flag, cleanQuery], true);
+    } catch (error) {
+      return formatMsearchError(error);
+    }
+  };
+  if (mode === 'own') return runOwn();
+  if (mode === 'user') {
+    const out = await runGlobal('-u');
+    return out === 'NO RELEVANT MEMORY' ? out : `[rubato-user-memory]\n${out}`;
   }
+  if (mode === 'rubato') {
+    const out = await runGlobal('-a');
+    return out === 'NO RELEVANT MEMORY' ? out : `[rubato-memory]\n${out}`;
+  }
+  const [ownOut, globalOut] = await Promise.all([runOwn(), runGlobal('-a')]);
+  return mergeOwnAndGlobalResults(ownOut, globalOut);
 }
 
 // ── what reached the user ─────────────────────────────────────────────────────────────────
