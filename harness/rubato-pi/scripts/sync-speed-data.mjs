@@ -40,9 +40,13 @@ function atomicJson(path, value) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const temp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600, flag: "wx" });
-    const fd = openSync(temp, "r");
-    try { fsyncSync(fd); } finally { closeSync(fd); }
+    // Write and fsync on a single writable exclusive fd so Windows FlushFileBuffers
+    // succeeds without EPERM (opening with "r" fails fsyncSync on Windows).
+    const fd = openSync(temp, "wx", 0o600);
+    try {
+      writeFileSync(fd, `${JSON.stringify(value)}\n`);
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
     renameSync(temp, path);
     if (process.platform !== "win32") {
       const dir = openSync(dirname(path), "r");

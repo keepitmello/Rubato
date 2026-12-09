@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, statSync, symlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { fakeSession } from "../helpers/context-notes-fake.mjs";
 import { ContextNotesController } from "../../src/context-notes/controller.mjs";
 import { contextNotesConfig } from "../../src/context-notes/config.mjs";
@@ -11,6 +14,7 @@ import { REMINDER_TEXT } from "../../src/context-notes/reminder.mjs";
 import { ContextNotesStore } from "../../src/context-notes/store.mjs";
 import { readAuthoritativeBranch } from "../../src/context-notes/history-source.mjs";
 import { assertTransitionCommit, registerSessionGate } from "../../src/context-notes/engine-gate.mjs";
+import { flushSessionJournal } from "../../src/context-notes/journal.mjs";
 
 function setup(t) {
   const f = fakeSession(t);
@@ -255,4 +259,64 @@ test("commit fence lets a last-resort cut through with no note at all", async (t
   };
   await f.c.manual(f.ctx);
   assert.equal(f.c.window.number, 1);
+});
+test("flushSessionJournal opens the session file writable before fsyncSync (Windows FlushFileBuffers EPERM fix)", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rubato-journal-fsync-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sessionFile = join(dir, "session.jsonl");
+  const original = `${JSON.stringify({ id: "entry-1", type: "custom" })}\n`;
+  writeFileSync(sessionFile, original);
+
+  // Flushing must succeed without modifying file contents.
+  flushSessionJournal({ getSessionFile: () => sessionFile }, "entry-1");
+  assert.equal(readFileSync(sessionFile, "utf8"), original);
+
+  // Verify exact openSync flags passed for the fd handed to fsyncSync via ESM loader hook.
+  const journalUrl = new URL("../../src/context-notes/journal.mjs", import.meta.url).href;
+  const hookCode = `
+    import * as fs from "node:fs";
+    const fdFlags = new Map();
+    globalThis.__fsyncCalls = [];
+    export function openSync(p, flags, mode) {
+      const fd = fs.openSync(p, flags, mode);
+      fdFlags.set(fd, { path: String(p), flags });
+      return fd;
+    }
+    export function fsyncSync(fd) {
+      globalThis.__fsyncCalls.push(fdFlags.get(fd) ?? null);
+      return fs.fsyncSync(fd);
+    }
+    export function closeSync(fd) {
+      fdFlags.delete(fd);
+      return fs.closeSync(fd);
+    }
+    export const { statSync, readSync } = fs;
+  `;
+  const loaderSrc = `
+    export async function resolve(specifier, context, nextResolve) {
+      if (specifier === "node:fs" && context.parentURL === ${JSON.stringify(journalUrl)}) {
+        return { url: "data:text/javascript," + encodeURIComponent(${JSON.stringify(hookCode)}), shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    }
+  `;
+  const out = execFileSync(process.execPath, [
+    "--input-type=module",
+    "-e",
+    `import { register } from "node:module";
+     register("data:text/javascript," + encodeURIComponent(${JSON.stringify(loaderSrc)}));
+     const { flushSessionJournal } = await import(${JSON.stringify(journalUrl)});
+     flushSessionJournal({ getSessionFile: () => ${JSON.stringify(sessionFile)} }, "entry-1");
+     process.stdout.write(JSON.stringify(globalThis.__fsyncCalls));`,
+  ], { encoding: "utf8" });
+  const calls = JSON.parse(out);
+  const fileCall = calls.find((c) => c && c.path === sessionFile);
+  assert.ok(fileCall, `expected fsyncSync on session file, got: ${out}`);
+  assert.equal(fileCall.flags, "r+", "session file must open read-write ('r+') so Windows fsyncSync does not fail with EPERM");
+
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    chmodSync(sessionFile, 0o444);
+    t.after(() => { try { chmodSync(sessionFile, 0o644); } catch {} });
+    assert.throws(() => flushSessionJournal({ getSessionFile: () => sessionFile }, "entry-1"), /EACCES|EPERM/);
+  }
 });

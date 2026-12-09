@@ -5,13 +5,19 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, mkdtemp, open, readdir, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { RUBATO_APP_ID, RUBATO_PRODUCT_NAME, RUBATO_PUBLISH_CONFIG } from "./electron-builder.rubato.mjs";
 import { findStrippedImportTargets, parseTarget, readEngineReceiptProtectedPaths, shouldStripPath } from "./stage-rubato-bundle.mjs";
 import { validateCandidateStage } from "../../pi-runtime/features/rubato-components/validate-stage.mjs";
+import {
+  BUNDLE_ARCHIVE_FILENAME,
+  BUNDLE_ARCHIVE_MANIFEST,
+  extractBundleArchive,
+  validateBundleArchiveManifest,
+} from "../../rubato-pi/src/bundle-archive.mjs";
 
 const REQUIRED_BUNDLE_FIELDS = ["version", "commit", "t3Commit", "platform", "arch", "builtAt"];
 const REQUIRED_RUBATO_DIRS = [
@@ -104,7 +110,7 @@ export async function inspectAsarHeader(asarPath) {
   return { backslashLinks, unpackedFiles };
 }
 
-async function verifyT3Backend(resourcesDir, platform, checks, errors) {
+async function verifyT3Backend(resourcesDir, platform, checks, errors, rubatoDir = path.join(resourcesDir, "rubato")) {
   const appAsar = path.join(resourcesDir, "app.asar");
   const unpackedBackend = path.join(resourcesDir, "app", "apps", "server", "dist", "bin.mjs");
   const serverAsar = path.join(resourcesDir, "server.asar");
@@ -117,8 +123,7 @@ async function verifyT3Backend(resourcesDir, platform, checks, errors) {
     }
     const splashEntry = await readAsarEntry(asarPath, "apps/server/dist/client/apple-touch-icon.png");
     const expectedIconPath = path.join(
-      resourcesDir,
-      "rubato",
+      rubatoDir,
       "harness",
       "t3-integration",
       "assets",
@@ -359,15 +364,107 @@ export async function verifyDesktopPackage({
     }
   }
 
-  // Verify T3 backend (apps/server/dist/bin.mjs inside app.asar / server.asar)
-  await verifyT3Backend(resourcesDir, parsed.platform, checks, errors);
+  let rubatoDir = null;
+  let tempExtractDir = null;
+  let archiveManifest = null;
 
-  // Check Resources/rubato/
-  const rubatoDir = path.join(resourcesDir, "rubato");
-  if (!(await exists(rubatoDir))) {
-    errors.push(`Missing bundled Rubato directory: ${rubatoDir}`);
-    return { ok: false, target: parsed.key, checks, errors };
-  }
+  try {
+    if (parsed.platform === "win32") {
+      const looseRubatoDir = path.join(resourcesDir, "rubato");
+      if (await exists(looseRubatoDir)) {
+        errors.push(
+          `Unexpected loose rubato directory in Windows package (must ship single archive only): ${looseRubatoDir}`,
+        );
+      } else {
+        checks.push("Windows package has zero loose resources/rubato directory");
+      }
+
+      const archiveManifestPath = path.join(resourcesDir, BUNDLE_ARCHIVE_MANIFEST);
+      const defaultArchivePath = path.join(resourcesDir, BUNDLE_ARCHIVE_FILENAME);
+      if (!(await exists(archiveManifestPath))) {
+        errors.push(`Missing Windows bundle archive manifest: ${archiveManifestPath}`);
+      } else {
+        try {
+          archiveManifest = JSON.parse(await readFile(archiveManifestPath, "utf8"));
+          const manifestErrors = validateBundleArchiveManifest(archiveManifest);
+          for (const err of manifestErrors) {
+            errors.push(`rubato-bundle.json: ${err}`);
+          }
+          if (archiveManifest.archive !== BUNDLE_ARCHIVE_FILENAME) {
+            errors.push(
+              `rubato-bundle.json archive mismatch: expected ${BUNDLE_ARCHIVE_FILENAME}, got ${archiveManifest.archive}`,
+            );
+          }
+          if (archiveManifest.platform !== parsed.platform || archiveManifest.arch !== parsed.arch) {
+            errors.push(
+              `rubato-bundle.json target mismatch: expected ${parsed.platform}-${parsed.arch}, got ${archiveManifest.platform}-${archiveManifest.arch}`,
+            );
+          }
+          if (expectedVersion && archiveManifest.version !== expectedVersion) {
+            errors.push(
+              `rubato-bundle.json version mismatch: expected ${expectedVersion}, got ${archiveManifest.version}`,
+            );
+          }
+        } catch (err) {
+          errors.push(`Invalid rubato-bundle.json: ${err instanceof Error ? err.message : String(err)}`);
+          archiveManifest = null;
+        }
+      }
+
+      const archivePath =
+        archiveManifest && typeof archiveManifest.archive === "string"
+          ? path.join(resourcesDir, archiveManifest.archive)
+          : defaultArchivePath;
+      if (!(await exists(archivePath))) {
+        errors.push(`Missing Windows bundle archive: ${archivePath}`);
+      } else if (archiveManifest) {
+        const archiveStat = await stat(archivePath);
+        if (archiveStat.size !== archiveManifest.archiveBytes) {
+          errors.push(
+            `rubato-bundle.json archiveBytes mismatch: expected ${archiveManifest.archiveBytes}, got ${archiveStat.size}`,
+          );
+        }
+        tempExtractDir = await mkdtemp(path.join(tmpdir(), "rubato-verify-bundle-"));
+        try {
+          const extracted = await extractBundleArchive(archivePath, tempExtractDir, {
+            expectedSha256: archiveManifest.sha256,
+            totalFiles: archiveManifest.fileCount,
+            totalBytes: archiveManifest.unpackedBytes,
+          });
+          if (extracted.filesExtracted !== archiveManifest.fileCount) {
+            errors.push(
+              `rubato-bundle.json fileCount mismatch: expected ${archiveManifest.fileCount}, extracted ${extracted.filesExtracted}`,
+            );
+          }
+          if (extracted.bytesExtracted !== archiveManifest.unpackedBytes) {
+            errors.push(
+              `rubato-bundle.json unpackedBytes mismatch: expected ${archiveManifest.unpackedBytes}, extracted ${extracted.bytesExtracted}`,
+            );
+          }
+          rubatoDir = tempExtractDir;
+          checks.push(
+            `Windows bundle archive verified & extracted (${extracted.filesExtracted} files, ${archiveManifest.archiveBytes} bytes, sha256=${archiveManifest.sha256.slice(0, 12)})`,
+          );
+        } catch (err) {
+          errors.push(
+            `Windows bundle archive extraction/integrity failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    } else {
+      rubatoDir = path.join(resourcesDir, "rubato");
+      if (!(await exists(rubatoDir))) {
+        errors.push(`Missing bundled Rubato directory: ${rubatoDir}`);
+        rubatoDir = null;
+      }
+    }
+
+    // Verify T3 backend (apps/server/dist/bin.mjs inside app.asar / server.asar)
+    await verifyT3Backend(resourcesDir, parsed.platform, checks, errors, rubatoDir ?? path.join(resourcesDir, "rubato"));
+
+    if (!rubatoDir) {
+      return { ok: false, target: parsed.key, checks, errors };
+    }
 
   // Check bundle.json
   const bundleJsonPath = path.join(rubatoDir, "bundle.json");
@@ -386,6 +483,14 @@ export async function verifyDesktopPackage({
       }
       if (expectedVersion && bundle.version !== expectedVersion) {
         errors.push(`bundle.json version mismatch: expected ${expectedVersion}, got ${bundle.version}`);
+      }
+      if (archiveManifest) {
+        if (bundle.version !== archiveManifest.version) {
+          errors.push(`bundle.json version (${bundle.version}) does not match rubato-bundle.json (${archiveManifest.version})`);
+        }
+        if (bundle.commit !== archiveManifest.commit) {
+          errors.push(`bundle.json commit (${bundle.commit}) does not match rubato-bundle.json (${archiveManifest.commit})`);
+        }
       }
       if (errors.length === 0) {
         checks.push(`bundle.json valid (${bundle.version}, ${bundle.platform}-${bundle.arch})`);
@@ -581,6 +686,11 @@ export async function verifyDesktopPackage({
   }
 
   return { ok: errors.length === 0, target: parsed.key, checks, errors };
+  } finally {
+    if (tempExtractDir) {
+      await rm(tempExtractDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
 }
 
 function parseCliArgs(argv) {

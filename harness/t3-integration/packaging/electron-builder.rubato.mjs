@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { BUNDLE_ARCHIVE_FILENAME, BUNDLE_ARCHIVE_MANIFEST } from "../../rubato-pi/src/bundle-archive.mjs";
 import { parseTarget } from "./stage-rubato-bundle.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -72,6 +73,7 @@ export function resolveSigningOptions(platform, env = process.env, overrides = {
 export function createRubatoBuilderConfig({
   target = `${process.platform}-${process.arch}`,
   stagedRubatoDir,
+  rubatoArchiveDir,
   serverAsarPath,
   serverAsarUnpackedPath,
   outputDir = "dist-release",
@@ -81,10 +83,15 @@ export function createRubatoBuilderConfig({
   env = process.env,
   extraResources = [],
 } = {}) {
-  if (!stagedRubatoDir) {
-    throw new Error("createRubatoBuilderConfig requires stagedRubatoDir");
-  }
   const parsed = parseTarget(target);
+  const useWindowsArchive = parsed.platform === "win32" && Boolean(rubatoArchiveDir);
+  if (!useWindowsArchive && !stagedRubatoDir) {
+    throw new Error(
+      parsed.platform === "win32"
+        ? "createRubatoBuilderConfig requires rubatoArchiveDir (or stagedRubatoDir)"
+        : "createRubatoBuilderConfig requires stagedRubatoDir",
+    );
+  }
   const resolvedRepo = path.resolve(repoRoot);
   const assetsDir = path.join(resolvedRepo, "harness/t3-integration/assets");
   const packagingDir = path.join(resolvedRepo, "harness/t3-integration/packaging");
@@ -148,6 +155,33 @@ export function createRubatoBuilderConfig({
         ]
       : [];
 
+  // macOS keeps unpacked Resources/rubato/ (required by codesign --deep and notarization).
+  // Windows ships a single zstd-compressed tar archive + manifest so NSIS installs ~110 files
+  // instead of ~28,000 loose files.
+  const rubatoBundleResources = useWindowsArchive
+    ? [
+        {
+          from: path.join(path.resolve(rubatoArchiveDir), BUNDLE_ARCHIVE_FILENAME),
+          to: BUNDLE_ARCHIVE_FILENAME,
+        },
+        {
+          from: path.join(path.resolve(rubatoArchiveDir), BUNDLE_ARCHIVE_MANIFEST),
+          to: BUNDLE_ARCHIVE_MANIFEST,
+        },
+      ]
+    : [
+        {
+          from: path.resolve(stagedRubatoDir),
+          to: "rubato",
+          filter: ["**/*"],
+        },
+        {
+          from: path.join(path.resolve(stagedRubatoDir), "node_modules"),
+          to: "rubato/node_modules",
+          filter: ["**/*"],
+        },
+      ];
+
   const config = {
     appId: RUBATO_APP_ID,
     productName: RUBATO_PRODUCT_NAME,
@@ -163,16 +197,7 @@ export function createRubatoBuilderConfig({
       output: path.resolve(outputDir),
     },
     extraResources: [
-      {
-        from: path.resolve(stagedRubatoDir),
-        to: "rubato",
-        filter: ["**/*"],
-      },
-      {
-        from: path.join(path.resolve(stagedRubatoDir), "node_modules"),
-        to: "rubato/node_modules",
-        filter: ["**/*"],
-      },
+      ...rubatoBundleResources,
       ...windowsServerExtra,
       ...extraResources,
     ],
@@ -270,6 +295,7 @@ function parseCliArgs(argv) {
     const arg = argv[i];
     if (arg === "--target") opts.target = argv[++i];
     else if (arg === "--staged-rubato") opts.stagedRubatoDir = argv[++i];
+    else if (arg === "--rubato-archive-dir") opts.rubatoArchiveDir = argv[++i];
     else if (arg === "--output-dir") opts.outputDir = argv[++i];
     else if (arg === "--write") opts.writePath = argv[++i];
     else if (arg === "--signed") opts.signed = true;
@@ -284,8 +310,8 @@ function parseCliArgs(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const opts = parseCliArgs(process.argv.slice(2));
-  if (opts.help || !opts.stagedRubatoDir) {
-    console.error("Usage: node electron-builder.rubato.mjs --staged-rubato <dir> [--target darwin-arm64|win32-x64] [--output-dir <dir>] [--write <file>] [--signed|--unsigned]");
+  if (opts.help || (!opts.stagedRubatoDir && !opts.rubatoArchiveDir)) {
+    console.error("Usage: node electron-builder.rubato.mjs --staged-rubato <dir> [--rubato-archive-dir <dir>] [--target darwin-arm64|win32-x64] [--output-dir <dir>] [--write <file>] [--signed|--unsigned]");
     process.exit(opts.help ? 0 : 2);
   }
   if (opts.writePath) {

@@ -15,6 +15,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { ARCHIVE_MANIFEST, planArchivedBundle } from "./RubatoBundleUnpack.ts";
+
 /** What runtime-paths.mjs answers for a bundle (only the parts used here). */
 export interface RubatoRuntimePaths {
   readonly mode: "packaged" | "dev";
@@ -84,13 +86,30 @@ export const BUNDLE_DIR_ENV = "RUBATO_BUNDLE_DIR";
 export const ENGINE_STOP_MESSAGE = "rubato:engine-stop";
 export const DEFAULT_CALL_CONTROL = "http://127.0.0.1:18790";
 
-/** The bundle folder of a packaged app (RUBATO_BUNDLE_DIR, else `<resources>/rubato` with its bundle.json), or null. */
+/**
+ * The bundle folder of a packaged app, or null: RUBATO_BUNDLE_DIR, else `<resources>/rubato` with its
+ * bundle.json, else a Windows build's runtime archive once it is completely unpacked
+ * (RubatoBundleUnpack.ts), as harness/rubato-pi/src/runtime-paths.mjs resolves it.
+ */
 export function findBundleDir(env: NodeJS.ProcessEnv, resourcesPath: string | undefined): string | null {
   const pinned = env[BUNDLE_DIR_ENV];
   if (typeof pinned === "string" && pinned.trim() !== "") return NodePath.resolve(pinned);
   if (!resourcesPath) return null;
   const candidate = NodePath.join(resourcesPath, "rubato");
-  return NodeFS.existsSync(NodePath.join(candidate, "bundle.json")) ? candidate : null;
+  if (NodeFS.existsSync(NodePath.join(candidate, "bundle.json"))) return candidate;
+  try {
+    const plan = planArchivedBundle({ env, resourcesPath });
+    return plan.kind === "ready" ? plan.bundleDir : null;
+  } catch { return null; }
+}
+
+/**
+ * Whether these resources are a packaged Rubato: a bundle findBundleDir finds, or a Windows build's
+ * runtime archive, also before its first launch unpacked it (the updater and the tray ask before that).
+ */
+export function isPackagedRubatoAt(env: NodeJS.ProcessEnv, resourcesPath: string | undefined): boolean {
+  if (findBundleDir(env, resourcesPath) !== null) return true;
+  return !!resourcesPath && NodeFS.existsSync(NodePath.join(resourcesPath, ARCHIVE_MANIFEST));
 }
 
 /** Kills a process and its children: the process group on macOS and Linux, `taskkill /T` on Windows. */
@@ -303,7 +322,7 @@ export const canRestartNow = (): Promise<boolean> => rubatoEngineLifecycle().can
 export const restartReadiness = (): Promise<RestartReadiness> => rubatoEngineLifecycle().restartReadiness();
 /** Whether this app runs from a packaged bundle (and so owns its engine). */
 export const isPackagedRubato = (): boolean =>
-  findBundleDir(process.env, (process as { resourcesPath?: string }).resourcesPath) !== null;
+  isPackagedRubatoAt(process.env, (process as { resourcesPath?: string }).resourcesPath);
 
 export interface PackagedBootOptions {
   /** The T3 server's settings file (<t3 home>/userdata/settings.json). */
@@ -314,6 +333,8 @@ export interface PackagedBootOptions {
   /** Runs `node <script>` on the app's Electron with `env`; resolves with its exit code. */
   readonly runNode?: (script: string, env: NodeJS.ProcessEnv) => Promise<number | null>;
   readonly env?: NodeJS.ProcessEnv;
+  /** After the bundle resolved and the engine was asked to start, e.g. to clean up old runtimes. */
+  readonly onBooted?: (paths: RubatoRuntimePaths) => void;
 }
 
 export interface PackagedBoot {
@@ -359,5 +380,6 @@ export async function bootPackagedRubato(options: PackagedBootOptions): Promise<
     try { await options.migrate?.(); } catch (error) { console.error(`rubato migration: ${String(error)}`); }
     return lifecycle.start();
   })();
+  try { options.onBooted?.(paths); } catch (error) { console.error(`rubato: after boot: ${String(error)}`); }
   return { mode: "packaged", engineStarted };
 }

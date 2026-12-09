@@ -255,3 +255,68 @@ test("CLI defaults to dry run with explicit repository and never exposes source 
     assert.equal(existsSync(f.statePath), false);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
+
+test("atomicJson opens temp state file writable before fsyncSync (Windows FlushFileBuffers EPERM fix)", () => {
+  const f = fixture();
+  try {
+    const scriptUrl = new URL("../../scripts/sync-speed-data.mjs", import.meta.url).href;
+    const hookCode = `
+      import * as fs from "node:fs";
+      const fdFlags = new Map();
+      globalThis.__fsyncCalls = [];
+      export function openSync(p, flags, mode) {
+        const fd = fs.openSync(p, flags, mode);
+        fdFlags.set(fd, { path: String(p), flags });
+        return fd;
+      }
+      export function fsyncSync(fd) {
+        globalThis.__fsyncCalls.push(fdFlags.get(fd) ?? null);
+        return fs.fsyncSync(fd);
+      }
+      export function closeSync(fd) {
+        fdFlags.delete(fd);
+        return fs.closeSync(fd);
+      }
+      export const { existsSync, mkdirSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = fs;
+    `;
+    const loaderSrc = `
+      export async function resolve(specifier, context, nextResolve) {
+        if (specifier === "node:fs" && context.parentURL === ${JSON.stringify(scriptUrl)}) {
+          return { url: "data:text/javascript," + encodeURIComponent(${JSON.stringify(hookCode)}), shortCircuit: true };
+        }
+        return nextResolve(specifier, context);
+      }
+    `;
+    const runner = `
+      import { register } from "node:module";
+      import { createHash } from "node:crypto";
+      register("data:text/javascript," + encodeURIComponent(${JSON.stringify(loaderSrc)}));
+      const { syncSpeedData } = await import(${JSON.stringify(scriptUrl)});
+      const repo = ${JSON.stringify(repo)};
+      const api = (method, p, body) => {
+        if (p === "repos/" + repo) return { full_name: repo, private: true, permissions: { push: true } };
+        if (method === "GET") return null;
+        const bytes = Buffer.from(body.content, "base64");
+        const sha = createHash("sha1").update("blob " + bytes.length + "\\0").update(bytes).digest("hex");
+        return { content: { sha } };
+      };
+      syncSpeedData({ repo, samplesDir: ${JSON.stringify(f.samplesDir)}, statePath: ${JSON.stringify(f.statePath)}, upload: true, now: ${JSON.stringify(now)}, api });
+      process.stdout.write(JSON.stringify(globalThis.__fsyncCalls));
+    `;
+    const out = execFileSync(process.execPath, ["--input-type=module", "-e", runner], { encoding: "utf8" });
+    const calls = JSON.parse(out);
+    const fileCalls = calls.filter((c) => c && c.path.endsWith(".tmp"));
+    assert.ok(fileCalls.length >= 2, `expected at least 2 temp-file fsync calls, got: ${out}`);
+    for (const call of fileCalls) {
+      assert.notEqual(call.flags, "r", "temp state file must never be opened read-only before fsyncSync");
+      assert.ok(
+        call.flags === "wx" || call.flags === "r+" || call.flags === "w",
+        `expected writable open flag before fsyncSync, got: ${JSON.stringify(call.flags)}`,
+      );
+    }
+    assert.ok(existsSync(f.statePath));
+    if (process.platform !== "win32") {
+      assert.equal(statSync(f.statePath).mode & 0o777, 0o600);
+    }
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
