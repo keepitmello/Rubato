@@ -5,7 +5,17 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
-import { acpModelSelection, createCompanionAgyProvider, HYDROGEN, listConfiguredAgyAccounts, resolveCompanionAgy, openCompanionAgy } from '../src/companion-agy.mjs';
+import { SOURCE as CONTEXT_NOTES_SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
+import {
+  acpModelSelection,
+  createCompanionAgyProvider,
+  FRESH_COMPANION_WINDOW_SOURCE,
+  HYDROGEN,
+  isAgyWindowBoundary,
+  listConfiguredAgyAccounts,
+  openCompanionAgy,
+  resolveCompanionAgy,
+} from '../src/companion-agy.mjs';
 import { SCHEDULED_AGY_EFFORTS, scheduledAgy } from '../src/scheduled-agy.mjs';
 
 test('main and default execute the first catalog primary, including isolated default and duplicate labels', async t => {
@@ -559,7 +569,7 @@ test('usage_update reports tokens, rubatoAgyCompact runs native compaction and e
   assert.ok(out1.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction' && b.raw?.type === 'compaction'));
 
   // new-window compaction must open a fresh AGY native session
-  entries.push({ id: 'nw1', type: 'compaction', details: { source: 'new-window' } });
+  entries.push({ id: 'nw1', type: 'compaction', details: { source: CONTEXT_NOTES_SOURCE } });
   entries.push({ id: 'u2', type: 'message', message: { role: 'user', content: 'wake' } });
   currentUsage = { used: 3500, size: 524_288 };
   const out2 = await runTurn('wake');
@@ -568,6 +578,156 @@ test('usage_update reports tokens, rubatoAgyCompact runs native compaction and e
   assert.equal(out2.usage.contextWindow, 524_288);
   assert.equal(route.config.models[0].contextWindow, 524_288);
   route.close();
+});
+
+test('new_context (rubato-history-notes-v1) opens a fresh AGY native session while routine compaction and compact_context keep the existing session', async () => {
+  assert.equal(isAgyWindowBoundary({ type: 'compaction', details: { source: CONTEXT_NOTES_SOURCE } }), true);
+  assert.equal(isAgyWindowBoundary({ type: 'compaction', details: { source: FRESH_COMPANION_WINDOW_SOURCE } }), true);
+  assert.equal(isAgyWindowBoundary({ type: 'compaction' }), false);
+  assert.equal(isAgyWindowBoundary({ type: 'compaction', details: { source: 'engine' } }), false);
+  assert.equal(isAgyWindowBoundary({ type: 'message', details: { source: CONTEXT_NOTES_SOURCE } }), false);
+
+  for (const ordinary of [false, true]) {
+    const opened = [];
+    const closed = [];
+    const compactions = [];
+    let currentUsage = { used: 438_000, size: 1_048_576 };
+    const entries = [
+      { id: 'u1', type: 'message', message: { role: 'user', content: 'first' } },
+    ];
+    const sessionManager = {
+      getSessionId: () => (ordinary ? 'ordinary-win-test' : 'segno-win-test'),
+      getBranch: () => entries,
+      getEntries: () => entries,
+      appendCustomEntry: (customType, data) => {
+        entries.push({ id: `c${entries.length}`, type: 'custom', customType, data });
+      },
+    };
+    const route = createCompanionAgyProvider({
+      companionId: ordinary ? 'ordinary-win-test' : 'segno',
+      ordinary,
+      account: { model: 'gemini-4-neon-high' },
+      sessionManager,
+      createAssistantMessageEventStream: () => {
+        let done;
+        const promise = new Promise(r => { done = r; });
+        return { push() {}, end(out) { done(out); }, result: promise };
+      },
+      getCurrentSystemPrompt: () => 'Test',
+      markResolved: () => {},
+      open: async ({ sessionId }) => {
+        const sid = sessionId ?? `native-${opened.length + 1}`;
+        opened.push({ requested: sessionId, assigned: sid });
+        return {
+          sessionId: sid,
+          get closed() { return false; },
+          get usage() { return currentUsage; },
+          close() { closed.push(sid); },
+          async compact({ keep }) { compactions.push({ sid, keep }); return true; },
+          async prompt({ onUpdate }) {
+            onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+          },
+        };
+      },
+    });
+    const runTurn = async (messages, onPayload) => {
+      const stream = route.config.streamSimple(route.config.models[0], { messages }, {
+        providerExecCwd: '/tmp',
+        providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+        providerOpenSessionMcp: async () => ({ url: 'http://localhost/x', headers: [{ value: 'x' }], close() {} }),
+        onPayload,
+      });
+      return await stream.result;
+    };
+
+    // 1. Initial turn opens native-1 with high token count.
+    const out1 = await runTurn([{ role: 'user', content: 'first' }]);
+    assert.equal(out1.usage.totalTokens, 438_000);
+    assert.deepEqual(opened, [{ requested: undefined, assigned: 'native-1' }]);
+
+    // 2. Routine local compaction (no details / non-window source) must keep native-1.
+    entries.push({ id: 'rc1', type: 'compaction' });
+    entries.push({ id: 'rc2', type: 'compaction', details: { source: 'engine' } });
+    entries.push({ id: 'u2', type: 'message', message: { role: 'user', content: 'after routine compact' } });
+    await runTurn([
+      { role: 'user', content: 'first' },
+      { role: 'user', content: 'after routine compact' },
+    ]);
+    assert.equal(opened.length, 1, `ordinary=${ordinary}: routine compaction must reuse native-1`);
+
+    // 3. In-place compact_context (rubatoAgyCompact) compacts native-1 and keeps it on the next turn.
+    if (!ordinary) {
+      entries.push({ id: 'u3', type: 'message', message: { role: 'user', content: 'compact now' } });
+      currentUsage = { used: 62_000, size: 1_048_576 };
+      const compacted = await runTurn(
+        [
+          { role: 'user', content: 'first' },
+          { role: 'user', content: 'after routine compact' },
+          { role: 'user', content: 'compact now' },
+        ],
+        p => ({ ...p, rubatoAgyCompact: { keep: 'keep active task' } }),
+      );
+      assert.deepEqual(compactions, [{ sid: 'native-1', keep: 'keep active task' }]);
+      assert.ok(compacted.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction'));
+      assert.equal(opened.length, 1, 'compact_context must run on existing native-1');
+
+      entries.push({ id: 'u4', type: 'message', message: { role: 'user', content: 'after compact_context' } });
+      await runTurn([
+        { role: 'user', content: 'first' },
+        { role: 'user', content: 'after routine compact' },
+        { role: 'user', content: 'compact now' },
+        { role: 'user', content: 'after compact_context' },
+      ]);
+      assert.equal(opened.length, 1, 'turn after compact_context must continue native-1');
+    }
+
+    // 4. new_context (rubato-history-notes-v1) must invalidate the key, close native-1, and open a fresh native session.
+    entries.push({
+      id: 'nw-notes-1',
+      type: 'compaction',
+      details: { source: CONTEXT_NOTES_SOURCE, window: { number: 1 } },
+    });
+    entries.push({ id: 'u5', type: 'message', message: { role: 'user', content: 'wake in new window' } });
+    currentUsage = { used: 4_200, size: 1_048_576 };
+    const outFresh = await runTurn([{ role: 'user', content: 'wake in new window' }]);
+    assert.equal(opened.length, 2, `ordinary=${ordinary}: new_context must open a fresh AGY native session`);
+    assert.deepEqual(opened[1], { requested: undefined, assigned: 'native-2' });
+    assert.ok(closed.includes('native-1'), `ordinary=${ordinary}: old AGY connection must be closed`);
+    assert.equal(outFresh.usage.totalTokens, 4_200);
+
+    // 5. Routine compaction after new_context still stays on native-2.
+    entries.push({ id: 'rc3', type: 'compaction', details: { source: 'engine' } });
+    entries.push({ id: 'u6', type: 'message', message: { role: 'user', content: 'still window 1' } });
+    await runTurn([
+      { role: 'user', content: 'wake in new window' },
+      { role: 'user', content: 'still window 1' },
+    ]);
+    assert.equal(opened.length, 2, `ordinary=${ordinary}: routine compaction after new_context must stay on native-2`);
+
+    // 6. A second new_context opens native-3.
+    entries.push({
+      id: 'nw-notes-2',
+      type: 'compaction',
+      details: { source: CONTEXT_NOTES_SOURCE, window: { number: 2 } },
+    });
+    entries.push({ id: 'u7', type: 'message', message: { role: 'user', content: 'window 2' } });
+    await runTurn([{ role: 'user', content: 'window 2' }]);
+    assert.equal(opened.length, 3, `ordinary=${ordinary}: second new_context must open native-3`);
+    assert.deepEqual(opened[2], { requested: undefined, assigned: 'native-3' });
+
+    // 7. Explicit fresh-context companion model switch (new-window) also opens a fresh native session.
+    entries.push({
+      id: 'nw-switch-1',
+      type: 'compaction',
+      details: { source: FRESH_COMPANION_WINDOW_SOURCE, window: 1 },
+    });
+    entries.push({ id: 'u8', type: 'message', message: { role: 'user', content: 'after model switch fresh' } });
+    await runTurn([{ role: 'user', content: 'after model switch fresh' }]);
+    assert.equal(opened.length, 4, `ordinary=${ordinary}: fresh-context model switch must open native-4`);
+    assert.deepEqual(opened[3], { requested: undefined, assigned: 'native-4' });
+
+    route.close();
+  }
 });
 
 test('agent_thought_chunk emits thinking blocks and writes/cleans live progress sidecar mid-turn', async t => {

@@ -10,6 +10,7 @@ import { clearCompanionEnv, companionEnv, companionModelSelection, validModelSel
 import {
   COMPANION_AGY_PROVIDER,
   COMPANION_MODEL_ENTRY,
+  FRESH_COMPANION_WINDOW_SOURCE,
   createCompanionAgyProvider,
   listConfiguredAgyModels,
   resolveCompanionAgy,
@@ -610,7 +611,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
 export function appendFreshCompanionWindow(session) {
   const branch = session.sessionManager.getBranch();
   const lastWindow = branch.findLast(entry =>
-    entry.type === 'compaction' && entry.details?.source === 'new-window');
+    entry.type === 'compaction' && entry.details?.source === FRESH_COMPANION_WINDOW_SOURCE);
   const nextWindow = (Number(lastWindow?.details?.window) || 0) + 1;
   const firstKeptEntryId = session.sessionManager.getLeafId();
   if (!firstKeptEntryId) return null;
@@ -618,7 +619,7 @@ export function appendFreshCompanionWindow(session) {
     '',
     firstKeptEntryId,
     0,
-    { source: 'new-window', window: nextWindow },
+    { source: FRESH_COMPANION_WINDOW_SOURCE, window: nextWindow },
     true,
   );
   if (typeof session._refreshFinalizedContext === 'function') {
