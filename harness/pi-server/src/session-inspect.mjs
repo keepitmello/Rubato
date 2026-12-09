@@ -10,6 +10,7 @@ import path from 'node:path';
 //   conversations   <agentDir>/sessions/**/<time>_<uuid>.jsonl
 //   subagents       <project>/.rubato/{task,senpi-task}/tasks/st_X.json             (record)
 //                   <project>/.rubato/{task,senpi-task}/children/st_X/sessions/st_X/*.jsonl
+//                   <project>/.rubato/{task,senpi-task}/children/st_X/acp-transcript.jsonl  (agy acp children)
 //   team runs       <project>/.rubato/{task,senpi-task}/teams/runtime/<runId>/{state,task-members}.json,
 //                   tasks/<n>.json (the shared board) and inboxes/** (team messages)
 //   context notes   <agentDir>/context-notes/<sha256(session uuid)>.sqlite
@@ -53,6 +54,18 @@ export function taskStateDirs(cwd) {
 }
 
 export const agentSessionDir = (stateDir, agentId) => path.join(stateDir, 'children', agentId, 'sessions', agentId);
+/**
+ * An `agy acp` child keeps no Pi session; its runner writes the same format to this file
+ * (packages/task/src/runners/agy/agy-transcript.ts AGY_TRANSCRIPT_FILE).
+ */
+export const agentAcpTranscript = (stateDir, agentId) => path.join(stateDir, 'children', agentId, 'acp-transcript.jsonl');
+/** A child's conversation files, oldest first: its Pi sessions, else the file its ACP runner writes. */
+export async function agentTranscriptFiles(stateDir, agentId) {
+  const files = await jsonlFiles(agentSessionDir(stateDir, agentId));
+  if (files.length) return files;
+  const acp = agentAcpTranscript(stateDir, agentId);
+  return existsSync(acp) ? [acp] : [];
+}
 export const notesDatabasePath = (agentDir, sessionUuid) =>
   path.join(agentDir, 'context-notes', `${createHash('sha256').update(sessionUuid).digest('hex')}.sqlite`);
 
@@ -381,7 +394,7 @@ export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => u
       const mine = records.filter((record) => record.parent_session_id === sessionId || record.root_session_id === sessionId)
         .sort((a, b) => (ms(a.created_at) ?? 0) - (ms(b.created_at) ?? 0));
       for (const record of mine) {
-        const lastActivityAt = await lastActivity(await jsonlFiles(agentSessionDir(stateDir, record.task_id)));
+        const lastActivityAt = await lastActivity(await agentTranscriptFiles(stateDir, record.task_id));
         agents.push(agentRow(record, runs, { from: sessionId, lastActivityAt }));
       }
       teams.push(...runs.filter((team) => team.state.leadSessionId === sessionId).map((team) => teamRow(team, records)));
@@ -395,7 +408,7 @@ export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => u
     const found = await findAgent(agentId);
     if (!found) return undefined;
     const runs = await teamsIn(found.stateDir);
-    const files = await jsonlFiles(agentSessionDir(found.stateDir, agentId));
+    const files = await agentTranscriptFiles(found.stateDir, agentId);
     const resultDir = path.join(found.stateDir, 'completion-results', agentId);
     const results = (await list(resultDir)).filter((entry) => entry.isFile()).map((entry) => path.join(resultDir, entry.name)).sort();
     const header = files.length ? await readHeader(files.at(-1)) : undefined;

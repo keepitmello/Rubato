@@ -12,9 +12,26 @@ export const agentSessionOverlays = [
   'apps/web/src/components/rubatoAgentTimeline.ts',
   'apps/web/src/components/rubatoAgentTimeline.test.ts',
   'apps/web/src/state/rubatoAgents.ts',
+  // The rows both the panel and the phone's agent screen draw (mobile/companion-edits.mjs).
+  'packages/shared/src/rubatoAgentTranscript.ts',
+  'packages/shared/src/rubatoAgentTranscript.test.ts',
+  // A Rubato agent's card in the conversation opens it here, not its projected child thread.
+  'apps/web/src/components/chat/rubatoSubagentPanel.ts',
+  'apps/web/src/components/chat/rubatoSubagentPanel.test.ts',
 ];
 
 export const agentSessionEdits = {
+  'packages/shared/package.json': [
+    ['    "./textDirection": {\n',
+      '    "./rubatoAgentTranscript": {\n      "types": "./src/rubatoAgentTranscript.ts",\n      "import": "./src/rubatoAgentTranscript.ts"\n    },\n'],
+  ],
+  'apps/web/src/components/chat/useThreadLifecycle.tsx': [
+    ['import type { useLocalDispatchState } from "./useLocalDispatchState";\n',
+      'import { openRubatoSubagentInPanel } from "./rubatoSubagentPanel";\n'],
+    ['    const generation = ++openRelatedThreadGenerationRef.current;\n    const threadRef = scopeThreadRef(threadEnvironmentId, threadId);\n',
+      '    // Rubato: a Rubato agent\'s card opens its conversation in the Agents panel (rubatoSubagentPanel.ts).\n'
+        + '    if (activeThreadRef !== null && openRubatoSubagentInPanel(activeThreadRef, threadId)) return;\n'],
+  ],
   'apps/server/src/server.ts': [
     ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoAgentsRouteLayer } from "./RubatoServiceRoute.ts";\n'],
     ['    DeviceHubProxy.layer,\n', '    rubatoAgentsRouteLayer,\n'],

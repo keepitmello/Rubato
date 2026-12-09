@@ -1,0 +1,149 @@
+import { randomBytes } from "node:crypto"
+import { appendFileSync, existsSync, mkdirSync } from "node:fs"
+import path from "node:path"
+
+/**
+ * An AGY child's conversation, in Pi's session-file format, beside its state dir. Pi children keep
+ * that file themselves under `sessions/<id>/`; an `agy acp` child has no file Rubato can read, so the
+ * Agents panel, the phone's agent screen and the Working list had only its brief. The runner writes
+ * what ACP streams here instead.
+ *
+ * It is not under `sessions/<id>/`: a file there makes reconcile resume the child from it, which
+ * `agy acp` cannot do, where today it starts the child fresh. Readers look here when that folder is
+ * empty (harness/pi-server/src/session-inspect.mjs `agentTranscriptFiles`).
+ */
+export const AGY_TRANSCRIPT_FILE = "acp-transcript.jsonl"
+
+const TOOL_OUTPUT_LIMIT = 16_000
+
+type Part =
+  | { type: "thinking"; thinking: string }
+  | { type: "text"; text: string }
+  | { type: "toolCall"; id: string; name: string; arguments: unknown }
+
+export interface AgyTranscript {
+  user(text: string): void
+  thought(delta: string): void
+  text(delta: string): void
+  toolCall(id: string, name: string, args: unknown): void
+  toolResult(id: string, output: unknown, isError: boolean): void
+  /** The turn ended; whatever the model said since its last tool call lands as one message. */
+  endTurn(stopReason: "stop" | "error" | "aborted", errorMessage?: string): void
+}
+
+/** `Run mcp_rubato-tools_bash curl …` is Rubato's `bash`; AGY's own tools keep their title or kind. */
+export function agyToolName(title: unknown, kind: unknown): string {
+  const label = typeof title === "string" ? title.trim() : ""
+  const mcp = /^(?:Run(?:ning)?\s+)?(?:mcp_rubato-tools_|rubato-tools\.)([A-Za-z0-9_.-]+)/i.exec(label)
+  if (mcp?.[1]) return mcp[1]
+  if (label) return label
+  return typeof kind === "string" && kind.trim() ? kind.trim() : "tool"
+}
+
+function bounded(text: string, limit: number): string {
+  return text.length <= limit ? text : `${text.slice(0, limit)}\n… (${text.length - limit} more characters)`
+}
+
+/** ACP tool output: a string, `{ text }`, or tool-call content blocks (`{ type: "content", content: { text } }`, diffs). */
+export function acpOutputText(value: unknown): string {
+  if (value === undefined || value === null) return ""
+  if (typeof value === "string") return value
+  if (Array.isArray(value)) return value.map(acpOutputText).filter(Boolean).join("\n")
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>
+    if (typeof record.text === "string") return record.text
+    if (record.content !== undefined) return acpOutputText(record.content)
+    if (record.type === "diff" && typeof record.path === "string") return `Edited ${record.path}`
+    try {
+      return JSON.stringify(value, null, 2)
+    } catch {
+      return ""
+    }
+  }
+  return String(value)
+}
+
+const entryId = () => randomBytes(4).toString("hex")
+
+/** Appends to `file`, starting it with a session header when it is new. Write failures never reach the ACP transport. */
+export function createAgyTranscript(
+  file: string,
+  session: { readonly sessionId: string; readonly cwd: string },
+  now: () => number = Date.now,
+): AgyTranscript {
+  let parentId: string | null = null
+  let parts: Part[] = []
+  const names = new Map<string, string>()
+  let broken = false
+
+  const append = (record: Record<string, unknown>) => {
+    if (broken) return
+    try {
+      appendFileSync(file, `${JSON.stringify(record)}\n`)
+    } catch {
+      broken = true
+    }
+  }
+  try {
+    mkdirSync(path.dirname(file), { recursive: true })
+    if (!existsSync(file)) {
+      append({ type: "session", version: 3, id: session.sessionId, timestamp: new Date(now()).toISOString(), cwd: session.cwd })
+    }
+  } catch {
+    broken = true
+  }
+
+  const message = (body: Record<string, unknown>) => {
+    const at = now()
+    const id = entryId()
+    append({ type: "message", id, parentId, timestamp: new Date(at).toISOString(), message: { ...body, timestamp: at } })
+    parentId = id
+  }
+  const flush = (stopReason: string, errorMessage?: string) => {
+    if (parts.length === 0 && errorMessage === undefined) return
+    message({
+      role: "assistant",
+      content: parts,
+      stopReason,
+      ...(errorMessage === undefined ? {} : { errorMessage }),
+    })
+    parts = []
+  }
+  const grow = (type: "thinking" | "text", delta: string) => {
+    if (!delta) return
+    const last = parts.at(-1)
+    if (type === "thinking" && last?.type === "thinking") last.thinking += delta
+    else if (type === "text" && last?.type === "text") last.text += delta
+    else parts.push(type === "thinking" ? { type, thinking: delta } : { type, text: delta })
+  }
+
+  return {
+    user(text) {
+      flush("stop")
+      if (text.trim()) message({ role: "user", content: [{ type: "text", text }] })
+    },
+    thought(delta) {
+      grow("thinking", delta)
+    },
+    text(delta) {
+      grow("text", delta)
+    },
+    toolCall(id, name, args) {
+      names.set(id, name)
+      parts.push({ type: "toolCall", id, name, arguments: args ?? {} })
+      flush("toolUse")
+    },
+    toolResult(id, output, isError) {
+      message({
+        role: "toolResult",
+        toolCallId: id,
+        toolName: names.get(id) ?? "tool",
+        content: [{ type: "text", text: bounded(acpOutputText(output), TOOL_OUTPUT_LIMIT) }],
+        isError,
+      })
+    },
+    endTurn(stopReason, errorMessage) {
+      flush(stopReason, errorMessage)
+    },
+  }
+}

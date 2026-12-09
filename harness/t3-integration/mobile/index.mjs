@@ -17,6 +17,7 @@
 //   session-prompt-edits.mjs  a new task's system prompt in its thread settings sheet
 //   working-agents-edits.mjs  agents under their threads and companions' leads at the end of Working
 //   subagent-vendor-edits.mjs  a subagent's row and avatar show its model's company, not Rubato
+//   subagent-open-edits.mjs  a Rubato agent's card opens its conversation on the agent screen
 //   project-list-edits.mjs  swipe to remove a project, Settings > Projects as the project list
 //
 // Two files must never edit one file at the same anchor: apply.mjs undoes an edit by
@@ -41,6 +42,7 @@ import { mobileBrandingEdits, mobileBrandingOverlays } from './branding-edits.mj
 import { mobileSessionPromptEdits, mobileSessionPromptOverlays } from './session-prompt-edits.mjs';
 import { mobileWorkingAgentsEdits, mobileWorkingAgentsOverlays } from './working-agents-edits.mjs';
 import { mobileSubagentVendorEdits, mobileSubagentVendorOverlays } from './subagent-vendor-edits.mjs';
+import { mobileSubagentOpenEdits, mobileSubagentOpenOverlays } from './subagent-open-edits.mjs';
 import { mobileProjectListEdits, mobileProjectListOverlays } from './project-list-edits.mjs';
 
 const tables = [
@@ -64,6 +66,7 @@ const tables = [
   [mobileSessionPromptEdits, mobileSessionPromptOverlays],
   [mobileWorkingAgentsEdits, mobileWorkingAgentsOverlays],
   [mobileSubagentVendorEdits, mobileSubagentVendorOverlays],
+  [mobileSubagentOpenEdits, mobileSubagentOpenOverlays],
   [mobileProjectListEdits, mobileProjectListOverlays],
 ];
 
