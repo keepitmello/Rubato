@@ -111,7 +111,10 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
   }, [focused, environmentId, params.threadId, params.taskId, params.cwd, sent]);
 
   const items = transcript ?? NO_ITEMS;
-  const live = transcript !== null && (params.live === true || sent > 0) && agentTurnOpen(items);
+  const latestItem = items.at(-1);
+  // A teammate or another client can wake an agent after this screen opens.
+  const writingNow = latestItem !== undefined && "writing" in latestItem && latestItem.writing === true;
+  const live = transcript !== null && (params.live === true || sent > 0 || writingNow) && agentTurnOpen(items);
   const { visibleTurnItems, runs } = useMemo(
     () => agentTurnItems(items, { taskId: params.taskId, threadId: params.threadId }),
     [items, params.taskId, params.threadId],
