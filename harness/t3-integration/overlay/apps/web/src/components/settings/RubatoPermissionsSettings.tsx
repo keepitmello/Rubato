@@ -8,7 +8,7 @@ import type {
   RubatoServiceStatus,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -73,13 +73,13 @@ export function RubatoPermissionsSettings() {
   }, []);
 
   const refresh = useCallback(async () => {
-    if (!bridge || !isMac || busyRef.current) return;
+    if (!bridge || busyRef.current) return;
     try {
       applyState(await bridge.getState());
     } catch (cause) {
       console.warn("Rubato permissions:", cause);
     }
-  }, [applyState, bridge, isMac]);
+  }, [applyState, bridge]);
 
   useEffect(() => {
     void refresh();
@@ -110,19 +110,55 @@ export function RubatoPermissionsSettings() {
       applyState(await bridge.act(id, action));
     } catch (cause) {
       console.warn("Rubato permissions:", cause);
-      setError("Could not complete the request. Change it in System Settings → Privacy & Security.");
+      setError(
+        isMac
+          ? "Could not complete the request. Change it in System Settings → Privacy & Security."
+          : "Could not complete the request. Check that Cua Driver can be installed or started.",
+      );
     } finally {
       busyRef.current = false;
       setBusy(null);
     }
   };
 
-  if (!bridge || !isMac) {
+  if (!bridge) {
     return (
       <SettingsPageContainer>
-        <SettingsSection title="macOS Permissions">
-          <SettingsRow title="Available in the macOS desktop app only." />
+        <SettingsSection title="Permissions & Computer Use">
+          <SettingsRow title="Available in the desktop app only." />
         </SettingsSection>
+      </SettingsPageContainer>
+    );
+  }
+
+  const refreshButton = (
+    <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => void refresh()}>
+      Refresh
+    </Button>
+  );
+
+  if (!isMac) {
+    return (
+      <SettingsPageContainer>
+        {state ? (
+          <CuaDriverSection
+            cua={state.cua}
+            busy={busy}
+            act={act}
+            isMac={false}
+            sectionProps={searchableSetting("rubato-permissions")}
+            headerAction={refreshButton}
+            error={error}
+          />
+        ) : (
+          <SettingsSection
+            {...searchableSetting("rubato-permissions")}
+            title="Computer use"
+            headerAction={refreshButton}
+          >
+            <SettingsRow title="Checking Cua Driver…" />
+          </SettingsSection>
+        )}
       </SettingsPageContainer>
     );
   }
@@ -135,11 +171,7 @@ export function RubatoPermissionsSettings() {
       <SettingsSection
         {...searchableSetting("rubato-permissions")}
         title="macOS Permissions"
-        headerAction={
-          <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => void refresh()}>
-            Refresh
-          </Button>
-        }
+        headerAction={refreshButton}
       >
         <SettingsRow
           title="Agent permissions"
@@ -216,7 +248,7 @@ export function RubatoPermissionsSettings() {
         {error ? <SettingsRow title="Error" description={error} /> : null}
       </SettingsSection>
       {state ? <ServicesSection services={state.services} busy={busy} act={act} /> : null}
-      {state ? <CuaDriverSection cua={state.cua} busy={busy} act={act} /> : null}
+      {state ? <CuaDriverSection cua={state.cua} busy={busy} act={act} isMac /> : null}
     </SettingsPageContainer>
   );
 }
@@ -234,21 +266,29 @@ function CuaDriverSection({
   cua,
   busy,
   act,
+  isMac,
+  sectionProps,
+  headerAction,
+  error,
 }: {
   cua: RubatoPermissionsState["cua"];
   busy: string | null;
   act: (id: RubatoPermissionId | RubatoServiceId | null, action: RubatoPermissionAction) => Promise<void>;
+  isMac: boolean;
+  sectionProps?: { readonly id?: string; readonly title?: string };
+  headerAction?: ReactNode;
+  error?: string | null;
 }) {
   const navigate = useNavigate();
   const updatable = cua.installed && cua.latest !== null && cua.latest !== cua.version;
-  const granted = cua.accessibility === "granted" && cua.screenRecording === "granted";
+  const granted = !isMac || (cua.accessibility === "granted" && cua.screenRecording === "granted");
   const button = (action: RubatoPermissionAction, label: string, busyLabel: string) => (
     <Button size="xs" disabled={busy !== null} onClick={() => void act(null, action)}>
       {busy === `app:${action}` ? busyLabel : label}
     </Button>
   );
   return (
-    <SettingsSection title="Computer use">
+    <SettingsSection {...sectionProps} title="Computer use" headerAction={headerAction}>
       <SettingsRow
         title={
           <span className="flex items-center gap-2">
@@ -282,17 +322,19 @@ function CuaDriverSection({
             description="Starts with Rubato. Agents can't use it while it is off."
             control={cua.running ? null : button("cua-start", "Start", "Starting…")}
           />
-          <SettingsRow
-            title={
-              <span className="flex items-center gap-2">
-                Accessibility and Screen Recording
-                <StatusBadge status={cua.accessibility} />
-                <StatusBadge status={cua.screenRecording} />
-              </span>
-            }
-            description="Granted to the CuaDriver app itself. Set up walks through the macOS prompts one by one and checks that it can read the screen."
-            control={granted ? null : button("cua-grant", "Set up", "Waiting…")}
-          />
+          {isMac ? (
+            <SettingsRow
+              title={
+                <span className="flex items-center gap-2">
+                  Accessibility and Screen Recording
+                  <StatusBadge status={cua.accessibility} />
+                  <StatusBadge status={cua.screenRecording} />
+                </span>
+              }
+              description="Granted to the CuaDriver app itself. Set up walks through the macOS prompts one by one and checks that it can read the screen."
+              control={granted ? null : button("cua-grant", "Set up", "Waiting…")}
+            />
+          ) : null}
         </>
       ) : null}
       <SettingsRow
@@ -304,6 +346,7 @@ function CuaDriverSection({
           </Button>
         }
       />
+      {error ? <SettingsRow title="Error" description={error} /> : null}
     </SettingsSection>
   );
 }

@@ -126,3 +126,21 @@ test("macOS permission checks use non-prompting Automation API and resolved CuaD
   assert.match(onboardingSvc, /resolveCuaDriverBin/);
   assert.match(onboardingSvc, /\/Applications\/CuaDriver\.app\/Contents\/MacOS\/cua-driver/);
 });
+
+test("Permissions & Computer Use page and IPC stay available on Windows", () => {
+  const desktopPerm = readFileSync(
+    join(TEST_DIR, "../overlay/apps/desktop/src/permissions/RubatoPermissions.ts"),
+    "utf8",
+  );
+  const permissionsPage = readFileSync(join(SETTINGS_DIR, "RubatoPermissionsSettings.tsx"), "utf8");
+  const permEdits = readFileSync(join(TEST_DIR, "../permission-edits.mjs"), "utf8");
+  const onboardingSvc = readFileSync(join(TEST_DIR, "../src/onboarding/service.mjs"), "utf8");
+
+  assert.doesNotMatch(desktopPerm, /attachRubatoPermissions[\s\S]*?if \(process\.platform !== "darwin"\) return;/);
+  assert.match(desktopPerm, /CUA_INSTALLER_WIN/);
+  assert.match(desktopPerm, /Programs", "Cua", "cua-driver", "bin", "cua-driver\.exe"/);
+  assert.doesNotMatch(permissionsPage, /if \(!bridge \|\| !isMac\)/);
+  assert.match(permissionsPage, /if \(!isMac\)/);
+  assert.doesNotMatch(permEdits, /macOnly:\s*true/);
+  assert.match(onboardingSvc, /Programs', 'Cua', 'cua-driver', 'bin'/);
+});
