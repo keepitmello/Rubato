@@ -708,3 +708,23 @@ test("apply_patch preserves CRLF line endings and UTF-8 BOM on Windows-style fil
   ]);
   assert.equal(patchedLf.content, "A\nSECOND: changed\nTHIRD\n");
 });
+
+test("apply_patch descriptions and recovery text use normal volume without all-caps pressure boosters", async () => {
+  const { APPLY_PATCH_JSON_DESCRIPTION, APPLY_PATCH_FREEFORM_DESCRIPTION } = await import("./apply-patch.mjs");
+  const { buildPartialFailureText } = await import("./patch-engine.mjs");
+  const pressurePattern = /\b(MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT|FREEFORM)\b|\bdo NOT\b/;
+  assert.doesNotMatch(APPLY_PATCH_JSON_DESCRIPTION, pressurePattern);
+  assert.doesNotMatch(APPLY_PATCH_FREEFORM_DESCRIPTION, pressurePattern);
+  assert.match(APPLY_PATCH_JSON_DESCRIPTION, /Add File:/);
+  assert.match(APPLY_PATCH_JSON_DESCRIPTION, /relative file paths/);
+  assert.match(APPLY_PATCH_FREEFORM_DESCRIPTION, /freeform input/);
+  const partial = buildPartialFailureText({
+    hasPartialSuccess: true,
+    appliedFiles: ["ok.txt"],
+    failures: [{ filePath: "bad.txt", operation: "update", message: "mismatch" }],
+    recoveryInstructions: { mustReadFiles: ["bad.txt"], mustNotReadFiles: ["ok.txt"], failedFiles: ["bad.txt"] },
+  });
+  assert.doesNotMatch(partial, /\bMUST\b|\bMUST NOT\b/);
+  assert.match(partial, /Recovery: read bad\.txt before retrying\./);
+  assert.match(partial, /Recovery: do not reread other files/);
+});

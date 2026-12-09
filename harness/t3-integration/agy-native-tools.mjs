@@ -26,7 +26,14 @@ import {
   listDirectSessionMcpTools,
   listSessionMcpTools,
 } from '../pi-runtime/features/provider-execution/session-mcp.mjs';
+import { slimToolDescription } from '../pi-runtime/features/parity-gaps/slim.mjs';
 import { allocationSuffix, cachedAllocationReader } from '../pi-runtime/features/session-link/agent-allocation.mjs';
+import {
+  BROKEN_ENV_FACTORY_NAME,
+  REPORT_BROKEN_ENV_TOOL,
+  createBrokenEnvExtension,
+  isUnattendedEnv,
+} from '../pi-runtime/features/prompt-rules/broken-env.mjs';
 
 const EXTENSION_RPC_CHANNEL = 'rubato.extension-rpc.event';
 const AGY_SESSION_STATE_TOOLS = new Set([
@@ -59,6 +66,7 @@ const TEAM_MEMBER_DIRECT_TOOLS = Object.freeze([
   'team_task_list',
   'team_task_get',
   'team_task_update',
+  REPORT_BROKEN_ENV_TOOL,
 ]);
 const MEMBER_SCOPED_ENV_KEYS = Object.freeze([
   'RUBATO_MEMBER_TOOLS_ONLY',
@@ -375,14 +383,34 @@ export function withAllocationDescription(tool, read = readAllocationForTools) {
   if (tool?.name !== 'Agent' && tool?.name !== 'team_create') return tool;
   let suffix = '';
   try { suffix = allocationSuffix(tool.name, read()); } catch { return tool; }
-  return suffix && typeof tool.description === 'string' ? { ...tool, description: tool.description + suffix } : tool;
+  if (!suffix || typeof tool.description !== 'string' || tool.description.endsWith(suffix)) return tool;
+  return { ...tool, description: tool.description + suffix };
+}
+
+/**
+ * Apply the canonical slim tool descriptions from parity-gaps/slim.mjs (plus the seat allocation
+ * suffix for Agent and team_create) so AGY ACP exposes the exact same descriptions as native Pi.
+ */
+export function withSlimToolDescription(tool, read = readAllocationForTools) {
+  if (!tool || typeof tool.name !== 'string') return tool;
+  const slimmed = slimToolDescription(tool.name, tool.description);
+  const base = typeof slimmed === 'string' && slimmed !== tool.description
+    ? { ...tool, description: slimmed }
+    : tool;
+  return withAllocationDescription(base, read);
 }
 
 /** Match Rubato's own direct lead tool surface for agy's always-loaded prefix. */
-export const agyLeadAlwaysLoadTools = session =>
-  listDirectSessionMcpTools(session)
+export const agyLeadAlwaysLoadTools = (session, env = process.env) => {
+  const names = listDirectSessionMcpTools(session)
     .filter(tool => !isSessionRecordTool(tool.name))
     .map(tool => tool.name);
+  if (isUnattendedEnv(env) && !names.includes(REPORT_BROKEN_ENV_TOOL)) {
+    const available = listSessionMcpTools(session).some(tool => tool.name === REPORT_BROKEN_ENV_TOOL);
+    if (available) names.push(REPORT_BROKEN_ENV_TOOL);
+  }
+  return names;
+};
 
 /** Direct tool surface for AGY team members: workspace tools plus shared board and team_send. */
 export const agyMemberAlwaysLoadTools = session => {
@@ -1147,6 +1175,13 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   const { extensionFactories } = createRubatoExtensionFactories({
     cwd: workspace, agentDir, settingsManager, modelRuntime, env: toolEnv, sessionLink, externalBridge: true,
   });
+  // `externalBridge: true` skips prompt-rules extensions, so register the unattended
+  // broken-environment report tool directly for AGY ACP parity (direct on teammates /
+  // unattended runs, searchable via tool_search on interactive leads).
+  extensionFactories.push({
+    name: BROKEN_ENV_FACTORY_NAME,
+    factory: createBrokenEnvExtension({ env: toolEnv }),
+  });
   if (isMember) {
     const registerMember = await loadMemberExtension();
     if (typeof registerMember === 'function') {
@@ -1358,11 +1393,11 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     }
     const tools = createSessionMcpTools({
       signal: active.signal,
-      listTools: () => listSessionMcpTools(session).filter(tool => !isSessionRecordTool(tool.name)).map(tool => withAllocationDescription(tool)),
+      listTools: () => listSessionMcpTools(session).filter(tool => !isSessionRecordTool(tool.name)).map(tool => withSlimToolDescription(tool)),
       executeTool: async (name, args, options) => {
         return await session.executeTool(name, args, options);
       },
-      alwaysLoad: isMember ? agyMemberAlwaysLoadTools(session) : agyLeadAlwaysLoadTools(session),
+      alwaysLoad: isMember ? agyMemberAlwaysLoadTools(session) : agyLeadAlwaysLoadTools(session, toolEnv),
     });
     return {
       ...(mailbox ? withBackgroundWait(tools, mailbox, { taskStateDir: resolveTaskStateDir(workspace) }) : tools),

@@ -14,7 +14,7 @@ def fail(message: str, errors: list[str]) -> None:
     errors.append(message)
 
 
-def lint(root: Path) -> int:
+def lint(root: Path, for_upload: bool = False) -> int:
     errors: list[str] = []
     warnings: list[str] = []
     skill = root / "SKILL.md"
@@ -35,8 +35,15 @@ def lint(root: Path) -> int:
         name = name_match.group(1).strip()
         if not re.fullmatch(r"[a-z0-9-]{1,64}", name):
             fail("name must be 1-64 lowercase letters, digits, or hyphens", errors)
-        if any(part in RESERVED_NAMES for part in name.split("-")):
-            fail("name contains a reserved word", errors)
+        reserved = sorted(set(name.split("-")) & RESERVED_NAMES)
+        if reserved:
+            # The Skills API and claude.ai reject these names on upload; a local
+            # skill directory (Claude Code, Rubato) loads them fine.
+            message = f"name contains reserved word(s) {', '.join(reserved)}; rename before uploading to the Skills API"
+            if for_upload:
+                fail(message, errors)
+            else:
+                warnings.append(message)
         if root.name.lower().replace("_", "-") != name.lower().replace("_", "-"):
             fail("top-level directory must match the frontmatter name", errors)
     if not desc_match or len(desc_match.group(1).strip()) < 80:
@@ -76,8 +83,9 @@ def report(errors: list[str], warnings: list[str]) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("root", nargs="?", default=".")
+    parser.add_argument("--for-upload", action="store_true", help="treat Skills API upload restrictions as errors")
     args = parser.parse_args()
-    return lint(Path(args.root).resolve())
+    return lint(Path(args.root).resolve(), for_upload=args.for_upload)
 
 
 if __name__ == "__main__":

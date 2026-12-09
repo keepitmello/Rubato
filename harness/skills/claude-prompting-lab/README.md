@@ -1,13 +1,14 @@
 # Claude Prompting Lab
 
-A model-aware Anthropic prompting skill synthesized from current official documentation, Claude 5-family model guides, system cards, Claude Code and Agent SDK docs, engineering posts, research papers, cookbooks, courses, and the official Agent Skills repositories.
+A model-aware Anthropic prompting skill synthesized from current official documentation, Claude 5-family model guides, the `claude-api` skill's audit and migration guides, system cards, Claude Code and Agent SDK docs, engineering posts, research papers, cookbooks, courses, and the official Agent Skills repositories.
 
-Snapshot: 2026-11-30
+Snapshot: 2026-12-09
 
 ## What it does
 
 - Designs and reviews system, user, and tool prompts
-- Migrates prompts between Claude model generations
+- Migrates prompts between Claude model generations, through the Claude 5.2 / 5.5 releases
+- Audits prompts, skills, tool descriptions and harness code for structure written for older models (provenance-first triage, keep list, one-change-at-a-time measurement)
 - Chooses effort, context, memory, tools, and orchestration before wordsmithing
 - Converts Anthropic research such as J-space, CoT faithfulness, persona work, and constitutional AI into bounded operational rules
 - Produces evaluation suites and regression gates
@@ -29,13 +30,15 @@ For a local Claude Code setup, place the folder in the appropriate skills direct
 ## Validate
 
 ```bash
-python scripts/lint_skill.py .
+python3 scripts/lint_skill.py .
 ```
+
+Add `--for-upload` before packaging for the Skills API or claude.ai: those reject names containing `claude` or `anthropic`, so this skill needs a new name there.
 
 ## Refresh sources
 
 ```bash
-python scripts/refresh_official_indexes.py --out-dir sources/refreshed
+python3 scripts/refresh_official_indexes.py --out-dir sources/refreshed
 ```
 
 Review diffs before changing model-specific guidance. Exact API fields, limits, model availability, and effort behavior are the fastest-moving parts.

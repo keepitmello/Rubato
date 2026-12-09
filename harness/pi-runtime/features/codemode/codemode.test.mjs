@@ -395,3 +395,19 @@ test("persistent JS eval composes generic tools, detach control, notifications, 
 		rmSync(cwd, { recursive: true, force: true });
 	}
 });
+
+test("eval prompt description avoids all-caps pressure boosters while keeping Bun skill and contract semantics", async () => {
+	const { buildEvalPrompt } = await import("./src/prompt/eval-prompt.ts");
+	const bunPrompt = buildEvalPrompt(
+		{ py: true, js: true, rb: false, jl: false },
+		{
+			spawns: false,
+			jsRuntime: { name: "bun", version: "1.4.0" },
+			bunSkillPath: "/tmp/bun-1-4/SKILL.md",
+		},
+	);
+	assert.doesNotMatch(bunPrompt.description, /\b(MUST READ|MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/);
+	assert.doesNotMatch(bunPrompt.description, /\bONE trailing object literal\b/);
+	assert.match(bunPrompt.description, /Read the bun-1-4 skill at \/tmp\/bun-1-4\/SKILL\.md before your first js cell\./);
+	assert.match(bunPrompt.description, /one trailing object literal/);
+});

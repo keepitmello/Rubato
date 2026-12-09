@@ -9,7 +9,7 @@
 // conversation it was handed to, and timestamps. Every change appends a note row, so the list
 // keeps what happened without a second log.
 //
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
@@ -474,6 +474,77 @@ export function openInbox({ env = process.env, now = Date.now } = {}) {
     return { ...by, open: openRow?.n ?? 0 };
   }
 
+  /**
+   * Record an unattended broken-task / broken-environment report with atomic deduplication.
+   * Matching open items (same channel + fingerprint) append a duplicate note and bump the
+   * occurrence count instead of flooding Segno's inbox; once an earlier item is closed, a
+   * recurrence opens a fresh item.
+   */
+  function reportBrokenEnvironment(input = {}) {
+    const sanitized = sanitizeBrokenEnvReport(input);
+    const fingerprint = optionalText(input.fingerprint) ?? brokenEnvFingerprint(sanitized);
+    const reporter = optionalText(input.reporter) ?? 'unattended-agent';
+    const leadSessionId = optionalText(input.leadSessionId);
+    const title = oneLine(`[broken-env] ${sanitized.component}: ${sanitized.summary}`).slice(0, 200);
+    const when = at();
+    const buildBody = (occurrences) => {
+      const lines = [
+        `Component: ${sanitized.component}`,
+        `Category: ${sanitized.category}`,
+        `Fingerprint: ${fingerprint}`,
+        `Occurrences: ${occurrences}`,
+        `Summary: ${sanitized.summary}`,
+      ];
+      if (sanitized.details) lines.push('', sanitized.details);
+      return lines.join('\n');
+    };
+    return withImmediate(db, () => {
+      const existing = db.prepare(
+        `SELECT * FROM items WHERE channel = ? AND thread_key = ? AND status NOT IN ('done', 'dropped', 'expired') ORDER BY seq DESC LIMIT 1`,
+      ).get(BROKEN_ENV_CHANNEL, fingerprint);
+      if (existing) {
+        const countRow = db.prepare(
+          `SELECT COUNT(*) AS n FROM item_notes WHERE item_id = ? AND kind IN ('created', 'duplicate')`,
+        ).get(existing.id);
+        const occurrences = Math.max(1, Number(countRow?.n ?? 1)) + 1;
+        const updatedBody = /^Occurrences:\s*\d+/m.test(existing.body)
+          ? existing.body.replace(/^Occurrences:\s*\d+/m, `Occurrences: ${occurrences}`)
+          : `Occurrences: ${occurrences}\n${existing.body}`;
+        const noteParts = [`occurrence #${occurrences}`, `by ${reporter}`, sanitized.summary];
+        if (sanitized.details) noteParts.push(sanitized.details.slice(0, 240));
+        note(existing.id, 'duplicate', noteParts.join(' — '), when);
+        db.prepare(
+          'UPDATE items SET body = ?, updated_at = ?, last_event_at = ?, rev = rev + 1 WHERE id = ?',
+        ).run(updatedBody, when, when, existing.id);
+        return { item: byId(existing.id), duplicate: true, occurrences, fingerprint, redactedCount: sanitized.redactedCount };
+      }
+      const pendingId = `__pending__:${randomUUID()}`;
+      const inserted = db.prepare(`INSERT INTO items (
+        id, title, body, source, source_ref, reporter, status, lead_session_id,
+        created_at, updated_at, closed_at,
+        channel, room_id, thread_key, class, done_condition, waiting_on,
+        revisit_at, expires_at, protected, rev, last_event_at
+      ) VALUES (?, ?, ?, 'agent', NULL, ?, 'open', ?, ?, ?, NULL, ?, ?, ?, 'act', NULL, NULL, NULL, NULL, 0, 1, ?)`).run(
+        pendingId,
+        title,
+        buildBody(1),
+        reporter,
+        leadSessionId,
+        when,
+        when,
+        BROKEN_ENV_CHANNEL,
+        sanitized.category,
+        fingerprint,
+        when,
+      );
+      const seq = Number(inserted.lastInsertRowid);
+      const id = `S-${seq}`;
+      db.prepare('UPDATE items SET id = ? WHERE seq = ?').run(id, seq);
+      note(id, 'created', `broken-env (${sanitized.category}) from ${reporter}`, when);
+      return { item: byId(id), duplicate: false, occurrences: 1, fingerprint, redactedCount: sanitized.redactedCount };
+    });
+  }
+
   return {
     path: file,
     add,
@@ -482,6 +553,7 @@ export function openInbox({ env = process.env, now = Date.now } = {}) {
     appendEvent,
     update,
     counts,
+    reportBrokenEnvironment,
     /** SQLite keeps the last connection; closing lets a test remove the folder. */
     close() { db.close(); },
   };
@@ -492,3 +564,173 @@ export function inboxExists(env = process.env) {
   return existsSync(inboxPath(env));
 }
 
+
+export const BROKEN_ENV_CHANNEL = 'broken-env';
+export const BROKEN_ENV_CATEGORIES = Object.freeze(['environment', 'task', 'tool', 'auth', 'network', 'other']);
+export const BROKEN_ENV_ACK = 'Report recorded for later review. Nobody will answer during this run.';
+
+const BROKEN_ENV_MAX_COMPONENT = 120;
+const BROKEN_ENV_MAX_SUMMARY = 240;
+const BROKEN_ENV_MAX_DETAILS = 1200;
+
+const SECRET_REPLACEMENT = '[REDACTED]';
+const RAW_FILE_REPLACEMENT = '[raw file contents omitted]';
+
+const SECRET_PATTERNS = Object.freeze([
+  // PEM private keys (complete or truncated)
+  [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, () => SECRET_REPLACEMENT],
+  [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*$/g, () => SECRET_REPLACEMENT],
+  // Provider & VCS tokens
+  [/\bsk-ant-[A-Za-z0-9_-]{12,}\b/g, () => SECRET_REPLACEMENT],
+  [/\bsk-(?:proj-|svcacct-|live-|test-)?[A-Za-z0-9_-]{16,}\b/g, () => SECRET_REPLACEMENT],
+  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, () => SECRET_REPLACEMENT],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, () => SECRET_REPLACEMENT],
+  [/\bAIza[0-9A-Za-z_-]{20,}\b/g, () => SECRET_REPLACEMENT],
+  [/\bAKIA[0-9A-Z]{16}\b/g, () => SECRET_REPLACEMENT],
+  [/\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g, () => SECRET_REPLACEMENT],
+  [/\b\d{8,12}:[A-Za-z0-9_-]{30,}\b/g, () => SECRET_REPLACEMENT],
+  // JWTs
+  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, () => SECRET_REPLACEMENT],
+  // Authorization headers
+  [/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{12,}/gi, (_m, scheme) => `${scheme} ${SECRET_REPLACEMENT}`],
+  // Credentials embedded in URLs
+  [/(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi, (_m, proto) => `${proto}${SECRET_REPLACEMENT}:${SECRET_REPLACEMENT}@`],
+  // Generic key=value / JSON secret assignments (skip already-redacted placeholders)
+  [
+    /((?:["']?[A-Za-z0-9_.-]*(?:api[_-]?key|secret|token|password|passwd|pwd|credential|private[_-]?key|access[_-]?key|auth[_-]?header|client[_-]?secret)[A-Za-z0-9_.-]*["']?)\s*[:=]\s*)(["']?)(?!\[REDACTED\])([^\s"',;}{]{6,})(\2)/gi,
+    (_m, prefix, quote) => `${prefix}${quote}${SECRET_REPLACEMENT}${quote}`,
+  ],
+]);
+
+/** Strip secret-like values and multi-line raw file dumps, then cap length. */
+export function sanitizeBrokenEnvText(value, { maxChars = BROKEN_ENV_MAX_DETAILS, singleLine = false } = {}) {
+  let text = String(value ?? '');
+  let redactedCount = 0;
+
+  // Strip large fenced code/file dumps
+  text = text.replace(/```[^\n]*\n([\s\S]*?)```/g, (block, body) => {
+    const lineCount = body.split('\n').length;
+    if (lineCount >= 6 || body.length >= 350) {
+      redactedCount += 1;
+      return RAW_FILE_REPLACEMENT;
+    }
+    return block;
+  });
+
+  // Strip contiguous line-numbered raw file dumps (8+ lines like "12: ..." or "12| ...")
+  text = text.replace(/(?:^[ \t]*\d+[ \t]*[:|][ \t].*\r?\n?){8,}/gm, () => {
+    redactedCount += 1;
+    return `${RAW_FILE_REPLACEMENT}\n`;
+  });
+
+  // Scrub secret-like tokens and assignments
+  for (const [pattern, replacer] of SECRET_PATTERNS) {
+    text = text.replace(pattern, (...args) => {
+      redactedCount += 1;
+      return replacer(...args);
+    });
+  }
+
+  text = singleLine ? oneLine(text) : text.trim();
+  if (text.length > maxChars) {
+    const suffix = '… [truncated]';
+    const budget = Math.max(0, maxChars - suffix.length);
+    text = text.slice(0, budget).trimEnd() + suffix;
+  }
+  return { text, redactedCount };
+}
+
+export function sanitizeBrokenEnvReport(input = {}) {
+  const rawCategory = String(input.category ?? 'environment').trim().toLowerCase();
+  const category = BROKEN_ENV_CATEGORIES.includes(rawCategory) ? rawCategory : 'other';
+  const comp = sanitizeBrokenEnvText(input.component, { maxChars: BROKEN_ENV_MAX_COMPONENT, singleLine: true });
+  const sum = sanitizeBrokenEnvText(input.summary, { maxChars: BROKEN_ENV_MAX_SUMMARY, singleLine: true });
+  const det = input.details !== undefined && input.details !== null
+    ? sanitizeBrokenEnvText(input.details, { maxChars: BROKEN_ENV_MAX_DETAILS, singleLine: false })
+    : { text: '', redactedCount: 0 };
+  return {
+    category,
+    component: comp.text || 'unknown',
+    summary: sum.text || 'Broken task or environment reported',
+    details: det.text,
+    redactedCount: comp.redactedCount + sum.redactedCount + det.redactedCount,
+  };
+}
+
+function normalizeComponentSlug(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9가-힣]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64) || 'unknown';
+}
+
+function normalizeSymptomKey(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<id>')
+    .replace(/\b[0-9a-f]{8,}\b/g, '<hex>')
+    .replace(/\b\d+\b/g, '<n>')
+    .replace(/[^a-z0-9가-힣<>\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function brokenEnvFingerprint({ category = 'environment', component = 'unknown', summary = '' } = {}) {
+  const cat = BROKEN_ENV_CATEGORIES.includes(String(category).toLowerCase()) ? String(category).toLowerCase() : 'other';
+  const slug = normalizeComponentSlug(component);
+  const symptom = normalizeSymptomKey(summary);
+  const hash = createHash('sha256').update(`${cat}\0${slug}\0${symptom}`).digest('hex').slice(0, 12);
+  return `v1:${cat}:${slug}:${hash}`;
+}
+
+/**
+ * High-level entry point for the unattended broken-environment reporting tool.
+ * Sanitizes secrets/dumps, deduplicates into Segno's inbox when initialized,
+ * handles missing/uninitialized or unwritable companion homes without throwing,
+ * and always yields the exact fixed acknowledgment.
+ */
+export function submitBrokenEnvironmentReport(
+  input = {},
+  { env = process.env, now = Date.now, createIfMissing = false } = {},
+) {
+  const sanitized = sanitizeBrokenEnvReport(input);
+  const fingerprint = optionalText(input.fingerprint) ?? brokenEnvFingerprint(sanitized);
+  const homeDir = companionHomeFor(env);
+  if (!createIfMissing && !existsSync(homeDir)) {
+    return {
+      ack: BROKEN_ENV_ACK,
+      persisted: false,
+      duplicate: false,
+      fingerprint,
+      redactedCount: sanitized.redactedCount,
+      reason: 'companion_home_uninitialized',
+    };
+  }
+  let inbox;
+  try {
+    inbox = openInbox({ env, now });
+    const result = inbox.reportBrokenEnvironment({ ...input, ...sanitized, fingerprint });
+    return {
+      ack: BROKEN_ENV_ACK,
+      persisted: true,
+      duplicate: result.duplicate,
+      occurrences: result.occurrences,
+      item: result.item,
+      fingerprint: result.fingerprint,
+      redactedCount: sanitized.redactedCount,
+    };
+  } catch (error) {
+    return {
+      ack: BROKEN_ENV_ACK,
+      persisted: false,
+      duplicate: false,
+      fingerprint,
+      redactedCount: sanitized.redactedCount,
+      reason: 'inbox_unavailable',
+      error: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    try { inbox?.close(); } catch { /* ignore close error */ }
+  }
+}

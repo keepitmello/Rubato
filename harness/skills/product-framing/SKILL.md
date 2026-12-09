@@ -39,20 +39,12 @@ Do not average a high-risk condition with low-risk items. Do not route product r
 ## Distinguish experiments that discover criteria from experiments that confirm a stated claim
 
 Record the experiment kind as `validation` or `discovery` in the checklist §6 field `experiment_kind`.
-This does not create a new approval tier or document state.
 
 `validation` fixes the claim under judgment, competing explanations and PASS/FAIL criteria in advance.
 Do not change the criteria after seeing results to rewrite that cycle as a success.
 
 `discovery` is for when the important judgment criteria only become known by experiencing something directly.
-Write down in advance who will experience which scene, which difference will be compared, how much will be built and what will be observed,
-what will not be touched, and the stop, time and cost conditions. Safety, data and scope conditions stay fixed.
-Mark product success criteria that are not yet known as "still forming"; do not invent numbers for them.
-Record a cycle's result as observations, newly visible differences and the next decision. Do not call finishing an exploration a product success.
-To claim an outcome later, set criteria in advance in a separate confirmation cycle and test them.
-
-For both kinds, check that the thing can actually be built or observed. Distinguish uncertainty about user value, technical feasibility,
-and problems where the feel cannot be observed, and pick tools and approach accordingly. See `references/03-cheap-tests.md`.
+The pre-written contents of a discovery cycle, how its results are recorded and buildability checks: `references/06-experiment-kinds.md`. Read it when you set up or review an experiment.
 `discovery` cannot waive COMMITMENT protections or STANDARD's public claims and independent review.
 
 ## Write the checklist and judge it
@@ -62,23 +54,8 @@ Connect the product's user and scene, the current alternative, the desired chang
 Leave unknown fields honestly unknown. The model may research and write what is needed;
 the user confirms their own judgment and material commitments instead of rewriting every field.
 
-PROBE checks §1, 2, 3, 6, 7. Missing any of the following disqualifies a PROBE; what matters is that the content exists, not the format.
-
-- A concrete person and scene, and a current alternative or a current behavior that will actually be observed.
-- The desired change is not expressed only as code or a number of screens.
-- For a confirmation experiment: claim, competing explanation and criteria set in advance. For a discovery experiment: the exploration question, the scenes compared and the observation method.
-- Boundaries for the work and data, stop/time/cost conditions, and user approval.
-
-If the user or the current behavior itself is still being found, go back to conversation and observation first. Do not judge that state as
-a failed person or a bad idea; explain that a build approval document is not needed yet.
-
-STANDARD keeps every field, evidence for the claims that apply, and independent review.
-Do not grant build approval (the STANDARD disqualifiers) when there is no concrete user and moment, the problem is written only as the absence of a solution,
-there is no current alternative, the outcome is only an output such as features, screens or accuracy, a claimed advantage has no comparison or mechanism,
-organizer dependence is named without substance, related documents contradict each other, the riskiest assumption or its observation method is missing,
-or a validation experiment has no criteria set in advance.
-COMMITMENT additionally needs the per-risk approvals in §9 and the required operation, failure and rollback items.
-`references/02-tiers-and-verdicts.md` is canonical for tier conditions, verdicts and state transitions; this section is canonical for the disqualifiers.
+PROBE needs the person and scene, a current alternative, the desired change, the experiment contract, boundaries, stop conditions and user approval; STANDARD and COMMITMENT have their own disqualifiers. Read `references/02-tiers-and-verdicts.md` ("Disqualifiers by tier") when you judge a checklist; it is canonical for them.
+Do not average scores to pass a protection condition.
 
 ## Independent review and decision
 
@@ -87,9 +64,7 @@ STANDARD and above keep an independent red team and an independent blind review 
 If those are unavailable, record the user's exception approval and reason as the existing rules require, or hold. A helper switching roles
 does not count as independent review. Review findings are evidence, not a substitute for the user's strategic judgment and approval authority.
 
-Give reviewers the original idea, the current document, the cited material, execution constraints and the experiment kind.
-Make sure a discovery experiment is not mistaken for product success validation. Conversely, do not hide missing protections under the name of discovery.
-Record acceptance or rejection of each finding with its reason in the existing §8. Do not average scores to pass a protection condition.
+What to hand reviewers and how to record findings: `references/07-independent-review.md`.
 
 ## Build after approval, and re-judge when new experience arrives
 
@@ -97,24 +72,17 @@ Do not start state-changing build work before the user approves.
 Reversible preparation that was separately approved may proceed within that scope.
 PASS-PROBE applies only to the defined experiment and its limits; PASS-BUILD and FRAME_LOCK apply to their build scope.
 
-Put the actual document at `docs/frame/<frame_id>.md` and the provided original idea at `docs/frame/raw-brief-<frame_id>.md`.
-If an authoritative file already preserves the original idea, reference it without distorting the original text.
-The short PROBE path and the conditions for skipping `FRAME_LOCK` follow the existing contract.
-
-Implementers do not make the user define the product again. `dispatching` passes fixed conditions and provisional methods separately.
-Screens and interaction feel follow the owner's actual-run verification and the user-judgment rules.
-
-Learning inside variable elements updates the §6 cycle. Keep earlier results reachable through `prior_cycle_ref`;
-new criteria apply to future judgments and do not turn a past failure into a pass.
 When an invariant has to change, get the user's decision with `templates/reopen-request.md`.
 Do not lift a freeze on a worker's judgment or on a guess that "the user will like it."
-Exact transitions follow `references/04-lock-and-reopen.md`.
+Exact transitions, document placement, implementer handoff and new cycles: `references/04-lock-and-reopen.md`.
 
 ## Read material only as far as needed
 
 - Reasons and examples for each field: `references/01-gate-fields.md`.
-- Tiers, verdicts, evidence grades and output contract: `references/02-tiers-and-verdicts.md`.
-- Pre-build checks: `references/03-cheap-tests.md`. Conditions per experiment kind are in the section on experiment kinds above.
+- Tiers, disqualifiers, verdicts, evidence grades and output contract: `references/02-tiers-and-verdicts.md`.
+- Pre-build checks: `references/03-cheap-tests.md`.
+- Experiment kinds (discovery and validation contracts): `references/06-experiment-kinds.md`.
+- Briefing reviewers and recording findings: `references/07-independent-review.md`.
 - Freezing, new cycles and changes to a freeze: `references/04-lock-and-reopen.md`.
 - Design background: `references/05-why-this-shape.md`. Past retrospectives do not replace the current approval rules.
 

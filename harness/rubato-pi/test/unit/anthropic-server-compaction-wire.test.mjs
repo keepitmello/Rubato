@@ -6,6 +6,7 @@ import {
   ANTHROPIC_SERVER_COMPACTION_BETA,
   ANTHROPIC_SERVER_COMPACTION_EDIT_TYPE,
   ANTHROPIC_SERVER_COMPACTION_MODEL_IDS,
+  supportsAnthropicServerCompaction,
 } from "../../src/anthropic-server-compaction.mjs";
 import { COMPACTION_BRIEFING_GUIDANCE } from "../../src/compaction-guidance.mjs";
 import {
@@ -122,11 +123,23 @@ test("the wire stays off when a required transform did not apply", () => {
 });
 
 test("haiku 4.5 is untouched", async () => {
-  const { raw, init, seen } = await send("claude-haiku-5-5");
+  const { raw, init, seen } = await send("claude-haiku-4-5");
   assert.equal(seen.init.body, raw);
   assert.equal(seen.init.headers, init.headers);
   assert.equal(JSON.parse(seen.init.body).context_management, undefined);
   assert.equal(betaOf(seen.init.headers).includes(ANTHROPIC_SERVER_COMPACTION_BETA), false);
+});
+
+test("haiku 5.5 (and its -sub account row) uses server compaction at the 1M hard safety line", async () => {
+  const line = hardSafetyLine({ contextWindow: 1_000_000, maxTokens: 128_000 });
+  for (const modelId of ["claude-haiku-5-5", "claude-haiku-5-5-sub"]) {
+    assert.equal(supportsAnthropicServerCompaction({ provider: "anthropic", id: modelId }), true);
+    const { seen } = await send(modelId, { contextWindow: 1_000_000 });
+    const payload = JSON.parse(seen.init.body);
+    assert.equal(payload.context_management.edits[0].type, ANTHROPIC_SERVER_COMPACTION_EDIT_TYPE);
+    assert.deepEqual(payload.context_management.edits[0].trigger, { type: "input_tokens", value: line });
+    assert.equal(betaOf(seen.init.headers).includes(ANTHROPIC_SERVER_COMPACTION_BETA), true);
+  }
 });
 
 test("non-Anthropic provider is untouched", async () => {

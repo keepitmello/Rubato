@@ -5,22 +5,27 @@ not a mandatory sequence of questions. The skill owns the policy; examples are i
 
 ## Spend agent effort before user attention
 
-Use already supplied facts and decisions first. Inspect the relevant sources needed to
-understand the requested change: current code/config/tests, owning docs, logs and connected
-records; use official current web sources for external behavior or trade-offs. You need
-not browse for facts a local read settles, nor inspect every file before recommending.
-A reachable source the user already supplied is something to read, not ask them to repeat.
+Start with the facts and decisions the current conversation and named authorities already
+establish. Inspect the relevant sources needed to understand the requested change
+yourself: current code/config/tests, owning docs, logs and connected records; use official
+current web sources for external behavior or trade-offs. You need not browse for facts a
+local read settles, nor inspect every file before recommending. Choose the useful sources,
+not a compulsory tour of every tool. A reachable source the user already supplied is
+something to read, not ask them to repeat.
 
-Use focused discovery subagents when useful and authorized. Their brief names the fact to
-resolve, read boundary, allowed disposable checks, budget and return evidence. No production
-changes, continuing-owner team, or materially costly/unapproved model use is hidden in
-"discovery". Existing allowed local tests or disposable experiments may verify a claim;
-new commitments still need their normal authorization. No ask-before-every-read gate.
+Use focused, non-implementing discovery subagents when useful and authorized; they gather
+evidence under a draft and the existing permission/model/budget rules. Their brief names
+the fact to resolve, read boundary, allowed disposable checks, budget and return evidence.
+No production changes, continuing-owner team, or materially costly/unapproved model use is
+hidden in "discovery". Existing allowed local tests or disposable experiments may verify a
+claim; new commitments still need their normal authorization. No ask-before-every-read
+gate.
 
 Stop when you have enough evidence to recommend a viable direction and a useful work cut.
 Uncertainty that cannot alter the next decision can remain documented; do not research
-indefinitely to manufacture certainty. Return an honest proposal or a narrow blocker at
-budget, not another request for a full requirements interview.
+indefinitely or audit the whole project to manufacture certainty. Return an honest
+proposal or a narrow blocker at budget, not another request for a full requirements
+interview.
 
 ## Classify a gap by who can settle it
 
@@ -52,19 +57,16 @@ commitments; brevity is not permission to hide them. Link the proposal message t
 exact intent revision and proposed roster in the existing mission. The conversation is
 the approval evidence; no new registry or parallel requirements document is needed.
 
-If the user explicitly approves the whole proposal (including its named recommendation),
-record that reply for intent and roster and begin the approved work. If only the team is
-approved, retain that approval and settle the remaining outcome choice. If they approve
-with an unambiguous scope correction, apply that correction without asking them to say it
-again. A new material cost/role/scope implication not covered by the reply needs only a
-delta confirmation. Do not mark silence, unrelated assent or a generic pre-proposal request
-as acceptance of a proposal that did not exist yet.
+What a reply approves, and how to apply a correction, a delta or a partial approval,
+is in SKILL.md under "Show your reading and wait for acceptance"; the examples below
+illustrate it.
 
-An early question is exceptional: unavailable access or a genuine goal conflict makes
-meaningful discovery or any honest proposal impossible. State what is missing, what you
-already established and the one decision needed. Continue unaffected authorized work when
-possible. One combined approval is a default interaction shape, not a ban on necessary
-communication after new evidence appears.
+An early question is exceptional: interrupt before the combined proposal only when one
+unavailable fact or human decision blocks safe, meaningful discovery itself or prevents
+proposing any viable direction, for example unavailable access or a genuine goal conflict.
+State what is missing, what you already established and the one decision needed. Continue
+unaffected authorized work when possible. One combined approval is a default interaction
+shape, not a ban on necessary communication after new evidence appears.
 
 ## Examples to adapt, not copy into every task
 

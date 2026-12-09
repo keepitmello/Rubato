@@ -4,9 +4,9 @@ import { markEnginePart } from "./context-notes/engine-gate.mjs";
 // Anthropic 서버 컴팩션(beta `compact-2026-01-12`) 을 쓰는 모델의 **유일한** 판별점.
 //
 // 문서(platform.claude.com/docs/en/build-with-claude/compaction)의 지원 목록과
-// 현재 피커(`picker-catalog.mjs` ANTHROPIC_PICKER_IDS)의 교집합이다. Haiku 4.5 는
-// 공식 목록에 없으므로 기존 클라이언트 컴팩션을 그대로 쓴다. 모델 id 문자열을 다른
-// 파일에서 다시 검사하지 말고 여기 predicate 를 import 한다.
+// 현재 피커(`picker-catalog.mjs` ANTHROPIC_PICKER_IDS)의 교집합이다. Haiku 5.5 는
+// 공식 `compact_20260112` 목록에 포함되고, 구세대 Haiku 4.5 는 기존 클라이언트 컴팩션을
+// 그대로 쓴다. 모델 id 문자열을 다른 파일에서 다시 검사하지 말고 여기 predicate 를 import 한다.
 
 export const ANTHROPIC_SERVER_COMPACTION_BETA = "compact-2026-01-12";
 export const ANTHROPIC_SERVER_COMPACTION_EDIT_TYPE = "compact_20260112";

@@ -99,10 +99,33 @@ test("Haiku 4.5 는 전체 스택에서도 서버 컴팩션이 붙지 않는다"
   const anthropic = await anthropicProvider(t);
   const captured = {};
   await drain(anthropic.streamSimple(
-    model(anthropic, "claude-haiku-5-5"),
+    model(anthropic, "claude-haiku-4-5"),
     { systemPrompt: "우리 지침", messages: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 1 }] },
     { fetch: (i, init) => sse(compactionSse().slice(0, 1).concat(compactionSse().slice(4)))(i, init, captured), apiKey: SETUP_TOKEN, maxRetries: 0, env: {}, sessionId: "s2" },
   ));
   assert.ok(!captured.headers["anthropic-beta"].split(",").includes("compact-2026-01-12"));
   assert.equal(captured.body.context_management, undefined);
+});
+
+test("Haiku 5.5 는 전체 스택에서 서버 컴팩션과 adaptive thinking/effort 를 사용한다", async (t) => {
+  const anthropic = await anthropicProvider(t);
+  const captured = {};
+  await drain(anthropic.streamSimple(
+    model(anthropic, "claude-haiku-5-5"),
+    { systemPrompt: "우리 지침", messages: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 1 }] },
+    {
+      fetch: (i, init) => sse(compactionSse().slice(0, 1).concat(compactionSse().slice(4)))(i, init, captured),
+      apiKey: SETUP_TOKEN,
+      maxRetries: 0,
+      env: {},
+      sessionId: "s-haiku-55",
+      reasoning: "medium",
+      temperature: 0.2,
+    },
+  ));
+  assert.ok(captured.headers["anthropic-beta"].split(",").includes("compact-2026-01-12"));
+  assert.equal(captured.body.context_management?.edits?.[0]?.type, "compact_20260112");
+  assert.equal(captured.body.thinking?.type, "adaptive");
+  assert.equal(captured.body.thinking?.budget_tokens, undefined);
+  assert.equal(captured.body.temperature, undefined);
 });

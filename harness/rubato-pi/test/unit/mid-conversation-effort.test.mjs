@@ -365,10 +365,55 @@ test("account rows [sub] and [sub2] are judged on the model, not the account suf
     assert.equal(isMidConversationEffortModel(`${id}-sub`), true);
     assert.equal(isMidConversationEffortModel(`${id}-sub2`), true);
   }
-  assert.equal(isMidConversationEffortModel("claude-haiku-5-5-sub2"), false);
+  assert.equal(isMidConversationEffortModel("claude-haiku-5-5"), true);
+  assert.equal(isMidConversationEffortModel("claude-haiku-5-5-sub2"), true);
+  assert.equal(isMidConversationEffortModel("claude-haiku-4-5"), false);
+  assert.equal(isMidConversationEffortModel("claude-haiku-4-5-sub2"), false);
 });
 
 test("Fable 5.2 freezes effort mid-conversation like 5.1", () => {
   assert.equal(isMidConversationEffortModel("claude-fable-5-2"), true);
   assert.equal(isMidConversationEffortModel("claude-fable-5-1"), true);
+});
+
+test("Haiku 5.5 supports mid-conversation effort with adaptive thinking, but skips rewriting when thinking is disabled or between_tools", async () => {
+  const { seen, fetchImpl } = createHarness();
+  // Turn 1 (medium) -> Turn 2 (high) on claude-haiku-5-5 with adaptive thinking rewrites cleanly.
+  await send(fetchImpl, body({ model: "claude-haiku-5-5", effort: "medium", messages: [user("hi")] }));
+  await send(fetchImpl, body({ model: "claude-haiku-5-5", effort: "high", messages: [user("hi"), assistant("yo"), user("deeper")] }));
+  const turn2Body = JSON.parse(seen[1].init.body);
+  assert.equal(turn2Body.output_config.effort, "medium");
+  assert.deepEqual(turn2Body.messages[2], systemMark("high"));
+  assert.ok(seen[1].init.headers["anthropic-beta"].includes(MID_CONVERSATION_EFFORT_BETA));
+
+  // When thinking is disabled (Haiku 5.5) or between_tools (Sonnet 5.5), Anthropic returns 400 on
+  // per-message effort changes. The interceptor must leave those requests untouched.
+  for (const [model, thinking] of [
+    ["claude-haiku-5-5", { type: "disabled" }],
+    ["claude-sonnet-5-5", { type: "between_tools" }],
+  ]) {
+    const disabledHarness = createHarness();
+    const turn1 = body({ model, effort: "medium", messages: [user("hi")], extra: { thinking } });
+    const turn2 = body({ model, effort: "low", messages: [user("hi"), assistant("yo"), user("next")], extra: { thinking } });
+    await send(disabledHarness.fetchImpl, turn1);
+    await send(disabledHarness.fetchImpl, turn2);
+    const seenBody = JSON.parse(disabledHarness.seen[1].init.body);
+    assert.equal(seenBody.output_config.effort, "low", `${model} with ${thinking.type} must not freeze/rewrite effort`);
+    assert.equal(seenBody.messages.length, 3, `${model} with ${thinking.type} must not inject per-message effort system message`);
+    assert.equal(disabledHarness.seen[1].init.headers["anthropic-beta"].includes(MID_CONVERSATION_EFFORT_BETA), false);
+  }
+
+  // Even if earlier turns in the same session recorded adaptive-thinking marks, a disabled-thinking
+  // request must not have those marks injected.
+  const beforeCount = seen.length;
+  await send(fetchImpl, body({
+    model: "claude-haiku-5-5",
+    effort: "low",
+    messages: [user("hi"), assistant("yo"), user("deeper"), assistant("done"), user("fast")],
+    extra: { thinking: { type: "disabled" } },
+  }));
+  const disabledTurn = JSON.parse(seen[beforeCount].init.body);
+  assert.equal(disabledTurn.output_config.effort, "low");
+  assert.equal(disabledTurn.messages.length, 5);
+  assert.equal(seen[beforeCount].init.headers["anthropic-beta"].includes(MID_CONVERSATION_EFFORT_BETA), false);
 });

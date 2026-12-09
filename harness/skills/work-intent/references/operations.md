@@ -4,6 +4,8 @@ The helper is an optional, dependency-free Node CLI for projects adopting this r
 format. Run it with the lead's canonical project root, never an inferred child worktree
 or the installed skill directory. All reads and writes are local. Existing external
 systems of record stay external; the helper does not import or overwrite their files.
+The helper checks records only when invoked; it does not intercept runtime tools or
+authenticate approval. A prose policy is not proof that the runtime enforced it.
 
 Resolve the installed skill path from the runtime's skill list. In the examples below,
 `HELPER` is that skill's absolute `scripts/intent.mjs` path and `PROJECT` is the canonical
@@ -31,22 +33,17 @@ node "$HELPER" activate --workspace "$PROJECT" --id document-authority \
   --expect '<sha256 returned by create/read>' --approval "actual human acceptance reference"
 ```
 
-Use the newly returned `intent_ref` after activation. A caller supplies the approval
-reference; the CLI records it but cannot authenticate the human or judge its sufficiency.
-Never fabricate this value. For a new taskforce, cite the actual human reply accepting
-both the concrete intent summary and roster; the earlier generic task request does not
-approve a roster the user has not seen. Keep the proposal-message reference, its intent
-revision and the matching roster in the existing mission. Do not put staffing into intent.
-For non-team work, cite the user's reply to the message that showed the intended result;
-the originating request is the `source`, never the approval.
+Use the newly returned `intent_ref` after activation; activation itself changes the file
+hash. A caller supplies the approval reference; the CLI records it but cannot authenticate
+the human or judge its sufficiency. Never fabricate this value. The originating request is
+the `--source`; `--approval` cites the human reply that SKILL.md's "Show your reading and
+wait for acceptance" counts as approval, for a taskforce or non-team work alike.
 Resolve material outcome-blocking questions before activation. The CLI validates content
 integrity and status, not the meaning of open questions or the scope of a human reply.
 
 When the user accepts with a clear correction, incorporate that correction in the same
-record before activation and cite that reply. No second yes is needed for an unambiguous
-accepted variant. A newly unsettled material implication needs a delta confirmation.
-Partial approval is not combined approval. Keep an unchanged already active intent as is;
-wait for any newly proposed roster to be accepted without needlessly revising the intent.
+record before activation and cite that reply. Delta confirmations, partial approval and
+an unchanged active intent beside a new roster follow the same SKILL.md section.
 
 ```sh
 node "$HELPER" check --workspace "$PROJECT" --id document-authority \

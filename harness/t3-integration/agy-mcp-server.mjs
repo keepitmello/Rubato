@@ -764,13 +764,14 @@ export function toolListCachePath(env = process.env) {
 }
 // A list saved by other code is wrong, and Gemini often kills the server before a live list can
 // replace it, so the cache only counts for the same server files and Rubato binary.
-function defaultCacheStamp() {
+export function defaultCacheStamp() {
   const here = path.dirname(fileURLToPath(import.meta.url));
   return [
     fileURLToPath(import.meta.url),
     path.join(here, "agy-native-tools.mjs"),
     path.join(here, "agy-mcp-daemon.mjs"),
     path.join(here, "agy-mcp-client.mjs"),
+    path.join(here, "../pi-runtime/features/parity-gaps/slim.mjs"),
     process.execPath,
   ]
     .map(file => { try { return `${file}:${statSync(file).mtimeMs}`; } catch { return `${file}:missing`; } })

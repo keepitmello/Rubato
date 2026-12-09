@@ -234,20 +234,69 @@ export function sonnet55Models(nativeModels) {
 }
 
 const HAIKU_55_ID = "claude-haiku-5-5";
-const HAIKU_55_TEMPLATE_ID = "claude-haiku-4-5";
+const HAIKU_55_TEMPLATE_IDS = Object.freeze(["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-4-5"]);
 
 /**
- * Haiku 5.5 는 pinned anthropic catalog 에 없어 pin 의 Haiku 4.5 에서 파생한다.
- * 창·가격은 4.5 값을 그대로 쓰고 id 와 표시명만 덮는다.
+ * 공식 가격표(platform.claude.com/docs/en/about-claude/pricing.md)의 Haiku 5.5 행:
+ * - 100K 이하: base input $0.10 / 5m cache write $0.125 / cache hit $0.01 (0.1x) / output $0.50
+ * - 100K 초과: base input $0.50 / 5m cache write $0.625 / cache hit $0.05 (0.1x) / output $2.50
+ * 1h cache write(2x: $0.20 / $1.00)는 pi-ai calculateCost 가 `rates.input * 2` 로 계상한다.
+ */
+const HAIKU_55_COST = Object.freeze({
+  input: 0.1,
+  output: 0.5,
+  cacheRead: 0.01,
+  cacheWrite: 0.125,
+  tiers: Object.freeze([
+    Object.freeze({ inputTokensAbove: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 }),
+  ]),
+});
+
+/**
+ * Haiku 5.5 는 adaptive thinking 전용(budget_tokens 400)이며 effort low~max(기본 medium)를
+ * 지원한다. `thinking: { type: "disabled" }` 는 xhigh/max 와 per-message effort 변경 및
+ * `thinking.block_binding` 에서 400 을 반환하므로 `off` 를 막고 effort 를 제어 레버로 쓴다.
+ */
+const HAIKU_55_THINKING_LEVEL_MAP = Object.freeze({
+  off: null,
+  minimal: null,
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+});
+
+const HAIKU_55_COMPAT = Object.freeze({
+  supportsMidConvoEffort: true,
+  supportsMidConvoSystemMessages: true,
+  supportsMidConvoToolChanges: true,
+  forceAdaptiveThinking: true,
+  supportsTemperature: false,
+  supportsStrictTools: true,
+});
+
+/**
+ * Haiku 5.5 는 pinned anthropic catalog 에 없어 pin 의 5.5(또는 Haiku 4.5) 행에서 파생하되
+ * 공식 5.5 스펙(1M 창, 128K 최대 출력, 100K 경계 2단 가격, adaptive thinking + effort low~max,
+ * non-default sampling 금지, mid-conversation system/tool/effort 지원)을 명시적으로 덮는다.
  */
 export function haiku55Models(nativeModels) {
   if (nativeModels.some((model) => model.id === HAIKU_55_ID)) return [];
-  const template = nativeModels.find((model) => model.id === HAIKU_55_TEMPLATE_ID);
-  if (!template) throw new Error("pinned anthropic catalog has no claude-haiku-4-5 to derive Haiku 5.5 from");
+  const template = HAIKU_55_TEMPLATE_IDS
+    .map((id) => nativeModels.find((model) => model.id === id))
+    .find(Boolean);
+  if (!template) throw new Error("pinned anthropic catalog has no claude-sonnet-5-5 or claude-haiku-4-5 to derive Haiku 5.5 from");
   return [{
     ...template,
     id: HAIKU_55_ID,
     name: "Haiku 5.5",
+    reasoning: true,
+    contextWindow: 1_000_000,
+    maxTokens: 128_000,
+    cost: HAIKU_55_COST,
+    thinkingLevelMap: HAIKU_55_THINKING_LEVEL_MAP,
+    compat: { ...(template.compat ?? {}), ...HAIKU_55_COMPAT },
   }];
 }
 

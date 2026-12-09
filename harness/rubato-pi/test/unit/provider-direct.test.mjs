@@ -18,6 +18,7 @@ import {
   directProviders as nativeDirectProviders,
   fable51Models,
   fable52Models,
+  haiku55Models,
   CODEX_CONTEXT_WINDOWS,
   gpt6CodexModels,
   nativeProviderFactoryLoader,
@@ -400,6 +401,76 @@ test("Fable 5.2 는 pin 에 5.1 이 없으면 Fable 5 에서 만든 5.1 행을 �
   assert.equal(model.id, FABLE_ID);
   assert.equal(model.api, "anthropic-messages");
   assert.throws(() => fable52Models([{ id: "claude-opus-5" }]), /claude-fable-5/);
+});
+
+test("Haiku 5.5 는 공식 5.5 스펙(1M/128K/2단 가격/adaptive thinking/effort low~max)을 싣는다", async () => {
+  const sonnet55 = {
+    id: "claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    api: "anthropic-messages",
+    provider: "anthropic",
+    input: ["text", "image"],
+    inputLimits: { images: { maxPerRequest: 600 } },
+    cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+  };
+  const haiku45 = {
+    id: "claude-haiku-4-5",
+    name: "Claude Haiku 4.5",
+    api: "anthropic-messages",
+    provider: "anthropic",
+    contextWindow: 200_000,
+    maxTokens: 64_000,
+    cost: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
+    compat: { supportsStrictTools: true },
+  };
+  const [fromSonnet] = haiku55Models([haiku45, sonnet55]);
+  assert.equal(fromSonnet.id, "claude-haiku-5-5");
+  assert.equal(fromSonnet.name, "Haiku 5.5");
+  assert.equal(fromSonnet.reasoning, true);
+  assert.equal(fromSonnet.contextWindow, 1_000_000);
+  assert.equal(fromSonnet.maxTokens, 128_000);
+  assert.equal(fromSonnet.inputLimits?.images?.maxPerRequest, 600);
+  assert.deepEqual(fromSonnet.cost, {
+    input: 0.1,
+    output: 0.5,
+    cacheRead: 0.01,
+    cacheWrite: 0.125,
+    tiers: [{ inputTokensAbove: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 }],
+  });
+  assert.deepEqual(fromSonnet.thinkingLevelMap, {
+    off: null,
+    minimal: null,
+    low: "low",
+    medium: "medium",
+    high: "high",
+    xhigh: "xhigh",
+    max: "max",
+  });
+  assert.equal(fromSonnet.compat.forceAdaptiveThinking, true);
+  assert.equal(fromSonnet.compat.supportsTemperature, false);
+  assert.equal(fromSonnet.compat.supportsMidConvoEffort, true);
+  assert.equal(fromSonnet.compat.supportsMidConvoSystemMessages, true);
+  assert.equal(fromSonnet.compat.supportsMidConvoToolChanges, true);
+  assert.equal(fromSonnet.compat.supportsStrictTools, true);
+
+  // Fallback to claude-haiku-4-5 still overrides 200K/64K/4.5 pricing with real 5.5 specs.
+  const [fromHaiku45] = haiku55Models([haiku45]);
+  assert.equal(fromHaiku45.contextWindow, 1_000_000);
+  assert.equal(fromHaiku45.maxTokens, 128_000);
+  assert.deepEqual(fromHaiku45.cost, fromSonnet.cost);
+  assert.equal(fromHaiku45.compat.forceAdaptiveThinking, true);
+  assert.deepEqual(haiku55Models([sonnet55, { ...fromSonnet }]), []);
+  assert.throws(() => haiku55Models([{ id: "claude-opus-4-5" }]), /claude-sonnet-5-5|claude-haiku-4-5/);
+
+  // Live directProviders catalog exposes real Haiku 5.5 metadata (1M/128K/tiered pricing).
+  const [, , , anthropic] = await directProviders();
+  const liveHaiku = anthropic.getModels().find((model) => model.id === "claude-haiku-5-5");
+  assert.ok(liveHaiku, "claude-haiku-5-5 missing from direct anthropic provider");
+  assert.equal(liveHaiku.contextWindow, 1_000_000);
+  assert.equal(liveHaiku.maxTokens, 128_000);
+  assert.equal(liveHaiku.cost.input, 0.1);
+  assert.equal(liveHaiku.cost.tiers[0].inputTokensAbove, 100_000);
+  assert.equal(liveHaiku.cost.tiers[0].input, 0.5);
 });
 
 test("xAI: pinned 현재 grok 의 xhigh 가 picker 와 wire 에 남는다", async () => {

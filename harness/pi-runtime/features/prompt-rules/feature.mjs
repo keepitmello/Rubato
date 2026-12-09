@@ -6,6 +6,8 @@ const RUNTIME_FILES = Object.freeze([
   "instructions.mjs",
   "todo.mjs",
   "role-prompt.mjs",
+  "elapsed-time.mjs",
+  "broken-env.mjs",
   "THIRD_PARTY_NOTICES.md",
 ]);
 

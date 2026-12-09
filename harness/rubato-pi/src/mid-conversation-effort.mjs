@@ -20,6 +20,7 @@ export const MID_CONVERSATION_EFFORT_MODELS = Object.freeze([
   "claude-mythos-5-1",
   "claude-opus-5-5",
   "claude-sonnet-5-5",
+  "claude-haiku-5-5",
 ]);
 
 const MODEL_SET = new Set(MID_CONVERSATION_EFFORT_MODELS);
@@ -73,13 +74,24 @@ function messagesUrl(url) {
 }
 
 /**
+ * Per-message effort requires active adaptive thinking: Anthropic returns 400 when a
+ * per-message effort differs from the active level with `thinking.type === "disabled"`
+ * (Haiku 5.5) or `thinking.type === "between_tools"` (Sonnet 5.5).
+ */
+function thinkingAllowsMidConversationEffort(body) {
+  const type = body?.thinking?.type;
+  return type !== "disabled" && type !== "between_tools";
+}
+
+/**
  * Gate. Fail-closed: anything else is a no-op so we never rewrite a body the
  * API would reject (Fable 5, Kiro, Bedrock, Vertex, Antigravity, …).
  */
 export function shouldRewriteMidConversationEffort({ body, provider }) {
   return provider === "anthropic"
     && isMidConversationEffortModel(body?.model)
-    && effortOf(body) !== undefined;
+    && effortOf(body) !== undefined
+    && thinkingAllowsMidConversationEffort(body);
 }
 
 function lastEffectiveEffort(state) {

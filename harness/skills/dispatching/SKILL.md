@@ -33,30 +33,17 @@ Binding: the things you are the canon of:
 - Frozen items: values, behaviors, feels, layouts, or copy the user has locked ("keep this", "do not touch", "freeze"). List each one in the brief with its source and date ("physics constants and the formula that uses them: frozen, user, 2026-08-14"). A frozen item that lives only in a document the worker was not told to read does not exist for that worker. If the task cannot be completed without changing a frozen item, the worker stops and returns with that conflict; it does not choose between the task and the freeze, and it does not satisfy the freeze by leaving the old value in a comment while replacing what uses it.
 - Open variables: when the user opened dimensions for exploration ("try other layouts", "copy is open"), list them right after Frozen items with source and date. They never override a frozen item; dimensions the user explicitly closed stay closed, and ordinary method choices inside the assignment stay delegated.
 
-When feedback revises a choice inside existing authority, record the adopted change and its reason beside the binding item it affects, and retire the superseded interim rule together with the check that enforced it. Do not append the new requirement on top of the old one or keep a second ledger.
-
 Provisional: owner-chosen methods, sequence, candidate counts and comparison setup, plus beliefs about how the code is shaped: file coordinates, call paths, causal guesses, method ideas, suggested files to inspect. Ship them when they help (verified knowledge from earlier runs saves the worker a cold read), but they travel as leads the worker verifies against code, tests, and runtime, and may overrule. Being able to quote the line does not upgrade a lead: a correctly quoted line can still be a wrong interpretation. Provisionality does not survive serialization unless your register carries it; a guess shipped as fact pins the search to the wrong spot.
 
-Why frozen items need their own line: when a task and a rule conflict inside a worker, the task wins, because the task is what the worker is measured on. A rule arriving as background prose reads as a preference; the same rule arriving as a named fence with a stop instruction reads as a boundary.
-
-A quality concern you invented yourself is not a constraint. State it as something observable to verify (a measurement, a behavior), because a mechanism prohibition written without reading the code can forbid the only fix. Preserve a baseline without freezing every alternative parameter. Keep coupled behavior together when the intended experience requires it; a one-variable comparison is a method, not default authority.
+A quality concern you invented yourself is not a constraint. State it as something observable to verify (a measurement, a behavior), because a mechanism prohibition written without reading the code can forbid the only fix.
 
 Keep read scope apart from write scope. "Look at these files" is a lead; "do not write these files" is a fence. Do not mix them in one list.
 
-When the worker must work in a different root than its session folder (a worktree, a scratch copy), name that root by absolute path and have it write by absolute path: file tools resolve relative paths against the worker's session folder, which is usually your checkout (2026-10-06: a replay worker meant for `/tmp/<worktree>` overwrote and then deleted a file in the parent repository).
+Read `references/constraints-and-leads.md` when the assignment compares variants against a baseline, or a line could be a lead, a fence or an invented constraint (two worked cases, and why frozen items get their own line).
 
-Two boundary cases, drawn from a real incident:
+## Assignments that carry more
 
-- Invented constraint → observable: "Do not widen the cache invalidation" forbade the only fix. "Widen it if you must; measure the repaint delta and report it" keeps the same performance concern and lets the worker move.
-- Lead vs fence: "`transcript_blocks.zig` is probably where entries are assembled; verify" is a lead the worker may overrule. "`runtime.zig` is held by another session today; do not write it" is a fence, and stays one even if the worker disagrees.
-
-Some assignments carry one more line. For technical integration, name the accountable owner and the shared write surface. For independent verification, send authoritative artifacts, acceptance criteria and actual state, not the producer's reasoning or desired verdict. For discovery ahead of a decision, state discovery-only authority, read scope, permitted disposable checks and the scale. Carry directly relevant prior failures with their conditions as source references, not as technique bans or a demand to reread the whole history.
-
-Do not add routine reporting duties to a teammate's brief: starts, per-check progress
-and resource use within approval belong on the board. Name the decision that needs
-the lead, not a cadence for keeping it informed. Technical checkpoints go to the peer
-whose work or judgment needs them; taskforce's communication contract governs that
-exchange. An explicit user-requested reporting checkpoint still holds.
+Read `references/assignment-extras.md` before sending when any of these hold: the worker must work in a root other than its session folder (a worktree, a scratch copy); the assignment is technical integration, independent verification or discovery ahead of a decision; directly relevant prior failures exist; the recipient is a teammate; the work is visual or felt (a screen, a sound, a control feel); Skill(dispatched) cannot reach the worker's harness.
 
 ## Carry the intent reference
 
@@ -64,11 +51,9 @@ When the work has durable intent (Skill(work-intent)), put the same `intent_ref`
 
 ## The receiving end
 
-A worker whose session loads a role contract already knows how to read this brief. A worker that loads none (a freehand lane, an ad-hoc subagent) gets one line instead: start by reading Skill(dispatched). Where that skill cannot reach the worker's harness, carry the license inline: repo claims here are provisional; verify them; a conflict with a binding line returns with evidence and a recommendation; when the work proves larger than the assignment, return what you covered and its size; no finding is a valid result.
+A worker whose session loads a role contract already knows how to read this brief. A worker that loads none (a freehand lane, an ad-hoc subagent) gets one line instead: start by reading Skill(dispatched).
 
 The return contract has a fixed column when frozen items were listed, with three values: `Frozen items touched: none`, `Frozen items touched: <which>, <why the task required it>`, or `Frozen items: list unavailable, <why>` (the brief named a list the worker could not read, or the repository's frozen list could not be found). "Unavailable" is not "none"; a worker that could not read the list reports that, and does not report `none`. A return without this column when the brief listed frozen items is incomplete. This column makes the worker check the list before returning; it is a self-report, not evidence. Where the repository carries frozen checks, the checks are the evidence, and a self-report of `none` does not replace running them.
-
-For visual or felt work (a screen, a sound, a control feel), name the decision the artifact must support and any explicit preview checkpoint. A preview assignment does not authorize product integration. What the receiver owes in return (a judgment-ready candidate, honest observation limits) is in Skill(dispatched).
 
 ## Reuse the agent or start a new one
 
@@ -76,7 +61,7 @@ Part of every dispatch is choosing who gets it. If an agent already worked on th
 
 A fresh session needs a concrete reason: a genuinely different outcome, independent review, a persistently refuted premise the old session cannot release, unavailable continuation, or an explicit approved reassignment whose remaining benefit repays the handoff. A stronger model merely being available is not enough. For an actual reassignment, preserve artifacts, current modifications, refuted hypotheses, remaining checks and authority; do not transfer an unexplained failure and call it escalation. Once a new assignment is justified, Skill(model-guide) chooses its model. Keep related work with the current session whenever it remains the useful choice.
 
-If `AgentSend` says the agent cannot be continued, first tell why. Evicted, crashed or expired is an execution failure: when the assignment still permits it, start a new one (or `team_replace_member` for a teammate) and pass along whatever the old one left behind (its report, files, evidence) as leads to verify; if nothing was left, say so in the brief. Cancelled by the user or an explicit stop is not permission to restart the same work under a new session — report the remaining gap instead of silently changing the owner.
+Read `references/follow-ups.md` when feedback revises a choice already inside the brief's authority, or when `AgentSend` says the agent cannot be continued.
 
 ## While it is out
 

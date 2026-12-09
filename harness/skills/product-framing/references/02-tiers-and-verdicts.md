@@ -48,6 +48,26 @@ Additional required: a condensed PR-FAQ / an owner and evidence for each of the 
 
 Passing COMMITMENT is also build approval, but it is issued only when every appendix item and the **signature of the approver per risk** are present. Incomplete items are human decision required (NEEDS-HUMAN, approver designated) or hold (HOLD).
 
+## Disqualifiers by tier (canonical)
+
+PROBE checks §1, 2, 3, 6, 7. Missing any of the following disqualifies a PROBE; what matters is that the content exists, not the format.
+
+- A concrete person and scene, and a current alternative or a current behavior that will actually be observed.
+- The desired change is not expressed only as code or a number of screens.
+- For a confirmation experiment: claim, competing explanation and criteria set in advance. For a discovery experiment: the exploration question, the scenes compared and the observation method.
+- Boundaries for the work and data, stop/time/cost conditions, and user approval.
+
+If the user or the current behavior itself is still being found, go back to conversation and observation first. Do not judge that state as
+a failed person or a bad idea; explain that a build approval document is not needed yet.
+
+STANDARD keeps every field, evidence for the claims that apply, and independent review.
+Do not grant build approval (the STANDARD disqualifiers) when there is no concrete user and moment, the problem is written only as the absence of a solution,
+there is no current alternative, the outcome is only an output such as features, screens or accuracy, a claimed advantage has no comparison or mechanism,
+organizer dependence is named without substance, related documents contradict each other, the riskiest assumption or its observation method is missing,
+or a validation experiment has no criteria set in advance.
+COMMITMENT additionally needs the per-risk approvals in §9 and the required operation, failure and rollback items.
+This file is canonical for tier conditions, verdicts, state transitions and the disqualifiers.
+
 ## The verdict (gate_verdict) and the document state (status) are separate
 
 `gate_verdict` is the result of this verdict, `status` is the lifecycle state of the frame document. The strings below are canonical and are used verbatim everywhere, including in JSON.

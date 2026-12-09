@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  patchAgentSessionToolDescriptions,
   patchAuthStorage,
   patchEstimateProviderNative,
   patchGoogleSharedInputGuard,
@@ -14,6 +15,8 @@ import {
   files,
   patches,
 } from "./patches.mjs";
+import { SLIM_DESCRIPTIONS, slimToolDescription } from "./slim.mjs";
+import { BROKEN_ENV_TOOL_DESCRIPTION, REPORT_BROKEN_ENV_TOOL } from "../prompt-rules/broken-env.mjs";
 import { resolvePiRuntime } from "../../resolve-runtime.mjs";
 const stockPackageDir = (name) => resolvePiRuntime({ root: fileURLToPath(new URL("../..", import.meta.url)) }).packages[`@earendil-works/${name}`].dir;
 
@@ -38,6 +41,9 @@ test("parity-gaps patches match stock preimages and apply", () => {
   const t = patchToolDescriptions(readFileSync(join(ag, "core/tools/tool-definition-wrapper.js"), "utf8"));
   assert.match(t, /slimToolDescription\(definition\.name/);
   assert.match(t, /from "\.\.\/\.\.\/rubato-features\/parity-gaps\/slim\.mjs"/);
+  const s = patchAgentSessionToolDescriptions(readFileSync(join(ag, "core/agent-session.js"), "utf8"));
+  assert.match(s, /slimToolDescription\(definition\.name, definition\.description\)/);
+  assert.match(s, /from "\.\.\/rubato-features\/parity-gaps\/slim\.mjs"/);
   assert.deepEqual(files.map((entry) => entry.path), ["dist/rubato-features/parity-gaps/slim.mjs"]);
 });
 
@@ -60,4 +66,25 @@ test("token estimate survives an aborted answer that kept a provider-native bloc
   const estimate = estimateContextTokens({ messages });
   assert.equal(estimate.lastUsageIndex, 1);
   assert.ok(estimate.trailingTokens > 0);
+});
+
+test("SLIM_DESCRIPTIONS avoids unwarranted all-caps pressure boosters and slimToolDescription is idempotent", () => {
+  const pressurePattern = /\b(MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/;
+  for (const [name, description] of Object.entries(SLIM_DESCRIPTIONS)) {
+    assert.doesNotMatch(description, pressurePattern, `${name} should not use all-caps pressure language`);
+  }
+  assert.equal(SLIM_DESCRIPTIONS[REPORT_BROKEN_ENV_TOOL], BROKEN_ENV_TOOL_DESCRIPTION);
+  assert.match(SLIM_DESCRIPTIONS[REPORT_BROKEN_ENV_TOOL], /Fix issues within your own scope directly instead of reporting them\./);
+  const sym = Symbol.for("rubato.toolDescriptionSuffix.v1");
+  const prev = globalThis[sym];
+  globalThis[sym] = (name) => (name === "Agent" ? "\n\nSeats: main" : "");
+  try {
+    const once = slimToolDescription("Agent", "stock");
+    const twice = slimToolDescription("Agent", once);
+    assert.equal(once, `${SLIM_DESCRIPTIONS.Agent}\n\nSeats: main`);
+    assert.equal(twice, once, "applying slimToolDescription twice must not duplicate the suffix");
+  } finally {
+    if (prev === undefined) delete globalThis[sym];
+    else globalThis[sym] = prev;
+  }
 });
