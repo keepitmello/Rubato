@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off -- A plain Electron IPC module beside RubatoUpdates, outside the Effect runtime.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -41,6 +42,30 @@ const CUA_BIN = `${CUA_APP}/Contents/MacOS/cua-driver`;
 // The vendor's documented installer: puts CuaDriver.app in /Applications and
 // cua-driver on PATH (~/.local/bin), preserving grants across compatible releases.
 const CUA_INSTALLER = 'curl -fsSL https://cua.ai/driver/install.sh | /bin/bash';
+const CUA_INSTALLER_WIN = "irm https://cua.ai/driver/install.ps1 | iex";
+
+function resolveCuaBin(): string {
+  const home = homedir();
+  if (process.platform === "darwin") {
+    if (existsSync(CUA_BIN)) return CUA_BIN;
+    const localBin = path.join(home, ".local", "bin", "cua-driver");
+    return existsSync(localBin) ? localBin : CUA_BIN;
+  }
+  if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA ?? path.join(home, "AppData", "Local");
+    const candidates = [
+      path.join(localAppData, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe"),
+      path.join(home, ".cua-driver", "packages", "current", "cua-driver.exe"),
+      path.join(localAppData, "cua-driver", "cua-driver.exe"),
+    ];
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) return candidate;
+    }
+    return "cua-driver.exe";
+  }
+  const localBin = path.join(home, ".local", "bin", "cua-driver");
+  return existsSync(localBin) ? localBin : "cua-driver";
+}
 const AUTOMATION_TARGET = "com.apple.systemevents";
 const AUTOMATION_SETTINGS_URL =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation";
@@ -191,14 +216,14 @@ async function probeAutomation(): Promise<RubatoPermissionStatus> {
 
 // Output of a cua-driver command, including on a non-zero exit ("daemon is not running").
 const cuaText = (args: string[], timeout = 15_000) =>
-  exec(CUA_BIN, args, { timeout }).then(
+  exec(resolveCuaBin(), args, { timeout, windowsHide: true }).then(
     ({ stdout, stderr }) => `${stdout}${stderr}`,
     (error: { stdout?: unknown; stderr?: unknown }) => `${error.stdout ?? ""}${error.stderr ?? ""}`,
   );
 
 const cuaJson = async <T>(args: string[], timeout = 15_000): Promise<T | null> => {
   try {
-    const { stdout } = await exec(CUA_BIN, args, { timeout });
+    const { stdout } = await exec(resolveCuaBin(), args, { timeout, windowsHide: true });
     return JSON.parse(stdout) as T;
   } catch {
     return null;
@@ -211,9 +236,10 @@ async function cuaState(): Promise<RubatoPermissionsState["cua"]> {
     return { installed: false, version: null, latest: null, running: false, accessibility: "unknown", screenRecording: "unknown" };
   }
   const running = /daemon is running/.test(await cuaText(["status"]));
-  let accessibility: RubatoPermissionStatus = "unknown";
-  let screenRecording: RubatoPermissionStatus = "unknown";
-  if (running) {
+  // Only macOS requires TCC Accessibility / Screen Recording grants for Cua Driver.
+  let accessibility: RubatoPermissionStatus = process.platform === "darwin" ? "unknown" : "granted";
+  let screenRecording: RubatoPermissionStatus = process.platform === "darwin" ? "unknown" : "granted";
+  if (process.platform === "darwin" && running) {
     const status = await cuaJson<{
       accessibility?: boolean | { granted?: boolean };
       screen_recording?: boolean | { granted?: boolean };
@@ -239,8 +265,24 @@ async function cuaState(): Promise<RubatoPermissionsState["cua"]> {
 }
 
 let cuaTask: Promise<unknown> | undefined;
-const startCua = () =>
-  startCuaDaemon({
+const startCua = () => {
+  if (process.platform !== "darwin") {
+    return startCuaDaemon({
+      running: async () => /daemon is running/.test(await cuaText(["status"])),
+      servePids: async () => [],
+      open: async () => {
+        const child = spawn(resolveCuaBin(), ["serve"], {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        child.unref();
+      },
+      kill: () => undefined,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    });
+  }
+  return startCuaDaemon({
     running: async () => /daemon is running/.test(await cuaText(["status"])),
     servePids: () =>
       exec("/usr/bin/pgrep", ["-f", `^${CUA_BIN} serve`]).then(
@@ -256,22 +298,48 @@ const startCua = () =>
     },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
+};
 
 async function cuaAction(action: RubatoPermissionAction) {
   if (action === "cua-start") return startCua();
   if (action === "cua-grant") {
+    if (process.platform !== "darwin") return;
     await startCua();
     // Walks the user through the prompts and waits for them; the page polls meanwhile.
     cuaTask ??= exec(CUA_BIN, ["permissions", "grant"], { timeout: 600_000 })
       .catch(() => undefined).finally(() => { cuaTask = undefined; });
     return;
   }
-  const command = action === "cua-install" ? CUA_INSTALLER : `${JSON.stringify(CUA_BIN)} update --apply`;
+  if (process.platform === "win32") {
+    if (action === "cua-install") {
+      await exec(
+        "powershell.exe",
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", CUA_INSTALLER_WIN],
+        { timeout: 600_000, windowsHide: true },
+      );
+    } else {
+      await exec(resolveCuaBin(), ["update", "--apply"], { timeout: 600_000, windowsHide: true });
+    }
+    await startCua();
+    return;
+  }
+  const bin = resolveCuaBin();
+  const command = action === "cua-install" ? CUA_INSTALLER : `${JSON.stringify(bin)} update --apply`;
   await exec("/bin/bash", ["-lc", command], { timeout: 600_000 });
   await startCua();
 }
 
 async function readState(electron: ElectronServices): Promise<RubatoPermissionsState> {
+  if (process.platform !== "darwin") {
+    return {
+      services: [],
+      cua: await cuaState(),
+      appPath: null,
+      bundleId: null,
+      signing: "unknown",
+      items: [],
+    };
+  }
   const { bundle, id } = await readBundleInfo(electron);
   signingCache ??= signing(bundle);
   const [disk, silentAutomation, services, cua, signingState] = await Promise.all([
@@ -363,7 +431,6 @@ export function attachRubatoPermissions(
   applicationUrl: string,
   settingsPath?: string,
 ) {
-  if (process.platform !== "darwin") return;
   serverSettingsPath ??= settingsPath;
   const windowId = window.webContents.id;
   windows.set(windowId, { window, origin: new URL(applicationUrl).origin });
@@ -390,6 +457,7 @@ export function attachRubatoPermissions(
       return readState(electron);
     }
     if (action === "service-start") {
+      if (process.platform !== "darwin") return readState(electron);
       if (!RUBATO_SERVICES.some((service) => service.id === id)) throw new Error("Invalid service");
       await startService(await rubatoHarness(serverSettingsPath), id as RubatoServiceId);
       return readState(electron);
@@ -398,6 +466,7 @@ export function attachRubatoPermissions(
       await cuaAction(action as RubatoPermissionAction);
       return readState(electron);
     }
+    if (process.platform !== "darwin") return readState(electron);
     if (!IDS.includes(id as RubatoPermissionId)) throw new Error("Invalid permission");
     const permission = id as RubatoPermissionId;
     if (action === "open") await openSettings(electron, permission, owner);

@@ -593,15 +593,13 @@ export function RubatoOnboardingPage() {
           error={stepErrors.computerUse}
           action={
             <>
-              {!isWin ? (
-                <Button
-                  size="sm"
-                  variant={computerUse.done ? "outline" : "default"}
-                  onClick={() => void navigate({ to: "/settings/permissions" })}
-                >
-                  Open permission settings
-                </Button>
-              ) : null}
+              <Button
+                size="sm"
+                variant={computerUse.done ? "outline" : "default"}
+                onClick={() => void navigate({ to: "/settings/permissions" })}
+              >
+                {isWin ? "Open Computer use settings" : "Open permission settings"}
+              </Button>
               {renderFixButton("computerUse", !computerUse.done || Boolean(stepErrors.computerUse))}
             </>
           }
@@ -615,9 +613,8 @@ export function RubatoOnboardingPage() {
           />
           {isWin && !computerUse.done ? (
             <p className="mt-2 text-[11px] text-muted-foreground">
-              In PowerShell, run{" "}
-              <code className="rounded bg-muted px-1 py-0.5">winget install trycua.cua-driver</code> or
-              the official installer, then press <strong>Check again</strong>.
+              Install from <strong>Computer use settings</strong>, or in PowerShell run{" "}
+              <code className="rounded bg-muted px-1 py-0.5">irm https://cua.ai/driver/install.ps1 | iex</code>, then press <strong>Check again</strong>.
             </p>
           ) : null}
         </StepCard>

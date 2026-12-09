@@ -33,7 +33,11 @@ function hasExecutable(name, { platform = process.platform, env = process.env } 
     if (existsSync(path.join(home, '.local', 'bin', name))) return true;
   } else {
     const localAppData = env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local');
-    if (existsSync(path.join(localAppData, 'cua-driver', `${name}.exe`))) return true;
+    if (
+      existsSync(path.join(localAppData, 'Programs', 'Cua', 'cua-driver', 'bin', `${name}.exe`))
+      || existsSync(path.join(home, '.cua-driver', 'packages', 'current', `${name}.exe`))
+      || existsSync(path.join(localAppData, 'cua-driver', `${name}.exe`))
+    ) return true;
   }
   const checker = platform === 'win32' ? 'where' : 'which';
   const result = spawnSync(checker, [name], { stdio: 'ignore', timeout: 3_000, env, windowsHide: true });
@@ -51,8 +55,13 @@ function resolveCuaDriverBin({ platform = process.platform, env = process.env } 
   }
   if (platform === 'win32') {
     const localAppData = env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local');
-    const winBin = path.join(localAppData, 'cua-driver', 'cua-driver.exe');
-    if (existsSync(winBin)) return winBin;
+    for (const candidate of [
+      path.join(localAppData, 'Programs', 'Cua', 'cua-driver', 'bin', 'cua-driver.exe'),
+      path.join(home, '.cua-driver', 'packages', 'current', 'cua-driver.exe'),
+      path.join(localAppData, 'cua-driver', 'cua-driver.exe'),
+    ]) {
+      if (existsSync(candidate)) return candidate;
+    }
     return 'cua-driver';
   }
   const localBin = path.join(home, '.local', 'bin', 'cua-driver');
