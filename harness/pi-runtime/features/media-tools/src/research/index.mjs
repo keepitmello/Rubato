@@ -32,7 +32,7 @@ const webParameters = Type.Object({
 const computerUseParameters = Type.Object({
 	prompt: Type.String({
 		minLength: 1, maxLength: 32_000,
-		description: "Complete native macOS app task: target app/window, desired end state, allowed mutations, and what verified state or data to return. Never authorize irreversible actions (purchases, deletions, sending messages) unless the user asked.",
+		description: "Complete native desktop app task (macOS or Windows): target app/window, desired end state, allowed mutations, and what verified state or data to return. Never authorize irreversible actions (purchases, deletions, sending messages) unless the user asked.",
 	}),
 	tier: Type.Optional(choiceDesc(
 		"Task profile that picks the computer-use worker model and reasoning effort from Settings > Models. Omit (defaults to 'standard') for routine multi-step app control; use 'fast' for a quick read or single toggle/click, 'deep' for complex cross-window workflows or recovery, and 'visual' for screenshot inspection or non-accessible UI. Ignored when an explicit model is passed.",
@@ -198,10 +198,10 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 		},
 	}));
 	pi.registerTool(tool(BROWSER_AGENT, "Browser Agent",
-		"Run a web research or browser automation task asynchronously on the configured browser backend (Aside or built-in ego lite worker). Use it for fresh multi-site research, interactive pages, or signed-in workflows; do not use it for simple static URL fetches (use webfetch) or native macOS apps (use computer_use). Give the full task, scope, allowed actions, and evidence to return. Choose 'tier' (fast, standard, deep, visual) to match task difficulty instead of guessing raw model IDs. Pass continue_id from a prior run for follow-up steps in the same worker session. For a tiny follow-up tweak or stuck page after stopping a worker, you may also take over directly via CLI.",
+		"Run a web research or browser automation task asynchronously on the configured browser backend (Aside or built-in ego lite worker). Use it for fresh multi-site research, interactive pages, or signed-in workflows; do not use it for simple static URL fetches (use webfetch) or native desktop apps (use computer_use). Give the full task, scope, allowed actions, and evidence to return. Choose 'tier' (fast, standard, deep, visual) to match task difficulty instead of guessing raw model IDs. Pass continue_id from a prior run for follow-up steps in the same worker session. For a tiny follow-up tweak or stuck page after stopping a worker, you may also take over directly via CLI.",
 		webParameters));
 	pi.registerTool(tool(COMPUTER_USE, "Computer Use",
-		"Run a native macOS desktop app UI task asynchronously in an isolated Cua Driver worker. Use only when no dedicated API, CLI, or file operation solves the task; keep browser work on browser_agent or webfetch. Specify the target app, desired end state, allowed mutations, and what to verify and return. Choose 'tier' (fast, standard, deep, visual) instead of guessing raw model IDs. Pass continue_id from a prior run for follow-up steps in the same worker session. For a small finishing step or recovery after stopping a stuck worker, you may also run cua-driver directly via bash.",
+		"Run a native desktop app UI task (macOS or Windows) asynchronously in an isolated Cua Driver worker. Use only when no dedicated API, CLI, or file operation solves the task; keep browser work on browser_agent or webfetch. Specify the target app, desired end state, allowed mutations, and what to verify and return. Choose 'tier' (fast, standard, deep, visual) instead of guessing raw model IDs. Pass continue_id from a prior run for follow-up steps in the same worker session. For a small finishing step or recovery after stopping a stuck worker, you may also run cua-driver directly via bash.",
 		computerUseParameters));
 	pi.registerTool(tool(DEEP_RESEARCH, "Deep Research",
 		"Ask ChatGPT Pro for deep research, independent judgment, synthesis, or diagnosis. Provide the question and optionally the exact files to send. Rubato packages and submits them and returns the result asynchronously. After a possible submission it recovers the same run, rather than resending. Different questions each open their own conversation and can run at the same time; two or three at once is reliable.",

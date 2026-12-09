@@ -1,21 +1,26 @@
 ---
-name: macos-computer-use
-description: "Drive native macOS app GUIs with Cua Driver when no dedicated API or CLI exists."
+name: cua-computer-use
+description: "Drive native desktop app GUIs (macOS and Windows) via Rubato's computer_use tool backed by Cua Driver when no dedicated API or CLI exists."
 ---
 
-# macOS computer use
+# Cua computer use
 
-Use this only for native macOS app UI. Prefer a dedicated API, CLI, or file operation when one already solves the task. Browser work stays on the existing browser tools.
+Use this for native desktop app UI on **macOS and Windows** when no dedicated API, CLI, or file operation solves the task. Keep browser work on `browser_agent` / `webfetch`.
 
-The backend is Cua Driver (`cua-driver`). It runs as its own daemon app, `/Applications/CuaDriver.app`, with its own Accessibility and Screen Recording permissions. Installing, starting and granting it are in Rubato's Settings → macOS Permissions → Computer use. Read [references/backend.md](references/backend.md) for tool use and measured limits, and [references/failure-recovery.md](references/failure-recovery.md) after a failed or ambiguous action.
+The backend is **Cua Driver** (`cua-driver`):
+- **macOS**: `/Applications/CuaDriver.app` (Accessibility and Screen Recording permissions managed in Rubato's Settings → macOS Permissions → Computer use).
+- **Windows**: `cua-driver.exe` (installed in `%LOCALAPPDATA%\cua-driver` or on `PATH`).
+
+Cua Driver's own installed `cua-driver` skill (`~/.cua-driver/skills/cua-driver/SKILL.md` and its `WORKFLOW.md` / `MACOS.md` / `WINDOWS.md`) is the canonical source for CLI tool schemas and interaction mechanics; Rubato's `computer_use` worker loads it directly. Read [references/backend.md](references/backend.md) and [references/failure-recovery.md](references/failure-recovery.md) for Rubato-specific notes.
 
 ## Preferred path in Rubato
 
-In Rubato, find `computer_use` with `tool_search` and hand the native app task to it instead of driving `cua-driver` step-by-step from the main conversation. Rubato runs an isolated Cua Driver worker with its own session label and brings back only the verified result, keeping raw window trees and screenshots out of the main context.
+In Rubato, find `computer_use` with `tool_search` and hand the native app task to it instead of driving `cua-driver` step-by-step from the main conversation (and never use blind UI-input shell hacks such as `osascript` `System Events`, `cliclick`, or PowerShell `SendKeys`, which Rubato's tool policy structurally blocks). Rubato runs an isolated Cua Driver worker with its own session label and brings back only the verified result, keeping raw window trees and screenshots out of the main context.
 
 - Pick `tier` to match the job (`fast` for a quick read or toggle, `standard` for routine multi-step control, `deep` for complex cross-window work, `visual` for screenshot inspection or non-accessible UI) instead of guessing raw model IDs.
 - Tasks targeting different apps can run in parallel; do not run two tasks on the same app window at once.
-- Fall back to direct `cua-driver` CLI calls below only when debugging the daemon/permissions or when `computer_use` is unavailable.
+- Pass `continue_id` from a prior run for follow-up steps in the same worker session.
+- Fall back to direct `cua-driver` CLI calls only when debugging the daemon/permissions or after stopping a stuck worker.
 
 ## Action contract
 

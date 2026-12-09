@@ -28,7 +28,7 @@ harness/scripts/skill-picker.py
 harness/skills/claude-prompting-lab/scripts/lint_skill.py
 harness/skills/claude-prompting-lab/scripts/refresh_official_indexes.py
 harness/skills/frontend-ux-router/references/information-architecture/scripts/scaffold-tests.sh
-harness/skills/macos-computer-use/scripts/doctor.sh
+harness/skills/cua-computer-use/scripts/doctor.sh
 harness/skills/outpost/fallback/outpost-playwright/scripts/check_outpost_runtime.py
 harness/skills/outpost/fallback/outpost-playwright/scripts/ensure_outpost_chrome.py
 harness/skills/outpost/fallback/outpost-playwright/scripts/prepare_chatgpt_web_prompt.py

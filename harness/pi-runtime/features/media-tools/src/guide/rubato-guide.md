@@ -80,7 +80,7 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 - **Browser Agent (`browser_agent`)**: delegates web research and signed-in site work to `Aside` (macOS + Windows) or `ego (lite)` (macOS + Windows lightweight worker with zero thread-list clutter).
 - **Deep Research (`deep_research`)**: submits deep analysis/synthesis to ChatGPT Pro via `outpost`.
 - **Gemini Task (`gemini_task`)**: macOS-only async delegation to Gemini.app Task mode via `gemini-task-bridge`.
-- **Computer Use**: native OS GUI control via **Cua Driver** (`macos-computer-use` skill on macOS via `/Applications/CuaDriver.app`; `cua-driver` on Windows).
+- **Computer Use**: native OS GUI control via **Cua Driver** (`cua-computer-use` skill on macOS via `/Applications/CuaDriver.app` and on Windows via `cua-driver.exe`).
 - **Memory Search (`msearch`)**: hybrid BM25 + vector search over `~/.rubato/memory`.
 - **Image Creation & Editing**: `image_create` and `image_edit` (discovered via `tool_search`).
 - **Persistent Code Kernel (`eval`)**: stateful Python/JS execution with `tool.<name>()` and `parallel()`.

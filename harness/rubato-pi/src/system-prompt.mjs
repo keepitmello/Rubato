@@ -79,7 +79,7 @@ export const COMPANION_EXCLUDED_SHARED_SKILLS = Object.freeze(new Set([
   "insane-search",
   "keep-simple",
   "laws",
-  "macos-computer-use",
+  "cua-computer-use",
   "memory-discipline",
   "operate-duo-windows",
   "outpost",

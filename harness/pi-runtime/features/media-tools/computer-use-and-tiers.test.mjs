@@ -14,13 +14,18 @@ import {
 } from "./src/research/browser-agent-config.mjs";
 import {
 	VALID_COMPUTER_USE_TIERS,
+	computerUseSupportedOnPlatform,
 	readComputerUseSettings,
 	resolveComputerUseModelForTier,
 	resolveComputerUseThinkingForTier,
 	resolveDefaultComputerUseModel,
 	writeComputerUseSettings,
 } from "./src/research/computer-use-config.mjs";
-import { buildCuaWorkerSystemPrompt } from "./src/research/cua-worker-run.mjs";
+import {
+	buildCuaWorkerSystemPrompt,
+	buildWorkerEnv,
+	resolveCuaCanonicalSkill,
+} from "./src/research/cua-worker-run.mjs";
 import {
 	BROWSER_AGENT,
 	COMPUTER_USE,
@@ -341,15 +346,53 @@ test("resolveWorkerNode prefers standalone Node under Electron and falls back cl
 	);
 });
 
-test("buildCuaWorkerSystemPrompt matches cua-driver 0.71+ CLI contract without stale --json flag", () => {
-	const prompt = buildCuaWorkerSystemPrompt("cua-test-1");
-	assert.doesNotMatch(prompt, /cua-driver call <tool> --json/);
-	assert.match(prompt, /"session":"cua-test-1"/);
-	assert.match(prompt, /\brun_steps\b/);
-	assert.match(prompt, /\bpress_key\b/);
-	assert.match(prompt, /\bclipboard_write\b/);
-	assert.match(prompt, /since":"latest"/);
-	assert.match(prompt, /list_windows/);
-	assert.match(prompt, /window_id/);
-	assert.match(prompt, /SecurityAgent/);
+test("computerUseSupportedOnPlatform enables macOS and Windows and buildWorkerEnv adds Windows cua-driver PATH", () => {
+	assert.equal(computerUseSupportedOnPlatform("darwin"), true);
+	assert.equal(computerUseSupportedOnPlatform("win32"), true);
+	assert.equal(computerUseSupportedOnPlatform("linux"), false);
+
+	const winEnv = buildWorkerEnv(
+		{ USERPROFILE: "C:\\Users\\wy", LOCALAPPDATA: "C:\\Users\\wy\\AppData\\Local", Path: "C:\\Windows\\System32" },
+		"win32",
+	);
+	assert.ok(winEnv.Path.includes("cua-driver"));
+	assert.ok(winEnv.Path.includes("C:\\Windows\\System32"));
+	assert.equal(winEnv.PATH, undefined);
 });
+
+test("buildCuaWorkerSystemPrompt embeds canonical Cua SKILL.md as SSOT and keeps Rubato behavioral contract", () =>
+	withTempDir((dir) => {
+		const skillFile = join(dir, "SKILL.md");
+		writeFileSync(
+			skillFile,
+			"---\nname: cua-driver\ndescription: test\n---\n\n# Canonical Cua Skill\nUse run_steps with observe:{}.\n",
+			"utf8",
+		);
+		const resolved = resolveCuaCanonicalSkill({ env: { CUA_DRIVER_SKILL_PATH: skillFile }, platform: "darwin" });
+		assert.ok(resolved);
+		assert.equal(resolved.path, skillFile);
+		assert.doesNotMatch(resolved.content, /^---/);
+		assert.match(resolved.content, /# Canonical Cua Skill/);
+
+		const macPrompt = buildCuaWorkerSystemPrompt("cua-test-1", new Date(), {
+			platform: "darwin",
+			env: { CUA_DRIVER_SKILL_PATH: skillFile },
+		});
+		assert.doesNotMatch(macPrompt, /cua-driver call <tool> --json/);
+		assert.match(macPrompt, /"session":"cua-test-1"/);
+		assert.match(macPrompt, /# Canonical Cua Skill/);
+		assert.match(macPrompt, /Use run_steps with observe/);
+		assert.match(macPrompt, /SecurityAgent/);
+		assert.match(macPrompt, /window_id/);
+		assert.match(macPrompt, /CuaDriver\.app/);
+
+		// Windows prompt uses Windows daemon instructions and cleanly falls back when SKILL.md is absent
+		const winPrompt = buildCuaWorkerSystemPrompt("cua-win-1", new Date(), {
+			platform: "win32",
+			cuaSkill: null,
+		});
+		assert.match(winPrompt, /Windows computer-use worker/);
+		assert.match(winPrompt, /cua-driver\.exe/);
+		assert.match(winPrompt, /get_guide/);
+		assert.doesNotMatch(winPrompt, /CuaDriver\.app/);
+	}));

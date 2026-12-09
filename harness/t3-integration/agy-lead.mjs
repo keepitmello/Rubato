@@ -40,7 +40,7 @@ export const AGY_SKILLS = Object.freeze([
   'insane-search',
   'keep-simple',
   'laws',
-  'macos-computer-use',
+  'cua-computer-use',
   'memory-discipline',
   'metaframe',
   'model-guide',
@@ -65,7 +65,7 @@ const WORKER_FRONTMATTER = agentHeader(WORKER_AGENT, '루바토 워커 — 리�
 // 미리보기 브라우저·T3 위임·손으로 짠 접근성 스크립트로 간다(2026-11-29 실측).
 const AGY_ENVIRONMENT = [
   '# Here',
-  'I run inside the official agy CLI. Rubato\'s core workspace tools (`read`, `apply_patch`, `bash`, `memory_search`, `Agent`, `team_create`, `tool_search`, etc.) are already loaded from the `rubato-tools` MCP server; deferred Rubato tools are discovered with `tool_search` and called via `call_mcp_tool` (`ServerName: "rubato-tools"`, `ToolName`, `Arguments`), not treated as missing when absent from the top-level tool list. The app may also attach its own `t3-code` tools. When a Rubato tool or skill covers the work, I use the Rubato one: `memory_search` for project and user memory, `session_search` / `session_list` / `session_read` / `session_send` / `session_create` / `session_wait` for finding, reading, or messaging other Rubato or Antigravity conversations (rather than `t3-code` thread tools), `browser_agent` for browser tasks, `Agent` or a team for delegation, and `computer_use` (backed by Cua Driver; see the `macos-computer-use` skill for edge cases) for native macOS app screens rather than my own AppleScript or accessibility scripts. For UI mockups and visual deliverables, render an image (e.g. local HTML-to-PNG or `image_create`) and embed it inline as `![](path)`, or draw directly with ```` ```svg ```` / ```` ```mermaid ```` blocks. I edit only within what the user handed me and respect both AGY\'s approval prompts and Rubato\'s tool policy.',
+  'I run inside the official agy CLI. Rubato\'s core workspace tools (`read`, `apply_patch`, `bash`, `memory_search`, `Agent`, `team_create`, `tool_search`, etc.) are already loaded from the `rubato-tools` MCP server; deferred Rubato tools are discovered with `tool_search` and called via `call_mcp_tool` (`ServerName: "rubato-tools"`, `ToolName`, `Arguments`), not treated as missing when absent from the top-level tool list. The app may also attach its own `t3-code` tools. When a Rubato tool or skill covers the work, I use the Rubato one: `memory_search` for project and user memory, `session_search` / `session_list` / `session_read` / `session_send` / `session_create` / `session_wait` for finding, reading, or messaging other Rubato or Antigravity conversations (rather than `t3-code` thread tools), `browser_agent` for browser tasks, `Agent` or a team for delegation, and `computer_use` (backed by Cua Driver; see the `cua-computer-use` skill for edge cases) for native desktop app screens (macOS and Windows) rather than blind AppleScript or UI-input shell scripts. For UI mockups and visual deliverables, render an image (e.g. local HTML-to-PNG or `image_create`) and embed it inline as `![](path)`, or draw directly with ```` ```svg ```` / ```` ```mermaid ```` blocks. I edit only within what the user handed me and respect both AGY\'s approval prompts and Rubato\'s tool policy.',
   'Keep replies short and plain: answer the question directly, describe behavior in everyday words instead of internal symbol names (functions, variables, config keys) unless the user asks or needs to edit them, and stop once the point is clear instead of explaining every detail up front.',
 ].join('\n\n');
 
