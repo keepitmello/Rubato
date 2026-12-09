@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { PRODUCT_MODEL_ORDER, productCatalogLabel } from '../../../packages/model-core/src/product-model-catalog.mjs';
+import { isWindowCompaction } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { CONTEXT_NOTES_TOOL_NAMES } from '../../rubato-pi/src/context-notes/tools.mjs';
 import { createSpeedIndexStore, resolveSpeedIndexAgentDir } from '../../rubato-pi/src/speed-index-store.mjs';
 import { agentHeader } from '../../t3-integration/overlay/apps/server/src/provider/agyPrompt.mjs';
@@ -25,6 +26,19 @@ export const COMPANION_AGY_PROVIDER = 'rubato-companion-acp';
 export const HYDROGEN = 'gemini-4-hydrogen-medium';
 export const COMPANION_AGY_SESSION_ENTRY = 'rubato.companion-agy-session';
 export const COMPANION_MODEL_ENTRY = 'rubato.companion-model';
+/** Compaction marker written by `appendFreshCompanionWindow` on fresh-context model switches. */
+export const FRESH_COMPANION_WINDOW_SOURCE = 'new-window';
+
+/**
+ * Matches compaction entries that start a brand-new context window (requiring a fresh AGY native
+ * session): canonical `new_context` transitions (`rubato-history-notes-v1`) and fresh-context
+ * companion model switches (`new-window`). Routine compaction and in-place `compact_context`
+ * do not match and keep the existing AGY native session.
+ */
+export function isAgyWindowBoundary(entry) {
+  return isWindowCompaction(entry) ||
+    (entry?.type === 'compaction' && entry.details?.source === FRESH_COMPANION_WINDOW_SOURCE);
+}
 /** Shared across pi-server and built rubato-pi candidates for mid-turn context remaining estimates. */
 export const IN_FLIGHT_CONTEXT_USAGE = Symbol.for('rubato.contextNotes.inFlightUsage');
 /** Recycle long-lived `agy acp` processes before Google's 60-minute OAuth token expiry cliff (#48319). */
@@ -1244,7 +1258,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           // Explicit edits, a new window (new_context), or an intervening model switch
           // change the native conversation. Routine local compaction alone does not.
           const edit = branch?.findLast(entry => entry.type === 'context_edit')?.id;
-          const windowBoundary = branch?.findLast(entry => entry.type === 'compaction' && entry.details?.source === 'new-window')?.id;
+          const windowBoundary = branch?.findLast(isAgyWindowBoundary)?.id;
           // Runtime startup re-registers its model. Only a person's explicit
           // selection is a conversation change, not that registration event.
           const choice = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_MODEL_ENTRY)?.id;
