@@ -76,7 +76,7 @@ function handle(
     const action = spec.route === "/rubato/app"
       ? Option.getOrUndefined(HttpServerRequest.toURL(request))?.pathname.split("/").filter(Boolean).at(-1)
       : undefined;
-    const scopes = action === "restart-app"
+    const scopes = action === "restart-app" || action === "tailscale-install" || action === "tailscale-open"
       ? [AuthEnvironmentMaintainScope]
       : action === "restart-status" || action === "restart-now"
         ? [AuthEnvironmentMaintainScope, AuthOrchestrationOperateScope]

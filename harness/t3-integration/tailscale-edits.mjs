@@ -27,6 +27,53 @@ export const tailscaleOverlays = [
 ];
 
 export const tailscaleEdits = {
+  // Users who install Tailscale via the official macOS .pkg or Windows .exe while Rubato is
+  // already running do not have `tailscale` on this process's PATH. Resolve known install paths
+  // directly and pass TAILSCALE_BE_CLI=1 on macOS so Tailscale.app runs in headless CLI mode.
+  'packages/tailscale/src/tailscale.ts': [
+    ['import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";\n',
+      'import { existsSync } from "node:fs";\nimport { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";\n', 'replace'],
+    ['const tailscaleCommandForPlatform = (platform: NodeJS.Platform): "tailscale" | "tailscale.exe" =>\n  platform === "win32" ? "tailscale.exe" : "tailscale";\n',
+      [
+        'const tailscaleCommandForPlatform = (platform: NodeJS.Platform): "tailscale" | "tailscale.exe" =>',
+        '  platform === "win32" ? "tailscale.exe" : "tailscale";',
+        '',
+        'const resolveTailscaleExecutable = (platform: NodeJS.Platform): string => {',
+        '  if (platform === "darwin") {',
+        '    for (const candidate of [',
+        '      "/usr/local/bin/tailscale",',
+        '      "/opt/homebrew/bin/tailscale",',
+        '      "/Applications/Tailscale.app/Contents/MacOS/Tailscale",',
+        '    ]) {',
+        '      if (existsSync(candidate)) return candidate;',
+        '    }',
+        '    return "tailscale";',
+        '  }',
+        '  if (platform === "win32") {',
+        '    const pf = process.env.ProgramFiles || "C:\\\\Program Files";',
+        '    const pf86 = process.env["ProgramFiles(x86)"] || "C:\\\\Program Files (x86)";',
+        '    for (const candidate of [`${pf}\\\\Tailscale\\\\tailscale.exe`, `${pf86}\\\\Tailscale\\\\tailscale.exe`]) {',
+        '      if (existsSync(candidate)) return candidate;',
+        '    }',
+        '    return "tailscale.exe";',
+        '  }',
+        '  return "tailscale";',
+        '};',
+        '',
+        'const tailscaleSpawnOptions = (platform: NodeJS.Platform) =>',
+        '  platform === "darwin"',
+        '    ? { forceKillAfter: TAILSCALE_KILL_GRACE, env: { TAILSCALE_BE_CLI: "1" }, extendEnv: true }',
+        '    : { forceKillAfter: TAILSCALE_KILL_GRACE };',
+        '',
+      ].join('\n'),
+      'replace'],
+    ['  const command = ChildProcess.make(executable, [...args], {\n    forceKillAfter: TAILSCALE_KILL_GRACE,\n  });\n',
+      '  const command = ChildProcess.make(\n    resolveTailscaleExecutable(hostPlatform),\n    [...args],\n    tailscaleSpawnOptions(hostPlatform),\n  );\n',
+      'replace'],
+    ['      .spawn(ChildProcess.make(executable, args, { forceKillAfter: TAILSCALE_KILL_GRACE }))\n',
+      '      .spawn(\n        ChildProcess.make(\n          resolveTailscaleExecutable(hostPlatform),\n          args,\n          tailscaleSpawnOptions(hostPlatform),\n        ),\n      )\n',
+      'replace'],
+  ],
   'apps/server/src/server.ts': [
     [[
       '  disableTailscaleServe,',

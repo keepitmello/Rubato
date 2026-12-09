@@ -46,19 +46,26 @@ export interface RubatoRestartStatus {
 
 export type RubatoTailscaleSetupState =
   | "not-installed"
+  | "stopped"
+  | "needs-approval"
   | "needs-login"
   | "needs-https"
   | "enabling-serve"
   | "ready";
 
-export interface RubatoMobileSetupStatus {
-  readonly platform: string;
+export interface RubatoMobileApkInfo {
   readonly apk: {
     readonly downloadUrl: string;
     readonly latestUrl: string;
     readonly releaseVersion: string | null;
     readonly versionCode: number | null;
   };
+  readonly testflightUrl: string | null;
+}
+
+export interface RubatoMobileSetupStatus {
+  readonly platform: string;
+  readonly apk: RubatoMobileApkInfo["apk"];
   readonly testflightUrl: string | null;
   readonly tailscale: {
     readonly state: RubatoTailscaleSetupState;
@@ -96,6 +103,7 @@ export const rubatoApp = {
   restartStatus: (env: EnvironmentId | null) => call<RubatoRestartStatus>(env, "restart-status"),
   /** The running update or restart stops waiting for running work. */
   restartNow: (env: EnvironmentId | null) => call<{ token: string }>(env, "restart-now"),
+  mobileApk: (env: EnvironmentId | null) => call<RubatoMobileApkInfo>(env, "mobile-apk"),
   mobileSetup: (env: EnvironmentId | null) => call<RubatoMobileSetupStatus>(env, "mobile-setup"),
   installTailscale: (env: EnvironmentId | null) =>
     call<RubatoTailscaleActionResult>(env, "tailscale-install"),

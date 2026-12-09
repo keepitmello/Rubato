@@ -1,7 +1,7 @@
-// Rubato: guided 3-step Android phone connection flow in Settings > Connections & Devices.
+// Rubato: guided 3-step Android phone pairing flow in Settings > Connections & Devices.
 //   1. Install Rubato.apk via direct QR (works on any network)
 //   2. Set up Tailscale on this computer and on the phone (required for away-from-home access)
-//   3. Create and scan a Tailscale HTTPS pairing QR once step 2 turns green
+//   3. Create and scan a Tailscale HTTPS pairing QR once step 2 turns green (with 5-min expiry check)
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -12,6 +12,7 @@ import {
   AuthStandardClientScopes,
   type AuthGrantScope,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import {
   CheckCircle2Icon,
@@ -20,14 +21,13 @@ import {
   CopyIcon,
   DownloadIcon,
   ExternalLinkIcon,
-  LockIcon,
   QrCodeIcon,
   RefreshCwIcon,
-  SmartphoneIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { m as resolveMessage } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
 import { authEnvironment } from "../../state/auth";
@@ -59,6 +59,7 @@ const FALLBACK_TAILSCALE_ANDROID_URL =
   "https://play.google.com/store/apps/details?id=com.tailscale.ipn";
 const FALLBACK_TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download";
 const FALLBACK_TAILSCALE_DNS_URL = "https://login.tailscale.com/admin/dns";
+const TAILSCALE_MACHINES_ADMIN_URL = "https://login.tailscale.com/admin/machines";
 const POLL_INTERVAL_MS = 4_000;
 
 function openExternalUrl(url: string) {
@@ -67,35 +68,29 @@ function openExternalUrl(url: string) {
   else window.open(url, "_blank", "noopener");
 }
 
-function StepNumber({
+function StepMarker({
   step,
   done,
-  locked = false,
+  muted = false,
 }: {
   readonly step: number;
   readonly done: boolean;
-  readonly locked?: boolean;
+  readonly muted?: boolean;
 }) {
   if (done) {
-    return <CheckCircle2Icon aria-hidden className="size-5 shrink-0 text-success" />;
-  }
-  if (locked) {
-    return (
-      <div
-        aria-hidden
-        className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-muted/50 text-muted-foreground"
-      >
-        <LockIcon className="size-3" />
-      </div>
-    );
+    return <CheckCircle2Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />;
   }
   return (
-    <div
+    <span
       aria-hidden
-      className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-[11px] font-semibold text-foreground tabular-nums"
+      className={
+        muted
+          ? "mt-0.5 w-4 shrink-0 text-center text-[13px] font-semibold text-muted-foreground tabular-nums"
+          : "mt-0.5 w-4 shrink-0 text-center text-[13px] font-semibold text-foreground tabular-nums"
+      }
     >
       {step}
-    </div>
+    </span>
   );
 }
 
@@ -105,6 +100,7 @@ export function RubatoPhoneConnectWizard() {
   const readyEnvironmentId = Option.isSome(prepared) ? primaryEnvironmentId : null;
 
   const desktopBridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  const isDesktopApp = Boolean(desktopBridge);
   const desktopNetworkAccess = useEnvironmentQuery(
     desktopBridge ? desktopNetworkAccessStateAtom : null,
     resolveMessage,
@@ -114,9 +110,13 @@ export function RubatoPhoneConnectWizard() {
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<"install" | "open" | "pair" | null>(null);
   const [apkCollapsed, setApkCollapsed] = useState(false);
-  const [pairingUrl, setPairingUrl] = useState<string | null>(null);
+  const [pairing, setPairing] = useState<{ readonly url: string; readonly expiresAtMs: number } | null>(
+    null,
+  );
   const [statusError, setStatusError] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
 
+  const nowMs = useNowSecond();
   const { copyToClipboard: copyApkUrl, isCopied: apkCopied } = useCopyToClipboard();
   const { copyToClipboard: copyPairingUrl, isCopied: pairingCopied } = useCopyToClipboard();
   const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
@@ -125,7 +125,8 @@ export function RubatoPhoneConnectWizard() {
 
   const refreshStatus = useCallback(
     async (silent = false) => {
-      if (!readyEnvironmentId) return;
+      if (!readyEnvironmentId || inFlightRef.current) return;
+      inFlightRef.current = true;
       if (!silent) setLoading(true);
       try {
         const res = await rubatoApp.mobileSetup(readyEnvironmentId);
@@ -136,6 +137,7 @@ export function RubatoPhoneConnectWizard() {
           setStatusError(error instanceof Error ? error.message : String(error));
         }
       } finally {
+        inFlightRef.current = false;
         if (!silent) setLoading(false);
       }
       if (desktopBridge) {
@@ -158,20 +160,33 @@ export function RubatoPhoneConnectWizard() {
         endpoint.httpBaseUrl.startsWith("https://"),
     ) ?? null;
 
-  const tailscaleState = setup?.tailscale.state ?? "not-installed";
-  const tailscaleHttpsUrl =
-    bridgeTailscaleHttps?.httpBaseUrl ??
-    (setup?.tailscale.state === "ready" ? setup.tailscale.httpsUrl : null);
+  // Inside the desktop app, trust only the endpoint the desktop bridge verified as reachable;
+  // outside the desktop app (remote browser), fall back to the server's 443 serve check.
+  const tailscaleHttpsUrl = isDesktopApp
+    ? (bridgeTailscaleHttps?.httpBaseUrl ?? null)
+    : setup?.tailscale.state === "ready"
+      ? setup.tailscale.httpsUrl
+      : null;
   const tailscaleReady = tailscaleHttpsUrl !== null;
+  const tailscaleState = setup?.tailscale.state ?? null;
 
-  // Poll automatically while the person installs or signs in to Tailscale so step 2 turns green
-  // without needing manual refreshes.
+  // Poll automatically while setting up Tailscale, pausing when the window/tab is hidden
+  // and skipping overlapping requests.
   useEffect(() => {
     if (!readyEnvironmentId || tailscaleReady) return;
-    const timer = window.setInterval(() => {
+    const poll = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void refreshStatus(true);
-    }, POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(poll, POLL_INTERVAL_MS);
+    const onVisibilityChange = () => {
+      if (!document.hidden) void refreshStatus(true);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [readyEnvironmentId, tailscaleReady, refreshStatus]);
 
   const handleTailscaleAction = async (kind: "install" | "open") => {
@@ -235,7 +250,12 @@ export function RubatoPhoneConnectWizard() {
       input: { label: "Android phone", scopes },
     });
     if (result._tag === "Success") {
-      setPairingUrl(resolveDesktopPairingUrl(tailscaleHttpsUrl, result.value.credential));
+      const parsedExpiry = DateTime.toEpochMillis(result.value.expiresAt);
+      const expiresAtMs = Number.isFinite(parsedExpiry) ? parsedExpiry : Date.now() + 5 * 60_000;
+      setPairing({
+        url: resolveDesktopPairingUrl(tailscaleHttpsUrl, result.value.credential),
+        expiresAtMs,
+      });
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       const message =
@@ -255,34 +275,55 @@ export function RubatoPhoneConnectWizard() {
   const tailscaleAndroidUrl = setup?.tailscale.androidAppUrl ?? FALLBACK_TAILSCALE_ANDROID_URL;
   const tailscaleDownloadUrl = setup?.tailscale.downloadUrl ?? FALLBACK_TAILSCALE_DOWNLOAD_URL;
   const tailscaleDnsUrl = setup?.tailscale.dnsAdminUrl ?? FALLBACK_TAILSCALE_DNS_URL;
+  const isMac = setup?.platform === "darwin";
 
-  const renderTailscaleStepControl = () => {
+  const pairingExpired = pairing !== null && pairing.expiresAtMs <= nowMs;
+  const activePairingUrl = pairing !== null && !pairingExpired ? pairing.url : null;
+
+  const renderTailscaleBody = () => {
     if (tailscaleReady) {
       return (
-        <div className="flex flex-wrap items-center gap-2">
-          <Popover>
-            <PopoverTrigger render={<Button size="xs" variant="outline" />}>
-              <QrCodeIcon className="size-3.5" />
-              Phone Tailscale QR
-            </PopoverTrigger>
-            <PopoverPopup align="end">
-              <div className="flex max-w-[220px] flex-col items-center gap-2.5 text-center">
-                <PopoverTitle>Tailscale for Android</PopoverTitle>
-                <p className="text-xs text-muted-foreground">
-                  Install Tailscale on your Android phone and sign in with the same account.
-                </p>
-                <div className="rounded-lg bg-white p-2">
-                  <QRCodeSvg
-                    value={tailscaleAndroidUrl}
-                    size={120}
-                    level="M"
-                    marginSize={1}
-                    title="Tailscale for Android link"
-                  />
-                </div>
+        <Popover>
+          <PopoverTrigger render={<Button size="xs" variant="outline" />}>
+            <QrCodeIcon className="size-3.5" />
+            Phone Tailscale QR
+          </PopoverTrigger>
+          <PopoverPopup align="end">
+            <div className="flex max-w-[230px] flex-col items-center gap-2.5 text-center">
+              <PopoverTitle>Tailscale for Android</PopoverTitle>
+              <p className="text-[13px] text-muted-foreground">
+                Install Tailscale on your Android phone and sign in with the same account.
+              </p>
+              <div className="rounded-lg bg-white p-2">
+                <QRCodeSvg
+                  value={tailscaleAndroidUrl}
+                  size={120}
+                  level="M"
+                  marginSize={1}
+                  title="Tailscale for Android link"
+                />
               </div>
-            </PopoverPopup>
-          </Popover>
+            </div>
+          </PopoverPopup>
+        </Popover>
+      );
+    }
+
+    if (tailscaleState === null) {
+      if (statusError) {
+        return (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <p className="text-xs text-destructive">{statusError}</p>
+            <Button size="xs" variant="outline" onClick={() => void refreshStatus(false)}>
+              Re-check status
+            </Button>
+          </div>
+        );
+      }
+      return (
+        <div className="mt-2.5 flex items-center gap-2 text-xs text-muted-foreground">
+          <Spinner className="size-3.5 shrink-0" />
+          <span>Checking Tailscale status…</span>
         </div>
       );
     }
@@ -290,35 +331,39 @@ export function RubatoPhoneConnectWizard() {
     return (
       <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-start">
         <div className="space-y-2.5">
-          <div className="rounded-lg border border-border bg-muted/35 p-3">
+          <div className="rounded-lg bg-muted/35 p-3">
             <p className="text-xs font-medium text-foreground">On this computer</p>
             {tailscaleState === "not-installed" ? (
               <>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Tailscale is not installed yet. Install it and sign in with Google, Apple, or Microsoft.
+                  {isMac
+                    ? "Tailscale is not installed yet. Install it, sign in, and allow Tailscale's VPN configuration when macOS asks."
+                    : "Tailscale is not installed yet. Install it and sign in with Google, Apple, or Microsoft."}
                 </p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  {isDesktopApp ? (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      disabled={busyAction !== null || !readyEnvironmentId}
+                      onClick={() => void handleTailscaleAction("install")}
+                    >
+                      {busyAction === "install" ? (
+                        <>
+                          <Spinner className="size-3.5" />
+                          Downloading installer…
+                        </>
+                      ) : (
+                        <>
+                          <DownloadIcon className="size-3.5" />
+                          Install Tailscale
+                        </>
+                      )}
+                    </Button>
+                  ) : null}
                   <Button
                     size="sm"
-                    variant="default"
-                    disabled={busyAction !== null || !readyEnvironmentId}
-                    onClick={() => void handleTailscaleAction("install")}
-                  >
-                    {busyAction === "install" ? (
-                      <>
-                        <Spinner className="size-3.5" />
-                        Downloading installer…
-                      </>
-                    ) : (
-                      <>
-                        <DownloadIcon className="size-3.5" />
-                        Install Tailscale
-                      </>
-                    )}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
+                    variant={isDesktopApp ? "outline" : "default"}
                     onClick={() => openExternalUrl(tailscaleDownloadUrl)}
                   >
                     <ExternalLinkIcon className="size-3.5" />
@@ -326,28 +371,81 @@ export function RubatoPhoneConnectWizard() {
                   </Button>
                 </div>
               </>
-            ) : tailscaleState === "needs-login" ? (
+            ) : tailscaleState === "stopped" ? (
               <>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Tailscale is installed, but not signed in yet. Open it and sign in to turn on remote access.
+                  Tailscale is installed, but currently turned off. Open Tailscale and connect it.
+                </p>
+                {isDesktopApp ? (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="default"
+                      disabled={busyAction !== null || !readyEnvironmentId}
+                      onClick={() => void handleTailscaleAction("open")}
+                    >
+                      {busyAction === "open" ? (
+                        <>
+                          <Spinner className="size-3.5" />
+                          Opening Tailscale…
+                        </>
+                      ) : (
+                        "Open Tailscale"
+                      )}
+                    </Button>
+                  </div>
+                ) : null}
+              </>
+            ) : tailscaleState === "needs-approval" ? (
+              <>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  This computer is waiting for device approval in your Tailscale admin console.
                 </p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   <Button
                     size="sm"
                     variant="default"
-                    disabled={busyAction !== null || !readyEnvironmentId}
-                    onClick={() => void handleTailscaleAction("open")}
+                    onClick={() => openExternalUrl(TAILSCALE_MACHINES_ADMIN_URL)}
                   >
-                    {busyAction === "open" ? (
-                      <>
-                        <Spinner className="size-3.5" />
-                        Opening Tailscale…
-                      </>
-                    ) : (
-                      "Open Tailscale & Sign in"
-                    )}
+                    <ExternalLinkIcon className="size-3.5" />
+                    Open Tailscale machines
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={loading}
+                    onClick={() => void refreshStatus(false)}
+                  >
+                    Re-check status
                   </Button>
                 </div>
+              </>
+            ) : tailscaleState === "needs-login" ? (
+              <>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {isMac
+                    ? "Tailscale is installed, but not signed in yet. Open it, sign in, and allow VPN access when macOS prompts."
+                    : "Tailscale is installed, but not signed in yet. Open it and sign in to turn on remote access."}
+                </p>
+                {isDesktopApp ? (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="default"
+                      disabled={busyAction !== null || !readyEnvironmentId}
+                      onClick={() => void handleTailscaleAction("open")}
+                    >
+                      {busyAction === "open" ? (
+                        <>
+                          <Spinner className="size-3.5" />
+                          Opening Tailscale…
+                        </>
+                      ) : (
+                        "Open Tailscale & Sign in"
+                      )}
+                    </Button>
+                  </div>
+                ) : null}
               </>
             ) : tailscaleState === "needs-https" ? (
               <>
@@ -369,7 +467,7 @@ export function RubatoPhoneConnectWizard() {
                     disabled={loading}
                     onClick={() => void refreshStatus(false)}
                   >
-                    Check again
+                    Re-check status
                   </Button>
                 </div>
               </>
@@ -399,7 +497,7 @@ export function RubatoPhoneConnectWizard() {
           </p>
         </div>
 
-        <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-muted/25 p-3 text-center sm:w-[172px]">
+        <div className="flex flex-col items-center gap-2 rounded-lg bg-muted/25 p-3 text-center sm:w-[172px]">
           <p className="text-xs font-medium text-foreground">On your Android phone</p>
           <div className="rounded-lg bg-white p-1.5">
             <QRCodeSvg
@@ -442,7 +540,7 @@ export function RubatoPhoneConnectWizard() {
       {/* Step 1: Install Rubato Android APK */}
       <div className="px-4 py-3.5">
         <div className="flex items-start gap-3">
-          <StepNumber step={1} done={apkCollapsed} />
+          <StepMarker step={1} done={apkCollapsed} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
@@ -466,7 +564,7 @@ export function RubatoPhoneConnectWizard() {
                   </>
                 ) : (
                   <>
-                    Already installed
+                    Hide APK QR
                     <ChevronUpIcon className="size-3.5" />
                   </>
                 )}
@@ -475,7 +573,7 @@ export function RubatoPhoneConnectWizard() {
 
             {!apkCollapsed ? (
               <div className="mt-3 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-                <div className="shrink-0 rounded-lg border border-border bg-white p-2">
+                <div className="shrink-0 rounded-lg bg-white p-2">
                   <QRCodeSvg
                     value={apkUrl}
                     size={128}
@@ -494,21 +592,13 @@ export function RubatoPhoneConnectWizard() {
                     </p>
                   ) : null}
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      onClick={() => openExternalUrl(apkUrl)}
-                    >
+                    <Button size="xs" variant="outline" onClick={() => openExternalUrl(apkUrl)}>
                       <ExternalLinkIcon className="size-3" />
                       Download APK
                     </Button>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => copyApkUrl(apkUrl)}
-                    >
+                    <Button size="xs" variant="ghost" onClick={() => copyApkUrl(apkUrl)}>
                       <CopyIcon className="size-3" />
-                      {apkCopied ? "Copied" : "Copy link"}
+                      {apkCopied ? "Copied" : "Copy APK link"}
                     </Button>
                   </div>
                 </div>
@@ -521,7 +611,7 @@ export function RubatoPhoneConnectWizard() {
       {/* Step 2: Prepare Tailscale (mandatory for away-from-home access) */}
       <div className="px-4 py-3.5">
         <div className="flex items-start gap-3">
-          <StepNumber step={2} done={tailscaleReady} />
+          <StepMarker step={2} done={tailscaleReady} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
@@ -536,10 +626,10 @@ export function RubatoPhoneConnectWizard() {
                     : "Tailscale is a free private tunnel so your phone reaches this computer even outside your Wi-Fi."}
                 </p>
               </div>
-              {tailscaleReady ? renderTailscaleStepControl() : null}
+              {tailscaleReady ? renderTailscaleBody() : null}
             </div>
-            {!tailscaleReady ? renderTailscaleStepControl() : null}
-            {statusError ? (
+            {!tailscaleReady ? renderTailscaleBody() : null}
+            {statusError && tailscaleState !== null ? (
               <p className="mt-2 text-xs text-destructive">{statusError}</p>
             ) : null}
           </div>
@@ -549,21 +639,26 @@ export function RubatoPhoneConnectWizard() {
       {/* Step 3: Create and scan Tailscale HTTPS pairing QR */}
       <div className="px-4 py-3.5">
         <div className="flex items-start gap-3">
-          <StepNumber step={3} done={false} locked={!tailscaleReady} />
+          <StepMarker step={3} done={false} muted={!tailscaleReady} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-                  <SmartphoneIcon className="size-3.5 shrink-0" />
-                  <span>Scan pairing QR in Rubato</span>
-                </div>
+                <p
+                  className={
+                    tailscaleReady
+                      ? "text-[13px] font-medium text-foreground"
+                      : "text-[13px] font-medium text-muted-foreground"
+                  }
+                >
+                  Scan pairing QR in Rubato
+                </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {tailscaleReady
                     ? "Open Rubato on your Android phone, tap Add environment, and scan this QR code."
                     : "Finish step 2 first. Pairing requires Tailscale so your phone stays connected away from home."}
                 </p>
               </div>
-              {tailscaleReady && !pairingUrl ? (
+              {tailscaleReady && !activePairingUrl ? (
                 <Button
                   size="sm"
                   variant="default"
@@ -578,18 +673,24 @@ export function RubatoPhoneConnectWizard() {
                   ) : (
                     <>
                       <QrCodeIcon className="size-3.5" />
-                      Create pairing QR
+                      {pairingExpired ? "Create new QR" : "Create pairing QR"}
                     </>
                   )}
                 </Button>
               ) : null}
             </div>
 
-            {tailscaleReady && pairingUrl ? (
+            {tailscaleReady && pairingExpired ? (
+              <p className="mt-2 text-xs text-warning">
+                This pairing QR expired after 5 minutes. Create a new one to pair.
+              </p>
+            ) : null}
+
+            {tailscaleReady && activePairingUrl ? (
               <div className="mt-3 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-                <div className="shrink-0 rounded-lg border border-border bg-white p-2">
+                <div className="shrink-0 rounded-lg bg-white p-2">
                   <QRCodeSvg
-                    value={pairingUrl}
+                    value={activePairingUrl}
                     size={160}
                     level="M"
                     marginSize={1}
@@ -598,13 +699,13 @@ export function RubatoPhoneConnectWizard() {
                 </div>
                 <div className="min-w-0 flex-1 space-y-2">
                   <p className="text-xs text-muted-foreground">
-                    Make sure Tailscale is turned on on your phone too, then scan this QR inside the Rubato app.
+                    Make sure Tailscale is turned on on your phone too, then scan this QR inside the Rubato app. Valid for 5 minutes.
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
                       size="xs"
                       variant="outline"
-                      onClick={() => copyPairingUrl(pairingUrl)}
+                      onClick={() => copyPairingUrl(activePairingUrl)}
                     >
                       <CopyIcon className="size-3" />
                       {pairingCopied ? "Copied" : "Copy pairing link"}

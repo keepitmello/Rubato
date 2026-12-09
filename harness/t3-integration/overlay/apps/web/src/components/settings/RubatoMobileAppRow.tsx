@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 
 import { readLocalApi } from "../../localApi";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { rubatoApp, type RubatoMobileSetupStatus } from "../../state/rubatoApp";
+import { rubatoApp, type RubatoMobileApkInfo } from "../../state/rubatoApp";
 import { usePreparedConnection } from "../../state/session";
 import { AndroidIcon, AppleIcon } from "../Icons";
 import { Button } from "../ui/button";
@@ -32,15 +32,15 @@ export function RubatoMobileAppRow() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const prepared = usePreparedConnection(primaryEnvironmentId);
   const readyEnvironmentId = Option.isSome(prepared) ? primaryEnvironmentId : null;
-  const [setup, setSetup] = useState<RubatoMobileSetupStatus | null>(null);
+  const [info, setInfo] = useState<RubatoMobileApkInfo | null>(null);
 
   useEffect(() => {
     if (!readyEnvironmentId) return;
     let cancelled = false;
     void rubatoApp
-      .mobileSetup(readyEnvironmentId)
+      .mobileApk(readyEnvironmentId)
       .then((res) => {
-        if (!cancelled) setSetup(res);
+        if (!cancelled) setInfo(res);
       })
       .catch(() => {});
     return () => {
@@ -48,8 +48,8 @@ export function RubatoMobileAppRow() {
     };
   }, [readyEnvironmentId]);
 
-  const apkUrl = setup?.apk.downloadUrl ?? FALLBACK_ANDROID_APK_URL;
-  const testflightUrl = setup?.testflightUrl ?? null;
+  const apkUrl = info?.apk.downloadUrl ?? FALLBACK_ANDROID_APK_URL;
+  const testflightUrl = info?.testflightUrl ?? null;
 
   return (
     <SettingsRow
@@ -63,9 +63,9 @@ export function RubatoMobileAppRow() {
               Android APK
             </PopoverTrigger>
             <PopoverPopup align="end">
-              <div className="flex max-w-[240px] flex-col items-center gap-3 text-center">
+              <div className="flex max-w-[250px] flex-col items-center gap-3 text-center">
                 <PopoverTitle>Rubato for Android (APK)</PopoverTitle>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-[13px] text-muted-foreground">
                   Scan with your phone camera to download and install Rubato.apk.
                 </p>
                 <div className="rounded-lg bg-white p-2">
@@ -77,16 +77,10 @@ export function RubatoMobileAppRow() {
                     title="Rubato Android APK link"
                   />
                 </div>
-                <div className="flex w-full items-center justify-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openExternalUrl(apkUrl)}
-                  >
-                    <ExternalLinkIcon className="size-3.5" />
-                    Download APK
-                  </Button>
-                </div>
+                <Button size="sm" variant="outline" onClick={() => openExternalUrl(apkUrl)}>
+                  <ExternalLinkIcon className="size-3.5" />
+                  Download APK
+                </Button>
               </div>
             </PopoverPopup>
           </Popover>
@@ -98,9 +92,9 @@ export function RubatoMobileAppRow() {
                 iPhone (TestFlight)
               </PopoverTrigger>
               <PopoverPopup align="end">
-                <div className="flex max-w-[240px] flex-col items-center gap-3 text-center">
+                <div className="flex max-w-[250px] flex-col items-center gap-3 text-center">
                   <PopoverTitle>Rubato for iPhone (TestFlight)</PopoverTitle>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-[13px] text-muted-foreground">
                     Scan with your iPhone camera to open TestFlight and install Rubato.
                   </p>
                   <div className="rounded-lg bg-white p-2">
@@ -130,9 +124,9 @@ export function RubatoMobileAppRow() {
                 iPhone
               </PopoverTrigger>
               <PopoverPopup align="end">
-                <div className="flex max-w-[230px] flex-col gap-2">
+                <div className="flex max-w-[240px] flex-col gap-2">
                   <PopoverTitle>iPhone (TestFlight)</PopoverTitle>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-[13px] text-muted-foreground">
                     Public TestFlight link is coming soon. Android APK is ready to install now.
                   </p>
                 </div>

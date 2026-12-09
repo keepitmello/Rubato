@@ -28,7 +28,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { androidReleaseSource, readAndroidBuild } from './android-release.mjs';
-import { getMobileSetupStatus, installTailscale, openTailscaleApp } from './mobile-setup.mjs';
+import { getMobileApkInfo, getMobileSetupStatus, installTailscale, openTailscaleApp } from './mobile-setup.mjs';
 import { findBundleDir, readBundleManifest } from '../../../rubato-pi/src/runtime-paths.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -300,6 +300,13 @@ export function createAppService(options = {}) {
   };
   Object.assign(actions, {
     android: async () => ({ android: (await androidBuild({ waitMs: releaseWaitMs }))?.info ?? null }),
+    'mobile-apk': async () => {
+      const local = readAndroidBuild(androidDir) ?? (await release.cached());
+      return getMobileApkInfo({
+        releaseVersion: manifest?.version ?? null,
+        androidInfo: local?.info ?? null,
+      });
+    },
     'mobile-setup': async () => {
       const local = readAndroidBuild(androidDir) ?? (await release.cached());
       return getMobileSetupStatus({

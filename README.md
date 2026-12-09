@@ -93,7 +93,7 @@ Rubato의 [기억](docs/philosophy/memory.md)은 몇 달을 함께 일해도 첫
    - **macOS (Apple Silicon)**: [Rubato-Installer.dmg 바로 받기](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.dmg) → 파일을 열고 **Install Rubato**를 더블클릭합니다.
    - **Windows (x64)**: [Rubato-Installer.exe 바로 받기](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.exe) → 받은 파일을 바로 실행합니다. *(파란 Windows 보안 안내창이 뜨면 **추가 정보 → 실행**을 누르세요.)*
 2. **계정 연결** — **설정 → Providers**에서 평소 쓰는 구독 계정이나 API 키(Claude, OpenAI Codex, Cursor, xAI, Kiro, Antigravity)에 로그인하면 바로 대화를 시작할 수 있습니다.
-3. **모바일 연결 (선택)** — 데스크톱과 폰에 [Tailscale](https://tailscale.com/download)을 켠 뒤 **iOS**(TestFlight)나 **Android** 앱으로 **설정 → Connections**의 QR 코드를 찍으면 밖에서도 내 데스크톱 화면 그대로 이어서 씁니다.
+3. **모바일 연결 (선택, Android 지원 · iOS TestFlight 준비 중)** — **설정 → 연결 및 기기** 맨 위의 3단계 안내를 따라 [Rubato.apk](https://github.com/keepitmello/Rubato/releases/latest/download/Rubato.apk) 설치 → 데스크톱·휴대폰 [Tailscale](https://tailscale.com/download) 로그인 → 연결 QR 스캔 순으로 진행하면 밖에서도 내 데스크톱 루바토를 그대로 이어서 씁니다.
 
 창을 닫아도 맥 메뉴바와 윈도우 시스템 트레이에 조용히 남아 하던 일과 원격 연결을 계속 이어갑니다. 업데이트도 작업 도중 백그라운드에서 받아 두었다가 진행 중인 실행이 안전하게 끝난 뒤 깔끔하게 올라갑니다. *(버전별 릴리스 노트나 이전 버전은 [GitHub Releases](https://github.com/keepitmello/Rubato/releases)에서 확인할 수 있습니다.)*
 
