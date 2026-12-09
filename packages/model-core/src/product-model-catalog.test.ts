@@ -206,6 +206,8 @@ describe("product model catalog", () => {
     expect(productCatalogLabel({ provider: "agy", id: "main/gemini-4-neon" })).toBe("Neon 4")
     expect(productCatalogLabel({ provider: "agy", id: "sub/gemini-4-neon" })).toBe("Neon 4 [sub]")
     expect(productCatalogLabel({ provider: "agy", id: "sub2/gemini-4-neon" })).toBe("Neon 4 [sub2]")
+    expect(productCatalogLabel({ provider: "agy", id: "main/gemini-4-carbon" })).toBe("Carbon 4")
+    expect(productCatalogLabel({ provider: "agy", id: "sub/gemini-4-carbon" })).toBe("Carbon 4 [sub]")
     expect(productCatalogLabel({ provider: "agy", id: "main/gemini-4-argon" })).toBe("Argon 4")
     expect(productCatalogLabel({ provider: "agy", id: "sub/gemini-4-argon" })).toBe("Argon 4 [sub]")
     expect(productCatalogLabel({ provider: "agy", id: "main/gemini-4-hydrogen" })).toBe("Hydrogen 4")
@@ -215,8 +217,10 @@ describe("product model catalog", () => {
       agyAccount: { primary: false, label: "회사" },
     })).toBe("Neon 4 [회사]")
     expect(isProductCatalogSlug("agy/main/gemini-4-neon")).toBe(true)
+    expect(isProductCatalogSlug("agy/main/gemini-4-carbon")).toBe(true)
     expect(isProductCatalogSlug("agy/sub/gemini-4-neon")).toBe(true)
     expect(isProductCatalogSlug("agy/gemini-4-neon")).toBe(true)
+    expect(isProductCatalogSlug("agy/gemini-4-carbon")).toBe(true)
     expect(isProductCatalogSlug("google-antigravity/gemini-4-neon")).toBe(false)
 
     const rows = [
@@ -225,6 +229,7 @@ describe("product model catalog", () => {
       { provider: "anthropic", id: `${OPUS}-sub` },
       { provider: "agy", id: "main/gemini-4-hydrogen" },
       { provider: "agy", id: "sub/gemini-4-neon" },
+      { provider: "agy", id: "main/gemini-4-carbon" },
       { provider: "agy", id: "main/gemini-4-neon" },
       { provider: "anthropic", id: OPUS },
     ]
@@ -232,6 +237,7 @@ describe("product model catalog", () => {
     expect(sortProductCatalogItems(rows).map(pick)).toEqual([
       `anthropic/${OPUS}`,
       "agy/main/gemini-4-neon",
+      "agy/main/gemini-4-carbon",
       "agy/main/gemini-4-hydrogen",
       `anthropic/${OPUS}-sub`,
       "agy/sub/gemini-4-neon",

@@ -51,6 +51,12 @@ function isGemini4Argon(model: string): boolean {
   return (provider === "google-vertex" || provider === "google-antigravity" || provider === "agy") && id === "gemini-4-argon"
 }
 
+/** Antigravity serves gemini-4-carbon at MEDIUM by default (low/medium/high). */
+function isGemini4Carbon(model: string): boolean {
+  const { provider, id } = providerAndId(model)
+  return (provider === "google-antigravity" || provider === "agy") && id === "gemini-4-carbon"
+}
+
 /** Antigravity serves gemini-4-hydrogen at thinkingLevel 2 (MEDIUM) by default. */
 function isGemini4Hydrogen(model: string): boolean {
   const { provider, id } = providerAndId(model)
@@ -65,7 +71,7 @@ function isGemini4Hydrogen(model: string): boolean {
  */
 export function configuredModelEffort(model: string): ConfiguredModelEffort | undefined {
   if (typeof model !== "string" || model.trim().length === 0) return undefined
-  if (isSolModel(model) || isAntigravityFlash(model) || isGemini4Argon(model) || isGemini4Hydrogen(model)) return "medium"
+  if (isSolModel(model) || isAntigravityFlash(model) || isGemini4Argon(model) || isGemini4Carbon(model) || isGemini4Hydrogen(model)) return "medium"
   if (isClaudeOpus5Model(model) || isClaudeFable5Model(model) || isGrok47Model(model) || isAntigravityNeon(model)) return "high"
   return undefined
 }
