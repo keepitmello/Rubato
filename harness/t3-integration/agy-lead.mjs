@@ -52,6 +52,7 @@ export const AGY_SKILLS = Object.freeze([
   'visual-delivery',
   'work-intent',
   'wrapping-sessions',
+  'write-korean',
 ]);
 
 const FRONTMATTER = agentHeader(LEAD_AGENT, '루바토 리드 — 방향을 같이 잡고, 맡긴 작업을 확인까지 마무리하는 메인 에이전트');
