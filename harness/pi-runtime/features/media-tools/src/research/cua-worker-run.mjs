@@ -164,8 +164,12 @@ export function buildWorkerEnv(baseEnv = process.env, platform = process.platfor
 		const current = env[pathKey] ?? "";
 		const parts = current ? current.split(";").filter(Boolean) : [];
 		const lower = new Set(parts.map((p) => p.toLowerCase()));
-		const additions = [join(localAppData, "cua-driver"), join(home, ".local", "bin")]
-			.filter((p) => !lower.has(p.toLowerCase()));
+		const additions = [
+			join(localAppData, "Programs", "Cua", "cua-driver", "bin"),
+			join(home, ".cua-driver", "packages", "current"),
+			join(localAppData, "cua-driver"),
+			join(home, ".local", "bin"),
+		].filter((p) => !lower.has(p.toLowerCase()));
 		if (additions.length > 0) {
 			env[pathKey] = [...additions, ...parts].join(";");
 		}
