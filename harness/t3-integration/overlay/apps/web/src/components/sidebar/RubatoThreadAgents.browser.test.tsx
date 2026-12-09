@@ -237,23 +237,6 @@ describe("agents under Working threads", () => {
     }
   });
 
-  it("unfolds every team in Working from its header, and folds them back", async () => {
-    const { screen, restore } = await renderSidebar(true);
-    try {
-      await vi.waitFor(() => expect(screen.container.querySelector("[data-rubato-expand-all]")).not.toBeNull());
-      const button = screen.container.querySelector<HTMLButtonElement>("[data-rubato-expand-all]")!;
-      expect(button.getAttribute("data-rubato-expand-all")).toBe("expand");
-      await userEvent.click(button);
-      await vi.waitFor(() => expect(screen.container.querySelectorAll("[data-rubato-thread-agents]")).toHaveLength(2));
-      expect(button.getAttribute("data-rubato-expand-all")).toBe("collapse");
-      await userEvent.click(button);
-      await vi.waitFor(() => expect(screen.container.querySelectorAll("[data-rubato-thread-agents]")).toHaveLength(0));
-    } finally {
-      await screen[Symbol.asyncDispose]();
-      restore();
-    }
-  });
-
   it("draws Working's threads and the companions' leads as two lines or one when the person picks it", async () => {
     for (const density of ["mid", "slim"] as const) {
       const { screen, restore } = await renderSidebar(true, { rubatoWorkingDensity: density, rubatoCompanionDensity: density });

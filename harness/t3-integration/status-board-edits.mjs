@@ -96,9 +96,8 @@ export const statusBoardEdits = {
   'apps/web/src/components/Sidebar.tsx': [
     ['import { RubatoRecentBox } from "./sidebar/RubatoRecentBox";\n',
       'import { useWorkingAgentThreadKeys } from "../state/rubatoWorkingAgents";\n'
-        + 'import { threadKeyOfLead, useCompanionLeadGroups } from "../state/rubatoCompanionLeads";\n'
+        + 'import { useCompanionLeadGroups } from "../state/rubatoCompanionLeads";\n'
         + 'import { RubatoCompanionWork } from "./sidebar/RubatoCompanionWork";\n'
-        + 'import { RubatoExpandAllAgents } from "./sidebar/rubatoSidebarFold";\n'
         + 'import { useWorkingDensity, workingRowLayout } from "./sidebar/rubatoWorkingDensity";\n'],
     ['  const rubatoBlocks = useRubatoSidebarBlocks(threadListRef);\n', [
       '  const rubatoBlocks = useRubatoSidebarBlocks(threadListRef);',
@@ -107,14 +106,6 @@ export const statusBoardEdits = {
       '  const rubatoCompanionLeadCount = rubatoCompanionLeads.reduce((sum, group) => sum + group.leads.length, 0);',
       '  // Rubato: how Working draws its threads (Settings > Sidebar, sidebar/rubatoWorkingDensity.ts).',
       '  const rubatoWorkingDensity = useWorkingDensity();',
-      '  // Rubato: what Working\'s "Expand all" unfolds: every thread\'s agents there, the leads\' too.',
-      '  const rubatoAgentThreadKeys = useWorkingAgentThreadKeys();',
-      '  const rubatoExpandKeys = [',
-      '    ...workingThreads.map(threadShellKey).filter((key) => rubatoAgentThreadKeys.has(key)),',
-      '    ...rubatoCompanionLeads.flatMap((group) =>',
-      '      group.leads.filter((lead) => lead.agents.length > 0).map(threadKeyOfLead),',
-      '    ),',
-      '  ].map((key) => `agents:${key}`);',
       '',
     ].join('\n'), 'replace'],
     ['      working: workingThreads.length > 0 ? rowsOf(visibleWorkingThreads, "working") : null,\n', [
@@ -124,8 +115,7 @@ export const statusBoardEdits = {
       '',
     ].join('\n'), 'replace'],
     ['`Working`}\n                              count={workingThreads.length}\n',
-      '`Working`}\n                              count={workingThreads.length + rubatoCompanionLeadCount}\n'
-        + '                              rubatoAction={<RubatoExpandAllAgents keys={rubatoExpandKeys} />}\n',
+      '`Working`}\n                              count={workingThreads.length + rubatoCompanionLeadCount}\n',
       'replace'],
     // Rubato: Working's threads as a card, two lines or one (Settings > Sidebar).
     ['                          variant={rowVariant}\n                          layout={rowLayout}\n', [
@@ -166,19 +156,6 @@ export const statusBoardEdits = {
       '      input.rubatoAgentThreads.has(threadShellKey(thread)))',
       '',
     ].join('\n'), 'replace'],
-  ],
-  // Rubato: a control beside a shelf header's label (Working's "Expand all").
-  'apps/web/src/components/sidebar/SidebarListMarkers.tsx': [
-    ['  toggle: { expanded: boolean; onToggle: () => void };\n}) {\n  const shelf =\n',
-      '  toggle: { expanded: boolean; onToggle: () => void };\n  rubatoAction?: ReactNode;\n}) {\n  const shelf =\n',
-      'replace'],
-    ['        {props.label}\n      </CollapsibleSectionHeader>\n    </SortableSidebarMarker>\n',
-      '        {props.label}\n      </CollapsibleSectionHeader>\n'
-        + '      {props.rubatoAction ? (\n'
-        + '        <span className="absolute inset-y-0 right-6 z-10 flex items-center">{props.rubatoAction}</span>\n'
-        + '      ) : null}\n'
-        + '    </SortableSidebarMarker>\n',
-      'replace'],
   ],
   'apps/web/src/components/sidebar/SidebarThreadRow.tsx': [
     ['import { RubatoCacheHoverRow } from "./RubatoCacheCapsule";\n', [
