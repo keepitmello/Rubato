@@ -82,8 +82,8 @@ export function RubatoSessionPromptSection(props: {
   if (!available) return null;
   return (
     <>
-      <Text className="px-5 pb-2 pt-2 text-sm font-t3-medium text-foreground-muted">{RUBATO_SESSION_PROMPT_TITLE}</Text>
-      <View className="mx-4 mb-5 overflow-hidden rounded-2xl bg-grouped-card">
+      <Text className="px-5 pb-2 pt-5 text-sm font-t3-medium text-foreground-muted">{RUBATO_SESSION_PROMPT_TITLE}</Text>
+      <View className="mx-4 overflow-hidden rounded-2xl bg-grouped-card">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${RUBATO_SESSION_PROMPT_TITLE}: ${choice?.label ?? "Rubato 기본"}`}

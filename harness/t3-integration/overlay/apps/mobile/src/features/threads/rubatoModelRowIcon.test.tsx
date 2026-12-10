@@ -63,7 +63,7 @@ function makeOption(overrides: {
   };
 }
 
-function renderRow(option: ModelOption) {
+function renderRow(option: ModelOption, showProvider = true) {
   renderToStaticMarkup(
     <ModelRowContent
       option={option}
@@ -72,7 +72,7 @@ function renderRow(option: ModelOption) {
       isFavorite
       favoritesLoaded
       onToggleFavorite={() => {}}
-      showProvider
+      showProvider={showProvider}
       isFirst
       isLast
       labelNumberOfLines={1}
@@ -129,5 +129,23 @@ describe("ModelRowContent favorite model icons", () => {
         captured.instanceIcons[0]!.model as string,
       ),
     ).toEqual({ kind: "mark", mark: "gemini" });
+  });
+
+  it("renders vendor marks for Rubato models even inside the Rubato provider section", () => {
+    renderRow(makeOption({ driver: "rubato-pi", model: "anthropic/claude-opus-5-5" }), false);
+    renderRow(makeOption({ driver: "rubato-pi", model: "openai-codex/gpt-6-astra" }), false);
+
+    expect(captured.providerIcons).toEqual([
+      { provider: "rubato-pi", model: "anthropic/claude-opus-5-5" },
+      { provider: "rubato-pi", model: "openai-codex/gpt-6-astra" },
+    ]);
+    expect(captured.instanceIcons).toEqual([]);
+  });
+
+  it("keeps single-vendor provider rows without a redundant row icon when showProvider is false", () => {
+    renderRow(makeOption({ driver: "claudeAgent", model: "claude-opus-5-5" }), false);
+
+    expect(captured.providerIcons).toEqual([]);
+    expect(captured.instanceIcons).toEqual([]);
   });
 });
