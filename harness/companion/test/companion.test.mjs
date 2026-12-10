@@ -6,8 +6,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   ASK_FIRST_LIMIT, DEFAULT_ASK_FIRST, DEFAULT_SETTINGS, HEARTBEAT_MINUTES, askFirstText, PIECES, defaultPiecePath, REFLECT_NOTE_LIMIT, SEEDED_PIECES, basePiecePath, clearPersonaReviewRequest, composeCompanionPrompt,
-  companionPaths, moveBaseToDefault, pendingDefaultChanges, personalPiecePath, readPersonaReviewRequest, readPieces,
-  readSettings, requestPersonaReview, seedPromptPieces, writePiece, writeSettings,
+  companionPaths, dismissWorkingLeads, moveBaseToDefault, pendingDefaultChanges, personalPiecePath, promoteThreadToOrdinary,
+  readPersonaReviewRequest, readPieces, readSettings, readThreadPlacements, readWorkingDismissed, requestPersonaReview,
+  restoreWorkingLeads, seedPromptPieces, writePiece, writeSettings,
 } from '../companion.mjs';
 
 const defaultsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'prompts', 'companion');
@@ -476,4 +477,23 @@ test('the composed prompt carries the person\'s ask-first list right after the c
   assert.ok(!own.includes(DEFAULT_ASK_FIRST));
   writeSettings({ approval: { askFirst: '' } }, env);
   assert.match(composeCompanionPrompt({ defaultsDir, env }), /## 먼저 물어볼 것\n\n[^\n]+\n\n따로 적은 기준은 없어\./);
+});
+
+test('working lead dismissals persist beside placements, prune past 7d, and restore on undo', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rubato-dismiss-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { RUBATO_COMPANIONS_REGISTRY: path.join(dir, 'companions.json'), RUBATO_COMPANION_HOME: path.join(dir, 'home') };
+  const t0 = 1_700_000_000_000;
+  promoteThreadToOrdinary('sess-ordinary', { companionId: 'segno', now: t0 }, env);
+  const afterDismiss = dismissWorkingLeads(['sess-a', 'sess-b'], { now: t0, minTimestamp: t0 + 500 }, env);
+  assert.equal(afterDismiss.workingDismissed['sess-a'], t0 + 500);
+  assert.equal(afterDismiss.workingDismissed['sess-b'], t0 + 500);
+  assert.equal(readThreadPlacements(env)['sess-ordinary']?.mode, 'ordinary', 'dismiss keeps existing placements');
+  promoteThreadToOrdinary('sess-ordinary-2', { companionId: 'segno', now: t0 + 1000 }, env);
+  assert.equal(readWorkingDismissed(env, { now: t0 + 1000 })['sess-a'], t0 + 500, 'promote keeps existing dismissals');
+  const afterRestore = restoreWorkingLeads(['sess-a'], { now: t0 + 2000 }, env);
+  assert.equal(afterRestore.workingDismissed['sess-a'], undefined);
+  assert.equal(afterRestore.workingDismissed['sess-b'], t0 + 500);
+  const eightDaysLater = t0 + 8 * 24 * 60 * 60 * 1000;
+  assert.deepEqual(readWorkingDismissed(env, { now: eightDaysLater }), {});
 });

@@ -1,3 +1,5 @@
+import * as DateTime from "effect/DateTime";
+
 export type CompanionThreadPlacement =
   | { readonly mode: "ordinary"; readonly companionId: string | null; readonly updatedAt?: number }
   | { readonly mode: "companion"; readonly companionId: string; readonly updatedAt?: number };
@@ -103,17 +105,33 @@ export interface CompanionLeadShell {
   readonly id: string;
   readonly environmentId: string;
   readonly createdAt: string;
+  readonly updatedAt?: string;
   readonly archivedAt: string | null;
   readonly runtime: { readonly status: string } | null;
-  readonly latestRun: { readonly status: string } | null;
+  readonly latestRun: {
+    readonly status: string;
+    readonly startedAt?: string | null;
+    readonly completedAt?: string | null;
+  } | null;
   readonly source?: { readonly latestVisibleMessage?: { readonly role: string; readonly text: string } | null } | null;
 }
+
+export const COMPANION_IDLE_TTL_MS = 24 * 60 * 60 * 1000;
+export const COMPANION_IDLE_VISIBLE_LIMIT = 3;
+
+export type WorkingDismissedMap = Readonly<Record<string, number>>;
+
+export type CompanionLeadEndStatus = "completed" | "failed" | "stopped";
 
 export interface CompanionLead<T, A> {
   readonly thread: T;
   /** The first line of what the lead last said; null before it has said anything. */
   readonly said: string | null;
   readonly agents: readonly A[];
+  /** True while the lead's own run or one of its agents is active. */
+  readonly active: boolean;
+  /** Last activity epoch ms (used for ordering idle leads, 24h TTL and dismiss comparison). */
+  readonly activityAt: number;
 }
 
 /** A companion as the lists know it; `environmentId` names its Mac where a list spans several. */
@@ -127,7 +145,21 @@ export interface CompanionLeadOwner {
 export interface CompanionLeadGroup<T, A> {
   /** The companion, on the Mac its leads run on. */
   readonly companion: CompanionLeadOwner & { readonly environmentId: string };
+  /** Active leads first, then all non-dismissed idle leads within the TTL window. */
   readonly leads: readonly CompanionLead<T, A>[];
+  /** Active leads plus the first `idleVisibleLimit` idle leads shown before the fold row. */
+  readonly visibleLeads: readonly CompanionLead<T, A>[];
+  /** Remaining idle leads within the TTL window folded under a single summary row. */
+  readonly overflowIdleLeads: readonly CompanionLead<T, A>[];
+  /** Total idle leads in this group (visible + overflow). */
+  readonly idleCount: number;
+}
+
+export interface CompanionLeadGroupsOptions {
+  readonly now?: number;
+  readonly idleTtlMs?: number;
+  readonly idleVisibleLimit?: number;
+  readonly dismissedByEnvironment?: ReadonlyMap<string, WorkingDismissedMap>;
 }
 
 const ACTIVE_RUN = new Set(["preparing", "queued", "starting", "running", "waiting"]);
@@ -138,6 +170,36 @@ export function leadRunIsActive(thread: Pick<CompanionLeadShell, "runtime" | "la
     (thread.runtime !== null && ACTIVE_RUN.has(thread.runtime.status)) ||
     (thread.latestRun !== null && ACTIVE_RUN.has(thread.latestRun.status))
   );
+}
+
+/** Last activity timestamp (epoch ms) for a companion lead. */
+export function leadActivityAt(
+  thread: Pick<CompanionLeadShell, "createdAt" | "updatedAt" | "latestRun">,
+): number {
+  let latest = Number.NaN;
+  for (const candidate of [
+    thread.latestRun?.completedAt,
+    thread.latestRun?.startedAt,
+    thread.updatedAt,
+    thread.createdAt,
+  ]) {
+    if (!candidate) continue;
+    const parsed = Date.parse(candidate);
+    if (Number.isFinite(parsed) && (!Number.isFinite(latest) || parsed > latest)) {
+      latest = parsed;
+    }
+  }
+  return latest;
+}
+
+/** End outcome for an idle companion lead. */
+export function leadEndStatus(
+  thread: Pick<CompanionLeadShell, "latestRun">,
+): CompanionLeadEndStatus {
+  const status = thread.latestRun?.status;
+  if (status === "failed") return "failed";
+  if (status === "interrupted" || status === "cancelled") return "stopped";
+  return "completed";
 }
 
 /** The first line of the lead's latest reply, without Markdown marks. */
@@ -152,26 +214,56 @@ export function leadSaid(thread: Pick<CompanionLeadShell, "source">): string | n
 }
 
 /**
- * The companions' leads at work, grouped by companion in the companions' order, each group's
- * newest lead first. A lead is at work while its run is or while an agent it started is, as a
- * thread of the person's own stays in Working. A companion is one per Mac: two Macs' companions
- * with the same id are two groups. One no longer listed keeps its id as its name.
+ * The companions' leads for the Working section, grouped by companion in the companions' order.
+ * Active leads (own run active or any agent working) always show first; recently idle leads stay
+ * visible for `idleTtlMs` (default 24h) unless manually dismissed, with the first
+ * `idleVisibleLimit` (default 3) shown directly and the rest in `overflowIdleLeads`.
  */
 export function companionLeadGroups<T extends CompanionLeadShell, A>(
   work: readonly HiddenCompanionWork<T>[],
   agentsOf: (thread: T) => readonly A[],
   companions: readonly CompanionLeadOwner[],
+  options?: CompanionLeadGroupsOptions,
 ): CompanionLeadGroup<T, A>[] {
-  const groups = new Map<string, { companionId: string; environmentId: string; leads: CompanionLead<T, A>[] }>();
+  const now = options?.now ?? DateTime.toEpochMillis(DateTime.nowUnsafe());
+  const idleTtlMs = options?.idleTtlMs ?? COMPANION_IDLE_TTL_MS;
+  const idleVisibleLimit = Math.max(0, options?.idleVisibleLimit ?? COMPANION_IDLE_VISIBLE_LIMIT);
+  const dismissedByEnvironment = options?.dismissedByEnvironment;
+  const groups = new Map<
+    string,
+    { companionId: string; environmentId: string; active: CompanionLead<T, A>[]; idle: CompanionLead<T, A>[] }
+  >();
   for (const { thread, companionId } of work) {
     if (thread.archivedAt !== null) continue;
     const agents = agentsOf(thread);
-    if (!leadRunIsActive(thread) && agents.length === 0) continue;
-    const lead: CompanionLead<T, A> = { thread, said: leadSaid(thread), agents };
+    const active = leadRunIsActive(thread) || agents.length > 0;
+    const activityAt = leadActivityAt(thread);
+    if (!active) {
+      if (idleTtlMs <= 0 || !Number.isFinite(activityAt) || now - activityAt > idleTtlMs) continue;
+      const sessionId = importedWorkSessionId(thread.id) ?? thread.id;
+      const dismissedAt = dismissedByEnvironment?.get(thread.environmentId)?.[sessionId];
+      if (typeof dismissedAt === "number" && Number.isFinite(dismissedAt) && activityAt <= dismissedAt) {
+        continue;
+      }
+    }
+    const lead: CompanionLead<T, A> = {
+      thread,
+      said: leadSaid(thread),
+      agents,
+      active,
+      activityAt: Number.isFinite(activityAt) ? activityAt : 0,
+    };
     const key = `${thread.environmentId}\u0000${companionId}`;
     const group = groups.get(key);
-    if (group) group.leads.push(lead);
-    else groups.set(key, { companionId, environmentId: thread.environmentId, leads: [lead] });
+    if (group) (active ? group.active : group.idle).push(lead);
+    else {
+      groups.set(key, {
+        companionId,
+        environmentId: thread.environmentId,
+        active: active ? [lead] : [],
+        idle: active ? [] : [lead],
+      });
+    }
   }
   const indexOf = (companionId: string, environmentId: string) =>
     companions.findIndex(
@@ -186,6 +278,13 @@ export function companionLeadGroups<T extends CompanionLeadShell, A>(
     .sort((left, right) => rank(left) - rank(right))
     .map((group) => {
       const known = companions[indexOf(group.companionId, group.environmentId)];
+      const activeLeads = [...group.active].sort((left, right) => right.thread.createdAt.localeCompare(left.thread.createdAt));
+      const idleLeads = [...group.idle].sort((left, right) => {
+        const byActivity = right.activityAt - left.activityAt;
+        return byActivity !== 0 ? byActivity : right.thread.createdAt.localeCompare(left.thread.createdAt);
+      });
+      const visibleIdleLeads = idleLeads.slice(0, idleVisibleLimit);
+      const overflowIdleLeads = idleLeads.slice(idleVisibleLimit);
       return {
         companion: {
           id: group.companionId,
@@ -193,7 +292,10 @@ export function companionLeadGroups<T extends CompanionLeadShell, A>(
           ...(known?.nameless ? { nameless: true } : {}),
           environmentId: group.environmentId,
         },
-        leads: [...group.leads].sort((left, right) => right.thread.createdAt.localeCompare(left.thread.createdAt)),
+        leads: [...activeLeads, ...idleLeads],
+        visibleLeads: [...activeLeads, ...visibleIdleLeads],
+        overflowIdleLeads,
+        idleCount: idleLeads.length,
       };
     });
 }
