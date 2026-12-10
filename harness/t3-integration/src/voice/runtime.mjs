@@ -42,7 +42,7 @@ export function createVoiceRuntime({ config, configPath, statePath, env = proces
     return {
       apiKey,
       elevenlabsApiKey,
-      gatewayUrl: !apiKey && !elevenlabsApiKey ? gatewayUrl : null,
+      gatewayUrl,
       openaiGatewayUrl: apiKey ? null : gatewayUrl,
       deviceId,
     };

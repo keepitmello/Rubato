@@ -108,3 +108,35 @@ test('ElevenLabs Scribe v3 Live is preferred when client supports it, with OpenA
   assert.equal(fallback.model, LIVE_TRANSCRIPTION_MODEL);
   assert.equal(fallbackSeen.length, 2);
 });
+
+test('a personal ElevenLabs key does not disable built-in OpenAI dictation', async () => {
+  const gatewayUrl = 'https://gateway.example';
+  const seen = [];
+  const fetchImpl = async (url, options) => {
+    seen.push({ url, body: options.body ? JSON.parse(options.body) : null });
+    if (url.includes('elevenlabs.io')) return new Response('quota exceeded', { status: 429 });
+    return Response.json({ clientSecret: 'gw-openai', model: LIVE_TRANSCRIPTION_MODEL });
+  };
+  const opts = { elevenlabsApiKey: 'sk_personal_el', gatewayUrl, fetchImpl };
+  for (const selection of [
+    { provider: 'openai', supportedProviders: ['elevenlabs', 'openai'] },
+    { provider: 'elevenlabs' }, // an older phone cannot use the chosen provider
+  ]) {
+    seen.length = 0;
+    const minted = await mintLiveTranscription({ ...opts, ...selection });
+    assert.equal(minted.clientSecret, 'gw-openai');
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].url, `${gatewayUrl}/v1/voice/live-token`);
+    assert.equal(seen[0].body.provider, 'openai');
+  }
+
+  seen.length = 0;
+  const options = { ...opts, supportedProviders: ['elevenlabs', 'openai'] };
+  const fallback = await mintLiveTranscription(options);
+  assert.equal(fallback.clientSecret, 'gw-openai');
+  assert.equal(seen.length, 2);
+  assert.match(seen[0].url, /elevenlabs\.io/);
+  assert.equal(seen[1].body.provider, 'openai');
+  await assert.rejects(mintLiveTranscription({ ...options, provider: 'elevenlabs' }), { code: 'rate-limited' });
+  await assert.rejects(mintLiveTranscription({ ...options, gatewayUrl: null }), { code: 'rate-limited' });
+});
