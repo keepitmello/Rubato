@@ -147,7 +147,7 @@ async function createMonitor(
 	registry: MonitorRegistry,
 	input: MonitorCreateInput,
 	execCtx: { cwd?: string } | undefined,
-	restoreAs?: { readonly monitorId: string },
+	restoreAs?: { readonly monitorId: string; readonly wakeCount?: number; readonly deliveryPaused?: boolean },
 ): Promise<TerminalToolResult> {
 	let filter: RegExp | undefined;
 	try {
@@ -197,6 +197,18 @@ async function createMonitor(
 	});
 	ctx.manager.bindMonitorId(monitorId, id);
 	const granted = input.max_wakes === undefined ? undefined : grantWakes(ctx, runtime, id, input.max_wakes);
+	const restoredWakeCount =
+		restoreAs?.wakeCount !== undefined && Number.isFinite(restoreAs.wakeCount)
+			? Math.max(0, Math.trunc(restoreAs.wakeCount))
+			: 0;
+	if (restoredWakeCount > 0) {
+		ctx.wakeBudget?.restoreSpent(intermediateWakeSubjects(runtime, id), restoredWakeCount);
+	}
+	const currentWakeCount = Math.max(
+		restoredWakeCount,
+		ctx.wakeBudget?.spent(intermediateWakeSubjects(runtime, id)) ?? 0,
+	);
+	if (restoreAs?.deliveryPaused) registry.pause([id]);
 	// The tool call site is the only place the branch inputs (command, persistent, filter)
 	// live; hand the captured spec to the session's manifest writer for durable recording.
 	handMonitorSpec(manifestSessionKey(ctx), {
@@ -206,10 +218,12 @@ async function createMonitor(
 			description: input.description,
 			command: input.command,
 			filter: input.filter,
-			cwd: execCtx?.cwd,
+			cwd: runtime.spawned?.cwd ?? execCtx?.cwd,
 			persistent: input.persistent === true,
 			...(granted !== undefined ? { maxWakes: granted } : {}),
 		},
+		...(currentWakeCount > 0 ? { wakeCount: currentWakeCount } : {}),
+		...(restoreAs?.deliveryPaused ? { deliveryPaused: true } : {}),
 	});
 	const note = waitingOn.length > 0 ? `\n${overtakenWaitNote(waitingOn)}` : "";
 	return textResult(`Monitor started with ID: ${monitorId}${note}${wakeAllowanceNote(granted)}`, {
@@ -279,7 +293,15 @@ export function createMonitorRestoreHandlers(ctx: TerminalToolContext): RestoreH
 					...(monitor.maxWakes !== undefined ? { max_wakes: monitor.maxWakes } : {}),
 				};
 				const execCtx = monitor.cwd !== undefined ? { cwd: monitor.cwd } : undefined;
-				return { outcome: outcomeOf(await createMonitor(ctx, registry, input, execCtx, { monitorId: monitor.monitorId })) };
+				return {
+					outcome: outcomeOf(
+						await createMonitor(ctx, registry, input, execCtx, {
+							monitorId: monitor.monitorId,
+							wakeCount: monitor.wakeCount,
+							deliveryPaused: monitor.deliveryPaused,
+						}),
+					),
+				};
 			} catch {
 				return { outcome: "lost" };
 			}

@@ -81,6 +81,24 @@ export class IntermediateWakeBudget {
 		return typeof subject === "string" ? this.#strings.get(subject) ?? 0 : this.#objects.get(subject) ?? 0;
 	}
 
+	/** Highest number of intermediate wakes already spent across these subjects since the last person input. */
+	spent(subjects: readonly Subject[]): number {
+		let count = 0;
+		for (const subject of subjects) count = Math.max(count, this.#count(subject));
+		return count;
+	}
+
+	/** Restore persisted wake usage after a restart; never lowers a count already spent in this session. */
+	restoreSpent(subjects: readonly Subject[], count: number): void {
+		const safe = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+		if (safe === 0) return;
+		for (const subject of subjects) {
+			if (this.#count(subject) >= safe) continue;
+			if (typeof subject === "string") this.#strings.set(subject, safe);
+			else this.#objects.set(subject, safe);
+		}
+	}
+
 	canTake(subjects: readonly Subject[], limit = INTERMEDIATE_WAKE_LIMIT): boolean {
 		return subjects.every(subject => this.#count(subject) < this.#limitOf(subject, limit));
 	}
