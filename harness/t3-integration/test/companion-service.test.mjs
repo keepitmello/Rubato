@@ -465,7 +465,7 @@ test('thread placements promote a companion work thread to ordinary and move it 
   }, env);
 
   // Initially empty placements; S1 lives on segno's panel.
-  assert.deepEqual((await post('thread-placements')).body, { placements: {} });
+  assert.deepEqual((await post('thread-placements')).body, { placements: {}, workingDismissed: {} });
   assert.deepEqual((await post('panel', { companionId: 'segno' })).body.leads.map((l) => l.sessionId), ['S1']);
   assert.deepEqual((await post('panel', { companionId: otherId })).body.leads.map((l) => l.sessionId), []);
 
@@ -507,4 +507,25 @@ test('work moved to a deleted companion remains reachable in ordinary threads', 
   assert.equal(placements.S1.mode, 'ordinary');
   assert.equal(placements.S1.companionId, null);
   assert.deepEqual((await post('panel', { companionId: 'segno' })).body.leads.map((l) => l.sessionId), ['S1']);
+});
+
+test('dismiss-working-leads and restore-working-leads round-trip through thread-placements', async (t) => {
+  const { post } = await setup(t);
+  const dismissed = await post('dismiss-working-leads', { sessionIds: ['S1', 'S2'], minTimestamp: 1_900_000_000_000 });
+  assert.equal(dismissed.status, 200);
+  assert.ok(dismissed.body.workingDismissed.S1 >= 1_900_000_000_000);
+  assert.ok(dismissed.body.workingDismissed.S2 >= 1_900_000_000_000);
+
+  const readBack = await post('thread-placements');
+  assert.equal(readBack.status, 200);
+  assert.equal(readBack.body.workingDismissed.S1, dismissed.body.workingDismissed.S1);
+  assert.equal(readBack.body.workingDismissed.S2, dismissed.body.workingDismissed.S2);
+
+  const restored = await post('restore-working-leads', { sessionIds: ['S1'] });
+  assert.equal(restored.status, 200);
+  assert.equal(restored.body.workingDismissed.S1, undefined);
+  assert.equal(restored.body.workingDismissed.S2, dismissed.body.workingDismissed.S2);
+
+  const bad = await post('dismiss-working-leads', { sessionIds: [] });
+  assert.equal(bad.status, 400);
 });

@@ -679,9 +679,18 @@ export function threadPlacementsPath(env = process.env) {
   return path.join(path.dirname(registryPath(env)), 'companion-thread-placements.json');
 }
 
+const WORKING_DISMISSED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 function validSessionId(sessionId) {
   if (typeof sessionId !== 'string' || !sessionId.trim()) throw new TypeError('sessionId is required.');
   return sessionId.trim();
+}
+
+function validSessionIds(input) {
+  const list = Array.isArray(input) ? input : [input];
+  const ids = [...new Set(list.map((value) => validSessionId(value)))];
+  if (ids.length === 0) throw new TypeError('sessionId is required.');
+  return ids;
 }
 
 function normalizePlacement(raw) {
@@ -692,6 +701,21 @@ function normalizePlacement(raw) {
   if (mode === 'companion' && !companionId) return null;
   const updatedAt = Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0;
   return { mode, companionId, updatedAt };
+}
+
+function normalizeWorkingDismissed(raw, now) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [sessionId, at] of Object.entries(raw)) {
+    if (!sessionId || typeof at !== 'number' || !Number.isFinite(at) || at <= 0) continue;
+    if (now - at > WORKING_DISMISSED_TTL_MS) continue;
+    out[sessionId] = at;
+  }
+  return out;
+}
+
+function writePlacementsFile(placements, workingDismissed, env) {
+  writeJson(threadPlacementsPath(env), { placements, workingDismissed });
 }
 
 export function readThreadPlacements(env = process.env) {
@@ -716,9 +740,16 @@ export function readThreadPlacements(env = process.env) {
   return out;
 }
 
+export function readWorkingDismissed(env = process.env, { now = Date.now() } = {}) {
+  const data = readJson(threadPlacementsPath(env));
+  const raw = data && typeof data === 'object' ? data.workingDismissed : null;
+  return normalizeWorkingDismissed(raw, now);
+}
+
 export function promoteThreadToOrdinary(sessionId, { companionId = null, now = Date.now() } = {}, env = process.env) {
   const id = validSessionId(sessionId);
   const current = readThreadPlacements(env);
+  const workingDismissed = readWorkingDismissed(env, { now });
   const prev = current[id];
   const rememberedCompanion =
     typeof companionId === 'string' && companionId.trim()
@@ -728,7 +759,7 @@ export function promoteThreadToOrdinary(sessionId, { companionId = null, now = D
     ...current,
     [id]: { mode: 'ordinary', companionId: rememberedCompanion, updatedAt: now },
   };
-  writeJson(threadPlacementsPath(env), { placements: next });
+  writePlacementsFile(next, workingDismissed, env);
   return next;
 }
 
@@ -736,12 +767,33 @@ export function moveThreadToCompanion(sessionId, companionId, { now = Date.now()
   const id = validSessionId(sessionId);
   if (typeof companionId !== 'string' || !companionId.trim()) throw new TypeError('companionId is required.');
   const current = readThreadPlacements(env);
+  const workingDismissed = readWorkingDismissed(env, { now });
   const next = {
     ...current,
     [id]: { mode: 'companion', companionId: companionId.trim(), updatedAt: now },
   };
-  writeJson(threadPlacementsPath(env), { placements: next });
+  writePlacementsFile(next, workingDismissed, env);
   return next;
+}
+
+export function dismissWorkingLeads(sessionIds, { now = Date.now(), minTimestamp = 0 } = {}, env = process.env) {
+  const ids = validSessionIds(sessionIds);
+  const placements = readThreadPlacements(env);
+  const current = readWorkingDismissed(env, { now });
+  const mark = Math.max(now, Number.isFinite(minTimestamp) ? minTimestamp : 0);
+  const workingDismissed = { ...current };
+  for (const id of ids) workingDismissed[id] = Math.max(workingDismissed[id] ?? 0, mark);
+  writePlacementsFile(placements, workingDismissed, env);
+  return { placements, workingDismissed };
+}
+
+export function restoreWorkingLeads(sessionIds, { now = Date.now() } = {}, env = process.env) {
+  const ids = validSessionIds(sessionIds);
+  const placements = readThreadPlacements(env);
+  const workingDismissed = { ...readWorkingDismissed(env, { now }) };
+  for (const id of ids) delete workingDismissed[id];
+  writePlacementsFile(placements, workingDismissed, env);
+  return { placements, workingDismissed };
 }
 
 function pieceOf(id) {

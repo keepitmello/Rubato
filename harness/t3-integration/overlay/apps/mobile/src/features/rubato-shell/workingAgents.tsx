@@ -19,6 +19,8 @@ import {
   type CompanionLeadGroup,
   type HiddenCompanionWork,
   companionLeadGroups,
+  importedWorkSessionId,
+  leadEndStatus,
 } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import {
   type WorkingAgent,
@@ -28,9 +30,10 @@ import {
   workingAgentsBySession,
 } from "@t3tools/shared/rubatoWorkingAgents";
 import { AsyncResult } from "effect/reactivity";
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
+import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { SvgXml } from "react-native-svg";
 
 import { ProjectFavicon } from "../../components/ProjectFavicon";
@@ -49,6 +52,7 @@ import { useCompanions } from "../companions/companionsStore";
 import { phoneLocale } from "../companions/copy";
 import { awaitPrepared, postRubato, rubatoFetch } from "../companions/rubatoHttp";
 import { startRoomPoll } from "../companions/roomPoll";
+import { dismissMobileWorkingLeads, useMobileWorkingDismissed } from "./threadListVisibility";
 import { companionIconSvg } from "./workingAgentsModel";
 
 const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
@@ -415,27 +419,51 @@ export function usePhoneCompanionLeads(
 ): PhoneCompanionLeads {
   const agents = useSyncExternalStore(subscribeAgents, readAgents, readAgents);
   const { companions } = useCompanions(visible);
+  const dismissedByEnvironment = useMobileWorkingDismissed();
+  const [now, setNow] = useState(() => Date.now());
+  const hasWork = work.length > 0;
+  useEffect(() => {
+    if (!visible || !hasWork) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, [visible, hasWork]);
   return useMemo(
     () => ({
       groups: companionLeadGroups(
         work,
         (thread) => agents.get(threadKey(thread.environmentId, thread.id)) ?? NO_AGENTS,
         companions.map((companion) => ({ id: companion.id, title: companion.title, environmentId: companion.environmentId })),
+        { now, dismissedByEnvironment },
       ),
       art: new Map(companions.map((companion) => [`${companion.environmentId}:${companion.id}`, companion.art ?? null] as const)),
     }),
-    [work, agents, companions],
+    [work, agents, companions, now, dismissedByEnvironment],
   );
 }
 
-function timeLabel(thread: EnvironmentThreadShell): string {
-  const at = Date.parse(thread.latestUserMessageAt ?? thread.updatedAt);
+function formatElapsedMs(at: number): string {
   if (!Number.isFinite(at)) return "";
   const minutes = Math.max(0, Math.floor((Date.now() - at) / 60_000));
   if (minutes < 1) return l("방금", "now");
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+function timeLabel(thread: EnvironmentThreadShell): string {
+  return formatElapsedMs(Date.parse(thread.latestUserMessageAt ?? thread.updatedAt));
+}
+
+function sessionIdOfLead(lead: CompanionLead<EnvironmentThreadShell, WorkingAgent>): string {
+  return importedWorkSessionId(lead.thread.id) ?? lead.thread.id;
+}
+
+function dismissLeadQuietly(
+  environmentId: EnvironmentId,
+  items: ReadonlyArray<{ readonly sessionId: string; readonly activityAt?: number }>,
+) {
+  void dismissMobileWorkingLeads(environmentId, items).catch(() => {});
 }
 
 export type PhoneLeadDensity = "card" | "mid" | "slim";
@@ -487,27 +515,51 @@ function CompanionGroup(props: {
   projectFor: (thread: EnvironmentThreadShell) => LeadProject | null;
   onSelectThread: (thread: EnvironmentThreadShell) => void;
 }) {
-  const { companion, leads } = props.group;
+  const { companion, leads, visibleLeads, overflowIdleLeads, idleCount } = props.group;
   const [open, toggle] = usePhoneFold(`companion:${companion.environmentId}:${companion.id}`, true);
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const openedSwipe = useRef<SwipeableMethods | null>(null);
+  const idleLeads = useMemo(() => leads.filter((lead) => !lead.active), [leads]);
+  const shownLeads = overflowOpen ? leads : visibleLeads;
+  const clearAllIdle = () => {
+    openedSwipe.current?.close();
+    if (idleLeads.length === 0) return;
+    dismissLeadQuietly(
+      companion.environmentId as EnvironmentId,
+      idleLeads.map((lead) => ({ sessionId: sessionIdOfLead(lead), activityAt: lead.activityAt })),
+    );
+  };
   return (
     <View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        onPress={toggle}
-        className={`${inset(props.pane)} min-h-[44px] flex-row items-center gap-2.5 active:opacity-60`}
-      >
-        <CompanionMark environmentId={companion.environmentId} companionId={companion.id} art={props.art} title={companion.title} />
-        <Text numberOfLines={1} className="min-w-0 flex-1 text-[15px] font-t3-bold text-foreground">
-          {companion.title}
-        </Text>
-        <Text className="text-sm tabular-nums text-foreground-muted">{leads.length}</Text>
-        <SymbolView name={open ? "chevron.down" : "chevron.right"} size={11} tintColorClassName="text-foreground-muted" />
-      </Pressable>
+      <View className={`${inset(props.pane)} min-h-[44px] flex-row items-center gap-2`}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          onPress={toggle}
+          className="min-h-[44px] min-w-0 flex-1 flex-row items-center gap-2.5 active:opacity-60"
+        >
+          <CompanionMark environmentId={companion.environmentId} companionId={companion.id} art={props.art} title={companion.title} />
+          <Text numberOfLines={1} className="min-w-0 flex-1 text-[15px] font-t3-bold text-foreground">
+            {companion.title}
+          </Text>
+          <Text className="text-sm tabular-nums text-foreground-muted">{leads.length}</Text>
+          <SymbolView name={open ? "chevron.down" : "chevron.right"} size={11} tintColorClassName="text-foreground-muted" />
+        </Pressable>
+        {open && idleCount > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={l("완료 항목 모두 치우기", "Clear completed")}
+            onPress={clearAllIdle}
+            className="min-h-[32px] justify-center rounded-md px-2 active:opacity-60"
+          >
+            <Text className="text-xs font-medium text-foreground-muted">{l("치우기", "Clear")}</Text>
+          </Pressable>
+        ) : null}
+      </View>
       {open ? (
         <View className={props.pane === "sidebar" ? "ml-[22px] mr-3" : "ml-[30px] mr-5"}>
           <View className="border-l-[0.5px] border-border pl-3">
-            {leads.map((lead) => (
+            {shownLeads.map((lead) => (
               <LeadRow
                 key={threadKey(lead.thread.environmentId, lead.thread.id)}
                 lead={lead}
@@ -515,8 +567,39 @@ function CompanionGroup(props: {
                 pane={props.pane}
                 project={props.projectFor(lead.thread)}
                 onSelectThread={props.onSelectThread}
+                onSwipeOpen={(swipe) => {
+                  if (openedSwipe.current !== swipe) openedSwipe.current?.close();
+                  openedSwipe.current = swipe;
+                }}
               />
             ))}
+            {overflowIdleLeads.length > 0 ? (
+              <View className="min-h-[36px] flex-row items-center justify-between gap-2 py-1">
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setOverflowOpen((prev) => !prev)}
+                  className="min-h-[32px] min-w-0 flex-1 flex-row items-center gap-1.5 active:opacity-60"
+                >
+                  <SymbolView
+                    name={overflowOpen ? "chevron.down" : "chevron.right"}
+                    size={10}
+                    tintColorClassName="text-foreground-muted"
+                  />
+                  <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                    {overflowOpen
+                      ? l("접기", "Show less")
+                      : l(`완료 ${overflowIdleLeads.length}건 더 보기`, `${overflowIdleLeads.length} more completed`)}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={clearAllIdle}
+                  className="min-h-[32px] justify-center px-1.5 active:opacity-60"
+                >
+                  <Text className="text-xs text-foreground-muted">{l("모두 치우기", "Clear all")}</Text>
+                </Pressable>
+              </View>
+            ) : null}
           </View>
         </View>
       ) : null}
@@ -535,12 +618,14 @@ function LeadRow(props: {
   pane: Pane;
   project: LeadProject | null;
   onSelectThread: (thread: EnvironmentThreadShell) => void;
+  onSwipeOpen: (swipe: SwipeableMethods) => void;
 }) {
   const { lead, density, project } = props;
   const { thread } = lead;
   const theme = useUniwindTheme();
   const surface = useMarkSurface(props.pane);
   const [open, toggle] = usePhoneFold(`agents:${thread.environmentId}:${thread.id}`, false);
+  const swipeRef = useRef<SwipeableMethods>(null);
   const hasAgents = lead.agents.length > 0;
   const leadLogo = (
     <View style={{ opacity: 0.6 }}>
@@ -577,9 +662,33 @@ function LeadRow(props: {
       {project.title}
     </Text>
   ) : null;
-  const status = (
+  const endStatus = lead.active ? null : leadEndStatus(thread);
+  const elapsed = lead.active ? timeLabel(thread) : formatElapsedMs(lead.activityAt);
+  const dismissLabel = l("치우기", "Dismiss");
+  const dismissLead = () => {
+    if (lead.active) return;
+    dismissLeadQuietly(thread.environmentId as EnvironmentId, [
+      { sessionId: sessionIdOfLead(lead), activityAt: lead.activityAt },
+    ]);
+  };
+  const status = lead.active ? (
     <Text className="text-xs tabular-nums text-primary">
-      {l("작업 중", "Working")} {timeLabel(thread)}
+      {l("작업 중", "Working")} {elapsed}
+    </Text>
+  ) : (
+    <Text
+      className={
+        endStatus === "failed"
+          ? "text-xs tabular-nums text-destructive"
+          : "text-xs tabular-nums text-foreground-muted"
+      }
+    >
+      {endStatus === "failed"
+        ? l("실패", "Failed")
+        : endStatus === "stopped"
+          ? l("중단", "Stopped")
+          : l("완료", "Done")}
+      {elapsed ? ` ${elapsed}` : ""}
     </Text>
   );
   const title = (
@@ -587,11 +696,15 @@ function LeadRow(props: {
       {thread.title}
     </Text>
   );
-  return (
-    <View>
+  const rowBody = (
+    <View style={{ backgroundColor: surface }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={thread.title}
+        accessibilityActions={!lead.active ? [{ name: "dismiss", label: dismissLabel }] : undefined}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "dismiss") dismissLead();
+        }}
         onPress={() => props.onSelectThread(thread)}
         className={density === "slim" ? "min-h-[44px] justify-center active:opacity-60" : density === "card" ? "gap-1 py-2.5 active:opacity-60" : "gap-1 py-2 active:opacity-60"}
       >
@@ -630,7 +743,7 @@ function LeadRow(props: {
             {title}
             {summary}
             {leadLogo}
-            <Text className="text-sm tabular-nums text-foreground-tertiary">{timeLabel(thread)}</Text>
+            <Text className="text-sm tabular-nums text-foreground-tertiary">{elapsed}</Text>
           </View>
         )}
       </Pressable>
@@ -660,5 +773,30 @@ function LeadRow(props: {
         </View>
       ) : null}
     </View>
+  );
+  if (lead.active) return rowBody;
+  return (
+    <Swipeable
+      ref={swipeRef}
+      overshootRight={false}
+      renderRightActions={(_progress, _drag, swipe) => (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={dismissLabel}
+          onPress={() => {
+            swipe.close();
+            dismissLead();
+          }}
+          className="ml-2 min-w-[72px] justify-center rounded-md bg-primary px-3 active:opacity-80"
+        >
+          <Text className="text-center text-xs font-semibold text-primary-foreground">{dismissLabel}</Text>
+        </Pressable>
+      )}
+      onSwipeableWillOpen={() => {
+        if (swipeRef.current) props.onSwipeOpen(swipeRef.current);
+      }}
+    >
+      {rowBody}
+    </Swipeable>
   );
 }

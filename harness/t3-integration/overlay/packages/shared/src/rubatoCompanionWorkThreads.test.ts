@@ -1,10 +1,13 @@
+import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
 import { workingAgentGroups } from "./rubatoWorkingAgents.ts";
 
 import {
+  COMPANION_IDLE_TTL_MS,
   companionLeadGroups,
   hiddenCompanionWork,
+  leadEndStatus,
   leadSaid,
   resolveCompanionThreadState,
   withoutCompanionWorkThreads,
@@ -125,7 +128,8 @@ it("keeps each Mac's companions apart, even under one id", () => {
   ]);
 });
 
-it("keeps a resting lead while an agent it started works, and drops a finished or archived one", () => {
+it("keeps a resting lead while an agent it started works, drops stale (>24h) or archived ones", () => {
+  const now = Date.parse("2026-12-08T10:00:00.000Z");
   const groups = companionLeadGroups(
     [
       { thread: lead("resting-with-team"), companionId: "segno" },
@@ -134,10 +138,58 @@ it("keeps a resting lead while an agent it started works, and drops a finished o
     ],
     (thread) => (thread.id === "resting-with-team" ? ["st_owner"] : []),
     companions,
+    { now },
   );
   expect(groups.map((group) => group.leads.map((item) => [item.thread.id, item.agents]))).toEqual([
     [["resting-with-team", ["st_owner"]]],
   ]);
+});
+
+it("keeps recently idle leads (<=24h), shows first 3 directly and folds the rest, and honors manual dismissal + wake-up", () => {
+  const now = Date.parse("2026-12-10T12:00:00.000Z");
+  const hoursAgo = (hours: number) => DateTime.formatIso(DateTime.makeUnsafe(now - hours * 60 * 60 * 1000));
+  const work = [
+    { thread: lead("import:rubato:e:active-1", { runtime: running, createdAt: hoursAgo(2) }), companionId: "segno" },
+    { thread: lead("import:rubato:e:idle-1", { latestRun: { status: "completed", completedAt: hoursAgo(1) }, createdAt: hoursAgo(3) }), companionId: "segno" },
+    { thread: lead("import:rubato:e:idle-2", { latestRun: { status: "failed", completedAt: hoursAgo(2) }, createdAt: hoursAgo(4) }), companionId: "segno" },
+    { thread: lead("import:rubato:e:idle-3", { latestRun: { status: "interrupted", completedAt: hoursAgo(3) }, createdAt: hoursAgo(5) }), companionId: "segno" },
+    { thread: lead("import:rubato:e:idle-4", { latestRun: { status: "completed", completedAt: hoursAgo(4) }, createdAt: hoursAgo(6) }), companionId: "segno" },
+    { thread: lead("import:rubato:e:idle-5", { latestRun: { status: "completed", completedAt: hoursAgo(5) }, createdAt: hoursAgo(7) }), companionId: "segno" },
+    { thread: lead("import:rubato:e:expired", { latestRun: { status: "completed", completedAt: DateTime.formatIso(DateTime.makeUnsafe(now - COMPANION_IDLE_TTL_MS - 1_000)) }, createdAt: hoursAgo(30) }), companionId: "segno" },
+    { thread: lead("import:rubato:e:dismissed-still-idle", { latestRun: { status: "completed", completedAt: hoursAgo(2) }, createdAt: hoursAgo(4) }), companionId: "segno" },
+    { thread: lead("import:rubato:e:dismissed-then-ran-again", { latestRun: { status: "completed", completedAt: hoursAgo(0.5) }, createdAt: hoursAgo(6) }), companionId: "segno" },
+    { thread: lead("import:rubato:e:dismissed-now-active", { runtime: running, createdAt: hoursAgo(6) }), companionId: "segno" },
+  ];
+  const dismissedByEnvironment = new Map([
+    [
+      "mac",
+      {
+        "dismissed-still-idle": Date.parse(hoursAgo(1.5)),
+        "dismissed-then-ran-again": Date.parse(hoursAgo(1)),
+        "dismissed-now-active": Date.parse(hoursAgo(1)),
+      },
+    ],
+  ]);
+  const [group] = companionLeadGroups(work, () => [], companions, { now, dismissedByEnvironment });
+  expect(group).toBeDefined();
+  // Active leads first, then first 3 idle leads (dismissed-then-ran-again is newest at 0.5h ago!).
+  expect(group!.visibleLeads.map((item) => [item.thread.id.split(":").at(-1), item.active])).toEqual([
+    ["active-1", true],
+    ["dismissed-now-active", true],
+    ["dismissed-then-ran-again", false],
+    ["idle-1", false],
+    ["idle-2", false],
+  ]);
+  // Remaining 3 idle leads within 24h fold into overflowIdleLeads; expired & dismissed-still-idle are dropped.
+  expect(group!.overflowIdleLeads.map((item) => item.thread.id.split(":").at(-1))).toEqual([
+    "idle-3",
+    "idle-4",
+    "idle-5",
+  ]);
+  expect(group!.idleCount).toBe(6);
+  expect(leadEndStatus({ latestRun: { status: "failed" } })).toBe("failed");
+  expect(leadEndStatus({ latestRun: { status: "interrupted" } })).toBe("stopped");
+  expect(leadEndStatus({ latestRun: { status: "completed" } })).toBe("completed");
 });
 
 it("reads the first line of the lead's latest reply without Markdown marks", () => {

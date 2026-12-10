@@ -3,6 +3,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import {
   type CompanionThreadPlacements,
   type HiddenCompanionWork,
+  type WorkingDismissedMap,
   hiddenCompanionWork,
   importedWorkSessionId,
   resolveCompanionThreadState,
@@ -95,10 +96,17 @@ function useCompanionLaunchSessions(visible: boolean) {
         return { environmentId, companionId: null as string | null, ids: answer.sessionIds ?? [] };
       }));
       const placementRes = await Promise.allSettled(environmentIds.map(async (environmentId) => {
-        const answer = await postRubato<{ placements?: CompanionThreadPlacements }>(
+        const answer = await postRubato<{
+          placements?: CompanionThreadPlacements;
+          workingDismissed?: WorkingDismissedMap;
+        }>(
           environmentId, "/rubato/companion", "thread-placements", {}, { timeoutMs: 4_000, signal },
         );
-        return { environmentId, placements: answer.placements ?? {} };
+        return {
+          environmentId,
+          placements: answer.placements ?? {},
+          workingDismissed: answer.workingDismissed ?? {},
+        };
       }));
       if (signal.aborted) return false;
       // Pairing with an older Mac still works: its companion rooms already expose launch records.
@@ -124,6 +132,7 @@ function useCompanionLaunchSessions(visible: boolean) {
       let nextLaunches: Map<string, ReadonlySet<string>> | undefined;
       let nextOrigins: Map<string, ReadonlyMap<string, string>> | undefined;
       let nextPlacements: Map<string, CompanionThreadPlacements> | undefined;
+      let nextDismissed: Map<string, WorkingDismissedMap> | undefined;
       for (const result of [...durable, ...results]) {
         if (result.status !== "fulfilled") continue;
         const { environmentId, companionId, ids } = result.value;
@@ -144,16 +153,22 @@ function useCompanionLaunchSessions(visible: boolean) {
       }
       for (const result of placementRes) {
         if (result.status !== "fulfilled") continue;
-        const { environmentId, placements } = result.value;
+        const { environmentId, placements, workingDismissed } = result.value;
         const prev = (nextPlacements ?? workSnapshot.placements).get(environmentId);
-        if (prev && JSON.stringify(prev) === JSON.stringify(placements)) continue;
-        (nextPlacements ??= new Map(workSnapshot.placements)).set(environmentId, placements);
+        if (!prev || JSON.stringify(prev) !== JSON.stringify(placements)) {
+          (nextPlacements ??= new Map(workSnapshot.placements)).set(environmentId, placements);
+        }
+        const prevDismissed = (nextDismissed ?? workSnapshot.workingDismissed).get(environmentId);
+        if (!prevDismissed || JSON.stringify(prevDismissed) !== JSON.stringify(workingDismissed)) {
+          (nextDismissed ??= new Map(workSnapshot.workingDismissed)).set(environmentId, workingDismissed);
+        }
       }
-      if (nextLaunches || nextOrigins || nextPlacements) {
+      if (nextLaunches || nextOrigins || nextPlacements || nextDismissed) {
         workSnapshot = {
           launches: nextLaunches ?? workSnapshot.launches,
           origins: nextOrigins ?? workSnapshot.origins,
           placements: nextPlacements ?? workSnapshot.placements,
+          workingDismissed: nextDismissed ?? workSnapshot.workingDismissed,
         };
         emitWork();
       }
@@ -166,12 +181,14 @@ interface MobileCompanionWorkSnapshot {
   readonly launches: ReadonlyMap<string, ReadonlySet<string>>;
   readonly origins: ReadonlyMap<string, ReadonlyMap<string, string>>;
   readonly placements: ReadonlyMap<string, CompanionThreadPlacements>;
+  readonly workingDismissed: ReadonlyMap<string, WorkingDismissedMap>;
 }
 
 let workSnapshot: MobileCompanionWorkSnapshot = {
   launches: new Map(),
   origins: new Map(),
   placements: new Map(),
+  workingDismissed: new Map(),
 };
 const workListeners = new Set<() => void>();
 
@@ -199,20 +216,96 @@ function setEnvPlacements(environmentId: string, nextPlacements: CompanionThread
   emitWork();
 }
 
+function setEnvWorkingDismissed(environmentId: string, nextDismissed: WorkingDismissedMap) {
+  const prev = workSnapshot.workingDismissed.get(environmentId);
+  if (prev && JSON.stringify(prev) === JSON.stringify(nextDismissed)) return;
+  const nextMap = new Map(workSnapshot.workingDismissed);
+  nextMap.set(environmentId, nextDismissed);
+  workSnapshot = { ...workSnapshot, workingDismissed: nextMap };
+  emitWork();
+}
+
+export function useMobileWorkingDismissed(): ReadonlyMap<string, WorkingDismissedMap> {
+  return useSyncExternalStore(subscribeWork, getWorkSnapshot, getWorkSnapshot).workingDismissed;
+}
+
 export async function refreshMobileCompanionPlacements(
   environmentId: EnvironmentId,
   signal?: AbortSignal,
 ): Promise<CompanionThreadPlacements | null> {
-  const answer = await postRubato<{ placements?: CompanionThreadPlacements }>(
+  const answer = await postRubato<{
+    placements?: CompanionThreadPlacements;
+    workingDismissed?: WorkingDismissedMap;
+  }>(
     environmentId,
     "/rubato/companion",
     "thread-placements",
     {},
     { timeoutMs: 4_000, signal },
   );
+  if (answer.workingDismissed) setEnvWorkingDismissed(environmentId, answer.workingDismissed);
   if (!answer.placements) return null;
   setEnvPlacements(environmentId, answer.placements);
   return answer.placements;
+}
+
+export async function dismissMobileWorkingLeads(
+  environmentId: EnvironmentId,
+  items: ReadonlyArray<{ readonly sessionId: string; readonly activityAt?: number }>,
+): Promise<WorkingDismissedMap> {
+  const sessionIds = [...new Set(items.map((item) => item.sessionId).filter(Boolean))];
+  if (sessionIds.length === 0) return workSnapshot.workingDismissed.get(environmentId) ?? {};
+  const minTimestamp = items.reduce(
+    (max, item) => (typeof item.activityAt === "number" && Number.isFinite(item.activityAt) ? Math.max(max, item.activityAt) : max),
+    0,
+  );
+  const mark = Math.max(Date.now(), minTimestamp);
+  const current = workSnapshot.workingDismissed.get(environmentId) ?? {};
+  const optimistic: Record<string, number> = { ...current };
+  for (const id of sessionIds) optimistic[id] = Math.max(optimistic[id] ?? 0, mark);
+  setEnvWorkingDismissed(environmentId, optimistic);
+  try {
+    const answer = await postRubato<{ workingDismissed?: WorkingDismissedMap }>(
+      environmentId,
+      "/rubato/companion",
+      "dismiss-working-leads",
+      { sessionIds, minTimestamp },
+      { timeoutMs: 4_000 },
+    );
+    const next = answer.workingDismissed ?? optimistic;
+    setEnvWorkingDismissed(environmentId, next);
+    return next;
+  } catch (error) {
+    setEnvWorkingDismissed(environmentId, current);
+    throw error;
+  }
+}
+
+export async function restoreMobileWorkingLeads(
+  environmentId: EnvironmentId,
+  sessionIds: readonly string[],
+): Promise<WorkingDismissedMap> {
+  const unique = [...new Set(sessionIds.filter(Boolean))];
+  if (unique.length === 0) return workSnapshot.workingDismissed.get(environmentId) ?? {};
+  const current = workSnapshot.workingDismissed.get(environmentId) ?? {};
+  const optimistic: Record<string, number> = { ...current };
+  for (const id of unique) delete optimistic[id];
+  setEnvWorkingDismissed(environmentId, optimistic);
+  try {
+    const answer = await postRubato<{ workingDismissed?: WorkingDismissedMap }>(
+      environmentId,
+      "/rubato/companion",
+      "restore-working-leads",
+      { sessionIds: unique },
+      { timeoutMs: 4_000 },
+    );
+    const next = answer.workingDismissed ?? optimistic;
+    setEnvWorkingDismissed(environmentId, next);
+    return next;
+  } catch (error) {
+    setEnvWorkingDismissed(environmentId, current);
+    throw error;
+  }
 }
 
 export async function promoteCompanionThread(

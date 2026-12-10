@@ -12,11 +12,11 @@ import {
   type CompanionLeadGroup as SharedCompanionLeadGroup,
   companionLeadGroups,
 } from "@t3tools/shared/rubatoCompanionWorkThreads";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useQuietThreadShells } from "./entities";
 import { useRubatoCompanion } from "./rubatoCompanion";
-import { useHiddenCompanionWork } from "./rubatoSidebarCompanionWork";
+import { useHiddenCompanionWork, useWorkingDismissedByEnvironment } from "./rubatoSidebarCompanionWork";
 import { type WorkingAgent, useWorkingAgents } from "./rubatoWorkingAgents";
 
 export type CompanionLead = SharedCompanionLead<EnvironmentThreadShell, WorkingAgent>;
@@ -32,13 +32,23 @@ export function useCompanionLeadGroups(): CompanionLeadGroup[] {
   const work = useHiddenCompanionWork(useQuietThreadShells());
   const agents = useWorkingAgents();
   const { companions } = useRubatoCompanion();
+  const dismissedByEnvironment = useWorkingDismissedByEnvironment();
+  const [now, setNow] = useState(() => Date.now());
+  const hasWork = work.length > 0;
+  useEffect(() => {
+    if (!hasWork) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, [hasWork]);
   return useMemo(
     () =>
       companionLeadGroups(
         work,
         (thread) => agents.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))) ?? NO_AGENTS,
         companions,
+        { now, dismissedByEnvironment },
       ),
-    [work, agents, companions],
+    [work, agents, companions, now, dismissedByEnvironment],
   );
 }

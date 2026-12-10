@@ -253,7 +253,22 @@ export function createCompanionService(options = {}) {
     }
     if (action === 'thread-placements') {
       const { companion } = await modules();
-      return { placements: companion.readThreadPlacements(env) };
+      return {
+        placements: companion.readThreadPlacements(env),
+        workingDismissed: companion.readWorkingDismissed(env),
+      };
+    }
+    if (action === 'dismiss-working-leads') {
+      const { companion } = await modules();
+      const ids = Array.isArray(input?.sessionIds) ? input.sessionIds : input?.sessionId;
+      const minTimestamp = typeof input?.minTimestamp === 'number' && Number.isFinite(input.minTimestamp)
+        ? input.minTimestamp : 0;
+      return invalid(() => companion.dismissWorkingLeads(ids, { minTimestamp }, env));
+    }
+    if (action === 'restore-working-leads') {
+      const { companion } = await modules();
+      const ids = Array.isArray(input?.sessionIds) ? input.sessionIds : input?.sessionId;
+      return invalid(() => companion.restoreWorkingLeads(ids, {}, env));
     }
     if (action === 'promote-thread') {
       const { companion } = await modules();
