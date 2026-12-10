@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleVoiceRequest } from '../src/voice/http.mjs';
 import {
-  LIVE_CALLS_URL, LIVE_SECRET_TTL_SECONDS, LIVE_TRANSCRIPTION_DELAY, LIVE_TRANSCRIPTION_MODEL, mintLiveTranscription,
+  ELEVENLABS_LIVE_MODEL, LIVE_CALLS_URL, LIVE_SECRET_TTL_SECONDS, LIVE_TRANSCRIPTION_DELAY, LIVE_TRANSCRIPTION_MODEL,
+  mintLiveTranscription,
 } from '../src/voice/live.mjs';
 import { transcriptionInstructions } from '../src/voice/transcribe.mjs';
 import { fixture } from './voice-fixture.mjs';
@@ -65,4 +66,45 @@ test('a missing or rejected key comes back as the code Settings can fix', async 
   assert.deepEqual(await ask(() => mintLiveTranscription({ apiKey: null })), [503, 'missing-api-key']);
   const rejected = async () => new Response('{"error":{"message":"bad key sk-real"}}', { status: 401 });
   assert.deepEqual(await ask(() => mintLiveTranscription({ apiKey: 'sk-real', fetchImpl: rejected })), [502, 'api-key-rejected']);
+});
+
+test('ElevenLabs Scribe v3 Live is preferred when client supports it, with OpenAI fallback on error', async () => {
+  const seen = [];
+  const elOk = async (url, options) => {
+    seen.push({ url, headers: options.headers });
+    return Response.json({ token: 'el_tok_123' });
+  };
+  const minted = await mintLiveTranscription({
+    apiKey: 'sk-openai',
+    elevenlabsApiKey: 'sk_el_real',
+    supportedProviders: ['elevenlabs', 'openai'],
+    hints: ['루바토', 'TypeScript'],
+    languages: ['ko', 'en'],
+    fetchImpl: elOk,
+  });
+  assert.equal(minted.provider, 'elevenlabs');
+  assert.equal(minted.clientSecret, 'el_tok_123');
+  assert.equal(minted.model, ELEVENLABS_LIVE_MODEL);
+  assert.deepEqual(minted.keyterms, ['루바토', 'TypeScript']);
+  assert.equal(seen[0].url, 'https://api.elevenlabs.io/v1/single-use-token/realtime_scribe');
+  assert.equal(seen[0].headers['xi-api-key'], 'sk_el_real');
+
+  // If ElevenLabs fails (e.g. quota exhausted), auto mode falls back cleanly to OpenAI.
+  const fallbackSeen = [];
+  const fallbackFetch = async (url, options) => {
+    fallbackSeen.push(url);
+    if (url.includes('elevenlabs.io')) return new Response('quota exceeded', { status: 429 });
+    return okSecret([])(url, options);
+  };
+  const fallback = await mintLiveTranscription({
+    apiKey: 'sk-openai',
+    elevenlabsApiKey: 'sk_el_real',
+    supportedProviders: ['elevenlabs', 'openai'],
+    hints: ['루바토'],
+    languages: ['ko', 'en'],
+    fetchImpl: fallbackFetch,
+  });
+  assert.equal(fallback.clientSecret, 'ek_test');
+  assert.equal(fallback.model, LIVE_TRANSCRIPTION_MODEL);
+  assert.equal(fallbackSeen.length, 2);
 });

@@ -80,7 +80,8 @@ export async function handleVoiceRequest(request, { service, token, live, cleanu
   try {
     if (path === '/rubato/voice/live') {
       if (request.method !== 'POST' || !live) return json({ error: { code: 'not-found' } }, 404);
-      return json(await live());
+      const input = await jsonBody(request);
+      return json(await live(input));
     }
     if (path === '/rubato/voice/cleanup') {
       if (request.method !== 'POST' || !cleanup) return json({ error: { code: 'not-found' } }, 404);

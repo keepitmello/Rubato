@@ -9,17 +9,24 @@ export interface VoiceSettingsStatus {
   readonly configPath: string;
   /** voice.json exists but is not JSON this page can merge into. */
   readonly configError: "invalid" | "unreadable" | null;
-  /** Built-in gateway or a personal OpenAI key is ready: the composer microphone works. */
+  /** Built-in gateway or a personal ElevenLabs/OpenAI key is ready: the composer microphone works. */
   readonly ready: boolean;
-  /** "custom-key": personal OpenAI key; "gateway": built-in Rubato voice; "unavailable": neither configured. */
+  /** "custom-key": personal key; "gateway": built-in Rubato voice; "unavailable": neither configured. */
   readonly mode?: "custom-key" | "gateway" | "unavailable";
   readonly gatewayUrl?: string | null;
   readonly model: string | null;
   readonly defaultModel: string;
+  readonly liveProvider?: "auto" | "elevenlabs" | "openai";
+  readonly effectiveLiveProvider?: "elevenlabs" | "openai";
   readonly apiKey: {
     /** "settings": saved here. "environment": OPENAI_API_KEY of the app. */
     readonly source: "settings" | "environment" | null;
     /** First and last characters only. */
+    readonly preview: string | null;
+  };
+  readonly elevenlabsApiKey?: {
+    /** "settings": saved here. "environment": ELEVENLABS_API_KEY. "config-file": ~/.config/elevenlabs/api_key. */
+    readonly source: "settings" | "environment" | "config-file" | null;
     readonly preview: string | null;
   };
   readonly shortcutToken: string | null;
@@ -36,6 +43,10 @@ function call(environmentId: EnvironmentId | null, action: string, body: Record<
 export const rubatoVoiceSettings = {
   status: (env: EnvironmentId | null) => call(env, "status"),
   saveApiKey: (env: EnvironmentId | null, openaiApiKey: string | null) => call(env, "save", { openaiApiKey }),
+  saveElevenLabsApiKey: (env: EnvironmentId | null, elevenlabsApiKey: string | null) =>
+    call(env, "save", { elevenlabsApiKey }),
+  saveLiveProvider: (env: EnvironmentId | null, liveProvider: "auto" | "elevenlabs" | "openai") =>
+    call(env, "save", { liveProvider }),
   saveModel: (env: EnvironmentId | null, model: string) => call(env, "save", { model }),
   /** `null` goes back to this Mac's languages. */
   saveLanguages: (env: EnvironmentId | null, languages: string | null) => call(env, "save", { languages }),

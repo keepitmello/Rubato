@@ -9,7 +9,8 @@ import { cleanupTranscript, DEFAULT_CLEANUP_MODEL } from './cleanup.mjs';
 import { mintLiveTranscription } from './live.mjs';
 import { handleVoiceRequest, bearerMatches } from './http.mjs';
 import {
-  createVoiceConfigReader, DEFAULT_VOICE_MODEL, handleVoiceSettingsRequest, voiceApiKey, voiceConfigUsable, voiceLanguages,
+  createVoiceConfigReader, DEFAULT_VOICE_MODEL, handleVoiceSettingsRequest, voiceApiKey, voiceConfigUsable,
+  voiceElevenLabsApiKey, voiceLanguages, voiceLiveProvider,
 } from './settings.mjs';
 import { resolveAiGatewayUrl, resolveVoiceDeviceId } from './gateway.mjs';
 
@@ -36,14 +37,22 @@ export function createVoiceRuntime({ config, configPath, statePath, env = proces
   const deviceId = resolveVoiceDeviceId(env);
   const resolveAuth = (settings) => {
     const apiKey = voiceApiKey(settings, env);
-    return { apiKey, gatewayUrl: apiKey ? null : resolveAiGatewayUrl(env), deviceId };
+    const elevenlabsApiKey = voiceElevenLabsApiKey(settings, env);
+    const gatewayUrl = resolveAiGatewayUrl(env);
+    return {
+      apiKey,
+      elevenlabsApiKey,
+      gatewayUrl: !apiKey && !elevenlabsApiKey ? gatewayUrl : null,
+      openaiGatewayUrl: apiKey ? null : gatewayUrl,
+      deviceId,
+    };
   };
   const current = () => {
     const { config: value, error } = readConfig();
     if (error) return null;
     if (voiceConfigUsable(value)) return value;
     // Out-of-the-box desktop dictation works without voice.json when the built-in gateway or env key is available.
-    if (configPath && (voiceApiKey(value, env) || resolveAiGatewayUrl(env))) {
+    if (configPath && (voiceApiKey(value, env) || voiceElevenLabsApiKey(value, env) || resolveAiGatewayUrl(env))) {
       return { ...(value ?? {}), model: value?.model?.trim() || DEFAULT_VOICE_MODEL, token: value?.token ?? null };
     }
     return null;
@@ -55,7 +64,8 @@ export function createVoiceRuntime({ config, configPath, statePath, env = proces
     submitter: createSubmitter(t3),
     transcriber: (audio) => {
       const settings = current();
-      return transcribeAudio({ ...audio, ...resolveAuth(settings), model: settings?.model,
+      const auth = resolveAuth(settings);
+      return transcribeAudio({ ...audio, apiKey: auth.apiKey, gatewayUrl: auth.openaiGatewayUrl, deviceId: auth.deviceId, model: settings?.model,
         languages: voiceLanguages(settings), hints: hintsFor(env) });
     },
   });
@@ -77,8 +87,13 @@ export function createVoiceRuntime({ config, configPath, statePath, env = proces
       const settings = current();
       if (!settings) return Promise.resolve(notConfigured());
       const auth = resolveAuth(settings);
-      const live = () => mintLiveTranscription({ ...auth,
-        languages: voiceLanguages(settings), hints: hintsFor(env) });
+      const live = (input) => mintLiveTranscription({
+        ...auth,
+        provider: voiceLiveProvider(settings),
+        supportedProviders: Array.isArray(input?.providers) ? input.providers : null,
+        languages: voiceLanguages(settings),
+        hints: hintsFor(env),
+      });
       // Post-processing is off by default: small LLM rewrites without audio or thread context
       // risk locking misheard or valid words into wrong words and add ~1.6s post-stop latency.
       // Returning the raw transcript unchanged keeps older mobile builds fast and safe.
@@ -86,7 +101,9 @@ export function createVoiceRuntime({ config, configPath, statePath, env = proces
         const raw = typeof input?.transcript === 'string' ? input.transcript : '';
         if (settings.cleanup !== true) return Promise.resolve({ text: raw, changed: false });
         return cleanupTranscript({
-          ...auth,
+          apiKey: auth.apiKey,
+          gatewayUrl: auth.openaiGatewayUrl,
+          deviceId: auth.deviceId,
           model: typeof settings.cleanupModel === 'string' && settings.cleanupModel.trim()
             ? settings.cleanupModel.trim() : DEFAULT_CLEANUP_MODEL,
           transcript: raw,

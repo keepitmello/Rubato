@@ -24,8 +24,13 @@
 
 import { RUBATO_VOICE_MARK } from "@t3tools/contracts";
 
+export type LiveDictationProvider = "openai" | "elevenlabs";
+
 export interface LiveDictationKey {
   readonly clientSecret: string;
+  readonly provider?: LiveDictationProvider;
+  readonly model?: string;
+  readonly keyterms?: ReadonlyArray<string>;
 }
 
 /** The microphone while it is captured. */
@@ -56,26 +61,56 @@ export interface LiveSocket {
 
 /** Where the socket goes. The key carries the session (model, language, words). */
 export const LIVE_SOCKET_URL = "wss://api.openai.com/v1/realtime";
+/** ElevenLabs Scribe realtime WebSocket endpoint. */
+export const ELEVENLABS_LIVE_SOCKET_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
+export const ELEVENLABS_LIVE_MODEL = "scribe_v3_live";
 /** The rate OpenAI's realtime input takes (`audio/pcm`). */
 export const LIVE_SAMPLE_RATE = 24_000;
+
+function buildElevenLabsSocketUrl(token: string, model = ELEVENLABS_LIVE_MODEL): string {
+  const params = new URLSearchParams({
+    model_id: model,
+    audio_format: "pcm_24000",
+    commit_strategy: "vad",
+    multilang_mode: "true",
+    token,
+  });
+  return `${ELEVENLABS_LIVE_SOCKET_URL}?${params.toString()}`;
+}
+
+function providerLabel(provider: LiveDictationProvider): string {
+  return provider === "elevenlabs" ? "ElevenLabs" : "OpenAI";
+}
 
 /**
  * Opens the socket with the one-time key. Browsers cannot set headers on a WebSocket, so the key
  * goes as a subprotocol, which OpenAI accepts from both (checked against the live API 2026-11-21).
+ * For ElevenLabs Scribe realtime, the single-use token is passed in the query string.
  */
-export function openLiveSocket(clientSecret: string): LiveSocket {
+export function openLiveSocket(clientSecret: string, key?: LiveDictationKey): LiveSocket {
+  if (key?.provider === "elevenlabs") {
+    return new WebSocket(buildElevenLabsSocketUrl(clientSecret, key.model)) as never;
+  }
   return new WebSocket(LIVE_SOCKET_URL, ["realtime", `openai-insecure-api-key.${clientSecret}`]) as never;
 }
+
+type ConnectedSocket = {
+  readonly socket: LiveSocket;
+  readonly key: LiveDictationKey;
+};
 
 /** Opens a socket with the key and resolves once it is open; a failure or timeout closes it. */
 function connectLiveSocket(
   platform: LiveDictationPlatform,
-  clientSecret: string,
+  key: LiveDictationKey,
   signal?: AbortSignal,
-): Promise<LiveSocket> {
+): Promise<ConnectedSocket> {
   if (signal?.aborted) return Promise.reject(platform.connectionFailed("Dictation was cancelled."));
-  const socket = (platform.openSocket ?? openLiveSocket)(clientSecret);
-  return new Promise<LiveSocket>((resolve, reject) => {
+  const label = providerLabel(key.provider ?? "openai");
+  const socket = platform.openSocket
+    ? platform.openSocket(key.clientSecret, key)
+    : openLiveSocket(key.clientSecret, key);
+  return new Promise<ConnectedSocket>((resolve, reject) => {
     const fail = (message: string) => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
@@ -86,15 +121,15 @@ function connectLiveSocket(
       reject(platform.connectionFailed(message));
     };
     const onAbort = () => fail("Dictation was cancelled.");
-    const timer = setTimeout(() => fail("OpenAI did not answer in time."), CONNECT_TIMEOUT_MS);
+    const timer = setTimeout(() => fail(`${label} did not answer in time.`), CONNECT_TIMEOUT_MS);
     signal?.addEventListener("abort", onAbort, { once: true });
     socket.onopen = () => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      resolve(socket);
+      resolve({ socket, key });
     };
-    socket.onerror = () => fail("OpenAI could not be reached.");
-    socket.onclose = () => fail("The connection to OpenAI closed.");
+    socket.onerror = () => fail(`${label} could not be reached.`);
+    socket.onclose = () => fail(`The connection to ${label} closed.`);
   });
 }
 
@@ -104,7 +139,7 @@ export interface LiveDictationPlatform {
   /** Starts capturing at once and hands every piece of audio to `sink` as it comes. */
   readonly openMicrophone: (sink: LiveAudioSink, events?: LiveMicrophoneEvents) => Promise<LiveMicrophone>;
   /** Defaults to `openLiveSocket`. */
-  readonly openSocket?: (clientSecret: string) => LiveSocket;
+  readonly openSocket?: (clientSecret: string, key?: LiveDictationKey) => LiveSocket;
   /** The failure the composer shows when OpenAI cannot be reached or refuses the key. */
   readonly connectionFailed: (message: string) => Error;
   /** Whether a mint/connect error is transient and worth retrying on a mid-dictation drop. */
@@ -177,6 +212,10 @@ const FATAL_SERVER_ERROR_CODES = new Set([
   "model_not_found",
   "insufficient_quota",
   "billing_hard_limit_reached",
+  "auth_error",
+  "quota_exceeded",
+  "unaccepted_terms",
+  "invalid_request",
 ]);
 
 /**
@@ -271,6 +310,27 @@ function peakLevel(pcm: Int16Array): number {
 type Piece = { readonly text: string; readonly at: number };
 type Item = { pieces: Piece[]; final: string | null };
 
+/**
+ * Updates cumulative partial text (ElevenLabs `partial_transcript`) into timed pieces while keeping
+ * the unchanged leading pieces' original timestamps so older words fade smoothly to grey and new
+ * words enter in blue.
+ */
+function applyPartialPieces(existing: Piece[], nextText: string, at: number): Piece[] {
+  let offset = 0;
+  const kept: Piece[] = [];
+  for (const piece of existing) {
+    if (nextText.startsWith(piece.text, offset)) {
+      kept.push(piece);
+      offset += piece.text.length;
+    } else {
+      break;
+    }
+  }
+  const added = nextText.slice(offset);
+  if (added.length > 0) kept.push({ text: added, at });
+  return kept;
+}
+
 export type LiveDictationSnapshot = {
   /** Items in the order they were heard: the words so far and, once settled, the final text. */
   readonly items: ReadonlyArray<{ readonly pieces: ReadonlyArray<Piece>; readonly final: string | null }>;
@@ -336,6 +396,8 @@ class LiveConnection {
   private readonly resample = createLiveResampler();
   private microphone: LiveMicrophone | null = null;
   private socket: LiveSocket | null = null;
+  private provider: LiveDictationProvider = "openai";
+  private keyterms: ReadonlyArray<string> = [];
   /** Incremented on each socket so item ids from a replacement socket never overwrite earlier ones. */
   private generation = 0;
   private syntheticItem = 0;
@@ -377,14 +439,14 @@ class LiveConnection {
   private readonly platform: LiveDictationPlatform;
   /** Told about every change; it publishes only while this is the dictation running now. */
   private readonly onChange: (connection: LiveConnection) => void;
-  private readonly freshConnect: (signal: AbortSignal) => Promise<LiveSocket>;
+  private readonly freshConnect: (signal: AbortSignal) => Promise<ConnectedSocket>;
   private readonly onSpeechActivity: () => void;
   private readonly onTerminalLoss: (connection: LiveConnection, hasTranscript: boolean, reason: string) => void;
 
   constructor(
     platform: LiveDictationPlatform,
     onChange: (connection: LiveConnection) => void,
-    freshConnect: (signal: AbortSignal) => Promise<LiveSocket>,
+    freshConnect: (signal: AbortSignal) => Promise<ConnectedSocket>,
     onSpeechActivity: () => void,
     onTerminalLoss: (connection: LiveConnection, hasTranscript: boolean, reason: string) => void,
   ) {
@@ -400,7 +462,7 @@ class LiveConnection {
   }
 
   /** `connect` resolves with an open socket: one opened ahead, or a new key's. */
-  async open(connect: Promise<LiveSocket>, signal: AbortSignal): Promise<void> {
+  async open(connect: Promise<ConnectedSocket>, signal: AbortSignal): Promise<void> {
     const abort = () => this.close();
     signal.addEventListener("abort", abort, { once: true });
     // A connection that fails must not leave the microphone open, nor go unhandled while it opens.
@@ -416,27 +478,27 @@ class LiveConnection {
         this.microphone.stop();
         throw this.platform.connectionFailed("Dictation was cancelled.");
       }
-      let socket = await connect;
+      let connected = await connect;
       if (this.closed) {
         try {
-          socket.close();
+          connected.socket.close();
         } catch {}
         throw this.platform.connectionFailed("Dictation was cancelled.");
       }
       // A warm socket can close while the microphone is opening; replace it rather than binding to a dead one.
-      if (socket.readyState !== 1) {
+      if (connected.socket.readyState !== 1) {
         try {
-          socket.close();
+          connected.socket.close();
         } catch {}
-        socket = await this.freshConnect(signal);
+        connected = await this.freshConnect(signal);
         if (this.closed) {
           try {
-            socket.close();
+            connected.socket.close();
           } catch {}
           throw this.platform.connectionFailed("Dictation was cancelled.");
         }
       }
-      this.attachSocket(socket);
+      this.attachSocket(connected);
       // What was said while connecting goes up first, in one piece.
       this.send(true);
     } catch (error) {
@@ -447,10 +509,12 @@ class LiveConnection {
     }
   }
 
-  private attachSocket(socket: LiveSocket): void {
+  private attachSocket({ socket, key }: ConnectedSocket): void {
     this.generation += 1;
     this.syntheticItem = 0;
     this.socket = socket;
+    this.provider = key.provider ?? "openai";
+    this.keyterms = key.keyterms ?? [];
     this.unansweredSpeechMs = 0;
     this.firstUnansweredSpeechAt = null;
     this.lastSpeechAt = null;
@@ -459,16 +523,22 @@ class LiveConnection {
     this.quietAudioMs = 0;
     this.pauseCommitted = false;
     this.unacknowledgedPauseCommits = 0;
+    const label = providerLabel(this.provider);
     socket.onopen = null;
     socket.onerror = () => {
-      if (this.socket === socket) this.handleSocketLoss("The connection to OpenAI failed.");
+      if (this.socket === socket) this.handleSocketLoss(`The connection to ${label} failed.`);
     };
     socket.onclose = () => {
-      if (this.socket === socket) this.handleSocketLoss("The connection to OpenAI closed.");
+      if (this.socket === socket) this.handleSocketLoss(`The connection to ${label} closed.`);
     };
     socket.onmessage = (event) => {
       if (this.socket === socket) this.receive(event.data);
     };
+    if (this.provider === "elevenlabs" && this.keyterms.length > 0 && socket.readyState === 1) {
+      try {
+        socket.send(JSON.stringify({ message_type: "update_keyterms", keyterms: this.keyterms }));
+      } catch {}
+    }
   }
 
   private detachSocket(): void {
@@ -521,7 +591,7 @@ class LiveConnection {
           this.unansweredSpeechMs >= LIVE_STALL_SPEECH_MS &&
           ts - this.firstUnansweredSpeechAt >= LIVE_STALL_TIMEOUT_MS
         ) {
-          this.handleSocketLoss("OpenAI stopped responding.");
+          this.handleSocketLoss(`${providerLabel(this.provider)} stopped responding.`);
           return;
         }
       }
@@ -538,7 +608,9 @@ class LiveConnection {
     }
     this.send(false);
     // Commit an accumulated turn during a natural quiet pause so uncommitted items stay short.
+    // ElevenLabs runs with server VAD (commit_strategy=vad), so only OpenAI needs manual pause commits.
     if (
+      this.provider === "openai" &&
       this.turnHadSpeech &&
       this.quietAudioMs >= LIVE_PAUSE_COMMIT_SILENCE_MS &&
       this.socket?.readyState === 1 &&
@@ -573,11 +645,20 @@ class LiveConnection {
     this.pending = [];
     this.pendingSamples = 0;
     try {
-      socket.send(JSON.stringify({ type: "input_audio_buffer.append", audio: pcmToBase64(pcm) }));
+      const payload =
+        this.provider === "elevenlabs"
+          ? {
+              message_type: "input_audio_chunk",
+              audio_base_64: pcmToBase64(pcm),
+              commit: false,
+              sample_rate: LIVE_SAMPLE_RATE,
+            }
+          : { type: "input_audio_buffer.append", audio: pcmToBase64(pcm) };
+      socket.send(JSON.stringify(payload));
     } catch {
       this.pending.unshift(pcm);
       this.pendingSamples += pcm.length;
-      this.handleSocketLoss("The connection to OpenAI closed.");
+      this.handleSocketLoss(`The connection to ${providerLabel(this.provider)} closed.`);
       return;
     }
     this.sentAudio.push({ pcm, at: this.now() });
@@ -593,10 +674,14 @@ class LiveConnection {
     const socket = this.socket;
     if (!socket || socket.readyState !== 1) return false;
     try {
-      socket.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+      const payload =
+        this.provider === "elevenlabs"
+          ? { message_type: "input_audio_chunk", audio_base_64: "", commit: true, sample_rate: LIVE_SAMPLE_RATE }
+          : { type: "input_audio_buffer.commit" };
+      socket.send(JSON.stringify(payload));
       return true;
     } catch {
-      this.handleSocketLoss("The connection to OpenAI closed.");
+      this.handleSocketLoss(`The connection to ${providerLabel(this.provider)} closed.`);
       return false;
     }
   }
@@ -659,16 +744,16 @@ class LiveConnection {
         });
       }
       if (this.closed || abort.signal.aborted) return;
-      const socket = await this.freshConnect(abort.signal);
+      const connected = await this.freshConnect(abort.signal);
       if (this.closed || abort.signal.aborted) {
         try {
-          socket.close();
+          connected.socket.close();
         } catch {}
         return;
       }
       this.reconnecting = false;
       this.reconnectAbort = null;
-      this.attachSocket(socket);
+      this.attachSocket(connected);
       if (this.finishing && !this.committed) {
         this.send(true);
         if (this.socket?.readyState === 1) {
@@ -747,8 +832,13 @@ class LiveConnection {
       this.send(true);
       if (this.socket?.readyState === 1) {
         this.committed = true;
-        if (this.pauseCommitted && this.uncommittedSamples === 0) {
-          // Everything was already committed on a natural pause; just wait for any pending completion.
+        const activeOpenItem = this.items.get(this.itemKey(undefined));
+        const elevenLabsAlreadySettled =
+          this.provider === "elevenlabs" &&
+          this.uncommittedSamples === 0 &&
+          (!activeOpenItem || (activeOpenItem.final !== null || activeOpenItem.pieces.length === 0));
+        if ((this.pauseCommitted && this.uncommittedSamples === 0) || elevenLabsAlreadySettled) {
+          // Everything was already committed on a natural pause or VAD segment.
           this.settledAfterCommit = true;
         } else {
           this.uncommittedSamples = 0;
@@ -855,6 +945,10 @@ class LiveConnection {
 
   private receive(data: unknown): void {
     if (typeof data !== "string") return;
+    if (this.provider === "elevenlabs") {
+      this.receiveElevenLabs(data);
+      return;
+    }
     let event: {
       readonly type?: unknown;
       readonly item_id?: unknown;
@@ -935,6 +1029,76 @@ class LiveConnection {
     this.notify();
   }
 
+  private receiveElevenLabs(data: string): void {
+    let event: {
+      readonly message_type?: unknown;
+      readonly text?: unknown;
+      readonly error?: unknown;
+    };
+    try {
+      event = JSON.parse(data);
+    } catch {
+      return;
+    }
+    const type = typeof event.message_type === "string" ? event.message_type : "";
+    const key = this.itemKey(undefined);
+    switch (type) {
+      case "session_started":
+      case "keyterms_updated":
+      case "keyterms_update_rejected":
+        this.noteServerProgress();
+        return;
+      case "partial_transcript":
+        this.noteServerProgress();
+        if (typeof event.text === "string" && event.text.length > 0) {
+          const target = this.item(key);
+          target.pieces = applyPartialPieces(target.pieces, event.text, this.now());
+        }
+        break;
+      case "committed_transcript":
+      case "committed_transcript_with_timestamps": {
+        this.noteServerProgress();
+        const transcript = typeof event.text === "string" ? event.text : "";
+        const existing = this.items.get(key);
+        if (transcript.trim().length > 0 || existing) {
+          const target = this.item(key);
+          target.final =
+            transcript.trim().length > 0 ? transcript : target.pieces.map((piece) => piece.text).join("");
+          this.syntheticItem += 1;
+        }
+        this.uncommittedSamples = 0;
+        if (this.committed) this.settledAfterCommit = true;
+        break;
+      }
+      case "insufficient_audio_activity":
+      case "commit_throttled": {
+        this.noteServerProgress();
+        const existing = this.items.get(key);
+        if (existing && existing.final === null) {
+          existing.final = existing.pieces.map((piece) => piece.text).join("");
+          this.syntheticItem += 1;
+        }
+        if (this.committed) this.settledAfterCommit = true;
+        break;
+      }
+      default: {
+        if (!type.includes("error") && !type.includes("exceeded") && !type.includes("unaccepted") && !type.includes("invalid")) {
+          return;
+        }
+        const detail = typeof event.error === "string" && event.error.trim() ? event.error.trim() : type;
+        const message = `ElevenLabs stopped the dictation: ${detail}`;
+        this.failure = message;
+        if (this.committed) {
+          this.settledAfterCommit = true;
+          break;
+        }
+        this.handleSocketLoss(message, FATAL_SERVER_ERROR_CODES.has(type));
+        return;
+      }
+    }
+    this.notify();
+  }
+
   private notify(): void {
     this.onChange(this);
     this.wake?.();
@@ -969,7 +1133,7 @@ export function createLiveDictation(
   const now = () => platform.now?.() ?? Date.now();
   // A connection opened ahead, open or still opening, and the timer that closes it unused.
   let warmSocket: {
-    readonly socket: Promise<LiveSocket>;
+    readonly socket: Promise<ConnectedSocket>;
     readonly abort: AbortController;
     readonly at: number;
     readonly timer: ReturnType<typeof setTimeout>;
@@ -983,7 +1147,7 @@ export function createLiveDictation(
     if (warm.claimed) return;
     warm.abort.abort();
     warm.socket.then(
-      (socket) => {
+      ({ socket }) => {
         try {
           socket.close();
         } catch {}
@@ -991,10 +1155,10 @@ export function createLiveDictation(
       () => {},
     );
   };
-  const fresh = (signal: AbortSignal): Promise<LiveSocket> =>
-    platform.mint(signal).then((key) => connectLiveSocket(platform, key.clientSecret, signal));
+  const fresh = (signal: AbortSignal): Promise<ConnectedSocket> =>
+    platform.mint(signal).then((key) => connectLiveSocket(platform, key, signal));
   // The connection opened ahead, if it is young enough and still open; otherwise a new key's.
-  const connect = (signal: AbortSignal): Promise<LiveSocket> => {
+  const connect = (signal: AbortSignal): Promise<ConnectedSocket> => {
     const warm = warmSocket;
     if (!warm || now() - warm.at >= LIVE_SOCKET_HOLD_MS) {
       dropWarm();
@@ -1004,7 +1168,7 @@ export function createLiveDictation(
     warmSocket = null;
     clearTimeout(warm.timer);
     return warm.socket.then(
-      (socket) => (socket.readyState === 1 ? socket : fresh(signal)),
+      (connected) => (connected.socket.readyState === 1 ? connected : fresh(signal)),
       () => fresh(signal),
     );
   };
@@ -1146,7 +1310,7 @@ export function createLiveDictation(
       const abort = new AbortController();
       const socket = platform
         .mint(abort.signal)
-        .then((key) => connectLiveSocket(platform, key.clientSecret, abort.signal));
+        .then((key) => connectLiveSocket(platform, key, abort.signal));
       const entry = {
         socket,
         abort,
@@ -1160,7 +1324,7 @@ export function createLiveDictation(
         clearTimeout(entry.timer);
         warmSocket = null;
       };
-      socket.then((opened) => {
+      socket.then(({ socket: opened }) => {
         if (entry.claimed) return;
         if (warmSocket !== entry) {
           try {
@@ -1177,8 +1341,13 @@ export function createLiveDictation(
         opened.onmessage = (event) => {
           if (typeof event.data !== "string") return;
           try {
-            const parsed = JSON.parse(event.data) as { readonly type?: unknown };
-            if (parsed.type === "error") dropWarm();
+            const parsed = JSON.parse(event.data) as { readonly type?: unknown; readonly message_type?: unknown };
+            if (
+              parsed.type === "error" ||
+              (typeof parsed.message_type === "string" && /error|exceeded|unaccepted|invalid/i.test(parsed.message_type))
+            ) {
+              dropWarm();
+            }
           } catch {}
         };
       }, forget);

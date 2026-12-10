@@ -113,6 +113,32 @@ export function voiceApiKey(config, env = process.env) {
   return env.OPENAI_API_KEY || null;
 }
 
+function readElevenLabsConfigFile(env = process.env) {
+  const home = env === process.env ? (env.HOME ?? env.USERPROFILE ?? homedir()) : (env.HOME ?? env.USERPROFILE);
+  if (!home) return null;
+  try {
+    const raw = readFileSync(path.join(home, '.config', 'elevenlabs', 'api_key'), 'utf8').trim();
+    return raw !== '' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/** ElevenLabs 키: voice.json -> ELEVENLABS_API_KEY -> ~/.config/elevenlabs/api_key. */
+export function voiceElevenLabsApiKey(config, env = process.env) {
+  if (typeof config?.elevenlabsApiKey === 'string' && config.elevenlabsApiKey.trim() !== '') return config.elevenlabsApiKey.trim();
+  if (typeof env.ELEVENLABS_API_KEY === 'string' && env.ELEVENLABS_API_KEY.trim() !== '') return env.ELEVENLABS_API_KEY.trim();
+  return readElevenLabsConfigFile(env);
+}
+
+const VALID_LIVE_PROVIDERS = new Set(['auto', 'elevenlabs', 'openai']);
+
+/** 실시간 받아쓰기 제공사 선호: auto(ElevenLabs 우선, OpenAI 폴백) | elevenlabs | openai. */
+export function voiceLiveProvider(config) {
+  const raw = typeof config?.liveProvider === 'string' ? config.liveProvider.trim().toLowerCase() : '';
+  return VALID_LIVE_PROVIDERS.has(raw) ? raw : 'auto';
+}
+
 /** 키는 앞 3자와 끝 4자만 남긴다. 화면과 로그에 키 전체가 나가지 않게. */
 export function maskSecret(secret) {
   if (typeof secret !== 'string' || secret === '') return null;
@@ -134,7 +160,9 @@ function writeAtomic(configPath, config) {
  * 바꿀 것만 받아 합쳐 쓴다. `openaiApiKey: null` 은 저장한 키를 지운다(환경변수로
  * 돌아간다). 토큰이 없으면 만들고, 모델이 없으면 기본 모델을 넣는다.
  */
-export function updateVoiceConfig(configPath, { model, openaiApiKey, defaultProjectId, languages, rotateToken = false } = {}) {
+export function updateVoiceConfig(configPath, {
+  model, openaiApiKey, elevenlabsApiKey, liveProvider, defaultProjectId, languages, rotateToken = false,
+} = {}) {
   const { config: existing, error } = readRaw(configPath);
   if (error) throw new VoiceSettingsError('config-unreadable', `${configPath} could not be read as JSON. Fix or remove it first.`, undefined, 409);
   const next = { ...(existing ?? {}) };
@@ -151,6 +179,22 @@ export function updateVoiceConfig(configPath, { model, openaiApiKey, defaultProj
       throw new VoiceSettingsError('invalid-api-key', 'Paste the whole OpenAI API key.', 'openaiApiKey');
     }
     next.openaiApiKey = key;
+  }
+  if (elevenlabsApiKey === null) delete next.elevenlabsApiKey;
+  else if (elevenlabsApiKey !== undefined) {
+    const key = typeof elevenlabsApiKey === 'string' ? elevenlabsApiKey.trim() : '';
+    if (key.length < 20 || /\s/.test(key)) {
+      throw new VoiceSettingsError('invalid-api-key', 'Paste the whole ElevenLabs API key.', 'elevenlabsApiKey');
+    }
+    next.elevenlabsApiKey = key;
+  }
+  if (liveProvider === null || liveProvider === 'auto') delete next.liveProvider;
+  else if (liveProvider !== undefined) {
+    const normalized = typeof liveProvider === 'string' ? liveProvider.trim().toLowerCase() : '';
+    if (!VALID_LIVE_PROVIDERS.has(normalized)) {
+      throw new VoiceSettingsError('invalid-live-provider', 'Choose auto, elevenlabs, or openai.', 'liveProvider');
+    }
+    next.liveProvider = normalized;
   }
   if (languages === null || (languages !== undefined && normalizeLanguages(languages).length === 0 && String(languages).trim() === '')) delete next.languages;
   else if (languages !== undefined) {
@@ -171,20 +215,39 @@ export function voiceSettingsStatus(configPath, env = process.env) {
   const { config, error } = readRaw(configPath);
   const savedKey = typeof config?.openaiApiKey === 'string' && config.openaiApiKey.trim() !== '' ? config.openaiApiKey : null;
   const key = savedKey ?? (env.OPENAI_API_KEY || null);
+  const savedElKey = typeof config?.elevenlabsApiKey === 'string' && config.elevenlabsApiKey.trim() !== '' ? config.elevenlabsApiKey.trim() : null;
+  const envElKey = typeof env.ELEVENLABS_API_KEY === 'string' && env.ELEVENLABS_API_KEY.trim() !== '' ? env.ELEVENLABS_API_KEY.trim() : null;
+  const fileElKey = !savedElKey && !envElKey ? readElevenLabsConfigFile(env) : null;
+  const elKey = savedElKey ?? envElKey ?? fileElKey;
   const gatewayUrl = resolveAiGatewayUrl(env);
   const usable = voiceConfigUsable(config);
-  const usingGateway = key === null && gatewayUrl !== null;
+  const liveProvider = voiceLiveProvider(config);
+  const hasAnyKey = key !== null || elKey !== null;
+  const usingGateway = !hasAnyKey && gatewayUrl !== null;
+  const effectiveLiveProvider = liveProvider === 'openai'
+    ? 'openai'
+    : (elKey !== null || usingGateway)
+      ? 'elevenlabs'
+      : key !== null
+        ? 'openai'
+        : 'elevenlabs';
   return {
     configPath,
     configError: error,
-    ready: error === null && (key !== null || usingGateway),
-    mode: key !== null ? 'custom-key' : usingGateway ? 'gateway' : 'unavailable',
+    ready: error === null && (hasAnyKey || usingGateway),
+    mode: hasAnyKey ? 'custom-key' : usingGateway ? 'gateway' : 'unavailable',
     gatewayUrl,
     model: typeof config?.model === 'string' && config.model.trim() !== '' ? config.model : null,
     defaultModel: DEFAULT_VOICE_MODEL,
+    liveProvider,
+    effectiveLiveProvider,
     apiKey: {
       source: savedKey ? 'settings' : key ? 'environment' : null,
       preview: maskSecret(key),
+    },
+    elevenlabsApiKey: {
+      source: savedElKey ? 'settings' : envElKey ? 'environment' : fileElKey ? 'config-file' : null,
+      preview: maskSecret(elKey),
     },
     shortcutToken: usable ? config.token : null,
     /** What dictation listens for now, whether saved, and what it falls back to. */
@@ -217,6 +280,8 @@ export async function handleVoiceSettingsRequest(request, { configPath, env = pr
       const patch = {};
       if ('model' in body) patch.model = body.model;
       if ('openaiApiKey' in body) patch.openaiApiKey = body.openaiApiKey;
+      if ('elevenlabsApiKey' in body) patch.elevenlabsApiKey = body.elevenlabsApiKey;
+      if ('liveProvider' in body) patch.liveProvider = body.liveProvider;
       if ('languages' in body) patch.languages = body.languages;
       updateVoiceConfig(configPath, patch);
       return json(voiceSettingsStatus(configPath, env));
