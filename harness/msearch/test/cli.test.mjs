@@ -173,7 +173,14 @@ describe('msearch CLI without an OPENAI_API_KEY (gateway route)', () => {
     assert.equal(report.ok, true);
     assert.equal(report.ready, true);
     assert.equal(report.semantic, true);
-    assert.deepEqual(report.api, { mode: 'gateway', gatewayUrl: GATEWAY, translateModel: 'gpt-6-luna', embeddingModel: 'text-embedding-3-small' });
+    assert.deepEqual(report.api, {
+      mode: 'gateway',
+      gatewayUrl: GATEWAY,
+      translateModel: 'gpt-6-luna',
+      rerank: true,
+      rerankModel: 'gpt-6-luna',
+      embeddingModel: 'text-embedding-3-small',
+    });
     assert.ok(report.index.chunks > 0);
     assert.equal(report.index.chunks, report.index.vectors);
     assert.equal(report.index.intents, 1);

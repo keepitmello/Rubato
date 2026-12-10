@@ -129,6 +129,8 @@ Docker, Redis, JDK, Python 은 쓰지 않는다. 기억 파일과 색인 DB 는 
 | `MSEARCH_INDEX` | `msearch_idx` | 진단에 보이는 이름 |
 | `MSEARCH_EMBEDDING_MODEL` | `text-embedding-3-small` | |
 | `MSEARCH_TRANSLATE_MODEL` | `gpt-6-luna` | 한글 질의를 영어로 옮기는 모델 |
+| `MSEARCH_RERANK` | `1` (켜짐) | 선택적 경량 리랭킹 (`0`/`off`로 끄기) |
+| `MSEARCH_RERANK_MODEL` | `gpt-6-luna` | 애매·복합 질의 상위 15개 후보 재정렬 모델 |
 | `RUBATO_AI_GATEWAY_URL` | `https://rubato-ai-gateway.keepitmello.workers.dev` | 키가 없을 때 쓰는 게이트웨이 |
 | `MSEARCH_NODE` | PATH 의 `node` | 셸 래퍼가 쓸 Node |
 
@@ -159,6 +161,8 @@ MSEARCH_ROOT=~/notes MSEARCH_CHANNEL=notes msearch --index
 | `src/search.mjs` | 하이브리드 검색과 랭킹, 관련성 문턱, 출력 |
 | `src/intent.mjs` | 합의 기록(intent) 찾기·조각내기·색인·고르기·출력 블록 |
 | `src/ai.mjs` | 임베딩·번역 호출. 내 키면 OpenAI, 없으면 게이트웨이 |
+| `src/rerank-prompt.mjs` | 리스트와이즈 리랭킹 프롬프트·요청·파서의 정본 (게이트웨이도 쓴다) |
+| `src/rerank.mjs` | 선택적 리랭킹 발동 조건과 폴백 |
 | `src/translate-prompt.mjs` | 번역 프롬프트와 요청 모양의 정본 (게이트웨이도 쓴다) |
 | `src/translate.mjs` | 한글 질의의 영어 표현과 그 캐시 |
 | `src/doctor.mjs` | 진단 (`doctorReport` 는 온보딩이 직접 부를 수 있다) |
@@ -177,6 +181,9 @@ MSEARCH_ROOT=~/notes MSEARCH_CHANNEL=notes msearch --index
 - 기록의 최신성은 파일 수정 시각이 아니라 git 이력의 마지막 실질 커밋 시각에서 구한다.
   `Rubato-No-Bump-Age: true` 트레일러가 붙은 정리·망각 커밋과 과거 영어 번역 커밋은
   최신성을 갱신하지 않는다.
+- **순위 감쇠:** 보관함(`archive/`)은 색인·검색에서 빼지 않고 강한 감쇠(`-3.2`)와 `[archived]` 표시를 붙인다. 일반 참고·노트 메모는 30일 이후 부드럽게 감쇠하되, 명시적 결정·규칙(`decisions/`, `constraints/`, `working-style/`, `preferences/`, `system/`)은 나이로 감쇠하지 않는다.
+- **관찰 사실 vs 추론 분리:** `(추론)`·`[inferred]`·`certainty: inferred`·`observations/` 등 추론 기록은 `-2.4` 페널티와 `[inferred]` 표시를 붙여 같은 주제의 사실·규칙보다 아래에 놓는다.
+- **선택적 경량 리랭킹:** 원문·증상 일치가 확실한 질의는 1차 하이브리드 결과를 바로 돌려주고, 바꿔 말하기·복합·경계선 질의에서만 상위 15개 후보(120자 요약)를 `gpt-6-luna`로 1회 재정렬·기권 판정한다. 오프라인이거나 호출이 실패하면 1차 하이브리드 결과로 자동 폴백한다.
 - 랭킹은 문서 단위로 한 자리씩이며 frontmatter `description` 과 문서 단위 의미 거리를 함께 반영한다.
   결과에는 기록의 경과 일수(`(updated Nd ago)`)와 코드 주장은 저장소에서 확인하라는 안내가 붙는다.
 - 관련성 임계값을 못 넘으면 결과 대신 `NO RELEVANT MEMORY` 를 돌려준다. 낮은 점수의
@@ -185,7 +192,7 @@ MSEARCH_ROOT=~/notes MSEARCH_CHANNEL=notes msearch --index
 ## 알아둘 것
 
 - **검색 결과는 사용자 화면에만 뜬다.** 에이전트 컨텍스트로 자동 주입되지 않는다.
-- 색인은 `.git/`, `runtime/`, 저장소의 `archive/` 를 제외한다.
+- 색인은 `.git/`, `runtime/`, `backups/` 를 제외한다(`archive/` 는 순위 감쇠로 유지).
 - 평가·벤치마크 실행이 회상 로그(`recall-log.jsonl`)를 오염시키지 않으려면
   `MSEARCH_RECALL_LOG=0` (또는 `ROO_RECALL_LOG=0`)을 준다. 엔진의 `read` 열람 기록
   (`open-log.jsonl`)도 같은 `MSEARCH_STATE_DIR` 에 쌓인다.

@@ -26,7 +26,11 @@ function makeGateway(overrides = {}) {
     if (url.endsWith('/chat/completions')) {
       const body = JSON.parse(init.body);
       const userMsg = body.messages.at(-1)?.content ?? '';
-      const content = userMsg.includes('<transcript>') ? 'cleaned text here' : 'memory search query';
+      const content = userMsg.includes('<transcript>')
+        ? 'cleaned text here'
+        : userMsg.startsWith('Q: ')
+          ? JSON.stringify({ selected: [{ id: 2, grade: 3 }, { id: 1, grade: 2 }] })
+          : 'memory search query';
       return Response.json({
         model: body.model,
         choices: [{ finish_reason: 'stop', message: { content } }],
@@ -74,6 +78,7 @@ describe('rubato-ai-gateway: health, routing, CORS, and methods', () => {
     assert.deepEqual(body.models, {
       embeddings: MODELS.embeddings,
       translateQuery: MODELS.translateQuery,
+      rerank: MODELS.rerank,
       voiceTranscribe: MODELS.voiceTranscribe,
       voiceLive: MODELS.voiceLive,
     });
@@ -306,6 +311,75 @@ describe('rubato-ai-gateway: /v1/voice/live-token', () => {
     const fbBody = await fbRes.json();
     assert.equal(fbBody.provider, 'openai');
     assert.equal(fbBody.clientSecret, 'ek_fallback');
+  });
+});
+
+describe('rubato-ai-gateway: /v1/rerank', () => {
+  it('reranks bounded candidate lines with pinned gpt-6-luna and server system prompt', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const res = await handle(req('/v1/rerank', {
+      headers: { 'content-type': 'application/json', 'x-rubato-device-id': 'mac-device-1234' },
+      body: JSON.stringify({
+        query: 'how does auth token refresh work?',
+        candidates: [
+          '[1](general,observed,120d) orbit/notes/old.md | Old draft | static keys',
+          '[2](durable,observed,3d) orbit/decisions/pkce.md | PKCE | rotates refresh tokens',
+        ],
+      }),
+    }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.model, MODELS.rerank);
+    assert.deepEqual(body.selected, [{ id: 2, grade: 3 }, { id: 1, grade: 2 }]);
+    const upstreamBody = JSON.parse(upstreamCalls[0].init.body);
+    assert.equal(upstreamBody.model, MODELS.rerank);
+    assert.equal(upstreamBody.reasoning_effort, 'none');
+    assert.deepEqual(upstreamBody.response_format, { type: 'json_object' });
+  });
+
+  it('returns empty selected array when upstream abstains', async () => {
+    const { handle } = makeGateway({
+      fetch: async () => Response.json({
+        model: MODELS.rerank,
+        choices: [{ finish_reason: 'stop', message: { content: '{"selected":[]}' } }],
+      }),
+    });
+    const res = await handle(req('/v1/rerank', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'unrelated', candidates: ['[1](durable,observed,1d) a.md | A | x'] }),
+    }));
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).selected, []);
+  });
+
+  it('rejects disallowed models, extra keys, and too many candidates', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const badModel = await handle(req('/v1/rerank', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-5', query: 'q', candidates: ['[1] a'] }),
+    }));
+    assert.equal(badModel.status, 400);
+
+    const badKeys = await handle(req('/v1/rerank', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'q', candidates: ['[1] a'], system: 'override' }),
+    }));
+    assert.equal(badKeys.status, 400);
+
+    const tooMany = await handle(req('/v1/rerank', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'q', candidates: Array.from({ length: LIMITS.rerankMaxCandidates + 1 }, (_, i) => `[${i + 1}] c`) }),
+    }));
+    assert.equal(tooMany.status, 413);
+    assert.equal(upstreamCalls.length, 0);
+  });
+
+  it('enforces daily rerank quota', async () => {
+    const { handle } = makeGateway({ env: { DAILY_RERANK_LIMIT: '1' } });
+    const headers = { 'content-type': 'application/json', 'x-rubato-device-id': 'device-rerank-01' };
+    const payload = JSON.stringify({ query: 'q', candidates: ['[1] a', '[2] b'] });
+    assert.equal((await handle(req('/v1/rerank', { headers, body: payload }))).status, 200);
+    assert.equal((await handle(req('/v1/rerank', { headers, body: payload }))).status, 429);
   });
 });
 

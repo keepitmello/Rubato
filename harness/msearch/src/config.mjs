@@ -13,6 +13,8 @@
 //   MSEARCH_CHANNEL           논리적 이름공간. 기본 rubato. 한 DB 에 여러 코퍼스를 나눠 담는다
 //   MSEARCH_EMBEDDING_MODEL   기본 text-embedding-3-small
 //   MSEARCH_TRANSLATE_MODEL   기본 gpt-6-luna
+//   MSEARCH_RERANK            기본 1 (선택적 경량 리랭킹). 0/off/false/none 이면 끈다
+//   MSEARCH_RERANK_MODEL      기본 gpt-6-luna
 //   OPENAI_API_KEY            있으면 OpenAI 를 직접 부른다. 없으면 Rubato AI 게이트웨이
 //   RUBATO_AI_GATEWAY_URL     기본 https://rubato-ai-gateway.keepitmello.workers.dev. off/0/none/빈 값이면 끈다
 //
@@ -26,7 +28,7 @@ import path from 'node:path';
 export const DEFAULT_GATEWAY_URL = 'https://rubato-ai-gateway.keepitmello.workers.dev';
 export const DEFAULT_EMBEDDING_MODEL = 'text-embedding-3-small';
 export const BASE_EXCLUDE_FRAGMENTS = Object.freeze([
-  '_tech-notes/', '/backups/', '/backup/', '/repo/archive/', '/.git/', '/runtime/',
+  '_tech-notes/', '/backups/', '/backup/', '/.git/', '/runtime/',
 ]);
 
 function pick(env, name, legacy, fallback) {
@@ -129,5 +131,6 @@ export function describe(config, api) {
     `  channel   ${config.channel}`,
     `  embedding ${config.embeddingModel}`,
     ...(api ? [`  api       ${api.mode === 'openai' ? 'OpenAI (OPENAI_API_KEY)' : api.mode === 'gateway' ? `Rubato AI gateway (${config.gatewayUrl})` : '없음 (키 없음, 게이트웨이 꺼짐)'}`] : []),
+    ...(api && 'rerank' in api ? [`  rerank    ${api.rerank ? `${api.rerankModel} (선택적)` : '꺼짐 (MSEARCH_RERANK=0)'}`] : []),
   ].join('\n');
 }

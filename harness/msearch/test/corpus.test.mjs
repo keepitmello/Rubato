@@ -37,11 +37,16 @@ describe('corpus', () => {
     assert.throws(() => configFor(tmp.dir, { MSEARCH_INCLUDE: '["/etc"]' }), /relative paths/);
   });
 
-  test('store archive folders, .git, runtime and backups are excluded from the whole-root corpus', () => {
+  test('.git, runtime and backups are excluded while store archive folders stay indexed for rank decay', () => {
     const root = tmp.dir;
     for (const rel of ['rubato/repo/decisions/live.md', 'rubato/repo/archive/decisions/old.md', 'user/repo/archive/constraints/old.md',
       'archive/decisions/direct.md', 'rubato/repo/.git/x.md', 'rubato/runtime/e.md', 'rubato/backups/f.md']) write(path.join(root, rel), '# doc\n');
-    assert.deepEqual(corpusFiles(configFor(root)).map((f) => f.rel), ['rubato/repo/decisions/live.md']);
+    assert.deepEqual(corpusFiles(configFor(root)).map((f) => f.rel), [
+      'archive/decisions/direct.md',
+      'rubato/repo/archive/decisions/old.md',
+      'rubato/repo/decisions/live.md',
+      'user/repo/archive/constraints/old.md',
+    ]);
   });
 
   test('a store without links indexes markdown only, hidden folders included, Upper.MD not', () => {

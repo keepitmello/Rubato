@@ -3,17 +3,28 @@
 //   GET  /health (and /v1/health)
 //   POST /v1/embeddings      -> text-embedding-3-small
 //   POST /v1/translate-query -> gpt-6-luna (server-pinned query translation prompt)
+//   POST /v1/rerank          -> gpt-6-luna (server-pinned listwise memory rerank prompt)
 //   POST /v1/voice/transcribe -> gpt-transcribe
 //   POST /v1/voice/live-token -> gpt-live-transcribe | gpt-transcribe (transcription-only client secret)
 //   POST /v1/voice/cleanup    -> gpt-6-luna (server-pinned STT cleanup prompt)
 import { QuotaError, enforceBurstLimit, enforceDailyQuota, extractSubjects } from './quota.mjs';
 import { TRANSLATION_PROMPT } from '../../msearch/src/translate-prompt.mjs';
+import {
+  parseRerankSelection,
+  RERANK_MAX_CANDIDATE_CHARS,
+  RERANK_MAX_CANDIDATES,
+  RERANK_MAX_COMPLETION_TOKENS,
+  RERANK_MAX_QUERY_CHARS,
+  RERANK_PROMPT,
+  rerankRequest,
+} from '../../msearch/src/rerank-prompt.mjs';
 
-export { TRANSLATION_PROMPT };
+export { TRANSLATION_PROMPT, RERANK_PROMPT };
 
 export const MODELS = Object.freeze({
   embeddings: 'text-embedding-3-small',
   translateQuery: 'gpt-6-luna',
+  rerank: 'gpt-6-luna',
   voiceTranscribe: 'gpt-transcribe',
   voiceLive: 'gpt-live-transcribe',
   voiceLiveElevenLabs: 'scribe_v3_live',
@@ -39,6 +50,12 @@ export const LIMITS = Object.freeze({
   translateBodyBytes: 4_096,
   translateMaxQueryChars: 500,
   translateMaxCompletionTokens: 160,
+
+  rerankBodyBytes: 32_768,
+  rerankMaxQueryChars: RERANK_MAX_QUERY_CHARS,
+  rerankMaxCandidates: RERANK_MAX_CANDIDATES,
+  rerankMaxCandidateChars: RERANK_MAX_CANDIDATE_CHARS,
+  rerankMaxCompletionTokens: RERANK_MAX_COMPLETION_TOKENS,
 
   transcribeBodyBytes: 10 * 1024 * 1024 + 512 * 1024, // 10 MB audio + multipart overhead
   transcribeMaxAudioBytes: 10 * 1024 * 1024,
@@ -70,6 +87,7 @@ const ROUTES = Object.freeze({
   '/v1/health': { methods: ['GET'] },
   '/v1/embeddings': { methods: ['POST'] },
   '/v1/translate-query': { methods: ['POST'] },
+  '/v1/rerank': { methods: ['POST'] },
   '/v1/voice/transcribe': { methods: ['POST'] },
   '/v1/voice/live-token': { methods: ['POST'] },
   '/v1/voice/cleanup': { methods: ['POST'] },
@@ -449,6 +467,64 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
     return json({ model: MODELS.translateQuery, translated, translation: translated }, 200, cors);
   }
 
+  async function handleRerank(request, cors) {
+    requireConfigured();
+    const body = await readJsonBounded(request, LIMITS.rerankBodyBytes);
+    assertOnlyKeys(body, ['query', 'candidates', 'model']);
+    if (body.model !== undefined && body.model !== MODELS.rerank) {
+      throw new HttpError(400, 'model-not-allowed', `Only "${MODELS.rerank}" is allowed on /v1/rerank.`);
+    }
+    if (typeof body.query !== 'string') {
+      throw new HttpError(400, 'invalid-input', 'query must be a string.');
+    }
+    const query = body.query.trim();
+    if (!query) {
+      throw new HttpError(400, 'invalid-input', 'query must not be empty.');
+    }
+    if (query.length > LIMITS.rerankMaxQueryChars) {
+      throw new HttpError(413, 'payload-too-large', `query exceeds ${LIMITS.rerankMaxQueryChars} characters.`);
+    }
+    if (!Array.isArray(body.candidates) || body.candidates.length === 0) {
+      throw new HttpError(400, 'invalid-input', 'candidates must be a non-empty array of strings.');
+    }
+    if (body.candidates.length > LIMITS.rerankMaxCandidates) {
+      throw new HttpError(413, 'payload-too-large', `At most ${LIMITS.rerankMaxCandidates} candidates are allowed.`);
+    }
+    const candidates = [];
+    for (let i = 0; i < body.candidates.length; i++) {
+      const item = body.candidates[i];
+      if (typeof item !== 'string' || item.trim().length === 0) {
+        throw new HttpError(400, 'invalid-input', `candidates[${i}] must be a non-empty string.`);
+      }
+      if (item.length > LIMITS.rerankMaxCandidateChars) {
+        throw new HttpError(413, 'payload-too-large', `candidates[${i}] exceeds ${LIMITS.rerankMaxCandidateChars} characters.`);
+      }
+      candidates.push(item.trim());
+    }
+
+    const subjects = await extractSubjects(request);
+    await enforceBurstLimit(env?.RERANK_LIMIT, subjects);
+    await enforceDailyQuota(env?.DB, env, subjects, [
+      { metric: 'rerank_requests', amount: 1 },
+    ], now());
+
+    const upstream = await callOpenAi('/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(rerankRequest(query, candidates, MODELS.rerank)),
+    });
+    const payload = await upstream.json().catch(() => null);
+    const content = payload?.choices?.[0]?.message?.content;
+    if (typeof content !== 'string') {
+      throw new HttpError(502, 'upstream-error', 'Upstream returned malformed rerank response.');
+    }
+    const selected = parseRerankSelection(content.trim(), candidates.length, candidates.length);
+    if (selected === null) {
+      throw new HttpError(502, 'upstream-error', 'Upstream returned malformed rerank JSON.');
+    }
+    return json({ model: MODELS.rerank, selected }, 200, cors);
+  }
+
   async function handleVoiceTranscribe(request, cors) {
     requireConfigured();
     const contentType = request.headers.get('content-type') ?? '';
@@ -767,6 +843,7 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
           models: {
             embeddings: MODELS.embeddings,
             translateQuery: MODELS.translateQuery,
+            rerank: MODELS.rerank,
             voiceTranscribe: MODELS.voiceTranscribe,
             voiceLive: elevenlabsApiKey ? MODELS.voiceLiveElevenLabs : MODELS.voiceLive,
           },
@@ -774,6 +851,7 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
       }
       if (pathname === '/v1/embeddings') return await handleEmbeddings(request, cors);
       if (pathname === '/v1/translate-query') return await handleTranslateQuery(request, cors);
+      if (pathname === '/v1/rerank') return await handleRerank(request, cors);
       if (pathname === '/v1/voice/transcribe') return await handleVoiceTranscribe(request, cors);
       if (pathname === '/v1/voice/live-token') return await handleVoiceLiveToken(request, cors);
       if (pathname === '/v1/voice/cleanup') return await handleVoiceCleanup(request, cors);

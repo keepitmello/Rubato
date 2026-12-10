@@ -15,6 +15,12 @@ import {
 import { blobToVector, cosineDistance, vectorNorm } from './store.mjs';
 
 export const META_PENALTY = -2.5;
+export const ARCHIVED_DECAY_PENALTY = -3.2;
+export const GENERAL_DECAY_GRACE_DAYS = 30;
+export const GENERAL_DECAY_RATE = 1.4;
+export const GENERAL_DECAY_MAX_PENALTY = 3.0;
+export const INFERRED_PENALTY = -2.4;
+
 export const RECENT_DAYS_STRONG = 7;
 export const RECENT_DAYS_WEAK = 30;
 export const MIN_RESULT_RANK_SCORE = 8.0;
@@ -301,6 +307,56 @@ export function recencyWeight(memory, now = Date.now()) {
   return 0;
 }
 
+const DURABLE_PATH_FRAGMENTS = ['/decisions/', '/constraints/', '/working-style/', '/preferences/', '/system/'];
+const INFERRED_MARKER_RE = /\(추론\)|\[inferred\]|\(inferred\)|certainty:\s*inferred/i;
+const INFERRED_SECTION_RE = /^(?:inferred|추론|소재\s*\/\s*상상)$/i;
+
+/**
+ * 기록의 보존 성격:
+ * - `archived`: 보관함(`/repo/archive/`, `/archive/`) — 검색에서 빼지 않고 순위를 강하게 감쇠한다.
+ * - `durable`: 명시적 결정·규칙(`decisions/`, `constraints/`, `working-style/`, `preferences/`, `system/`) — 나이로 감쇠하지 않는다.
+ * - `general`: 일반 참고·노트·일지·임시 메모 — 30일 이후 부드럽게 순위가 감쇠한다.
+ */
+export function classifyRecordKind(memory) {
+  const rel = `/${String(memory.rel_path ?? '').replace(/\\/g, '/').replace(/^\/+/, '')}`;
+  if (rel.includes('/repo/archive/') || rel.startsWith('/archive/')) return 'archived';
+  if (DURABLE_PATH_FRAGMENTS.some((part) => rel.includes(part))) return 'durable';
+  return 'general';
+}
+
+/**
+ * 관찰 사실·명시적 규칙(`observed`)과 약한 관찰·추론(`inferred`)을 구분한다.
+ * 추론 기록은 같은 주제의 사실·규칙보다 아래로 밀리고 출력에 `[inferred]` 표시가 붙는다.
+ */
+export function classifyEpistemic(memory) {
+  const rel = `/${String(memory.rel_path ?? '').replace(/\\/g, '/').replace(/^\/+/, '')}`;
+  const section = String(memory.section ?? '').trim();
+  const head = `${memory.title ?? ''}\n${section}\n${memory.description ?? ''}\n${cpSlice(String(memory.content ?? ''), 0, 220)}`;
+  if (rel.includes('/observations/') || INFERRED_MARKER_RE.test(head) || INFERRED_SECTION_RE.test(section)) {
+    return 'inferred';
+  }
+  return 'observed';
+}
+
+/** 오래된 일반 메모와 보관함 기록에 순위 감쇠를 적용한다. 명시적 결정·규칙은 감쇠하지 않는다. */
+export function rankDecayAdjustment(memory, now = Date.now()) {
+  const kind = classifyRecordKind(memory);
+  if (kind === 'archived') return { delta: ARCHIVED_DECAY_PENALTY, kind, reason: 'archived_decay' };
+  if (kind === 'durable') return { delta: 0, kind, reason: null };
+  const age = memoryAgeDays(memory, now);
+  if (age === null || age <= GENERAL_DECAY_GRACE_DAYS) return { delta: 0, kind, reason: null };
+  const penalty = -Math.min(
+    GENERAL_DECAY_MAX_PENALTY,
+    GENERAL_DECAY_RATE * Math.log2(1 + (age - GENERAL_DECAY_GRACE_DAYS) / GENERAL_DECAY_GRACE_DAYS),
+  );
+  return { delta: Math.round(penalty * 1000) / 1000, kind, reason: 'age_decay' };
+}
+
+export function epistemicAdjustment(memory) {
+  const epistemic = classifyEpistemic(memory);
+  return epistemic === 'inferred' ? { delta: INFERRED_PENALTY, epistemic, reason: 'inferred_penalty' } : { delta: 0, epistemic, reason: null };
+}
+
 const compact = (text) => text.replace(/\s+/g, '');
 
 export function exactPhraseHit(query, text) {
@@ -467,13 +523,25 @@ export function rankMemories(query, memories, anchors, limit, keyPrefix, now = D
       total += META_PENALTY;
       reasons.push('meta_record');
     }
-    return { ...memory, ...extra, rank_score: round4(total), rank_reasons: reasons };
+    const decay = rankDecayAdjustment(memory, now);
+    total += decay.delta;
+    if (decay.reason) reasons.push(decay.reason);
+    const epistemic = epistemicAdjustment(memory);
+    total += epistemic.delta;
+    if (epistemic.reason) reasons.push(epistemic.reason);
+    return {
+      ...memory, ...extra,
+      record_kind: decay.kind,
+      epistemic: epistemic.epistemic,
+      rank_score: round4(total),
+      rank_reasons: reasons,
+    };
   });
   ranked.sort((a, b) => (b.rank_score - a.rank_score) || (recencyWeight(b, now) - recencyWeight(a, now)));
   return dedupeResults(ranked, limit, keyPrefix);
 }
 
-/** 문서마다 한 자리(가장 점수 높은 조각), 같은 내용의 쌍둥이 기록도 한 자리. 백업·보관 경로는 뺀다. */
+/** 문서마다 한 자리(가장 점수 높은 조각), 같은 내용의 쌍둥이 기록도 한 자리. 백업 경로는 뺀다. */
 export function dedupeResults(memories, limit, keyPrefix = null) {
   const seenPaths = new Set();
   const seenContent = new Set();
@@ -482,7 +550,7 @@ export function dedupeResults(memories, limit, keyPrefix = null) {
     const rel = String(memory.rel_path ?? '');
     const key = String(memory.key ?? '');
     const normalized = `/${rel.replace(/\\/g, '/').replace(/^\/+/, '')}`;
-    if (['/backups/', '/backup/', '/repo/archive/'].some((part) => normalized.includes(part)) || normalized.startsWith('/archive/')) continue;
+    if (['/backups/', '/backup/'].some((part) => normalized.includes(part))) continue;
     if (key && keyPrefix && !key.startsWith(keyPrefix)) continue;
     if (!rel || seenPaths.has(rel)) continue;
     const fingerprint = cpSlice(String(memory.content ?? '').replace(/\s+/g, ''), 0, 160);
@@ -670,12 +738,18 @@ export function formatContext(memories, includePaths = false, now = Date.now()) 
   if (!memories.length) return '';
   const parts = memories.map((memory) => {
     const section = memory.section ? ` - ${memory.section}` : '';
+    const kind = memory.record_kind ?? classifyRecordKind(memory);
+    const epistemic = memory.epistemic ?? classifyEpistemic(memory);
+    const badges = [];
+    if (epistemic === 'inferred') badges.push('[inferred]');
+    if (kind === 'archived') badges.push('[archived]');
+    const tagSuffix = badges.length ? ` ${badges.join(' ')}` : '';
     const age = formatAgeStamp(memory, now);
     let where = '';
     if (includePaths && memory.rel_path) where = `\n[${memory.rel_path}]${age ? ` ${age}` : ''}`;
     else if (age) where = `\n${age}`;
     const content = String(memory.content_preview ?? memory.content ?? '');
-    return `**${memory.title}**${section}${where}\n${content}`;
+    return `**${memory.title}**${section}${tagSuffix}${where}\n${content}`;
   });
   return `${VERIFY_CUE}\n\n${parts.join('\n\n---\n\n')}`;
 }
@@ -690,7 +764,13 @@ function isoUtc(date) {
 export function jsonContext(memories, now = Date.now()) {
   const serialized = memories.map((memory) => {
     // `score` 는 CLI 경계에서 최종 랭킹 점수(클수록 좋음)다. 검색 단계의 값은 retrieval_score 로 남긴다.
-    const item = { ...memory, retrieval_score: memory.score ?? 0, score: memory.rank_score ?? 0 };
+    const item = {
+      ...memory,
+      record_kind: memory.record_kind ?? classifyRecordKind(memory),
+      epistemic: memory.epistemic ?? classifyEpistemic(memory),
+      retrieval_score: memory.score ?? 0,
+      score: memory.rank_score ?? 0,
+    };
     const date = memoryDate(memory);
     if (date !== null) {
       item.updated_at = isoUtc(date);

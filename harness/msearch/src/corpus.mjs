@@ -85,8 +85,7 @@ export function* walkMarkdown(directory, skipDir = () => false) {
 
 function excluded(rel, config) {
   const wrapped = `/${rel}/`;
-  if (config.excludeFragments.some((fragment) => wrapped.includes(fragment))) return true;
-  return config.include === null && rel.startsWith('archive/');
+  return config.excludeFragments.some((fragment) => wrapped.includes(fragment));
 }
 
 /** 선택된 코퍼스: 색인과 신선도가 같은 목록을 쓴다. `[{ file, rel }]`, rel 순. */
@@ -99,8 +98,7 @@ export function corpusFiles(config) {
   const skipDir = (realDir) => {
     const rel = nameOf(realDir);
     if (!rel) return false;
-    return config.excludeFragments.some((fragment) => `/${rel}/`.includes(fragment))
-      || (config.include === null && `${rel}/`.startsWith('archive/'));
+    return config.excludeFragments.some((fragment) => `/${rel}/`.includes(fragment));
   };
   for (const relative of config.include ?? ['.']) {
     const source = path.join(root, relative);

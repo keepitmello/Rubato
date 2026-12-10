@@ -47,9 +47,9 @@ export function fakeEmbedding(text) {
 
 /**
  * A fetch that answers OpenAI's /embeddings and /chat/completions and the gateway's /v1/embeddings,
- * /v1/translate-query and /health. `calls` records every request.
+ * /v1/translate-query, /v1/rerank and /health. `calls` records every request.
  */
-export function fakeFetch({ translations = {}, failEmbeddings = false, healthOk = true } = {}) {
+export function fakeFetch({ translations = {}, rerank = null, failEmbeddings = false, healthOk = true } = {}) {
   const calls = [];
   const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const impl = async (url, init = {}) => {
@@ -62,8 +62,26 @@ export function fakeFetch({ translations = {}, failEmbeddings = false, healthOk 
       return reply(200, { object: 'list', model: body.model, data: inputs.map((text, index) => ({ object: 'embedding', index, embedding: fakeEmbedding(text) })) });
     }
     if (url.endsWith('/v1/translate-query')) return reply(200, { translation: translations[body.query] ?? '', model: body.model });
+    if (url.endsWith('/v1/rerank')) {
+      if (typeof rerank === 'function') {
+        const out = await rerank(body);
+        if (out === null) return reply(503, { error: { message: 'rerank unavailable' } });
+        return reply(200, { model: body.model, selected: out });
+      }
+      return reply(404, { error: { message: 'rerank not configured in test fake' } });
+    }
     if (url.endsWith('/chat/completions')) {
-      const query = body.messages.at(-1).content.replace(/^<query>|<\/query>$/g, '');
+      const userContent = String(body.messages.at(-1)?.content ?? '');
+      if (userContent.startsWith('Q: ')) {
+        if (typeof rerank === 'function') {
+          const [first, ...rest] = userContent.split('\n');
+          const out = await rerank({ query: first.slice(3), candidates: rest, model: body.model });
+          if (out === null) return reply(503, { error: { message: 'rerank unavailable' } });
+          return reply(200, { choices: [{ message: { content: JSON.stringify({ selected: out }) } }] });
+        }
+        return reply(503, { error: { message: 'rerank not configured in test fake' } });
+      }
+      const query = userContent.replace(/^<query>|<\/query>$/g, '');
       return reply(200, { choices: [{ message: { content: translations[query] ?? '' } }] });
     }
     return reply(404, { error: { message: 'not found' } });

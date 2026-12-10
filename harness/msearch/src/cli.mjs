@@ -9,6 +9,7 @@ import { isStale, runIndex } from './indexer.mjs';
 import * as intent from './intent.mjs';
 import { bm25Tokens, extractAnchors, isIntentOnlyToken } from './query.mjs';
 import { EMPTY_PROJECT, inScopes, NO_STORE, resolveStore, searchScopes, USER_STORE } from './scope.mjs';
+import { rerankCandidates } from './rerank.mjs';
 import {
   answerSymptomHits, formatContext, jsonContext, mergeRanked, searchMemories, selectResultAmount,
 } from './search.mjs';
@@ -140,13 +141,22 @@ export function createSearchContext({ config, store, ai, now = Date.now() }) {
 
 export async function searchResults(context, query, english, limit, scopes) {
   // 좁힐 때는 후보를 넉넉하게 뽑는다. 랭킹을 끝낸 뒤 걸러내면 다른 저장소가 상위를 차지한 만큼 빈다.
-  const fetch = scopes === null ? limit : Math.max(limit * 8, 40);
+  const fetch = scopes === null ? Math.max(limit * 5, 15) : Math.max(limit * 8, 40);
   const [original, translated] = await Promise.all([
     searchMemories(context, query, fetch),
     english.then((text) => (text === null ? null : searchMemories(context, text, fetch, { original: false }))),
   ]);
   let found = scopeFilter(original, scopes);
   if (translated !== null) found = mergeRanked(found, scopeFilter(translated, scopes));
+  if (context.ai && context.ai.route?.mode !== 'none' && typeof context.ai.rerank === 'function') {
+    const reranked = await rerankCandidates(query, found, {
+      env: context.config.env,
+      now: context.now,
+      limit,
+      rerank: (q, candidates, model) => context.ai.rerank(q, candidates, model),
+    });
+    if (reranked !== null) return reranked;
+  }
   return selectResultAmount(found, limit);
 }
 

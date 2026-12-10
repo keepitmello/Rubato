@@ -60,14 +60,19 @@ test('frontmatter description reaches the summary chunk and the per-file cap hol
   assert.equal(chunks[0].key, `k:${chunks[0].key.split(':')[1]}:summary`);
 });
 
-test('dedupe keeps one slot per document and drops archive paths', () => {
+test('dedupe keeps one slot per document, drops backup paths, and keeps archive paths for rank decay', () => {
   const out = dedupeResults([
     { rel_path: 'rubato/repo/archive/decisions/old.md', section: 'Summary', content: 'old', key: '' },
+    { rel_path: 'rubato/backups/copy.md', section: 'Summary', content: 'backup', key: '' },
     { rel_path: 'rubato/repo/decisions/a.md', section: 'Summary', content: 'first chunk', key: '' },
     { rel_path: 'rubato/repo/decisions/a.md', section: 'Rationale', content: 'second chunk', key: '' },
     { rel_path: 'rubato/repo/decisions/b.md', section: 'Summary', content: 'other doc', key: '' },
   ], 5);
-  assert.deepEqual(out.map((m) => m.rel_path), ['rubato/repo/decisions/a.md', 'rubato/repo/decisions/b.md']);
+  assert.deepEqual(out.map((m) => m.rel_path), [
+    'rubato/repo/archive/decisions/old.md',
+    'rubato/repo/decisions/a.md',
+    'rubato/repo/decisions/b.md',
+  ]);
 });
 
 test('a strong semantic match is rescued beyond slot zero', () => {
