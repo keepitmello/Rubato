@@ -1653,7 +1653,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
         <Row
           id="rubato-companion-heartbeat"
           title="Heartbeat"
-          description="How often it wakes while on its own"
+          description="How often it wakes on its own (varies slightly and slows down while you're away)"
           control={
             <>
               <Select
@@ -1680,32 +1680,6 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
                 onCheckedChange={(next) => void save({ heartbeat: { enabled: next } })}
               />
             </>
-          }
-        />
-        <Row
-          id="rubato-companion-heartbeat-jitter"
-          title="Random timing offset"
-          description="Varies each wakeup slightly instead of running on exact clock minutes"
-          control={
-            <Select
-              value={String(settings.heartbeat.jitterMinutes ?? 10)}
-              onValueChange={(next) => {
-                if (typeof next === "string") void save({ heartbeat: { jitterMinutes: Number(next) } });
-              }}
-            >
-              <SelectTrigger size="sm" className="w-auto min-w-32" aria-label="Random timing offset" disabled={busy || !settings.heartbeat.enabled}>
-                <SelectValue>
-                  {(settings.heartbeat.jitterMinutes ?? 10) === 0 ? "Exact (off)" : `±${settings.heartbeat.jitterMinutes ?? 10} min`}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {(companion.heartbeatJitterMinutes ?? [0, 5, 10, 15]).map((minutes) => (
-                  <SelectItem key={minutes} value={String(minutes)}>
-                    {minutes === 0 ? "Exact (off)" : `±${minutes} min`}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
           }
         />
         <Row

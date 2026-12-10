@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { COMPANION_TITLE, PIECES, defaultPiecePath, basePiecePath, companionPaths, personalPiecePath, readPersonaReviewRequest,
   readState, requestPersonaReview, seedPromptPieces, writeSettings, writeState } from '../companion.mjs';
-import { SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, heartbeatText, inQuietHours, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBeatTime, nextBoundary, sleepText, startControlTower } from '../control-tower.mjs';
+import { SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, heartbeatText, idleBackoffMultiplier, inQuietHours, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBeatTime, nextBoundary, sleepText, startControlTower } from '../control-tower.mjs';
 import { CAPABILITY_LEASE_MS, capabilityActive, renewCapability, clearCapability, noteCompanionActivity, readWakeWish, setWakeWish } from '../home.mjs';
 import { DREAM_STALE_MS, recordComponentHealth } from '../health.mjs';
 import { inboxWakePath, openInbox } from '../inbox.mjs';
@@ -1001,6 +1001,14 @@ test('heartbeat quiet hours pause ticks overnight and nextBeatTime applies bound
   // Capped at interval/3 (5 min for 15-min interval).
   const exact15 = nextBoundary(noon, 15 * 60_000);
   assert.equal(nextBeatTime(noon, 15, 15, () => 1), exact15 + 5 * 60_000);
+
+  // Idle backoff expands interval & jitter while the user is away (1x < 3h, 2x 3-8h, 4x >= 8h).
+  assert.equal(idleBackoffMultiplier(noon, noon - 2 * 60 * 60_000), 1);
+  assert.equal(idleBackoffMultiplier(noon, noon - 4 * 60 * 60_000), 2);
+  assert.equal(idleBackoffMultiplier(noon, noon - 10 * 60 * 60_000), 4);
+  assert.equal(nextBeatTime(noon, 30, 10, () => 0.5, { idleMultiplier: 2 }), noon + 60 * 60_000);
+  assert.equal(nextBeatTime(noon, 30, 10, () => 1, { idleMultiplier: 2 }), noon + 80 * 60_000);
+  assert.equal(nextBeatTime(noon, 30, 10, () => 1, { idleMultiplier: 4 }), noon + 150 * 60_000);
 
   // Live control tower skips ticks during quiet hours and resumes after end time.
   const env = sandbox(t);
