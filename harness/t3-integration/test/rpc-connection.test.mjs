@@ -851,3 +851,30 @@ test('a replay leaves out each finished message the thread shows, once per time 
     ['agent_start', 'tool_execution_start', 'message_start', 'message_update', 'message_end', 'message_start']);
   assert.deepEqual(unshownEvents(events, undefined), events);
 });
+
+test('RpcConnection tracks live AGY model state across get_state/set_model and queries get_pending_work', async () => {
+  let pendingResponse = { active: 1, undelivered: 0, watching: 0, warming: 0, streamBlocking: 1, total: 1 };
+  const client = fakeClient({
+    get_state: { isStreaming: false, model: { provider: 'agy', id: 'main/gemini-4-neon', api: 'rubato-ordinary-acp' } },
+    set_model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+    get_pending_work: () => pendingResponse,
+  });
+  const { conn } = connection(client);
+  await conn.request({ type: 'switch_session', sessionPath: 's1' });
+  await pause();
+  assert.equal(conn.isAgy, true, 'ordinary AGY model from get_state marks stream as AGY');
+  assert.equal(await conn.hasPendingWork(), true, 'streamBlocking > 0 reports pending work');
+
+  // Cache warming alone (streamBlocking: 0, warming: 1) must not pin the presentation stream.
+  pendingResponse = { active: 0, undelivered: 0, watching: 0, warming: 1, streamBlocking: 0, total: 1 };
+  assert.equal(await conn.hasPendingWork(), false, 'cache warming alone does not block stream detach');
+
+  // Switching mid-thread to a non-AGY model clears isAgy; switching back restores it.
+  await conn.request({ type: 'set_model', provider: 'anthropic', modelId: 'claude-sonnet-5-5' });
+  assert.equal(conn.isAgy, false);
+  await conn.request({ type: 'set_model', provider: 'agy', modelId: 'main/gemini-4-neon' });
+  // fakeClient returns the canned set_model result unless provider matches; test direct state update via get_state.
+  client.replies.get_state = { isStreaming: false, model: { provider: 'rubato-companion-acp-segno', id: 'gemini-4-neon', api: 'rubato-companion-acp' } };
+  await conn.request({ type: 'get_state' });
+  assert.equal(conn.isAgy, true, 'companion AGY route also marks stream as AGY');
+});

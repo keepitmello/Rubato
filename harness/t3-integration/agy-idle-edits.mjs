@@ -32,6 +32,7 @@ export const agyIdleEdits = {
         Math.max(
           1,
           options.idleTimeoutMs ??
+            runtime.idleTimeoutMs?.() ??
             (runtime.driver === "antigravity"
               ? resolveAgyIdleTimeoutMs()
               : runtime.providerSession.capabilities.turns.supportsNativeResume === true

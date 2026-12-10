@@ -8,9 +8,11 @@ import { createUnixServer } from '@earendil-works/pi-server/unix';
 import { Server } from '@earendil-works/pi-server';
 import { Directory, Management, Control, COMMANDS, INPUT_COMMANDS, UI_METHODS, PiCommandRejected, json,
   AUTO_COMPACT_GET_REQUEST, AUTO_COMPACT_PENDING_WORK_REQUEST, AUTO_COMPACT_SET_REQUEST,
-  AWAITED_WAKES_REQUEST, PENDING_WORK_REQUEST, TERMINAL_PENDING_WORK_REQUEST } from './contracts.mjs';
+  AWAITED_WAKES_REQUEST, CODEMODE_PENDING_WORK_REQUEST, GOAL_PENDING_REQUEST,
+  PENDING_WORK_REQUEST, RESEARCH_PENDING_WORK_REQUEST, TERMINAL_PENDING_WORK_REQUEST } from './contracts.mjs';
 
-export { AWAITED_WAKES_REQUEST, PENDING_WORK_REQUEST, TERMINAL_PENDING_WORK_REQUEST };
+export { AWAITED_WAKES_REQUEST, CODEMODE_PENDING_WORK_REQUEST, PENDING_WORK_REQUEST,
+  RESEARCH_PENDING_WORK_REQUEST, TERMINAL_PENDING_WORK_REQUEST };
 import { SessionFiles } from './session-files.mjs';
 import { readSessionMetadata } from './session-metadata.mjs';
 import { forkSessionFile } from './session-link.mjs';
@@ -19,7 +21,7 @@ import { SLOW_OPEN_MS, labelRequests, withOperation } from './perf-log.mjs';
 import { wire, measure, EVENT_BUDGET, EVENTS_BUDGET, FRAME_BUDGET } from './wire.mjs';
 import { createThreadRequests } from './thread-requests.mjs';
 import { validExternalOrigin } from './external-follow.mjs';
-import { t3StateDirOf } from './companion-agy.mjs';
+import { isAgyModel, resolveAgyIdleTimeoutMs, t3StateDirOf } from './companion-agy.mjs';
 import { claudeSetupTokenPath } from '../../rubato-pi/src/anthropic-setup-token.mjs';
 
 const sameFields = (left, right) => {
@@ -107,15 +109,18 @@ export function surfaceErrorReasons(ServerClass) {
 
 /** Owns ONE runtime handle acquired by the official SessionRouter. */
 class RuntimeHandle {
-  constructor(metadata, worker, { idleMs, changed, adopt }) {
+  constructor(metadata, worker, { idleMs, agyIdleMs = null, now = Date.now, changed, adopt }) {
     this.metadata = metadata;
     this.worker = worker;
     this.idleMs = idleMs;
+    this.agyIdleMs = agyIdleMs;
+    this.now = now;
     this.changed = changed;
     this.adopt = adopt;
     this.attachments = 0;
     this.calls = 0;
     this.running = true;
+    this.lastActiveAt = now();
     this.pendingUi = new Map();
     this.uiTimers = new Map();
     this.eventBytes = [];
@@ -169,7 +174,10 @@ class RuntimeHandle {
     const framed = measure(event, EVENT_BUDGET);
     this.eventBytes.push(framed.bytes);
     this.eventTotal += framed.bytes;
-    if (event.type === 'agent_start' || event.type === 'auto_compaction_start' || event.type === 'auto_retry_start') this.running = true;
+    if (event.type === 'agent_start' || event.type === 'auto_compaction_start' || event.type === 'auto_retry_start') {
+      this.running = true;
+      this.lastActiveAt = this.now();
+    }
     if (event.type === 'extension_ui_request' && UI_METHODS.has(event.method)) {
       this.pendingUi.set(event.id, event);
       if (Number.isFinite(event.timeout) && event.timeout > 0) {
@@ -190,6 +198,7 @@ class RuntimeHandle {
       }
     });
     if (event.type === 'agent_settled' || event.type === 'auto_compaction_end' || event.type === 'auto_retry_end') {
+      this.lastActiveAt = this.now();
       void this.refresh().catch((error) => { this.lastError = error; });
     }
   }
@@ -201,7 +210,12 @@ class RuntimeHandle {
   scheduleUnload() {
     clearTimeout(this.timer);
     if (this.closed || this.attachments || this.calls || this.running || this.pendingUi.size || this.idleMs === null) return;
-    this.timer = setTimeout(() => { void this.unloadWhenIdle(); }, this.idleMs);
+    let delay = this.idleMs;
+    if (isAgyModel(this.latestState?.model) && this.agyIdleMs !== null) {
+      const remaining = this.agyIdleMs - Math.max(0, this.now() - this.lastActiveAt);
+      if (remaining > delay) delay = remaining;
+    }
+    this.timer = setTimeout(() => { void this.unloadWhenIdle(); }, delay);
     this.timer.unref?.();
   }
   /**
@@ -230,16 +244,38 @@ class RuntimeHandle {
    * end (two hours after the latest user input, or the end the person set), and the
    * next idle check then unloads the runtime.
    */
-  async pendingWork() {
-    const [tasks, terminal, warming, autoCompact] = await Promise.all([
+  async pendingWorkDetails() {
+    const [tasks, terminal, research, codemode, goal, warming, autoCompact] = await Promise.all([
       this.worker.request({ type: 'extension_request', name: PENDING_WORK_REQUEST }).catch(() => undefined),
       this.worker.request({ type: 'extension_request', name: TERMINAL_PENDING_WORK_REQUEST }).catch(() => undefined),
+      this.worker.request({ type: 'extension_request', name: RESEARCH_PENDING_WORK_REQUEST }).catch(() => undefined),
+      this.worker.request({ type: 'extension_request', name: CODEMODE_PENDING_WORK_REQUEST }).catch(() => undefined),
+      this.worker.request({ type: 'extension_request', name: GOAL_PENDING_REQUEST }).catch(() => undefined),
       this.worker.request({ type: 'get_cache_warming' }).catch(() => undefined),
       this.worker.request({ type: 'extension_request', name: AUTO_COMPACT_PENDING_WORK_REQUEST }).catch(() => undefined),
     ]);
     const count = (value) => { const number = Number(value); return Number.isFinite(number) && number > 0 ? number : 0; };
+    const active = count(tasks?.active) + count(terminal?.active) + count(research?.active) + count(codemode?.active);
+    const undelivered = count(tasks?.undelivered) + count(terminal?.undelivered)
+      + count(research?.undelivered) + count(codemode?.undelivered);
+    const watching = count(terminal?.watching);
+    const goalActive = goal?.pending === true ? 1 : 0;
+    const autoCompactActive = count(autoCompact?.active);
     const warmingDue = ['scheduled', 'refreshing'].includes(warming?.status?.state) ? 1 : 0;
-    return count(tasks?.active) + count(terminal?.active) + count(terminal?.watching) + warmingDue + count(autoCompact?.active);
+    const streamBlocking = active + undelivered + watching + goalActive + autoCompactActive;
+    return {
+      active,
+      undelivered,
+      watching,
+      goal: goalActive,
+      autoCompact: autoCompactActive,
+      warming: warmingDue,
+      streamBlocking,
+      total: streamBlocking + warmingDue,
+    };
+  }
+  async pendingWork() {
+    return (await this.pendingWorkDetails()).total;
   }
   async command(command) {
     if (!command || !COMMANDS.has(command.type)) throw invalid('Unsupported command for an attached session');
@@ -248,8 +284,15 @@ class RuntimeHandle {
     // The companion's conversation keeps its name: a window mirroring its own thread title (the
     // T3 Pi adapter does on every turn) must not rename it (harness/companion).
     if (command.type === 'set_session_name' && this.metadata?.companion === true) return wire(null);
+    if (command.type === 'get_pending_work') {
+      this.calls++;
+      clearTimeout(this.timer);
+      try { return wire(await this.pendingWorkDetails()); }
+      finally { this.calls--; this.scheduleUnload(); }
+    }
     this.calls++;
     clearTimeout(this.timer);
+    if (!command.type.startsWith('get_')) this.lastActiveAt = this.now();
     if (INPUT_COMMANDS.has(command.type) || command.type === 'compact' || command.type === 'continue') { this.running = true; this.publish(); }
     try {
       const response = await this.worker.request(workerRequest(command));
@@ -284,6 +327,7 @@ class RuntimeHandle {
       ? { id: request.id, confirmed: response.confirmed } : { id: request.id, value: response.value });
     this.pendingUi.delete(request.id);
     clearTimeout(this.uiTimers.get(request.id)); this.uiTimers.delete(request.id);
+    this.lastActiveAt = this.now();
     this.publish();
     await this.refresh();
     return null;
@@ -373,11 +417,13 @@ export function catalogueInputs(sessionsDir, cwd, env = process.env) {
 /** A cached model list older than this is still answered at once, and rebuilt behind it. */
 export const CATALOGUE_REFRESH_MS = 60_000;
 
-export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
+export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyIdleMs,
   workerFactory = (metadata) => new RpcWorker(metadata), pollMs = 2000, onError = () => {}, sessionIndexPath, threadRequestsPath, sessionLink, log = () => {},
   inputsOf = (cwd) => catalogueInputs(sessionsDir, cwd), now = Date.now,
   onStopCompanionServices = async () => [] } = {}) {
   if (idleMs !== null && (!Number.isFinite(idleMs) || idleMs < 0)) throw new TypeError('Invalid idleMs');
+  const resolvedAgyIdleMs = agyIdleMs !== undefined ? agyIdleMs : (idleMs === null ? null : resolveAgyIdleTimeoutMs());
+  if (resolvedAgyIdleMs !== null && (!Number.isFinite(resolvedAgyIdleMs) || resolvedAgyIdleMs < 0)) throw new TypeError('Invalid agyIdleMs');
   // `sessionIndexPath` keeps parsed session metadata across engine restarts (session-files.mjs).
   const files = new SessionFiles(sessionsDir, { indexPath: sessionIndexPath, onError });
   const directory = replicatedState({ revision: 0, threadRequestsRevision: 0, sessions: [] });
@@ -542,7 +588,9 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
         publish();
         void refresh().catch(onError);
       };
-      const handle = new RuntimeHandle(metadata, workerFactory(metadata, prepared.get(metadata.id)?.creation), { idleMs, changed: publish, adopt });
+      const handle = new RuntimeHandle(metadata, workerFactory(metadata, prepared.get(metadata.id)?.creation), {
+        idleMs, agyIdleMs: resolvedAgyIdleMs, now, changed: publish, adopt,
+      });
       handle.worker.presentationOwner = presentations.get(metadata.id);
       try { await handle.start(); } catch (error) { await handle.close(); throw error; }
       const openMs = performance.now() - began;

@@ -13,6 +13,10 @@ let pendingWork = 0;
 let terminalWork = 0;
 /** Live watches that already reported: they hold no run but die if the runtime unloads. */
 let terminalWatching = 0;
+/** Active browser_agent / deep_research / computer_use / gemini_task jobs (research pending-work). */
+let researchWork = 0;
+/** Active detached eval cells (codemode pending-work). */
+let codemodeWork = 0;
 // The cache warmer's live state as `get_cache_warming` reports it.
 let warming = { enabled: true, hours: 2, state: 'inactive' };
 // The service-tier extension's live state; `/fast on|off` and `/ultrafast on|off` flip it like
@@ -118,6 +122,14 @@ lines.on('line', (line) => {
       }
       else if (command.message === 'busy-children' || command.message === 'idle-children') {
         pendingWork = command.message === 'busy-children' ? 1 : 0;
+        timer = setTimeout(settle, 10);
+      }
+      else if (command.message === 'busy-research' || command.message === 'idle-research') {
+        researchWork = command.message === 'busy-research' ? 1 : 0;
+        timer = setTimeout(settle, 10);
+      }
+      else if (command.message === 'busy-codemode' || command.message === 'idle-codemode') {
+        codemodeWork = command.message === 'busy-codemode' ? 1 : 0;
         timer = setTimeout(settle, 10);
       }
       else if (command.message.startsWith('tools:')) {
@@ -249,6 +261,8 @@ lines.on('line', (line) => {
       if (command.name === 'fixture.goal.calls') { data = goalCalls; break; }
       if (command.name === 'fixture.pending-work') { pendingWork = command.data; data = null; break; }
       if (command.name === 'rubato.terminal.pending-work') { data = { active: terminalWork, undelivered: 0, watching: terminalWatching }; break; }
+      if (command.name === 'rubato.research.pending-work') { data = { active: researchWork, undelivered: 0 }; break; }
+      if (command.name === 'rubato.codemode.pending-work') { data = { active: codemodeWork, undelivered: 0 }; break; }
       if (command.name !== 'rubato.task.pending-work') { emit({ id: command.id, type: 'response', command: command.type, success: false, error: 'Unknown extension RPC request' }); return; }
       data = { active: pendingWork }; break;
     default: emit({ id: command.id, type: 'response', command: command.type, success: false, error: 'Unsupported fixture command' }); return;
