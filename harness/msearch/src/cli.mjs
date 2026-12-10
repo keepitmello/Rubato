@@ -151,6 +151,7 @@ export async function searchResults(context, query, english, limit, scopes) {
   if (context.ai && context.ai.route?.mode !== 'none' && typeof context.ai.rerank === 'function') {
     const reranked = await rerankCandidates(query, found, {
       env: context.config.env,
+      config: context.config,
       now: context.now,
       limit,
       rerank: (q, candidates, model) => context.ai.rerank(q, candidates, model),

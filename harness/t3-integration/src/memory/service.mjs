@@ -31,6 +31,9 @@ import { createCompanionMemory, CompanionMemoryError } from './companion.mjs';
 import { createInsights } from './insights.mjs';
 import { createSkillProposalsService, SkillProposalError } from './skill-proposals.mjs';
 import { resolveMsearchExec } from '../../../msearch/msearch.mjs';
+import { apiRoute as msearchApiRoute, readCodexCredential, readEnvFile as readMsearchEnvFile } from '../../../msearch/src/ai.mjs';
+import { loadConfig as loadMsearchConfig, VALID_SEARCH_ROUTES } from '../../../msearch/src/config.mjs';
+import { rerankEnabled as msearchRerankEnabled } from '../../../msearch/src/rerank.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
@@ -450,6 +453,7 @@ export function createMemoryService(options = {}) {
 
   async function setConfig(input) {
     const edits = [];
+    let savedApiKey;
     if (input.models !== undefined) edits.push([['memory', 'dream', 'models'], ladderInput(input.models)]);
     // null puts titles back on the built-in ladder.
     if (input.titleModels === null) edits.push([['titles', 'models'], undefined]);
@@ -465,9 +469,87 @@ export function createMemoryService(options = {}) {
       if (typeof input.enabled !== 'boolean') throw bad('Enabled must be true or false.');
       edits.push([['memory', 'dream', 'stores', input.store, 'enabled'], input.enabled]);
     }
-    if (edits.length === 0) throw bad('Nothing to change.');
-    await editJsonc(configPath(), edits);
-    return { saved: edits.map(([keyPath, value]) => ({ key: keyPath.join('.'), value })) };
+    if (input.searchRoute !== undefined) {
+      const route = typeof input.searchRoute === 'string' ? input.searchRoute.trim().toLowerCase() : '';
+      if (!VALID_SEARCH_ROUTES.includes(route)) throw bad('Search route must be gateway, codex, or openai.');
+      edits.push([['memory', 'search', 'route'], route]);
+    }
+    if (input.searchRerank !== undefined) {
+      if (typeof input.searchRerank !== 'boolean') throw bad('searchRerank must be true or false.');
+      edits.push([['memory', 'search', 'rerank'], input.searchRerank]);
+    }
+    if (input.searchOpenaiApiKey !== undefined) {
+      if (input.searchOpenaiApiKey !== null && typeof input.searchOpenaiApiKey !== 'string') {
+        throw bad('OpenAI API key must be a string or null.');
+      }
+      const raw = input.searchOpenaiApiKey === null ? '' : input.searchOpenaiApiKey.trim();
+      if (/[\r\n\0]/.test(raw) || raw.length > 512) throw bad('OpenAI API key is not valid.');
+      await writeSearchOpenaiKey(raw || null);
+      savedApiKey = raw ? '[redacted]' : null;
+    }
+    if (edits.length === 0 && savedApiKey === undefined) throw bad('Nothing to change.');
+    if (edits.length > 0) await editJsonc(configPath(), edits);
+    const saved = edits.map(([keyPath, value]) => ({ key: keyPath.join('.'), value }));
+    if (savedApiKey !== undefined) saved.push({ key: 'memory.search.openaiApiKey', value: savedApiKey });
+    return { saved };
+  }
+
+  function msearchEnvForService() {
+    const stateDir = path.join(memoryRoot, 'msearch-state');
+    const out = {
+      ...childEnv,
+      HOME: home,
+      MSEARCH_ROOT: path.join(memoryRoot, 'agents'),
+      MSEARCH_STATE_DIR: stateDir,
+    };
+    // Do not let an inherited process OPENAI_API_KEY mask what the user saved in rubato.jsonc / state/.env.
+    delete out.OPENAI_API_KEY;
+    return out;
+  }
+
+  function maskApiKey(key) {
+    if (!key) return null;
+    if (key.length <= 10) return '****';
+    return `${key.slice(0, 5)}…${key.slice(-4)}`;
+  }
+
+  /** Update or remove only OPENAI_API_KEY inside <memoryRoot>/msearch-state/.env, preserving all other lines. */
+  async function writeSearchOpenaiKey(nextKey) {
+    const stateDir = path.join(memoryRoot, 'msearch-state');
+    const envFile = path.join(stateDir, '.env');
+    await mkdir(stateDir, { recursive: true });
+    const existing = (await readText(envFile)) ?? '';
+    const lines = existing ? existing.split(/\r?\n/) : [];
+    const keyRe = /^\s*(?:export\s+)?OPENAI_API_KEY\s*=/;
+    const kept = lines.filter((line) => !keyRe.test(line));
+    while (kept.length > 0 && kept.at(-1) === '') kept.pop();
+    if (nextKey) {
+      const escaped = nextKey.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      kept.push(`OPENAI_API_KEY="${escaped}"`);
+    }
+    const body = kept.length > 0 ? `${kept.join('\n')}\n` : '';
+    const temp = `${envFile}.${process.pid}.${randomUUID()}.tmp`;
+    await writeFile(temp, body, { encoding: 'utf8', mode: 0o600 });
+    await rename(temp, envFile);
+  }
+
+  async function searchConfig() {
+    const mEnv = msearchEnvForService();
+    const mCfg = loadMsearchConfig(mEnv);
+    const envFileValues = readMsearchEnvFile(path.join(mCfg.stateDir, '.env'));
+    const fileKey = String(envFileValues.OPENAI_API_KEY ?? '').trim();
+    const resolved = msearchApiRoute(mCfg);
+    const configuredRoute = mCfg.searchRoute ?? (fileKey ? 'openai' : 'gateway');
+    const hasCodexLogin = Boolean(readCodexCredential(mCfg));
+    return {
+      route: configuredRoute,
+      effectiveRoute: resolved.mode,
+      rerank: msearchRerankEnabled(mEnv, mCfg),
+      hasCodexLogin,
+      hasOpenaiKey: Boolean(fileKey),
+      openaiKeyHint: maskApiKey(fileKey),
+      gatewayUrl: mCfg.gatewayUrl,
+    };
   }
 
   // The session-title ladder in effect: the user's titles.models, else the built-in one, and the
@@ -1117,6 +1199,7 @@ export function createMemoryService(options = {}) {
     run: (input) => runDetail(input),
     dream: (input) => startDream(input),
     config: (input) => setConfig(input),
+    'search-config': () => searchConfig(),
     'title-models': () => titleModels(),
     self: () => readSelf(),
     'self-save': (input) => saveSelf(input),

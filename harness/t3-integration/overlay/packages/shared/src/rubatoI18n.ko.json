@@ -4431,7 +4431,6 @@
     "The voice settings file is broken": "음성 설정 파일이 깨졌습니다",
     "Dictation": "받아쓰기",
     "The microphone beside the composer records on this Mac. OpenAI turns the recording into text at the cursor.": "입력창 옆 마이크로 이 Mac에서 녹음합니다. OpenAI가 녹음을 글로 바꿔 커서 자리에 넣습니다.",
-    "Built-in": "기본 제공",
     "Built-in Rubato voice (no API key needed). The microphone beside the composer transcribes through Rubato's gateway with a daily limit.": "기본 제공 루바토 음성 입력(API 키 불필요). 입력창 옆 마이크가 루바토 게이트웨이를 통해 일일 한도 내에서 음성을 글로 바꿉니다.",
     "Needs an API key": "API 키 필요",
     "OpenAI API key": "OpenAI API 키",
@@ -5435,7 +5434,24 @@
     "Tailscale is installed, but not signed in yet. Open it, sign in, and allow VPN access when macOS prompts.": "Tailscale은 설치되어 있지만 아직 로그인되지 않았습니다. 앱을 열어 로그인하고 macOS가 VPN 접근을 물으면 허용하세요.",
     "Re-check status": "상태 다시 확인하기",
     "This pairing QR expired after 5 minutes. Create a new one to pair.": "이 페어링 QR은 5분이 지나 만료되었습니다. 새 QR을 만들어 다시 스캔하세요.",
-    "Make sure Tailscale is turned on on your phone too, then scan this QR inside the Rubato app. Valid for 5 minutes.": "휴대폰에서도 Tailscale이 켜져 있는지 확인한 뒤, Rubato 앱 안에서 이 QR을 스캔하세요. 유효 시간은 5분입니다."
+    "Make sure Tailscale is turned on on your phone too, then scan this QR inside the Rubato app. Valid for 5 minutes.": "휴대폰에서도 Tailscale이 켜져 있는지 확인한 뒤, Rubato 앱 안에서 이 QR을 스캔하세요. 유효 시간은 5분입니다.",
+    "Search route": "검색 경로",
+    "Rubato gateway": "루바토 공용 게이트웨이",
+    "My Codex subscription": "내 Codex 구독 우선",
+    "My OpenAI API key": "내 OpenAI API 키",
+    "Uses Rubato's shared gateway for embeddings, translation and reranking.": "임베딩·번역·선별에 루바토 공용 게이트웨이를 써요.",
+    "Uses your Codex subscription for translation and reranking, falling back to your key or the gateway.": "번역·선별은 내 Codex 구독으로 돌리고, 실패하면 키나 게이트웨이로 넘어가요.",
+    "Calls OpenAI directly with your own API key, with no gateway daily cap.": "본인 OpenAI API 키로 직접 호출해 공용 일일 한도가 없어요.",
+    "Sign in to Codex in Providers first; falls back to the gateway until then.": "먼저 프로바이더에서 Codex에 로그인해 주세요. 그전까지는 게이트웨이로 동작해요.",
+    "Add an OpenAI API key below; falls back to the gateway until then.": "아래에 OpenAI API 키를 입력해 주세요. 그전까지는 게이트웨이로 동작해요.",
+    "Smart reranking": "정밀 선별",
+    "Re-checks the top 15 matches on ambiguous or multi-part queries (~1s) and drops unrelated hits.": "애매하거나 복합된 질문에서 상위 15개 후보를 다시 살펴(~1초) 관련 없는 기억을 걸러내요.",
+    "Replace API key": "새 API 키 입력",
+    "Stored locally in msearch-state/.env and never synced.": "로컬 msearch-state/.env에만 저장되고 동기화되지 않아요.",
+    "OpenAI API key saved": "OpenAI API 키를 저장했어요",
+    "OpenAI API key removed": "OpenAI API 키를 삭제했어요",
+    "Gateway": "게이트웨이",
+    "Saved to ~/.rubato/rubato.jsonc; API keys stay local in msearch-state/.env. Embeddings always use your API key or the gateway.": "설정은 ~/.rubato/rubato.jsonc에, API 키는 로컬 msearch-state/.env에 따로 저장돼요. 임베딩은 항상 API 키나 게이트웨이를 써요."
   },
   "templates": [
     [

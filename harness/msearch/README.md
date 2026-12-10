@@ -129,6 +129,7 @@ Docker, Redis, JDK, Python 은 쓰지 않는다. 기억 파일과 색인 DB 는 
 | `MSEARCH_INDEX` | `msearch_idx` | 진단에 보이는 이름 |
 | `MSEARCH_EMBEDDING_MODEL` | `text-embedding-3-small` | |
 | `MSEARCH_TRANSLATE_MODEL` | `gpt-6-luna` | 한글 질의를 영어로 옮기는 모델 |
+| `MSEARCH_ROUTE` | `~/.rubato/rubato.jsonc` `memory.search.route` | 검색 경로 (`gateway` · `codex` · `openai`). `codex` 는 번역·리랭킹을 Codex 구독으로 먼저 호출하고 실패 시 키·게이트웨이로 폴백 |
 | `MSEARCH_RERANK` | `1` (켜짐) | 선택적 경량 리랭킹 (`0`/`off`로 끄기) |
 | `MSEARCH_RERANK_MODEL` | `gpt-6-luna` | 애매·복합 질의 상위 15개 후보 재정렬 모델 |
 | `RUBATO_AI_GATEWAY_URL` | `https://rubato-ai-gateway.keepitmello.workers.dev` | 키가 없을 때 쓰는 게이트웨이 |

@@ -5,6 +5,7 @@ import { test } from 'node:test';
 
 import { apiRoute, createAiClient, readEnvFile } from '../src/ai.mjs';
 import { DEFAULT_GATEWAY_URL, loadConfig } from '../src/config.mjs';
+import { rerankEnabled } from '../src/rerank.mjs';
 import { fakeFetch, tempDir, write } from './helpers.mjs';
 
 test('readEnvFile reads export lines, quotes and trailing comments like python-dotenv', () => {
@@ -96,4 +97,104 @@ test('direct OpenAI translation drops reasoning_effort for an older override mod
   assert.equal(await ai.translate('사고 설정', 'gpt-4.1-mini'), 'thinking settings');
   assert.equal(seen.length, 2);
   assert.equal(seen[1].model, 'gpt-4.1-mini');
+});
+
+test('rubato.jsonc memory.search.route switches between gateway, codex subscription, and openai key', () => {
+  const tmp = tempDir();
+  try {
+    const stateDir = path.join(tmp.dir, 'state');
+    const authPath = path.join(tmp.dir, 'auth.json');
+    const cfgPath = path.join(tmp.dir, '.rubato', 'rubato.jsonc');
+    write(path.join(stateDir, '.env'), 'OPENAI_API_KEY=sk-from-env-file\n');
+    write(authPath, JSON.stringify({
+      'openai-codex': { access: 'tok-codex', accountId: 'acct-1', expires: Date.now() + 3_600_000 },
+    }));
+    const baseEnv = {
+      HOME: tmp.dir,
+      MSEARCH_STATE_DIR: stateDir,
+      RUBATO_AUTH_PATH: authPath,
+      RUBATO_AI_GATEWAY_URL: 'http://gw.test',
+    };
+
+    // Explicit gateway ignores legacy key in state/.env
+    write(cfgPath, '// comment\n{\n  "memory": { "search": { "route": "gateway", "rerank": false, } },\n}\n');
+    const gwCfg = loadConfig(baseEnv);
+    assert.equal(apiRoute(gwCfg).mode, 'gateway');
+    assert.equal(rerankEnabled(baseEnv, gwCfg), false);
+    assert.equal(rerankEnabled({ ...baseEnv, MSEARCH_RERANK: '1' }, gwCfg), true);
+
+    // Codex route uses Codex OAuth for translate/rerank and keeps fallback for embeddings
+    write(cfgPath, '{"memory":{"search":{"route":"codex","rerank":true}}}\n');
+    const codexCfg = loadConfig(baseEnv);
+    const codexRoute = apiRoute(codexCfg);
+    assert.equal(codexRoute.mode, 'codex');
+    assert.equal(codexRoute.codex.accountId, 'acct-1');
+    assert.equal(codexRoute.fallback.mode, 'openai');
+
+    // MSEARCH_ROUTE env overrides rubato.jsonc
+    assert.equal(apiRoute(loadConfig({ ...baseEnv, MSEARCH_ROUTE: 'openai' })).mode, 'openai');
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test('codex subscription calls responses SSE for translate & rerank and falls back to gateway on error', async () => {
+  const tmp = tempDir();
+  try {
+    const authPath = path.join(tmp.dir, 'auth.json');
+    write(authPath, JSON.stringify({
+      'openai-codex': { access: 'tok-codex', accountId: 'acct-99', expires: Date.now() + 3_600_000 },
+    }));
+    const calls = [];
+    let failCodex = false;
+    const fetchImpl = async (url, init = {}) => {
+      const u = String(url);
+      const body = init.body ? JSON.parse(init.body) : null;
+      calls.push({ url: u, headers: init.headers ?? {}, body });
+      if (u === 'http://codex.test/responses') {
+        if (failCodex) return new Response('rate limited', { status: 429 });
+        const reply = body.input[0].content.startsWith('Q: ') ? '{"selected":[{"id":1,"grade":3}]}' : 'memory search';
+        const sse = `data: ${JSON.stringify({ type: 'response.output_text.delta', delta: reply })}\n\ndata: [DONE]\n`;
+        return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (u === 'http://gw.test/v1/embeddings') {
+        return Response.json({ data: [{ index: 0, embedding: [0.1, 0.2] }] });
+      }
+      if (u === 'http://gw.test/v1/translate-query') {
+        return Response.json({ translation: 'gateway fallback translation' });
+      }
+      if (u === 'http://gw.test/v1/rerank') {
+        return Response.json({ selected: [{ id: 2, grade: 3 }] });
+      }
+      return new Response('not found', { status: 404 });
+    };
+    const cfg = loadConfig({
+      HOME: tmp.dir,
+      MSEARCH_STATE_DIR: path.join(tmp.dir, 'state'),
+      MSEARCH_ROUTE: 'codex',
+      MSEARCH_CODEX_URL: 'http://codex.test/responses',
+      RUBATO_AUTH_PATH: authPath,
+      RUBATO_AI_GATEWAY_URL: 'http://gw.test',
+    });
+    const ai = createAiClient(cfg, { fetchImpl, retries: 0 });
+
+    // Embeddings go to gateway; translate & rerank go to Codex subscription
+    const [vec] = await ai.embed(['hello']);
+    assert.deepEqual(vec, [0.1, 0.2]);
+    assert.equal(await ai.translate('기억 검색', 'gpt-6-luna'), 'memory search');
+    assert.deepEqual((await ai.rerank('q', ['[1] a', '[2] b'], 'gpt-6-luna')).selected, [{ id: 1, grade: 3 }]);
+    assert.equal(calls[0].url, 'http://gw.test/v1/embeddings');
+    assert.equal(calls[1].url, 'http://codex.test/responses');
+    assert.equal(calls[1].headers['chatgpt-account-id'], 'acct-99');
+    assert.equal(calls[2].url, 'http://codex.test/responses');
+
+    // When Codex fails with 429, translate & rerank fall back cleanly to gateway
+    failCodex = true;
+    assert.equal(await ai.translate('기억 검색', 'gpt-6-luna'), 'gateway fallback translation');
+    assert.deepEqual((await ai.rerank('q', ['[1] a', '[2] b'], 'gpt-6-luna')).selected, [{ id: 2, grade: 3 }]);
+    assert.equal(calls.at(-2).url, 'http://codex.test/responses');
+    assert.equal(calls.at(-1).url, 'http://gw.test/v1/rerank');
+  } finally {
+    tmp.cleanup();
+  }
 });

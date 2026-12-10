@@ -4,8 +4,16 @@
 import { FolderOpenIcon, MessageSquareIcon, PlayIcon } from "lucide-react";
 import { useState } from "react";
 
-import { rubatoMemory, type DreamModel, type MemoryStoreSummary } from "../../state/rubatoMemory";
+import {
+  rubatoMemory,
+  type DreamModel,
+  type MemorySearchConfig,
+  type MemorySearchRoute,
+  type MemoryStoreSummary,
+} from "../../state/rubatoMemory";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
@@ -13,7 +21,7 @@ import { listedStores } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
 import { ago, BackLink, DetailActions, DetailHero, Dots, MemoryCard, MemoryRow, Muted, reportError, shortStamp } from "./RubatoMemoryParts";
 import { DreamModelsEditor, ModelAttempts, RunView, tildePath, useAskInChat } from "./RubatoMemorySettings";
-import { RubatoInactiveSection } from "./RubatoSettingsPatterns";
+import { RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
 import { SkillProposalsSection } from "./RubatoSkillProposals";
 
 type Health = "ok" | "failed" | "off" | "running" | "never";
@@ -160,6 +168,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
   return (
     <>
       <SkillProposalsSection environmentId={data.environmentId} />
+      <MemorySearchCard data={data} />
       <MemoryCard title="Models" aside={<span>Tried from the top</span>}>
         {data.statusError ? (
           <MemoryRow>
@@ -236,6 +245,181 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
         </RubatoInactiveSection>
       ) : null}
     </>
+  );
+}
+
+const SEARCH_ROUTE_LABEL: Record<MemorySearchRoute, string> = {
+  gateway: "Rubato gateway",
+  codex: "My Codex subscription",
+  openai: "My OpenAI API key",
+};
+
+const SEARCH_ROUTE_DESCRIPTION: Record<MemorySearchRoute, string> = {
+  gateway: "Uses Rubato's shared gateway for embeddings, translation and reranking.",
+  codex: "Uses your Codex subscription for translation and reranking, falling back to your key or the gateway.",
+  openai: "Calls OpenAI directly with your own API key, with no gateway daily cap.",
+};
+
+function MemorySearchCard({ data }: { data: MemoryPageData }) {
+  const config = data.searchConfig;
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [savingKey, setSavingKey] = useState(false);
+
+  if (config === null) return null;
+
+  const updateSearch = async (patch: { searchRoute?: MemorySearchRoute; searchRerank?: boolean }) => {
+    const previous: MemorySearchConfig = config;
+    data.setSearchConfig({
+      ...config,
+      ...(patch.searchRoute ? { route: patch.searchRoute } : {}),
+      ...(patch.searchRerank !== undefined ? { rerank: patch.searchRerank } : {}),
+    });
+    try {
+      await rubatoMemory.config(data.environmentId, patch);
+      await data.reloadSearchConfig();
+    } catch (cause) {
+      data.setSearchConfig(previous);
+      reportError("Could not save the setting", cause);
+    }
+  };
+
+  const saveApiKey = async () => {
+    const trimmed = apiKeyDraft.trim();
+    if (!trimmed || savingKey) return;
+    setSavingKey(true);
+    try {
+      await rubatoMemory.config(data.environmentId, { searchOpenaiApiKey: trimmed });
+      setApiKeyDraft("");
+      await data.reloadSearchConfig();
+      toastManager.add({ type: "success", title: "OpenAI API key saved" });
+    } catch (cause) {
+      reportError("Could not save the API key", cause);
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const removeApiKey = async () => {
+    if (savingKey) return;
+    setSavingKey(true);
+    try {
+      await rubatoMemory.config(data.environmentId, { searchOpenaiApiKey: null });
+      await data.reloadSearchConfig();
+      toastManager.add({ type: "info", title: "OpenAI API key removed" });
+    } catch (cause) {
+      reportError("Could not remove the API key", cause);
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const showKeyRow = config.route === "openai" || config.hasOpenaiKey;
+  const statusTagLabel =
+    config.effectiveRoute === "codex"
+      ? "Codex"
+      : config.effectiveRoute === "openai"
+        ? "API key"
+        : config.effectiveRoute === "gateway"
+          ? "Gateway"
+          : "Offline";
+  const statusTone = config.effectiveRoute === "none" ? "warning" : "neutral";
+
+  return (
+    <MemoryCard
+      title="Memory search"
+      aside={<RubatoStatusTag tone={statusTone}>{statusTagLabel}</RubatoStatusTag>}
+      footer="Saved to ~/.rubato/rubato.jsonc; API keys stay local in msearch-state/.env. Embeddings always use your API key or the gateway."
+    >
+      <MemoryRow
+        actions={
+          <Select
+            value={config.route}
+            onValueChange={(next) => {
+              if (next === "gateway" || next === "codex" || next === "openai") {
+                void updateSearch({ searchRoute: next });
+              }
+            }}
+          >
+            <SelectTrigger size="sm" className="w-48" aria-label="Search route">
+              <SelectValue>{SEARCH_ROUTE_LABEL[config.route]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value="gateway">{SEARCH_ROUTE_LABEL.gateway}</SelectItem>
+              <SelectItem value="codex">{SEARCH_ROUTE_LABEL.codex}</SelectItem>
+              <SelectItem value="openai">{SEARCH_ROUTE_LABEL.openai}</SelectItem>
+            </SelectPopup>
+          </Select>
+        }
+      >
+        <div>Search route</div>
+        <Muted>{SEARCH_ROUTE_DESCRIPTION[config.route]}</Muted>
+        {config.route === "codex" && !config.hasCodexLogin ? (
+          <Muted className="text-warning-foreground">Sign in to Codex in Providers first; falls back to the gateway until then.</Muted>
+        ) : null}
+        {config.route === "openai" && !config.hasOpenaiKey ? (
+          <Muted className="text-warning-foreground">Add an OpenAI API key below; falls back to the gateway until then.</Muted>
+        ) : null}
+      </MemoryRow>
+
+      <MemoryRow
+        actions={
+          <Switch
+            aria-label="Smart reranking"
+            checked={config.rerank}
+            onCheckedChange={(checked) => void updateSearch({ searchRerank: checked })}
+          />
+        }
+      >
+        <div>Smart reranking</div>
+        <Muted>Re-checks the top 15 matches on ambiguous or multi-part queries (~1s) and drops unrelated hits.</Muted>
+      </MemoryRow>
+
+      {showKeyRow ? (
+        <MemoryRow
+          actions={
+            <div className="flex items-center gap-1.5">
+              <Input
+                nativeInput
+                size="compact"
+                type="password"
+                className="w-44"
+                placeholder={config.hasOpenaiKey ? "Replace API key" : "sk-..."}
+                aria-label="OpenAI API key"
+                value={apiKeyDraft}
+                onChange={(event) => setApiKeyDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void saveApiKey();
+                  }
+                }}
+              />
+              <Button size="xs" disabled={savingKey || apiKeyDraft.trim() === ""} onClick={() => void saveApiKey()}>
+                {savingKey ? <Spinner className="size-3" /> : null}
+                Save
+              </Button>
+              {config.hasOpenaiKey ? (
+                <Button size="xs" variant="ghost" disabled={savingKey} onClick={() => void removeApiKey()}>
+                  Remove
+                </Button>
+              ) : null}
+            </div>
+          }
+        >
+          <div>OpenAI API key</div>
+          <Muted>
+            {config.hasOpenaiKey && config.openaiKeyHint ? (
+              <>
+                <span>Saved</span>{" "}
+                <span translate="no">{`(${config.openaiKeyHint})`}</span>
+              </>
+            ) : (
+              "Stored locally in msearch-state/.env and never synced."
+            )}
+          </Muted>
+        </MemoryRow>
+      ) : null}
+    </MemoryCard>
   );
 }
 
