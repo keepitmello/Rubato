@@ -188,6 +188,40 @@ export function nextBoundary(at, intervalMs) {
   return midnight.getTime() + (Math.floor((at - midnight.getTime()) / intervalMs) + 1) * intervalMs;
 }
 
+function parseClockMinutes(hhmm) {
+  if (typeof hhmm !== 'string') return null;
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm.trim());
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+/** Whether `at` (local clock) falls inside the companion's quiet hours window (supports crossing midnight). */
+export function inQuietHours(at, quietHours) {
+  if (!quietHours?.enabled) return false;
+  const start = parseClockMinutes(quietHours.start);
+  const end = parseClockMinutes(quietHours.end);
+  if (start === null || end === null || start === end) return false;
+  const d = new Date(at);
+  const nowMin = d.getHours() * 60 + d.getMinutes();
+  return start < end ? nowMin >= start && nowMin < end : nowMin >= start || nowMin < end;
+}
+
+/**
+ * Computes the next heartbeat timestamp after `at` with an optional random jitter (±`jitterMinutes`).
+ * Capped at a third of the interval and guaranteed to stay strictly after `at` so ticks never double-fire.
+ */
+export function nextBeatTime(at, everyMinutes, jitterMinutes = 0, random = Math.random) {
+  const intervalMs = everyMinutes * 60_000;
+  const base = nextBoundary(at, intervalMs);
+  if (!Number.isFinite(jitterMinutes) || jitterMinutes <= 0) return base;
+  const maxJitterMs = Math.min(jitterMinutes, Math.floor(everyMinutes / 3)) * 60_000;
+  if (maxJitterMs <= 0) return base;
+  const offsetMs = Math.round((random() * 2 - 1) * maxJitterMs);
+  const candidate = base + offsetMs;
+  const minNext = at + Math.max(60_000, Math.floor(intervalMs / 4));
+  return candidate < minNext ? minNext : candidate;
+}
+
 // ── greetings ─────────────────────────────────────────────────────────────────────────────
 /**
  * Roo's two greetings. `at` is when the scheduled one goes (launchd 00:07 and 09:07); before
@@ -754,7 +788,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     const settings = readSettings(env);
     const at = now();
     // The first tick is the interval's first boundary after the control tower started.
-    nextBeatAt ??= nextBoundary(at, settings.heartbeat.everyMinutes * 60_000);
+    nextBeatAt ??= nextBeatTime(at, settings.heartbeat.everyMinutes, settings.heartbeat.jitterMinutes);
     if (busy || capabilityActive('call', { now: at, env })) {
       lastBusyAt = at;
       // A person calling Segno in a work room does not wait for the turn to end: Segno's turns chain (lead notices, the
@@ -915,7 +949,8 @@ export function startControlTower({ connect, notify, env = process.env, onError 
    */
   async function beat(active, sessionId, at, settings) {
     if (at < nextBeatAt) return;
-    nextBeatAt = nextBoundary(at, settings.heartbeat.everyMinutes * 60_000);
+    nextBeatAt = nextBeatTime(at, settings.heartbeat.everyMinutes, settings.heartbeat.jitterMinutes);
+    if (inQuietHours(at, settings.heartbeat.quietHours)) return;
     const lastUser = await lastUserAt(active);
     const state = readState(env);
     const stored = state.heartbeat;
