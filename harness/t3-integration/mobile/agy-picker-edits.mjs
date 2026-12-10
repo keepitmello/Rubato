@@ -30,6 +30,7 @@ export const mobileAgyPickerEdits = {
       '  isLocalAgyInstanceConfig,\n' +
       '  normalizeUnifiedAgySelection,\n' +
       '} from "@t3tools/shared/rubatoAgyAccounts";\n' +
+      'import { withEngineRouteModel } from "@t3tools/shared/rubatoEngineRouteModel";\n' +
       'import { rubatoProviderLabel } from "@t3tools/shared/rubatoProviderLabels";\n',
       'replace',
     ],
@@ -67,6 +68,12 @@ export const mobileAgyPickerEdits = {
       '      accountNames: config?.settings?.rubatoAccountNames,\n' +
       '      providers: config?.providers,\n' +
       '    });\n' +
+      '  }\n' +
+      '  if (config && fallbackModelSelection) {\n' +
+      '    const routedProviders = withEngineRouteModel(config.providers, fallbackModelSelection);\n' +
+      '    if (routedProviders !== config.providers) {\n' +
+      '      config = { ...config, providers: routedProviders };\n' +
+      '    }\n' +
       '  }\n' +
       '  if (\n' +
       '    hideUnifiedLocalAgy &&\n' +

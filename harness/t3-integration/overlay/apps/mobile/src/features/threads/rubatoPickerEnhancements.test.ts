@@ -310,4 +310,64 @@ describe("mobile legacy AGY migration & favorites normalization", () => {
       options: [{ id: "reasoningEffort", value: "medium" }],
     });
   });
+
+  it("keeps a companion/scheduled AGY route's locked thought_level effort instead of falling back to High", () => {
+    const neonCapabilities = {
+      optionDescriptors: [{
+        id: "reasoningEffort",
+        label: "Reasoning",
+        type: "select" as const,
+        options: [
+          { id: "low", label: "Low" },
+          { id: "medium", label: "Medium" },
+          { id: "high", label: "High", isDefault: true },
+        ],
+        currentValue: "high",
+      }],
+    };
+    const routedConfig = {
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("rubato"),
+          driver: "rubato-pi",
+          installed: true,
+          enabled: true,
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "agy/main/gemini-4-neon", name: "Neon 4", subProvider: "agy", isDefault: false, capabilities: neonCapabilities },
+          ],
+        },
+      ],
+      settings: {
+        providerInstances: {
+          rubato: { driver: "rubato-pi", enabled: true },
+        },
+      },
+    } as unknown as T3ServerConfig;
+
+    const lockedLow = {
+      instanceId: ProviderInstanceId.make("rubato"),
+      model: "agy/main/gemini-4-neon",
+      options: [{ id: "thought_level", value: "low" }],
+    };
+    const routedOptions = buildModelOptions(routedConfig, lockedLow, ProviderInstanceId.make("rubato"), null);
+    const routed = routedOptions.find((o) => o.key === "rubato:agy/main/gemini-4-neon");
+    expect(routed?.selection.options).toEqual([{ id: "thought_level", value: "low" }]);
+    expect(routed?.capabilities?.optionDescriptors).toMatchObject([{
+      id: "thought_level",
+      currentValue: "low",
+      options: [{ id: "low", label: "Low", isDefault: true }],
+    }]);
+
+    // Ordinary unified Pi-AGY threads without thought_level keep full selectable reasoningEffort.
+    const ordinary = {
+      instanceId: ProviderInstanceId.make("rubato"),
+      model: "agy/main/gemini-4-neon",
+      options: [{ id: "reasoningEffort", value: "medium" }],
+    };
+    const ordinaryOptions = buildModelOptions(routedConfig, ordinary, ProviderInstanceId.make("rubato"), null);
+    const ordinaryOption = ordinaryOptions.find((o) => o.key === "rubato:agy/main/gemini-4-neon");
+    expect(ordinaryOption?.selection.options).toEqual([{ id: "reasoningEffort", value: "medium" }]);
+    expect(ordinaryOption?.capabilities?.optionDescriptors?.[0]?.id).toBe("reasoningEffort");
+  });
 });
