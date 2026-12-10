@@ -992,23 +992,24 @@ test('heartbeat quiet hours pause ticks overnight and nextBeatTime applies bound
   assert.equal(inQuietHours(new Date(2026, 9, 20, 14, 0).getTime(), { enabled: true, start: '23:00', end: '07:00' }), false);
   assert.equal(inQuietHours(new Date(2026, 9, 20, 2, 30).getTime(), { enabled: false, start: '01:00', end: '09:00' }), false);
 
-  // Jitter shifts nextBeatTime within ±min(jitterMinutes, floor(everyMinutes/3)) and stays exact at 0.
+  // Exact clock boundary when jitterMinutes is 0; cache-aware random curve when jitter is enabled.
   const noon = new Date(2026, 9, 20, 12, 0).getTime();
   const exact = nextBoundary(noon, 30 * 60_000);
   assert.equal(nextBeatTime(noon, 30, 0, () => 0.9), exact);
-  assert.equal(nextBeatTime(noon, 30, 10, () => 0), exact - 10 * 60_000);
-  assert.equal(nextBeatTime(noon, 30, 10, () => 1), exact + 10 * 60_000);
-  // Capped at interval/3 (5 min for 15-min interval).
-  const exact15 = nextBoundary(noon, 15 * 60_000);
-  assert.equal(nextBeatTime(noon, 15, 15, () => 1), exact15 + 5 * 60_000);
+  // Tier 1 (<3h): 22–29m for 30m default (strictly inside 30m warm window).
+  assert.equal(nextBeatTime(noon, 30, 10, () => 0), noon + 22 * 60_000);
+  assert.equal(nextBeatTime(noon, 30, 10, () => 1), noon + 29 * 60_000);
+  assert.equal(nextBeatTime(noon, 15, 10, () => 0), noon + 9 * 60_000);
+  assert.equal(nextBeatTime(noon, 15, 10, () => 1), noon + 14 * 60_000);
 
-  // Idle backoff expands interval & jitter while the user is away (1x < 3h, 2x 3-8h, 4x >= 8h).
+  // Idle backoff tiers: 1 (<3h: 22–29m), 2 (3–8h: 45–75m), 3 (>=8h: 80–110m, strictly below 120m cliff).
   assert.equal(idleBackoffMultiplier(noon, noon - 2 * 60 * 60_000), 1);
   assert.equal(idleBackoffMultiplier(noon, noon - 4 * 60 * 60_000), 2);
-  assert.equal(idleBackoffMultiplier(noon, noon - 10 * 60 * 60_000), 4);
-  assert.equal(nextBeatTime(noon, 30, 10, () => 0.5, { idleMultiplier: 2 }), noon + 60 * 60_000);
-  assert.equal(nextBeatTime(noon, 30, 10, () => 1, { idleMultiplier: 2 }), noon + 80 * 60_000);
-  assert.equal(nextBeatTime(noon, 30, 10, () => 1, { idleMultiplier: 4 }), noon + 150 * 60_000);
+  assert.equal(idleBackoffMultiplier(noon, noon - 10 * 60 * 60_000), 3);
+  assert.equal(nextBeatTime(noon, 30, 10, () => 0, { idleMultiplier: 2 }), noon + 45 * 60_000);
+  assert.equal(nextBeatTime(noon, 30, 10, () => 1, { idleMultiplier: 2 }), noon + 75 * 60_000);
+  assert.equal(nextBeatTime(noon, 30, 10, () => 0, { idleMultiplier: 3 }), noon + 80 * 60_000);
+  assert.equal(nextBeatTime(noon, 30, 10, () => 1, { idleMultiplier: 3 }), noon + 110 * 60_000);
 
   // Live control tower skips ticks during quiet hours and resumes after end time.
   const env = sandbox(t);

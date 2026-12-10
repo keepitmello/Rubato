@@ -208,36 +208,49 @@ export function inQuietHours(at, quietHours) {
 
 /**
  * Scales heartbeat interval and jitter up while the user has been away:
- * - < 3h away (or active): 1x (keeps 30m ±10m well inside 1h prompt caches)
- * - 3h..8h away: 2x (60m ±20m)
- * - >= 8h away: 4x (120m ±30m cap)
+ * - < 3h away (or active): 1 (22–29m for 30m default — inside 30m warm cache across Gemini/GPT/Claude)
+ * - 3h..8h away: 2 (45–75m)
+ * - >= 8h away: 3 (80–110m — stays below Antigravity Gemini's 120m cache cliff)
  */
 export function idleBackoffMultiplier(at, lastUserAt) {
   if (typeof lastUserAt !== 'number' || !Number.isFinite(lastUserAt)) return 1;
   const awayMs = at - lastUserAt;
   if (awayMs < 3 * 60 * 60_000) return 1;
   if (awayMs < 8 * 60 * 60_000) return 2;
-  return 4;
+  return 3;
 }
 
 /**
- * Computes the next heartbeat timestamp after `at` with an optional random jitter (±`jitterMinutes`).
- * Capped at a third of the interval and guaranteed to stay strictly after `at` so ticks never double-fire.
- * When `idleMultiplier` > 1 (user away), both interval and jitter expand smoothly.
+ * Computes the next heartbeat timestamp after `at` with cache-aware random timing:
+ * - `jitterMinutes <= 0`: exact clock boundary (`nextBoundary`).
+ * - Active / <3h away (`idleMultiplier === 1`): random inside `[everyMinutes - span, everyMinutes - 1]`
+ *   (22–29m for 30m default) so wakeups avoid exact clock boundaries while staying under the 30m warm window.
+ * - 3–8h away (`idleMultiplier === 2`): `everyMinutes * 2 ± 15m` (45–75m for 30m default).
+ * - >=8h away (`idleMultiplier >= 3`): `80–110m` capped strictly below the 120m cache cliff.
  */
 export function nextBeatTime(at, everyMinutes, jitterMinutes = 0, random = Math.random, { idleMultiplier = 1 } = {}) {
-  const scale = Number.isFinite(idleMultiplier) && idleMultiplier > 1 ? idleMultiplier : 1;
-  const effectiveMinutes = everyMinutes * scale;
-  const intervalMs = effectiveMinutes * 60_000;
-  const base = scale === 1 ? nextBoundary(at, intervalMs) : at + intervalMs;
-  if (!Number.isFinite(jitterMinutes) || jitterMinutes <= 0) return base;
-  const scaledJitter = Math.min(Math.round(jitterMinutes * scale), 30);
-  const maxJitterMs = Math.min(scaledJitter, Math.floor(effectiveMinutes / 3)) * 60_000;
-  if (maxJitterMs <= 0) return base;
-  const offsetMs = Math.round((random() * 2 - 1) * maxJitterMs);
-  const candidate = base + offsetMs;
-  const minNext = at + Math.max(60_000, Math.floor(intervalMs / 4));
-  return candidate < minNext ? minNext : candidate;
+  const intervalMs = everyMinutes * 60_000;
+  if (!Number.isFinite(jitterMinutes) || jitterMinutes <= 0) return nextBoundary(at, intervalMs);
+  const tier = Number.isFinite(idleMultiplier) && idleMultiplier >= 3 ? 3
+    : Number.isFinite(idleMultiplier) && idleMultiplier >= 2 ? 2
+    : 1;
+  const r = Math.min(1, Math.max(0, Number(random())));
+  let minMin;
+  let maxMin;
+  if (tier === 1) {
+    maxMin = Math.max(2, everyMinutes - 1);
+    const span = Math.min(jitterMinutes, Math.max(1, Math.floor(everyMinutes / 3)), 7);
+    minMin = Math.max(1, maxMin - span);
+  } else if (tier === 2) {
+    const center = Math.min(everyMinutes * 2, 75);
+    const half = Math.min(15, Math.floor(center / 4));
+    minMin = Math.max(everyMinutes, center - half);
+    maxMin = Math.min(110, center + half);
+  } else {
+    minMin = 80;
+    maxMin = 110;
+  }
+  return at + Math.round((minMin + r * (maxMin - minMin)) * 60_000);
 }
 
 // ── greetings ─────────────────────────────────────────────────────────────────────────────
@@ -970,7 +983,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     const jitter = settings.heartbeat.jitterMinutes;
     // If the user came back while nextBeatAt was backed off hours ahead, snap back to the normal rhythm.
     if (jitter > 0 && lastUser !== undefined && at - lastUser < RECENT_USER_MS) {
-      const normalCeiling = at + (settings.heartbeat.everyMinutes + jitter) * 60_000;
+      const normalCeiling = at + settings.heartbeat.everyMinutes * 60_000;
       if (nextBeatAt > normalCeiling) {
         nextBeatAt = nextBeatTime(at, settings.heartbeat.everyMinutes, jitter);
       }
