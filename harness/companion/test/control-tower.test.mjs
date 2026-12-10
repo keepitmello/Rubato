@@ -247,7 +247,7 @@ test('an engine error is reported and the next poll tries again', async (t) => {
 
 test('the heartbeat wakes the companion on its interval, waits while it is busy, and stops when switched off', async (t) => {
   const env = sandbox(t);
-  writeSettings({ enabled: true, heartbeat: { everyMinutes: 30 }, greetings: { enabled: false } }, env);
+  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30 }, greetings: { enabled: false } }, env);
   const engine = fakeEngine();
   engine.existing(env);
   const notices = [];
@@ -569,7 +569,7 @@ test('the page can ask Segno to review even when no default moved', async (t) =>
 
 /** A day with the heartbeat on every 30 minutes and Segno's session file under the test's control. */
 async function heartbeatDay(t, { entries = [], start = at(20, 12), env = sandbox(t) } = {}) {
-  writeSettings({ enabled: true, heartbeat: { everyMinutes: 30 }, greetings: { enabled: false } }, env);
+  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30 }, greetings: { enabled: false } }, env);
   const engine = fakeEngine();
   engine.existing(env);
   engine.sessionFile = path.join(path.dirname(env.RUBATO_COMPANION_HOME), 'segno.jsonl');
@@ -734,7 +734,7 @@ test("heartbeat: the user's place from the location file in settings rides under
   // A real beat: the control tower reads the file named in settings on each tick.
   place(new Date(2026, 10, 18, 22, 57).toISOString());
   assert.throws(() => writeSettings({ location: { source: 5 } }, env), /location\.source/);
-  writeSettings({ enabled: true, heartbeat: { everyMinutes: 30 }, greetings: { enabled: false }, location: { source: file } }, env);
+  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30 }, greetings: { enabled: false }, location: { source: file } }, env);
   const engine = fakeEngine();
   engine.existing(env);
   const notices = [];

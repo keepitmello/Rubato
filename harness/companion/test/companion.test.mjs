@@ -132,11 +132,11 @@ test('a seeded copy reads as the person\'s own text, keeps its base through thei
   assert.equal(existsSync(basePiecePath(env, 'soul')), false, 'back to default leaves no stale base');
 });
 
-test('the companion is off until the person turns it on, with the heartbeat on by default', (t) => {
+test('the companion is off until the person turns it on, with the heartbeat off by default', (t) => {
   const env = sandbox(t);
   assert.deepEqual(readSettings(env), DEFAULT_SETTINGS);
   assert.equal(readSettings(env).enabled, false);
-  assert.equal(readSettings(env).heartbeat.enabled, true);
+  assert.equal(readSettings(env).heartbeat.enabled, false);
 });
 
 test('saved settings merge over what is stored and refuse what the page cannot offer', (t) => {
@@ -147,7 +147,7 @@ test('saved settings merge over what is stored and refuse what the page cannot o
   writeSettings({ schedule: { sources: [{ location: 'https://cal.example/me.ics' }, { kind: 'markdown', location: '~/plan.md' }] } }, env);
   writeSettings({ call: { effort: 'low' } }, env);
   writeSettings({ location: { source: ' ~/.claude/roo-channel/state/user.json ' } }, env);
-  assert.deepEqual(readSettings(env), { enabled: true, heartbeat: { enabled: true, everyMinutes: 45, quietDuringWish: true, reflectNote: '' }, greetings: { enabled: false },
+  assert.deepEqual(readSettings(env), { enabled: true, heartbeat: { enabled: false, everyMinutes: 45, quietDuringWish: true, reflectNote: '' }, greetings: { enabled: false },
     schedule: { sources: [{ kind: 'ics', location: 'https://cal.example/me.ics' }, { kind: 'markdown', location: '~/plan.md' }] }, location: { source: '~/.claude/roo-channel/state/user.json' }, call: { effort: 'low' },
     dream: { models: [], docs: { cadence: 'weekly', roots: [] } },
     reply: { targets: {} },
@@ -207,7 +207,7 @@ test('a pending wish quiets the heartbeat and no reflect note is set until the c
   assert.equal(readSettings(env).heartbeat.quietDuringWish, true);
   assert.equal(readSettings(env).heartbeat.reflectNote, '');
   writeSettings({ heartbeat: { quietDuringWish: false, reflectNote: '  heartbeat 스킬을 열어.\n' } }, env);
-  assert.deepEqual(readSettings(env).heartbeat, { enabled: true, everyMinutes: 30, quietDuringWish: false, reflectNote: 'heartbeat 스킬을 열어.' });
+  assert.deepEqual(readSettings(env).heartbeat, { enabled: false, everyMinutes: 30, quietDuringWish: false, reflectNote: 'heartbeat 스킬을 열어.' });
   writeSettings({ heartbeat: { everyMinutes: 15 } }, env);
   assert.equal(readSettings(env).heartbeat.reflectNote, 'heartbeat 스킬을 열어.', 'another heartbeat field leaves the note');
   assert.throws(() => writeSettings({ heartbeat: { quietDuringWish: 'no' } }, env), /quietDuringWish/);
