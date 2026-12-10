@@ -79,16 +79,23 @@ export function createVoiceRuntime({ config, configPath, statePath, env = proces
       const auth = resolveAuth(settings);
       const live = () => mintLiveTranscription({ ...auth,
         languages: voiceLanguages(settings), hints: hintsFor(env) });
-      const cleanup = (input) => cleanupTranscript({
-        ...auth,
-        model: typeof settings.cleanupModel === 'string' && settings.cleanupModel.trim()
-          ? settings.cleanupModel.trim() : DEFAULT_CLEANUP_MODEL,
-        transcript: input?.transcript,
-        draft: input?.draft,
-        terms: dictationTerms(env),
-        corrections: frequentCorrections(env),
-        languages: voiceLanguages(settings),
-      });
+      // Post-processing is off by default: small LLM rewrites without audio or thread context
+      // risk locking misheard or valid words into wrong words and add ~1.6s post-stop latency.
+      // Returning the raw transcript unchanged keeps older mobile builds fast and safe.
+      const cleanup = (input) => {
+        const raw = typeof input?.transcript === 'string' ? input.transcript : '';
+        if (settings.cleanup !== true) return Promise.resolve({ text: raw, changed: false });
+        return cleanupTranscript({
+          ...auth,
+          model: typeof settings.cleanupModel === 'string' && settings.cleanupModel.trim()
+            ? settings.cleanupModel.trim() : DEFAULT_CLEANUP_MODEL,
+          transcript: raw,
+          draft: input?.draft,
+          terms: dictationTerms(env),
+          corrections: frequentCorrections(env),
+          languages: voiceLanguages(settings),
+        });
+      };
       const corrections = (input) => ({ recorded: recordCorrections(input, { env, onRecorded: learn }) });
       return handleVoiceRequest(request, { service, token: settings.token, live, cleanup, corrections, desktopAuthenticated });
     },

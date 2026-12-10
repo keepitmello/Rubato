@@ -8,8 +8,10 @@ import {
 } from '../src/voice/cleanup.mjs';
 import { handleVoiceRequest } from '../src/voice/http.mjs';
 import { LIVE_TRANSCRIPTION_DELAY } from '../src/voice/live.mjs';
+import { createVoiceRuntime } from '../src/voice/runtime.mjs';
 import {
-  correctionsPath, DICTATION_HINTS_MAX, dictationHints, dictationTermsPath, frequentCorrections, recentTermsPath,
+  correctionsPath, DICTATION_HINTS_MAX, dictationHints, dictationTermsPath, frequentCorrections, parseDictationTerms,
+  recentTermsPath, recordCorrections,
 } from '../src/voice/vocabulary.mjs';
 import { fixture } from './voice-fixture.mjs';
 
@@ -37,32 +39,98 @@ test('live transcription uses low delay and caps hints at DICTATION_HINTS_MAX wi
   assert.equal(hints.includes('DefaultOnly'), false);
 });
 
-test('frequentCorrections aggregates repeated and recent misrecognition pairs while deduping bursts', (t) => {
+test('parseDictationTerms orders newest evidence first and dictationHints drops 1-char magnets', (t) => {
+  const { env } = memoryHome(t);
+  mkdirSync(path.dirname(dictationTermsPath(env)), { recursive: true });
+  const oldTerms = Array.from({ length: 42 }, (_, i) => `OldTerm${i}`);
+  writeFileSync(dictationTermsPath(env), [
+    '## Conclusion',
+    '- 솔',
+    ...oldTerms.map((w) => `- ${w}`),
+    '- 루바토',
+    '- 쿠아드라이버',
+    '',
+    '## Evidence',
+    '- 2026-12-09 · `루바토` · project `rubato` · "루바토"',
+    '- 2026-12-09 · `쿠아드라이버` · project `rubato` · "쿠아드라이버"',
+    '- 2026-11-26 · `솔` · project `rubato` · "솔"',
+    '- 2026-11-26 · `OldTerm0` · project `rubato` · "OldTerm0"',
+  ].join('\n'));
+  const parsed = parseDictationTerms(
+    `## Conclusion\n- Old\n- New\n\n## Evidence\n- 2026-12-09 · \`New\` · "New"\n- 2026-11-20 · \`Old\` · "Old"\n`,
+  );
+  assert.deepEqual(parsed, ['New', 'Old']);
+  const hints = dictationHints(env, ['Claude']);
+  assert.equal(hints.length, DICTATION_HINTS_MAX);
+  assert.equal(hints[0], '루바토');
+  assert.equal(hints[1], '쿠아드라이버');
+  assert.equal(hints.includes('솔'), false);
+});
+
+test('frequentCorrections keeps only genuinely repeated pairs and filters interleaved bursts and 1-char edits', (t) => {
   const { env } = memoryHome(t);
   const now = Date.parse('2026-12-03T01:00:00Z');
   mkdirSync(path.dirname(correctionsPath(env)), { recursive: true });
   const rows = [
-    // Old single occurrence -> excluded
+    // Single occurrence (old or recent) -> excluded
     { at: '2026-11-01T00:00:00Z', from: '옛날말', to: '다른말' },
-    // Old repeated occurrence -> included
+    { at: '2026-12-02T10:00:00Z', from: '그렇게', to: '볼게' },
+    // Genuinely repeated occurrence across separate times -> included
     { at: '2026-11-01T00:00:00Z', from: '오픈소스로', to: '오푸스로' },
     { at: '2026-11-10T00:00:00Z', from: '오픈소스로', to: '오푸스로' },
-    // Burst duplicate within 5s -> counted once
-    { at: '2026-12-02T10:00:00Z', from: '1억서', to: '이력서' },
-    { at: '2026-12-02T10:00:02Z', from: '1억서', to: '이력서' },
+    // Interleaved burst duplicates within 60s -> counted once and excluded
+    { at: '2026-11-29T18:48:36.791Z', from: '커질', to: '길어질' },
+    { at: '2026-11-29T18:48:36.791Z', from: 'Redis', to: '리드' },
+    { at: '2026-11-29T18:48:36.802Z', from: '커질', to: '길어질' },
+    { at: '2026-11-29T18:48:36.802Z', from: 'Redis', to: '리드' },
+    // Single-character from -> excluded even if repeated
+    { at: '2026-12-01T00:00:00Z', from: '이', to: '2인' },
+    { at: '2026-12-02T00:00:00Z', from: '이', to: '2인' },
   ];
   writeFileSync(correctionsPath(env), `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`);
-  writeFileSync(recentTermsPath(env), JSON.stringify({
-    terms: [{ term: '소프티어', heard: '소프트웨어는', at: '2026-12-02T15:00:00Z' }],
-  }));
 
   const pairs = frequentCorrections(env, { now: () => now });
   assert.deepEqual(pairs.map((p) => `${p.from}->${p.to}`), [
-    '소프트웨어는->소프티어',
     '오픈소스로->오푸스로',
-    '1억서->이력서',
   ]);
-  assert.equal(pairs.find((p) => p.from === '1억서')?.count, 1);
+});
+
+test('recordCorrections dedupes repeated bursts within 10s', (t) => {
+  const { env } = memoryHome(t);
+  const base = Date.parse('2026-12-10T01:00:00Z');
+  assert.equal(
+    recordCorrections({ heard: 'Redis 캐시가 커질 것 같아', sent: '리드 캐시가 길어질 것 같아' }, { env, now: () => base }),
+    2,
+  );
+  // Interleaved duplicate burst 500ms later writes nothing.
+  assert.equal(
+    recordCorrections({ heard: 'Redis 캐시가 커질 것 같아', sent: '리드 캐시가 길어질 것 같아' }, { env, now: () => base + 500 }),
+    0,
+  );
+});
+
+test('runtime /rubato/voice/cleanup passes through unchanged by default unless voice.json opts in', async (t) => {
+  const { env, dir } = memoryHome(t);
+  const f = fixture();
+  t.after(() => f.service.close());
+  const token = 'x'.repeat(32);
+  const configPath = path.join(dir, 'voice.json');
+  writeFileSync(configPath, JSON.stringify({ token, model: 'gpt-transcribe', openaiApiKey: 'sk-test-12345678901234567890' }));
+  const runtime = createVoiceRuntime({
+    configPath,
+    statePath: path.join(dir, 'voice-state.json'),
+    env,
+    classifyTerm: async () => null,
+    ...f.t3,
+  });
+  t.after(() => runtime.close());
+  const res = await runtime.handle(new Request('http://local/rubato/voice/cleanup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ transcript: 'Redis 캐시 확인해줘' }),
+  }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { text: 'Redis 캐시 확인해줘', changed: false });
 });
 
 test('cleanupTranscript sends draft context, terms, and correction pairs and returns cleaned text', async () => {

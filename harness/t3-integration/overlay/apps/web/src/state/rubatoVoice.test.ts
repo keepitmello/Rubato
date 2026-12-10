@@ -48,6 +48,7 @@ class FakeNode {
 }
 class FakeAudioContext {
   static last: FakeAudioContext | null = null;
+  static lastOptions: AudioContextOptions | undefined = undefined;
   sampleRate = 48_000;
   state: AudioContextState = "running";
   onstatechange: (() => void) | null = null;
@@ -57,8 +58,9 @@ class FakeAudioContext {
     onaudioprocess: null as ((event: { inputBuffer: { getChannelData(): Float32Array } }) => void) | null,
   });
   closed = false;
-  constructor() {
+  constructor(options?: AudioContextOptions) {
     FakeAudioContext.last = this;
+    FakeAudioContext.lastOptions = options;
   }
   createMediaStreamSource() {
     return new FakeNode();
@@ -85,15 +87,19 @@ class FakeAudioContext {
 let microphoneStopped = false;
 let lastTrack: { onended: (() => void) | null; stop(): void } | null = null;
 let getUserMediaCalls = 0;
+let lastAudioConstraints: MediaTrackConstraints | boolean | undefined = undefined;
 beforeEach(() => {
   sent = [];
   microphoneStopped = false;
   lastTrack = null;
   getUserMediaCalls = 0;
+  lastAudioConstraints = undefined;
+  FakeAudioContext.lastOptions = undefined;
   vi.stubGlobal("navigator", {
     mediaDevices: {
-      getUserMedia: async () => {
+      getUserMedia: async (constraints?: MediaStreamConstraints) => {
         getUserMediaCalls += 1;
+        lastAudioConstraints = constraints?.audio;
         const track = {
           onended: null as (() => void) | null,
           stop() {
@@ -164,6 +170,13 @@ it("hears the microphone from the moment it opens and sends that first, with the
   const samples = new Int16Array(Uint8Array.from(Buffer.from(socket.sent[0]!.audio!, "base64")).buffer);
   expect(samples).toHaveLength(2_400);
   expect(samples.every((sample) => sample === 16_384)).toBe(true);
+  expect(lastAudioConstraints).toEqual({
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    channelCount: 1,
+  });
+  expect(FakeAudioContext.lastOptions).toEqual({ sampleRate: 24_000 });
 
   live.deleteRecording(live.recorder.uri!);
   expect(microphoneStopped).toBe(true);
