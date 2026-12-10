@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest"
 import { RUBATO_VOICE_MARK } from "@t3tools/contracts";
 
 import {
+  buildElevenLabsSocketUrl,
   createDictationEdits,
   withRubatoVoiceMark,
   createLiveDictation,
@@ -719,6 +720,95 @@ describe("ElevenLabs Scribe v3 Live streaming", () => {
     expect(commitMsg).toBeDefined();
     activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "committed_transcript", text: "좋아." }) });
     expect(await finishPromise).toBe("루바토 TypeScript 좋아.");
+    live.deleteRecording(live.recorder.uri!);
+  });
+
+  it("enables server background-audio filtering on the ElevenLabs WebSocket URL without timestamps", () => {
+    const url = new URL(buildElevenLabsSocketUrl("tok_123"));
+    expect(url.searchParams.get("model_id")).toBe("scribe_v3_live");
+    expect(url.searchParams.get("audio_format")).toBe("pcm_24000");
+    expect(url.searchParams.get("commit_strategy")).toBe("vad");
+    expect(url.searchParams.get("multilang_mode")).toBe("true");
+    expect(url.searchParams.get("filter_background_audio")).toBe("true");
+    expect(url.searchParams.has("include_timestamps")).toBe(false);
+    expect(url.searchParams.get("token")).toBe("tok_123");
+  });
+
+  it("clears retracted empty partials and drops phantom partials on empty committed_transcript or silent insufficient_audio_activity", async () => {
+    let activeSocket: {
+      readyState: number;
+      onopen: ((event: unknown) => void) | null;
+      onmessage: ((event: { readonly data: unknown }) => void) | null;
+      onclose: ((event: unknown) => void) | null;
+      onerror: ((event: unknown) => void) | null;
+      send(data: string): void;
+      close(): void;
+    } | null = null;
+    let micSink: LiveAudioSink | null = null;
+    const live = createLiveDictation(
+      {
+        mint: async () => ({
+          provider: "elevenlabs",
+          clientSecret: "el_tok_2",
+          model: "scribe_v3_live",
+          keyterms: ["아스트라", "티엑스"],
+        }),
+        openMicrophone: async (sink) => {
+          micSink = sink;
+          return { stop() {} };
+        },
+        openSocket: () => {
+          const socket = {
+            readyState: 0,
+            onopen: null as ((event: unknown) => void) | null,
+            onmessage: null as ((event: { readonly data: unknown }) => void) | null,
+            onclose: null as ((event: unknown) => void) | null,
+            onerror: null as ((event: unknown) => void) | null,
+            send() {},
+            close() {
+              socket.readyState = 3;
+            },
+          };
+          activeSocket = socket;
+          queueMicrotask(() => {
+            socket.readyState = 1;
+            socket.onopen?.({});
+          });
+          return socket;
+        },
+        connectionFailed: (message) => new Error(message),
+        now: () => 1_000,
+      },
+      () => {},
+    );
+    const prepared = await live.transcriber.prepare({ signal: new AbortController().signal });
+    live.recorder.record({ forDuration: 60 });
+
+    // 1. Retracted silence hallucination clears immediately on empty partial_transcript.
+    micSink!(new Array(2_400).fill(0), 24_000);
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "티엑스." }) });
+    expect(liveDictationPieces(liveDictationStore.snapshot())).toEqual([{ text: "티엑스.", at: 1_000 }]);
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "" }) });
+    expect(liveDictationPieces(liveDictationStore.snapshot())).toEqual([]);
+
+    // 2. Real speech commits cleanly.
+    micSink!(new Array(2_400).fill(4_000), 24_000);
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "안녕" }) });
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "committed_transcript", text: "안녕." }) });
+
+    // 3. Trailing silence hallucination is dropped when ElevenLabs commits empty text.
+    micSink!(new Array(2_400).fill(0), 24_000);
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "음." }) });
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "committed_transcript", text: "" }) });
+    expect(liveDictationPieces(liveDictationStore.snapshot())).toEqual([{ text: "안녕.", at: null }]);
+
+    // 4. Silent stop receiving insufficient_audio_activity drops phantom partial too.
+    micSink!(new Array(2_400).fill(0), 24_000);
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "아스트라." }) });
+    await live.recorder.stop();
+    const finishPromise = prepared.transcribe(live.recorder.uri!, { signal: new AbortController().signal });
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "insufficient_audio_activity" }) });
+    expect(await finishPromise).toBe("안녕.");
     live.deleteRecording(live.recorder.uri!);
   });
 });
