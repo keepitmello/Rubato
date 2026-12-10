@@ -41,6 +41,7 @@ import { buildIdentityPaths, readStoreRecord, resolveMemoryRoot } from "@rubato/
 import { loadSenpiRubatoConfig } from "../components/config-resolution"
 import { dreamLadder } from "./ladder"
 import {
+  dreamDir,
   dreamWindowOpen,
   readDreamState,
   revertDream,
@@ -61,6 +62,8 @@ import { AS_DREAM, underWriterLock } from "./runner"
 import { createNodeGitExec } from "@rubato/memory-core"
 import { companionOnlyStore, countStoreFiles, createStoreNameResolver, listExistingStores, sameFolder, scanStoreSessions, scheduledSessionIds, type SessionFile } from "./stores"
 import { resolveLaunch } from "./launch"
+import { discoverAllSessionFiles } from "./skill-evidence"
+import { runSkillProposalPass } from "./skill-proposals"
 import { runUserDream, userDreamDue } from "../user-memory/user-dream"
 import { exitAfterFlush } from "../exit-after-flush"
 
@@ -390,6 +393,38 @@ async function main(argv: readonly string[]): Promise<number> {
       records.push(forgot)
       if (!json) process.stderr.write(`dream: ${store} forgetting ${forgot.status}${forgot.reason === undefined ? "" : ` (${forgot.reason})`}${(forgot.verdicts ?? []).filter((v) => v.verdict !== "keep").map((v) => ` ${v.verdict} ${v.path}`).join("")}\n`)
     }
+    // Verified skill proposal pass (Option A): runs only when verified sessions exist (hard filter).
+    // Never touches live skills; stages pending proposals after claude-prompting-lab drafting + gate.
+    if (!trial && (record.status === "merged" || record.status === "noop") && record.runId !== "" && env.RUBATO_DISABLE_SKILL_PROPOSALS !== "1") {
+      try {
+        const storeState = states.get(store) ?? {}
+        const sinceOf = (id: string) => sessionSinceMs(storeState, id, now)
+        const storeSessionPaths = new Set((sessionsByStore.get(store) ?? []).map((s) => s.path))
+        // Include AGY bridge sessions mapped to the same store so all thread routes are covered.
+        const agyBridgeRoot = join(agentDir(env), "agy-bridge-sessions")
+        for (const extra of discoverAllSessionFiles({ sessionsRoots: [agyBridgeRoot], sinceMs: sinceOf })) {
+          if (resolveStore(extra.cwd) === store) storeSessionPaths.add(extra.path)
+        }
+        const skillResult = await runSkillProposalPass({
+          store,
+          memoryRoot,
+          sessionPaths: [...storeSessionPaths],
+          sinceMs: sinceOf,
+          launch,
+          draftLadder: models.length > 0 ? models : ladderFor,
+          triageLadder: ladderFor,
+          runDir: join(dreamDir(pathsOf(store)), "runs", record.runId, "skill-proposals"),
+          runId: record.runId,
+          env: childEnv(env),
+          repoRoot,
+        })
+        if (!json && (skillResult.created.length > 0 || skillResult.rejectedByGate.length > 0)) {
+          process.stderr.write(`dream: ${store} skill-proposals staged=${skillResult.created.length} (structural=${skillResult.structural}) gated=${skillResult.rejectedByGate.length}\n`)
+        }
+      } catch (err) {
+        if (!json) process.stderr.write(`dream: ${store} skill-proposals error: ${err instanceof Error ? err.message : String(err)}\n`)
+      }
+    }
     if (!json) process.stderr.write(`dream: ${store} ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`} ${record.commits.length} commit(s)${record.branch === undefined ? "" : ` on ${record.branch}`}${record.usage === undefined ? "" : ` ${record.usage.totalTokens} tokens`} run ${record.runId}\n`)
   }
   if (userDream === "now" || (userDream === "if-due" && (userWaiting || await userDreamDue(memoryRoot, now, minGapMs)))) {
@@ -405,6 +440,39 @@ async function main(argv: readonly string[]): Promise<number> {
     })
     if (record.runId !== "" || userDream === "now") records.push(record)
     if (!json) process.stderr.write(`dream: user memory ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`} ${record.commits.length} commit(s)\n`)
+    // Also scan companion (Segno) sessions — both native and AGY — so all 4 thread combinations feed skill proposals.
+    if (!trial && env.RUBATO_DISABLE_SKILL_PROPOSALS !== "1") {
+      try {
+        const lookbackMs = now - 7 * 24 * 60 * 60_000
+        const companionRoots = [join(agentDir(env), "sessions"), join(agentDir(env), "agy-bridge-sessions")]
+        const companionPaths = discoverAllSessionFiles({
+          sessionsRoots: companionRoots,
+          sinceMs: () => lookbackMs,
+        })
+          .filter((item) => companions.some((profile) => sameFolder(item.cwd, profile.home)))
+          .map((item) => item.path)
+        if (companionPaths.length > 0) {
+          const skillResult = await runSkillProposalPass({
+            store: "companion",
+            memoryRoot,
+            sessionPaths: companionPaths,
+            sinceMs: () => lookbackMs,
+            launch,
+            draftLadder: models.length > 0 ? models : ladderFor,
+            triageLadder: ladderFor,
+            runDir: join(memoryRoot, "skill-proposals", "runs", record.runId || `companion-${now}`),
+            runId: record.runId || undefined,
+            env: childEnv(env),
+            repoRoot,
+          })
+          if (!json && skillResult.created.length > 0) {
+            process.stderr.write(`dream: companion skill-proposals staged=${skillResult.created.length}\n`)
+          }
+        }
+      } catch (err) {
+        if (!json) process.stderr.write(`dream: companion skill-proposals error: ${err instanceof Error ? err.message : String(err)}\n`)
+      }
+    }
   }
   if (json) process.stdout.write(`${JSON.stringify({ runs: records }, null, 2)}\n`)
   return records.some((record) => record.status === "failed") ? 1 : 0

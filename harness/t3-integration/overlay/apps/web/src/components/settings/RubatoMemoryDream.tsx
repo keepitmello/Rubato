@@ -14,6 +14,7 @@ import type { MemoryPageData } from "./RubatoMemoryPage";
 import { ago, BackLink, DetailActions, DetailHero, Dots, MemoryCard, MemoryRow, Muted, reportError, shortStamp } from "./RubatoMemoryParts";
 import { DreamModelsEditor, ModelAttempts, RunView, tildePath, useAskInChat } from "./RubatoMemorySettings";
 import { RubatoInactiveSection } from "./RubatoSettingsPatterns";
+import { SkillProposalsSection } from "./RubatoSkillProposals";
 
 type Health = "ok" | "failed" | "off" | "running" | "never";
 
@@ -158,6 +159,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
 
   return (
     <>
+      <SkillProposalsSection environmentId={data.environmentId} />
       <MemoryCard title="Models" aside={<span>Tried from the top</span>}>
         {data.statusError ? (
           <MemoryRow>

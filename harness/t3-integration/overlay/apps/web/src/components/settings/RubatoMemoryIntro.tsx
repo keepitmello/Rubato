@@ -8,6 +8,7 @@ import {
 } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings";
+import { RubatoSkillProposalNotice } from "./RubatoSkillProposals";
 
 // Once per device: the first time the app is open on a connected Mac, say what the dream is and let
 // the user pick its models before it ever runs. The default ladder assumes accounts a new user may not have.
@@ -47,9 +48,12 @@ export function RubatoMemoryIntro() {
   };
 
   // The first-run wizard owns the screen until it is done.
-  if (seen || models === null || pathname.startsWith("/welcome")) return null;
+  if (pathname.startsWith("/welcome")) return null;
+  if (seen || models === null) return <RubatoSkillProposalNotice />;
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+    <>
+      <RubatoSkillProposalNotice />
+      <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogPopup showCloseButton={false} bottomStickOnMobile={false} className="w-full max-w-lg">
         <DialogHeader>
           <DialogTitle>Rubato remembers your projects</DialogTitle>
@@ -79,5 +83,6 @@ export function RubatoMemoryIntro() {
         </DialogFooter>
       </DialogPopup>
     </Dialog>
+    </>
   );
 }

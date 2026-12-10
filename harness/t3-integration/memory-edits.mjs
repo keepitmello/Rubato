@@ -21,6 +21,7 @@ export const memoryOverlays = [
   'apps/web/src/components/settings/RubatoMemorySettings.logic.ts',
   'apps/web/src/components/settings/RubatoMemorySettings.logic.test.ts',
   'apps/web/src/components/settings/RubatoMemoryIntro.tsx',
+  'apps/web/src/components/settings/RubatoSkillProposals.tsx',
   'apps/web/src/components/settings/RubatoUserMemory.tsx',
   'apps/web/src/components/settings/RubatoSessionRules.tsx',
   'apps/web/src/components/settings/RubatoSessionRules.browser.test.tsx',
