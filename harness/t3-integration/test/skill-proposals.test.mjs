@@ -144,6 +144,42 @@ test('detects on-disk conflict (HTTP 409) without overwriting until explicitly r
   }
 });
 
+test('treats deletion after drafting an update as a conflict', async () => {
+  const root = makeTemp();
+  try {
+    const home = path.join(root, 'home');
+    const memoryRoot = path.join(home, '.rubato', 'memory');
+    const agentsSkillsDir = path.join(home, '.agents', 'skills');
+    const original = '# Original skill\n';
+    const skill = makeProposal({ action: 'update', baseHash: hashContent(original) });
+    const skillFile = path.join(agentsSkillsDir, skill.skillName, 'SKILL.md');
+    mkdirSync(path.dirname(skillFile), { recursive: true });
+    writeFileSync(skillFile, original, 'utf8');
+    stageProposal(memoryRoot, skill);
+    rmSync(skillFile);
+
+    const svc = createMemoryService({
+      env: { ...process.env, HOME: home, RUBATO_MEMORY_HOME: memoryRoot },
+      skillProposals: { agentsSkillsDir, allowBundledProposals: false, syncAgySkills: async () => {} },
+    });
+    const view = await svc.handle('skill-proposal-diff', { id: skill.id });
+    assert.equal(view.conflict, true);
+    assert.equal(view.currentHash, null);
+
+    await assert.rejects(
+      () => svc.handle('skill-proposal-approve', { id: skill.id }),
+      (err) => err.status === 409 && err.code === 'conflict',
+    );
+    assert.equal(existsSync(skillFile), false);
+
+    const approved = await svc.handle('skill-proposal-approve', { id: skill.id, forceOverwriteOnConflict: true });
+    assert.equal(approved.proposal.status, 'approved');
+    assert.equal(readFileSync(skillFile, 'utf8'), skill.draftContent);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('enforces author-only visibility for bundled skills and blocks symlink/Windows-marker overwrites', async () => {
   const root = makeTemp();
   try {

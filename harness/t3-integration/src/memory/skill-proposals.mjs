@@ -307,7 +307,7 @@ export function createSkillProposalsService({
     const existsNow = beforeContent !== '' || existsSync(targetPath);
     const currentHash = existsNow ? hashContent(beforeContent) : null;
     const conflict = proposal.status === 'pending' && (
-      (proposal.action === 'update' && proposal.baseHash !== null && currentHash !== null && currentHash !== proposal.baseHash)
+      (proposal.action === 'update' && proposal.baseHash !== null && currentHash !== proposal.baseHash)
       || (proposal.action === 'create' && existsNow)
     );
     return {
@@ -410,7 +410,7 @@ export function createSkillProposalsService({
     const currentHash = existsNow ? hashContent(existingContent ?? '') : null;
 
     const hasConflict = (
-      (proposal.action === 'update' && proposal.baseHash !== null && currentHash !== null && currentHash !== proposal.baseHash)
+      (proposal.action === 'update' && proposal.baseHash !== null && currentHash !== proposal.baseHash)
       || (proposal.action === 'create' && existsNow)
     );
     if (hasConflict && !forceOverwriteOnConflict) {
