@@ -14,6 +14,7 @@ import { writeMemberTaskMap } from "../../team/member-map"
 import { TEAM_MESSAGE_CUSTOM_TYPE } from "../../team/messaging/message"
 import { resolveTeamRuntimeDirs } from "../../team/storage"
 import { AGY_AGENT_MODELS, createAgyManagedRunner, isAgyAgentModel, wrapRunnerWithAgy } from "./index"
+import { isUnreadyAgyAvailableCommands } from "./agy-runner"
 import { AGY_TRANSCRIPT_FILE, agyToolName } from "./agy-transcript"
 
 const tempDirs: string[] = []
@@ -1113,5 +1114,99 @@ describe("createAgyManagedRunner", () => {
       wakeRejectedOr500 = true
     }
     expect(wakeRejectedOr500).toBe(true)
+  })
+
+  test("reopens session/new when AGY advertises only ['learn'] before customizations load", async () => {
+    expect(isUnreadyAgyAvailableCommands([{ name: "learn" }])).toBe(true)
+    expect(isUnreadyAgyAvailableCommands([{ name: "plan" }, { name: "learn" }])).toBe(false)
+    expect(isUnreadyAgyAvailableCommands(undefined)).toBe(false)
+
+    const dir = mkdtempSync(path.join(tmpdir(), "agy-runner-reopen-"))
+    tempDirs.push(dir)
+    const scriptPath = path.join(dir, "fake-agy-reopen")
+    const logPath = path.join(dir, "rpc.jsonl")
+    writeFileSync(
+      scriptPath,
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const readline = require("node:readline");
+if (process.argv[2] === "agents") {
+  process.stdout.write("Available agents:\\nrubato-agent\\n");
+  process.exit(0);
+}
+const logPath = ${JSON.stringify(logPath)};
+let sessionCount = 0;
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  fs.appendFileSync(logPath, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } }) + "\\n");
+  } else if (msg.method === "session/new") {
+    sessionCount += 1;
+    const sessionId = "reopen-sess-" + sessionCount;
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { sessionId, configOptions: [{ id: "model", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon" }] }] },
+    }) + "\\n");
+    const commands = sessionCount >= 2 ? [{ name: "plan" }, { name: "learn" }] : [{ name: "learn" }];
+    setTimeout(() => {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId, update: { sessionUpdate: "available_commands_update", availableCommands: commands } },
+      }) + "\\n");
+    }, 5);
+  } else if (msg.method === "session/close") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");
+  } else if (msg.method === "session/prompt") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } }) + "\\n");
+  } else {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");
+  }
+});
+`,
+    )
+    chmodSync(scriptPath, 0o755)
+
+    const homeDir = path.join(dir, "home")
+    mkdirSync(path.join(homeDir, ".gemini", "config", "agents"), { recursive: true })
+    writeFileSync(path.join(homeDir, ".gemini", "config", "mcp_config.json"), JSON.stringify({ mcpServers: {} }))
+    writeFileSync(
+      path.join(homeDir, ".gemini", "config", "agents", "rubato-subagent.md"),
+      "---\nname: rubato-subagent\ndescription: test\n---\nHello\n",
+    )
+
+    const runner = createAgyManagedRunner({
+      env: { HOME: homeDir, PATH: process.env.PATH ?? "" },
+      findBinary: () => scriptPath,
+      availableCommandsWaitMs: 200,
+      unreadyReopenDelaysMs: [10, 10],
+    })
+    const stateDir = path.join(dir, "state")
+    mkdirSync(stateDir, { recursive: true })
+    const handle = await runner.start(makeSpec(dir, {
+      taskId: "reopen-1",
+      prompt: "hello",
+      stateDir,
+      model: undefined,
+      variant: undefined,
+    }))
+
+    expect(handle.sessionId).toBe("reopen-sess-2")
+    await handle.waitForOutcome()
+    await handle.dispose()
+
+    const rpcLog = readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l))
+    expect(rpcLog.filter((r) => r.method === "session/new")).toHaveLength(2)
+    expect(rpcLog.some((r) => r.method === "session/close" && r.params?.sessionId === "reopen-sess-1")).toBe(true)
+    expect(rpcLog.some((r) => r.method === "session/prompt" && r.params?.sessionId === "reopen-sess-2")).toBe(true)
   })
 })
