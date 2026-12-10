@@ -636,3 +636,89 @@ describe("the voice mark", () => {
     expect(second.selection).toEqual({ start: 25, end: 25 });
   });
 });
+
+describe("ElevenLabs Scribe v3 Live streaming", () => {
+  it("sends keyterms, streams audio chunks, diffs partial pieces, commits VAD segments, and finishes cleanly", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    let activeSocket: {
+      readyState: number;
+      onopen: ((event: unknown) => void) | null;
+      onmessage: ((event: { readonly data: unknown }) => void) | null;
+      onclose: ((event: unknown) => void) | null;
+      onerror: ((event: unknown) => void) | null;
+      send(data: string): void;
+      close(): void;
+    } | null = null;
+    let micSink: LiveAudioSink | null = null;
+    let clock = 1_000;
+    const live = createLiveDictation(
+      {
+        mint: async () => ({
+          provider: "elevenlabs",
+          clientSecret: "el_tok_1",
+          model: "scribe_v3_live",
+          keyterms: ["루바토", "TypeScript"],
+        }),
+        openMicrophone: async (sink) => {
+          micSink = sink;
+          return { stop() {} };
+        },
+        openSocket: () => {
+          const socket = {
+            readyState: 0,
+            onopen: null as ((event: unknown) => void) | null,
+            onmessage: null as ((event: { readonly data: unknown }) => void) | null,
+            onclose: null as ((event: unknown) => void) | null,
+            onerror: null as ((event: unknown) => void) | null,
+            send(data: string) {
+              sent.push(JSON.parse(data) as Record<string, unknown>);
+            },
+            close() {
+              socket.readyState = 3;
+            },
+          };
+          activeSocket = socket;
+          queueMicrotask(() => {
+            socket.readyState = 1;
+            socket.onopen?.({});
+          });
+          return socket;
+        },
+        connectionFailed: (message) => new Error(message),
+        now: () => clock,
+      },
+      () => {},
+    );
+    const prepared = await live.transcriber.prepare({ signal: new AbortController().signal });
+    live.recorder.record({ forDuration: 60 });
+    expect(sent[0]).toEqual({ message_type: "update_keyterms", keyterms: ["루바토", "TypeScript"] });
+
+    micSink!(new Array(2_400).fill(3_000), 24_000);
+    expect(sent[1]?.message_type).toBe("input_audio_chunk");
+    expect(sent[1]?.sample_rate).toBe(24_000);
+    expect(sent[1]?.commit).toBe(false);
+
+    clock = 1_500;
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "루바토" }) });
+    clock = 2_000;
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "루바토 TypeScript" }) });
+    const pieces = liveDictationPieces(liveDictationStore.snapshot());
+    expect(pieces).toEqual([
+      { text: "루바토", at: 1_500 },
+      { text: " TypeScript", at: 2_000 },
+    ]);
+
+    // Mid-dictation VAD commit locks segment 1 and starts segment 2.
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "committed_transcript", text: "루바토 TypeScript" }) });
+    micSink!(new Array(2_400).fill(3_000), 24_000);
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "좋아" }) });
+
+    await live.recorder.stop();
+    const finishPromise = prepared.transcribe(live.recorder.uri!, { signal: new AbortController().signal });
+    const commitMsg = sent.find((msg) => msg.message_type === "input_audio_chunk" && msg.commit === true);
+    expect(commitMsg).toBeDefined();
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "committed_transcript", text: "좋아." }) });
+    expect(await finishPromise).toBe("루바토 TypeScript 좋아.");
+    live.deleteRecording(live.recorder.uri!);
+  });
+});

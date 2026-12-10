@@ -9,6 +9,8 @@ import {
 import {
   createLiveDictation,
   LIVE_SAMPLE_RATE,
+  type LiveDictationKey,
+  type LiveDictationProvider,
   type LiveAudioSink,
   type LiveMicrophone,
   type LiveMicrophoneEvents,
@@ -196,7 +198,8 @@ export function createRubatoLiveDictation(
           method: "POST",
           credentials: connection.credentials,
           // Only headers T3's CORS allows.
-          headers: connection.headers,
+          headers: { ...connection.headers, "content-type": "application/json" },
+          body: JSON.stringify({ providers: ["elevenlabs", "openai"] }),
           signal,
         }).catch((cause: unknown) => {
           throw new VoiceTranscriptionError({
@@ -208,11 +211,23 @@ export function createRubatoLiveDictation(
         if (!response.ok) throw await failureFrom(response, "preparation-failed");
         const payload = (await response.json().catch(() => null)) as {
           readonly clientSecret?: unknown;
+          readonly provider?: unknown;
+          readonly model?: unknown;
+          readonly keyterms?: unknown;
         } | null;
         if (typeof payload?.clientSecret !== "string") {
           throw new VoiceTranscriptionError({ code: "preparation-failed", message: "This Mac did not open a dictation." });
         }
-        return { clientSecret: payload.clientSecret };
+        const provider: LiveDictationProvider = payload.provider === "elevenlabs" ? "elevenlabs" : "openai";
+        const key: LiveDictationKey = {
+          clientSecret: payload.clientSecret,
+          provider,
+          ...(typeof payload.model === "string" ? { model: payload.model } : {}),
+          ...(Array.isArray(payload.keyterms)
+            ? { keyterms: payload.keyterms.filter((word): word is string => typeof word === "string") }
+            : {}),
+        };
+        return key;
       },
       openMicrophone: openWebMicrophone,
       connectionFailed: (message) => new VoiceTranscriptionError({ code: "preparation-failed", message }),

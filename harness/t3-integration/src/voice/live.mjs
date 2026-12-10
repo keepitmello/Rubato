@@ -14,6 +14,9 @@
 import { DEFAULT_HINTS, TranscriptionError, transcriptionInstructions, transcriptionKeywords } from './transcribe.mjs';
 
 export const LIVE_TRANSCRIPTION_MODEL = 'gpt-live-transcribe';
+export const ELEVENLABS_LIVE_MODEL = 'scribe_v3_live';
+export const ELEVENLABS_TOKEN_TTL_SECONDS = 900;
+const ELEVENLABS_BASE_URL = 'https://api.elevenlabs.io/v1';
 
 /**
  * 단어를 내보내기 전에 모델이 소리를 얼마나 더 듣는지. 같은 23초 한국어 음성으로 재면 단어를 다
@@ -47,26 +50,84 @@ export function liveSessionConfig({ model = LIVE_TRANSCRIPTION_MODEL, hints = DE
   };
 }
 
+/** ElevenLabs Scribe v3 Live 실시간 받아쓰기용 1회용 토큰을 발급받는다. */
+export async function mintElevenLabsLiveTranscription({
+  fetchImpl = fetch,
+  apiKey,
+  model = ELEVENLABS_LIVE_MODEL,
+  hints = DEFAULT_HINTS,
+  languages = ['en'],
+  baseUrl = ELEVENLABS_BASE_URL,
+  timeoutMs = 15000,
+} = {}) {
+  if (!apiKey) throw new TranscriptionError('missing-api-key', 'No ElevenLabs API key is configured on this Mac');
+  let response;
+  try {
+    response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/single-use-token/realtime_scribe`, {
+      method: 'POST',
+      headers: { 'xi-api-key': apiKey },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (cause) {
+    throw new TranscriptionError('transcription-unreachable', `ElevenLabs live token failed: ${cause?.message ?? cause}`);
+  }
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    if (response.status === 429) {
+      throw new TranscriptionError('rate-limited', `ElevenLabs live token rate-limited: ${detail.slice(0, 200)}`, 429);
+    }
+    throw new TranscriptionError(
+      'transcription-rejected',
+      `ElevenLabs live token failed with ${response.status}: ${detail.slice(0, 300)}`,
+      response.status,
+    );
+  }
+  const payload = await response.json().catch(() => null);
+  if (typeof payload?.token !== 'string' || !payload.token) {
+    throw new TranscriptionError('transcription-rejected', 'ElevenLabs live token response had no token');
+  }
+  return {
+    provider: 'elevenlabs',
+    clientSecret: payload.token,
+    expiresAt: Date.now() + ELEVENLABS_TOKEN_TTL_SECONDS * 1000,
+    model,
+    keyterms: transcriptionKeywords(hints),
+    languages,
+  };
+}
+
 /** 실시간 전사 연결 하나를 열 수 있는 1회용 열쇠를 받는다. */
 export async function mintLiveTranscription({
   fetchImpl = fetch,
   apiKey,
+  elevenlabsApiKey = null,
+  provider = 'auto',
+  supportedProviders = null,
   gatewayUrl = null,
   deviceId = null,
   baseUrl = 'https://api.openai.com/v1',
+  elevenlabsBaseUrl = ELEVENLABS_BASE_URL,
   timeoutMs = 15000,
   ...session
 } = {}) {
-  const useGateway = !apiKey && typeof gatewayUrl === 'string' && gatewayUrl.trim() !== '';
-  if (!apiKey && !useGateway) throw new TranscriptionError('missing-api-key', 'No OpenAI API key is configured on this Mac');
+  const clientSupportsElevenLabs = Array.isArray(supportedProviders)
+    ? supportedProviders.includes('elevenlabs')
+    : provider === 'elevenlabs';
+  const wantsElevenLabs = provider !== 'openai' && clientSupportsElevenLabs;
+  const useGateway = !apiKey && !elevenlabsApiKey && typeof gatewayUrl === 'string' && gatewayUrl.trim() !== '';
+  if (!apiKey && !elevenlabsApiKey && !useGateway) {
+    throw new TranscriptionError('missing-api-key', 'No voice API key is configured on this Mac');
+  }
 
   if (useGateway) {
     const headers = { 'content-type': 'application/json', ...(deviceId ? { 'x-rubato-device-id': deviceId } : {}) };
     const gwBody = {
-      model: session.model ?? LIVE_TRANSCRIPTION_MODEL,
+      model: wantsElevenLabs ? ELEVENLABS_LIVE_MODEL : (session.model ?? LIVE_TRANSCRIPTION_MODEL),
       languages: session.languages ?? ['en'],
       hints: transcriptionKeywords(session.hints ?? DEFAULT_HINTS),
       delay: LIVE_TRANSCRIPTION_DELAY,
+      ...(Array.isArray(supportedProviders) ? { providers: supportedProviders } : {}),
+      ...(provider === 'elevenlabs' || provider === 'openai' ? { provider } : {}),
     };
     let response;
     try {
@@ -94,12 +155,42 @@ export async function mintLiveTranscription({
     if (typeof payload?.clientSecret !== 'string' || !payload.clientSecret) {
       throw new TranscriptionError('transcription-rejected', 'Live transcription setup returned no secret');
     }
+    if (payload.provider === 'elevenlabs') {
+      return {
+        provider: 'elevenlabs',
+        clientSecret: payload.clientSecret,
+        expiresAt: typeof payload.expiresAt === 'number' ? payload.expiresAt : null,
+        model: payload.model ?? ELEVENLABS_LIVE_MODEL,
+        keyterms: Array.isArray(payload.keyterms) ? payload.keyterms : transcriptionKeywords(session.hints ?? DEFAULT_HINTS),
+        languages: session.languages ?? ['en'],
+      };
+    }
     return {
       clientSecret: payload.clientSecret,
       expiresAt: typeof payload.expiresAt === 'number' ? payload.expiresAt : null,
       model: payload.model ?? LIVE_TRANSCRIPTION_MODEL,
       callsUrl: payload.callsUrl ?? LIVE_CALLS_URL,
     };
+  }
+
+  if (wantsElevenLabs && elevenlabsApiKey) {
+    try {
+      return await mintElevenLabsLiveTranscription({
+        fetchImpl,
+        apiKey: elevenlabsApiKey,
+        model: ELEVENLABS_LIVE_MODEL,
+        hints: session.hints ?? DEFAULT_HINTS,
+        languages: session.languages ?? ['en'],
+        baseUrl: elevenlabsBaseUrl,
+        timeoutMs,
+      });
+    } catch (error) {
+      // When auto-selecting ElevenLabs, fall back cleanly to OpenAI if available (e.g. free quota hit).
+      if (provider === 'elevenlabs' || !apiKey) throw error;
+    }
+  }
+  if (!apiKey) {
+    throw new TranscriptionError('missing-api-key', 'No OpenAI API key is configured on this Mac');
   }
 
   let response;

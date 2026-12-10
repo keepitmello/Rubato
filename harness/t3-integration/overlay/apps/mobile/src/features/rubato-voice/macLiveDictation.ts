@@ -11,7 +11,13 @@ import {
   type VoiceRecorderStatus,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
-import { createLiveDictation, type LiveAudioSink, type LiveMicrophone } from "@t3tools/shared/rubatoLiveDictation";
+import {
+  createLiveDictation,
+  type LiveAudioSink,
+  type LiveDictationKey,
+  type LiveDictationProvider,
+  type LiveMicrophone,
+} from "@t3tools/shared/rubatoLiveDictation";
 import { fetch } from "expo/fetch";
 
 import type { SavedRemoteConnection } from "../../lib/connection";
@@ -239,9 +245,11 @@ export function createMacLiveDictation(
       mint: async (signal) => {
         const mac = pickMac(readConnections());
         if (!mac) throw nonRetryableFailed("Pair this phone with your Mac first: Threads › Add environment.");
-        const response = await macFetch(fetch, mac.access, `${mac.baseUrl}${LIVE_ROUTE}`, { signal }).catch(
-          () => null,
-        );
+        const response = await macFetch(fetch, mac.access, `${mac.baseUrl}${LIVE_ROUTE}`, {
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ providers: ["elevenlabs", "openai"] }),
+          signal,
+        }).catch(() => null);
         if (!response || !response.ok) {
           const payload = response
             ? ((await response.json().catch(() => null)) as { readonly error?: { readonly code?: unknown } } | null)
@@ -263,11 +271,23 @@ export function createMacLiveDictation(
         }
         const payload = (await response.json().catch(() => null)) as {
           readonly clientSecret?: unknown;
+          readonly provider?: unknown;
+          readonly model?: unknown;
+          readonly keyterms?: unknown;
         } | null;
         if (typeof payload?.clientSecret !== "string") {
           throw failed("Your Mac did not open a dictation. Try again.");
         }
-        return { clientSecret: payload.clientSecret };
+        const provider: LiveDictationProvider = payload.provider === "elevenlabs" ? "elevenlabs" : "openai";
+        const key: LiveDictationKey = {
+          clientSecret: payload.clientSecret,
+          provider,
+          ...(typeof payload.model === "string" ? { model: payload.model } : {}),
+          ...(Array.isArray(payload.keyterms)
+            ? { keyterms: payload.keyterms.filter((word): word is string => typeof word === "string") }
+            : {}),
+        };
+        return key;
       },
       openMicrophone: openPhoneMicrophone,
       connectionFailed: (message) => failed(message),

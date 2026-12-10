@@ -16,15 +16,19 @@ export const MODELS = Object.freeze({
   translateQuery: 'gpt-6-luna',
   voiceTranscribe: 'gpt-transcribe',
   voiceLive: 'gpt-live-transcribe',
+  voiceLiveElevenLabs: 'scribe_v3_live',
   voiceCleanup: 'gpt-6-luna',
 });
 
-const ALLOWED_LIVE_MODELS = new Set([MODELS.voiceLive, MODELS.voiceTranscribe]);
+const ALLOWED_LIVE_MODELS = new Set([MODELS.voiceLive, MODELS.voiceTranscribe, MODELS.voiceLiveElevenLabs]);
 const ALLOWED_LIVE_DELAYS = new Set(['minimal', 'low', 'medium', 'high']);
+const ALLOWED_LIVE_PROVIDERS = new Set(['elevenlabs', 'openai']);
 const LIVE_SECRET_TTL_SECONDS = 60;
+const ELEVENLABS_TOKEN_TTL_SECONDS = 900;
 const LIVE_CALLS_URL = 'https://api.openai.com/v1/realtime/calls';
 
 const OPENAI_BASE_DEFAULT = 'https://api.openai.com/v1';
+const ELEVENLABS_BASE_DEFAULT = 'https://api.elevenlabs.io/v1';
 
 export const LIMITS = Object.freeze({
   embeddingsBodyBytes: 1_048_576, // 1 MB
@@ -263,12 +267,40 @@ function sanitizeAudioFilename(name, contentType) {
 
 export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.now } = {}) {
   const apiKey = typeof env?.OPENAI_API_KEY === 'string' ? env.OPENAI_API_KEY.trim() : '';
+  const elevenlabsApiKey = typeof env?.ELEVENLABS_API_KEY === 'string' ? env.ELEVENLABS_API_KEY.trim() : '';
   const openaiBase = String(env?.OPENAI_BASE_URL || OPENAI_BASE_DEFAULT).replace(/\/+$/, '');
+  const elevenlabsBase = String(env?.ELEVENLABS_BASE_URL || ELEVENLABS_BASE_DEFAULT).replace(/\/+$/, '');
 
   function requireConfigured() {
     if (!apiKey) {
       throw new HttpError(503, 'gateway-not-configured', 'Gateway OpenAI credential is not configured.');
     }
+  }
+
+  async function callElevenLabsLiveToken() {
+    let response;
+    try {
+      response = await send(`${elevenlabsBase}/single-use-token/realtime_scribe`, {
+        method: 'POST',
+        headers: { 'xi-api-key': elevenlabsApiKey },
+      });
+    } catch {
+      throw new HttpError(502, 'upstream-unreachable', 'Could not reach upstream ElevenLabs service.');
+    }
+    if (!response.ok) {
+      await response.text().catch(() => '');
+      if (response.status === 429) {
+        throw new HttpError(429, 'upstream-rate-limited', 'Upstream service is temporarily busy; try again shortly.', {
+          'retry-after': '30',
+        });
+      }
+      throw new HttpError(502, 'upstream-error', `Upstream ElevenLabs request failed (${response.status}).`);
+    }
+    const payload = await response.json().catch(() => null);
+    if (typeof payload?.token !== 'string' || !payload.token) {
+      throw new HttpError(502, 'upstream-error', 'Upstream returned no ElevenLabs single-use token.');
+    }
+    return payload.token;
   }
 
   async function callOpenAi(pathname, init) {
@@ -509,9 +541,22 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
   }
 
   async function handleVoiceLiveToken(request, cors) {
-    requireConfigured();
+    if (!apiKey && !elevenlabsApiKey) {
+      throw new HttpError(503, 'gateway-not-configured', 'Gateway voice credentials are not configured.');
+    }
     const body = await readJsonBounded(request, LIMITS.liveTokenBodyBytes);
-    assertOnlyKeys(body, ['model', 'languages', 'hints', 'keywords', 'delay']);
+    assertOnlyKeys(body, ['model', 'languages', 'hints', 'keywords', 'delay', 'provider', 'providers']);
+
+    if (body.provider !== undefined) {
+      if (typeof body.provider !== 'string' || !ALLOWED_LIVE_PROVIDERS.has(body.provider)) {
+        throw new HttpError(400, 'invalid-input', 'provider must be elevenlabs or openai.');
+      }
+    }
+    if (body.providers !== undefined) {
+      if (!Array.isArray(body.providers) || body.providers.some((p) => typeof p !== 'string' || !ALLOWED_LIVE_PROVIDERS.has(p))) {
+        throw new HttpError(400, 'invalid-input', 'providers must be an array of elevenlabs/openai.');
+      }
+    }
 
     const model = body.model ?? MODELS.voiceLive;
     if (typeof model !== 'string' || !ALLOWED_LIVE_MODELS.has(model)) {
@@ -528,6 +573,11 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
       throw new HttpError(400, 'invalid-input', 'delay must be one of minimal, low, medium, high.');
     }
 
+    const clientSupportsElevenLabs = Array.isArray(body.providers)
+      ? body.providers.includes('elevenlabs')
+      : (body.provider === 'elevenlabs' || model === MODELS.voiceLiveElevenLabs);
+    const wantsElevenLabs = body.provider !== 'openai' && clientSupportsElevenLabs;
+
     const subjects = await extractSubjects(request);
     await enforceBurstLimit(env?.VOICE_LIVE_LIMIT, subjects);
     // Each ephemeral live session can stream audio after minting; charge 300s (5 min) against
@@ -537,12 +587,30 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
       { metric: 'voice_transcribe_sec', amount: 300 },
     ], now());
 
+    if (wantsElevenLabs && elevenlabsApiKey) {
+      try {
+        const token = await callElevenLabsLiveToken();
+        return json({
+          provider: 'elevenlabs',
+          clientSecret: token,
+          expiresAt: now() + ELEVENLABS_TOKEN_TTL_SECONDS * 1000,
+          model: MODELS.voiceLiveElevenLabs,
+          keyterms: keywords,
+        }, 200, cors);
+      } catch (error) {
+        // Automatically fall back to OpenAI when ElevenLabs is unavailable or out of quota unless strictly forced.
+        if (body.provider === 'elevenlabs' || !apiKey) throw error;
+      }
+    }
+
+    requireConfigured();
+    const openaiModel = model === MODELS.voiceLiveElevenLabs ? MODELS.voiceLive : model;
     const transcriptionConfig = {
-      model,
+      model: openaiModel,
       prompt: transcriptionInstructions(languages),
       keywords,
       languages,
-      ...(model === MODELS.voiceLive ? { delay } : {}),
+      ...(openaiModel === MODELS.voiceLive ? { delay } : {}),
     };
     const session = {
       type: 'transcription',
@@ -566,9 +634,10 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
       throw new HttpError(502, 'upstream-error', 'Upstream returned no ephemeral client secret.');
     }
     return json({
+      provider: 'openai',
       clientSecret: payload.value,
       expiresAt: typeof payload.expires_at === 'number' ? payload.expires_at * 1000 : null,
-      model: payload.session?.audio?.input?.transcription?.model ?? model,
+      model: payload.session?.audio?.input?.transcription?.model ?? openaiModel,
       callsUrl: LIVE_CALLS_URL,
     }, 200, cors);
   }
@@ -690,12 +759,16 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
       if (pathname === '/health' || pathname === '/v1/health') {
         return json({
           ok: true,
-          configured: Boolean(apiKey),
+          configured: Boolean(apiKey || elevenlabsApiKey),
+          providers: {
+            elevenlabs: Boolean(elevenlabsApiKey),
+            openai: Boolean(apiKey),
+          },
           models: {
             embeddings: MODELS.embeddings,
             translateQuery: MODELS.translateQuery,
             voiceTranscribe: MODELS.voiceTranscribe,
-            voiceLive: MODELS.voiceLive,
+            voiceLive: elevenlabsApiKey ? MODELS.voiceLiveElevenLabs : MODELS.voiceLive,
           },
         }, 200, cors);
       }

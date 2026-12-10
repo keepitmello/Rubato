@@ -43,6 +43,9 @@ function makeGateway(overrides = {}) {
         session: body.session,
       });
     }
+    if (url.endsWith('/single-use-token/realtime_scribe')) {
+      return Response.json({ token: 'el_single_use_tok_test' });
+    }
     return new Response('unexpected', { status: 500 });
   });
   const handle = createGateway(env, { fetch, now: overrides.now ?? (() => Date.UTC(2026, 11, 9, 12, 0, 0)) });
@@ -258,6 +261,51 @@ describe('rubato-ai-gateway: /v1/voice/live-token', () => {
     }));
     assert.equal(injected.status, 400);
     assert.equal(upstreamCalls.length, 0);
+  });
+
+  it('prefers ElevenLabs scribe_v3_live when configured and supported, falling back to OpenAI on error', async () => {
+    const { handle, upstreamCalls } = makeGateway({
+      env: { ELEVENLABS_API_KEY: 'sk_el_test_secret_1234567890' },
+    });
+    const res = await handle(req('/v1/voice/live-token', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ providers: ['elevenlabs', 'openai'], languages: ['ko', 'en'], hints: ['루바토', 'T3'] }),
+    }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.provider, 'elevenlabs');
+    assert.equal(body.clientSecret, 'el_single_use_tok_test');
+    assert.equal(body.model, MODELS.voiceLiveElevenLabs);
+    assert.deepEqual(body.keyterms, ['루바토', 'T3']);
+    assert.match(upstreamCalls[0].url, /single-use-token\/realtime_scribe$/);
+
+    // Legacy client without providers array keeps OpenAI compatibility.
+    const legacy = await handle(req('/v1/voice/live-token', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ languages: ['ko', 'en'], hints: ['Rubato'] }),
+    }));
+    assert.equal(legacy.status, 200);
+    const legacyBody = await legacy.json();
+    assert.equal(legacyBody.provider, 'openai');
+    assert.equal(legacyBody.clientSecret, 'ek_test_ephemeral_token');
+
+    // When ElevenLabs fails, auto mode seamlessly falls back to OpenAI.
+    const { handle: fallbackHandle } = makeGateway({
+      env: { ELEVENLABS_API_KEY: 'sk_el_test_secret_1234567890' },
+      fetch: async (url, init) => {
+        if (url.endsWith('/single-use-token/realtime_scribe')) return new Response('quota', { status: 429 });
+        const parsed = JSON.parse(init.body);
+        return Response.json({ value: 'ek_fallback', expires_at: 1800000000, session: parsed.session });
+      },
+    });
+    const fbRes = await fallbackHandle(req('/v1/voice/live-token', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ providers: ['elevenlabs', 'openai'], languages: ['ko', 'en'] }),
+    }));
+    assert.equal(fbRes.status, 200);
+    const fbBody = await fbRes.json();
+    assert.equal(fbBody.provider, 'openai');
+    assert.equal(fbBody.clientSecret, 'ek_fallback');
   });
 });
 

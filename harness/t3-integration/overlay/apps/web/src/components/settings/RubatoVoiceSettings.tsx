@@ -29,9 +29,20 @@ function keyDescription(status: VoiceSettingsStatus): string {
   if (source === "settings") return `Saved on this Mac: ${preview ?? "…"}. Only this Mac sends it, to OpenAI.`;
   if (source === "environment") return `Using OPENAI_API_KEY from the app's environment: ${preview ?? "…"}. A key saved here takes its place.`;
   if (status.mode === "gateway") {
-    return "Optional. Built-in Rubato voice works without an API key; add your own OpenAI API key for direct unlimited transcription.";
+    return "Optional. Used as fallback live provider and for iPhone Shortcut file transcription.";
   }
-  return "Transcription needs an OpenAI API key. It stays on this Mac.";
+  return "Optional fallback for live dictation and iPhone Shortcut file transcription. Stays on this Mac.";
+}
+
+function elevenLabsKeyDescription(status: VoiceSettingsStatus): string {
+  const key = status.elevenlabsApiKey;
+  if (key?.source === "settings") return `Saved on this Mac: ${key.preview ?? "…"}. Used for live Scribe v3 dictation.`;
+  if (key?.source === "environment") return `Using ELEVENLABS_API_KEY from the app's environment: ${key.preview ?? "…"}.`;
+  if (key?.source === "config-file") return `Using ~/.config/elevenlabs/api_key: ${key.preview ?? "…"}.`;
+  if (status.mode === "gateway") {
+    return "Optional. Built-in Rubato voice uses ElevenLabs Scribe v3 Live without a personal key; add yours for direct unlimited use.";
+  }
+  return "Recommended for live dictation (ElevenLabs Scribe v3 Live). Stays on this Mac.";
 }
 
 export function RubatoVoiceSettingsSection() {
@@ -41,6 +52,8 @@ export function RubatoVoiceSettingsSection() {
   const [busy, setBusy] = useState(false);
   const [editingKey, setEditingKey] = useState(false);
   const [keyDraft, setKeyDraft] = useState("");
+  const [editingElKey, setEditingElKey] = useState(false);
+  const [elKeyDraft, setElKeyDraft] = useState("");
   const [modelDraft, setModelDraft] = useState("");
   const [languagesDraft, setLanguagesDraft] = useState("");
   const [copied, setCopied] = useState(false);
@@ -85,6 +98,16 @@ export function RubatoVoiceSettingsSection() {
     if (await run("Could not save the API key", () => rubatoVoiceSettings.saveApiKey(environmentId, key))) {
       setKeyDraft("");
       setEditingKey(false);
+    }
+  };
+
+  const saveElevenLabsKey = async (event: FormEvent) => {
+    event.preventDefault();
+    const key = elKeyDraft.trim();
+    if (!key) return;
+    if (await run("Could not save the ElevenLabs API key", () => rubatoVoiceSettings.saveElevenLabsApiKey(environmentId, key))) {
+      setElKeyDraft("");
+      setEditingElKey(false);
     }
   };
 
@@ -140,10 +163,108 @@ export function RubatoVoiceSettingsSection() {
             description={
               status.mode === "gateway"
                 ? "Built-in Rubato voice (no API key needed). The microphone beside the composer transcribes through Rubato's gateway with a daily limit."
-                : "The microphone beside the composer records on this Mac. OpenAI turns the recording into text at the cursor."
+                : status.effectiveLiveProvider === "openai"
+                  ? "Live dictation uses OpenAI (gpt-live-transcribe) on this Mac."
+                  : "Live dictation uses ElevenLabs (scribe_v3_live) on this Mac."
             }
             status={statusBadge}
           />
+          <SettingsRow
+            id="rubato-voice-live-provider"
+            title="Live dictation provider"
+            description="Auto uses ElevenLabs Scribe v3 Live first and falls back to OpenAI if unavailable."
+            control={
+              <div className="flex gap-1">
+                {(
+                  [
+                    ["auto", "Auto"],
+                    ["elevenlabs", "ElevenLabs"],
+                    ["openai", "OpenAI"],
+                  ] as const
+                ).map(([value, label]) => {
+                  const active = (status.liveProvider ?? "auto") === value;
+                  return (
+                    <Button
+                      key={value}
+                      size="xs"
+                      variant={active ? "secondary" : "ghost"}
+                      disabled={busy || active}
+                      onClick={() =>
+                        void run("Could not save the live provider", () =>
+                          rubatoVoiceSettings.saveLiveProvider(environmentId, value),
+                        )
+                      }
+                    >
+                      {label}
+                    </Button>
+                  );
+                })}
+              </div>
+            }
+          />
+          <SettingsRow
+            id="rubato-voice-elevenlabs-key"
+            title="ElevenLabs API key"
+            description={elevenLabsKeyDescription(status)}
+            control={
+              editingElKey ? null : (
+                <div className="flex gap-2">
+                  {status.elevenlabsApiKey?.source === "settings" ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => {
+                        void (async () => {
+                          if (!(await confirm("Remove the saved ElevenLabs API key from this Mac?"))) return;
+                          await run("Could not remove the ElevenLabs API key", () =>
+                            rubatoVoiceSettings.saveElevenLabsApiKey(environmentId, null),
+                          );
+                        })();
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  ) : null}
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditingElKey(true)}>
+                    <KeyRoundIcon className="size-3.5" />
+                    {status.elevenlabsApiKey?.source === "settings" ? "Change key" : "Add key"}
+                  </Button>
+                </div>
+              )
+            }
+          >
+            {editingElKey ? (
+              <form className="mt-3 flex gap-2" onSubmit={(event) => void saveElevenLabsKey(event)}>
+                <Input
+                  autoFocus
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="sk_…"
+                  aria-label="ElevenLabs API key"
+                  value={elKeyDraft}
+                  onChange={(event) => setElKeyDraft(event.currentTarget.value)}
+                  className="flex-1"
+                />
+                <Button size="sm" type="submit" disabled={busy || !elKeyDraft.trim()}>
+                  {busy ? <Spinner className="size-3.5" /> : null}
+                  Save
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  type="button"
+                  onClick={() => {
+                    setElKeyDraft("");
+                    setEditingElKey(false);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </form>
+            ) : null}
+          </SettingsRow>
           <SettingsRow
             id="rubato-voice-api-key"
             title="OpenAI API key"
