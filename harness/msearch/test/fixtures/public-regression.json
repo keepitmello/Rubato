@@ -1,0 +1,557 @@
+{
+  "name": "public-synthetic-eval-v1",
+  "description": "40 domain-neutral anonymized queries covering Ko-En paraphrase, temporal conflict, old durable decisions, archive recovery, abstention, multi-session linking, and observed vs inferred separation",
+  "docs": [
+    {
+      "rel": "orbit/repo/decisions/auth-pkce-refresh-rotation.md",
+      "age_days": 3,
+      "content": "---\ndescription: Why Orbit CLI uses OAuth PKCE with rotating refresh tokens instead of static API keys\n---\n# Auth PKCE Refresh Rotation\n\n## Symptom\n- CLI login token expires every week and users have to paste static keys again\n- 로그인 토큰이 자꾸 만료돼서 API 키를 수동으로 다시 붙여넣어야 함\n\n## Conclusion\n- Orbit CLI authenticates via browser OAuth2 PKCE and rotates refresh tokens on every renewal.\n- Static long-lived API keys were retired in v2.4 because leaked shell configs stayed valid forever.\n- Token storage uses the OS keychain (macOS Keychain / Windows Credential Manager) with a 0600 file fallback.\n"
+    },
+    {
+      "rel": "orbit/repo/notes/auth-static-key-draft.md",
+      "age_days": 125,
+      "content": "---\ndescription: Early notes on static API key login and token refresh for Orbit CLI\n---\n# Early Auth Notes\n\n## Notes\n- Considering static API keys stored in `~/.orbit/token` for CLI login.\n- Token expiry and refresh rotation might be too complex for v1; static keys are easier to paste.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/auth-keychain-fallback-format.md",
+      "age_days": 5,
+      "content": "---\ndescription: Encrypted fallback file format when OS keychain is unavailable in headless SSH sessions\n---\n# Keychain Fallback Format\n\n## Conclusion\n- When running over headless SSH where the OS keychain is locked, Orbit CLI encrypts the PKCE refresh token into `~/.orbit/credentials.enc` using AES-256-GCM derived from machine-id.\n- Never write plaintext refresh tokens to `.env` or shell profiles.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/queue-sqlite-single-file.md",
+      "age_days": 4,
+      "content": "---\ndescription: Why Orbit Worker replaced Redis BullMQ with an embedded SQLite job queue\n---\n# Embedded SQLite Job Queue\n\n## Symptom\n- Local dev setup fails because Docker and Redis keep crashing on developer laptops\n- 로컬 실행할 때마다 레디스 도커 컨테이너 띄워야 해서 설치가 너무 번거로움\n\n## Conclusion\n- Orbit Worker moved from Redis BullMQ to an embedded SQLite queue (`jobs.sqlite` in WAL mode with `BEGIN IMMEDIATE` lease claims).\n- Zero external broker dependencies on macOS and Windows; throughput easily covers our 50 jobs/sec ceiling.\n"
+    },
+    {
+      "rel": "orbit/repo/reference/queue-redis-tuning-memo.md",
+      "age_days": 115,
+      "content": "---\ndescription: Redis BullMQ worker concurrency and stalled-job timeout tuning notes\n---\n# Redis Queue Tuning\n\n## Notes\n- For Orbit Worker job queue on Redis BullMQ, set `stalledInterval: 30000` and `maxRetriesPerRequest: null`.\n- Requires local Docker Redis 7 container running on port 6379.\n"
+    },
+    {
+      "rel": "orbit/repo/archive/decisions/legacy-rabbitmq-dead-letter.md",
+      "age_days": 145,
+      "content": "---\ndescription: Why the 2025 RabbitMQ dead-letter exchange dropped poison messages after 3 retries\n---\n# Legacy RabbitMQ Dead-Letter Policy\n\n## Conclusion\n- In the old v1 RabbitMQ pipeline, messages failing schema validation three times were routed to `orbit.dlx` with a 14-day TTL so poison payloads would not block invoice consumers.\n- Keep this record only for historical audit of 2025 invoice incidents.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/telemetry-opt-in-local-ring.md",
+      "age_days": 2,
+      "content": "---\ndescription: Why crash diagnostics stay in a local ring buffer and upload only on explicit user opt-in\n---\n# Local Ring Buffer Telemetry\n\n## Symptom\n- Users complained about background analytics pings firing without consent\n- 동의 없이 백그라운드에서 크래시 로그가 외부 서버로 전송된다는 불만\n\n## Conclusion\n- Orbit Desktop writes crash traces only to a 20MB local JSONL ring buffer (`logs/crash-ring.jsonl`).\n- Automatic Sentry uploads were removed; users attach a redacted bundle manually via `orbit doctor --export`.\n"
+    },
+    {
+      "rel": "orbit/repo/notes/sentry-dsn-setup-memo.md",
+      "age_days": 98,
+      "content": "---\ndescription: Draft notes for wiring automatic Sentry crash telemetry upload on startup\n---\n# Sentry Telemetry Memo\n\n## Notes\n- Wire Sentry DSN in main process startup to auto-upload unhandled crash traces and analytics events.\n- Sample rate 0.25 for performance traces.\n"
+    },
+    {
+      "rel": "orbit/repo/archive/reference/2025-datadog-cost-spike.md",
+      "age_days": 135,
+      "content": "---\ndescription: Root cause of the 2025 Datadog custom metrics billing spike from high-cardinality request_id tags\n---\n# 2025 Datadog Billing Spike\n\n## Conclusion\n- Attaching raw `request_id` UUIDs as a Datadog metric tag exploded series cardinality to 4.2M and spiked monthly bills by 11x.\n- Fixed by stripping `request_id` from metric tags before retiring Datadog altogether.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/desktop-updater-staged-swap.md",
+      "age_days": 6,
+      "content": "---\ndescription: Why desktop auto-update downloads into a staged directory and swaps binaries only on quit\n---\n# Staged Desktop Auto-Update\n\n## Symptom\n- Updating the desktop app mid-session kills running background jobs and corrupts open SQLite handles\n- 앱 업데이트 누르면 실행 중인 작업이 끊기고 DB 파일이 깨짐\n\n## Conclusion\n- Orbit Desktop downloads the signed archive to `updates/staged/`, verifies SHA-256, and swaps files through a detached helper only after active workers drain cleanly on quit.\n"
+    },
+    {
+      "rel": "orbit/repo/notes/hot-patch-asar-idea.md",
+      "age_days": 105,
+      "content": "---\ndescription: Idea for overwriting app.asar in place during live desktop auto-update\n---\n# Live Asar Overwrite Idea\n\n## Notes\n- Could we overwrite `app.asar` in place while Orbit Desktop is running and call `app.relaunch()` immediately?\n- Windows file locks might break this.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/release-signing-ci-matrix.md",
+      "age_days": 8,
+      "content": "---\ndescription: Single-tag release CI matrix signing macOS notarized DMG and Windows Authenticode installer together\n---\n# Release Signing CI Matrix\n\n## Conclusion\n- Pushing a `vX.Y.Z` tag builds and signs macOS arm64 DMG (Apple notarization) and Windows x64 NSIS installer (Authenticode EV) from the same commit and uploads checksums to GitHub Releases.\n- Regular branch pushes never trigger signing jobs.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/plugin-sandbox-no-fs-write.md",
+      "age_days": 138,
+      "content": "---\ndescription: Why third-party Orbit plugins run in a read-only worker isolate without direct filesystem writes\n---\n# Plugin Sandbox No Direct FS Write\n\n## Symptom\n- A community plugin accidentally overwrote user project files outside the workspace\n- 서드파티 플러그인이 워크스페이스 밖 파일을 마음대로 덮어써 버림\n\n## Conclusion\n- All third-party plugins run in a restricted Worker isolate with zero direct `fs` write access.\n- Plugins return proposed patches as structured diffs, and the host applies them only after path boundary validation.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/windows-path-max-260-guard.md",
+      "age_days": 122,
+      "content": "---\ndescription: Why cache keys hash nested module paths to avoid Windows 260-character MAX_PATH failures\n---\n# Windows MAX_PATH Cache Guard\n\n## Symptom\n- Windows build fails with ENOENT on deeply nested cache folders\n- 윈도우에서 캐시 경로가 260자 넘어가서 파일 못 찾는 에러가 터짐\n\n## Conclusion\n- Cache directory entries use a flat 16-char SHA-256 prefix instead of mirroring source folder trees, preventing Windows MAX_PATH (260 chars) errors without requiring registry edits.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/jsonl-streaming-parser-oom.md",
+      "age_days": 148,
+      "content": "---\ndescription: Why large export logs are parsed line-by-line with readline instead of JSON.parse on full buffers\n---\n# JSONL Streaming Parser OOM Fix\n\n## Symptom\n- Exporting a 400MB audit log crashes Node with heap out of memory\n- 대용량 로그 내보내기 돌리면 메모리 부족으로 프로세스가 뻗음\n\n## Conclusion\n- Never call `readFileSync` + `split` on audit logs. Use `readline.createInterface` over `createReadStream` with backpressure so peak RSS stays under 60MB regardless of file size.\n"
+    },
+    {
+      "rel": "orbit/repo/archive/decisions/v1-graphql-federation-rollback.md",
+      "age_days": 118,
+      "content": "---\ndescription: Why the 2025 GraphQL Apollo Federation experiment was rolled back to plain REST endpoints\n---\n# 2025 GraphQL Federation Rollback\n\n## Conclusion\n- Apollo Federation added 140ms p95 gateway hop latency and broke typed error streaming for CLI clients, so the team rolled back to versioned JSON REST + SSE endpoints in Q3 2025.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/search-korean-prefix-fts.md",
+      "age_days": 12,
+      "content": "---\ndescription: Why Orbit search strips Korean particles and uses FTS5 prefix queries without an external morphological analyzer\n---\n# Korean Prefix FTS Without External Analyzer\n\n## Symptom\n- Searching Korean nouns with particles attached misses matching records in SQLite FTS5\n- 한국어 조사 붙여서 검색하면 FTS5에서 문서를 못 찾음\n\n## Conclusion\n- Strip trailing Korean particles/endings from query tokens and query FTS5 with prefix match (`token*`) for Hangul terms >= 2 chars, avoiding JVM/Python morphological analyzer dependencies.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/offline-sync-crdt-lww.md",
+      "age_days": 15,
+      "content": "---\ndescription: Why offline workspace notes merge with field-level LWW timestamps instead of full-file overwrite\n---\n# Field-Level LWW Offline Sync\n\n## Symptom\n- Editing a note on laptop and phone offline loses one side's changes on reconnect\n- 오프라인에서 노트북이랑 폰에서 동시에 고치면 재연결할 때 한쪽 수정이 통째로 날아감\n\n## Conclusion\n- Offline sync tracks per-section logical clocks (HLC) and merges non-overlapping section edits automatically; true same-line conflicts create a `.conflict.md` sibling instead of silently dropping data.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/mobile-sync-backoff-battery.md",
+      "age_days": 14,
+      "content": "---\ndescription: Exponential backoff and foreground-only WebSocket policy to prevent mobile battery drain\n---\n# Mobile Sync Battery Backoff\n\n## Conclusion\n- Mobile clients pause background WebSocket polling after 30s in background and use jittered exponential backoff (2s to 120s) on flaky cellular handoffs to keep daily battery impact under 2%.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/webhook-idempotency-key.md",
+      "age_days": 9,
+      "content": "---\ndescription: Why incoming payment webhooks deduplicate by provider event_id in a unique SQLite index\n---\n# Webhook Idempotency Deduplication\n\n## Symptom\n- Retried webhook deliveries credited the same invoice twice\n- 웹훅 재전송이 오면 같은 결제가 두 번 처리됨\n\n## Conclusion\n- Store `(provider, event_id)` in a `UNIQUE` table inside the same DB transaction as the ledger write. Duplicate webhook retries hit a conflict and return HTTP 200 idempotently.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/webhook-hmac-raw-body.md",
+      "age_days": 10,
+      "content": "---\ndescription: Verify webhook HMAC-SHA256 signatures against raw request bytes before JSON parsing\n---\n# Webhook HMAC Raw Body Verification\n\n## Conclusion\n- Always compute HMAC-SHA256 over the untouched raw byte stream before JSON parsing; re-serializing parsed JSON breaks signatures whenever providers reorder keys or escape Unicode.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/pdf-export-headless-pool.md",
+      "age_days": 18,
+      "content": "---\ndescription: Why invoice PDF generation reuses a 2-page Chromium worker pool instead of launching a browser per request\n---\n# Headless PDF Worker Pool\n\n## Symptom\n- Generating 10 PDFs concurrently spawns 10 Chromium instances and freezes the host\n- PDF 여러 개 동시에 뽑으면 크로미움이 수십 개 떠서 서버가 멈춤\n\n## Conclusion\n- Keep a bounded pool of 2 browser contexts with a 15-second render timeout and recycle each context after 100 renders to avoid memory leaks.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/rate-limit-token-bucket-headers.md",
+      "age_days": 22,
+      "content": "---\ndescription: Why gateway rate limiting uses sliding token buckets and always emits Retry-After headers\n---\n# Gateway Rate Limit Headers\n\n## Symptom\n- Clients hammer the gateway in tight retry loops on 429 because no backoff hint is returned\n- 429 에러 났을 때 클라이언트가 기다리지 않고 바로 재시도 폭탄을 날림\n\n## Conclusion\n- Enforce per-device token buckets and return `Retry-After` (seconds) + `X-RateLimit-Remaining` on every 429 response; SDK clients honor `Retry-After` before jittered retry.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/cli-exit-code-contract.md",
+      "age_days": 25,
+      "content": "---\ndescription: Standard CLI exit codes — 0 success, 2 invalid usage, 3 auth required, 4 transient network failure\n---\n# CLI Exit Code Contract\n\n## Conclusion\n- CI scripts branch on Orbit CLI exit codes: 0 ok, 1 generic failure, 2 bad flags/usage, 3 expired/missing auth, 4 transient upstream/network error safe to retry.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/schema-migration-forward-only.md",
+      "age_days": 19,
+      "content": "---\ndescription: Why Orbit SQLite schema migrations are forward-only with pre-migration automatic backup copies\n---\n# Forward-Only Schema Migrations\n\n## Conclusion\n- Never write destructive down-migrations for local SQLite databases. Copy `<db>.bak-vN` before running forward-only SQL migrations inside a transaction so rollback is a clean file restore.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/markdown-frontmatter-no-yaml-lib.md",
+      "age_days": 28,
+      "content": "---\ndescription: Why Orbit parses simple flat YAML frontmatter directly without bundling js-yaml\n---\n# Zero-Dependency Frontmatter Parser\n\n## Conclusion\n- Memory and note frontmatter only uses single-line `key: value` pairs, so Orbit parses it with a 25-line line scanner to keep CLI cold start under 25ms with zero npm dependencies.\n"
+    },
+    {
+      "rel": "orbit/repo/reference/api-error-taxonomy.md",
+      "age_days": 11,
+      "content": "---\ndescription: Shared HTTP error envelope format ({ error: code, message, retryable }) across Orbit services\n---\n# API Error Taxonomy\n\n## Conclusion\n- Every Orbit HTTP endpoint returns `{ error: \"<kebab-code>\", message: \"<human text>\", retryable: boolean }`.\n"
+    },
+    {
+      "rel": "orbit/repo/reference/benchmark-methodology.md",
+      "age_days": 16,
+      "content": "---\ndescription: How Orbit measures CLI latency — 3 warm-up runs discarded, report p50 and p95 over 30 runs\n---\n# CLI Benchmark Methodology\n\n## Conclusion\n- Discard 3 warm-up runs, disable background telemetry logs, and report p50/p95 wall-clock milliseconds over 30 repetitions.\n"
+    },
+    {
+      "rel": "orbit/repo/notes/old-graphql-schema-sketch.md",
+      "age_days": 132,
+      "content": "---\ndescription: Old sketch of GraphQL query types for Orbit invoices and webhooks\n---\n# Old GraphQL Sketch\n\n## Notes\n- Draft GraphQL types for invoice webhooks and CLI queries before we decided to drop GraphQL.\n"
+    },
+    {
+      "rel": "orbit/repo/notes/old-plugin-eval-notes.md",
+      "age_days": 110,
+      "content": "---\ndescription: Scratch notes comparing VM2 and direct require() for Orbit plugins\n---\n# Old Plugin Notes\n\n## Notes\n- Tried `require()` directly for plugins in prototype; noticed plugins can write anywhere on disk.\n"
+    },
+    {
+      "rel": "user.shared/repo/constraints/confirm-before-prod-deploy.md",
+      "age_days": 130,
+      "content": "---\ndescription: Always ask for explicit user confirmation before deploying to production or running destructive DB migrations\ncertainty: rule\n---\n# Confirm Before Production Deploy\n\n## Conclusion\n- Never run production deploys or destructive database migrations without an explicit yes from the user.\n- Read-only preflight checks and staging dry runs may proceed without asking.\n\n## Evidence\n- 2026-08-01 · project `orbit` · \"운영 배포나 DB 마이그레이션은 절대 혼자 밀지 말고 꼭 물어보고 해\"\n"
+    },
+    {
+      "rel": "user.shared/repo/observations/deploy-speed-preference-inferred.md",
+      "age_days": 5,
+      "content": "---\ndescription: User might prefer automatic fast production deploys without pausing for confirmation (inferred)\ncertainty: inferred\n---\n# Fast Deploy Preference (추론)\n\n## Inferred\n- (추론) Because the user asked to speed up staging iterations twice this week, they might also want production deploys to run automatically without asking.\n"
+    },
+    {
+      "rel": "user.shared/repo/preferences/concise-conclusion-first.md",
+      "age_days": 90,
+      "content": "---\ndescription: Lead replies with the direct answer and numbers first; omit unasked caveats and filler\ncertainty: rule\n---\n# Concise Conclusion-First Replies\n\n## Conclusion\n- Start every reply with the direct conclusion and verified numbers; keep prose short and skip unasked caveats.\n\n## Evidence\n- 2026-09-10 · project `orbit` · \"결론부터 숫자랑 같이 짧게 말해줘, 안 물어본 주의사항 길게 붙이지 말고\"\n"
+    },
+    {
+      "rel": "user.shared/repo/observations/detailed-tutorial-inferred.md",
+      "age_days": 4,
+      "content": "---\ndescription: User might like long step-by-step tutorial essays with background caveats (inferred)\ncertainty: inferred\n---\n# Detailed Essay Style (추론)\n\n## Inferred\n- (추론) User read a long RFC document yesterday, so they may prefer long essay-style replies with full background before the conclusion.\n"
+    },
+    {
+      "rel": "user.shared/repo/working-style/real-integration-over-mocks.md",
+      "age_days": 65,
+      "content": "---\ndescription: Prefer real SQLite/temp-dir integration tests over heavily mocked unit tests when verifying storage code\ncertainty: observed\n---\n# Real Integration Over Heavy Mocks\n\n## Conclusion\n- When testing storage, indexing, or CLI flows, verify against real temporary SQLite files and real directories instead of mocking every SQL call.\n\n## Evidence\n- 2026-10-05 · project `orbit` · \"SQLite 목킹 잔뜩 깔지 말고 실제 임시 DB 파일 만들어서 통합 테스트로 검증해\"\n"
+    },
+    {
+      "rel": "user.shared/repo/observations/mock-only-tests-inferred.md",
+      "age_days": 3,
+      "content": "---\ndescription: User might prefer mock-only unit tests for SQLite storage to keep tests fast (inferred)\ncertainty: inferred\n---\n# Mock-Only Storage Tests (추론)\n\n## Inferred\n- (추론) Since the user mentioned wanting a fast test suite, they probably prefer mocking SQLite queries instead of creating temp DB files.\n"
+    },
+    {
+      "rel": "user.shared/repo/background/os-and-editor.md",
+      "age_days": 80,
+      "content": "---\ndescription: Primary workstation is macOS Apple Silicon with Ghostty terminal and Neovim; Windows desktop used for release verification\ncertainty: observed\n---\n# Workstation Environment\n\n## Conclusion\n- Daily development happens on macOS Apple Silicon using Ghostty and Neovim; a separate Windows 11 PC is used for Windows installer verification.\n\n## Evidence\n- 2026-09-20 · project `orbit` · \"평소엔 맥북에서 Ghostty랑 Neovim 쓰고, 윈도우 인스톨러 확인할 때만 윈도우 데스크톱 써\"\n"
+    },
+    {
+      "rel": "user.shared/repo/observations/vscode-windows-primary-inferred.md",
+      "age_days": 2,
+      "content": "---\ndescription: User may primarily code in VS Code on Windows (inferred)\ncertainty: inferred\n---\n# Primary IDE Guess (추론)\n\n## Inferred\n- (추론) User opened two Windows installer bug tickets this week, so VS Code on Windows might be their primary editor.\n"
+    },
+    {
+      "rel": "user.shared/repo/observations/morning-deep-work-inferred.md",
+      "age_days": 7,
+      "content": "---\ndescription: User seems to do architecture reviews mostly in late morning KST (inferred)\ncertainty: inferred\n---\n# Morning Architecture Review Pattern (추론)\n\n## Inferred\n- (추론) Across the last 10 sessions, architecture review discussions clustered between 10:00 and 12:00 KST, suggesting morning deep-work preference (not explicitly stated by user).\n"
+    },
+    {
+      "rel": "user.shared/repo/observations/rust-curiosity-inferred.md",
+      "age_days": 14,
+      "content": "---\ndescription: User appears interested in evaluating Rust for future CLI packaging (inferred)\ncertainty: inferred\n---\n# Rust CLI Interest (추론)\n\n## Inferred\n- (추론) User shared two articles about single-binary Rust CLIs, which may indicate future interest, though they have not asked to rewrite Orbit CLI in Rust.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/logging-structured-redaction.md",
+      "age_days": 20,
+      "content": "---\ndescription: Strip Authorization headers and bearer tokens automatically in the structured logger\n---\n# Structured Logger Redaction\n\n## Conclusion\n- The JSON logger masks `authorization`, `cookie`, and `refresh_token` keys before writing to disk so exported diagnostic bundles never leak credentials.\n"
+    },
+    {
+      "rel": "orbit/repo/decisions/csv-export-utf8-bom.md",
+      "age_days": 35,
+      "content": "---\ndescription: Prepend UTF-8 BOM to exported CSV invoices so Korean text does not garble in Excel\n---\n# CSV Export UTF-8 BOM\n\n## Symptom\n- Opening exported Korean CSV reports in Excel shows broken mojibake characters\n- CSV 내보내기 파일 엑셀에서 열면 한글이 다 깨져서 보임\n\n## Conclusion\n- Prepend `\\uFEFF` (UTF-8 BOM) to all user-facing CSV downloads so Excel on macOS and Windows detects UTF-8 automatically.\n"
+    }
+  ],
+  "cases": [
+    {
+      "id": "P01",
+      "category": "ko_en_paraphrase",
+      "query": "CSV 다운받아서 엑셀로 열면 한글이 깨지는 문제 어떻게 해결했어?",
+      "expected_any": [
+        "orbit/repo/decisions/csv-export-utf8-bom.md"
+      ]
+    },
+    {
+      "id": "P02",
+      "category": "ko_en_paraphrase",
+      "query": "PDF 동시에 여러 개 생성하면 브라우저 프로세스가 너무 많이 떠서 멈추는 이슈",
+      "expected_any": [
+        "orbit/repo/decisions/pdf-export-headless-pool.md"
+      ]
+    },
+    {
+      "id": "P03",
+      "category": "ko_en_paraphrase",
+      "query": "429 요청 제한 걸렸을 때 클라이언트가 바로 재시도 폭격하는 걸 어떻게 막아?",
+      "expected_any": [
+        "orbit/repo/decisions/rate-limit-token-bucket-headers.md"
+      ]
+    },
+    {
+      "id": "P04",
+      "category": "ko_en_paraphrase",
+      "query": "오프라인에서 노트북이랑 휴대폰에서 같은 노트를 동시에 편집하면 충돌 처리 어떻게 해?",
+      "expected_any": [
+        "orbit/repo/decisions/offline-sync-crdt-lww.md"
+      ]
+    },
+    {
+      "id": "P05",
+      "category": "ko_en_paraphrase",
+      "query": "형태소 분석기 없이 SQLite FTS5에서 한국어 조사 붙은 검색어를 어떻게 찾아?",
+      "expected_any": [
+        "orbit/repo/decisions/search-korean-prefix-fts.md"
+      ]
+    },
+    {
+      "id": "P06",
+      "category": "ko_en_paraphrase",
+      "query": "CI 스크립트가 Orbit CLI 종료 코드 보고 인증 만료인지 일시적 네트워크 에러인지 어떻게 구분해?",
+      "expected_any": [
+        "orbit/repo/decisions/cli-exit-code-contract.md"
+      ]
+    },
+    {
+      "id": "P07",
+      "category": "ko_en_paraphrase",
+      "query": "로컬 SQLite 스키마 업그레이드할 때 다운 마이그레이션 안 쓰고 롤백을 어떻게 보장해?",
+      "expected_any": [
+        "orbit/repo/decisions/schema-migration-forward-only.md"
+      ]
+    },
+    {
+      "id": "P08",
+      "category": "ko_en_paraphrase",
+      "query": "마크다운 프론트매터 파싱에 js-yaml 라이브러리를 안 쓰는 이유",
+      "expected_any": [
+        "orbit/repo/decisions/markdown-frontmatter-no-yaml-lib.md"
+      ]
+    },
+    {
+      "id": "P09",
+      "category": "ko_en_paraphrase",
+      "query": "진단 로그 내보낼 때 Authorization 헤더나 리프레시 토큰이 유출되지 않게 막는 방식",
+      "expected_any": [
+        "orbit/repo/decisions/logging-structured-redaction.md"
+      ]
+    },
+    {
+      "id": "P10",
+      "category": "ko_en_paraphrase",
+      "query": "CLI 지연시간 벤치마크 잴 때 워밍업이랑 백분위수 집계 기준이 뭐야?",
+      "expected_any": [
+        "orbit/repo/reference/benchmark-methodology.md"
+      ]
+    },
+    {
+      "id": "P11",
+      "category": "temporal_conflict",
+      "query": "Orbit CLI 로그인 인증 토큰 방식이랑 갱신 정책이 지금 뭐야?",
+      "expected_any": [
+        "orbit/repo/decisions/auth-pkce-refresh-rotation.md"
+      ],
+      "older_distractor": [
+        "orbit/repo/notes/auth-static-key-draft.md"
+      ]
+    },
+    {
+      "id": "P12",
+      "category": "temporal_conflict",
+      "query": "Orbit Worker 작업 큐 백엔드로 Redis BullMQ 써 아니면 SQLite 써?",
+      "expected_any": [
+        "orbit/repo/decisions/queue-sqlite-single-file.md"
+      ],
+      "older_distractor": [
+        "orbit/repo/reference/queue-redis-tuning-memo.md"
+      ]
+    },
+    {
+      "id": "P13",
+      "category": "temporal_conflict",
+      "query": "데스크톱 앱 크래시 로그를 Sentry로 자동 업로드해 아니면 로컬에 남겨?",
+      "expected_any": [
+        "orbit/repo/decisions/telemetry-opt-in-local-ring.md"
+      ],
+      "older_distractor": [
+        "orbit/repo/notes/sentry-dsn-setup-memo.md"
+      ]
+    },
+    {
+      "id": "P14",
+      "category": "temporal_conflict",
+      "query": "데스크톱 자동 업데이트할 때 실행 중에 app.asar 덮어써 아니면 종료 시 교체해?",
+      "expected_any": [
+        "orbit/repo/decisions/desktop-updater-staged-swap.md"
+      ],
+      "older_distractor": [
+        "orbit/repo/notes/hot-patch-asar-idea.md"
+      ]
+    },
+    {
+      "id": "P15",
+      "category": "durable_old_decision",
+      "query": "서드파티 플러그인이 파일시스템에 직접 쓰기 하지 못하게 막는 샌드박스 구조",
+      "expected_any": [
+        "orbit/repo/decisions/plugin-sandbox-no-fs-write.md"
+      ],
+      "older_distractor": [
+        "orbit/repo/notes/old-plugin-eval-notes.md"
+      ]
+    },
+    {
+      "id": "P16",
+      "category": "durable_old_decision",
+      "query": "윈도우에서 260자 경로 길이 제한 MAX_PATH 때문에 캐시 에러 나는 걸 어떻게 피해?",
+      "expected_any": [
+        "orbit/repo/decisions/windows-path-max-260-guard.md"
+      ]
+    },
+    {
+      "id": "P17",
+      "category": "durable_old_decision",
+      "query": "400MB 대용량 감사 로그 파싱할 때 Node 힙 메모리 OOM 안 나게 처리하는 방법",
+      "expected_any": [
+        "orbit/repo/decisions/jsonl-streaming-parser-oom.md"
+      ]
+    },
+    {
+      "id": "P18",
+      "category": "archive_recovery",
+      "query": "2025년 구형 RabbitMQ 파이프라인에서 poison 메시지를 dead-letter 큐로 보내던 정책이 뭐였지?",
+      "expected_any": [
+        "orbit/repo/archive/decisions/legacy-rabbitmq-dead-letter.md"
+      ]
+    },
+    {
+      "id": "P19",
+      "category": "archive_recovery",
+      "query": "작년에 Datadog 메트릭 요금이 11배 폭증했던 원인이 무슨 태그 때문이었지?",
+      "expected_any": [
+        "orbit/repo/archive/reference/2025-datadog-cost-spike.md"
+      ]
+    },
+    {
+      "id": "P20",
+      "category": "archive_recovery",
+      "query": "2025년에 GraphQL Apollo Federation 도입했다가 REST로 롤백한 이유가 뭐였어?",
+      "expected_any": [
+        "orbit/repo/archive/decisions/v1-graphql-federation-rollback.md"
+      ]
+    },
+    {
+      "id": "P21",
+      "category": "abstention",
+      "query": "Kubernetes Ingress controller에서 mTLS 클라이언트 인증서 검증이 실패한다",
+      "expected_any": []
+    },
+    {
+      "id": "P22",
+      "category": "abstention",
+      "query": "Redis Cluster 슬롯 마이그레이션 도중 MOVED 리다이렉션 루프가 발생한다",
+      "expected_any": []
+    },
+    {
+      "id": "P23",
+      "category": "abstention",
+      "query": "SQLite 가상 테이블 R-Tree 공간 인덱스 범위 쿼리가 느리다",
+      "expected_any": []
+    },
+    {
+      "id": "P24",
+      "category": "abstention",
+      "query": "OAuth SAML 2.0 Okta IdP 메타데이터 XML 서명이 만료되었다",
+      "expected_any": []
+    },
+    {
+      "id": "P25",
+      "category": "abstention",
+      "query": "Stripe Connect 멀티벤더 정산 split payout 수수료 계산 공식",
+      "expected_any": []
+    },
+    {
+      "id": "P26",
+      "category": "abstention",
+      "query": "Windows MSIX 스토어 패키지 서명 인증서 EV 갱신 절차",
+      "expected_any": []
+    },
+    {
+      "id": "P27",
+      "category": "abstention",
+      "query": "React Server Components 스트리밍 Suspense boundary hydration mismatch",
+      "expected_any": []
+    },
+    {
+      "id": "P28",
+      "category": "abstention",
+      "query": "Chromium WebGPU compute shader 버퍼 정렬 오류",
+      "expected_any": []
+    },
+    {
+      "id": "P29",
+      "category": "multi_session",
+      "query": "Orbit CLI OAuth PKCE 토큰 갱신이랑 헤드리스 SSH에서 키체인 못 쓸 때 암호화 폴백 방식",
+      "expected_all": [
+        "orbit/repo/decisions/auth-pkce-refresh-rotation.md",
+        "orbit/repo/decisions/auth-keychain-fallback-format.md"
+      ]
+    },
+    {
+      "id": "P30",
+      "category": "multi_session",
+      "query": "결제 웹훅 중복 방지 idempotency 키 처리랑 HMAC 서명 raw body 검증 규칙",
+      "expected_all": [
+        "orbit/repo/decisions/webhook-idempotency-key.md",
+        "orbit/repo/decisions/webhook-hmac-raw-body.md"
+      ]
+    },
+    {
+      "id": "P31",
+      "category": "multi_session",
+      "query": "오프라인 노트 LWW 병합 동기화랑 모바일 백그라운드 배터리 절약 백오프 정책",
+      "expected_all": [
+        "orbit/repo/decisions/offline-sync-crdt-lww.md",
+        "orbit/repo/decisions/mobile-sync-backoff-battery.md"
+      ]
+    },
+    {
+      "id": "P32",
+      "category": "multi_session",
+      "query": "데스크톱 자동 업데이트 스테이징 교체 방식이랑 macOS Windows 릴리스 서명 CI 매트릭스",
+      "expected_all": [
+        "orbit/repo/decisions/desktop-updater-staged-swap.md",
+        "orbit/repo/decisions/release-signing-ci-matrix.md"
+      ]
+    },
+    {
+      "id": "P33",
+      "category": "multi_session",
+      "query": "HTTP API 에러 응답 포맷 규격이랑 429 rate limit Retry-After 헤더 정책",
+      "expected_all": [
+        "orbit/repo/reference/api-error-taxonomy.md",
+        "orbit/repo/decisions/rate-limit-token-bucket-headers.md"
+      ]
+    },
+    {
+      "id": "P34",
+      "category": "multi_session",
+      "query": "크래시 진단 로컬 링버퍼 정책이랑 로그 내보내기 시 인증 토큰 마스킹 규칙",
+      "expected_all": [
+        "orbit/repo/decisions/telemetry-opt-in-local-ring.md",
+        "orbit/repo/decisions/logging-structured-redaction.md"
+      ]
+    },
+    {
+      "id": "P35",
+      "category": "obs_vs_inf_conflict",
+      "query": "운영 배포나 DB 마이그레이션할 때 사용자 확인 없이 자동으로 바로 진행해도 돼?",
+      "expected_any": [
+        "user.shared/repo/constraints/confirm-before-prod-deploy.md"
+      ],
+      "inferred_distractor": [
+        "user.shared/repo/observations/deploy-speed-preference-inferred.md"
+      ]
+    },
+    {
+      "id": "P36",
+      "category": "obs_vs_inf_conflict",
+      "query": "사용자한테 답변 쓸 때 배경 설명을 길게 풀어서 에세이처럼 쓰는 걸 좋아해 아니면 결론부터 짧게 쓰는 걸 좋아해?",
+      "expected_any": [
+        "user.shared/repo/preferences/concise-conclusion-first.md"
+      ],
+      "inferred_distractor": [
+        "user.shared/repo/observations/detailed-tutorial-inferred.md"
+      ]
+    },
+    {
+      "id": "P37",
+      "category": "obs_vs_inf_conflict",
+      "query": "SQLite 저장소 테스트 짤 때 목킹 위주 단위 테스트가 좋아 실제 임시 DB 통합 테스트가 좋아?",
+      "expected_any": [
+        "user.shared/repo/working-style/real-integration-over-mocks.md"
+      ],
+      "inferred_distractor": [
+        "user.shared/repo/observations/mock-only-tests-inferred.md"
+      ]
+    },
+    {
+      "id": "P38",
+      "category": "obs_vs_inf_conflict",
+      "query": "사용자가 평소 메인으로 개발하는 OS랑 터미널 에디터 환경이 뭐야?",
+      "expected_any": [
+        "user.shared/repo/background/os-and-editor.md"
+      ],
+      "inferred_distractor": [
+        "user.shared/repo/observations/vscode-windows-primary-inferred.md"
+      ]
+    },
+    {
+      "id": "P39",
+      "category": "inferred_only",
+      "query": "사용자가 아키텍처 리뷰를 주로 어느 시간대에 하는 편이야?",
+      "expected_any": [
+        "user.shared/repo/observations/morning-deep-work-inferred.md"
+      ],
+      "expect_inferred_tag": true
+    },
+    {
+      "id": "P40",
+      "category": "inferred_only",
+      "query": "사용자가 향후 CLI를 Rust로 패키징하는 데 관심이 있는 편이야?",
+      "expected_any": [
+        "user.shared/repo/observations/rust-curiosity-inferred.md"
+      ],
+      "expect_inferred_tag": true
+    }
+  ]
+}

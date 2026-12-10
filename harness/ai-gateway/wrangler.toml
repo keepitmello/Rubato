@@ -23,6 +23,11 @@ namespace_id = "7402"
 simple = { limit = 60, period = 60 }
 
 [[ratelimits]]
+name = "RERANK_LIMIT"
+namespace_id = "7406"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
 name = "VOICE_TRANSCRIBE_LIMIT"
 namespace_id = "7403"
 simple = { limit = 20, period = 60 }

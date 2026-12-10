@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { deviceId } from './config.mjs';
+import { parseRerankSelection, rerankRequest } from './rerank-prompt.mjs';
 import { TRANSLATION_MAX_QUERY_CHARS, translationRequest } from './translate-prompt.mjs';
 
 export const EMBEDDING_BATCH_SIZE = 64;
@@ -148,5 +149,26 @@ export function createAiClient(config, { route = apiRoute(config), fetchImpl = g
     return String(data?.choices?.[0]?.message?.content ?? '').trim();
   }
 
-  return { route, model, embed, translate };
+  async function rerank(query, candidateLines, rerankModel, { timeoutMs = 12_000 } = {}) {
+    if (route.mode === 'none') throw offline();
+    if (route.mode === 'gateway') {
+      const data = await postJson(`${route.url}/v1/rerank`, route, { query, candidates: candidateLines, model: rerankModel }, timeoutMs, fetchImpl);
+      return data;
+    }
+    const body = rerankRequest(query, candidateLines, rerankModel);
+    let data;
+    try {
+      data = await postJson(`${route.baseUrl}/chat/completions`, route, body, timeoutMs, fetchImpl);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 400 || !/reasoning/i.test(`${error.code} ${error.message}`)) throw error;
+      const plain = { ...body };
+      delete plain.reasoning_effort;
+      data = await postJson(`${route.baseUrl}/chat/completions`, route, plain, timeoutMs, fetchImpl);
+    }
+    const raw = String(data?.choices?.[0]?.message?.content ?? '').trim();
+    const selected = parseRerankSelection(raw, candidateLines.length, candidateLines.length);
+    return selected === null ? null : { selected };
+  }
+
+  return { route, model, embed, translate, rerank };
 }

@@ -17,6 +17,7 @@ export const DEFAULT_DAILY_LIMITS = Object.freeze({
   embeddings_chars: 10_000_000, // >2x a large full-corpus first index (~4.2M chars), ~$0.05/day worst case
   embeddings_requests: 2_000,
   translate_requests: 5_000,
+  rerank_requests: 2_000,
   voice_transcribe_sec: 14_400, // 4 hours/day combined file + live voice budget (~$1.08 worst case on Scribe v3 Live)
   voice_transcribe_requests: 300,
   voice_live_sessions: 500, // generous for heavy daily dictation + warm() pre-connects
@@ -28,6 +29,7 @@ export const DEFAULT_GLOBAL_DAILY_LIMITS = Object.freeze({
   embeddings_chars: 200_000_000,
   embeddings_requests: 20_000,
   translate_requests: 50_000,
+  rerank_requests: 20_000,
   voice_transcribe_sec: 72_000, // 20 hours/day across all users (~$5.40 worst case on Scribe v3 Live)
   voice_transcribe_requests: 3_000,
   voice_live_sessions: 3_000,
@@ -38,6 +40,7 @@ const LIMIT_ENV_KEYS = Object.freeze({
   embeddings_chars: 'DAILY_EMBED_CHARS_LIMIT',
   embeddings_requests: 'DAILY_EMBED_REQUESTS_LIMIT',
   translate_requests: 'DAILY_TRANSLATE_LIMIT',
+  rerank_requests: 'DAILY_RERANK_LIMIT',
   voice_transcribe_sec: 'DAILY_VOICE_TRANSCRIBE_SEC_LIMIT',
   voice_transcribe_requests: 'DAILY_VOICE_TRANSCRIBE_REQUESTS_LIMIT',
   voice_live_sessions: 'DAILY_VOICE_LIVE_LIMIT',
@@ -48,6 +51,7 @@ const GLOBAL_LIMIT_ENV_KEYS = Object.freeze({
   embeddings_chars: 'GLOBAL_DAILY_EMBED_CHARS_LIMIT',
   embeddings_requests: 'GLOBAL_DAILY_EMBED_REQUESTS_LIMIT',
   translate_requests: 'GLOBAL_DAILY_TRANSLATE_LIMIT',
+  rerank_requests: 'GLOBAL_DAILY_RERANK_LIMIT',
   voice_transcribe_sec: 'GLOBAL_DAILY_VOICE_TRANSCRIBE_SEC_LIMIT',
   voice_transcribe_requests: 'GLOBAL_DAILY_VOICE_TRANSCRIBE_REQUESTS_LIMIT',
   voice_live_sessions: 'GLOBAL_DAILY_VOICE_LIVE_LIMIT',

@@ -11,6 +11,7 @@ import { describe, loadConfig } from './config.mjs';
 import { corpusFiles } from './corpus.mjs';
 import { corpus as intentCorpus } from './intent.mjs';
 import { loadSqlite, openStore } from './store.mjs';
+import { rerankEnabled, rerankModel } from './rerank.mjs';
 import { translationModel } from './translate.mjs';
 
 export const MIN_NODE = [22, 13];
@@ -123,7 +124,14 @@ export async function doctorReport({ env = process.env, fetchImpl = globalThis.f
     ok: !checks.some((check) => check.status === 'fail'),
     ready: sqlite.status === 'ok',
     semantic: api.status === 'ok',
-    api: { mode: route.mode, gatewayUrl: config.gatewayUrl, translateModel: translationModel(env), embeddingModel: config.embeddingModel },
+    api: {
+      mode: route.mode,
+      gatewayUrl: config.gatewayUrl,
+      translateModel: translationModel(env),
+      rerank: rerankEnabled(env),
+      rerankModel: rerankModel(env),
+      embeddingModel: config.embeddingModel,
+    },
     paths: { root: config.memoryRoot, state: config.stateDir, db: config.dbPath },
     index,
     corpus: { files: corpusCount, intents: intentCount },
