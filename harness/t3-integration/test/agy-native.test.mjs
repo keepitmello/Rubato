@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  agyLogDirectory, batchEnd, clearCut, createAgyNative, isBareCompactPrompt, keptThrough, languageServerPort,
-  readCut, revertToTurnEnd, toolBatches, writeBatches, writeCut,
+  agyLogDirectory, batchEnd, clearCut, clearServerRestartNotices, createAgyNative, isBareCompactPrompt,
+  isServerRestartNotice, keptThrough, languageServerPort, readCut, revertToTurnEnd, toolBatches, writeBatches, writeCut,
 } from '../agy-native.mjs';
 
 // agy's own step shapes (GetCascadeTrajectorySteps, agy 1.5.16), trimmed to what is read.
@@ -419,4 +419,89 @@ test('clearCut removes the now-empty session cut folder', async (t) => {
   assert.equal(await readCut(dir, 'sess-clean'), null);
   const { stat } = await import('node:fs/promises');
   await assert.rejects(stat(path.join(dir, 'cuts', 'sess-clean')), { code: 'ENOENT' });
+});
+
+test('clearServerRestartNotices deletes only synthetic agy server-restart notices and runs during revertToTurnEnd', async () => {
+  assert.equal(isServerRestartNotice({
+    id: 'm1',
+    sender: 'system',
+    content: '[Notice] All your subagents and background tasks have been stopped due to server restart. If you want a subagent to continue working, it needs to be revived.',
+  }), true);
+  assert.equal(isServerRestartNotice({
+    id: 'm2',
+    sender: 'system',
+    content: '[Notice] All your background tasks have been stopped due to server restart.',
+  }), true);
+  assert.equal(isServerRestartNotice({
+    id: 'm3',
+    sender: 'user',
+    content: '[Notice] All your subagents and background tasks have been stopped due to server restart.',
+  }), false);
+  assert.equal(isServerRestartNotice({
+    id: 'm4',
+    sender: 'system',
+    content: 'Normal system update',
+  }), false);
+
+  const store = [...steps];
+  const deleted = [];
+  const pending = [
+    { id: 'restart-1', sender: 'system', content: '[Notice] All your subagents and background tasks have been stopped due to server restart.' },
+    { id: 'other-1', sender: 'system', content: 'Keep other system message' },
+  ];
+  const server = {
+    steps: async () => store,
+    revert: async (_id, index) => { store.splice(index + 1); },
+    pendingAgentMessages: async () => [...pending],
+    deleteAgentMessage: async (recipient, messageId) => { deleted.push({ recipient, messageId }); },
+  };
+  assert.equal(await revertToTurnEnd(server, 's-notice', at(5)), true);
+  assert.deepEqual(deleted, [{ recipient: 's-notice', messageId: 'restart-1' }]);
+  assert.equal(await clearServerRestartNotices({}, 's-notice'), 0);
+});
+
+test('createAgyNative clears server-restart notices and reports isRewinding during open-session close/resume handoff', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'rb-agy-native-handoff-'));
+  const logDir = path.join(dir, 'log');
+  await mkdir(logDir, { recursive: true });
+  await writeFile(path.join(logDir, 'acp-server-2026-100.log'), 'Language server listening on random port at 54321 for HTTP\n');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const store = [...steps];
+  const deleted = [];
+  const rewindingSeen = [];
+  let native;
+  const toAgent = (wire) => {
+    rewindingSeen.push({ method: wire.method, rewinding: native.isRewinding() });
+    setImmediate(() => { void native.fromAgent({ jsonrpc: '2.0', id: wire.id, result: {} }); });
+  };
+  native = createAgyNative({
+    dir,
+    logDir,
+    pid: 100,
+    prefix: 'p-',
+    toAgent,
+    toClient: () => {},
+    languageServer: () => ({
+      steps: async () => store,
+      revert: async (_id, index) => { store.splice(index + 1); },
+      pendingAgentMessages: async () => [
+        { id: 'r1', sender: 'system', content: '[Notice] All your subagents and background tasks have been stopped due to server restart.' },
+      ],
+      deleteAgentMessage: async (recipient, messageId) => { deleted.push({ recipient, messageId }); },
+    }),
+  });
+
+  // Open session first so landCut takes the open-session close -> resume path.
+  assert.equal(native.isRewinding(), false);
+  await native.fromClient({ jsonrpc: '2.0', id: 1, method: 'session/new', params: { cwd: '/w', mcpServers: [] } });
+  await native.fromAgent({ jsonrpc: '2.0', id: 1, result: { sessionId: 's-open' } });
+  await writeCut(dir, 's-open', { throughTime: at(5) });
+  await native.fromClient({ jsonrpc: '2.0', id: 2, method: 'session/prompt', params: { sessionId: 's-open', prompt: [{ type: 'text', text: 'edited' }] } });
+
+  assert.deepEqual(deleted, [{ recipient: 's-open', messageId: 'r1' }]);
+  assert.deepEqual(rewindingSeen, [
+    { method: 'session/close', rewinding: true },
+    { method: 'session/resume', rewinding: true },
+  ]);
 });

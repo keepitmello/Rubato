@@ -46,7 +46,7 @@ function fixture(t, options = {}) {
         closed: false,
         close() { this.closed = true; },
         async rewind(keep) {
-          rewinds.push({ sessionId: this.sessionId, ...keep });
+          rewinds.push({ sessionId: this.sessionId, throughTime: keep.throughTime });
           if (rewindFails) throw new Error('agy did not report its language server');
           return true;
         },
@@ -121,16 +121,28 @@ test('ordinary companion turns and wakes keep one connection and one MCP, sendin
   const survivingTurnEnd = restarted.sessionManager.getBranch().at(-1);
   assert.equal(survivingTurnEnd.data.phase, 'ready');
   await restarted.turn('Different branch');
-  // A rewind cuts agy's own conversation back to the surviving turn's end, then reopens it.
+  // A rewind reuses the live agy connection in place without spawning a throwaway process.
   assert.deepEqual(restarted.rewinds, [{ sessionId: 'native-1', throughTime: survivingTurnEnd.timestamp }]);
-  assert.deepEqual(restarted.opened.slice(-2).map(input => input.sessionId), ['native-1', 'native-1']);
-  assert.equal(restarted.connections.at(-2).closed, true, 'the process that cut is not reused');
+  assert.equal(restarted.opened.length, 1, 'live process is reused for rewind and prompt without restarting');
+  assert.equal(restarted.connections[0].closed, false);
+  assert.equal(restarted.endpointCount, 1);
   assert.deepEqual(restarted.prompts.at(-1), [{ type: 'text', text: 'Different branch' }]);
   // The next turn continues the cut conversation without cutting again.
   await restarted.turn('And on');
   assert.equal(restarted.rewinds.length, 1);
-  assert.equal(restarted.opened.at(-1).sessionId, 'native-1');
+  assert.equal(restarted.opened.length, 1);
   assert.deepEqual(restarted.prompts.at(-1), [{ type: 'text', text: 'And on' }]);
+
+  // Even when no agy process is open yet (e.g. after a stop/restart), rewinding opens only ONE
+  // process and continues on it instead of spawning a throwaway process plus a second one.
+  const afterCold = fixture(t, { sessionManager: f.sessionManager });
+  afterCold.sessionManager.rewind(firstCheckpoint);
+  await afterCold.turn('Cold rewind branch');
+  assert.equal(afterCold.rewinds.length, 1);
+  assert.equal(afterCold.opened.length, 1, 'cold rewind opens a single process and reuses it');
+  assert.equal(afterCold.opened[0].sessionId, 'native-1');
+  assert.equal(afterCold.connections[0].closed, false);
+  assert.deepEqual(afterCold.prompts[0], [{ type: 'text', text: 'Cold rewind branch' }]);
 });
 
 test('a rewind that agy cannot cut starts a new native session from the transcript', async t => {
@@ -209,6 +221,13 @@ test('turn cancellation revokes tool authority without authorizing idle calls', 
   assert.equal(output.stopReason, 'aborted');
   assert.equal(f.calls.length, 0);
   assert.throws(() => f.endpoint.executeTool('reply', {}, {}), /No active/);
+  // Clean user cancellation keeps the live AGY process and MCP endpoint reusable for the next turn or rewind.
+  assert.equal(f.connections[0].closed, false);
+  assert.equal(f.endpointClosed, false);
+  f.duringPrompt = undefined;
+  const next = await f.turn('Continue without restart');
+  assert.equal(next.stopReason, 'stop');
+  assert.equal(f.opened.length, 1, 'follow-up after clean stop must reuse the same AGY process');
 });
 
 test('multiple new user messages are appended once and survive local context compaction', async t => {

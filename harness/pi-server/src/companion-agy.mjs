@@ -29,6 +29,7 @@ export const COMPANION_MODEL_ENTRY = 'rubato.companion-model';
 /** Idle auto-sleep threshold for Antigravity ACP sessions (matches T3 RubatoAgyIdle.ts). */
 export const DEFAULT_AGY_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 export const AGY_IDLE_TIMEOUT_ENV = 'RUBATO_AGY_IDLE_TIMEOUT_MS';
+const CANCEL_GRACE_MS = 3_000;
 
 /** Resolves the AGY ACP idle timeout in milliseconds, honoring `RUBATO_AGY_IDLE_TIMEOUT_MS`. */
 export function resolveAgyIdleTimeoutMs(env = process.env) {
@@ -714,6 +715,15 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
       }
     } catch (error) { stop(error); }
   });
+  const close = () => {
+    stop(new Error('Antigravity ACP connection closed'));
+    lines.close();
+    child.kill();
+    const timer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }, 2000);
+    timer.unref();
+  };
   return {
     get closed() { return Boolean(closed); },
     get usage() { return usage; },
@@ -756,6 +766,29 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
       }, 2000);
       hard.unref();
     },
+    /**
+     * Cancels the active turn in place via `session/cancel` without killing the AGY process.
+     * Only tears down the process if AGY fails to settle the cancelled turn within `graceMs`.
+     */
+    cancelTurn({ graceMs = CANCEL_GRACE_MS } = {}) {
+      if (!closed && sessionId) {
+        try { send({ method: 'session/cancel', params: { sessionId } }); } catch { /* closing */ }
+      }
+      if (closed) return { clear() {} };
+      let timer = setTimeout(() => {
+        timer = undefined;
+        if (!closed) close();
+      }, graceMs);
+      timer.unref?.();
+      return {
+        clear() {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+        },
+      };
+    },
     // A prompt covers the whole agent turn, including tools and live steers.
     // Its lifetime belongs to completion, cancellation, or child exit, not a
     // wall-clock deadline. Setup/configuration RPCs still have a bounded wait.
@@ -771,15 +804,7 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
         });
       } finally { clearTimeout(timer); }
     },
-    close() {
-      stop(new Error('Antigravity ACP connection closed'));
-      lines.close();
-      child.kill();
-      const timer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      }, 2000);
-      timer.unref();
-    },
+    close,
   };
 }
 
@@ -832,7 +857,8 @@ export function acpModelSelection(session, requested, scheduled, explicitEffort,
 export async function openCompanionAgy({ account, scheduled, ordinary = false, effort: requestedEffort, cwd, systemPrompt, mcp, signal,
   sessionId, slotId, speedStore, speedStateDir, spawnProcess = spawn, now = Date.now,
   availableCommandsWaitMs = AVAILABLE_COMMANDS_WAIT_MS,
-  unreadyReopenDelaysMs = UNREADY_SESSION_REOPEN_DELAYS_MS }) {
+  unreadyReopenDelaysMs = UNREADY_SESSION_REOPEN_DELAYS_MS,
+  cancelGraceMs = CANCEL_GRACE_MS }) {
   signal?.throwIfAborted();
   const isSession = Boolean(scheduled || ordinary);
   const mcpName = mcp?.name || (isSession ? 'rubato_session' : 'rubato_companion');
@@ -913,15 +939,15 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
     });
     const initialized = await connection.request('initialize', { protocolVersion: 1, clientCapabilities: {},
       clientInfo: { name: isSession ? 't3-code' : 'rubato-companion', version: '1.0.0' } });
+    const capabilities = initialized.agentCapabilities;
+    const resumeMethod = capabilities?.sessionCapabilities?.resume != null ? 'session/resume'
+      : capabilities?.loadSession === true ? 'session/load' : null;
     let session;
     if (sessionId) {
-      const capabilities = initialized.agentCapabilities;
-      const method = capabilities?.sessionCapabilities?.resume != null ? 'session/resume'
-        : capabilities?.loadSession === true ? 'session/load' : null;
-      if (!method) throw new Error('Antigravity cannot resume the saved companion session');
+      if (!resumeMethod) throw new Error('Antigravity cannot resume the saved companion session');
       // Replayed updates during load are not a new reply. Tools stay unavailable
       // until the actual prompt, and a failed resume never silently starts over.
-      session = await connection.request(method, { sessionId, cwd, mcpServers: [mcp] });
+      session = await connection.request(resumeMethod, { sessionId, cwd, mcpServers: [mcp] });
     } else {
       session = await connection.request('session/new', { cwd, mcpServers: [mcp] });
       sessionId = session?.sessionId;
@@ -948,38 +974,46 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
     }
     if (!sessionId) throw new Error('Antigravity did not open a conversation');
     connection.bind(sessionId);
-    const { model, current, config, effort } = acpModelSelection(
-      session,
-      account.model,
-      scheduled,
-      requestedEffort,
-      { clampEffort: ordinary && !scheduled },
-    );
-    let configOptions = session.configOptions;
-    if (model !== current) {
-      if (config) {
-        const result = await connection.request('session/set_config_option', { sessionId, configId: config.id, value: model });
-        if (result.configOptions?.find(c => c.id === config.id)?.currentValue !== model)
-          throw new Error('Antigravity did not accept the selected Gemini model');
-        configOptions = result.configOptions;
-      } else await connection.request('session/set_model', { sessionId, modelId: model });
-    }
-    let appliedEffort = effort;
-    if (effort) {
-      const thinking = configOptions?.find(option => option.id === 'thought_level' || option.category === 'thought_level');
-      const offeredEfforts = thinking?.options?.map(option => option.value).filter(Boolean) ?? [];
-      const targetEffort = ordinary && !scheduled ? clampOrdinaryAgyEffort(effort, offeredEfforts) : effort;
-      if (!offeredEfforts.includes(targetEffort))
-        throw new Error(`Antigravity does not offer ${effort} thinking for ${model}`);
-      if (thinking.currentValue !== targetEffort) {
-        const result = await connection.request('session/set_config_option',
-          { sessionId, configId: thinking.id, value: targetEffort });
-        if (result.configOptions?.find(option => option.id === thinking.id)?.currentValue !== targetEffort)
-          throw new Error(`Antigravity did not accept ${targetEffort} thinking for ${model}`);
-        if (result.configOptions) configOptions = result.configOptions;
+    let model;
+    let configOptions;
+    let appliedEffort;
+    const applySessionSelection = async (targetSession, wantedEffort = requestedEffort) => {
+      const selected = acpModelSelection(
+        targetSession,
+        account.model,
+        scheduled,
+        wantedEffort,
+        { clampEffort: ordinary && !scheduled },
+      );
+      model = selected.model;
+      configOptions = targetSession.configOptions;
+      if (selected.model !== selected.current) {
+        if (selected.config) {
+          const result = await connection.request('session/set_config_option',
+            { sessionId, configId: selected.config.id, value: selected.model });
+          if (result.configOptions?.find(c => c.id === selected.config.id)?.currentValue !== selected.model)
+            throw new Error('Antigravity did not accept the selected Gemini model');
+          configOptions = result.configOptions;
+        } else await connection.request('session/set_model', { sessionId, modelId: selected.model });
       }
-      appliedEffort = targetEffort;
-    }
+      appliedEffort = selected.effort;
+      if (selected.effort) {
+        const thinking = configOptions?.find(option => option.id === 'thought_level' || option.category === 'thought_level');
+        const offeredEfforts = thinking?.options?.map(option => option.value).filter(Boolean) ?? [];
+        const targetEffort = ordinary && !scheduled ? clampOrdinaryAgyEffort(selected.effort, offeredEfforts) : selected.effort;
+        if (!offeredEfforts.includes(targetEffort))
+          throw new Error(`Antigravity does not offer ${selected.effort} thinking for ${model}`);
+        if (thinking.currentValue !== targetEffort) {
+          const result = await connection.request('session/set_config_option',
+            { sessionId, configId: thinking.id, value: targetEffort });
+          if (result.configOptions?.find(option => option.id === thinking.id)?.currentValue !== targetEffort)
+            throw new Error(`Antigravity did not accept ${targetEffort} thinking for ${model}`);
+          if (result.configOptions) configOptions = result.configOptions;
+        }
+        appliedEffort = targetEffort;
+      }
+    };
+    await applySessionSelection(session, requestedEffort);
     signal?.throwIfAborted();
     return {
       sessionId,
@@ -1035,13 +1069,21 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
         return true;
       },
       /**
-       * Cuts this native conversation back to the end of the turn that finished by `throughTime`.
-       * agy keeps the old conversation in memory, so the caller reopens the session afterwards.
+       * Cuts this native conversation back to the end of the turn that finished by `throughTime`
+       * and reopens it inside this same agy process so agy does not treat a process restart as a
+       * dead server and inject fake "subagents stopped due to server restart" notices.
        */
-      async rewind({ throughTime }) {
+      async rewind({ throughTime, signal: rewindSignal } = {}) {
         const server = await languageServer(15_000);
         if (!server) throw new Error('agy did not report its language server');
-        return revertToTurnEnd(server, sessionId, throughTime);
+        const cut = await revertToTurnEnd(server, sessionId, throughTime);
+        if (!cut) return false;
+        if (!resumeMethod) throw new Error('Antigravity cannot resume the rewound conversation');
+        await connection.request('session/close', { sessionId });
+        session = await connection.request(resumeMethod, { sessionId, cwd, mcpServers: [mcp] });
+        await applySessionSelection(session, appliedEffort ?? requestedEffort);
+        rewindSignal?.throwIfAborted();
+        return true;
       },
       steer(steerPrompt) {
         if (!active || active.signal?.aborted || connection.closed) return false;
@@ -1063,15 +1105,23 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
         if (active) throw new Error('Antigravity already has an active companion turn');
         signal?.throwIfAborted();
         active = { signal, onUpdate, unavailableTools: [], steeredQueue: [] };
-        signal?.addEventListener('abort', abort, { once: true });
+        let cancelFallback;
+        const onTurnAbort = () => {
+          // Cancel the turn in place so the live AGY process stays reusable for the next turn or rewind.
+          if (sessionId && connection?.cancelTurn) {
+            cancelFallback = connection.cancelTurn({ graceMs: cancelGraceMs });
+          } else {
+            connection?.close();
+          }
+        };
+        signal?.addEventListener('abort', onTurnAbort, { once: true });
         try {
           active.running = connection.request('session/prompt', { sessionId, prompt });
           let result = await active.running;
-          signal?.throwIfAborted();
           while (active.steeredQueue.length > 0) {
             result = await active.steeredQueue.shift();
-            signal?.throwIfAborted();
           }
+          signal?.throwIfAborted();
           // Rejecting a native tool cancels AGY's entire turn. Continue once on
           // the same history, never replaying actions with possible side effects.
           if (active.unavailableTools.length) {
@@ -1090,12 +1140,16 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
           }
           if (result.stopReason !== 'end_turn') throw new Error(`Antigravity stopped: ${result.stopReason}`);
         } catch (error) {
+          if (signal?.aborted && !connection.closed) {
+            await Promise.allSettled([active.running, ...active.steeredQueue].filter(Boolean));
+          }
           if (!signal?.aborted) connection.close();
           signal?.throwIfAborted();
           throw error;
         } finally {
+          cancelFallback?.clear();
           active = undefined;
-          signal?.removeEventListener('abort', abort);
+          signal?.removeEventListener('abort', onTurnAbort);
         }
       },
     };
@@ -1652,15 +1706,19 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               }
             };
             if (nativeRewind && state?.sessionId) {
-              // The live process holds the uncut conversation in memory: cut, then reopen.
-              closeConnection();
+              // Cut and reopen inside one agy process (the live one when still valid, else a single
+              // resumed process). Spawning a throwaway process and then a second one makes agy inject
+              // fake "stopped due to server restart" notices that mislead the model about Rubato tasks.
               try {
-                const cutting = await openConnection(state.sessionId);
-                try {
-                  if (typeof cutting.rewind !== 'function') throw new Error('this Antigravity connection cannot rewind');
-                  await cutting.rewind(nativeRewind);
-                } finally { cutting.close(); }
+                if (!connection) {
+                  connection = await openConnection(state.sessionId);
+                  liveKey = key;
+                  state = { ...state, owner, key, sessionId: connection.sessionId };
+                }
+                if (typeof connection.rewind !== 'function') throw new Error('this Antigravity connection cannot rewind');
+                await connection.rewind({ throughTime: nativeRewind.throughTime, signal });
               } catch (error) {
+                closeConnection();
                 signal.throwIfAborted();
                 // Never run on the uncut conversation: start over from Rubato's own transcript.
                 console.error(`companion-agy: native rewind of ${state.sessionId} failed; starting a new Antigravity conversation: ${error?.message ?? error}`);
@@ -1816,7 +1874,11 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             save({ ...saved, completedModel: selected.model, phase: 'ready' });
             }
           } catch (error) {
-            closeConnection();
+            // Keep a healthy AGY process alive after a clean user cancellation so the next turn or
+            // rewind reuses it without spawning a fresh process or triggering fake restart notices.
+            if (!options.signal?.aborted || !connection || connection.closed) {
+              closeConnection();
+            }
             throw error;
           } finally {
             clearInterval(drainWatch);
