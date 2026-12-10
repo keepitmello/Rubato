@@ -230,6 +230,7 @@ export interface PiBridge {
     readonly prompt: string;
     readonly systemPrompt?: string;
     readonly reasoning?: string;
+    readonly operation?: string;
     readonly timeoutMs?: number;
   }): Promise<string>;
   /**
@@ -489,6 +490,7 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
                 bridge.generateText!({
                   model: genRequest.modelSelection.model,
                   prompt: genRequest.prompt,
+                  operation: genRequest.operation,
                   ...(reasoning ? { reasoning } : {}),
                 }),
               catch: (cause) =>
