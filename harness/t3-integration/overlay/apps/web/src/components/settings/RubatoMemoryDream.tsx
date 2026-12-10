@@ -249,15 +249,15 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
 }
 
 const SEARCH_ROUTE_LABEL: Record<MemorySearchRoute, string> = {
-  gateway: "Rubato gateway",
+  gateway: "Rubato default",
   codex: "My Codex subscription",
   openai: "My OpenAI API key",
 };
 
 const SEARCH_ROUTE_DESCRIPTION: Record<MemorySearchRoute, string> = {
-  gateway: "Uses Rubato's shared gateway for embeddings, translation and reranking.",
-  codex: "Uses your Codex subscription for translation and reranking, falling back to your key or the gateway.",
-  openai: "Calls OpenAI directly with your own API key, with no gateway daily cap.",
+  gateway: "Search memory right away with no extra setup.",
+  codex: "Searches with your Codex subscription and falls back to Rubato default when unavailable.",
+  openai: "Uses your own OpenAI API key to search memory.",
 };
 
 function MemorySearchCard({ data }: { data: MemoryPageData }) {
@@ -318,9 +318,9 @@ function MemorySearchCard({ data }: { data: MemoryPageData }) {
     config.effectiveRoute === "codex"
       ? "Codex"
       : config.effectiveRoute === "openai"
-        ? "API key"
+        ? "My API key"
         : config.effectiveRoute === "gateway"
-          ? "Gateway"
+          ? "Rubato default"
           : "Offline";
   const statusTone = config.effectiveRoute === "none" ? "warning" : "neutral";
 
@@ -328,7 +328,7 @@ function MemorySearchCard({ data }: { data: MemoryPageData }) {
     <MemoryCard
       title="Memory search"
       aside={<RubatoStatusTag tone={statusTone}>{statusTagLabel}</RubatoStatusTag>}
-      footer="Saved to ~/.rubato/rubato.jsonc; API keys stay local in msearch-state/.env. Embeddings always use your API key or the gateway."
+      footer="Settings stay on this device, and your API key is stored separately."
     >
       <MemoryRow
         actions={
@@ -340,7 +340,7 @@ function MemorySearchCard({ data }: { data: MemoryPageData }) {
               }
             }}
           >
-            <SelectTrigger size="sm" className="w-48" aria-label="Search route">
+            <SelectTrigger size="sm" className="w-48" aria-label="Connection">
               <SelectValue>{SEARCH_ROUTE_LABEL[config.route]}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -351,27 +351,27 @@ function MemorySearchCard({ data }: { data: MemoryPageData }) {
           </Select>
         }
       >
-        <div>Search route</div>
+        <div>Connection</div>
         <Muted>{SEARCH_ROUTE_DESCRIPTION[config.route]}</Muted>
         {config.route === "codex" && !config.hasCodexLogin ? (
-          <Muted className="text-warning-foreground">Sign in to Codex in Providers first; falls back to the gateway until then.</Muted>
+          <Muted className="text-warning-foreground">Sign in to Codex in Providers first. Rubato default will be used until then.</Muted>
         ) : null}
         {config.route === "openai" && !config.hasOpenaiKey ? (
-          <Muted className="text-warning-foreground">Add an OpenAI API key below; falls back to the gateway until then.</Muted>
+          <Muted className="text-warning-foreground">Enter an OpenAI API key below. Rubato default will be used until then.</Muted>
         ) : null}
       </MemoryRow>
 
       <MemoryRow
         actions={
           <Switch
-            aria-label="Smart reranking"
+            aria-label="Refine matches"
             checked={config.rerank}
             onCheckedChange={(checked) => void updateSearch({ searchRerank: checked })}
           />
         }
       >
-        <div>Smart reranking</div>
-        <Muted>Re-checks the top 15 matches on ambiguous or multi-part queries (~1s) and drops unrelated hits.</Muted>
+        <div>Refine matches</div>
+        <Muted>Filters out unrelated results when a question is vague or spans multiple memories.</Muted>
       </MemoryRow>
 
       {showKeyRow ? (
@@ -414,7 +414,7 @@ function MemorySearchCard({ data }: { data: MemoryPageData }) {
                 <span translate="no">{`(${config.openaiKeyHint})`}</span>
               </>
             ) : (
-              "Stored locally in msearch-state/.env and never synced."
+              "Kept only on this device and never synced."
             )}
           </Muted>
         </MemoryRow>
