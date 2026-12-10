@@ -13,7 +13,7 @@ export const COMMANDS = new Set([
   'set_session_name', 'set_auto_compaction', 'set_auto_retry', 'abort_retry',
   'set_steering_mode', 'set_follow_up_mode', 'compact', 'fork', 'rewind', 'continue', 'reload',
   'get_cache_warming', 'set_session_cache_warming', 'task_send', 'task_cancel', 'task_live_message', 'get_task_snapshot', 'get_awaited_wakes',
-  'get_session_auto_compact', 'set_session_auto_compact',
+  'get_session_auto_compact', 'set_session_auto_compact', 'get_pending_work',
 ]);
 /** Pi answered the command and refused it; its reason is for the person, not a server fault. */
 export class PiCommandRejected extends Error {}
@@ -22,6 +22,10 @@ export const UI_METHODS = new Set(['select', 'confirm', 'input', 'editor']);
 export const PENDING_WORK_REQUEST = 'rubato.task.pending-work';
 /** Answered by the terminal extension: background commands and monitors whose completion will wake the session. */
 export const TERMINAL_PENDING_WORK_REQUEST = 'rubato.terminal.pending-work';
+/** Answered by the research/media extension: active browser_agent, computer_use, deep_research, and gemini_task jobs. */
+export const RESEARCH_PENDING_WORK_REQUEST = 'rubato.research.pending-work';
+/** Answered by the codemode extension: active detached eval cells and queued completion notifications. */
+export const CODEMODE_PENDING_WORK_REQUEST = 'rubato.codemode.pending-work';
 /** Answered by the compaction extension: whether a pre-expiry auto-compact timer or wrap-up is active. */
 export const AUTO_COMPACT_PENDING_WORK_REQUEST = 'rubato.auto-compact.pending';
 export const AUTO_COMPACT_GET_REQUEST = 'rubato.auto-compact.get';

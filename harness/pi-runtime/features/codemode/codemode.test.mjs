@@ -363,6 +363,7 @@ test("persistent JS eval composes generic tools, detach control, notifications, 
 			context,
 		);
 		assert.match(textOf(detached), /detached and is still running/);
+		assert.deepEqual(cells.pendingWork(), { active: 1, undelivered: 0 });
 
 		const peeked = await runEval(
 			detachDefinition,
@@ -381,6 +382,7 @@ test("persistent JS eval composes generic tools, detach control, notifications, 
 		assert.match(textOf(stopped), /is cancelled/);
 		assert.match(textOf(stopped), /restarted; variables from earlier cells are lost/);
 		await cells.flushNotifications();
+		assert.deepEqual(cells.pendingWork(), { active: 0, undelivered: 0 });
 		assert.equal(notifications.length, 1);
 		assert.equal(notifications[0].cellId, "cell-detached");
 
@@ -410,4 +412,24 @@ test("eval prompt description avoids all-caps pressure boosters while keeping Bu
 	assert.doesNotMatch(bunPrompt.description, /\bONE trailing object literal\b/);
 	assert.match(bunPrompt.description, /Read the bun-1-4 skill at \/tmp\/bun-1-4\/SKILL\.md before your first js cell\./);
 	assert.match(bunPrompt.description, /one trailing object literal/);
+});
+
+test("codemode registers rubato.codemode.pending-work RPC handler", async () => {
+	const { default: senpiCodemode, CODEMODE_PENDING_WORK_REQUEST } = await import("./src/index.ts");
+	const handlers = new Map();
+	const tools = [];
+	senpiCodemode({
+		registerTool(tool) { tools.push(tool); },
+		on() {},
+		executeTool: async () => ({ content: [], details: {} }),
+		getActiveTools: () => [],
+		getAllTools: () => [],
+		sendMessage() {},
+		rpc: {
+			emit() {},
+			handle(name, fn) { handlers.set(name, fn); },
+		},
+	});
+	assert.equal(handlers.has(CODEMODE_PENDING_WORK_REQUEST), true);
+	assert.deepEqual(await handlers.get(CODEMODE_PENDING_WORK_REQUEST)(), { active: 0, undelivered: 0 });
 });

@@ -361,6 +361,88 @@ test('client cleanup is idempotent after an explicit transport disconnect', asyn
   assert.equal(client.client.disposed, true);
 });
 
+test('idle unload waits on active research and detached eval work, and get_pending_work separates streamBlocking from cache warming', async (t) => {
+  const env = await setup(t, { idleMs: 30, pollMs: 0 });
+  const client = await env.client();
+  const session = await client.create({ cwd: env.root, title: 'Background research and eval' });
+  await client.attach(session.sessionId);
+  const original = await client.snapshot();
+
+  // Active browser_agent / deep_research / computer_use / gemini_task job blocks unload and stream detach.
+  await client.command({ type: 'prompt', message: 'busy-research' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
+  const researchPending = await client.command({ type: 'get_pending_work' });
+  assert.equal(researchPending.active, 1);
+  assert.equal(researchPending.streamBlocking, 1);
+  assert.equal(researchPending.total, 1);
+  await client.detach();
+  await delay(120);
+  assert.equal(
+    (await client.list()).find((entry) => entry.sessionId === session.sessionId)?.runtimeId,
+    original.runtimeId,
+    'active research job keeps detached runtime resident',
+  );
+
+  // Clearing research and starting a detached eval cell still holds the runtime.
+  await client.attach(session.sessionId);
+  await client.command({ type: 'prompt', message: 'idle-research' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
+  await client.command({ type: 'prompt', message: 'busy-codemode' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
+  const evalPending = await client.command({ type: 'get_pending_work' });
+  assert.equal(evalPending.active, 1);
+  assert.equal(evalPending.streamBlocking, 1);
+  await client.detach();
+  await delay(120);
+  assert.equal(
+    (await client.list()).find((entry) => entry.sessionId === session.sessionId)?.runtimeId,
+    original.runtimeId,
+    'detached eval cell keeps detached runtime resident',
+  );
+
+  // Cache warming alone holds the runtime (total > 0) without blocking presentation stream detach (streamBlocking === 0).
+  await client.attach(session.sessionId);
+  await client.command({ type: 'prompt', message: 'idle-codemode' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
+  await client.command({ type: 'prompt', message: 'warm-cache' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
+  const warmPending = await client.command({ type: 'get_pending_work' });
+  assert.equal(warmPending.streamBlocking, 0);
+  assert.equal(warmPending.warming, 1);
+  assert.equal(warmPending.total, 1);
+  await client.command({ type: 'set_session_cache_warming', enabled: false });
+  await client.detach();
+  await until(async () => (await client.list()).find((entry) => entry.sessionId === session.sessionId)?.runtimeId === null);
+});
+
+test('AGY model sessions stay resident for agyIdleMs after last activity without double-waiting after late detach', async (t) => {
+  let clock = 1_000_000;
+  const env = await setup(t, { idleMs: 30, agyIdleMs: 250, pollMs: 0, now: () => clock });
+  const client = await env.client();
+  const session = await client.create({ cwd: env.root, title: 'AGY idle hold' });
+  await client.attach(session.sessionId);
+  await client.command({ type: 'set_model', provider: 'agy', modelId: 'main/gemini-4-neon' });
+  const original = await client.snapshot();
+  await client.detach();
+  // Past idleMs (30ms), AGY session must still be alive because agyIdleMs (250ms) has not elapsed.
+  await delay(100);
+  assert.equal(
+    (await client.list()).find((entry) => entry.sessionId === session.sessionId)?.runtimeId,
+    original.runtimeId,
+    'AGY session stays resident past standard idleMs',
+  );
+  // Once clock advances past agyIdleMs and client attaches/detaches without new activity, it unloads at idleMs (not another agyIdleMs).
+  await client.attach(session.sessionId);
+  clock += 300;
+  await client.detach();
+  await delay(100);
+  assert.equal(
+    (await client.list()).find((entry) => entry.sessionId === session.sessionId)?.runtimeId,
+    null,
+    'AGY session unloads promptly once agyIdleMs since last activity has elapsed',
+  );
+});
+
 test('real built Rubato candidate starts and resumes through official server', { skip: !process.env.RUBATO_TEST_CANDIDATE }, async (t) => {
   const profile = await mkdtemp(path.join(tmpdir(), 'rb-profile-'));
   await writeFile(path.join(profile, 'models.json'), JSON.stringify({ providers: { fixture: {

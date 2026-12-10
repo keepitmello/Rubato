@@ -28,6 +28,7 @@ import {
 import { ProviderDriverError } from "../Errors.ts";
 import * as ServerConfig from "../../config.ts";
 import { RUBATO_ENGINE_RUN_PREFIX } from "../RubatoThreadImporter.ts";
+import { resolveAgyIdleTimeoutMs } from "../RubatoAgyIdle.ts";
 
 /** Unix, Windows drive-letter, and UNC paths. Host platform must not gate this. */
 export const isAbsoluteLocalPath = (value: string): boolean =>
@@ -189,6 +190,10 @@ export interface PiBridge {
   rpcFor(threadId: string): unknown;
   /** Whether T3 keeps the thread's stream however long it idles (Segno's conversation). */
   keepsStream?(threadId: string): boolean;
+  /** Whether the thread's live stream runs on an engine-hosted Antigravity ACP route. */
+  isAgyStream?(threadId: string): boolean;
+  /** Whether the thread's live Pi runtime has pending background work that will wake it or holds a live watch. */
+  hasPendingWork?(threadId: string): Promise<boolean>;
   /** A typed `/rewind N`: refuses when the thread has fewer than N turns before the running one. */
   checkRewind?: (threadId: string, turns: number) => Promise<void>;
   /** A typed `/rewind N`: once its turn settled, T3 reverts it and the N turns before it (RubatoPiSessions.ts). */
@@ -406,6 +411,15 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
       keepsNativeSession: true,
       // Segno's conversation keeps its stream however long it idles (bridge keepsStream).
       keepsLoadedWhileIdle: (threadId) => bridge.keepsStream?.(threadId) === true,
+      // Ordinary AGY threads running through the unified Pi harness keep the AGY idle timeout
+      // (default 30 minutes, RUBATO_AGY_IDLE_TIMEOUT_MS) instead of T3's 2-minute native default.
+      idleTimeoutMs: (threadId) => (bridge.isAgyStream?.(threadId) === true ? resolveAgyIdleTimeoutMs() : undefined),
+      // Keep the stream attached while Pi has pending background work (browser_agent, computer_use,
+      // deep_research, gemini_task, detached eval, background bash/monitors, subagents, teams, goals).
+      hasPendingBackgroundWork: (threadId) =>
+        Effect.tryPromise(() => bridge.hasPendingWork?.(threadId) ?? Promise.resolve(false)).pipe(
+          Effect.orElseSucceed(() => false),
+        ),
       // T3's resume (a step rewind's continue, a stopped run resumed) is the engine's continue:
       // the bridge turns this marked prompt into it, so Pi gets no new message (rpc-connection.mjs).
       resumeRecord: (threadId) => {

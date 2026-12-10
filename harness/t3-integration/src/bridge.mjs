@@ -688,6 +688,17 @@ export class RubatoPiBridge {
     const rpc = this.rpcFor(threadId);
     return rpc?.companion === true || rpc?.fold?.hasAgentsUnderWay() === true;
   }
+  /** Whether the thread's live Rubato session currently runs on an Antigravity ACP route. */
+  isAgyStream(threadId) {
+    return this.rpcFor(threadId)?.isAgy === true;
+  }
+  /** Whether the thread's live Rubato session has pending background work (research, eval, bash/monitor, agents, goals). */
+  async hasPendingWork(threadId) {
+    const rpc = this.rpcFor(threadId);
+    if (!rpc || rpc.closed) return false;
+    if (rpc.fold?.hasAgentsUnderWay() === true) return true;
+    return rpc.hasPendingWork();
+  }
   // 앱에 실어 보내는 목록. 앱이 만든 세션은 정책과 무관하게 앱의 것이다.
   async inventory() {
     const sessions = await this.viaInventory((client) => client.list());

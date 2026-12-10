@@ -1,4 +1,5 @@
 import { SessionClient } from '../../pi-server/src/client.mjs';
+import { isAgyModel } from '../../pi-server/src/companion-agy.mjs';
 import { controlCommandFor, rewriteSkillMentions } from './commands.mjs';
 import { applySelectionOptions, serviceTierPrompts } from './model-catalog-order.mjs';
 import { ROUTE_EFFORT_OPTION, piSelectionOptions } from './engine-route.mjs';
@@ -247,6 +248,7 @@ export class RubatoRpcConnection {
     this.thinkingLevel = undefined;
     this.fastMode = undefined;
     this.compactCommand = undefined;
+    this.model = null;
     this.fold = this.bridge.stateFor?.(this.threadId, sessionId);
     this.unsubscribe = await this.client.subscribeSession((state) => this.onState(state));
     void this.refreshCache();
@@ -865,8 +867,34 @@ export class RubatoRpcConnection {
       return {};
     }
     if (command.type === 'set_model') { this.thinkingLevel = undefined; this.fastMode = undefined; }
-    try { return await this.client.command(command); }
+    try {
+      const result = await this.client.command(command);
+      if (command.type === 'get_state' && result?.model) this.model = result.model;
+      else if (command.type === 'set_model') {
+        this.model = result?.provider ? result : { provider: command.provider, id: command.modelId };
+      } else if (command.type === 'set_companion_model' && result?.provider) {
+        this.model = result;
+      }
+      return result;
+    }
     catch (error) { if (RUN_INPUTS.has(command.type)) this.asked = false; throw error; }
+  }
+  /** Whether the attached Pi session currently runs on an Antigravity ACP route. */
+  get isAgy() {
+    return isAgyModel(this.model);
+  }
+  /** Whether the engine reports pending background work whose wake or watch would be lost on detach. */
+  async hasPendingWork() {
+    if (this.closed || !this.sessionId) return false;
+    try {
+      const details = await this.client.command({ type: 'get_pending_work' });
+      const blocking = Number(details?.streamBlocking);
+      if (Number.isFinite(blocking)) return blocking > 0;
+      const total = Number(details?.total);
+      return Number.isFinite(total) && total > 0;
+    } catch {
+      return false;
+    }
   }
   /** A control typed as a prompt; the adapter's turn for it settles once Pi reads idle. */
   async control(control) {

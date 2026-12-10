@@ -26,6 +26,34 @@ export const COMPANION_AGY_PROVIDER = 'rubato-companion-acp';
 export const HYDROGEN = 'gemini-4-hydrogen-medium';
 export const COMPANION_AGY_SESSION_ENTRY = 'rubato.companion-agy-session';
 export const COMPANION_MODEL_ENTRY = 'rubato.companion-model';
+/** Idle auto-sleep threshold for Antigravity ACP sessions (matches T3 RubatoAgyIdle.ts). */
+export const DEFAULT_AGY_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+export const AGY_IDLE_TIMEOUT_ENV = 'RUBATO_AGY_IDLE_TIMEOUT_MS';
+
+/** Resolves the AGY ACP idle timeout in milliseconds, honoring `RUBATO_AGY_IDLE_TIMEOUT_MS`. */
+export function resolveAgyIdleTimeoutMs(env = process.env) {
+  const raw = env?.[AGY_IDLE_TIMEOUT_ENV];
+  if (typeof raw !== 'string' || !raw.trim()) return DEFAULT_AGY_IDLE_TIMEOUT_MS;
+  const parsed = Number(raw.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_AGY_IDLE_TIMEOUT_MS;
+  return Math.max(1, Math.floor(parsed));
+}
+
+/** Whether a Pi model descriptor or `"provider/id"` string runs on an engine-hosted AGY ACP route. */
+export function isAgyModel(model) {
+  if (!model) return false;
+  if (typeof model === 'string') {
+    const slash = model.indexOf('/');
+    const provider = slash >= 0 ? model.slice(0, slash) : model;
+    return provider === 'agy' || provider === 'rubato-agy-cli' || provider === 'rubato-agy-profile'
+      || provider.startsWith(COMPANION_AGY_PROVIDER);
+  }
+  const provider = typeof model.provider === 'string' ? model.provider : '';
+  const api = typeof model.api === 'string' ? model.api : '';
+  return provider === 'agy' || provider === 'rubato-agy-cli' || provider === 'rubato-agy-profile'
+    || provider.startsWith(COMPANION_AGY_PROVIDER)
+    || api === 'rubato-ordinary-acp' || api === COMPANION_AGY_PROVIDER || api.startsWith('rubato-scheduled-acp-');
+}
 /** Compaction marker written by `appendFreshCompanionWindow` on fresh-context model switches. */
 export const FRESH_COMPANION_WINDOW_SOURCE = 'new-window';
 

@@ -198,6 +198,14 @@ export class EvalDetachedCellManager {
 		await this.#notificationQueue.flush();
 	}
 
+	/** Active detached cells and queued completion notifications that will still wake this session. */
+	pendingWork(): { readonly active: number; readonly undelivered: number } {
+		return {
+			active: this.#detachedByLanguage.size,
+			undelivered: this.#notificationQueue.pendingCount,
+		};
+	}
+
 	/** Re-publish the current snapshot; consumers reset their per-source counts at session_start. */
 	publishWakeSourceState(): void {
 		this.#emitWakeSourceState([...this.#detachedByLanguage.values()]);

@@ -15,6 +15,10 @@ export class DetachedNotificationQueue {
 		this.#notifier = notifier;
 	}
 
+	get pendingCount(): number {
+		return this.#pending.length + (this.#flush !== undefined ? 1 : 0);
+	}
+
 	enqueue(notification: PendingDetachedNotification): void {
 		this.#pending.push(notification);
 		this.#schedule();

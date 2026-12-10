@@ -38,6 +38,8 @@ const SESSION_LIFECYCLE_EVENTS = [
 	"session_before_fork",
 ] as const;
 
+export const CODEMODE_PENDING_WORK_REQUEST = "rubato.codemode.pending-work";
+
 type SessionLifecycleEvent = (typeof SESSION_LIFECYCLE_EVENTS)[number];
 
 type CodemodeEvent = SessionLifecycleEvent | "model_select";
@@ -60,7 +62,10 @@ export interface CodemodeExtensionAPI {
 	/** Optional host event bus; a host without one turns extension event emission into a harmless no-op. */
 	events?: { emit(name: string, data: unknown): void };
 	/** Optional host RPC surface for forwarding extension-owned events to connected clients. */
-	rpc?: { emit(name: string, data: unknown): void };
+	rpc?: {
+		emit(name: string, data: unknown): void;
+		handle?(name: string, handler: (data: unknown) => unknown | Promise<unknown>): void;
+	};
 }
 
 export interface SenpiCodemodeOptions {
@@ -200,6 +205,7 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 		'wait was removed; detached eval cells notify when complete. Use eval({ action: "peek"|"stop", cell_id }) to inspect or stop one.',
 	);
 	registerBunSkillContribution(pi);
+	pi.rpc?.handle?.(CODEMODE_PENDING_WORK_REQUEST, () => activeCells?.pendingWork() ?? { active: 0, undelivered: 0 });
 
 	pi.on("session_start", async (event, ctx) => {
 		const currentRuntime = activeRuntime;
