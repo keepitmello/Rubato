@@ -193,12 +193,33 @@ export function createCompanionService(options = {}) {
 
   /** The engine's session list, from this profile's engine (pi-server descriptor.mjs). */
   async function engineSessions() {
-    const agentDir = env.RUBATO_PI_CODING_AGENT_DIR || path.join(env.HOME || homedir(), '.rubato-pi', 'agent');
+    const agentDir = env.RUBATO_PI_CODING_AGENT_DIR || path.join(env.HOME || env.USERPROFILE || homedir(), '.rubato-pi', 'agent');
     const { readDescriptor } = await import(pathToFileURL(descriptorFile).href);
     const { SessionClient } = await import(pathToFileURL(clientFile).href);
     const descriptor = await readDescriptor(path.join(agentDir, 'server', 'connection.json'));
     const client = await new SessionClient({ ...descriptor, timeoutMs: 5000 }).connect();
     try { return await client.list(); } finally { await client.close().catch(() => {}); }
+  }
+
+  /** Stop running engine resident services for a removed companion; no-op when the engine is offline. */
+  async function stopEngineCompanionServices(companionId) {
+    const agentDir = env.RUBATO_PI_CODING_AGENT_DIR || path.join(env.HOME || env.USERPROFILE || homedir(), '.rubato-pi', 'agent');
+    const { readDescriptor } = await import(pathToFileURL(descriptorFile).href);
+    const { SessionClient } = await import(pathToFileURL(clientFile).href);
+    let descriptor;
+    try { descriptor = await readDescriptor(path.join(agentDir, 'server', 'connection.json')); }
+    catch (error) { if (error?.code === 'ENOENT') return; throw error; }
+    const client = new SessionClient({ ...descriptor, timeoutMs: 15_000 });
+    try {
+      await client.connect();
+      await client.stopCompanionServices(companionId);
+    } catch (error) {
+      const code = error?.code ?? error?.cause?.code;
+      if (['ENOENT', 'ECONNREFUSED', 'ECONNRESET'].includes(code) || /ENOENT|ECONNREFUSED|ECONNRESET/.test(String(error?.message ?? ''))) return;
+      throw error;
+    } finally {
+      await client.close().catch(() => {});
+    }
   }
 
   /** A refusal from harness/companion/manage.mjs answers with its own status and code. */
@@ -224,7 +245,8 @@ export function createCompanionService(options = {}) {
     if (action === 'delete') {
       const id = typeof input?.companionId === 'string' ? input.companionId : typeof input?.id === 'string' ? input.id : '';
       const { manage } = await modules();
-      const result = await managed(() => manage.deleteCompanion({ id, env }));
+      const stopServices = options.stopCompanionServices ?? stopEngineCompanionServices;
+      const result = await managed(() => manage.removeCompanion({ id, env, stopServices }));
       profiles.delete(id);
       modelCache.delete(id);
       return { ok: true, id: result.id, removedHome: result.removedHome };

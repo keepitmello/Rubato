@@ -6,9 +6,9 @@ import { startSessionServer } from './host.mjs';
 import { RpcWorker } from './rpc-worker.mjs';
 import { SessionWorker } from './session-worker.mjs';
 import { readDescriptor } from './descriptor.mjs';
-import { drainForRestart, resumeAfterRestart, resumeFilePath } from './drain.mjs';
+import { drainForRestart, resumeAfterRestart, resumeFilePath, takeResumeFile } from './drain.mjs';
 import { ensureSessionDefaults, sessionDefaultsLookCurrent } from '../../rubato-pi/src/session-defaults.mjs';
-import { REGISTRY_POLL_MS, newCompanionServices, residentServices, startResidentServices } from './resident-services.mjs';
+import { REGISTRY_POLL_MS, newCompanionServices, removedCompanionServices, residentServices, startResidentServices } from './resident-services.mjs';
 import { followingStore } from '../../companion/companion.mjs';
 import { externalFollowStore } from './external-follow.mjs';
 import { companionEnv, companionServiceName, listCompanions } from '../../companion/registry.mjs';
@@ -68,6 +68,7 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
       sessionIndexPath: path.join(serverDir, 'session-index.json'),
       threadRequestsPath: path.join(serverDir, 'thread-requests.json'),
       serverId: previous?.serverId ?? randomUUID(), idleMs, onError, log, sessionLink: hosted?.sessionLink,
+      onStopCompanionServices: async (companionId) => (residents ? await residents.removeCompanion(companionId) : []),
       workerFactory: workerFactory ?? (hosted ? ((metadata, creation) => new SessionWorker(metadata, workerOptions(metadata, creation))) : ((metadata) => new RpcWorker(metadata, {
         env: { RUBATO_PI_CODING_AGENT_DIR: agentDir },
       }))),
@@ -92,6 +93,12 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
     const temporary = `${descriptorPath}.${randomUUID()}.tmp`;
     await writeFile(temporary, JSON.stringify(descriptor, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
     await rename(temporary, descriptorPath);
+    // Claim what the previous engine left to resume BEFORE resident services (including the
+    // scheduler) start, so every queued session reports `resuming: true` from the first directory
+    // scan until resumeAfterRestart finishes with it.
+    const resumeFile = resumeFilePath(serverDir);
+    const pendingResume = await takeResumeFile(resumeFile).catch((error) => { onError(error); return []; });
+    if (pendingResume.length > 0) service.host.setResuming(pendingResume.map((item) => item.sessionId));
     // The resident services run beside the conversations, each in its own thread: one failing is
     // started again and never stops the engine (resident-services.mjs).
     if (resident) {
@@ -108,12 +115,22 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
       residents = startResidentServices({ services,
         context: { agentDir, socketPath, serverId: service.serverId }, host, onError, log, timings: residentTimings });
       // A companion made in the app while the engine runs: its services start here, no restart needed.
+      // A companion removed from the registry stops its services here too, no restart needed.
       if (!Array.isArray(resident)) {
         registryWatch = setInterval(() => {
           let added;
-          try { added = newCompanionServices((name) => residents.has(name)); }
+          let stale;
+          try {
+            added = newCompanionServices((name) => residents.has(name));
+            stale = removedCompanionServices(residents.companionEntries());
+          }
           catch (error) { onError(error); return; }
           for (const spec of added) if (residents.add(spec)) log(`resident service ${spec.name} added for a new companion`);
+          for (const name of stale) {
+            void residents.remove(name).then((stopped) => {
+              if (stopped) log(`resident service ${name} removed for an unregistered companion`);
+            }).catch(onError);
+          }
         }, REGISTRY_POLL_MS);
         registryWatch.unref?.();
       }
@@ -126,8 +143,12 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
       }
     }
     // What the previous engine was running when a restart closed it (drain.mjs).
-    const resumeFile = resumeFilePath(serverDir);
-    const resumed = resumeAfterRestart({ descriptor, resumeFile, onError }).catch((error) => { onError(error); return []; });
+    const resumed = resumeAfterRestart({
+      descriptor,
+      sessions: pendingResume,
+      onSessionDone: (sessionId) => service.host.clearResuming(sessionId),
+      onError,
+    }).catch((error) => { onError(error); return []; });
     const gate = drainGate ?? await hosted?.loadDrainGate();
     let closing;
     // Which close step is running, for the log when a stopped engine does not end (engine-stop.mjs).

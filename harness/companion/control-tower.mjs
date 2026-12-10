@@ -71,7 +71,7 @@ import { readDreamState } from './dream/dream.mjs';
 import { docsReportLine } from './dream/docs.mjs';
 import { evaluateHealth, healthAlertText, healthTransitions } from './health.mjs';
 import { companionDefaultsDir } from '../rubato-pi/src/system-prompt.mjs';
-import { DEFAULT_COMPANION_ID, usesProductTexts } from './registry.mjs';
+import { DEFAULT_COMPANION_ID, listCompanions, usesProductTexts } from './registry.mjs';
 import { iconSourceKey, iconState } from './manage.mjs';
 
 const LIVE = new Set(['starting', 'running', 'waiting', 'idle']);
@@ -602,6 +602,17 @@ export function startControlTower({ connect, notify, env = process.env, onError 
   let resumeOwed = false;
   let reviewChecked = false;
   const readBoundary = boundaryReader();
+  const companionId = env.RUBATO_COMPANION_ID;
+  const isRegistered = () => {
+    try { return listCompanions(env).some((item) => item.id === companionId); }
+    catch { return true; }
+  };
+  // Track registry presence only for registered non-default companions so standalone unit tests
+  // that pass a synthetic RUBATO_COMPANION_ID without a registry file stay unaffected.
+  const trackedInRegistry = Boolean(companionId && companionId !== DEFAULT_COMPANION_ID && isRegistered());
+  const inactive = () => closed || (trackedInRegistry && !isRegistered());
+  // Never recreate a removed companion's home directory from an in-flight tick finishing after removal.
+  const saveState = (patch) => { if (!inactive()) writeState(patch, env); };
 
   /**
    * The home's setup, once per control tower (the engine starts it again after a restart): Segno's own
@@ -669,18 +680,20 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     // poll asks again; the error says what the list held, for the log.
     if (sessionId && await sessionExists?.(sessionId))
       throw new Error(`The saved conversation ${sessionId} is on disk but not in the engine's list (${rows.length} rows${directory ? ', subscribed' : ''}); not making another`);
+    if (inactive()) return null;
     const { home } = companionPaths(env);
     mkdirSync(home, { recursive: true, mode: 0o700 });
     const created = await active.create({ cwd: home, title: env.RUBATO_COMPANION_TITLE || COMPANION_TITLE,
       titleLocked: true, companion: true, ...(env.RUBATO_COMPANION_ID ? { companionId: env.RUBATO_COMPANION_ID } : {}) });
     if (!created?.sessionId) throw new Error('The engine did not return the companion conversation it created');
+    if (inactive()) return null;
     // A new conversation is a first waking: it gets the seed like any new window (Roo's fresh session).
-    writeState({ sessionId: created.sessionId, woke: { boundary: null, pending: 'fresh' } }, env);
+    saveState({ sessionId: created.sessionId, woke: { boundary: null, pending: 'fresh' } });
     return { sessionId: created.sessionId, rows: await active.list() };
   }
 
   async function tick() {
-    if (closed) return;
+    if (inactive()) { if (client) await release(); return; }
     try {
       if (!readSettings(env).enabled) { if (client) await release(); return; }
       // Segno's own places, and the person's copy of its prompt, exist before its conversation
@@ -688,24 +701,30 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       // the session reads when it loads.
       setupHome();
       client ??= await open();
-      const { sessionId, rows } = await ensureSession(client);
+      if (inactive()) { await release(); return; }
+      const ensured = await ensureSession(client);
+      if (!ensured || inactive()) { await release(); return; }
+      const { sessionId, rows } = ensured;
       const row = rows.find((item) => item.sessionId === sessionId);
       // A runtime that ended (an error, or the engine reclaimed it) took this attachment with it.
       const live = row && LIVE.has(row.status) && row.runtimeId !== null;
       if (attachedTo !== sessionId || !live) {
         if (attachedTo !== undefined) { await release(); client = await open(); }
+        if (inactive()) { await release(); return; }
         await client.attach(sessionId);
         attachedTo = sessionId;
         // A runtime this control tower has not seen before loaded the conversation from its file — after an
         // engine restart, whoever opened it first: that is Roo's resume. The id is kept across starts.
         const loaded = (await client.list()).find((item) => item.sessionId === sessionId)?.runtimeId ?? null;
+        if (inactive()) { await release(); return; }
         const known = readState(env).runtimeId;
         if (loaded !== null && loaded !== known) {
           if (row) resumeOwed = true;
-          writeState({ runtimeId: loaded }, env);
+          saveState({ runtimeId: loaded });
         }
       }
       await keepRhythm(client, sessionId, row && BUSY.has(row.status), rows);
+      if (inactive()) { await release(); return; }
       // The space beside the companion's chat lists what it follows (the app reads panel.json).
       writePanel(composePanel({ following: followingStore(env).load(), finished: readFinished(env), rows }), env);
     } catch (error) {
@@ -731,7 +750,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
   }
 
   async function keepRhythm(active, sessionId, busy, rows = []) {
-    if (!notify) return;
+    if (!notify || inactive()) return;
     const settings = readSettings(env);
     const at = now();
     // The first tick is the interval's first boundary after the control tower started.
@@ -752,7 +771,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     if (await healthDue(sessionId, at, settings)) return;
     if (await sleepDue(active, at, rows)) {
       await notify(sessionId, sleepText(defaultsDir, env), 'sleep');
-      writeState({ sleptIn: readState(env).woke?.boundary ?? null }, env);
+      saveState({ sleptIn: readState(env).woke?.boundary ?? null });
       return;
     }
     if (await personaReviewDue(sessionId)) return;
@@ -761,7 +780,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     const slot = settings.greetings.enabled ? scheduledGreeting(at, greeted) : undefined;
     if (slot) {
       await notify(sessionId, greetingText(slot, defaultsDir, env), 'greeting');
-      writeState({ greeted: { ...greeted, [slot]: today } }, env);
+      saveState({ greeted: { ...greeted, [slot]: today } });
       return;
     }
     if (settings.heartbeat.enabled) await beat(active, sessionId, at, settings);
@@ -780,12 +799,12 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     let size;
     try { size = statSync(inboxWakePath(env)).size; } catch { return false; }
     let offset = readState(env).inboxWake?.offset ?? 0;
-    if (size < offset) { offset = 0; writeState({ inboxWake: { offset } }, env); }
+    if (size < offset) { offset = 0; saveState({ inboxWake: { offset } }); }
     if (size === offset) return false;
     const { records, end } = readInboxWakes(offset, env);
     const timeOf = (record) => { const time = Date.parse(record.at ?? ''); return Number.isFinite(time) ? time : at; };
     const fresh = records.filter((record) => at - timeOf(record) <= INBOX_WAKE_STALE_MS);
-    if (!fresh.length) { if (end !== offset) writeState({ inboxWake: { offset: end } }, env); return false; }
+    if (!fresh.length) { if (end !== offset) saveState({ inboxWake: { offset: end } }); return false; }
     const urgency = classifyInboxWakeUrgency(fresh, env);
     if (busy && urgency === 'routine') return false;
     if (urgency !== 'urgent' && at - timeOf(fresh[0]) < INBOX_WAKE_WINDOW_MS) return false;
@@ -795,7 +814,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       ...(urgency === 'urgent' ? { urgent: true } : urgency === 'routine' ? { urgent: false } : {}),
     };
     await notify(sessionId, inboxWakeText(fresh, at), 'inbox', notifyOptions);
-    writeState({ inboxWake: { offset: end } }, env);
+    saveState({ inboxWake: { offset: end } });
     return true;
   }
 
@@ -819,7 +838,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     });
     const transitions = healthTransitions(evaluated, prevComponents);
     if (!transitions.length) {
-      if (!Number.isFinite(prev.armedAt)) writeState({ healthAlert: { armedAt, seq: prevSeq, components: prevComponents } }, env);
+      if (!Number.isFinite(prev.armedAt)) saveState({ healthAlert: { armedAt, seq: prevSeq, components: prevComponents } });
       return false;
     }
     const nextComponents = { ...prevComponents };
@@ -827,7 +846,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     const nextSeq = prevSeq + 1;
     const messageId = `health:${nextSeq}:${transitions.map((change) => `${change.component}:${change.to}`).join(',')}`.slice(0, 200);
     await notify(sessionId, healthAlertText(transitions, at), 'heartbeat', { messageId });
-    writeState({ healthAlert: { armedAt, seq: nextSeq, components: nextComponents } }, env);
+    saveState({ healthAlert: { armedAt, seq: nextSeq, components: nextComponents } });
     return true;
   }
 
@@ -846,21 +865,21 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     }
     const boundary = await readBoundary(sessionFileOf.file).catch(() => undefined);
     const woke = state.woke;
-    if (woke === undefined) { writeState({ woke: { boundary: boundary?.id ?? null } }, env); return false; }
+    if (woke === undefined) { saveState({ woke: { boundary: boundary?.id ?? null } }); return false; }
     let pending = woke.pending;
     let before;
     // A fresh start owes one recall; a compaction while it waits does not cancel it (Roo keeps
     // pendingFreshRecall across session_compact).
     // A first meeting has no records to recall yet, and a recall turn would cut into the conversation.
     const meeting = onboardingActive(readProfile(env));
-    if (meeting && pending === 'recall') { pending = undefined; writeState({ woke: { boundary: woke.boundary ?? null } }, env); }
+    if (meeting && pending === 'recall') { pending = undefined; saveState({ woke: { boundary: woke.boundary ?? null } }); }
     const recallOwed = !meeting && (pending === 'fresh' || pending === 'recall' || (boundary && boundary.id !== woke.boundary && boundary.mode === 'fresh'));
     if (boundary && boundary.id !== woke.boundary) { pending = boundary.mode; before = boundary.before; }
     if (pending === 'fresh' || pending === 'compact') {
       const model = await active.command({ type: 'get_state' }).then((value) => value?.model, () => undefined);
       await notify(sessionId, wakeSeedText({ mode: pending, now: at, before, model: model ? `${model.provider ?? ''}${model.provider ? '/' : ''}${model.id ?? ''}` : '',
         mood: readMood({ now: at, env }), heartbeatOff: !settings.heartbeat.enabled, defaultsDir, env }), 'wake');
-      writeState({ woke: { boundary: boundary?.id ?? woke.boundary ?? null, ...(recallOwed ? { pending: 'recall', at } : {}) } }, env);
+      saveState({ woke: { boundary: boundary?.id ?? woke.boundary ?? null, ...(recallOwed ? { pending: 'recall', at } : {}) } });
       lastBusyAt = at;
       resumeOwed = false;
       return true;
@@ -871,12 +890,12 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       resumeOwed = false;
       await notify(sessionId, resumeText(at), 'wake');
       // Roo's pendingFreshRecall lives in the process: a restart that resumes forgets it.
-      if (pending === 'recall') writeState({ woke: { boundary: woke.boundary ?? null } }, env);
+      if (pending === 'recall') saveState({ woke: { boundary: woke.boundary ?? null } });
       return true;
     }
     if (pending === 'recall' && at - Math.max(lastBusyAt ?? 0, woke.at ?? 0) >= RECALL_DELAY_MS) {
       await notify(sessionId, recallText(defaultsDir, env), 'recall');
-      writeState({ woke: { boundary: woke.boundary ?? null } }, env);
+      saveState({ woke: { boundary: woke.boundary ?? null } });
       return true;
     }
     return pending === 'recall';
@@ -906,7 +925,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       const userSince = lastUser !== undefined && stored !== undefined && lastUser > stored.at;
       tick = (userSince || stored === undefined ? 0 : Number.isInteger(stored.tick) && stored.tick >= 0 ? stored.tick : UNREADABLE_TICK) + 1;
     }
-    writeState({ heartbeat: { tick, at } }, env);
+    saveState({ heartbeat: { tick, at } });
     let action = tick > 0 && tick <= REFLECT_LAST_TICK && tick % REFLECT_EVERY_TICKS === 0 ? 'reflect' : 'none';
     const missed = tick > 0 && settings.greetings.enabled ? missedGreeting(at, state.greeted) : undefined;
     if (missed) action = GREETINGS[missed].action;
@@ -928,8 +947,8 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     await notify(sessionId, heartbeatText({ tick, at, action, wish, location, schedule, docs: docs?.line ?? '', greeting: missed ? greetingText(missed, defaultsDir, env) : '',
       note: action === 'reflect' ? settings.heartbeat.reflectNote : '' }), 'heartbeat');
     // Marked once it went, as Roo marks cron-last-run after the greeting: a failed send is caught up later.
-    if (missed) writeState({ greeted: { ...readState(env).greeted, [missed]: localDate(at) } }, env);
-    if (docs) writeState({ docsReportSeen: docs.runId }, env);
+    if (missed) saveState({ greeted: { ...readState(env).greeted, [missed]: localDate(at) } });
+    if (docs) saveState({ docsReportSeen: docs.runId });
   }
 
   /** When the user last wrote to the companion, from its session file; undefined when unknown. */

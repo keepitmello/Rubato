@@ -67,18 +67,7 @@ export function createCompanion({ env = process.env, defaultsDir, now = Date.now
   return { id, home, env: companionEnv(id, env) };
 }
 
-/**
- * Removes a companion from the registry. App-made homes strictly inside `appHomesDir` are deleted
- * along with their app picture cache; hand-registered external homes are left untouched on disk.
- */
-export function deleteCompanion({ id, env = process.env } = {}) {
-  if (typeof id !== 'string' || !id.trim()) throw new ManageError('invalid', 'Companion id is required.');
-  if (id === DEFAULT_COMPANION_ID) throw new ManageError('forbidden', 'The default companion cannot be deleted.', 400);
-  let scopedBefore = null;
-  try { scopedBefore = companionEnv(id, env); } catch {}
-  let removed;
-  try { removed = unregisterCompanion(id, env); }
-  catch (error) { throw new ManageError('invalid', error.message, 400); }
+function cleanupDeletedCompanionFiles({ removed, scopedBefore, env }) {
   let removedHome = false;
   if (removed.madeInApp === true && typeof removed.home === 'string' && removed.home.trim()) {
     const base = path.resolve(appHomesDir(env));
@@ -95,6 +84,38 @@ export function deleteCompanion({ id, env = process.env } = {}) {
       if (pics && existsSync(pics)) rmSync(pics, { recursive: true, force: true });
     } catch {}
   }
+  return removedHome;
+}
+
+function unregisterForDeletion({ id, env }) {
+  if (typeof id !== 'string' || !id.trim()) throw new ManageError('invalid', 'Companion id is required.');
+  if (id === DEFAULT_COMPANION_ID) throw new ManageError('forbidden', 'The default companion cannot be deleted.', 400);
+  let scopedBefore = null;
+  try { scopedBefore = companionEnv(id, env); } catch {}
+  let removed;
+  try { removed = unregisterCompanion(id, env); }
+  catch (error) { throw new ManageError('invalid', error.message, 400); }
+  return { removed, scopedBefore };
+}
+
+/**
+ * Removes a companion from the registry. App-made homes strictly inside `appHomesDir` are deleted
+ * along with their app picture cache; hand-registered external homes are left untouched on disk.
+ */
+export function deleteCompanion({ id, env = process.env } = {}) {
+  const { removed, scopedBefore } = unregisterForDeletion({ id, env });
+  const removedHome = cleanupDeletedCompanionFiles({ removed, scopedBefore, env });
+  return { id, removedHome };
+}
+
+/**
+ * Unregisters a companion, waits for any running engine resident services to stop cleanly, and
+ * only then deletes an app-made home directory (external homes are never touched).
+ */
+export async function removeCompanion({ id, env = process.env, stopServices } = {}) {
+  const { removed, scopedBefore } = unregisterForDeletion({ id, env });
+  if (typeof stopServices === 'function') await stopServices(id);
+  const removedHome = cleanupDeletedCompanionFiles({ removed, scopedBefore, env });
   return { id, removedHome };
 }
 

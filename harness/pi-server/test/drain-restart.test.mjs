@@ -129,3 +129,65 @@ test('a run going when the drain began stays one to continue though it ended dur
   assert.deepEqual(sessions, [{ sessionId: 'agy-turn', continue: true }]);
   assert.deepEqual(await takeResumeFile(resumeFile), [{ sessionId: 'agy-turn', continue: true }]);
 });
+
+test('sessions queued in resume.json report resuming:true in directory.list until resumeAfterRestart finishes them (#60)', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-drain-resuming-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+
+  // Seed two stored sessions via a first server.
+  const first = await serveProfile({ agentDir: root, workerFactory: workers, drainGate: fakeGate() });
+  const seedClient = await new SessionClient(first.descriptor).connect();
+  const firstSession = await seedClient.create({ cwd: root, title: 'First queued' });
+  const secondSession = await seedClient.create({ cwd: root, title: 'Second queued' });
+  const idleSession = await seedClient.create({ cwd: root, title: 'Not resuming' });
+  await seedClient.close();
+  await first.close();
+
+  // Write resume.json manually as if both sessions were drained on restart.
+  const resumeFile = resumeFilePath(path.join(root, 'server'));
+  await writeFile(resumeFile, JSON.stringify({
+    version: 1,
+    writtenAt: Date.now(),
+    sessions: [
+      { sessionId: firstSession.sessionId, continue: true },
+      { sessionId: secondSession.sessionId, continue: true },
+    ],
+  }));
+
+  // Hold the first session's worker start so the second session is still waiting in the resume queue.
+  let releaseFirst;
+  let firstStartHit;
+  const firstStartPromise = new Promise((resolve) => { firstStartHit = resolve; });
+  const gatedWorkers = (metadata) => {
+    const worker = workers(metadata);
+    if (metadata.id !== firstSession.sessionId) return worker;
+    const origStart = worker.start.bind(worker);
+    worker.start = async () => {
+      firstStartHit();
+      await new Promise((resolve) => { releaseFirst = resolve; });
+      return origStart();
+    };
+    return worker;
+  };
+
+  const second = await serveProfile({ agentDir: root, workerFactory: gatedWorkers, drainGate: fakeGate() });
+  t.after(async () => {
+    releaseFirst?.();
+    await second.close();
+  });
+  await firstStartPromise;
+
+  const reader = await new SessionClient(second.descriptor).connect();
+  t.after(() => reader.close());
+  const midList = await reader.list();
+  assert.equal(midList.find((item) => item.sessionId === secondSession.sessionId)?.resuming, true,
+    'queued session not yet attached must report resuming:true');
+  assert.equal(midList.find((item) => item.sessionId === idleSession.sessionId)?.resuming, undefined,
+    'uninvolved session must not report resuming');
+
+  releaseFirst();
+  await second.resumed;
+  const doneList = await reader.list();
+  assert.equal(doneList.find((item) => item.sessionId === firstSession.sessionId)?.resuming, undefined);
+  assert.equal(doneList.find((item) => item.sessionId === secondSession.sessionId)?.resuming, undefined);
+});

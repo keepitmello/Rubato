@@ -375,7 +375,8 @@ export const CATALOGUE_REFRESH_MS = 60_000;
 
 export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
   workerFactory = (metadata) => new RpcWorker(metadata), pollMs = 2000, onError = () => {}, sessionIndexPath, threadRequestsPath, sessionLink, log = () => {},
-  inputsOf = (cwd) => catalogueInputs(sessionsDir, cwd), now = Date.now } = {}) {
+  inputsOf = (cwd) => catalogueInputs(sessionsDir, cwd), now = Date.now,
+  onStopCompanionServices = async () => [] } = {}) {
   if (idleMs !== null && (!Number.isFinite(idleMs) || idleMs < 0)) throw new TypeError('Invalid idleMs');
   // `sessionIndexPath` keeps parsed session metadata across engine restarts (session-files.mjs).
   const files = new SessionFiles(sessionsDir, { indexPath: sessionIndexPath, onError });
@@ -385,6 +386,8 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
   const threadRequests = createThreadRequests({ file: threadRequestsPath, onError,
     onAdded: () => directory.change(BACKGROUND_CONTEXT, (draft) => { draft.threadRequestsRevision += 1; }) });
   const handles = new Map();
+  // Sessions the engine is still taking back up from `server/resume.json` after a restart.
+  const resuming = new Set();
   // Prepared SDK inputs are in-process handoffs, never another catalogue or
   // router. The official SessionRouter still owns acquisition and deduplication.
   const prepared = new Map();
@@ -402,6 +405,7 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
       const live = handle && !handle.closed;
       return { ...item, sessionId: id, serverId, runtimeId: live ? handle.worker.id : null,
         status: !handle ? 'stored' : handle.closed ? 'unloading' : handle.state.value.status ?? 'stored',
+        ...(resuming.has(id) ? { resuming: true } : {}),
         attachments: handle?.attachments ?? 0 };
     });
     if (sessions.length === published.length && sessions.every((item, i) => sameItem(item, published[i]))) return;
@@ -669,6 +673,11 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
               try { return await threadRequests.settle(ids); }
               catch (error) { throw invalid(error?.message ?? String(error)); }
             },
+            stopCompanionServices: async (companionId) => {
+              if (typeof companionId !== 'string' || !companionId.trim()) throw invalid('Invalid companionId');
+              const stopped = await onStopCompanionServices(companionId.trim());
+              return { stopped: Array.isArray(stopped) ? stopped : [] };
+            },
           }],
         ]);
       },
@@ -683,6 +692,16 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000,
     },
     /** The loaded runtimes: a restart tells from them which runs the next engine takes up (drain.mjs). */
     liveRuntimes() { return [...handles.values()].filter((handle) => !handle.closed); },
+    /** Mark sessions queued for post-restart resume so observers (scheduler) wait before judging them. */
+    setResuming(sessionIds) {
+      resuming.clear();
+      for (const id of sessionIds) if (typeof id === 'string' && id) resuming.add(id);
+      publish();
+    },
+    /** Clear a session's post-restart resume marker once resumeAfterRestart finishes with it. */
+    clearResuming(sessionId) {
+      if (resuming.delete(sessionId)) publish();
+    },
     async close() {
       stopped = true; clearInterval(this.poller);
       await Promise.allSettled([...probes.values()]);

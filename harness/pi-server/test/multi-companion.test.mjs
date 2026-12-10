@@ -75,3 +75,64 @@ test('two native control towers retain a legacy companion and a second private h
   assert.equal(readFileSync(path.join(home, 'permanent-note.md'), 'utf8'), 'untouched material');
   assert.deepEqual(errors, []);
 });
+
+test('deleting an external or app-made companion stops its running resident services without restarting the engine (#54)', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'mci-remove-'));
+  const extHome = path.join(root, 'external-home');
+  mkdirSync(extHome, { recursive: true });
+  writeFileSync(path.join(extHome, 'keep.md'), 'external data');
+  const agentDir = path.join(root, 'agent');
+  const env = {
+    HOME: root,
+    PATH: process.env.PATH,
+    RUBATO_PI_CODING_AGENT_DIR: agentDir,
+    RUBATO_COMPANIONS_FILE: path.join(root, 'companions.json'),
+  };
+  writeFileSync(env.RUBATO_COMPANIONS_FILE, JSON.stringify({
+    companions: [
+      { id: 'ext', title: 'External', home: extHome, memoryAgent: 'ext' },
+    ],
+  }));
+  const extEnv = companionEnv('ext', env);
+  writeSettings({ enabled: true, greetings: { enabled: false }, heartbeat: { enabled: false } }, extEnv);
+  const beforeExtSettings = readFileSync(path.join(extHome, 'settings.json'), 'utf8');
+
+  const prevEnv = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  const faultModule = fileURLToPath(new URL('./fixtures/resident/fault.mjs', import.meta.url));
+  const extMarker = path.join(root, 'ext-marker');
+  const keepMarker = path.join(root, 'keep-marker');
+  let engine;
+  t.after(async () => {
+    await engine?.close();
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const cliPath = fileURLToPath(new URL('./fixtures/rpc.mjs', import.meta.url));
+  engine = await serveProfile({
+    agentDir,
+    socketPath: path.join(root, 's.sock'),
+    workerFactory: (metadata) => new RpcWorker(metadata, { cliPath, env: workerEnv(metadata, undefined, env) }),
+    resident: [
+      { name: 'companion:ext', module: faultModule, options: { marker: extMarker, companionId: 'ext' } },
+      { name: 'companion-dream:ext', module: faultModule, options: { marker: path.join(root, 'ext-dream'), companionId: 'ext' } },
+      { name: 'scheduler', module: faultModule, options: { marker: keepMarker } },
+    ],
+  });
+  await engine.residents.ready;
+  assert.equal(engine.residents.has('companion:ext'), true);
+  assert.equal(engine.residents.has('companion-dream:ext'), true);
+
+  const { createCompanionService } = await import('../../t3-integration/src/companion/service.mjs');
+  const svc = createCompanionService({ env });
+  const deleted = await svc.handle('delete', { companionId: 'ext' });
+  assert.deepEqual(deleted, { ok: true, id: 'ext', removedHome: false });
+  assert.equal(engine.residents.has('companion:ext'), false, 'external companion control tower stopped immediately');
+  assert.equal(engine.residents.has('companion-dream:ext'), false, 'external companion dream stopped immediately');
+  assert.equal(engine.residents.has('scheduler'), true, 'shared resident services stay running');
+  assert.equal(readFileSync(path.join(extHome, 'settings.json'), 'utf8'), beforeExtSettings, 'external home settings untouched');
+  assert.equal(readFileSync(path.join(extHome, 'keep.md'), 'utf8'), 'external data', 'external home files untouched');
+});
