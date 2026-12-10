@@ -79,7 +79,12 @@ function engineFor(env, { existing = true } = {}) {
 }
 
 async function towerFor(t, env, engine, start, settings = {}) {
-  writeSettings({ enabled: true, heartbeat: { everyMinutes: 30 }, greetings: { enabled: true }, ...settings }, env);
+  writeSettings({
+    enabled: true,
+    ...settings,
+    heartbeat: { everyMinutes: 30, jitterMinutes: 0, quietHours: { enabled: false }, ...settings.heartbeat },
+    greetings: { enabled: true, ...settings.greetings },
+  }, env);
   const clock = { at: start };
   const notices = [];
   const errors = [];

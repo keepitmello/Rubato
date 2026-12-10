@@ -117,6 +117,7 @@ export function createCompanionService(options = {}) {
     sessionId: companion.readState(env).sessionId ?? null,
     home: companion.companionPaths(env).home,
     heartbeatMinutes: companion.HEARTBEAT_MINUTES,
+    heartbeatJitterMinutes: companion.HEARTBEAT_JITTER_MINUTES,
     steerAllow: companion.STEER_ALLOW_KINDS,
     // Whether this companion takes voice calls (its registry `call.enabled`); the call settings
     // only mean something then.

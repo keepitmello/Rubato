@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { COMPANION_TITLE, PIECES, defaultPiecePath, basePiecePath, companionPaths, personalPiecePath, readPersonaReviewRequest,
   readState, requestPersonaReview, seedPromptPieces, writeSettings, writeState } from '../companion.mjs';
-import { SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, heartbeatText, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBoundary, sleepText, startControlTower } from '../control-tower.mjs';
+import { SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, heartbeatText, inQuietHours, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBeatTime, nextBoundary, sleepText, startControlTower } from '../control-tower.mjs';
 import { CAPABILITY_LEASE_MS, capabilityActive, renewCapability, clearCapability, noteCompanionActivity, readWakeWish, setWakeWish } from '../home.mjs';
 import { DREAM_STALE_MS, recordComponentHealth } from '../health.mjs';
 import { inboxWakePath, openInbox } from '../inbox.mjs';
@@ -247,7 +247,7 @@ test('an engine error is reported and the next poll tries again', async (t) => {
 
 test('the heartbeat wakes the companion on its interval, waits while it is busy, and stops when switched off', async (t) => {
   const env = sandbox(t);
-  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30 }, greetings: { enabled: false } }, env);
+  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30, jitterMinutes: 0, quietHours: { enabled: false } }, greetings: { enabled: false } }, env);
   const engine = fakeEngine();
   engine.existing(env);
   const notices = [];
@@ -569,7 +569,7 @@ test('the page can ask Segno to review even when no default moved', async (t) =>
 
 /** A day with the heartbeat on every 30 minutes and Segno's session file under the test's control. */
 async function heartbeatDay(t, { entries = [], start = at(20, 12), env = sandbox(t) } = {}) {
-  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30 }, greetings: { enabled: false } }, env);
+  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30, jitterMinutes: 0, quietHours: { enabled: false } }, greetings: { enabled: false } }, env);
   const engine = fakeEngine();
   engine.existing(env);
   engine.sessionFile = path.join(path.dirname(env.RUBATO_COMPANION_HOME), 'segno.jsonl');
@@ -734,7 +734,7 @@ test("heartbeat: the user's place from the location file in settings rides under
   // A real beat: the control tower reads the file named in settings on each tick.
   place(new Date(2026, 10, 18, 22, 57).toISOString());
   assert.throws(() => writeSettings({ location: { source: 5 } }, env), /location\.source/);
-  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30 }, greetings: { enabled: false }, location: { source: file } }, env);
+  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30, jitterMinutes: 0, quietHours: { enabled: false } }, greetings: { enabled: false }, location: { source: file } }, env);
   const engine = fakeEngine();
   engine.existing(env);
   const notices = [];
@@ -981,4 +981,51 @@ test('an in-flight tick finishing after companion removal does not recreate the 
   assert.equal(removedDuringWake, true);
   assert.equal(result.removedHome, true);
   assert.equal(existsSync(created.home), false, 'deleted app-made home must not be recreated by the finishing tick');
+});
+
+test('heartbeat quiet hours pause ticks overnight and nextBeatTime applies bounded random jitter', async (t) => {
+  // Quiet hours helper covers daytime, default overnight 01:00-09:00, and midnight-crossing ranges.
+  assert.equal(inQuietHours(new Date(2026, 9, 20, 2, 30).getTime(), { enabled: true, start: '01:00', end: '09:00' }), true);
+  assert.equal(inQuietHours(new Date(2026, 9, 20, 9, 0).getTime(), { enabled: true, start: '01:00', end: '09:00' }), false);
+  assert.equal(inQuietHours(new Date(2026, 9, 20, 23, 30).getTime(), { enabled: true, start: '23:00', end: '07:00' }), true);
+  assert.equal(inQuietHours(new Date(2026, 9, 20, 6, 59).getTime(), { enabled: true, start: '23:00', end: '07:00' }), true);
+  assert.equal(inQuietHours(new Date(2026, 9, 20, 14, 0).getTime(), { enabled: true, start: '23:00', end: '07:00' }), false);
+  assert.equal(inQuietHours(new Date(2026, 9, 20, 2, 30).getTime(), { enabled: false, start: '01:00', end: '09:00' }), false);
+
+  // Jitter shifts nextBeatTime within ±min(jitterMinutes, floor(everyMinutes/3)) and stays exact at 0.
+  const noon = new Date(2026, 9, 20, 12, 0).getTime();
+  const exact = nextBoundary(noon, 30 * 60_000);
+  assert.equal(nextBeatTime(noon, 30, 0, () => 0.9), exact);
+  assert.equal(nextBeatTime(noon, 30, 10, () => 0), exact - 10 * 60_000);
+  assert.equal(nextBeatTime(noon, 30, 10, () => 1), exact + 10 * 60_000);
+  // Capped at interval/3 (5 min for 15-min interval).
+  const exact15 = nextBoundary(noon, 15 * 60_000);
+  assert.equal(nextBeatTime(noon, 15, 15, () => 1), exact15 + 5 * 60_000);
+
+  // Live control tower skips ticks during quiet hours and resumes after end time.
+  const env = sandbox(t);
+  writeSettings({
+    enabled: true,
+    heartbeat: { enabled: true, everyMinutes: 30, jitterMinutes: 0, quietHours: { enabled: true, start: '01:00', end: '09:00' } },
+    greetings: { enabled: false },
+  }, env);
+  const engine = fakeEngine();
+  engine.existing(env);
+  const notices = [];
+  let nowMs = new Date(2026, 9, 20, 2, 10).getTime();
+  const tower = startTower({
+    connect: engine.connect,
+    env,
+    pollMs: 60_000,
+    now: () => nowMs,
+    notify: async (_id, text, what) => { notices.push({ text, what }); },
+  });
+  t.after(() => tower.close());
+  await tower.poke();
+  nowMs = new Date(2026, 9, 20, 2, 30).getTime();
+  await tower.poke();
+  assert.equal(notices.filter((n) => n.what === 'heartbeat').length, 0, 'quiet hours suppress overnight heartbeats');
+  nowMs = new Date(2026, 9, 20, 9, 30).getTime();
+  await tower.poke();
+  assert.equal(notices.filter((n) => n.what === 'heartbeat').length, 1, 'heartbeats resume once quiet hours end');
 });

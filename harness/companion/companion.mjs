@@ -68,6 +68,9 @@ export const PIECE_LIMIT = 64 * 1024;
 // Anthropic's prompt cache lives an hour, so a beat at an hour or more lands after it expired; a
 // stored interval outside these (an older 60, 120 or 240) reads as the default.
 export const HEARTBEAT_MINUTES = Object.freeze([15, 30, 45]);
+export const HEARTBEAT_JITTER_MINUTES = Object.freeze([0, 5, 10, 15]);
+export const QUIET_HOUR_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+export const DEFAULT_QUIET_HOURS = Object.freeze({ enabled: true, start: '01:00', end: '09:00' });
 /**
  * `greetings` are Roo's night (00:07) and morning (09:07) greetings; the morning one carries the
  * daily report (user item 4c0b0f00). `schedule.sources` are the calendars (ICS address or .ics file)
@@ -187,7 +190,14 @@ function normalizeDreamModels(value) {
 }
 export const DEFAULT_SETTINGS = Object.freeze({
   enabled: false,
-  heartbeat: Object.freeze({ enabled: false, everyMinutes: 30, quietDuringWish: true, reflectNote: '' }),
+  heartbeat: Object.freeze({
+    enabled: false,
+    everyMinutes: 30,
+    jitterMinutes: 10,
+    quietHours: DEFAULT_QUIET_HOURS,
+    quietDuringWish: true,
+    reflectNote: '',
+  }),
   greetings: Object.freeze({ enabled: true }),
   schedule: Object.freeze({ sources: Object.freeze([]) }),
   location: Object.freeze({ source: '' }),
@@ -269,6 +279,7 @@ function writeJson(file, value) {
 export function normalizeSettings(value, env = process.env) {
   const input = value && typeof value === 'object' ? value : {};
   const heartbeat = input.heartbeat && typeof input.heartbeat === 'object' ? input.heartbeat : {};
+  const quietHours = heartbeat.quietHours && typeof heartbeat.quietHours === 'object' ? heartbeat.quietHours : {};
   // A home from before the greetings kept `dailyReport`; its switch is the greetings' switch now.
   const greetings = input.greetings && typeof input.greetings === 'object' ? input.greetings
     : input.dailyReport && typeof input.dailyReport === 'object' ? input.dailyReport : {};
@@ -288,6 +299,16 @@ export function normalizeSettings(value, env = process.env) {
     heartbeat: {
       enabled: typeof heartbeat.enabled === 'boolean' ? heartbeat.enabled : DEFAULT_SETTINGS.heartbeat.enabled,
       everyMinutes: HEARTBEAT_MINUTES.includes(heartbeat.everyMinutes) ? heartbeat.everyMinutes : DEFAULT_SETTINGS.heartbeat.everyMinutes,
+      jitterMinutes: HEARTBEAT_JITTER_MINUTES.includes(heartbeat.jitterMinutes)
+        ? heartbeat.jitterMinutes
+        : DEFAULT_SETTINGS.heartbeat.jitterMinutes,
+      quietHours: {
+        enabled: typeof quietHours.enabled === 'boolean' ? quietHours.enabled : DEFAULT_QUIET_HOURS.enabled,
+        start: typeof quietHours.start === 'string' && QUIET_HOUR_RE.test(quietHours.start.trim())
+          ? quietHours.start.trim() : DEFAULT_QUIET_HOURS.start,
+        end: typeof quietHours.end === 'string' && QUIET_HOUR_RE.test(quietHours.end.trim())
+          ? quietHours.end.trim() : DEFAULT_QUIET_HOURS.end,
+      },
       quietDuringWish: typeof heartbeat.quietDuringWish === 'boolean' ? heartbeat.quietDuringWish : DEFAULT_SETTINGS.heartbeat.quietDuringWish,
       reflectNote: typeof heartbeat.reflectNote === 'string' ? heartbeat.reflectNote.trim().slice(0, REFLECT_NOTE_LIMIT) : DEFAULT_SETTINGS.heartbeat.reflectNote,
     },
@@ -319,6 +340,17 @@ export function writeSettings(patch, env = process.env) {
     if (heartbeat.enabled !== undefined && typeof heartbeat.enabled !== 'boolean') throw new TypeError('heartbeat.enabled must be true or false');
     if (heartbeat.everyMinutes !== undefined && !HEARTBEAT_MINUTES.includes(heartbeat.everyMinutes))
       throw new TypeError(`heartbeat.everyMinutes must be one of ${HEARTBEAT_MINUTES.join(', ')}`);
+    if (heartbeat.jitterMinutes !== undefined && !HEARTBEAT_JITTER_MINUTES.includes(heartbeat.jitterMinutes))
+      throw new TypeError(`heartbeat.jitterMinutes must be one of ${HEARTBEAT_JITTER_MINUTES.join(', ')}`);
+    if (heartbeat.quietHours !== undefined) {
+      const qh = heartbeat.quietHours;
+      if (!qh || typeof qh !== 'object' || Array.isArray(qh)) throw new TypeError('heartbeat.quietHours must be an object');
+      if (qh.enabled !== undefined && typeof qh.enabled !== 'boolean') throw new TypeError('heartbeat.quietHours.enabled must be true or false');
+      if (qh.start !== undefined && (typeof qh.start !== 'string' || !QUIET_HOUR_RE.test(qh.start.trim())))
+        throw new TypeError('heartbeat.quietHours.start must be HH:MM');
+      if (qh.end !== undefined && (typeof qh.end !== 'string' || !QUIET_HOUR_RE.test(qh.end.trim())))
+        throw new TypeError('heartbeat.quietHours.end must be HH:MM');
+    }
     if (heartbeat.quietDuringWish !== undefined && typeof heartbeat.quietDuringWish !== 'boolean') throw new TypeError('heartbeat.quietDuringWish must be true or false');
     if (heartbeat.reflectNote !== undefined && typeof heartbeat.reflectNote !== 'string') throw new TypeError('heartbeat.reflectNote must be text');
     if (typeof heartbeat.reflectNote === 'string' && heartbeat.reflectNote.trim().length > REFLECT_NOTE_LIMIT)
@@ -422,7 +454,12 @@ export function writeSettings(patch, env = process.env) {
       throw new TypeError(`approval.askFirst holds at most ${ASK_FIRST_LIMIT} characters`);
   }
   const { dailyReport: _old, career: _career, ...rest } = patch;
-  const next = normalizeSettings({ ...current, ...rest, heartbeat: { ...current.heartbeat, ...heartbeat },
+  const next = normalizeSettings({ ...current, ...rest,
+    heartbeat: {
+      ...current.heartbeat,
+      ...heartbeat,
+      quietHours: { ...current.heartbeat.quietHours, ...(heartbeat?.quietHours ?? {}) },
+    },
     greetings: { ...current.greetings, ...greetings }, schedule: { ...current.schedule, ...schedule },
     location: { ...current.location, ...location }, call: { ...current.call, ...call },
     dream: { ...current.dream, ...dream, docs: { ...current.dream.docs, ...dream?.docs } },
