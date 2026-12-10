@@ -18,7 +18,7 @@ import { ChevronDownIcon, ChevronRightIcon, LoaderCircleIcon, XIcon } from "luci
 import { type KeyboardEvent, type MouseEvent, useMemo, useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { readNativeApi } from "../../nativeApi";
+import { readLocalApi } from "../../localApi";
 import { type CompanionLead, type CompanionLeadGroup, threadKeyOfLead } from "../../state/rubatoCompanionLeads";
 import { useCompanionIcon } from "../../state/rubatoCompanion";
 import { dismissCompanionWorkingLeads, promoteCompanionThread } from "../../state/rubatoSidebarCompanionWork";
@@ -237,7 +237,7 @@ function LeadRow(props: {
   };
   const onContextMenu = (event: MouseEvent) => {
     if (lead.active) return;
-    const api = readNativeApi();
+    const api = readLocalApi();
     if (!api) return;
     event.preventDefault();
     event.stopPropagation();
