@@ -193,6 +193,16 @@ export function getDefaultSpeedStore(env = process.env) {
   }
 }
 
+const AVAILABLE_COMMANDS_WAIT_MS = 50;
+const UNREADY_SESSION_REOPEN_DELAYS_MS = Object.freeze([500, 1000]);
+
+// agy acp 1.5.28 can return session/new before Mendel/customization loading finishes after a
+// fetchConfig timeout, advertising only ["learn"] (no "plan") and rejecting session MCP servers.
+export function isUnreadyAgyAvailableCommands(commands) {
+  if (!Array.isArray(commands) || commands.length !== 1) return false;
+  return commands[0]?.name === 'learn';
+}
+
 function abortableDelay(ms, signal) {
   if (!ms || ms <= 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
@@ -624,6 +634,8 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
   let closed;
   let sessionId;
   let usage;
+  const availableCommandsBySession = new Map();
+  const availableCommandsWaiters = new Map();
   const send = data => {
     const wire = { jsonrpc: '2.0', ...data };
     try { speedTracker?.fromClient(wire); } catch { /* best-effort telemetry */ }
@@ -633,6 +645,10 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
     closed ??= error;
     for (const { reject } of pending.values()) reject(closed);
     pending.clear();
+    for (const waiters of availableCommandsWaiters.values()) {
+      for (const resolve of waiters) resolve(undefined);
+    }
+    availableCommandsWaiters.clear();
   };
   child.once('error', stop);
   child.once('exit', code => stop(new Error(`Antigravity ACP exited (${code ?? 'signal'})`)));
@@ -645,12 +661,24 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
     try {
       const msg = JSON.parse(line);
       try { speedTracker?.fromAgent(msg); } catch { /* best-effort telemetry */ }
-      if (msg.method === 'session/update' && msg.params?.sessionId === sessionId) {
-        const update = msg.params.update;
-        if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used)) {
-          usage = { used: update.used, ...(Number.isFinite(update.size) ? { size: update.size } : {}) };
+      if (msg.method === 'session/update') {
+        const updateSessionId = msg.params?.sessionId;
+        const update = msg.params?.update;
+        if (update?.sessionUpdate === 'available_commands_update' && typeof updateSessionId === 'string') {
+          const commands = Array.isArray(update.availableCommands) ? update.availableCommands : [];
+          availableCommandsBySession.set(updateSessionId, commands);
+          const waiters = availableCommandsWaiters.get(updateSessionId);
+          if (waiters) {
+            availableCommandsWaiters.delete(updateSessionId);
+            for (const resolve of waiters) resolve(commands);
+          }
         }
-        if (isActive()) onUpdate(update);
+        if (updateSessionId === sessionId) {
+          if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used)) {
+            usage = { used: update.used, ...(Number.isFinite(update.size) ? { size: update.size } : {}) };
+          }
+          if (isActive()) onUpdate(update);
+        }
       } else if (msg.method && Object.hasOwn(msg, 'id')) {
         // Unknown/native AGY tools are never authorized by Rubato's companion runtime.
         if (msg.method === 'session/request_permission') {
@@ -690,6 +718,29 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
     get closed() { return Boolean(closed); },
     get usage() { return usage; },
     bind(id) { sessionId = id; },
+    waitForAvailableCommands(targetSessionId, waitMs = AVAILABLE_COMMANDS_WAIT_MS, signal) {
+      if (availableCommandsBySession.has(targetSessionId)) {
+        return Promise.resolve(availableCommandsBySession.get(targetSessionId));
+      }
+      if (!waitMs || waitMs <= 0 || closed) return Promise.resolve(undefined);
+      if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'));
+      return new Promise((resolve, reject) => {
+        const waiters = availableCommandsWaiters.get(targetSessionId) ?? new Set();
+        availableCommandsWaiters.set(targetSessionId, waiters);
+        const cleanup = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+          waiters.delete(onCommands);
+          if (waiters.size === 0) availableCommandsWaiters.delete(targetSessionId);
+        };
+        const onCommands = (commands) => { cleanup(); resolve(commands); };
+        const onAbort = () => { cleanup(); reject(signal.reason ?? new Error('Aborted')); };
+        const timer = setTimeout(() => { cleanup(); resolve(undefined); }, waitMs);
+        timer.unref?.();
+        waiters.add(onCommands);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    },
     cancel() {
       if (!closed && sessionId) {
         try { send({ method: 'session/cancel', params: { sessionId } }); } catch { /* closing */ }
@@ -779,7 +830,9 @@ export function acpModelSelection(session, requested, scheduled, explicitEffort,
 
 /** One native session per live Rubato room, not per model response. */
 export async function openCompanionAgy({ account, scheduled, ordinary = false, effort: requestedEffort, cwd, systemPrompt, mcp, signal,
-  sessionId, slotId, speedStore, speedStateDir, spawnProcess = spawn, now = Date.now }) {
+  sessionId, slotId, speedStore, speedStateDir, spawnProcess = spawn, now = Date.now,
+  availableCommandsWaitMs = AVAILABLE_COMMANDS_WAIT_MS,
+  unreadyReopenDelaysMs = UNREADY_SESSION_REOPEN_DELAYS_MS }) {
   signal?.throwIfAborted();
   const isSession = Boolean(scheduled || ordinary);
   const mcpName = mcp?.name || (isSession ? 'rubato_session' : 'rubato_companion');
@@ -872,6 +925,26 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
     } else {
       session = await connection.request('session/new', { cwd, mcpServers: [mcp] });
       sessionId = session?.sessionId;
+      if (sessionId) {
+        let commands = await connection.waitForAvailableCommands(sessionId, availableCommandsWaitMs, signal);
+        for (let attempt = 0; attempt < unreadyReopenDelaysMs.length && isUnreadyAgyAvailableCommands(commands); attempt += 1) {
+          console.error(
+            `companion-agy: session/new returned before AGY customizations finished loading ` +
+            `(commands=[learn]); reopening session (attempt ${attempt + 1}/${unreadyReopenDelaysMs.length})`,
+          );
+          await abortableDelay(unreadyReopenDelaysMs[attempt], signal);
+          await connection.request('session/close', { sessionId }).catch(() => {});
+          const reopened = await connection.request('session/new', { cwd, mcpServers: [mcp] });
+          if (!reopened?.sessionId) {
+            session = reopened;
+            sessionId = undefined;
+            break;
+          }
+          session = reopened;
+          sessionId = reopened.sessionId;
+          commands = await connection.waitForAvailableCommands(sessionId, availableCommandsWaitMs, signal);
+        }
+      }
     }
     if (!sessionId) throw new Error('Antigravity did not open a conversation');
     connection.bind(sessionId);

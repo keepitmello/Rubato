@@ -65,6 +65,19 @@ export type AgyRunnerOptions = {
   readonly mcpReadyTimeoutMs?: number
   readonly mcpSettleMs?: number
   readonly memberInboxPollMs?: number
+  readonly availableCommandsWaitMs?: number
+  readonly unreadyReopenDelaysMs?: readonly number[]
+}
+
+const AVAILABLE_COMMANDS_WAIT_MS = 50
+const UNREADY_SESSION_REOPEN_DELAYS_MS: readonly number[] = [500, 1000]
+
+// agy acp 1.5.28 can return session/new before Mendel/customization loading finishes after a
+// fetchConfig timeout, advertising only ["learn"] (no "plan") and rejecting session MCP servers.
+export function isUnreadyAgyAvailableCommands(commands: unknown): boolean {
+  if (!Array.isArray(commands) || commands.length !== 1) return false
+  const first = commands[0]
+  return isRecord(first) && first.name === "learn"
 }
 
 type JsonRpcRecord = Record<string, unknown>
@@ -437,6 +450,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #inboxPoller: AgyMemberInboxPoller | undefined
   #transcript: AgyTranscript | undefined
   readonly #toolNames = new Map<string, string>()
+  readonly #availableCommandsBySession = new Map<string, readonly unknown[]>()
+  readonly #availableCommandsWaiters = new Map<string, Set<(commands: readonly unknown[] | undefined) => void>>()
   #controlClose: (() => void) | undefined
   #awaitingWakes: readonly ChildAwaitedWake[] = []
   #pendingWorkCount = 0
@@ -480,7 +495,39 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         pending.reject(new Error(message))
         this.#pending.delete(id)
       }
+      for (const waiters of this.#availableCommandsWaiters.values()) {
+        for (const resolve of waiters) resolve(undefined)
+      }
+      this.#availableCommandsWaiters.clear()
       this.#resolvePendingWaiter({ kind: "error", message })
+    })
+  }
+
+  waitForAvailableCommands(targetSessionId: string, waitMs = AVAILABLE_COMMANDS_WAIT_MS): Promise<readonly unknown[] | undefined> {
+    if (this.#availableCommandsBySession.has(targetSessionId)) {
+      return Promise.resolve(this.#availableCommandsBySession.get(targetSessionId))
+    }
+    if (!waitMs || waitMs <= 0 || this.#disposed || this.#child.exitCode !== null || this.#child.killed) {
+      return Promise.resolve(undefined)
+    }
+    return new Promise((resolve) => {
+      const waiters = this.#availableCommandsWaiters.get(targetSessionId) ?? new Set()
+      this.#availableCommandsWaiters.set(targetSessionId, waiters)
+      const cleanup = () => {
+        clearTimeout(timer)
+        waiters.delete(onCommands)
+        if (waiters.size === 0) this.#availableCommandsWaiters.delete(targetSessionId)
+      }
+      const onCommands = (commands: readonly unknown[] | undefined) => {
+        cleanup()
+        resolve(commands)
+      }
+      const timer = setTimeout(() => {
+        cleanup()
+        resolve(undefined)
+      }, waitMs)
+      timer.unref?.()
+      waiters.add(onCommands)
     })
   }
 
@@ -634,6 +681,16 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #handleSessionUpdate(params: JsonRpcRecord): void {
     const update = isRecord(params.update) ? params.update : params
     const kind = typeof update.sessionUpdate === "string" ? update.sessionUpdate : ""
+    if (kind === "available_commands_update" && typeof params.sessionId === "string") {
+      const commands = Array.isArray(update.availableCommands) ? update.availableCommands : []
+      this.#availableCommandsBySession.set(params.sessionId, commands)
+      const waiters = this.#availableCommandsWaiters.get(params.sessionId)
+      if (waiters !== undefined) {
+        this.#availableCommandsWaiters.delete(params.sessionId)
+        for (const resolve of waiters) resolve(commands)
+      }
+      return
+    }
     if (kind === "agent_thought_chunk") {
       this.#transcript?.thought(extractTextContent(update.content))
       return
@@ -1147,13 +1204,23 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
           RPC_TIMEOUT_MS,
         )
 
-        const sessionResult = await handle.request(
-          "session/new",
-          { cwd: spec.cwd, mcpServers: rubatoToolsMcpWithControl ? [rubatoToolsMcpWithControl] : [] },
-          RPC_TIMEOUT_MS,
-        )
+        const sessionNewParams = { cwd: spec.cwd, mcpServers: rubatoToolsMcpWithControl ? [rubatoToolsMcpWithControl] : [] }
+        let sessionResult = await handle.request("session/new", sessionNewParams, RPC_TIMEOUT_MS)
         if (!isRecord(sessionResult) || typeof sessionResult.sessionId !== "string" || !sessionResult.sessionId) {
           throw new Error("agy acp session/new returned no sessionId")
+        }
+        const availableCommandsWaitMs = options.availableCommandsWaitMs ?? AVAILABLE_COMMANDS_WAIT_MS
+        const reopenDelaysMs = options.unreadyReopenDelaysMs ?? UNREADY_SESSION_REOPEN_DELAYS_MS
+        let commands = await handle.waitForAvailableCommands(sessionResult.sessionId, availableCommandsWaitMs)
+        for (let attempt = 0; attempt < reopenDelaysMs.length && isUnreadyAgyAvailableCommands(commands); attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, reopenDelaysMs[attempt]))
+          await handle.request("session/close", { sessionId: sessionResult.sessionId }, RPC_TIMEOUT_MS).catch(() => {})
+          const reopened = await handle.request("session/new", sessionNewParams, RPC_TIMEOUT_MS)
+          if (!isRecord(reopened) || typeof reopened.sessionId !== "string" || !reopened.sessionId) {
+            throw new Error("agy acp session/new returned no sessionId")
+          }
+          sessionResult = reopened
+          commands = await handle.waitForAvailableCommands(sessionResult.sessionId, availableCommandsWaitMs)
         }
         handle.sessionId = sessionResult.sessionId
         handle.attachTranscript(createAgyTranscript(path.join(spec.stateDir, AGY_TRANSCRIPT_FILE), {

@@ -12,6 +12,7 @@ import {
   FRESH_COMPANION_WINDOW_SOURCE,
   HYDROGEN,
   isAgyWindowBoundary,
+  isUnreadyAgyAvailableCommands,
   listConfiguredAgyAccounts,
   openCompanionAgy,
   resolveCompanionAgy,
@@ -1125,4 +1126,83 @@ for await (const line of createInterface({ input: process.stdin })) {
   await openOnce();
   const afterReuse = (await stat(agentFile)).mtimeMs;
   assert.ok(Date.now() - afterReuse < 60_000, 'reusing existing agent file must refresh mtime');
+});
+
+test('openCompanionAgy reopens session/new when AGY advertises only ["learn"] before customizations load, and bounds retries', async (t) => {
+  assert.equal(isUnreadyAgyAvailableCommands([{ name: 'learn' }]), true);
+  assert.equal(isUnreadyAgyAvailableCommands([{ name: 'plan' }, { name: 'learn' }]), false);
+  assert.equal(isUnreadyAgyAvailableCommands([]), false);
+  assert.equal(isUnreadyAgyAvailableCommands(undefined), false);
+
+  const { spawn } = await import('node:child_process');
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-agy-reopen-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const peer = path.join(cwd, 'peer.mjs');
+  await writeFile(peer, `
+import { createInterface } from 'node:readline';
+const mode = process.env.TEST_MODE || 'recover';
+let count = 0;
+const log = [];
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  log.push({ method, sessionId: params?.sessionId });
+  if (method === 'session/new') {
+    count += 1;
+    const sessionId = 'sess-' + count;
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: {
+      sessionId,
+      configOptions: [{ id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }] }],
+    } }));
+    const commands = (mode === 'recover' && count >= 2)
+      ? [{ name: 'plan' }, { name: 'learn' }]
+      : [{ name: 'learn' }];
+    setTimeout(() => {
+      console.log(JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: { sessionId, update: { sessionUpdate: 'available_commands_update', availableCommands: commands } },
+      }));
+    }, 5);
+  } else if (method === 'session/close') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: {} }));
+  } else {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: {} }));
+  }
+}
+`);
+  const home = path.join(cwd, 'home');
+  const profile = path.join(home, '.gemini');
+  await mkdir(path.join(profile, 'antigravity-acp'), { recursive: true });
+
+  // Case 1: first session/new advertises only ["learn"], second recovers with ["plan", "learn"].
+  const conn1 = await openCompanionAgy({
+    account: { home, profile, command: '/official/agy', model: 'gemini-4-neon' },
+    ordinary: true,
+    cwd,
+    systemPrompt: 'Reopen test prompt',
+    mcp: { name: 'rubato_session' },
+    availableCommandsWaitMs: 200,
+    unreadyReopenDelaysMs: [10, 10],
+    spawnProcess(_cmd, _argv, opts) {
+      return spawn(process.execPath, [peer], { ...opts, env: { ...opts.env, TEST_MODE: 'recover' } });
+    },
+  });
+  assert.equal(conn1.sessionId, 'sess-2', 'must close unready sess-1 and bind recovered sess-2');
+  conn1.close();
+
+  // Case 2: if AGY never advertises "plan", retries stay bounded and open still succeeds.
+  const conn2 = await openCompanionAgy({
+    account: { home, profile, command: '/official/agy', model: 'gemini-4-neon' },
+    ordinary: true,
+    cwd,
+    systemPrompt: 'Reopen test prompt',
+    mcp: { name: 'rubato_session' },
+    availableCommandsWaitMs: 200,
+    unreadyReopenDelaysMs: [10, 10],
+    spawnProcess(_cmd, _argv, opts) {
+      return spawn(process.execPath, [peer], { ...opts, env: { ...opts.env, TEST_MODE: 'always-learn' } });
+    },
+  });
+  assert.equal(conn2.sessionId, 'sess-3', 'must bound retries to 2 reopens and proceed with sess-3');
+  conn2.close();
 });
