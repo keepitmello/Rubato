@@ -39,7 +39,14 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { addedContent, chatPrompt, projectForStore } from "./RubatoMemorySettings.logic";
+import {
+  addedContent,
+  applyRecommendedSkillModel,
+  chatPrompt,
+  projectForStore,
+  recommendedSkillModels,
+  type SkillModelStage,
+} from "./RubatoMemorySettings.logic";
 import { Loading, ListRow, MemoryFold, MemoryList, MemorySection, Quiet } from "./RubatoMemoryParts";
 import { RubatoStatusTag, type RubatoStatusTone } from "./RubatoSettingsPatterns";
 import { SettingsRow } from "./settingsLayout";
@@ -477,9 +484,47 @@ const REASONING_LEVELS: readonly DreamReasoning[] = ["off", "minimal", "low", "m
 const DEFAULT_REASONING = "__default__";
 
 /** The Rubato instance's catalogue: every model a dream could run on. */
-function useRubatoModels(): ReadonlyArray<{ slug: string; name: string }> {
+export function useRubatoModels(): ReadonlyArray<{ slug: string; name: string }> {
   const providers = useAtomValue(primaryServerProvidersAtom);
   return providers.find((provider) => provider.driver === "rubato-pi")?.models ?? [];
+}
+
+/** One-click per-provider recommended models shown under each skill-suggestion model setting. */
+export function SkillModelRecommendations({
+  stage,
+  current,
+  fallbackModels,
+  onSelect,
+}: {
+  stage: SkillModelStage;
+  current: readonly DreamModel[] | null | undefined;
+  fallbackModels: readonly DreamModel[];
+  onSelect: (next: readonly DreamModel[]) => void;
+}) {
+  const catalogue = useRubatoModels();
+  const recs = recommendedSkillModels(catalogue, stage);
+  if (recs.length === 0) return null;
+  const active = current && current.length > 0 ? current[0] : null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3 text-xs text-muted-foreground">
+      <span>Recommended:</span>
+      {recs.map((rec) => {
+        const selected = active?.model === rec.model && active?.reasoning === rec.reasoning;
+        return (
+          <Button
+            key={rec.model}
+            size="xs"
+            variant={selected ? "secondary" : "outline"}
+            onClick={() => onSelect(applyRecommendedSkillModel(current ?? fallbackModels, rec))}
+          >
+            <ModelIcon slug={rec.model} />
+            <span translate="no">{rec.name}</span>
+            <span className="text-muted-foreground">({rec.reasoning})</span>
+          </Button>
+        );
+      })}
+    </div>
+  );
 }
 
 function ModelIcon({ slug }: { slug: string }) {

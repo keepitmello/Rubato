@@ -50,10 +50,14 @@ const dropLegacyDreamKeys = (value: unknown): unknown => dropKeys(value, LEGACY_
 
 export const RubatoMemorySearchSchema = z.object({
   enabled: z.boolean().default(true),
+  route: z.enum(["gateway", "codex", "openai"]).optional(),
+  rerank: z.boolean().optional(),
 }).strict()
 
 export const RubatoMemorySearchLayerSchema = z.object({
   enabled: z.boolean().optional(),
+  route: z.enum(["gateway", "codex", "openai"]).optional(),
+  rerank: z.boolean().optional(),
 }).strict()
 
 // ---------------------------------------------------------------------------

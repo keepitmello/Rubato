@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { addedContent, chatPrompt, projectForStore } from "./RubatoMemorySettings.logic";
+import {
+  addedContent,
+  applyRecommendedSkillModel,
+  chatPrompt,
+  projectForStore,
+  recommendedSkillModels,
+} from "./RubatoMemorySettings.logic";
 
 describe("addedContent", () => {
   it("reads a new file out of its diff without the front matter", () => {
@@ -61,6 +67,51 @@ describe("chatPrompt", () => {
     const prompt = chatPrompt(store, { run });
     expect(prompt).toContain("/m/runs/dream-1/out/report.md");
     expect(prompt).toContain("git -C /m/agents/rubato/repo diff abc123 def456");
+  });
+});
+
+describe("recommendedSkillModels", () => {
+  const catalogue = [
+    { slug: "agy/sub/gemini-4-hydrogen", name: "Hydrogen 4 [sub]" },
+    { slug: "agy/main/gemini-4-hydrogen", name: "Hydrogen 4" },
+    { slug: "agy/main/gemini-4-neon", name: "Neon 4" },
+    { slug: "openai-codex/gpt-6-luna", name: "GPT-6 Luna" },
+    { slug: "openai-codex/gpt-6.2-sol", name: "GPT-6.2 Sol" },
+    { slug: "anthropic/claude-haiku-5-5", name: "Claude Haiku 5.5" },
+    { slug: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" },
+  ];
+
+  it("picks Hydrogen/Luna/Haiku for finding and Neon/Sol/Opus for drafting per connected provider", () => {
+    expect(recommendedSkillModels(catalogue, "find")).toEqual([
+      { providerLabel: "Gemini", model: "agy/main/gemini-4-hydrogen", name: "Hydrogen 4", reasoning: "low" },
+      { providerLabel: "GPT", model: "openai-codex/gpt-6-luna", name: "GPT-6 Luna", reasoning: "low" },
+      { providerLabel: "Claude", model: "anthropic/claude-haiku-5-5", name: "Claude Haiku 5.5", reasoning: "low" },
+    ]);
+    expect(recommendedSkillModels(catalogue, "draft")).toEqual([
+      { providerLabel: "Gemini", model: "agy/main/gemini-4-neon", name: "Neon 4", reasoning: "medium" },
+      { providerLabel: "GPT", model: "openai-codex/gpt-6.2-sol", name: "GPT-6.2 Sol", reasoning: "medium" },
+      { providerLabel: "Claude", model: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5", reasoning: "high" },
+    ]);
+  });
+
+  it("only returns providers present in the catalogue and puts picked model first without duplicates", () => {
+    const onlyGpt = [{ slug: "openai-codex/gpt-6.1-sol", name: "GPT-6.1 Sol" }];
+    const recs = recommendedSkillModels(onlyGpt, "draft");
+    expect(recs).toEqual([
+      { providerLabel: "GPT", model: "openai-codex/gpt-6.1-sol", name: "GPT-6.1 Sol", reasoning: "medium" },
+    ]);
+    expect(
+      applyRecommendedSkillModel(
+        [
+          { model: "anthropic/claude-sonnet-5-5", reasoning: "high" },
+          { model: "openai-codex/gpt-6.1-sol", reasoning: "low" },
+        ],
+        recs[0]!,
+      ),
+    ).toEqual([
+      { model: "openai-codex/gpt-6.1-sol", reasoning: "medium" },
+      { model: "anthropic/claude-sonnet-5-5", reasoning: "high" },
+    ]);
   });
 });
 
