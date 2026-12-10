@@ -29,6 +29,7 @@ import { randomUUID } from 'node:crypto';
 import { TITLE_MODELS, languageName, titleLadder } from '../../../pi-runtime/features/session-title/session-title.mjs';
 import { createCompanionMemory, CompanionMemoryError } from './companion.mjs';
 import { createInsights } from './insights.mjs';
+import { createSkillProposalsService, SkillProposalError } from './skill-proposals.mjs';
 import { resolveMsearchExec } from '../../../msearch/msearch.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -60,10 +61,11 @@ const DIFF_LIMIT = 512 * 1024;
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 export class MemoryRequestError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, extra = undefined) {
     super(message);
     this.status = status;
     this.code = code;
+    if (extra !== undefined) this.extra = extra;
   }
 }
 const bad = (message) => new MemoryRequestError(400, 'bad-request', message);
@@ -984,6 +986,23 @@ export function createMemoryService(options = {}) {
       throw error;
     }
   };
+  const skillProposals = createSkillProposalsService({
+    memoryRoot,
+    home,
+    repoRoot: options.skillProposals?.repoRoot ?? repoRoot,
+    env,
+    platform: options.skillProposals?.platform ?? process.platform,
+    agentsSkillsDir: options.skillProposals?.agentsSkillsDir,
+    allowBundledProposals: options.skillProposals?.allowBundledProposals,
+    syncAgySkills: options.skillProposals?.syncAgySkills,
+  });
+  const viaSkills = (work) => async (input) => {
+    try { return await work(input); }
+    catch (error) {
+      if (error instanceof SkillProposalError) throw new MemoryRequestError(error.status, error.code, error.message, error.extra);
+      throw error;
+    }
+  };
 
   async function readHead(file, bytes) {
     const { open } = await import('node:fs/promises');
@@ -1081,7 +1100,11 @@ export function createMemoryService(options = {}) {
     return { store, archive };
   }
 
-  const WRITE_ACTIONS = new Set(['save-file', 'delete-file', 'delete-store', 'dream', 'config', 'self-save', 'user-rule', 'user-ask', 'user-reforget', 'companion-sent']);
+  const WRITE_ACTIONS = new Set([
+    'save-file', 'delete-file', 'delete-store', 'dream', 'config', 'self-save',
+    'user-rule', 'user-ask', 'user-reforget', 'companion-sent',
+    'skill-proposal-approve', 'skill-proposal-reject',
+  ]);
   const actions = {
     status: () => status(),
     stores: () => stores(),
@@ -1116,6 +1139,11 @@ export function createMemoryService(options = {}) {
     'companion-history': viaCompanion((input) => companionMemory.history(input)),
     'companion-diff': viaCompanion((input) => companionMemory.diff(input)),
     'companion-sent': viaCompanion((input) => companionMemory.markSent(input)),
+    'skill-proposals': viaSkills((input) => skillProposals.list(input)),
+    'skill-proposals-summary': viaSkills(() => skillProposals.summary()),
+    'skill-proposal-diff': viaSkills((input) => skillProposals.diff(input)),
+    'skill-proposal-approve': viaSkills((input) => skillProposals.approve(input)),
+    'skill-proposal-reject': viaSkills((input) => skillProposals.reject(input)),
   };
   return {
     actions: Object.keys(actions),
@@ -1246,7 +1274,8 @@ export async function handleMemoryRequest(service, request) {
   } catch (error) {
     const status = error instanceof MemoryRequestError ? error.status : 500;
     const code = error instanceof MemoryRequestError ? error.code : 'failed';
-    return Response.json({ error: { code, message: error instanceof Error ? error.message : String(error) } }, { status });
+    const extra = error instanceof MemoryRequestError && error.extra && typeof error.extra === 'object' ? error.extra : {};
+    return Response.json({ error: { code, message: error instanceof Error ? error.message : String(error), ...extra } }, { status });
   }
 }
 

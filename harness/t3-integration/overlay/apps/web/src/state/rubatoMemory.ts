@@ -300,6 +300,86 @@ export interface UserMemoryView {
   readonly asks: readonly UserMemoryAsk[];
 }
 
+export interface SkillProposalEvidence {
+  readonly kind: "verifier_pass" | "intent_verified" | "repeated_success";
+  readonly sessionId: string;
+  readonly timestamp: string;
+  readonly teamRunId?: string;
+  readonly verdict?: string;
+  readonly excerpt: string;
+}
+
+export interface SkillProposalDiffLine {
+  readonly kind: "context" | "add" | "remove" | "hunk";
+  readonly text: string;
+}
+
+export interface SkillProposal {
+  readonly version: 1;
+  readonly id: string;
+  readonly status: "pending" | "approved" | "rejected" | "superseded";
+  readonly kind: "skill" | "structural";
+  readonly action: "create" | "update" | "note";
+  readonly store: string;
+  readonly skillName: string;
+  readonly targetScope: "user" | "bundled-source";
+  readonly language: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly behaviorChange: string;
+  readonly preservedGuarantees: string;
+  readonly baseHash: string | null;
+  readonly draftContent: string;
+  readonly evidence: readonly SkillProposalEvidence[];
+  readonly fingerprint: string;
+  readonly createdAt: string;
+  readonly decidedAt?: string;
+  readonly appliedPath?: string;
+  readonly rejectReason?: string;
+  readonly bundled: boolean;
+  readonly targetPath: string | null;
+  readonly beforeContent: string;
+  readonly currentHash: string | null;
+  readonly conflict: boolean;
+  readonly diffLines: readonly SkillProposalDiffLine[];
+}
+
+export interface SkillProposalList {
+  readonly isAuthor: boolean;
+  readonly pendingCount: number;
+  readonly proposals: readonly SkillProposal[];
+}
+
+export interface SkillProposalSummary {
+  readonly isAuthor: boolean;
+  readonly pendingCount: number;
+  readonly newest: {
+    readonly id: string;
+    readonly kind: "skill" | "structural";
+    readonly action: "create" | "update" | "note";
+    readonly skillName: string;
+    readonly title: string;
+    readonly summary: string;
+    readonly store: string;
+    readonly createdAt: string;
+    readonly targetScope: "user" | "bundled-source";
+  } | null;
+  readonly pendingIds: readonly string[];
+}
+
+const skillProposalListeners = new Set<() => void>();
+
+export function subscribeSkillProposalsChanged(listener: () => void): () => void {
+  skillProposalListeners.add(listener);
+  return () => { skillProposalListeners.delete(listener); };
+}
+
+export function notifySkillProposalsChanged(): void {
+  for (const listener of skillProposalListeners) {
+    try { listener(); } catch { /* isolate listeners */ }
+  }
+}
+
 export class MemoryRequestError extends Schema.TaggedError<MemoryRequestError>()(
   "MemoryRequestError",
   { code: Schema.String, message: Schema.String },
@@ -428,4 +508,20 @@ export const rubatoMemory = {
     text: string,
     focus: { readonly path: string; readonly text?: string } | null,
   ) => call<{ id: string; createdAt: string }>(env, "user-ask", { text, ...(focus ? { focus } : {}) }),
+  skillProposals: (env: EnvironmentId | null, status: "all" | "pending" | "approved" | "rejected" = "all") =>
+    call<SkillProposalList>(env, "skill-proposals", { status }),
+  skillProposalsSummary: (env: EnvironmentId | null) =>
+    call<SkillProposalSummary>(env, "skill-proposals-summary"),
+  skillProposalDiff: (env: EnvironmentId | null, id: string) =>
+    call<SkillProposal>(env, "skill-proposal-diff", { id }),
+  approveSkillProposal: (env: EnvironmentId | null, id: string, forceOverwriteOnConflict = false) =>
+    call<{ proposal: SkillProposal; appliedPath: string | null; syncedAgy: boolean }>(env, "skill-proposal-approve", {
+      id,
+      forceOverwriteOnConflict,
+    }),
+  rejectSkillProposal: (env: EnvironmentId | null, id: string, reason?: string) =>
+    call<{ proposal: SkillProposal }>(env, "skill-proposal-reject", {
+      id,
+      ...(reason ? { reason } : {}),
+    }),
 };

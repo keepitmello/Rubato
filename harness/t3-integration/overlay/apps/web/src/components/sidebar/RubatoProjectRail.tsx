@@ -43,6 +43,7 @@ import {
 } from "./rubatoThreadFolders";
 import { useRubatoRemoveProject } from "./rubatoRemoveProject";
 import { useOpenRubatoProjectList } from "../settings/RubatoProjectListSettings";
+import { useSkillProposalSummary } from "../settings/RubatoSkillProposals";
 import { companionRailAction } from "./rubatoCompanionRailAction";
 import { useOpenListAfterSegno } from "../chat/RubatoSegnoSpace";
 import { RubatoCompanionRailIcon } from "./RubatoSegnoIcon";
@@ -97,6 +98,7 @@ function RailButton(props: {
   active?: boolean;
   signal?: RubatoSignal | null;
   unread?: boolean;
+  badgeCount?: number;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -122,7 +124,15 @@ function RailButton(props: {
             )}
           >
             {props.children}
-            {props.signal ? (
+            {props.badgeCount && props.badgeCount > 0 ? (
+              <span
+                aria-hidden="true"
+                data-rubato-rail-badge=""
+                className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground shadow-xs"
+              >
+                {props.badgeCount > 9 ? "9+" : props.badgeCount}
+              </span>
+            ) : props.signal ? (
               <SignalDot signal={props.signal} className="top-1 right-1" />
             ) : props.unread ? (
               <span
@@ -210,6 +220,8 @@ export function RubatoProjectRail() {
   const { status: onboardingStatus } = useRubatoOnboarding(environmentId);
   const onboardingDismissed = useRubatoOnboardingDismissed();
   const onboardingPending = !onboardingDismissed && onboardingStatus !== null && !onboardingStatus.allDone;
+  const skillSummary = useSkillProposalSummary(environmentId);
+  const pendingSkills = skillSummary?.pendingCount ?? 0;
   // Thread folders sit above the projects in the same window (rubatoThreadFolders.tsx).
   const threadFolders = useRubatoThreadFolders();
   const folderActions = useRubatoFolderActions(threadFolders);
@@ -419,7 +431,12 @@ export function RubatoProjectRail() {
         >
           <CalendarClockIcon />
         </RailButton>
-        <RailButton label="Memory" active={onPage("/memory")} onClick={() => void navigate({ to: "/memory" })}>
+        <RailButton
+          label={pendingSkills > 0 ? `Memory · ${pendingSkills} skill proposal${pendingSkills === 1 ? "" : "s"}` : "Memory"}
+          active={onPage("/memory")}
+          badgeCount={pendingSkills}
+          onClick={() => void navigate({ to: "/memory" })}
+        >
           <BrainIcon />
         </RailButton>
         {pullRequestsSupported ? (

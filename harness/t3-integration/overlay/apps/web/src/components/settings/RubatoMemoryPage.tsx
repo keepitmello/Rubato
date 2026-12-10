@@ -65,6 +65,7 @@ import {
 import { ProjectsView, type ProjectTarget } from "./RubatoMemoryProjects";
 import { SegnoView, type SegnoTarget } from "./RubatoMemorySegno";
 import { RubatoFilterBar } from "./RubatoSettingsPatterns";
+import { SkillProposalsOverviewBanner } from "./RubatoSkillProposals";
 import { overlapKey, PersonalitySection, UserMemoryPanel } from "./RubatoUserMemory";
 import { SettingsPageContainer } from "./settingsLayout";
 
@@ -295,6 +296,7 @@ function GlanceView({
   const questions = (segno?.questions?.items ?? []).filter((item) => !item.sent).length;
   return (
     <>
+      <SkillProposalsOverviewBanner environmentId={data.environmentId} onOpenDream={() => onGo("dream")} />
       <div className="space-y-2">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <WeekCard className="col-span-2 lg:row-span-2" insights={insights} />
