@@ -67,12 +67,13 @@ export const ELEVENLABS_LIVE_MODEL = "scribe_v3_live";
 /** The rate OpenAI's realtime input takes (`audio/pcm`). */
 export const LIVE_SAMPLE_RATE = 24_000;
 
-function buildElevenLabsSocketUrl(token: string, model = ELEVENLABS_LIVE_MODEL): string {
+export function buildElevenLabsSocketUrl(token: string, model = ELEVENLABS_LIVE_MODEL): string {
   const params = new URLSearchParams({
     model_id: model,
     audio_format: "pcm_24000",
     commit_strategy: "vad",
     multilang_mode: "true",
+    filter_background_audio: "true",
     token,
   });
   return `${ELEVENLABS_LIVE_SOCKET_URL}?${params.toString()}`;
@@ -1050,9 +1051,16 @@ class LiveConnection {
         return;
       case "partial_transcript":
         this.noteServerProgress();
-        if (typeof event.text === "string" && event.text.length > 0) {
-          const target = this.item(key);
-          target.pieces = applyPartialPieces(target.pieces, event.text, this.now());
+        if (typeof event.text === "string") {
+          if (event.text.trim().length > 0) {
+            const target = this.item(key);
+            target.pieces = applyPartialPieces(target.pieces, event.text, this.now());
+          } else {
+            const existing = this.items.get(key);
+            if (existing && existing.final === null) {
+              this.items.delete(key);
+            }
+          }
         }
         break;
       case "committed_transcript":
@@ -1060,13 +1068,17 @@ class LiveConnection {
         this.noteServerProgress();
         const transcript = typeof event.text === "string" ? event.text : "";
         const existing = this.items.get(key);
-        if (transcript.trim().length > 0 || existing) {
+        if (transcript.trim().length > 0) {
           const target = this.item(key);
-          target.final =
-            transcript.trim().length > 0 ? transcript : target.pieces.map((piece) => piece.text).join("");
+          target.final = transcript;
           this.syntheticItem += 1;
+        } else if (existing && existing.final === null) {
+          // An empty committed transcript means the uncommitted segment had no real speech
+          // (e.g. a retracted silence hallucination); drop the stale partial instead of keeping it.
+          this.items.delete(key);
         }
         this.uncommittedSamples = 0;
+        this.turnHadSpeech = false;
         if (this.committed) this.settledAfterCommit = true;
         break;
       }
@@ -1075,9 +1087,15 @@ class LiveConnection {
         this.noteServerProgress();
         const existing = this.items.get(key);
         if (existing && existing.final === null) {
-          existing.final = existing.pieces.map((piece) => piece.text).join("");
-          this.syntheticItem += 1;
+          if (type === "insufficient_audio_activity" && !this.turnHadSpeech) {
+            this.items.delete(key);
+          } else {
+            existing.final = existing.pieces.map((piece) => piece.text).join("");
+            this.syntheticItem += 1;
+          }
         }
+        this.uncommittedSamples = 0;
+        this.turnHadSpeech = false;
         if (this.committed) this.settledAfterCommit = true;
         break;
       }
