@@ -928,3 +928,57 @@ test('inbox wake passes urgent: false for explicitly routine class items and omi
   await tower.poke();
   assert.equal('urgent' in sent.at(-1).options, false, 'legacy unclassified wake preserves steering compatibility');
 });
+
+test('an in-flight tick finishing after companion removal does not recreate the deleted app-made home (#54)', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ct-remove-race-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const regEnv = { HOME: root, PATH: process.env.PATH, RUBATO_COMPANIONS_FILE: path.join(root, 'companions.json') };
+  const { createCompanion, removeCompanion } = await import('../manage.mjs');
+  const created = createCompanion({ env: regEnv, defaultsDir });
+  const scoped = created.env;
+  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30 }, greetings: { enabled: false } }, scoped);
+  const engine = fakeEngine();
+  const sessionId = `comp-${created.id}`;
+  engine.sessions.set(sessionId, { sessionId, status: 'idle', runtimeId: `r-${sessionId}`, attachments: 0, companion: true, companionId: created.id });
+  writeState({ sessionId, woke: { boundary: null }, runtimeId: `r-${sessionId}` }, scoped);
+  let now = at(20, 12, 0);
+  let releaseWake;
+  let wakeStarted;
+  const wakeEntered = new Promise((resolve) => { wakeStarted = resolve; });
+  const tower = startTower({
+    connect: engine.connect,
+    env: scoped,
+    pollMs: 60_000,
+    now: () => now,
+    notify: async () => {
+      wakeStarted();
+      await new Promise((resolve) => { releaseWake = resolve; });
+    },
+  });
+  t.after(() => { releaseWake?.(); return tower.close(); });
+  await tower.ready;
+
+  // Trigger a heartbeat tick whose notify() stays pending while the companion is removed.
+  now = at(20, 12, 30);
+  const pendingTick = tower.poke();
+  await wakeEntered;
+
+  // Remove companion with service stop wired to tower.close(); release the pending wake mid-removal.
+  let removedDuringWake = false;
+  const removal = removeCompanion({
+    id: created.id,
+    env: regEnv,
+    stopServices: async () => {
+      const closing = tower.close();
+      // Release wake while close() awaits the in-flight tick.
+      releaseWake();
+      await closing;
+      removedDuringWake = true;
+    },
+  });
+  const result = await removal;
+  await pendingTick;
+  assert.equal(removedDuringWake, true);
+  assert.equal(result.removedHome, true);
+  assert.equal(existsSync(created.home), false, 'deleted app-made home must not be recreated by the finishing tick');
+});

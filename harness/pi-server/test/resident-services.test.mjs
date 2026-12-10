@@ -230,3 +230,33 @@ test('a service added while the engine runs (a companion made in the app) starts
   assert.equal(residents.add({ name: 'after', module: faultModule, options: { marker: path.join(root, 'after') } }), false);
   assert.deepEqual(await lines(later), ['start', 'closed'], 'started once and closed with the engine');
 });
+
+test('remove and removeCompanion stop only that companion services and wait for thread exit (#54)', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-rs-remove-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const keepMarker = path.join(root, 'keep');
+  const compTower = path.join(root, 'comp-tower');
+  const compDream = path.join(root, 'comp-dream');
+  const residents = startResidentServices({
+    services: [
+      { name: 'scheduler', module: faultModule, options: { marker: keepMarker } },
+      { name: 'companion:ext', module: faultModule, options: { marker: compTower, companionId: 'ext' } },
+      { name: 'companion-dream:ext', module: faultModule, options: { marker: compDream, companionId: 'ext' } },
+    ],
+    context: { agentDir: root, socketPath: path.join(root, 's.sock'), serverId: 'x' },
+    timings: FAST,
+  });
+  t.after(() => residents.close());
+  await residents.ready;
+  assert.equal(residents.has('companion:ext'), true);
+  assert.equal(residents.has('companion-dream:ext'), true);
+
+  const stopped = await residents.removeCompanion('ext');
+  assert.deepEqual(stopped.sort(), ['companion-dream:ext', 'companion:ext']);
+  assert.equal(residents.has('companion:ext'), false);
+  assert.equal(residents.has('companion-dream:ext'), false);
+  assert.equal(residents.has('scheduler'), true, 'shared services stay running');
+  assert.deepEqual(await lines(compTower), ['start', 'closed']);
+  assert.deepEqual(await lines(compDream), ['start', 'closed']);
+  assert.deepEqual(await lines(keepMarker), ['start']);
+});

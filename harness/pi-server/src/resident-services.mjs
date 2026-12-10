@@ -58,6 +58,15 @@ export function newCompanionServices(running, env = process.env) {
   return residentServices(env).filter((spec) => spec.options?.claim && !running(spec.name));
 }
 
+/**
+ * Companion resident services currently supervised whose companion is no longer registered.
+ * Shared services (scheduler, hub, simulator-watch, call) are never returned here.
+ */
+export function removedCompanionServices(running, env = process.env) {
+  const desired = new Set(residentServices(env).filter((spec) => spec.options?.claim).map((spec) => spec.name));
+  return running.filter((entry) => entry.companionId && !desired.has(entry.name)).map((entry) => entry.name);
+}
+
 /** Each companion capability has its own supervised failure boundary and private environment. */
 export function residentServices(env = process.env) {
   const companions = listCompanions(env);
@@ -69,7 +78,7 @@ export function residentServices(env = process.env) {
     return kinds.map((kind) => {
       const base = kind === 'messenger' ? MESSENGER_SERVICE : RESIDENT_SERVICES.find((item) => item.name === kind);
       // One engine keeps a companion home (companion-claim.mjs).
-      return { ...base, name: companionServiceName(kind, profile.id), options: { env: scoped, claim: { home: profile.home, kind } } };
+      return { ...base, name: companionServiceName(kind, profile.id), options: { env: scoped, companionId: profile.id, claim: { home: profile.home, kind } } };
     });
   }), ...shared];
 }
@@ -264,6 +273,7 @@ export function startResidentServices({ services = RESIDENT_SERVICES, context, h
     spawn();
     return {
       state,
+      companionId: spec.options?.companionId ?? null,
       ready: firstReady,
       call(method, args) {
         if (!worker || state.status !== 'running') return Promise.reject(new Error(`The resident service "${spec.name}" is not running`));
@@ -306,6 +316,26 @@ export function startResidentServices({ services = RESIDENT_SERVICES, context, h
       supervisors.set(spec.name, supervise(spec));
       return true;
     },
+    /** Stops and removes one supervised service, waiting until its worker thread and in-flight work finish. */
+    async remove(name) {
+      const supervisor = supervisors.get(name);
+      if (!supervisor) return false;
+      supervisors.delete(name);
+      await supervisor.close().catch((error) => { try { onError(error); } catch {} });
+      return true;
+    },
+    /** Stops every resident service belonging to one companion id and waits until all have exited. */
+    async removeCompanion(companionId) {
+      if (typeof companionId !== 'string' || !companionId) return [];
+      const matches = [...supervisors.entries()]
+        .filter(([, item]) => item.companionId === companionId)
+        .map(([name]) => name);
+      await Promise.all(matches.map((name) => this.remove(name)));
+      return matches;
+    },
+    companionEntries: () => [...supervisors.entries()]
+      .filter(([, item]) => item.companionId)
+      .map(([name, item]) => ({ name, companionId: item.companionId })),
     has: (name) => supervisors.has(name),
     status: () => [...supervisors.values()].map(({ state }) => ({ ...state })),
     call(name, method, ...args) {

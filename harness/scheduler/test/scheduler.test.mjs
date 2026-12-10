@@ -953,3 +953,53 @@ test('a run cut mid-turn by an engine restart is left for the engine to resume, 
   assert.equal(updates.length, 1);
   assert.equal(updates[0].reason, 'interrupted');
 });
+
+test('reconcileRun defers AGY runs marked resuming by the engine, even with aborted or stop drained replies (#60)', async () => {
+  const { reconcileRun, RESUME_GRACE_MS } = await import('../src/runner.mjs');
+  for (const [label, drainedMessages] of [
+    ['no tools (aborted)', [{ role: 'user', content: 'go' }, { role: 'assistant', stopReason: 'aborted', content: [] }]],
+    ['with tools (stop)', [{ role: 'user', content: 'go' }, { role: 'assistant', stopReason: 'stop', content: [{ type: 'toolCall', id: 'c1', name: 'read', arguments: {} }] }]],
+  ]) {
+    let entry = { sessionId: 'agy-1', runtimeId: null, status: 'stored', resuming: true };
+    const finalMessages = [...drainedMessages, { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'actually done' }] }];
+    const engine = {
+      connect: async () => ({
+        list: async () => [entry],
+        transcript: async () => ({ messages: drainedMessages }),
+        attach: async () => {},
+        subscribeSession: async (fn) => {
+          fn({ events: [{ sequence: 1, event: { type: 'agent_settled' } }] });
+          return async () => {};
+        },
+        command: async (cmd) => (cmd.type === 'get_state'
+          ? { isStreaming: false, pendingMessageCount: 0 }
+          : { messages: finalMessages }),
+        detach: async () => {},
+        close: async () => {},
+      }),
+    };
+    const updates = [];
+    const row = { id: `r-${label}`, sessionId: 'agy-1', status: 'running' };
+    const startedAt = 1_000_000;
+
+    // While the engine still lists the session as resuming, reconcileRun must not judge it prematurely.
+    assert.equal(
+      await reconcileRun({ row, engine, update: async (patch) => updates.push(patch), resumeGraceUntil: startedAt + RESUME_GRACE_MS, now: () => startedAt + 500 }),
+      undefined,
+      `${label}: deferred while engine is resuming`,
+    );
+    assert.deepEqual(updates, [], `${label}: no premature status recorded`);
+
+    // Once the engine resumes the session and clears `resuming`, reconcileRun attaches and records the true outcome.
+    entry = { sessionId: 'agy-1', runtimeId: 'rt-1', status: 'running' };
+    await reconcileRun({ row, engine, update: async (patch) => updates.push(patch), quietMs: 0, pollMs: 5 });
+    assert.equal(updates.length, 1, `${label}: records final outcome after resume`);
+    assert.equal(updates[0].status, 'success');
+
+    // Without `resuming`, a genuine aborted/completed stored session is judged immediately (not delayed).
+    const settledUpdates = [];
+    entry = { sessionId: 'agy-1', runtimeId: null, status: 'stored' };
+    await reconcileRun({ row, engine, update: async (patch) => settledUpdates.push(patch), resumeGraceUntil: startedAt + RESUME_GRACE_MS, now: () => startedAt + 500 });
+    assert.equal(settledUpdates.length, 1, `${label}: non-resuming stored run settles immediately`);
+  }
+});

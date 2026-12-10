@@ -52,6 +52,7 @@ export class SessionClient {
   discard(id) { return this.call(Management, 'discard', [id]); }
   threadRequests() { return this.call(Management, 'threadRequests', []); }
   settleThreadRequests(ids) { return this.call(Management, 'settleThreadRequests', [ids]); }
+  stopCompanionServices(id) { return this.call(Management, 'stopCompanionServices', [id]); }
   command(command) { return this.call(Control, 'command', [command], true); }
   snapshot() { return this.call(Control, 'snapshot', [], true); }
   reply(response) { return this.call(Control, 'reply', [response], true); }

@@ -215,6 +215,10 @@ export async function reconcileRun({ row, engine, update, log = () => {}, signal
       await waitForTurn(client, { signal, quietMs: 0, pollMs });
       return await finish(verdictFromMessages(await client.command({ type: 'get_messages' }), { noReply: 'interrupted' }));
     }
+    if (entry.resuming) {
+      log('reconcile deferred: the engine is resuming this run', { runId: row.id, sessionId: row.sessionId });
+      return undefined;
+    }
     const messages = (await client.transcript(row.sessionId))?.messages;
     // Right after an engine restart the engine reopens the runs it drained (drain.mjs), and may
     // not have reached this one yet: a turn cut mid-way is judged once that window has passed.

@@ -100,16 +100,32 @@ export async function takeResumeFile(file, { now = Date.now, maxAgeMs = RESUME_M
     .map((item) => ({ sessionId: item.sessionId, continue: item.continue === true }));
 }
 
+const RESUMED_LIVE_STATUS = new Set(['running', 'waiting']);
+
+async function waitForResumedTurnStart(client, beforeSequence, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const snap = await client.snapshot().catch(() => null);
+    if (!snap) return;
+    if (RESUMED_LIVE_STATUS.has(snap.status) || (Number.isFinite(snap.sequence) && snap.sequence > beforeSequence)) return;
+    await delay(25);
+  }
+}
+
 /** Take up what the previous engine left, through this engine's own socket like any presentation. */
-export async function resumeAfterRestart({ descriptor, resumeFile, onError = () => {}, now = Date.now }) {
-  const sessions = await takeResumeFile(resumeFile, { now }).catch((error) => { onError(error); return []; });
+export async function resumeAfterRestart({ descriptor, resumeFile, sessions: preloaded, onSessionDone = () => {}, onError = () => {}, now = Date.now }) {
+  const sessions = Array.isArray(preloaded)
+    ? preloaded
+    : await takeResumeFile(resumeFile, { now }).catch((error) => { onError(error); return []; });
   const results = [];
   for (const item of sessions) {
     const client = new SessionClient({ ...descriptor, onError });
     try {
       await client.connect();
       await client.attach(item.sessionId);
+      const beforeSequence = item.continue ? ((await client.snapshot().catch(() => null))?.sequence ?? 0) : 0;
       const answer = item.continue ? await client.command({ type: 'continue', resume: true }) : null;
+      if (answer?.continued === true) await waitForResumedTurnStart(client, beforeSequence);
       results.push({ ...item, continued: answer?.continued === true });
     } catch (error) {
       onError(new Error(`Could not resume ${item.sessionId} after the restart: ${error?.message ?? error}`));
@@ -117,6 +133,7 @@ export async function resumeAfterRestart({ descriptor, resumeFile, onError = () 
     } finally {
       await client.detach().catch(() => {});
       await client.close().catch(() => {});
+      try { onSessionDone(item.sessionId); } catch (error) { onError(error); }
     }
   }
   return results;
