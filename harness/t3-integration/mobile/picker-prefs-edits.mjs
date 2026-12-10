@@ -6,6 +6,13 @@ export const mobilePickerPrefsOverlays = [
 ];
 
 export const mobilePickerPrefsEdits = {
+  'apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx': [
+    [
+      '        {props.showProvider ? (\n          <View className="shrink-0">\n            {badge?.showBadge ? (',
+      '        {props.showProvider || props.option.providerDriver === "rubato-pi" ? (\n          <View className="shrink-0">\n            {props.showProvider && badge?.showBadge ? (',
+      'replace',
+    ],
+  ],
   'apps/mobile/src/persistence/mobile-preferences.ts': [
     [
       'import * as MobileSecureStorage from "./mobile-secure-storage";\n',
@@ -77,6 +84,11 @@ export const mobilePickerPrefsEdits = {
     [
       '      const collapsed = providerSectionIsCollapsed({\n        defaultExpanded: isPrimary || containsAppliedSelection,\n        hasExpansionOverride: session.providerExpansionOverrides.has(group.providerKey),\n        isNarrowed,\n      });',
       '      const collapsed = resolveSectionCollapsed({\n        key: group.providerKey,\n        defaultExpanded: isPrimary || containsAppliedSelection,\n        isNarrowed,\n        savedStates: session.pickerSectionStates,\n      });',
+      'replace',
+    ],
+    [
+      '      getItemType={(item) =>\n        item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind\n      }',
+      '      getItemType={(item) =>\n        item.kind === "model" && (item.showProvider || item.option.providerDriver === "rubato-pi")\n          ? "favoriteModel"\n          : item.kind\n      }',
       'replace',
     ],
   ],
