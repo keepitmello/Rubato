@@ -187,7 +187,7 @@ function normalizeDreamModels(value) {
 }
 export const DEFAULT_SETTINGS = Object.freeze({
   enabled: false,
-  heartbeat: Object.freeze({ enabled: true, everyMinutes: 30, quietDuringWish: true, reflectNote: '' }),
+  heartbeat: Object.freeze({ enabled: false, everyMinutes: 30, quietDuringWish: true, reflectNote: '' }),
   greetings: Object.freeze({ enabled: true }),
   schedule: Object.freeze({ sources: Object.freeze([]) }),
   location: Object.freeze({ source: '' }),
@@ -197,32 +197,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   steer: Object.freeze({ allow: Object.freeze([]) }),
   approval: Object.freeze({ askFirst: null }),
 });
-
-/**
- * Whether a companion model selection points to a Gemini model (Antigravity ACP `gemini-*` or
- * direct `<provider>/gemini-*`). Gemini's implicit cache has a short, unpredictable TTL without
- * guaranteed read extension, so periodic heartbeat and greeting wakes default off for Gemini.
- */
-export function isGeminiModelSelection(selection) {
-  const raw = typeof selection === 'string' ? selection : selection?.model;
-  if (typeof raw !== 'string') return false;
-  const model = raw.trim();
-  if (!model) return false;
-  const slash = model.lastIndexOf('/');
-  const bare = slash >= 0 ? model.slice(slash + 1) : model;
-  return /^gemini-/i.test(bare);
-}
-
-/**
- * Applies the Gemini rhythm defaults (heartbeat and greetings off) when a companion moves from a
- * non-Gemini model to a Gemini model. Switching between two Gemini models leaves any manual
- * opt-in intact. Returns true when settings were updated.
- */
-export function applyGeminiRhythmDefaults(previousSelection, nextSelection, env = process.env) {
-  if (!isGeminiModelSelection(nextSelection) || isGeminiModelSelection(previousSelection)) return false;
-  writeSettings({ heartbeat: { enabled: false }, greetings: { enabled: false } }, env);
-  return true;
-}
 /** A location source longer than this is not a path. */
 const LOCATION_SOURCE_LIMIT = 2048;
 

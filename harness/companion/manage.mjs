@@ -15,7 +15,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CARD_KEYS, CARD_LIMIT, FACT_LIMIT, ONBOARDING_CORE, ONBOARDING_ITEMS, PICTURE_TYPES, PIECES, PIECE_LIMIT,
-  companionPaths, iconSourcePicture, isGeminiModelSelection, memoryPiecePath, onboardingActive, personalPiecePath, pictureDir, pictureFile,
+  companionPaths, iconSourcePicture, memoryPiecePath, onboardingActive, personalPiecePath, pictureDir, pictureFile,
   readPieces, readProfile, seedPromptPieces, writePiece, writeProfile, writeSettings } from './companion.mjs';
 import { SvgRefused, sanitizeSvg } from './line-icon/line-icon.mjs';
 import { DEFAULT_COMPANION_ID, appHomesDir, companionEnv, newCompanionId, registerCompanion, retitleCompanion, unregisterCompanion, validModelSelection } from './registry.mjs';
@@ -53,12 +53,7 @@ export function createCompanion({ env = process.env, defaultsDir, now = Date.now
   try {
     seedPromptPieces({ defaultsDir, env: scoped });
     writeProfile({ facts: {}, deferred: [], onboarding: { startedAt: entry.createdAt } }, scoped);
-    writeSettings(
-      isGeminiModelSelection(chosen)
-        ? { enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false } }
-        : { enabled: true },
-      scoped,
-    );
+    writeSettings({ enabled: true }, scoped);
     registerCompanion(entry, env);
   } catch (error) {
     rmSync(home, { recursive: true, force: true });

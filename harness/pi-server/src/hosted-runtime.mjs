@@ -5,7 +5,7 @@ import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { buildStockPiArgs, stockPiSupportEnv } from '../../rubato-pi/src/launch.mjs';
 import { createSessionLink } from './session-link.mjs';
-import { COMPANION_ROLE, applyGeminiRhythmDefaults } from '../../companion/companion.mjs';
+import { COMPANION_ROLE } from '../../companion/companion.mjs';
 import { clearCompanionEnv, companionEnv, companionModelSelection, validModelSelection } from '../../companion/registry.mjs';
 import {
   COMPANION_AGY_PROVIDER,
@@ -586,7 +586,6 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                 if (freshContext) {
                   appendFreshCompanionWindow(runtime.session);
                 }
-                applyGeminiRhythmDefaults(previousSelection, selection, scope.env);
                 return transport.output({ id: command.id, type: 'response', command: command.type, success: true, data: result });
               } catch (error) {
                 return transport.output({ id: command.id, type: 'response', command: command.type, success: false, error: error.message });
