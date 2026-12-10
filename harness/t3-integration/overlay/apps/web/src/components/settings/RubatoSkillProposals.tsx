@@ -343,7 +343,7 @@ export function SkillProposalsSection({ environmentId }: { environmentId: Enviro
           {pending.length > 0 ? `${pending.length} waiting for approval` : "All caught up"}
         </span>
       }
-      footer="Drafted by the dream from verified passes under claude-prompting-lab standards. Nothing applies until you approve."
+      footer="Drafted from verified work. Nothing changes until you approve."
     >
       {pending.length === 0 ? (
         <MemoryRow>
@@ -500,7 +500,7 @@ export function RubatoSkillProposalNotice() {
           <DialogHeader>
             <DialogTitle>Skill proposals</DialogTitle>
             <DialogDescription>
-              Drafted from verified passes under claude-prompting-lab standards. Nothing changes until you approve.
+              Drafted from verified work. Nothing changes until you approve.
             </DialogDescription>
           </DialogHeader>
           <DialogPanel className="max-h-[68vh] divide-y divide-border/60 overflow-y-auto px-0">

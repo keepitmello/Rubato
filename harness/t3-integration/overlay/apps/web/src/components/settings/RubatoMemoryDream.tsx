@@ -51,6 +51,22 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
       reportError("Could not save the setting", cause);
     }
   };
+  const setSkillModels = async (field: "skillTriageModels" | "skillDraftModels", models: readonly DreamModel[] | null) => {
+    const previous = data.status;
+    if (previous) data.setStatus({ ...previous, [field]: models });
+    try {
+      const payload = models === null
+        ? null
+        : models.map((entry) => (entry.reasoning ? { model: entry.model, reasoning: entry.reasoning } : { model: entry.model }));
+      await rubatoMemory.config(
+        data.environmentId,
+        field === "skillTriageModels" ? { skillTriageModels: payload } : { skillDraftModels: payload },
+      );
+    } catch (cause) {
+      data.setStatus(previous);
+      reportError("Could not save the setting", cause);
+    }
+  };
   const setEnabled = async (store: string, enabled: boolean) => {
     const previous = data.stores;
     data.setStores(previous?.map((entry) => (entry.store === store ? { ...entry, enabled } : entry)) ?? null);
@@ -181,12 +197,76 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
             </span>
           </MemoryRow>
         ) : (
-          <DreamModelsEditor
-            models={data.status.models}
-            onChange={(models) => void setModels(models)}
-            title="Dream models"
-            description="It uses the first one that answers. Rubato's own memory requests (asking, summaries, overlaps) use the same list."
-          />
+          <>
+            <DreamModelsEditor
+              models={data.status.models}
+              onChange={(models) => void setModels(models)}
+              title="Dream models"
+              description="It uses the first one that answers (including Gemini via AGY). Memory asks, summaries, and skill suggestions default to this list."
+            />
+            {data.status.skillTriageModels ? (
+              <div className="space-y-1">
+                <DreamModelsEditor
+                  models={data.status.skillTriageModels}
+                  onChange={(models) => void setSkillModels("skillTriageModels", models)}
+                  title="Find reusable skills"
+                  description="Scans verified work for repeatable workflows. A lightweight model is enough."
+                  subject="finding skills"
+                />
+                <div className="px-4 pb-3">
+                  <Button size="sm" variant="ghost" onClick={() => void setSkillModels("skillTriageModels", null)}>
+                    Use dream models instead
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <MemoryRow
+                trailing={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void setSkillModels("skillTriageModels", data.status!.models)}
+                  >
+                    Choose models
+                  </Button>
+                }
+              >
+                <span>Find reusable skills</span>
+                <Muted>Using dream models. Scans verified work for repeatable workflows — a lightweight model is enough.</Muted>
+              </MemoryRow>
+            )}
+            {data.status.skillDraftModels ? (
+              <div className="space-y-1">
+                <DreamModelsEditor
+                  models={data.status.skillDraftModels}
+                  onChange={(models) => void setSkillModels("skillDraftModels", models)}
+                  title="Write skill drafts"
+                  description="Writes new skills or edits existing ones only when something worth keeping is found. A stronger model gives cleaner edits."
+                  subject="writing skill drafts"
+                />
+                <div className="px-4 pb-3">
+                  <Button size="sm" variant="ghost" onClick={() => void setSkillModels("skillDraftModels", null)}>
+                    Use dream models instead
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <MemoryRow
+                trailing={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void setSkillModels("skillDraftModels", data.status!.models)}
+                  >
+                    Choose models
+                  </Button>
+                }
+              >
+                <span>Write skill drafts</span>
+                <Muted>Using dream models. Runs only when something worth keeping is found — a stronger model gives cleaner edits.</Muted>
+              </MemoryRow>
+            )}
+          </>
         )}
       </MemoryCard>
 

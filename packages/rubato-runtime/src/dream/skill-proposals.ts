@@ -228,11 +228,8 @@ function formatDraftMessage(input: {
 
 function buildTriageLadder(draftLadder: readonly DreamRung[], explicit?: readonly DreamRung[]): DreamRung[] {
   if (explicit && explicit.length > 0) return [...explicit]
-  const out: DreamRung[] = [{ model: DEFAULT_JOB_MODEL.model, thinking: DEFAULT_JOB_MODEL.thinking }]
-  for (const rung of draftLadder) {
-    if (!out.some((existing) => existing.model === rung.model)) out.push(rung)
-  }
-  return out
+  if (draftLadder.length > 0) return [...draftLadder]
+  return [{ model: DEFAULT_JOB_MODEL.model, thinking: DEFAULT_JOB_MODEL.thinking }]
 }
 
 /**

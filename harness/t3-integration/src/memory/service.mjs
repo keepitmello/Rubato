@@ -215,6 +215,13 @@ export function createMemoryService(options = {}) {
       .filter((rung) => typeof rung?.model === 'string')
       .map((rung) => ({ model: rung.model, reasoning: REASONING.has(rung.thinking) ? rung.thinking : null }));
   }
+  function optionalLadderOf(rungs) {
+    if (!Array.isArray(rungs) || rungs.length === 0) return null;
+    const list = rungs
+      .filter((rung) => typeof rung?.model === 'string')
+      .map((rung) => ({ model: rung.model, reasoning: REASONING.has(rung.thinking) ? rung.thinking : null }));
+    return list.length > 0 ? list : null;
+  }
 
   function alive(pid) {
     if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -251,7 +258,12 @@ export function createMemoryService(options = {}) {
       running: STORE_NAME.test(entry.store) ? await runningState(entry.store) : null,
       lastGuiRun: STORE_NAME.test(entry.store) ? await lastGuiRun(entry.store) : null,
     })));
-    return { models: ladderOf(cliStatus), stores };
+    return {
+      models: ladderOf(cliStatus),
+      skillTriageModels: optionalLadderOf(cliStatus.skillTriageModels),
+      skillDraftModels: optionalLadderOf(cliStatus.skillDraftModels),
+      stores,
+    };
   }
 
   function summarize(runId, record) {
@@ -455,6 +467,10 @@ export function createMemoryService(options = {}) {
     const edits = [];
     let savedApiKey;
     if (input.models !== undefined) edits.push([['memory', 'dream', 'models'], ladderInput(input.models)]);
+    if (input.skillTriageModels === null) edits.push([['memory', 'dream', 'skill_triage_models'], undefined]);
+    else if (input.skillTriageModels !== undefined) edits.push([['memory', 'dream', 'skill_triage_models'], ladderInput(input.skillTriageModels, 'Skill finder')]);
+    if (input.skillDraftModels === null) edits.push([['memory', 'dream', 'skill_draft_models'], undefined]);
+    else if (input.skillDraftModels !== undefined) edits.push([['memory', 'dream', 'skill_draft_models'], ladderInput(input.skillDraftModels, 'Skill draft writer')]);
     // null puts titles back on the built-in ladder.
     if (input.titleModels === null) edits.push([['titles', 'models'], undefined]);
     else if (input.titleModels !== undefined) edits.push([['titles', 'models'], ladderInput(input.titleModels, 'Titles and summaries')]);

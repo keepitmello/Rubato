@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 import { launchProductModel } from "@rubato/model-core"
 
+import { isAgyDreamModel, runAgyDreamJob } from "./agy-job"
 import { failureLine, type ChildLaunch, type DreamAttempt, type DreamRung } from "./runner"
 
 // A memory job is one judgement by one model call, with no tools. Its whole input rides in the
@@ -111,14 +112,25 @@ export async function runJob<T>(request: JobRequest<T>): Promise<JobResult<T>> {
   for (const [index, rung] of request.ladder.entries()) {
     const sessionDir = join(request.dir, `session-${index + 1}`)
     const logPath = join(request.dir, `job-${index + 1}.log`)
-    const result = await spawnJob({
-      command: request.launch.command,
-      args: jobArgs(request.launch, promptPath, sessionDir, rung, request.message),
-      cwd: request.dir,
-      env: { ...request.env, ...request.launch.env },
-      logPath,
-      timeoutMs: request.timeoutMs ?? JOB_TIMEOUT_MS,
-    })
+    const result = isAgyDreamModel(rung.model) && request.spawnJob === undefined
+      ? await runAgyDreamJob({
+        model: rung.model,
+        ...(rung.thinking === undefined ? {} : { thinking: rung.thinking }),
+        systemPrompt: request.systemPrompt,
+        message: request.message,
+        cwd: request.dir,
+        env: { ...request.env, ...request.launch.env },
+        logPath,
+        timeoutMs: request.timeoutMs ?? JOB_TIMEOUT_MS,
+      })
+      : await spawnJob({
+        command: request.launch.command,
+        args: jobArgs(request.launch, promptPath, sessionDir, rung, request.message),
+        cwd: request.dir,
+        env: { ...request.env, ...request.launch.env },
+        logPath,
+        timeoutMs: request.timeoutMs ?? JOB_TIMEOUT_MS,
+      })
     usage = addUsage(usage, sessionUsage(sessionDir))
     if (result.code !== 0) {
       attempts.push({ model: rung.model, ok: false, error: await failureLine(logPath, result.code) })

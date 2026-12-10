@@ -150,6 +150,8 @@ export interface DreamModel {
 
 export interface MemoryStatus {
   readonly models: readonly DreamModel[];
+  readonly skillTriageModels?: readonly DreamModel[] | null;
+  readonly skillDraftModels?: readonly DreamModel[] | null;
   readonly stores: readonly MemoryStoreStatus[];
 }
 
@@ -492,6 +494,8 @@ export const rubatoMemory = {
     env: EnvironmentId | null,
     change:
       | { models: ReadonlyArray<{ model: string; reasoning?: DreamReasoning }> }
+      | { skillTriageModels: ReadonlyArray<{ model: string; reasoning?: DreamReasoning }> | null }
+      | { skillDraftModels: ReadonlyArray<{ model: string; reasoning?: DreamReasoning }> | null }
       | { store: string; enabled: boolean }
       /** null puts titles back on the built-in ladder. */
       | { titleModels: ReadonlyArray<{ model: string; reasoning?: DreamReasoning }> | null }
