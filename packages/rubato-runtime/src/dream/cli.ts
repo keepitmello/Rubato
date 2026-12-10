@@ -260,6 +260,10 @@ async function main(argv: readonly string[]): Promise<number> {
   const ladderFor = pickedModel !== undefined
     ? [{ model: pickedModel.split(":")[0]!, ...(pickedModel.includes(":") ? { thinking: pickedModel.split(":")[1]! } : {}) }]
     : jobs === undefined ? models : jobLadder
+  const skillTriageModels = dreamLadder(dream.skill_triage_models ?? [])
+  const skillDraftModels = dreamLadder(dream.skill_draft_models ?? [])
+  const skillTriageLadder = skillTriageModels.length > 0 ? skillTriageModels : models
+  const skillDraftLadder = skillDraftModels.length > 0 ? skillDraftModels : models
   const trialSinceMs = sinceIso === undefined ? undefined : Date.parse(sinceIso)
   if (trialSinceMs !== undefined && !Number.isFinite(trialSinceMs)) {
     process.stderr.write(`rubato dream: --since is not a date: ${sinceIso}\n`)
@@ -312,7 +316,14 @@ async function main(argv: readonly string[]): Promise<number> {
   }
 
   if (!due && named.length === 0 && migrateStore === undefined && !userNow) {
-    if (json) process.stdout.write(`${JSON.stringify({ models, stores: statuses }, null, 2)}\n`)
+    if (json) {
+      process.stdout.write(`${JSON.stringify({
+        models,
+        ...(skillTriageModels.length > 0 ? { skillTriageModels } : {}),
+        ...(skillDraftModels.length > 0 ? { skillDraftModels } : {}),
+        stores: statuses,
+      }, null, 2)}\n`)
+    }
     else printStatuses(statuses, [DEFAULT_JOB_MODEL, ...models.filter((rung) => rung.model !== DEFAULT_JOB_MODEL.model)])
     return 0
   }
@@ -411,8 +422,8 @@ async function main(argv: readonly string[]): Promise<number> {
           sessionPaths: [...storeSessionPaths],
           sinceMs: sinceOf,
           launch,
-          draftLadder: models.length > 0 ? models : ladderFor,
-          triageLadder: ladderFor,
+          draftLadder: skillDraftLadder.length > 0 ? skillDraftLadder : ladderFor,
+          triageLadder: skillTriageLadder.length > 0 ? skillTriageLadder : ladderFor,
           runDir: join(dreamDir(pathsOf(store)), "runs", record.runId, "skill-proposals"),
           runId: record.runId,
           env: childEnv(env),
@@ -458,8 +469,8 @@ async function main(argv: readonly string[]): Promise<number> {
             sessionPaths: companionPaths,
             sinceMs: () => lookbackMs,
             launch,
-            draftLadder: models.length > 0 ? models : ladderFor,
-            triageLadder: ladderFor,
+            draftLadder: skillDraftLadder.length > 0 ? skillDraftLadder : ladderFor,
+            triageLadder: skillTriageLadder.length > 0 ? skillTriageLadder : ladderFor,
             runDir: join(memoryRoot, "skill-proposals", "runs", record.runId || `companion-${now}`),
             runId: record.runId || undefined,
             env: childEnv(env),

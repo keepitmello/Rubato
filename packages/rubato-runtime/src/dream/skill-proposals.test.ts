@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { SpawnJob } from "./job"
+import { isAgyDreamModel, parseAgyDreamModel, resolveAgyDreamTarget } from "./agy-job"
 import { collectVerifiedSkillInputs, detectUserLanguage, discoverAllSessionFiles } from "./skill-evidence"
 import { evaluateSkillProposalGate } from "./skill-gate"
 import { runSkillProposalPass } from "./skill-proposals"
@@ -520,6 +521,87 @@ describe("runSkillProposalPass two-stage prompting-lab pipeline", () => {
       })
       expect(gateAfterReject.ok).toBe(false)
       expect(gateAfterReject.reasons.some((r) => r.includes("previously rejected"))).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("does not inject Haiku ahead of user-configured models and resolves isolated AGY accounts", async () => {
+    const root = makeTempDir("rubato-skill-agy-")
+    try {
+      expect(isAgyDreamModel("agy/main/gemini-4-neon")).toBe(true)
+      expect(isAgyDreamModel("openai-codex/gpt-6.2-astra")).toBe(false)
+      expect(parseAgyDreamModel("agy/sub/gemini-4-neon")).toEqual({ account: "sub", modelSlug: "gemini-4-neon" })
+      expect(parseAgyDreamModel("agy/gemini-4-carbon")).toEqual({ modelSlug: "gemini-4-carbon" })
+
+      // Verify isolated AGY account resolution picks the matching account label and token-isolation env.
+      const t3State = join(root, "userdata")
+      mkdirSync(t3State, { recursive: true })
+      writeFileSync(join(t3State, "settings.json"), JSON.stringify({
+        providerInstances: {
+          "agy-main": {
+            enabled: true,
+            driver: "antigravity",
+            displayName: "Antigravity [main]",
+            config: { binaryPath: "/usr/local/bin/agy", authMethod: "oauth-personal" },
+            environment: [
+              { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
+              { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+            ],
+          },
+          "agy-sub": {
+            enabled: true,
+            driver: "antigravity",
+            displayName: "Antigravity [sub]",
+            config: { binaryPath: "/usr/local/bin/agy", authMethod: "oauth-personal" },
+            environment: [
+              { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
+              { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+            ],
+          },
+        },
+      }), "utf8")
+
+      const resolvedSub = resolveAgyDreamTarget("agy/sub/gemini-4-neon", { HOME: root, RUBATO_T3_STATE_DIR: t3State })
+      expect(resolvedSub.modelSlug).toBe("gemini-4-neon")
+      expect(resolvedSub.profileArgs).toContain("--gemini-dir")
+      expect(resolvedSub.env.AGY_ACP_FORCE_FILE_STORAGE).toBe("1")
+      expect(resolvedSub.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1")
+
+      // When triageLadder is omitted, Stage 1 uses the user's draftLadder directly without prepending Haiku.
+      const memoryRoot = join(root, "memory")
+      const sessionsDir = join(root, "sessions")
+      const teamsDir = join(root, "teams")
+      const passSession = join(sessionsDir, "s.jsonl")
+      writeJsonlSession(passSession, {
+        id: "sess-no-haiku",
+        cwd: "/work/app",
+        turns: [{ user: "검증 완료해줘", assistant: "verifier verdict: PASS" }],
+      })
+      writeTeamVerifierRun(teamsDir, { teamRunId: "team-nh", leadSessionId: "sess-no-haiku", verdict: "PASS" })
+
+      const seenModels: string[] = []
+      const fakeSpawn: SpawnJob = async ({ args }) => {
+        const idx = args.indexOf("--model")
+        seenModels.push(idx >= 0 ? args[idx + 1]! : "")
+        return { code: 0, stdout: JSON.stringify({ candidates: [] }) }
+      }
+
+      await runSkillProposalPass({
+        store: "app",
+        memoryRoot,
+        sessionPaths: [passSession],
+        sinceMs: () => 0,
+        launch: FAKE_LAUNCH,
+        draftLadder: [{ model: "openai-codex/gpt-6.2-sol", thinking: "low" }],
+        runDir: join(root, "run-nh"),
+        home: root,
+        agentsSkillsDir: join(root, "skills"),
+        teamsRuntimeDir: teamsDir,
+        allowBundledProposals: false,
+        spawnJob: fakeSpawn,
+      })
+      expect(seenModels).toEqual(["openai-codex/gpt-6.2-sol"])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

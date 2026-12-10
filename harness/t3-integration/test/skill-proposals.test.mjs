@@ -255,3 +255,35 @@ test('rejects proposal, records fingerprint, and handles structural notes withou
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('saves and clears configurable 1st/2nd-stage skill proposal models including AGY Gemini ids', async () => {
+  const root = makeTemp();
+  try {
+    const home = path.join(root, 'home');
+    const memoryRoot = path.join(home, '.rubato', 'memory');
+    mkdirSync(path.join(home, '.rubato'), { recursive: true });
+    writeFileSync(path.join(home, '.rubato', 'rubato.jsonc'), '{ "memory": { "dream": {} } }\n', 'utf8');
+
+    const svc = createMemoryService({
+      env: { ...process.env, HOME: home, RUBATO_MEMORY_HOME: memoryRoot },
+    });
+
+    await svc.handle('config', {
+      skillTriageModels: [{ model: 'agy/main/gemini-4-neon', reasoning: 'low' }],
+      skillDraftModels: [{ model: 'openai-codex/gpt-6.2-astra', reasoning: 'high' }],
+    });
+
+    const savedText = readFileSync(path.join(home, '.rubato', 'rubato.jsonc'), 'utf8');
+    assert.ok(savedText.includes('agy/main/gemini-4-neon'));
+    assert.ok(savedText.includes('openai-codex/gpt-6.2-astra'));
+    assert.ok(savedText.includes('skill_triage_models'));
+    assert.ok(savedText.includes('skill_draft_models'));
+
+    await svc.handle('config', { skillTriageModels: null, skillDraftModels: null });
+    const clearedText = readFileSync(path.join(home, '.rubato', 'rubato.jsonc'), 'utf8');
+    assert.equal(clearedText.includes('skill_triage_models'), false);
+    assert.equal(clearedText.includes('skill_draft_models'), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
