@@ -38,6 +38,8 @@ test('the Mac asks OpenAI for a short-lived transcription key and hands back onl
   assert.deepEqual(transcription.keywords, ['Rubato', '루바토', 'INFINOX']);
   // A live-only model takes no server turn detection; it streams words as they are heard.
   assert.equal(body.session.audio.input.turn_detection, undefined);
+  // Avoid server-side noise reduction on top of microphone audio; it clips Korean consonants.
+  assert.equal(body.session.audio.input.noise_reduction, undefined);
 });
 
 test('POST /rubato/voice/live answers the desktop and the phone, nothing else', async (t) => {

@@ -549,7 +549,6 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
       audio: {
         input: {
           transcription: transcriptionConfig,
-          noise_reduction: { type: 'near_field' },
         },
       },
     };

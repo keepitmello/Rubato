@@ -42,8 +42,6 @@ export function liveSessionConfig({ model = LIVE_TRANSCRIPTION_MODEL, hints = DE
           languages,
           delay: LIVE_TRANSCRIPTION_DELAY,
         },
-        // 폰을 입에 대고 말하는 거리. 통화처럼 스피커 소리가 섞이는 자리가 아니다.
-        noise_reduction: { type: 'near_field' },
       },
     },
   };

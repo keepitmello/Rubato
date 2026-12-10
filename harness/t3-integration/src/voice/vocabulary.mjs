@@ -23,7 +23,10 @@ export const DICTATION_HINTS_MAX = 40;
 const CORRECTIONS_MAX_LINES = 2000;
 /** 후처리에 넘길 오인식 짝 상한. */
 export const FREQUENT_CORRECTIONS_MAX = 30;
-const RECENT_CORRECTION_DAYS = 7;
+/** 같은 오인식 짝이 이 시간 안에 반복 기록되면 한 번의 전송 버스트로 본다. */
+const CORRECTION_DEDUPE_WINDOW_MS = 60_000;
+/** 연속 중복 요청이 파일에 거듭 쌓이지 않게 막는 창. */
+const CORRECTION_RECORD_DEDUPE_MS = 10_000;
 /** 최근 용어가 힌트에 머무는 날수. 사용자 꿈이 하루 한 번 같은 고친 기록을 본 목록에 합친다. */
 export const RECENT_TERM_DAYS = 3;
 const RECENT_TERMS_MAX = 40;
@@ -62,21 +65,45 @@ export function correctionsPath(env = process.env) {
   return path.join(memoryRoot(env), 'agents', 'user.shared', 'runtime', 'dictation-corrections.jsonl');
 }
 
-/** 목록 파일의 `## Conclusion` 아래 `- 용어` 줄들. 힌트로 실을 수 없는 줄은 뺀다. */
+/** 1차 실시간 힌트로 안전한 용어인가. 1음절 한국어·1글자는 엉뚱한 소리를 끌어당겨 제외한다. */
+export function isLiveHintSafe(term) {
+  return typeof term === 'string' && [...term.trim()].length >= 2;
+}
+
+/**
+ * 목록 파일의 `## Conclusion` 아래 `- 용어` 줄들. `## Evidence` 에 기록된 최신 날짜 순으로
+ * 정렬해 최근 용어가 1차 힌트 상한 밖으로 밀리지 않게 한다. 힌트로 실을 수 없는 줄은 뺀다.
+ */
 export function parseDictationTerms(markdown) {
   const terms = [];
-  let inList = false;
+  const evidenceDates = new Map();
+  let section = null;
   for (const line of String(markdown ?? '').split('\n')) {
-    if (/^##\s/.test(line)) { inList = /^##\s+Conclusion\s*$/i.test(line); continue; }
-    if (!inList) continue;
-    const match = /^\s*[-*]\s+(.+?)\s*$/.exec(line);
-    if (!match) continue;
-    const term = match[1].replace(/^`(.*)`$/, '$1').trim();
-    if (term === '' || term.length > 60 || /[<>\r\n]/.test(term) || terms.includes(term)) continue;
-    terms.push(term);
-    if (terms.length >= DICTATION_TERMS_MAX) break;
+    if (/^##\s/.test(line)) {
+      if (/^##\s+Conclusion\s*$/i.test(line)) section = 'conclusion';
+      else if (/^##\s+Evidence\s*$/i.test(line)) section = 'evidence';
+      else section = null;
+      continue;
+    }
+    if (section === 'conclusion') {
+      const match = /^\s*[-*]\s+(.+?)\s*$/.exec(line);
+      if (!match) continue;
+      const term = match[1].replace(/^`(.*)`$/, '$1').trim();
+      if (term === '' || term.length > 60 || /[<>\r\n]/.test(term) || terms.includes(term)) continue;
+      terms.push(term);
+    } else if (section === 'evidence') {
+      const match = /^\s*[-*]\s+(\d{4}-\d{2}-\d{2})\s*·\s*`([^`]+)`/.exec(line);
+      if (!match) continue;
+      const [, date, term] = match;
+      const prev = evidenceDates.get(term);
+      if (!prev || date > prev) evidenceDates.set(term, date);
+    }
   }
-  return terms;
+  return terms
+    .map((term, index) => ({ term, date: evidenceDates.get(term) ?? '', index }))
+    .sort((a, b) => (a.date === b.date ? a.index - b.index : (a.date < b.date ? 1 : -1)))
+    .slice(0, DICTATION_TERMS_MAX)
+    .map((entry) => entry.term);
 }
 
 /** 이 사람의 용어: 최근 용어를 앞에, 꿈이 관리하는 목록을 뒤에, 겹침 없이 DICTATION_TERMS_MAX 까지. */
@@ -88,23 +115,27 @@ export function dictationTerms(env = process.env, now = Date.now) {
 
 /**
  * 1차 음성 인식에 보낼 힌트: 개인 용어(최근 용어 최우선)를 앞에 두고 기본 힌트를 채워
- * DICTATION_HINTS_MAX 까지만 자른다. 나머지 개인 용어는 후처리 단계가 전부 본다.
+ * 1음절 소리 자석을 걸러낸 뒤 DICTATION_HINTS_MAX 까지만 자른다.
  */
 export function dictationHints(env = process.env, defaults = [], now = Date.now) {
-  return [...new Set([...dictationTerms(env, now), ...(defaults ?? [])])].slice(0, DICTATION_HINTS_MAX);
+  return [...new Set([...dictationTerms(env, now), ...(defaults ?? [])])]
+    .filter(isLiveHintSafe)
+    .slice(0, DICTATION_HINTS_MAX);
 }
 
 /**
- * 고친 기록과 최근 용어에서 자주 반복되거나 최근 잡힌 `from → to` 오인식 짝을 추린다.
- * 2회 이상 반복된 짝과 최근 7일 내 고친 짝을 빈도·최신순으로 돌려주어, 후처리 모델이 문맥에 맞게
- * 교정하는 참고표로 쓴다.
+ * 고친 기록에서 서로 다른 시점(60초 이상 간격)에 2회 이상 진짜로 반복된 `from → to` 오인식 짝만
+ * 추린다. 1회성 문장 수정·오타, 1글자 치환, 같은 전송의 인터리빙 중복 버스트는 걸러 낸다.
  */
 export function frequentCorrections(env = process.env, { maxPairs = FREQUENT_CORRECTIONS_MAX, now = Date.now } = {}) {
+  void now;
   const counts = new Map();
+  const lastSeenByKey = new Map();
   const add = (from, to, atMs, weight = 1) => {
     const f = String(from ?? '').trim();
     const t = String(to ?? '').trim();
     if (!f || !t || f === t || f.length > 60 || t.length > 60 || /[<>\r\n]/.test(f) || /[<>\r\n]/.test(t)) return;
+    if ([...f].length < 2) return;
     const key = `${f}\0${t}`;
     const prev = counts.get(key);
     if (prev) {
@@ -114,33 +145,23 @@ export function frequentCorrections(env = process.env, { maxPairs = FREQUENT_COR
       counts.set(key, { from: f, to: t, count: weight, lastAt: atMs });
     }
   };
-  const recentSince = now() - RECENT_TERM_DAYS * 24 * 60 * 60_000;
-  for (const entry of readRecent(env)) {
-    const atMs = Date.parse(entry.at);
-    if (Number.isFinite(atMs) && atMs >= recentSince && typeof entry.heard === 'string') {
-      add(entry.heard, entry.term, atMs, 2);
-    }
-  }
   try {
     const raw = readFileSync(correctionsPath(env), 'utf8').split('\n').filter(Boolean);
-    // 같은 전송에서 연속 중복 기록된 줄(5초 이내 동일 from/to)은 1건으로 센다.
-    let prevKey = '';
-    let prevMs = 0;
+    // 같은 전송에서 인터리빙되어 중복 기록된 줄(60초 이내 동일 from/to)은 1건으로 센다.
     for (const line of raw) {
       let entry;
       try { entry = JSON.parse(line); } catch { continue; }
       const atMs = Date.parse(entry?.at);
       const ms = Number.isFinite(atMs) ? atMs : 0;
-      const key = `${entry?.from}\0${entry?.to}`;
-      if (key === prevKey && Math.abs(ms - prevMs) < 5_000) continue;
-      prevKey = key;
-      prevMs = ms;
+      const key = `${String(entry?.from ?? '').trim()}\0${String(entry?.to ?? '').trim()}`;
+      const prevMs = lastSeenByKey.get(key);
+      if (prevMs !== undefined && Math.abs(ms - prevMs) < CORRECTION_DEDUPE_WINDOW_MS) continue;
+      lastSeenByKey.set(key, ms);
       add(entry?.from, entry?.to, ms, 1);
     }
   } catch { /* 기록 없음 */ }
-  const cutoff = now() - RECENT_CORRECTION_DAYS * 24 * 60 * 60_000;
   return [...counts.values()]
-    .filter((item) => item.count >= 2 || item.lastAt >= cutoff)
+    .filter((item) => item.count >= 2)
     .sort((a, b) => (b.count - a.count) || (b.lastAt - a.lastAt))
     .slice(0, maxPairs)
     .map(({ from, to, count }) => ({ from, to, count }));
@@ -256,15 +277,37 @@ export function correctionPairs(heard, sent) {
 export function recordCorrections({ heard, sent }, { env = process.env, now = Date.now, onRecorded } = {}) {
   const list = (Array.isArray(heard) ? heard : [heard]).filter((text) => typeof text === 'string').slice(0, 20);
   if (typeof sent !== 'string' || sent.length > 100_000) return 0;
-  const at = new Date(now()).toISOString();
+  const nowMs = now();
+  const at = new Date(nowMs).toISOString();
+  const seenInBatch = new Set();
   const pairs = [];
   for (const text of list) {
     if (text.length > 20_000) continue;
-    pairs.push(...correctionPairs(text, sent));
+    for (const pair of correctionPairs(text, sent)) {
+      const key = `${pair.from}\0${pair.to}`;
+      if (seenInBatch.has(key)) continue;
+      seenInBatch.add(key);
+      pairs.push(pair);
+    }
   }
   if (pairs.length === 0) return 0;
-  const lines = pairs.map((pair) => JSON.stringify({ at, ...pair }));
   const file = correctionsPath(env);
+  // 여러 입력창이 동시에 같은 전송을 보고하는 중복 버스트를 막는다.
+  const recentKeys = new Set();
+  try {
+    const tail = readFileSync(file, 'utf8').split('\n').filter(Boolean).slice(-40);
+    for (const line of tail) {
+      let entry;
+      try { entry = JSON.parse(line); } catch { continue; }
+      const ms = Date.parse(entry?.at);
+      if (Number.isFinite(ms) && Math.abs(nowMs - ms) < CORRECTION_RECORD_DEDUPE_MS) {
+        recentKeys.add(`${entry?.from}\0${entry?.to}`);
+      }
+    }
+  } catch { /* 아직 파일 없음 */ }
+  const fresh = pairs.filter((pair) => !recentKeys.has(`${pair.from}\0${pair.to}`));
+  if (fresh.length === 0) return 0;
+  const lines = fresh.map((pair) => JSON.stringify({ at, ...pair }));
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   appendFileSync(file, `${lines.join('\n')}\n`, { mode: 0o600 });
   try {
@@ -273,6 +316,6 @@ export function recordCorrections({ heard, sent }, { env = process.env, now = Da
       writeFileSync(file, `${kept.join('\n')}\n`, { mode: 0o600 });
     }
   } catch { /* 덜어 내기는 다음 번에 */ }
-  onRecorded?.(pairs);
+  onRecorded?.(fresh);
   return lines.length;
 }

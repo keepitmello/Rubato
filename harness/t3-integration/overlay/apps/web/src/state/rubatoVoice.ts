@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import {
   createLiveDictation,
+  LIVE_SAMPLE_RATE,
   type LiveAudioSink,
   type LiveMicrophone,
   type LiveMicrophoneEvents,
@@ -117,11 +118,18 @@ function reporting<T>(
  */
 async function openWebMicrophone(sink: LiveAudioSink, events?: LiveMicrophoneEvents): Promise<LiveMicrophone> {
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    // Dictation has no speaker playback; disabling browser DSP preserves Korean consonant transients.
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
   });
-  const context = new AudioContext();
+  let context: AudioContext;
+  try {
+    context = new AudioContext({ sampleRate: LIVE_SAMPLE_RATE });
+  } catch {
+    context = new AudioContext();
+  }
   const source = context.createMediaStreamSource(stream);
-  const processor = context.createScriptProcessor(2048, 1, 1);
+  const bufferSize = context.sampleRate <= LIVE_SAMPLE_RATE ? 1024 : 2048;
+  const processor = context.createScriptProcessor(bufferSize, 1, 1);
   const muted = context.createGain();
   muted.gain.value = 0;
   let stopped = false;

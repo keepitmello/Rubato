@@ -20,14 +20,14 @@ import { macFetch } from "../rubato-push/sync";
 import { macVoiceFailureMessage } from "./macVoiceFailures";
 
 const LIVE_ROUTE = "/rubato/voice/live";
-/** Where the phone asks the Mac to clean up obvious misrecognitions after stop (src/voice/cleanup.mjs). */
-const CLEANUP_ROUTE = "/rubato/voice/cleanup";
 /** Where a composer reports a dictation the person changed before sending (src/voice/vocabulary.mjs). */
 const CORRECTIONS_ROUTE = "/rubato/voice/corrections";
 
 /** The paired Macs, as the voice provider last handed them over; reports go to the same Mac. */
 let connectionsReader: (() => ReadonlyArray<SavedRemoteConnection>) | null = null;
 const dictatedListeners = new Set<(text: string) => void>();
+let lastReportedEditsKey = "";
+let lastReportedEditsAt = 0;
 /** The app's one dictation, once the voice provider made it. */
 let warmCurrent: (() => void) | null = null;
 let invalidateWarmCurrent: (() => void) | null = null;
@@ -58,28 +58,15 @@ export function onDictated(listener: (text: string) => void): () => void {
 export function reportDictationEdits(edits: { readonly heard: ReadonlyArray<string>; readonly sent: string }): void {
   const mac = connectionsReader ? pickMac(connectionsReader()) : null;
   if (!mac) return;
+  const key = JSON.stringify(edits);
+  const now = Date.now();
+  if (key === lastReportedEditsKey && now - lastReportedEditsAt < 5_000) return;
+  lastReportedEditsKey = key;
+  lastReportedEditsAt = now;
   void macFetch(fetch, mac.access, `${mac.baseUrl}${CORRECTIONS_ROUTE}`, {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(edits),
   }).catch(() => {});
-}
-
-async function cleanupWithMac(transcript: string, signal?: AbortSignal): Promise<string> {
-  if (transcript.trim().length <= 1) return transcript;
-  const mac = connectionsReader ? pickMac(connectionsReader()) : null;
-  if (!mac) return transcript;
-  try {
-    const response = await macFetch(fetch, mac.access, `${mac.baseUrl}${CLEANUP_ROUTE}`, {
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ transcript }),
-      signal,
-    });
-    if (!response.ok) return transcript;
-    const payload = (await response.json().catch(() => null)) as { readonly text?: unknown } | null;
-    return typeof payload?.text === "string" && payload.text.trim().length > 0 ? payload.text : transcript;
-  } catch {
-    return transcript;
-  }
 }
 
 type MacConnection = {
@@ -133,7 +120,11 @@ let liveKitEvents: NativeEventEmitter | null = null;
 async function openPhoneMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone> {
   const sinks = NativeModules.LivekitReactNativeModule as LiveKitAudioSinks | undefined;
   if (!sinks) throw failed("Dictation needs the app's audio module. Update the app.");
-  const stream = await mediaDevices.getUserMedia({ audio: true });
+  // Dictation has no speaker playback; disabling WebRTC AEC/NS/AGC preserves Korean consonant transients.
+  // Both iOS (WebRTCModule+RTCMediaStream.m) and Android (GetUserMediaImpl.java) read these keys even though the .d.ts omits them.
+  const stream = await mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } as never,
+  });
   const track = stream.getAudioTracks()[0];
   if (!track) {
     for (const each of stream.getTracks()) each.stop();
@@ -293,9 +284,8 @@ export function createMacLiveDictation(
         },
         transcribe: async (uri, transcribeOptions) => {
           const raw = await prepared.transcribe(uri, transcribeOptions);
-          const cleaned = await cleanupWithMac(raw, transcribeOptions.signal);
-          for (const listener of dictatedListeners) listener(cleaned);
-          return cleaned;
+          for (const listener of dictatedListeners) listener(raw);
+          return raw;
         },
       };
     },

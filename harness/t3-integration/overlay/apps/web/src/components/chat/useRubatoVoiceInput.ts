@@ -11,7 +11,6 @@ import { isElectron } from "../../env";
 import { createDictationEdits, withRubatoVoiceMark } from "@t3tools/shared/rubatoLiveDictation";
 
 import {
-  cleanupDictationTranscript,
   createRubatoLiveDictation,
   reportDictationEdits,
   type RubatoVoiceFailure,
@@ -75,28 +74,12 @@ export function useRubatoVoiceInput(input: {
         lastFailure.current = failure;
       },
       (status) => controllerRef.current?.handleRecorderStatus(status),
+      (text) => edits.current.dictated(text),
     );
     liveRef.current = live;
     controllerRef.current = new VoiceInputController({
       recorder: live.recorder,
       getTranscriber: () => live.transcriber,
-      postProcess: async (transcript, { signal, draft }) => {
-        const start = Math.max(0, Math.min(draft.selection.start, draft.text.length));
-        const end = Math.max(start, Math.min(draft.selection.end, draft.text.length));
-        const cleaned = await cleanupDictationTranscript(
-          latest.current.environmentId,
-          {
-            transcript,
-            draft: {
-              before: draft.text.slice(0, start),
-              after: draft.text.slice(end),
-            },
-          },
-          signal,
-        );
-        edits.current.dictated(cleaned);
-        return cleaned;
-      },
       requestPermission: async () => {
         // The Mac's key is minted while the microphone permission is checked.
         live.warm();
