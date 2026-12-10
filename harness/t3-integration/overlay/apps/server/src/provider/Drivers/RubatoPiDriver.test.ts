@@ -253,3 +253,44 @@ it.live("rubatoBridgeFor resolves through ProviderInstanceRegistry wrapping, sur
   Effect.scoped,
   Effect.provide(Layer.mergeAll(layer, Layer.mock(SecretResolver.SecretResolver)({}))),
 ));
+
+it.effect("forwards the text generation operation name to bridge.generateText", () => Effect.gen(function* () {
+  const folder = mkdtempSync(join(tmpdir(), "rubato-driver-textgen-"));
+  const bridgeModule = join(folder, "bridge.mjs");
+  writeFileSync(bridgeModule, `
+const model = { provider: "stub", id: "model", name: "Stub", reasoning: true, contextWindow: 100000 };
+export function createBridge() {
+  const calls = (globalThis.rubatoDriverTextGenCalls = []);
+  return {
+    claimed: new Set(), pendingPrompts: new Map(), skillNames: new Set(), resumedSessions: new Set(),
+    async catalogue() { return { models: [model], model, slashCommands: [], skills: [] }; },
+    async generateText(input) {
+      calls.push(input);
+      return JSON.stringify({ title: "ACP 자동 리네임", needsRefinement: false });
+    },
+    async close() {},
+  };
+}
+`);
+  const instance = yield* RubatoPiDriver.create({
+    instanceId: ProviderInstanceId.make("rubato-textgen-test"),
+    displayName: "Rubato",
+    enabled: true,
+    environment: [],
+    config: { bridgeModule, descriptorPath: join(folder, "descriptor.json"), catalogueCwd: folder },
+  });
+  const result = yield* instance.textGeneration.generateThreadTitle({
+    cwd: folder,
+    message: "acp로 열린 세션은 자동 리네임이 안돌아감",
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("rubato-textgen-test"),
+      model: "b-ai/deepseek-v4.1-flash",
+    },
+  });
+  assert.strictEqual(result.title, "ACP 자동 리네임");
+  const calls = (globalThis as unknown as { rubatoDriverTextGenCalls: Array<{ model: string; operation?: string }> })
+    .rubatoDriverTextGenCalls;
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0]?.model, "b-ai/deepseek-v4.1-flash");
+  assert.strictEqual(calls[0]?.operation, "generateThreadTitle");
+}).pipe(Effect.scoped, Effect.provide(layer)));

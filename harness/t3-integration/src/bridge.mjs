@@ -18,6 +18,7 @@ import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, realpat
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { runPrint, stockEngineLaunch } from './stats/stories.mjs';
+import { loadLanguage, loadTitleModels } from '../../pi-runtime/features/session-title/session-title.mjs';
 function t3BridgeLog(message, extra) {
   try {
     const dir = path.join(os.homedir(), '.rubato-pi', 'logs');
@@ -31,6 +32,29 @@ import path from 'node:path';
 import os from 'node:os';
 import { RUBATO_VOICE_MARK } from './voice/submit.mjs';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+
+/**
+ * Candidate models for T3's background text generation (ACP thread titles, commit messages,
+ * PR descriptions, branch names). Rubato hides T3's own text-generation model pickers and keeps
+ * the user's ladder in `titles.models` (rubato.jsonc), so the ladder leads and the requested T3
+ * model stays as a last fallback when it is not already on the ladder.
+ */
+export function textGenerationCandidates({ model, reasoning, ladder = loadTitleModels() } = {}) {
+  const candidates = [];
+  const seen = new Set();
+  for (const entry of Array.isArray(ladder) ? ladder : []) {
+    if (!entry?.provider || !entry?.id) continue;
+    const id = `${entry.provider}/${entry.id}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    candidates.push(entry.reasoning ? { model: id, reasoning: entry.reasoning } : { model: id });
+  }
+  const requested = typeof model === 'string' ? model.trim() : '';
+  if (requested && !seen.has(requested)) {
+    candidates.push(reasoning ? { model: requested, reasoning } : { model: requested });
+  }
+  return candidates;
+}
 
 // 소켓이 끊기면 pi-client 는 이 문구들로 던진다. 서버가 다시 떠도 이미 만들어 둔
 // 클라이언트는 되살아나지 않으니, 붙잡고 있던 것을 버리고 새 연결로 한 번 더 친다.
@@ -335,14 +359,15 @@ export class RubatoPiBridge {
   constructor({ descriptorPath, instanceId, emit = () => {}, onError = () => {}, projectedMessages = async () => [],
     appendSessionMessage = async () => {}, projectedThread = async () => null, shows = userStartedSession,
     rewindConversation = async () => { throw new Error("T3's revert is not bound yet"); }, sessionStateDir = null,
-    backfillMs = BACKFILL_MS, findEngine = ensureDescriptor, catalogueStaleMs = CATALOGUE_STALE_MS, push = null }) {
+    backfillMs = BACKFILL_MS, findEngine = ensureDescriptor, catalogueStaleMs = CATALOGUE_STALE_MS, push = null,
+    runTextPrint = null, titleModels = loadTitleModels, titleLanguage = loadLanguage }) {
     // appendSessionMessage(threadId, item) writes a session message into the T3
     // thread; the T3 server binds it (RubatoPiInventory.ts), like projectedMessages.
     // rewindConversation(threadId, { afterTurn, turns }) asks T3 to revert `turns` turns
     // before the turn `afterTurn` and that turn too (/rewind); T3's revert then comes
     // back through rollbackThread like a rewind from a button.
     Object.assign(this, { descriptorPath, instanceId, emit, onError, projectedMessages, appendSessionMessage, projectedThread, shows,
-      rewindConversation, sessionStateDir, findEngine, catalogueStaleMs });
+      rewindConversation, sessionStateDir, findEngine, catalogueStaleMs, runTextPrint, titleModels, titleLanguage });
     // Phone notifications (push/service.mjs): told which threads are companions' rooms and what a
     // companion said in one, and asked whether a thread's run is one a companion opened.
     // createBridge, the server's, sets it; a bridge built bare pushes nothing.
@@ -1892,14 +1917,43 @@ export class RubatoPiBridge {
    * One-shot text generation for T3's thread titles, commit messages, PR descriptions, and
    * branch names (RubatoPiDriver.ts textGeneration). Runs the stock engine in print mode
    * with no session, tools, or extensions so it leaves no history and finishes quickly.
+   * Walks Rubato's `titles.models` ladder first so ACP thread titles and other T3 text tasks
+   * follow the user's configured ladder (and `language` for thread titles) instead of getting
+   * stuck on T3's hidden single-model setting.
    */
-  async generateText({ model, prompt, systemPrompt = 'Follow the user instructions and return only the requested output.', reasoning, timeoutMs = 45_000 }) {
-    this.printLaunch ??= stockEngineLaunch(REPO_ROOT, process.env).catch((error) => {
-      this.printLaunch = undefined;
-      throw error;
+  async generateText({ model, prompt, systemPrompt = 'Follow the user instructions and return only the requested output.', reasoning, operation, timeoutMs = 45_000 }) {
+    const candidates = textGenerationCandidates({
+      model,
+      reasoning,
+      ladder: (this.titleModels ?? loadTitleModels)(),
     });
-    const launch = await this.printLaunch;
-    return runPrint({ launch, env: process.env, model, reasoning, systemPrompt, prompt, timeoutMs });
+    if (candidates.length === 0) throw new Error('No text generation model configured');
+    const language = operation === 'generateThreadTitle' ? (this.titleLanguage ?? loadLanguage)() : undefined;
+    const effectiveSystemPrompt = language ? `${systemPrompt}\nWrite the title in ${language}.` : systemPrompt;
+    let run = this.runTextPrint;
+    if (!run) {
+      this.printLaunch ??= stockEngineLaunch(REPO_ROOT, process.env).catch((error) => {
+        this.printLaunch = undefined;
+        throw error;
+      });
+      const launch = await this.printLaunch;
+      run = (request) => runPrint({ launch, env: process.env, ...request });
+    }
+    const failures = [];
+    for (const candidate of candidates) {
+      try {
+        return await run({
+          model: candidate.model,
+          reasoning: candidate.reasoning,
+          systemPrompt: effectiveSystemPrompt,
+          prompt,
+          timeoutMs,
+        });
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    throw new Error(failures.join('; ') || 'No text generation model succeeded');
   }
   async stopSession(threadId) {
     await this.openings.get(threadId)?.catch(() => {});

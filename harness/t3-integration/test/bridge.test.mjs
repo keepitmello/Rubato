@@ -10,7 +10,7 @@ import { RpcWorker } from '../../pi-server/src/rpc-worker.mjs';
 import { SessionClient } from '../../pi-server/src/client.mjs';
 import { RubatoPiBridge, THREAD_REQUEST_PASSES } from '../src/bridge.mjs';
 import { outlineEntry } from '../../pi-server/src/session-worker.mjs';
-import { CATALOGUE_REUSE_MS, companionCut, companionEntry, handleCacheWarmingRequest, rewindPlan, stepRewindPlan, userStartedSession } from '../src/bridge.mjs';
+import { CATALOGUE_REUSE_MS, companionCut, companionEntry, handleCacheWarmingRequest, rewindPlan, stepRewindPlan, textGenerationCandidates, userStartedSession } from '../src/bridge.mjs';
 import { errorDetail, EventProjection, sessionMessageId } from '../src/events.mjs';
 import {t3Modules} from './t3-source.mjs';
 import { CODEX_ULTRAFAST_MODEL_IDS } from '../../../packages/model-core/src/product-model-catalog.mjs';
@@ -2069,4 +2069,64 @@ test('a completion notice survives an unavailable app and retries the same event
   await bridge.applyThreadRequests();
   assert.equal(new Set(applied.map(item => item.id)).size, 1);
   assert.deepEqual(await service.host.threadRequests.pending(), []);
+});
+
+test('generateText walks Rubato title models before falling back to the requested model and applies title language', async () => {
+  assert.deepEqual(
+    textGenerationCandidates({
+      model: 'b-ai/deepseek-v4.1-flash',
+      reasoning: 'low',
+      ladder: [
+        { provider: 'anthropic', id: 'claude-haiku-5-5', reasoning: 'low' },
+        { provider: 'opengateway', id: 'deepseek/deepseek-v4.1-flash-eco' },
+        { provider: 'anthropic', id: 'claude-haiku-5-5', reasoning: 'off' },
+      ],
+    }),
+    [
+      { model: 'anthropic/claude-haiku-5-5', reasoning: 'low' },
+      { model: 'opengateway/deepseek/deepseek-v4.1-flash-eco' },
+      { model: 'b-ai/deepseek-v4.1-flash', reasoning: 'low' },
+    ],
+  );
+
+  const calls = [];
+  const bridge = Object.create(RubatoPiBridge.prototype);
+  bridge.titleModels = () => [
+    { provider: 'anthropic', id: 'claude-haiku-5-5', reasoning: 'low' },
+    { provider: 'opengateway', id: 'deepseek/deepseek-v4.1-flash-eco', reasoning: 'low' },
+  ];
+  bridge.titleLanguage = () => 'Korean';
+  bridge.runTextPrint = async (request) => {
+    calls.push(request);
+    if (request.model === 'anthropic/claude-haiku-5-5') {
+      throw new Error('anthropic/claude-haiku-5-5 exited 1: No credential slots available');
+    }
+    return '{"title":"ACP 자동 리네임 수정","needsRefinement":false}';
+  };
+
+  const result = await bridge.generateText({
+    model: 'b-ai/deepseek-v4.1-flash',
+    prompt: 'Name this thread',
+    operation: 'generateThreadTitle',
+  });
+  assert.equal(result, '{"title":"ACP 자동 리네임 수정","needsRefinement":false}');
+  assert.deepEqual(calls.map((c) => c.model), [
+    'anthropic/claude-haiku-5-5',
+    'opengateway/deepseek/deepseek-v4.1-flash-eco',
+  ]);
+  assert.match(calls[0].systemPrompt, /Write the title in Korean\./);
+
+  calls.length = 0;
+  await bridge.generateText({
+    model: 'b-ai/deepseek-v4.1-flash',
+    prompt: 'Write a commit message',
+    operation: 'generateCommitMessage',
+  });
+  assert.doesNotMatch(calls[0].systemPrompt, /Write the title in Korean\./);
+
+  bridge.runTextPrint = async (request) => { throw new Error(`${request.model} failed`); };
+  await assert.rejects(
+    bridge.generateText({ model: 'b-ai/deepseek-v4.1-flash', prompt: 'Name this thread', operation: 'generateThreadTitle' }),
+    /anthropic\/claude-haiku-5-5 failed; opengateway\/deepseek\/deepseek-v4\.1-flash-eco failed; b-ai\/deepseek-v4\.1-flash failed/,
+  );
 });
