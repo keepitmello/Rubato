@@ -94,6 +94,18 @@ export interface SidebarBlockHead {
   readonly marker: SidebarListMarker;
 }
 
+/**
+ * The block `item` belongs to, walking the list top-down from the block the item before it was
+ * in: a marker that opens a block starts it, everything else stays in the current one. The
+ * sidebar uses it to find the Working block's rows and dock them (RubatoWorkingDock.tsx).
+ */
+export function blockAfterSidebarItem(
+  current: RubatoSidebarBlock | null,
+  item: SidebarListItem,
+): RubatoSidebarBlock | null {
+  return item.kind === "marker" ? (blockOfMarker(item.marker) ?? current) : current;
+}
+
 /** The blocks present in the list, in the order the list shows them. */
 export function sidebarBlockHeads(items: readonly SidebarListItem[]): SidebarBlockHead[] {
   const heads: SidebarBlockHead[] = [];

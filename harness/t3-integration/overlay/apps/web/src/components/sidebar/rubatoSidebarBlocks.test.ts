@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { SortingStrategy } from "@dnd-kit/sortable";
+
+// The import chain reaches the diff worker pool, which needs a browser `self`.
+vi.mock("@pierre/diffs/worker/worker.js?worker", () => ({ default: class {} }));
 
 import { createSidebarSortingStrategy } from "../Sidebar.drag";
 import {
@@ -15,6 +18,7 @@ import {
   RECENT_LIMIT_DEFAULT,
   RECENT_LIMIT_MAX,
   RECENT_LIMIT_MIN,
+  blockAfterSidebarItem,
   buildSidebarBlockItems,
   clampRecentLimit,
   isDefaultSidebarBlockOrder,
@@ -122,6 +126,22 @@ describe("the list in the user's order", () => {
       "rubato-recent",
     );
     expect(sidebarSpacerMarker(list(["recent", "working", "snoozed", "settled", "threads"]))).toBeNull();
+  });
+
+  it("reads which block each row is in, so Working's rows (its companions' leads too) can be docked", () => {
+    const inWorking = (items: readonly SidebarListItem[]) => {
+      let block: RubatoSidebarBlock | null = null;
+      return items.flatMap((item) => {
+        block = blockAfterSidebarItem(block, item);
+        return block === "working" ? [markerOf(item)] : [];
+      });
+    };
+    const working = ["working-header", "working:e:w1", "rubato-companion-work"];
+    const moved: RubatoSidebarBlock[] = ["working", "settled", "recent", "threads", "snoozed"];
+    for (const order of [DEFAULT_SIDEBAR_BLOCK_ORDER, moved]) {
+      expect(inWorking(list(order, { companions: "shown", snoozed: [thread("e:z1", "snoozed")] }))).toEqual(working);
+    }
+    expect(inWorking(list(DEFAULT_SIDEBAR_BLOCK_ORDER, { working: null }))).toEqual([]);
   });
 
   it("puts the drop line at the gap nearest the pointer", () => {
