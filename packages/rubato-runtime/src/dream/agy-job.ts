@@ -100,16 +100,18 @@ export function resolveAgyDreamTarget(
   let selected: [string, Record<string, unknown>] | undefined
   if (existsSync(settingsPath)) {
     const settings = parseAgySettings(readFileSync(settingsPath, "utf8"))
-    const eligible = eligibleAgyInstances(settings.providerInstances)
-    if (parsed.account) {
-      const targetAccount = parsed.account.trim().toLowerCase()
-      selected = eligible.find(([id, instance]) => {
-        const label = agyAccountRawLabel(id, instance, settings.rubatoAccountNames).trim().toLowerCase()
-        return label === targetAccount || id.trim().toLowerCase() === targetAccount
-      }) as [string, Record<string, unknown>] | undefined
-    }
-    if (!selected) {
+    const account = parsed.account?.trim()
+    const targetAccount = account?.toLowerCase()
+    if (!targetAccount || targetAccount === "main" || targetAccount === "default") {
       selected = primaryAgyInstance(settings) as [string, Record<string, unknown>] | undefined
+    } else {
+      const eligible = eligibleAgyInstances(settings.providerInstances)
+      // Account-qualified jobs must not silently run under the primary login.
+      selected = (eligible.find(([id]) => id === account)
+        ?? eligible.find(([id]) => id.toLowerCase() === targetAccount)
+        ?? eligible.find(([id, instance]) =>
+          agyAccountRawLabel(id, instance, settings.rubatoAccountNames).trim().toLowerCase() === targetAccount
+        )) as [string, Record<string, unknown>] | undefined
     }
   }
 
