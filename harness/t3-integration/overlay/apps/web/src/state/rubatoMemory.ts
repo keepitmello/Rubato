@@ -129,6 +129,18 @@ export interface MemoryInsights {
 
 export type DreamReasoning = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
+export type MemorySearchRoute = "gateway" | "codex" | "openai";
+
+export interface MemorySearchConfig {
+  readonly route: MemorySearchRoute;
+  readonly effectiveRoute: MemorySearchRoute | "none";
+  readonly rerank: boolean;
+  readonly hasCodexLogin: boolean;
+  readonly hasOpenaiKey: boolean;
+  readonly openaiKeyHint: string | null;
+  readonly gatewayUrl: string | null;
+}
+
 /** One rung of the dream's model ladder; the dream tries them in order. */
 export interface DreamModel {
   readonly model: string;
@@ -484,8 +496,10 @@ export const rubatoMemory = {
       /** null puts titles back on the built-in ladder. */
       | { titleModels: ReadonlyArray<{ model: string; reasoning?: DreamReasoning }> | null }
       /** The language small models write titles and summaries in; null follows each session's own. */
-      | { language: string | null },
+      | { language: string | null }
+      | { searchRoute?: MemorySearchRoute; searchRerank?: boolean; searchOpenaiApiKey?: string | null },
   ) => call<{ saved: unknown[] }>(env, "config", change),
+  searchConfig: (env: EnvironmentId | null) => call<MemorySearchConfig>(env, "search-config"),
   /** The ladder session titles and the Stats card run on; `custom` is false while it is the built-in one. */
   titleModels: (env: EnvironmentId | null) =>
     call<{ models: DreamModel[]; custom: boolean; language: string | null }>(env, "title-models"),

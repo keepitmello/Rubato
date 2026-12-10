@@ -500,3 +500,57 @@ esac
   await Promise.all([before, after]);
   assert.equal(await runs(), 4, 'a read started after a write does not join one that began before it');
 });
+
+test('search-config reads and updates memory.search route, rerank, and local OpenAI key without exposing secrets', async (t) => {
+  const f = await fixture(t);
+  const authPath = path.join(f.home, 'auth.json');
+  const stateDir = path.join(f.home, '.rubato', 'memory', 'msearch-state');
+  await mkdir(stateDir, { recursive: true });
+  await writeFile(path.join(stateDir, '.env'), 'OTHER_TOKEN=keep-me\n');
+  await writeFile(authPath, JSON.stringify({
+    'openai-codex': { access: 'tok-live', accountId: 'acct-test', expires: Date.now() + 3_600_000 },
+  }));
+  const service = createMemoryService({
+    env: { ...process.env, HOME: f.home, RUBATO_MEMORY_HOME: '', RUBATO_AUTH_PATH: authPath },
+    msearch: '/nonexistent/msearch',
+  });
+
+  const initial = await service.handle('search-config', {});
+  assert.equal(initial.route, 'gateway');
+  assert.equal(initial.effectiveRoute, 'gateway');
+  assert.equal(initial.rerank, true);
+  assert.equal(initial.hasCodexLogin, true);
+  assert.equal(initial.hasOpenaiKey, false);
+  assert.equal(initial.openaiKeyHint, null);
+
+  // Switch to Codex subscription and disable rerank
+  await service.handle('config', { searchRoute: 'codex', searchRerank: false });
+  const codex = await service.handle('search-config', {});
+  assert.equal(codex.route, 'codex');
+  assert.equal(codex.effectiveRoute, 'codex');
+  assert.equal(codex.rerank, false);
+
+  // Save OpenAI key: stored in msearch-state/.env without disturbing OTHER_TOKEN, never leaked in response
+  const saved = await service.handle('config', { searchRoute: 'openai', searchOpenaiApiKey: 'sk-proj-secret1234567890abcd' });
+  assert.ok(!JSON.stringify(saved).includes('secret1234567890'));
+  const openai = await service.handle('search-config', {});
+  assert.equal(openai.route, 'openai');
+  assert.equal(openai.effectiveRoute, 'openai');
+  assert.equal(openai.hasOpenaiKey, true);
+  assert.equal(openai.openaiKeyHint, 'sk-pr…abcd');
+  const envText = await readFile(path.join(stateDir, '.env'), 'utf8');
+  assert.match(envText, /OTHER_TOKEN=keep-me/);
+  assert.match(envText, /OPENAI_API_KEY="sk-proj-secret1234567890abcd"/);
+
+  // Remove OpenAI key: preserves OTHER_TOKEN and falls back to gateway
+  await service.handle('config', { searchOpenaiApiKey: null });
+  const afterRemove = await service.handle('search-config', {});
+  assert.equal(afterRemove.hasOpenaiKey, false);
+  assert.equal(afterRemove.effectiveRoute, 'gateway');
+  const envAfter = await readFile(path.join(stateDir, '.env'), 'utf8');
+  assert.match(envAfter, /OTHER_TOKEN=keep-me/);
+  assert.ok(!envAfter.includes('OPENAI_API_KEY'));
+
+  // Reject invalid routes
+  await assert.rejects(service.handle('config', { searchRoute: 'bogus' }), /gateway, codex, or openai/);
+});

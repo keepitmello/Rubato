@@ -13,6 +13,7 @@
 //   MSEARCH_CHANNEL           논리적 이름공간. 기본 rubato. 한 DB 에 여러 코퍼스를 나눠 담는다
 //   MSEARCH_EMBEDDING_MODEL   기본 text-embedding-3-small
 //   MSEARCH_TRANSLATE_MODEL   기본 gpt-6-luna
+//   MSEARCH_ROUTE             검색 경로 (gateway | codex | openai). 미지정 시 ~/.rubato/rubato.jsonc 의 memory.search.route
 //   MSEARCH_RERANK            기본 1 (선택적 경량 리랭킹). 0/off/false/none 이면 끈다
 //   MSEARCH_RERANK_MODEL      기본 gpt-6-luna
 //   OPENAI_API_KEY            있으면 OpenAI 를 직접 부른다. 없으면 Rubato AI 게이트웨이
@@ -22,11 +23,13 @@
 // 하기 때문이다. 새 이름이 있으면 새 이름이 이긴다.
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 
 export const DEFAULT_GATEWAY_URL = 'https://rubato-ai-gateway.keepitmello.workers.dev';
 export const DEFAULT_EMBEDDING_MODEL = 'text-embedding-3-small';
+export const VALID_SEARCH_ROUTES = Object.freeze(['gateway', 'codex', 'openai']);
 export const BASE_EXCLUDE_FRAGMENTS = Object.freeze([
   '_tech-notes/', '/backups/', '/backup/', '/.git/', '/runtime/',
 ]);
@@ -84,6 +87,63 @@ export function channelKey(channel) {
   return String(channel).replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '') || 'default';
 }
 
+/** Strip // and /* comments and trailing commas from JSONC so we stay zero-dependency. */
+export function parseJsoncLite(raw) {
+  let out = '';
+  let inStr = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    const next = raw[i + 1];
+    if (inStr) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { inStr = true; out += ch; continue; }
+    if (ch === '/' && next === '/') {
+      while (i < raw.length && raw[i] !== '\n') i += 1;
+      out += '\n';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) i += 1;
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+  const cleaned = out.replace(/,\s*([}\]])/g, '$1');
+  return JSON.parse(cleaned);
+}
+
+export function normalizeSearchRoute(value) {
+  const v = String(value ?? '').trim().toLowerCase();
+  if (VALID_SEARCH_ROUTES.includes(v)) return v;
+  return null;
+}
+
+/** Read `memory.search.{route, rerank}` from `~/.rubato/rubato.jsonc`, or defaults if missing/invalid. */
+export function readRubatoSearchConfig(home, env = process.env) {
+  const configFile = env.RUBATO_CONFIG_PATH?.trim()
+    ? path.resolve(expandUser(env.RUBATO_CONFIG_PATH.trim(), home))
+    : path.join(home, '.rubato', 'rubato.jsonc');
+  try {
+    const parsed = parseJsoncLite(readFileSync(configFile, 'utf8'));
+    const search = parsed?.memory?.search;
+    if (!search || typeof search !== 'object') return { route: null, rerank: null };
+    return {
+      route: normalizeSearchRoute(search.route),
+      rerank: typeof search.rerank === 'boolean' ? search.rerank : null,
+    };
+  } catch {
+    return { route: null, rerank: null };
+  }
+}
+
 /** Every path and name msearch uses, resolved once from the environment. */
 export function loadConfig(env = process.env) {
   const home = homeOf(env);
@@ -94,6 +154,9 @@ export function loadConfig(env = process.env) {
   const key = channelKey(channel);
   const indexName = pick(env, 'MSEARCH_INDEX', 'ROO_MEMORY_INDEX', 'msearch_idx');
   const gateway = resolveGatewayUrl(env);
+  const fileSearch = readRubatoSearchConfig(home, env);
+  const searchRoute = normalizeSearchRoute(env.MSEARCH_ROUTE) ?? fileSearch.route;
+  const searchRerank = fileSearch.rerank;
   return {
     env,
     home,
@@ -113,6 +176,8 @@ export function loadConfig(env = process.env) {
     returnK: Number.parseInt(pick(env, 'MSEARCH_RETURN_K', 'ROO_MEMORY_RETURN_K', '3'), 10),
     maxVectorDistance: Number.parseFloat(pick(env, 'MSEARCH_MAX_VECTOR_DISTANCE', 'ROO_MEMORY_MAX_VECTOR_DISTANCE', '0.62')),
     gatewayUrl: gateway,
+    searchRoute,
+    searchRerank,
   };
 }
 
@@ -130,7 +195,13 @@ export function describe(config, api) {
     `  intent    ${config.intentIndexName}`,
     `  channel   ${config.channel}`,
     `  embedding ${config.embeddingModel}`,
-    ...(api ? [`  api       ${api.mode === 'openai' ? 'OpenAI (OPENAI_API_KEY)' : api.mode === 'gateway' ? `Rubato AI gateway (${config.gatewayUrl})` : '없음 (키 없음, 게이트웨이 꺼짐)'}`] : []),
+    ...(api ? [`  api       ${api.mode === 'codex'
+      ? `Codex 구독 우선 (번역·리랭킹) → ${api.fallbackMode === 'openai' ? 'OpenAI 키' : api.fallbackMode === 'gateway' ? `게이트웨이 (${config.gatewayUrl})` : '없음'}`
+      : api.mode === 'openai'
+        ? 'OpenAI (OPENAI_API_KEY)'
+        : api.mode === 'gateway'
+          ? `Rubato AI gateway (${config.gatewayUrl})`
+          : '없음 (키 없음, 게이트웨이 꺼짐)'}`] : []),
     ...(api && 'rerank' in api ? [`  rerank    ${api.rerank ? `${api.rerankModel} (선택적)` : '꺼짐 (MSEARCH_RERANK=0)'}`] : []),
   ].join('\n');
 }

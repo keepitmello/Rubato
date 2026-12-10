@@ -12,6 +12,7 @@ import { subscribeUiLanguage, uiLanguage, uiText } from "../../rubatoI18n";
 import {
   rubatoMemory,
   type MemoryInsights,
+  type MemorySearchConfig,
   type MemorySearchHit,
   type MemoryStatus,
   type MemoryStoreSummary,
@@ -90,11 +91,14 @@ export interface MemoryPageData {
   readonly segno: SegnoMemoryView | null;
   readonly segnoError: string | null;
   readonly insights: MemoryInsights | null;
+  readonly searchConfig: MemorySearchConfig | null;
   readonly reloadStores: () => Promise<void>;
   readonly reloadStatus: () => Promise<void>;
   readonly reloadSegno: () => Promise<void>;
+  readonly reloadSearchConfig: () => Promise<void>;
   readonly setStatus: (next: MemoryStatus | null) => void;
   readonly setStores: (next: MemoryStoreSummary[] | null) => void;
+  readonly setSearchConfig: (next: MemorySearchConfig | null) => void;
 }
 
 function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
@@ -107,6 +111,7 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
   const [segno, setSegno] = useState<SegnoMemoryView | null>(null);
   const [segnoError, setSegnoError] = useState<string | null>(null);
   const [insights, setInsights] = useState<MemoryInsights | null>(null);
+  const [searchConfig, setSearchConfig] = useState<MemorySearchConfig | null>(null);
   const language = insightLanguage(uiLanguage());
 
   const reloadStores = useCallback(async () => {
@@ -146,6 +151,14 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
       // The page reads fine without them: counts and titles stand in.
     }
   }, [environmentId, language]);
+  const reloadSearchConfig = useCallback(async () => {
+    if (environmentId === null) return;
+    try {
+      setSearchConfig(await rubatoMemory.searchConfig(environmentId));
+    } catch {
+      // Older server or unavailable config: hide rather than failing the whole page.
+    }
+  }, [environmentId]);
 
   useEffect(() => {
     if (environmentId === null) return;
@@ -153,8 +166,9 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
     void reloadStatus();
     void reloadSegno();
     void reloadInsights();
+    void reloadSearchConfig();
     void rubatoMemory.userView(environmentId).then(setUser, () => undefined);
-  }, [environmentId, reloadStores, reloadStatus, reloadSegno, reloadInsights]);
+  }, [environmentId, reloadStores, reloadStatus, reloadSegno, reloadInsights, reloadSearchConfig]);
 
   // A model call writes the overlaps and the week's lines in the background; look again until it is done.
   const insightsWorking =
@@ -177,8 +191,8 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
   }, [dreaming, reloadStores, reloadStatus]);
 
   return {
-    environmentId, stores, storesError, memoryRoot, status, statusError, user, segno, segnoError, insights,
-    reloadStores, reloadStatus, reloadSegno, setStatus, setStores,
+    environmentId, stores, storesError, memoryRoot, status, statusError, user, segno, segnoError, insights, searchConfig,
+    reloadStores, reloadStatus, reloadSegno, reloadSearchConfig, setStatus, setStores, setSearchConfig,
   };
 }
 

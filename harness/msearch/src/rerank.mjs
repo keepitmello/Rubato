@@ -11,10 +11,11 @@ import { classifyEpistemic, classifyRecordKind, memoryAgeDays } from './search.m
 const OFF_VALUES = new Set(['0', 'off', 'false', 'none', 'disabled']);
 const MULTI_PART_HINT_RE = /이랑|랑\s|하고\s|그리고|\band\b|\bboth\b|함께|및\s/i;
 
-export function rerankEnabled(env = process.env) {
+export function rerankEnabled(env = process.env, config = null) {
   const raw = String(env.MSEARCH_RERANK ?? '').trim().toLowerCase();
-  if (!raw) return true;
-  return !OFF_VALUES.has(raw);
+  if (raw) return !OFF_VALUES.has(raw);
+  if (typeof config?.searchRerank === 'boolean') return config.searchRerank;
+  return true;
 }
 
 export function rerankModel(env = process.env) {
@@ -47,12 +48,13 @@ export function shouldRerank(pool, query) {
  */
 export async function rerankCandidates(query, pool, {
   env = process.env,
+  config = null,
   now = Date.now(),
   limit = 3,
   maxCandidates = RERANK_MAX_CANDIDATES,
   rerank,
 } = {}) {
-  if (limit <= 0 || !rerankEnabled(env) || typeof rerank !== 'function') return null;
+  if (limit <= 0 || !rerankEnabled(env, config) || typeof rerank !== 'function') return null;
   if (!shouldRerank(pool, query)) return null;
   const topCands = pool.slice(0, maxCandidates);
   const lines = topCands.map((memory, idx) => formatRerankCandidate({

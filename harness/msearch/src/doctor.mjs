@@ -49,6 +49,23 @@ export async function probeGateway(url, fetchImpl = globalThis.fetch) {
 
 async function checkApi(config, fetchImpl) {
   const route = apiRoute(config);
+  if (route.mode === 'codex') {
+    const fb = route.fallback;
+    if (fb.mode === 'openai') {
+      return { route, check: { id: 'api', status: 'ok', label: 'Codex 구독 우선 (번역·리랭킹) + OpenAI 키 (임베딩·폴백)' } };
+    }
+    if (fb.mode === 'gateway') {
+      const probe = await probeGateway(config.gatewayUrl, fetchImpl);
+      if (probe.reachable) {
+        return { route, check: { id: 'api', status: 'ok', label: `Codex 구독 우선 (번역·리랭킹) + 게이트웨이 (${config.gatewayUrl})` } };
+      }
+      return {
+        route,
+        check: { id: 'api', status: 'warn', label: `Codex 구독 우선 (게이트웨이 응답 없음: ${config.gatewayUrl})`, detail: '임베딩은 게이트웨이가 열리면 재개된다.' },
+      };
+    }
+    return { route, check: { id: 'api', status: 'warn', label: 'Codex 구독 (임베딩 폴백 없음)', detail: '임베딩은 API 키 또는 게이트웨이가 필요하다.' } };
+  }
   if (route.mode === 'openai') {
     return { route, check: { id: 'api', status: 'ok', label: 'OPENAI_API_KEY (OpenAI 직접 호출)' } };
   }
@@ -126,9 +143,10 @@ export async function doctorReport({ env = process.env, fetchImpl = globalThis.f
     semantic: api.status === 'ok',
     api: {
       mode: route.mode,
+      ...(route.mode === 'codex' ? { fallbackMode: route.fallback.mode } : {}),
       gatewayUrl: config.gatewayUrl,
       translateModel: translationModel(env),
-      rerank: rerankEnabled(env),
+      rerank: rerankEnabled(env, config),
       rerankModel: rerankModel(env),
       embeddingModel: config.embeddingModel,
     },
