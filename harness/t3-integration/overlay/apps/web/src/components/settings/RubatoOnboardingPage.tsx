@@ -607,7 +607,7 @@ export function RubatoOnboardingPage() {
           <SubStatusList
             items={[
               { label: "Cua Driver installed", ok: computerUse.installed },
-              { label: "Daemon running", ok: computerUse.running },
+              { label: "Service running", ok: computerUse.running },
               ...(!isWin ? [{ label: "macOS permissions", ok: computerUse.permissionsGranted }] : []),
             ]}
           />
