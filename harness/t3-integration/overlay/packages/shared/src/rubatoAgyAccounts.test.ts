@@ -412,6 +412,29 @@ describe("unified AGY migration & favorites normalization", () => {
       model: "agy/main/gemini-4-neon",
     });
   });
+
+  it("maps legacy local-AGY selections onto immutable instanceId unified slugs (#58)", () => {
+    const instanceIdProviders: ReadonlyArray<UnifiedAgyProviderLike> = [
+      {
+        instanceId: "rubato",
+        driver: "rubato-pi",
+        enabled: true,
+        models: [
+          { slug: "agy/agy-rubato-lead-sub2/gemini-4-neon", capabilities: reasoningCap },
+          { slug: "agy/agy-rubato-lead-sub/gemini-4-neon", capabilities: reasoningCap },
+        ],
+      },
+    ];
+    const mapped = mapLegacyLocalAgySelection(
+      { instanceId: "agy-rubato-lead-sub-helena", model: "gemini-4-neon-high" },
+      { instances, accountNames, providers: instanceIdProviders },
+    );
+    expect(mapped?.selection).toEqual({
+      instanceId: "rubato",
+      model: "agy/agy-rubato-lead-sub/gemini-4-neon",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    });
+  });
 });
 
 describe("agyPickerTag", () => {

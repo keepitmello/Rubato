@@ -498,7 +498,9 @@ export async function listConfiguredAgyModels(env = process.env) {
       if (!models.includes(custom)) models.push(custom);
     }
     for (const geminiModel of models) {
-      const id = `${account.alias}/${geminiModel}`;
+      // Key unified picker selections by immutable provider instanceId so renaming an account
+      // updates its display label without breaking saved threads or switching accounts (#58).
+      const id = `${account.instanceId}/${geminiModel}`;
       const agyAccount = {
         instanceId: account.instanceId,
         alias: account.alias,
@@ -547,14 +549,16 @@ function resolveAgyInstanceEntry(instances, selection, accountNames) {
     if (primary) return { resolvedId: primary[0], instance: primary[1] };
     throw new Error('Could not resolve default Antigravity account; configure an eligible official AGY account.');
   }
+  const byExactId = eligible.find(([id]) => id === selection.alias);
+  if (byExactId) return { resolvedId: byExactId[0], instance: byExactId[1] };
+  const byId = eligible.find(([id]) => id.toLowerCase() === wanted);
+  if (byId) return { resolvedId: byId[0], instance: byId[1] };
   const byCustom = pickOne(eligible.filter(([id, inst]) => customLabel(id, inst) === wanted), selection.alias);
   if (byCustom) return byCustom;
   const byDisplay = pickOne(eligible.filter(([, inst]) => String(inst.displayName ?? '').trim().toLowerCase() === wanted), selection.alias);
   if (byDisplay) return byDisplay;
   const byTag = pickOne(eligible.filter(([, inst]) => bracketTag(inst) === wanted), selection.alias);
   if (byTag) return byTag;
-  const byId = eligible.find(([id]) => id.toLowerCase() === wanted);
-  if (byId) return { resolvedId: byId[0], instance: byId[1] };
   const names = eligible.map(([id, inst]) => customLabel(id, inst) || bracketTag(inst) || String(inst.displayName ?? '').trim() || id);
   throw new Error(`Unknown Antigravity account alias "${selection.alias}". Available: ${names.join(', ') || 'none'}`);
 }

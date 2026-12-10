@@ -430,21 +430,27 @@ export function agyUnifiedAccountAliases(
 }
 
 /** Resolves the unified `agy/<alias>` alias for any local Antigravity instance (lead or custom agent). */
-export function agyUnifiedAliasForInstance(
+function agyUnifiedAccountForInstance(
   instanceId: string,
   instances: PickerInstances | undefined,
   accountNames?: Readonly<Record<string, string>> | undefined,
-): string | null {
+): AgyUnifiedAccountAlias | null {
   const inst = instances?.[instanceId];
   if (!isLocalAgyInstanceConfig(inst)) return null;
   const aliases = agyUnifiedAccountAliases(instances, accountNames);
   const isolated = /^(1|true)$/i.test(valueOf(inst!.environment, LOCAL_AGY_ISOLATED));
   const accountKey = isolated ? agyLoginOwner(instanceId, inst!.environment) : AGY_CLI_ACCOUNT_KEY;
-  const exact = aliases.get(accountKey);
-  if (exact) return exact.alias;
+  return aliases.get(accountKey) ?? null;
+}
+
+export function agyUnifiedAliasForInstance(
+  instanceId: string,
+  instances: PickerInstances | undefined,
+  accountNames?: Readonly<Record<string, string>> | undefined,
+): string | null {
   // If the login owner is disabled or absent from eligible lead instances, do not synthesize an
   // alias from displayName: that could collide with another active Google account's alias.
-  return null;
+  return agyUnifiedAccountForInstance(instanceId, instances, accountNames)?.alias ?? null;
 }
 
 /** Finds the `rubato-pi` provider exposing unified `agy/*` models, or null when none exist. */
@@ -520,8 +526,12 @@ export function mapLegacyLocalAgySelection(
   const agyModels = piModels.filter((model) => model.slug.startsWith("agy/"));
   if (agyModels.length === 0) return null;
 
-  const alias = agyUnifiedAliasForInstance(selection.instanceId, input.instances, input.accountNames);
-  if (!alias) return null;
+  const unifiedAccount = agyUnifiedAccountForInstance(selection.instanceId, input.instances, input.accountNames);
+  if (!unifiedAccount) return null;
+  // Prefer immutable instanceId slugs (`agy/<ownerInstanceId>/<model>`), falling back to legacy alias slugs.
+  const accountSegments = unifiedAccount.ownerInstanceId === unifiedAccount.alias
+    ? [unifiedAccount.ownerInstanceId]
+    : [unifiedAccount.ownerInstanceId, unifiedAccount.alias];
   const rawModel = String(selection.model ?? "").trim();
   const isDefaultPlaceholder = rawModel === "" || rawModel === "default";
   const suffixMatch = !isDefaultPlaceholder ? LEGACY_THINKING_SUFFIX.exec(rawModel) : null;
@@ -533,15 +543,24 @@ export function mapLegacyLocalAgySelection(
   let extractedEffort: string | undefined;
 
   if (!isDefaultPlaceholder) {
-    targetModel = findBySlug(`agy/${alias}/${rawModel}`);
-    if (!targetModel && suffixMatch) {
-      targetModel = findBySlug(`agy/${alias}/${baseModel}`);
-      if (targetModel) extractedEffort = suffixEffort;
+    for (const seg of accountSegments) {
+      targetModel = findBySlug(`agy/${seg}/${rawModel}`);
+      if (targetModel) break;
+      if (suffixMatch) {
+        targetModel = findBySlug(`agy/${seg}/${baseModel}`);
+        if (targetModel) {
+          extractedEffort = suffixEffort;
+          break;
+        }
+      }
     }
   }
   if (!targetModel) {
-    const aliasPrefix = `agy/${alias}/`;
-    targetModel = agyModels.find((model) => model.slug.startsWith(aliasPrefix));
+    for (const seg of accountSegments) {
+      const prefix = `agy/${seg}/`;
+      targetModel = agyModels.find((model) => model.slug.startsWith(prefix));
+      if (targetModel) break;
+    }
   }
   if (!targetModel) return null;
 

@@ -588,29 +588,29 @@ test('listConfiguredAgyModels and createOrdinaryAgyDispatcher handle multi-accou
   ]);
   const models = await listConfiguredAgyModels(env);
   assert.deepEqual(models.filter((m) => m.id.endsWith('/gemini-4-neon')).map((m) => [`${m.provider}/${m.id}`, m.name, m.startThinkingLevel]), [
-    ['agy/main/gemini-4-neon', 'Neon 4', 'high'],
-    ['agy/sub/gemini-4-neon', 'Neon 4 [sub]', 'high'],
-    ['agy/sub2/gemini-4-neon', 'Neon 4 [sub2]', 'high'],
+    ['agy/agy-rubato-lead-sub2/gemini-4-neon', 'Neon 4', 'high'],
+    ['agy/agy-rubato-lead-sub/gemini-4-neon', 'Neon 4 [sub]', 'high'],
+    ['agy/agy-rubato-lead-sub3/gemini-4-neon', 'Neon 4 [sub2]', 'high'],
   ]);
   assert.deepEqual(models.filter((m) => m.id.endsWith('/gemini-4-carbon')).map((m) => [`${m.provider}/${m.id}`, m.name, m.startThinkingLevel]), [
-    ['agy/main/gemini-4-carbon', 'Carbon 4', 'medium'],
-    ['agy/sub/gemini-4-carbon', 'Carbon 4 [sub]', 'medium'],
-    ['agy/sub2/gemini-4-carbon', 'Carbon 4 [sub2]', 'medium'],
+    ['agy/agy-rubato-lead-sub2/gemini-4-carbon', 'Carbon 4', 'medium'],
+    ['agy/agy-rubato-lead-sub/gemini-4-carbon', 'Carbon 4 [sub]', 'medium'],
+    ['agy/agy-rubato-lead-sub3/gemini-4-carbon', 'Carbon 4 [sub2]', 'medium'],
   ]);
   assert.deepEqual(
-    models.find((m) => m.id === 'main/gemini-4-neon')?.thinkingLevelMap,
+    models.find((m) => m.id === 'agy-rubato-lead-sub2/gemini-4-neon')?.thinkingLevelMap,
     { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
   );
   assert.deepEqual(
-    models.find((m) => m.id === 'main/gemini-4-hydrogen')?.thinkingLevelMap,
+    models.find((m) => m.id === 'agy-rubato-lead-sub2/gemini-4-hydrogen')?.thinkingLevelMap,
     { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
   );
   assert.deepEqual(
-    models.find((m) => m.id === 'main/gemini-4-argon')?.thinkingLevelMap,
+    models.find((m) => m.id === 'agy-rubato-lead-sub2/gemini-4-argon')?.thinkingLevelMap,
     { low: 'low', medium: 'medium', high: 'high' },
   );
   assert.deepEqual(
-    models.find((m) => m.id === 'main/gemini-4-carbon')?.thinkingLevelMap,
+    models.find((m) => m.id === 'agy-rubato-lead-sub2/gemini-4-carbon')?.thinkingLevelMap,
     { low: 'low', medium: 'medium', high: 'high' },
   );
 
@@ -1184,4 +1184,73 @@ test('M1/L4/L3/M2-mid-turn: pre-isolation non-isolated DB + brain/annotations/su
   assert.equal(midRes.stopReason, 'stop');
   assert.deepEqual(midPrompts, ['run dangerous write', 'continue']);
   midRoute.close();
+});
+
+test('picker model ids use immutable instanceId so renaming labels or colliding names never switches or breaks saved threads (#58)', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-agy-issue58-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = path.join(root, 't3');
+  await mkdir(state, { recursive: true });
+  const settingsPath = path.join(state, 'settings.json');
+  const writeCfg = async (accountNames) => {
+    await writeFile(settingsPath, JSON.stringify({
+      rubatoAccountNames: accountNames,
+      providerInstances: {
+        'agy-cli-lead': {
+          driver: 'antigravity', displayName: 'Antigravity', enabled: true,
+          config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+          environment: [{ name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' }],
+        },
+        'agy-iso-1': {
+          driver: 'antigravity', displayName: 'Antigravity [iso]', enabled: true,
+          config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+          environment: [
+            { name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' },
+            { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' },
+          ],
+        },
+      },
+    }));
+  };
+  const env = { HOME: root, RUBATO_T3_STATE_DIR: state };
+
+  // Case 1: isolated labeled "default", CLI labeled "work".
+  await writeCfg({ 'agy-iso-1': 'default', 'agy-cli': 'work' });
+  const beforeModels = await listConfiguredAgyModels(env);
+  const isoPickerRow = beforeModels.find((m) => m.name === 'Neon 4');
+  const cliPickerRow = beforeModels.find((m) => m.name === 'Neon 4 [work]');
+  assert.equal(isoPickerRow?.id, 'agy-iso-1/gemini-4-neon');
+  assert.equal(cliPickerRow?.id, 'agy-cli-lead/gemini-4-neon');
+
+  const isoResolved = await resolveCompanionAgy(scheduledAgy(`agy/${isoPickerRow.id}`), env);
+  const cliResolved = await resolveCompanionAgy(scheduledAgy(`agy/${cliPickerRow.id}`), env);
+  assert.equal(isoResolved.isolated, true, 'picker primary row resolves to the isolated account it displayed');
+  assert.equal(cliResolved.isolated, false, 'picker CLI row resolves to the CLI account it displayed');
+  assert.notEqual(isoResolved.profile, cliResolved.profile);
+
+  // Legacy agy/main/... still resolves to the primary account (isolated "default").
+  const legacyMain = await resolveCompanionAgy(scheduledAgy('agy/main/gemini-4-neon'), env);
+  assert.equal(legacyMain.profile, isoResolved.profile);
+
+  // Case 2: rename CLI label from "work" to "office", and even name isolated account "agy-cli-lead".
+  await writeCfg({ 'agy-iso-1': 'agy-cli-lead', 'agy-cli': 'office' });
+  const afterModels = await listConfiguredAgyModels(env);
+  const cliRenamedRow = afterModels.find((m) => m.id === cliPickerRow.id);
+  assert.equal(cliRenamedRow?.name, 'Neon 4', 'CLI becomes primary when isolated drops "default" label');
+
+  // Saved picker ID still resolves to the exact CLI instance (never hijacked by isolated label collision).
+  const cliAfterRename = await resolveCompanionAgy(scheduledAgy(`agy/${cliPickerRow.id}`), env);
+  assert.equal(cliAfterRename.isolated, false);
+  assert.equal(cliAfterRename.profile, cliResolved.profile);
+
+  // Saved isolated ID still resolves to the exact isolated instance.
+  const isoAfterRename = await resolveCompanionAgy(scheduledAgy(`agy/${isoPickerRow.id}`), env);
+  assert.equal(isoAfterRename.isolated, true);
+  assert.equal(isoAfterRename.profile, isoResolved.profile);
+
+  // Removed legacy alias fails explicitly rather than silently binding to another account.
+  await assert.rejects(
+    () => resolveCompanionAgy(scheduledAgy('agy/work/gemini-4-neon'), env),
+    /Unknown Antigravity account alias "work"/,
+  );
 });
