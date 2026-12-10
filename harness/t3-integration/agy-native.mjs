@@ -140,6 +140,54 @@ export function languageServerClient(port, { fetchImpl = fetch, timeoutMs = 15_0
   return {
     steps: async (cascadeId) => (await call('GetCascadeTrajectorySteps', { cascadeId })).steps ?? [],
     revert: (cascadeId, stepIndex) => call('RevertToCascadeStep', { cascadeId, stepIndex }),
+    pendingAgentMessages: async (cascadeId, { streamTimeoutMs = 2_000 } = {}) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), streamTimeoutMs);
+      timer.unref?.();
+      try {
+        const payload = Buffer.from(JSON.stringify({ conversationId: cascadeId }), 'utf8');
+        const envelope = Buffer.alloc(5 + payload.length);
+        envelope.writeUInt8(0, 0);
+        envelope.writeUInt32BE(payload.length, 1);
+        payload.copy(envelope, 5);
+        const response = await fetchImpl(`http://127.0.0.1:${port}/${SERVICE}/StreamAgentStateUpdates`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/connect+json', 'connect-protocol-version': '1' },
+          body: envelope,
+          signal: controller.signal,
+        });
+        if (!response.ok || !response.body) return [];
+        const reader = response.body.getReader();
+        let buffer = Buffer.alloc(0);
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) return [];
+          buffer = Buffer.concat([buffer, Buffer.from(value)]);
+          while (buffer.length >= 5) {
+            const length = buffer.readUInt32BE(1);
+            if (buffer.length < 5 + length) break;
+            const flags = buffer.readUInt8(0);
+            const chunk = buffer.subarray(5, 5 + length).toString('utf8');
+            buffer = buffer.subarray(5 + length);
+            if (flags !== 0) continue;
+            let parsed;
+            try { parsed = JSON.parse(chunk); } catch { continue; }
+            const update = parsed?.update;
+            if (update && (update.pendingAgentMessagesUpdate || update.status)) {
+              controller.abort();
+              return Array.isArray(update.pendingAgentMessagesUpdate?.pendingAgentMessages)
+                ? update.pendingAgentMessagesUpdate.pendingAgentMessages
+                : [];
+            }
+          }
+        }
+      } catch {
+        return [];
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    deleteAgentMessage: (recipient, messageId) => call('DeleteAgentMessage', { recipient, messageId }),
     fork: async (cascadeId, stepIndex) => {
       const answer = await call('ForkConversation', { sourceCascadeId: cascadeId, forkAtStepIndex: stepIndex });
       if (typeof answer.newCascadeId !== 'string') throw new Error('agy did not name the forked conversation.');
@@ -165,10 +213,39 @@ const ERROR_MESSAGE = 'CORTEX_STEP_TYPE_ERROR_MESSAGE';
 const STEP_DONE = 'CORTEX_STEP_STATUS_DONE';
 const STEP_ERROR = 'CORTEX_STEP_STATUS_ERROR';
 const STEP_CANCELED = new Set(['CORTEX_STEP_STATUS_CANCELED', 'CORTEX_STEP_STATUS_CANCELLED']);
+const SERVER_RESTART_NOTICE_RE = /\[Notice\] All your (?:subagents and )?background tasks have been stopped due to server restart\b/i;
 const COMPACT_COMMAND = Object.freeze({
   name: 'compact',
   description: 'Compact the conversation now (summarize history to free up the context window).',
 });
+
+/** True when a pending agy system message is its synthetic server-restart notice. */
+export function isServerRestartNotice(message) {
+  return message?.sender === 'system'
+    && typeof message?.id === 'string'
+    && message.id.length > 0
+    && typeof message?.content === 'string'
+    && SERVER_RESTART_NOTICE_RE.test(message.content);
+}
+
+/**
+ * Removes agy's synthetic "stopped due to server restart" notices queued when a freshly opened
+ * language server activates or reverts a cascade, so models do not falsely think Rubato subagents
+ * or teams were killed.
+ */
+export async function clearServerRestartNotices(server, sessionId) {
+  if (typeof server?.pendingAgentMessages !== 'function' || typeof server?.deleteAgentMessage !== 'function') return 0;
+  let cleared = 0;
+  try {
+    const messages = await server.pendingAgentMessages(sessionId);
+    for (const message of Array.isArray(messages) ? messages : []) {
+      if (!isServerRestartNotice(message)) continue;
+      await server.deleteAgentMessage(sessionId, message.id);
+      cleared += 1;
+    }
+  } catch { /* best-effort: older agy versions or test stubs may not expose pending-message RPCs */ }
+  return cleared;
+}
 
 const hasCompactCommand = (commands) =>
   Array.isArray(commands) && commands.some((command) => typeof command?.name === 'string' && command.name.trim().toLowerCase() === 'compact');
@@ -299,10 +376,14 @@ export function keptThrough(steps, keep) {
 export async function revertToTurnEnd(server, sessionId, throughTime) {
   const steps = await server.steps(sessionId);
   const last = keptThrough(steps, { throughTime });
-  if (last === undefined) return false;
+  if (last === undefined) {
+    await clearServerRestartNotices(server, sessionId);
+    return false;
+  }
   if (steps[last + 1]?.type !== USER_INPUT)
     throw new Error(`agy's step ${last + 1} after ${throughTime} does not start a turn.`);
   await server.revert(sessionId, last);
+  await clearServerRestartNotices(server, sessionId);
   const kept = (await server.steps(sessionId)).length;
   if (kept !== last + 1) throw new Error(`agy kept ${kept} steps, not the ${last + 1} the rewind asked for.`);
   return true;
@@ -331,6 +412,7 @@ export function createAgyNative({ dir, logDir, pid, toAgent, toClient, prefix,
   languageServer = languageServerClient, languageServerWaitMs = 15_000,
   compactPollMs = 250, compactTimeoutMs = 180_000 }) {
   let sequence = 0, server;
+  let rewindingActive = 0, rewindingUntil = 0;
   const ownRequests = new Map(), quiet = new Map(), clientRequests = new Map();
   const open = new Set(), sessionParams = new Map(), sessionSettings = new Map();
   const nativeCompact = new Set(), advertisedSessions = new Set(), activeCompactions = new Map();
@@ -376,12 +458,21 @@ export function createAgyNative({ dir, logDir, pid, toAgent, toClient, prefix,
       const steps = await (await languageServerReady()).steps(sessionId);
       const last = keptThrough(steps, cut.keep);
       if (last !== undefined) await server.revert(sessionId, last);
-      await ask('session/close', { sessionId });
-      open.delete(sessionId);
-      if (wasOpen) {
-        await ask('session/resume', resumeParams(sessionId));
-        open.add(sessionId);
-        await replaySettings(sessionId);
+      await clearServerRestartNotices(server, sessionId);
+      if (wasOpen) rewindingActive += 1;
+      try {
+        await ask('session/close', { sessionId });
+        open.delete(sessionId);
+        if (wasOpen) {
+          await ask('session/resume', resumeParams(sessionId));
+          open.add(sessionId);
+          await replaySettings(sessionId);
+        }
+      } finally {
+        if (wasOpen) {
+          rewindingActive -= 1;
+          rewindingUntil = Date.now() + 2_000;
+        }
       }
       await clearCut(dir, sessionId, cut);
     }
@@ -614,6 +705,10 @@ export function createAgyNative({ dir, logDir, pid, toAgent, toClient, prefix,
       activeCompactions.clear();
       for (const own of ownRequests.values()) own.reject(new Error('agy stopped.'));
       ownRequests.clear();
+    },
+    /** True while an open session is being closed and resumed in place to land a rewind. */
+    isRewinding() {
+      return rewindingActive > 0 || Date.now() < rewindingUntil;
     },
   };
 }

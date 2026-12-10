@@ -153,6 +153,11 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       res.end(JSON.stringify(origins.get(turnIds.keys().next().value) ?? null));
       return;
     }
+    if (req.url === '/rewinding' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ rewinding: Boolean(native?.isRewinding?.()) }));
+      return;
+    }
     if (req.url !== '/form' || req.method !== 'POST') return reject(403);
     if (turnIds.size !== 1) return reject(409);
     const [turnId, sessionId] = turnIds.entries().next().value;

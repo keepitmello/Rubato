@@ -301,6 +301,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'working' },
     } } });
   }
+  if (msg.method === 'session/cancel' && pending) {
+    out({ id: pending, result: { stopReason: 'cancelled' } });
+    pending = undefined;
+  }
   if (msg.method === 'mock/finish') {
     out({ id: pending, result: { stopReason: 'end_turn' } });
     pending = undefined;
@@ -347,10 +351,109 @@ for await (const line of createInterface({ input: process.stdin })) {
     await updated;
     controller.abort();
     await cancelled;
+    assert.equal(conn.closed, false, 'clean session/cancel must keep the AGY process alive');
   } finally {
     t.mock.timers.reset();
     conn.close();
   }
+});
+
+test('session/cancel keeps a healthy AGY process alive for follow-up turns, and tears down only if a peer hangs', async (t) => {
+  const { spawn } = await import('node:child_process');
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-agy-cancel-keepalive-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const peer = path.join(cwd, 'peer.mjs');
+  await writeFile(peer, `
+import { createInterface } from 'node:readline';
+const out = data => console.log(JSON.stringify(data));
+let pending;
+const hang = process.env.HANG_ON_CANCEL === '1';
+for await (const line of createInterface({ input: process.stdin })) {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') out({ id: msg.id, result: {} });
+  if (msg.method === 'session/new') out({ id: msg.id, result: {
+    sessionId: 'cancel-sess', configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }],
+  } });
+  if (msg.method === 'session/prompt') {
+    const text = msg.params?.prompt?.[0]?.text || '';
+    if (text === 'slow') {
+      pending = msg.id;
+      out({ method: 'session/update', params: { sessionId: 'cancel-sess', update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'partial' },
+      } } });
+    } else {
+      out({ method: 'session/update', params: { sessionId: 'cancel-sess', update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'after-cancel' },
+      } } });
+      out({ id: msg.id, result: { stopReason: 'end_turn' } });
+    }
+  }
+  if (msg.method === 'session/cancel' && pending && !hang) {
+    out({ id: pending, result: { stopReason: 'cancelled' } });
+    pending = undefined;
+  }
+}
+`);
+  const home = path.join(cwd, 'home');
+  const profile = path.join(home, '.gemini');
+  await mkdir(path.join(profile, 'antigravity-acp'), { recursive: true });
+
+  // Case 1: responsive peer answers session/cancel -> stays open and handles next turn on the same process.
+  let spawns = 0;
+  const conn = await openCompanionAgy({
+    account: { home, profile, command: '/official/agy', model: 'gemini-4-neon' },
+    cwd, systemPrompt: 'Cancel keepalive test', mcp: { name: 'rubato_companion' },
+    cancelGraceMs: 250,
+    spawnProcess(_cmd, _args, opts) {
+      spawns += 1;
+      return spawn(process.execPath, [peer], opts);
+    },
+  });
+  try {
+    const ac = new AbortController();
+    let seenPartial;
+    const gotPartial = new Promise(r => { seenPartial = r; });
+    const run = conn.prompt({
+      prompt: [{ type: 'text', text: 'slow' }],
+      signal: ac.signal,
+      onUpdate() { seenPartial(); },
+    });
+    await gotPartial;
+    ac.abort();
+    await assert.rejects(run, { name: 'AbortError' });
+    assert.equal(conn.closed, false);
+    const chunks = [];
+    await conn.prompt({
+      prompt: [{ type: 'text', text: 'next' }],
+      onUpdate(u) { if (u?.sessionUpdate === 'agent_message_chunk') chunks.push(u.content?.text); },
+    });
+    assert.equal(spawns, 1);
+    assert.deepEqual(chunks, ['after-cancel']);
+  } finally { conn.close(); }
+
+  // Case 2: hung peer ignores session/cancel -> fallback closes the connection after cancelGraceMs.
+  const hungConn = await openCompanionAgy({
+    account: { home, profile, command: '/official/agy', model: 'gemini-4-neon' },
+    cwd, systemPrompt: 'Cancel hang test', mcp: { name: 'rubato_companion' },
+    cancelGraceMs: 80,
+    spawnProcess(_cmd, _args, opts) {
+      return spawn(process.execPath, [peer], { ...opts, env: { ...opts.env, HANG_ON_CANCEL: '1' } });
+    },
+  });
+  try {
+    const ac = new AbortController();
+    let seenPartial;
+    const gotPartial = new Promise(r => { seenPartial = r; });
+    const run = hungConn.prompt({
+      prompt: [{ type: 'text', text: 'slow' }],
+      signal: ac.signal,
+      onUpdate() { seenPartial(); },
+    });
+    await gotPartial;
+    ac.abort();
+    await assert.rejects(run, { name: 'AbortError' });
+    assert.equal(hungConn.closed, true, 'hung peer must be closed after cancelGraceMs');
+  } finally { hungConn.close(); }
 });
 
 // Every effort a route can be created at, on both catalog shapes Antigravity has used: effort encoded in
@@ -1205,4 +1308,165 @@ for await (const line of createInterface({ input: process.stdin })) {
   });
   assert.equal(conn2.sessionId, 'sess-3', 'must bound retries to 2 reopens and proceed with sess-3');
   conn2.close();
+});
+
+test('openCompanionAgy.rewind reverts, clears synthetic server-restart notices, and reopens inside the same process', async (t) => {
+  const { createServer } = await import('node:http');
+  const { spawn } = await import('node:child_process');
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-agy-inplace-rewind-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+
+  // Mock agy language server supporting steps, RevertToCascadeStep, StreamAgentStateUpdates, DeleteAgentMessage.
+  let steps = [
+    { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-10T17:00:01.000Z' } },
+    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-12-10T17:00:02.000Z' } },
+    { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-10T17:00:10.000Z' } },
+    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-12-10T17:00:12.000Z' } },
+  ];
+  let pendingMessages = [];
+  const deletedIds = [];
+  const lsServer = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const raw = Buffer.concat(chunks);
+    const method = req.url?.split('/').pop();
+    if (method === 'GetCascadeTrajectorySteps') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ steps }));
+      return;
+    }
+    if (method === 'RevertToCascadeStep') {
+      const body = JSON.parse(raw.toString('utf8'));
+      steps = steps.slice(0, body.stepIndex + 1);
+      pendingMessages = [
+        {
+          id: 'notice-restart-1',
+          sender: 'system',
+          content: '[Notice] All your subagents and background tasks have been stopped due to server restart. If you want a subagent to continue working, it needs to be revived by sending it a new message.',
+        },
+        {
+          id: 'keep-real-msg',
+          sender: 'user',
+          content: 'Keep this message',
+        },
+      ];
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    if (method === 'StreamAgentStateUpdates') {
+      const payload = Buffer.from(JSON.stringify({
+        update: {
+          status: 'CASCADE_RUN_STATUS_IDLE',
+          pendingAgentMessagesUpdate: { pendingAgentMessages: pendingMessages },
+        },
+      }), 'utf8');
+      const frame = Buffer.alloc(5 + payload.length);
+      frame.writeUInt8(0, 0);
+      frame.writeUInt32BE(payload.length, 1);
+      payload.copy(frame, 5);
+      res.writeHead(200, { 'content-type': 'application/connect+json' });
+      res.end(frame);
+      return;
+    }
+    if (method === 'DeleteAgentMessage') {
+      const body = JSON.parse(raw.toString('utf8'));
+      deletedIds.push(body);
+      pendingMessages = pendingMessages.filter(m => m.id !== body.messageId);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise(resolve => lsServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => lsServer.close());
+  const lsPort = lsServer.address().port;
+
+  const peer = path.join(cwd, 'peer.mjs');
+  const rpcLogPath = path.join(cwd, 'rpc-log.json');
+  await writeFile(peer, `
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+const argv = process.argv.slice(2);
+const flag = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
+const logDir = path.join(flag('--gemini-dir'), flag('--app-data-dir'), 'log');
+mkdirSync(logDir, { recursive: true });
+writeFileSync(path.join(logDir, 'acp-server-test-' + process.pid + '.log'),
+  'Language server listening on random port at ' + process.env.LS_PORT + ' for HTTP\\n');
+const seen = [];
+let currentModel = 'gemini-4-hydrogen';
+let currentEffort = 'medium';
+const makeSession = () => ({
+  sessionId: 'sess-inplace',
+  configOptions: [
+    { id: 'model', currentValue: currentModel, options: [{ value: 'gemini-4-hydrogen' }, { value: 'gemini-4-neon' }] },
+    { id: 'thought_level', currentValue: currentEffort, options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+  ],
+});
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  seen.push({ method, params });
+  writeFileSync(${JSON.stringify(rpcLogPath)}, JSON.stringify(seen));
+  if (method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: {
+      agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } },
+    } }));
+  } else if (method === 'session/resume') {
+    // Resuming resets model/effort on agy; Rubato must re-apply them.
+    currentModel = 'gemini-4-hydrogen';
+    currentEffort = 'medium';
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: makeSession() }));
+  } else if (method === 'session/set_config_option') {
+    if (params.configId === 'model') currentModel = params.value;
+    if (params.configId === 'thought_level') currentEffort = params.value;
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: { configOptions: makeSession().configOptions } }));
+  } else {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: {} }));
+  }
+}
+`);
+
+  const home = path.join(cwd, 'home');
+  const profile = path.join(home, '.gemini');
+  await mkdir(path.join(profile, 'antigravity-acp'), { recursive: true });
+  let spawns = 0;
+  const conn = await openCompanionAgy({
+    account: { home, profile, command: '/official/agy', model: 'gemini-4-neon' },
+    ordinary: true,
+    effort: 'high',
+    sessionId: 'sess-inplace',
+    cwd,
+    systemPrompt: 'In-place rewind test',
+    mcp: { name: 'rubato_session', command: 'proxy' },
+    spawnProcess(_cmd, argv, opts) {
+      spawns += 1;
+      return spawn(process.execPath, [peer, ...argv], { ...opts, env: { ...opts.env, LS_PORT: String(lsPort) } });
+    },
+  });
+  t.after(() => conn.close());
+
+  const cut = await conn.rewind({ throughTime: '2026-12-10T17:00:05.000Z' });
+  assert.equal(cut, true);
+  assert.equal(spawns, 1, 'must not spawn a second agy process');
+  assert.equal(steps.length, 2);
+  assert.deepEqual(deletedIds, [{ recipient: 'sess-inplace', messageId: 'notice-restart-1' }]);
+  assert.deepEqual(pendingMessages.map(m => m.id), ['keep-real-msg']);
+
+  const rpcs = JSON.parse(await readFile(rpcLogPath, 'utf8'));
+  const methods = rpcs.map(r => r.method);
+  assert.deepEqual(methods, [
+    'initialize',
+    'session/resume',
+    'session/set_config_option',
+    'session/set_config_option',
+    'session/close',
+    'session/resume',
+    'session/set_config_option',
+    'session/set_config_option',
+  ]);
+  assert.equal(rpcs.at(-2).params.value, 'gemini-4-neon');
+  assert.equal(rpcs.at(-1).params.value, 'high');
 });
