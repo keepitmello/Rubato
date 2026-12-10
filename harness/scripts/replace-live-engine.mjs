@@ -11,10 +11,32 @@
 // load on demand, and only on a machine that has a profile engine descriptor at all: a fresh
 // install has no engine to restart and may not have the pi-server dependencies yet.
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** The replacement was not made: the command runs inside a conversation the engine hosts. */
 export const HOSTED_EXIT = 20;
+
+/** The replacement was not made: the engine belongs to the packaged app. */
+export const APP_OWNED_EXIT = 21;
+
+/**
+ * Whether `root` is the engine a packaged app ships. Only an app release changes it. The app
+ * hands RUBATO_ENGINE_OWNER=app (rubato-pi/src/runtime-paths.mjs) and its engine directory to
+ * every process it starts, agents' shells included, so a checkout's `rubato` run from there
+ * selects the app's engine. On 2026-12-09 and 2026-12-10 such runs rebuilt it from a stale
+ * checkout under the running app, and every new conversation failed until the app restarted.
+ */
+export function engineRootIsAppOwned({ env = process.env, root } = {}) {
+  if (env.RUBATO_ENGINE_OWNER === "app") return true;
+  // A packaged bundle keeps its engine at <bundle>/engine/pi next to <bundle>/bundle.json.
+  return typeof root === "string" && root !== "" && existsSync(join(dirname(dirname(root)), "bundle.json"));
+}
+
+async function launchEngineIsAppOwned({ env = process.env } = {}) {
+  if (env.RUBATO_ENGINE_OWNER === "app") return true;
+  const { resolveLaunchEngine } = await import("../rubato-pi/src/engine-selection.mjs");
+  return engineRootIsAppOwned({ env, root: resolveLaunchEngine({ env }).root });
+}
 
 async function descriptorPathFor(env) {
   const { resolveLaunchAgentDir } = await import("../rubato-pi/src/launch.mjs");
@@ -38,8 +60,11 @@ export async function restartLiveEngine({ env = process.env, stderr = process.st
 
 /**
  * Runs `replace` (a build that swaps the installed engine) and restarts the live profile engine
- * onto it. Returns 0, HOSTED_EXIT when nothing was replaced, or 1 when the new build is in place
- * but the old engine is still running.
+ * onto it. Returns 0, HOSTED_EXIT or APP_OWNED_EXIT when nothing was replaced, or 1 when the new
+ * build is in place but the old engine is still running.
+ *
+ * An engine the packaged app owns is refused before anything else, restart owners included: its
+ * server is the app's, and only an app release may change the code it runs.
  *
  * RUBATO_PROFILE_RESTART_OWNER=1 means the caller (`rubato restart`, `rubato update`) restarts
  * the engine itself after its other steps; restarting here too would report the engine as
@@ -52,8 +77,13 @@ export async function restartLiveEngine({ env = process.env, stderr = process.st
  */
 export async function replaceLiveEngine({
   replace, env = process.env, stderr = process.stderr,
-  hostsCaller = engineHostsCaller, restart = restartLiveEngine,
+  hostsCaller = engineHostsCaller, restart = restartLiveEngine, appOwned = launchEngineIsAppOwned,
 } = {}) {
+  if (await appOwned({ env })) {
+    stderr.write("rubato: 엔진을 다시 만들지 않았습니다 — 이 엔진은 Rubato 앱의 것이라 앱 업데이트로만 바뀝니다. "
+      + "개발 엔진은 앱 밖 터미널에서 만드세요.\n");
+    return APP_OWNED_EXIT;
+  }
   if (env.RUBATO_PROFILE_RESTART_OWNER === "1") {
     await replace();
     return 0;

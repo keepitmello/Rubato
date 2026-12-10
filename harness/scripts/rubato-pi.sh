@@ -494,13 +494,17 @@ fi
 
 # pi 설치본은 `rubato update` 가 git 이 이미 최신이면 다시 안 깐다.
 # 이 머신에서 커밋한 직후 `rubato` 만 치면 낡은 stock-engine 이 그대로 떴다.
-# 지문이 다르면 세션 전에 다시 깐다. --version/-v 는 기다리지 않는다.
+# 지문이 다르면 세션 전에 다시 깐다. 도움말·버전은 어느 자리에 와도 기다리지 않는다
+# — 12-10 에 `rubato session --help` 가 엔진부터 다시 깔았다.
 # 다시 깔면 빌드가 도는 프로필 엔진도 새 설치본 위로 다시 띄운다 — 옛 엔진을 새
 # 설치본과 짝지어 두면 옛 검증기가 새 영수증을 거부해 GUI 카탈로그까지 죽는다.
 # 20 은 이 명령이 그 엔진 안의 대화에서 돌아(dispatch 등) 다시 깔지 않았다는 뜻이다.
 # 엔진과 설치본이 둘 다 옛 코드로 맞물려 있으니 세션은 그대로 띄운다.
+# 21 은 엔진이 Rubato 앱의 것이라 다시 깔지 않았다는 뜻이다. 앱 엔진 그대로 띄운다.
 STOCK_REBUILD=1
-case "${1-}" in --version|-v|--help|-h) STOCK_REBUILD="" ;; esac
+for arg in "$@"; do
+  case "$arg" in --version|-v|--help|-h) STOCK_REBUILD="" ;; esac
+done
 if [ -n "$STOCK_REBUILD" ] && [ -z "${RUBATO_NO_ENGINE_BUILD-}" ] && [ -f "$HERE/build-active-engine.mjs" ]; then
   splash step "엔진을 확인하는 중"
   if ! "$NODE" "$HERE/build-active-engine.mjs" --check >/dev/null 2>&1; then
@@ -508,7 +512,7 @@ if [ -n "$STOCK_REBUILD" ] && [ -z "${RUBATO_NO_ENGINE_BUILD-}" ] && [ -f "$HERE
     STOCK_REBUILD_RC=0
     "$NODE" "$HERE/build-active-engine.mjs" || STOCK_REBUILD_RC=$?
     case "$STOCK_REBUILD_RC" in
-      0|20) : ;;
+      0|20|21) : ;;
       *)
         echo "rubato: pi 엔진을 맞추지 못했습니다. 손으로: node harness/scripts/build-active-engine.mjs" >&2
         exit 1 ;;
