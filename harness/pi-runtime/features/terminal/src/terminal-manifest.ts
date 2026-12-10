@@ -88,6 +88,10 @@ export type MonitorSpec = CommandMonitorSpec | FileMonitorSpec;
 export interface MonitorRegistration {
 	readonly monitorId: string;
 	readonly spec: MonitorSpec;
+	/** Already-spent intermediate wakes when restoring a persisted watch across restarts. */
+	readonly wakeCount?: number;
+	/** Whether delivery was already paused when restoring a persisted watch. */
+	readonly deliveryPaused?: boolean;
 }
 
 export function createTerminalManifestStore(session: TerminalManifestSession): SidecarStore<TerminalManifest> {
@@ -131,6 +135,33 @@ export class TerminalManifestWriter {
 		if (!entry || entry.maxWakes === maxWakes) return Promise.resolve();
 		this.#entries.set(monitorId, { ...entry, maxWakes });
 		return this.#persist();
+	}
+
+	/** Persist current spent wake counts per monitorId so restarts cannot refill an exhausted budget. */
+	recordWakeCounts(counts: ReadonlyMap<string, number>): Promise<void> {
+		let changed = false;
+		for (const [monitorId, raw] of counts) {
+			const entry = this.#entries.get(monitorId);
+			if (!entry) continue;
+			const wakeCount = Number.isFinite(raw) ? Math.max(0, Math.trunc(raw)) : 0;
+			if (entry.wakeCount !== wakeCount) {
+				this.#entries.set(monitorId, { ...entry, wakeCount });
+				changed = true;
+			}
+		}
+		return changed ? this.#persist() : Promise.resolve();
+	}
+
+	/** Reset persisted wake counts when a genuine person input refills the wake budget. */
+	resetWakeCounts(): Promise<void> {
+		let changed = false;
+		for (const [monitorId, entry] of this.#entries) {
+			if (entry.wakeCount !== 0) {
+				this.#entries.set(monitorId, { ...entry, wakeCount: 0 });
+				changed = true;
+			}
+		}
+		return changed ? this.#persist() : Promise.resolve();
 	}
 
 	/** Persist what this generation holds now, replacing a previous generation's entries. */
@@ -219,8 +250,10 @@ export class TerminalManifestWriter {
 		this.#pending.clear();
 	}
 
-	#entryFor({ monitorId, spec }: MonitorRegistration): ManifestMonitor {
+	#entryFor({ monitorId, spec, wakeCount, deliveryPaused }: MonitorRegistration): ManifestMonitor {
 		const createdAt = this.#now();
+		const normalizedWakeCount =
+			wakeCount !== undefined && Number.isFinite(wakeCount) ? Math.max(0, Math.trunc(wakeCount)) : 0;
 		return {
 			monitorId,
 			sessionId: this.#sessionId,
@@ -239,8 +272,8 @@ export class TerminalManifestWriter {
 			persistent: spec.kind === "command" ? spec.persistent : false,
 			suspended: false,
 			lastCheckpoint: null,
-			deliveryPaused: false,
-			wakeCount: 0,
+			deliveryPaused: deliveryPaused === true,
+			wakeCount: normalizedWakeCount,
 			fireWindow: { startMs: createdAt, count: 0 },
 			...(spec.kind === "command" && spec.maxWakes !== undefined ? { maxWakes: spec.maxWakes } : {}),
 		};

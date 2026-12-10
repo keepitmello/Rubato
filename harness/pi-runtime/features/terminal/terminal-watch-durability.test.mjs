@@ -270,3 +270,64 @@ test("a one-shot run restarts no watch, so it cannot be held open by one", async
 	assert.equal((await second.pending()).watching, 0);
 	assert.ok(!existsSync(join(scratch, "m1")));
 });
+
+test("restored persistent watch keeps spent wake count across restarts until a person speaks (#66)", async (t) => {
+	const scratch = mkdtempSync(join(tmpdir(), "rubato-watch-wake-persist-"));
+	const sessionManager = sessionManagerFor(join(scratch, "session"), "restore-wake-budget-session");
+	const first = await startGeneration({ scratch, sessionManager });
+	let second;
+	let third;
+	t.after(async () => {
+		await first.stop();
+		await second?.stop();
+		await third?.stop();
+		rmSync(scratch, { recursive: true, force: true });
+	});
+	// Cursor file ensures each restarted process emits only fresh events after the previous generation.
+	const cursor = join(scratch, "cursor");
+	const command = `i=$(cat '${cursor}' 2>/dev/null || echo 1); while true; do while [ ! -f '${scratch}/m'$i ]; do sleep 0.05; done; printf 'MSG %s\\n' $i; i=$((i+1)); printf '%s' "$i" > '${cursor}'; done`;
+	const started = await first.tools.get("monitor").execute("room", {
+		description: "vendor room",
+		command,
+		persistent: true,
+		max_wakes: 5,
+	});
+	const monitorId = started.details.monitor_id;
+
+	// Spend 3 of 5 wakes before the first restart.
+	for (let n = 1; n <= 3; n++) await postMessage(first, scratch, n);
+	assert.equal(wakes(first.sent).length, 3);
+	await first.stop();
+	assert.equal(manifestOf(sessionManager.getSessionDir()).monitors[0].wakeCount, 3);
+
+	// After restart without person input, only 2 wakes remain (total 5 across restarts).
+	second = await startGeneration({ scratch, sessionManager });
+	await second.waitFor((entry) => /Terminal state after restart/.test(entry.message.content), "restore digest");
+	assert.equal(manifestOf(sessionManager.getSessionDir()).monitors[0].wakeCount, 3);
+	await postMessage(second, scratch, 4);
+	await postMessage(second, scratch, 5);
+	assert.equal(wakes(second.sent).length, 2, "remaining budget allows 2 wakes (5 total across restart)");
+	await second.stop();
+	const exhaustedManifest = manifestOf(sessionManager.getSessionDir()).monitors[0];
+	assert.equal(exhaustedManifest.wakeCount, 5);
+	assert.equal(exhaustedManifest.deliveryPaused, true);
+
+	// Second restart with exhausted budget must still refuse to wake the model even after manual rearm.
+	third = await startGeneration({ scratch, sessionManager });
+	await third.waitFor((entry) => /Terminal state after restart/.test(entry.message.content), "second restore digest");
+	assert.equal(manifestOf(sessionManager.getSessionDir()).monitors[0].wakeCount, 5);
+	writeFileSync(join(scratch, "m6"), "");
+	await delay(250);
+	assert.equal(wakes(third.sent).length, 0, "exhausted watch stays quiet after restart");
+	await third.tools.get("monitor").execute("rearm", { action: "rearm", bash_id: monitorId });
+	writeFileSync(join(scratch, "m7"), "");
+	await third.waitFor((entry) => entry.message.content?.includes("MSG 7"), "quiet delivery of MSG 7 after rearm");
+	assert.equal(wakes(third.sent).length, 0, "manual rearm without person input still cannot wake");
+
+	// Genuine person input resets both the live budget and the persisted manifest wakeCount, resuming wakes.
+	third.personSays("keep watching");
+	await delay(100);
+	assert.equal(manifestOf(sessionManager.getSessionDir()).monitors[0].wakeCount, 0);
+	await postMessage(third, scratch, 8);
+	assert.equal(wakes(third.sent).length, 1, "watch wakes normally again after person input");
+});

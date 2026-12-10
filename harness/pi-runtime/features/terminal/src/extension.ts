@@ -40,6 +40,7 @@ import {
 	createMonitorTool,
 	unbindTerminalManifestWriter,
 } from "./tools/monitor.ts";
+import { intermediateWakeSubjects } from "./wake-budget.ts";
 
 interface TerminalExtensionState {
 	bundle: TerminalSessionBundle | null;
@@ -322,15 +323,36 @@ function detachManifestWriter(state: TerminalExtensionState, sessionKey: string 
 	if (sessionKey !== undefined) unbindTerminalManifestWriter(sessionKey);
 }
 
+function collectManifestWakeCounts(state: TerminalExtensionState): Map<string, number> {
+	const counts = new Map<string, number>();
+	const bundle = state.bundle;
+	if (!bundle) return counts;
+	for (const entry of bundle.monitors.snapshot()) {
+		const runtime = bundle.manager.get(entry.id);
+		counts.set(entry.monitorId, bundle.wakeBudget.spent(intermediateWakeSubjects(runtime, entry.id)));
+	}
+	return counts;
+}
+
+function syncManifestWakeCounts(state: TerminalExtensionState): Promise<void> {
+	const writer = state.manifestWriter;
+	if (!writer) return Promise.resolve();
+	return writer.recordWakeCounts(collectManifestWakeCounts(state));
+}
+
 /**
  * Shutdown view of the manifest: recordShutdown absorbs pending checkpoints, marks every
  * live monitor `suspended`, and persists in one write. Detach FIRST so bundle teardown's
  * empty-registry sync cannot touch the recorder afterwards.
  */
 async function suspendAndFlushManifest(state: TerminalExtensionState, sessionKey: string): Promise<void> {
+	const wakeCounts = collectManifestWakeCounts(state);
 	const writer = state.manifestWriter;
 	detachManifestWriter(state, sessionKey);
-	if (writer) await writer.recordShutdown();
+	if (writer) {
+		await writer.recordWakeCounts(wakeCounts);
+		await writer.recordShutdown();
+	}
 }
 
 export function registerTerminalExtension(pi: ExtensionAPI, host: TerminalExtensionHost = {}): void {
@@ -440,6 +462,7 @@ export function registerTerminalExtension(pi: ExtensionAPI, host: TerminalExtens
 			getRuntime: (id) => state.bundle?.manager.get(id) ?? undefined,
 			wakeBudget: state.bundle.wakeBudget,
 			onDelivery: () => {
+				void syncManifestWakeCounts(state);
 				if (state.bundle) bundleSinks(pi, state).onMonitorState(state.bundle.monitors.snapshot());
 			},
 		});
@@ -468,6 +491,7 @@ export function registerTerminalExtension(pi: ExtensionAPI, host: TerminalExtens
 		if (event.source === "extension") return;
 		state.lastPersonInputAtMs = Date.now();
 		state.monitorNotifier?.notePersonInput();
+		void state.manifestWriter?.resetWakeCounts();
 		const resumed = state.bundle?.monitors.resume() ?? [];
 		if (resumed.length > 0) state.monitorNotifier?.resume(resumed.map((monitor) => monitor.id));
 	});
