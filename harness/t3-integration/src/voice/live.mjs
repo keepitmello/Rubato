@@ -110,24 +110,38 @@ export async function mintLiveTranscription({
   timeoutMs = 15000,
   ...session
 } = {}) {
-  const clientSupportsElevenLabs = Array.isArray(supportedProviders)
-    ? supportedProviders.includes('elevenlabs')
-    : provider === 'elevenlabs';
-  const wantsElevenLabs = provider !== 'openai' && clientSupportsElevenLabs;
-  const useGateway = !apiKey && !elevenlabsApiKey && typeof gatewayUrl === 'string' && gatewayUrl.trim() !== '';
-  if (!apiKey && !elevenlabsApiKey && !useGateway) {
-    throw new TranscriptionError('missing-api-key', 'No voice API key is configured on this Mac');
-  }
+  const clientSupportsElevenLabs = Array.isArray(supportedProviders) && supportedProviders.includes('elevenlabs');
+  // Clients that did not advertise ElevenLabs can only open an OpenAI socket.
+  let liveProvider = clientSupportsElevenLabs ? provider : 'openai';
+  const wantsElevenLabs = liveProvider !== 'openai';
+  const useGateway = !apiKey && typeof gatewayUrl === 'string' && gatewayUrl.trim() !== '';
 
+  if (wantsElevenLabs && elevenlabsApiKey) {
+    try {
+      return await mintElevenLabsLiveTranscription({
+        fetchImpl,
+        apiKey: elevenlabsApiKey,
+        model: ELEVENLABS_LIVE_MODEL,
+        hints: session.hints ?? DEFAULT_HINTS,
+        languages: session.languages ?? ['en'],
+        baseUrl: elevenlabsBaseUrl,
+        timeoutMs,
+      });
+    } catch (error) {
+      // When auto-selecting ElevenLabs, fall back cleanly to OpenAI if available (e.g. free quota hit).
+      if (liveProvider === 'elevenlabs' || (!apiKey && !useGateway)) throw error;
+      liveProvider = 'openai';
+    }
+  }
   if (useGateway) {
     const headers = { 'content-type': 'application/json', ...(deviceId ? { 'x-rubato-device-id': deviceId } : {}) };
     const gwBody = {
-      model: wantsElevenLabs ? ELEVENLABS_LIVE_MODEL : (session.model ?? LIVE_TRANSCRIPTION_MODEL),
+      model: liveProvider !== 'openai' ? ELEVENLABS_LIVE_MODEL : (session.model ?? LIVE_TRANSCRIPTION_MODEL),
       languages: session.languages ?? ['en'],
       hints: transcriptionKeywords(session.hints ?? DEFAULT_HINTS),
       delay: LIVE_TRANSCRIPTION_DELAY,
       ...(Array.isArray(supportedProviders) ? { providers: supportedProviders } : {}),
-      ...(provider === 'elevenlabs' || provider === 'openai' ? { provider } : {}),
+      ...(liveProvider !== 'auto' ? { provider: liveProvider } : {}),
     };
     let response;
     try {
@@ -173,22 +187,6 @@ export async function mintLiveTranscription({
     };
   }
 
-  if (wantsElevenLabs && elevenlabsApiKey) {
-    try {
-      return await mintElevenLabsLiveTranscription({
-        fetchImpl,
-        apiKey: elevenlabsApiKey,
-        model: ELEVENLABS_LIVE_MODEL,
-        hints: session.hints ?? DEFAULT_HINTS,
-        languages: session.languages ?? ['en'],
-        baseUrl: elevenlabsBaseUrl,
-        timeoutMs,
-      });
-    } catch (error) {
-      // When auto-selecting ElevenLabs, fall back cleanly to OpenAI if available (e.g. free quota hit).
-      if (provider === 'elevenlabs' || !apiKey) throw error;
-    }
-  }
   if (!apiKey) {
     throw new TranscriptionError('missing-api-key', 'No OpenAI API key is configured on this Mac');
   }
