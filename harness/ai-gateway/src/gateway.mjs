@@ -580,11 +580,11 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
 
     const subjects = await extractSubjects(request);
     await enforceBurstLimit(env?.VOICE_LIVE_LIMIT, subjects);
-    // Each ephemeral live session can stream audio after minting; charge 300s (5 min) against
-    // the shared daily voice_transcribe_sec budget so combined voice spend stays bounded.
+    // Charge a realistic 30s estimate per live-token mint (warm() pre-connects spend 0 audio
+    // if unused, and average dictation turns are ~10-40s) while keeping a combined anti-abuse cap.
     await enforceDailyQuota(env?.DB, env, subjects, [
       { metric: 'voice_live_sessions', amount: 1 },
-      { metric: 'voice_transcribe_sec', amount: 300 },
+      { metric: 'voice_transcribe_sec', amount: 30 },
     ], now());
 
     if (wantsElevenLabs && elevenlabsApiKey) {

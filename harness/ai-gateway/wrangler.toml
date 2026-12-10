@@ -30,7 +30,7 @@ simple = { limit = 20, period = 60 }
 [[ratelimits]]
 name = "VOICE_LIVE_LIMIT"
 namespace_id = "7404"
-simple = { limit = 15, period = 60 }
+simple = { limit = 30, period = 60 }
 
 [[ratelimits]]
 name = "VOICE_CLEANUP_LIMIT"
