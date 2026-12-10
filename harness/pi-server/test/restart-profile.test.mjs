@@ -112,6 +112,28 @@ test('a stale descriptor with a dead socket reports dead, not a successful resta
   await rm(root, { force: true, recursive: true });
 });
 
+// The app starts its engine as `cli.mjs --supervised`, which the pid lookup cannot match. On
+// 2026-12-09/10 a live engine without a pid counted as "not hosting", so a conversation rebuilt
+// the engine it ran on. A live socket whose pid is unknown must count as hosting.
+test('a live engine whose pid cannot be found counts as hosting the caller', async (t) => {
+  const { createServer } = await import('node:net');
+  const { profileEngineHostsCaller } = await import('../../scripts/restart-profile-engine.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-hosted-nopid-'));
+  const serverDir = path.join(root, 'server');
+  await mkdir(serverDir, { recursive: true });
+  const socketPath = path.join(serverDir, 'pi.sock');
+  const descriptorPath = path.join(serverDir, 'connection.json');
+  await writeFile(descriptorPath, JSON.stringify({ version: 1, serverId: 'supervised', socketPath }) + '\n');
+  const server = createServer((socket) => socket.end());
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  t.after(async () => { await new Promise((resolve) => server.close(resolve)); await rm(root, { force: true, recursive: true }); });
+
+  assert.equal(await profileEngineHostsCaller({ descriptorPath, findPid: () => undefined, ancestors: () => new Set() }), true);
+  assert.equal(await profileEngineHostsCaller({ descriptorPath, findPid: () => 4242, ancestors: () => new Set() }), false,
+    'a found pid that is not an ancestor is still not hosting');
+  assert.equal(await profileEngineHostsCaller({ descriptorPath, findPid: () => 4242, ancestors: () => new Set([4242]) }), true);
+});
+
 // A build that replaces the install restarts a real (scratch) profile engine onto it, and refuses
 // to when the command runs inside a conversation that engine hosts.
 test('a rebuild through build-active-engine restarts the live profile engine; a hosted caller is refused', async (t) => {

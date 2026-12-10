@@ -112,8 +112,11 @@ export async function restartProfileEngine({ descriptorPath, waitMs = DRAIN_TIME
 }
 
 /** True when the live profile engine is an ancestor of this process — a restart would cut the
- * conversation that ran the command. No live engine, or no pid for it, is not hosting. */
-export async function profileEngineHostsCaller({ descriptorPath, ancestors = ancestorPids } = {}) {
+ * conversation that ran the command. No live engine is not hosting. A live engine whose pid
+ * cannot be found counts as hosting: the app starts its engine as `cli.mjs --supervised`, which
+ * the pid lookup does not match, and on 2026-12-09/10 answering "not hosting" let a conversation
+ * rebuild the engine it ran on. Refusing a build is recoverable; replacing live code is not. */
+export async function profileEngineHostsCaller({ descriptorPath, ancestors = ancestorPids, findPid = listenerPid } = {}) {
   let descriptor;
   try { descriptor = await readDescriptor(descriptorPath); }
   catch (error) {
@@ -121,8 +124,9 @@ export async function profileEngineHostsCaller({ descriptorPath, ancestors = anc
     throw error;
   }
   if (!await socketAlive(descriptor.socketPath)) return false;
-  const pid = listenerPid(path.dirname(path.dirname(descriptor.socketPath)));
-  return Boolean(pid) && ancestors().has(pid);
+  const pid = findPid(path.dirname(path.dirname(descriptor.socketPath)));
+  if (!pid) return true;
+  return ancestors().has(pid);
 }
 
 /** Names the conversations the restart carries over on `stderr` and returns the one-word stdout token

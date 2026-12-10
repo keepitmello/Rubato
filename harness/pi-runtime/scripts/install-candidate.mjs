@@ -311,10 +311,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const runInstall = (async () => {
     const { resolveLaunchEngine } = await import("../../rubato-pi/src/engine-selection.mjs");
     if (resolve(outputRoot) !== resolve(resolveLaunchEngine({ env: process.env }).root)) return run();
-    const { replaceLiveEngine, HOSTED_EXIT } = await import("../../scripts/replace-live-engine.mjs");
+    const { replaceLiveEngine, HOSTED_EXIT, APP_OWNED_EXIT } = await import("../../scripts/replace-live-engine.mjs");
     let result;
     const code = await replaceLiveEngine({ replace: async () => { result = await run(); } });
-    if (code === HOSTED_EXIT) throw new Error("live engine install left unchanged");
+    if (code === HOSTED_EXIT || code === APP_OWNED_EXIT) throw new Error("live engine install left unchanged");
     if (code !== 0) process.exitCode = code;
     return result;
   })();
