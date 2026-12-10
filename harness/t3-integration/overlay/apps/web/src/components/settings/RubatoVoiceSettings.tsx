@@ -162,7 +162,7 @@ export function RubatoVoiceSettingsSection() {
             title="Dictation"
             description={
               status.mode === "gateway"
-                ? "Built-in Rubato voice (no API key needed). The microphone beside the composer transcribes through Rubato's gateway with a daily limit."
+                ? "Built-in Rubato voice (no API key needed). Speak into the microphone beside the composer to turn speech into text."
                 : status.effectiveLiveProvider === "openai"
                   ? "Live dictation uses OpenAI (gpt-live-transcribe) on this Mac."
                   : "Live dictation uses ElevenLabs (scribe_v3_live) on this Mac."

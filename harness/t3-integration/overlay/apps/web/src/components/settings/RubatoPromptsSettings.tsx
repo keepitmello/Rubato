@@ -118,12 +118,12 @@ export function RubatoPromptsSettingsPanel() {
       toastManager.add({
         type: "success",
         title: updated.agents.exists
-          ? (ko ? "AGENTS.md 저장 완료" : "Saved AGENTS.md")
-          : (ko ? "AGENTS.md 비움" : "Cleared AGENTS.md"),
+          ? (ko ? "사용자 지침을 저장했어요" : "Saved user instructions")
+          : (ko ? "사용자 지침을 비웠어요" : "Cleared user instructions"),
         description: ko ? "새 세션부터 시스템 프롬프트 끝에 추가됩니다." : "Will be appended to the system prompt in new sessions.",
       });
     } catch (error) {
-      reportError(ko ? "AGENTS.md 저장 실패" : "Could not save AGENTS.md", error);
+      reportError(ko ? "사용자 지침을 저장하지 못했어요" : "Could not save user instructions", error);
     } finally {
       setAgentsSaving(false);
     }
@@ -181,11 +181,11 @@ export function RubatoPromptsSettingsPanel() {
     <div className="flex flex-col gap-6">
       <SettingsSection
         id="rubato-user-agents"
-        title={ko ? "사용자 지침 (AGENTS.md)" : "User instructions (AGENTS.md)"}
+        title={ko ? "사용자 지침" : "User instructions"}
       >
         <SettingsRow
           id="rubato-user-agents-editor"
-          title="AGENTS.md"
+          title={ko ? "사용자 지침" : "User instructions"}
           description={
             <span className="flex flex-wrap items-center gap-2">
               <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{data.agents.path}</code>

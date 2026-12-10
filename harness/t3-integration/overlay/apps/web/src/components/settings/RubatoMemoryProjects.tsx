@@ -311,7 +311,7 @@ function StoreDetail({
           }
         >
           <span>Delete this memory</span>
-          <Muted>It is archived to ~/.rubato/backups first.</Muted>
+          <Muted>A backup copy is saved before deleting.</Muted>
         </MemoryRow>
       </MemoryCard>
     </>

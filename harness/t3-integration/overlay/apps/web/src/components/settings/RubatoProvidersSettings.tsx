@@ -1506,7 +1506,7 @@ function AntigravityAcpSection({
     const isolatedId = account.isolated ? account.key : null;
     const live = isolatedId ? liveById.get(isolatedId) : undefined;
     const on = account.state !== "off";
-    const defaultName = account.name ?? "agy CLI login";
+    const defaultName = account.name ?? "Google account";
     const customName = accountNames?.[account.key]?.trim();
     const name = customName || defaultName;
     const tag = agyPickerTag(account, customName, pickerNames);
@@ -1551,7 +1551,7 @@ function AntigravityAcpSection({
           <span className="inline-flex flex-wrap items-center gap-x-1">
             <StatusParts
               parts={[
-                { text: account.isolated ? "Google OAuth" : "agy CLI", name: true },
+                { text: account.isolated ? "Google account" : "Antigravity", name: true },
                 { text: view.text, className: stateTextClass(view.tone) },
               ]}
             />
@@ -1609,7 +1609,7 @@ function AntigravityAcpSection({
       {accounts.length === 0 ? (
         <SettingsRow
           title="No Antigravity account yet"
-          description="Add a Google account below to run Gemini through official agy ACP."
+          description="Add a Google account below to use Gemini through Antigravity."
         />
       ) : (
         accounts.flatMap(accountRows)
@@ -1652,7 +1652,7 @@ function AntigravityAcpSection({
           ) : null}
           <div className="flex items-center justify-between gap-4 px-4 py-2.5">
             <p className="min-w-0 text-xs leading-relaxed text-muted-foreground">
-              Signs in another Google account through your official agy CLI.
+              Signs in another Google account through Antigravity.
             </p>
             <div className="flex shrink-0 items-center gap-1.5">
               {accounts.length > 0 ? (
@@ -1679,7 +1679,7 @@ function AntigravityAcpSection({
   const modelsCard = <ProviderModels providerId="agy" name="Antigravity" effort={effort} />;
   const footer = (
     <div className={cn(CAPTION_CLASS, "space-y-1")}>
-      <p>Gemini models run only through Antigravity ACP.</p>
+      <p>Gemini models run through Antigravity.</p>
       <p>Pick the system prompt at the bottom of the composer&apos;s model menu.</p>
     </div>
   );
