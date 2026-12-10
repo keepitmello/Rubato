@@ -1,4 +1,102 @@
-import type { DreamRunDetail, MemoryStoreSummary } from "../../state/rubatoMemory";
+import type { DreamModel, DreamReasoning, DreamRunDetail, MemoryStoreSummary } from "../../state/rubatoMemory";
+
+export type SkillModelStage = "find" | "draft";
+
+export interface RecommendedSkillModel {
+  readonly providerLabel: string;
+  readonly model: string;
+  readonly name: string;
+  readonly reasoning: DreamReasoning;
+}
+
+interface ProviderRecommendationRule {
+  readonly providerLabel: string;
+  readonly reasoning: DreamReasoning;
+  readonly match: (slug: string) => number; // lower positive score wins; 0 means no match
+}
+
+const FIND_RULES: readonly ProviderRecommendationRule[] = [
+  {
+    providerLabel: "Gemini",
+    reasoning: "low",
+    match: (slug) =>
+      slug === "agy/main/gemini-4-hydrogen" ? 1
+      : slug === "agy/gemini-4-hydrogen" ? 2
+      : slug.startsWith("agy/") && slug.endsWith("/gemini-4-hydrogen") ? 3
+      : 0,
+  },
+  {
+    providerLabel: "GPT",
+    reasoning: "low",
+    match: (slug) => (slug === "openai-codex/gpt-6-luna" ? 1 : 0),
+  },
+  {
+    providerLabel: "Claude",
+    reasoning: "low",
+    match: (slug) => (slug === "anthropic/claude-haiku-5-5" ? 1 : 0),
+  },
+];
+
+const DRAFT_RULES: readonly ProviderRecommendationRule[] = [
+  {
+    providerLabel: "Gemini",
+    reasoning: "medium",
+    match: (slug) =>
+      slug === "agy/main/gemini-4-neon" ? 1
+      : slug === "agy/gemini-4-neon" ? 2
+      : slug.startsWith("agy/") && slug.endsWith("/gemini-4-neon") ? 3
+      : 0,
+  },
+  {
+    providerLabel: "GPT",
+    reasoning: "medium",
+    match: (slug) =>
+      slug === "openai-codex/gpt-6.2-sol" ? 1
+      : slug === "openai-codex/gpt-6.1-sol" ? 2
+      : 0,
+  },
+  {
+    providerLabel: "Claude",
+    reasoning: "high",
+    match: (slug) => (slug === "anthropic/claude-opus-5-5" ? 1 : 0),
+  },
+];
+
+/** Picks one recommended model per connected provider from the live catalogue for skill finding or drafting. */
+export function recommendedSkillModels(
+  catalogue: ReadonlyArray<{ readonly slug: string; readonly name: string }>,
+  stage: SkillModelStage,
+): RecommendedSkillModel[] {
+  const rules = stage === "find" ? FIND_RULES : DRAFT_RULES;
+  const out: RecommendedSkillModel[] = [];
+  for (const rule of rules) {
+    let best: { readonly slug: string; readonly name: string; readonly score: number } | null = null;
+    for (const item of catalogue) {
+      const score = rule.match(item.slug);
+      if (score > 0 && (best === null || score < best.score)) {
+        best = { slug: item.slug, name: item.name, score };
+      }
+    }
+    if (best) {
+      out.push({
+        providerLabel: rule.providerLabel,
+        model: best.slug,
+        name: best.name,
+        reasoning: rule.reasoning,
+      });
+    }
+  }
+  return out;
+}
+
+/** Puts a recommended model at the top of the ladder (deduplicated) while keeping fallbacks intact. */
+export function applyRecommendedSkillModel(
+  current: readonly DreamModel[] | null | undefined,
+  pick: Pick<RecommendedSkillModel, "model" | "reasoning">,
+): DreamModel[] {
+  const rest = (current ?? []).filter((entry) => entry.model !== pick.model);
+  return [{ model: pick.model, reasoning: pick.reasoning }, ...rest].slice(0, 8);
+}
 
 /** Just what matching needs from an app project. */
 export interface ProjectLike {

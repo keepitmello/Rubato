@@ -20,7 +20,7 @@ import { toastManager } from "../ui/toast";
 import { listedStores } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
 import { ago, BackLink, DetailActions, DetailHero, Dots, MemoryCard, MemoryRow, Muted, reportError, shortStamp } from "./RubatoMemoryParts";
-import { DreamModelsEditor, ModelAttempts, RunView, tildePath, useAskInChat } from "./RubatoMemorySettings";
+import { DreamModelsEditor, ModelAttempts, RunView, SkillModelRecommendations, tildePath, useAskInChat } from "./RubatoMemorySettings";
 import { RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
 import { SkillProposalsSection } from "./RubatoSkillProposals";
 
@@ -213,6 +213,12 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                   description="Scans verified work for repeatable workflows. A lightweight model is enough."
                   subject="finding skills"
                 />
+                <SkillModelRecommendations
+                  stage="find"
+                  current={data.status.skillTriageModels}
+                  fallbackModels={data.status.models}
+                  onSelect={(next) => void setSkillModels("skillTriageModels", next)}
+                />
                 <div className="px-4 pb-3">
                   <Button size="sm" variant="ghost" onClick={() => void setSkillModels("skillTriageModels", null)}>
                     Use dream models instead
@@ -220,20 +226,28 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                 </div>
               </div>
             ) : (
-              <MemoryRow
-                trailing={
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void setSkillModels("skillTriageModels", data.status!.models)}
-                  >
-                    Choose models
-                  </Button>
-                }
-              >
-                <span>Find reusable skills</span>
-                <Muted>Using dream models. Scans verified work for repeatable workflows — a lightweight model is enough.</Muted>
-              </MemoryRow>
+              <div>
+                <MemoryRow
+                  trailing={
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void setSkillModels("skillTriageModels", data.status!.models)}
+                    >
+                      Choose models
+                    </Button>
+                  }
+                >
+                  <span>Find reusable skills</span>
+                  <Muted>Using dream models. Scans verified work for repeatable workflows — a lightweight model is enough.</Muted>
+                </MemoryRow>
+                <SkillModelRecommendations
+                  stage="find"
+                  current={null}
+                  fallbackModels={data.status.models}
+                  onSelect={(next) => void setSkillModels("skillTriageModels", next)}
+                />
+              </div>
             )}
             {data.status.skillDraftModels ? (
               <div className="space-y-1">
@@ -244,6 +258,12 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                   description="Writes new skills or edits existing ones only when something worth keeping is found. A stronger model gives cleaner edits."
                   subject="writing skill drafts"
                 />
+                <SkillModelRecommendations
+                  stage="draft"
+                  current={data.status.skillDraftModels}
+                  fallbackModels={data.status.models}
+                  onSelect={(next) => void setSkillModels("skillDraftModels", next)}
+                />
                 <div className="px-4 pb-3">
                   <Button size="sm" variant="ghost" onClick={() => void setSkillModels("skillDraftModels", null)}>
                     Use dream models instead
@@ -251,20 +271,28 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                 </div>
               </div>
             ) : (
-              <MemoryRow
-                trailing={
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void setSkillModels("skillDraftModels", data.status!.models)}
-                  >
-                    Choose models
-                  </Button>
-                }
-              >
-                <span>Write skill drafts</span>
-                <Muted>Using dream models. Runs only when something worth keeping is found — a stronger model gives cleaner edits.</Muted>
-              </MemoryRow>
+              <div>
+                <MemoryRow
+                  trailing={
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void setSkillModels("skillDraftModels", data.status!.models)}
+                    >
+                      Choose models
+                    </Button>
+                  }
+                >
+                  <span>Write skill drafts</span>
+                  <Muted>Using dream models. Runs only when something worth keeping is found — a stronger model gives cleaner edits.</Muted>
+                </MemoryRow>
+                <SkillModelRecommendations
+                  stage="draft"
+                  current={null}
+                  fallbackModels={data.status.models}
+                  onSelect={(next) => void setSkillModels("skillDraftModels", next)}
+                />
+              </div>
             )}
           </>
         )}
