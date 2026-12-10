@@ -1091,3 +1091,92 @@ export function formatRubatoPiToolTitle(toolName: string, args: unknown): string
     toolName
   );
 }
+
+export type RubatoAssistantMessagePhase = "commentary" | "final_answer";
+
+const PI_COMMENTARY_STOP_REASONS = new Set(["toolUse"]);
+const PI_FINAL_STOP_REASONS = new Set(["stop", "length", "end_turn"]);
+
+function parseTextSignaturePhase(signature: unknown): RubatoAssistantMessagePhase | undefined {
+  if (typeof signature !== "string" || !signature.startsWith("{")) return undefined;
+  try {
+    const parsed = JSON.parse(signature) as { phase?: unknown };
+    return parsed?.phase === "commentary" || parsed?.phase === "final_answer"
+      ? parsed.phase
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Classifies each text content block of a Pi/AGY `message_end` assistant message
+ * into `"commentary"` or `"final_answer"` so T3's "Worked for" fold keeps every
+ * settled answer visible when a background wake or follow-up continues the same run.
+ *
+ * - Native Pi emits one assistant message per model step (`stopReason: "toolUse"`
+ *   for commentary, `"stop"`/`"length"` for a finished answer), with optional
+ *   `textSignature` phase overrides.
+ * - AGY ACP (`companion-agy.mjs`) emits one assistant message per turn containing
+ *   interleaved `text`, `thinking`, and `toolCall` blocks: text blocks before the
+ *   last `toolCall` are `"commentary"`, while text blocks after the last `toolCall`
+ *   on a final stop are `"final_answer"`.
+ * - Error/aborted messages return an empty map (phase left unset).
+ */
+export function classifyPiAssistantMessagePhases(
+  message: unknown,
+  fallbackContentIndices: ReadonlyArray<number> = [],
+): ReadonlyMap<number, RubatoAssistantMessagePhase> {
+  const result = new Map<number, RubatoAssistantMessagePhase>();
+  const rec = asRecord(message);
+  if (!rec || rec["role"] !== "assistant") return result;
+
+  const stopReason = typeof rec["stopReason"] === "string" ? rec["stopReason"] : undefined;
+  const isCommentaryStop = stopReason !== undefined && PI_COMMENTARY_STOP_REASONS.has(stopReason);
+  const isFinalStop = stopReason !== undefined && PI_FINAL_STOP_REASONS.has(stopReason);
+  const rawContent = rec["content"];
+  const blocks = Array.isArray(rawContent) ? rawContent : [];
+
+  if (blocks.length === 0) {
+    if (!isCommentaryStop && !isFinalStop) return result;
+    const sorted = [...new Set(fallbackContentIndices)].toSorted((a, b) => a - b);
+    if (sorted.length === 0) return result;
+    if (isCommentaryStop) {
+      for (const index of sorted) result.set(index, "commentary");
+    } else {
+      const last = sorted.at(-1)!;
+      for (const index of sorted) {
+        result.set(index, index === last ? "final_answer" : "commentary");
+      }
+    }
+    return result;
+  }
+
+  let lastToolCallIndex = -1;
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    if (asRecord(blocks[index])?.["type"] === "toolCall") {
+      lastToolCallIndex = index;
+      break;
+    }
+  }
+
+  for (let index = 0; index < blocks.length; index++) {
+    const block = asRecord(blocks[index]);
+    if (!block || block["type"] !== "text") continue;
+    const signed = parseTextSignaturePhase(block["textSignature"]);
+    if (signed === "commentary") {
+      result.set(index, "commentary");
+      continue;
+    }
+    if (signed === "final_answer" && !isCommentaryStop && index > lastToolCallIndex) {
+      result.set(index, "final_answer");
+      continue;
+    }
+    if (isCommentaryStop) {
+      result.set(index, "commentary");
+    } else if (isFinalStop) {
+      result.set(index, index > lastToolCallIndex ? "final_answer" : "commentary");
+    }
+  }
+  return result;
+}

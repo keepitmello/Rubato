@@ -17,6 +17,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   buildSubagentModelSelection,
+  classifyPiAssistantMessagePhases,
   createRubatoAdapterExtensions,
   extractTodoPlanSteps,
   parseApplyPatchToFileChange,
@@ -260,4 +261,101 @@ describe("rubatoExtensions", () => {
       expect(plans.length).toBe(3); // active, superseded, completed
     }).pipe(Effect.provide(IdAllocator.layer)),
   );
+});
+
+describe("classifyPiAssistantMessagePhases", () => {
+  it("marks native Pi toolUse messages as commentary and stop/length messages as final_answer", () => {
+    expect(
+      classifyPiAssistantMessagePhases({
+        role: "assistant",
+        stopReason: "toolUse",
+        content: [
+          { type: "thinking", thinking: "checking" },
+          { type: "text", text: "Let me check." },
+          { type: "toolCall", id: "tc_1", name: "bash", arguments: {} },
+        ],
+      }),
+    ).toEqual(new Map([[1, "commentary"]]));
+
+    expect(
+      classifyPiAssistantMessagePhases({
+        role: "assistant",
+        stopReason: "stop",
+        content: [
+          { type: "thinking", thinking: "done" },
+          { type: "text", text: "Here is the final report." },
+        ],
+      }),
+    ).toEqual(new Map([[1, "final_answer"]]));
+  });
+
+  it("marks AGY ACP text blocks before the last toolCall as commentary and trailing text as final_answer", () => {
+    expect(
+      classifyPiAssistantMessagePhases({
+        role: "assistant",
+        stopReason: "stop",
+        content: [
+          { type: "thinking", thinking: "plan" },
+          { type: "text", text: "Starting implementation." },
+          { type: "toolCall", id: "agy-1", name: "read", arguments: {} },
+          { type: "text", text: "Typecheck passed, writing memory." },
+          { type: "toolCall", id: "agy-2", name: "notes_write_file", arguments: {} },
+          { type: "thinking", thinking: "summarize" },
+          { type: "text", text: "Full 3,000-char final answer." },
+        ],
+      }),
+    ).toEqual(
+      new Map([
+        [1, "commentary"],
+        [3, "commentary"],
+        [6, "final_answer"],
+      ]),
+    );
+  });
+
+  it("honors explicit textSignature commentary and leaves error/aborted messages untagged", () => {
+    expect(
+      classifyPiAssistantMessagePhases({
+        role: "assistant",
+        stopReason: "stop",
+        content: [
+          {
+            type: "text",
+            text: "Working on it",
+            textSignature: JSON.stringify({ id: "msg_1", phase: "commentary" }),
+          },
+        ],
+      }),
+    ).toEqual(new Map([[0, "commentary"]]));
+
+    expect(
+      classifyPiAssistantMessagePhases({
+        role: "assistant",
+        stopReason: "error",
+        content: [{ type: "text", text: "partial" }],
+      }),
+    ).toEqual(new Map());
+
+    expect(
+      classifyPiAssistantMessagePhases({
+        role: "assistant",
+        stopReason: "aborted",
+        content: [{ type: "text", text: "stopped" }],
+      }),
+    ).toEqual(new Map());
+  });
+
+  it("falls back to streamed content indices when message_end omits content", () => {
+    expect(
+      classifyPiAssistantMessagePhases({ role: "assistant", stopReason: "stop" }, [1, 4]),
+    ).toEqual(
+      new Map([
+        [1, "commentary"],
+        [4, "final_answer"],
+      ]),
+    );
+    expect(
+      classifyPiAssistantMessagePhases({ role: "assistant", stopReason: "toolUse" }, [0]),
+    ).toEqual(new Map([[0, "commentary"]]));
+  });
 });
