@@ -10,7 +10,7 @@ import { readPiEngineReceipt, resolveLaunchEngine } from "../rubato-pi/src/engin
 import { nodeSatisfiesCandidate, selectNodeForEngine } from "../rubato-pi/src/select-node.mjs";
 import { inputFingerprint, sourceFingerprint } from "../pi-runtime/scripts/source-fingerprint.mjs";
 import { startSpeedDataUpload } from "../rubato-pi/src/speed-data-auto.mjs";
-import { replaceLiveEngine } from "./replace-live-engine.mjs";
+import { engineRootIsAppOwned, replaceLiveEngine } from "./replace-live-engine.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -26,11 +26,18 @@ export async function buildActiveEngine({
   if (args.some((arg) => arg !== "--force" && arg !== "--check") ||
       (args.includes("--force") && args.includes("--check"))) throw new Error("Usage: build-active-engine.mjs [--force|--check]");
   const selection = resolveLaunchEngine({ env });
-  const receipt = readPiEngineReceipt(selection.root);
-  // A receipt that names its inputs is current while those inputs are; older
-  // receipts compare against the whole source tree.
-  const fingerprint = receipt?.sourceInputs ? await inputFingerprint(repoRoot, receipt.sourceInputs) : await sourceFingerprint(repoRoot);
-  const current = selection.engine === "pi" && typeof receipt?.sourceSha256 === "string" && receipt.sourceSha256 === fingerprint;
+  // The packaged app's engine follows app releases, not this checkout, so it is never stale
+  // here. Comparing it would also always fail: the bundle ships about half the source inputs.
+  // --force still reaches replaceEngine, which refuses it out loud.
+  const appOwned = engineRootIsAppOwned({ env, root: selection.root });
+  let current = appOwned;
+  if (!appOwned) {
+    const receipt = readPiEngineReceipt(selection.root);
+    // A receipt that names its inputs is current while those inputs are; older
+    // receipts compare against the whole source tree.
+    const fingerprint = receipt?.sourceInputs ? await inputFingerprint(repoRoot, receipt.sourceInputs) : await sourceFingerprint(repoRoot);
+    current = selection.engine === "pi" && typeof receipt?.sourceSha256 === "string" && receipt.sourceSha256 === fingerprint;
+  }
   if (args.includes("--check")) return current ? 0 : 10;
   // A real rebuild restarts the profile engine onto it (replace-live-engine.mjs); a current
   // install touches neither. Exit 20 means the rebuild was refused inside an engine conversation.

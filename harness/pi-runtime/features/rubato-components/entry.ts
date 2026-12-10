@@ -19,7 +19,13 @@ const candidateLogger = {
     if (message.includes("ExtensionAPI version mismatch") || message.includes("component skipped")) throw new Error(`${message}: ${JSON.stringify(details)}`);
     console.warn(message, details);
   },
-  error: (message: string, details?: any) => { throw new Error(`${message}: ${String(details?.component ?? "unknown")}`, { cause: details?.error }); },
+  // The stock loader keeps only the message of a failed inline extension, so the cause has to be
+  // in it: on 2026-12-09/10 "registration failed: task" was all any log ever showed.
+  error: (message: string, details?: any) => {
+    const cause = details?.error;
+    const reason = cause instanceof Error ? cause.message : cause === undefined ? "" : String(cause);
+    throw new Error(`${message}: ${String(details?.component ?? "unknown")}${reason ? ` (${reason})` : ""}`, { cause });
+  },
 };
 
 function lazyTaskComponent(options: RubatoExtensionOptions): RubatoComponent {

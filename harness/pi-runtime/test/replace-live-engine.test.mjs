@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { buildActiveEngine } from "../../scripts/build-active-engine.mjs";
-import { HOSTED_EXIT, replaceLiveEngine } from "../../scripts/replace-live-engine.mjs";
+import { APP_OWNED_EXIT, HOSTED_EXIT, engineRootIsAppOwned, replaceLiveEngine } from "../../scripts/replace-live-engine.mjs";
 import { installPiEngine } from "../scripts/switch-engine.mjs";
 import { sourceFingerprint } from "../scripts/source-fingerprint.mjs";
 import { PI_VERSION } from "../pi-version.mjs";
@@ -18,13 +18,14 @@ function sink() {
   return sink;
 }
 
-function recorder({ hosted = false, restartResult = { ok: true, token: "restarted" } } = {}) {
+function recorder({ hosted = false, appOwned = false, restartResult = { ok: true, token: "restarted" } } = {}) {
   const calls = [];
   return {
     calls,
     replace: async () => { calls.push("replace"); },
     hostsCaller: async () => { calls.push("host-check"); return hosted; },
     restart: async () => { calls.push("restart"); return restartResult; },
+    appOwned: async () => appOwned,
   };
 }
 
@@ -76,6 +77,55 @@ test("a failed build restarts nothing", async () => {
   const r = recorder();
   await assert.rejects(replaceLiveEngine({ ...r, replace: async () => { throw new Error("build failed"); }, env: {}, stderr: sink() }));
   assert.deepEqual(r.calls, ["host-check"]);
+});
+
+test("the packaged app's engine is never replaced, not even by a caller that owns the restart", async () => {
+  for (const env of [{}, { RUBATO_PROFILE_RESTART_OWNER: "1" }]) {
+    const r = recorder({ appOwned: true });
+    const stderr = sink();
+    assert.equal(await replaceLiveEngine({ ...r, env, stderr }), APP_OWNED_EXIT);
+    assert.deepEqual(r.calls, [], "no build, no host check, no restart");
+    assert.match(stderr.text, /앱 업데이트로만 바뀝니다/);
+  }
+});
+
+test("an engine is the app's when the app says so or when it sits inside a packaged bundle", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "rubato-app-owned-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bundle = join(home, "Rubato.app", "Contents", "Resources", "rubato");
+  await mkdir(join(bundle, "engine", "pi"), { recursive: true });
+  await writeFile(join(bundle, "bundle.json"), "{}\n");
+  const plain = join(home, ".rubato-pi", "pi");
+  await mkdir(plain, { recursive: true });
+
+  assert.equal(engineRootIsAppOwned({ env: {}, root: join(bundle, "engine", "pi") }), true);
+  assert.equal(engineRootIsAppOwned({ env: { RUBATO_ENGINE_OWNER: "app" }, root: plain }), true);
+  assert.equal(engineRootIsAppOwned({ env: {}, root: plain }), false);
+  // The real default check resolves the engine the launch would use; a pinned bundle engine counts.
+  const r = recorder();
+  delete r.appOwned;
+  assert.equal(await replaceLiveEngine({ ...r, env: { HOME: home, RUBATO_PI_ENGINE_DIR: join(bundle, "engine", "pi") }, stderr: sink() }),
+    APP_OWNED_EXIT);
+  assert.deepEqual(r.calls, []);
+});
+
+test("build-active-engine: the app's engine is current to a checkout and --force is refused", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "rubato-app-engine-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const repo = join(home, "repo");
+  await mkdir(repo);
+  const events = [];
+  const opts = {
+    env: { HOME: home, RUBATO_ENGINE_OWNER: "app" }, repoRoot: repo, startSpeedData: () => {},
+    update: async () => { events.push("build"); },
+    replaceEngine: (options) => replaceLiveEngine({ ...options, stderr: sink(),
+      hostsCaller: async () => { events.push("host-check"); return false; },
+      restart: async () => { events.push("restart"); return { ok: true, token: "restarted" }; } }),
+  };
+  assert.equal(await buildActiveEngine({ ...opts, args: ["--check"] }), 0, "the CLI never sees it as stale");
+  assert.equal(await buildActiveEngine(opts), 0);
+  assert.equal(await buildActiveEngine({ ...opts, args: ["--force"] }), APP_OWNED_EXIT);
+  assert.deepEqual(events, []);
 });
 
 test("build-active-engine: a real rebuild restarts once, a current install and --check restart nothing", async (t) => {
