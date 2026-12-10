@@ -426,9 +426,9 @@ describe('rubato-ai-gateway: IPv6 /64, global daily cap, and combined voice budg
     assert.equal(r3.status, 429);
   });
 
-  it('charges live-token sessions 300s against the daily voice_transcribe_sec budget', async () => {
+  it('charges live-token sessions 30s against the daily voice_transcribe_sec budget', async () => {
     const { handle } = makeGateway({
-      env: { DAILY_VOICE_TRANSCRIBE_SEC_LIMIT: '600', DAILY_VOICE_LIVE_LIMIT: '40' },
+      env: { DAILY_VOICE_TRANSCRIBE_SEC_LIMIT: '60', DAILY_VOICE_LIVE_LIMIT: '40' },
     });
     const headers = { 'cf-connecting-ip': '203.0.113.77', 'x-rubato-device-id': 'device-live-0001', 'content-type': 'application/json' };
     const r1 = await handle(req('/v1/voice/live-token', { headers, body: JSON.stringify({ languages: ['ko'] }) }));

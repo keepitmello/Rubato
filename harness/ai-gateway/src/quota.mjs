@@ -1,6 +1,6 @@
 // Rate limiting and daily quota accounting for rubato-ai-gateway.
 // Burst limits run on Cloudflare's native [[ratelimits]] bindings (per 60s).
-// Daily budgets (~20 min/day voice per device, IPv6 /64 normalized per-IP cap, and global service cap)
+// Daily anti-abuse budgets (generous per-device allowance, IPv6 /64 normalized per-IP cap, and global kill-switch)
 // persist atomically in D1.
 
 export class QuotaError extends Error {
@@ -15,23 +15,23 @@ export class QuotaError extends Error {
 
 export const DEFAULT_DAILY_LIMITS = Object.freeze({
   embeddings_chars: 10_000_000, // >2x a large full-corpus first index (~4.2M chars), ~$0.05/day worst case
-  embeddings_requests: 500,
-  translate_requests: 1_000,
-  voice_transcribe_sec: 1_200, // 20 minutes/day combined file + live voice budget
-  voice_transcribe_requests: 60,
-  voice_live_sessions: 40,
-  voice_cleanup_requests: 120,
+  embeddings_requests: 2_000,
+  translate_requests: 5_000,
+  voice_transcribe_sec: 14_400, // 4 hours/day combined file + live voice budget (~$1.08 worst case on Scribe v3 Live)
+  voice_transcribe_requests: 300,
+  voice_live_sessions: 500, // generous for heavy daily dictation + warm() pre-connects
+  voice_cleanup_requests: 500,
 });
 
 // Hard global daily kill-switch caps across all users combined to bound owner API spend.
 export const DEFAULT_GLOBAL_DAILY_LIMITS = Object.freeze({
   embeddings_chars: 200_000_000,
-  embeddings_requests: 10_000,
-  translate_requests: 20_000,
-  voice_transcribe_sec: 24_000, // 400 minutes/day across all users
-  voice_transcribe_requests: 1_200,
-  voice_live_sessions: 300,
-  voice_cleanup_requests: 2_400,
+  embeddings_requests: 20_000,
+  translate_requests: 50_000,
+  voice_transcribe_sec: 72_000, // 20 hours/day across all users (~$5.40 worst case on Scribe v3 Live)
+  voice_transcribe_requests: 3_000,
+  voice_live_sessions: 3_000,
+  voice_cleanup_requests: 5_000,
 });
 
 const LIMIT_ENV_KEYS = Object.freeze({
