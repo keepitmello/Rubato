@@ -15,7 +15,7 @@ test('only the active ACP prompt supplies a private background origin; it never 
   const fixture = `console.log(JSON.stringify({url:process.env.RUBATO_AGY_APPROVAL_URL,token:process.env.RUBATO_AGY_APPROVAL_TOKEN}));
     process.stdin.pipe(process.stdout);`;
   const peer = spawn(process.execPath, [bridge, process.execPath, '-e', fixture],
-    { env: { ...process.env, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] });
+    { env: { ...process.env }, stdio: ['pipe', 'pipe', 'inherit'] });
   t.after(() => peer.kill());
   const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await reader.next()).value);
@@ -59,7 +59,7 @@ test('a --login run keeps going after its code arrives and the client input clos
 process.stdin.on('data', chunk => { code += chunk; });
 process.stdin.on('end', () => setTimeout(() => { process.stdout.write('saved ' + code.trim() + '\\n'); }, 300));`;
   const peer = spawn(process.execPath, [bridge, process.execPath, '-e', login, '--', '--login'],
-    { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] });
+    { env: { ...process.env, HOME: home }, stdio: ['pipe', 'pipe', 'inherit'] });
   t.after(() => peer.kill());
   let stdout = '';
   peer.stdout.on('data', chunk => { stdout += chunk; });
@@ -75,10 +75,10 @@ test('the ACP bridge never adds extra servers to session opens', { timeout: 10_0
   const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
   const existing = { name: 'other', command: 'other', args: [], env: [] };
   const peer = spawn(process.execPath, [bridge, process.execPath, '-e', 'process.stdin.pipe(process.stdout)'],
-    { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] });
+    { env: { ...process.env, HOME: home }, stdio: ['pipe', 'pipe', 'inherit'] });
   t.after(() => peer.kill());
   const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
-  for (const method of ['session/new', 'session/load', 'session/resume', 'session/fork', 'session/prompt']) {
+  for (const method of ['session/new', 'session/load', 'session/resume', 'session/prompt']) {
     peer.stdin.write(JSON.stringify({ id: 1, method, params: { mcpServers: [existing] } }) + '\n');
     const { params } = JSON.parse((await reader.next()).value);
     assert.deepEqual(params.mcpServers, [existing], method);
@@ -174,7 +174,7 @@ test('the ACP adapter holds the first rubato-lead prompt until rubato-tools sign
   const peer = spawn(
     process.execPath,
     [bridge, process.execPath, '-e', fixture, '--', '--agent', 'rubato-lead'],
-    { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] },
+    { env: { ...process.env, HOME: home }, stdio: ['pipe', 'pipe', 'inherit'] },
   );
   t.after(() => peer.kill());
   const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
@@ -225,7 +225,7 @@ test('the ACP adapter strips t3-code and leaves rubato-tools to mcp_config.json 
   const peer = spawn(
     process.execPath,
     [bridge, process.execPath, '-e', fixture, '--', '--agent', 'rubato-lead'],
-    { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] },
+    { env: { ...process.env, HOME: home }, stdio: ['pipe', 'pipe', 'inherit'] },
   );
   t.after(() => peer.kill());
   const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
@@ -414,7 +414,7 @@ test('the ACP adapter also holds the first prompt for hashed lead/prompt snapsho
     const peer = spawn(
       process.execPath,
       [bridge, process.execPath, '-e', fixture, '--', '--agent', agentName],
-      { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] },
+      { env: { ...process.env, HOME: home }, stdio: ['pipe', 'pipe', 'inherit'] },
     );
     t.after(() => peer.kill());
     const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
@@ -454,7 +454,7 @@ test('approval bridge recognizes inline YAML mcpServers: [rubato-tools] in custo
   const peer = spawn(
     process.execPath,
     [bridge, process.execPath, '-e', fixture, '--', '--agent', 'custom-inline'],
-    { env: { ...process.env, HOME: home, RUBATO_AGY_NATIVE_DIR: '' }, stdio: ['pipe', 'pipe', 'inherit'] },
+    { env: { ...process.env, HOME: home }, stdio: ['pipe', 'pipe', 'inherit'] },
   );
   t.after(() => peer.kill());
   const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();

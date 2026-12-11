@@ -516,9 +516,9 @@ export const localAgyEdits = {
       'import * as SqlClient from "effect/sql/SqlClient";\n' +
       'import { agyLeadPrompt, agyThreadPrompt, AgyPromptFileError } from "../RubatoAgyThreadPrompt.ts";\n' +
       'import { installLeadSnapshotAgent, installPromptAgent, verifyProfileAgent } from "../agyPrompt.mjs";\n' +
-      'import { hasLocalAgyAgent, isLocalAgyAgentCached, keepLocalAgyUpdated, linkLocalAgyProfileConfig, localAgyAgent, localAgyApprovalSpawn, localAgyIsolated, localAgyLoginOwner, localAgyModels, localAgySpawn, localAgyWithAgentArgs, rememberLocalAgyAgent } from "../RubatoLocalAgy.ts";\n' +
+      'import { hasLocalAgyAgent, isLocalAgyAgentCached, keepLocalAgyUpdated, linkLocalAgyProfileConfig, localAgyAgent, localAgyApprovalSpawn, localAgyIsolated, localAgyLoginOwner, localAgyModels, localAgySpawn, localAgyUsesApprovalBridge, localAgyWithAgentArgs, rememberLocalAgyAgent } from "../RubatoLocalAgy.ts";\n' +
       'import { forkParked } from "../../serverActivation.ts";\n' +
-      'import { checkAgyLoginAtStartup, forgetAgyProfileToken, gateAgyStartupRefresh, joinAgyLogin, keepAgyProfileToken, recheckAgyLoginSiblings } from "../RubatoAgyLogin.ts";\nimport { expandAgySkillMentions } from "../RubatoAgySkills.ts";\n',
+      'import { checkAgyLoginAtStartup, gateAgyStartupRefresh, joinAgyLogin, recheckAgyLoginSiblings } from "../RubatoAgyLogin.ts";\nimport { expandAgySkillMentions } from "../RubatoAgySkills.ts";\n',
     ],
     [
       '    const settings = { ...config, enabled } satisfies AntigravitySettings;\n',
@@ -626,15 +626,6 @@ export const localAgyEdits = {
         yield* Effect.promise(() =>
           linkLocalAgyProfileConfig(profile.geminiHome, userHome, profile.platform),
         );
-        // A launch keeps the profile's sign-in and puts back one an outside agy lost (RubatoAgyLogin.ts).
-        const keptSignIn = yield* Effect.promise(() =>
-          keepAgyProfileToken(profile.acpDirectory).catch(() => "none" as const),
-        );
-        if (keptSignIn === "restored") {
-          yield* Effect.logWarning("Restored the Antigravity sign-in this profile had lost.", {
-            profile: profile.geminiHome,
-          });
-        }
         if (promptAgent) {
           yield* Effect.tryPromise({ try: () => verifyProfileAgent(userHome, profile.geminiHome, promptAgent), catch: agentMissing });
         }
@@ -805,17 +796,6 @@ export const localAgyEdits = {
     [
       '      auth: authFlow.controller,\n      invalidateCaches: installation.invalidateUpdateCheck,\n      refreshModels,\n',
       '      ...(localExistingLogin ? {} : { auth: authFlow.controller }),\n      invalidateCaches: installation.invalidateUpdateCheck,\n      refreshModels,\n',
-      'replace',
-    ],
-    // Only a sign-out through Rubato ends an isolated sign-in, so only it drops the kept copy.
-    [
-      '      onSignedOut: Effect.suspend(() => provider.onSignedOut),\n',
-      '      onSignedOut: (localIsolated\n' +
-      '        ? Effect.promise(() =>\n' +
-      '            forgetAgyProfileToken(path.join(profileDirectory, "antigravity-acp")).catch(() => undefined),\n' +
-      '          )\n' +
-      '        : Effect.void\n' +
-      '      ).pipe(Effect.andThen(Effect.suspend(() => provider.onSignedOut))),\n',
       'replace',
     ],
   ],

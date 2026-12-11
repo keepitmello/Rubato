@@ -1,7 +1,7 @@
 import { eligibleAgyInstances, agyBracketTag, agyAccountRawLabel, primaryAgyInstance, agyInstanceProfile } from '../../../packages/model-core/src/agy-accounts.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFile, cp, lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -12,13 +12,6 @@ import { CONTEXT_NOTES_TOOL_NAMES } from '../../rubato-pi/src/context-notes/tool
 import { createSpeedIndexStore, resolveSpeedIndexAgentDir } from '../../rubato-pi/src/speed-index-store.mjs';
 import { agentHeader } from '../../t3-integration/overlay/apps/server/src/provider/agyPrompt.mjs';
 import { resolvePlainNodeExecutable } from '../../t3-integration/agy-lead.mjs';
-import {
-  agyLogDirectory,
-  compactConversationViaLanguageServer,
-  findLanguageServerPort,
-  languageServerClient,
-  revertToTurnEnd,
-} from '../../t3-integration/agy-native.mjs';
 import { createAgySpeedTracker, defaultAgySpeedStateDir } from '../../t3-integration/src/agy-speed.mjs';
 import { SCHEDULED_AGY_EFFORTS } from './scheduled-agy.mjs';
 
@@ -144,7 +137,6 @@ export const SESSION_ALWAYS_LOAD = Object.freeze([
 
 const SHARED_APPDATA_ENTRIES = Object.freeze([
   'antigravity-oauth-token',
-  '.rubato-kept-oauth-token',
   'installation_id',
   'settings.json',
   'mcp',
@@ -152,7 +144,7 @@ const SHARED_APPDATA_ENTRIES = Object.freeze([
   'bin',
   'builtin',
 ]);
-const AUTH_TOKEN_ENTRIES = new Set(['antigravity-oauth-token', '.rubato-kept-oauth-token']);
+const AUTH_TOKEN_ENTRIES = new Set(['antigravity-oauth-token']);
 const STALE_APPDATA_SLOT_MS = 14 * 24 * 60 * 60 * 1000;
 
 export class EmptyAgyModelCatalogError extends Error {
@@ -318,25 +310,11 @@ async function syncSharedEntry(src, dest, isAuthToken) {
   }
 }
 
-async function copySqliteFamilyIfMissing(fromBase, toBase) {
-  if (await lstat(toBase).then(() => true, () => false)) return false;
-  if (!(await lstat(fromBase).then(() => true, () => false))) return false;
-  await mkdir(path.dirname(toBase), { recursive: true, mode: 0o700 });
-  for (const suffix of ['', '-wal', '-shm']) {
-    const from = `${fromBase}${suffix}`;
-    const to = `${toBase}${suffix}`;
-    if (await lstat(from).then(() => true, () => false)) {
-      await copyFile(from, to).catch(() => {});
-    }
-  }
-  return true;
-}
-
 /**
  * Isolates each Pi-backed AGY session into its own `--app-data-dir` slot beneath `geminiDir`
  * so concurrent `agy acp` processes never scan and cancel each other's interrupted runs (#43675).
  * Shared auth/credential/runtime files stay symlinked to the canonical account app-data dir so
- * OAuth refreshes stay synchronized in place. Existing pre-isolation conversations migrate once.
+ * OAuth refreshes stay synchronized in place without copying or touching internal AGY databases.
  */
 export async function prepareAgyAppDataSlot({
   account,
@@ -378,48 +356,6 @@ export async function prepareAgyAppDataSlot({
     ),
   ));
 
-  // Migrate pre-isolation native conversation state into the slot once when resuming.
-  // Non-isolated companion/scheduled rooms previously wrote under `companion-gemini/antigravity-cli`,
-  // while canonical CLI/isolated profiles wrote under `account.profile/antigravity-{cli,acp}`.
-  if (typeof sessionId === 'string' && sessionId && /^[\w.-]+$/.test(sessionId)) {
-    const legacySources = [...new Set([preIsolationDir, canonicalDir])];
-    let migratedSource = null;
-    const slotDb = path.join(slotDir, 'conversations', `${sessionId}.db`);
-    for (const sourceDir of legacySources) {
-      if (await copySqliteFamilyIfMissing(path.join(sourceDir, 'conversations', `${sessionId}.db`), slotDb)) {
-        migratedSource = sourceDir;
-        break;
-      }
-    }
-    if (migratedSource) {
-      const srcBrain = path.join(migratedSource, 'brain', sessionId);
-      const destBrain = path.join(slotDir, 'brain', sessionId);
-      if ((await lstat(srcBrain).then(() => true, () => false)) && !(await lstat(destBrain).then(() => true, () => false))) {
-        await mkdir(path.dirname(destBrain), { recursive: true, mode: 0o700 });
-        await cp(srcBrain, destBrain, { recursive: true }).catch(() => {});
-      }
-      const srcAnnotationsDir = path.join(migratedSource, 'annotations');
-      const annotationEntries = await readdir(srcAnnotationsDir).catch(() => []);
-      const matchingAnnotations = annotationEntries.filter(
-        name => name === sessionId || name.startsWith(`${sessionId}.`),
-      );
-      if (matchingAnnotations.length > 0) {
-        const destAnnotationsDir = path.join(slotDir, 'annotations');
-        await mkdir(destAnnotationsDir, { recursive: true, mode: 0o700 });
-        await Promise.all(matchingAnnotations.map(async (name) => {
-          const from = path.join(srcAnnotationsDir, name);
-          const to = path.join(destAnnotationsDir, name);
-          if (!(await lstat(to).then(() => true, () => false))) {
-            await cp(from, to, { recursive: true }).catch(() => {});
-          }
-        }));
-      }
-      await copySqliteFamilyIfMissing(
-        path.join(migratedSource, 'conversation_summaries.db'),
-        path.join(slotDir, 'conversation_summaries.db'),
-      );
-    }
-  }
   return { relSlot, slotDir };
 }
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -909,19 +845,6 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
     const args = ['acp', '--sandbox', ...customArgs, ...profileArgs, '--agent', name];
     const startedAt = now();
     const child = spawnProcess(account.command, args, { env, cwd, stdio: 'pipe' });
-    const logDir = agyLogDirectory(args, account.home);
-    let cachedLanguageServer;
-    // The server comes up with the first opened session; its log line can trail the open briefly.
-    const languageServer = async (waitMs = 0) => {
-      if (cachedLanguageServer || !child?.pid) return cachedLanguageServer;
-      const deadline = now() + waitMs;
-      for (;;) {
-        const port = await findLanguageServerPort(logDir, child.pid);
-        if (port) return (cachedLanguageServer = languageServerClient(port));
-        if (now() >= deadline) return undefined;
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-    };
     const resolvedSpeedStore = speedStore === undefined ? getDefaultSpeedStore() : speedStore;
     const speedTracker = resolvedSpeedStore
       ? createAgySpeedTracker({
@@ -1054,36 +977,6 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
           return true;
         }
         return false;
-      },
-      async compact({ keep = '', signal } = {}) {
-        if (!await languageServer()) return false;
-        const outcome = await compactConversationViaLanguageServer({
-          server: cachedLanguageServer,
-          sessionId,
-          keep,
-          signal,
-        });
-        if (outcome.stopReason !== 'end_turn') {
-          throw new Error(`Antigravity compaction stopped: ${outcome.stopReason}`);
-        }
-        return true;
-      },
-      /**
-       * Cuts this native conversation back to the end of the turn that finished by `throughTime`
-       * and reopens it inside this same agy process so agy does not treat a process restart as a
-       * dead server and inject fake "subagents stopped due to server restart" notices.
-       */
-      async rewind({ throughTime, signal: rewindSignal } = {}) {
-        const server = await languageServer(15_000);
-        if (!server) throw new Error('agy did not report its language server');
-        const cut = await revertToTurnEnd(server, sessionId, throughTime);
-        if (!cut) return false;
-        if (!resumeMethod) throw new Error('Antigravity cannot resume the rewound conversation');
-        await connection.request('session/close', { sessionId });
-        session = await connection.request(resumeMethod, { sessionId, cwd, mcpServers: [mcp] });
-        await applySessionSelection(session, appliedEffort ?? requestedEffort);
-        rewindSignal?.throwIfAborted();
-        return true;
       },
       steer(steerPrompt) {
         if (!active || active.signal?.aborted || connection.closed) return false;
@@ -1435,20 +1328,14 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           let state = sessionManager ? checkpoint?.data : saved;
           const lastBranchMessage = branch?.findLast(entry => entry.type === 'message')?.message;
           const continuingAfterTools = lastBranchMessage?.role === 'toolResult';
-          // A rewind (an edited message) leaves this branch's last checkpoint behind a native
-          // session that has gone on. When that checkpoint closed a finished turn, agy's own
-          // conversation is cut back to the end of that turn and continued, so agy keeps its own
-          // context and cache instead of re-reading the conversation as quoted text.
-          let nativeRewind;
+          // A rewind or fork leaves this branch's last checkpoint behind a native session that has
+          // gone on. Pure ACP never mutates Antigravity's internal conversation store; instead, we
+          // detach from the advanced session and bootstrap a fresh official ACP session from Rubato's
+          // own transcript.
           if (state && sessionManager) {
             const latest = sessionManager.getEntries().findLast(entry => entry.type === 'custom' &&
               entry.customType === COMPANION_AGY_SESSION_ENTRY && entry.data?.sessionId === state.sessionId);
-            // A copied fork must not attach to a native session that has advanced on another
-            // branch, and a rewind reattaches only after that session is cut back.
-            if (checkpoint.id !== latest?.id && state.owner === owner && state.phase === 'ready' &&
-                state.key === key && !continuingAfterTools && typeof checkpoint.timestamp === 'string') {
-              nativeRewind = { throughTime: checkpoint.timestamp };
-            } else if (checkpoint.id !== latest?.id || state.owner !== owner) state = undefined;
+            if (checkpoint.id !== latest?.id || state.owner !== owner) state = undefined;
           }
           if (state?.key !== key) state = undefined;
           for (const id of state?.steeredMessageIds ?? []) steered(id);
@@ -1492,7 +1379,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           }
           let prompt = resumeOnly ? [{ type: 'text', text: DRAINED_RESUME_PROMPT }]
             : transcriptPrompt(context.messages, state?.submitted ? newUserSelection : undefined);
-          const payload = (await options.onPayload?.({ model: model.id, transport: 'acp' }, model)) ?? {};
+          await options.onPayload?.({ model: model.id, transport: 'acp' }, model);
           const requestedEffort = ordinary
             ? ((typeof options.reasoning === 'string' && options.reasoning !== 'off' ? options.reasoning : undefined)
               ?? (typeof getThinkingLevel === 'function' && getThinkingLevel() !== 'off' ? getThinkingLevel() : undefined))
@@ -1705,48 +1592,12 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 thinkingIndex = undefined;
               }
             };
-            if (nativeRewind && state?.sessionId) {
-              // Cut and reopen inside one agy process (the live one when still valid, else a single
-              // resumed process). Spawning a throwaway process and then a second one makes agy inject
-              // fake "stopped due to server restart" notices that mislead the model about Rubato tasks.
-              try {
-                if (!connection) {
-                  connection = await openConnection(state.sessionId);
-                  liveKey = key;
-                  state = { ...state, owner, key, sessionId: connection.sessionId };
-                }
-                if (typeof connection.rewind !== 'function') throw new Error('this Antigravity connection cannot rewind');
-                await connection.rewind({ throughTime: nativeRewind.throughTime, signal });
-              } catch (error) {
-                closeConnection();
-                signal.throwIfAborted();
-                // Never run on the uncut conversation: start over from Rubato's own transcript.
-                console.error(`companion-agy: native rewind of ${state.sessionId} failed; starting a new Antigravity conversation: ${error?.message ?? error}`);
-                state = undefined;
-                prompt = transcriptPrompt(context.messages, undefined);
-              }
-            }
             if (!connection) {
               connection = await openConnection(state?.sessionId);
               liveKey = key;
               state = { ...state, owner, key, sessionId: connection.sessionId };
             } else if (requestedEffort && typeof connection.setEffort === 'function') {
               await connection.setEffort(requestedEffort);
-            }
-            const isCompact = Boolean(payload?.rubatoAgyCompact);
-            if (payload?.rubatoAgyCompact) {
-              const keep = typeof payload.rubatoAgyCompact.keep === 'string' ? payload.rubatoAgyCompact.keep.trim() : '';
-              // A custom agent treats plain /compact as chat, not compaction.
-              // Compact before persisting `submitted: input` so a compaction failure never
-              // marks the triggering user message as already delivered to AGY.
-              if (!await connection.compact?.({ keep, signal })) {
-                throw new Error('Antigravity language server unavailable; context was not compacted.');
-              }
-              output.content.push({
-                type: 'providerNative',
-                subtype: 'compaction',
-                raw: { type: 'compaction', content: keep || 'Antigravity native compaction' },
-              });
             }
             // Persist before dispatch: a crash after a side effect must not
             // cause this same input to be submitted again on reconnect.
@@ -1805,7 +1656,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 const hasVisibleResult = output.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()));
                 const agedProcess = Boolean(connection?.startedAt && runtimeMaxAgeMs > 0 && (now() - connection.startedAt) >= runtimeMaxAgeMs);
                 // Silent empty completion after 60m token expiry (#48319): recycle worker and resume once.
-                if (!hasVisibleResult && agedProcess && !retriedAuth && !isCompact && !signal.aborted && state?.sessionId) {
+                if (!hasVisibleResult && agedProcess && !retriedAuth && !signal.aborted && state?.sessionId) {
                   retriedAuth = true;
                   closeConnection();
                   connection = await openConnection(state.sessionId);
@@ -1817,7 +1668,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               } catch (error) {
                 if (drained) break;
                 // 401 / UNAUTHENTICATED hourly OAuth token refresh race (#47350): restart worker & resume once.
-                if (!retriedAuth && !isCompact && !signal.aborted && state?.sessionId && isAgyAuthExpiryError(error)) {
+                if (!retriedAuth && !signal.aborted && state?.sessionId && isAgyAuthExpiryError(error)) {
                   retriedAuth = true;
                   closeConnection();
                   connection = await openConnection(state.sessionId);
@@ -1826,7 +1677,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                   continue;
                 }
                 // Follow-up turn transient first-call 404 on proven unchanged model (#47296): resume once.
-                if (!retried404 && !isCompact && !signal.aborted && state?.sessionId &&
+                if (!retried404 && !signal.aborted && state?.sessionId &&
                     (receivedOutputInTurn || hadCompletedSameModel) && isAgyTransient404Error(error)) {
                   retried404 = true;
                   if (connection.closed) {

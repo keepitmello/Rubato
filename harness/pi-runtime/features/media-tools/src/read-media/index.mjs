@@ -21,7 +21,7 @@ const VIDEO_EXTENSIONS = new Set([".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi
 const AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".weba"]);
 
 /** APIs whose encoder is pi-ai's google-shared, where Gemini takes inline video and audio. */
-export const GEMINI_MEDIA_APIS = new Set(["google-generative-ai", "google-vertex", "google-gemini-cli", "rubato-antigravity"]);
+export const GEMINI_MEDIA_APIS = new Set(["google-generative-ai", "google-vertex", "google-gemini-cli"]);
 
 export const MEDIA_FPS = 1;
 /** Short side of re-encoded video frames, in pixels. */

@@ -5,8 +5,6 @@ import { accessSync, constants as fsConstants } from "node:fs";
 import { access, copyFile, lstat, mkdir, readlink, rm, stat, symlink } from "node:fs/promises";
 import path from "node:path";
 
-import { AGY_NATIVE_DIR_ENV, agyNativeDir } from "./RubatoAgyNative.ts";
-
 export const LOCAL_AGY_AGENT = "RUBATO_LOCAL_AGY_AGENT";
 export const LOCAL_AGY_ISOLATED = "RUBATO_LOCAL_AGY_ISOLATED";
 /** On an isolated instance: the instance whose Google login (profile) it runs on, instead of its own. */
@@ -48,7 +46,6 @@ export function localAgyApprovalSpawn<T extends {
 }>(spawn: T, environment: InstanceEnvironment): T {
   const bridge = plainValue(environment, LOCAL_AGY_APPROVAL_BRIDGE);
   if (!bridge || !path.isAbsolute(bridge)) return spawn;
-  // The bridge also lands the GUI's rewinds and forks on agy's own store (RubatoAgyNative.ts).
   const pathValue = spawn.env?.PATH ?? spawn.env?.Path ?? process.env.PATH ?? process.env.Path;
   const plainNode = process.versions.electron ? resolveApprovalBridgeNode(pathValue) : undefined;
   return {
@@ -60,7 +57,6 @@ export function localAgyApprovalSpawn<T extends {
       // Always keep ELECTRON_RUN_AS_NODE=1 even when the bridge itself runs on plain node,
       // because packaged mcp_config.json may point rubato-tools at the Electron app binary.
       ELECTRON_RUN_AS_NODE: "1",
-      [AGY_NATIVE_DIR_ENV]: agyNativeDir(),
     },
   };
 }
@@ -69,8 +65,8 @@ export function localAgyAgent(environment: InstanceEnvironment) {
   return plainValue(environment, LOCAL_AGY_AGENT);
 }
 
-/** Whether a local agy instance runs behind the approval bridge, which rewinds and forks on agy's own store. */
-export function localAgyRewindsNatively(environment: InstanceEnvironment) {
+/** Whether a local agy instance runs behind Rubato's stdio approval bridge. */
+export function localAgyUsesApprovalBridge(environment: InstanceEnvironment) {
   const bridge = plainValue(environment, LOCAL_AGY_APPROVAL_BRIDGE);
   return localAgyAgent(environment) !== undefined && bridge !== undefined && path.isAbsolute(bridge);
 }

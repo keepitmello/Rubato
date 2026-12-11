@@ -16,9 +16,7 @@ import { authorized } from "./RubatoServiceRoute.ts";
 // route authenticates and hands over. T3's own fork works from one completed run, which an
 // imported thread or one that ended on a failed turn does not have.
 //
-// An Antigravity thread forks with T3's own fork at its latest stable point. agy has no ACP fork,
-// but through Rubato's approval bridge `session/fork` copies agy's own conversation
-// (agy-native-edits.mjs), so the new thread continues natively, not from a replayed summary.
+// An Antigravity thread forks with T3's own fork at its latest stable point via official ACP.
 
 const failure = (status: number, code: string, message: string) =>
   HttpServerResponse.jsonUnsafe({ error: { code, message } }, { status });

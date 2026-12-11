@@ -121,43 +121,27 @@ test('ordinary companion turns and wakes keep one connection and one MCP, sendin
   const survivingTurnEnd = restarted.sessionManager.getBranch().at(-1);
   assert.equal(survivingTurnEnd.data.phase, 'ready');
   await restarted.turn('Different branch');
-  // A rewind reuses the live agy connection in place without spawning a throwaway process.
-  assert.deepEqual(restarted.rewinds, [{ sessionId: 'native-1', throughTime: survivingTurnEnd.timestamp }]);
-  assert.equal(restarted.opened.length, 1, 'live process is reused for rewind and prompt without restarting');
-  assert.equal(restarted.connections[0].closed, false);
-  assert.equal(restarted.endpointCount, 1);
-  assert.deepEqual(restarted.prompts.at(-1), [{ type: 'text', text: 'Different branch' }]);
-  // The next turn continues the cut conversation without cutting again.
+  // Pure ACP never touches AGY's internal language server: a rewind detaches from the old session
+  // and bootstraps a fresh official ACP session from Rubato's own transcript.
+  assert.equal(restarted.rewinds.length, 0);
+  assert.equal(restarted.opened.length, 2, 'rewind opens a fresh ACP session without mutating AGY internals');
+  assert.equal(restarted.opened[1].sessionId, undefined);
+  assert.equal(restarted.connections[0].closed, true);
+  assert.match(restarted.prompts.at(-1)[0].text, /Rubato conversation history/);
+  assert.equal(restarted.prompts.at(-1).at(-1).text, 'Different branch');
+  // The next turn continues the new native session directly.
   await restarted.turn('And on');
-  assert.equal(restarted.rewinds.length, 1);
-  assert.equal(restarted.opened.length, 1);
+  assert.equal(restarted.opened.length, 2);
   assert.deepEqual(restarted.prompts.at(-1), [{ type: 'text', text: 'And on' }]);
 
-  // Even when no agy process is open yet (e.g. after a stop/restart), rewinding opens only ONE
-  // process and continues on it instead of spawning a throwaway process plus a second one.
   const afterCold = fixture(t, { sessionManager: f.sessionManager });
   afterCold.sessionManager.rewind(firstCheckpoint);
   await afterCold.turn('Cold rewind branch');
-  assert.equal(afterCold.rewinds.length, 1);
-  assert.equal(afterCold.opened.length, 1, 'cold rewind opens a single process and reuses it');
-  assert.equal(afterCold.opened[0].sessionId, 'native-1');
-  assert.equal(afterCold.connections[0].closed, false);
-  assert.deepEqual(afterCold.prompts[0], [{ type: 'text', text: 'Cold rewind branch' }]);
-});
-
-test('a rewind that agy cannot cut starts a new native session from the transcript', async t => {
-  const f = fixture(t);
-  await f.turn('First');
-  const firstCheckpoint = f.sessionManager.getBranch().length;
-  await f.turn('Second');
-  f.sessionManager.rewind(firstCheckpoint);
-  f.rewindFails = true;
-  const output = await f.turn('Edited second');
-  assert.equal(output.stopReason, 'stop');
-  assert.equal(f.rewinds.length, 1);
-  assert.equal(f.opened.at(-1).sessionId, undefined, 'never runs on the uncut conversation');
-  assert.match(f.prompts.at(-1)[0].text, /Rubato conversation history/);
-  assert.equal(f.prompts.at(-1).at(-1).text, 'Edited second');
+  assert.equal(afterCold.rewinds.length, 0);
+  assert.equal(afterCold.opened.length, 1);
+  assert.equal(afterCold.opened[0].sessionId, undefined);
+  assert.match(afterCold.prompts[0][0].text, /Rubato conversation history/);
+  assert.equal(afterCold.prompts[0].at(-1).text, 'Cold rewind branch');
 });
 
 test('a rewind onto a turn that did not finish does not cut a native session', async t => {
