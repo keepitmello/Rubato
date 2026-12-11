@@ -78,7 +78,7 @@ const MIRROR = ['harness/pi-server', 'harness/rubato-pi', 'harness/t3-integratio
   'harness/companion', 'harness/pi-runtime', 'harness/scripts', 'harness/push-relay', 'packages',
   // The whole folder, as the stager ships it (stage-rubato-bundle.mjs): harness/scripts/rubato-auth.mjs imports agyUsage.mjs from it.
   'harness/t3-integration/overlay/apps/server/src/provider', 'harness/scheduler', 'harness/msearch',
-  // The engine imports top-level integration modules (agy-lead.mjs, agy-native.mjs, ...) by relative path.
+  // The engine imports top-level integration modules (agy-lead.mjs, agy-acp-approval.mjs, ...) by relative path.
   ...readdirSync(integration).filter((name) => name.endsWith('.mjs')).map((name) => `harness/t3-integration/${name}`)];
 
 function scratch(prefix) {

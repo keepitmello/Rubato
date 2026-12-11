@@ -611,7 +611,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
 });
 
-test('usage_update reports tokens, rubatoAgyCompact runs native compaction and emits compaction marker, new-window resets native session', async () => {
+test('usage_update reports tokens and new-window resets native session', async () => {
   const prompts = [];
   const compactions = [];
   let openedCount = 0;
@@ -664,13 +664,12 @@ test('usage_update reports tokens, rubatoAgyCompact runs native compaction and e
     });
     return await stream.result;
   };
-  const out1 = await runTurn('first', p => ({ ...p, rubatoAgyCompact: { keep: 'keep task A' } }));
+  const out1 = await runTurn('first');
   assert.equal(out1.usage.input, 412_000);
   assert.equal(out1.usage.totalTokens, 412_000);
   assert.equal(out1.usage.contextWindow, 1_048_576);
-  assert.deepEqual(compactions, ['keep task A']);
+  assert.deepEqual(compactions, []);
   assert.equal(prompts[0].text, 'first');
-  assert.ok(out1.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction' && b.raw?.type === 'compaction'));
 
   // new-window compaction must open a fresh AGY native session
   entries.push({ id: 'nw1', type: 'compaction', details: { source: CONTEXT_NOTES_SOURCE } });
@@ -759,31 +758,7 @@ test('new_context (rubato-history-notes-v1) opens a fresh AGY native session whi
     ]);
     assert.equal(opened.length, 1, `ordinary=${ordinary}: routine compaction must reuse native-1`);
 
-    // 3. In-place compact_context (rubatoAgyCompact) compacts native-1 and keeps it on the next turn.
-    if (!ordinary) {
-      entries.push({ id: 'u3', type: 'message', message: { role: 'user', content: 'compact now' } });
-      currentUsage = { used: 62_000, size: 1_048_576 };
-      const compacted = await runTurn(
-        [
-          { role: 'user', content: 'first' },
-          { role: 'user', content: 'after routine compact' },
-          { role: 'user', content: 'compact now' },
-        ],
-        p => ({ ...p, rubatoAgyCompact: { keep: 'keep active task' } }),
-      );
-      assert.deepEqual(compactions, [{ sid: 'native-1', keep: 'keep active task' }]);
-      assert.ok(compacted.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction'));
-      assert.equal(opened.length, 1, 'compact_context must run on existing native-1');
-
-      entries.push({ id: 'u4', type: 'message', message: { role: 'user', content: 'after compact_context' } });
-      await runTurn([
-        { role: 'user', content: 'first' },
-        { role: 'user', content: 'after routine compact' },
-        { role: 'user', content: 'compact now' },
-        { role: 'user', content: 'after compact_context' },
-      ]);
-      assert.equal(opened.length, 1, 'turn after compact_context must continue native-1');
-    }
+    assert.deepEqual(compactions, []);
 
     // 4. new_context (rubato-history-notes-v1) must invalidate the key, close native-1, and open a fresh native session.
     entries.push({
@@ -1110,82 +1085,6 @@ test('stdio MCP proxy env includes ELECTRON_RUN_AS_NODE=1 for packaged Electron 
   }
 });
 
-test('rubatoAgyCompact does not send plain chat or claim success when native compaction is unavailable', async () => {
-  const compacted = [];
-  let nativeAvailable = true;
-  const prompts = [];
-  const entries = [{ id: 'u1', type: 'message', message: { role: 'user', content: 'next' } }];
-  const route = createCompanionAgyProvider({
-    companionId: 'segno',
-    account: { model: 'gemini-4-neon-high' },
-    sessionManager: {
-      getSessionId: () => 'segno-ls-compact',
-      getBranch: () => entries,
-      getEntries: () => entries,
-      appendCustomEntry: (customType, data) => entries.push({ id: `c${entries.length}`, type: 'custom', customType, data }),
-    },
-    createAssistantMessageEventStream: () => {
-      let done;
-      const promise = new Promise(r => { done = r; });
-      return { push() {}, end(out) { done(out); }, result: promise };
-    },
-    getCurrentSystemPrompt: () => 'Test',
-    markResolved: () => {},
-    open: async () => ({
-      sessionId: 'native-ls',
-      get closed() { return false; },
-      close() {},
-      async compact({ keep }) {
-        compacted.push(keep);
-        return nativeAvailable;
-      },
-      async prompt({ prompt, onUpdate }) {
-        prompts.push(prompt.map(p => p.text).join('\n'));
-        onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
-      },
-    }),
-  });
-  const run = (messages = [{ role: 'user', content: 'next' }], onPayload = async p => ({ ...p, rubatoAgyCompact: { keep: 'keep login fix' } })) =>
-    route.config.streamSimple(route.config.models[0], {
-      messages,
-    }, {
-      providerExecCwd: '/tmp',
-      providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
-      providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1:41234/mcp', headers: [{ value: 'Bearer t' }], close() {} }),
-      onPayload,
-    }).result;
-  const out = await run();
-  assert.deepEqual(compacted, ['keep login fix']);
-  assert.deepEqual(prompts, ['next']);
-  assert.ok(out.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction'));
-  nativeAvailable = false;
-  entries.push({ id: 'u2', type: 'message', message: { role: 'user', content: 'triggering message' } });
-  const unavailable = await run([
-    { role: 'user', content: 'next' },
-    { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
-    { role: 'user', content: 'triggering message' },
-  ]);
-  assert.equal(unavailable.stopReason, 'error');
-  assert.match(unavailable.errorMessage, /context was not compacted/i);
-  assert.deepEqual(prompts, ['next']);
-  assert.ok(!unavailable.content.some(b => b.type === 'providerNative' && b.subtype === 'compaction'));
-
-  // Follow-up turn after compaction failure must NOT drop the triggering user message
-  entries.push({ id: 'u3', type: 'message', message: { role: 'user', content: 'follow-up after error' } });
-  const recovered = await run(
-    [
-      { role: 'user', content: 'next' },
-      { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
-      { role: 'user', content: 'triggering message' },
-      { role: 'user', content: 'follow-up after error' },
-    ],
-    async p => p,
-  );
-  assert.equal(recovered.stopReason, 'stop');
-  assert.deepEqual(prompts, ['next', 'triggering message\nfollow-up after error']);
-  route.close();
-});
-
 test('reusing an existing companion agent file refreshes its mtime to prevent stale pruning races', async (t) => {
   const { stat, utimes } = await import('node:fs/promises');
   const { spawn } = await import('node:child_process');
@@ -1310,163 +1209,3 @@ for await (const line of createInterface({ input: process.stdin })) {
   conn2.close();
 });
 
-test('openCompanionAgy.rewind reverts, clears synthetic server-restart notices, and reopens inside the same process', async (t) => {
-  const { createServer } = await import('node:http');
-  const { spawn } = await import('node:child_process');
-  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-agy-inplace-rewind-'));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
-
-  // Mock agy language server supporting steps, RevertToCascadeStep, StreamAgentStateUpdates, DeleteAgentMessage.
-  let steps = [
-    { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-10T17:00:01.000Z' } },
-    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-12-10T17:00:02.000Z' } },
-    { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-10T17:00:10.000Z' } },
-    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-12-10T17:00:12.000Z' } },
-  ];
-  let pendingMessages = [];
-  const deletedIds = [];
-  const lsServer = createServer(async (req, res) => {
-    const chunks = [];
-    for await (const c of req) chunks.push(c);
-    const raw = Buffer.concat(chunks);
-    const method = req.url?.split('/').pop();
-    if (method === 'GetCascadeTrajectorySteps') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ steps }));
-      return;
-    }
-    if (method === 'RevertToCascadeStep') {
-      const body = JSON.parse(raw.toString('utf8'));
-      steps = steps.slice(0, body.stepIndex + 1);
-      pendingMessages = [
-        {
-          id: 'notice-restart-1',
-          sender: 'system',
-          content: '[Notice] All your subagents and background tasks have been stopped due to server restart. If you want a subagent to continue working, it needs to be revived by sending it a new message.',
-        },
-        {
-          id: 'keep-real-msg',
-          sender: 'user',
-          content: 'Keep this message',
-        },
-      ];
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end('{}');
-      return;
-    }
-    if (method === 'StreamAgentStateUpdates') {
-      const payload = Buffer.from(JSON.stringify({
-        update: {
-          status: 'CASCADE_RUN_STATUS_IDLE',
-          pendingAgentMessagesUpdate: { pendingAgentMessages: pendingMessages },
-        },
-      }), 'utf8');
-      const frame = Buffer.alloc(5 + payload.length);
-      frame.writeUInt8(0, 0);
-      frame.writeUInt32BE(payload.length, 1);
-      payload.copy(frame, 5);
-      res.writeHead(200, { 'content-type': 'application/connect+json' });
-      res.end(frame);
-      return;
-    }
-    if (method === 'DeleteAgentMessage') {
-      const body = JSON.parse(raw.toString('utf8'));
-      deletedIds.push(body);
-      pendingMessages = pendingMessages.filter(m => m.id !== body.messageId);
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end('{}');
-      return;
-    }
-    res.writeHead(404);
-    res.end();
-  });
-  await new Promise(resolve => lsServer.listen(0, '127.0.0.1', resolve));
-  t.after(() => lsServer.close());
-  const lsPort = lsServer.address().port;
-
-  const peer = path.join(cwd, 'peer.mjs');
-  const rpcLogPath = path.join(cwd, 'rpc-log.json');
-  await writeFile(peer, `
-import { mkdirSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { createInterface } from 'node:readline';
-const argv = process.argv.slice(2);
-const flag = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
-const logDir = path.join(flag('--gemini-dir'), flag('--app-data-dir'), 'log');
-mkdirSync(logDir, { recursive: true });
-writeFileSync(path.join(logDir, 'acp-server-test-' + process.pid + '.log'),
-  'Language server listening on random port at ' + process.env.LS_PORT + ' for HTTP\\n');
-const seen = [];
-let currentModel = 'gemini-4-hydrogen';
-let currentEffort = 'medium';
-const makeSession = () => ({
-  sessionId: 'sess-inplace',
-  configOptions: [
-    { id: 'model', currentValue: currentModel, options: [{ value: 'gemini-4-hydrogen' }, { value: 'gemini-4-neon' }] },
-    { id: 'thought_level', currentValue: currentEffort, options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
-  ],
-});
-for await (const line of createInterface({ input: process.stdin })) {
-  const { id, method, params } = JSON.parse(line);
-  seen.push({ method, params });
-  writeFileSync(${JSON.stringify(rpcLogPath)}, JSON.stringify(seen));
-  if (method === 'initialize') {
-    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: {
-      agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } },
-    } }));
-  } else if (method === 'session/resume') {
-    // Resuming resets model/effort on agy; Rubato must re-apply them.
-    currentModel = 'gemini-4-hydrogen';
-    currentEffort = 'medium';
-    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: makeSession() }));
-  } else if (method === 'session/set_config_option') {
-    if (params.configId === 'model') currentModel = params.value;
-    if (params.configId === 'thought_level') currentEffort = params.value;
-    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: { configOptions: makeSession().configOptions } }));
-  } else {
-    console.log(JSON.stringify({ jsonrpc: '2.0', id, result: {} }));
-  }
-}
-`);
-
-  const home = path.join(cwd, 'home');
-  const profile = path.join(home, '.gemini');
-  await mkdir(path.join(profile, 'antigravity-acp'), { recursive: true });
-  let spawns = 0;
-  const conn = await openCompanionAgy({
-    account: { home, profile, command: '/official/agy', model: 'gemini-4-neon' },
-    ordinary: true,
-    effort: 'high',
-    sessionId: 'sess-inplace',
-    cwd,
-    systemPrompt: 'In-place rewind test',
-    mcp: { name: 'rubato_session', command: 'proxy' },
-    spawnProcess(_cmd, argv, opts) {
-      spawns += 1;
-      return spawn(process.execPath, [peer, ...argv], { ...opts, env: { ...opts.env, LS_PORT: String(lsPort) } });
-    },
-  });
-  t.after(() => conn.close());
-
-  const cut = await conn.rewind({ throughTime: '2026-12-10T17:00:05.000Z' });
-  assert.equal(cut, true);
-  assert.equal(spawns, 1, 'must not spawn a second agy process');
-  assert.equal(steps.length, 2);
-  assert.deepEqual(deletedIds, [{ recipient: 'sess-inplace', messageId: 'notice-restart-1' }]);
-  assert.deepEqual(pendingMessages.map(m => m.id), ['keep-real-msg']);
-
-  const rpcs = JSON.parse(await readFile(rpcLogPath, 'utf8'));
-  const methods = rpcs.map(r => r.method);
-  assert.deepEqual(methods, [
-    'initialize',
-    'session/resume',
-    'session/set_config_option',
-    'session/set_config_option',
-    'session/close',
-    'session/resume',
-    'session/set_config_option',
-    'session/set_config_option',
-  ]);
-  assert.equal(rpcs.at(-2).params.value, 'gemini-4-neon');
-  assert.equal(rpcs.at(-1).params.value, 'high');
-});

@@ -1,7 +1,5 @@
 // Official AGY keeps the model and tool execution. This stdio adapter gives its
 // Rubato MCP child a way to ask the existing ACP client's user-input handler.
-// With RUBATO_AGY_NATIVE_DIR set it also gives the client rewind and fork on agy's own
-// conversation store (agy-native.mjs).
 import { spawn } from 'node:child_process';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -10,12 +8,11 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { AGY_NATIVE_DIR_ENV, agyLogDirectory, createAgyNative } from './agy-native.mjs';
 import { validExternalOrigin } from '../pi-server/src/external-follow.mjs';
 import { createSpeedIndexStore, resolveSpeedIndexAgentDir } from '../rubato-pi/src/speed-index-store.mjs';
 import { createAgySpeedTracker, defaultAgySpeedStateDir } from './src/agy-speed.mjs';
 
-const SESSION_OPEN_METHODS = new Set(['session/new', 'session/load', 'session/resume', 'session/fork']);
+const SESSION_OPEN_METHODS = new Set(['session/new', 'session/load', 'session/resume']);
 const RUBATO_LEAD_AGENT = 'rubato-lead';
 const RUBATO_TOOLS_NAME = 'rubato-tools';
 
@@ -77,13 +74,13 @@ async function readRubatoToolsMcp(args, home) {
 }
 
 export async function runAgyApprovalBridge(command, args, { input = process.stdin, output = process.stdout,
-  env = process.env, nativeOptions = {}, mcpReadyTimeoutMs = 20_000, mcpSettleMs = 300 } = {}) {
+  env = process.env, mcpReadyTimeoutMs = 20_000, mcpSettleMs = 300 } = {}) {
   const home = env.HOME || homedir();
   const rubatoTools = await readRubatoToolsMcp(args, home);
   const waitMcp = Boolean(rubatoTools);
   const token = `Bearer ${randomUUID()}${randomUUID()}`;
   const prefix = `rubato-local-${randomUUID()}-`;
-  let sequence = 0, child, native;
+  let sequence = 0, child;
   let mcpReady = !waitMcp, mcpSettleTimer, resolveMcpReady;
   const mcpReadyPromise = mcpReady ? Promise.resolve() : new Promise((resolve) => { resolveMcpReady = resolve; });
   const finishMcpReady = (settle = 0) => {
@@ -153,11 +150,6 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       res.end(JSON.stringify(origins.get(turnIds.keys().next().value) ?? null));
       return;
     }
-    if (req.url === '/rewinding' && req.method === 'GET') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ rewinding: Boolean(native?.isRewinding?.()) }));
-      return;
-    }
     if (req.url !== '/form' || req.method !== 'POST') return reject(403);
     if (turnIds.size !== 1) return reject(409);
     const [turnId, sessionId] = turnIds.entries().next().value;
@@ -193,10 +185,6 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     child.stdin.on('error', () => {});
     child.once('exit', releaseMcpWait);
     child.once('error', releaseMcpWait);
-    const nativeDir = env[AGY_NATIVE_DIR_ENV];
-    if (nativeDir) native = createAgyNative({ dir: nativeDir, logDir: agyLogDirectory(args, env.HOME || homedir()),
-      pid: child.pid, prefix, toAgent: (value) => write(child.stdin, value), toClient: (value) => write(output, value),
-      ...nativeOptions });
     const speed = env.RUBATO_SPEED_INDEX !== '0' && !process.env.NODE_TEST_CONTEXT
       ? createAgySpeedTracker({
           store: createSpeedIndexStore({
@@ -241,11 +229,6 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
           line = JSON.stringify(wire);
         }
       }
-      if (native) {
-        const next = await native.fromClient(wire);
-        if (next === null) return;
-        if (next !== wire) { wire = next; line = JSON.stringify(next); }
-      }
       speed?.fromClient(wire);
       if (wire.method === 'session/prompt' && typeof wire.params?.sessionId === 'string') {
         if (waitMcp) {
@@ -282,9 +265,9 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       forwarding = forwarding.then(() => forward(line)).catch(() => {});
     });
     const deliver = async (line) => {
-      // Fast-path streaming notifications (e.g. session/update) when native rewind/fork is not active
+      // Fast-path streaming notifications (e.g. session/update) when speed tracking is inactive
       // and no turn response can match, avoiding per-chunk JSON.parse overhead.
-      if (!native && !speed && (turnIds.size === 0 || line.includes('"method":"session/update"'))) {
+      if (!speed && (turnIds.size === 0 || line.includes('"method":"session/update"'))) {
         output.write(`${line}\n`);
         return;
       }
@@ -292,11 +275,6 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       try {
         wire = JSON.parse(line);
       } catch {}
-      if (wire && native) {
-        const next = await native.fromAgent(wire);
-        if (next === null) return;
-        if (next !== wire) { wire = next; line = JSON.stringify(next); }
-      }
       if (wire) {
         speed?.fromAgent(wire);
         if (!wire.method && turnIds.has(wire.id)) cancel(wire.id);
@@ -329,7 +307,6 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     }
   } finally {
     releaseMcpWait();
-    native?.close();
     while (formQueue.length > 0) {
       const dropped = formQueue.shift();
       if (!dropped.res.destroyed) {

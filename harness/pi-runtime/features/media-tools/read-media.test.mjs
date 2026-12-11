@@ -11,7 +11,6 @@ import { resolvePiRuntime } from "../../resolve-runtime.mjs";
 import { stagePiRuntime } from "../../stage-runtime.mjs";
 import { feature as parityGapsFeature } from "../parity-gaps/feature.mjs";
 import { toolExecutionFeature } from "../tool-execution/index.mjs";
-import { ANTIGRAVITY_API } from "../../../rubato-pi/src/antigravity-id.mjs";
 import { feature, patches } from "./patches.mjs";
 import {
 	AUDIO_MIME_TYPE,
@@ -73,8 +72,8 @@ test("media files are recognised by extension, other files fall through", () => 
 test("only Gemini on the google-shared encoders watches media", () => {
 	assert.equal(watchesMedia(gemini("google-vertex", "gemini-4-argon")), true);
 	assert.equal(watchesMedia(gemini("google-generative-ai")), true);
-	assert.equal(watchesMedia(gemini(ANTIGRAVITY_API)), true);
-	assert.equal(watchesMedia(gemini(ANTIGRAVITY_API, "claude-sonnet-5-5")), false);
+	assert.equal(watchesMedia(gemini("google-gemini-cli")), true);
+	assert.equal(watchesMedia(gemini("google-gemini-cli", "claude-sonnet-5-5")), false);
 	assert.equal(watchesMedia(gemini("cursor-agent", "gemini-3.8-flash")), false);
 	assert.equal(watchesMedia(claude), false);
 	assert.equal(watchesMedia(undefined), false);

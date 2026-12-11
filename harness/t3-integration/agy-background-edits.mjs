@@ -2,6 +2,7 @@
 // hidden ACP prompt. The origin comes from the active app run and is stripped by the
 // local approval bridge before AGY sees its prompt.
 export const agyBackgroundOverlays = [
+  'apps/server/src/provider/RubatoSessionPrompt.ts',
   'apps/server/src/provider/RubatoBackgroundNotice.ts',
   'apps/server/src/provider/RubatoBackgroundNotice.test.ts',
 ];
@@ -9,9 +10,17 @@ export const agyBackgroundOverlays = [
 export const agyBackgroundEdits = {
   'packages/provider-acp/src/server/adapter.ts': [
     [
+      `  /**\n   * Compacts with the agent's own request, for agents that answer a \`/compact\` prompt as chat.`,
+      `  /** Rubato: attach \`_meta.rubato.backgroundOrigin\` on \`session/prompt\` for the local approval bridge. */
+  readonly rubatoBackgroundOrigin?: boolean;
+  /**
+   * Compacts with the agent's own request, for agents that answer a \`/compact\` prompt as chat.`,
+      'replace',
+    ],
+    [
       '() => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions)',
       `() => runtime.prompt({ prompt: promptParts!.prompt,
-                        ...(flavor.nativeRollback === undefined ? {} : { _meta: { rubato: {
+                        ...(!flavor.rubatoBackgroundOrigin ? {} : { _meta: { rubato: {
                           backgroundOrigin: { threadId: turnInput.threadId, runId: turnInput.runId },
                         } } }),
                       }, promptOptions)`,
@@ -20,10 +29,39 @@ export const agyBackgroundEdits = {
     [
       '{ prompt: steerPrompt },',
       `{ prompt: steerPrompt,
-                              ...(flavor.nativeRollback === undefined ? {} : { _meta: { rubato: {
+                              ...(!flavor.rubatoBackgroundOrigin ? {} : { _meta: { rubato: {
                                 backgroundOrigin: { threadId: turnInput.threadId, runId: turnInput.runId },
                               } } }),
                             },`,
+      'replace',
+    ],
+  ],
+  'apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts': [
+    [
+      'import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";\n',
+      'import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";\nimport { applyRubatoSessionPrompt } from "../../provider/RubatoBackgroundNotice.ts";\n',
+      'replace',
+    ],
+    [
+      '  readonly profileDirectory?: string;\n}\n',
+      '  readonly profileDirectory?: string;\n  readonly rubatoApprovalBridge?: boolean;\n}\n',
+      'replace',
+    ],
+    [
+      '        prompt: (payload, promptOptions) =>\n          Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),\n',
+      '        prompt: (payload, promptOptions) =>\n          Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(applyRubatoSessionPrompt(payload), promptOptions))),\n',
+      'replace',
+    ],
+    [
+      '    makeRuntime,\n    buildAttachmentPrompt:',
+      '    ...(options.rubatoApprovalBridge === true ? { rubatoBackgroundOrigin: true } : {}),\n    makeRuntime,\n    buildAttachmentPrompt:',
+      'replace',
+    ],
+  ],
+  'apps/server/src/provider/Drivers/AntigravityDriver.ts': [
+    [
+      '      profileDirectory,\n      onSessionStarted: (started, cwd, session) =>',
+      '      profileDirectory,\n      rubatoApprovalBridge: localAgyUsesApprovalBridge(environment),\n      onSessionStarted: (started, cwd, session) =>',
       'replace',
     ],
   ],
@@ -86,7 +124,7 @@ export const agyBackgroundEdits = {
   'apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts': [
     [
       '  it.effect("quarantines callbacks from a failed rollback replacement before retrying", () =>\n',
-      `  it.effect("binds background reports to the exact app run only for the native AGY bridge", () =>
+      `  it.effect("binds background reports to the exact app run only for the local AGY approval bridge", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const mockAgentPath = yield* bundledMockAgentPath;
@@ -103,8 +141,7 @@ export const agyBackgroundEdits = {
                 Effect.sync(() => { captured.push(payload._meta); }).pipe(Effect.andThen(runtime.prompt(payload, options))),
               }),
             }),
-            ...(native ? { nativeRollback: { supported: () => true, cut: () => Effect.void,
-              forkMeta: (keepThroughTime: string) => ({ rubato: { keepThroughTime } }) } } : {}),
+            ...(native ? { rubatoBackgroundOrigin: true } : {}),
           },
           selfInvocation: yield* resolveSelfInvocation(),
         });

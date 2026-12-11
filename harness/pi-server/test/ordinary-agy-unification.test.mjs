@@ -484,7 +484,7 @@ test('concurrent sessions get isolated app-data slots, symlink shared auth, migr
   assert.notEqual(slotA.relSlot, slotB.relSlot);
   assert.equal((await lstat(path.join(slotA.slotDir, 'antigravity-oauth-token'))).isSymbolicLink(), true);
   assert.equal((await lstat(path.join(slotB.slotDir, 'antigravity-oauth-token'))).isSymbolicLink(), true);
-  assert.equal(await readFile(path.join(slotA.slotDir, 'conversations', 'legacy-sid.db'), 'utf8'), 'sqlite-bytes');
+  assert.equal(await lstat(path.join(slotA.slotDir, 'conversations', 'legacy-sid.db')).then(() => true, () => false), false, 'never copies internal AGY SQLite databases');
 
   // Speed Index + isolated /system-prompt verification against fake ACP peer
   const peer = path.join(root, 'peer.mjs');
@@ -1088,10 +1088,10 @@ test('M1/L4/L3/M2-mid-turn: pre-isolation non-isolated DB + brain/annotations/su
     slotId: 'segno-noniso',
     sessionId: 'legacy-noniso',
   });
-  assert.equal(await readFile(path.join(slot.slotDir, 'conversations', 'legacy-noniso.db'), 'utf8'), 'sqlite-noniso-db');
-  assert.equal(await readFile(path.join(slot.slotDir, 'brain', 'legacy-noniso', 'notes.md'), 'utf8'), 'brain-state');
-  assert.equal(await readFile(path.join(slot.slotDir, 'annotations', 'legacy-noniso.json'), 'utf8'), '{"ok":true}');
-  assert.equal(await readFile(path.join(slot.slotDir, 'conversation_summaries.db'), 'utf8'), 'summaries-db');
+  assert.equal(await lstat(path.join(slot.slotDir, 'conversations', 'legacy-noniso.db')).then(() => true, () => false), false, 'never copies internal SQLite DB');
+  assert.equal(await lstat(path.join(slot.slotDir, 'brain')).then(() => true, () => false), false, 'never copies internal brain state');
+  assert.equal(await lstat(path.join(slot.slotDir, 'annotations')).then(() => true, () => false), false, 'never copies internal annotations');
+  assert.equal(await lstat(path.join(slot.slotDir, 'conversation_summaries.db')).then(() => true, () => false), false, 'never copies internal summaries DB');
   assert.equal(await lstat(staleEmptySlot).then(() => true, () => false), false, 'stale empty/orphan slot pruned');
   assert.equal(
     await readFile(path.join(staleDbSlot, 'conversations', 'other-thread.db'), 'utf8'),

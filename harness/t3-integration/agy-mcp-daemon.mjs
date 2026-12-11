@@ -19,35 +19,9 @@ import { handleAgyLeadControlRequest, openAgyNativeTools } from "./agy-native-to
 import { exitEngine, installExitGuard } from "../pi-server/src/exit-guard.mjs";
 
 const DEFAULT_IDLE_SHUTDOWN_MS = 60_000;
-const DEFAULT_HANDOFF_GRACE_MS = 15_000;
-const REWINDING_CHECK_TIMEOUT_MS = 1_000;
 const AUTH_TIMEOUT_MS = 5_000;
 const MAX_LINE_BYTES = 64 * 1024 * 1024;
 const APPROVAL_FORM_URL_RE = /^http:\/\/127\.0\.0\.1:\d+\/form$/;
-
-async function defaultCheckRewinding(approvalUrl, approvalToken) {
-  try {
-    const rewindingUrl = new URL("/rewinding", approvalUrl).href;
-    const response = await fetch(rewindingUrl, {
-      method: "GET",
-      redirect: "error",
-      headers: { authorization: approvalToken },
-      signal: AbortSignal.timeout(REWINDING_CHECK_TIMEOUT_MS),
-    });
-    if (!response.ok) return false;
-    const body = await response.json();
-    return body?.rewinding === true;
-  } catch {
-    return false;
-  }
-}
-
-function sessionHandoffKey(cwd, sessionEnv, approvalUrl, approvalToken) {
-  if (sessionEnv.RUBATO_TASK_MEMBER || sessionEnv.RUBATO_AGY_CHILD_WAKE_URL) return null;
-  if (!approvalUrl || !approvalToken || !APPROVAL_FORM_URL_RE.test(approvalUrl)) return null;
-  const threadId = typeof sessionEnv.T3CODE_THREAD_ID === "string" ? sessionEnv.T3CODE_THREAD_ID.trim() : "";
-  return JSON.stringify([approvalUrl, threadId, cwd]);
-}
 
 function parseIdleMs(env = process.env) {
   const raw = env?.RUBATO_AGY_DAEMON_IDLE_MS;
@@ -106,8 +80,6 @@ export async function startAgyMcpDaemon({
   descriptorPath,
   codeStamp = computeAgyDaemonCodeStamp({ runtimeRoot }),
   idleTimeoutMs = parseIdleMs(process.env),
-  handoffGraceMs = DEFAULT_HANDOFF_GRACE_MS,
-  checkRewinding = defaultCheckRewinding,
   openSession = openAgyNativeTools,
   onIdleShutdown,
 } = {}) {
@@ -162,10 +134,6 @@ export async function startAgyMcpDaemon({
   };
 
   const connections = new Set();
-  // Live lead sessions parked briefly while agy-native lands a rewind (session/close -> session/resume),
-  // so the respawned stdio MCP proxy reattaches without killing running subagents or teams.
-  const parkedSessions = new Map();
-  const disconnectingByKey = new Map();
   let closing = false;
   let idleTimer = null;
 
@@ -177,11 +145,11 @@ export async function startAgyMcpDaemon({
   };
 
   const armIdleTimer = () => {
-    if (closing || connections.size > 0 || parkedSessions.size > 0 || idleTimeoutMs === Infinity) return;
+    if (closing || connections.size > 0 || idleTimeoutMs === Infinity) return;
     clearIdleTimer();
     idleTimer = setTimeout(() => {
       idleTimer = null;
-      if (closing || connections.size > 0 || parkedSessions.size > 0) return;
+      if (closing || connections.size > 0) return;
       void shutdown().then(() => onIdleShutdown?.());
     }, idleTimeoutMs);
     idleTimer.unref?.();
@@ -195,40 +163,6 @@ export async function startAgyMcpDaemon({
     } catch { /* best-effort teardown */ }
   };
 
-  const parkSession = (key, pendingSession) => {
-    const existing = parkedSessions.get(key);
-    if (existing) {
-      clearTimeout(existing.timer);
-      parkedSessions.delete(key);
-      void closeSessionPromise(existing.sessionPromise);
-    }
-    const timer = setTimeout(() => {
-      const current = parkedSessions.get(key);
-      if (current?.timer !== timer) return;
-      parkedSessions.delete(key);
-      void closeSessionPromise(current.sessionPromise).finally(() => armIdleTimer());
-    }, handoffGraceMs);
-    timer.unref?.();
-    parkedSessions.set(key, { sessionPromise: pendingSession, timer });
-  };
-
-  const claimSessionForHandoff = (key) => {
-    if (!key) return null;
-    const parked = parkedSessions.get(key);
-    if (parked) {
-      clearTimeout(parked.timer);
-      parkedSessions.delete(key);
-      return parked.sessionPromise;
-    }
-    const disconnecting = disconnectingByKey.get(key);
-    if (disconnecting && !disconnecting.claimed) {
-      disconnecting.claimed = true;
-      disconnectingByKey.delete(key);
-      return disconnecting.sessionPromise;
-    }
-    return null;
-  };
-
   const tcpServer = net.createServer((socket) => {
     if (closing) {
       socket.destroy();
@@ -240,7 +174,6 @@ export async function startAgyMcpDaemon({
     let authed = false;
     let buffer = "";
     let sessionPromise = null;
-    let handoffMeta = null;
     let sessionClosed = false;
     const inFlightCalls = new Map();
     const pendingElicits = new Map();
@@ -261,32 +194,8 @@ export async function startAgyMcpDaemon({
       pendingElicits.clear();
       const pendingSession = sessionPromise;
       sessionPromise = null;
-      const meta = handoffMeta;
-      handoffMeta = null;
       if (pendingSession) {
-        let keepAlive = false;
-        if (!closing && meta && handoffGraceMs > 0) {
-          const pendingHandoff = { sessionPromise: pendingSession, claimed: false };
-          disconnectingByKey.set(meta.key, pendingHandoff);
-          let rewinding = false;
-          try {
-            rewinding = Boolean(await checkRewinding(meta.approvalUrl, meta.approvalToken));
-          } catch {
-            rewinding = false;
-          }
-          if (disconnectingByKey.get(meta.key) === pendingHandoff) {
-            disconnectingByKey.delete(meta.key);
-          }
-          if (pendingHandoff.claimed) {
-            keepAlive = true;
-          } else if (rewinding && !closing) {
-            parkSession(meta.key, pendingSession);
-            keepAlive = true;
-          }
-        }
-        if (!keepAlive) {
-          await closeSessionPromise(pendingSession);
-        }
+        await closeSessionPromise(pendingSession);
       }
       connections.delete(connRecord);
       armIdleTimer();
@@ -379,15 +288,12 @@ export async function startAgyMcpDaemon({
         const approvalToken = typeof sessionEnv.RUBATO_AGY_APPROVAL_TOKEN === "string"
           ? sessionEnv.RUBATO_AGY_APPROVAL_TOKEN
           : "";
-        const key = sessionHandoffKey(cwd, sessionEnv, approvalUrl, approvalToken);
-        const claimed = claimSessionForHandoff(key);
-        handoffMeta = key ? { key, approvalUrl, approvalToken } : null;
         const elicit = approvalUrl && approvalToken && APPROVAL_FORM_URL_RE.test(approvalUrl)
           ? makeApprovalUrlElicit(approvalUrl, approvalToken)
           : frame.hasClientElicit
             ? makeClientElicit()
             : undefined;
-        sessionPromise = claimed ?? Promise.resolve().then(() =>
+        sessionPromise = Promise.resolve().then(() =>
           openSession({
             cwd,
             env: sessionEnv,
@@ -401,7 +307,6 @@ export async function startAgyMcpDaemon({
           send({ type: "response", id, result: { ok: true } });
         } catch (error) {
           sessionPromise = null;
-          handoffMeta = null;
           send({ type: "error", id, message: error?.message ?? String(error) });
         }
         return;
@@ -521,17 +426,12 @@ export async function startAgyMcpDaemon({
     closing = true;
     clearIdleTimer();
     removeOwnDescriptor(effectiveDescriptorPath, process.pid, token);
-    const parked = [...parkedSessions.values()];
-    parkedSessions.clear();
-    disconnectingByKey.clear();
-    for (const entry of parked) clearTimeout(entry.timer);
     const active = [...connections];
-    await Promise.allSettled([
-      ...active.map(async (conn) => {
+    await Promise.allSettled(
+      active.map(async (conn) => {
         try { await conn.cleanup(); } finally { conn.socket.destroy(); }
       }),
-      ...parked.map((entry) => closeSessionPromise(entry.sessionPromise)),
-    ]);
+    );
     await Promise.allSettled([
       new Promise((resolve) => tcpServer.close(() => resolve())),
       new Promise((resolve) => {
@@ -552,7 +452,7 @@ export async function startAgyMcpDaemon({
     codeStamp,
     descriptorPath: effectiveDescriptorPath,
     get sessionCount() {
-      return connections.size + parkedSessions.size;
+      return connections.size;
     },
     close: shutdown,
   };

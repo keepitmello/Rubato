@@ -78,7 +78,6 @@ import { localAgyEdits, localAgyOverlays } from './local-agy-edits.mjs';
 import { acpPerfEdits, acpPerfOverlays } from './acp-perf-edits.mjs';
 import { goatPerfEdits, goatPerfOverlays } from './goat-perf-edits.mjs';
 import { startupPerfEdits, startupPerfOverlays } from './startup-perf-edits.mjs';
-import { agyNativeEdits, agyNativeOverlays } from './agy-native-edits.mjs';
 import { agyBackgroundEdits, agyBackgroundOverlays } from './agy-background-edits.mjs';
 import { agyIdleEdits, agyIdleOverlays } from './agy-idle-edits.mjs';
 import { bundledRuntimeEdits, bundledRuntimeOverlays } from './bundled-runtime-edits.mjs';
@@ -1234,11 +1233,6 @@ for (const [relative, changes] of Object.entries(goatPerfEdits)) {
 }
 overlays.push(...startupPerfOverlays);
 for (const [relative, changes] of Object.entries(startupPerfEdits)) {
-  edits[relative] = [...(edits[relative] ?? []), ...changes];
-}
-// Rewind and fork on agy's own conversation store (agy-native-edits.mjs), after the ACP edits above.
-overlays.push(...agyNativeOverlays);
-for (const [relative, changes] of Object.entries(agyNativeEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 overlays.push(...agyBackgroundOverlays);

@@ -424,7 +424,6 @@ const rubatoSources = Object.freeze([
   "anthropic-server-compaction-wire.mjs",
   "anthropic-server-compaction.mjs",
   "anthropic-setup-token.mjs",
-  "antigravity-id.mjs",
   "bai-route.mjs",
   "cache-audit.mjs",
   "compaction-guidance.mjs",
