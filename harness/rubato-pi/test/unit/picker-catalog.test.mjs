@@ -9,6 +9,7 @@ import {
   CODEX_PICKER_IDS,
   CODEX_SUB_PICKER_IDS,
   OPENCODE_PICKER_IDS,
+  RETIRED_SUB_BASES,
   XAI_PICKER_IDS,
   keepPickerIds,
   storedCredentialReader,
@@ -142,6 +143,25 @@ test("명단에 없는 프로바이더는 계정이 둘이어도 [sub] 행이 �
   const credential = { accounts: [{ name: "default" }, { name: "login-2" }] };
   assert.deepEqual(provider.filterModels(provider.getModels(), credential).map((entry) => entry.id), ["grok-4.7"]);
   assert.deepEqual(provider.getModels().map((entry) => entry.id), ["grok-4.7"]);
+});
+
+// 피커에서 내린 세대라도 그 [sub] id 로 저장된 설정·세션은 두 번째 계정으로 계속 열려야 한다.
+// 피커에 다시 서면 "비활"이 아니므로, getModels 에만 남기고 filterModels 에서는 뺀다.
+test("피커에서 내린 [sub] 행은 getModels 에서만 살아남는다", () => {
+  const retired = RETIRED_SUB_BASES["openai-codex"][0];
+  const provider = withSubAccountCopies({
+    id: "openai-codex",
+    getModels: () => [model(CODEX_SOL), model(CODEX_ASTRA), model(retired)],
+    filterModels: (models) => keepPickerIds(models, [CODEX_SOL, CODEX_ASTRA]),
+  });
+  const credential = { accounts: [{ name: "default" }, { name: "sub" }] };
+  assert.deepEqual(
+    provider.filterModels(provider.getModels(), credential).map((entry) => entry.id),
+    [CODEX_SOL, CODEX_ASTRA, `${CODEX_SOL}-sub`, `${CODEX_ASTRA}-sub`],
+  );
+  const resolvable = provider.getModels().map((entry) => entry.id);
+  assert.ok(resolvable.includes(retired), "기본 계정 행이 사라졌다");
+  assert.ok(resolvable.includes(`${retired}-sub`), "저장된 [sub] id 가 풀리지 않는다");
 });
 
 test("Codex [sub] 는 Sol 과 Astra 만 붙는다", () => {

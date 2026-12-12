@@ -30,6 +30,7 @@ import {
   ANTHROPIC_PICKER_IDS,
   ANTHROPIC_SUB_PICKER_IDS,
   CODEX_PICKER_IDS,
+  RETIRED_SUB_BASES,
   VERTEX_PICKER_IDS,
   XAI_PICKER_IDS,
 } from "../../src/picker-catalog.mjs";
@@ -546,6 +547,13 @@ test("피커는 현재 세대만 남기고 getModels 저장분은 그대로다",
     assert.ok(codexPicker.has(id), `${id} 가 피커에 없다`);
     assert.ok(!codexPicker.has(`${id}-fast`), `${id}-fast 는 피커가 아니라 /fast 다`);
   }
+  // 피커에서 내린 세대는 정의 행과 `[sub]` 사본이 계속 풀려야 한다 — 피커에만 서지 않는다.
+  const retiredBase = RETIRED_SUB_BASES["openai-codex"][0];
+  assert.ok(!codexPicker.has(retiredBase), `${retiredBase} 가 피커에 남았다`);
+  assert.ok(codex.getModels().some((model) => model.id === retiredBase), `${retiredBase} 정의 행이 사라졌다`);
+  assert.ok(codex.getModels().some((model) => model.id === `${retiredBase}-sub`), `${retiredBase}-sub 로 저장된 설정이 풀리지 않는다`);
+  assert.ok(!codexPicker.has(`${retiredBase}-sub`), `${retiredBase}-sub 가 피커에 다시 섰다`);
+
   assert.ok(!codexPicker.has("gpt-5.6-sol"), "이전 세대가 피커에 남았다");
   assert.ok(!codexPicker.has("gpt-5.6-terra"));
   assert.ok(!codexPicker.has("gpt-5.6-luna"));

@@ -39,6 +39,18 @@ export const CODEX_PICKER_IDS = Object.freeze([
 /** Codex `[sub]` 는 Sol 과 Astra 만. Terra/Luna/Daybreak 는 한 계정으로만 고른다. */
 export const CODEX_SUB_PICKER_IDS = Object.freeze(["gpt-6.2-sol", "gpt-6.3-astra"]);
 
+/**
+ * 피커에서는 내렸지만 `[sub]` id 로 저장된 설정·세션은 계속 열려야 하는 모델.
+ *
+ * 세대를 바꾸면 이전 `[sub]` 행이 사라지고, 그 id 를 저장해 둔 에이전트·할당이 풀리지 않는다
+ * (2026-12-12: 6.3 Astra 전환에서 `gpt-6.2-astra-sub` 가 사라졌다). 기본 행은 정의를 남기는
+ * 것으로 해결되지만 `[sub]` 행은 사본이라 이름만 남겨서는 살아나지 않는다 — 그래서 여기서
+ * getModels 에만 다시 만들고 피커 필터에서는 뺀다. 새 세대를 내릴 때 그 모델을 여기 더한다.
+ */
+export const RETIRED_SUB_BASES = Object.freeze({
+  "openai-codex": Object.freeze(["gpt-6.2-astra"]),
+});
+
 /** Anthropic `[sub]` 는 Fable, Opus, Sonnet 만. Haiku 는 한 계정으로만 고른다. */
 export const ANTHROPIC_SUB_PICKER_IDS = Object.freeze(["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"]);
 
@@ -86,14 +98,24 @@ export function cloneSubModels(models, suffix = SUB_MODEL_SUFFIX) {
     }));
 }
 
-function subCopyBases(models, providerId, suffix) {
+function subCopyBases(models, providerId, suffix, { includeRetired = false } = {}) {
   const bases = models.filter((model) => !isSubModelId(model?.id));
   const allow = ACCOUNT_LANE_PICKER_IDS[suffix]?.[providerId];
   // Allowlist, not a fallthrough: `[sub]` is a curated pair of rows for the two providers we
   // actually run two accounts on. A provider that merely happens to carry a leftover second
   // credential slot (a re-login appends one) must not grow `[sub]` rows on its own.
   if (!allow) return [];
-  return bases.filter((model) => allow.includes(model.id));
+  const ids = includeRetired && suffix === SUB_MODEL_SUFFIX
+    ? [...allow, ...(RETIRED_SUB_BASES[providerId] ?? [])]
+    : allow;
+  return bases.filter((model) => ids.includes(model.id));
+}
+
+/** 피커에서 내려간 base 행. getModels 쪽에서만 `[sub]` 사본을 되살린다. */
+function retiredBaseRows(models, providerId) {
+  const retired = RETIRED_SUB_BASES[providerId];
+  if (!retired?.length) return [];
+  return models.filter((model) => !isSubModelId(model?.id) && retired.includes(model.id));
 }
 
 function credentialLaneSuffixes(credential, hasSetupToken = false) {
@@ -137,8 +159,8 @@ function mergeById(models, extras) {
   return [...models, ...extras.filter((model) => !seen.has(model.id))];
 }
 
-function laneCopies(models, providerId, suffixes) {
-  return suffixes.flatMap((suffix) => cloneSubModels(subCopyBases(models, providerId, suffix), suffix));
+function laneCopies(models, providerId, suffixes, options) {
+  return suffixes.flatMap((suffix) => cloneSubModels(subCopyBases(models, providerId, suffix, options), suffix));
 }
 
 /**
@@ -165,7 +187,9 @@ export function withSubAccountCopies(provider, { readStoredCredential, hasSetupT
     getModels: () => {
       const models = nativeGetModels();
       const presented = nativeFilter ? nativeFilter(models, undefined) : models;
-      return mergeById(models, laneCopies(presented, provider.id, storedLaneSuffixes()));
+      // 내려간 base 행은 피커 필터를 지나지 못하므로 원본에서 직접 다시 데려온다.
+      const resolvable = mergeById(presented, retiredBaseRows(models, provider.id));
+      return mergeById(models, laneCopies(resolvable, provider.id, storedLaneSuffixes(), { includeRetired: true }));
     },
     filterModels: (models, credential) => {
       const presented = nativeFilter ? nativeFilter(models, credential) : models;
