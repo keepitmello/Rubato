@@ -79,6 +79,8 @@ let agyOffered = false;
 if (homeOwned) {
   const agy = await findAgy(process.env);
   if (agy) {
+    // Discovery belongs to this installation, even after the last account was removed.
+    instances.rubato.config.agyBinaryPath = agy;
     try { await installLeadAgent(agyHome); } catch (error) { console.warn(`agy 리드 에이전트를 쓰지 못했다: ${error.message}`); }
     try { await installLeadSkills(agyHome); } catch (error) { console.warn(`agy 스킬 링크를 쓰지 못했다: ${error.message}`); }
     try { await installLeadMcp(agyHome); } catch (error) { console.warn(`agy MCP 설정을 쓰지 못했다: ${error.message}`); }

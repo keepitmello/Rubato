@@ -39,6 +39,7 @@ export const RubatoPiConfig = Schema.Struct({
   bridgeModule: Schema.String,
   descriptorPath: Schema.String,
   catalogueCwd: Schema.String,
+  agyBinaryPath: Schema.optionalKey(Schema.String),
 });
 export type RubatoPiConfig = typeof RubatoPiConfig.Type;
 export interface PiSummary {

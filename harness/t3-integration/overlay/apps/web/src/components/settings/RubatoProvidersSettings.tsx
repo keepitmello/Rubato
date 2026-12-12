@@ -1370,7 +1370,11 @@ function AntigravityAcpSection({
   const persistInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const { names: accountNames, saveName } = useRubatoAccountNames(environmentId);
   const serverProviders = useAtomValue(primaryServerProvidersAtom);
-  const detectedBinary = agyBinaryPathOf(entries);
+  const installation = usePrimarySettings(
+    (settings) => settings.providerInstances?.[ProviderInstanceId.make("rubato")]?.config,
+  ) as { readonly agyBinaryPath?: unknown } | undefined;
+  const detectedBinary = agyBinaryPathOf(entries) ||
+    (typeof installation?.agyBinaryPath === "string" ? installation.agyBinaryPath.trim() : "");
   const [label, setLabel] = useState("");
   const [binaryPath, setBinaryPath] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -1449,10 +1453,7 @@ function AntigravityAcpSection({
   const addAccount = async (event: FormEvent) => {
     event.preventDefault();
     const resolvedBinary = detectedBinary || binaryPath.trim();
-    if (!resolvedBinary) {
-      reportError("Official agy path required", "Install official agy and enter its full path (for example ~/.local/bin/agy).");
-      return;
-    }
+    if (!resolvedBinary) return;
     const displayName = label.trim() || nextSlot.defaultLabel;
     setAdding(true);
     try {
@@ -1636,11 +1637,17 @@ function AntigravityAcpSection({
           </div>
           {!detectedBinary ? (
             <div className="flex items-center justify-between gap-4 px-4 py-2.5">
-              <label htmlFor="agy-binary-path" className="text-[13px] font-medium text-foreground">
-                Official agy binary path
-              </label>
+              <div>
+                <label htmlFor="agy-binary-path" className="text-[13px] font-medium text-foreground">
+                  Official agy binary path
+                </label>
+                <p id="agy-path-help" className="text-xs text-muted-foreground">
+                  Install the official agy CLI and restart Rubato, or enter its full path.
+                </p>
+              </div>
               <Input
                 id="agy-binary-path"
+                aria-describedby="agy-path-help"
                 size="sm"
                 value={binaryPath}
                 onChange={(event) => setBinaryPath(event.target.value)}
@@ -1660,7 +1667,7 @@ function AntigravityAcpSection({
                   Cancel
                 </Button>
               ) : null}
-              <Button type="submit" size="xs" variant="outline" disabled={adding}>
+              <Button type="submit" size="xs" variant="outline" disabled={adding || !(detectedBinary || binaryPath.trim())}>
                 {adding ? <Spinner className="size-3.5" /> : <PlusIcon className="size-3.5" />}
                 Add Google account
               </Button>
