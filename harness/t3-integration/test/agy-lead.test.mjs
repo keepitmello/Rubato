@@ -157,6 +157,16 @@ test('the installer offers the lead once and only adds the local AGY approval ad
   instances = readSettings(t3Home).providerInstances;
   assert.equal(instances[LEAD_INSTANCE_ID], undefined);
   assert.deepEqual(instances['agy-mine'], withApproval(mine));
+  const empty = readSettings(t3Home);
+  delete empty.providerInstances['agy-mine'];
+  delete empty.providerInstances.rubato.config.agyBinaryPath;
+  writeSettings(t3Home, empty);
+  runWriter(env);
+  const afterRemoval = readSettings(t3Home).providerInstances;
+  assert.deepEqual(Object.keys(afterRemoval), ['rubato']);
+  assert.equal(afterRemoval.rubato.config.agyBinaryPath, agy);
+  runWriter({ ...env, PATH: '' });
+  assert.equal(readSettings(t3Home).providerInstances.rubato.config.agyBinaryPath, undefined);
 });
 
 test('an existing lead instance is never overwritten', { skip: process.platform === 'win32' }, (t) => {
