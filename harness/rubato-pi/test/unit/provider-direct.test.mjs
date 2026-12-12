@@ -209,9 +209,10 @@ test("Codex: native metadata 를 보존하되 Rubato context 상한은 272K 고,
   // pin 카탈로그는 6.1 Sol 을 272K 로 적지만 Codex 백엔드는 그보다 넓게 연다.
   assert.equal(models.get("gpt-6.1-sol").contextWindow, CODEX_CONTEXT_WINDOWS["gpt-6.1-sol"]);
   assert.ok(CODEX_CONTEXT_WINDOWS["gpt-6.1-sol"] > 272_000);
-  // 6.2 Sol 도 넓게 열고, 두 Astra 는 기본 창이다.
+  // 6.2 Sol 도 넓게 열고, 세 Astra 는 모두 기본 창이다.
   assert.equal(models.get("gpt-6.2-sol").contextWindow, CODEX_CONTEXT_WINDOWS["gpt-6.2-sol"]);
   assert.equal(models.get("gpt-6.2-astra").contextWindow, 272_000);
+  assert.equal(models.get("gpt-6.3-astra").contextWindow, 272_000);
   assert.ok(models.has("gpt-6.1-sol") && models.has("gpt-6-astra"));
   // Stock pi 의 catalog 에는 `-fast` 행이 없다. /fast 는 service-tier 가 payload 로 싣고,
   // Fast 행은 아래 Daybreak 파생뿐이다.
@@ -265,7 +266,7 @@ test("Daybreak 파생은 틀이 없으면 조용히 넘어가지 않는다", () 
 });
 
 const injectedById = (natives) => new Map(gpt6CodexModels(natives).map((model) => [model.id, model]));
-const ALL_GPT6_INJECTED = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"];
+const ALL_GPT6_INJECTED = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"];
 
 test("GPT-6.2 Sol·Astra 는 Codex 백엔드 창과 OpenAI 가격표 값으로 주입된다", () => {
   const rows = injectedById([{ id: "gpt-6.1-sol" }, { id: "gpt-6-astra" }]);
@@ -307,6 +308,37 @@ test("GPT-6.2 Sol·Astra 는 Codex 백엔드 창과 OpenAI 가격표 값으로 �
   assert.deepEqual(
     gpt6CodexModels(ALL_GPT6_INJECTED.filter((id) => id !== "gpt-6.2-astra").map((id) => ({ id }))).map((m) => m.id),
     ["gpt-6.2-astra"],
+  );
+});
+
+test("GPT-6.3 Astra 는 6.2 Astra 의 창·가격에 Codex 백엔드의 새 effort 단계를 따진다", () => {
+  const astra = injectedById([{ id: "gpt-6.1-sol" }]).get("gpt-6.3-astra");
+  assert.ok(astra, "6.3 Astra 가 주입되지 않았다");
+  assert.equal(astra.name, "GPT-6.3 Astra");
+  // 백엔드는 6.3 Astra 도 272K 로 연다. 모델 문서의 1,050,000 은 Responses API 쪽 값이다.
+  assert.equal(astra.contextWindow, 272_000);
+  assert.equal(astra.maxTokens, 128_000);
+  assert.equal(astra.api, "openai-codex-responses");
+  assert.equal(astra.provider, "openai-codex");
+  assert.deepEqual(astra.input, ["text", "image"]);
+  // 가격표는 6.2 Astra 와 같다: 8/40, 272K 초과는 입력·캐시 두 배·출력 1.5배.
+  assert.deepEqual(astra.cost, {
+    input: 8,
+    output: 40,
+    cacheRead: 0.4,
+    cacheWrite: 10,
+    tiers: [{ inputTokensAbove: 272_000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }],
+  });
+  // 백엔드는 ultra·persistent 도 알지만 Rubato 단계에 없으므로 보내지 않는다.
+  assert.equal(astra.thinkingLevelMap.off, null);
+  assert.equal(astra.thinkingLevelMap.minimal, "low");
+  assert.equal(astra.thinkingLevelMap.max, "max");
+  assert.equal(Object.keys(astra.thinkingLevelMap).includes("ultra"), false);
+  assert.equal(Object.keys(astra.thinkingLevelMap).includes("persistent"), false);
+  // pin 이 6.3 을 실으면 이 행도 스스로 빈다.
+  assert.deepEqual(
+    gpt6CodexModels(ALL_GPT6_INJECTED.filter((id) => id !== "gpt-6.3-astra").map((id) => ({ id }))).map((model) => model.id),
+    ["gpt-6.3-astra"],
   );
 });
 

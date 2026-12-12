@@ -417,14 +417,17 @@ export function daybreakModels(nativeModels) {
   return [base, fast];
 }
 
-const GPT6_CODEX_IDS = Object.freeze(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"]);
+const GPT6_CODEX_IDS = Object.freeze(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"]);
 
 /**
  * Codex 레인의 기본 창은 272K 이고, 그보다 넓게 여는 모델만 여기에 적는다. 값은 Codex 백엔드
  * `/codex/models` 응답의 `context_window` 다 — pin 카탈로그(pi-ai 1.0.1)는 6.1 Sol 도 272K 로
  * 적어 둔다. 6.1 Sol 은 2026-10-24 응답에서 500,000 이었고(client_version 0.164.0), 같은 날
  * 326,290 토큰 입력 요청이 정상 완료됐다. 6.2 Sol 도 2026-11-18 응답(client_version 0.200.0)에서
- * 500,000 이고, 6.2 Astra 는 272,000 이라 기본 창을 쓴다. 272K 를 넘는 입력은 `cost.tiers` 의 장문 단가로 계상된다.
+ * 500,000 이다. 두 Astra 는 272,000 이라 기본 창을 쓴다 — 6.3 Astra 도 2026-12-12 응답
+ * (client_version 0.220.0)에서 272,000 이고 `max_context_window` 만 872,000 이다. 모델 문서의
+ * 1,050,000 은 Responses API 쪽 값이라 Codex 레인에는 싣지 않는다. 272K 를 넘는 입력은
+ * `cost.tiers` 의 장문 단가로 계상된다.
  */
 const CODEX_DEFAULT_CONTEXT_WINDOW = 272_000;
 export const CODEX_CONTEXT_WINDOWS = Object.freeze({ "gpt-6.2-sol": 500_000, "gpt-6.1-sol": 500_000 });
@@ -450,6 +453,17 @@ export const CODEX_CONTEXT_WINDOWS = Object.freeze({ "gpt-6.2-sol": 500_000, "gp
  * (developers.openai.com/api/docs/models/gpt-6.2-sol, gpt-6.2-astra)에서 옮겼다 — 6.2 Sol 은
  * 6.1 Sol 과 같고, 6.2 Astra 는 8/40(캐시 읽기 0.4, 쓰기 10)이며 272K 초과는 입력·캐시 두 배,
  * 출력 1.5배다. 6.1 Sol·6 Astra 는 핀에 남아 기존 세션·설정이 그대로 열린다 — 피커에서만 내렸다.
+ * 6.2 Astra 도 피커에서 내렸다: 6.3 Astra 가 그 자리를 받고, 행은 기존 세션이 그 id 로 열리도록
+ * 남긴다.
+ *
+ * `gpt-6.3-astra` 도 핀에 없다. Codex 백엔드 `/codex/models`(2026-12-12, client_version 0.220.0)에서
+ * 6.2 Astra 와 같은 입력 형식·같은 272K 창·같은 Fast tier 를 확인했고, effort 는
+ * low·medium·high·xhigh·max 에 `ultra`·`persistent` 가 더 붙는다. Rubato 단계에 없는 그 둘은
+ * 보내지 않는다 — `persistent` 는 effort 를 아예 빼야 하는 모드라 `max` 로 대신하지 않는다.
+ * effort `none` 은 목록에 없어 `off` 는 6.2 처럼 null 이다. 백엔드 행은 audio 입력도 열지만
+ * Rubato 는 text·image 만 보낸다. 가격은 6.2 Astra 와 같다(모델 페이지 2026-12-12: 8/40,
+ * 캐시 읽기 0.4, 쓰기 10, 272K 초과는 입력 16·캐시 0.8·출력 60·캐시 쓰기 20). Ultrafast 는
+ * 이 모델 페이지가 지원하지 않는다고 적으므로 Fast(priority) 만 쓴다.
  *
  * `inputLimits`(0.87.0 신설)만 뺐다 — 0.86.1 은 그 필드를 읽지 않는다. 핀을 0.87 이상으로
  * 올리면 네이티브가 이 id 를 갖게 되어 이 주입은 스스로 빈다.
@@ -480,8 +494,11 @@ const GPT6_CODEX_THINKING_LEVEL_MAP = Object.freeze({
   max: "max",
 });
 
-/** 6.2 는 effort `none` 을 거절한다. 핀의 6.1 Sol·6 Astra 처럼 `off` 를 막는다. */
-const GPT62_CODEX_THINKING_LEVEL_MAP = Object.freeze({ ...GPT6_CODEX_THINKING_LEVEL_MAP, off: null });
+/**
+ * 두 Astra 는 effort `none` 을 거절한다 (6.2 는 API 가 거절하고, 6.3 은 지원 단계 목록에 없다).
+ * 핀의 6.1 Sol·6 Astra 처럼 `off` 를 막는다.
+ */
+const NO_NONE_CODEX_THINKING_LEVEL_MAP = Object.freeze({ ...GPT6_CODEX_THINKING_LEVEL_MAP, off: null });
 
 /** 0.87.1 의 cost 그대로. 5.6 의 값을 물려받으면 두 배로 계상된다. */
 const GPT6_SOL_COST = Object.freeze({
@@ -511,6 +528,9 @@ const GPT62_ASTRA_COST = Object.freeze({
   ]),
 });
 
+/** 6.3 Astra 는 6.2 Astra 와 같은 가격표다(2026-12-12). 한쪽이 움직이면 여기서 갈라진다. */
+const GPT63_ASTRA_COST = GPT62_ASTRA_COST;
+
 const GPT6_LUNA_COST = Object.freeze({
   input: 0.1,
   output: 0.5,
@@ -534,7 +554,21 @@ const GPT6_CODEX_ROWS = Object.freeze([
     cost: GPT61_SOL_COST,
     contextWindow: CODEX_CONTEXT_WINDOWS["gpt-6.2-sol"],
     maxTokens: 128_000,
-    thinkingLevelMap: GPT62_CODEX_THINKING_LEVEL_MAP,
+    thinkingLevelMap: NO_NONE_CODEX_THINKING_LEVEL_MAP,
+    compat: GPT6_CODEX_COMPAT,
+  },
+  {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    api: "openai-codex-responses",
+    provider: "openai-codex",
+    baseUrl: "https://chatgpt.com/backend-api",
+    reasoning: true,
+    input: ["text", "image"],
+    cost: GPT63_ASTRA_COST,
+    contextWindow: CODEX_DEFAULT_CONTEXT_WINDOW,
+    maxTokens: 128_000,
+    thinkingLevelMap: NO_NONE_CODEX_THINKING_LEVEL_MAP,
     compat: GPT6_CODEX_COMPAT,
   },
   {
@@ -548,7 +582,7 @@ const GPT6_CODEX_ROWS = Object.freeze([
     cost: GPT62_ASTRA_COST,
     contextWindow: CODEX_DEFAULT_CONTEXT_WINDOW,
     maxTokens: 128_000,
-    thinkingLevelMap: GPT62_CODEX_THINKING_LEVEL_MAP,
+    thinkingLevelMap: NO_NONE_CODEX_THINKING_LEVEL_MAP,
     compat: GPT6_CODEX_COMPAT,
   },
   {
