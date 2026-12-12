@@ -99,8 +99,8 @@ providers distinct; they use different credentials, quotas, and transports.
 
 The current picker policy is explicit (`picker-catalog.mjs:6-25`):
 
-- Codex: `gpt-6.2-sol`, `gpt-6-luna`, `gpt-6.2-astra`, and
-  `gpt-daybreak-blue-latest`;
+- Codex: `gpt-6.2-sol`, `gpt-6-luna`, `gpt-6.3-astra`, and
+  `gpt-daybreak-blue-latest` (6.2 Astra stays in the catalog for open sessions, off the picker);
 - xAI: `grok-4.7`;
 - Anthropic: `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`,
   `claude-haiku-5-5`;

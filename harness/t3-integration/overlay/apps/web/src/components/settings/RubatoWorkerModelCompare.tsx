@@ -32,7 +32,7 @@ const MODEL_BENCHMARKS: readonly ModelBenchmark[] = [
   { match: "claude-opus-5-5", label: "Claude Opus 5.5", family: "claude", osworld: 87.2, speed: 117, inputPrice: 4, outputPrice: 20 },
   { match: "gpt-6-luna", label: "GPT-6 Luna", family: "codex", osworld: 48.9, speed: null, inputPrice: 0.1, outputPrice: 0.5 },
   { match: "gpt-6.2-sol", label: "GPT-6.2 Sol", family: "codex", osworld: null, speed: null, inputPrice: 2, outputPrice: 10 },
-  { match: "gpt-6.2-astra", label: "GPT-6.2 Astra", family: "codex", osworld: null, speed: null, inputPrice: 8, outputPrice: 40 },
+  { match: "gpt-6.3-astra", label: "GPT-6.3 Astra", family: "codex", osworld: null, speed: null, inputPrice: 8, outputPrice: 40 },
   { match: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", family: "gemini", osworld: 77.6, speed: 177, inputPrice: 1.5, outputPrice: 7.5 },
   { match: "gemini-4-neon", label: "Gemini 4 Neon", family: "gemini", osworld: null, speed: 85, inputPrice: 3, outputPrice: 15 },
   { match: "gemini-4-argon", label: "Gemini 4 Argon", family: "gemini", osworld: 74.7, speed: 78, inputPrice: 4, outputPrice: 20 },

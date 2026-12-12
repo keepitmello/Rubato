@@ -26,7 +26,7 @@ export const PRODUCT_PROVIDER_ORDER = Object.freeze([
 export const CURSOR_GROK_BASE_ID = "grok-4.7";
 
 export const PRODUCT_MODEL_ORDER = Object.freeze({
-  "openai-codex": Object.freeze(["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna", "gpt-6.2-astra", "gpt-6-astra", "gpt-daybreak-blue-latest"]),
+  "openai-codex": Object.freeze(["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna", "gpt-6.3-astra", "gpt-6-astra", "gpt-daybreak-blue-latest"]),
   anthropic: Object.freeze([
     "claude-fable-5-2",
     "claude-opus-5-5",
@@ -52,6 +52,7 @@ export const PRODUCT_MODEL_ORDER = Object.freeze({
  * Codex models whose `/codex/models` row lists the `ultrafast` service tier and actually speeds
  * up on it. 6.2 Astra accepts `service_tier: "ultrafast"` but serves it at the standard rate
  * (2026-11-18: 6.2 Sol ~500 tok/s vs 49 standard and 70 priority; 6.2 Astra 50 both).
+ * 6.3 Astra lists Fast only and its model page says Ultrafast is unsupported, so it stays out.
  */
 export const CODEX_ULTRAFAST_MODEL_IDS = Object.freeze(["gpt-6.2-sol"]);
 

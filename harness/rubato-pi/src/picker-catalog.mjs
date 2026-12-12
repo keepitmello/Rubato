@@ -31,13 +31,13 @@ export const CODEX_PICKER_IDS = Object.freeze([
   "gpt-6.2-sol",
   "gpt-6.1-sol",
   "gpt-6-luna",
-  "gpt-6.2-astra",
+  "gpt-6.3-astra",
   "gpt-6-astra",
   "gpt-daybreak-blue-latest",
 ]);
 
 /** Codex `[sub]` 는 Sol 과 Astra 만. Terra/Luna/Daybreak 는 한 계정으로만 고른다. */
-export const CODEX_SUB_PICKER_IDS = Object.freeze(["gpt-6.2-sol", "gpt-6.2-astra"]);
+export const CODEX_SUB_PICKER_IDS = Object.freeze(["gpt-6.2-sol", "gpt-6.3-astra"]);
 
 /** Anthropic `[sub]` 는 Fable, Opus, Sonnet 만. Haiku 는 한 계정으로만 고른다. */
 export const ANTHROPIC_SUB_PICKER_IDS = Object.freeze(["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"]);
