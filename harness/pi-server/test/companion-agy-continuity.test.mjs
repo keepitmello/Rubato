@@ -280,3 +280,234 @@ test('a restart stops an AGY turn once no tool is running, and the next engine c
   }
 });
 
+test('official ACP turn-fork rewinds in place, survives repeated rewinds and cold restarts, and isolates cross-slot thread forks', async t => {
+  const sessionManager = manager();
+  const opened = [];
+  const prompts = [];
+  const forks = [];
+  const connections = [];
+  let forkSeq = 0;
+  let msgSeq = 0;
+
+  const makeRoute = () => {
+    let endpoint;
+    const route = createCompanionAgyProvider({
+      sessionManager,
+      account: { home: '/tmp', profile: '/tmp/test-agy', model: HYDROGEN },
+      companionId: 'test',
+      markResolved() {},
+      getCurrentSystemPrompt: () => 'Stable system',
+      createAssistantMessageEventStream: () => {
+        let end;
+        const result = new Promise(resolve => { end = resolve; });
+        return { push() {}, end, result };
+      },
+      open: async input => {
+        opened.push(input);
+        let currentSessionId = input.forkSessionId
+          ? `fork-${++forkSeq}`
+          : (input.sessionId ?? `native-${opened.length}`);
+        const conn = {
+          get sessionId() { return currentSessionId; },
+          supportsFork: true,
+          closed: false,
+          close() { this.closed = true; },
+          async fork(req) {
+            forks.push({ via: 'in-process', ...req });
+            currentSessionId = `fork-${++forkSeq}`;
+            return { sessionId: currentSessionId };
+          },
+          async prompt(req) {
+            prompts.push({ sessionId: currentSessionId, prompt: req.prompt });
+            await endpoint.executeTool('reply', { text: 'Delivered' }, {});
+            req.onUpdate({
+              sessionUpdate: 'agent_message_chunk',
+              messageId: `step-${++msgSeq}`,
+              content: { type: 'text', text: 'Done' },
+            });
+          },
+        };
+        connections.push(conn);
+        return conn;
+      },
+    });
+    t.after(() => route.close());
+    const turn = async text => {
+      sessionManager.user(text);
+      const messages = sessionManager.getBranch().flatMap(entry => entry.type === 'message' ? [entry.message] : []);
+      const s = route.config.streamSimple(route.config.models[0], { messages }, {
+        providerExecCwd: '/tmp',
+        providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'Sent' }] }),
+        providerOpenSessionMcp: async input => {
+          endpoint = input;
+          return { url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer fixture' }], close() {} };
+        },
+      });
+      const out = await s.result;
+      await new Promise(resolve => setImmediate(resolve));
+      return out;
+    };
+    return { route, turn };
+  };
+
+  const live = makeRoute();
+  assert.equal((await live.turn('First')).stopReason, 'stop');
+  const firstCheckpointLen = sessionManager.getBranch().length;
+  const firstEntry = sessionManager.getBranch().at(-1);
+  assert.equal(firstEntry.data.phase, 'ready');
+  assert.equal(firstEntry.data.forkMessageId, 'step-1');
+
+  assert.equal((await live.turn('Second')).stopReason, 'stop');
+  assert.equal(opened.length, 1);
+
+  // 1. In-process rewind back to Turn 1: reuses live process, forks via official ACP, sends only new message.
+  sessionManager.rewind(firstCheckpointLen);
+  assert.equal((await live.turn('Branch A')).stopReason, 'stop');
+  assert.equal(opened.length, 1, 'in-process rewind must keep the live AGY process without respawning');
+  assert.equal(connections[0].closed, false);
+  assert.equal(forks.length, 1);
+  assert.deepEqual({ via: forks[0].via, sessionId: forks[0].sessionId, messageId: forks[0].messageId, effort: forks[0].effort },
+    { via: 'in-process', sessionId: 'native-1', messageId: 'step-1', effort: undefined });
+  assert.ok(forks[0].signal instanceof AbortSignal);
+  assert.equal(prompts.at(-1).sessionId, 'fork-1');
+  assert.deepEqual(prompts.at(-1).prompt, [{ type: 'text', text: 'Branch A' }]);
+
+  // Next turn continues the forked session directly.
+  assert.equal((await live.turn('Branch A follow-up')).stopReason, 'stop');
+  assert.equal(opened.length, 1);
+  assert.equal(forks.length, 1);
+  assert.equal(prompts.at(-1).sessionId, 'fork-1');
+  assert.deepEqual(prompts.at(-1).prompt, [{ type: 'text', text: 'Branch A follow-up' }]);
+
+  // 2. Repeated rewind back to the same Turn 1 checkpoint while connection holds fork-1: still in-process!
+  sessionManager.rewind(firstCheckpointLen);
+  assert.equal((await live.turn('Branch B')).stopReason, 'stop');
+  assert.equal(opened.length, 1, 'second rewind to original checkpoint still reuses live process');
+  assert.equal(forks.length, 2);
+  assert.equal(forks[1].sessionId, 'native-1');
+  assert.equal(forks[1].messageId, 'step-1');
+  assert.equal(prompts.at(-1).sessionId, 'fork-2');
+  assert.deepEqual(prompts.at(-1).prompt, [{ type: 'text', text: 'Branch B' }]);
+  live.route.close();
+
+  // 3. Cold rewind after restart opens directly with forkSessionId + forkMessageId and sends only new input.
+  const cold = makeRoute();
+  sessionManager.rewind(firstCheckpointLen);
+  assert.equal((await cold.turn('Cold branch C')).stopReason, 'stop');
+  assert.equal(opened.at(-1).forkSessionId, 'native-1');
+  assert.equal(opened.at(-1).forkMessageId, 'step-1');
+  assert.equal(opened.at(-1).sessionId, undefined);
+  assert.equal(prompts.at(-1).sessionId, 'fork-3');
+  assert.deepEqual(prompts.at(-1).prompt, [{ type: 'text', text: 'Cold branch C' }]);
+
+  // 4. Cross-slot thread fork (owner changes) must never call session/fork across slots.
+  sessionManager.fork();
+  assert.equal((await cold.turn('Separate thread fork')).stopReason, 'stop');
+  assert.equal(opened.at(-1).forkSessionId, undefined);
+  assert.equal(opened.at(-1).sessionId, undefined);
+  assert.match(prompts.at(-1).prompt[0].text, /Rubato conversation history/);
+});
+
+test('official ACP turn-fork falls back to fresh session/new on fork error, step-rewind tool cut, or unfinished turn', async t => {
+  const sessionManager = manager();
+  const opened = [];
+  const prompts = [];
+  let failFork = false;
+  let failPrompt = false;
+  let msgSeq = 0;
+  let endpoint;
+
+  const route = createCompanionAgyProvider({
+    sessionManager,
+    account: { home: '/tmp', profile: '/tmp/test-agy', model: HYDROGEN },
+    companionId: 'test',
+    markResolved() {},
+    getCurrentSystemPrompt: () => 'Stable system',
+    createAssistantMessageEventStream: () => {
+      let end;
+      const result = new Promise(resolve => { end = resolve; });
+      return { push() {}, end, result };
+    },
+    open: async input => {
+      opened.push(input);
+      if (input.forkSessionId && failFork) {
+        throw new Error('Session not found: ' + input.forkSessionId);
+      }
+      let currentSessionId = input.forkSessionId ? `fork-${opened.length}` : (input.sessionId ?? `native-${opened.length}`);
+      return {
+        get sessionId() { return currentSessionId; },
+        closed: false,
+        close() { this.closed = true; },
+        async fork() {
+          if (failFork) throw new Error('Antigravity does not support session/fork');
+          currentSessionId = `fork-${opened.length}`;
+          return { sessionId: currentSessionId };
+        },
+        async prompt(req) {
+          prompts.push(req.prompt);
+          if (failPrompt) throw new Error('Turn failed mid-flight');
+          await endpoint.executeTool('reply', { text: 'Delivered' }, {});
+          req.onUpdate({
+            sessionUpdate: 'agent_message_chunk',
+            messageId: `step-${++msgSeq}`,
+            content: { type: 'text', text: 'Done' },
+          });
+        },
+      };
+    },
+  });
+  t.after(() => route.close());
+  const runTurn = async (text) => {
+    if (text !== undefined) sessionManager.user(text);
+    const messages = sessionManager.getBranch().flatMap(entry => entry.type === 'message' ? [entry.message] : []);
+    const s = route.config.streamSimple(route.config.models[0], { messages }, {
+      providerExecCwd: '/tmp',
+      providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'Sent' }] }),
+      providerOpenSessionMcp: async input => {
+        endpoint = input;
+        return { url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer fixture' }], close() {} };
+      },
+    });
+    const out = await s.result;
+    await new Promise(resolve => setImmediate(resolve));
+    return out;
+  };
+
+  assert.equal((await runTurn('First')).stopReason, 'stop');
+  const afterFirst = sessionManager.getBranch().length;
+  assert.equal((await runTurn('Second')).stopReason, 'stop');
+
+  // 1. Fork failure falls back cleanly to fresh session/new + transcript bootstrap.
+  failFork = true;
+  sessionManager.rewind(afterFirst);
+  assert.equal((await runTurn('Fallback branch')).stopReason, 'stop');
+  assert.equal(opened.at(-1).forkSessionId, undefined);
+  assert.equal(opened.at(-1).sessionId, undefined);
+  assert.match(prompts.at(-1)[0].text, /Rubato conversation history/);
+  assert.equal(prompts.at(-1).at(-1).text, 'Fallback branch');
+  failFork = false;
+
+  // 2. Step-rewind Continue (branch ends on toolResult) skips turn-fork and uses transcript bootstrap.
+  const afterFallback = sessionManager.getBranch().length;
+  assert.equal((await runTurn('Extra turn')).stopReason, 'stop');
+  sessionManager.rewind(afterFallback);
+  sessionManager.message({ role: 'toolResult', toolCallId: 'tc-1', toolName: 'reply', content: [{ type: 'text', text: 'Sent' }] });
+  assert.equal((await runTurn(undefined)).stopReason, 'stop');
+  assert.equal(opened.at(-1).forkSessionId, undefined);
+  assert.match(prompts.at(-1)[0].text, /Rubato conversation history/);
+
+  // 3. Unfinished turn (phase: pending) strips prior forkMessageId so rewinding onto it never forks stale state.
+  failPrompt = true;
+  assert.equal((await runTurn('Will fail')).stopReason, 'error');
+  const failedCheckpoint = sessionManager.getBranch().at(-1);
+  assert.equal(failedCheckpoint.data.phase, 'pending');
+  assert.equal(failedCheckpoint.data.forkMessageId, undefined);
+  const afterFailed = sessionManager.getBranch().length;
+  failPrompt = false;
+  assert.equal((await runTurn('After fail')).stopReason, 'stop');
+  sessionManager.rewind(afterFailed);
+  assert.equal((await runTurn('Retry after fail')).stopReason, 'stop');
+  assert.equal(opened.at(-1).forkSessionId, undefined);
+  assert.match(prompts.at(-1)[0].text, /Rubato conversation history/);
+});
+

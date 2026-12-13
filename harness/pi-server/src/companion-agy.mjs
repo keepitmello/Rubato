@@ -663,7 +663,10 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
   return {
     get closed() { return Boolean(closed); },
     get usage() { return usage; },
-    bind(id) { sessionId = id; },
+    bind(id) {
+      if (sessionId !== id) usage = undefined;
+      sessionId = id;
+    },
     waitForAvailableCommands(targetSessionId, waitMs = AVAILABLE_COMMANDS_WAIT_MS, signal) {
       if (availableCommandsBySession.has(targetSessionId)) {
         return Promise.resolve(availableCommandsBySession.get(targetSessionId));
@@ -791,7 +794,7 @@ export function acpModelSelection(session, requested, scheduled, explicitEffort,
 
 /** One native session per live Rubato room, not per model response. */
 export async function openCompanionAgy({ account, scheduled, ordinary = false, effort: requestedEffort, cwd, systemPrompt, mcp, signal,
-  sessionId, slotId, speedStore, speedStateDir, spawnProcess = spawn, now = Date.now,
+  sessionId, forkSessionId, forkMessageId, slotId, speedStore, speedStateDir, spawnProcess = spawn, now = Date.now,
   availableCommandsWaitMs = AVAILABLE_COMMANDS_WAIT_MS,
   unreadyReopenDelaysMs = UNREADY_SESSION_REOPEN_DELAYS_MS,
   cancelGraceMs = CANCEL_GRACE_MS }) {
@@ -865,8 +868,20 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
     const capabilities = initialized.agentCapabilities;
     const resumeMethod = capabilities?.sessionCapabilities?.resume != null ? 'session/resume'
       : capabilities?.loadSession === true ? 'session/load' : null;
+    const supportsFork = capabilities?.sessionCapabilities?.fork != null
+      || capabilities?.session_capabilities?.fork != null;
+    const buildForkParams = (sourceSessionId, messageId) => ({
+      sessionId: sourceSessionId,
+      cwd,
+      mcpServers: [mcp],
+      ...(messageId ? { _meta: { jetbrains: { air: { fork: { messageId } } } } } : {}),
+    });
     let session;
-    if (sessionId) {
+    if (forkSessionId) {
+      if (!supportsFork) throw new Error('Antigravity does not support session/fork');
+      session = await connection.request('session/fork', buildForkParams(forkSessionId, forkMessageId));
+      sessionId = session?.sessionId;
+    } else if (sessionId) {
       if (!resumeMethod) throw new Error('Antigravity cannot resume the saved companion session');
       // Replayed updates during load are not a new reply. Tools stay unavailable
       // until the actual prompt, and a failed resume never silently starts over.
@@ -939,11 +954,24 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
     await applySessionSelection(session, requestedEffort);
     signal?.throwIfAborted();
     return {
-      sessionId,
+      get sessionId() { return sessionId; },
+      get supportsFork() { return supportsFork; },
       startedAt,
       get closed() { return connection.closed; },
       get usage() { return connection.usage; },
       close: () => connection.close(),
+      async fork({ sessionId: sourceSessionId, messageId, effort: nextEffort, signal: forkSignal } = {}) {
+        if (active) throw new Error('Antigravity already has an active companion turn');
+        if (!supportsFork) throw new Error('Antigravity does not support session/fork');
+        forkSignal?.throwIfAborted();
+        const forked = await connection.request('session/fork', buildForkParams(sourceSessionId, messageId));
+        if (!forked?.sessionId) throw new Error('Antigravity did not return a forked conversation');
+        sessionId = forked.sessionId;
+        connection.bind(sessionId);
+        await applySessionSelection(forked, nextEffort ?? requestedEffort);
+        forkSignal?.throwIfAborted();
+        return { sessionId };
+      },
       async setEffort(nextEffort) {
         if (!nextEffort || nextEffort === 'off' || nextEffort === appliedEffort) return false;
         const thinking = configOptions?.find(option => option.id === 'thought_level' || option.category === 'thought_level');
@@ -1328,16 +1356,37 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           let state = sessionManager ? checkpoint?.data : saved;
           const lastBranchMessage = branch?.findLast(entry => entry.type === 'message')?.message;
           const continuingAfterTools = lastBranchMessage?.role === 'toolResult';
-          // A rewind or fork leaves this branch's last checkpoint behind a native session that has
-          // gone on. Pure ACP never mutates Antigravity's internal conversation store; instead, we
-          // detach from the advanced session and bootstrap a fresh official ACP session from Rubato's
-          // own transcript.
+          // A rewind leaves this branch's last checkpoint behind a native session that has gone on.
+          // When the surviving checkpoint finished cleanly with an official ACP agent messageId
+          // (and we are not resuming mid-turn after a step-rewind tool cut), fork natively via
+          // official ACP `session/fork` (`_meta.jetbrains.air.fork.messageId`) so images, tool
+          // calls, and long history survive losslessly inside the same slot. Otherwise (cross-slot
+          // thread forks, unready turns, step-rewinds, or older checkpoints without forkMessageId),
+          // fall back to a fresh official `session/new` bootstrapped from Rubato's transcript.
+          let forkRequest;
           if (state && sessionManager) {
             const latest = sessionManager.getEntries().findLast(entry => entry.type === 'custom' &&
               entry.customType === COMPANION_AGY_SESSION_ENTRY && entry.data?.sessionId === state.sessionId);
-            if (checkpoint.id !== latest?.id || state.owner !== owner) state = undefined;
+            if (state.owner !== owner) {
+              state = undefined;
+            } else if (checkpoint.id !== latest?.id) {
+              if (
+                state.key === key &&
+                state.phase === 'ready' &&
+                !continuingAfterTools &&
+                typeof state.sessionId === 'string' && state.sessionId &&
+                typeof state.forkMessageId === 'string' && state.forkMessageId
+              ) {
+                forkRequest = { sessionId: state.sessionId, messageId: state.forkMessageId };
+              } else {
+                state = undefined;
+              }
+            }
           }
-          if (state?.key !== key) state = undefined;
+          if (state?.key !== key) {
+            state = undefined;
+            forkRequest = undefined;
+          }
           for (const id of state?.steeredMessageIds ?? []) steered(id);
           const alreadySteered = entry =>
             (typeof entry?.id === 'string' && steeredIds.has(entry.id)) ||
@@ -1357,13 +1406,17 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           let newUserSelection = 1;
           if (state?.submitted && userEntries) {
             const anchor = userEntries.findIndex(entry => entry.id === state.submitted);
-            if (anchor < 0) state = undefined;
+            if (anchor < 0) {
+              state = undefined;
+              forkRequest = undefined;
+            }
             else {
               const tail = userEntries.slice(anchor + 1);
               if (tail.length === 0 && resumingDrained) {
                 resumeOnly = true;
               } else if (tail.length === 0 && continuingAfterTools) {
                 state = undefined;
+                forkRequest = undefined;
               } else {
                 const offsets = tail
                   .map((entry, idx) => (!alreadySteered(entry) ? idx - tail.length : null))
@@ -1374,7 +1427,15 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           }
           // Proactively recycle aged `agy acp` processes before Google's 60m token expiry (#48319).
           const connectionAged = Boolean(connection?.startedAt && runtimeMaxAgeMs > 0 && (now() - connection.startedAt) >= runtimeMaxAgeMs);
-          if (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed || connectionAged) {
+          const canForkInPlace = Boolean(
+            forkRequest &&
+            liveKey === key &&
+            connection &&
+            !connection.closed &&
+            !connectionAged &&
+            typeof connection.fork === 'function',
+          );
+          if (!canForkInPlace && (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed || connectionAged)) {
             closeConnection();
           }
           let prompt = resumeOnly ? [{ type: 'text', text: DRAINED_RESUME_PROMPT }]
@@ -1546,7 +1607,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               ],
             };
           };
-          const openConnection = async (resumeSessionId) => {
+          const openConnection = async (resumeSessionId, forkTarget) => {
             for (let attempt = 0; attempt < 2; attempt += 1) {
               const mcp = await ensureMcp();
               try {
@@ -1559,7 +1620,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                   systemPrompt,
                   mcp,
                   signal,
-                  sessionId: resumeSessionId,
+                  ...(forkTarget
+                    ? { forkSessionId: forkTarget.sessionId, forkMessageId: forkTarget.messageId }
+                    : { sessionId: resumeSessionId }),
                   slotId: owner,
                   speedStore,
                   speedStateDir,
@@ -1592,7 +1655,36 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 thinkingIndex = undefined;
               }
             };
-            if (!connection) {
+            if (forkRequest) {
+              try {
+                if (connection && typeof connection.fork === 'function') {
+                  const forked = await connection.fork({
+                    sessionId: forkRequest.sessionId,
+                    messageId: forkRequest.messageId,
+                    effort: requestedEffort,
+                    signal,
+                  });
+                  state = { ...state, owner, key, sessionId: forked.sessionId };
+                } else {
+                  connection = await openConnection(undefined, forkRequest);
+                  liveKey = key;
+                  state = { ...state, owner, key, sessionId: connection.sessionId };
+                }
+              } catch (error) {
+                if (signal.aborted) throw error;
+                console.error(
+                  `companion-agy: official session/fork failed (${error instanceof Error ? error.message : String(error)}); ` +
+                  'falling back to fresh session/new',
+                );
+                forkRequest = undefined;
+                state = undefined;
+                closeConnection();
+                prompt = transcriptPrompt(context.messages, undefined);
+                connection = await openConnection(undefined);
+                liveKey = key;
+                state = { owner, key, sessionId: connection.sessionId };
+              }
+            } else if (!connection) {
               connection = await openConnection(state?.sessionId);
               liveKey = key;
               state = { ...state, owner, key, sessionId: connection.sessionId };
@@ -1601,7 +1693,8 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             }
             // Persist before dispatch: a crash after a side effect must not
             // cause this same input to be submitted again on reconnect.
-            save({ ...state, submitted: input, steeredMessageIds: [...steeredIds].slice(-64), phase: 'pending' });
+            const { forkMessageId: _prevForkMessageId, ...pendingState } = state;
+            save({ ...pendingState, submitted: input, steeredMessageIds: [...steeredIds].slice(-64), phase: 'pending' });
             currentTurn = { executeTool, signal: turnSignal };
             drainWatch = setInterval(() => {
               // A result just returned still has to reach AGY before its turn is cancelled.
@@ -1610,12 +1703,16 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               drainStop.abort(new Error('Rubato is restarting'));
             }, drainCheckMs);
             drainWatch.unref?.();
+            let lastAgentMessageId;
             const handleUpdate = (update) => {
               if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used)) {
                 midTurnUsage = { used: update.used, ...(Number.isFinite(update.size) ? { size: update.size } : {}) };
                 inFlightDeltaTokens = 0;
                 inFlightDeltaBytes = 0;
                 return;
+              }
+              if (update?.sessionUpdate === 'agent_message_chunk' && typeof update.messageId === 'string' && update.messageId.trim()) {
+                lastAgentMessageId = update.messageId.trim();
               }
               if (update.content?.type !== 'text') return;
               if (update.sessionUpdate === 'agent_thought_chunk') {
@@ -1722,7 +1819,12 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             if (!output.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()))) {
               throw new Error('Antigravity ended the turn without a response or a Rubato tool call.');
             }
-            save({ ...saved, completedModel: selected.model, phase: 'ready' });
+            save({
+              ...saved,
+              completedModel: selected.model,
+              phase: 'ready',
+              ...(lastAgentMessageId ? { forkMessageId: lastAgentMessageId } : {}),
+            });
             }
           } catch (error) {
             // Keep a healthy AGY process alive after a clean user cancellation so the next turn or
