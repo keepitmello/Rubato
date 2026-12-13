@@ -1209,3 +1209,116 @@ for await (const line of createInterface({ input: process.stdin })) {
   conn2.close();
 });
 
+test('openCompanionAgy supports official ACP session/fork in-process and on cold open with _meta.jetbrains.air.fork.messageId', async (t) => {
+  const { spawn } = await import('node:child_process');
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-agy-fork-wire-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const peer = path.join(cwd, 'peer.mjs');
+  const logFile = path.join(cwd, 'wire.jsonl');
+  await writeFile(peer, `
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const allowFork = process.env.ALLOW_FORK !== '0';
+let forkCount = 0;
+const send = obj => console.log(JSON.stringify(obj));
+const record = obj => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(obj) + '\\n');
+const configOptions = (effort = 'medium') => [
+  { id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }] },
+  { id: 'thought_level', category: 'thought_level', currentValue: effort, options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+];
+for await (const line of createInterface({ input: process.stdin })) {
+  const msg = JSON.parse(line);
+  record({ method: msg.method, params: msg.params });
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: {
+      agentCapabilities: {
+        sessionCapabilities: { resume: {}, ...(allowFork ? { fork: {} } : {}) },
+      },
+    } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'orig-1', configOptions: configOptions('medium') } });
+  } else if (msg.method === 'session/fork') {
+    forkCount += 1;
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'forked-' + forkCount, configOptions: configOptions('medium') } });
+  } else if (msg.method === 'session/set_config_option') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { configOptions: configOptions(msg.params.value) } });
+  } else if (msg.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', method: 'session/update', params: {
+      sessionId: msg.params.sessionId,
+      update: { sessionUpdate: 'usage_update', used: msg.params.sessionId === 'orig-1' ? 5000 : 1200, size: 1000000 },
+    } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: {
+      sessionId: msg.params.sessionId,
+      update: { sessionUpdate: 'agent_message_chunk', messageId: 'step-9', content: { type: 'text', text: 'ok:' + msg.params.sessionId } },
+    } });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+}
+`);
+  const home = path.join(cwd, 'home');
+  const profile = path.join(home, '.gemini');
+  await mkdir(path.join(profile, 'antigravity-acp'), { recursive: true });
+  const account = { home, profile, command: '/official/agy', model: 'gemini-4-neon' };
+  const mcp = { name: 'rubato_session', command: process.execPath, args: [] };
+
+  // 1. In-process session/fork updates sessionId getter, clears stale usage, re-applies effort, and routes prompt to new sessionId.
+  const conn = await openCompanionAgy({
+    account, ordinary: true, effort: 'medium', cwd, systemPrompt: 'Fork wire test', mcp,
+    spawnProcess: (_cmd, _argv, opts) => spawn(process.execPath, [peer], opts),
+  });
+  try {
+    assert.equal(conn.sessionId, 'orig-1');
+    assert.equal(conn.supportsFork, true);
+    await conn.prompt({ prompt: [{ type: 'text', text: 'hello' }], onUpdate: () => {} });
+    assert.equal(conn.usage?.used, 5000);
+
+    const forked = await conn.fork({ sessionId: 'orig-1', messageId: 'step-3', effort: 'high' });
+    assert.equal(forked.sessionId, 'forked-1');
+    assert.equal(conn.sessionId, 'forked-1', 'sessionId getter must reflect forked session');
+    assert.equal(conn.usage, undefined, 'stale usage from pre-fork session must clear on bind');
+
+    const chunks = [];
+    await conn.prompt({ prompt: [{ type: 'text', text: 'after fork' }], onUpdate: u => chunks.push(u) });
+    assert.equal(chunks.find(u => u.sessionUpdate === 'agent_message_chunk')?.content?.text, 'ok:forked-1');
+    assert.equal(conn.usage?.used, 1200);
+  } finally {
+    conn.close();
+  }
+
+  // 2. Cold open with forkSessionId + forkMessageId calls session/fork directly without session/new.
+  const coldConn = await openCompanionAgy({
+    account, ordinary: true, effort: 'low', cwd, systemPrompt: 'Fork wire test', mcp,
+    forkSessionId: 'orig-1', forkMessageId: 'step-3',
+    spawnProcess: (_cmd, _argv, opts) => spawn(process.execPath, [peer], opts),
+  });
+  try {
+    assert.equal(coldConn.sessionId, 'forked-1');
+  } finally {
+    coldConn.close();
+  }
+
+  // 3. Peer without sessionCapabilities.fork reports supportsFork=false and rejects fork cleanly.
+  const noForkConn = await openCompanionAgy({
+    account, ordinary: true, cwd, systemPrompt: 'Fork wire test', mcp,
+    spawnProcess: (_cmd, _argv, opts) => spawn(process.execPath, [peer], { ...opts, env: { ...opts.env, ALLOW_FORK: '0' } }),
+  });
+  try {
+    assert.equal(noForkConn.supportsFork, false);
+    await assert.rejects(() => noForkConn.fork({ sessionId: 'orig-1', messageId: 'step-3' }), /does not support session\/fork/);
+  } finally {
+    noForkConn.close();
+  }
+
+  const wire = (await readFile(logFile, 'utf8')).trim().split('\n').map(l => JSON.parse(l));
+  const forkCalls = wire.filter(entry => entry.method === 'session/fork');
+  assert.equal(forkCalls.length, 2);
+  for (const call of forkCalls) {
+    assert.equal(call.params.sessionId, 'orig-1');
+    assert.equal(call.params.cwd, cwd);
+    assert.deepEqual(call.params.mcpServers, [mcp]);
+    assert.deepEqual(call.params._meta, { jetbrains: { air: { fork: { messageId: 'step-3' } } } });
+  }
+  const effortSetOnFork = wire.find(entry => entry.method === 'session/set_config_option' && entry.params?.sessionId === 'forked-1' && entry.params?.value === 'high');
+  assert.ok(effortSetOnFork, 'effort must be re-applied to the forked session');
+});
+
