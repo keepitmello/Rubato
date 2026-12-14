@@ -23,6 +23,7 @@ import {
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import type { ScopedMobileSettingsTarget } from "../settings/settings-scoped-server";
+import { hasMultipleDefaultModelEnvironments } from "./defaultModelScope";
 
 function selectionSignature(selection: ModelSelection | null | undefined): string {
   if (!selection) return "null";
@@ -46,6 +47,10 @@ export function DefaultModelSettingsSection(props: {
   const gt = useGT();
   const [sheetOpen, setSheetOpen] = useState(false);
   const reference = props.targets[0] ?? null;
+  const multipleEnvironments = useMemo(
+    () => hasMultipleDefaultModelEnvironments(props.targets),
+    [props.targets],
+  );
 
   const isMixed = useMemo(() => {
     if (!reference) return false;
@@ -117,19 +122,25 @@ export function DefaultModelSettingsSection(props: {
       ? `${baseModelLabel} · ${activeEffortLabel}`
       : baseModelLabel;
 
-  const description = props.projectSelected
-    ? gt`Model for new threads in this project.`
-    : storedSelection === null && !isMixed
-      ? gt`Selected automatically. Projects can override it.`
-      : gt`Default model for new threads. Projects can override it.`;
+  const effectiveDisabled = props.disabled || multipleEnvironments;
+  const sheetVisible = sheetOpen && !multipleEnvironments;
+
+  const description = multipleEnvironments
+    ? gt`Select a single environment to change the default model.`
+    : props.projectSelected
+      ? gt`Model for new threads in this project.`
+      : storedSelection === null && !isMixed
+        ? gt`Selected automatically. Projects can override it.`
+        : gt`Default model for new threads. Projects can override it.`;
 
   const handleSelectModel = (selection: ModelSelection) => {
+    if (multipleEnvironments) return;
     props.onWrite({ defaultModelSelection: selection });
     setSheetOpen(false);
   };
 
   const handleSelectOption = (change: ProviderOptionSelection) => {
-    if (!effectiveSelection) return;
+    if (multipleEnvironments || !effectiveSelection) return;
     const nextOptions = applyProviderOptionSelection(optionDescriptors, change);
     if (!nextOptions) return;
     props.onWrite({
@@ -142,11 +153,12 @@ export function DefaultModelSettingsSection(props: {
   };
 
   const handleReset = () => {
+    if (multipleEnvironments) return;
     props.onWrite({ defaultModelSelection: null });
     setSheetOpen(false);
   };
 
-  const canReset = !props.disabled && (storedSelection !== null || isMixed);
+  const canReset = !effectiveDisabled && (storedSelection !== null || isMixed);
 
   return (
     <>
@@ -154,9 +166,11 @@ export function DefaultModelSettingsSection(props: {
         <RowPressable
           accessibilityRole="button"
           accessibilityLabel={[gt`Default model`, detailLabel].join(", ")}
-          accessibilityState={{ disabled: props.disabled }}
-          disabled={props.disabled}
-          onPress={() => setSheetOpen(true)}
+          accessibilityState={{ disabled: effectiveDisabled }}
+          disabled={effectiveDisabled}
+          onPress={() => {
+            if (!multipleEnvironments) setSheetOpen(true);
+          }}
           className="bg-grouped-card"
         >
           <ListRowLayout
@@ -171,7 +185,7 @@ export function DefaultModelSettingsSection(props: {
             label={gt`Default model`}
             description={description}
             detail={detailLabel}
-            disabled={props.disabled}
+            disabled={effectiveDisabled}
             accessory={
               <SymbolView
                 name="chevron.right"
@@ -185,7 +199,7 @@ export function DefaultModelSettingsSection(props: {
         </RowPressable>
       </SettingsSection>
 
-      {sheetOpen ? (
+      {sheetVisible ? (
         <Sheet title={gt`Default model`} onClose={() => setSheetOpen(false)}>
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
