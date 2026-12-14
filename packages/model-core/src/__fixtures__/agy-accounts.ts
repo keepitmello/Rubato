@@ -51,6 +51,25 @@ export const agySelectionCases: readonly SelectionCase[] = [
   { name: "single isolated sub2 has no primary", settings: { providerInstances: {
     "agy-rubato-lead-sub2": agyInstance("Antigravity [sub2]", true),
   } }, expected: undefined },
+  { name: "main slot with custom display name stays primary", settings: { providerInstances: {
+    "agy-rubato-lead-main": agyInstance("Work", true),
+  } }, expected: "agy-rubato-lead-main" },
+  { name: "main slot renamed via rubatoAccountNames stays primary", settings: {
+    providerInstances: { "agy-rubato-lead-main": agyInstance("Main", true) },
+    rubatoAccountNames: { "agy-rubato-lead-main": "Work" },
+  }, expected: "agy-rubato-lead-main" },
+  { name: "explicit main label beats renamed main slot", settings: {
+    providerInstances: {
+      "agy-rubato-lead-main": agyInstance("Work", true),
+      "agy-rubato-lead-sub": agyInstance("Main", true),
+    },
+  }, expected: "agy-rubato-lead-sub" },
+  { name: "non-isolated CLI beats renamed main slot", settings: {
+    providerInstances: {
+      "agy-rubato-lead-main": agyInstance("Work", true),
+      cli: agyInstance("office"),
+    },
+  }, expected: "cli" },
   { name: "duplicate primary labels", settings: { providerInstances: {
     first: agyInstance("default", true), second: agyInstance("main", true), cli: agyInstance("work"),
   } }, expected: "first" },

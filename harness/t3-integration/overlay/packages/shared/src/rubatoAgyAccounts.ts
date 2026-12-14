@@ -397,7 +397,8 @@ export function agyUnifiedAccountAliases(
 
   const primaryEntry =
     entries.find((entry) => /^(main|default)$/i.test(entry.rawLabel)) ??
-    entries.find((entry) => !entry.isolated);
+    entries.find((entry) => !entry.isolated) ??
+    entries.find((entry) => /^agy-rubato-lead-main\d*$/i.test(entry.instanceId));
 
   const usedAliases = new Set<string>();
   const assignAlias = (entry: (typeof entries)[number], isPrimary: boolean): string => {
@@ -720,7 +721,10 @@ export function nextAgyAccountSlot(
     if (valueOf(instance.environment, LOCAL_AGY_LOGIN)) return false;
     const isolated = /^(1|true)$/i.test(valueOf(instance.environment, LOCAL_AGY_ISOLATED));
     if (!isolated) return true;
-    return /^(main|default)$/i.test(agyAccountRawLabel(id, instance, accountNames));
+    return (
+      /^(main|default)$/i.test(agyAccountRawLabel(id, instance, accountNames)) ||
+      /^agy-rubato-lead-main\d*$/i.test(id)
+    );
   });
   if (!hasPrimary) {
     if (!existingIds.has("agy-rubato-lead-main")) {
