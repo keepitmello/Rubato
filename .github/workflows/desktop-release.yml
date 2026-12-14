@@ -248,7 +248,7 @@ jobs:
           bun install --frozen-lockfile --ignore-scripts
           npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
           npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
-          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-offline
+          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
           echo "[timing] Rubato runtime npm installs took $(( $(date +%s) - T0 ))s"
 
       - name: Apply Rubato overlay and install T3 dependencies
@@ -430,7 +430,7 @@ jobs:
           bun install --frozen-lockfile --ignore-scripts
           npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
           npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
-          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-offline
+          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
           echo "[timing] Rubato runtime npm installs took $(( $(date +%s) - T0 ))s"
 
       - name: Apply Rubato overlay and install T3 dependencies
