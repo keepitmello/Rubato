@@ -39,6 +39,9 @@ function makeGateway(overrides = {}) {
     if (url.endsWith('/audio/transcriptions')) {
       return Response.json({ text: 'hello from rubato' });
     }
+    if (url.endsWith('/speech-to-text')) {
+      return Response.json({ text: 'hello from elevenlabs scribe v3' });
+    }
     if (url.endsWith('/realtime/client_secrets')) {
       const body = JSON.parse(init.body);
       return Response.json({
@@ -232,6 +235,48 @@ describe('rubato-ai-gateway: /v1/voice/transcribe', () => {
     const tooBig = await handle(req('/v1/voice/transcribe', { body: bigForm }));
     assert.equal(tooBig.status, 413);
     assert.equal(upstreamCalls.length, 0);
+  });
+
+  it('prefers ElevenLabs scribe_v3 when configured and falls back to OpenAI on upstream error', async () => {
+    const { handle, upstreamCalls } = makeGateway({
+      env: { ELEVENLABS_API_KEY: 'sk_el_test_secret_1234567890' },
+    });
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(256)], { type: 'audio/mp4' }), 'clip.m4a');
+    form.append('model', 'gpt-transcribe');
+    form.append('languages[]', 'ko');
+    form.append('languages[]', 'en');
+    form.append('keywords[]', '루바토');
+    const res = await handle(req('/v1/voice/transcribe', { body: form }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.provider, 'elevenlabs');
+    assert.equal(body.model, 'scribe_v3');
+    assert.equal(body.text, 'hello from elevenlabs scribe v3');
+    assert.equal(upstreamCalls.length, 1);
+    assert.ok(upstreamCalls[0].url.endsWith('/speech-to-text'));
+    assert.equal(upstreamCalls[0].init.body.get('model_id'), 'scribe_v3');
+    assert.equal(upstreamCalls[0].init.body.get('language_code'), null);
+    assert.deepEqual(upstreamCalls[0].init.body.getAll('keyterms'), ['루바토']);
+
+    // Automatic fallback to OpenAI when ElevenLabs rejects (e.g. quota reached)
+    const fbCalls = [];
+    const { handle: handleFallback } = makeGateway({
+      env: { ELEVENLABS_API_KEY: 'sk_el_test_secret_1234567890' },
+      fetch: async (url, init) => {
+        fbCalls.push({ url, init });
+        if (url.endsWith('/speech-to-text')) return new Response('quota exceeded', { status: 402 });
+        return Response.json({ text: 'openai fallback transcript' });
+      },
+    });
+    const form2 = new FormData();
+    form2.append('file', new Blob([new Uint8Array(256)], { type: 'audio/mp4' }), 'clip.m4a');
+    const fbRes = await handleFallback(req('/v1/voice/transcribe', { body: form2 }));
+    assert.equal(fbRes.status, 200);
+    const fbBody = await fbRes.json();
+    assert.equal(fbBody.model, 'gpt-transcribe');
+    assert.equal(fbBody.text, 'openai fallback transcript');
+    assert.equal(fbCalls.length, 2);
   });
 });
 

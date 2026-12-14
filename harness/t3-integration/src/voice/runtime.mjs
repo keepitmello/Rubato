@@ -65,8 +65,17 @@ export function createVoiceRuntime({ config, configPath, statePath, env = proces
     transcriber: (audio) => {
       const settings = current();
       const auth = resolveAuth(settings);
-      return transcribeAudio({ ...audio, apiKey: auth.apiKey, gatewayUrl: auth.openaiGatewayUrl, deviceId: auth.deviceId, model: settings?.model,
-        languages: voiceLanguages(settings), hints: hintsFor(env) });
+      return transcribeAudio({
+        ...audio,
+        apiKey: auth.apiKey,
+        elevenlabsApiKey: auth.elevenlabsApiKey,
+        provider: voiceLiveProvider(settings),
+        gatewayUrl: auth.openaiGatewayUrl,
+        deviceId: auth.deviceId,
+        model: settings?.model,
+        languages: voiceLanguages(settings),
+        hints: hintsFor(env),
+      });
     },
   });
   const notConfigured = () => Response.json({ error: { code: 'voice-not-configured' } }, {

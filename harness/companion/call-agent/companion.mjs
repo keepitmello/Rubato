@@ -13,13 +13,18 @@ export class CallSetupError extends Error {
   constructor(message) { super(message); this.name = 'CallSetupError'; }
 }
 
-/** The OpenAI key the app's own voice input uses (~/.rubato/voice.json), else OPENAI_API_KEY. */
-export function readOpenAiKey(env = process.env) {
+function readVoiceConfig(env = process.env) {
   const file = env.RUBATO_VOICE_CONFIG ?? path.join(env.HOME ?? os.homedir(), '.rubato', 'voice.json');
   try {
-    const key = JSON.parse(readFileSync(file, 'utf8')).openaiApiKey;
-    if (typeof key === 'string' && key.trim()) return key.trim();
-  } catch {}
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch { return null; }
+}
+
+/** The OpenAI key the app's own voice input uses (~/.rubato/voice.json), else OPENAI_API_KEY. */
+export function readOpenAiKey(env = process.env) {
+  const key = readVoiceConfig(env)?.openaiApiKey;
+  if (typeof key === 'string' && key.trim()) return key.trim();
   return env.OPENAI_API_KEY?.trim() || null;
 }
 
@@ -40,11 +45,21 @@ export function readLiveKitCloud(env = process.env) {
   return null;
 }
 
-/** The ElevenLabs key: ELEVENLABS_API_KEY, else ~/.config/elevenlabs/api_key (as Fish keeps ~/.config/fish-audio). */
+/** The ElevenLabs key: ~/.rubato/voice.json, else ELEVENLABS_API_KEY, else ~/.config/elevenlabs/api_key. */
 export function readElevenLabsKey(env = process.env) {
+  const saved = readVoiceConfig(env)?.elevenlabsApiKey;
+  if (typeof saved === 'string' && saved.trim()) return saved.trim();
   if (env.ELEVENLABS_API_KEY?.trim()) return env.ELEVENLABS_API_KEY.trim();
   try { return readFileSync(path.join(env.HOME ?? os.homedir(), '.config', 'elevenlabs', 'api_key'), 'utf8').trim() || null; }
   catch { return null; }
+}
+
+/** Preferred realtime transcription provider from ~/.rubato/voice.json ('auto' | 'elevenlabs' | 'openai'). */
+export function readSttProvider(env = process.env) {
+  const raw = readVoiceConfig(env)?.liveProvider;
+  if (typeof raw !== 'string') return 'auto';
+  const normalized = raw.trim().toLowerCase();
+  return normalized === 'elevenlabs' || normalized === 'openai' || normalized === 'auto' ? normalized : 'auto';
 }
 
 /**

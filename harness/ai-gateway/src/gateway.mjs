@@ -4,8 +4,8 @@
 //   POST /v1/embeddings      -> text-embedding-3-small
 //   POST /v1/translate-query -> gpt-6-luna (server-pinned query translation prompt)
 //   POST /v1/rerank          -> gpt-6-luna (server-pinned listwise memory rerank prompt)
-//   POST /v1/voice/transcribe -> gpt-transcribe
-//   POST /v1/voice/live-token -> gpt-live-transcribe | gpt-transcribe (transcription-only client secret)
+//   POST /v1/voice/transcribe -> scribe_v3 (default) | gpt-transcribe (fallback)
+//   POST /v1/voice/live-token -> scribe_v3_live (default) | gpt-live-transcribe (fallback)
 //   POST /v1/voice/cleanup    -> gpt-6-luna (server-pinned STT cleanup prompt)
 import { QuotaError, enforceBurstLimit, enforceDailyQuota, extractSubjects } from './quota.mjs';
 import { TRANSLATION_PROMPT } from '../../msearch/src/translate-prompt.mjs';
@@ -26,14 +26,17 @@ export const MODELS = Object.freeze({
   translateQuery: 'gpt-6-luna',
   rerank: 'gpt-6-luna',
   voiceTranscribe: 'gpt-transcribe',
+  voiceTranscribeElevenLabs: 'scribe_v3',
   voiceLive: 'gpt-live-transcribe',
   voiceLiveElevenLabs: 'scribe_v3_live',
   voiceCleanup: 'gpt-6-luna',
 });
 
+const ALLOWED_TRANSCRIBE_MODELS = new Set([MODELS.voiceTranscribe, MODELS.voiceTranscribeElevenLabs]);
 const ALLOWED_LIVE_MODELS = new Set([MODELS.voiceLive, MODELS.voiceTranscribe, MODELS.voiceLiveElevenLabs]);
 const ALLOWED_LIVE_DELAYS = new Set(['minimal', 'low', 'medium', 'high']);
 const ALLOWED_LIVE_PROVIDERS = new Set(['elevenlabs', 'openai']);
+const ALLOWED_TRANSCRIBE_PROVIDERS = new Set(['auto', 'elevenlabs', 'openai']);
 const LIVE_SECRET_TTL_SECONDS = 60;
 const ELEVENLABS_TOKEN_TTL_SECONDS = 900;
 const LIVE_CALLS_URL = 'https://api.openai.com/v1/realtime/calls';
@@ -321,6 +324,48 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
     return payload.token;
   }
 
+  async function callElevenLabsTranscribe({ audioBytes, mimeType, filename, languages, keywords }) {
+    const elForm = new FormData();
+    elForm.append('file', new Blob([audioBytes], { type: mimeType }), filename);
+    elForm.append('model_id', MODELS.voiceTranscribeElevenLabs);
+    elForm.append('tag_audio_events', 'false');
+    if (languages.length === 1 && languages[0]) {
+      elForm.append('language_code', languages[0]);
+    }
+    for (const word of keywords) {
+      if (word.length <= 50) elForm.append('keyterms', word);
+    }
+    let response;
+    try {
+      response = await send(`${elevenlabsBase}/speech-to-text`, {
+        method: 'POST',
+        headers: { 'xi-api-key': elevenlabsApiKey },
+        body: elForm,
+      });
+    } catch {
+      throw new HttpError(502, 'upstream-unreachable', 'Could not reach upstream ElevenLabs service.');
+    }
+    if (!response.ok) {
+      if (response.status === 429) {
+        throw new HttpError(429, 'upstream-rate-limited', 'Upstream service is temporarily busy; try again shortly.', {
+          'retry-after': '30',
+        });
+      }
+      throw new HttpError(502, 'upstream-error', `Upstream ElevenLabs request failed (${response.status}).`);
+    }
+    const rawBody = await response.text();
+    let text = rawBody;
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (typeof parsed?.text === 'string') text = parsed.text;
+    } catch { /* plain text response */ }
+    text = text.trim();
+    if (!text) {
+      throw new HttpError(502, 'empty-transcription', 'Upstream transcription returned empty text.');
+    }
+    return text;
+  }
+
   async function callOpenAi(pathname, init) {
     let response;
     try {
@@ -526,7 +571,9 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
   }
 
   async function handleVoiceTranscribe(request, cors) {
-    requireConfigured();
+    if (!apiKey && !elevenlabsApiKey) {
+      throw new HttpError(503, 'gateway-not-configured', 'Gateway voice credentials are not configured.');
+    }
     const contentType = request.headers.get('content-type') ?? '';
     if (!contentType.toLowerCase().startsWith('multipart/form-data')) {
       throw new HttpError(400, 'invalid-audio', 'Content-Type must be multipart/form-data.');
@@ -539,7 +586,7 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
       throw new HttpError(400, 'invalid-audio', 'Malformed multipart/form-data payload.');
     }
 
-    const allowedFields = new Set(['file', 'model', 'prompt', 'languages[]', 'languages', 'keywords[]', 'keywords']);
+    const allowedFields = new Set(['file', 'model', 'provider', 'prompt', 'languages[]', 'languages', 'keywords[]', 'keywords']);
     for (const key of form.keys()) {
       if (!allowedFields.has(key)) {
         throw new HttpError(400, 'invalid-input', `Field "${key}" is not allowed on /v1/voice/transcribe.`);
@@ -547,8 +594,13 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
     }
 
     const requestedModel = form.get('model');
-    if (requestedModel !== null && requestedModel !== '' && requestedModel !== MODELS.voiceTranscribe) {
-      throw new HttpError(400, 'model-not-allowed', `Only "${MODELS.voiceTranscribe}" is allowed on /v1/voice/transcribe.`);
+    if (requestedModel !== null && requestedModel !== '' && !ALLOWED_TRANSCRIBE_MODELS.has(String(requestedModel))) {
+      throw new HttpError(400, 'model-not-allowed', `Only ${[...ALLOWED_TRANSCRIBE_MODELS].join(' or ')} is allowed on /v1/voice/transcribe.`);
+    }
+
+    const requestedProvider = form.get('provider');
+    if (requestedProvider !== null && requestedProvider !== '' && !ALLOWED_TRANSCRIBE_PROVIDERS.has(String(requestedProvider))) {
+      throw new HttpError(400, 'invalid-input', 'provider must be auto, elevenlabs, or openai.');
     }
 
     const file = form.get('file');
@@ -591,6 +643,17 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
     const audioBytes = await file.arrayBuffer();
     const mimeType = file.type && /^audio\/|^video\/(mp4|webm)$/i.test(file.type) ? file.type : 'audio/mp4';
     const filename = sanitizeAudioFilename(file.name, mimeType);
+
+    const providerChoice = typeof requestedProvider === 'string' && requestedProvider !== '' ? requestedProvider : 'auto';
+    const wantsElevenLabs = providerChoice !== 'openai';
+    if (wantsElevenLabs && elevenlabsApiKey) {
+      try {
+        const text = await callElevenLabsTranscribe({ audioBytes, mimeType, filename, languages, keywords });
+        return json({ provider: 'elevenlabs', model: MODELS.voiceTranscribeElevenLabs, text }, 200, cors);
+      } catch (error) {
+        if (providerChoice === 'elevenlabs' || !apiKey) throw error;
+      }
+    }
 
     const upstreamForm = new FormData();
     upstreamForm.append('file', new Blob([audioBytes], { type: mimeType }), filename);

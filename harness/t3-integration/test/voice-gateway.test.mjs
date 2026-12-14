@@ -48,6 +48,122 @@ test('transcribeAudio uses gateway when no apiKey is set and talks directly to O
   assert.equal(calls[1].init.headers.authorization, 'Bearer sk-personal');
 });
 
+test('transcribeAudio prefers ElevenLabs scribe_v3 when elevenlabsApiKey is set and falls back to OpenAI', async () => {
+  const calls = [];
+  const audio = Buffer.from('fake-audio-bytes');
+
+  const elRes = await transcribeAudio({
+    apiKey: 'sk-openai',
+    elevenlabsApiKey: 'sk-eleven',
+    model: 'gpt-transcribe',
+    audio,
+    languages: ['ko', 'en'],
+    hints: ['Rubato', '루바토'],
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return Response.json({ text: '루바토 확인해줘' });
+    },
+  });
+  assert.deepEqual(elRes, { text: '루바토 확인해줘', provider: 'elevenlabs', model: 'scribe_v3' });
+  assert.equal(calls[0].url, 'https://api.elevenlabs.io/v1/speech-to-text');
+  assert.equal(calls[0].init.headers['xi-api-key'], 'sk-eleven');
+  assert.equal(calls[0].init.body.get('model_id'), 'scribe_v3');
+  assert.equal(calls[0].init.body.get('language_code'), null);
+  assert.deepEqual(calls[0].init.body.getAll('keyterms'), ['Rubato', '루바토']);
+
+  // Falls back to OpenAI automatically when ElevenLabs errors in auto mode
+  const fbCalls = [];
+  const fbRes = await transcribeAudio({
+    apiKey: 'sk-openai',
+    elevenlabsApiKey: 'sk-eleven',
+    model: 'gpt-transcribe',
+    audio,
+    languages: ['ko', 'en'],
+    fetchImpl: async (url, init) => {
+      fbCalls.push({ url, init });
+      if (url.includes('elevenlabs')) return new Response('quota exceeded', { status: 402 });
+      return Response.json({ text: '폴백 성공' });
+    },
+  });
+  assert.equal(fbRes.text, '폴백 성공');
+  assert.equal(fbCalls.length, 2);
+  assert.ok(fbCalls[1].url.includes('api.openai.com'));
+
+  // Respects explicit provider: 'openai'
+  const oaCalls = [];
+  await transcribeAudio({
+    apiKey: 'sk-openai',
+    elevenlabsApiKey: 'sk-eleven',
+    provider: 'openai',
+    model: 'gpt-transcribe',
+    audio,
+    fetchImpl: async (url, init) => {
+      oaCalls.push({ url, init });
+      return Response.json({ text: '오픈에이아이' });
+    },
+  });
+  assert.equal(oaCalls.length, 1);
+  assert.ok(oaCalls[0].url.includes('api.openai.com'));
+});
+
+test('transcribeAudio prefers ElevenLabs scribe_v3 when elevenlabsApiKey is set and falls back to OpenAI', async () => {
+  const calls = [];
+  const audio = Buffer.from('fake-audio-bytes');
+
+  const elRes = await transcribeAudio({
+    apiKey: 'sk-openai',
+    elevenlabsApiKey: 'sk-eleven',
+    model: 'gpt-transcribe',
+    audio,
+    languages: ['ko', 'en'],
+    hints: ['Rubato', '루바토'],
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return Response.json({ text: '루바토 확인해줘' });
+    },
+  });
+  assert.deepEqual(elRes, { text: '루바토 확인해줘', provider: 'elevenlabs', model: 'scribe_v3' });
+  assert.equal(calls[0].url, 'https://api.elevenlabs.io/v1/speech-to-text');
+  assert.equal(calls[0].init.headers['xi-api-key'], 'sk-eleven');
+  assert.equal(calls[0].init.body.get('model_id'), 'scribe_v3');
+  assert.equal(calls[0].init.body.get('language_code'), null);
+  assert.deepEqual(calls[0].init.body.getAll('keyterms'), ['Rubato', '루바토']);
+
+  // Falls back to OpenAI automatically when ElevenLabs errors in auto mode
+  const fbCalls = [];
+  const fbRes = await transcribeAudio({
+    apiKey: 'sk-openai',
+    elevenlabsApiKey: 'sk-eleven',
+    model: 'gpt-transcribe',
+    audio,
+    languages: ['ko', 'en'],
+    fetchImpl: async (url, init) => {
+      fbCalls.push({ url, init });
+      if (url.includes('elevenlabs')) return new Response('quota exceeded', { status: 402 });
+      return Response.json({ text: '폴백 성공' });
+    },
+  });
+  assert.equal(fbRes.text, '폴백 성공');
+  assert.equal(fbCalls.length, 2);
+  assert.ok(fbCalls[1].url.includes('api.openai.com'));
+
+  // Respects explicit provider: 'openai'
+  const oaCalls = [];
+  await transcribeAudio({
+    apiKey: 'sk-openai',
+    elevenlabsApiKey: 'sk-eleven',
+    provider: 'openai',
+    model: 'gpt-transcribe',
+    audio,
+    fetchImpl: async (url, init) => {
+      oaCalls.push({ url, init });
+      return Response.json({ text: '오픈에이아이' });
+    },
+  });
+  assert.equal(oaCalls.length, 1);
+  assert.ok(oaCalls[0].url.includes('api.openai.com'));
+});
+
 test('mintLiveTranscription uses gateway /v1/voice/live-token when no apiKey is set and maps 429 to rate-limited', async (t) => {
   const calls = [];
   const minted = await mintLiveTranscription({

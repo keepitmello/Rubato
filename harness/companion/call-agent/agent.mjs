@@ -7,12 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { ReadableStream } from 'node:stream/web';
 import { fileURLToPath } from 'node:url';
-import { AgentSessionEventTypes, AudioByteStream, ServerOptions, cli, defineAgent, inference, llm, log, voice } from '@livekit/agents';
+import { AgentSessionEventTypes, AudioByteStream, ServerOptions, cli, defineAgent, inference, llm, log, stt, voice } from '@livekit/agents';
 import * as elevenlabs from '@livekit/agents-plugin-elevenlabs';
 import * as fishaudio from '@livekit/agents-plugin-fishaudio';
 import * as openai from '@livekit/agents-plugin-openai';
+import { WebSocket } from 'ws';
 import { createBridge, createSpeechBetween, cutFrom } from './bridge.mjs';
-import { readElevenLabsKey, readLiveKitCloud, readOpenAiKey, resolveCompanion, voiceChoices } from './companion.mjs';
+import { readElevenLabsKey, readLiveKitCloud, readOpenAiKey, readSttProvider, resolveCompanion, voiceChoices } from './companion.mjs';
 import { CUE_SAMPLE_RATE, createCues, cuePcm } from './cues.mjs';
 import { AGENT_NAME } from './livekit.mjs';
 
@@ -87,6 +88,98 @@ export function voiceEngine(companion, picked) {
     return { choice, tts: new elevenlabs.TTS({ apiKey: readElevenLabsKey(), model: choice.model, voiceId: choice.voiceId, language: 'ko' }) };
   return { choice, tts: new fishaudio.TTS({ apiKey: companion.fishKey, model: choice.model, voiceId: choice.voiceId,
     temperature: companion.voice.temperature, latencyMode: 'balanced' }) };
+}
+
+const ELEVENLABS_LIVE_MODEL = 'scribe_v3_live';
+const ELEVENLABS_MAX_KEYTERMS = 50;
+const ELEVENLABS_MAX_KEYTERM_CHARS = 20;
+
+/** ElevenLabs realtime rejects keyterms longer than 20 chars or more than 50 entries. */
+export function sanitizeElevenLabsKeyterms(keywords = []) {
+  return [...new Set((keywords ?? [])
+    .filter(word => typeof word === 'string')
+    .map(word => word.trim())
+    .filter(word => word.length > 0 && word.length <= ELEVENLABS_MAX_KEYTERM_CHARS))]
+    .slice(0, ELEVENLABS_MAX_KEYTERMS);
+}
+
+/**
+ * Enables Korean/English code-switching (`multilang_mode=true`) and silence hallucination filtering
+ * (`filter_background_audio=true`) on ElevenLabs Scribe v3 Live WebSocket URLs.
+ */
+export function scribeV3LiveUrl(wsUrl) {
+  const parsed = new URL(wsUrl);
+  if (!parsed.searchParams.has('multilang_mode')) parsed.searchParams.set('multilang_mode', 'true');
+  if (!parsed.searchParams.has('filter_background_audio')) parsed.searchParams.set('filter_background_audio', 'true');
+  return parsed.toString();
+}
+
+/** Connects to ElevenLabs Scribe v3 Live with Rubato's multilingual and background-filter flags. */
+export async function scribeV3LiveWsConnect(wsUrl, { headers, signal, timeoutMs = 10000 } = {}) {
+  const ws = new WebSocket(scribeV3LiveUrl(wsUrl), { headers });
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { ws.close(); reject(new Error('connect timeout')); }, timeoutMs);
+    const cleanup = () => {
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', onAbort);
+      ws.off('open', onOpen);
+      ws.off('error', onError);
+      ws.off('close', onClose);
+    };
+    const onOpen = () => { cleanup(); resolve(); };
+    const onError = error => { cleanup(); reject(error); };
+    const onClose = code => { cleanup(); reject(new Error(`WebSocket returned ${code}`)); };
+    const onAbort = () => { cleanup(); ws.close(); reject(new Error('aborted')); };
+    ws.once('open', onOpen);
+    ws.once('error', onError);
+    ws.once('close', onClose);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+  return ws;
+}
+
+/**
+ * Realtime transcription for companion calls: ElevenLabs Scribe v3 Live by default (matching live
+ * dictation), with automatic LiveKit FallbackAdapter failover to OpenAI gpt-live-transcribe when
+ * both keys exist, or OpenAI alone when ElevenLabs is unset or voice.json sets liveProvider=openai.
+ */
+export function transcriptionEngine(companion, { vad, env = process.env, wsConnect = scribeV3LiveWsConnect } = {}) {
+  const provider = readSttProvider(env);
+  const elevenLabsKey = readElevenLabsKey(env);
+  const openAiKey = readOpenAiKey(env);
+  const keyterms = sanitizeElevenLabsKeyterms(companion.keywords);
+
+  const elevenStt = provider !== 'openai' && elevenLabsKey
+    ? new elevenlabs.STT({
+      apiKey: elevenLabsKey,
+      model: ELEVENLABS_LIVE_MODEL,
+      commitStrategy: 'vad',
+      ...(vad ? { vad } : {}),
+      ...(keyterms.length ? { keyterms } : {}),
+      httpSession: { wsConnect },
+    })
+    : null;
+
+  const openAiStt = provider !== 'elevenlabs' && openAiKey
+    ? new openai.STT({
+      apiKey: openAiKey,
+      model: 'gpt-live-transcribe',
+      useRealtime: true,
+      language: 'ko',
+      keywords: companion.keywords,
+    })
+    : null;
+
+  if (elevenStt && openAiStt) {
+    return {
+      id: `elevenlabs:${ELEVENLABS_LIVE_MODEL}`,
+      fallback: 'openai:gpt-live-transcribe',
+      stt: new stt.FallbackAdapter({ sttInstances: [elevenStt, openAiStt], ...(vad ? { vad } : {}) }),
+    };
+  }
+  if (elevenStt) return { id: `elevenlabs:${ELEVENLABS_LIVE_MODEL}`, fallback: null, stt: elevenStt };
+  if (openAiStt) return { id: 'openai:gpt-live-transcribe', fallback: null, stt: openAiStt };
+  throw new Error('no ElevenLabs or OpenAI key for transcription (~/.rubato/voice.json or ~/.config/elevenlabs/api_key)');
 }
 
 class CompanionVoice extends voice.Agent {
@@ -190,8 +283,8 @@ export default defineAgent({
     const { companion: id, voice: picked } = job;
     const companion = resolveCompanion(id);
     const engine = voiceEngine(companion, picked);
-    const openAiKey = readOpenAiKey();
-    if (!openAiKey) throw new Error('no OpenAI key for transcription (~/.rubato/voice.json)');
+    const vad = new inference.VAD();
+    const sttEngine = transcriptionEngine(companion, { vad });
     const bridge = createBridge(companion.bridge);
     const callId = job.callId ?? ctx.room.name ?? randomUUID();
     const report = reporter(job.callId);
@@ -224,7 +317,7 @@ export default defineAgent({
       await opened.end(); await report('ended');
     });
     const timings = { current: null };
-    logger.info({ voice: engine.choice.id }, 'call voice');
+    logger.info({ voice: engine.choice.id, stt: sttEngine.id, sttFallback: sttEngine.fallback }, 'call voice');
 
     // The full detector runs on LiveKit Inference with a LiveKit Cloud key; without one, or past the
     // free monthly allowance, the local mini model judges.
@@ -232,19 +325,17 @@ export default defineAgent({
     const turnDetector = new inference.TurnDetector(cloud ? { version: 'v1', ...cloud, localFallback: true } : { version: 'v1-mini' });
     logger.info({ detector: turnDetector.model }, 'turn detector');
     session = new voice.AgentSession({
-      vad: new inference.VAD(),
+      vad,
       llm: new CompanionSlot(),
       // The markdown and emoji filters hold each sentence back until the next one arrives. call_say
       // already forbids markdown, so sentences go straight to the voice.
       ttsTextTransforms: null,
-      stt: new openai.STT({ apiKey: openAiKey, model: 'gpt-live-transcribe', useRealtime: true, language: 'ko',
-        keywords: companion.keywords }),
+      stt: sttEngine.stt,
       tts: engine.tts,
       turnHandling: {
         turnDetection: turnDetector,
-        // OpenAI realtime gpt-live-transcribe commits via plugin VAD (~550ms) + RTT (~500ms), so
-        // finals land ~1.05s after speech stops. Keep minDelay above that to avoid 250ms ghost splits,
-        // and cap maxDelay so low-confidence pauses do not stall for 3s.
+        // Keep minDelay high enough to avoid mid-thought splits (and OpenAI fallback's ~1.05s commit)
+        // while capping maxDelay so low-confidence pauses do not stall for 3s.
         endpointing: { mode: 'dynamic', minDelay: 1100, maxDelay: 1900 },
         interruption: { mode: 'vad', resumeFalseInterruption: true, falseInterruptionTimeout: 1000 },
         // A speculative turn would reach the companion's real conversation. Turns go out only once.
