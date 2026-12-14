@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { avatarFile, composeCompanionPrompt, companionPaths, personalPiecePath, PIECES, readProfile, readSettings, writeState } from '../companion.mjs';
+import { avatarFile, composeCompanionPrompt, companionPaths, personalPiecePath, PIECES, readProfile, readSettings, writeSettings, writeState } from '../companion.mjs';
 import { applyProposal, changeOnboarding, createCompanion, declineProposal, deleteCompanion, listProposals, onboardingView, propose, setPicture, writeCards, cardsView, UNNAMED_TITLE } from '../manage.mjs';
 import { companionEnv, listCompanions } from '../registry.mjs';
 import { companionSettings } from '../settings.mjs';
@@ -209,6 +209,7 @@ test('the tool: pieces change only through a proposal; the first meeting is sett
 
 test('the engine starts a new companion without a restart: its control tower and dream join the running services', (t) => {
   const { env } = machine(t);
+  writeSettings({ enabled: true }, companionEnv('roo', env));
   const running = new Set(newCompanionServices(() => false, env).map((spec) => spec.name));
   assert.ok(running.has('companion:roo'));
   assert.deepEqual(newCompanionServices((name) => running.has(name), env), []);

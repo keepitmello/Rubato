@@ -155,6 +155,8 @@ it("makes a new companion from the list and opens its room once it is awake", as
   const host = await mount();
   await vi.waitFor(() => expect(host.querySelector("[data-rubato-companion-new]")).not.toBeNull());
   await act(async () => host.querySelector<HTMLButtonElement>("[data-rubato-companion-new]")!.click());
+  await vi.waitFor(() => expect(host.querySelector("[data-rubato-builtin-create-submit]")).not.toBeNull());
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-rubato-builtin-create-submit]")!.click());
   await vi.waitFor(() => expect(fake.navigate).toHaveBeenCalledWith({ to: "/$environmentId/$threadId", params: { environmentId: "local", threadId: "thread-s-new" } }));
   expect(fake.calls.find((call) => call.action === "create")?.body).toEqual({});
   // Nameless until its onboarding names it: "New companion" with a "?" face, selected.

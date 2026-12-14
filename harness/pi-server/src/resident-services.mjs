@@ -24,6 +24,7 @@
 import { spawn as spawnProcess } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import path from 'node:path';
+import { readSettings } from '../../companion/companion.mjs';
 import { TELEGRAM_ENABLED } from '../../companion/messenger/store.mjs';
 import { companionEnv, companionServiceName, listCompanions } from '../../companion/registry.mjs';
 import { withOperation } from './perf-log.mjs';
@@ -58,13 +59,17 @@ export function newCompanionServices(running, env = process.env) {
   return residentServices(env).filter((spec) => spec.options?.claim && !running(spec.name));
 }
 
-/**
- * Companion resident services currently supervised whose companion is no longer registered.
- * Shared services (scheduler, hub, simulator-watch, call) are never returned here.
- */
-export function removedCompanionServices(running, env = process.env) {
-  const desired = new Set(residentServices(env).filter((spec) => spec.options?.claim).map((spec) => spec.name));
-  return running.filter((entry) => entry.companionId && !desired.has(entry.name)).map((entry) => entry.name);
+/** Serialize passes: removal drops the map entry before its worker releases the home. */
+export function companionReconciler(residents, env = process.env) {
+  let pending;
+  async function reconcile() {
+    const desired = residentServices(env).filter(spec => spec.options?.claim);
+    const names = new Set(desired.map(spec => spec.name));
+    const stale = residents.companionEntries().filter(entry => !names.has(entry.name));
+    await Promise.all(stale.map(entry => residents.remove(entry.name)));
+    for (const spec of desired) if (!residents.has(spec.name)) residents.add(spec);
+  }
+  return () => pending ??= reconcile().finally(() => { pending = undefined; });
 }
 
 /** Each companion capability has its own supervised failure boundary and private environment. */
@@ -74,7 +79,8 @@ export function residentServices(env = process.env) {
     ...(companions.some((profile) => profile.call?.enabled) ? [CALL_SERVICE] : [])];
   return [...companions.flatMap((profile) => {
     const scoped = companionEnv(profile.id, env);
-    const kinds = ['companion', 'companion-dream', ...(profile.telegram || TELEGRAM_ENABLED ? ['messenger'] : [])];
+    const enabled = readSettings(scoped).enabled === true;
+    const kinds = [...(enabled ? ['companion', 'companion-dream'] : []), ...(profile.telegram || TELEGRAM_ENABLED ? ['messenger'] : [])];
     return kinds.map((kind) => {
       const base = kind === 'messenger' ? MESSENGER_SERVICE : RESIDENT_SERVICES.find((item) => item.name === kind);
       // One engine keeps a companion home (companion-claim.mjs).

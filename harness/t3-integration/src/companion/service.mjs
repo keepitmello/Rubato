@@ -33,6 +33,16 @@ const manageFile = path.resolve(here, '..', '..', '..', 'companion', 'manage.mjs
 const descriptorFile = path.resolve(here, '..', '..', '..', 'pi-server', 'src', 'descriptor.mjs');
 const clientFile = path.resolve(here, '..', '..', '..', 'pi-server', 'src', 'client.mjs');
 
+/** The engine's session list, from this profile's engine (pi-server descriptor.mjs). */
+export async function engineSessions(env = process.env) {
+  const agentDir = env.RUBATO_PI_CODING_AGENT_DIR || path.join(env.HOME || env.USERPROFILE || homedir(), '.rubato-pi', 'agent');
+  const { readDescriptor } = await import(pathToFileURL(descriptorFile).href);
+  const { SessionClient } = await import(pathToFileURL(clientFile).href);
+  const descriptor = await readDescriptor(path.join(agentDir, 'server', 'connection.json'));
+  const client = await new SessionClient({ ...descriptor, timeoutMs: 5000 }).connect();
+  try { return await client.list(); } finally { await client.close().catch(() => {}); }
+}
+
 export class CompanionRequestError extends Error {
   constructor(status, code, message) {
     super(message);
@@ -192,16 +202,6 @@ export function createCompanionService(options = {}) {
     return { leads, finished: open, dismissed, held };
   }
 
-  /** The engine's session list, from this profile's engine (pi-server descriptor.mjs). */
-  async function engineSessions() {
-    const agentDir = env.RUBATO_PI_CODING_AGENT_DIR || path.join(env.HOME || env.USERPROFILE || homedir(), '.rubato-pi', 'agent');
-    const { readDescriptor } = await import(pathToFileURL(descriptorFile).href);
-    const { SessionClient } = await import(pathToFileURL(clientFile).href);
-    const descriptor = await readDescriptor(path.join(agentDir, 'server', 'connection.json'));
-    const client = await new SessionClient({ ...descriptor, timeoutMs: 5000 }).connect();
-    try { return await client.list(); } finally { await client.close().catch(() => {}); }
-  }
-
   /** Stop running engine resident services for a removed companion; no-op when the engine is offline. */
   async function stopEngineCompanionServices(companionId) {
     const agentDir = env.RUBATO_PI_CODING_AGENT_DIR || path.join(env.HOME || env.USERPROFILE || homedir(), '.rubato-pi', 'agent');
@@ -299,7 +299,7 @@ export function createCompanionService(options = {}) {
         return profiles.get(id);
       };
       if (action === 'companions') {
-        const rows = await (options.listSessions ?? engineSessions)().catch(() => null);
+        const rows = await (options.listSessions ?? (() => engineSessions(env)))().catch(() => null);
         return { companions: await Promise.all(registrations.map(async profile => {
           const own = serviceFor(profile.id);
           const status = await own.handle('status', {});

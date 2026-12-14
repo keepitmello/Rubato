@@ -8,7 +8,7 @@ import { SessionWorker } from './session-worker.mjs';
 import { readDescriptor } from './descriptor.mjs';
 import { drainForRestart, resumeAfterRestart, resumeFilePath, takeResumeFile } from './drain.mjs';
 import { ensureSessionDefaults, sessionDefaultsLookCurrent } from '../../rubato-pi/src/session-defaults.mjs';
-import { REGISTRY_POLL_MS, newCompanionServices, removedCompanionServices, residentServices, startResidentServices } from './resident-services.mjs';
+import { REGISTRY_POLL_MS, companionReconciler, residentServices, startResidentServices } from './resident-services.mjs';
 import { followingStore } from '../../companion/companion.mjs';
 import { externalFollowStore } from './external-follow.mjs';
 import { companionEnv, companionServiceName, listCompanions } from '../../companion/registry.mjs';
@@ -41,7 +41,7 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
   let compromised;
   let hosted;
   let residents;
-  let registryWatch;
+  let registryWatch, reconciling;
   // 서버가 kill -9 로 죽으면 락은 stale 로 넘어갈 때까지 남고, 그 창이 그대로
   // 앱의 복구 지연이 된다. 실측 41초. 살아있는 서버는 update 마다 mtime 을 새로
   // 찍으므로 stale 은 update 의 세 배면 충분하다.
@@ -117,20 +117,9 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
       // A companion made in the app while the engine runs: its services start here, no restart needed.
       // A companion removed from the registry stops its services here too, no restart needed.
       if (!Array.isArray(resident)) {
+        const reconcile = companionReconciler(residents);
         registryWatch = setInterval(() => {
-          let added;
-          let stale;
-          try {
-            added = newCompanionServices((name) => residents.has(name));
-            stale = removedCompanionServices(residents.companionEntries());
-          }
-          catch (error) { onError(error); return; }
-          for (const spec of added) if (residents.add(spec)) log(`resident service ${spec.name} added for a new companion`);
-          for (const name of stale) {
-            void residents.remove(name).then((stopped) => {
-              if (stopped) log(`resident service ${name} removed for an unregistered companion`);
-            }).catch(onError);
-          }
+          reconciling = reconcile().catch(onError);
         }, REGISTRY_POLL_MS);
         registryWatch.unref?.();
       }
@@ -160,6 +149,7 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
       // The services stop first, so none starts new work while the engine drains.
       closingStep = 'resident services';
       clearInterval(registryWatch);
+      await reconciling;
       await residents?.close().catch(onError);
       // A restart lets running work reach the gate first; a second stop signal ends the wait.
       if (drain && !compromised) {

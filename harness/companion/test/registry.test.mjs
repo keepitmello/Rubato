@@ -8,7 +8,7 @@ import { PIECES, composeCompanionPrompt, readState, stageArtFile, writeSettings 
 import { commitOwned, ensureSegnoHome, record, segnoSearchEnv } from '../home.mjs';
 import { DEFAULT_COMPANION_ID, companionEnv, formatCompanionTarget, listCompanions, resolveCompanionProfile } from '../registry.mjs';
 import { workerEnv } from '../../pi-server/src/hosted-runtime.mjs';
-import { residentServices } from '../../pi-server/src/resident-services.mjs';
+import { companionReconciler, residentServices } from '../../pi-server/src/resident-services.mjs';
 import { replaceSystemPrompt } from '../../rubato-pi/src/system-prompt.mjs';
 
 const defaultsDir = path.resolve(import.meta.dirname, '../../prompts/companion');
@@ -119,6 +119,7 @@ test('private prompt mappings replace every piece without seeding or falling bac
 
 test('services and search indices are distinct while Segno Telegram remains off', t => {
   const { env, profile } = box(t);
+  for (const id of ['segno', profile.id]) writeSettings({ enabled: true }, companionEnv(id, env));
   const services = residentServices(env);
   assert.deepEqual(services.map(s => s.name), ['companion', 'companion-dream', 'companion:other', 'companion-dream:other', 'messenger:other', 'scheduler', 'hub', 'simulator-watch']);
   const a = segnoSearchEnv(companionEnv('segno', env));
@@ -201,4 +202,29 @@ test('resolveCompanionProfile matches default, companion:<id>, and user-register
   assert.deepEqual(ambiguous.matches.map((p) => p.id), ['companion-a1b2c3d4', 'companion-deadbeef']);
   assert.equal(resolveCompanionProfile('companion:하늘', env).kind, 'ambiguous');
   assert.equal(resolveCompanionProfile('companion:companion-deadbeef', env).profile?.id, 'companion-deadbeef');
+});
+
+test('disabled profiles have no workers and rapid toggles never overlap home claims', async t => {
+  const { env, profile } = box(t);
+  writeSettings({ enabled: true }, companionEnv(profile.id, env));
+  const active = new Set(residentServices(env).map(s => s.name));
+  assert.equal(active.has('companion'), false);
+  assert.equal(active.has('companion-dream'), false);
+  assert.ok(active.has('companion:other'));
+  const closing = Promise.withResolvers();
+  const starts = [];
+  const pass = companionReconciler({
+    has: name => active.has(name),
+    companionEntries: () => [...active].filter(name => name.startsWith('companion')).map(name => ({ name })),
+    remove: async name => { active.delete(name); await closing.promise; },
+    add: spec => { starts.push(spec.name); active.add(spec.name); },
+  }, env);
+  const toggle = enabled => writeSettings({ enabled }, companionEnv('segno', env));
+  toggle(true); await pass();
+  toggle(false); const stopped = pass();
+  toggle(true); assert.equal(pass(), stopped);
+  toggle(false); closing.resolve(); await stopped; await pass();
+  assert.deepEqual(starts, ['companion', 'companion-dream']);
+  assert.equal(active.has('companion'), false);
+  assert.ok(active.has('companion:other') && active.has('companion-dream:other'));
 });
