@@ -331,4 +331,18 @@ export const agentsSurfaceEdits = {
       '          <DevicePanel',
       ''), 'replace'],
   ],
+  // Rubato: route Thread Details' subagents panel toggle to Rubato's Agents surface
+  // so upstream's duplicate "subagents" right-panel tab is never opened (frozen item d).
+  'apps/web/src/components/chat/ThreadRelationshipsControl.tsx': [
+    [
+      '    return panel.isOpen && panel.activeSurfaceId === "subagents";\n',
+      '    return panel.isOpen && panel.activeSurfaceId === "agents";\n',
+      'replace',
+    ],
+    [
+      '      panels.open(ref, "subagents");\n',
+      '      panels.open(ref, "agents");\n',
+      'replace',
+    ],
+  ],
 };
