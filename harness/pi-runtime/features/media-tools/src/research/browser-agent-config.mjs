@@ -7,6 +7,7 @@ import { resolveModelChain, resolvePreferredCandidates } from "./worker-models.m
 export const DEFAULT_EGO_MODEL = null;
 export const DEFAULT_EGO_THINKING = "low";
 const browserSkills = new Map([["aside", "aside"], ["ego-browser", "ego"]]);
+export const BROWSER_SKILL_NAMES = Object.freeze([...browserSkills.keys()]);
 export const VALID_BACKENDS = Object.freeze([...browserSkills.values()]);
 
 export function browserSkillSelector(env = process.env) {
