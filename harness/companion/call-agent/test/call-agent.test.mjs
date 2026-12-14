@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { CALL_SAY_TOOL, createCompanionCall } from '../../../pi-runtime/features/companion-home/call.mjs';
 import { createBridge, createSpeechBetween, cutFrom, TALK_OVER_SECONDS } from '../bridge.mjs';
 import { callableCompanions, resolveCompanion, voiceChoices } from '../companion.mjs';
-import { sanitizeElevenLabsKeyterms, scribeV3LiveUrl, transcriptionEngine } from '../agent.mjs';
+import { sanitizeElevenLabsKeyterms, scribeV3LiveUrl, scribeV3LiveWsConnect, transcriptionEngine } from '../agent.mjs';
 
 // The companion's real call bridge on a fake session: `say` streams call_say the way a model
 // writes it, `hang` leaves the turn unfinished.
@@ -205,4 +206,21 @@ test('call transcription defaults to ElevenLabs Scribe v3 Live with OpenAI fallb
   assert.equal(fromVoiceJson.id, 'elevenlabs:scribe_v3_live');
 
   assert.throws(() => transcriptionEngine(companion, { env: { HOME: home, RUBATO_VOICE_CONFIG: path.join(home, 'missing.json') } }), /ElevenLabs or OpenAI/);
+});
+
+test('hanging up during the ElevenLabs handshake rejects without an uncaught socket error', async t => {
+  const server = createServer();
+  server.on('upgrade', (_req, socket) => t.after(() => socket.destroy()));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const controller = new AbortController();
+  const requested = new Promise(resolve => server.once('upgrade', resolve));
+  const pending = scribeV3LiveWsConnect(`ws://127.0.0.1:${server.address().port}`, {
+    signal: controller.signal,
+  });
+  const rejected = assert.rejects(pending, /aborted/);
+  await requested;
+  controller.abort();
+  await rejected;
+  await new Promise(resolve => setImmediate(resolve));
 });
