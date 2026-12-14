@@ -60,11 +60,11 @@ const typingDelay = (random = Math.random) => (random() < TYPING.fastStartProbab
   ? Math.floor(random() * TYPING.fastStartMaxMs)
   : TYPING.slowStartMinMs + Math.floor(random() * (TYPING.slowStartMaxMs - TYPING.slowStartMinMs)));
 
-/** How a voice message reaches the conversation as words: OpenAI transcription with the Mac's voice-input key. */
-/** Transcribes with the key and model the person set for voice input (~/.rubato/voice.json), as Roo's daemon does with its own key. */
+/** Transcribes voice notes using ElevenLabs Scribe v3 by default (with OpenAI fallback), matching voice input settings. */
 export function defaultTranscriber(env = process.env) {
   return async ({ bytes, ext, mime }) => {
     const settings = await import('../../t3-integration/src/voice/settings.mjs');
+    const { resolveAiGatewayUrl, resolveVoiceDeviceId } = await import('../../t3-integration/src/voice/gateway.mjs');
     const { transcribeAudio } = await import('../../t3-integration/src/voice/transcribe.mjs');
     const { config } = settings.createVoiceConfigReader(settings.voiceConfigPath(env))();
     const model = typeof config?.model === 'string' && config.model.trim() ? config.model.trim() : settings.DEFAULT_VOICE_MODEL;
@@ -72,9 +72,26 @@ export function defaultTranscriber(env = process.env) {
     const prompt = [`A voice message the person sent their companion ${title} on Telegram.`,
       'Write what was said. Do not summarize, translate, reorder or polish it.',
       'The primary language is Korean. Keep English technical terms and names in their original spelling.'].join(' ');
-    const { text } = await transcribeAudio({ apiKey: settings.voiceApiKey(config, env), model, audio: bytes,
-      filename: `voice.${ext}`, contentType: mime || 'audio/ogg', prompt, hints: [title, 'Rubato', '루바토'] });
-    return { text, engine: `openai/${model}` };
+    const apiKey = settings.voiceApiKey(config, env);
+    const elevenlabsApiKey = settings.voiceElevenLabsApiKey(config, env);
+    const provider = settings.voiceLiveProvider(config);
+    const gatewayUrl = apiKey ? null : resolveAiGatewayUrl(env);
+    const result = await transcribeAudio({
+      apiKey,
+      elevenlabsApiKey,
+      provider,
+      gatewayUrl,
+      deviceId: resolveVoiceDeviceId(env),
+      model,
+      audio: bytes,
+      filename: `voice.${ext}`,
+      contentType: mime || 'audio/ogg',
+      prompt,
+      languages: settings.voiceLanguages(config),
+      hints: [title, 'Rubato', '루바토'],
+    });
+    const engine = result.provider && result.model ? `${result.provider}/${result.model}` : `openai/${model}`;
+    return { text: result.text, engine };
   };
 }
 

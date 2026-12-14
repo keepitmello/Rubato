@@ -1,4 +1,4 @@
-// livekit-client 2.24.0 (Apache-2.0, https://github.com/livekit/client-sdk-js), dist/livekit-client.esm.mjs
+// livekit-client 2.26.3 (Apache-2.0, https://github.com/livekit/client-sdk-js), dist/livekit-client.esm.mjs
 // as published, without its source map comment. The call layer loads it when a call starts (call-edits.mjs).
 function _mergeNamespaces(n, m){m.forEach(function(e){e&&typeof e!=='string'&&!Array.isArray(e)&&Object.keys(e).forEach(function(k){if(k!=='default'&&!(k in n)){var d=Object.getOwnPropertyDescriptor(e,k);Object.defineProperty(n,k,d.get?d:{enumerable:true,get:function(){return e[k]}});}})});return Object.freeze(n);}/*
  *  Copyright (c) 2016 The WebRTC project authors. All Rights Reserved.
@@ -4069,9 +4069,6 @@ function _arrayLikeToArray(r, a) {
   for (var e = 0, n = Array(a); e < a; e++) n[e] = r[e];
   return n;
 }
-function _arrayWithHoles(r) {
-  if (Array.isArray(r)) return r;
-}
 function _defineProperty(e, r, t) {
   return (r = _toPropertyKey(r)) in e ? Object.defineProperty(e, r, {
     value: t,
@@ -4081,33 +4078,39 @@ function _defineProperty(e, r, t) {
   }) : e[r] = t, e;
 }
 function _iterableToArray(r) {
-  if ("undefined" != typeof Symbol && null != r[Symbol.iterator] || null != r["@@iterator"]) return Array.from(r);
+  var e = "undefined" != typeof Symbol && r[Symbol.iterator] || r["@@iterator"];
+  if (Array.isArray(r) && (null == e || e === ("undefined" != typeof Symbol && [][Symbol.iterator]) || e === []["@@iterator"])) return r;
+  if (null != e) {
+    for (var t, o = [], a = e.call(r); !(t = a.next()).done;) o.push(t.value);
+    return o;
+  }
 }
-function _iterableToArrayLimit(r, l) {
-  var t = null == r ? null : "undefined" != typeof Symbol && r[Symbol.iterator] || r["@@iterator"];
-  if (null != t) {
-    var e,
+function _iterableToArrayLimit(r, t) {
+  var e = null == r ? null : "undefined" != typeof Symbol && r[Symbol.iterator] || r["@@iterator"];
+  if (Array.isArray(r) && (null == e || e === ("undefined" != typeof Symbol && [][Symbol.iterator]) || e === []["@@iterator"])) return r;
+  if (null != e) {
+    var l,
       n,
       i,
-      u,
-      a = [],
-      f = true,
-      o = false;
+      a,
+      u = [],
+      o = true,
+      f = false;
     try {
-      if (i = (t = t.call(r)).next, 0 === l) {
-        if (Object(t) !== t) return;
-        f = !1;
-      } else for (; !(f = (e = i.call(t)).done) && (a.push(e.value), a.length !== l); f = !0);
+      if (i = (e = e.call(r)).next, 0 === t) {
+        if (Object(e) !== e) return;
+        o = !1;
+      } else for (; !(o = (l = i.call(e)).done) && (u.push(l.value), u.length !== t); o = !0);
     } catch (r) {
-      o = true, n = r;
+      f = true, n = r;
     } finally {
       try {
-        if (!f && null != t.return && (u = t.return(), Object(u) !== u)) return;
+        if (!o && null != e.return && (a = e.return(), Object(a) !== a)) return;
       } finally {
-        if (o) throw n;
+        if (f) throw n;
       }
     }
-    return a;
+    return u;
   }
 }
 function _nonIterableRest() {
@@ -4155,20 +4158,20 @@ function _objectWithoutPropertiesLoose(r, e) {
   return t;
 }
 function _slicedToArray(r, e) {
-  return _arrayWithHoles(r) || _iterableToArrayLimit(r, e) || _unsupportedIterableToArray(r, e) || _nonIterableRest();
+  return _iterableToArrayLimit(r, e) || _unsupportedIterableToArray(r, e) || _nonIterableRest();
 }
 function _toArray(r) {
-  return _arrayWithHoles(r) || _iterableToArray(r) || _unsupportedIterableToArray(r) || _nonIterableRest();
+  return _iterableToArray(r) || _unsupportedIterableToArray(r) || _nonIterableRest();
 }
-function _toPrimitive(t, r) {
+function _toPrimitive(t, e) {
   if ("object" != typeof t || !t) return t;
-  var e = t[Symbol.toPrimitive];
-  if (void 0 !== e) {
-    var i = e.call(t, r);
+  var r;
+  if ("undefined" != typeof Symbol && void 0 !== (r = t[Symbol.toPrimitive])) {
+    var i = r.call(t, e);
     if ("object" != typeof i) return i;
     throw new TypeError("@@toPrimitive must return a primitive value.");
   }
-  return ("string" === r ? String : Number)(t);
+  return ("string" === e ? String : Number)(t);
 }
 function _toPropertyKey(t) {
   var i = _toPrimitive(t, "string");
@@ -7050,6 +7053,13 @@ const BackupCodecPolicy = /* @__PURE__ */proto3.makeEnum("livekit.BackupCodecPol
   no: 2,
   name: "REGRESSION"
 }]);
+const SensitivityClass = /* @__PURE__ */proto3.makeEnum("livekit.SensitivityClass", [{
+  no: 0,
+  name: "SC_NONE"
+}, {
+  no: 1,
+  name: "SC_CALL_INPUT"
+}]);
 const TrackType = /* @__PURE__ */proto3.makeEnum("livekit.TrackType", [{
   no: 0,
   name: "AUDIO"
@@ -7379,6 +7389,12 @@ const ParticipantPermission = /* @__PURE__ */proto3.makeMessageType("livekit.Par
   kind: "scalar",
   T: 8
   /* ScalarType.BOOL */
+}, {
+  no: 14,
+  name: "can_receive_sensitive_data",
+  kind: "enum",
+  T: proto3.getEnumType(SensitivityClass),
+  repeated: true
 }]);
 const ParticipantInfo = /* @__PURE__ */proto3.makeMessageType("livekit.ParticipantInfo", () => [{
   no: 1,
@@ -8057,6 +8073,16 @@ const DataPacket = /* @__PURE__ */proto3.makeMessageType("livekit.DataPacket", (
   kind: "scalar",
   T: 9
   /* ScalarType.STRING */
+}, {
+  no: 19,
+  name: "metadata",
+  kind: "map",
+  K: 9,
+  V: {
+    kind: "scalar",
+    T: 12
+    /* ScalarType.BYTES */
+  }
 }]);
 const DataPacket_Kind = /* @__PURE__ */proto3.makeEnum("livekit.DataPacket.Kind", [{
   no: 0,
@@ -8950,6 +8976,25 @@ const RoomAgentDispatch = /* @__PURE__ */proto3.makeMessageType("livekit.RoomAge
     T: 9
     /* ScalarType.STRING */
   }
+}, {
+  no: 6,
+  name: "thread_id",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
+}]);
+const AudioChannel = /* @__PURE__ */proto3.makeEnum("livekit.AudioChannel", [{
+  no: 0,
+  name: "AUDIO_CHANNEL_BOTH",
+  localName: "BOTH"
+}, {
+  no: 1,
+  name: "AUDIO_CHANNEL_LEFT",
+  localName: "LEFT"
+}, {
+  no: 2,
+  name: "AUDIO_CHANNEL_RIGHT",
+  localName: "RIGHT"
 }]);
 const EncodingOptionsPreset = /* @__PURE__ */proto3.makeEnum("livekit.EncodingOptionsPreset", [{
   no: 0,
@@ -8991,6 +9036,9 @@ const EncodedFileType = /* @__PURE__ */proto3.makeEnum("livekit.EncodedFileType"
 }, {
   no: 3,
   name: "MP3"
+}, {
+  no: 4,
+  name: "MCAP"
 }]);
 const StreamProtocol = /* @__PURE__ */proto3.makeEnum("livekit.StreamProtocol", [{
   no: 0,
@@ -9011,6 +9059,9 @@ const SegmentedFileProtocol = /* @__PURE__ */proto3.makeEnum("livekit.SegmentedF
 }, {
   no: 1,
   name: "HLS_PROTOCOL"
+}, {
+  no: 2,
+  name: "HLS_FMP4_PROTOCOL"
 }]);
 const SegmentedFileSuffix = /* @__PURE__ */proto3.makeEnum("livekit.SegmentedFileSuffix", [{
   no: 0,
@@ -9038,6 +9089,277 @@ const AudioMixing = /* @__PURE__ */proto3.makeEnum("livekit.AudioMixing", [{
 }, {
   no: 2,
   name: "DUAL_CHANNEL_ALTERNATE"
+}]);
+const StartEgressRequest = /* @__PURE__ */proto3.makeMessageType("livekit.StartEgressRequest", () => [{
+  no: 1,
+  name: "room_name",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
+}, {
+  no: 2,
+  name: "template",
+  kind: "message",
+  T: TemplateSource,
+  oneof: "source"
+}, {
+  no: 3,
+  name: "web",
+  kind: "message",
+  T: WebSource,
+  oneof: "source"
+}, {
+  no: 4,
+  name: "media",
+  kind: "message",
+  T: MediaSource,
+  oneof: "source"
+}, {
+  no: 5,
+  name: "preset",
+  kind: "enum",
+  T: proto3.getEnumType(EncodingOptionsPreset),
+  oneof: "encoding"
+}, {
+  no: 6,
+  name: "advanced",
+  kind: "message",
+  T: EncodingOptions,
+  oneof: "encoding"
+}, {
+  no: 7,
+  name: "outputs",
+  kind: "message",
+  T: Output,
+  repeated: true
+}, {
+  no: 8,
+  name: "storage",
+  kind: "message",
+  T: StorageConfig
+}, {
+  no: 9,
+  name: "webhooks",
+  kind: "message",
+  T: WebhookConfig,
+  repeated: true
+}]);
+const TemplateSource = /* @__PURE__ */proto3.makeMessageType("livekit.TemplateSource", () => [{
+  no: 1,
+  name: "layout",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
+}, {
+  no: 2,
+  name: "audio_only",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}, {
+  no: 3,
+  name: "video_only",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}, {
+  no: 4,
+  name: "custom_base_url",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
+}]);
+const WebSource = /* @__PURE__ */proto3.makeMessageType("livekit.WebSource", () => [{
+  no: 1,
+  name: "url",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
+}, {
+  no: 2,
+  name: "audio_only",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}, {
+  no: 3,
+  name: "video_only",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}, {
+  no: 4,
+  name: "await_start_signal",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}]);
+const MediaSource = /* @__PURE__ */proto3.makeMessageType("livekit.MediaSource", () => [{
+  no: 1,
+  name: "video_track_id",
+  kind: "scalar",
+  T: 9,
+  oneof: "video"
+}, {
+  no: 2,
+  name: "participant_video",
+  kind: "message",
+  T: ParticipantVideo,
+  oneof: "video"
+}, {
+  no: 5,
+  name: "videos",
+  kind: "message",
+  T: VideoConfig,
+  oneof: "video"
+}, {
+  no: 3,
+  name: "audio",
+  kind: "message",
+  T: AudioConfig
+}, {
+  no: 4,
+  name: "data",
+  kind: "message",
+  T: DataConfig
+}]);
+const ParticipantVideo = /* @__PURE__ */proto3.makeMessageType("livekit.ParticipantVideo", () => [{
+  no: 1,
+  name: "identity",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
+}, {
+  no: 2,
+  name: "prefer_screen_share",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}]);
+const VideoConfig = /* @__PURE__ */proto3.makeMessageType("livekit.VideoConfig", () => [{
+  no: 1,
+  name: "capture_all",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}, {
+  no: 2,
+  name: "selectors",
+  kind: "message",
+  T: VideoSelector,
+  repeated: true
+}]);
+const VideoSelector = /* @__PURE__ */proto3.makeMessageType("livekit.VideoSelector", () => [{
+  no: 1,
+  name: "track_id",
+  kind: "scalar",
+  T: 9,
+  oneof: "match"
+}, {
+  no: 2,
+  name: "participant_identity",
+  kind: "scalar",
+  T: 9,
+  oneof: "match"
+}, {
+  no: 3,
+  name: "track_name",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
+}, {
+  no: 4,
+  name: "exclude",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}]);
+const AudioConfig = /* @__PURE__ */proto3.makeMessageType("livekit.AudioConfig", () => [{
+  no: 1,
+  name: "capture_all",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}, {
+  no: 2,
+  name: "routes",
+  kind: "message",
+  T: AudioRoute,
+  repeated: true
+}]);
+const AudioRoute = /* @__PURE__ */proto3.makeMessageType("livekit.AudioRoute", () => [{
+  no: 1,
+  name: "track_id",
+  kind: "scalar",
+  T: 9,
+  oneof: "match"
+}, {
+  no: 2,
+  name: "participant_identity",
+  kind: "scalar",
+  T: 9,
+  oneof: "match"
+}, {
+  no: 3,
+  name: "participant_kind",
+  kind: "enum",
+  T: proto3.getEnumType(ParticipantInfo_Kind),
+  oneof: "match"
+}, {
+  no: 5,
+  name: "track_name",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
+}, {
+  no: 6,
+  name: "exclude",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}, {
+  no: 4,
+  name: "channel",
+  kind: "enum",
+  T: proto3.getEnumType(AudioChannel)
+}]);
+const DataConfig = /* @__PURE__ */proto3.makeMessageType("livekit.DataConfig", () => [{
+  no: 1,
+  name: "capture_all",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}, {
+  no: 2,
+  name: "selectors",
+  kind: "message",
+  T: DataSelector,
+  repeated: true
+}]);
+const DataSelector = /* @__PURE__ */proto3.makeMessageType("livekit.DataSelector", () => [{
+  no: 1,
+  name: "track_id",
+  kind: "scalar",
+  T: 9,
+  oneof: "match"
+}, {
+  no: 2,
+  name: "participant_identity",
+  kind: "scalar",
+  T: 9,
+  oneof: "match"
+}, {
+  no: 3,
+  name: "track_name",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
+}, {
+  no: 4,
+  name: "exclude",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
 }]);
 const EncodingOptions = /* @__PURE__ */proto3.makeMessageType("livekit.EncodingOptions", () => [{
   no: 1,
@@ -9110,6 +9432,54 @@ const EncodingOptions = /* @__PURE__ */proto3.makeMessageType("livekit.EncodingO
   T: 5
   /* ScalarType.INT32 */
 }]);
+const Output = /* @__PURE__ */proto3.makeMessageType("livekit.Output", () => [{
+  no: 1,
+  name: "file",
+  kind: "message",
+  T: FileOutput,
+  oneof: "config"
+}, {
+  no: 2,
+  name: "stream",
+  kind: "message",
+  T: StreamOutput,
+  oneof: "config"
+}, {
+  no: 3,
+  name: "segments",
+  kind: "message",
+  T: SegmentedFileOutput,
+  oneof: "config"
+}, {
+  no: 4,
+  name: "images",
+  kind: "message",
+  T: ImageOutput,
+  oneof: "config"
+}, {
+  no: 6,
+  name: "storage",
+  kind: "message",
+  T: StorageConfig
+}]);
+const FileOutput = /* @__PURE__ */proto3.makeMessageType("livekit.FileOutput", () => [{
+  no: 1,
+  name: "file_type",
+  kind: "enum",
+  T: proto3.getEnumType(EncodedFileType)
+}, {
+  no: 2,
+  name: "filepath",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
+}, {
+  no: 3,
+  name: "disable_manifest",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}]);
 const StreamOutput = /* @__PURE__ */proto3.makeMessageType("livekit.StreamOutput", () => [{
   no: 1,
   name: "protocol",
@@ -9121,6 +9491,25 @@ const StreamOutput = /* @__PURE__ */proto3.makeMessageType("livekit.StreamOutput
   kind: "scalar",
   T: 9,
   repeated: true
+}, {
+  no: 3,
+  name: "destinations",
+  kind: "message",
+  T: StreamDestination,
+  repeated: true
+}]);
+const StreamDestination = /* @__PURE__ */proto3.makeMessageType("livekit.StreamDestination", () => [{
+  no: 1,
+  name: "id",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
+}, {
+  no: 2,
+  name: "url",
+  kind: "scalar",
+  T: 9
+  /* ScalarType.STRING */
 }]);
 const SegmentedFileOutput = /* @__PURE__ */proto3.makeMessageType("livekit.SegmentedFileOutput", () => [{
   no: 1,
@@ -9251,6 +9640,31 @@ const ImageOutput = /* @__PURE__ */proto3.makeMessageType("livekit.ImageOutput",
   kind: "message",
   T: AliOSSUpload,
   oneof: "output"
+}]);
+const StorageConfig = /* @__PURE__ */proto3.makeMessageType("livekit.StorageConfig", () => [{
+  no: 1,
+  name: "s3",
+  kind: "message",
+  T: S3Upload,
+  oneof: "provider"
+}, {
+  no: 2,
+  name: "gcp",
+  kind: "message",
+  T: GCPUpload,
+  oneof: "provider"
+}, {
+  no: 3,
+  name: "azure",
+  kind: "message",
+  T: AzureBlobUpload,
+  oneof: "provider"
+}, {
+  no: 4,
+  name: "aliOSS",
+  kind: "message",
+  T: AliOSSUpload,
+  oneof: "provider"
 }]);
 const S3Upload = /* @__PURE__ */proto3.makeMessageType("livekit.S3Upload", () => [{
   no: 1,
@@ -9483,6 +9897,78 @@ const AutoTrackEgress = /* @__PURE__ */proto3.makeMessageType("livekit.AutoTrack
   T: AliOSSUpload,
   oneof: "output"
 }]);
+const ParticipantEgressConfig = /* @__PURE__ */proto3.makeMessageType("livekit.ParticipantEgressConfig", () => [{
+  no: 1,
+  name: "prefer_screen_share",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}, {
+  no: 2,
+  name: "capture_data",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}, {
+  no: 3,
+  name: "preset",
+  kind: "enum",
+  T: proto3.getEnumType(EncodingOptionsPreset),
+  oneof: "encoding"
+}, {
+  no: 4,
+  name: "advanced",
+  kind: "message",
+  T: EncodingOptions,
+  oneof: "encoding"
+}, {
+  no: 5,
+  name: "outputs",
+  kind: "message",
+  T: Output,
+  repeated: true
+}, {
+  no: 6,
+  name: "storage",
+  kind: "message",
+  T: StorageConfig
+}, {
+  no: 7,
+  name: "webhooks",
+  kind: "message",
+  T: WebhookConfig,
+  repeated: true
+}]);
+const TrackEgressConfig = /* @__PURE__ */proto3.makeMessageType("livekit.TrackEgressConfig", () => [{
+  no: 1,
+  name: "preset",
+  kind: "enum",
+  T: proto3.getEnumType(EncodingOptionsPreset),
+  oneof: "encoding"
+}, {
+  no: 2,
+  name: "advanced",
+  kind: "message",
+  T: EncodingOptions,
+  oneof: "encoding"
+}, {
+  no: 3,
+  name: "outputs",
+  kind: "message",
+  T: Output,
+  repeated: true
+}, {
+  no: 4,
+  name: "storage",
+  kind: "message",
+  T: StorageConfig
+}, {
+  no: 5,
+  name: "webhooks",
+  kind: "message",
+  T: WebhookConfig,
+  repeated: true
+}]);
 const RoomCompositeEgressRequest = /* @__PURE__ */proto3.makeMessageType("livekit.RoomCompositeEgressRequest", () => [{
   no: 1,
   name: "room_name",
@@ -9636,6 +10122,21 @@ const RoomEgress = /* @__PURE__ */proto3.makeMessageType("livekit.RoomEgress", (
   name: "tracks",
   kind: "message",
   T: AutoTrackEgress
+}, {
+  no: 4,
+  name: "room_egress",
+  kind: "message",
+  T: StartEgressRequest
+}, {
+  no: 5,
+  name: "participant_egress",
+  kind: "message",
+  T: ParticipantEgressConfig
+}, {
+  no: 6,
+  name: "track_egress",
+  kind: "message",
+  T: TrackEgressConfig
 }]);
 const RoomConfiguration = /* @__PURE__ */proto3.makeMessageType("livekit.RoomConfiguration", () => [{
   no: 1,
@@ -9713,6 +10214,32 @@ const SignalTarget = /* @__PURE__ */proto3.makeEnum("livekit.SignalTarget", [{
 }, {
   no: 1,
   name: "SUBSCRIBER"
+}]);
+const FECProtectionMode = /* @__PURE__ */proto3.makeEnum("livekit.FECProtectionMode", [{
+  no: 0,
+  name: "FEC_MODE_DISABLED"
+}, {
+  no: 1,
+  name: "FEC_MODE_ADAPTIVE"
+}, {
+  no: 2,
+  name: "FEC_MODE_FIXED"
+}, {
+  no: 3,
+  name: "FEC_MODE_MINIMUM"
+}]);
+const FECProtectionLevel = /* @__PURE__ */proto3.makeEnum("livekit.FECProtectionLevel", [{
+  no: 0,
+  name: "FEC_LEVEL_UNSPECIFIED"
+}, {
+  no: 1,
+  name: "FEC_LEVEL_LOW"
+}, {
+  no: 2,
+  name: "FEC_LEVEL_MEDIUM"
+}, {
+  no: 3,
+  name: "FEC_LEVEL_HIGH"
 }]);
 const StreamState = /* @__PURE__ */proto3.makeEnum("livekit.StreamState", [{
   no: 0,
@@ -10046,6 +10573,12 @@ const SignalResponse = /* @__PURE__ */proto3.makeMessageType("livekit.SignalResp
   T: DataTrackSubscriberHandles,
   oneof: "message"
 }, {
+  no: 32,
+  name: "data_track_demand_update",
+  kind: "message",
+  T: DataTrackDemandUpdate,
+  oneof: "message"
+}, {
   no: 30,
   name: "store_data_blob_response",
   kind: "message",
@@ -10267,6 +10800,19 @@ const DataTrackSubscriberHandles_PublishedDataTrack = /* @__PURE__ */proto3.make
 }], {
   localName: "DataTrackSubscriberHandles_PublishedDataTrack"
 });
+const DataTrackDemandUpdate = /* @__PURE__ */proto3.makeMessageType("livekit.DataTrackDemandUpdate", () => [{
+  no: 1,
+  name: "pub_handle",
+  kind: "scalar",
+  T: 13
+  /* ScalarType.UINT32 */
+}, {
+  no: 2,
+  name: "has_subscribers",
+  kind: "scalar",
+  T: 8
+  /* ScalarType.BOOL */
+}]);
 const TrickleRequest = /* @__PURE__ */proto3.makeMessageType("livekit.TrickleRequest", () => [{
   no: 1,
   name: "candidateInit",
@@ -10563,6 +11109,17 @@ const GetDataBlobResponse = /* @__PURE__ */proto3.makeMessageType("livekit.GetDa
   kind: "message",
   T: DataBlob
 }]);
+const FECProtection = /* @__PURE__ */proto3.makeMessageType("livekit.FECProtection", () => [{
+  no: 1,
+  name: "mode",
+  kind: "enum",
+  T: proto3.getEnumType(FECProtectionMode)
+}, {
+  no: 2,
+  name: "level",
+  kind: "enum",
+  T: proto3.getEnumType(FECProtectionLevel)
+}]);
 const UpdateTrackSettings = /* @__PURE__ */proto3.makeMessageType("livekit.UpdateTrackSettings", () => [{
   no: 1,
   name: "track_sids",
@@ -10604,6 +11161,12 @@ const UpdateTrackSettings = /* @__PURE__ */proto3.makeMessageType("livekit.Updat
   kind: "scalar",
   T: 13
   /* ScalarType.UINT32 */
+}, {
+  no: 9,
+  name: "fec",
+  kind: "message",
+  T: FECProtection,
+  opt: true
 }]);
 const UpdateLocalAudioTrack = /* @__PURE__ */proto3.makeMessageType("livekit.UpdateLocalAudioTrack", () => [{
   no: 1,
@@ -11271,6 +11834,11 @@ const ConnectionSettings = /* @__PURE__ */proto3.makeMessageType("livekit.Connec
   kind: "scalar",
   T: 8,
   opt: true
+}, {
+  no: 6,
+  name: "candidate_protocol",
+  kind: "enum",
+  T: proto3.getEnumType(CandidateProtocol)
 }]);
 const JoinRequest = /* @__PURE__ */proto3.makeMessageType("livekit.JoinRequest", () => [{
   no: 1,
@@ -11331,6 +11899,12 @@ const JoinRequest = /* @__PURE__ */proto3.makeMessageType("livekit.JoinRequest",
   name: "sync_state",
   kind: "message",
   T: SyncState
+}, {
+  no: 11,
+  name: "last_pong_timestamp",
+  kind: "scalar",
+  T: 3
+  /* ScalarType.INT64 */
 }]);
 const WrappedJoinRequest = /* @__PURE__ */proto3.makeMessageType("livekit.WrappedJoinRequest", () => [{
   no: 1,
@@ -12314,7 +12888,193 @@ function requireEvents() {
     }
   }
   return events.exports;
-}var eventsExports = requireEvents();var _a, _b;
+}var eventsExports = requireEvents();new TextEncoder();
+  const decoder = new TextDecoder(),
+  strictDecoder = new TextDecoder("utf-8", {
+    fatal: true
+  });
+function decodeBase64(encoded) {
+  let url = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : false;
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(encoded, {
+    alphabet: url ? "base64url" : "base64"
+  });
+  if (url) {
+    if (encoded.includes("+") || encoded.includes("/")) throw new TypeError("Invalid base64url");
+    encoded = encoded.replace(/-/g, "+").replace(/_/g, "/");
+  }
+  const binary = atob(encoded),
+    bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}class JOSEError extends Error {
+  constructor(message, options) {
+    var _Error$captureStackTr;
+    super(message, options), _defineProperty(this, "code", "ERR_JOSE_GENERIC"), this.name = this.constructor.name, (_Error$captureStackTr = Error.captureStackTrace) === null || _Error$captureStackTr === void 0 ? void 0 : _Error$captureStackTr.call(Error, this, this.constructor);
+  }
+}
+_defineProperty(JOSEError, "code", "ERR_JOSE_GENERIC");
+class JWTClaimValidationFailed extends JOSEError {
+  constructor(message, payload) {
+    let claim = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : "unspecified";
+    let reason = arguments.length > 3 && arguments[3] !== undefined ? arguments[3] : "unspecified";
+    super(message, {
+      cause: {
+        claim,
+        reason,
+        payload
+      }
+    }), _defineProperty(this, "code", "ERR_JWT_CLAIM_VALIDATION_FAILED"), _defineProperty(this, "claim", void 0), _defineProperty(this, "reason", void 0), _defineProperty(this, "payload", void 0), this.claim = claim, this.reason = reason, this.payload = payload;
+  }
+}
+_defineProperty(JWTClaimValidationFailed, "code", "ERR_JWT_CLAIM_VALIDATION_FAILED");
+class JWTExpired extends JOSEError {
+  constructor(message, payload) {
+    let claim = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : "unspecified";
+    let reason = arguments.length > 3 && arguments[3] !== undefined ? arguments[3] : "unspecified";
+    super(message, {
+      cause: {
+        claim,
+        reason,
+        payload
+      }
+    }), _defineProperty(this, "code", "ERR_JWT_EXPIRED"), _defineProperty(this, "claim", void 0), _defineProperty(this, "reason", void 0), _defineProperty(this, "payload", void 0), this.claim = claim, this.reason = reason, this.payload = payload;
+  }
+}
+_defineProperty(JWTExpired, "code", "ERR_JWT_EXPIRED");
+class JOSEAlgNotAllowed extends JOSEError {
+  constructor() {
+    super(...arguments);
+    _defineProperty(this, "code", "ERR_JOSE_ALG_NOT_ALLOWED");
+  }
+}
+_defineProperty(JOSEAlgNotAllowed, "code", "ERR_JOSE_ALG_NOT_ALLOWED");
+class JOSENotSupported extends JOSEError {
+  constructor() {
+    super(...arguments);
+    _defineProperty(this, "code", "ERR_JOSE_NOT_SUPPORTED");
+  }
+}
+_defineProperty(JOSENotSupported, "code", "ERR_JOSE_NOT_SUPPORTED");
+class JWEDecryptionFailed extends JOSEError {
+  constructor() {
+    let message = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : "decryption operation failed";
+    let options = arguments.length > 1 ? arguments[1] : undefined;
+    super(message, options);
+    _defineProperty(this, "code", "ERR_JWE_DECRYPTION_FAILED");
+  }
+}
+_defineProperty(JWEDecryptionFailed, "code", "ERR_JWE_DECRYPTION_FAILED");
+class JWEInvalid extends JOSEError {
+  constructor() {
+    super(...arguments);
+    _defineProperty(this, "code", "ERR_JWE_INVALID");
+  }
+}
+_defineProperty(JWEInvalid, "code", "ERR_JWE_INVALID");
+class JWSInvalid extends JOSEError {
+  constructor() {
+    super(...arguments);
+    _defineProperty(this, "code", "ERR_JWS_INVALID");
+  }
+}
+_defineProperty(JWSInvalid, "code", "ERR_JWS_INVALID");
+class JWTInvalid extends JOSEError {
+  constructor() {
+    super(...arguments);
+    _defineProperty(this, "code", "ERR_JWT_INVALID");
+  }
+}
+_defineProperty(JWTInvalid, "code", "ERR_JWT_INVALID");
+class JWKInvalid extends JOSEError {
+  constructor() {
+    super(...arguments);
+    _defineProperty(this, "code", "ERR_JWK_INVALID");
+  }
+}
+_defineProperty(JWKInvalid, "code", "ERR_JWK_INVALID");
+class JWKSInvalid extends JOSEError {
+  constructor() {
+    super(...arguments);
+    _defineProperty(this, "code", "ERR_JWKS_INVALID");
+  }
+}
+_defineProperty(JWKSInvalid, "code", "ERR_JWKS_INVALID");
+class JWKSNoMatchingKey extends JOSEError {
+  constructor() {
+    let message = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : "no applicable key found in the JSON Web Key Set";
+    let options = arguments.length > 1 ? arguments[1] : undefined;
+    super(message, options);
+    _defineProperty(this, "code", "ERR_JWKS_NO_MATCHING_KEY");
+  }
+}
+_defineProperty(JWKSNoMatchingKey, "code", "ERR_JWKS_NO_MATCHING_KEY");
+class JWKSMultipleMatchingKeys extends JOSEError {
+  constructor() {
+    let message = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : "multiple matching keys found in the JSON Web Key Set";
+    let options = arguments.length > 1 ? arguments[1] : undefined;
+    super(message, options);
+    _defineProperty(this, Symbol.asyncIterator, _wrapAsyncGenerator(function* () {}));
+    _defineProperty(this, "code", "ERR_JWKS_MULTIPLE_MATCHING_KEYS");
+  }
+}
+_defineProperty(JWKSMultipleMatchingKeys, "code", "ERR_JWKS_MULTIPLE_MATCHING_KEYS");
+class JWKSTimeout extends JOSEError {
+  constructor() {
+    let message = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : "request timed out";
+    let options = arguments.length > 1 ? arguments[1] : undefined;
+    super(message, options);
+    _defineProperty(this, "code", "ERR_JWKS_TIMEOUT");
+  }
+}
+_defineProperty(JWKSTimeout, "code", "ERR_JWKS_TIMEOUT");
+class JWSSignatureVerificationFailed extends JOSEError {
+  constructor() {
+    let message = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : "signature verification failed";
+    let options = arguments.length > 1 ? arguments[1] : undefined;
+    super(message, options);
+    _defineProperty(this, "code", "ERR_JWS_SIGNATURE_VERIFICATION_FAILED");
+  }
+}
+_defineProperty(JWSSignatureVerificationFailed, "code", "ERR_JWS_SIGNATURE_VERIFICATION_FAILED");const invalid = "The input to be decoded is not correctly encoded.";
+function decode(input) {
+  try {
+    return decodeBase64(typeof input == "string" ? input : decoder.decode(input), !0);
+  } catch (cause) {
+    throw new TypeError(invalid, {
+      cause
+    });
+  }
+}function isObject(input) {
+  if (typeof input != "object" || input === null || Object.prototype.toString.call(input) !== "[object Object]") return false;
+  const prototype = Object.getPrototypeOf(input);
+  return prototype === null || Object.getPrototypeOf(prototype) === null;
+}function decodeJwt(jwt) {
+  if (typeof jwt != "string") throw new JWTInvalid("JWTs must use Compact JWS serialization, JWT must be a string");
+  const _jwt$split = jwt.split("."),
+    encodedPayload = _jwt$split[1],
+    length = _jwt$split.length;
+  if (length === 5) throw new JWTInvalid("Only JWTs using Compact JWS serialization can be decoded");
+  if (length !== 3) throw new JWTInvalid("Invalid JWT");
+  if (!encodedPayload) throw new JWTInvalid("JWTs must contain a payload");
+  let claimsSetBytes;
+  try {
+    claimsSetBytes = decode(encodedPayload);
+  } catch (cause) {
+    throw new JWTInvalid("Failed to base64url decode the payload", {
+      cause
+    });
+  }
+  let claimsSet;
+  try {
+    claimsSet = JSON.parse(strictDecoder.decode(claimsSetBytes));
+  } catch (cause) {
+    throw new JWTInvalid("Failed to parse the decoded payload as JSON", {
+      cause
+    });
+  }
+  if (!isObject(claimsSet)) throw new JWTInvalid("Invalid JWT Claims Set");
+  return claimsSet;
+}var _a, _b;
 class TypedPromise extends (_b = Promise) {
   // eslint-disable-next-line @typescript-eslint/no-useless-constructor
   constructor(executor) {
@@ -12397,7 +13157,7 @@ function getMatch(exp, ua) {
 }
 function getOSVersion(ua) {
   return ua.includes('mac os') ? getMatch(/\(.+?(\d+_\d+(:?_\d+)?)/, ua, 1).replace(/_/g, '.') : undefined;
-}var version$1 = "2.24.0";const version = version$1;
+}var version$1 = "2.26.3";const version = version$1;
 /** First server protocol version that creates the single peer connection data channels as
  * negotiated (fixed SCTP stream IDs) instead of opening them in-band. */
 const PROTOCOL_NEGOTIATED_DATA_CHANNELS = 18;
@@ -12411,9 +13171,14 @@ const CLIENT_PROTOCOL_DATA_STREAM_RPC = 1;
  * entire payload is smuggled into the header packet, with no chunk/trailer packets). Senders only
  * use the single-packet optimization when the recipient advertises at least this protocol. */
 const CLIENT_PROTOCOL_DATA_STREAM_V2 = 2;
+/** The client rebuilds transcription events from `lk.transcription` text streams, so senders may
+ * omit the legacy `Transcription` data packet. Read in both directions: a client advertising this
+ * needs no legacy packets, and an agent advertising it publishes every transcription on the
+ * `lk.transcription` stream channel. */
+const CLIENT_PROTOCOL_TRANSCRIPTION_STREAMS = 3;
 /** The client protocol version indicates what level of support that the client has for
  * client <-> client api interactions. */
-const clientProtocol = CLIENT_PROTOCOL_DATA_STREAM_V2;/** Base error that all LiveKit specific custom errors inherit from. */
+const clientProtocol = CLIENT_PROTOCOL_TRANSCRIPTION_STREAMS;/** Base error that all LiveKit specific custom errors inherit from. */
 class LivekitError extends Error {
   constructor(code, message, options) {
     super(message || 'an error has occurred');
@@ -12852,6 +13617,8 @@ var RoomEvent;
   /**
    * Transcription received from a participant's track.
    * @beta
+   * @deprecated Register a text stream handler for the `lk.transcription` topic instead, via
+   * `room.registerTextStreamHandler('lk.transcription', handler)`.
    */
   RoomEvent["TranscriptionReceived"] = "transcriptionReceived";
   /**
@@ -13082,6 +13849,8 @@ var ParticipantEvent;
   /**
    * Transcription received from this participant as data source.
    * @beta
+   * @deprecated Register a text stream handler for the `lk.transcription` topic instead, via
+   * `room.registerTextStreamHandler('lk.transcription', handler)`.
    */
   ParticipantEvent["TranscriptionReceived"] = "transcriptionReceived";
   /**
@@ -13271,6 +14040,8 @@ var TrackEvent;
   TrackEvent["AudioTrackFeatureUpdate"] = "audioTrackFeatureUpdate";
   /**
    * @beta
+   * @deprecated Register a text stream handler for the `lk.transcription` topic instead, via
+   * `room.registerTextStreamHandler('lk.transcription', handler)`.
    */
   TrackEvent["TranscriptionReceived"] = "transcriptionReceived";
   /**
@@ -13670,7 +14441,7 @@ function screenCaptureToDisplayMediaStreamOptions(options) {
   // treat 0 as uncapped
   if (options.resolution && options.resolution.width > 0 && options.resolution.height > 0) {
     videoConstraints = typeof videoConstraints === 'boolean' ? {} : videoConstraints;
-    if (isSafari()) {
+    if (isSafariBased()) {
       videoConstraints = Object.assign(Object.assign({}, videoConstraints), {
         width: {
           max: options.resolution.width
@@ -14156,7 +14927,7 @@ function attachToElement(track, element) {
     });
     mediaStream.addTrack(track);
   }
-  if (!isSafari() || !(element instanceof HTMLVideoElement)) {
+  if (!isSafariBased() || !(element instanceof HTMLVideoElement)) {
     // when in low power mode (applies to both macOS and iOS), Safari will show a play/pause overlay
     // when a video starts that has the `autoplay` attribute is set.
     // we work around this by _not_ setting the autoplay attribute on safari and instead call `setTimeout(() => el.play(),0)` further down
@@ -14170,7 +14941,7 @@ function attachToElement(track, element) {
   // avoid flicker
   if (element.srcObject !== mediaStream) {
     element.srcObject = mediaStream;
-    if ((isSafari() || isFireFox()) && element instanceof HTMLVideoElement) {
+    if ((isSafariBased() || isFireFox()) && element instanceof HTMLVideoElement) {
       // Firefox also has a timing issue where video doesn't actually get attached unless
       // performed out-of-band
       // Safari 15 has a bug where in certain layouts, video element renders
@@ -14328,7 +15099,7 @@ function supportsAV1() {
   if (!('getCapabilities' in RTCRtpSender)) {
     return false;
   }
-  if (isSafari() || isFireFox()) {
+  if (isSafariBased() || isFireFox()) {
     // Safari 17 on iPhone14 reports AV1 capability, but does not actually support it
     // Firefox does support AV1, but SVC publishing is not supported
     return false;
@@ -14346,6 +15117,7 @@ function supportsAV1() {
   return hasAV1;
 }
 function supportsVP9() {
+  var _a;
   if (!('getCapabilities' in RTCRtpSender)) {
     return false;
   }
@@ -14354,16 +15126,9 @@ function supportsVP9() {
     // https://bugzilla.mozilla.org/show_bug.cgi?id=1633876
     return false;
   }
-  if (isSafari()) {
-    const browser = getBrowser();
-    if ((browser === null || browser === void 0 ? void 0 : browser.version) && compareVersions(browser.version, '16') < 0) {
-      // Safari 16 and below does not support VP9
-      return false;
-    }
-    if ((browser === null || browser === void 0 ? void 0 : browser.os) === 'iOS' && (browser === null || browser === void 0 ? void 0 : browser.osVersion) && compareVersions(browser.osVersion, '16') < 0) {
-      // Safari 16 and below on iOS does not support VP9 we need the iOS check to account for other browsers running webkit under the hood
-      return false;
-    }
+  if (((_a = compareWebKitVersion(getBrowser(), '16')) !== null && _a !== void 0 ? _a : 0) < 0) {
+    // Safari 16 and below does not support VP9
+    return false;
   }
   const capabilities = RTCRtpSender.getCapabilities('video');
   let hasVP9 = false;
@@ -14485,7 +15250,22 @@ function isSVCSimulcastSupportedByServer(serverVersion) {
   }
   return compareVersions(serverVersion, svcSimulcastMinServerVersion) > 0;
 }
+/**
+ * First server protocol that matches publisher m-sections by mid, not by position
+ * (livekit/livekit#5122). A stopped transceiver lets the browser put a later one into its
+ * m-section, so an older server can match that section to the wrong track.
+ */
+const stopTransceiverMinServerProtocol = 19;
+/**
+ * Whether the connected server handles stopped publisher transceivers. An unknown protocol is
+ * treated as unsupported, so the transceivers stay inactive as before.
+ */
+function isStopTransceiverSupportedByServer(serverProtocol) {
+  return (serverProtocol !== null && serverProtocol !== void 0 ? serverProtocol : 0) >= stopTransceiverMinServerProtocol;
+}
 function supportsSetSinkId(elm) {
+  // WebKit has `setSinkId` from 18.4, but it does not route remote WebRTC audio, and a call without
+  // a user gesture slows the audio down. See #1527, #1568 and #1635.
   if (!document || isSafariBased()) {
     return false;
   }
@@ -14508,13 +15288,15 @@ function isBrowserSupported() {
   }
   return supportsTransceiver() || supportsAddTrack();
 }
+/** Firefox on Gecko. Firefox on iOS runs WebKit, see {@link isSafariBased}. */
 function isFireFox() {
-  var _a;
-  return ((_a = getBrowser()) === null || _a === void 0 ? void 0 : _a.name) === 'Firefox';
+  let browser = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : getBrowser();
+  return (browser === null || browser === void 0 ? void 0 : browser.name) === 'Firefox' && browser.os !== 'iOS';
 }
+/** Chrome on Chromium. Chrome on iOS runs WebKit, see {@link isSafariBased}. */
 function isChromiumBased() {
-  const browser = getBrowser();
-  return !!browser && browser.name === 'Chrome' && browser.os !== 'iOS';
+  let browser = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : getBrowser();
+  return (browser === null || browser === void 0 ? void 0 : browser.name) === 'Chrome' && browser.os !== 'iOS';
 }
 function isScriptTransformSupportedForWorker() {
   // Chrome occasionally throws an `InvalidState` error when using script transforms directly after introducing this API in 141.
@@ -14524,13 +15306,9 @@ function isScriptTransformSupportedForWorker() {
   // @ts-ignore
   typeof window.RTCRtpScriptTransform !== 'undefined' && !isChromiumBased();
 }
-function isSafari() {
-  var _a;
-  return ((_a = getBrowser()) === null || _a === void 0 ? void 0 : _a.name) === 'Safari';
-}
 function isSafariBased() {
-  const b = getBrowser();
-  return (b === null || b === void 0 ? void 0 : b.name) === 'Safari' || (b === null || b === void 0 ? void 0 : b.os) === 'iOS';
+  let browser = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : getBrowser();
+  return (browser === null || browser === void 0 ? void 0 : browser.name) === 'Safari' || (browser === null || browser === void 0 ? void 0 : browser.os) === 'iOS';
 }
 /**
  * iPadOS has sent the desktop Macintosh user agent by default since iPadOS 13, so `getBrowser()`
@@ -14562,12 +15340,59 @@ function isSafari17Based() {
   const b = getBrowser();
   return (b === null || b === void 0 ? void 0 : b.name) === 'Safari' && b.version.startsWith('17.') || (b === null || b === void 0 ? void 0 : b.os) === 'iOS' && !!(b === null || b === void 0 ? void 0 : b.osVersion) && compareVersions(b.osVersion, '17') >= 0;
 }
-function isSafariSvcApi(browser) {
-  if (!browser) {
-    browser = getBrowser();
+/**
+ * The iOS version that the user agent of iOS 26 and later still reports. From this version on, the
+ * iOS version is only a lower bound for the WebKit version.
+ */
+const frozenIOSVersion = '18.6';
+const frozenMacVersion = '10.15.7';
+/**
+ * Compares the WebKit version with `threshold` and returns -1, 0 or 1, like {@link compareVersions}.
+ * Returns undefined when the browser is not WebKit based or the user agent cannot tell:
+ *
+ * - Safari's `Version/` token is exact.
+ * - Every iOS browser runs the system WebKit, so the iOS version stands in for it. iOS 26 and later
+ *   report a frozen `18.6`, which only says "18.6 or later".
+ * - An in-app web view (`WKWebView`) sends no `Version/` token. On iPadOS every browser sends the
+ *   Mac OS token, frozen at `10.15.7`, so it cannot tell either.
+ */
+function compareWebKitVersion(browser, threshold) {
+  if ((browser === null || browser === void 0 ? void 0 : browser.name) === 'Safari' && browser.version) {
+    return compareVersions(browser.version, threshold);
   }
-  // Safari 18.4 requires legacy svc api and scaleResolutionDown to be set
-  return (browser === null || browser === void 0 ? void 0 : browser.name) === 'Safari' && compareVersions(browser.version, '18.3') > 0 || (browser === null || browser === void 0 ? void 0 : browser.os) === 'iOS' && !!(browser === null || browser === void 0 ? void 0 : browser.osVersion) && compareVersions(browser.osVersion, '18.3') > 0;
+  if ((browser === null || browser === void 0 ? void 0 : browser.os) === 'iOS' && browser.osVersion && browser.osVersion !== frozenMacVersion) {
+    const result = compareVersions(browser.osVersion, threshold);
+    if (result < 0 && compareVersions(browser.osVersion, frozenIOSVersion) >= 0) {
+      return undefined;
+    }
+    return result;
+  }
+  return undefined;
+}
+/**
+ * WebKit before 12 ends the track on `replaceTrack(null)`, see
+ * https://bugs.webkit.org/show_bug.cgi?id=184911. WebKit 12 also first exposed the
+ * `RTCPeerConnectionIceEvent` constructor, so its presence proves the fix, also in web views that
+ * send no version. Other engines are not affected, and React Native may lack the global.
+ */
+function supportsPauseUpstream() {
+  return !isSafariBased() || typeof RTCPeerConnectionIceEvent !== 'undefined';
+}
+/**
+ * WebKit 18.4 changed the legacy SVC API and requires `scaleResolutionDownBy` on each encoding.
+ */
+function isSafariSvcApi() {
+  const browser = getBrowser();
+  if (!isSafariBased(browser)) {
+    return false;
+  }
+  const result = compareWebKitVersion(browser, '18.3');
+  if (result !== undefined) {
+    return result > 0;
+  }
+  // The Cookie Store API shipped in WebKit 18.4. It exists only in secure contexts, so a missing
+  // API does not prove an older version; that case keeps the old behavior.
+  return !!globalThis.cookieStore;
 }
 function isMobile() {
   var _a, _b;
@@ -14577,20 +15402,24 @@ function isMobile() {
     (_b = (_a = navigator.userAgentData) === null || _a === void 0 ? void 0 : _a.mobile) !== null && _b !== void 0 ? _b : /Tablet|iPad|Mobile|Android|BlackBerry/.test(navigator.userAgent)
   );
 }
+/**
+ * WebKit before 17.2 cannot encrypt simulcast layers, see
+ * https://bugs.webkit.org/show_bug.cgi?id=257803.
+ */
 function isE2EESimulcastSupported() {
   const browser = getBrowser();
-  const supportedSafariVersion = '17.2'; // see https://bugs.webkit.org/show_bug.cgi?id=257803
-  if (browser) {
-    if (browser.name !== 'Safari' && browser.os !== 'iOS') {
-      return true;
-    } else if (browser.os === 'iOS' && browser.osVersion && compareVersions(browser.osVersion, supportedSafariVersion) >= 0) {
-      return true;
-    } else if (browser.name === 'Safari' && compareVersions(browser.version, supportedSafariVersion) >= 0) {
-      return true;
-    } else {
-      return false;
-    }
+  if (!browser) {
+    return false;
   }
+  if (!isSafariBased(browser)) {
+    return true;
+  }
+  const result = compareWebKitVersion(browser, '17.2');
+  if (result !== undefined) {
+    return result >= 0;
+  }
+  // The Custom Highlight API shipped in WebKit 17.2.
+  return typeof CSS !== 'undefined' && 'highlights' in CSS;
 }
 function isWeb() {
   return typeof document !== 'undefined';
@@ -14627,6 +15456,13 @@ function getReactNativeOs() {
   }
   return undefined;
 }
+function getReactNativeOsVersion() {
+  var _a;
+  if (!isReactNative()) {
+    return undefined;
+  }
+  return (_a = getLKReactNativeInfo()) === null || _a === void 0 ? void 0 : _a.osVersion;
+}
 function getDevicePixelRatio() {
   if (isWeb()) {
     return window.devicePixelRatio;
@@ -14647,6 +15483,20 @@ function getDevicePixelRatio() {
  *   - -1 if v1 is less than v2
  *   - 0 if v1 and v2 are equal
  */
+/**
+ * A random version 4 UUID. `crypto.randomUUID` is missing in Safari before 15.4, so this falls
+ * back to `crypto.getRandomValues`.
+ */
+function randomUUID() {
+  if (typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = bytes[6] & 0x0f | 0x40; // version 4
+  bytes[8] = bytes[8] & 0x3f | 0x80; // variant 10
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  return "".concat(hex.slice(0, 8), "-").concat(hex.slice(8, 12), "-").concat(hex.slice(12, 16), "-").concat(hex.slice(16, 20), "-").concat(hex.slice(20));
+}
 function compareVersions(v1, v2) {
   const parts1 = v1.split('.');
   const parts2 = v2.split('.');
@@ -14690,17 +15540,34 @@ const getIntersectionObserver = () => {
   }
   return intersectionObserver;
 };
+let wrapperSdkInfo;
+/**
+ * For LiveKit SDKs built on top of livekit-client (e.g. Unity WebGL).
+ * Reports the wrapper as the client SDK to the server, and moves livekit-client's
+ * own version to `ClientInfo.other_sdks`. Pass `undefined` to reset.
+ * Meant for wrapper SDKs, not for apps.
+ * @hidden
+ */
+function setWrapperSdkInfo(info) {
+  wrapperSdkInfo = info;
+}
 function getClientInfo(capabilities) {
-  var _a;
+  var _a, _b, _c;
+  let sdk = isReactNative() ? ClientInfo_SDK.REACT_NATIVE : ClientInfo_SDK.JS;
+  if (wrapperSdkInfo) {
+    sdk = ClientInfo_SDK[wrapperSdkInfo.sdk];
+  }
   const info = new ClientInfo({
     capabilities,
-    sdk: ClientInfo_SDK.JS,
+    sdk,
     protocol: protocolVersion,
     clientProtocol,
-    version
+    version: (_a = wrapperSdkInfo === null || wrapperSdkInfo === void 0 ? void 0 : wrapperSdkInfo.version) !== null && _a !== void 0 ? _a : version,
+    otherSdks: wrapperSdkInfo ? "js:".concat(version) : undefined
   });
   if (isReactNative()) {
-    info.os = (_a = getReactNativeOs()) !== null && _a !== void 0 ? _a : '';
+    info.os = (_b = getReactNativeOs()) !== null && _b !== void 0 ? _b : '';
+    info.osVersion = (_c = getReactNativeOsVersion()) !== null && _c !== void 0 ? _c : '';
   }
   return info;
 }
@@ -15214,8 +16081,11 @@ function getAbortReasonAsString(signal) {
       return reason;
     case 'object':
       return reason instanceof Error ? reason.message : defaultMessage;
+    case 'undefined':
+      // Safari before 15.4 has no `AbortSignal.reason`
+      return defaultMessage;
     default:
-      return 'toString' in reason ? reason.toString() : defaultMessage;
+      return String(reason);
   }
 }
 function getErrorDescription(error, errorCategory) {
@@ -15546,7 +16416,7 @@ class DeviceManager {
         let devices = yield navigator.mediaDevices.enumerateDevices();
         if (requestPermissions &&
         // for safari we need to skip this check, as otherwise it will re-acquire user media and fail on iOS https://bugs.webkit.org/show_bug.cgi?id=179363
-        !(isSafari() && _this.hasDeviceInUse(kind))) {
+        !(isSafariBased() && _this.hasDeviceInUse(kind))) {
           const isDummyDeviceOrEmpty = devices.filter(d => !kind || d.kind === kind).length === 0 || devices.some(device => {
             const noLabel = device.label === '';
             const isRelevant = kind ? device.kind === kind : true;
@@ -15602,2685 +16472,7 @@ class DeviceManager {
   }
 }
 DeviceManager.mediaDeviceKinds = ['audioinput', 'audiooutput', 'videoinput'];
-DeviceManager.userMediaPromiseMap = new Map();var QueueTaskStatus;
-(function (QueueTaskStatus) {
-  QueueTaskStatus[QueueTaskStatus["WAITING"] = 0] = "WAITING";
-  QueueTaskStatus[QueueTaskStatus["RUNNING"] = 1] = "RUNNING";
-  QueueTaskStatus[QueueTaskStatus["COMPLETED"] = 2] = "COMPLETED";
-})(QueueTaskStatus || (QueueTaskStatus = {}));
-class AsyncQueue {
-  constructor() {
-    this.pendingTasks = new Map();
-    this.taskMutex = new _();
-    this.nextTaskIndex = 0;
-  }
-  run(task) {
-    return __awaiter(this, void 0, void 0, function* () {
-      const taskInfo = {
-        id: this.nextTaskIndex++,
-        enqueuedAt: Date.now(),
-        status: QueueTaskStatus.WAITING
-      };
-      this.pendingTasks.set(taskInfo.id, taskInfo);
-      const unlock = yield this.taskMutex.lock();
-      try {
-        taskInfo.executedAt = Date.now();
-        taskInfo.status = QueueTaskStatus.RUNNING;
-        return yield task();
-      } finally {
-        taskInfo.status = QueueTaskStatus.COMPLETED;
-        this.pendingTasks.delete(taskInfo.id);
-        unlock();
-      }
-    });
-  }
-  flush() {
-    return __awaiter(this, void 0, void 0, function* () {
-      return this.run(() => __awaiter(this, void 0, void 0, function* () {}));
-    });
-  }
-  snapshot() {
-    return Array.from(this.pendingTasks.values());
-  }
-}/**
- * Implementation of AbortSignal.any
- * Creates a signal that will be aborted when any of the given signals is aborted.
- * @link https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any
- */
-function abortSignalAny(signals) {
-  // Handle empty signals array
-  if (signals.length === 0) {
-    const controller = new AbortController();
-    return controller.signal;
-  }
-  // Fast path for single signal
-  if (signals.length === 1) {
-    return signals[0];
-  }
-  // Check if any signal is already aborted
-  for (const signal of signals) {
-    if (signal.aborted) {
-      return signal;
-    }
-  }
-  // Create a new controller for the combined signal
-  const controller = new AbortController();
-  const unlisteners = Array(signals.length);
-  // Function to clean up all event listeners
-  const cleanup = () => {
-    for (const unsubscribe of unlisteners) {
-      unsubscribe();
-    }
-  };
-  // Add event listeners to each signal
-  signals.forEach((signal, index) => {
-    const handler = () => {
-      controller.abort(signal.reason);
-      cleanup();
-    };
-    signal.addEventListener('abort', handler);
-    unlisteners[index] = () => signal.removeEventListener('abort', handler);
-  });
-  return controller.signal;
-}
-/**
- * Implementation of AbortSignal.timeout
- * Creates a signal that will be aborted after the specified timeout.
- * @link https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout
- */
-function abortSignalTimeout(ms) {
-  const controller = new AbortController();
-  setTimeout(() => {
-    controller.abort(new DOMException("signal timed out after ".concat(ms, " ms"), 'TimeoutError'));
-  }, ms);
-  return controller.signal;
-}/**
- * Opt-in registry that lets a development tool observe the state machines driving the connection
- * layer.
- *
- * The machines are private to the objects that own them and, more importantly, do not outlive them:
- * a full reconnect replaces the whole engine along with its `SignalClient`, so anything watching a
- * single machine reference goes blind exactly when the interesting part starts. Machines therefore
- * announce themselves here as they are constructed, and a subscriber sees the whole succession.
- *
- * Nothing is recorded until {@link enableMachineInspector} is called, which no shipping code does —
- * with the registry off, announcing is a comparison and a return.
- */
-/** Kept small: enough for a panel opened mid-session to see how the connection got where it is. */
-/** Announces a machine to whatever is watching. A no-op unless the inspector was enabled. */
-function announceMachine(label, machine) {
-  {
-    return;
-  }
-}const _excluded = ["client"];
-//#region src/emitter.ts
-/**
-* Minimal typed event emitter used internally by Fsm and BehavioralFsm.
-*
-* Two listener categories exist at runtime: named listeners (keyed by event
-* name) and wildcard listeners (keyed as `"*"`). The wildcard fires on EVERY
-* emit, regardless of event name, and its callback receives both the event
-* name and the data. Named listeners receive only the data.
-*
-* @typeParam TEventMap - Record mapping event names to their payload types.
-*   Constrains `on()` and `emit()` to matching event/payload pairs.
-*/
-var Emitter = class Emitter {
-  constructor() {
-    _defineProperty(this, "listeners", /* @__PURE__ */new Map());
-  }
-  on(event, cb) {
-    let set = this.listeners.get(event);
-    if (!set) {
-      set = /* @__PURE__ */new Set();
-      this.listeners.set(event, set);
-    }
-    set.add(cb);
-    return {
-      off: () => {
-        set.delete(cb);
-      }
-    };
-  }
-  /**
-  * Emit a named event, notifying wildcard listeners first, then named listeners.
-  *
-  * Wildcard listeners receive `(eventName, data)`; named listeners receive
-  * only `data`. The firing order (wildcards before named) is intentional —
-  * it lets relay listeners (like Fsm's bfsm proxy) observe all events
-  * before specific subscribers react.
-  */
-  emit(event, data) {
-    const wildcards = this.listeners.get("*");
-    if (wildcards) for (const cb of wildcards) cb(event, data);
-    const named = this.listeners.get(event);
-    if (named) for (const cb of named) cb(data);
-  }
-  /**
-  * Remove all listeners (named and wildcard).
-  *
-  * Existing `Subscription` objects remain valid — their `off()` closures
-  * hold a reference to the now-empty Set, so calling them is harmless.
-  * Called by `dispose()` to prevent memory retention after an FSM shuts down.
-  */
-  clear() {
-    this.listeners.clear();
-  }
-};
-
-//#endregion
-//#region src/json-safe.ts
-/**
-* Thrown internally when the walk hits a value that can't survive a
-* serialization boundary. Callers catch this to attach FSM/input context
-* before re-throwing a fully descriptive error — see `path`/`label` below.
-*/
-var NonSerializableValueError = class extends Error {
-  constructor(path, label) {
-    super("non-serializable value at ".concat(path, " (").concat(label, ")"));
-    this.path = path;
-    this.label = label;
-  }
-};
-/**
-* Deep-clones `value`, throwing `NonSerializableValueError` the moment it
-* finds anything that isn't `null`, a boolean, a finite number, a string, a
-* plain array, or a plain object. `rootPath` seeds the path used in error
-* messages — e.g. `"args"` so a nested failure reads as `args[1].onComplete`.
-*
-* Cloning (rather than just validating) is what keeps a returned snapshot
-* from aliasing live FSM state: mutating the snapshot afterward — or the
-* original value passed into a deferred `handle()` call — can't reach back
-* into the FSM's internal deferred queue.
-*/
-const cloneJsonSafe = (value, rootPath) => {
-  return cloneNode(value, rootPath, /* @__PURE__ */new Set());
-};
-const cloneNode = (value, path, ancestors) => {
-  if (value === null) return null;
-  switch (typeof value) {
-    case "string":
-    case "boolean":
-      return value;
-    case "number":
-      if (!Number.isFinite(value)) throw new NonSerializableValueError(path, describeNonFiniteNumber(value));
-      return value;
-    case "object":
-      return cloneObject(value, path, ancestors);
-    default:
-      throw new NonSerializableValueError(path, typeof value);
-  }
-};
-const cloneObject = (obj, path, ancestors) => {
-  var _obj$constructor$name, _obj$constructor;
-  if (ancestors.has(obj)) throw new NonSerializableValueError(path, "circular reference");
-  if (Array.isArray(obj)) {
-    if (obj.length !== Object.keys(obj).length) throw new NonSerializableValueError(path, "sparse array or array with non-index properties");
-    ancestors.add(obj);
-    const cloned = obj.map((item, i) => cloneNode(item, "".concat(path, "[").concat(i, "]"), ancestors));
-    ancestors.delete(obj);
-    return cloned;
-  }
-  const proto = Object.getPrototypeOf(obj);
-  if (proto !== Object.prototype && proto !== null) throw new NonSerializableValueError(path, (_obj$constructor$name = (_obj$constructor = obj.constructor) === null || _obj$constructor === void 0 ? void 0 : _obj$constructor.name) !== null && _obj$constructor$name !== void 0 ? _obj$constructor$name : "object");
-  ancestors.add(obj);
-  const cloned = {};
-  for (const key of Object.keys(obj)) {
-    const value = cloneNode(obj[key], "".concat(path, ".").concat(key), ancestors);
-    Object.defineProperty(cloned, key, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true
-    });
-  }
-  ancestors.delete(obj);
-  return cloned;
-};
-const describeNonFiniteNumber = n => {
-  if (Number.isNaN(n)) return "NaN";
-  return n > 0 ? "Infinity" : "-Infinity";
-};
-/**
-* Deep-clones `value` WITHOUT validating it — unlike `cloneJsonSafe`, this
-* never throws. Plain objects/arrays are cloned recursively (so a caller
-* can't alias state back into whatever holds the result); anything else
-* (functions, `Date`/`Map`/class instances, symbols, non-finite numbers,
-* etc.) is passed through by reference as-is.
-*
-* This is `rehydrate()`'s side of the aliasing guarantee: `dehydrate()`
-* validates-and-clones on the way OUT (via `cloneJsonSafe`), but `rehydrate()`
-* trusts the snapshot it's given is already valid data — re-validating on
-* the way IN would be a redundant, unwanted asymmetry (see the build plan's
-* disclosed known gaps). We still need the clone so mutating the caller's
-* snapshot object after `rehydrate()` returns can't reach into the live
-* FSM's internal deferred queue.
-*
-* Cycle-safe: a value that contains itself is returned as-is (by reference)
-* rather than cloned infinitely — there's no validation step here to make
-* that throw, so silently keeping the shared reference is the only option
-* that doesn't hang.
-*/
-const cloneDeep = function (value) {
-  let ancestors = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : /* @__PURE__ */new Set();
-  if (value === null || typeof value !== "object") return value;
-  if (ancestors.has(value)) return value;
-  if (Array.isArray(value)) {
-    ancestors.add(value);
-    const cloned = value.map(item => cloneDeep(item, ancestors));
-    ancestors.delete(value);
-    return cloned;
-  }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return value;
-  ancestors.add(value);
-  const cloned = {};
-  for (const key of Object.keys(value)) {
-    const clonedValue = cloneDeep(value[key], ancestors);
-    Object.defineProperty(cloned, key, {
-      value: clonedValue,
-      enumerable: true,
-      writable: true,
-      configurable: true
-    });
-  }
-  ancestors.delete(value);
-  return cloned;
-};
-
-//#endregion
-//#region src/types.ts
-/**
-* Symbol used as a property key to identify machina FSM instances at runtime.
-* Each class stamps itself with a MachinaType value so the ChildLink adapter
-* can dispatch handle()/canHandle()/reset() correctly without circular imports.
-*/
-const MACHINA_TYPE = Symbol("machina.type");
-
-//#endregion
-//#region src/behavioral-fsm.ts
-const MAX_TRANSITION_DEPTH = 20;
-/**
-* Defines FSM behavior (states + transitions) while tracking per-client state
-* in a `WeakMap`. A single `BehavioralFsm` instance can drive any number of
-* independent client objects simultaneously — each gets its own state,
-* deferred queue, and lifecycle.
-*
-* Prefer `createBehavioralFsm()` over constructing this directly — the factory
-* infers all generic parameters from the config object.
-*
-* All public methods silently no-op after `dispose()` is called.
-*
-* @typeParam TClient - The client object type. Must be an object (non-primitive)
-*   so it can serve as a WeakMap key.
-* @typeParam TStateNames - String literal union of valid state names.
-* @typeParam TInputNames - String literal union of valid input names.
-* @typeParam TBubbles - String literal union of inputs this FSM declares via
-*   `bubbles`. Type-only — carried so `BubblesOfInstance` can extract it from
-*   a constructed instance; nothing at runtime reads this generic.
-*/
-var BehavioralFsm = class BehavioralFsm {
-  constructor(config) {
-    _defineProperty(this, "id", void 0);
-    _defineProperty(this, "initialState", void 0);
-    _defineProperty(this, MACHINA_TYPE, "BehavioralFsm");
-    _defineProperty(this, "states", void 0);
-    _defineProperty(this, "emitter", new Emitter());
-    _defineProperty(this, "clients", /* @__PURE__ */new WeakMap());
-    _defineProperty(this, "knownClients", /* @__PURE__ */new Set());
-    _defineProperty(this, "childSubscriptions", []);
-    _defineProperty(this, "disposed", false);
-    _defineProperty(this, "transitionDepth", 0);
-    this.id = config.id;
-    this.initialState = config.initialState;
-    this.states = config.states;
-    this.wrapChildLinks();
-    this.setupChildSubscriptions();
-  }
-  /**
-  * Dispatch an input to the given client's current state handler.
-  *
-  * Delegation order: if the current state has a `_child` FSM that can
-  * handle the input, it is dispatched there. If the child emits `nohandler`,
-  * the input bubbles up to this FSM's local handler. If no handler exists
-  * here either, `nohandler` is emitted on this FSM's emitter.
-  *
-  * No-ops silently when disposed.
-  */
-  handle(client, inputName) {
-    var _this$states$meta$sta;
-    if (this.disposed) return;
-    const meta = this.getOrCreateClientMeta(client);
-    for (var _len = arguments.length, args = new Array(_len > 2 ? _len - 2 : 0), _key = 2; _key < _len; _key++) {
-      args[_key - 2] = arguments[_key];
-    }
-    meta.currentActionArgs = args;
-    const childLink = (_this$states$meta$sta = this.states[meta.state]) === null || _this$states$meta$sta === void 0 ? void 0 : _this$states$meta$sta._child;
-    if (childLink) {
-      if (childLink.canHandle(client, inputName)) {
-        try {
-          childLink.handle(client, inputName, ...args);
-        } finally {
-          meta.currentActionArgs = void 0;
-        }
-        return;
-      }
-    }
-    this.handleLocally(client, inputName, args, meta);
-  }
-  /**
-  * Returns true if the client's current state has a handler for `inputName`
-  * (or a catch-all `"*"` handler), or if the current state's `_child` chain
-  * can handle it — the check recurses to the same depth `handle()`'s
-  * delegation can actually reach, so a grandchild-only input answers true
-  * from the root. Does NOT initialize the client — no `_onEnter`, no
-  * events, no side effects. Unseen clients are treated as if they were
-  * already in `initialState`. Returns false when disposed.
-  */
-  canHandle(client, inputName) {
-    var _this$clients$get$sta, _this$clients$get, _stateObj$inputName;
-    if (this.disposed) return false;
-    const state = (_this$clients$get$sta = (_this$clients$get = this.clients.get(client)) === null || _this$clients$get === void 0 ? void 0 : _this$clients$get.state) !== null && _this$clients$get$sta !== void 0 ? _this$clients$get$sta : this.initialState;
-    const stateObj = this.states[state];
-    if ((_stateObj$inputName = stateObj === null || stateObj === void 0 ? void 0 : stateObj[inputName]) !== null && _stateObj$inputName !== void 0 ? _stateObj$inputName : stateObj === null || stateObj === void 0 ? void 0 : stateObj["*"]) return true;
-    const childLink = stateObj === null || stateObj === void 0 ? void 0 : stateObj._child;
-    return childLink ? childLink.canHandle(client, inputName) : false;
-  }
-  /**
-  * Transition the client back to `initialState`, firing `_onEnter` and
-  * lifecycle events as if entering it fresh. No-ops when disposed.
-  */
-  reset(client) {
-    if (this.disposed) return;
-    this.transition(client, this.initialState);
-  }
-  /**
-  * Returns the client's current state, or `undefined` if the client has
-  * never been initialized (i.e. `handle()`, `transition()`, or `reset()`
-  * have never been called for it). Does NOT trigger initialization.
-  */
-  currentState(client) {
-    var _this$clients$get2;
-    return (_this$clients$get2 = this.clients.get(client)) === null || _this$clients$get2 === void 0 ? void 0 : _this$clients$get2.state;
-  }
-  /**
-  * Directly transition `client` to `toState`, running the full lifecycle:
-  * `_onExit` for the current state → `transitioning` event → update state →
-  * `_onEnter` for new state → `transitioned` event → child reset → deferred
-  * queue replay → bounce (if `_onEnter` returned a state name).
-  *
-  * Same-state transitions are silently ignored. Transitions to unknown state
-  * names emit `invalidstate` instead of throwing. Throws if the transition
-  * depth exceeds `MAX_TRANSITION_DEPTH` (likely an `_onEnter` → transition loop).
-  *
-  * No-ops when disposed.
-  */
-  transition(client, toState) {
-    if (this.disposed) return;
-    const meta = this.getOrCreateClientMeta(client);
-    const fromState = meta.state;
-    if (toState === fromState) return;
-    if (!Object.hasOwn(this.states, toState)) {
-      this.emitter.emit("invalidstate", {
-        stateName: toState,
-        client
-      });
-      return;
-    }
-    this.transitionDepth++;
-    if (this.transitionDepth > MAX_TRANSITION_DEPTH) {
-      this.transitionDepth = 0;
-      throw new Error("Max transition depth (".concat(MAX_TRANSITION_DEPTH, ") exceeded in FSM \"").concat(this.id, "\". Likely an infinite _onEnter \u2192 transition loop."));
-    }
-    try {
-      const curStateObj = this.states[fromState];
-      const newStateObj = this.states[toState];
-      if (curStateObj !== null && curStateObj !== void 0 && curStateObj._onExit && typeof curStateObj._onExit === "function") {
-        const exitArgs = this.buildHandlerArgs(client, "", meta);
-        curStateObj._onExit(exitArgs);
-      }
-      meta.state = toState;
-      const payload = {
-        fromState,
-        toState,
-        client
-      };
-      this.emitter.emit("transitioning", payload);
-      let bounceTarget = void 0;
-      if (newStateObj !== null && newStateObj !== void 0 && newStateObj._onEnter && typeof newStateObj._onEnter === "function") {
-        const enterArgs = this.buildHandlerArgs(client, "", meta);
-        bounceTarget = newStateObj._onEnter(enterArgs);
-      }
-      this.emitter.emit("transitioned", payload);
-      const childLink = newStateObj === null || newStateObj === void 0 ? void 0 : newStateObj._child;
-      if (childLink) childLink.reset(client);
-      this.processQueue(client, meta);
-      if (typeof bounceTarget === "string" && meta.state === toState) this.transition(client, bounceTarget);
-    } finally {
-      this.transitionDepth--;
-    }
-  }
-  /**
-  * Returns the client's state as a dot-delimited path including any active
-  * child FSM states (e.g. `"active.connecting.retrying"`). Returns just the
-  * current state name when no child is active. Returns `""` for clients that
-  * have never been initialized (unlike `currentState()` which returns `undefined`).
-  */
-  compositeState(client) {
-    var _this$states$meta$sta2;
-    const meta = this.clients.get(client);
-    if (!meta) return "";
-    const childLink = (_this$states$meta$sta2 = this.states[meta.state]) === null || _this$states$meta$sta2 === void 0 ? void 0 : _this$states$meta$sta2._child;
-    if (childLink) {
-      const childComposite = childLink.compositeState(client);
-      if (childComposite) return "".concat(meta.state, ".").concat(childComposite);
-    }
-    return meta.state;
-  }
-  rehydrate(client, input) {
-    if (this.disposed) return;
-    if (typeof input === "string") {
-      this.rehydrateCompositePath(client, input);
-      return;
-    }
-    const writes = this.planSnapshotWrites(client, input);
-    for (const write of writes) write();
-  }
-  /**
-  * Snapshot everything machina tracks for `client`: current state, pending
-  * deferred inputs, and — recursively — the same for every `_child` that has
-  * ever seen this client, active or not. Feed the result to the object form
-  * of `rehydrate()` to restore it later, deferrals included.
-  *
-  * Returns `undefined` for a client this FSM has never seen (mirrors
-  * `currentState()`) — the call does NOT trigger initialization.
-  *
-  * Throws if any deferred input's args contain a non-serializable value
-  * (function, undefined, symbol, bigint, non-finite number, Date/Map/class
-  * instance, or a circular reference) — naming the input, its `until` target
-  * if any, the FSM id, and the exact value path. Throws for an Fsm child
-  * that's on `client`'s active path *relative to the true root* (consistent
-  * with `rehydrate()`'s conditional throw) — an Fsm owns its own context, so
-  * there's nothing per-client to snapshot. An Fsm child declared at a state
-  * `client` never visited, OR nested under a `BehavioralFsm` child that is
-  * itself off-path from the root, is skipped rather than throwing — neither
-  * has any per-client state to lose, so one Fsm child anywhere in the
-  * hierarchy doesn't disable `dehydrate()` for clients that never reach that
-  * branch, no matter how deeply nested the Fsm child is.
-  *
-  * Meant for clients at rest between `handle()` calls — `currentActionArgs`
-  * (the in-flight args mid-handler) has no meaning here and is excluded.
-  *
-  * @param isOnActivePath - @internal Whether this FSM itself is currently
-  * reachable from the true root's active path. Defaults to `true` for the
-  * public entry point (this FSM IS the root from its own perspective); the
-  * `ChildLink` adapter passes `false` down when recursing into a nested
-  * `BehavioralFsm` child that is itself off-path, so that child's own
-  * Fsm-child checks don't recompute reachability from its dormant local
-  * state alone.
-  */
-  dehydrate(client) {
-    let isOnActivePath = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : true;
-    const meta = this.clients.get(client);
-    if (!meta) return;
-    const snapshot = {
-      state: meta.state,
-      deferred: meta.deferredQueue.map(item => this.snapshotDeferredInput(item))
-    };
-    const children = this.collectChildSnapshots(client, meta.state, isOnActivePath);
-    if (children) snapshot.children = children;
-    return snapshot;
-  }
-  /**
-  * @internal
-  * Validates `snapshot` against this level's state graph and recurses into
-  * every declared child, returning write thunks to run only once the WHOLE
-  * tree — every level — validates successfully. Nothing is written here.
-  * Called by the object-form of `rehydrate()` and, recursively, by ChildLink
-  * so a nested BehavioralFsm participates in the same validate-then-write
-  * pass. Not part of the public persistence API — call `rehydrate()` instead.
-  */
-  planSnapshotWrites(client, snapshot) {
-    if (this.disposed) return [];
-    const state = snapshot.state,
-      deferred = snapshot.deferred,
-      children = snapshot.children;
-    if (!Object.hasOwn(this.states, state)) throw new Error("rehydrate: unknown state \"".concat(state, "\" in FSM \"").concat(this.id, "\". Valid states: ").concat(Object.keys(this.states).join(", ")));
-    const writes = [];
-    if (children) for (const stateName of Object.keys(children)) {
-      var _this$states$stateNam;
-      if (!Object.hasOwn(this.states, stateName)) throw new Error("rehydrate: unknown state \"".concat(stateName, "\" in FSM \"").concat(this.id, "\" referenced by snapshot.children."));
-      const childLink = (_this$states$stateNam = this.states[stateName]) === null || _this$states$stateNam === void 0 ? void 0 : _this$states$stateNam._child;
-      if (!childLink) throw new Error("rehydrate: state \"".concat(stateName, "\" in FSM \"").concat(this.id, "\" has no _child, but the snapshot has a children[\"").concat(stateName, "\"] entry."));
-      writes.push(...childLink.planRehydrate(client, children[stateName]));
-    }
-    const deferredQueue = deferred.map(item => _objectSpread2({
-      inputName: item.inputName,
-      args: cloneDeep(item.args)
-    }, item.untilState !== void 0 ? {
-      untilState: item.untilState
-    } : {}));
-    writes.push(() => {
-      if (!this.clients.has(client)) this.knownClients.add(new WeakRef(client));
-      this.clients.set(client, {
-        state,
-        deferredQueue
-      });
-    });
-    return writes;
-  }
-  rehydrateCompositePath(client, compositeState) {
-    const _compositeState$split = compositeState.split("."),
-      _compositeState$split2 = _toArray(_compositeState$split),
-      state = _compositeState$split2[0],
-      rest = _arrayLikeToArray(_compositeState$split2).slice(1);
-    if (!Object.hasOwn(this.states, state)) throw new Error("rehydrate: unknown state \"".concat(state, "\" in FSM \"").concat(this.id, "\". Valid states: ").concat(Object.keys(this.states).join(", ")));
-    if (rest.length > 0) {
-      var _this$states$state;
-      const childPath = rest.join(".");
-      const childLink = (_this$states$state = this.states[state]) === null || _this$states$state === void 0 ? void 0 : _this$states$state._child;
-      if (!childLink) throw new Error("rehydrate: state \"".concat(state, "\" in FSM \"").concat(this.id, "\" has no _child, but composite path \"").concat(compositeState, "\" requires one."));
-      childLink.rehydrate(client, childPath);
-    }
-    if (!this.clients.has(client)) this.knownClients.add(new WeakRef(client));
-    this.clients.set(client, {
-      state,
-      deferredQueue: []
-    });
-  }
-  /**
-  * Walks every declared state's `_child`, dehydrating each one that has ever
-  * seen `client`. The same child instance can be declared under multiple
-  * state names (shared child) — it's dehydrated once and the result is
-  * reused under every declaring state name, matching how the engine already
-  * treats shared children elsewhere (dispose, event subscriptions).
-  *
-  * Declaring names are grouped by `childLink.instance` (the actual FSM
-  * instance, not the `ChildLink` wrapper — `wrapChildLinks()` mints a fresh
-  * wrapper per declaring state, so grouping by wrapper would never hit for a
-  * shared child) BEFORE any `onPath` is computed or any child is dehydrated.
-  * A shared child's `onPath` is the OR of `stateName === activeState` across
-  * every declaring name in its group: at most one declaring name can ever
-  * equal `activeState`, so this combined flag is correct and, critically,
-  * independent of `Object.keys(this.states)` iteration order — computing
-  * `onPath` per-declaring-name and caching whichever one happened to run
-  * first would silently launder an on-path client's Fsm-child throw through
-  * an unrelated off-path declaring name.
-  *
-  * An off-path Fsm child (declared only at states other than `activeState`,
-  * OR nested anywhere under a `BehavioralFsm` child that is itself off-path
-  * relative to the true root) is skipped entirely rather than dehydrated:
-  * Fsm state isn't tracked per-client to begin with, so an off-path Fsm
-  * child has nothing to lose by being skipped — unlike a BehavioralFsm
-  * child's off-path meta, which is real per-client data. `isOnActivePath`
-  * is the inherited "am I even reachable from the root" flag; combining it
-  * with the group's `stateNames.includes(activeState)` check (rather than
-  * using that check alone) is what keeps a nested Fsm grandchild from
-  * throwing when its immediate BehavioralFsm parent is itself off-path —
-  * the parent's own dormant `activeState` is irrelevant once the parent
-  * isn't reachable. This keeps one Fsm child anywhere in the hierarchy from
-  * disabling `dehydrate()` for every client, only for clients actually on
-  * that branch.
-  */
-  collectChildSnapshots(client, activeState, isOnActivePath) {
-    const declaringNamesByInstance = /* @__PURE__ */new Map();
-    for (const stateName of Object.keys(this.states)) {
-      var _this$states$stateNam2;
-      const childLink = (_this$states$stateNam2 = this.states[stateName]) === null || _this$states$stateNam2 === void 0 ? void 0 : _this$states$stateNam2._child;
-      if (!childLink) continue;
-      const entry = declaringNamesByInstance.get(childLink.instance);
-      if (entry) entry.stateNames.push(stateName);else declaringNamesByInstance.set(childLink.instance, {
-        childLink,
-        stateNames: [stateName]
-      });
-    }
-    let children;
-    for (const _ref of declaringNamesByInstance.values()) {
-      const childLink = _ref.childLink;
-      const stateNames = _ref.stateNames;
-      const onPath = isOnActivePath && stateNames.includes(activeState);
-      if (childLink.instance[MACHINA_TYPE] === "Fsm" && !onPath) continue;
-      const childSnapshot = childLink.dehydrate(client, onPath);
-      if (childSnapshot) {
-        children !== null && children !== void 0 ? children : children = {};
-        for (const stateName of stateNames) children[stateName] = childSnapshot;
-      }
-    }
-    return children;
-  }
-  snapshotDeferredInput(item) {
-    let clonedArgs;
-    try {
-      clonedArgs = cloneJsonSafe(item.args, "args");
-    } catch (err) {
-      if (!(err instanceof NonSerializableValueError)) throw err;
-      const untilPart = item.untilState ? " (until \"".concat(item.untilState, "\")") : "";
-      throw new Error("dehydrate: deferred input \"".concat(item.inputName, "\"").concat(untilPart, " in FSM \"").concat(this.id, "\" has a non-serializable value at ").concat(err.path, " (").concat(err.label, ")"));
-    }
-    const snapshot = {
-      inputName: item.inputName,
-      args: clonedArgs
-    };
-    if (item.untilState !== void 0) snapshot.untilState = item.untilState;
-    return snapshot;
-  }
-  on(eventName, callback) {
-    if (this.disposed) return {
-      off() {}
-    };
-    return this.emitter.on(eventName, callback);
-  }
-  /**
-  * Emit a custom event through the FSM. Built-in lifecycle events are
-  * emitted automatically — this is for user-defined events from handlers.
-  * No-ops when disposed.
-  */
-  emit(eventName, data) {
-    if (this.disposed) return;
-    this.emitter.emit(eventName, data);
-  }
-  /**
-  * Permanently shut down this FSM. Irreversible — all subsequent method
-  * calls become silent no-ops. Tears down child subscriptions, clears all
-  * listeners, and cascades disposal to child FSMs (unless `preserveChildren`
-  * is set). The same child appearing in multiple states is disposed once.
-  */
-  dispose(options) {
-    this.disposed = true;
-    for (const sub of this.childSubscriptions) sub.off();
-    if (!(options !== null && options !== void 0 && options.preserveChildren)) {
-      const seen = /* @__PURE__ */new Set();
-      for (const stateName of Object.keys(this.states)) {
-        var _this$states$stateNam3;
-        const childLink = (_this$states$stateNam3 = this.states[stateName]) === null || _this$states$stateNam3 === void 0 ? void 0 : _this$states$stateNam3._child;
-        if (childLink && !seen.has(childLink.instance)) {
-          seen.add(childLink.instance);
-          childLink.dispose();
-        }
-      }
-    }
-    this.emitter.clear();
-  }
-  /**
-  * Walks all states at construction time, detects raw FSM instances assigned
-  * to _child, and wraps them into ChildLink adapters via createChildLink().
-  * Must run BEFORE setupChildSubscriptions() so the subscriptions see
-  * ChildLink objects, not raw FSM instances.
-  */
-  wrapChildLinks() {
-    for (const stateName of Object.keys(this.states)) {
-      const stateObj = this.states[stateName];
-      const rawChild = stateObj === null || stateObj === void 0 ? void 0 : stateObj._child;
-      if (!rawChild) continue;
-      if (typeof rawChild !== "object") throw new Error("State \"".concat(stateName, "\"._child: expected an Fsm or BehavioralFsm instance, got ").concat(String(rawChild)));
-      if (!(MACHINA_TYPE in rawChild)) throw new Error("State \"".concat(stateName, "\"._child: expected an Fsm or BehavioralFsm instance, got a plain object"));
-      stateObj._child = createChildLink(rawChild);
-    }
-  }
-  /**
-  * Walks all states at construction time, finds states with _child, and
-  * subscribes once to each unique child's wildcard events. Subscriptions are
-  * stored for cleanup in dispose(). We deduplicate by `childLink.instance`
-  * (the underlying Fsm/BehavioralFsm instance), not the `ChildLink` wrapper —
-  * `wrapChildLinks()` mints a fresh wrapper per declaring state, so a child
-  * shared across states would otherwise get one subscription PER declaring
-  * state, each independently walking known clients and relaying events. That
-  * silently double-fires client-less relays (Fsm-child events, or a
-  * BehavioralFsm child's custom `emit()` with no `client` in the payload)
-  * whenever two different clients are active on two different declaring
-  * names at once — the same wrapper-vs-instance identity bug
-  * `collectChildSnapshots()` had before its #184 fix.
-  */
-  setupChildSubscriptions() {
-    const seenInstances = /* @__PURE__ */new Set();
-    for (const stateName of Object.keys(this.states)) {
-      var _this$states$stateNam4;
-      const childLink = (_this$states$stateNam4 = this.states[stateName]) === null || _this$states$stateNam4 === void 0 ? void 0 : _this$states$stateNam4._child;
-      if (!childLink || seenInstances.has(childLink.instance)) continue;
-      seenInstances.add(childLink.instance);
-      const sub = childLink.onAny((eventName, data) => {
-        if (eventName === "nohandler") {
-          var _payload$args;
-          const payload = data;
-          if (payload.client !== void 0) this.bubbleNohandler(payload.client, childLink, payload.inputName, (_payload$args = payload.args) !== null && _payload$args !== void 0 ? _payload$args : []);else for (const ref of this.knownClients) {
-            var _payload$args2;
-            const client = ref.deref();
-            if (client === void 0) {
-              this.knownClients.delete(ref);
-              continue;
-            }
-            this.bubbleNohandler(client, childLink, payload.inputName, (_payload$args2 = payload.args) !== null && _payload$args2 !== void 0 ? _payload$args2 : []);
-          }
-          return;
-        }
-        const payload = data;
-        if (payload && typeof payload === "object" && "client" in payload) {
-          if (this.isChildActiveForClient(payload.client, childLink)) this.emitter.emit(eventName, data);
-        } else for (const ref of this.knownClients) {
-          const client = ref.deref();
-          if (!client) {
-            this.knownClients.delete(ref);
-            continue;
-          }
-          if (this.isChildActiveForClient(client, childLink)) {
-            this.emitter.emit(eventName, data);
-            break;
-          }
-        }
-      });
-      this.childSubscriptions.push(sub);
-    }
-  }
-  /**
-  * Bubbles a child nohandler to the parent for the given client.
-  * Only fires if the client is currently in a state that has this childLink.
-  * Extracted from the lambda in setupChildSubscriptions to keep it readable.
-  */
-  bubbleNohandler(client, childLink, inputName, args) {
-    if (!this.isChildActiveForClient(client, childLink)) return;
-    const meta = this.clients.get(client);
-    meta.currentActionArgs = args;
-    this.handleLocally(client, inputName, args, meta);
-  }
-  /**
-  * Returns true if the given client is currently in a parent state whose
-  * _child resolves to the same underlying instance as childLink. Returns
-  * false if the client has no meta (never initialized) or is in a state
-  * with a different (or no) child.
-  *
-  * Compares `.instance`, not the `ChildLink` wrapper itself — setupChildSubscriptions()
-  * dedupes subscriptions by instance and keeps only ONE representative wrapper
-  * per shared child, so the client's actual active declaring state may hold a
-  * DIFFERENT wrapper for that same instance (wrapChildLinks() mints one per
-  * declaring state). Comparing wrappers directly would only ever match the one
-  * declaring state whose wrapper happened to be kept for the subscription,
-  * silently breaking relay for every other declaring name of a shared child.
-  */
-  isChildActiveForClient(client, childLink) {
-    var _this$states$meta$sta3;
-    const meta = this.clients.get(client);
-    if (!meta) return false;
-    return ((_this$states$meta$sta3 = this.states[meta.state]) === null || _this$states$meta$sta3 === void 0 || (_this$states$meta$sta3 = _this$states$meta$sta3._child) === null || _this$states$meta$sta3 === void 0 ? void 0 : _this$states$meta$sta3.instance) === childLink.instance;
-  }
-  /**
-  * The inner handler dispatch — no delegation, no initialization side effects
-  * beyond what getOrCreateClientMeta already did. Called by handle() after
-  * the delegation check, and by the nohandler child listener for bubbling.
-  */
-  handleLocally(client, inputName, args, meta) {
-    var _stateObj$inputName2;
-    const stateObj = this.states[meta.state];
-    const handler = (_stateObj$inputName2 = stateObj === null || stateObj === void 0 ? void 0 : stateObj[inputName]) !== null && _stateObj$inputName2 !== void 0 ? _stateObj$inputName2 : stateObj === null || stateObj === void 0 ? void 0 : stateObj["*"];
-    if (!handler) {
-      this.emitter.emit("nohandler", {
-        inputName,
-        args,
-        client
-      });
-      meta.currentActionArgs = void 0;
-      return;
-    }
-    try {
-      this.emitter.emit("handling", {
-        inputName,
-        client
-      });
-      const handlerArgs = this.buildHandlerArgs(client, inputName, meta);
-      let targetState = void 0;
-      if (typeof handler === "string") targetState = handler;else if (typeof handler === "function") targetState = handler(handlerArgs, ...args);
-      this.emitter.emit("handled", {
-        inputName,
-        client
-      });
-      if (typeof targetState === "string") this.transition(client, targetState);
-    } finally {
-      meta.currentActionArgs = void 0;
-    }
-  }
-  getOrCreateClientMeta(client) {
-    let meta = this.clients.get(client);
-    if (meta) return meta;
-    meta = {
-      state: void 0,
-      deferredQueue: []
-    };
-    this.clients.set(client, meta);
-    this.knownClients.add(new WeakRef(client));
-    this.transition(client, this.initialState);
-    return meta;
-  }
-  buildHandlerArgs(client, inputName, meta) {
-    return {
-      ctx: client,
-      inputName,
-      defer: opts => {
-        if (!meta.currentActionArgs) return;
-        const deferred = {
-          inputName,
-          args: [...meta.currentActionArgs],
-          untilState: opts === null || opts === void 0 ? void 0 : opts.until
-        };
-        meta.deferredQueue.push(deferred);
-        this.emitter.emit("deferred", {
-          inputName,
-          client
-        });
-      },
-      emit: (evtName, evtData) => {
-        this.emitter.emit(evtName, evtData);
-      }
-    };
-  }
-  processQueue(client, meta) {
-    const toReplay = [];
-    const remaining = [];
-    for (const item of meta.deferredQueue) if (item.untilState === void 0 || item.untilState === meta.state) toReplay.push(item);else remaining.push(item);
-    meta.deferredQueue = remaining;
-    for (const item of toReplay) this.handle(client, item.inputName, ...item.args);
-  }
-};
-/**
-* Internal factory called by `wrapChildLinks()` during construction.
-* Wraps a raw Fsm or BehavioralFsm instance in a uniform `ChildLink` adapter
-* so the parent engine doesn't need to know which type it's talking to.
-*
-* Users never call this directly — they assign an FSM instance to `_child`
-* in their state config and `wrapChildLinks()` handles the wrapping.
-*/
-function createChildLink(child) {
-  if (!child || typeof child !== "object") throw new Error("createChildLink: expected an Fsm or BehavioralFsm instance, got ".concat(String(child)));
-  const childType = child[MACHINA_TYPE];
-  if (childType === "BehavioralFsm") return {
-    instance: child,
-    canHandle(client, inputName) {
-      return child.canHandle(client, inputName);
-    },
-    handle(client, inputName) {
-      for (var _len2 = arguments.length, args = new Array(_len2 > 2 ? _len2 - 2 : 0), _key2 = 2; _key2 < _len2; _key2++) {
-        args[_key2 - 2] = arguments[_key2];
-      }
-      child.handle(client, inputName, ...args);
-    },
-    reset(client) {
-      child.transition(client, child.initialState);
-    },
-    onAny(callback) {
-      return child.on("*", callback);
-    },
-    compositeState(client) {
-      return child.compositeState(client);
-    },
-    rehydrate(client, compositeState) {
-      child.rehydrate(client, compositeState);
-    },
-    dehydrate(client, isOnActivePath) {
-      return child.dehydrate(client, isOnActivePath);
-    },
-    planRehydrate(client, snapshot) {
-      return child.planSnapshotWrites(client, snapshot);
-    },
-    dispose() {
-      child.dispose();
-    }
-  };
-  if (childType === "Fsm") return {
-    instance: child,
-    canHandle(_client, inputName) {
-      return child.canHandle(inputName);
-    },
-    handle(_client, inputName) {
-      for (var _len3 = arguments.length, args = new Array(_len3 > 2 ? _len3 - 2 : 0), _key3 = 2; _key3 < _len3; _key3++) {
-        args[_key3 - 2] = arguments[_key3];
-      }
-      child.handle(inputName, ...args);
-    },
-    reset(_client) {
-      child.reset();
-    },
-    onAny(callback) {
-      return child.on("*", callback);
-    },
-    compositeState(_client) {
-      return child.compositeState();
-    },
-    rehydrate(_client, _compositeState) {
-      throw new Error("rehydrate: cannot rehydrate an Fsm child. Fsm owns its own context; rehydrate is only valid for BehavioralFsm hierarchies.");
-    },
-    dehydrate(_client, _isOnActivePath) {
-      throw new Error("dehydrate: cannot dehydrate an Fsm child. Fsm owns its own context; dehydrate is only valid for BehavioralFsm hierarchies.");
-    },
-    planRehydrate(_client, _snapshot) {
-      throw new Error("rehydrate: cannot rehydrate an Fsm child. Fsm owns its own context; rehydrate is only valid for BehavioralFsm hierarchies.");
-    },
-    dispose() {
-      child.dispose();
-    }
-  };
-  throw new Error("createChildLink: expected an Fsm or BehavioralFsm instance, got [MACHINA_TYPE] = ".concat(String(childType !== null && childType !== void 0 ? childType : "undefined")));
-}
-
-//#endregion
-//#region src/fsm.ts
-/**
-* Single-client FSM. Wraps a BehavioralFsm and uses the config's `context`
-* object as the implicit client, so callers never pass a client argument.
-*
-* Prefer `createFsm()` over constructing this directly — the factory infers
-* all generic parameters from the config object.
-*
-* All public methods silently no-op after `dispose()` is called.
-*
-* @typeParam TCtx - The context type, inferred from `config.context`.
-* @typeParam TStateNames - String literal union of valid state names.
-* @typeParam TInputNames - String literal union of valid input names.
-* @typeParam TBubbles - String literal union of inputs this FSM declares via
-*   `bubbles`. Type-only — carried so `BubblesOfInstance` can extract it from
-*   a constructed instance; nothing at runtime reads this generic.
-*/
-var Fsm = class Fsm {
-  constructor(config) {
-    var _config$context;
-    _defineProperty(this, "id", void 0);
-    _defineProperty(this, "initialState", void 0);
-    _defineProperty(this, MACHINA_TYPE, "Fsm");
-    _defineProperty(this, "states", void 0);
-    _defineProperty(this, "bfsm", void 0);
-    _defineProperty(this, "context", void 0);
-    _defineProperty(this, "emitter", new Emitter());
-    _defineProperty(this, "disposed", false);
-    this.id = config.id;
-    this.initialState = config.initialState;
-    this.context = (_config$context = config.context) !== null && _config$context !== void 0 ? _config$context : {};
-    this.bfsm = new BehavioralFsm(config);
-    this.states = config.states;
-    this.bfsm.on("*", (eventName, data) => {
-      if (data && typeof data === "object" && "client" in data) {
-        data.client;
-          const payload = _objectWithoutProperties(data, _excluded);
-        this.emitter.emit(eventName, payload);
-      } else this.emitter.emit(eventName, data);
-    });
-    this.bfsm.transition(this.context, config.initialState);
-  }
-  /**
-  * Dispatch an input to the current state's handler.
-  * If a `_child` FSM in the current state can handle it, delegation occurs
-  * there first; unhandled inputs bubble up to the parent.
-  * No-ops silently when disposed.
-  */
-  handle(inputName) {
-    if (this.disposed) return;
-    for (var _len4 = arguments.length, args = new Array(_len4 > 1 ? _len4 - 1 : 0), _key4 = 1; _key4 < _len4; _key4++) {
-      args[_key4 - 1] = arguments[_key4];
-    }
-    this.bfsm.handle(this.context, inputName, ...args);
-  }
-  /**
-  * Returns true if the current state has a handler for `inputName`
-  * (or a catch-all `"*"` handler), or if the current state's `_child`
-  * chain can handle it (checked recursively, matching `handle()`'s
-  * delegation reach). Does not trigger initialization or any side
-  * effects. Returns false when disposed.
-  */
-  canHandle(inputName) {
-    if (this.disposed) return false;
-    return this.bfsm.canHandle(this.context, inputName);
-  }
-  /**
-  * Transition back to `initialState`, firing `_onEnter` and lifecycle
-  * events as if entering it fresh. No-ops silently when disposed.
-  */
-  reset() {
-    if (this.disposed) return;
-    this.bfsm.reset(this.context);
-  }
-  /**
-  * Returns the current state name. Always defined — Fsm eagerly
-  * initializes into `initialState` during construction.
-  */
-  currentState() {
-    return this.bfsm.currentState(this.context);
-  }
-  /**
-  * Directly transition to `toState`, firing `_onExit`, `_onEnter`, and
-  * lifecycle events. Same-state transitions are silently ignored.
-  * No-ops when disposed.
-  */
-  transition(toState) {
-    if (this.disposed) return;
-    this.bfsm.transition(this.context, toState);
-  }
-  /**
-  * Returns the current state as a dot-delimited path that includes
-  * any active child FSM states (e.g. `"active.connecting.retrying"`).
-  * Returns just the current state name when no child is active.
-  */
-  compositeState() {
-    return this.bfsm.compositeState(this.context);
-  }
-  on(eventName, callback) {
-    if (this.disposed) return {
-      off() {}
-    };
-    return this.emitter.on(eventName, callback);
-  }
-  /**
-  * Emit a custom event through the FSM. Built-in lifecycle events are
-  * emitted automatically — this is for user-defined events from handlers.
-  * Routes through the BehavioralFsm so all relay paths are consistent.
-  * No-ops when disposed.
-  */
-  emit(eventName, data) {
-    if (this.disposed) return;
-    this.bfsm.emit(eventName, data);
-  }
-  /**
-  * Permanently shut down this FSM. Irreversible — all subsequent method
-  * calls become silent no-ops. Clears all listeners and cascades disposal
-  * to child FSMs (unless `preserveChildren` is set).
-  */
-  dispose(options) {
-    this.disposed = true;
-    this.bfsm.dispose(options);
-    this.emitter.clear();
-  }
-};
-/**
-* Create a single-client FSM from a config object.
-*
-* Generic parameters are inferred automatically:
-* - `TCtx` comes from `config.context` (defaults to `{}` if omitted).
-* - `TStates` is captured with `const` inference to preserve string literal
-*   types, enabling compile-time validation of transition targets and `handle()`
-*   input names.
-*
-* State names, input names, and all handler signatures derive from `TStates`.
-*
-* @example
-* ```ts
-* const light = createFsm({
-*   id: "traffic-light",
-*   initialState: "green",
-*   context: { tickCount: 0 },
-*   states: {
-*     green:  { timeout: "yellow" },
-*     yellow: { timeout: "red" },
-*     red:    { timeout: "green" },
-*   },
-* });
-*
-* light.handle("timeout"); // transitions green → yellow
-* ```
-*/
-function createFsm(config) {
-  return new Fsm(config);
-}/**
- * Declares a handler for one input, restoring the payload typing that machina's `...unknown[]`
- * handler arguments give up.
- */
-function on(handler) {
-  return handler;
-}
-/**
- * Whether a transport-originated input belongs to the attempt that currently owns the session.
- * Inputs from a superseded attempt are dropped: its transport is already being replaced, so it can
- * neither declare the session live nor take it down.
- */
-function isCurrentAttempt(ctx, event) {
-  return event.attemptId === ctx.attemptId;
-}
-const attemptEstablished = on((_ref, event) => {
-  let ctx = _ref.ctx;
-  if (!isCurrentAttempt(ctx, event)) {
-    return;
-  }
-  return 'connected';
-});
-const startConnect = on(_ref2 => {
-  let ctx = _ref2.ctx;
-  ctx.attemptId += 1;
-  ctx.lastError = undefined;
-  return 'connecting';
-});
-const startReconnect = on(_ref3 => {
-  let ctx = _ref3.ctx;
-  ctx.attemptId += 1;
-  ctx.lastError = undefined;
-  return 'reconnecting';
-});
-const requestClose = on((_ref4, event) => {
-  let ctx = _ref4.ctx;
-  ctx.closeReason = event.reason;
-  return 'disconnecting';
-});
-const signalStates = {
-  new: {
-    connect: startConnect,
-    close: requestClose
-  },
-  connecting: {
-    connectComplete: attemptEstablished,
-    // An initial connect has no session to fall back on, so failure is terminal.
-    connectFailed: on((_ref5, event) => {
-      let ctx = _ref5.ctx;
-      ctx.lastError = event.error;
-      return 'closed';
-    }),
-    close: requestClose
-  },
-  connected: {
-    reconnect: startReconnect,
-    transportFailed: on((_ref6, event) => {
-      let ctx = _ref6.ctx;
-      if (!isCurrentAttempt(ctx, event)) {
-        // a transport that has already been replaced, reporting its close late
-        return;
-      }
-      ctx.lastError = event.reason;
-      return 'offline';
-    }),
-    close: requestClose
-  },
-  offline: {
-    connect: startConnect,
-    reconnect: startReconnect,
-    close: requestClose
-  },
-  reconnecting: {
-    reconnectComplete: attemptEstablished,
-    reconnectFailed: on((_ref7, event) => {
-      let ctx = _ref7.ctx;
-      ctx.lastError = event.error;
-      return event.recoverable ? 'offline' : 'closed';
-    }),
-    close: requestClose
-  },
-  // Owns the transport until the close handshake settles. Every path into this state is followed
-  // by a `closeComplete`, so it cannot become a trap.
-  disconnecting: {
-    closeComplete: 'closed'
-  },
-  // No transport, but the session may still be resumable: the engine resumes after an unexpected
-  // close just as it does from `offline`.
-  closed: {
-    connect: startConnect,
-    reconnect: startReconnect
-  }
-};
-/**
- * Lifecycle model of the signal connection.
- *
- * The machine deliberately does not own connection attempts: `SignalClient` performs the
- * asynchronous work and reports the outcome. It also does not decide *whether* to reconnect —
- * that policy (backoff, resume vs. full reconnect, region failover, giving up) belongs to
- * `RTCEngine`, so transport loss lands in `offline` rather than starting a reconnect on its own.
- *
- * Each client gets its own instance: the context is mutable and per-connection.
- */
-function createSignalMachine() {
-  let initialState = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : 'new';
-  const context = {
-    attemptId: 0
-  };
-  return createFsm({
-    id: 'signal',
-    initialState: initialState,
-    context,
-    states: signalStates
-  });
-}/**
- * [WebSocket](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) with [Streams API](https://developer.mozilla.org/en-US/docs/Web/API/Streams_API)
- *
- * @see https://web.dev/websocketstream/
- */
-class WebSocketStream {
-  get readyState() {
-    return this.ws.readyState;
-  }
-  constructor(url) {
-    let options = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {};
-    var _a, _b;
-    if ((_a = options.signal) === null || _a === void 0 ? void 0 : _a.aborted) {
-      throw new DOMException('This operation was aborted', 'AbortError');
-    }
-    this.url = url;
-    const ws = new WebSocket(url, (_b = options.protocols) !== null && _b !== void 0 ? _b : []);
-    ws.binaryType = 'arraybuffer';
-    this.ws = ws;
-    // React Native has non spec-compliant behavior on close() before open:
-    // iOS sends only `close`, and only once the TCP connect settles.
-    // Android ignores the close and will open the socket anyway.
-    // To fix this, close() before open rejects `opened` immediately.
-    let closeRequested;
-    let rejectOpened;
-    const closeWithInfo = function () {
-      let closeInfo = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : {};
-      if (ws.readyState === WebSocket.CONNECTING) {
-        closeRequested = closeInfo;
-        rejectOpened(ConnectionError.websocket('Websocket closed before the connection opened'));
-      }
-      const code = closeInfo.closeCode,
-        reason = closeInfo.reason;
-      ws.close(code, reason === undefined ? undefined : truncateCloseReason(reason));
-    };
-    this.opened = new TypedPromise((resolve, reject) => {
-      rejectOpened = reject;
-      const rejectHandler = () => {
-        reject(ConnectionError.websocket('Encountered websocket error during connection establishment'));
-      };
-      // Some WebSocket implementations (React Native on iOS, for one) report a handshake that ends
-      // before the socket opens as a bare `close` event with no `error` before it. Without this
-      // handler `opened` would stay pending forever in that case.
-      const closeBeforeOpenHandler = ev => {
-        reject(ConnectionError.websocket("Websocket closed during connection establishment with code ".concat(ev.code).concat(ev.reason ? ": ".concat(ev.reason) : '')));
-      };
-      ws.onopen = () => {
-        if (closeRequested) {
-          // React Native on Android ignored the close() and opened the socket anyway
-          closeWithInfo(closeRequested);
-          return;
-        }
-        resolve({
-          readable: new ReadableStream({
-            start(controller) {
-              ws.onmessage = _ref => {
-                let data = _ref.data;
-                // workaround for RN behavior, browsers drop these messages already
-                if (ws.readyState === WebSocket.OPEN) {
-                  controller.enqueue(data);
-                }
-              };
-              ws.onerror = e => controller.error(ConnectionError.websocket(getErrorDescription(e, 'websocket')));
-              ws.onclose = ev => {
-                if (ev.wasClean || ev.code === 1000) {
-                  controller.close();
-                } else {
-                  controller.error(ConnectionError.websocket("WS closed unexpectedly with code ".concat(ev.code)));
-                }
-              };
-            },
-            cancel: closeWithInfo
-          }),
-          writable: new WritableStream({
-            write(chunk) {
-              ws.send(chunk);
-            },
-            abort() {
-              ws.close();
-            },
-            close: closeWithInfo
-          }),
-          protocol: ws.protocol,
-          extensions: ws.extensions
-        });
-        ws.removeEventListener('error', rejectHandler);
-        ws.removeEventListener('close', closeBeforeOpenHandler);
-      };
-      ws.addEventListener('error', rejectHandler);
-      ws.addEventListener('close', closeBeforeOpenHandler);
-    });
-    this.closed = new TypedPromise((resolve, reject) => {
-      const rejectHandler = () => __awaiter(this, void 0, void 0, function* () {
-        const closePromise = new TypedPromise(res => {
-          if (ws.readyState === WebSocket.CLOSED) return;else {
-            ws.addEventListener('close', closeEv => {
-              res(closeEv);
-            }, {
-              once: true
-            });
-          }
-        });
-        const reason = yield TypedPromise.race([sleep(250), closePromise]);
-        if (!reason) {
-          reject(ConnectionError.websocket('Encountered unspecified websocket error without a timely close event'));
-        } else {
-          // if we can infer the close reason from the close event then resolve the promise, we don't need to throw
-          resolve(reason);
-        }
-      });
-      ws.addEventListener('close', _ref2 => {
-        let code = _ref2.code,
-          reason = _ref2.reason;
-        resolve({
-          closeCode: code,
-          reason
-        });
-        ws.removeEventListener('error', rejectHandler);
-      });
-      ws.addEventListener('error', rejectHandler);
-    });
-    if (options.signal) {
-      options.signal.onabort = () => closeWithInfo();
-    }
-    this.close = closeWithInfo;
-  }
-}
-/** `WebSocket.close` throws a `SyntaxError` for a reason longer than this many UTF-8 bytes. */
-const MAX_CLOSE_REASON_BYTES = 123;
-function truncateCloseReason(reason) {
-  const encoder = new TextEncoder();
-  if (encoder.encode(reason).length <= MAX_CLOSE_REASON_BYTES) {
-    return reason;
-  }
-  // cut on code point boundaries, so a multi-byte character is never split
-  let truncated = '';
-  let bytes = 0;
-  for (const char of reason) {
-    bytes += encoder.encode(char).length;
-    if (bytes > MAX_CLOSE_REASON_BYTES) {
-      break;
-    }
-    truncated += char;
-  }
-  return truncated;
-}const passThroughQueueSignals = ['syncState', 'trickle', 'offer', 'answer', 'simulate', 'leave'];
-/**
- * Whether a failed resume may be followed by another one. Mirrors how `RTCEngine` classifies these
- * errors: a server leave ends the session, and an expired token cannot be recovered by retrying.
- */
-function isRecoverableReconnectError(error) {
-  if (error instanceof ConnectionError) {
-    return error.reason !== ConnectionErrorReason.LeaveRequest && error.reason !== ConnectionErrorReason.NotAllowed;
-  }
-  return true;
-}
-function canPassThroughQueue(req) {
-  const canPass = passThroughQueueSignals.indexOf(req.case) >= 0;
-  livekitLogger.trace('request allowed to bypass queue:', {
-    canPass,
-    req
-  });
-  return canPass;
-}
-var SignalConnectionState;
-(function (SignalConnectionState) {
-  SignalConnectionState[SignalConnectionState["CONNECTING"] = 0] = "CONNECTING";
-  SignalConnectionState[SignalConnectionState["CONNECTED"] = 1] = "CONNECTED";
-  SignalConnectionState[SignalConnectionState["RECONNECTING"] = 2] = "RECONNECTING";
-  SignalConnectionState[SignalConnectionState["DISCONNECTING"] = 3] = "DISCONNECTING";
-  SignalConnectionState[SignalConnectionState["DISCONNECTED"] = 4] = "DISCONNECTED";
-})(SignalConnectionState || (SignalConnectionState = {}));
-/**
- * Public projection of the lifecycle machine's states. `new`, `offline` and `closed` are all
- * reported as `DISCONNECTED`: they differ in what may happen next
- */
-function lifecycleToConnectionState(lifecycle) {
-  switch (lifecycle) {
-    case 'connected':
-      return SignalConnectionState.CONNECTED;
-    case 'connecting':
-      return SignalConnectionState.CONNECTING;
-    case 'reconnecting':
-      return SignalConnectionState.RECONNECTING;
-    case 'disconnecting':
-      return SignalConnectionState.DISCONNECTING;
-    default:
-      return SignalConnectionState.DISCONNECTED;
-  }
-}
-/** specifies how much time (in ms) we allow for the ws to close its connection gracefully before continuing */
-const MAX_WS_CLOSE_TIME = 250;
-/**
- * How long (in ms) to wait for the first message after the WebSocket upgrade.
- */
-const JOIN_RESPONSE_TIMEOUT = 5000;
-/** @internal */
-class SignalClient {
-  get currentState() {
-    return lifecycleToConnectionState(this.lifecycleState);
-  }
-  get isDisconnected() {
-    const state = this.currentState;
-    return state === SignalConnectionState.DISCONNECTING || state === SignalConnectionState.DISCONNECTED;
-  }
-  /** Runtime lifecycle state, finer grained than the public {@link currentState} projection. */
-  get lifecycleState() {
-    return this.machine.currentState();
-  }
-  /** Id of the current connection attempt and of the transport it owns. */
-  get attemptId() {
-    return this.machine.context.attemptId;
-  }
-  /**
-   * Applies a lifecycle input and reports whether it moved the machine
-   */
-  sendLifecycleInput(input) {
-    const before = this.lifecycleState;
-    this.machine.handle(input.type, input);
-    return this.lifecycleState !== before;
-  }
-  /**
-   * Waits out a close that is already in flight. Establishing a session while one is tearing down
-   * would race it for the transport — the teardown can close the socket the new attempt just
-   * opened.
-   */
-  settleInFlightClose() {
-    return __awaiter(this, void 0, void 0, function* () {
-      this.log.debug('waiting for an in-flight close to settle before establishing a session');
-      (yield this.closingLock.lock())();
-    });
-  }
-  get isEstablishingConnection() {
-    return this.lifecycleState === 'connecting' || this.lifecycleState === 'reconnecting';
-  }
-  getNextRequestId() {
-    this._requestId += 1;
-    return this._requestId;
-  }
-  constructor() {
-    let useJSON = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : false;
-    let loggerOptions = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {};
-    var _a;
-    /** signal rtt in milliseconds */
-    this.rtt = 0;
-    this.log = livekitLogger;
-    this._requestId = 0;
-    this.useV0SignalPath = false;
-    /** @internal */
-    this.resetCallbacks = () => {
-      this.onAnswer = undefined;
-      this.onLeave = undefined;
-      this.onLocalTrackPublished = undefined;
-      this.onLocalTrackUnpublished = undefined;
-      this.onNegotiateRequested = undefined;
-      this.onOffer = undefined;
-      this.onRemoteMuteChanged = undefined;
-      this.onSubscribedQualityUpdate = undefined;
-      this.onTokenRefresh = undefined;
-      this.onTrickle = undefined;
-      this.onClose = undefined;
-      this.onMediaSectionsRequirement = undefined;
-    };
-    this.loggerContextCb = loggerOptions.loggerContextCb;
-    this.log = getLogger((_a = loggerOptions.loggerName) !== null && _a !== void 0 ? _a : LoggerNames.Signal, () => this.logContext);
-    this.useJSON = useJSON;
-    this.requestQueue = new AsyncQueue();
-    this.queuedRequests = [];
-    this.closingLock = new _();
-    this.connectionLock = new _();
-    this.machine = createSignalMachine();
-    this.machine.on('transitioned', _ref => {
-      let fromState = _ref.fromState,
-        toState = _ref.toState;
-      this.log.debug("signal lifecycle: ".concat(fromState, " -> ").concat(toState));
-    });
-    this.machine.on('nohandler', _ref2 => {
-      let inputName = _ref2.inputName;
-      this.log.debug("ignoring signal lifecycle input ".concat(inputName, " in state ").concat(this.lifecycleState));
-    });
-    // no-op unless a development tool asked for it; see utils/machineInspector
-    announceMachine('signal', this.machine);
-  }
-  get logContext() {
-    var _a, _b;
-    return (_b = (_a = this.loggerContextCb) === null || _a === void 0 ? void 0 : _a.call(this)) !== null && _b !== void 0 ? _b : {};
-  }
-  join(url_1, token_1, opts_1, abortSignal_1) {
-    return __awaiter(this, arguments, void 0, function (url, token, opts, abortSignal) {
-      var _this = this;
-      let useV0Path = arguments.length > 4 && arguments[4] !== undefined ? arguments[4] : false;
-      let publisherOffer = arguments.length > 5 ? arguments[5] : undefined;
-      return function* () {
-        if (_this.lifecycleState === 'disconnecting') {
-          yield _this.settleInFlightClose();
-        }
-        if (!_this.sendLifecycleInput({
-          type: 'connect'
-        })) {
-          // Proceeding would open a transport the lifecycle does not own: its completion would be
-          // discarded and the session left claiming a transport that had been torn down. Every caller
-          // that restarts a session closes the previous one first (see RTCEngine.restartConnection).
-          throw ConnectionError.internal("cannot establish a signal session from '".concat(_this.lifecycleState, "', close the current one first"));
-        }
-        _this.options = opts;
-        try {
-          const res = yield _this.connect(url, token, opts, abortSignal, useV0Path, publisherOffer);
-          return res;
-        } catch (e) {
-          // reported here rather than at each rejection site inside connect(), so that no failure
-          // path can leave the machine stuck in `connecting`
-          _this.sendLifecycleInput({
-            type: 'connectFailed',
-            error: e
-          });
-          throw e;
-        }
-      }();
-    });
-  }
-  reconnect(url, token, sid, reason) {
-    return __awaiter(this, void 0, void 0, function* () {
-      if (!this.options) {
-        this.log.warn('attempted to reconnect without signal options being set, ignoring');
-        return;
-      }
-      if (this.lifecycleState === 'disconnecting') {
-        yield this.settleInFlightClose();
-      }
-      if (!this.sendLifecycleInput({
-        type: 'reconnect'
-      })) {
-        throw ConnectionError.internal("cannot resume the signal session from '".concat(this.lifecycleState, "'"));
-      }
-      // clear ping interval and restart it once reconnected
-      this.clearPingInterval();
-      try {
-        const res = yield this.connect(url, token, Object.assign(Object.assign({}, this.options), {
-          reconnect: true,
-          sid,
-          reconnectReason: reason
-        }), undefined, this.useV0SignalPath);
-        return res;
-      } catch (e) {
-        this.sendLifecycleInput({
-          type: 'reconnectFailed',
-          error: e,
-          recoverable: isRecoverableReconnectError(e)
-        });
-        throw e;
-      }
-    });
-  }
-  connect(url_1, token_1, opts_1, abortSignal_1) {
-    return __awaiter(this, arguments, void 0, function (url, token, opts, abortSignal) {
-      var _this2 = this;
-      let useV0Path = arguments.length > 4 && arguments[4] !== undefined ? arguments[4] : false;
-      let publisherOffer = arguments.length > 5 ? arguments[5] : undefined;
-      return function* () {
-        const unlock = yield _this2.connectionLock.lock();
-        let rtcUrl;
-        let validateUrl;
-        try {
-          _this2.connectOptions = opts;
-          _this2.useV0SignalPath = useV0Path;
-          const clientInfo = getClientInfo(opts.clientInfoCapabilities);
-          const params = useV0Path ? createConnectionParams(token, clientInfo, opts) : yield createJoinRequestConnectionParams(token, clientInfo, opts, publisherOffer);
-          rtcUrl = createRtcUrl(url, params, useV0Path).toString();
-          validateUrl = createValidateUrl(rtcUrl).toString();
-        } catch (e) {
-          // the executor below owns the lock from here on
-          unlock();
-          throw e;
-        }
-        if (abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.aborted) {
-          unlock();
-          _this2.log.debug('signal connect abandoned before opening a transport');
-          throw ConnectionError.cancelled('Connection aborted');
-        }
-        return new Promise((resolve, reject) => __awaiter(_this2, void 0, void 0, function* () {
-          var _a, _b, _c, _d, _e;
-          try {
-            let alreadyAborted = false;
-            const abortHandler = eventOrError => __awaiter(this, void 0, void 0, function* () {
-              if (alreadyAborted) {
-                return;
-              }
-              alreadyAborted = true;
-              const target = eventOrError instanceof Event ? eventOrError.currentTarget : eventOrError;
-              const reason = getAbortReasonAsString(target, 'Abort handler called');
-              // send leave if we have an active stream writer (connection is open)
-              if (this.streamWriter && !this.isDisconnected) {
-                this.sendLeave().then(() => this.close(true, reason)).catch(e => {
-                  this.log.error(e);
-                  this.close(true, reason);
-                });
-              } else {
-                this.close(true, reason);
-              }
-              cleanupAbortHandlers();
-              // The caller may already have classified this failure: the connect timeout hands us a
-              // Timeout error. Only a genuine abort is a cancellation, and reporting a stalled connect as
-              // one makes the engine read it as user intent — skipping region failover and never
-              // recording the attempt against the backoff strategy (see Room.connect).
-              reject(eventOrError instanceof ConnectionError ? eventOrError : ConnectionError.cancelled(reason));
-            });
-            abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.addEventListener('abort', abortHandler);
-            const cleanupAbortHandlers = () => {
-              clearTimeout(wsTimeout);
-              abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.removeEventListener('abort', abortHandler);
-            };
-            const wsTimeout = setTimeout(() => {
-              abortHandler(ConnectionError.timeout('room connection has timed out (signal)'));
-            }, opts.websocketTimeout);
-            const redactedUrl = new URL(rtcUrl);
-            if (redactedUrl.searchParams.has('access_token')) {
-              redactedUrl.searchParams.set('access_token', '<redacted>');
-            }
-            if (this.ws) {
-              const startClose = performance.now();
-              yield this.teardownTransport('replaced by a new connection attempt');
-              this.log.debug("closed previous ws connection in ".concat(performance.now() - startClose, "ms"));
-            }
-            if (alreadyAborted) {
-              this.log.debug('signal connect abandoned after tearing down the previous transport');
-              return;
-            }
-            // the transport created below belongs to this attempt; events arriving from it after a
-            // newer attempt has started are dropped by the machine
-            const attemptId = this.attemptId;
-            this.log.info("signal connecting to ".concat(redactedUrl), {
-              reconnect: opts.reconnect,
-              reconnectReason: opts.reconnectReason
-            });
-            this.ws = new WebSocketStream(rtcUrl);
-            // A failed upgrade closes the socket, so `opened` and `closed` settle for the same cause — but
-            // only the `opened` path can classify it (a 401 is known after asking the validate endpoint).
-            // Noting the failure *before* the close handler is registered means it runs first, so a close
-            // that merely reflects a failed upgrade stands down and lets the classified error reach the
-            // caller. Any other close still fails the attempt straight away: after a successful upgrade
-            // nothing else would, short of the first-message timeout.
-            let upgradeFailed = false;
-            this.ws.opened.catch(() => {
-              upgradeFailed = true;
-            });
-            try {
-              this.ws.closed.then(closeInfo => {
-                if (this.isEstablishingConnection && !upgradeFailed) {
-                  reject(ConnectionError.internal("Websocket got closed during a (re)connection attempt: ".concat(closeInfo.reason)));
-                }
-                this.log.debug('websocket closed', {
-                  reason: closeInfo.reason,
-                  code: closeInfo.closeCode,
-                  attemptId,
-                  state: this.lifecycleState
-                });
-                // Every close of the live transport is reported, including a clean 1000 one: a server
-                // that drops signalling closes cleanly — a migration that never sends its
-                // `Leave{action=RESUME}` does exactly that — and treating that as "nothing happened"
-                // leaves the client believing it is still connected until something else notices.
-                // Closes we caused ourselves, and closes from a transport that has since been
-                // replaced, are dropped by the machine's state and attempt guards below rather than by
-                // a close-code test.
-                this.handleOnClose(closeInfo.reason || (closeInfo.closeCode === 1000 ? 'server closed the signal connection' : 'Unexpected WS error'), attemptId);
-                return;
-              }).catch(reason => {
-                if (this.isEstablishingConnection && !upgradeFailed) {
-                  reject(ConnectionError.internal("Websocket error during a (re)connection attempt: ".concat(reason)));
-                }
-              });
-              const connection = yield this.ws.opened.catch(reason => __awaiter(this, void 0, void 0, function* () {
-                if (alreadyAborted) {
-                  // the abort handler has already rejected this attempt; don't probe the validate
-                  // endpoint for a failure nobody is waiting on
-                  this.log.debug('signal connect abandoned while the websocket was opening');
-                  return;
-                }
-                if (this.lifecycleState !== 'connected') {
-                  // claimed synchronously, before the await below: the socket's close event is already
-                  // on its way and would otherwise reject first with a less useful error
-                  clearTimeout(wsTimeout);
-                  const error = yield this.handleConnectionError(reason, validateUrl);
-                  reject(error);
-                  return;
-                }
-                // other errors, handle
-                this.handleWSError(reason);
-                reject(reason);
-                return;
-              }));
-              clearTimeout(wsTimeout);
-              if (!connection) {
-                return;
-              }
-              const signalReader = connection.readable.getReader();
-              this.streamWriter = connection.writable.getWriter();
-              // wsTimeout only guarded the upgrade; guard the first-message read with
-              // its own deadline so a silent server can't hang join() forever.
-              // During reconnect, drop any stray messages that arrive before the
-              // ReconnectResponse so we do not declare the channel reconnected on the
-              // wrong signal.
-              let firstSignalResponse;
-              try {
-                const deadline = Date.now() + JOIN_RESPONSE_TIMEOUT;
-                // eslint-disable-next-line no-constant-condition
-                while (true) {
-                  const remaining = deadline - Date.now();
-                  if (remaining <= 0) {
-                    throw ConnectionError.timeout('signal connection timed out while waiting for the first message');
-                  }
-                  let readTimeout;
-                  const readResult = yield Promise.race([signalReader.read(), new Promise((_, rejectRead) => {
-                    readTimeout = setTimeout(() => {
-                      rejectRead(ConnectionError.timeout('signal connection timed out while waiting for the first message'));
-                    }, remaining);
-                  })]);
-                  clearTimeout(readTimeout);
-                  if (!readResult.value) {
-                    throw ConnectionError.internal('no message received as first message');
-                  }
-                  const parsed = parseSignalResponse(readResult.value);
-                  if (this.lifecycleState === 'reconnecting' && ((_a = parsed.message) === null || _a === void 0 ? void 0 : _a.case) !== 'reconnect' && ((_b = parsed.message) === null || _b === void 0 ? void 0 : _b.case) !== 'leave') {
-                    this.log.warn('dropping signal message while awaiting reconnect response', {
-                      messageCase: (_c = parsed.message) === null || _c === void 0 ? void 0 : _c.case
-                    });
-                    continue;
-                  }
-                  firstSignalResponse = parsed;
-                  break;
-                }
-              } catch (e) {
-                // No usable first message in time: release the reader and tear down the ws
-                // so we surface the timeout instead of leaking an open connection.
-                signalReader.releaseLock();
-                reject(e);
-                this.close();
-                return;
-              }
-              signalReader.releaseLock();
-              if (alreadyAborted) {
-                // The abort handler has already rejected this attempt and is closing the transport.
-                // Don't act on a join that raced it: `onJoined` would publish an abandoned session's
-                // state to the room.
-                this.log.debug('signal connect abandoned while waiting for the first message');
-                return;
-              }
-              // Validate the first message
-              const validation = this.validateFirstMessage(firstSignalResponse, (_d = opts.reconnect) !== null && _d !== void 0 ? _d : false);
-              if (!validation.isValid) {
-                reject(validation.error);
-                return;
-              }
-              // Handle join response
-              if (((_e = firstSignalResponse.message) === null || _e === void 0 ? void 0 : _e.case) === 'join') {
-                // Set up ping configuration
-                this.pingTimeoutDuration = firstSignalResponse.message.value.pingTimeout;
-                this.pingIntervalDuration = firstSignalResponse.message.value.pingInterval;
-                if (this.pingTimeoutDuration && this.pingTimeoutDuration > 0) {
-                  this.log.debug('ping config', {
-                    timeout: this.pingTimeoutDuration,
-                    interval: this.pingIntervalDuration
-                  });
-                }
-                if (this.onJoined) {
-                  this.onJoined(firstSignalResponse.message.value);
-                }
-              }
-              this.handleSignalConnected(connection, wsTimeout, attemptId);
-              resolve(validation.response);
-            } catch (e) {
-              reject(e);
-            } finally {
-              cleanupAbortHandlers();
-            }
-          } finally {
-            unlock();
-          }
-        }));
-      }();
-    });
-  }
-  startReadingLoop(signalReader) {
-    return __awaiter(this, void 0, void 0, function* () {
-      const attemptId = this.attemptId;
-      while (true) {
-        if (this.signalLatency) {
-          yield sleep(this.signalLatency);
-        }
-        try {
-          const _yield$signalReader$r = yield signalReader.read(),
-            done = _yield$signalReader$r.done,
-            value = _yield$signalReader$r.value;
-          if (done) {
-            break;
-          }
-          const resp = parseSignalResponse(value);
-          this.handleSignalResponse(resp);
-        } catch (e) {
-          // only an unexpected loss is an error: a read that fails because we closed the socket
-          // ourselves (or it was replaced) is logged at debug level by handleOnClose
-          yield this.handleOnClose('error in reading loop', attemptId, undefined, e);
-          break;
-        }
-      }
-    });
-  }
-  close() {
-    return __awaiter(this, arguments, void 0, function () {
-      var _this3 = this;
-      let updateState = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : true;
-      let reason = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : 'Close method called on signal client';
-      return function* () {
-        // when the lifecycle is already shutting down (or another close owns it), only the transport
-        // teardown below still applies — it is idempotent, so callers can always await a close
-        const drivesLifecycle = updateState && _this3.sendLifecycleInput({
-          type: 'close',
-          reason
-        });
-        const unlock = yield _this3.closingLock.lock();
-        try {
-          yield _this3.teardownTransport(reason);
-        } finally {
-          if (drivesLifecycle) {
-            _this3.sendLifecycleInput({
-              type: 'closeComplete'
-            });
-          }
-          unlock();
-        }
-      }();
-    });
-  }
-  /**
-   * Releases the transport and everything tied to it, without touching the lifecycle state. Used
-   * both by {@link close} and by paths that replace the transport under a live lifecycle (a new
-   * attempt, or an unexpected close that leaves the client in `offline`).
-   */
-  teardownTransport(reason) {
-    return __awaiter(this, void 0, void 0, function* () {
-      try {
-        this.clearPingInterval();
-        const ws = this.ws;
-        if (ws) {
-          // released before closing, so a close that throws cannot leave the transport attached
-          this.ws = undefined;
-          this.streamWriter = undefined;
-          ws.close({
-            closeCode: 1000,
-            reason
-          });
-          // calling `ws.close()` only starts the closing handshake (CLOSING state), prefer to wait until state is actually CLOSED
-          yield Promise.race([ws.closed, sleep(MAX_WS_CLOSE_TIME)]);
-        }
-      } catch (e) {
-        this.log.debug('websocket error while closing', {
-          error: e
-        });
-      }
-    });
-  }
-  // initial offer after joining
-  sendOffer(offer, offerId) {
-    this.log.debug('sending offer', {
-      offerSdp: offer.sdp
-    });
-    this.sendRequest({
-      case: 'offer',
-      value: toProtoSessionDescription(offer, offerId)
-    });
-  }
-  // answer a server-initiated offer
-  sendAnswer(answer, offerId) {
-    this.log.debug('sending answer', {
-      answerSdp: answer.sdp
-    });
-    return this.sendRequest({
-      case: 'answer',
-      value: toProtoSessionDescription(answer, offerId)
-    });
-  }
-  sendIceCandidate(candidate, target) {
-    this.log.debug('sending ice candidate', {
-      candidate
-    });
-    return this.sendRequest({
-      case: 'trickle',
-      value: new TrickleRequest({
-        candidateInit: JSON.stringify(candidate),
-        target
-      })
-    });
-  }
-  sendMuteTrack(trackSid, muted) {
-    return this.sendRequest({
-      case: 'mute',
-      value: new MuteTrackRequest({
-        sid: trackSid,
-        muted
-      })
-    });
-  }
-  sendAddTrack(req) {
-    return this.sendRequest({
-      case: 'addTrack',
-      value: req
-    });
-  }
-  sendUpdateLocalMetadata(metadata_1, name_1) {
-    return __awaiter(this, arguments, void 0, function (metadata, name) {
-      var _this4 = this;
-      let attributes = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : {};
-      return function* () {
-        const requestId = _this4.getNextRequestId();
-        yield _this4.sendRequest({
-          case: 'updateMetadata',
-          value: new UpdateParticipantMetadata({
-            requestId,
-            metadata,
-            name,
-            attributes
-          })
-        });
-        return requestId;
-      }();
-    });
-  }
-  sendUpdateTrackSettings(settings) {
-    this.sendRequest({
-      case: 'trackSetting',
-      value: settings
-    });
-  }
-  sendUpdateSubscription(sub) {
-    return this.sendRequest({
-      case: 'subscription',
-      value: sub
-    });
-  }
-  sendSyncState(sync) {
-    return this.sendRequest({
-      case: 'syncState',
-      value: sync
-    });
-  }
-  sendUpdateVideoLayers(trackSid, layers) {
-    return this.sendRequest({
-      case: 'updateLayers',
-      value: new UpdateVideoLayers({
-        trackSid,
-        layers
-      })
-    });
-  }
-  sendUpdateSubscriptionPermissions(allParticipants, trackPermissions) {
-    return this.sendRequest({
-      case: 'subscriptionPermission',
-      value: new SubscriptionPermission({
-        allParticipants,
-        trackPermissions
-      })
-    });
-  }
-  sendSimulateScenario(scenario) {
-    return this.sendRequest({
-      case: 'simulate',
-      value: scenario
-    });
-  }
-  sendPing() {
-    /** send both of ping and pingReq for compatibility to old and new server */
-    return Promise.all([this.sendRequest({
-      case: 'ping',
-      value: protoInt64.parse(Date.now())
-    }), this.sendRequest({
-      case: 'pingReq',
-      value: new Ping({
-        timestamp: protoInt64.parse(Date.now()),
-        rtt: protoInt64.parse(this.rtt)
-      })
-    })]);
-  }
-  sendUpdateLocalAudioTrack(trackSid, features) {
-    return this.sendRequest({
-      case: 'updateAudioTrack',
-      value: new UpdateLocalAudioTrack({
-        trackSid,
-        features
-      })
-    });
-  }
-  sendLeave() {
-    return this.sendRequest({
-      case: 'leave',
-      value: new LeaveRequest({
-        reason: DisconnectReason.CLIENT_INITIATED,
-        // server doesn't process this field, keeping it here to indicate the intent of a full disconnect
-        action: LeaveRequest_Action.DISCONNECT
-      })
-    });
-  }
-  sendPublishDataTrackRequest(handle, name, usesE2ee) {
-    return this.sendRequest({
-      case: 'publishDataTrackRequest',
-      value: new PublishDataTrackRequest({
-        pubHandle: handle,
-        name: name,
-        encryption: usesE2ee ? Encryption_Type.GCM : Encryption_Type.NONE
-      })
-    });
-  }
-  sendUnPublishDataTrackRequest(handle) {
-    return this.sendRequest({
-      case: 'unpublishDataTrackRequest',
-      value: new UnpublishDataTrackRequest({
-        pubHandle: handle
-      })
-    });
-  }
-  sendUpdateDataSubscription(sid, subscribe) {
-    return this.sendRequest({
-      case: 'updateDataSubscription',
-      value: new UpdateDataSubscription({
-        // FIXME: consider refactoring to allow caller to pass an array of events through
-        updates: [new UpdateDataSubscription_Update({
-          trackSid: sid,
-          subscribe
-        })]
-      })
-    });
-  }
-  sendRequest(message_1) {
-    return __awaiter(this, arguments, void 0, function (message) {
-      var _this5 = this;
-      let fromQueue = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : false;
-      return function* () {
-        // capture all requests while reconnecting and put them in a queue
-        // unless the request originates from the queue, then don't enqueue again
-        const canQueue = !fromQueue && !canPassThroughQueue(message);
-        const isHoldingRequests = _this5.lifecycleState === 'reconnecting' || _this5.queuedRequests.length > 0;
-        if (canQueue && isHoldingRequests) {
-          _this5.queuedRequests.push(() => __awaiter(_this5, void 0, void 0, function* () {
-            yield this.sendRequest(message, true);
-          }));
-          return;
-        }
-        // make sure previously queued requests are being sent first
-        if (!fromQueue) {
-          yield _this5.requestQueue.flush();
-        }
-        if (_this5.signalLatency) {
-          yield sleep(_this5.signalLatency);
-        }
-        // `leave` is the one request whose purpose is to be sent on the way out (an aborted connect
-        // attempt tells the server before tearing down), so it is allowed through for as long as the
-        // transport is still there
-        const isLeaveOnShutdown = message.case === 'leave' && !!_this5.streamWriter;
-        if (_this5.isDisconnected && !isLeaveOnShutdown) {
-          // Skip requests if the signal layer is disconnected
-          // This can happen if an event is sent in the mist of room.connect() initializing
-          _this5.log.debug("skipping signal request (type: ".concat(message.case, ") - SignalClient disconnected"));
-          return;
-        }
-        if (!_this5.streamWriter) {
-          _this5.log.error("cannot send signal request before connected, type: ".concat(message === null || message === void 0 ? void 0 : message.case));
-          return;
-        }
-        const req = new SignalRequest({
-          message
-        });
-        try {
-          if (_this5.useJSON) {
-            yield _this5.streamWriter.write(req.toJsonString());
-          } else {
-            yield _this5.streamWriter.write(req.toBinary().buffer);
-          }
-        } catch (e) {
-          _this5.log.error('error sending signal message', {
-            error: e
-          });
-        }
-      }();
-    });
-  }
-  handleSignalResponse(res) {
-    var _a, _b;
-    const msg = res.message;
-    if (msg == undefined) {
-      this.log.debug('received unsupported message');
-      return;
-    }
-    let pingHandled = false;
-    if (msg.case === 'answer') {
-      const sd = fromProtoSessionDescription(msg.value);
-      if (this.onAnswer) {
-        this.onAnswer(sd, msg.value.id, msg.value.midToTrackId);
-      }
-    } else if (msg.case === 'offer') {
-      const sd = fromProtoSessionDescription(msg.value);
-      if (this.onOffer) {
-        this.onOffer(sd, msg.value.id, msg.value.midToTrackId);
-      }
-    } else if (msg.case === 'trickle') {
-      const candidate = JSON.parse(msg.value.candidateInit);
-      if (this.onTrickle) {
-        this.onTrickle(candidate, msg.value.target);
-      }
-    } else if (msg.case === 'update') {
-      if (this.onParticipantUpdate) {
-        this.onParticipantUpdate((_a = msg.value.participants) !== null && _a !== void 0 ? _a : []);
-      }
-    } else if (msg.case === 'trackPublished') {
-      if (this.onLocalTrackPublished) {
-        this.onLocalTrackPublished(msg.value);
-      }
-    } else if (msg.case === 'speakersChanged') {
-      if (this.onSpeakersChanged) {
-        this.onSpeakersChanged((_b = msg.value.speakers) !== null && _b !== void 0 ? _b : []);
-      }
-    } else if (msg.case === 'leave') {
-      if (this.onLeave) {
-        this.onLeave(msg.value);
-      }
-    } else if (msg.case === 'mute') {
-      if (this.onRemoteMuteChanged) {
-        this.onRemoteMuteChanged(msg.value.sid, msg.value.muted);
-      }
-    } else if (msg.case === 'roomUpdate') {
-      if (this.onRoomUpdate && msg.value.room) {
-        this.onRoomUpdate(msg.value.room);
-      }
-    } else if (msg.case === 'connectionQuality') {
-      if (this.onConnectionQuality) {
-        this.onConnectionQuality(msg.value);
-      }
-    } else if (msg.case === 'streamStateUpdate') {
-      if (this.onStreamStateUpdate) {
-        this.onStreamStateUpdate(msg.value);
-      }
-    } else if (msg.case === 'subscribedQualityUpdate') {
-      if (this.onSubscribedQualityUpdate) {
-        this.onSubscribedQualityUpdate(msg.value);
-      }
-    } else if (msg.case === 'subscriptionPermissionUpdate') {
-      if (this.onSubscriptionPermissionUpdate) {
-        this.onSubscriptionPermissionUpdate(msg.value);
-      }
-    } else if (msg.case === 'refreshToken') {
-      if (this.onTokenRefresh) {
-        this.onTokenRefresh(msg.value);
-      }
-    } else if (msg.case === 'trackUnpublished') {
-      if (this.onLocalTrackUnpublished) {
-        this.onLocalTrackUnpublished(msg.value);
-      }
-    } else if (msg.case === 'subscriptionResponse') {
-      if (this.onSubscriptionError) {
-        this.onSubscriptionError(msg.value);
-      }
-    } else if (msg.case === 'pong') ; else if (msg.case === 'pongResp') {
-      this.rtt = Date.now() - Number.parseInt(msg.value.lastPingTimestamp.toString());
-      this.resetPingTimeout();
-      pingHandled = true;
-    } else if (msg.case === 'requestResponse') {
-      if (this.onRequestResponse) {
-        this.onRequestResponse(msg.value);
-      }
-    } else if (msg.case === 'trackSubscribed') {
-      if (this.onLocalTrackSubscribed) {
-        this.onLocalTrackSubscribed(msg.value.trackSid);
-      }
-    } else if (msg.case === 'roomMoved') {
-      if (this.onTokenRefresh) {
-        this.onTokenRefresh(msg.value.token);
-      }
-      if (this.onRoomMoved) {
-        this.onRoomMoved(msg.value);
-      }
-    } else if (msg.case === 'mediaSectionsRequirement') {
-      if (this.onMediaSectionsRequirement) {
-        this.onMediaSectionsRequirement(msg.value);
-      }
-    } else if (msg.case === 'publishDataTrackResponse') {
-      if (this.onPublishDataTrackResponse) {
-        this.onPublishDataTrackResponse(msg.value);
-      }
-    } else if (msg.case === 'unpublishDataTrackResponse') {
-      if (this.onUnPublishDataTrackResponse) {
-        this.onUnPublishDataTrackResponse(msg.value);
-      }
-    } else if (msg.case === 'dataTrackSubscriberHandles') {
-      if (this.onDataTrackSubscriberHandles) {
-        this.onDataTrackSubscriberHandles(msg.value);
-      }
-    } else {
-      this.log.debug('unsupported message', {
-        msgCase: msg.case
-      });
-    }
-    if (!pingHandled) {
-      this.resetPingTimeout();
-    }
-  }
-  setReconnected() {
-    while (this.queuedRequests.length > 0) {
-      const req = this.queuedRequests.shift();
-      if (req) {
-        this.requestQueue.run(req);
-      }
-    }
-  }
-  /**
-   * Handles a transport we lost without asking to. The client goes to `offline` rather than
-   * `closed`: whether this session gets resumed, restarted or given up on is the engine's call.
-   */
-  handleOnClose(reason_1) {
-    return __awaiter(this, arguments, void 0, function (reason) {
-      var _this6 = this;
-      let attemptId = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : this.attemptId;
-      let simulateReconnectDelay = arguments.length > 2 ? arguments[2] : undefined;
-      let readError = arguments.length > 3 ? arguments[3] : undefined;
-      return function* () {
-        const onCloseCallback = _this6.onClose;
-        if (!_this6.sendLifecycleInput({
-          type: 'transportFailed',
-          attemptId,
-          reason
-        })) {
-          // a close we caused ourselves, or one from a transport that has since been replaced: logged
-          // rather than dropped silently, because a close that goes unnoticed leaves the client writing
-          // to a dead socket
-          _this6.log.debug("ignoring transport close in state ".concat(_this6.lifecycleState), Object.assign({
-            reason,
-            attemptId,
-            currentAttemptId: _this6.attemptId
-          }, readError !== undefined ? {
-            error: readError
-          } : {}));
-          return;
-        }
-        if (readError !== undefined) {
-          _this6.log.error("error reading from signal stream", {
-            error: readError
-          });
-        }
-        yield _this6.teardownTransport(reason);
-        _this6.log.info("websocket connection closed: ".concat(reason), {
-          reason
-        });
-        if (simulateReconnectDelay) {
-          _this6.log.info("waiting for ".concat(simulateReconnectDelay, "ms until reconnecting signal"));
-          yield sleep(simulateReconnectDelay);
-        }
-        if (onCloseCallback) {
-          onCloseCallback(reason);
-        }
-      }();
-    });
-  }
-  handleWSError(error) {
-    this.log.error('websocket error', {
-      error
-    });
-  }
-  /**
-   * Resets the ping timeout and starts a new timeout.
-   * Call this after receiving a pong message
-   */
-  resetPingTimeout() {
-    this.clearPingTimeout();
-    if (this.isDisconnected) {
-      // the read loop can still deliver messages while close() waits for the socket to close
-      return;
-    }
-    if (!this.pingTimeoutDuration) {
-      this.log.warn('ping timeout duration not set');
-      return;
-    }
-    this.pingTimeout = CriticalTimers.setTimeout(() => {
-      this.log.warn("ping timeout triggered. last pong received at: ".concat(new Date(Date.now() - this.pingTimeoutDuration * 1000).toUTCString()));
-      this.handleOnClose('ping timeout');
-    }, this.pingTimeoutDuration * 1000);
-  }
-  /**
-   * Clears ping timeout (does not start a new timeout)
-   */
-  clearPingTimeout() {
-    if (this.pingTimeout) {
-      CriticalTimers.clearTimeout(this.pingTimeout);
-    }
-  }
-  startPingInterval() {
-    this.clearPingInterval();
-    this.resetPingTimeout();
-    if (!this.pingIntervalDuration) {
-      this.log.warn('ping interval duration not set');
-      return;
-    }
-    this.log.debug('start ping interval');
-    this.pingInterval = CriticalTimers.setInterval(() => {
-      this.sendPing();
-    }, this.pingIntervalDuration * 1000);
-  }
-  clearPingInterval() {
-    this.log.debug('clearing ping interval');
-    this.clearPingTimeout();
-    if (this.pingInterval) {
-      CriticalTimers.clearInterval(this.pingInterval);
-    }
-  }
-  /**
-   * Handles the successful connection to the signal server
-   * @param connection The WebSocket connection
-   * @param timeoutHandle The timeout handle to clear
-   * @param firstMessage Optional first message to process
-   * @internal
-   */
-  handleSignalConnected(connection, timeoutHandle, attemptId) {
-    clearTimeout(timeoutHandle);
-    const established = this.sendLifecycleInput(this.lifecycleState === 'reconnecting' ? {
-      type: 'reconnectComplete',
-      attemptId
-    } : {
-      type: 'connectComplete',
-      attemptId
-    });
-    if (!established) {
-      // The attempt was abandoned while we waited for the server's first message: it was closed, or
-      // a newer attempt superseded it. Arming the ping interval and the read loop here would outlive
-      // the session that owns them, so leave the transport to whoever holds the lifecycle now.
-      this.log.debug('discarding a connection whose attempt no longer owns the session', {
-        attemptId,
-        currentAttemptId: this.attemptId,
-        state: this.lifecycleState
-      });
-      return;
-    }
-    this.log.info('signal connected');
-    this.startPingInterval();
-    this.startReadingLoop(connection.readable.getReader());
-  }
-  /**
-   * Validates the first message received from the signal server
-   * @param firstSignalResponse The first signal response received
-   * @param isReconnect Whether this is a reconnection attempt
-   * @returns Validation result with response or error
-   * @internal
-   */
-  validateFirstMessage(firstSignalResponse, isReconnect) {
-    var _a, _b, _c, _d;
-    if (((_a = firstSignalResponse.message) === null || _a === void 0 ? void 0 : _a.case) === 'join') {
-      return {
-        isValid: true,
-        response: firstSignalResponse.message.value
-      };
-    } else if (this.lifecycleState === 'reconnecting' && ((_b = firstSignalResponse.message) === null || _b === void 0 ? void 0 : _b.case) === 'reconnect') {
-      return {
-        isValid: true,
-        response: firstSignalResponse.message.value
-      };
-    } else if (this.isEstablishingConnection && ((_c = firstSignalResponse.message) === null || _c === void 0 ? void 0 : _c.case) === 'leave') {
-      return {
-        isValid: false,
-        error: ConnectionError.leaveRequest('Received leave request while trying to (re)connect', firstSignalResponse.message.value.reason)
-      };
-    } else if (!isReconnect) {
-      // non-reconnect case, should receive join response first
-      return {
-        isValid: false,
-        error: ConnectionError.internal("did not receive join response, got ".concat((_d = firstSignalResponse.message) === null || _d === void 0 ? void 0 : _d.case, " instead"))
-      };
-    }
-    return {
-      isValid: false,
-      error: ConnectionError.internal('Unexpected first message')
-    };
-  }
-  /**
-   * Handles WebSocket connection errors by validating with the server
-   * @param reason The error that occurred
-   * @param validateUrl The URL to validate the connection with
-   * @returns A ConnectionError with appropriate reason and status
-   * @internal
-   */
-  handleConnectionError(reason, validateUrl) {
-    return __awaiter(this, void 0, void 0, function* () {
-      try {
-        const resp = yield fetch(validateUrl, {
-          signal: abortSignalTimeout(3000)
-        });
-        switch (resp.status) {
-          case 404:
-            const errorMsg = yield resp.text();
-            if (errorMsg.includes('requested room does not exist')) {
-              return ConnectionError.notAllowed(errorMsg, resp.status);
-            }
-            return ConnectionError.serviceNotFound('v1 RTC path not found. Consider upgrading your LiveKit server version', 'v0-rtc');
-          case 401:
-          case 403:
-            const msg = yield resp.text();
-            return ConnectionError.notAllowed(msg, resp.status);
-          default:
-            break;
-        }
-        if (reason instanceof ConnectionError) {
-          return reason;
-        } else {
-          return ConnectionError.internal("Encountered unknown websocket error during connection: ".concat(reason), {
-            status: resp.status,
-            statusText: resp.statusText
-          });
-        }
-      } catch (e) {
-        if (e instanceof ConnectionError) {
-          return e;
-        } else {
-          return ConnectionError.serverUnreachable(e instanceof Error ? e.message : 'server was not reachable');
-        }
-      }
-    });
-  }
-}
-function fromProtoSessionDescription(sd) {
-  const rsd = {
-    type: 'offer',
-    sdp: sd.sdp
-  };
-  switch (sd.type) {
-    case 'answer':
-    case 'offer':
-    case 'pranswer':
-    case 'rollback':
-      rsd.type = sd.type;
-      break;
-  }
-  return rsd;
-}
-function toProtoSessionDescription(rsd, id) {
-  const sd = new SessionDescription({
-    sdp: rsd.sdp,
-    type: rsd.type,
-    id
-  });
-  return sd;
-}
-function createConnectionParams(token, info, opts) {
-  var _a;
-  const params = new URLSearchParams();
-  params.set('access_token', token);
-  // opts
-  if (opts.reconnect) {
-    params.set('reconnect', '1');
-    if (opts.sid) {
-      params.set('sid', opts.sid);
-    }
-  }
-  params.set('auto_subscribe', opts.autoSubscribe ? '1' : '0');
-  // ClientInfo
-  params.set('sdk', isReactNative() ? 'reactnative' : 'js');
-  params.set('version', info.version);
-  params.set('protocol', info.protocol.toString());
-  params.set('client_protocol', info.clientProtocol.toString());
-  if (info.deviceModel) {
-    params.set('device_model', info.deviceModel);
-  }
-  if (info.os) {
-    params.set('os', info.os);
-  }
-  if (info.osVersion) {
-    params.set('os_version', info.osVersion);
-  }
-  if (info.browser) {
-    params.set('browser', info.browser);
-  }
-  if (info.browserVersion) {
-    params.set('browser_version', info.browserVersion);
-  }
-  if (opts.adaptiveStream) {
-    params.set('adaptive_stream', '1');
-  }
-  if (opts.disableIceLite) {
-    params.set('disable_ice_lite', '1');
-  }
-  if (typeof opts.subscriberAllowPause !== 'undefined') {
-    params.set('subscriber_allow_pause', opts.subscriberAllowPause ? '1' : '0');
-  }
-  if (opts.reconnectReason) {
-    params.set('reconnect_reason', opts.reconnectReason.toString());
-  }
-  // @ts-ignore
-  if ((_a = navigator.connection) === null || _a === void 0 ? void 0 : _a.type) {
-    // @ts-ignore
-    params.set('network', navigator.connection.type);
-  }
-  return params;
-}
-function createJoinRequestConnectionParams(token, info, opts, publisherOffer) {
-  return __awaiter(this, void 0, void 0, function* () {
-    const params = new URLSearchParams();
-    params.set('access_token', token);
-    const joinRequest = new JoinRequest({
-      clientInfo: info,
-      connectionSettings: new ConnectionSettings({
-        autoSubscribe: !!opts.autoSubscribe,
-        adaptiveStream: !!opts.adaptiveStream,
-        disableIceLite: !!opts.disableIceLite,
-        subscriberAllowPause: opts.subscriberAllowPause
-      }),
-      reconnect: !!opts.reconnect,
-      participantSid: opts.sid ? opts.sid : undefined,
-      publisherOffer: publisherOffer
-    });
-    if (opts.reconnectReason) {
-      joinRequest.reconnectReason = opts.reconnectReason;
-    }
-    const joinRequestBytes = joinRequest.toBinary();
-    let requestBytes;
-    let compression;
-    if (isCompressionStreamSupported()) {
-      const stream = new CompressionStream('gzip');
-      const writer = stream.writable.getWriter();
-      writer.write(new Uint8Array(joinRequestBytes));
-      writer.close();
-      const chunks = [];
-      const reader = stream.readable.getReader();
-      while (true) {
-        const _yield$reader$read = yield reader.read(),
-          done = _yield$reader$read.done,
-          value = _yield$reader$read.value;
-        if (done) break;
-        chunks.push(value);
-      }
-      const totalLength = chunks.reduce((acc, chunk) => acc + chunk.length, 0);
-      const result = new Uint8Array(totalLength);
-      let offset = 0;
-      for (const chunk of chunks) {
-        result.set(chunk, offset);
-        offset += chunk.length;
-      }
-      requestBytes = result;
-      compression = WrappedJoinRequest_Compression.GZIP;
-    } else {
-      requestBytes = joinRequestBytes;
-      compression = WrappedJoinRequest_Compression.NONE;
-    }
-    const wrappedJoinRequest = new WrappedJoinRequest({
-      joinRequest: requestBytes,
-      compression
-    });
-    const wrappedBytes = wrappedJoinRequest.toBinary();
-    const bytesToBase64 = bytes => {
-      const binString = Array.from(bytes, byte => String.fromCodePoint(byte)).join('');
-      return btoa(binString);
-    };
-    params.set('join_request', bytesToBase64(wrappedBytes).replace(/\+/g, '-').replace(/\//g, '_'));
-    return params;
-  });
-}class TTLMap {
-  /**
-   * @param ttl ttl of the key (ms)
-   */
-  constructor(ttl) {
-    this._map = new Map();
-    this._lastCleanup = 0;
-    this.ttl = ttl;
-  }
-  set(key, value) {
-    const now = Date.now();
-    if (now - this._lastCleanup > this.ttl / 2) {
-      this.cleanup();
-    }
-    const expiresAt = now + this.ttl;
-    this._map.set(key, {
-      value,
-      expiresAt
-    });
-    return this;
-  }
-  get(key) {
-    const entry = this._map.get(key);
-    if (!entry) return undefined;
-    if (entry.expiresAt < Date.now()) {
-      this._map.delete(key);
-      return undefined;
-    }
-    return entry.value;
-  }
-  has(key) {
-    const entry = this._map.get(key);
-    if (!entry) return false;
-    if (entry.expiresAt < Date.now()) {
-      this._map.delete(key);
-      return false;
-    }
-    return true;
-  }
-  delete(key) {
-    return this._map.delete(key);
-  }
-  clear() {
-    this._map.clear();
-  }
-  cleanup() {
-    const now = Date.now();
-    for (const _ref of this._map.entries()) {
-      var _ref2 = _slicedToArray(_ref, 2);
-      const key = _ref2[0];
-      const entry = _ref2[1];
-      if (entry.expiresAt < now) {
-        this._map.delete(key);
-      }
-    }
-    this._lastCleanup = now;
-  }
-  get size() {
-    this.cleanup();
-    return this._map.size;
-  }
-  forEach(callback) {
-    this.cleanup();
-    for (const _ref3 of this._map.entries()) {
-      var _ref4 = _slicedToArray(_ref3, 2);
-      const key = _ref4[0];
-      const entry = _ref4[1];
-      if (entry.expiresAt >= Date.now()) {
-        callback(entry.value, key, this.asValueMap());
-      }
-    }
-  }
-  map(callback) {
-    this.cleanup();
-    const result = [];
-    const valueMap = this.asValueMap();
-    for (const _ref5 of valueMap.entries()) {
-      var _ref6 = _slicedToArray(_ref5, 2);
-      const key = _ref6[0];
-      const value = _ref6[1];
-      result.push(callback(value, key, valueMap));
-    }
-    return result;
-  }
-  asValueMap() {
-    const result = new Map();
-    for (const _ref7 of this._map.entries()) {
-      var _ref8 = _slicedToArray(_ref7, 2);
-      const key = _ref8[0];
-      const entry = _ref8[1];
-      if (entry.expiresAt >= Date.now()) {
-        result.set(key, entry.value);
-      }
-    }
-    return result;
-  }
-}var lib = {};var parser = {};var grammar = {exports: {}};var hasRequiredGrammar;
+DeviceManager.userMediaPromiseMap = new Map();var lib = {};var parser = {};var grammar = {exports: {}};var hasRequiredGrammar;
 function requireGrammar() {
   if (hasRequiredGrammar) return grammar.exports;
   hasRequiredGrammar = 1;
@@ -18961,6 +17153,2942 @@ function requireLib() {
   lib.parseSimulcastStreamList = parser.parseSimulcastStreamList;
   return lib;
 }var libExports = requireLib();/**
+ * The CID the server matches an AddTrack request to: the track id in the MSID of the sender whose
+ * stream is `streamId`, in the offer `sdp`.
+ */
+function reservedSenderCid(sdp, streamId) {
+  var _a;
+  const msid = (_a = libExports.parse(sdp).media.find(m => typeof m.msid === 'string' && m.msid.startsWith("".concat(streamId, " ")))) === null || _a === void 0 ? void 0 : _a.msid;
+  return msid === null || msid === void 0 ? void 0 : msid.split(' ')[1];
+}
+/** A full reconnect dropped a reservation that an attachment was waiting on. */
+class ReservationDroppedError extends Error {
+  constructor() {
+    super('reservation dropped by a reconnect');
+    this.name = 'ReservationDroppedError';
+  }
+}
+/** Copy publication settings while preserving preset accessors used by ordinary publication. */
+function snapshotPublishOptions(options) {
+  var _a;
+  const copy = cloneDeep$1(options);
+  for (const key of ['videoSimulcastLayers', 'screenShareSimulcastLayers']) {
+    (_a = options[key]) === null || _a === void 0 ? void 0 : _a.forEach((preset, index) => {
+      Object.setPrototypeOf(copy[key][index], Object.getPrototypeOf(preset));
+    });
+  }
+  return copy;
+}
+/** Internal implementation shared by the room, engine, and ordinary publish pipeline. */
+class PreparedPublicationState {
+  constructor(specification, options, encodings, codec, /** Whether a sender can be reserved before capture (codec, platform, encryption). */
+  canReserve, publish, release) {
+    var _a, _b;
+    this.specification = specification;
+    this.options = options;
+    this.encodings = encodings;
+    this.codec = codec;
+    this.canReserve = canReserve;
+    this.publish = publish;
+    this.release = release;
+    this.committed = false;
+    /** Whether the engine reserved a sender or decided that it cannot. */
+    this.settled = false;
+    this.ownsBuffer = false;
+    this.kind = specification.source === Track.Source.Microphone ? Track.Kind.Audio : Track.Kind.Video;
+    this.request = new AddTrackRequest({
+      name: options.name,
+      type: Track.kindToProto(this.kind),
+      source: Track.sourceToProto(specification.source),
+      stream: options.stream,
+      stereo: !!options.forceStereo,
+      disableDtx: !((_a = options.dtx) !== null && _a !== void 0 ? _a : true),
+      disableRed: !((_b = options.red) !== null && _b !== void 0 ? _b : true),
+      // before capture, others see a muted track; reserveTrack() sets the track's own state
+      muted: true
+    });
+    this.resetRegistration();
+    this.cancellation = new Promise((_, reject) => {
+      this.rejectCancelled = reject;
+    });
+    // A caller may prepare now and attach much later, or never attach at all.
+    this.cancellation.catch(() => {});
+  }
+  attachTrack(track) {
+    if (this.cancelled) return Promise.reject(this.cancelled);
+    if (this.attaching) {
+      return this.boundTrack === track ? this.attaching : Promise.reject(new TrackInvalidError('publication already has a track'));
+    }
+    if (track.kind !== this.kind || track.sender) {
+      return Promise.reject(new TrackInvalidError('track kind differs or track already has a sender'));
+    }
+    this.boundTrack = track;
+    if (this.options.preConnectBuffer && track.kind === Track.Kind.Audio && !track.hasPreConnectBuffer) {
+      track.startPreConnectBuffer();
+      this.ownsBuffer = true;
+    }
+    this.attaching = this.attach(track);
+    return this.attaching;
+  }
+  attach(track) {
+    return __awaiter(this, void 0, void 0, function* () {
+      try {
+        for (;;) {
+          yield Promise.race([this.registered, this.cancellation]);
+          this.assertActive();
+          track.source = this.specification.source;
+          try {
+            const publication = yield this.publish(track, this);
+            this.commit();
+            this.finish();
+            return publication;
+          } catch (error) {
+            // A full reconnect dropped the reservation while the attachment waited for it: wait for
+            // the registration on the new connection and publish again.
+            if (!(error instanceof ReservationDroppedError) || this.cancelled) throw error;
+          }
+        }
+      } catch (error) {
+        // cancellation removes the reserved sender
+        this.cancel().catch(() => {});
+        throw error;
+      }
+    });
+  }
+  /** Transfer the sender to ordinary publication before emitting application events. */
+  commit() {
+    this.committed = true;
+    if (this.initial) this.initial.transport.releaseSender(this.initial.transceiver);
+    this.initial = undefined;
+  }
+  /** Whether ordinary publication now owns the sender. */
+  get isCommitted() {
+    return this.committed;
+  }
+  /** Whether this preparation was cancelled before it entered an offer. */
+  get isCancelled() {
+    return !!this.cancelled;
+  }
+  /** Settles once the engine reserved a sender or decided that it cannot. */
+  get registration() {
+    return this.registered;
+  }
+  /** Whether the engine still has to reserve a sender for this publication. */
+  get isWaitingForSender() {
+    // An attachment that started after registration settled publishes on its own; one that
+    // started earlier waits for this reservation.
+    return !this.cancelled && !this.committed && !this.initial && !(this.attaching && this.settled);
+  }
+  /** The connection cannot reserve a sender: attachment publishes as usual. */
+  skipReservation() {
+    this.settled = true;
+    this.resolveRegistered();
+  }
+  /** Fails pending attachment even if capture has not completed yet. */
+  disconnected() {
+    this.rejectRegistered(new UnexpectedConnectionState('room disconnected before publication'));
+    this.cancel().catch(() => {});
+  }
+  /** Takes ownership of a reserved sender whose AddTrack request is in flight. */
+  reserve(initial) {
+    this.assertActive();
+    this.initial = initial;
+    this.settled = true;
+    this.resolveRegistered();
+    initial.accepted.then(info => {
+      if (this.initial === initial) this.initialTrackSid = info.sid;
+    }, error => {
+      // An abandoned attempt must not cancel a newer fallback or connection attempt.
+      if (this.initial === initial) {
+        this.cancelled = error instanceof Error ? error : new Error(String(error));
+        this.rejectCancelled(this.cancelled);
+        this.cancel().catch(() => {});
+      }
+    });
+  }
+  /** Detaches a discarded connection attempt; attachment will use ordinary publication. */
+  fallback() {
+    this.initialTrackSid = undefined;
+    const initial = this.initial;
+    this.initial = undefined;
+    if (!initial) return;
+    // the next connection registers this publication again, and an attachment waits for that
+    if (!this.committed && !this.cancelled) this.resetRegistration();
+    initial.engine.cancelPendingTrack(this.request.cid);
+  }
+  resetRegistration() {
+    this.settled = false;
+    this.registered = new Promise((resolve, reject) => {
+      this.resolveRegistered = resolve;
+      this.rejectRegistered = reject;
+    });
+    // A caller may prepare now and attach much later, or never attach at all.
+    this.registered.catch(() => {});
+  }
+  /** Returns a compatible reserved sender, otherwise removes it before ordinary publication. */
+  senderFor(track, engine) {
+    return __awaiter(this, void 0, void 0, function* () {
+      var _a;
+      this.assertActive();
+      const initial = this.initial;
+      if (!initial) return;
+      let info;
+      try {
+        info = yield initial.accepted;
+      } catch (error) {
+        // fallback() replaced the reservation: the attachment retries on the next connection
+        if (this.initial !== initial && !this.cancelled) throw new ReservationDroppedError();
+        throw error;
+      }
+      this.assertActive();
+      const settings = track.getSourceTrackSettings();
+      const mime = "".concat(this.kind, "/").concat(this.codec).toLowerCase();
+      // Before RTP arrives, the SFU may return codec entries with only CID/MID.
+      // The negotiated SDP already constrains those senders to our selected codec.
+      const advertisedCodecs = info.codecs.filter(codec => codec.mimeType.length > 0);
+      const codecChanged = advertisedCodecs.length > 0 && !advertisedCodecs.some(c => c.mimeType.toLowerCase() === mime || this.kind === Track.Kind.Audio && c.mimeType.toLowerCase() === 'audio/red');
+      const formatChanged = this.specification.source === Track.Source.Camera ? settings.width !== undefined && settings.width !== this.specification.format.width || settings.height !== undefined && settings.height !== this.specification.format.height :
+      // a mono publication takes any capture, as publishing after capture does
+      !!this.options.forceStereo && settings.channelCount !== undefined && settings.channelCount < 2;
+      if (engine.e2eeManager || engine.frameMetadataOptions || initial.engine !== engine || ((_a = engine.pcManager) === null || _a === void 0 ? void 0 : _a.publisher) !== initial.transport || codecChanged || formatChanged) {
+        yield this.removeInitial();
+        return;
+      }
+      return initial;
+    });
+  }
+  /** Rejects continuations after cancellation or teardown. */
+  assertActive() {
+    if (this.cancelled) throw this.cancelled;
+  }
+  cancel() {
+    var _a, _b;
+    if (this.committed) return Promise.resolve();
+    if (!this.cancelled) this.cancelled = new TrackInvalidError('prepared publication cancelled');
+    this.rejectCancelled(this.cancelled);
+    this.rejectRegistered(this.cancelled);
+    if (this.ownsBuffer) {
+      (_a = this.boundTrack) === null || _a === void 0 ? void 0 : _a.stopPreConnectBuffer();
+      this.ownsBuffer = false;
+    }
+    // In fallback mode the ordinary publisher may still be creating a sender. Its
+    // rollback must settle before cancellation releases ownership of this attempt.
+    (_b = this.cancelling) !== null && _b !== void 0 ? _b : this.cancelling = this.removeInitial().then(() => {
+      var _a;
+      return (_a = this.attaching) === null || _a === void 0 ? void 0 : _a.catch(() => {});
+    }).then(() => {}).finally(() => this.finish());
+    return this.cancelling;
+  }
+  removeInitial() {
+    return __awaiter(this, void 0, void 0, function* () {
+      var _a, _b;
+      const initial = this.initial;
+      if (!initial) return;
+      // A sender that went into the JOIN may not be in a local description yet.
+      yield initial.engine.initialOfferAnswered();
+      if (this.initial !== initial) return;
+      this.initial = undefined;
+      initial.engine.cancelPendingTrack(this.request.cid);
+      if (initial.engine.isClosed || ((_a = initial.engine.pcManager) === null || _a === void 0 ? void 0 : _a.publisher) !== initial.transport) return;
+      if (((_b = this.boundTrack) === null || _b === void 0 ? void 0 : _b.sender) === initial.transceiver.sender) this.boundTrack.sender = undefined;
+      initial.transport.releaseSender(initial.transceiver);
+      initial.transceiver.stop();
+      try {
+        yield initial.engine.negotiate();
+      } catch (_c) {
+        /* disconnect also cancels reconciliation */
+      }
+    });
+  }
+  finish() {
+    var _a;
+    (_a = this.release) === null || _a === void 0 ? void 0 : _a.call(this, this);
+    this.release = undefined;
+    this.publish = undefined;
+    if (!this.committed) this.boundTrack = undefined;
+  }
+}var QueueTaskStatus;
+(function (QueueTaskStatus) {
+  QueueTaskStatus[QueueTaskStatus["WAITING"] = 0] = "WAITING";
+  QueueTaskStatus[QueueTaskStatus["RUNNING"] = 1] = "RUNNING";
+  QueueTaskStatus[QueueTaskStatus["COMPLETED"] = 2] = "COMPLETED";
+})(QueueTaskStatus || (QueueTaskStatus = {}));
+class AsyncQueue {
+  constructor() {
+    this.pendingTasks = new Map();
+    this.taskMutex = new _();
+    this.nextTaskIndex = 0;
+  }
+  run(task) {
+    return __awaiter(this, void 0, void 0, function* () {
+      const taskInfo = {
+        id: this.nextTaskIndex++,
+        enqueuedAt: Date.now(),
+        status: QueueTaskStatus.WAITING
+      };
+      this.pendingTasks.set(taskInfo.id, taskInfo);
+      const unlock = yield this.taskMutex.lock();
+      try {
+        taskInfo.executedAt = Date.now();
+        taskInfo.status = QueueTaskStatus.RUNNING;
+        return yield task();
+      } finally {
+        taskInfo.status = QueueTaskStatus.COMPLETED;
+        this.pendingTasks.delete(taskInfo.id);
+        unlock();
+      }
+    });
+  }
+  flush() {
+    return __awaiter(this, void 0, void 0, function* () {
+      return this.run(() => __awaiter(this, void 0, void 0, function* () {}));
+    });
+  }
+  snapshot() {
+    return Array.from(this.pendingTasks.values());
+  }
+}/**
+ * Implementation of AbortSignal.any
+ * Creates a signal that will be aborted when any of the given signals is aborted.
+ * @link https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any
+ */
+function abortSignalAny(signals) {
+  // Handle empty signals array
+  if (signals.length === 0) {
+    const controller = new AbortController();
+    return controller.signal;
+  }
+  // Fast path for single signal
+  if (signals.length === 1) {
+    return signals[0];
+  }
+  // Check if any signal is already aborted
+  for (const signal of signals) {
+    if (signal.aborted) {
+      return signal;
+    }
+  }
+  // Create a new controller for the combined signal
+  const controller = new AbortController();
+  const unlisteners = Array(signals.length);
+  // Function to clean up all event listeners
+  const cleanup = () => {
+    for (const unsubscribe of unlisteners) {
+      unsubscribe();
+    }
+  };
+  // Add event listeners to each signal
+  signals.forEach((signal, index) => {
+    const handler = () => {
+      controller.abort(signal.reason);
+      cleanup();
+    };
+    signal.addEventListener('abort', handler);
+    unlisteners[index] = () => signal.removeEventListener('abort', handler);
+  });
+  return controller.signal;
+}
+/**
+ * Implementation of AbortSignal.timeout
+ * Creates a signal that will be aborted after the specified timeout.
+ * @link https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout
+ */
+function abortSignalTimeout(ms) {
+  const controller = new AbortController();
+  setTimeout(() => {
+    controller.abort(new DOMException("signal timed out after ".concat(ms, " ms"), 'TimeoutError'));
+  }, ms);
+  return controller.signal;
+}/**
+ * Opt-in registry that lets a development tool observe the state machines driving the connection
+ * layer.
+ *
+ * The machines are private to the objects that own them and, more importantly, do not outlive them:
+ * a full reconnect replaces the whole engine along with its `SignalClient`, so anything watching a
+ * single machine reference goes blind exactly when the interesting part starts. Machines therefore
+ * announce themselves here as they are constructed, and a subscriber sees the whole succession.
+ *
+ * Nothing is recorded until {@link enableMachineInspector} is called, which no shipping code does —
+ * with the registry off, announcing is a comparison and a return.
+ */
+/** Kept small: enough for a panel opened mid-session to see how the connection got where it is. */
+/** Announces a machine to whatever is watching. A no-op unless the inspector was enabled. */
+function announceMachine(label, machine) {
+  {
+    return;
+  }
+}const _excluded = ["client"];
+const __lkWeakRef = typeof WeakRef !== 'undefined' ? WeakRef : class {
+  constructor(target) {
+    this.target = target;
+  }
+  deref() {
+    return this.target;
+  }
+}; //#region src/emitter.ts
+/**
+* Minimal typed event emitter used internally by Fsm and BehavioralFsm.
+*
+* Two listener categories exist at runtime: named listeners (keyed by event
+* name) and wildcard listeners (keyed as `"*"`). The wildcard fires on EVERY
+* emit, regardless of event name, and its callback receives both the event
+* name and the data. Named listeners receive only the data.
+*
+* @typeParam TEventMap - Record mapping event names to their payload types.
+*   Constrains `on()` and `emit()` to matching event/payload pairs.
+*/
+var Emitter = class Emitter {
+  constructor() {
+    _defineProperty(this, "listeners", /* @__PURE__ */new Map());
+  }
+  on(event, cb) {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = /* @__PURE__ */new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(cb);
+    return {
+      off: () => {
+        set.delete(cb);
+      }
+    };
+  }
+  /**
+  * Emit a named event, notifying wildcard listeners first, then named listeners.
+  *
+  * Wildcard listeners receive `(eventName, data)`; named listeners receive
+  * only `data`. The firing order (wildcards before named) is intentional —
+  * it lets relay listeners (like Fsm's bfsm proxy) observe all events
+  * before specific subscribers react.
+  */
+  emit(event, data) {
+    const wildcards = this.listeners.get("*");
+    if (wildcards) for (const cb of wildcards) cb(event, data);
+    const named = this.listeners.get(event);
+    if (named) for (const cb of named) cb(data);
+  }
+  /**
+  * Remove all listeners (named and wildcard).
+  *
+  * Existing `Subscription` objects remain valid — their `off()` closures
+  * hold a reference to the now-empty Set, so calling them is harmless.
+  * Called by `dispose()` to prevent memory retention after an FSM shuts down.
+  */
+  clear() {
+    this.listeners.clear();
+  }
+};
+
+//#endregion
+//#region src/json-safe.ts
+/**
+* Thrown internally when the walk hits a value that can't survive a
+* serialization boundary. Callers catch this to attach FSM/input context
+* before re-throwing a fully descriptive error — see `path`/`label` below.
+*/
+var NonSerializableValueError = class extends Error {
+  constructor(path, label) {
+    super("non-serializable value at ".concat(path, " (").concat(label, ")"));
+    this.path = path;
+    this.label = label;
+  }
+};
+/**
+* Deep-clones `value`, throwing `NonSerializableValueError` the moment it
+* finds anything that isn't `null`, a boolean, a finite number, a string, a
+* plain array, or a plain object. `rootPath` seeds the path used in error
+* messages — e.g. `"args"` so a nested failure reads as `args[1].onComplete`.
+*
+* Cloning (rather than just validating) is what keeps a returned snapshot
+* from aliasing live FSM state: mutating the snapshot afterward — or the
+* original value passed into a deferred `handle()` call — can't reach back
+* into the FSM's internal deferred queue.
+*/
+const cloneJsonSafe = (value, rootPath) => {
+  return cloneNode(value, rootPath, /* @__PURE__ */new Set());
+};
+const cloneNode = (value, path, ancestors) => {
+  if (value === null) return null;
+  switch (typeof value) {
+    case "string":
+    case "boolean":
+      return value;
+    case "number":
+      if (!Number.isFinite(value)) throw new NonSerializableValueError(path, describeNonFiniteNumber(value));
+      return value;
+    case "object":
+      return cloneObject(value, path, ancestors);
+    default:
+      throw new NonSerializableValueError(path, typeof value);
+  }
+};
+const cloneObject = (obj, path, ancestors) => {
+  var _obj$constructor$name, _obj$constructor;
+  if (ancestors.has(obj)) throw new NonSerializableValueError(path, "circular reference");
+  if (Array.isArray(obj)) {
+    if (obj.length !== Object.keys(obj).length) throw new NonSerializableValueError(path, "sparse array or array with non-index properties");
+    ancestors.add(obj);
+    const cloned = obj.map((item, i) => cloneNode(item, "".concat(path, "[").concat(i, "]"), ancestors));
+    ancestors.delete(obj);
+    return cloned;
+  }
+  const proto = Object.getPrototypeOf(obj);
+  if (proto !== Object.prototype && proto !== null) throw new NonSerializableValueError(path, (_obj$constructor$name = (_obj$constructor = obj.constructor) === null || _obj$constructor === void 0 ? void 0 : _obj$constructor.name) !== null && _obj$constructor$name !== void 0 ? _obj$constructor$name : "object");
+  ancestors.add(obj);
+  const cloned = {};
+  for (const key of Object.keys(obj)) {
+    const value = cloneNode(obj[key], "".concat(path, ".").concat(key), ancestors);
+    Object.defineProperty(cloned, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true
+    });
+  }
+  ancestors.delete(obj);
+  return cloned;
+};
+const describeNonFiniteNumber = n => {
+  if (Number.isNaN(n)) return "NaN";
+  return n > 0 ? "Infinity" : "-Infinity";
+};
+/**
+* Deep-clones `value` WITHOUT validating it — unlike `cloneJsonSafe`, this
+* never throws. Plain objects/arrays are cloned recursively (so a caller
+* can't alias state back into whatever holds the result); anything else
+* (functions, `Date`/`Map`/class instances, symbols, non-finite numbers,
+* etc.) is passed through by reference as-is.
+*
+* This is `rehydrate()`'s side of the aliasing guarantee: `dehydrate()`
+* validates-and-clones on the way OUT (via `cloneJsonSafe`), but `rehydrate()`
+* trusts the snapshot it's given is already valid data — re-validating on
+* the way IN would be a redundant, unwanted asymmetry (see the build plan's
+* disclosed known gaps). We still need the clone so mutating the caller's
+* snapshot object after `rehydrate()` returns can't reach into the live
+* FSM's internal deferred queue.
+*
+* Cycle-safe: a value that contains itself is returned as-is (by reference)
+* rather than cloned infinitely — there's no validation step here to make
+* that throw, so silently keeping the shared reference is the only option
+* that doesn't hang.
+*/
+const cloneDeep = function (value) {
+  let ancestors = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : /* @__PURE__ */new Set();
+  if (value === null || typeof value !== "object") return value;
+  if (ancestors.has(value)) return value;
+  if (Array.isArray(value)) {
+    ancestors.add(value);
+    const cloned = value.map(item => cloneDeep(item, ancestors));
+    ancestors.delete(value);
+    return cloned;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  ancestors.add(value);
+  const cloned = {};
+  for (const key of Object.keys(value)) {
+    const clonedValue = cloneDeep(value[key], ancestors);
+    Object.defineProperty(cloned, key, {
+      value: clonedValue,
+      enumerable: true,
+      writable: true,
+      configurable: true
+    });
+  }
+  ancestors.delete(value);
+  return cloned;
+};
+
+//#endregion
+//#region src/types.ts
+/**
+* Symbol used as a property key to identify machina FSM instances at runtime.
+* Each class stamps itself with a MachinaType value so the ChildLink adapter
+* can dispatch handle()/canHandle()/reset() correctly without circular imports.
+*/
+const MACHINA_TYPE = Symbol("machina.type");
+
+//#endregion
+//#region src/behavioral-fsm.ts
+const MAX_TRANSITION_DEPTH = 20;
+/**
+* Defines FSM behavior (states + transitions) while tracking per-client state
+* in a `WeakMap`. A single `BehavioralFsm` instance can drive any number of
+* independent client objects simultaneously — each gets its own state,
+* deferred queue, and lifecycle.
+*
+* Prefer `createBehavioralFsm()` over constructing this directly — the factory
+* infers all generic parameters from the config object.
+*
+* All public methods silently no-op after `dispose()` is called.
+*
+* @typeParam TClient - The client object type. Must be an object (non-primitive)
+*   so it can serve as a WeakMap key.
+* @typeParam TStateNames - String literal union of valid state names.
+* @typeParam TInputNames - String literal union of valid input names.
+* @typeParam TBubbles - String literal union of inputs this FSM declares via
+*   `bubbles`. Type-only — carried so `BubblesOfInstance` can extract it from
+*   a constructed instance; nothing at runtime reads this generic.
+*/
+var BehavioralFsm = class BehavioralFsm {
+  constructor(config) {
+    _defineProperty(this, "id", void 0);
+    _defineProperty(this, "initialState", void 0);
+    _defineProperty(this, MACHINA_TYPE, "BehavioralFsm");
+    _defineProperty(this, "states", void 0);
+    _defineProperty(this, "emitter", new Emitter());
+    _defineProperty(this, "clients", /* @__PURE__ */new WeakMap());
+    _defineProperty(this, "knownClients", /* @__PURE__ */new Set());
+    _defineProperty(this, "childSubscriptions", []);
+    _defineProperty(this, "disposed", false);
+    _defineProperty(this, "transitionDepth", 0);
+    this.id = config.id;
+    this.initialState = config.initialState;
+    this.states = config.states;
+    this.wrapChildLinks();
+    this.setupChildSubscriptions();
+  }
+  /**
+  * Dispatch an input to the given client's current state handler.
+  *
+  * Delegation order: if the current state has a `_child` FSM that can
+  * handle the input, it is dispatched there. If the child emits `nohandler`,
+  * the input bubbles up to this FSM's local handler. If no handler exists
+  * here either, `nohandler` is emitted on this FSM's emitter.
+  *
+  * No-ops silently when disposed.
+  */
+  handle(client, inputName) {
+    var _this$states$meta$sta;
+    if (this.disposed) return;
+    const meta = this.getOrCreateClientMeta(client);
+    for (var _len = arguments.length, args = new Array(_len > 2 ? _len - 2 : 0), _key = 2; _key < _len; _key++) {
+      args[_key - 2] = arguments[_key];
+    }
+    meta.currentActionArgs = args;
+    const childLink = (_this$states$meta$sta = this.states[meta.state]) === null || _this$states$meta$sta === void 0 ? void 0 : _this$states$meta$sta._child;
+    if (childLink) {
+      if (childLink.canHandle(client, inputName)) {
+        try {
+          childLink.handle(client, inputName, ...args);
+        } finally {
+          meta.currentActionArgs = void 0;
+        }
+        return;
+      }
+    }
+    this.handleLocally(client, inputName, args, meta);
+  }
+  /**
+  * Returns true if the client's current state has a handler for `inputName`
+  * (or a catch-all `"*"` handler), or if the current state's `_child` chain
+  * can handle it — the check recurses to the same depth `handle()`'s
+  * delegation can actually reach, so a grandchild-only input answers true
+  * from the root. Does NOT initialize the client — no `_onEnter`, no
+  * events, no side effects. Unseen clients are treated as if they were
+  * already in `initialState`. Returns false when disposed.
+  */
+  canHandle(client, inputName) {
+    var _this$clients$get$sta, _this$clients$get, _stateObj$inputName;
+    if (this.disposed) return false;
+    const state = (_this$clients$get$sta = (_this$clients$get = this.clients.get(client)) === null || _this$clients$get === void 0 ? void 0 : _this$clients$get.state) !== null && _this$clients$get$sta !== void 0 ? _this$clients$get$sta : this.initialState;
+    const stateObj = this.states[state];
+    if ((_stateObj$inputName = stateObj === null || stateObj === void 0 ? void 0 : stateObj[inputName]) !== null && _stateObj$inputName !== void 0 ? _stateObj$inputName : stateObj === null || stateObj === void 0 ? void 0 : stateObj["*"]) return true;
+    const childLink = stateObj === null || stateObj === void 0 ? void 0 : stateObj._child;
+    return childLink ? childLink.canHandle(client, inputName) : false;
+  }
+  /**
+  * Transition the client back to `initialState`, firing `_onEnter` and
+  * lifecycle events as if entering it fresh. No-ops when disposed.
+  */
+  reset(client) {
+    if (this.disposed) return;
+    this.transition(client, this.initialState);
+  }
+  /**
+  * Returns the client's current state, or `undefined` if the client has
+  * never been initialized (i.e. `handle()`, `transition()`, or `reset()`
+  * have never been called for it). Does NOT trigger initialization.
+  */
+  currentState(client) {
+    var _this$clients$get2;
+    return (_this$clients$get2 = this.clients.get(client)) === null || _this$clients$get2 === void 0 ? void 0 : _this$clients$get2.state;
+  }
+  /**
+  * Directly transition `client` to `toState`, running the full lifecycle:
+  * `_onExit` for the current state → `transitioning` event → update state →
+  * `_onEnter` for new state → `transitioned` event → child reset → deferred
+  * queue replay → bounce (if `_onEnter` returned a state name).
+  *
+  * Same-state transitions are silently ignored. Transitions to unknown state
+  * names emit `invalidstate` instead of throwing. Throws if the transition
+  * depth exceeds `MAX_TRANSITION_DEPTH` (likely an `_onEnter` → transition loop).
+  *
+  * No-ops when disposed.
+  */
+  transition(client, toState) {
+    if (this.disposed) return;
+    const meta = this.getOrCreateClientMeta(client);
+    const fromState = meta.state;
+    if (toState === fromState) return;
+    if (!Object.prototype.hasOwnProperty.call(this.states, toState)) {
+      this.emitter.emit("invalidstate", {
+        stateName: toState,
+        client
+      });
+      return;
+    }
+    this.transitionDepth++;
+    if (this.transitionDepth > MAX_TRANSITION_DEPTH) {
+      this.transitionDepth = 0;
+      throw new Error("Max transition depth (".concat(MAX_TRANSITION_DEPTH, ") exceeded in FSM \"").concat(this.id, "\". Likely an infinite _onEnter \u2192 transition loop."));
+    }
+    try {
+      const curStateObj = this.states[fromState];
+      const newStateObj = this.states[toState];
+      if (curStateObj !== null && curStateObj !== void 0 && curStateObj._onExit && typeof curStateObj._onExit === "function") {
+        const exitArgs = this.buildHandlerArgs(client, "", meta);
+        curStateObj._onExit(exitArgs);
+      }
+      meta.state = toState;
+      const payload = {
+        fromState,
+        toState,
+        client
+      };
+      this.emitter.emit("transitioning", payload);
+      let bounceTarget = void 0;
+      if (newStateObj !== null && newStateObj !== void 0 && newStateObj._onEnter && typeof newStateObj._onEnter === "function") {
+        const enterArgs = this.buildHandlerArgs(client, "", meta);
+        bounceTarget = newStateObj._onEnter(enterArgs);
+      }
+      this.emitter.emit("transitioned", payload);
+      const childLink = newStateObj === null || newStateObj === void 0 ? void 0 : newStateObj._child;
+      if (childLink) childLink.reset(client);
+      this.processQueue(client, meta);
+      if (typeof bounceTarget === "string" && meta.state === toState) this.transition(client, bounceTarget);
+    } finally {
+      this.transitionDepth--;
+    }
+  }
+  /**
+  * Returns the client's state as a dot-delimited path including any active
+  * child FSM states (e.g. `"active.connecting.retrying"`). Returns just the
+  * current state name when no child is active. Returns `""` for clients that
+  * have never been initialized (unlike `currentState()` which returns `undefined`).
+  */
+  compositeState(client) {
+    var _this$states$meta$sta2;
+    const meta = this.clients.get(client);
+    if (!meta) return "";
+    const childLink = (_this$states$meta$sta2 = this.states[meta.state]) === null || _this$states$meta$sta2 === void 0 ? void 0 : _this$states$meta$sta2._child;
+    if (childLink) {
+      const childComposite = childLink.compositeState(client);
+      if (childComposite) return "".concat(meta.state, ".").concat(childComposite);
+    }
+    return meta.state;
+  }
+  rehydrate(client, input) {
+    if (this.disposed) return;
+    if (typeof input === "string") {
+      this.rehydrateCompositePath(client, input);
+      return;
+    }
+    const writes = this.planSnapshotWrites(client, input);
+    for (const write of writes) write();
+  }
+  /**
+  * Snapshot everything machina tracks for `client`: current state, pending
+  * deferred inputs, and — recursively — the same for every `_child` that has
+  * ever seen this client, active or not. Feed the result to the object form
+  * of `rehydrate()` to restore it later, deferrals included.
+  *
+  * Returns `undefined` for a client this FSM has never seen (mirrors
+  * `currentState()`) — the call does NOT trigger initialization.
+  *
+  * Throws if any deferred input's args contain a non-serializable value
+  * (function, undefined, symbol, bigint, non-finite number, Date/Map/class
+  * instance, or a circular reference) — naming the input, its `until` target
+  * if any, the FSM id, and the exact value path. Throws for an Fsm child
+  * that's on `client`'s active path *relative to the true root* (consistent
+  * with `rehydrate()`'s conditional throw) — an Fsm owns its own context, so
+  * there's nothing per-client to snapshot. An Fsm child declared at a state
+  * `client` never visited, OR nested under a `BehavioralFsm` child that is
+  * itself off-path from the root, is skipped rather than throwing — neither
+  * has any per-client state to lose, so one Fsm child anywhere in the
+  * hierarchy doesn't disable `dehydrate()` for clients that never reach that
+  * branch, no matter how deeply nested the Fsm child is.
+  *
+  * Meant for clients at rest between `handle()` calls — `currentActionArgs`
+  * (the in-flight args mid-handler) has no meaning here and is excluded.
+  *
+  * @param isOnActivePath - @internal Whether this FSM itself is currently
+  * reachable from the true root's active path. Defaults to `true` for the
+  * public entry point (this FSM IS the root from its own perspective); the
+  * `ChildLink` adapter passes `false` down when recursing into a nested
+  * `BehavioralFsm` child that is itself off-path, so that child's own
+  * Fsm-child checks don't recompute reachability from its dormant local
+  * state alone.
+  */
+  dehydrate(client) {
+    let isOnActivePath = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : true;
+    const meta = this.clients.get(client);
+    if (!meta) return;
+    const snapshot = {
+      state: meta.state,
+      deferred: meta.deferredQueue.map(item => this.snapshotDeferredInput(item))
+    };
+    const children = this.collectChildSnapshots(client, meta.state, isOnActivePath);
+    if (children) snapshot.children = children;
+    return snapshot;
+  }
+  /**
+  * @internal
+  * Validates `snapshot` against this level's state graph and recurses into
+  * every declared child, returning write thunks to run only once the WHOLE
+  * tree — every level — validates successfully. Nothing is written here.
+  * Called by the object-form of `rehydrate()` and, recursively, by ChildLink
+  * so a nested BehavioralFsm participates in the same validate-then-write
+  * pass. Not part of the public persistence API — call `rehydrate()` instead.
+  */
+  planSnapshotWrites(client, snapshot) {
+    if (this.disposed) return [];
+    const state = snapshot.state,
+      deferred = snapshot.deferred,
+      children = snapshot.children;
+    if (!Object.prototype.hasOwnProperty.call(this.states, state)) throw new Error("rehydrate: unknown state \"".concat(state, "\" in FSM \"").concat(this.id, "\". Valid states: ").concat(Object.keys(this.states).join(", ")));
+    const writes = [];
+    if (children) for (const stateName of Object.keys(children)) {
+      var _this$states$stateNam;
+      if (!Object.prototype.hasOwnProperty.call(this.states, stateName)) throw new Error("rehydrate: unknown state \"".concat(stateName, "\" in FSM \"").concat(this.id, "\" referenced by snapshot.children."));
+      const childLink = (_this$states$stateNam = this.states[stateName]) === null || _this$states$stateNam === void 0 ? void 0 : _this$states$stateNam._child;
+      if (!childLink) throw new Error("rehydrate: state \"".concat(stateName, "\" in FSM \"").concat(this.id, "\" has no _child, but the snapshot has a children[\"").concat(stateName, "\"] entry."));
+      writes.push(...childLink.planRehydrate(client, children[stateName]));
+    }
+    const deferredQueue = deferred.map(item => _objectSpread2({
+      inputName: item.inputName,
+      args: cloneDeep(item.args)
+    }, item.untilState !== void 0 ? {
+      untilState: item.untilState
+    } : {}));
+    writes.push(() => {
+      if (!this.clients.has(client)) this.knownClients.add(new __lkWeakRef(client));
+      this.clients.set(client, {
+        state,
+        deferredQueue
+      });
+    });
+    return writes;
+  }
+  rehydrateCompositePath(client, compositeState) {
+    const _compositeState$split = compositeState.split("."),
+      _compositeState$split2 = _toArray(_compositeState$split),
+      state = _compositeState$split2[0],
+      rest = _arrayLikeToArray(_compositeState$split2).slice(1);
+    if (!Object.prototype.hasOwnProperty.call(this.states, state)) throw new Error("rehydrate: unknown state \"".concat(state, "\" in FSM \"").concat(this.id, "\". Valid states: ").concat(Object.keys(this.states).join(", ")));
+    if (rest.length > 0) {
+      var _this$states$state;
+      const childPath = rest.join(".");
+      const childLink = (_this$states$state = this.states[state]) === null || _this$states$state === void 0 ? void 0 : _this$states$state._child;
+      if (!childLink) throw new Error("rehydrate: state \"".concat(state, "\" in FSM \"").concat(this.id, "\" has no _child, but composite path \"").concat(compositeState, "\" requires one."));
+      childLink.rehydrate(client, childPath);
+    }
+    if (!this.clients.has(client)) this.knownClients.add(new __lkWeakRef(client));
+    this.clients.set(client, {
+      state,
+      deferredQueue: []
+    });
+  }
+  /**
+  * Walks every declared state's `_child`, dehydrating each one that has ever
+  * seen `client`. The same child instance can be declared under multiple
+  * state names (shared child) — it's dehydrated once and the result is
+  * reused under every declaring state name, matching how the engine already
+  * treats shared children elsewhere (dispose, event subscriptions).
+  *
+  * Declaring names are grouped by `childLink.instance` (the actual FSM
+  * instance, not the `ChildLink` wrapper — `wrapChildLinks()` mints a fresh
+  * wrapper per declaring state, so grouping by wrapper would never hit for a
+  * shared child) BEFORE any `onPath` is computed or any child is dehydrated.
+  * A shared child's `onPath` is the OR of `stateName === activeState` across
+  * every declaring name in its group: at most one declaring name can ever
+  * equal `activeState`, so this combined flag is correct and, critically,
+  * independent of `Object.keys(this.states)` iteration order — computing
+  * `onPath` per-declaring-name and caching whichever one happened to run
+  * first would silently launder an on-path client's Fsm-child throw through
+  * an unrelated off-path declaring name.
+  *
+  * An off-path Fsm child (declared only at states other than `activeState`,
+  * OR nested anywhere under a `BehavioralFsm` child that is itself off-path
+  * relative to the true root) is skipped entirely rather than dehydrated:
+  * Fsm state isn't tracked per-client to begin with, so an off-path Fsm
+  * child has nothing to lose by being skipped — unlike a BehavioralFsm
+  * child's off-path meta, which is real per-client data. `isOnActivePath`
+  * is the inherited "am I even reachable from the root" flag; combining it
+  * with the group's `stateNames.includes(activeState)` check (rather than
+  * using that check alone) is what keeps a nested Fsm grandchild from
+  * throwing when its immediate BehavioralFsm parent is itself off-path —
+  * the parent's own dormant `activeState` is irrelevant once the parent
+  * isn't reachable. This keeps one Fsm child anywhere in the hierarchy from
+  * disabling `dehydrate()` for every client, only for clients actually on
+  * that branch.
+  */
+  collectChildSnapshots(client, activeState, isOnActivePath) {
+    const declaringNamesByInstance = /* @__PURE__ */new Map();
+    for (const stateName of Object.keys(this.states)) {
+      var _this$states$stateNam2;
+      const childLink = (_this$states$stateNam2 = this.states[stateName]) === null || _this$states$stateNam2 === void 0 ? void 0 : _this$states$stateNam2._child;
+      if (!childLink) continue;
+      const entry = declaringNamesByInstance.get(childLink.instance);
+      if (entry) entry.stateNames.push(stateName);else declaringNamesByInstance.set(childLink.instance, {
+        childLink,
+        stateNames: [stateName]
+      });
+    }
+    let children;
+    for (const _ref of declaringNamesByInstance.values()) {
+      const childLink = _ref.childLink;
+      const stateNames = _ref.stateNames;
+      const onPath = isOnActivePath && stateNames.includes(activeState);
+      if (childLink.instance[MACHINA_TYPE] === "Fsm" && !onPath) continue;
+      const childSnapshot = childLink.dehydrate(client, onPath);
+      if (childSnapshot) {
+        children !== null && children !== void 0 ? children : children = {};
+        for (const stateName of stateNames) children[stateName] = childSnapshot;
+      }
+    }
+    return children;
+  }
+  snapshotDeferredInput(item) {
+    let clonedArgs;
+    try {
+      clonedArgs = cloneJsonSafe(item.args, "args");
+    } catch (err) {
+      if (!(err instanceof NonSerializableValueError)) throw err;
+      const untilPart = item.untilState ? " (until \"".concat(item.untilState, "\")") : "";
+      throw new Error("dehydrate: deferred input \"".concat(item.inputName, "\"").concat(untilPart, " in FSM \"").concat(this.id, "\" has a non-serializable value at ").concat(err.path, " (").concat(err.label, ")"));
+    }
+    const snapshot = {
+      inputName: item.inputName,
+      args: clonedArgs
+    };
+    if (item.untilState !== void 0) snapshot.untilState = item.untilState;
+    return snapshot;
+  }
+  on(eventName, callback) {
+    if (this.disposed) return {
+      off() {}
+    };
+    return this.emitter.on(eventName, callback);
+  }
+  /**
+  * Emit a custom event through the FSM. Built-in lifecycle events are
+  * emitted automatically — this is for user-defined events from handlers.
+  * No-ops when disposed.
+  */
+  emit(eventName, data) {
+    if (this.disposed) return;
+    this.emitter.emit(eventName, data);
+  }
+  /**
+  * Permanently shut down this FSM. Irreversible — all subsequent method
+  * calls become silent no-ops. Tears down child subscriptions, clears all
+  * listeners, and cascades disposal to child FSMs (unless `preserveChildren`
+  * is set). The same child appearing in multiple states is disposed once.
+  */
+  dispose(options) {
+    this.disposed = true;
+    for (const sub of this.childSubscriptions) sub.off();
+    if (!(options !== null && options !== void 0 && options.preserveChildren)) {
+      const seen = /* @__PURE__ */new Set();
+      for (const stateName of Object.keys(this.states)) {
+        var _this$states$stateNam3;
+        const childLink = (_this$states$stateNam3 = this.states[stateName]) === null || _this$states$stateNam3 === void 0 ? void 0 : _this$states$stateNam3._child;
+        if (childLink && !seen.has(childLink.instance)) {
+          seen.add(childLink.instance);
+          childLink.dispose();
+        }
+      }
+    }
+    this.emitter.clear();
+  }
+  /**
+  * Walks all states at construction time, detects raw FSM instances assigned
+  * to _child, and wraps them into ChildLink adapters via createChildLink().
+  * Must run BEFORE setupChildSubscriptions() so the subscriptions see
+  * ChildLink objects, not raw FSM instances.
+  */
+  wrapChildLinks() {
+    for (const stateName of Object.keys(this.states)) {
+      const stateObj = this.states[stateName];
+      const rawChild = stateObj === null || stateObj === void 0 ? void 0 : stateObj._child;
+      if (!rawChild) continue;
+      if (typeof rawChild !== "object") throw new Error("State \"".concat(stateName, "\"._child: expected an Fsm or BehavioralFsm instance, got ").concat(String(rawChild)));
+      if (!(MACHINA_TYPE in rawChild)) throw new Error("State \"".concat(stateName, "\"._child: expected an Fsm or BehavioralFsm instance, got a plain object"));
+      stateObj._child = createChildLink(rawChild);
+    }
+  }
+  /**
+  * Walks all states at construction time, finds states with _child, and
+  * subscribes once to each unique child's wildcard events. Subscriptions are
+  * stored for cleanup in dispose(). We deduplicate by `childLink.instance`
+  * (the underlying Fsm/BehavioralFsm instance), not the `ChildLink` wrapper —
+  * `wrapChildLinks()` mints a fresh wrapper per declaring state, so a child
+  * shared across states would otherwise get one subscription PER declaring
+  * state, each independently walking known clients and relaying events. That
+  * silently double-fires client-less relays (Fsm-child events, or a
+  * BehavioralFsm child's custom `emit()` with no `client` in the payload)
+  * whenever two different clients are active on two different declaring
+  * names at once — the same wrapper-vs-instance identity bug
+  * `collectChildSnapshots()` had before its #184 fix.
+  */
+  setupChildSubscriptions() {
+    const seenInstances = /* @__PURE__ */new Set();
+    for (const stateName of Object.keys(this.states)) {
+      var _this$states$stateNam4;
+      const childLink = (_this$states$stateNam4 = this.states[stateName]) === null || _this$states$stateNam4 === void 0 ? void 0 : _this$states$stateNam4._child;
+      if (!childLink || seenInstances.has(childLink.instance)) continue;
+      seenInstances.add(childLink.instance);
+      const sub = childLink.onAny((eventName, data) => {
+        if (eventName === "nohandler") {
+          var _payload$args;
+          const payload = data;
+          if (payload.client !== void 0) this.bubbleNohandler(payload.client, childLink, payload.inputName, (_payload$args = payload.args) !== null && _payload$args !== void 0 ? _payload$args : []);else for (const ref of this.knownClients) {
+            var _payload$args2;
+            const client = ref.deref();
+            if (client === void 0) {
+              this.knownClients.delete(ref);
+              continue;
+            }
+            this.bubbleNohandler(client, childLink, payload.inputName, (_payload$args2 = payload.args) !== null && _payload$args2 !== void 0 ? _payload$args2 : []);
+          }
+          return;
+        }
+        const payload = data;
+        if (payload && typeof payload === "object" && "client" in payload) {
+          if (this.isChildActiveForClient(payload.client, childLink)) this.emitter.emit(eventName, data);
+        } else for (const ref of this.knownClients) {
+          const client = ref.deref();
+          if (!client) {
+            this.knownClients.delete(ref);
+            continue;
+          }
+          if (this.isChildActiveForClient(client, childLink)) {
+            this.emitter.emit(eventName, data);
+            break;
+          }
+        }
+      });
+      this.childSubscriptions.push(sub);
+    }
+  }
+  /**
+  * Bubbles a child nohandler to the parent for the given client.
+  * Only fires if the client is currently in a state that has this childLink.
+  * Extracted from the lambda in setupChildSubscriptions to keep it readable.
+  */
+  bubbleNohandler(client, childLink, inputName, args) {
+    if (!this.isChildActiveForClient(client, childLink)) return;
+    const meta = this.clients.get(client);
+    meta.currentActionArgs = args;
+    this.handleLocally(client, inputName, args, meta);
+  }
+  /**
+  * Returns true if the given client is currently in a parent state whose
+  * _child resolves to the same underlying instance as childLink. Returns
+  * false if the client has no meta (never initialized) or is in a state
+  * with a different (or no) child.
+  *
+  * Compares `.instance`, not the `ChildLink` wrapper itself — setupChildSubscriptions()
+  * dedupes subscriptions by instance and keeps only ONE representative wrapper
+  * per shared child, so the client's actual active declaring state may hold a
+  * DIFFERENT wrapper for that same instance (wrapChildLinks() mints one per
+  * declaring state). Comparing wrappers directly would only ever match the one
+  * declaring state whose wrapper happened to be kept for the subscription,
+  * silently breaking relay for every other declaring name of a shared child.
+  */
+  isChildActiveForClient(client, childLink) {
+    var _this$states$meta$sta3;
+    const meta = this.clients.get(client);
+    if (!meta) return false;
+    return ((_this$states$meta$sta3 = this.states[meta.state]) === null || _this$states$meta$sta3 === void 0 || (_this$states$meta$sta3 = _this$states$meta$sta3._child) === null || _this$states$meta$sta3 === void 0 ? void 0 : _this$states$meta$sta3.instance) === childLink.instance;
+  }
+  /**
+  * The inner handler dispatch — no delegation, no initialization side effects
+  * beyond what getOrCreateClientMeta already did. Called by handle() after
+  * the delegation check, and by the nohandler child listener for bubbling.
+  */
+  handleLocally(client, inputName, args, meta) {
+    var _stateObj$inputName2;
+    const stateObj = this.states[meta.state];
+    const handler = (_stateObj$inputName2 = stateObj === null || stateObj === void 0 ? void 0 : stateObj[inputName]) !== null && _stateObj$inputName2 !== void 0 ? _stateObj$inputName2 : stateObj === null || stateObj === void 0 ? void 0 : stateObj["*"];
+    if (!handler) {
+      this.emitter.emit("nohandler", {
+        inputName,
+        args,
+        client
+      });
+      meta.currentActionArgs = void 0;
+      return;
+    }
+    try {
+      this.emitter.emit("handling", {
+        inputName,
+        client
+      });
+      const handlerArgs = this.buildHandlerArgs(client, inputName, meta);
+      let targetState = void 0;
+      if (typeof handler === "string") targetState = handler;else if (typeof handler === "function") targetState = handler(handlerArgs, ...args);
+      this.emitter.emit("handled", {
+        inputName,
+        client
+      });
+      if (typeof targetState === "string") this.transition(client, targetState);
+    } finally {
+      meta.currentActionArgs = void 0;
+    }
+  }
+  getOrCreateClientMeta(client) {
+    let meta = this.clients.get(client);
+    if (meta) return meta;
+    meta = {
+      state: void 0,
+      deferredQueue: []
+    };
+    this.clients.set(client, meta);
+    this.knownClients.add(new __lkWeakRef(client));
+    this.transition(client, this.initialState);
+    return meta;
+  }
+  buildHandlerArgs(client, inputName, meta) {
+    return {
+      ctx: client,
+      inputName,
+      defer: opts => {
+        if (!meta.currentActionArgs) return;
+        const deferred = {
+          inputName,
+          args: [...meta.currentActionArgs],
+          untilState: opts === null || opts === void 0 ? void 0 : opts.until
+        };
+        meta.deferredQueue.push(deferred);
+        this.emitter.emit("deferred", {
+          inputName,
+          client
+        });
+      },
+      emit: (evtName, evtData) => {
+        this.emitter.emit(evtName, evtData);
+      }
+    };
+  }
+  processQueue(client, meta) {
+    const toReplay = [];
+    const remaining = [];
+    for (const item of meta.deferredQueue) if (item.untilState === void 0 || item.untilState === meta.state) toReplay.push(item);else remaining.push(item);
+    meta.deferredQueue = remaining;
+    for (const item of toReplay) this.handle(client, item.inputName, ...item.args);
+  }
+};
+/**
+* Internal factory called by `wrapChildLinks()` during construction.
+* Wraps a raw Fsm or BehavioralFsm instance in a uniform `ChildLink` adapter
+* so the parent engine doesn't need to know which type it's talking to.
+*
+* Users never call this directly — they assign an FSM instance to `_child`
+* in their state config and `wrapChildLinks()` handles the wrapping.
+*/
+function createChildLink(child) {
+  if (!child || typeof child !== "object") throw new Error("createChildLink: expected an Fsm or BehavioralFsm instance, got ".concat(String(child)));
+  const childType = child[MACHINA_TYPE];
+  if (childType === "BehavioralFsm") return {
+    instance: child,
+    canHandle(client, inputName) {
+      return child.canHandle(client, inputName);
+    },
+    handle(client, inputName) {
+      for (var _len2 = arguments.length, args = new Array(_len2 > 2 ? _len2 - 2 : 0), _key2 = 2; _key2 < _len2; _key2++) {
+        args[_key2 - 2] = arguments[_key2];
+      }
+      child.handle(client, inputName, ...args);
+    },
+    reset(client) {
+      child.transition(client, child.initialState);
+    },
+    onAny(callback) {
+      return child.on("*", callback);
+    },
+    compositeState(client) {
+      return child.compositeState(client);
+    },
+    rehydrate(client, compositeState) {
+      child.rehydrate(client, compositeState);
+    },
+    dehydrate(client, isOnActivePath) {
+      return child.dehydrate(client, isOnActivePath);
+    },
+    planRehydrate(client, snapshot) {
+      return child.planSnapshotWrites(client, snapshot);
+    },
+    dispose() {
+      child.dispose();
+    }
+  };
+  if (childType === "Fsm") return {
+    instance: child,
+    canHandle(_client, inputName) {
+      return child.canHandle(inputName);
+    },
+    handle(_client, inputName) {
+      for (var _len3 = arguments.length, args = new Array(_len3 > 2 ? _len3 - 2 : 0), _key3 = 2; _key3 < _len3; _key3++) {
+        args[_key3 - 2] = arguments[_key3];
+      }
+      child.handle(inputName, ...args);
+    },
+    reset(_client) {
+      child.reset();
+    },
+    onAny(callback) {
+      return child.on("*", callback);
+    },
+    compositeState(_client) {
+      return child.compositeState();
+    },
+    rehydrate(_client, _compositeState) {
+      throw new Error("rehydrate: cannot rehydrate an Fsm child. Fsm owns its own context; rehydrate is only valid for BehavioralFsm hierarchies.");
+    },
+    dehydrate(_client, _isOnActivePath) {
+      throw new Error("dehydrate: cannot dehydrate an Fsm child. Fsm owns its own context; dehydrate is only valid for BehavioralFsm hierarchies.");
+    },
+    planRehydrate(_client, _snapshot) {
+      throw new Error("rehydrate: cannot rehydrate an Fsm child. Fsm owns its own context; rehydrate is only valid for BehavioralFsm hierarchies.");
+    },
+    dispose() {
+      child.dispose();
+    }
+  };
+  throw new Error("createChildLink: expected an Fsm or BehavioralFsm instance, got [MACHINA_TYPE] = ".concat(String(childType !== null && childType !== void 0 ? childType : "undefined")));
+}
+
+//#endregion
+//#region src/fsm.ts
+/**
+* Single-client FSM. Wraps a BehavioralFsm and uses the config's `context`
+* object as the implicit client, so callers never pass a client argument.
+*
+* Prefer `createFsm()` over constructing this directly — the factory infers
+* all generic parameters from the config object.
+*
+* All public methods silently no-op after `dispose()` is called.
+*
+* @typeParam TCtx - The context type, inferred from `config.context`.
+* @typeParam TStateNames - String literal union of valid state names.
+* @typeParam TInputNames - String literal union of valid input names.
+* @typeParam TBubbles - String literal union of inputs this FSM declares via
+*   `bubbles`. Type-only — carried so `BubblesOfInstance` can extract it from
+*   a constructed instance; nothing at runtime reads this generic.
+*/
+var Fsm = class Fsm {
+  constructor(config) {
+    var _config$context;
+    _defineProperty(this, "id", void 0);
+    _defineProperty(this, "initialState", void 0);
+    _defineProperty(this, MACHINA_TYPE, "Fsm");
+    _defineProperty(this, "states", void 0);
+    _defineProperty(this, "bfsm", void 0);
+    _defineProperty(this, "context", void 0);
+    _defineProperty(this, "emitter", new Emitter());
+    _defineProperty(this, "disposed", false);
+    this.id = config.id;
+    this.initialState = config.initialState;
+    this.context = (_config$context = config.context) !== null && _config$context !== void 0 ? _config$context : {};
+    this.bfsm = new BehavioralFsm(config);
+    this.states = config.states;
+    this.bfsm.on("*", (eventName, data) => {
+      if (data && typeof data === "object" && "client" in data) {
+        data.client;
+          const payload = _objectWithoutProperties(data, _excluded);
+        this.emitter.emit(eventName, payload);
+      } else this.emitter.emit(eventName, data);
+    });
+    this.bfsm.transition(this.context, config.initialState);
+  }
+  /**
+  * Dispatch an input to the current state's handler.
+  * If a `_child` FSM in the current state can handle it, delegation occurs
+  * there first; unhandled inputs bubble up to the parent.
+  * No-ops silently when disposed.
+  */
+  handle(inputName) {
+    if (this.disposed) return;
+    for (var _len4 = arguments.length, args = new Array(_len4 > 1 ? _len4 - 1 : 0), _key4 = 1; _key4 < _len4; _key4++) {
+      args[_key4 - 1] = arguments[_key4];
+    }
+    this.bfsm.handle(this.context, inputName, ...args);
+  }
+  /**
+  * Returns true if the current state has a handler for `inputName`
+  * (or a catch-all `"*"` handler), or if the current state's `_child`
+  * chain can handle it (checked recursively, matching `handle()`'s
+  * delegation reach). Does not trigger initialization or any side
+  * effects. Returns false when disposed.
+  */
+  canHandle(inputName) {
+    if (this.disposed) return false;
+    return this.bfsm.canHandle(this.context, inputName);
+  }
+  /**
+  * Transition back to `initialState`, firing `_onEnter` and lifecycle
+  * events as if entering it fresh. No-ops silently when disposed.
+  */
+  reset() {
+    if (this.disposed) return;
+    this.bfsm.reset(this.context);
+  }
+  /**
+  * Returns the current state name. Always defined — Fsm eagerly
+  * initializes into `initialState` during construction.
+  */
+  currentState() {
+    return this.bfsm.currentState(this.context);
+  }
+  /**
+  * Directly transition to `toState`, firing `_onExit`, `_onEnter`, and
+  * lifecycle events. Same-state transitions are silently ignored.
+  * No-ops when disposed.
+  */
+  transition(toState) {
+    if (this.disposed) return;
+    this.bfsm.transition(this.context, toState);
+  }
+  /**
+  * Returns the current state as a dot-delimited path that includes
+  * any active child FSM states (e.g. `"active.connecting.retrying"`).
+  * Returns just the current state name when no child is active.
+  */
+  compositeState() {
+    return this.bfsm.compositeState(this.context);
+  }
+  on(eventName, callback) {
+    if (this.disposed) return {
+      off() {}
+    };
+    return this.emitter.on(eventName, callback);
+  }
+  /**
+  * Emit a custom event through the FSM. Built-in lifecycle events are
+  * emitted automatically — this is for user-defined events from handlers.
+  * Routes through the BehavioralFsm so all relay paths are consistent.
+  * No-ops when disposed.
+  */
+  emit(eventName, data) {
+    if (this.disposed) return;
+    this.bfsm.emit(eventName, data);
+  }
+  /**
+  * Permanently shut down this FSM. Irreversible — all subsequent method
+  * calls become silent no-ops. Clears all listeners and cascades disposal
+  * to child FSMs (unless `preserveChildren` is set).
+  */
+  dispose(options) {
+    this.disposed = true;
+    this.bfsm.dispose(options);
+    this.emitter.clear();
+  }
+};
+/**
+* Create a single-client FSM from a config object.
+*
+* Generic parameters are inferred automatically:
+* - `TCtx` comes from `config.context` (defaults to `{}` if omitted).
+* - `TStates` is captured with `const` inference to preserve string literal
+*   types, enabling compile-time validation of transition targets and `handle()`
+*   input names.
+*
+* State names, input names, and all handler signatures derive from `TStates`.
+*
+* @example
+* ```ts
+* const light = createFsm({
+*   id: "traffic-light",
+*   initialState: "green",
+*   context: { tickCount: 0 },
+*   states: {
+*     green:  { timeout: "yellow" },
+*     yellow: { timeout: "red" },
+*     red:    { timeout: "green" },
+*   },
+* });
+*
+* light.handle("timeout"); // transitions green → yellow
+* ```
+*/
+function createFsm(config) {
+  return new Fsm(config);
+}/**
+ * Declares a handler for one input, restoring the payload typing that machina's `...unknown[]`
+ * handler arguments give up.
+ */
+function on(handler) {
+  return handler;
+}
+/**
+ * Whether a transport-originated input belongs to the attempt that currently owns the session.
+ * Inputs from a superseded attempt are dropped: its transport is already being replaced, so it can
+ * neither declare the session live nor take it down.
+ */
+function isCurrentAttempt(ctx, event) {
+  return event.attemptId === ctx.attemptId;
+}
+const attemptEstablished = on((_ref, event) => {
+  let ctx = _ref.ctx;
+  if (!isCurrentAttempt(ctx, event)) {
+    return;
+  }
+  return 'connected';
+});
+const startConnect = on(_ref2 => {
+  let ctx = _ref2.ctx;
+  ctx.attemptId += 1;
+  ctx.lastError = undefined;
+  return 'connecting';
+});
+const startReconnect = on(_ref3 => {
+  let ctx = _ref3.ctx;
+  ctx.attemptId += 1;
+  ctx.lastError = undefined;
+  return 'reconnecting';
+});
+const requestClose = on((_ref4, event) => {
+  let ctx = _ref4.ctx;
+  ctx.closeReason = event.reason;
+  return 'disconnecting';
+});
+const signalStates = {
+  new: {
+    connect: startConnect,
+    close: requestClose
+  },
+  connecting: {
+    connectComplete: attemptEstablished,
+    // An initial connect has no session to fall back on, so failure is terminal.
+    connectFailed: on((_ref5, event) => {
+      let ctx = _ref5.ctx;
+      ctx.lastError = event.error;
+      return 'closed';
+    }),
+    close: requestClose
+  },
+  connected: {
+    reconnect: startReconnect,
+    transportFailed: on((_ref6, event) => {
+      let ctx = _ref6.ctx;
+      if (!isCurrentAttempt(ctx, event)) {
+        // a transport that has already been replaced, reporting its close late
+        return;
+      }
+      ctx.lastError = event.reason;
+      return 'offline';
+    }),
+    close: requestClose
+  },
+  offline: {
+    connect: startConnect,
+    reconnect: startReconnect,
+    close: requestClose
+  },
+  reconnecting: {
+    reconnectComplete: attemptEstablished,
+    reconnectFailed: on((_ref7, event) => {
+      let ctx = _ref7.ctx;
+      ctx.lastError = event.error;
+      return event.recoverable ? 'offline' : 'closed';
+    }),
+    close: requestClose
+  },
+  // Owns the transport until the close handshake settles. Every path into this state is followed
+  // by a `closeComplete`, so it cannot become a trap.
+  disconnecting: {
+    closeComplete: 'closed'
+  },
+  // No transport, but the session may still be resumable: the engine resumes after an unexpected
+  // close just as it does from `offline`.
+  closed: {
+    connect: startConnect,
+    reconnect: startReconnect
+  }
+};
+/**
+ * Lifecycle model of the signal connection.
+ *
+ * The machine deliberately does not own connection attempts: `SignalClient` performs the
+ * asynchronous work and reports the outcome. It also does not decide *whether* to reconnect —
+ * that policy (backoff, resume vs. full reconnect, region failover, giving up) belongs to
+ * `RTCEngine`, so transport loss lands in `offline` rather than starting a reconnect on its own.
+ *
+ * Each client gets its own instance: the context is mutable and per-connection.
+ */
+function createSignalMachine() {
+  let initialState = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : 'new';
+  const context = {
+    attemptId: 0
+  };
+  return createFsm({
+    id: 'signal',
+    initialState: initialState,
+    context,
+    states: signalStates
+  });
+}/**
+ * [WebSocket](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) with [Streams API](https://developer.mozilla.org/en-US/docs/Web/API/Streams_API)
+ *
+ * @see https://web.dev/websocketstream/
+ */
+class WebSocketStream {
+  get readyState() {
+    return this.ws.readyState;
+  }
+  constructor(url) {
+    let options = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {};
+    var _a, _b;
+    if ((_a = options.signal) === null || _a === void 0 ? void 0 : _a.aborted) {
+      throw new DOMException('This operation was aborted', 'AbortError');
+    }
+    this.url = url;
+    const ws = new WebSocket(url, (_b = options.protocols) !== null && _b !== void 0 ? _b : []);
+    ws.binaryType = 'arraybuffer';
+    this.ws = ws;
+    // React Native has non spec-compliant behavior on close() before open:
+    // iOS sends only `close`, and only once the TCP connect settles.
+    // Android ignores the close and will open the socket anyway.
+    // To fix this, close() before open rejects `opened` immediately.
+    let closeRequested;
+    let rejectOpened;
+    const closeWithInfo = function () {
+      let closeInfo = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : {};
+      if (ws.readyState === WebSocket.CONNECTING) {
+        closeRequested = closeInfo;
+        rejectOpened(ConnectionError.websocket('Websocket closed before the connection opened'));
+      }
+      const code = closeInfo.closeCode,
+        reason = closeInfo.reason;
+      ws.close(code, reason === undefined ? undefined : truncateCloseReason(reason));
+    };
+    this.opened = new TypedPromise((resolve, reject) => {
+      rejectOpened = reject;
+      const rejectHandler = () => {
+        reject(ConnectionError.websocket('Encountered websocket error during connection establishment'));
+      };
+      // Some WebSocket implementations (React Native on iOS, for one) report a handshake that ends
+      // before the socket opens as a bare `close` event with no `error` before it. Without this
+      // handler `opened` would stay pending forever in that case.
+      const closeBeforeOpenHandler = ev => {
+        reject(ConnectionError.websocket("Websocket closed during connection establishment with code ".concat(ev.code).concat(ev.reason ? ": ".concat(ev.reason) : '')));
+      };
+      ws.onopen = () => {
+        if (closeRequested) {
+          // React Native on Android ignored the close() and opened the socket anyway
+          closeWithInfo(closeRequested);
+          return;
+        }
+        resolve({
+          readable: new ReadableStream({
+            start(controller) {
+              ws.onmessage = _ref => {
+                let data = _ref.data;
+                // workaround for RN behavior, browsers drop these messages already
+                if (ws.readyState === WebSocket.OPEN) {
+                  controller.enqueue(data);
+                }
+              };
+              ws.onerror = e => controller.error(ConnectionError.websocket(getErrorDescription(e, 'websocket')));
+              ws.onclose = ev => {
+                if (ev.wasClean || ev.code === 1000) {
+                  controller.close();
+                } else {
+                  controller.error(ConnectionError.websocket("WS closed unexpectedly with code ".concat(ev.code)));
+                }
+              };
+            },
+            cancel: closeWithInfo
+          }),
+          writable: new WritableStream({
+            write(chunk) {
+              ws.send(chunk);
+            },
+            abort() {
+              ws.close();
+            },
+            close: closeWithInfo
+          }),
+          protocol: ws.protocol,
+          extensions: ws.extensions
+        });
+        ws.removeEventListener('error', rejectHandler);
+        ws.removeEventListener('close', closeBeforeOpenHandler);
+      };
+      ws.addEventListener('error', rejectHandler);
+      ws.addEventListener('close', closeBeforeOpenHandler);
+    });
+    this.closed = new TypedPromise((resolve, reject) => {
+      const rejectHandler = () => __awaiter(this, void 0, void 0, function* () {
+        const closePromise = new TypedPromise(res => {
+          if (ws.readyState === WebSocket.CLOSED) return;else {
+            ws.addEventListener('close', closeEv => {
+              res(closeEv);
+            }, {
+              once: true
+            });
+          }
+        });
+        const reason = yield TypedPromise.race([sleep(250), closePromise]);
+        if (!reason) {
+          reject(ConnectionError.websocket('Encountered unspecified websocket error without a timely close event'));
+        } else {
+          // if we can infer the close reason from the close event then resolve the promise, we don't need to throw
+          resolve(reason);
+        }
+      });
+      ws.addEventListener('close', _ref2 => {
+        let code = _ref2.code,
+          reason = _ref2.reason;
+        resolve({
+          closeCode: code,
+          reason
+        });
+        ws.removeEventListener('error', rejectHandler);
+      });
+      ws.addEventListener('error', rejectHandler);
+    });
+    if (options.signal) {
+      options.signal.onabort = () => closeWithInfo();
+    }
+    this.close = closeWithInfo;
+  }
+}
+/** `WebSocket.close` throws a `SyntaxError` for a reason longer than this many UTF-8 bytes. */
+const MAX_CLOSE_REASON_BYTES = 123;
+function truncateCloseReason(reason) {
+  const encoder = new TextEncoder();
+  if (encoder.encode(reason).length <= MAX_CLOSE_REASON_BYTES) {
+    return reason;
+  }
+  // cut on code point boundaries, so a multi-byte character is never split
+  let truncated = '';
+  let bytes = 0;
+  for (const char of reason) {
+    bytes += encoder.encode(char).length;
+    if (bytes > MAX_CLOSE_REASON_BYTES) {
+      break;
+    }
+    truncated += char;
+  }
+  return truncated;
+}const passThroughQueueSignals = ['syncState', 'trickle', 'offer', 'answer', 'simulate', 'leave'];
+/**
+ * Whether a failed resume may be followed by another one. Mirrors how `RTCEngine` classifies these
+ * errors: a server leave ends the session, and an expired token cannot be recovered by retrying.
+ */
+function isRecoverableReconnectError(error) {
+  if (error instanceof ConnectionError) {
+    return error.reason !== ConnectionErrorReason.LeaveRequest && error.reason !== ConnectionErrorReason.NotAllowed;
+  }
+  return true;
+}
+function canPassThroughQueue(req) {
+  const canPass = passThroughQueueSignals.indexOf(req.case) >= 0;
+  livekitLogger.trace('request allowed to bypass queue:', {
+    canPass,
+    req
+  });
+  return canPass;
+}
+var SignalConnectionState;
+(function (SignalConnectionState) {
+  SignalConnectionState[SignalConnectionState["CONNECTING"] = 0] = "CONNECTING";
+  SignalConnectionState[SignalConnectionState["CONNECTED"] = 1] = "CONNECTED";
+  SignalConnectionState[SignalConnectionState["RECONNECTING"] = 2] = "RECONNECTING";
+  SignalConnectionState[SignalConnectionState["DISCONNECTING"] = 3] = "DISCONNECTING";
+  SignalConnectionState[SignalConnectionState["DISCONNECTED"] = 4] = "DISCONNECTED";
+})(SignalConnectionState || (SignalConnectionState = {}));
+/**
+ * Public projection of the lifecycle machine's states. `new`, `offline` and `closed` are all
+ * reported as `DISCONNECTED`: they differ in what may happen next
+ */
+function lifecycleToConnectionState(lifecycle) {
+  switch (lifecycle) {
+    case 'connected':
+      return SignalConnectionState.CONNECTED;
+    case 'connecting':
+      return SignalConnectionState.CONNECTING;
+    case 'reconnecting':
+      return SignalConnectionState.RECONNECTING;
+    case 'disconnecting':
+      return SignalConnectionState.DISCONNECTING;
+    default:
+      return SignalConnectionState.DISCONNECTED;
+  }
+}
+/** specifies how much time (in ms) we allow for the ws to close its connection gracefully before continuing */
+const MAX_WS_CLOSE_TIME = 250;
+/**
+ * How long (in ms) to wait for the first message after the WebSocket upgrade.
+ */
+const JOIN_RESPONSE_TIMEOUT = 5000;
+/** @internal */
+var SignalClientEvent;
+(function (SignalClientEvent) {
+  SignalClientEvent["Close"] = "close";
+  SignalClientEvent["Joined"] = "joined";
+  SignalClientEvent["Answer"] = "answer";
+  SignalClientEvent["Offer"] = "offer";
+  SignalClientEvent["Trickle"] = "trickle";
+  SignalClientEvent["ParticipantUpdate"] = "participantUpdate";
+  SignalClientEvent["LocalTrackPublished"] = "localTrackPublished";
+  SignalClientEvent["LocalTrackUnpublished"] = "localTrackUnpublished";
+  SignalClientEvent["LocalTrackSubscribed"] = "localTrackSubscribed";
+  SignalClientEvent["SpeakersChanged"] = "speakersChanged";
+  SignalClientEvent["RemoteMuteChanged"] = "remoteMuteChanged";
+  SignalClientEvent["RoomUpdate"] = "roomUpdate";
+  SignalClientEvent["ConnectionQuality"] = "connectionQuality";
+  SignalClientEvent["StreamStateUpdate"] = "streamStateUpdate";
+  SignalClientEvent["SubscribedQualityUpdate"] = "subscribedQualityUpdate";
+  SignalClientEvent["SubscriptionPermissionUpdate"] = "subscriptionPermissionUpdate";
+  SignalClientEvent["SubscriptionError"] = "subscriptionError";
+  SignalClientEvent["TokenRefresh"] = "tokenRefresh";
+  SignalClientEvent["Leave"] = "leave";
+  SignalClientEvent["RequestResponse"] = "requestResponse";
+  SignalClientEvent["RoomMoved"] = "roomMoved";
+  SignalClientEvent["MediaSectionsRequirement"] = "mediaSectionsRequirement";
+  SignalClientEvent["PublishDataTrackResponse"] = "publishDataTrackResponse";
+  SignalClientEvent["UnpublishDataTrackResponse"] = "unpublishDataTrackResponse";
+  SignalClientEvent["DataTrackSubscriberHandles"] = "dataTrackSubscriberHandles";
+})(SignalClientEvent || (SignalClientEvent = {}));
+/** @internal */
+class SignalClient extends eventsExports.EventEmitter {
+  get currentState() {
+    return lifecycleToConnectionState(this.lifecycleState);
+  }
+  get isDisconnected() {
+    const state = this.currentState;
+    return state === SignalConnectionState.DISCONNECTING || state === SignalConnectionState.DISCONNECTED;
+  }
+  /** Runtime lifecycle state, finer grained than the public {@link currentState} projection. */
+  get lifecycleState() {
+    return this.machine.currentState();
+  }
+  /** Id of the current connection attempt and of the transport it owns. */
+  get attemptId() {
+    return this.machine.context.attemptId;
+  }
+  /**
+   * Applies a lifecycle input and reports whether it moved the machine
+   */
+  sendLifecycleInput(input) {
+    const before = this.lifecycleState;
+    this.machine.handle(input.type, input);
+    return this.lifecycleState !== before;
+  }
+  /**
+   * Waits out a close that is already in flight. Establishing a session while one is tearing down
+   * would race it for the transport — the teardown can close the socket the new attempt just
+   * opened.
+   */
+  settleInFlightClose() {
+    return __awaiter(this, void 0, void 0, function* () {
+      this.log.debug('waiting for an in-flight close to settle before establishing a session');
+      (yield this.closingLock.lock())();
+    });
+  }
+  get isEstablishingConnection() {
+    return this.lifecycleState === 'connecting' || this.lifecycleState === 'reconnecting';
+  }
+  getNextRequestId() {
+    this._requestId += 1;
+    return this._requestId;
+  }
+  constructor() {
+    let useJSON = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : false;
+    let loggerOptions = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {};
+    var _a;
+    super();
+    /** signal rtt in milliseconds */
+    this.rtt = 0;
+    this.log = livekitLogger;
+    this._requestId = 0;
+    this.useV0SignalPath = false;
+    this.loggerContextCb = loggerOptions.loggerContextCb;
+    this.log = getLogger((_a = loggerOptions.loggerName) !== null && _a !== void 0 ? _a : LoggerNames.Signal, () => this.logContext);
+    this.useJSON = useJSON;
+    this.requestQueue = new AsyncQueue();
+    this.queuedRequests = [];
+    this.closingLock = new _();
+    this.connectionLock = new _();
+    this.machine = createSignalMachine();
+    this.machine.on('transitioned', _ref => {
+      let fromState = _ref.fromState,
+        toState = _ref.toState;
+      this.log.debug("signal lifecycle: ".concat(fromState, " -> ").concat(toState));
+    });
+    this.machine.on('nohandler', _ref2 => {
+      let inputName = _ref2.inputName;
+      this.log.debug("ignoring signal lifecycle input ".concat(inputName, " in state ").concat(this.lifecycleState));
+    });
+    // no-op unless a development tool asked for it; see utils/machineInspector
+    announceMachine('signal', this.machine);
+  }
+  get logContext() {
+    var _a, _b;
+    return (_b = (_a = this.loggerContextCb) === null || _a === void 0 ? void 0 : _a.call(this)) !== null && _b !== void 0 ? _b : {};
+  }
+  join(url_1, token_1, opts_1, abortSignal_1) {
+    return __awaiter(this, arguments, void 0, function (url, token, opts, abortSignal) {
+      var _this = this;
+      let useV0Path = arguments.length > 4 && arguments[4] !== undefined ? arguments[4] : false;
+      let publisherOffer = arguments.length > 5 ? arguments[5] : undefined;
+      let addTrackRequests = arguments.length > 6 && arguments[6] !== undefined ? arguments[6] : [];
+      return function* () {
+        if (_this.lifecycleState === 'disconnecting') {
+          yield _this.settleInFlightClose();
+        }
+        if (!_this.sendLifecycleInput({
+          type: 'connect'
+        })) {
+          // Proceeding would open a transport the lifecycle does not own: its completion would be
+          // discarded and the session left claiming a transport that had been torn down. Every caller
+          // that restarts a session closes the previous one first (see RTCEngine.restartConnection).
+          throw ConnectionError.internal("cannot establish a signal session from '".concat(_this.lifecycleState, "', close the current one first"));
+        }
+        _this.options = opts;
+        _this.lastPongTimestamp = undefined;
+        try {
+          const res = yield _this.connect(url, token, opts, abortSignal, useV0Path, publisherOffer, addTrackRequests);
+          return res;
+        } catch (e) {
+          // reported here rather than at each rejection site inside connect(), so that no failure
+          // path can leave the machine stuck in `connecting`
+          _this.sendLifecycleInput({
+            type: 'connectFailed',
+            error: e
+          });
+          throw e;
+        }
+      }();
+    });
+  }
+  reconnect(url, token, sid, reason) {
+    return __awaiter(this, void 0, void 0, function* () {
+      if (!this.options) {
+        this.log.warn('attempted to reconnect without signal options being set, ignoring');
+        return;
+      }
+      if (this.lifecycleState === 'disconnecting') {
+        yield this.settleInFlightClose();
+      }
+      if (!this.sendLifecycleInput({
+        type: 'reconnect'
+      })) {
+        throw ConnectionError.internal("cannot resume the signal session from '".concat(this.lifecycleState, "'"));
+      }
+      // clear ping interval and restart it once reconnected
+      this.clearPingInterval();
+      try {
+        const res = yield this.connect(url, token, Object.assign(Object.assign({}, this.options), {
+          reconnect: true,
+          sid,
+          reconnectReason: reason,
+          lastPongTimestamp: this.lastPongTimestamp
+        }), undefined, this.useV0SignalPath);
+        return res;
+      } catch (e) {
+        this.sendLifecycleInput({
+          type: 'reconnectFailed',
+          error: e,
+          recoverable: isRecoverableReconnectError(e)
+        });
+        throw e;
+      }
+    });
+  }
+  connect(url_1, token_1, opts_1, abortSignal_1) {
+    return __awaiter(this, arguments, void 0, function (url, token, opts, abortSignal) {
+      var _this2 = this;
+      let useV0Path = arguments.length > 4 && arguments[4] !== undefined ? arguments[4] : false;
+      let publisherOffer = arguments.length > 5 ? arguments[5] : undefined;
+      let addTrackRequests = arguments.length > 6 && arguments[6] !== undefined ? arguments[6] : [];
+      return function* () {
+        const unlock = yield _this2.connectionLock.lock();
+        let rtcUrl;
+        let validateUrl;
+        try {
+          _this2.connectOptions = opts;
+          _this2.useV0SignalPath = useV0Path;
+          const clientInfo = getClientInfo(opts.clientInfoCapabilities);
+          const params = useV0Path ? createConnectionParams(token, clientInfo, opts) : yield createJoinRequestConnectionParams(token, clientInfo, opts, publisherOffer, addTrackRequests);
+          rtcUrl = createRtcUrl(url, params, useV0Path).toString();
+          validateUrl = createValidateUrl(rtcUrl).toString();
+        } catch (e) {
+          // the executor below owns the lock from here on
+          unlock();
+          throw e;
+        }
+        if (abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.aborted) {
+          unlock();
+          _this2.log.debug('signal connect abandoned before opening a transport');
+          throw ConnectionError.cancelled('Connection aborted');
+        }
+        return new Promise((resolve, reject) => __awaiter(_this2, void 0, void 0, function* () {
+          var _a, _b, _c, _d, _e;
+          try {
+            let alreadyAborted = false;
+            const abortHandler = eventOrError => __awaiter(this, void 0, void 0, function* () {
+              if (alreadyAborted) {
+                return;
+              }
+              alreadyAborted = true;
+              // React Native has no global Event; `instanceof Event` throws ReferenceError there and
+              // leaves the timeout/abort path unable to close the socket or reject the connect.
+              const target = typeof Event !== 'undefined' && eventOrError instanceof Event ? eventOrError.currentTarget : eventOrError;
+              const reason = getAbortReasonAsString(target, 'Abort handler called');
+              // send leave if we have an active stream writer (connection is open)
+              if (this.streamWriter && !this.isDisconnected) {
+                this.sendLeave().then(() => this.close(true, reason)).catch(e => {
+                  this.log.error(e);
+                  this.close(true, reason);
+                });
+              } else {
+                this.close(true, reason);
+              }
+              cleanupAbortHandlers();
+              // The caller may already have classified this failure: the connect timeout hands us a
+              // Timeout error. Only a genuine abort is a cancellation, and reporting a stalled connect as
+              // one makes the engine read it as user intent — skipping region failover and never
+              // recording the attempt against the backoff strategy (see Room.connect).
+              reject(eventOrError instanceof ConnectionError ? eventOrError : ConnectionError.cancelled(reason));
+            });
+            abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.addEventListener('abort', abortHandler);
+            const cleanupAbortHandlers = () => {
+              clearTimeout(wsTimeout);
+              abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.removeEventListener('abort', abortHandler);
+            };
+            const wsTimeout = setTimeout(() => {
+              abortHandler(ConnectionError.timeout('room connection has timed out (signal)'));
+            }, opts.websocketTimeout);
+            const redactedUrl = new URL(rtcUrl);
+            if (redactedUrl.searchParams.has('access_token')) {
+              redactedUrl.searchParams.set('access_token', '<redacted>');
+            }
+            if (this.ws) {
+              const startClose = performance.now();
+              yield this.teardownTransport('replaced by a new connection attempt');
+              this.log.debug("closed previous ws connection in ".concat(performance.now() - startClose, "ms"));
+            }
+            if (alreadyAborted) {
+              this.log.debug('signal connect abandoned after tearing down the previous transport');
+              return;
+            }
+            // the transport created below belongs to this attempt; events arriving from it after a
+            // newer attempt has started are dropped by the machine
+            const attemptId = this.attemptId;
+            this.log.info("signal connecting to ".concat(redactedUrl), {
+              reconnect: opts.reconnect,
+              reconnectReason: opts.reconnectReason
+            });
+            this.ws = new WebSocketStream(rtcUrl);
+            // A failed upgrade closes the socket, so `opened` and `closed` settle for the same cause — but
+            // only the `opened` path can classify it (a 401 is known after asking the validate endpoint).
+            // Noting the failure *before* the close handler is registered means it runs first, so a close
+            // that merely reflects a failed upgrade stands down and lets the classified error reach the
+            // caller. Any other close still fails the attempt straight away: after a successful upgrade
+            // nothing else would, short of the first-message timeout.
+            let upgradeFailed = false;
+            this.ws.opened.catch(() => {
+              upgradeFailed = true;
+            });
+            try {
+              this.ws.closed.then(closeInfo => {
+                if (this.isEstablishingConnection && !upgradeFailed) {
+                  reject(ConnectionError.internal("Websocket got closed during a (re)connection attempt: ".concat(closeInfo.reason)));
+                }
+                this.log.debug('websocket closed', {
+                  reason: closeInfo.reason,
+                  code: closeInfo.closeCode,
+                  attemptId,
+                  state: this.lifecycleState
+                });
+                // Every close of the live transport is reported, including a clean 1000 one: a server
+                // that drops signalling closes cleanly — a migration that never sends its
+                // `Leave{action=RESUME}` does exactly that — and treating that as "nothing happened"
+                // leaves the client believing it is still connected until something else notices.
+                // Closes we caused ourselves, and closes from a transport that has since been
+                // replaced, are dropped by the machine's state and attempt guards below rather than by
+                // a close-code test.
+                this.handleOnClose(closeInfo.reason || (closeInfo.closeCode === 1000 ? 'server closed the signal connection' : 'Unexpected WS error'), attemptId);
+                return;
+              }).catch(reason => {
+                if (this.isEstablishingConnection && !upgradeFailed) {
+                  reject(ConnectionError.internal("Websocket error during a (re)connection attempt: ".concat(reason)));
+                }
+              });
+              const connection = yield this.ws.opened.catch(reason => __awaiter(this, void 0, void 0, function* () {
+                if (alreadyAborted) {
+                  // the abort handler has already rejected this attempt; don't probe the validate
+                  // endpoint for a failure nobody is waiting on
+                  this.log.debug('signal connect abandoned while the websocket was opening');
+                  return;
+                }
+                if (this.lifecycleState !== 'connected') {
+                  // claimed synchronously, before the await below: the socket's close event is already
+                  // on its way and would otherwise reject first with a less useful error
+                  clearTimeout(wsTimeout);
+                  const error = yield this.handleConnectionError(reason, validateUrl);
+                  reject(error);
+                  return;
+                }
+                // other errors, handle
+                this.handleWSError(reason);
+                reject(reason);
+                return;
+              }));
+              clearTimeout(wsTimeout);
+              if (!connection) {
+                return;
+              }
+              const signalReader = connection.readable.getReader();
+              this.streamWriter = connection.writable.getWriter();
+              // wsTimeout only guarded the upgrade; guard the first-message read with
+              // its own deadline so a silent server can't hang join() forever.
+              // During reconnect, drop any stray messages that arrive before the
+              // ReconnectResponse so we do not declare the channel reconnected on the
+              // wrong signal.
+              let firstSignalResponse;
+              try {
+                const deadline = Date.now() + JOIN_RESPONSE_TIMEOUT;
+                // eslint-disable-next-line no-constant-condition
+                while (true) {
+                  const remaining = deadline - Date.now();
+                  if (remaining <= 0) {
+                    throw ConnectionError.timeout('signal connection timed out while waiting for the first message');
+                  }
+                  let readTimeout;
+                  const readResult = yield Promise.race([signalReader.read(), new Promise((_, rejectRead) => {
+                    readTimeout = setTimeout(() => {
+                      rejectRead(ConnectionError.timeout('signal connection timed out while waiting for the first message'));
+                    }, remaining);
+                  })]);
+                  clearTimeout(readTimeout);
+                  if (!readResult.value) {
+                    throw ConnectionError.internal('no message received as first message');
+                  }
+                  const parsed = parseSignalResponse(readResult.value);
+                  if (this.lifecycleState === 'reconnecting' && ((_a = parsed.message) === null || _a === void 0 ? void 0 : _a.case) !== 'reconnect' && ((_b = parsed.message) === null || _b === void 0 ? void 0 : _b.case) !== 'leave') {
+                    this.log.warn('dropping signal message while awaiting reconnect response', {
+                      messageCase: (_c = parsed.message) === null || _c === void 0 ? void 0 : _c.case
+                    });
+                    continue;
+                  }
+                  firstSignalResponse = parsed;
+                  break;
+                }
+              } catch (e) {
+                // No usable first message in time: release the reader and tear down the ws
+                // so we surface the timeout instead of leaking an open connection.
+                signalReader.releaseLock();
+                reject(e);
+                this.close();
+                return;
+              }
+              signalReader.releaseLock();
+              if (alreadyAborted) {
+                // The abort handler has already rejected this attempt and is closing the transport.
+                // Don't act on a join that raced it: `onJoined` would publish an abandoned session's
+                // state to the room.
+                this.log.debug('signal connect abandoned while waiting for the first message');
+                return;
+              }
+              // Validate the first message
+              const validation = this.validateFirstMessage(firstSignalResponse, (_d = opts.reconnect) !== null && _d !== void 0 ? _d : false);
+              if (!validation.isValid) {
+                reject(validation.error);
+                return;
+              }
+              // Handle join response
+              if (((_e = firstSignalResponse.message) === null || _e === void 0 ? void 0 : _e.case) === 'join') {
+                // Set up ping configuration
+                this.pingTimeoutDuration = firstSignalResponse.message.value.pingTimeout;
+                this.pingIntervalDuration = firstSignalResponse.message.value.pingInterval;
+                if (this.pingTimeoutDuration && this.pingTimeoutDuration > 0) {
+                  this.log.debug('ping config', {
+                    timeout: this.pingTimeoutDuration,
+                    interval: this.pingIntervalDuration
+                  });
+                }
+                this.emit(SignalClientEvent.Joined, firstSignalResponse.message.value);
+              }
+              this.handleSignalConnected(connection, wsTimeout, attemptId);
+              resolve(validation.response);
+            } catch (e) {
+              reject(e);
+            } finally {
+              cleanupAbortHandlers();
+            }
+          } finally {
+            unlock();
+          }
+        }));
+      }();
+    });
+  }
+  startReadingLoop(signalReader) {
+    return __awaiter(this, void 0, void 0, function* () {
+      const attemptId = this.attemptId;
+      while (true) {
+        if (this.signalLatency) {
+          yield sleep(this.signalLatency);
+        }
+        try {
+          const _yield$signalReader$r = yield signalReader.read(),
+            done = _yield$signalReader$r.done,
+            value = _yield$signalReader$r.value;
+          if (done) {
+            break;
+          }
+          const resp = parseSignalResponse(value);
+          this.handleSignalResponse(resp);
+        } catch (e) {
+          // only an unexpected loss is an error: a read that fails because we closed the socket
+          // ourselves (or it was replaced) is logged at debug level by handleOnClose
+          yield this.handleOnClose('error in reading loop', attemptId, undefined, e);
+          break;
+        }
+      }
+    });
+  }
+  close() {
+    return __awaiter(this, arguments, void 0, function () {
+      var _this3 = this;
+      let updateState = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : true;
+      let reason = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : 'Close method called on signal client';
+      return function* () {
+        // when the lifecycle is already shutting down (or another close owns it), only the transport
+        // teardown below still applies — it is idempotent, so callers can always await a close
+        const drivesLifecycle = updateState && _this3.sendLifecycleInput({
+          type: 'close',
+          reason
+        });
+        const unlock = yield _this3.closingLock.lock();
+        try {
+          yield _this3.teardownTransport(reason);
+        } finally {
+          if (drivesLifecycle) {
+            _this3.sendLifecycleInput({
+              type: 'closeComplete'
+            });
+          }
+          unlock();
+        }
+      }();
+    });
+  }
+  /**
+   * Releases the transport and everything tied to it, without touching the lifecycle state. Used
+   * both by {@link close} and by paths that replace the transport under a live lifecycle (a new
+   * attempt, or an unexpected close that leaves the client in `offline`).
+   */
+  teardownTransport(reason) {
+    return __awaiter(this, void 0, void 0, function* () {
+      try {
+        this.clearPingInterval();
+        const ws = this.ws;
+        if (ws) {
+          // released before closing, so a close that throws cannot leave the transport attached
+          this.ws = undefined;
+          this.streamWriter = undefined;
+          ws.close({
+            closeCode: 1000,
+            reason
+          });
+          // calling `ws.close()` only starts the closing handshake (CLOSING state), prefer to wait until state is actually CLOSED
+          yield Promise.race([ws.closed, sleep(MAX_WS_CLOSE_TIME)]);
+        }
+      } catch (e) {
+        this.log.debug('websocket error while closing', {
+          error: e
+        });
+      }
+    });
+  }
+  // initial offer after joining
+  sendOffer(offer, offerId) {
+    this.log.debug('sending offer', {
+      offerSdp: offer.sdp
+    });
+    this.sendRequest({
+      case: 'offer',
+      value: toProtoSessionDescription(offer, offerId)
+    });
+  }
+  // answer a server-initiated offer
+  sendAnswer(answer, offerId) {
+    this.log.debug('sending answer', {
+      answerSdp: answer.sdp
+    });
+    return this.sendRequest({
+      case: 'answer',
+      value: toProtoSessionDescription(answer, offerId)
+    });
+  }
+  sendIceCandidate(candidate, target) {
+    this.log.debug('sending ice candidate', {
+      candidate
+    });
+    return this.sendRequest({
+      case: 'trickle',
+      value: new TrickleRequest({
+        candidateInit: JSON.stringify(candidate),
+        target
+      })
+    });
+  }
+  sendMuteTrack(trackSid, muted) {
+    return this.sendRequest({
+      case: 'mute',
+      value: new MuteTrackRequest({
+        sid: trackSid,
+        muted
+      })
+    });
+  }
+  sendAddTrack(req) {
+    return this.sendRequest({
+      case: 'addTrack',
+      value: req
+    });
+  }
+  sendUpdateLocalMetadata(metadata_1, name_1) {
+    return __awaiter(this, arguments, void 0, function (metadata, name) {
+      var _this4 = this;
+      let attributes = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : {};
+      return function* () {
+        const requestId = _this4.getNextRequestId();
+        yield _this4.sendRequest({
+          case: 'updateMetadata',
+          value: new UpdateParticipantMetadata({
+            requestId,
+            metadata,
+            name,
+            attributes
+          })
+        });
+        return requestId;
+      }();
+    });
+  }
+  sendUpdateTrackSettings(settings) {
+    this.sendRequest({
+      case: 'trackSetting',
+      value: settings
+    });
+  }
+  sendUpdateSubscription(sub) {
+    return this.sendRequest({
+      case: 'subscription',
+      value: sub
+    });
+  }
+  sendSyncState(sync) {
+    return this.sendRequest({
+      case: 'syncState',
+      value: sync
+    });
+  }
+  sendUpdateVideoLayers(trackSid, layers) {
+    return this.sendRequest({
+      case: 'updateLayers',
+      value: new UpdateVideoLayers({
+        trackSid,
+        layers
+      })
+    });
+  }
+  sendUpdateSubscriptionPermissions(allParticipants, trackPermissions) {
+    return this.sendRequest({
+      case: 'subscriptionPermission',
+      value: new SubscriptionPermission({
+        allParticipants,
+        trackPermissions
+      })
+    });
+  }
+  sendSimulateScenario(scenario) {
+    return this.sendRequest({
+      case: 'simulate',
+      value: scenario
+    });
+  }
+  sendPing() {
+    /** send both of ping and pingReq for compatibility to old and new server */
+    return Promise.all([this.sendRequest({
+      case: 'ping',
+      value: protoInt64.parse(Date.now())
+    }), this.sendRequest({
+      case: 'pingReq',
+      value: new Ping({
+        timestamp: protoInt64.parse(Date.now()),
+        rtt: protoInt64.parse(this.rtt)
+      })
+    })]);
+  }
+  sendUpdateLocalAudioTrack(trackSid, features) {
+    return this.sendRequest({
+      case: 'updateAudioTrack',
+      value: new UpdateLocalAudioTrack({
+        trackSid,
+        features
+      })
+    });
+  }
+  sendLeave() {
+    return this.sendRequest({
+      case: 'leave',
+      value: new LeaveRequest({
+        reason: DisconnectReason.CLIENT_INITIATED,
+        // server doesn't process this field, keeping it here to indicate the intent of a full disconnect
+        action: LeaveRequest_Action.DISCONNECT
+      })
+    });
+  }
+  sendPublishDataTrackRequest(handle, name, usesE2ee) {
+    return this.sendRequest({
+      case: 'publishDataTrackRequest',
+      value: new PublishDataTrackRequest({
+        pubHandle: handle,
+        name: name,
+        encryption: usesE2ee ? Encryption_Type.GCM : Encryption_Type.NONE
+      })
+    });
+  }
+  sendUnPublishDataTrackRequest(handle) {
+    return this.sendRequest({
+      case: 'unpublishDataTrackRequest',
+      value: new UnpublishDataTrackRequest({
+        pubHandle: handle
+      })
+    });
+  }
+  sendUpdateDataSubscription(sid, subscribe) {
+    return this.sendRequest({
+      case: 'updateDataSubscription',
+      value: new UpdateDataSubscription({
+        // FIXME: consider refactoring to allow caller to pass an array of events through
+        updates: [new UpdateDataSubscription_Update({
+          trackSid: sid,
+          subscribe
+        })]
+      })
+    });
+  }
+  sendRequest(message_1) {
+    return __awaiter(this, arguments, void 0, function (message) {
+      var _this5 = this;
+      let fromQueue = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : false;
+      return function* () {
+        // capture all requests while reconnecting and put them in a queue
+        // unless the request originates from the queue, then don't enqueue again
+        const canQueue = !fromQueue && !canPassThroughQueue(message);
+        const isHoldingRequests = _this5.lifecycleState === 'reconnecting' || _this5.queuedRequests.length > 0;
+        if (canQueue && isHoldingRequests) {
+          _this5.queuedRequests.push(() => __awaiter(_this5, void 0, void 0, function* () {
+            yield this.sendRequest(message, true);
+          }));
+          return;
+        }
+        // make sure previously queued requests are being sent first
+        if (!fromQueue) {
+          yield _this5.requestQueue.flush();
+        }
+        if (_this5.signalLatency) {
+          yield sleep(_this5.signalLatency);
+        }
+        // `leave` is the one request whose purpose is to be sent on the way out (an aborted connect
+        // attempt tells the server before tearing down), so it is allowed through for as long as the
+        // transport is still there
+        const isLeaveOnShutdown = message.case === 'leave' && !!_this5.streamWriter;
+        if (_this5.isDisconnected && !isLeaveOnShutdown) {
+          // Skip requests if the signal layer is disconnected
+          // This can happen if an event is sent in the mist of room.connect() initializing
+          _this5.log.debug("skipping signal request (type: ".concat(message.case, ") - SignalClient disconnected"));
+          return;
+        }
+        if (!_this5.streamWriter) {
+          _this5.log.error("cannot send signal request before connected, type: ".concat(message === null || message === void 0 ? void 0 : message.case));
+          return;
+        }
+        const req = new SignalRequest({
+          message
+        });
+        try {
+          if (_this5.useJSON) {
+            yield _this5.streamWriter.write(req.toJsonString());
+          } else {
+            yield _this5.streamWriter.write(req.toBinary().buffer);
+          }
+        } catch (e) {
+          _this5.log.error('error sending signal message', {
+            error: e
+          });
+        }
+      }();
+    });
+  }
+  handleSignalResponse(res) {
+    var _a, _b;
+    const msg = res.message;
+    if (msg == undefined) {
+      this.log.debug('received unsupported message');
+      return;
+    }
+    let pingHandled = false;
+    if (msg.case === 'answer') {
+      const sd = fromProtoSessionDescription(msg.value);
+      this.emit(SignalClientEvent.Answer, sd, msg.value.id, msg.value.midToTrackId);
+    } else if (msg.case === 'offer') {
+      const sd = fromProtoSessionDescription(msg.value);
+      this.emit(SignalClientEvent.Offer, sd, msg.value.id, msg.value.midToTrackId);
+    } else if (msg.case === 'trickle') {
+      const candidate = JSON.parse(msg.value.candidateInit);
+      this.emit(SignalClientEvent.Trickle, candidate, msg.value.target);
+    } else if (msg.case === 'update') {
+      this.emit(SignalClientEvent.ParticipantUpdate, (_a = msg.value.participants) !== null && _a !== void 0 ? _a : []);
+    } else if (msg.case === 'trackPublished') {
+      this.emit(SignalClientEvent.LocalTrackPublished, msg.value);
+    } else if (msg.case === 'speakersChanged') {
+      this.emit(SignalClientEvent.SpeakersChanged, (_b = msg.value.speakers) !== null && _b !== void 0 ? _b : []);
+    } else if (msg.case === 'leave') {
+      this.emit(SignalClientEvent.Leave, msg.value);
+    } else if (msg.case === 'mute') {
+      this.emit(SignalClientEvent.RemoteMuteChanged, msg.value.sid, msg.value.muted);
+    } else if (msg.case === 'roomUpdate') {
+      if (msg.value.room) {
+        this.emit(SignalClientEvent.RoomUpdate, msg.value.room);
+      }
+    } else if (msg.case === 'connectionQuality') {
+      this.emit(SignalClientEvent.ConnectionQuality, msg.value);
+    } else if (msg.case === 'streamStateUpdate') {
+      this.emit(SignalClientEvent.StreamStateUpdate, msg.value);
+    } else if (msg.case === 'subscribedQualityUpdate') {
+      this.emit(SignalClientEvent.SubscribedQualityUpdate, msg.value);
+    } else if (msg.case === 'subscriptionPermissionUpdate') {
+      this.emit(SignalClientEvent.SubscriptionPermissionUpdate, msg.value);
+    } else if (msg.case === 'refreshToken') {
+      this.emit(SignalClientEvent.TokenRefresh, msg.value);
+    } else if (msg.case === 'trackUnpublished') {
+      this.emit(SignalClientEvent.LocalTrackUnpublished, msg.value);
+    } else if (msg.case === 'subscriptionResponse') {
+      this.emit(SignalClientEvent.SubscriptionError, msg.value);
+    } else if (msg.case === 'pong') {
+      this.recordPong(msg.value);
+    } else if (msg.case === 'pongResp') {
+      this.recordPong(msg.value.timestamp);
+      this.rtt = Date.now() - Number.parseInt(msg.value.lastPingTimestamp.toString());
+      this.resetPingTimeout();
+      pingHandled = true;
+    } else if (msg.case === 'requestResponse') {
+      this.emit(SignalClientEvent.RequestResponse, msg.value);
+    } else if (msg.case === 'trackSubscribed') {
+      this.emit(SignalClientEvent.LocalTrackSubscribed, msg.value.trackSid);
+    } else if (msg.case === 'roomMoved') {
+      this.emit(SignalClientEvent.TokenRefresh, msg.value.token);
+      this.emit(SignalClientEvent.RoomMoved, msg.value);
+    } else if (msg.case === 'mediaSectionsRequirement') {
+      this.emit(SignalClientEvent.MediaSectionsRequirement, msg.value);
+    } else if (msg.case === 'publishDataTrackResponse') {
+      this.emit(SignalClientEvent.PublishDataTrackResponse, msg.value);
+    } else if (msg.case === 'unpublishDataTrackResponse') {
+      this.emit(SignalClientEvent.UnpublishDataTrackResponse, msg.value);
+    } else if (msg.case === 'dataTrackSubscriberHandles') {
+      this.emit(SignalClientEvent.DataTrackSubscriberHandles, msg.value);
+    } else {
+      this.log.debug('unsupported message', {
+        msgCase: msg.case
+      });
+    }
+    if (!pingHandled) {
+      this.resetPingTimeout();
+    }
+  }
+  setReconnected() {
+    while (this.queuedRequests.length > 0) {
+      const req = this.queuedRequests.shift();
+      if (req) {
+        this.requestQueue.run(req);
+      }
+    }
+  }
+  /**
+   * Handles a transport we lost without asking to. The client goes to `offline` rather than
+   * `closed`: whether this session gets resumed, restarted or given up on is the engine's call.
+   */
+  handleOnClose(reason_1) {
+    return __awaiter(this, arguments, void 0, function (reason) {
+      var _this6 = this;
+      let attemptId = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : this.attemptId;
+      let simulateReconnectDelay = arguments.length > 2 ? arguments[2] : undefined;
+      let readError = arguments.length > 3 ? arguments[3] : undefined;
+      return function* () {
+        // taken before the teardown below awaits, so the listeners present when the transport was
+        // lost are the ones told about it
+        const closeListeners = _this6.listeners(SignalClientEvent.Close);
+        if (!_this6.sendLifecycleInput({
+          type: 'transportFailed',
+          attemptId,
+          reason
+        })) {
+          // a close we caused ourselves, or one from a transport that has since been replaced: logged
+          // rather than dropped silently, because a close that goes unnoticed leaves the client writing
+          // to a dead socket
+          _this6.log.debug("ignoring transport close in state ".concat(_this6.lifecycleState), Object.assign({
+            reason,
+            attemptId,
+            currentAttemptId: _this6.attemptId
+          }, readError !== undefined ? {
+            error: readError
+          } : {}));
+          return;
+        }
+        if (readError !== undefined) {
+          _this6.log.error("error reading from signal stream", {
+            error: readError
+          });
+        }
+        yield _this6.teardownTransport(reason);
+        _this6.log.info("websocket connection closed: ".concat(reason), {
+          reason
+        });
+        if (simulateReconnectDelay) {
+          _this6.log.info("waiting for ".concat(simulateReconnectDelay, "ms until reconnecting signal"));
+          yield sleep(simulateReconnectDelay);
+        }
+        for (const listener of closeListeners) {
+          listener(reason);
+        }
+      }();
+    });
+  }
+  handleWSError(error) {
+    this.log.error('websocket error', {
+      error
+    });
+  }
+  recordPong(timestamp) {
+    // only a pong from a live transport counts, the read loop can still deliver one after the
+    // transport was given up on
+    if (!this.isDisconnected) {
+      this.lastPongTimestamp = timestamp.toString();
+    }
+  }
+  /**
+   * Resets the ping timeout and starts a new timeout.
+   * Call this after receiving a pong message
+   */
+  resetPingTimeout() {
+    this.clearPingTimeout();
+    if (this.isDisconnected) {
+      // the read loop can still deliver messages while close() waits for the socket to close
+      return;
+    }
+    if (!this.pingTimeoutDuration) {
+      this.log.warn('ping timeout duration not set');
+      return;
+    }
+    this.pingTimeout = CriticalTimers.setTimeout(() => {
+      this.log.warn("ping timeout triggered. last pong received at: ".concat(new Date(Date.now() - this.pingTimeoutDuration * 1000).toUTCString()));
+      this.handleOnClose('ping timeout');
+    }, this.pingTimeoutDuration * 1000);
+  }
+  /**
+   * Clears ping timeout (does not start a new timeout)
+   */
+  clearPingTimeout() {
+    if (this.pingTimeout) {
+      CriticalTimers.clearTimeout(this.pingTimeout);
+    }
+  }
+  startPingInterval() {
+    this.clearPingInterval();
+    this.resetPingTimeout();
+    if (!this.pingIntervalDuration) {
+      this.log.warn('ping interval duration not set');
+      return;
+    }
+    this.log.debug('start ping interval');
+    this.pingInterval = CriticalTimers.setInterval(() => {
+      this.sendPing();
+    }, this.pingIntervalDuration * 1000);
+  }
+  clearPingInterval() {
+    this.log.debug('clearing ping interval');
+    this.clearPingTimeout();
+    if (this.pingInterval) {
+      CriticalTimers.clearInterval(this.pingInterval);
+    }
+  }
+  /**
+   * Handles the successful connection to the signal server
+   * @param connection The WebSocket connection
+   * @param timeoutHandle The timeout handle to clear
+   * @param firstMessage Optional first message to process
+   * @internal
+   */
+  handleSignalConnected(connection, timeoutHandle, attemptId) {
+    clearTimeout(timeoutHandle);
+    const established = this.sendLifecycleInput(this.lifecycleState === 'reconnecting' ? {
+      type: 'reconnectComplete',
+      attemptId
+    } : {
+      type: 'connectComplete',
+      attemptId
+    });
+    if (!established) {
+      // The attempt was abandoned while we waited for the server's first message: it was closed, or
+      // a newer attempt superseded it. Arming the ping interval and the read loop here would outlive
+      // the session that owns them, so leave the transport to whoever holds the lifecycle now.
+      this.log.debug('discarding a connection whose attempt no longer owns the session', {
+        attemptId,
+        currentAttemptId: this.attemptId,
+        state: this.lifecycleState
+      });
+      return;
+    }
+    this.log.info('signal connected');
+    this.startPingInterval();
+    this.startReadingLoop(connection.readable.getReader());
+  }
+  /**
+   * Validates the first message received from the signal server
+   * @param firstSignalResponse The first signal response received
+   * @param isReconnect Whether this is a reconnection attempt
+   * @returns Validation result with response or error
+   * @internal
+   */
+  validateFirstMessage(firstSignalResponse, isReconnect) {
+    var _a, _b, _c, _d;
+    if (((_a = firstSignalResponse.message) === null || _a === void 0 ? void 0 : _a.case) === 'join') {
+      return {
+        isValid: true,
+        response: firstSignalResponse.message.value
+      };
+    } else if (this.lifecycleState === 'reconnecting' && ((_b = firstSignalResponse.message) === null || _b === void 0 ? void 0 : _b.case) === 'reconnect') {
+      return {
+        isValid: true,
+        response: firstSignalResponse.message.value
+      };
+    } else if (this.isEstablishingConnection && ((_c = firstSignalResponse.message) === null || _c === void 0 ? void 0 : _c.case) === 'leave') {
+      return {
+        isValid: false,
+        error: ConnectionError.leaveRequest('Received leave request while trying to (re)connect', firstSignalResponse.message.value.reason)
+      };
+    } else if (!isReconnect) {
+      // non-reconnect case, should receive join response first
+      return {
+        isValid: false,
+        error: ConnectionError.internal("did not receive join response, got ".concat((_d = firstSignalResponse.message) === null || _d === void 0 ? void 0 : _d.case, " instead"))
+      };
+    }
+    return {
+      isValid: false,
+      error: ConnectionError.internal('Unexpected first message')
+    };
+  }
+  /**
+   * Handles WebSocket connection errors by validating with the server
+   * @param reason The error that occurred
+   * @param validateUrl The URL to validate the connection with
+   * @returns A ConnectionError with appropriate reason and status
+   * @internal
+   */
+  handleConnectionError(reason, validateUrl) {
+    return __awaiter(this, void 0, void 0, function* () {
+      try {
+        const resp = yield fetch(validateUrl, {
+          signal: abortSignalTimeout(3000)
+        });
+        switch (resp.status) {
+          case 404:
+            const errorMsg = yield resp.text();
+            if (errorMsg.includes('requested room does not exist')) {
+              return ConnectionError.notAllowed(errorMsg, resp.status);
+            }
+            return ConnectionError.serviceNotFound('v1 RTC path not found. Consider upgrading your LiveKit server version', 'v0-rtc');
+          case 401:
+          case 403:
+            const msg = yield resp.text();
+            return ConnectionError.notAllowed(msg, resp.status);
+          default:
+            break;
+        }
+        if (reason instanceof ConnectionError) {
+          return reason;
+        } else {
+          return ConnectionError.internal("Encountered unknown websocket error during connection: ".concat(reason), {
+            status: resp.status,
+            statusText: resp.statusText
+          });
+        }
+      } catch (e) {
+        if (e instanceof ConnectionError) {
+          return e;
+        } else {
+          return ConnectionError.serverUnreachable(e instanceof Error ? e.message : 'server was not reachable');
+        }
+      }
+    });
+  }
+}
+function fromProtoSessionDescription(sd) {
+  const rsd = {
+    type: 'offer',
+    sdp: sd.sdp
+  };
+  switch (sd.type) {
+    case 'answer':
+    case 'offer':
+    case 'pranswer':
+    case 'rollback':
+      rsd.type = sd.type;
+      break;
+  }
+  return rsd;
+}
+function toProtoSessionDescription(rsd, id) {
+  const sd = new SessionDescription({
+    sdp: rsd.sdp,
+    type: rsd.type,
+    id
+  });
+  return sd;
+}
+function createConnectionParams(token, info, opts) {
+  var _a;
+  const params = new URLSearchParams();
+  params.set('access_token', token);
+  // opts
+  if (opts.reconnect) {
+    params.set('reconnect', '1');
+    if (opts.sid) {
+      params.set('sid', opts.sid);
+    }
+  }
+  params.set('auto_subscribe', opts.autoSubscribe ? '1' : '0');
+  // ClientInfo
+  // the server expects the enum name lowercased without underscores, e.g. 'js', 'reactnative', 'unityweb'
+  params.set('sdk', ClientInfo_SDK[info.sdk].toLowerCase().replace(/_/g, ''));
+  params.set('version', info.version);
+  params.set('protocol', info.protocol.toString());
+  params.set('client_protocol', info.clientProtocol.toString());
+  if (info.deviceModel) {
+    params.set('device_model', info.deviceModel);
+  }
+  if (info.os) {
+    params.set('os', info.os);
+  }
+  if (info.osVersion) {
+    params.set('os_version', info.osVersion);
+  }
+  if (info.browser) {
+    params.set('browser', info.browser);
+  }
+  if (info.browserVersion) {
+    params.set('browser_version', info.browserVersion);
+  }
+  if (opts.adaptiveStream) {
+    params.set('adaptive_stream', '1');
+  }
+  if (opts.disableIceLite) {
+    params.set('disable_ice_lite', '1');
+  }
+  if (typeof opts.subscriberAllowPause !== 'undefined') {
+    params.set('subscriber_allow_pause', opts.subscriberAllowPause ? '1' : '0');
+  }
+  if (opts.reconnectReason) {
+    params.set('reconnect_reason', opts.reconnectReason.toString());
+  }
+  if (opts.lastPongTimestamp) {
+    params.set('last_pong_timestamp', opts.lastPongTimestamp);
+  }
+  // @ts-ignore
+  if ((_a = navigator.connection) === null || _a === void 0 ? void 0 : _a.type) {
+    // @ts-ignore
+    params.set('network', navigator.connection.type);
+  }
+  return params;
+}
+function createJoinRequestConnectionParams(token_1, info_1, opts_1, publisherOffer_1) {
+  return __awaiter(this, arguments, void 0, function (token, info, opts, publisherOffer) {
+    let addTrackRequests = arguments.length > 4 && arguments[4] !== undefined ? arguments[4] : [];
+    return function* () {
+      const params = new URLSearchParams();
+      params.set('access_token', token);
+      const joinRequest = new JoinRequest({
+        clientInfo: info,
+        connectionSettings: new ConnectionSettings({
+          autoSubscribe: !!opts.autoSubscribe,
+          adaptiveStream: !!opts.adaptiveStream,
+          disableIceLite: !!opts.disableIceLite,
+          subscriberAllowPause: opts.subscriberAllowPause
+        }),
+        reconnect: !!opts.reconnect,
+        participantSid: opts.sid ? opts.sid : undefined,
+        publisherOffer: publisherOffer,
+        addTrackRequests
+      });
+      if (opts.reconnectReason) {
+        joinRequest.reconnectReason = opts.reconnectReason;
+      }
+      if (opts.lastPongTimestamp) {
+        joinRequest.lastPongTimestamp = protoInt64.parse(opts.lastPongTimestamp);
+      }
+      const joinRequestBytes = joinRequest.toBinary();
+      let requestBytes;
+      let compression;
+      if (isCompressionStreamSupported()) {
+        const stream = new CompressionStream('gzip');
+        const writer = stream.writable.getWriter();
+        writer.write(new Uint8Array(joinRequestBytes));
+        writer.close();
+        const chunks = [];
+        const reader = stream.readable.getReader();
+        while (true) {
+          const _yield$reader$read = yield reader.read(),
+            done = _yield$reader$read.done,
+            value = _yield$reader$read.value;
+          if (done) break;
+          chunks.push(value);
+        }
+        const totalLength = chunks.reduce((acc, chunk) => acc + chunk.length, 0);
+        const result = new Uint8Array(totalLength);
+        let offset = 0;
+        for (const chunk of chunks) {
+          result.set(chunk, offset);
+          offset += chunk.length;
+        }
+        requestBytes = result;
+        compression = WrappedJoinRequest_Compression.GZIP;
+      } else {
+        requestBytes = joinRequestBytes;
+        compression = WrappedJoinRequest_Compression.NONE;
+      }
+      const wrappedJoinRequest = new WrappedJoinRequest({
+        joinRequest: requestBytes,
+        compression
+      });
+      const wrappedBytes = wrappedJoinRequest.toBinary();
+      const bytesToBase64 = bytes => {
+        const binString = Array.from(bytes, byte => String.fromCodePoint(byte)).join('');
+        return btoa(binString);
+      };
+      params.set('join_request', bytesToBase64(wrappedBytes).replace(/\+/g, '-').replace(/\//g, '_'));
+      return params;
+    }();
+  });
+}class TTLMap {
+  /**
+   * @param ttl ttl of the key (ms)
+   */
+  constructor(ttl) {
+    this._map = new Map();
+    this._lastCleanup = 0;
+    this.ttl = ttl;
+  }
+  set(key, value) {
+    const now = Date.now();
+    if (now - this._lastCleanup > this.ttl / 2) {
+      this.cleanup();
+    }
+    const expiresAt = now + this.ttl;
+    this._map.set(key, {
+      value,
+      expiresAt
+    });
+    return this;
+  }
+  get(key) {
+    const entry = this._map.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt < Date.now()) {
+      this._map.delete(key);
+      return undefined;
+    }
+    return entry.value;
+  }
+  has(key) {
+    const entry = this._map.get(key);
+    if (!entry) return false;
+    if (entry.expiresAt < Date.now()) {
+      this._map.delete(key);
+      return false;
+    }
+    return true;
+  }
+  delete(key) {
+    return this._map.delete(key);
+  }
+  clear() {
+    this._map.clear();
+  }
+  cleanup() {
+    const now = Date.now();
+    for (const _ref of this._map.entries()) {
+      var _ref2 = _slicedToArray(_ref, 2);
+      const key = _ref2[0];
+      const entry = _ref2[1];
+      if (entry.expiresAt < now) {
+        this._map.delete(key);
+      }
+    }
+    this._lastCleanup = now;
+  }
+  get size() {
+    this.cleanup();
+    return this._map.size;
+  }
+  forEach(callback) {
+    this.cleanup();
+    for (const _ref3 of this._map.entries()) {
+      var _ref4 = _slicedToArray(_ref3, 2);
+      const key = _ref4[0];
+      const entry = _ref4[1];
+      if (entry.expiresAt >= Date.now()) {
+        callback(entry.value, key, this.asValueMap());
+      }
+    }
+  }
+  map(callback) {
+    this.cleanup();
+    const result = [];
+    const valueMap = this.asValueMap();
+    for (const _ref5 of valueMap.entries()) {
+      var _ref6 = _slicedToArray(_ref5, 2);
+      const key = _ref6[0];
+      const value = _ref6[1];
+      result.push(callback(value, key, valueMap));
+    }
+    return result;
+  }
+  asValueMap() {
+    const result = new Map();
+    for (const _ref7 of this._map.entries()) {
+      var _ref8 = _slicedToArray(_ref7, 2);
+      const key = _ref8[0];
+      const entry = _ref8[1];
+      if (entry.expiresAt >= Date.now()) {
+        result.set(key, entry.value);
+      }
+    }
+    return result;
+  }
+}/**
  * Originally from ts-debounce (https://github.com/chodorowicz/ts-debounce)
  * with the following license:
  *
@@ -19254,6 +20382,8 @@ function applyVideoStartBitrate(media, codecPayload, startBitrate) {
   }
   return true;
 }
+/** How often `waitForNewIceSession` reads the stats while no state change arrives */
+const iceSessionPollInterval = 100;
 const PCEvents = {
   NegotiationStarted: 'negotiationStarted',
   NegotiationComplete: 'negotiationComplete',
@@ -19262,7 +20392,9 @@ const PCEvents = {
   // `renegotiate`. Use this rather than NegotiationComplete to know that a
   // specific offer has been negotiated end-to-end.
   OfferAnswered: 'offerAnswered',
-  RTPVideoPayloadTypes: 'rtpVideoPayloadTypes'
+  RTPVideoPayloadTypes: 'rtpVideoPayloadTypes',
+  // Fired on every connection or ICE connection state change of the peer connection.
+  StateChanged: 'stateChanged'
 };
 class PCTransport extends eventsExports.EventEmitter {
   get pc() {
@@ -19271,8 +20403,24 @@ class PCTransport extends eventsExports.EventEmitter {
     }
     return this._pc;
   }
+  /** An offer that is never applied, for reading sender identities (MSIDs). */
+  createProbeOffer() {
+    return __awaiter(this, void 0, void 0, function* () {
+      var _a, _b, _c;
+      // Chrome only accepts the most recently created offer in setLocalDescription, so the probe
+      // must not run between a negotiation's createOffer and its setLocalDescription.
+      const unlock = yield this.offerLock.lock();
+      try {
+        // not `this.pc`: after close() that getter would create a peer connection nobody closes
+        return (_c = (_b = yield (_a = this._pc) === null || _a === void 0 ? void 0 : _a.createOffer()) === null || _b === void 0 ? void 0 : _b.sdp) !== null && _c !== void 0 ? _c : '';
+      } finally {
+        unlock();
+      }
+    });
+  }
   constructor(config) {
     let loggerOptions = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {};
+    let options = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : {};
     var _a;
     super();
     this.log = livekitLogger;
@@ -19308,6 +20456,8 @@ class PCTransport extends eventsExports.EventEmitter {
         }
       }
     }), debounceInterval);
+    /** Transceivers reserved for outgoing media before capture completes. */
+    this.reservedSenders = new WeakSet();
     this.close = () => {
       if (!this._pc) {
         return;
@@ -19328,6 +20478,7 @@ class PCTransport extends eventsExports.EventEmitter {
       this._pc.oniceconnectionstatechange = null;
       this._pc = null;
     };
+    this.offeredAudioNackMids = options.singlePeerConnection ? ['all'] : [];
     this.loggerOptions = loggerOptions;
     this.log = getLogger((_a = loggerOptions.loggerName) !== null && _a !== void 0 ? _a : LoggerNames.PCTransport, () => this.logContext);
     this.iceLog = getLogger(LoggerNames.ICE, () => this.logContext);
@@ -19356,6 +20507,7 @@ class PCTransport extends eventsExports.EventEmitter {
       var _a;
       this.iceLog.debug("ICE connection state: ".concat(pc.iceConnectionState));
       (_a = this.onIceConnectionStateChange) === null || _a === void 0 ? void 0 : _a.call(this, pc.iceConnectionState);
+      this.emit(PCEvents.StateChanged);
     };
     pc.onsignalingstatechange = () => {
       var _a;
@@ -19366,6 +20518,7 @@ class PCTransport extends eventsExports.EventEmitter {
       var _a;
       this.log.debug("connection state: ".concat(pc.connectionState));
       (_a = this.onConnectionStateChange) === null || _a === void 0 ? void 0 : _a.call(this, pc.connectionState);
+      this.emit(PCEvents.StateChanged);
     };
     pc.ondatachannel = ev => {
       var _a;
@@ -19435,7 +20588,7 @@ class PCTransport extends eventsExports.EventEmitter {
   }
   applyRemoteDescription(sd, offerId) {
     return __awaiter(this, void 0, void 0, function* () {
-      var _a, _b;
+      var _a;
       let mungedSDP = undefined;
       if (sd.type === 'offer') {
         let _extractStereoAndNack = extractStereoAndNackAudioFromOffer(sd),
@@ -19445,16 +20598,16 @@ class PCTransport extends eventsExports.EventEmitter {
         this.remoteNackMids = nackMids;
       } else if (sd.type === 'answer') {
         if (this.pendingInitialOffer && this._pc) {
-          const initialOffer = this.pendingInitialOffer;
+          const _this$pendingInitialO = this.pendingInitialOffer,
+            original = _this$pendingInitialO.original,
+            munged = _this$pendingInitialO.munged,
+            appliedVideoStartBitrate = _this$pendingInitialO.appliedVideoStartBitrate;
           this.pendingInitialOffer = undefined;
-          const sdpParsed = libExports.parse((_a = initialOffer.sdp) !== null && _a !== void 0 ? _a : '');
-          sdpParsed.media.forEach(media => {
-            ensureIPAddrMatchVersion(media);
-          });
           this.log.debug('setting pending initial offer before processing answer');
-          yield this.setMungedSDP(initialOffer, libExports.write(sdpParsed));
+          yield this.setMungedSDP(original, munged);
+          if (appliedVideoStartBitrate && original.sdp === munged) this.hasAppliedVideoStartBitrate = true;
         }
-        const sdpParsed = libExports.parse((_b = sd.sdp) !== null && _b !== void 0 ? _b : '');
+        const sdpParsed = libExports.parse((_a = sd.sdp) !== null && _a !== void 0 ? _a : '');
         sdpParsed.media.forEach(media => {
           const mid = getMidString(media.mid);
           if (media.type === 'audio') {
@@ -19545,6 +20698,57 @@ class PCTransport extends eventsExports.EventEmitter {
       return true;
     });
   }
+  /** Applies the same codec and start-bitrate policy to initial and later publisher offers. */
+  preparePublisherOffer(sdpParsed) {
+    let stereo = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : true;
+    let initial = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : false;
+    // One value for every video m-section, written only on the first offer that carries
+    // local video: the hint is connection-level in libwebrtc, so differing per-section
+    // values would be last-writer-wins on m-section order. Offers before any video is
+    // published (data channel or audio only) find no target and leave the latch unset.
+    const connectionStartBitrate = this.hasAppliedVideoStartBitrate ? undefined : computeConnectionStartBitrate(sdpParsed.media, this.trackBitrates, this.connectionSetupTimeEstimateMs());
+    let appliedVideoStartBitrate = false;
+    sdpParsed.media.forEach(media => {
+      ensureIPAddrMatchVersion(media);
+      if (media.type === 'audio') {
+        ensureAudioNackAndStereo(media, stereo ? ['all'] : [], this.offeredAudioNackMids);
+      } else if (media.type === 'video') {
+        this.trackBitrates.some(trackbr => {
+          if (!trackbr.cid) {
+            return false;
+          }
+          const codecPayload = findTrackCodecPayload(media, trackbr.cid, trackbr.codec);
+          if (codecPayload === undefined) {
+            return false;
+          }
+          if (codecPayload > 0) {
+            if (connectionStartBitrate !== undefined) {
+              appliedVideoStartBitrate = applyVideoStartBitrate(media, codecPayload, connectionStartBitrate);
+            }
+            if (isSVCCodec(trackbr.codec) && !isSafariBased()) {
+              this.ddExtID = ensureVideoDDExtension(media, sdpParsed, this.ddExtID);
+            }
+          }
+          return true;
+        });
+      }
+    });
+    // Conform the placeholder sections (pre-populated, or reverted after an
+    // unpublish on a server below protocol 19, which keeps the transceiver; from
+    // protocol 19 unpublish stops it) so every shared payload type carries
+    // identical fmtp across the bundle, otherwise libwebrtc flags a "bundled
+    // payload type collision".
+    // Detection is by transceiver (mids are stable across renegotiations) since
+    // an unpublished section keeps its `a=msid`.
+    const placeholderMids = this.getPlaceholderMids();
+    if (initial || placeholderMids.size > 0) {
+      conformBundledCodecFmtp(sdpParsed.media, media => placeholderMids.has(getMidString(media.mid)) || initial && media.direction === 'recvonly');
+    }
+    return {
+      connectionStartBitrate,
+      appliedVideoStartBitrate
+    };
+  }
   createInitialOffer() {
     return __awaiter(this, void 0, void 0, function* () {
       var _a;
@@ -19557,15 +20761,19 @@ class PCTransport extends eventsExports.EventEmitter {
         const offerId = this.latestOfferId + 1;
         this.latestOfferId = offerId;
         const offer = yield this.pc.createOffer();
-        this.pendingInitialOffer = {
+        const original = {
           sdp: offer.sdp,
           type: offer.type
         };
         const sdpParsed = libExports.parse((_a = offer.sdp) !== null && _a !== void 0 ? _a : '');
-        sdpParsed.media.forEach(media => {
-          ensureIPAddrMatchVersion(media);
-        });
+        const _this$preparePublishe = this.preparePublisherOffer(sdpParsed, false, true),
+          appliedVideoStartBitrate = _this$preparePublishe.appliedVideoStartBitrate;
         offer.sdp = libExports.write(sdpParsed);
+        this.pendingInitialOffer = {
+          original,
+          munged: offer.sdp,
+          appliedVideoStartBitrate
+        };
         return {
           offer,
           offerId
@@ -19618,46 +20826,9 @@ class PCTransport extends eventsExports.EventEmitter {
           sdp: offer.sdp
         });
         const sdpParsed = libExports.parse((_a = offer.sdp) !== null && _a !== void 0 ? _a : '');
-        // One value for every video m-section, written only on the first offer that carries
-        // local video: the hint is connection-level in libwebrtc, so differing per-section
-        // values would be last-writer-wins on m-section order. Offers before any video is
-        // published (data channel or audio only) find no target and leave the latch unset.
-        const connectionStartBitrate = this.hasAppliedVideoStartBitrate ? undefined : computeConnectionStartBitrate(sdpParsed.media, this.trackBitrates, this.connectionSetupTimeEstimateMs());
-        let appliedVideoStartBitrate = false;
-        sdpParsed.media.forEach(media => {
-          ensureIPAddrMatchVersion(media);
-          if (media.type === 'audio') {
-            ensureAudioNackAndStereo(media, ['all'], []);
-          } else if (media.type === 'video') {
-            this.trackBitrates.some(trackbr => {
-              if (!trackbr.cid) {
-                return false;
-              }
-              const codecPayload = findTrackCodecPayload(media, trackbr.cid, trackbr.codec);
-              if (codecPayload === undefined) {
-                return false;
-              }
-              if (codecPayload > 0) {
-                if (connectionStartBitrate !== undefined) {
-                  appliedVideoStartBitrate = applyVideoStartBitrate(media, codecPayload, connectionStartBitrate) || appliedVideoStartBitrate;
-                }
-                if (isSVCCodec(trackbr.codec) && !isSafari()) {
-                  this.ddExtID = ensureVideoDDExtension(media, sdpParsed, this.ddExtID);
-                }
-              }
-              return true;
-            });
-          }
-        });
-        // Conform the placeholder sections (pre-populated, or reverted after an
-        // unpublish) so every shared payload type carries identical fmtp across the
-        // bundle, otherwise libwebrtc flags a "bundled payload type collision".
-        // Detection is by transceiver (mids are stable across renegotiations) since
-        // an unpublished section keeps its `a=msid`.
-        const placeholderMids = this.getPlaceholderMids();
-        if (placeholderMids.size > 0) {
-          conformBundledCodecFmtp(sdpParsed.media, media => placeholderMids.has(getMidString(media.mid)));
-        }
+        const _this$preparePublishe2 = this.preparePublisherOffer(sdpParsed),
+          connectionStartBitrate = _this$preparePublishe2.connectionStartBitrate,
+          appliedVideoStartBitrate = _this$preparePublishe2.appliedVideoStartBitrate;
         if (this.latestOfferId > offerId) {
           this.log.warn('latestOfferId mismatch', {
             latestOfferId: this.latestOfferId,
@@ -19697,16 +20868,25 @@ class PCTransport extends eventsExports.EventEmitter {
       return answer;
     });
   }
+  /** Keep a trackless outgoing reservation distinct from receive placeholders. @internal */
+  reserveSender(transceiver) {
+    this.reservedSenders.add(transceiver);
+  }
+  /** Release outgoing intent when the reservation is discarded. @internal */
+  releaseSender(transceiver) {
+    this.reservedSenders.delete(transceiver);
+  }
   /**
    * Returns the mids of transceivers that carry no outgoing track on this
    * (publisher) connection: the pre-populated placeholders added by
    * `RTCEngine.applyInitialPublisherLayout`, plus any transceiver that was used
-   * for a track and reverted on unpublish. Their codec fmtp is conformed to the
-   * published tracks so a shared payload type stays consistent across the bundle.
+   * for a track and reverted on unpublish (below server protocol 19; from protocol
+   * 19 unpublish stops it). Their codec fmtp is conformed to the published tracks
+   * so a shared payload type stays consistent across the bundle.
    */
   getPlaceholderMids() {
     var _a, _b;
-    return placeholderMidsFromTransceivers((_b = (_a = this._pc) === null || _a === void 0 ? void 0 : _a.getTransceivers()) !== null && _b !== void 0 ? _b : []);
+    return placeholderMidsFromTransceivers((_b = (_a = this._pc) === null || _a === void 0 ? void 0 : _a.getTransceivers()) !== null && _b !== void 0 ? _b : [], this.reservedSenders);
   }
   createDataChannel(label, dataChannelDict) {
     return this.pc.createDataChannel(label, dataChannelDict);
@@ -19758,9 +20938,52 @@ class PCTransport extends eventsExports.EventEmitter {
     var _a;
     return !!((_a = this._pc) === null || _a === void 0 ? void 0 : _a.removeTrack);
   }
+  /**
+   * Removes `sender` from the connection. With `stop`, it then stops the transceiver of `sender`.
+   */
   removeTrack(sender) {
+    let stop = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : false;
     var _a;
-    return (_a = this._pc) === null || _a === void 0 ? void 0 : _a.removeTrack(sender);
+    (_a = this._pc) === null || _a === void 0 ? void 0 : _a.removeTrack(sender);
+    if (stop) {
+      this.stopTransceivers([sender]);
+    }
+  }
+  /**
+   * Stops the transceivers of `senders`. `removeTrack` keeps the transceiver and its encoder,
+   * and each publish adds a new transceiver. A transceiver that is not stopped stays until the
+   * connection closes. Call this after `removeTrack`, as `removeTrack(sender, true)` does.
+   * Returns true if a transceiver stopped.
+   *
+   * The last live transceiver of each kind stays. The server cannot follow two changes that some
+   * browsers make after all transceivers of a kind stop. The browser drops the ICE and DTLS
+   * transport when all m-sections are rejected. Some browsers also give the next transceiver new
+   * header extension ids.
+   */
+  stopTransceivers(senders) {
+    let stopped = false;
+    const transceivers = this.getTransceivers();
+    const isLive = t => t.direction !== 'stopped' && t.currentDirection !== 'stopped';
+    for (const transceiver of transceivers) {
+      // RTCRtpTransceiver.stop() is not available before Chrome 88
+      if (!senders.includes(transceiver.sender) || typeof transceiver.stop !== 'function') {
+        continue;
+      }
+      // the sender has no track after removeTrack, the receiver always has one
+      const kind = transceiver.receiver.track.kind;
+      if (!transceivers.some(t => t !== transceiver && isLive(t) && t.receiver.track.kind === kind)) {
+        continue;
+      }
+      try {
+        transceiver.stop();
+        stopped = true;
+      } catch (e) {
+        this.log.warn('could not stop transceiver', {
+          error: e
+        });
+      }
+    }
+    return stopped;
   }
   getConnectionState() {
     var _a, _b;
@@ -19798,6 +21021,75 @@ class PCTransport extends eventsExports.EventEmitter {
   getMaxMessageSize() {
     var _a, _b;
     return (_b = (_a = this._pc) === null || _a === void 0 ? void 0 : _a.sctp) === null || _b === void 0 ? void 0 : _b.maxMessageSize;
+  }
+  /** The ICE generation of the local description and of the selected candidate pair */
+  getIceSession() {
+    return __awaiter(this, void 0, void 0, function* () {
+      var _a, _b, _c, _d, _e, _f;
+      const localUfrag = (_c = (_b = (_a = this._pc) === null || _a === void 0 ? void 0 : _a.localDescription) === null || _b === void 0 ? void 0 : _b.sdp.match(/a=ice-ufrag:(\S+)/)) === null || _c === void 0 ? void 0 : _c[1];
+      const stats = yield (_d = this._pc) === null || _d === void 0 ? void 0 : _d.getStats().catch(() => undefined);
+      let pairId;
+      let markedPairId;
+      stats === null || stats === void 0 ? void 0 : stats.forEach(s => {
+        if (s.type === 'transport') {
+          pairId = s.selectedCandidatePairId;
+        } else if (s.type === 'candidate-pair' && s.selected) {
+          // Firefox has no transport stats and marks the selected pair instead
+          markedPairId = s.id;
+        }
+      });
+      const pair = stats === null || stats === void 0 ? void 0 : stats.get((_e = pairId !== null && pairId !== void 0 ? pairId : markedPairId) !== null && _e !== void 0 ? _e : '');
+      if ((pair === null || pair === void 0 ? void 0 : pair.state) !== 'succeeded') {
+        return {
+          localUfrag
+        };
+      }
+      return {
+        localUfrag,
+        pairUfrag: (_f = stats === null || stats === void 0 ? void 0 : stats.get(pair.localCandidateId)) === null || _f === void 0 ? void 0 : _f.usernameFragment
+      };
+    });
+  }
+  /**
+   * Resolves once the transport is connected over a candidate pair of an ICE restart made since
+   * `before`, or after `timeout` ms. `transition` and `new-pair` only tell whether the connection
+   * state left `connected` on the way; a state change alone proves nothing, the old pair can
+   * drop and recover.
+   */
+  waitForNewIceSession(before, timeout) {
+    return __awaiter(this, void 0, void 0, function* () {
+      const deadline = Date.now() + timeout;
+      let left = !this.isConnected();
+      // a state change re-checks at once instead of at the next poll
+      let stateChanged = new Future();
+      const onStateChanged = () => {
+        var _a;
+        left || (left = !this.isConnected());
+        (_a = stateChanged.resolve) === null || _a === void 0 ? void 0 : _a.call(stateChanged);
+      };
+      this.on(PCEvents.StateChanged, onStateChanged);
+      try {
+        while (Date.now() < deadline) {
+          // renewed before the check, so a change during the stats read is not missed
+          stateChanged = new Future();
+          if (this.isConnected()) {
+            const now = yield this.getIceSession();
+            // without a ufrag in the stats there is no telling the generations apart: time out
+            if (now.localUfrag !== before.localUfrag && now.pairUfrag === now.localUfrag) {
+              return left ? 'transition' : 'new-pair';
+            }
+          }
+          yield Promise.race([sleep(Math.min(iceSessionPollInterval, deadline - Date.now())), stateChanged.promise]);
+        }
+        return 'timeout';
+      } finally {
+        this.off(PCEvents.StateChanged, onStateChanged);
+      }
+    });
+  }
+  isConnected() {
+    const ice = this.getICEConnectionState();
+    return this.getConnectionState() === 'connected' && (ice === 'connected' || ice === 'completed');
   }
   getConnectedAddress() {
     return __awaiter(this, void 0, void 0, function* () {
@@ -19984,6 +21276,7 @@ function fmtpConfigHasParam(config, param) {
 function ensureAudioNackAndStereo(media, stereoMids, nackMids) {
   // sdp-transform types don't include number however the parser outputs mids as numbers in some cases
   const mid = getMidString(media.mid);
+  const includesThisSection = mids => mids.includes(mid) || mids.length === 1 && mids[0] === 'all';
   // found opus codec to add nack fb
   let opusPayload = 0;
   media.rtp.some(rtp => {
@@ -19999,13 +21292,13 @@ function ensureAudioNackAndStereo(media, stereoMids, nackMids) {
     if (!media.rtcpFb) {
       media.rtcpFb = [];
     }
-    if (nackMids.includes(mid) && !media.rtcpFb.some(fb => fb.payload === opusPayload && fb.type === 'nack')) {
+    if (includesThisSection(nackMids) && !media.rtcpFb.some(fb => fb.payload === opusPayload && fb.type === 'nack')) {
       media.rtcpFb.push({
         payload: opusPayload,
         type: 'nack'
       });
     }
-    if (stereoMids.includes(mid) || stereoMids.length === 1 && stereoMids[0] === 'all') {
+    if (includesThisSection(stereoMids)) {
       media.fmtp.some(fmtp => {
         if (fmtp.payload === opusPayload) {
           if (!fmtpConfigHasParam(fmtp.config, 'stereo=1')) {
@@ -20021,17 +21314,19 @@ function ensureAudioNackAndStereo(media, stereoMids, nackMids) {
 /**
  * Returns the mids of transceivers that carry no outgoing track: the
  * pre-populated placeholders added by `RTCEngine.applyInitialPublisherLayout`,
- * plus any transceiver that was used for a track and reverted on unpublish. The
- * `sender.track` check is the reliable signal — an unpublished section keeps its
- * `a=msid` (and its stale send-derived fmtp), so it can't be told apart from a
- * real send by SDP alone. Transceiver mids are stable across renegotiations, so
+ * plus any transceiver that was used for a track and reverted on unpublish (below
+ * server protocol 19; from protocol 19 unpublish stops it). The `sender.track`
+ * check is the reliable signal — an unpublished section keeps its `a=msid` (and
+ * its stale send-derived fmtp), so it can't be told apart from a real send by SDP
+ * alone. Transceiver mids are stable across renegotiations, so
  * this works for every offer/answer after the first.
  * @internal
  */
 function placeholderMidsFromTransceivers(transceivers) {
+  let reservedSenders = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : new WeakSet();
   const mids = new Set();
   for (const transceiver of transceivers) {
-    if (transceiver.mid && !transceiver.sender.track) {
+    if (transceiver.mid && !transceiver.sender.track && !reservedSenders.has(transceiver)) {
       mids.add(transceiver.mid);
     }
   }
@@ -20278,9 +21573,12 @@ class PCTransportManager {
     this.iceLog = getLogger(LoggerNames.ICE, () => this.logContext);
     this.isPublisherConnectionRequired = mode !== 'subscriber-primary';
     this.isSubscriberConnectionRequired = mode === 'subscriber-primary';
-    this.publisher = new PCTransport(rtcConfig, loggerOptions);
+    const singlePeerConnection = mode === 'publisher-only';
+    this.publisher = new PCTransport(rtcConfig, loggerOptions, {
+      singlePeerConnection
+    });
     this._mode = mode;
-    if (mode !== 'publisher-only') {
+    if (!singlePeerConnection) {
       this.subscriber = new PCTransport(rtcConfig, loggerOptions);
       this.subscriber.onConnectionStateChange = this.updateState;
       this.subscriber.onIceConnectionStateChange = this.updateState;
@@ -20333,8 +21631,8 @@ class PCTransportManager {
   setPublisherAnswer(sd, offerId) {
     return this.publisher.setRemoteDescription(sd, offerId);
   }
-  removeTrack(sender) {
-    return this.publisher.removeTrack(sender);
+  removeTrack(sender, stop) {
+    return this.publisher.removeTrack(sender, stop);
   }
   close() {
     return __awaiter(this, void 0, void 0, function* () {
@@ -20378,6 +21676,33 @@ class PCTransportManager {
           iceRestart: true
         });
       }
+    });
+  }
+  getIceSessions() {
+    return __awaiter(this, void 0, void 0, function* () {
+      var _a, _b;
+      const _yield$Promise$all = yield Promise.all([this.publisher.getIceSession(), (_b = (_a = this.subscriber) === null || _a === void 0 ? void 0 : _a.getIceSession()) !== null && _b !== void 0 ? _b : {}]),
+        _yield$Promise$all2 = _slicedToArray(_yield$Promise$all, 2),
+        publisher = _yield$Promise$all2[0],
+        subscriber = _yield$Promise$all2[1];
+      return {
+        publisher,
+        subscriber
+      };
+    });
+  }
+  /** Resolves once every required transport is on a newer ICE session, or after `timeout` ms */
+  waitForIceRestart(before, timeout) {
+    return __awaiter(this, void 0, void 0, function* () {
+      var _a;
+      const _yield$Promise$all3 = yield Promise.all([this.needsPublisher ? this.publisher.waitForNewIceSession(before.publisher, timeout) : undefined, this.needsSubscriber ? (_a = this.subscriber) === null || _a === void 0 ? void 0 : _a.waitForNewIceSession(before.subscriber, timeout) : undefined]),
+        _yield$Promise$all4 = _slicedToArray(_yield$Promise$all3, 2),
+        publisher = _yield$Promise$all4[0],
+        subscriber = _yield$Promise$all4[1];
+      return {
+        publisher,
+        subscriber
+      };
     });
   }
   addIceCandidate(candidate, target) {
@@ -20469,7 +21794,8 @@ class PCTransportManager {
           abortController.signal.removeEventListener('abort', onAbort);
         };
         const onAnswered = offerId => {
-          if (offerId > checkpoint) {
+          // offerId is 0 by default when connecting to older server versions
+          if (offerId === 0 || offerId > checkpoint) {
             cleanup();
             resolve();
           }
@@ -21293,7 +22619,11 @@ class DataChannelManager {
     // Full teardown starts the session over: drop replay state and restart sequencing.
     this.reliable.reset();
   }
-}const minReconnectWait = 2 * 1000;
+}/**
+ * How long a resume waits for evidence of a new ICE session before it trusts `connected`. A
+ * heuristic: a far end that went away can keep reporting `connected` for longer than this.
+ */
+const iceRestartEvidenceTimeout = 3 * 1000;
 const leaveReconnect = 'leave-reconnect';
 /**
  * How long local connection quality must stay `LOST` while connected and publishing before we
@@ -21329,6 +22659,10 @@ class RTCEngine extends eventsExports.EventEmitter {
     var _a, _b, _c;
     return ((_b = (_a = this.latestJoinResponse) === null || _a === void 0 ? void 0 : _a.serverInfo) === null || _b === void 0 ? void 0 : _b.version) || ((_c = this.latestJoinResponse) === null || _c === void 0 ? void 0 : _c.serverVersion) || undefined;
   }
+  get serverProtocol() {
+    var _a, _b;
+    return (_b = (_a = this.latestJoinResponse) === null || _a === void 0 ? void 0 : _a.serverInfo) === null || _b === void 0 ? void 0 : _b.protocol;
+  }
   get reliableChannel() {
     return this.dataChannels.reliable;
   }
@@ -21353,6 +22687,15 @@ class RTCEngine extends eventsExports.EventEmitter {
     this.pcState = PCState.New;
     this._isClosed = true;
     this._isNewlyCreated = true;
+    /**
+     * The room's publications whose media is not attached yet. The JOIN carries the ones that exist
+     * when its offer is built; the engine registers the others as soon as the publisher is
+     * negotiated. @internal
+     */
+    this.preparedPublications = [];
+    /** AddTrack requests of the reservations that the current JOIN carries. */
+    this.initialTrackRequests = [];
+    this.reservations = Promise.resolve();
     this.pendingTrackResolvers = {};
     this.reconnectAttempts = 0;
     this.reconnectStart = 0;
@@ -21530,13 +22873,10 @@ class RTCEngine extends eventsExports.EventEmitter {
         // since the current engine may have inherited a regional url
         this.emit(EngineEvent.TokenRefreshed, this.token);
       }
-      const reconnectTimeout = CriticalTimers.setTimeout(() => this.attemptReconnect(disconnectReason).finally(() => {
-        // a failed attempt schedules its retry before this runs; don't clear the retry's handle
-        if (this.reconnectTimeout === reconnectTimeout) {
-          this.reconnectTimeout = undefined;
-        }
-      }), delay);
-      this.reconnectTimeout = reconnectTimeout;
+      this.reconnectTimeout = CriticalTimers.setTimeout(() => {
+        this.reconnectTimeout = undefined;
+        this.attemptReconnect(disconnectReason);
+      }, delay);
     };
     /**
      * resolves to whether the attempt `SignalRestarted` handed out restarted the connection. Call it
@@ -21629,19 +22969,18 @@ class RTCEngine extends eventsExports.EventEmitter {
       onChannelClose: kind => this.handleDataChannelClose(kind)(),
       onBufferStatusChanged: (kind, isLow) => this.emit(EngineEvent.DCBufferStatusChanged, isLow, kind)
     });
-    this.client.onParticipantUpdate = updates => this.emit(EngineEvent.ParticipantUpdate, updates);
-    this.client.onConnectionQuality = update => {
+    this.client.on(SignalClientEvent.ParticipantUpdate, updates => this.emit(EngineEvent.ParticipantUpdate, updates));
+    this.client.on(SignalClientEvent.ConnectionQuality, update => {
       this.handleLocalConnectionQuality(update);
       this.emit(EngineEvent.ConnectionQualityUpdate, update);
-    };
-    this.client.onRoomUpdate = update => this.emit(EngineEvent.RoomUpdate, update);
-    this.client.onSubscriptionError = resp => this.emit(EngineEvent.SubscriptionError, resp);
-    this.client.onSubscriptionPermissionUpdate = update => this.emit(EngineEvent.SubscriptionPermissionUpdate, update);
-    this.client.onSpeakersChanged = update => this.emit(EngineEvent.SpeakersChanged, update);
-    this.client.onStreamStateUpdate = update => this.emit(EngineEvent.StreamStateChanged, update);
-    this.client.onRequestResponse = response => this.emit(EngineEvent.SignalRequestResponse, response);
-    this.client.onParticipantUpdate = updates => this.emit(EngineEvent.ParticipantUpdate, updates);
-    this.client.onJoined = joinResponse => this.emit(EngineEvent.Joined, joinResponse);
+    });
+    this.client.on(SignalClientEvent.RoomUpdate, update => this.emit(EngineEvent.RoomUpdate, update));
+    this.client.on(SignalClientEvent.SubscriptionError, resp => this.emit(EngineEvent.SubscriptionError, resp));
+    this.client.on(SignalClientEvent.SubscriptionPermissionUpdate, update => this.emit(EngineEvent.SubscriptionPermissionUpdate, update));
+    this.client.on(SignalClientEvent.SpeakersChanged, update => this.emit(EngineEvent.SpeakersChanged, update));
+    this.client.on(SignalClientEvent.StreamStateUpdate, update => this.emit(EngineEvent.StreamStateChanged, update));
+    this.client.on(SignalClientEvent.RequestResponse, response => this.emit(EngineEvent.SignalRequestResponse, response));
+    this.client.on(SignalClientEvent.Joined, joinResponse => this.emit(EngineEvent.Joined, joinResponse));
     const abortPendingNegotiations = () => {
       // Iterate a copy: each handler removes itself from the set as its negotiation settles.
       for (const abort of Array.from(this.pendingNegotiationAborts)) {
@@ -21693,10 +23032,14 @@ class RTCEngine extends eventsExports.EventEmitter {
               // channels and fall back to in-band ones below if the server is too old.
               _this2.applyInitialPublisherLayout(true);
             }
+            // Reservations made before connect() go into the JOIN, which saves a renegotiation. They
+            // get their CIDs and start bitrates before the initial offer is built and munged.
+            _this2.initialTrackRequests = !_this2.e2eeManager && !_this2.frameMetadataOptions && !opts.e2eeEnabled ? yield _this2.reserveSenders(req => _this2.waitForTrackPublished(req)) : [];
             const offer = yield (_a = _this2.pcManager) === null || _a === void 0 ? void 0 : _a.publisher.createInitialOffer();
             if (offer) {
               offerProto = toProtoSessionDescription(offer.offer, offer.offerId);
             }
+            _this2.initialOfferId = offer === null || offer === void 0 ? void 0 : offer.offerId;
           }
           if (abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.aborted) {
             throw ConnectionError.cancelled('Connection aborted');
@@ -21705,7 +23048,7 @@ class RTCEngine extends eventsExports.EventEmitter {
             _this2.shouldFailOnV1Path = false;
             throw ConnectionError.serviceNotFound('Simulated v1 path failure', 'v0-rtc');
           }
-          const joinResponse = yield _this2.client.join(url, token, opts, abortSignal, useV0Path, offerProto);
+          const joinResponse = yield _this2.client.join(url, token, opts, abortSignal, useV0Path, offerProto, _this2.initialTrackRequests);
           if (abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.aborted) {
             _this2.log.info('join cancelled after the signal join response');
             throw ConnectionError.cancelled('Connection aborted');
@@ -21767,11 +23110,19 @@ class RTCEngine extends eventsExports.EventEmitter {
               value = _ref3[1];
             return "".concat(key, ": ").concat(value);
           }).join(', ')));
+          // Publications that wait for capture are registered as soon as the JOIN answer is applied.
+          _this2.canReserve = sendOfferWithJoin && !_this2.e2eeManager && !_this2.frameMetadataOptions && !opts.e2eeEnabled;
+          _this2.reservePublications();
           return {
             joinResponse,
             serverInfo
           };
         } catch (e) {
+          if (_this2.initialTrackRequests.length) {
+            // the reserved senders belong to this attempt's peer connection
+            if (_this2.pcManager) _this2.pcManager.onStateChange = undefined;
+            yield _this2.cleanupPeerConnections();
+          }
           if (e instanceof ConnectionError) {
             if (e.reason === ConnectionErrorReason.ServerUnreachable) {
               _this2.log.warn("Couldn't connect to server, attempt ".concat(_this2.joinAttempts, " of ").concat(_this2.maxJoinAttempts));
@@ -21829,6 +23180,10 @@ class RTCEngine extends eventsExports.EventEmitter {
   cleanupPeerConnections() {
     return __awaiter(this, void 0, void 0, function* () {
       var _a;
+      for (const plan of this.preparedPublications) plan.fallback();
+      this.initialTrackRequests = [];
+      this.initialOfferId = undefined;
+      this.canReserve = undefined;
       this.dataChannels.teardown();
       yield (_a = this.pcManager) === null || _a === void 0 ? void 0 : _a.close();
       this.pcManager = undefined;
@@ -21843,7 +23198,7 @@ class RTCEngine extends eventsExports.EventEmitter {
   cleanupClient(reason) {
     return __awaiter(this, void 0, void 0, function* () {
       yield this.client.close(true, reason);
-      this.client.resetCallbacks();
+      this.removeSignalClientCallbacks();
       // Any in-flight addTrack requests are orphaned by the signal reconnect — the new session
       // won't deliver `trackPublishedResponse` for them, so reject the pending resolvers and
       // clear the map. Otherwise a subsequent `addTrack` call with the same client id (e.g. a
@@ -21854,7 +23209,191 @@ class RTCEngine extends eventsExports.EventEmitter {
       this.pendingTrackResolvers = {};
     });
   }
+  /**
+   * Registers the prepared publications that the JOIN did not carry: once the JOIN answer is
+   * applied, add a sender without a track for each, read its CID from a probe offer, send its
+   * AddTrack request and renegotiate. Before the JOIN completes this does nothing; the call after
+   * it registers the waiting ones. On a connection that cannot reserve, they publish as usual once
+   * their media attaches. Calls run one after another so a publication is never registered twice.
+   * @internal
+   */
+  reservePublications() {
+    this.reservations = this.reservations.then(() => this.reserveWaitingPublications()).catch(error => {
+      this.log.warn('publication reservation failed; publishing after capture', {
+        error
+      });
+      // no publication may wait on a registration that is not coming
+      for (const plan of this.preparedPublications) {
+        if (plan.isWaitingForSender) plan.skipReservation();
+      }
+    });
+    return this.reservations;
+  }
+  reserveWaitingPublications() {
+    return __awaiter(this, void 0, void 0, function* () {
+      var _a, _b;
+      const waiting = () => [...this.preparedPublications].filter(plan => plan.isWaitingForSender);
+      if (this.canReserve === undefined || !waiting().length) return;
+      const publisher = (_a = this.pcManager) === null || _a === void 0 ? void 0 : _a.publisher;
+      if (!this.canReserve || !publisher || this.initialOfferId === undefined) {
+        for (const plan of waiting()) plan.skipReservation();
+        return;
+      }
+      if (!(yield this.initialOfferAnswered()) || ((_b = this.pcManager) === null || _b === void 0 ? void 0 : _b.publisher) !== publisher) return;
+      for (const plan of waiting()) if (!plan.canReserve) plan.skipReservation();
+      const requests = yield this.reserveSenders(req => this.addTrack(req));
+      if (requests.length) yield this.negotiate();
+    });
+  }
+  /**
+   * Resolves true once the answer to the initial offer is applied, so the publisher has a local
+   * description that senders can be added to or removed from. Resolves false without an initial
+   * offer, or when no answer arrives within the peer connection timeout. @internal
+   */
+  initialOfferAnswered() {
+    return __awaiter(this, void 0, void 0, function* () {
+      var _a;
+      const publisher = (_a = this.pcManager) === null || _a === void 0 ? void 0 : _a.publisher;
+      const initialOfferId = this.initialOfferId;
+      if (!publisher || initialOfferId === undefined) return false;
+      if (publisher.latestAcknowledgedOfferId >= initialOfferId) return true;
+      return new Promise(resolve => {
+        const timeout = setTimeout(() => done(false), this.peerConnectionTimeout);
+        const done = result => {
+          clearTimeout(timeout);
+          publisher.off(PCEvents.OfferAnswered, onAnswered);
+          resolve(result);
+        };
+        const onAnswered = offerId => {
+          if (offerId >= initialOfferId) done(true);
+        };
+        publisher.on(PCEvents.OfferAnswered, onAnswered);
+      });
+    });
+  }
+  /**
+   * Adds a sender for each waiting publication that can be reserved, reads their CIDs from a probe
+   * offer and registers them through `register`. Returns the AddTrack requests of the reservations
+   * that succeeded.
+   */
+  reserveSenders(register) {
+    return __awaiter(this, void 0, void 0, function* () {
+      var _a, _b;
+      const reservations = yield this.addReservedSenders();
+      if (!reservations.length) return [];
+      let sdp = '';
+      try {
+        // the browser keeps a sender's MSID across offers, so the next offer shows the same CID
+        sdp = (_b = yield (_a = this.pcManager) === null || _a === void 0 ? void 0 : _a.publisher.createProbeOffer()) !== null && _b !== void 0 ? _b : '';
+      } catch (error) {
+        this.log.warn('could not read reserved senders from a probe offer', {
+          error
+        });
+      }
+      // without an offer, every reservation fails its CID lookup and waits for capture
+      return this.claimReservations(reservations, sdp, register);
+    });
+  }
+  /** Adds a sendonly sender without a track for each waiting publication that can be reserved. */
+  addReservedSenders() {
+    return __awaiter(this, void 0, void 0, function* () {
+      var _a;
+      const reservations = [];
+      const publisher = (_a = this.pcManager) === null || _a === void 0 ? void 0 : _a.publisher;
+      if (!this.pcManager || !publisher) return reservations;
+      for (const plan of this.preparedPublications) {
+        if (!plan.isWaitingForSender || !plan.canReserve) continue;
+        let transceiver;
+        try {
+          const stream = new MediaStream();
+          transceiver = yield this.pcManager.addPublisherTransceiverOfKind(plan.kind === Track.Kind.Audio ? 'audio' : 'video', {
+            direction: 'sendonly',
+            streams: [stream],
+            sendEncodings: plan.encodings
+          });
+          const mime = "".concat(plan.kind, "/").concat(plan.codec).toLowerCase();
+          const codecs = RTCRtpSender.getCapabilities(plan.kind === Track.Kind.Audio ? 'audio' : 'video').codecs.filter(c => c.mimeType.toLowerCase() === mime || (plan.kind === Track.Kind.Audio ? !plan.request.disableRed && c.mimeType.toLowerCase() === 'audio/red' : c.mimeType.toLowerCase() === 'video/rtx'));
+          publisher.reserveSender(transceiver);
+          transceiver.setCodecPreferences(codecs);
+          reservations.push({
+            plan,
+            transceiver,
+            stream: stream.id
+          });
+        } catch (error) {
+          // A browser that cannot reserve a sender still joins; the publication waits for capture.
+          this.log.warn('publication reservation failed; publishing after capture', {
+            error
+          });
+          if (transceiver) {
+            publisher.releaseSender(transceiver);
+            transceiver.stop();
+          }
+          plan.skipReservation();
+        }
+      }
+      return reservations;
+    });
+  }
+  /**
+   * Gives each reserved sender the CID that `sdp` shows for it and registers its AddTrack request
+   * through `register`. When that fails for a reservation, for example because the offer shows no
+   * CID for its sender, the sender is removed and the publication waits for capture.
+   */
+  claimReservations(reservations, sdp, register) {
+    var _a;
+    const requests = [];
+    const publisher = (_a = this.pcManager) === null || _a === void 0 ? void 0 : _a.publisher;
+    if (!publisher) return requests;
+    for (const _ref4 of reservations) {
+      const plan = _ref4.plan;
+      const transceiver = _ref4.transceiver;
+      const stream = _ref4.stream;
+      try {
+        const cid = reservedSenderCid(sdp, stream);
+        if (!cid) throw new UnexpectedConnectionState('reserved sender has no CID in the offer');
+        plan.request.cid = cid;
+        if (plan.request.simulcastCodecs[0]) plan.request.simulcastCodecs[0].cid = cid;
+        if (plan.startBitrate) {
+          publisher.setTrackCodecBitrate({
+            cid,
+            codec: plan.codec,
+            maxbr: plan.startBitrate / 1000
+          });
+        }
+        plan.reserve({
+          engine: this,
+          transport: publisher,
+          transceiver,
+          accepted: register(plan.request)
+        });
+        requests.push(plan.request);
+      } catch (error) {
+        if (!plan.isCancelled) {
+          this.log.warn('publication reservation failed; publishing after capture', {
+            error
+          });
+        }
+        if (plan.request.cid) this.cancelPendingTrack(plan.request.cid);
+        publisher.releaseSender(transceiver);
+        transceiver.stop();
+        if (!plan.isCancelled) plan.skipReservation();
+      }
+    }
+    return requests;
+  }
   addTrack(req) {
+    const accepted = this.waitForTrackPublished(req);
+    this.client.sendAddTrack(req);
+    return accepted;
+  }
+  /** Cancels only the waiter belonging to this publication. @internal */
+  cancelPendingTrack(cid) {
+    const pending = this.pendingTrackResolvers[cid];
+    delete this.pendingTrackResolvers[cid];
+    pending === null || pending === void 0 ? void 0 : pending.reject();
+  }
+  waitForTrackPublished(req) {
     if (this.pendingTrackResolvers[req.cid]) {
       throw new TrackInvalidError('a track with the same ID has already been published');
     }
@@ -21873,12 +23412,12 @@ class RTCEngine extends eventsExports.EventEmitter {
           reject(new Error('Cancelled publication by calling unpublish'));
         }
       };
-      this.client.sendAddTrack(req);
     });
   }
   /**
    * Removes sender from PeerConnection, returning true if it was removed successfully
-   * and a negotiation is necessary
+   * and a negotiation is necessary. If the server supports it, it also stops the transceiver
+   * of sender.
    * @param sender
    * @returns
    */
@@ -21891,7 +23430,7 @@ class RTCEngine extends eventsExports.EventEmitter {
       delete this.pendingTrackResolvers[sender.track.id];
     }
     try {
-      this.pcManager.removeTrack(sender);
+      this.pcManager.removeTrack(sender, isStopTransceiverSupportedByServer(this.serverProtocol));
       return true;
     } catch (e) {
       this.log.warn('failed to remove track', {
@@ -22001,8 +23540,10 @@ class RTCEngine extends eventsExports.EventEmitter {
     });
   }
   setupSignalClientCallbacks() {
+    // setup runs again for every join and resume, so the previous session's listeners go first
+    this.removeSignalClientCallbacks();
     // configure signaling client
-    this.client.onAnswer = (sd, offerId, midToTrackId) => __awaiter(this, void 0, void 0, function* () {
+    this.client.on(SignalClientEvent.Answer, (sd, offerId, midToTrackId) => __awaiter(this, void 0, void 0, function* () {
       if (!this.pcManager) {
         return;
       }
@@ -22029,9 +23570,9 @@ class RTCEngine extends eventsExports.EventEmitter {
       }
       yield this.pcManager.setPublisherAnswer(sd, offerId);
       this.emit(EngineEvent.RequestSubscribedCodecRefresh);
-    });
+    }));
     // add candidate on trickle
-    this.client.onTrickle = (candidate, target) => {
+    this.client.on(SignalClientEvent.Trickle, (candidate, target) => {
       if (!this.pcManager) {
         return;
       }
@@ -22040,9 +23581,9 @@ class RTCEngine extends eventsExports.EventEmitter {
         target
       });
       this.pcManager.addIceCandidate(candidate, target);
-    };
+    });
     // when server creates an offer for the client
-    this.client.onOffer = (sd, offerId, midToTrackId) => __awaiter(this, void 0, void 0, function* () {
+    this.client.on(SignalClientEvent.Offer, (sd, offerId, midToTrackId) => __awaiter(this, void 0, void 0, function* () {
       this.latestRemoteOfferId = offerId;
       if (!this.pcManager) {
         return;
@@ -22052,8 +23593,8 @@ class RTCEngine extends eventsExports.EventEmitter {
       if (answer) {
         this.client.sendAnswer(answer, offerId);
       }
-    });
-    this.client.onLocalTrackPublished = res => {
+    }));
+    this.client.on(SignalClientEvent.LocalTrackPublished, res => {
       var _a;
       this.log.debug('received trackPublishedResponse', {
         cid: res.cid,
@@ -22068,50 +23609,50 @@ class RTCEngine extends eventsExports.EventEmitter {
       const resolve = this.pendingTrackResolvers[res.cid].resolve;
       delete this.pendingTrackResolvers[res.cid];
       resolve(res.track);
-    };
-    this.client.onLocalTrackUnpublished = response => {
+    });
+    this.client.on(SignalClientEvent.LocalTrackUnpublished, response => {
       this.emit(EngineEvent.LocalTrackUnpublished, response);
-    };
-    this.client.onLocalTrackSubscribed = trackSid => {
+    });
+    this.client.on(SignalClientEvent.LocalTrackSubscribed, trackSid => {
       this.emit(EngineEvent.LocalTrackSubscribed, trackSid);
-    };
-    this.client.onTokenRefresh = token => {
+    });
+    this.client.on(SignalClientEvent.TokenRefresh, token => {
       this.token = token;
       this.emit(EngineEvent.TokenRefreshed, token);
-    };
-    this.client.onRemoteMuteChanged = (trackSid, muted) => {
+    });
+    this.client.on(SignalClientEvent.RemoteMuteChanged, (trackSid, muted) => {
       this.emit(EngineEvent.RemoteMute, trackSid, muted);
-    };
-    this.client.onSubscribedQualityUpdate = update => {
+    });
+    this.client.on(SignalClientEvent.SubscribedQualityUpdate, update => {
       this.emit(EngineEvent.SubscribedQualityUpdate, update);
-    };
-    this.client.onRoomMoved = res => {
+    });
+    this.client.on(SignalClientEvent.RoomMoved, res => {
       var _a;
       this.participantSid = (_a = res.participant) === null || _a === void 0 ? void 0 : _a.sid;
       if (this.latestJoinResponse) {
         this.latestJoinResponse.room = res.room;
       }
       this.emit(EngineEvent.RoomMoved, res);
-    };
-    this.client.onMediaSectionsRequirement = requirement => {
+    });
+    this.client.on(SignalClientEvent.MediaSectionsRequirement, requirement => {
       this.addMediaSections(requirement.numAudios, requirement.numVideos);
       this.negotiate().catch(err => {
         this.log.error(err);
       });
-    };
-    this.client.onPublishDataTrackResponse = event => {
+    });
+    this.client.on(SignalClientEvent.PublishDataTrackResponse, event => {
       this.emit(EngineEvent.PublishDataTrackResponse, event);
-    };
-    this.client.onUnPublishDataTrackResponse = event => {
+    });
+    this.client.on(SignalClientEvent.UnpublishDataTrackResponse, event => {
       this.emit(EngineEvent.UnPublishDataTrackResponse, event);
-    };
-    this.client.onDataTrackSubscriberHandles = event => {
+    });
+    this.client.on(SignalClientEvent.DataTrackSubscriberHandles, event => {
       this.emit(EngineEvent.DataTrackSubscriberHandles, event);
-    };
-    this.client.onClose = () => {
+    });
+    this.client.on(SignalClientEvent.Close, () => {
       this.handleDisconnect('signal', ReconnectReason.RR_SIGNAL_DISCONNECTED);
-    };
-    this.client.onLeave = leave => {
+    });
+    this.client.on(SignalClientEvent.Leave, leave => {
       var _a;
       this.log.info("client leave request received (action=".concat(leave === null || leave === void 0 ? void 0 : leave.action, ")"), {
         reason: leave === null || leave === void 0 ? void 0 : leave.reason
@@ -22134,7 +23675,26 @@ class RTCEngine extends eventsExports.EventEmitter {
           // reconnect immediately instead of waiting for next attempt
           this.handleDisconnect(leaveReconnect);
       }
-    };
+    });
+  }
+  /** Removes the listeners `setupSignalClientCallbacks()` adds. */
+  removeSignalClientCallbacks() {
+    this.client.removeAllListeners(SignalClientEvent.Answer);
+    this.client.removeAllListeners(SignalClientEvent.Trickle);
+    this.client.removeAllListeners(SignalClientEvent.Offer);
+    this.client.removeAllListeners(SignalClientEvent.LocalTrackPublished);
+    this.client.removeAllListeners(SignalClientEvent.LocalTrackUnpublished);
+    this.client.removeAllListeners(SignalClientEvent.LocalTrackSubscribed);
+    this.client.removeAllListeners(SignalClientEvent.TokenRefresh);
+    this.client.removeAllListeners(SignalClientEvent.RemoteMuteChanged);
+    this.client.removeAllListeners(SignalClientEvent.SubscribedQualityUpdate);
+    this.client.removeAllListeners(SignalClientEvent.RoomMoved);
+    this.client.removeAllListeners(SignalClientEvent.MediaSectionsRequirement);
+    this.client.removeAllListeners(SignalClientEvent.PublishDataTrackResponse);
+    this.client.removeAllListeners(SignalClientEvent.UnpublishDataTrackResponse);
+    this.client.removeAllListeners(SignalClientEvent.DataTrackSubscriberHandles);
+    this.client.removeAllListeners(SignalClientEvent.Close);
+    this.client.removeAllListeners(SignalClientEvent.Leave);
   }
   makeRTCConfiguration(serverResponse) {
     var _a;
@@ -22473,7 +24033,7 @@ class RTCEngine extends eventsExports.EventEmitter {
         if (fullReconnect) {
           yield this.restartConnection(abortController.signal);
         } else {
-          yield this.resumeConnection(reason);
+          yield this.resumeConnection(abortController.signal, reason);
         }
         if (abortController.signal.aborted) {
           this.log.info('reconnect attempt cancelled, not marking it as succeeded');
@@ -22630,7 +24190,7 @@ class RTCEngine extends eventsExports.EventEmitter {
       }
     });
   }
-  resumeConnection(reason) {
+  resumeConnection(abortSignal, reason) {
     return __awaiter(this, void 0, void 0, function* () {
       if (!this.url || !this.token) {
         // permanent failure, don't attempt reconnection
@@ -22642,6 +24202,13 @@ class RTCEngine extends eventsExports.EventEmitter {
       }
       this.log.info("resuming signal connection, attempt ".concat(this.reconnectAttempts));
       this.emit(EngineEvent.Resuming);
+      // before the signal reconnects: the subscriber restart offer can follow its response at once
+      const sessionsBeforeRestart = yield this.pcManager.getIceSessions();
+      if (abortSignal.aborted) {
+        // the engine closed during the snapshot; reconnecting now would reopen the signal socket
+        this.log.info('resume cancelled after the ICE session snapshot');
+        return;
+      }
       let res;
       try {
         this.setupSignalClientCallbacks();
@@ -22677,7 +24244,7 @@ class RTCEngine extends eventsExports.EventEmitter {
         throw new Error('simulated failure');
       }
       yield this.pcManager.triggerIceRestart();
-      yield this.waitForPCReconnected();
+      yield this.waitForPCReconnected(sessionsBeforeRestart);
       // re-check signal connection state before setting engine as resumed
       if (this.client.currentState !== SignalConnectionState.CONNECTED) {
         throw new SignalReconnectError('Signal connection got severed during reconnect');
@@ -22741,12 +24308,19 @@ class RTCEngine extends eventsExports.EventEmitter {
       }
     });
   }
-  waitForPCReconnected() {
+  /** a resume passes the ICE sessions from before the restart; a full reconnect starts fresh */
+  waitForPCReconnected(sessionsBeforeRestart) {
     return __awaiter(this, void 0, void 0, function* () {
       this.pcState = PCState.Reconnecting;
       this.log.debug('waiting for peer connection to reconnect');
       try {
-        yield sleep(minReconnectWait); // FIXME setTimeout again not ideal for a connection critical path
+        if (sessionsBeforeRestart && this.pcManager) {
+          const start = Date.now();
+          const signals = yield this.pcManager.waitForIceRestart(sessionsBeforeRestart, iceRestartEvidenceTimeout);
+          this.log.debug('ICE restart wait ended', Object.assign(Object.assign({}, signals), {
+            elapsedMs: Date.now() - start
+          }));
+        }
         if (!this.pcManager) {
           throw new UnexpectedConnectionState('PC manager is closed');
         }
@@ -23104,9 +24678,9 @@ class RTCEngine extends eventsExports.EventEmitter {
     var _a, _b;
     const mid = (_b = (_a = this.pcManager) === null || _a === void 0 ? void 0 : _a.getTransceiverForReceiver(receiver)) === null || _b === void 0 ? void 0 : _b.mid;
     if (mid) {
-      const match = Object.entries(this.midToTrackId).find(_ref4 => {
-        let _ref5 = _slicedToArray(_ref4, 1),
-          key = _ref5[0];
+      const match = Object.entries(this.midToTrackId).find(_ref5 => {
+        let _ref6 = _slicedToArray(_ref5, 1),
+          key = _ref6[0];
         return key === mid;
       });
       if (match) {
@@ -23286,8 +24860,19 @@ class RegionUrlProvider {
       }
       let cachedSettings = RegionUrlProvider.cache.get(this.serverUrl.hostname);
       if (!cachedSettings || Date.now() - cachedSettings.updatedAtInMs > cachedSettings.maxAgeInMs) {
-        cachedSettings = yield this.fetchRegionSettings(abortSignal);
-        RegionUrlProvider.updateCachedRegionSettings(this.serverUrl, this.token, cachedSettings);
+        try {
+          const freshSettings = yield this.fetchRegionSettings(abortSignal);
+          RegionUrlProvider.updateCachedRegionSettings(this.serverUrl, this.token, freshSettings);
+          cachedSettings = freshSettings;
+        } catch (error) {
+          // A stale region list beats no region list, but a cancel or a rejected token is final.
+          if (!cachedSettings || error instanceof ConnectionError && (error.reason === ConnectionErrorReason.Cancelled || error.reason === ConnectionErrorReason.NotAllowed)) {
+            throw error;
+          }
+          log$4.warn('could not refresh region settings, using expired cache', {
+            error
+          });
+        }
       }
       const regionsLeft = cachedSettings.regionSettings.regions.filter(region => !this.attemptedRegions.find(attempted => attempted.url === region.url));
       if (regionsLeft.length > 0) {
@@ -23475,6 +25060,12 @@ class LocalTrack extends Track {
     let loggerOptions = arguments.length > 4 ? arguments[4] : undefined;
     super(mediaTrack, kind, loggerOptions);
     this.manuallyStopped = false;
+    /**
+     * Counts the calls to `stop()`. `stop()` doesn't wait for the trackChangeLock, so an operation
+     * that holds the lock compares this after each await to find out that the track stopped.
+     * `manuallyStopped` can't tell it, because a queued restart resets it.
+     */
+    this.stopCount = 0;
     this.pendingDeviceChange = false;
     this._isUpstreamPaused = false;
     this.handleTrackMuteEvent = () => this.debouncedTrackMuteHandler().catch(() => this.log.debug('track mute bounce got cancelled by an unmute event', this.logContext));
@@ -23591,7 +25182,9 @@ class LocalTrack extends Track {
           // ensure the processorElement itself stays muted
           this.processorElement.muted = true;
         }
-        yield this.processor.restart({
+        const processor = this.processor;
+        const stops = this.stopCount;
+        yield processor.restart({
           track: newTrack,
           kind: this.kind,
           element: this.processorElement,
@@ -23600,7 +25193,10 @@ class LocalTrack extends Track {
           audioContext: this.audioContext,
           localTrack: this
         });
-        processedTrack = this.processor.processedTrack;
+        if (this.stopCount !== stops) {
+          throw new TrackInvalidError('track was stopped while its processor was restarting');
+        }
+        processedTrack = processor.processedTrack;
       }
       if (this.sender && ((_a = this.sender.transport) === null || _a === void 0 ? void 0 : _a.state) !== 'closed') {
         yield this.sender.replaceTrack(processedTrack !== null && processedTrack !== void 0 ? processedTrack : newTrack);
@@ -23876,6 +25472,7 @@ class LocalTrack extends Track {
   stop() {
     var _a;
     this.manuallyStopped = true;
+    this.stopCount += 1;
     super.stop();
     this._mediaStreamTrack.removeEventListener('ended', this.handleEnded);
     this._mediaStreamTrack.removeEventListener('mute', this.handleTrackMuteEvent);
@@ -23909,9 +25506,7 @@ class LocalTrack extends Track {
         }
         this._isUpstreamPaused = true;
         this.emit(TrackEvent.UpstreamPaused, this);
-        const browser = getBrowser();
-        if ((browser === null || browser === void 0 ? void 0 : browser.name) === 'Safari' && compareVersions(browser.version, '12.0') < 0) {
-          // https://bugs.webkit.org/show_bug.cgi?id=184911
+        if (!supportsPauseUpstream()) {
           throw new DeviceUnsupportedError('pauseUpstream is not supported on Safari < 12.');
         }
         if (((_a = this.sender.transport) === null || _a === void 0 ? void 0 : _a.state) !== 'closed') {
@@ -23981,6 +25576,7 @@ class LocalTrack extends Track {
       return function* () {
         var _a;
         const unlock = yield _this3.trackChangeLock.lock();
+        const stops = _this3.stopCount;
         try {
           _this3.log.debug('setting up processor', _this3.logContext);
           const processorElement = document.createElement(_this3.kind);
@@ -23995,6 +25591,10 @@ class LocalTrack extends Track {
           _this3.log.debug('processor initialized', _this3.logContext);
           if (_this3.processor) {
             yield _this3.internalStopProcessor();
+          }
+          if (_this3.stopCount !== stops) {
+            yield _this3.destroyUnusedProcessor(processor);
+            throw new TrackInvalidError('track was stopped while its processor was being set');
           }
           if (_this3.kind === 'unknown') {
             throw TypeError('cannot set processor on track of unknown kind');
@@ -24030,6 +25630,10 @@ class LocalTrack extends Track {
               }
             }
             yield (_a = _this3.sender) === null || _a === void 0 ? void 0 : _a.replaceTrack(_this3.processor.processedTrack);
+            // the stop destroyed the processor
+            if (_this3.stopCount !== stops) {
+              throw new TrackInvalidError('track was stopped while its processor was being set');
+            }
           }
           _this3.emit(TrackEvent.TrackProcessorUpdate, _this3.processor);
         } finally {
@@ -24037,6 +25641,16 @@ class LocalTrack extends Track {
         }
         yield _this3.onSenderTrackSwapped();
       }();
+    });
+  }
+  /** Destroys a processor that never became the track's processor */
+  destroyUnusedProcessor(processor) {
+    return __awaiter(this, void 0, void 0, function* () {
+      yield processor.destroy().catch(error => {
+        this.log.error('failed to destroy processor', Object.assign(Object.assign({}, this.logContext), {
+          error
+        }));
+      });
     });
   }
   /**
@@ -24328,6 +25942,7 @@ class LocalTrack extends Track {
     return __awaiter(this, void 0, void 0, function* () {
       var _a;
       const unlock = yield this.trackChangeLock.lock();
+      const stops = this.stopCount;
       try {
         if (!isReactNative() && !this.audioContext) {
           throw Error('Audio context needs to be set on LocalAudioTrack in order to enable processors');
@@ -24344,10 +25959,18 @@ class LocalTrack extends Track {
         };
         this.log.debug("setting up audio processor ".concat(processor.name), this.logContext);
         yield processor.init(processorOptions);
+        if (this.stopCount !== stops) {
+          yield this.destroyUnusedProcessor(processor);
+          throw new TrackInvalidError('track was stopped while its processor was being set');
+        }
         this.processor = processor;
-        if (this.processor.processedTrack) {
-          yield (_a = this.sender) === null || _a === void 0 ? void 0 : _a.replaceTrack(this.processor.processedTrack);
-          this.observeProcessedTrack(this.processor.processedTrack);
+        if (processor.processedTrack) {
+          yield (_a = this.sender) === null || _a === void 0 ? void 0 : _a.replaceTrack(processor.processedTrack);
+          // the stop destroyed the processor
+          if (this.stopCount !== stops) {
+            throw new TrackInvalidError('track was stopped while its processor was being set');
+          }
+          this.observeProcessedTrack(processor.processedTrack);
         }
         this.emit(TrackEvent.TrackProcessorUpdate, this.processor);
       } finally {
@@ -24396,6 +26019,7 @@ class LocalTrack extends Track {
         return;
       }
       const unlock = yield this.trackChangeLock.lock();
+      const stops = this.stopCount;
       try {
         this.audioContext = audioContext;
         if (!this.processor || isReactNative()) {
@@ -24407,15 +26031,20 @@ class LocalTrack extends Track {
           return;
         }
         this.log.debug('restarting audio processor on new audio context', this.logContext);
-        yield this.processor.restart({
+        const processor = this.processor;
+        yield processor.restart({
           kind: this.kind,
           track: this._mediaStreamTrack,
           audioContext,
           localTrack: this
         });
-        if (this.processor.processedTrack) {
-          yield (_a = this.sender) === null || _a === void 0 ? void 0 : _a.replaceTrack(this.processor.processedTrack);
-          this.observeProcessedTrack(this.processor.processedTrack);
+        // the stop destroyed the processor
+        if (this.stopCount !== stops) {
+          return;
+        }
+        if (processor.processedTrack) {
+          yield (_a = this.sender) === null || _a === void 0 ? void 0 : _a.replaceTrack(processor.processedTrack);
+          this.observeProcessedTrack(processor.processedTrack);
         }
         this.emit(TrackEvent.TrackProcessorUpdate, this.processor);
       } finally {
@@ -25519,6 +27148,8 @@ class Participant extends eventsExports.EventEmitter {
     /** @internal */
     this.pendingPublishing = new Set();
     this.pendingPublishPromises = new Map();
+    /** Tracks published before the signal connected, while their reservation is pending. */
+    this.pendingReservations = new Map();
     this.participantTrackPermissions = [];
     this.allParticipantsAllowedToSubscribe = true;
     this.encryptionType = Encryption_Type.NONE;
@@ -25555,8 +27186,14 @@ class Participant extends eventsExports.EventEmitter {
     };
     this.handleSignalConnected = joinResponse => {
       var _a, _b;
-      if (joinResponse.participant) {
-        this.updateInfo(joinResponse.participant);
+      const participant = joinResponse.participant;
+      if (participant && this.identity !== '' && participant.identity !== this.identity) {
+        // the room rejects a join that assigns another identity: apply nothing and release no
+        // publish that waits for the engine
+        return;
+      }
+      if (participant) {
+        this.updateInfo(participant);
       }
       if (!this.signalConnectedFuture) {
         this.signalConnectedFuture = new Future();
@@ -25843,7 +27480,7 @@ class Participant extends eventsExports.EventEmitter {
   }
   setTrackEnabled(source, enabled, options, publishOptions) {
     return __awaiter(this, void 0, void 0, function* () {
-      var _a, _b;
+      var _a, _b, _c;
       this.log.debug('setTrackEnabled', {
         source,
         enabled
@@ -25868,6 +27505,8 @@ class Participant extends eventsExports.EventEmitter {
             return pendingTrack;
           }
           this.pendingPublishing.add(source);
+          let prepared;
+          let settleReservation;
           try {
             switch (source) {
               case Track.Source.Camera:
@@ -25876,10 +27515,17 @@ class Participant extends eventsExports.EventEmitter {
                 });
                 break;
               case Track.Source.Microphone:
-                localTracks = yield this.createTracks({
-                  audio: (_b = options) !== null && _b !== void 0 ? _b : true
-                });
-                break;
+                {
+                  prepared = (_b = this.reservePublication) === null || _b === void 0 ? void 0 : _b.call(this, {
+                    source: Track.Source.Microphone,
+                    publishOptions: Object.assign({}, publishOptions)
+                  });
+                  settleReservation = prepared && this.limitRegistration(prepared);
+                  localTracks = yield this.createTracks({
+                    audio: (_c = options) !== null && _c !== void 0 ? _c : true
+                  });
+                  break;
+                }
               case Track.Source.ScreenShare:
                 localTracks = yield this.requireVideoPublisher().createScreenTracks(Object.assign({}, options));
                 break;
@@ -25893,6 +27539,7 @@ class Participant extends eventsExports.EventEmitter {
             if (e instanceof Error) {
               this.emit(ParticipantEvent.MediaDevicesError, e, sourceToKind(source));
             }
+            prepared === null || prepared === void 0 ? void 0 : prepared.cancel().catch(() => {});
             this.pendingPublishing.delete(source);
             throw e;
           }
@@ -25907,7 +27554,7 @@ class Participant extends eventsExports.EventEmitter {
             const publishPromises = [];
             for (const localTrack of localTracks) {
               this.log.info('publishing track', getLogContextFromTrack(localTrack));
-              publishPromises.push(this.publishTrack(localTrack, publishOptions));
+              publishPromises.push(prepared && localTrack.kind === Track.Kind.Audio ? prepared.attachTrack(localTrack) : this.publishTrack(localTrack, publishOptions));
             }
             const publishedTracks = yield Promise.all(publishPromises);
             // for screen share publications including audio, this will only return the screen share publication, not the screen share audio one
@@ -25918,7 +27565,7 @@ class Participant extends eventsExports.EventEmitter {
             localTracks === null || localTracks === void 0 ? void 0 : localTracks.forEach(tr => {
               tr.stop();
             });
-            throw e;
+            throw settleReservation ? settleReservation(e) : e;
           } finally {
             this.pendingPublishing.delete(source);
           }
@@ -26007,6 +27654,198 @@ class Participant extends eventsExports.EventEmitter {
     }
     return this.slots.videoPublisher;
   }
+  /** Builds a room-owned, device-free publication plan. @internal */
+  preparePublication(input, release) {
+    var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p;
+    const specification = cloneDeep$1(input);
+    if (input.publishOptions) specification.publishOptions = snapshotPublishOptions(input.publishOptions);
+    const opts = snapshotPublishOptions(Object.assign(Object.assign(Object.assign({}, this.roomOptions.publishDefaults), specification.publishOptions), {
+      source: specification.source
+    }));
+    if (specification.source !== Track.Source.Microphone && specification.source !== Track.Source.Camera) {
+      throw new TrackInvalidError('only microphone and camera publications can be prepared');
+    }
+    if (specification.source === Track.Source.Microphone) {
+      if (specification.format && ((_a = specification.publishOptions) === null || _a === void 0 ? void 0 : _a.forceStereo) !== undefined && specification.publishOptions.forceStereo !== (specification.format.channelCount === 2)) {
+        throw new TrackInvalidError('audio format and forceStereo disagree');
+      }
+      opts.forceStereo = specification.format ? specification.format.channelCount === 2 : (_b = opts.forceStereo) !== null && _b !== void 0 ? _b : false;
+      if (opts.forceStereo) {
+        (_c = opts.dtx) !== null && _c !== void 0 ? _c : opts.dtx = false;
+        (_d = opts.red) !== null && _d !== void 0 ? _d : opts.red = false;
+      }
+    }
+    const req = new AddTrackRequest();
+    const video = specification.source === Track.Source.Camera;
+    if (video && (![specification.format.width, specification.format.height].every(n => Number.isFinite(n) && n > 0) || specification.format.frameRate !== undefined && (!Number.isFinite(specification.format.frameRate) || specification.format.frameRate <= 0))) {
+      throw new TrackInvalidError('video format must have positive finite dimensions and frame rate');
+    }
+    const initialVideo = specification.source === Track.Source.Camera ? (_f = (_e = this.slots.videoPublisher) === null || _e === void 0 ? void 0 : _e.prepareInitial) === null || _f === void 0 ? void 0 : _f.call(_e, specification.format, opts, req) : undefined;
+    const encodings = video ? initialVideo === null || initialVideo === void 0 ? void 0 : initialVideo.encodings : [{
+      maxBitrate: (_g = opts.audioPreset) === null || _g === void 0 ? void 0 : _g.maxBitrate,
+      priority: (_j = (_h = opts.audioPreset) === null || _h === void 0 ? void 0 : _h.priority) !== null && _j !== void 0 ? _j : 'high',
+      networkPriority: (_l = (_k = opts.audioPreset) === null || _k === void 0 ? void 0 : _k.priority) !== null && _l !== void 0 ? _l : 'high'
+    }];
+    const codec = video ? (_m = opts.videoCodec) !== null && _m !== void 0 ? _m : 'vp8' : 'opus';
+    const available = typeof RTCRtpSender !== 'undefined' && ((_p = (_o = RTCRtpSender.getCapabilities) === null || _o === void 0 ? void 0 : _o.call(RTCRtpSender, video ? 'video' : 'audio')) === null || _p === void 0 ? void 0 : _p.codecs.some(c => c.mimeType.toLowerCase() === "".concat(video ? 'video' : 'audio', "/").concat(codec)));
+    const eligible = !!available && !!encodings && !isReactNative() && !this.slots.e2eeManager && !this.slots.frameMetadataOptions && !opts.frameMetadata;
+    const prepared = new PreparedPublicationState(specification.source === Track.Source.Camera ? Object.assign(Object.assign({}, specification), {
+      format: Object.assign({}, specification.format)
+    }) : Object.assign({}, specification), opts, encodings !== null && encodings !== void 0 ? encodings : [], codec, eligible, (track, plan) => this.publishOrRepublishTrack(track, opts, false, false, plan), release);
+    if (specification.source === Track.Source.Camera) {
+      prepared.startBitrate = initialVideo === null || initialVideo === void 0 ? void 0 : initialVideo.startBitrate;
+      prepared.request.width = req.width;
+      prepared.request.height = req.height;
+      prepared.request.layers = req.layers;
+      prepared.request.simulcastCodecs = req.simulcastCodecs;
+    } else {
+      if (opts.forceStereo) prepared.request.audioFeatures.push(AudioTrackFeature.TF_STEREO);
+      if (opts.dtx === false) prepared.request.audioFeatures.push(AudioTrackFeature.TF_NO_DTX);
+      if (opts.preConnectBuffer) prepared.request.audioFeatures.push(AudioTrackFeature.TF_PRECONNECT_BUFFER);
+    }
+    return prepared;
+  }
+  /** The LocalTrack to publish for `track`, wrapping a MediaStreamTrack. Synchronous. */
+  toLocalTrack(track) {
+    let defaultConstraints;
+    if (track instanceof MediaStreamTrack) {
+      defaultConstraints = track.getConstraints();
+    } else {
+      // we want to access constraints directly as `track.mediaStreamTrack`
+      // might be pointing to a non-device track (e.g. processed track) already
+      defaultConstraints = track.constraints;
+      let deviceKind = undefined;
+      switch (track.source) {
+        case Track.Source.Microphone:
+          deviceKind = 'audioinput';
+          break;
+        case Track.Source.Camera:
+          deviceKind = 'videoinput';
+      }
+      if (deviceKind && this.activeDeviceMap.has(deviceKind)) {
+        defaultConstraints = Object.assign(Object.assign({}, defaultConstraints), {
+          deviceId: this.activeDeviceMap.get(deviceKind)
+        });
+      }
+    }
+    // convert raw media track into audio or video track
+    if (track instanceof MediaStreamTrack) {
+      switch (track.kind) {
+        case 'audio':
+          track = new LocalAudioTrack(track, defaultConstraints, true, this.audioContext, {
+            loggerName: this.roomOptions.loggerName,
+            loggerContextCb: () => this.logContext
+          });
+          break;
+        case 'video':
+          track = getVideoCapture().createTrack(track, defaultConstraints, true, this.trackLoggerOptions);
+          break;
+        default:
+          throw new TrackInvalidError("unsupported MediaStreamTrack kind ".concat(track.kind));
+      }
+    } else {
+      track.updateLoggerOptions({
+        loggerName: this.roomOptions.loggerName,
+        loggerContextCb: () => this.logContext
+      });
+    }
+    return track;
+  }
+  /** The publish options for `track` and whether it publishes stereo. Synchronous. */
+  publishOptionsFor(track, options) {
+    var _a, _b, _c;
+    const opts = Object.assign(Object.assign({}, this.roomOptions.publishDefaults), options);
+    const isStereoInput = 'channelCount' in track.mediaStreamTrack.getSettings() &&
+    // @ts-ignore `channelCount` on getSettings() is currently only available for Safari, but is generally the best way to determine a stereo track https://developer.mozilla.org/en-US/docs/Web/API/MediaTrackSettings/channelCount
+    track.mediaStreamTrack.getSettings().channelCount === 2 || track.mediaStreamTrack.getConstraints().channelCount === 2;
+    const isStereo = (_a = opts.forceStereo) !== null && _a !== void 0 ? _a : isStereoInput;
+    // disable dtx for stereo track if not enabled explicitly
+    if (isStereo) {
+      if (opts.dtx === undefined) {
+        this.log.debug("Opus DTX will be disabled for stereo tracks by default. Enable them explicitly to make it work.", getLogContextFromTrack(track));
+      }
+      if (opts.red === undefined) {
+        this.log.debug("Opus RED will be disabled for stereo tracks by default. Enable them explicitly to make it work.");
+      }
+      (_b = opts.dtx) !== null && _b !== void 0 ? _b : opts.dtx = false;
+      (_c = opts.red) !== null && _c !== void 0 ? _c : opts.red = false;
+    }
+    if (opts.source) {
+      track.source = opts.source;
+    }
+    return {
+      opts,
+      isStereo
+    };
+  }
+  /**
+   * Reserves the publication of a microphone or camera track that exists before the signal
+   * connects. The format comes from the track itself, so the reservation matches it exactly, and
+   * the reservation carries the track's own mute state. Returns undefined when the track cannot be
+   * reserved; it then publishes once the signal connects.
+   */
+  reserveTrack(track, opts, isStereo) {
+    var _a;
+    const settings = track.getSourceTrackSettings();
+    const audio = track.kind === Track.Kind.Audio;
+    const source = audio ? Track.Source.Microphone : Track.Source.Camera;
+    // A track without a source (a custom feed) stays untagged and publishes as usual, so the device
+    // controls never take it over.
+    if (track.source !== source) return;
+    let specification;
+    if (audio) {
+      // stereo as publishTrack() decides it for the same track
+      specification = {
+        source: Track.Source.Microphone,
+        publishOptions: Object.assign(Object.assign({}, opts), {
+          forceStereo: isStereo
+        })
+      };
+    } else {
+      const width = settings.width,
+        height = settings.height,
+        frameRate = settings.frameRate;
+      if (!width || !height) return;
+      specification = {
+        source: Track.Source.Camera,
+        format: Object.assign({
+          width,
+          height
+        }, frameRate ? {
+          frameRate
+        } : {}),
+        publishOptions: opts
+      };
+    }
+    const prepared = (_a = this.reservePublication) === null || _a === void 0 ? void 0 : _a.call(this, specification);
+    if (!prepared) return;
+    prepared.request.muted = track.isMuted;
+    const settle = this.limitRegistration(prepared, () => track.stop());
+    const publishing = prepared.attachTrack(track).catch(error => {
+      throw settle(error);
+    }).finally(() => this.pendingReservations.delete(track));
+    // not in pendingPublishPromises: the publish continuation inside attachTrack() waits on those
+    this.pendingReservations.set(track, {
+      prepared,
+      publishing
+    });
+    return publishing;
+  }
+  /**
+   * Gives up on a reservation that is not registered within 15 s, as any publication made before
+   * the signal connects does. Returns a function that turns the attachment's error into the
+   * timeout error when the limit ran out.
+   */
+  limitRegistration(prepared, onTimeout) {
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      onTimeout === null || onTimeout === void 0 ? void 0 : onTimeout();
+      prepared.cancel().catch(() => {});
+    }, 15000);
+    prepared.registration.then(() => clearTimeout(timeout), () => clearTimeout(timeout));
+    return error => timedOut ? new PublishTrackError('publishing rejected as engine not connected within timeout', 408) : error;
+  }
   /**
    * Publish a new track to the room
    * @param track
@@ -26053,8 +27892,25 @@ class Participant extends eventsExports.EventEmitter {
       var _this2 = this;
       let isRepublish = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : false;
       let hasRetriedAfterNegotiationError = arguments.length > 3 && arguments[3] !== undefined ? arguments[3] : false;
+      let prepared = arguments.length > 4 ? arguments[4] : undefined;
       return function* () {
-        var _a, _b, _c, _d;
+        var _a;
+        // Before the signal connects, reserve here, ahead of every await below. connect() builds the
+        // JOIN offer only after awaits of its own, so even Promise.all([connect(), publishTrack()])
+        // puts the track into the JOIN.
+        if (!prepared && !isRepublish && _this2.engine.client.currentState !== SignalConnectionState.CONNECTED) {
+          track = _this2.toLocalTrack(track);
+          const pending = _this2.pendingReservations.get(track);
+          if (pending) return pending.publishing;
+          const publishing = _this2.pendingPublishPromises.has(track) || [..._this2.trackPublications.values()].some(pub => pub.track === track);
+          if (!publishing) {
+            const _this2$publishOptions = _this2.publishOptionsFor(track, options),
+              opts = _this2$publishOptions.opts,
+              isStereo = _this2$publishOptions.isStereo;
+            const reserved = _this2.reserveTrack(track, opts, isStereo);
+            if (reserved) return reserved;
+          }
+        }
         if (isLocalAudioTrack(track)) {
           yield track.setAudioContext(_this2.audioContext);
         }
@@ -26065,48 +27921,7 @@ class Participant extends eventsExports.EventEmitter {
         if (isLocalTrack(track) && _this2.pendingPublishPromises.has(track)) {
           yield _this2.pendingPublishPromises.get(track);
         }
-        let defaultConstraints;
-        if (track instanceof MediaStreamTrack) {
-          defaultConstraints = track.getConstraints();
-        } else {
-          // we want to access constraints directly as `track.mediaStreamTrack`
-          // might be pointing to a non-device track (e.g. processed track) already
-          defaultConstraints = track.constraints;
-          let deviceKind = undefined;
-          switch (track.source) {
-            case Track.Source.Microphone:
-              deviceKind = 'audioinput';
-              break;
-            case Track.Source.Camera:
-              deviceKind = 'videoinput';
-          }
-          if (deviceKind && _this2.activeDeviceMap.has(deviceKind)) {
-            defaultConstraints = Object.assign(Object.assign({}, defaultConstraints), {
-              deviceId: _this2.activeDeviceMap.get(deviceKind)
-            });
-          }
-        }
-        // convert raw media track into audio or video track
-        if (track instanceof MediaStreamTrack) {
-          switch (track.kind) {
-            case 'audio':
-              track = new LocalAudioTrack(track, defaultConstraints, true, _this2.audioContext, {
-                loggerName: _this2.roomOptions.loggerName,
-                loggerContextCb: () => _this2.logContext
-              });
-              break;
-            case 'video':
-              track = getVideoCapture().createTrack(track, defaultConstraints, true, _this2.trackLoggerOptions);
-              break;
-            default:
-              throw new TrackInvalidError("unsupported MediaStreamTrack kind ".concat(track.kind));
-          }
-        } else {
-          track.updateLoggerOptions({
-            loggerName: _this2.roomOptions.loggerName,
-            loggerContextCb: () => _this2.logContext
-          });
-        }
+        track = _this2.toLocalTrack(track);
         // is it already published? if so skip
         let existingPublication;
         _this2.trackPublications.forEach(publication => {
@@ -26121,25 +27936,9 @@ class Participant extends eventsExports.EventEmitter {
           _this2.log.warn('track has already been published, skipping', getLogContextFromTrack(existingPublication));
           return existingPublication;
         }
-        const opts = Object.assign(Object.assign({}, _this2.roomOptions.publishDefaults), options);
-        const isStereoInput = 'channelCount' in track.mediaStreamTrack.getSettings() &&
-        // @ts-ignore `channelCount` on getSettings() is currently only available for Safari, but is generally the best way to determine a stereo track https://developer.mozilla.org/en-US/docs/Web/API/MediaTrackSettings/channelCount
-        track.mediaStreamTrack.getSettings().channelCount === 2 || track.mediaStreamTrack.getConstraints().channelCount === 2;
-        const isStereo = (_b = opts.forceStereo) !== null && _b !== void 0 ? _b : isStereoInput;
-        // disable dtx for stereo track if not enabled explicitly
-        if (isStereo) {
-          if (opts.dtx === undefined) {
-            _this2.log.debug("Opus DTX will be disabled for stereo tracks by default. Enable them explicitly to make it work.", getLogContextFromTrack(track));
-          }
-          if (opts.red === undefined) {
-            _this2.log.debug("Opus RED will be disabled for stereo tracks by default. Enable them explicitly to make it work.");
-          }
-          (_c = opts.dtx) !== null && _c !== void 0 ? _c : opts.dtx = false;
-          (_d = opts.red) !== null && _d !== void 0 ? _d : opts.red = false;
-        }
-        if (opts.source) {
-          track.source = opts.source;
-        }
+        const _this2$publishOptions2 = _this2.publishOptionsFor(track, options),
+          opts = _this2$publishOptions2.opts,
+          isStereo = _this2$publishOptions2.isStereo;
         const publishPromise = new Promise((resolve, reject) => __awaiter(_this2, void 0, void 0, function* () {
           try {
             if (this.engine.client.currentState !== SignalConnectionState.CONNECTED) {
@@ -26149,19 +27948,22 @@ class Participant extends eventsExports.EventEmitter {
               let publicationTimedOut = false;
               const timeout = setTimeout(() => {
                 publicationTimedOut = true;
-                track.stop();
+                if (!prepared) track.stop();
                 reject(new PublishTrackError('publishing rejected as engine not connected within timeout', 408));
               }, 15000);
-              yield this.waitUntilEngineConnected();
-              clearTimeout(timeout);
+              try {
+                yield this.waitUntilEngineConnected();
+              } finally {
+                clearTimeout(timeout);
+              }
               if (publicationTimedOut) {
                 return;
               }
-              const publication = yield this.publish(track, opts, isStereo);
+              const publication = yield this.publish(track, opts, isStereo, prepared);
               resolve(publication);
             } else {
               try {
-                const publication = yield this.publish(track, opts, isStereo);
+                const publication = yield this.publish(track, opts, isStereo, prepared);
                 resolve(publication);
               } catch (e) {
                 reject(e);
@@ -26176,7 +27978,9 @@ class Participant extends eventsExports.EventEmitter {
           const publication = yield publishPromise;
           return publication;
         } catch (e) {
-          if (!hasRetriedAfterNegotiationError && e instanceof NegotiationError) {
+          // The reservation owns a prepared attempt's retry/cancellation lifecycle. Do not
+          // leave it waiting indefinitely for an unrelated future engine restart.
+          if (!prepared && !hasRetriedAfterNegotiationError && e instanceof NegotiationError) {
             _this2.log.warn('negotiation due to track publish failed, retrying after reconnect', {
               error: e
             });
@@ -26211,9 +28015,43 @@ class Participant extends eventsExports.EventEmitter {
     this.log.warn('insufficient permissions to publish', getLogContextFromTrack(track));
     return false;
   }
-  publish(track, opts, isStereo) {
+  publish(track, opts, isStereo, prepared) {
+    return __awaiter(this, void 0, void 0, function* () {
+      const engine = this.engine;
+      try {
+        return yield this.publishImpl(track, opts, isStereo, prepared);
+      } catch (error) {
+        if (prepared && !prepared.isCommitted) {
+          track.off(TrackEvent.Muted, this.onTrackMuted);
+          track.off(TrackEvent.Unmuted, this.onTrackUnmuted);
+          track.off(TrackEvent.Ended, this.handleTrackEnded);
+          track.off(TrackEvent.UpstreamPaused, this.onTrackUpstreamPaused);
+          track.off(TrackEvent.UpstreamResumed, this.onTrackUpstreamResumed);
+          track.off(TrackEvent.AudioTrackFeatureUpdate, this.onTrackFeatureUpdate);
+          engine.cancelPendingTrack(track.mediaStreamTrack.id);
+          engine.cancelPendingTrack(prepared.request.cid);
+          const sender = track.sender;
+          track.sender = undefined;
+          if (sender && !engine.isClosed) {
+            try {
+              engine.removeTrack(sender);
+              yield engine.negotiate();
+            } catch (cleanupError) {
+              this.log.warn('failed to reconcile cancelled publication', {
+                error: cleanupError
+              });
+            }
+          }
+        }
+        throw error;
+      }
+    });
+  }
+  publishImpl(track, opts, isStereo, prepared) {
     return __awaiter(this, void 0, void 0, function* () {
       var _a, _b, _c, _d, _e, _f, _g, _h;
+      const engine = this.engine;
+      const reserved = prepared ? yield prepared.senderFor(track, engine) : undefined;
       if (!this.hasPermissionsToPublish(track)) {
         throw new PublishTrackError('failed to publish track, insufficient permissions', 403);
       }
@@ -26254,7 +28092,7 @@ class Participant extends eventsExports.EventEmitter {
       }
       const packetTrailerFeatures = this.normalizeRequestedFrameMetadataOptions(track, opts);
       // create track publication from track
-      const req = new AddTrackRequest({
+      const req = reserved ? prepared.request : new AddTrackRequest({
         // get local track id for use during publishing
         cid: track.mediaStreamTrack.id,
         name: opts.name,
@@ -26272,7 +28110,9 @@ class Participant extends eventsExports.EventEmitter {
       });
       // compute encodings and layers for video
       let encodings;
-      if (isLocalVideoTrack(track)) {
+      if (reserved) {
+        encodings = prepared.encodings;
+      } else if (isLocalVideoTrack(track)) {
         encodings = yield this.requireVideoPublisher().prepare(track, opts, req);
       } else if (track.kind === Track.Kind.Audio) {
         encodings = [{
@@ -26281,15 +28121,31 @@ class Participant extends eventsExports.EventEmitter {
           networkPriority: (_g = (_f = opts.audioPreset) === null || _f === void 0 ? void 0 : _f.priority) !== null && _g !== void 0 ? _g : 'high'
         }];
       }
-      if (!this.engine || this.engine.isClosed) {
+      if (!engine || engine.isClosed) {
         throw new UnexpectedConnectionState('cannot publish track when not connected');
       }
       const negotiate = () => __awaiter(this, void 0, void 0, function* () {
-        var _a;
-        if (!this.engine.pcManager) {
+        var _a, _b;
+        if (!engine.pcManager) {
           throw new UnexpectedConnectionState('pcManager is not ready');
         }
-        track.sender = yield this.engine.createSender(track, opts, encodings);
+        if (reserved) {
+          prepared.assertActive();
+          // The SFU drops media of a track it thinks is muted. Unmute before the first packet goes
+          // out, so both travel together. senderFor() already awaited the acceptance.
+          const _yield$reserved$accep = yield reserved.accepted,
+            sid = _yield$reserved$accep.sid;
+          if (track.isMuted !== prepared.request.muted) engine.updateMuteStatus(sid, track.isMuted);
+          yield reserved.transceiver.sender.replaceTrack(track.mediaStreamTrack);
+          prepared.assertActive();
+          if (engine !== reserved.engine || engine.isClosed || ((_a = engine.pcManager) === null || _a === void 0 ? void 0 : _a.publisher) !== reserved.transport) {
+            throw new UnexpectedConnectionState('connection changed while attaching prepared media');
+          }
+          track.sender = reserved.transceiver.sender;
+          if (isLocalVideoTrack(track)) track.codec = prepared.codec;
+        } else {
+          track.sender = yield engine.createSender(track, opts, encodings);
+        }
         if (isLocalVideoTrack(track)) {
           track.publishOptions = opts;
         }
@@ -26307,37 +28163,42 @@ class Participant extends eventsExports.EventEmitter {
                fix the issue.
              */
             let trackTransceiver = undefined;
-            for (const transceiver of this.engine.pcManager.publisher.getTransceivers()) {
+            for (const transceiver of engine.pcManager.publisher.getTransceivers()) {
               if (transceiver.sender === track.sender) {
                 trackTransceiver = transceiver;
                 break;
               }
             }
             if (trackTransceiver) {
-              this.engine.pcManager.publisher.setTrackCodecBitrate({
+              engine.pcManager.publisher.setTrackCodecBitrate({
                 transceiver: trackTransceiver,
                 codec: 'opus',
-                maxbr: ((_a = encodings[0]) === null || _a === void 0 ? void 0 : _a.maxBitrate) ? encodings[0].maxBitrate / 1000 : 0
+                maxbr: ((_b = encodings[0]) === null || _b === void 0 ? void 0 : _b.maxBitrate) ? encodings[0].maxBitrate / 1000 : 0
               });
             }
           }
         }
-        yield this.engine.negotiate();
+        if (!reserved) yield engine.negotiate();
       });
       let ti;
       const addTrackPromise = new Promise((resolve, reject) => __awaiter(this, void 0, void 0, function* () {
         var _a;
         try {
-          ti = yield this.engine.addTrack(req);
+          ti = yield reserved ? reserved.accepted : engine.addTrack(req);
           resolve(ti);
         } catch (err) {
-          if (track.sender && ((_a = this.engine.pcManager) === null || _a === void 0 ? void 0 : _a.publisher)) {
+          if (track.sender && ((_a = engine.pcManager) === null || _a === void 0 ? void 0 : _a.publisher)) {
             try {
-              this.engine.pcManager.publisher.removeTrack(track.sender);
+              // the pending resolver of this request is gone before this catch runs, so
+              // engine.removeTrack does not reject it again
+              engine.removeTrack(track.sender);
             } catch (e) {
               this.log.error(e);
             }
-            yield this.engine.negotiate().catch(negotiateErr => {
+            // as in unpublishTrack: a stopped sender rejects replaceTrack, which mute and
+            // restartTrack call
+            track.sender = undefined;
+            yield engine.negotiate().catch(negotiateErr => {
               this.log.error('failed to negotiate after removing track due to failed add track request', Object.assign(Object.assign({}, getLogContextFromTrack(track)), {
                 error: negotiateErr
               }));
@@ -26346,9 +28207,28 @@ class Participant extends eventsExports.EventEmitter {
           reject(err);
         }
       }));
-      if (this.enabledPublishVideoCodecs.length > 0 && packetTrailerFeatures.length === 0) {
-        const rets = yield Promise.all([addTrackPromise, negotiate()]);
-        ti = rets[0];
+      if (reserved || this.enabledPublishVideoCodecs.length > 0 && packetTrailerFeatures.length === 0) {
+        // A prepared attempt owns both operations until they settle: cleanup must
+        // not race a sender that createSender() has not returned yet.
+        if (prepared) {
+          const settle = promise => promise.then(value => ({
+            ok: true,
+            value
+          }), error => ({
+            ok: false,
+            error
+          }));
+          const _yield$Promise$all3 = yield Promise.all([settle(addTrackPromise), settle(negotiate())]),
+            _yield$Promise$all4 = _slicedToArray(_yield$Promise$all3, 2),
+            registration = _yield$Promise$all4[0],
+            negotiation = _yield$Promise$all4[1];
+          if (!registration.ok) throw registration.error;
+          if (!negotiation.ok) throw negotiation.error;
+          ti = registration.value;
+        } else {
+          const rets = yield Promise.all([addTrackPromise, negotiate()]);
+          ti = rets[0];
+        }
       } else {
         ti = yield addTrackPromise;
         if (isLocalVideoTrack(track)) {
@@ -26356,6 +28236,10 @@ class Participant extends eventsExports.EventEmitter {
           encodings = (_h = this.requireVideoPublisher().serverCodecChanged(track, opts, ti, req)) !== null && _h !== void 0 ? _h : encodings;
         }
         yield negotiate();
+      }
+      prepared === null || prepared === void 0 ? void 0 : prepared.assertActive();
+      if (prepared && (this.engine !== engine || engine.isClosed)) {
+        throw new UnexpectedConnectionState('connection changed while publishing prepared media');
       }
       const publication = new LocalTrackPublication(track.kind, ti, track, {
         loggerName: this.roomOptions.loggerName,
@@ -26365,6 +28249,10 @@ class Participant extends eventsExports.EventEmitter {
       // save options for when it needs to be republished again
       publication.options = opts;
       track.sid = ti.sid;
+      if (reserved) {
+        // Capture-dependent features are unknown when the sender is reserved.
+        if (track.kind === Track.Kind.Audio) engine.client.sendUpdateLocalAudioTrack(ti.sid, audioFeatures);
+      }
       // keep publish options on the video track so that it can recompute encoding
       // parameters when the MediaStreamTrack is restarted (e.g. after switching cameras).
       // Seed the dimensions we encoded at publish time so the first no-op restart
@@ -26383,27 +28271,28 @@ class Participant extends eventsExports.EventEmitter {
         trackInfo: ti
       });
       if (isLocalVideoTrack(track)) {
-        track.startMonitor(this.engine.client);
+        track.startMonitor(engine.client);
       } else if (isLocalAudioTrack(track)) {
         track.startMonitor();
       }
+      prepared === null || prepared === void 0 ? void 0 : prepared.commit();
       this.addTrackPublication(publication);
-      // send event for publication
-      this.emit(ParticipantEvent.LocalTrackPublished, publication);
       if (isLocalAudioTrack(track) && ti.audioFeatures.includes(AudioTrackFeature.TF_PRECONNECT_BUFFER)) {
         const stream = track.getPreConnectBuffer();
         const mimeType = track.getPreConnectBufferMimeType();
-        // TODO: we're registering the listener after negotiation, so there might be a race
-        this.on(ParticipantEvent.LocalTrackSubscribed, pub => {
-          if (pub.trackSid === ti.sid) {
-            if (!track.hasPreConnectBuffer) {
-              this.log.warn('subscribe event came to late, buffer already closed');
-              return;
-            }
-            this.log.debug('finished recording preconnect buffer', getLogContextFromTrack(track));
-            track.stopPreConnectBuffer();
-          }
-        });
+        const finishBuffer = () => {
+          this.off(ParticipantEvent.LocalTrackSubscribed, onSubscribed);
+          this.off(ParticipantEvent.LocalTrackUnpublished, onUnpublished);
+          track.stopPreConnectBuffer();
+        };
+        const onSubscribed = pub => {
+          if (pub.trackSid === ti.sid) finishBuffer();
+        };
+        const onUnpublished = pub => {
+          if (pub.trackSid === ti.sid) finishBuffer();
+        };
+        this.on(ParticipantEvent.LocalTrackSubscribed, onSubscribed);
+        this.on(ParticipantEvent.LocalTrackUnpublished, onUnpublished);
         if (stream) {
           const bufferStreamPromise = new Promise((resolve, reject) => __awaiter(this, void 0, void 0, function* () {
             var _a, e_1, _b, _c;
@@ -26463,6 +28352,9 @@ class Participant extends eventsExports.EventEmitter {
           });
         }
       }
+      // A subscription that arrived before the media attached is replayed by the room synchronously here.
+      // Install buffer listeners first so that replay cannot be missed.
+      this.emit(ParticipantEvent.LocalTrackPublished, publication);
       return publication;
     });
   }
@@ -26493,6 +28385,13 @@ class Participant extends eventsExports.EventEmitter {
     return __awaiter(this, void 0, void 0, function* () {
       var _a, _b;
       if (isLocalTrack(track)) {
+        // A track published before the signal connected keeps out of the room once its reservation
+        // is cancelled. If it already committed, it is unpublished below like any other.
+        const reservation = this.pendingReservations.get(track);
+        if (reservation) {
+          yield reservation.prepared.cancel();
+          yield reservation.publishing.catch(() => {});
+        }
         const publishPromise = this.pendingPublishPromises.get(track);
         if (publishPromise) {
           this.log.debug('awaiting publish promise before attempting to unpublish', getLogContextFromTrack(track));
@@ -26772,8 +28671,13 @@ class Participant extends eventsExports.EventEmitter {
     return __awaiter(this, void 0, void 0, function* () {
       var _a, _b;
       try {
-        if (isChromiumBased()) {
-          // only chrome has the notion of a literal `default` device
+        const devices = yield DeviceManager.getInstance().getDevices('audioinput', false);
+        // a disconnect can stop the track during the enumeration, and a restart would re-open the device
+        if (track.isStopped) {
+          return;
+        }
+        if (devices.some(device => device.deviceId === 'default')) {
+          // the browser lists a literal `default` device (Chromium), which follows the OS default
           yield track.setDeviceId({
             exact: 'default'
           });
@@ -26790,6 +28694,9 @@ class Participant extends eventsExports.EventEmitter {
         this.log.debug('could not reacquire the audio device, retrying with an enumerated device', getLogContextFromTrack(track));
         // permission is already granted at this point, so skip the probe that would re-acquire media
         const allDevices = yield DeviceManager.getInstance().getDevices('audioinput', false);
+        if (track.isStopped) {
+          return;
+        }
         yield track.setDeviceId((_b = (_a = allDevices === null || allDevices === void 0 ? void 0 : allDevices[0]) === null || _a === void 0 ? void 0 : _a.deviceId) !== null && _b !== void 0 ? _b : 'default');
       }
     });
@@ -27974,6 +29881,29 @@ class CoreRoom extends eventsExports.EventEmitter {
     this.extensionDisposers = [];
     this.dataPacketHandlers = new Map();
     this.disposed = false;
+    this.preparedPublications = new Set();
+    this.pendingInitialTrackSubscriptions = new Map();
+    /**
+     * Reserves a sender for a publication whose media is not attached yet, in any room state. A
+     * reservation made before the JOIN offer is built goes into the JOIN. A later one is registered
+     * right after the JOIN answer while connecting, or at once when connected. Returns undefined
+     * when the publication cannot be prepared; the caller then publishes as usual.
+     */
+    this.reservePublication = options => {
+      var _a;
+      if (this.disposed) return;
+      let prepared;
+      try {
+        prepared = this.prepareSessionPublication(options);
+      } catch (error) {
+        this.log.debug('publication cannot be prepared', Object.assign(Object.assign({}, this.logContext), {
+          error
+        }));
+        return;
+      }
+      (_a = this.engine) === null || _a === void 0 ? void 0 : _a.reservePublications();
+      return prepared;
+    };
     this.connect = (url, token, opts) => __awaiter(this, void 0, void 0, function* () {
       var _a;
       if (this.disposed) {
@@ -28117,8 +30047,16 @@ class CoreRoom extends eventsExports.EventEmitter {
       }
       return joinResponse;
     });
+    /**
+     * Throws if the join response assigns an identity other than the local participant's: the one
+     * from the token on a join, the session's on a full reconnect.
+     */
     this.applyJoinResponse = joinResponse => {
       const pi = joinResponse.participant;
+      const expectedIdentity = this.localParticipant.identity;
+      if (expectedIdentity !== '' && pi.identity !== expectedIdentity) {
+        throw ConnectionError.internal("server assigned identity \"".concat(pi.identity, "\", expected \"").concat(expectedIdentity, "\""));
+      }
       this.localParticipant.sid = pi.sid;
       this.localParticipant.identity = pi.identity;
       this.localParticipant.setEnabledPublishCodecs(joinResponse.enabledPublishCodecs);
@@ -28138,7 +30076,7 @@ class CoreRoom extends eventsExports.EventEmitter {
       }
     };
     this.attemptConnection = (url, token, opts, abortController) => __awaiter(this, void 0, void 0, function* () {
-      var _a, _b;
+      var _a, _b, _c;
       if (this.state === ConnectionState.Reconnecting || this.isResuming || ((_a = this.engine) === null || _a === void 0 ? void 0 : _a.pendingReconnect)) {
         this.log.info('Reconnection attempt replaced by new connection attempt');
         // make sure we close and recreate the existing engine in order to get rid of any potentially ongoing reconnection attempts
@@ -28149,7 +30087,9 @@ class CoreRoom extends eventsExports.EventEmitter {
       }
       // a concurrent disconnect() or connect() can replace or clear `this.engine` while we await below
       const engine = this.engine;
-      if ((_b = this.regionUrlProvider) === null || _b === void 0 ? void 0 : _b.isCloud()) {
+      // the join response must assign this identity; '' when the token does not tell
+      this.localParticipant.identity = (_b = getTokenIdentity(token)) !== null && _b !== void 0 ? _b : '';
+      if ((_c = this.regionUrlProvider) === null || _c === void 0 ? void 0 : _c.isCloud()) {
         engine.setRegionStrategy(this.createRegionStrategy());
       }
       this.acquireAudioContext(true).catch(error => this.log.warn('Could not acquire audio context', Object.assign(Object.assign({}, this.logContext), {
@@ -28229,6 +30169,7 @@ class CoreRoom extends eventsExports.EventEmitter {
           const unlock = yield _this2.disconnectLock.lock();
           try {
             if (_this2.state === ConnectionState.Disconnected) {
+              for (const prepared of _this2.preparedPublications) prepared.disconnected();
               _this2.log.debug('already disconnected');
               return;
             }
@@ -28346,13 +30287,25 @@ class CoreRoom extends eventsExports.EventEmitter {
       }
     };
     this.handleSignalRestarted = (joinResponse, restartAttempt) => __awaiter(this, void 0, void 0, function* () {
+      var _a;
       this.log.debug("signal reconnected to server, region ".concat(joinResponse.serverRegion), {
         region: joinResponse.serverRegion
       });
       this.bufferedEvents = [];
       const initialConnection = this.connectFuture !== undefined;
       const restarted = this.engine.waitForRestarted(restartAttempt);
-      this.applyJoinResponse(joinResponse);
+      try {
+        this.applyJoinResponse(joinResponse);
+      } catch (error) {
+        this.log.error('leaving the room after a full reconnect', Object.assign(Object.assign({}, this.logContext), {
+          error
+        }));
+        // cancels a connect() that is still waiting for this reconnect
+        (_a = this.abortController) === null || _a === void 0 ? void 0 : _a.abort(error);
+        this.recreateEngine(true);
+        this.handleDisconnect(this.options.stopLocalTrackOnUnpublish, DisconnectReason.STATE_MISMATCH);
+        return;
+      }
       try {
         // unpublish & republish tracks
         yield this.localParticipant.republishAllTracks(undefined, true);
@@ -28531,7 +30484,10 @@ class CoreRoom extends eventsExports.EventEmitter {
       if (packet.value.case === 'user') {
         this.handleUserPacket(participant, packet.value.value, packet.kind, encryptionType, packet.participantIdentity);
       } else if (packet.value.case === 'transcription') {
-        this.handleTranscription(participant, packet.value.value);
+        // Legacy `Transcription` packets are ignored: transcription events are rebuilt from the
+        // `lk.transcription` data stream channel instead (see `TranscriptionStreamConverter`), which
+        // this client advertises support for via client protocol 3.
+        this.log.debug('ignoring legacy transcription data packet', this.logContext);
       } else if (packet.value.case === 'sipDtmf') {
         this.handleSipDtmf(participant, packet.value.value);
       } else if (packet.value.case === 'metrics') {
@@ -28551,7 +30507,7 @@ class CoreRoom extends eventsExports.EventEmitter {
       // also emit on the participant
       participant === null || participant === void 0 ? void 0 : participant.emit(ParticipantEvent.SipDTMFReceived, dtmf);
     };
-    this.handleTranscription = (_remoteParticipant, transcription) => {
+    this.handleTranscription = transcription => {
       // find the participant
       const participant = transcription.transcribedParticipantIdentity === this.localParticipant.identity ? this.localParticipant : this.getParticipantByIdentity(transcription.transcribedParticipantIdentity);
       const publication = participant === null || participant === void 0 ? void 0 : participant.trackPublications.get(transcription.trackId);
@@ -28676,6 +30632,7 @@ class CoreRoom extends eventsExports.EventEmitter {
       (_b = pub.track) === null || _b === void 0 ? void 0 : _b.on(TrackEvent.Restarted, this.onLocalTrackRestarted);
       (_e = (_d = (_c = pub.track) === null || _c === void 0 ? void 0 : _c.getProcessor()) === null || _d === void 0 ? void 0 : _d.onPublish) === null || _e === void 0 ? void 0 : _e.call(_d, this);
       this.emit(RoomEvent.LocalTrackPublished, pub, this.localParticipant);
+      if (this.pendingInitialTrackSubscriptions.delete(pub.trackSid)) this.emitLocalTrackSubscribed(pub);
       if (isLocalAudioTrack(pub.track)) {
         const trackIsSilent = yield pub.track.checkForSilence();
         if (trackIsSilent) {
@@ -28728,6 +30685,7 @@ class CoreRoom extends eventsExports.EventEmitter {
     this.maybeCreateEngine();
     this.disconnectLock = new _();
     this.localParticipant = new LocalParticipant('', '', this.engine, this.options, this.slots);
+    this.localParticipant.reservePublication = this.reservePublication;
     if (this.options.videoCaptureDefaults.deviceId) {
       this.localParticipant.activeDeviceMap.set('videoinput', unwrapConstraint(this.options.videoCaptureDefaults.deviceId));
     }
@@ -28779,7 +30737,8 @@ class CoreRoom extends eventsExports.EventEmitter {
       slot: slot => this.slots[slot],
       getOrCreateParticipant: (identity, info) => this.getOrCreateParticipant(identity, info),
       simulateConnected: (roomInfo, localParticipantInfo) => this.simulateConnected(roomInfo, localParticipantInfo),
-      acquireEmptyAudioStreamTrack: () => this.acquireEmptyAudioStreamTrack()
+      acquireEmptyAudioStreamTrack: () => this.acquireEmptyAudioStreamTrack(),
+      handleTranscription: transcription => this.handleTranscription(transcription)
     };
     const results = [];
     for (const ext of extensions) {
@@ -28837,6 +30796,7 @@ class CoreRoom extends eventsExports.EventEmitter {
         return;
       }
       this.disposed = true;
+      for (const prepared of this.preparedPublications) prepared.disconnected();
       if (this.state !== ConnectionState.Disconnected) {
         yield this.disconnect();
       }
@@ -28910,6 +30870,7 @@ class CoreRoom extends eventsExports.EventEmitter {
       return;
     }
     this.engine = new RTCEngine(this.options);
+    this.engine.preparedPublications = this.preparedPublications;
     this.applySlotsToEngine();
     this.engine.on(EngineEvent.ParticipantUpdate, this.handleParticipantUpdates).on(EngineEvent.RoomUpdate, this.handleRoomUpdate).on(EngineEvent.SpeakersChanged, this.handleSpeakersChanged).on(EngineEvent.StreamStateChanged, this.handleStreamStateUpdate).on(EngineEvent.ConnectionQualityUpdate, this.handleConnectionQualityUpdate).on(EngineEvent.SubscriptionError, this.handleSubscriptionError).on(EngineEvent.SubscriptionPermissionUpdate, this.handleSubscriptionPermissionUpdate).on(EngineEvent.MediaTrackAdded, (mediaTrack, stream, receiver) => {
       this.onTrackAdded(mediaTrack, stream, receiver);
@@ -29077,6 +31038,23 @@ class CoreRoom extends eventsExports.EventEmitter {
       }
     });
   }
+  /** Snapshot device-free publication intent. */
+  prepareSessionPublication(options) {
+    if (this.disposed) {
+      throw new UnexpectedConnectionState('room has been disposed');
+    }
+    const prepared = this.localParticipant.preparePublication(options, p => {
+      this.preparedPublications.delete(p);
+      for (const _ref3 of this.pendingInitialTrackSubscriptions) {
+        var _ref4 = _slicedToArray(_ref3, 2);
+        const sid = _ref4[0];
+        const owner = _ref4[1];
+        if (owner === p) this.pendingInitialTrackSubscriptions.delete(sid);
+      }
+    });
+    this.preparedPublications.add(prepared);
+    return prepared;
+  }
   /**
    * retrieves a participant by identity
    * @param identity
@@ -29182,13 +31160,10 @@ class CoreRoom extends eventsExports.EventEmitter {
             }
           });
           postAction = () => __awaiter(this, void 0, void 0, function* () {
-            const onLeave = this.engine.client.onLeave;
-            if (onLeave) {
-              onLeave(new LeaveRequest({
-                reason: DisconnectReason.CLIENT_INITIATED,
-                action: LeaveRequest_Action.RECONNECT
-              }));
-            }
+            this.engine.client.emit('leave', new LeaveRequest({
+              reason: DisconnectReason.CLIENT_INITIATED,
+              action: LeaveRequest_Action.RECONNECT
+            }));
           });
           break;
         case 'subscriber-bandwidth':
@@ -29378,7 +31353,7 @@ class CoreRoom extends eventsExports.EventEmitter {
           try {
             if (_this3.options.webAudioMix) {
               // @ts-expect-error setSinkId is not yet in the typescript type of AudioContext
-              (_f = _this3.audioContext) === null || _f === void 0 ? void 0 : _f.setSinkId(deviceId);
+              yield (_f = _this3.audioContext) === null || _f === void 0 ? void 0 : _f.setSinkId(deviceId);
             }
             // also set audio output on all audio elements, even if webAudioMix is enabled in order to workaround echo cancellation not working on chrome with non-default output devices
             // see https://issues.chromium.org/issues/40252911#comment7
@@ -29537,13 +31512,20 @@ class CoreRoom extends eventsExports.EventEmitter {
     (_a = this.pendingTrackAddedCallbacks.get(trackSid)) === null || _a === void 0 ? void 0 : _a.forEach(cleanup => cleanup());
   }
   handleLocalTrackSubscribed(subscribedSid) {
-    const findPublication = () => this.localParticipant.getTrackPublications().find(_ref3 => {
-      let trackSid = _ref3.trackSid;
+    const findPublication = () => this.localParticipant.getTrackPublications().find(_ref5 => {
+      let trackSid = _ref5.trackSid;
       return trackSid === subscribedSid;
     });
     const trackPublication = findPublication();
     if (trackPublication) {
       this.emitLocalTrackSubscribed(trackPublication);
+      return;
+    }
+    const preparation = Array.from(this.preparedPublications).find(plan => !plan.isCancelled && plan.initialTrackSid === subscribedSid);
+    if (preparation) {
+      // Device permission can take arbitrarily long. The preparation/room lifecycle,
+      // rather than the ordinary publish timeout, owns these deferred notifications.
+      this.pendingInitialTrackSubscriptions.set(subscribedSid, preparation);
       return;
     }
     // the track publication may not be registered yet if the server signals
@@ -29588,6 +31570,8 @@ class CoreRoom extends eventsExports.EventEmitter {
     let shouldStopTracks = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : true;
     let reason = arguments.length > 1 ? arguments[1] : undefined;
     var _a, _b, _c;
+    this.pendingInitialTrackSubscriptions.clear();
+    for (const prepared of this.preparedPublications) prepared.disconnected();
     this.clearConnectionReconcile();
     this.isResuming = false;
     this.bufferedEvents = [];
@@ -29672,8 +31656,9 @@ class CoreRoom extends eventsExports.EventEmitter {
       const previousDevices = DeviceManager.getInstance().previousDevices;
       // check for available devices, but don't request permissions in order to avoid prompts for kinds that haven't been used before
       const availableDevices = yield DeviceManager.getInstance().getDevices(undefined, false);
-      const browser = getBrowser();
-      if ((browser === null || browser === void 0 ? void 0 : browser.name) === 'Chrome' && browser.os !== 'iOS') {
+      // only a browser that lists a literal `default` device (Chromium) keeps its id when the OS
+      // default changes, so a changed label on the same id is the signal
+      if (availableDevices.some(device => device.deviceId === 'default')) {
         for (let availableDevice of availableDevices) {
           const previousDevice = previousDevices.find(info => info.deviceId === availableDevice.deviceId);
           if (previousDevice && previousDevice.label !== '' && previousDevice.kind === availableDevice.kind && previousDevice.label !== availableDevice.label) {
@@ -30061,10 +32046,10 @@ class CoreRoom extends eventsExports.EventEmitter {
     return true;
   }
   emitBufferedEvents() {
-    this.bufferedEvents.forEach(_ref4 => {
-      let _ref5 = _slicedToArray(_ref4, 2),
-        ev = _ref5[0],
-        args = _ref5[1];
+    this.bufferedEvents.forEach(_ref6 => {
+      let _ref7 = _slicedToArray(_ref6, 2),
+        ev = _ref7[0],
+        args = _ref7[1];
       this.emit(ev, ...args);
     });
     this.bufferedEvents = [];
@@ -30154,6 +32139,17 @@ function defineExtensionApi(target, base, api, ext) {
   }
   // defineProperties (not Object.assign) keeps getters intact
   Object.defineProperties(target, descriptors);
+}
+/** The identity in the token, read like the server does: `sub`, or `jti` if `sub` is empty. */
+function getTokenIdentity(token) {
+  try {
+    const _decodeJwt = decodeJwt(token),
+      sub = _decodeJwt.sub,
+      jti = _decodeJwt.jti;
+    return sub || jti || undefined;
+  } catch (_a) {
+    return undefined;
+  }
 }// This file was generated from JSON Schema using quicktype, do not modify it directly.
 // The code generation lives at https://github.com/livekit/attribute-definitions
 //
@@ -31349,11 +33345,10 @@ function computeVideoEncodings(isScreenShare, width, height, options) {
     }
     // Browsers that read multiple encodings on an SVC codec as SVC rather than as
     // simulcast, see usesLegacySVCEncodings
-    const browser = getBrowser();
     if (usesLegacySVCEncodings()) {
       const bitratesRatio = sm.suffix == 'h' ? 2 : 3;
       // safari 18.4 uses a different svc API that requires scaleResolutionDownBy to be set.
-      const requireScale = isSafariSvcApi(browser);
+      const requireScale = isSafariSvcApi();
       for (let i = 0; i < sm.spatial; i += 1) {
         // in legacy SVC, scaleResolutionDownBy cannot be set
         encodings.push({
@@ -31559,8 +33554,7 @@ function encodingsFromPresets(width, height, presets, sourceFramerate) {
     if (maxFramerate) {
       encoding.maxFramerate = maxFramerate;
     }
-    const browser = getBrowser();
-    const canSetPriority = (browser === null || browser === void 0 ? void 0 : browser.name) === 'Firefox' && browser.os !== 'iOS' || idx === 0;
+    const canSetPriority = isFireFox() || idx === 0;
     if (preset.encoding.priority && canSetPriority) {
       encoding.priority = preset.encoding.priority;
       encoding.networkPriority = preset.encoding.priority;
@@ -32796,6 +34790,7 @@ RpcError.ErrorCode = {
   RECIPIENT_DISCONNECTED: 1503,
   RESPONSE_PAYLOAD_TOO_LARGE: 1504,
   SEND_FAILED: 1505,
+  CONNECTION_CLOSED: 1506,
   UNSUPPORTED_METHOD: 1400,
   RECIPIENT_NOT_FOUND: 1401,
   REQUEST_PAYLOAD_TOO_LARGE: 1402,
@@ -32812,6 +34807,7 @@ RpcError.ErrorMessage = {
   RECIPIENT_DISCONNECTED: 'Recipient disconnected',
   RESPONSE_PAYLOAD_TOO_LARGE: 'Response payload too large',
   SEND_FAILED: 'Failed to send',
+  CONNECTION_CLOSED: 'Connection closed',
   UNSUPPORTED_METHOD: 'Method not supported at destination',
   RECIPIENT_NOT_FOUND: 'Recipient not found',
   REQUEST_PAYLOAD_TOO_LARGE: 'Request payload too large',
@@ -32921,7 +34917,7 @@ class RpcClientManager extends eventsExports.EventEmitter {
           throw RpcError.builtIn('UNSUPPORTED_SERVER');
         }
         const effectiveTimeoutMs = Math.max(responseTimeoutMs, minEffectiveTimeoutMs);
-        const id = crypto.randomUUID();
+        const id = randomUUID();
         const completionFuture = new Future();
         let responseTimeoutId = null;
         const ackTimeoutId = setTimeout(() => {
@@ -33098,6 +35094,24 @@ class RpcClientManager extends eventsExports.EventEmitter {
         this.pendingResponses.delete(id);
       }
     }
+  }
+  /**
+   * No ack or response can arrive once the local participant has left the room.
+   * @internal
+   */
+  handleRoomDisconnected() {
+    var _a;
+    for (const _ref6 of this.pendingAcks.values()) {
+      const resolve = _ref6.resolve;
+      // clears the ack timer
+      resolve();
+    }
+    this.pendingAcks.clear();
+    for (const _ref7 of this.pendingResponses.values()) {
+      const completionFuture = _ref7.completionFuture;
+      (_a = completionFuture.reject) === null || _a === void 0 ? void 0 : _a.call(completionFuture, RpcError.builtIn('CONNECTION_CLOSED'));
+    }
+    this.pendingResponses.clear();
   }
 }/**
  * Manages the server (handler) side of RPC: processing incoming requests,
@@ -33544,6 +35558,241 @@ function createRoom(options, extensions) {
   installExtensions(room, extensions !== null && extensions !== void 0 ? extensions : []);
   return room;
 }/**
+ * An enum of first party livekit attributes generated by the serverside agents sdk.
+ *
+ * These keys also appear on the generated `AgentAttributes` / `TranscriptionAttributes` interfaces
+ * in `src/room/attribute-typings.ts`. That file is generated from
+ * https://github.com/livekit/attribute-definitions and cannot reference this enum, so the two are
+ * maintained in parallel - treat the attribute definitions repo as the source of truth if they
+ * ever disagree.
+ */
+var ParticipantAgentAttributes;
+(function (ParticipantAgentAttributes) {
+  ParticipantAgentAttributes["AgentState"] = "lk.agent.state";
+  ParticipantAgentAttributes["PublishOnBehalf"] = "lk.publish_on_behalf";
+  ParticipantAgentAttributes["TranscriptionFinal"] = "lk.transcription_final";
+  ParticipantAgentAttributes["TranscriptionSegmentId"] = "lk.segment_id";
+  ParticipantAgentAttributes["TranscribedTrackId"] = "lk.transcribed_track_id";
+  ParticipantAgentAttributes["Expression"] = "lk.expression";
+})(ParticipantAgentAttributes || (ParticipantAgentAttributes = {}));/**
+ * Rebuilds legacy-shaped `Transcription` messages from `lk.transcription` text streams, so
+ * transcription events keep flowing once agents stop publishing the legacy `Transcription` data
+ * packet (client protocol 3).
+ *
+ * Two stream shapes arrive on this topic and they accumulate differently:
+ *
+ * - **Delta** (agent speech): one stream per segment, each chunk an increment, finality on the
+ *   closing trailer.
+ * - **Non-delta** (user speech-to-text): a fresh stream per update, all sharing one
+ *   `lk.segment_id`, each carrying the full text, finality on the header.
+ *
+ * So a new stream id for a segment already in flight *replaces* the accumulated text, and
+ * `lk.transcription_final` is trusted whenever present - a stream close only implies finality when
+ * the attribute is missing entirely. Treating every close as final would wrongly finalize each
+ * interim user transcript.
+ */
+class TranscriptionStreamConverter {
+  constructor(options) {
+    this.log = livekitLogger;
+    /** In-flight segments, keyed by `partialKey(senderIdentity, segmentId)`. */
+    this.partials = new Map();
+    this.handleTextStream = (reader, senderIdentity) => __awaiter(this, void 0, void 0, function* () {
+      var _a, reader_1, reader_1_1;
+      var _b, e_1, _c, _d;
+      var _e, _f, _g;
+      const segmentId = ((_e = reader.info.attributes) === null || _e === void 0 ? void 0 : _e[ParticipantAgentAttributes.TranscriptionSegmentId]) || reader.info.id;
+      const key = partialKey(senderIdentity, segmentId);
+      const existing = this.partials.get(key);
+      if (!existing || existing.streamId !== reader.info.id) {
+        this.partials.set(key, {
+          streamId: reader.info.id,
+          text: ''
+        });
+      }
+      // Chunk boundaries follow the transport's packet splitting, not the sender's writes, so
+      // payload decoding has to carry state across chunks for the lifetime of this stream.
+      const decoder = new TranscriptStreamDecoder();
+      let final;
+      try {
+        try {
+          for (_a = true, reader_1 = __asyncValues(reader); reader_1_1 = yield reader_1.next(), _b = reader_1_1.done, !_b; _a = true) {
+            _d = reader_1_1.value;
+            _a = false;
+            const chunk = _d;
+            const partial = this.partials.get(key);
+            if (!partial || partial.streamId !== reader.info.id) {
+              // A newer stream for this segment took over while this one was still draining.
+              return;
+            }
+            partial.text += decoder.push(chunk);
+            this.emitSegment(partial, segmentId, senderIdentity, reader, (_f = this.isFinal(reader)) !== null && _f !== void 0 ? _f : false);
+          }
+        } catch (e_1_1) {
+          e_1 = {
+            error: e_1_1
+          };
+        } finally {
+          try {
+            if (!_a && !_b && (_c = reader_1.return)) yield _c.call(reader_1);
+          } finally {
+            if (e_1) throw e_1.error;
+          }
+        }
+        final = (_g = this.isFinal(reader)) !== null && _g !== void 0 ? _g : true;
+      } catch (err) {
+        // The stream ended abnormally (sender disconnected mid-segment, decode failure). Whatever
+        // was accumulated is all there will ever be, so close the segment out.
+        this.log.debug('lk.transcription stream ended abnormally', err);
+        final = true;
+      }
+      this.closeSegment(key, segmentId, senderIdentity, reader, final, decoder.flush());
+    });
+    this.options = options;
+  }
+  /** Drops all in-flight segment state. */
+  reset() {
+    this.partials.clear();
+  }
+  closeSegment(key, segmentId, senderIdentity, reader, final, trailingText) {
+    const partial = this.partials.get(key);
+    if (!partial || partial.streamId !== reader.info.id) {
+      return;
+    }
+    partial.text += trailingText;
+    this.emitSegment(partial, segmentId, senderIdentity, reader, final);
+    if (final) {
+      this.partials.delete(key);
+    }
+  }
+  /**
+   * Works out which participant and track a transcription should be attributed to, matching what
+   * the legacy channel reported.
+   *
+   * In an avatar session the legacy channel named the *delegating publisher* (the avatar worker)
+   * rather than the agent it speaks for, and the stream's `lk.transcribed_track_id` is absent
+   * because the agent publishes no microphone track of its own. Preferring the worker keeps the
+   * identity stable across the cutover and lets `CoreRoom.handleTranscription` resolve a publication.
+   */
+  resolveSpeaker(senderIdentity, reader) {
+    var _a;
+    // `||` rather than `??` throughout: a resolver that reports "nothing found" as an empty string
+    // rather than undefined should fall through to the next candidate, not pin the result to ''.
+    // An empty identity resolves no participant, and an empty track sid resolves no publication,
+    // so treating either as a real answer silently stops the transcription events from firing.
+    const identity = this.options.getDelegatingPublisherIdentity(senderIdentity) || senderIdentity;
+    const trackId = ((_a = reader.info.attributes) === null || _a === void 0 ? void 0 : _a[ParticipantAgentAttributes.TranscribedTrackId]) || this.options.getMicrophoneTrackSid(identity) || this.options.getMicrophoneTrackSid(senderIdentity) || '';
+    return {
+      identity,
+      trackId
+    };
+  }
+  emitSegment(partial, segmentId, senderIdentity, reader, final) {
+    if (typeof partial.emittedText === 'undefined' && partial.text === '') {
+      // A stream that carried no content at all - nothing worth surfacing.
+      return;
+    }
+    if (partial.emittedText === partial.text && partial.emittedFinal === final) {
+      // Nothing changed since the last emission (e.g. a non-delta stream closing with the same
+      // finality its header already declared).
+      return;
+    }
+    partial.emittedText = partial.text;
+    partial.emittedFinal = final;
+    const _this$resolveSpeaker = this.resolveSpeaker(senderIdentity, reader),
+      identity = _this$resolveSpeaker.identity,
+      trackId = _this$resolveSpeaker.trackId;
+    this.options.onTranscription(new Transcription({
+      transcribedParticipantIdentity: identity,
+      trackId,
+      segments: [new TranscriptionSegment({
+        id: segmentId,
+        text: partial.text,
+        // Agents write zeroes and an empty language into legacy packets, so nothing is lost.
+        startTime: BigInt(0),
+        endTime: BigInt(0),
+        final,
+        language: ''
+      })]
+    }));
+  }
+  /** `undefined` when the sender declared no finality at all. */
+  isFinal(reader) {
+    var _a;
+    const raw = (_a = reader.info.attributes) === null || _a === void 0 ? void 0 : _a[ParticipantAgentAttributes.TranscriptionFinal];
+    if (typeof raw === 'undefined') {
+      return undefined;
+    }
+    // Agents send the string form even though the generated attribute typing calls it a boolean.
+    return raw === 'true' || raw === '1' || raw === true;
+  }
+}
+function partialKey(senderIdentity, segmentId) {
+  return "".concat(senderIdentity, "/").concat(segmentId);
+}
+/**
+ * Decodes the chunks of a single `lk.transcription` stream into transcript text, unwrapping the
+ * payloads of an agent running with `json_format`. That mode wraps every write as a JSON
+ * `TimedString` (`{"text": "...", "start_time": 1.5}`) terminated by a newline.
+ *
+ * There is no wire marker for this mode - no attribute, no distinct mime type - so the stream's
+ * first chunk is sniffed: one opening with `{"` puts the whole stream in JSON mode. A plain-text
+ * transcript that happens to start that way still comes through intact, since lines that fail to
+ * parse as a `TimedString` are passed through verbatim; it just isn't surfaced until each newline
+ * (or the stream's close) arrives. The durable fix is a marker attribute on the agent side.
+ *
+ * A chunk is a transport packet, not a sender write: a `TimedString` larger than one packet arrives
+ * split across chunks, and one chunk may hold several. So JSON mode buffers and only decodes
+ * complete newline-terminated lines. Whatever is left unterminated when the stream closes (agents
+ * write their final markup-stripped tail unencoded) is decoded by `flush`.
+ *
+ * Only the text is taken. `TimedString` also carries `start_time`/`end_time` as floating point
+ * values in an undocumented unit, while the proto segment fields are `uint64` - and the legacy
+ * channel always reported zero - so the timings are deliberately dropped rather than guessed at.
+ */
+class TranscriptStreamDecoder {
+  constructor() {
+    /** JSON mode only: the trailing, not yet newline-terminated part of the stream. */
+    this.buffered = '';
+  }
+  /** Returns the transcript text the chunk completes, possibly empty. */
+  push(chunk) {
+    var _a, _b;
+    (_a = this.json) !== null && _a !== void 0 ? _a : this.json = chunk.trim() === '' ? undefined : chunk.trim().startsWith('{"');
+    if (!this.json) {
+      return chunk;
+    }
+    this.buffered += chunk;
+    const lines = this.buffered.split('\n');
+    this.buffered = (_b = lines.pop()) !== null && _b !== void 0 ? _b : '';
+    return lines.map(line => {
+      var _a;
+      return (_a = unwrapTimedString(line)) !== null && _a !== void 0 ? _a : "".concat(line, "\n");
+    }).join('');
+  }
+  /** Returns any text still buffered at the end of the stream. */
+  flush() {
+    var _a;
+    const rest = this.buffered;
+    this.buffered = '';
+    return (_a = unwrapTimedString(rest)) !== null && _a !== void 0 ? _a : rest;
+  }
+}
+/** The `text` of a JSON `TimedString` line, or `undefined` if the line is not one. */
+function unwrapTimedString(line) {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed !== null && typeof parsed === 'object' && typeof parsed.text === 'string') {
+      return parsed.text;
+    }
+  } catch (_a) {
+    // Not JSON after all - it is ordinary transcript text that happens to be brace-wrapped.
+  }
+  return undefined;
+}/**
  * A `deflate-raw` compression transform (inverse of {@link inflateRawTransform}): pipe a byte stream
  * through it to get the compressed bytes without buffering the whole payload. Used for the chunked
  * `sendText`/`sendBytes`/`sendFile` paths, where the full payload is known up front but is streamed
@@ -33635,13 +35884,22 @@ const DEFAULT_MAX_PAYLOAD_BYTE_LENGTH = 5000000000;
  *
  * @internal
  */
-const DEFAULT_MAX_OPEN_STREAMS_PER_PARTICIPANT = 500;class IncomingDataStreamManager {
+const DEFAULT_MAX_OPEN_STREAMS_PER_PARTICIPANT = 500;
+/**
+ * Reserved topic carrying transcription text streams. `IncomingDataStreamManager` taps this topic
+ * with its `transcriptionStreamArrived` event so the SDK can rebuild transcription events while
+ * still delivering the stream to any application handler.
+ *
+ * @internal
+ */
+const TRANSCRIPTION_TOPIC = 'lk.transcription';class IncomingDataStreamManager extends eventsExports.EventEmitter {
   constructor() {
     let _ref = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : {},
       _ref$maxPayloadByteLe = _ref.maxPayloadByteLength,
       maxPayloadByteLength = _ref$maxPayloadByteLe === void 0 ? DEFAULT_MAX_PAYLOAD_BYTE_LENGTH : _ref$maxPayloadByteLe,
       _ref$maxOpenStreamsPe = _ref.maxOpenStreamsPerParticipant,
       maxOpenStreamsPerParticipant = _ref$maxOpenStreamsPe === void 0 ? DEFAULT_MAX_OPEN_STREAMS_PER_PARTICIPANT : _ref$maxOpenStreamsPe;
+    super();
     this.log = livekitLogger;
     this.byteStreamControllers = new Map();
     this.textStreamControllers = new Map();
@@ -33692,9 +35950,10 @@ const DEFAULT_MAX_OPEN_STREAMS_PER_PARTICIPANT = 500;class IncomingDataStreamMan
       const controller = _ref3.controller;
       controller.error(abnormalEndError);
     }
-    for (const _ref4 of this.textStreamControllers.values()) {
-      const controller = _ref4.controller;
-      controller.error(abnormalEndError);
+    for (const group of this.textStreamControllers.values()) {
+      for (const controller of group.controllers) {
+        controller.error(abnormalEndError);
+      }
     }
     this.byteStreamControllers.clear();
     this.textStreamControllers.clear();
@@ -33702,22 +35961,28 @@ const DEFAULT_MAX_OPEN_STREAMS_PER_PARTICIPANT = 500;class IncomingDataStreamMan
   }
   validateParticipantHasNoActiveDataStreams(participantIdentity) {
     // Terminate any in flight data stream receives from the given participant
-    const textStreamsBeingSentByDisconnectingParticipant = Array.from(this.textStreamControllers.entries()).filter(entry => entry[1].sendingParticipantIdentity === participantIdentity);
+    const textStreamsBeingSentByDisconnectingParticipant = Array.from(this.textStreamControllers.entries()).filter(_ref4 => {
+      let _ref5 = _slicedToArray(_ref4, 2),
+        group = _ref5[1];
+      return group.sendingParticipantIdentity === participantIdentity;
+    });
     const byteStreamsBeingSentByDisconnectingParticipant = Array.from(this.byteStreamControllers.entries()).filter(entry => entry[1].sendingParticipantIdentity === participantIdentity);
     if (textStreamsBeingSentByDisconnectingParticipant.length > 0 || byteStreamsBeingSentByDisconnectingParticipant.length > 0) {
       const abnormalEndError = new DataStreamError("Participant ".concat(participantIdentity, " unexpectedly disconnected in the middle of sending data"), DataStreamErrorReason.AbnormalEnd);
-      for (const _ref5 of byteStreamsBeingSentByDisconnectingParticipant) {
-        var _ref6 = _slicedToArray(_ref5, 2);
-        const id = _ref6[0];
-        const controller = _ref6[1];
+      for (const _ref6 of byteStreamsBeingSentByDisconnectingParticipant) {
+        var _ref7 = _slicedToArray(_ref6, 2);
+        const id = _ref7[0];
+        const controller = _ref7[1];
         controller.controller.error(abnormalEndError);
         this.byteStreamControllers.delete(id);
       }
-      for (const _ref7 of textStreamsBeingSentByDisconnectingParticipant) {
-        var _ref8 = _slicedToArray(_ref7, 2);
-        const id = _ref8[0];
-        const controller = _ref8[1];
-        controller.controller.error(abnormalEndError);
+      for (const _ref8 of textStreamsBeingSentByDisconnectingParticipant) {
+        var _ref9 = _slicedToArray(_ref8, 2);
+        const id = _ref9[0];
+        const group = _ref9[1];
+        for (const controller of group.controllers) {
+          controller.error(abnormalEndError);
+        }
         this.textStreamControllers.delete(id);
       }
     }
@@ -33745,8 +36010,8 @@ const DEFAULT_MAX_OPEN_STREAMS_PER_PARTICIPANT = 500;class IncomingDataStreamMan
   hasTooManyOpenStreams(participantIdentity) {
     let openStreamCount = 0;
     for (const controllers of [this.byteStreamControllers, this.textStreamControllers]) {
-      for (const _ref9 of controllers.values()) {
-        const sendingParticipantIdentity = _ref9.sendingParticipantIdentity;
+      for (const _ref0 of controllers.values()) {
+        const sendingParticipantIdentity = _ref0.sendingParticipantIdentity;
         if (sendingParticipantIdentity === participantIdentity) {
           openStreamCount += 1;
         }
@@ -33843,12 +36108,28 @@ const DEFAULT_MAX_OPEN_STREAMS_PER_PARTICIPANT = 500;class IncomingDataStreamMan
         }
       case 'textHeader':
         {
-          const streamHandlerCallback = this.textStreamHandlers.get(streamHeader.topic);
-          if (!streamHandlerCallback) {
+          // The transcription tap runs alongside the application handler, each with its own reader,
+          // so the SDK can rebuild transcription events without taking the reserved topic away from
+          // an application that reads it too. `listenerCount` keeps the "nobody wants this stream,
+          // drop it" behavior intact when no one has subscribed.
+          const streamHandlerCallbacks = [];
+          if (streamHeader.topic === TRANSCRIPTION_TOPIC && this.listenerCount('transcriptionStreamArrived') > 0) {
+            streamHandlerCallbacks.push((reader, _ref1) => {
+              let identity = _ref1.identity;
+              this.emit('transcriptionStreamArrived', {
+                reader,
+                participantIdentity: identity
+              });
+            });
+          }
+          const applicationCallback = this.textStreamHandlers.get(streamHeader.topic);
+          if (applicationCallback) {
+            streamHandlerCallbacks.push(applicationCallback);
+          }
+          if (streamHandlerCallbacks.length === 0) {
             this.log.debug('ignoring incoming text stream due to no handler for topic', streamHeader.topic);
             return;
           }
-          let streamController;
           const info = {
             id: streamHeader.streamId,
             mimeType: streamHeader.mimeType,
@@ -33884,42 +36165,54 @@ const DEFAULT_MAX_OPEN_STREAMS_PER_PARTICIPANT = 500;class IncomingDataStreamMan
           // Synthesize an already-complete stream and skip waiting for chunk/trailer packets.
           const inlineContent = streamHeader.inlineContent;
           if (typeof inlineContent !== 'undefined') {
-            // Inline text is the raw UTF-8 payload, optionally deflate-raw compressed.
+            // Inline text is the raw UTF-8 payload, optionally deflate-raw compressed. `content` is
+            // computed once and shared: when compressed it is a promise, so each inline stream awaits
+            // the same decompression rather than repeating it.
             const content = compressed ? deflateRawDecompress(inlineContent, this.maxPayloadByteLength) : inlineContent;
-            streamHandlerCallback(new TextStreamReader(info, createInlineStream(streamHeader.streamId, content), bigIntToNumber(streamHeader.totalLength)), {
-              identity: participantIdentity
-            });
+            for (const streamHandlerCallback of streamHandlerCallbacks) {
+              streamHandlerCallback(new TextStreamReader(info, createInlineStream(streamHeader.streamId, content), bigIntToNumber(streamHeader.totalLength)), {
+                identity: participantIdentity
+              });
+            }
             return;
           }
-          const stream = new ReadableStream({
-            start: controller => {
-              streamController = controller;
-              if (this.textStreamControllers.has(streamHeader.streamId)) {
-                throw new DataStreamError("A data stream read is already in progress for a stream with id ".concat(streamHeader.streamId, "."), DataStreamErrorReason.AlreadyOpened);
+          if (this.textStreamControllers.has(streamHeader.streamId)) {
+            throw new DataStreamError("A data stream read is already in progress for a stream with id ".concat(streamHeader.streamId, "."), DataStreamErrorReason.AlreadyOpened);
+          }
+          const group = {
+            info,
+            sendingParticipantIdentity: participantIdentity,
+            controllers: []
+          };
+          this.textStreamControllers.set(streamHeader.streamId, group);
+          for (const streamHandlerCallback of streamHandlerCallbacks) {
+            let streamController;
+            const stream = new ReadableStream({
+              start: controller => {
+                streamController = controller;
+                group.controllers.push(controller);
+              },
+              cancel: () => {
+                // This consumer's side of the pipe chain errored (e.g. `ensureOrderedChunks` saw a
+                // gap) or was cancelled, which cancels this source stream. Drop its controller so later
+                // chunks and the trailer skip it rather than hitting a closed controller, and
+                // unregister the stream once no consumers remain.
+                const index = group.controllers.indexOf(streamController);
+                if (index !== -1) {
+                  group.controllers.splice(index, 1);
+                }
+                if (group.controllers.length === 0 && this.textStreamControllers.get(streamHeader.streamId) === group) {
+                  this.textStreamControllers.delete(streamHeader.streamId);
+                }
               }
-              this.textStreamControllers.set(streamHeader.streamId, {
-                info,
-                controller: streamController,
-                startTime: Date.now(),
-                sendingParticipantIdentity: participantIdentity
-              });
-            },
-            cancel: () => {
-              var _a;
-              // The consumer side of the pipe chain errored (e.g. `ensureOrderedChunks` saw a gap) or
-              // was cancelled, which cancels this source stream. Unregister it so later chunks and the
-              // trailer for this stream are dropped rather than hitting a closed controller.
-              if (((_a = this.textStreamControllers.get(streamHeader.streamId)) === null || _a === void 0 ? void 0 : _a.controller) === streamController) {
-                this.textStreamControllers.delete(streamHeader.streamId);
-              }
-            }
-          });
-          streamHandlerCallback(new TextStreamReader(info, compressed ? inflateRawChunkStream(stream, streamHeader.streamId, this.maxPayloadByteLength) : stream.pipeThrough(ensureOrderedChunks(streamHeader.streamId)),
-          // `totalLength` is the pre-compression size, and the reader sees decompressed bytes, so
-          // it applies to both paths.
-          bigIntToNumber(streamHeader.totalLength)), {
-            identity: participantIdentity
-          });
+            });
+            streamHandlerCallback(new TextStreamReader(info, compressed ? inflateRawChunkStream(stream, streamHeader.streamId, this.maxPayloadByteLength) : stream.pipeThrough(ensureOrderedChunks(streamHeader.streamId)),
+            // `totalLength` is the pre-compression size, and the reader sees decompressed bytes,
+            // so it applies to both paths.
+            bigIntToNumber(streamHeader.totalLength)), {
+              identity: participantIdentity
+            });
+          }
           return;
         }
     }
@@ -33934,29 +36227,43 @@ const DEFAULT_MAX_OPEN_STREAMS_PER_PARTICIPANT = 500;class IncomingDataStreamMan
         fileBuffer.controller.enqueue(chunk);
       }
     }
-    const textBuffer = this.textStreamControllers.get(chunk.streamId);
-    if (textBuffer) {
-      if (textBuffer.info.encryptionType !== encryptionType) {
-        textBuffer.controller.error(new DataStreamError("Encryption type mismatch for stream ".concat(chunk.streamId, ". Expected ").concat(encryptionType, ", got ").concat(textBuffer.info.encryptionType), DataStreamErrorReason.EncryptionTypeMismatch));
+    const textGroup = this.textStreamControllers.get(chunk.streamId);
+    if (textGroup) {
+      if (textGroup.info.encryptionType !== encryptionType) {
+        const error = new DataStreamError("Encryption type mismatch for stream ".concat(chunk.streamId, ". Expected ").concat(encryptionType, ", got ").concat(textGroup.info.encryptionType), DataStreamErrorReason.EncryptionTypeMismatch);
+        for (const controller of textGroup.controllers) {
+          controller.error(error);
+        }
         this.textStreamControllers.delete(chunk.streamId);
       } else {
-        textBuffer.controller.enqueue(chunk);
+        for (const controller of textGroup.controllers) {
+          controller.enqueue(chunk);
+        }
       }
     }
   }
   handleStreamTrailer(trailer, encryptionType) {
-    const textBuffer = this.textStreamControllers.get(trailer.streamId);
-    if (textBuffer) {
-      if (textBuffer.info.encryptionType !== encryptionType) {
-        textBuffer.controller.error(new DataStreamError("Encryption type mismatch for stream ".concat(trailer.streamId, ". Expected ").concat(encryptionType, ", got ").concat(textBuffer.info.encryptionType), DataStreamErrorReason.EncryptionTypeMismatch));
+    const textGroup = this.textStreamControllers.get(trailer.streamId);
+    if (textGroup) {
+      if (textGroup.info.encryptionType !== encryptionType) {
+        const error = new DataStreamError("Encryption type mismatch for stream ".concat(trailer.streamId, ". Expected ").concat(encryptionType, ", got ").concat(textGroup.info.encryptionType), DataStreamErrorReason.EncryptionTypeMismatch);
+        for (const controller of textGroup.controllers) {
+          controller.error(error);
+        }
       } else {
-        textBuffer.info.attributes = Object.assign(Object.assign({}, textBuffer.info.attributes), trailer.attributes);
+        // One `info` per stream, so this merge is visible to every consumer's reader.
+        textGroup.info.attributes = Object.assign(Object.assign({}, textGroup.info.attributes), trailer.attributes);
         if (trailer.reason) {
           // A non-empty reason marks an abnormal close by the sender (e.g. an aborted send);
           // surface it as an error rather than pretending the stream completed.
-          textBuffer.controller.error(new DataStreamError("Data stream ".concat(trailer.streamId, " closed abnormally: ").concat(trailer.reason), DataStreamErrorReason.AbnormalEnd));
+          const error = new DataStreamError("Data stream ".concat(trailer.streamId, " closed abnormally: ").concat(trailer.reason), DataStreamErrorReason.AbnormalEnd);
+          for (const controller of textGroup.controllers) {
+            controller.error(error);
+          }
         } else {
-          textBuffer.controller.close();
+          for (const controller of textGroup.controllers) {
+            controller.close();
+          }
         }
       }
       this.textStreamControllers.delete(trailer.streamId);
@@ -34225,7 +36532,7 @@ class OutgoingDataStreamManager {
   sendText(text, options) {
     return __awaiter(this, void 0, void 0, function* () {
       var _a, _b, _c, _d, _e;
-      const streamId = crypto.randomUUID();
+      const streamId = randomUUID();
       const textInBytes = textEncoder.encode(text);
       const totalTextLength = textInBytes.byteLength;
       const compress = (_a = options === null || options === void 0 ? void 0 : options.compress) !== null && _a !== void 0 ? _a : true;
@@ -34268,7 +36575,7 @@ class OutgoingDataStreamManager {
           return info;
         }
       }
-      const fileIds = (_e = options === null || options === void 0 ? void 0 : options.attachments) === null || _e === void 0 ? void 0 : _e.map(() => crypto.randomUUID());
+      const fileIds = (_e = options === null || options === void 0 ? void 0 : options.attachments) === null || _e === void 0 ? void 0 : _e.map(() => randomUUID());
       // Progress is split evenly across the text part (slot 0) and one slot per attachment, then
       // normalized to a [0,1] fraction. Each slot climbs monotonically to 1, so the aggregate ends at
       // exactly 1 once every part has completed.
@@ -34333,7 +36640,7 @@ class OutgoingDataStreamManager {
   sendBytes(bytes, options) {
     return __awaiter(this, void 0, void 0, function* () {
       var _a, _b, _c, _d, _e, _f, _g;
-      const streamId = crypto.randomUUID();
+      const streamId = randomUUID();
       const destinationIdentities = options === null || options === void 0 ? void 0 : options.destinationIdentities;
       const compress = (_a = options === null || options === void 0 ? void 0 : options.compress) !== null && _a !== void 0 ? _a : true;
       const info = {
@@ -34462,7 +36769,7 @@ class OutgoingDataStreamManager {
   streamText(options) {
     return __awaiter(this, void 0, void 0, function* () {
       var _a, _b, _c;
-      const streamId = (_a = options === null || options === void 0 ? void 0 : options.streamId) !== null && _a !== void 0 ? _a : crypto.randomUUID();
+      const streamId = (_a = options === null || options === void 0 ? void 0 : options.streamId) !== null && _a !== void 0 ? _a : randomUUID();
       const destinationIdentities = options === null || options === void 0 ? void 0 : options.destinationIdentities;
       const info = {
         id: streamId,
@@ -34527,7 +36834,7 @@ class OutgoingDataStreamManager {
   }
   sendFile(file, options) {
     return __awaiter(this, void 0, void 0, function* () {
-      const streamId = crypto.randomUUID();
+      const streamId = randomUUID();
       yield this._sendFile(streamId, file, options);
       return {
         id: streamId
@@ -34580,7 +36887,7 @@ class OutgoingDataStreamManager {
   streamBytes(options) {
     return __awaiter(this, void 0, void 0, function* () {
       var _a, _b, _c, _d, _e;
-      const streamId = (_a = options === null || options === void 0 ? void 0 : options.streamId) !== null && _a !== void 0 ? _a : crypto.randomUUID();
+      const streamId = (_a = options === null || options === void 0 ? void 0 : options.streamId) !== null && _a !== void 0 ? _a : randomUUID();
       const destinationIdentities = options === null || options === void 0 ? void 0 : options.destinationIdentities;
       const info = {
         id: streamId,
@@ -34761,6 +37068,35 @@ const dataStreams = /* @__PURE__ */defineExtension('dataStreams', [], (room, ctx
     var _a, _b;
     return (_b = (_a = room.remoteParticipants.get(identity)) === null || _a === void 0 ? void 0 : _a.capabilities) !== null && _b !== void 0 ? _b : [];
   }, () => Array.from(room.remoteParticipants.keys()));
+  const getMicrophoneTrackSid = identity => {
+    var _a;
+    const participant = room.getParticipantByIdentity(identity);
+    for (const publication of (_a = participant === null || participant === void 0 ? void 0 : participant.trackPublications.values()) !== null && _a !== void 0 ? _a : []) {
+      if (publication.source === Track.Source.Microphone) {
+        return publication.trackSid;
+      }
+    }
+    return undefined;
+  };
+  const getDelegatingPublisherIdentity = identity => {
+    // An avatar worker carries `lk.publish_on_behalf` naming the agent it speaks for.
+    for (const participant of room.remoteParticipants.values()) {
+      if (participant.attributes[ParticipantAgentAttributes.PublishOnBehalf] === identity) {
+        return participant.identity;
+      }
+    }
+    return undefined;
+  };
+  const transcriptionStreamConverter = new TranscriptionStreamConverter({
+    onTranscription: transcription => ctx.handleTranscription(transcription),
+    getMicrophoneTrackSid,
+    getDelegatingPublisherIdentity
+  });
+  incoming.on('transcriptionStreamArrived', _ref => {
+    let reader = _ref.reader,
+      participantIdentity = _ref.participantIdentity;
+    transcriptionStreamConverter.handleTextStream(reader, participantIdentity);
+  });
   const onStreamPacket = (_value, packet, encryptionType) => incoming.handleDataStreamPacket(packet, encryptionType);
   room.on(RoomEvent.ConnectionStateChanged, state => incoming.setConnected(state === ConnectionState.Connected)).on(RoomEvent.ParticipantDisconnected, participant => incoming.validateParticipantHasNoActiveDataStreams(participant.identity));
   return {
@@ -34774,7 +37110,10 @@ const dataStreams = /* @__PURE__ */defineExtension('dataStreams', [], (room, ctx
       streamTrailer: onStreamPacket
     },
     onEngineCreated: engine => outgoing.setupEngine(engine),
-    onDisconnect: () => incoming.clearControllers(),
+    onDisconnect: () => {
+      transcriptionStreamConverter.reset();
+      incoming.clearControllers();
+    },
     room: {
       registerTextStreamHandler: (topic, callback) => incoming.registerTextStreamHandler(topic, callback),
       unregisterTextStreamHandler: topic => incoming.unregisterTextStreamHandler(topic),
@@ -34864,6 +37203,33 @@ function createVideoPublisher(room, log) {
   const participant = room.localParticipant;
   const roomOptions = room.options;
   return {
+    prepareInitial(format, opts, req) {
+      var _a, _b, _c;
+      // SVC and additional-codec policy depend on server capabilities learned after JOIN.
+      (_a = opts.videoCodec) !== null && _a !== void 0 ? _a : opts.videoCodec = defaultVideoCodec;
+      opts.backupCodec = normalizeBackupCodec(opts.backupCodec);
+      if (!['vp8', 'h264'].includes(opts.videoCodec) || opts.scalabilityMode || typeof opts.backupCodec === 'object' && opts.backupCodec.codec !== opts.videoCodec) return;
+      req.width = format.width;
+      req.height = format.height;
+      if (format.frameRate && opts.videoEncoding) {
+        opts.videoEncoding = Object.assign(Object.assign({}, opts.videoEncoding), {
+          maxFramerate: (_b = opts.videoEncoding.maxFramerate) !== null && _b !== void 0 ? _b : format.frameRate
+        });
+      }
+      const encodings = computeVideoEncodings(false, format.width, format.height, opts);
+      if (format.frameRate) {
+        for (const encoding of encodings) encoding.maxFramerate = Math.min((_c = encoding.maxFramerate) !== null && _c !== void 0 ? _c : format.frameRate, format.frameRate);
+      }
+      req.layers = videoLayersFromEncodings(format.width, format.height, encodings);
+      req.simulcastCodecs = [new SimulcastCodec({
+        codec: opts.videoCodec,
+        layers: req.layers
+      })];
+      return {
+        encodings,
+        startBitrate: computeStartTargetBitrate(opts.videoCodec, opts, encodings)
+      };
+    },
     prepare(track, opts, req) {
       return __awaiter(this, void 0, void 0, function* () {
         var _a, _b, _c, _d;
@@ -34913,27 +37279,27 @@ function createVideoPublisher(room, log) {
         // width and height should be defined for video
         req.width = dims.width;
         req.height = dims.height;
-        // for svc codecs, disable simulcast and use vp8 for backup codec
+        if (isSVCCodec(videoCodec) && track.source === Track.Source.ScreenShare) {
+          // vp9 svc with screenshare cannot encode multiple spatial layers
+          // doing so reduces publish resolution to minimal resolution.
+          // With simulcast enabled this publishes one L1T3 stream per rid.
+          opts.scalabilityMode = 'L1T3';
+          // Chrome does not allow more than 5 fps with L1T3, and it has encoding bugs with L3T3
+          // It has a different path for screenshare handling and it seems to be untested/buggy
+          // As a workaround, we are setting contentHint to force it to go through the same
+          // path as regular camera video. While this is not optimal, it delivers the performance
+          // that we need
+          if ('contentHint' in track.mediaStreamTrack) {
+            track.mediaStreamTrack.contentHint = 'motion';
+            log.debug('forcing contentHint to motion for screenshare with SVC codecs', getLogContextFromTrack(track));
+          }
+        }
         if (isSVCSimulcast(videoCodec, opts) && (usesLegacySVCEncodings() || !isSVCSimulcastSupportedByServer((_c = room.engine) === null || _c === void 0 ? void 0 : _c.serverVersion))) {
           opts.simulcast = false;
           log.info('SVC simulcast is not supported, disabling simulcast.', getLogContextFromTrack(track));
         }
         const svcSimulcast = isSVCSimulcast(videoCodec, opts);
         if (isSVCCodec(videoCodec) && !svcSimulcast) {
-          if (track.source === Track.Source.ScreenShare) {
-            // vp9 svc with screenshare cannot encode multiple spatial layers
-            // doing so reduces publish resolution to minimal resolution
-            opts.scalabilityMode = 'L1T3';
-            // Chrome does not allow more than 5 fps with L1T3, and it has encoding bugs with L3T3
-            // It has a different path for screenshare handling and it seems to be untested/buggy
-            // As a workaround, we are setting contentHint to force it to go through the same
-            // path as regular camera video. While this is not optimal, it delivers the performance
-            // that we need
-            if ('contentHint' in track.mediaStreamTrack) {
-              track.mediaStreamTrack.contentHint = 'motion';
-              log.debug('forcing contentHint to motion for screenshare with SVC codecs', getLogContextFromTrack(track));
-            }
-          }
           // set scalabilityMode to 'L3T3_KEY' by default
           opts.scalabilityMode = (_d = opts.scalabilityMode) !== null && _d !== void 0 ? _d : 'L3T3_KEY';
         }
@@ -34946,11 +37312,7 @@ function createVideoPublisher(room, log) {
         }
         req.simulcastCodecs = [primaryCodec];
         // set up backup
-        if (opts.backupCodec === true) {
-          opts.backupCodec = {
-            codec: defaultVideoCodec
-          };
-        }
+        opts.backupCodec = normalizeBackupCodec(opts.backupCodec);
         if (opts.backupCodec && videoCodec !== opts.backupCodec.codec &&
         // TODO remove this once e2ee is supported for backup codecs
         req.encryption === Encryption_Type.NONE) {
@@ -35201,6 +37563,12 @@ function handleSubscribedQualityUpdate(room, log, update) {
       }
     }
   });
+}
+/** Expand the default backup policy consistently for reserved and ordinary publication. */
+function normalizeBackupCodec(backup) {
+  return backup === true ? {
+    codec: defaultVideoCodec
+  } : backup;
 }/**
  * Video publishing: camera and screen share capture, simulcast, SVC and backup codecs.
  * Receiving video is part of core and needs no extension.
@@ -35701,10 +38069,7 @@ class ConnectionProtocolCheck extends Checker {
         reconnectResolver(true);
       });
       (_a = room.engine.client.ws) === null || _a === void 0 ? void 0 : _a.close();
-      const onClose = room.engine.client.onClose;
-      if (onClose) {
-        onClose('');
-      }
+      room.engine.client.emit(SignalClientEvent.Close, '');
       yield reconnectTimeout;
       if (!reconnectingTriggered) {
         throw new Error('Did not attempt to reconnect');
@@ -35779,8 +38144,7 @@ class ConnectionProtocolCheck extends Checker {
       let hasIpv4Udp = false;
       this.room.on(RoomEvent.SignalConnected, () => {
         var _a;
-        const prevTrickle = this.room.engine.client.onTrickle;
-        this.room.engine.client.onTrickle = (sd, target) => {
+        this.room.engine.client.on(SignalClientEvent.Trickle, sd => {
           if (sd.candidate) {
             const candidate = new RTCIceCandidate(sd);
             let str = "".concat(candidate.protocol, " ").concat(candidate.address, ":").concat(candidate.port, " ").concat(candidate.type);
@@ -35798,10 +38162,7 @@ class ConnectionProtocolCheck extends Checker {
             }
             this.appendMessage(str);
           }
-          if (prevTrickle) {
-            prevTrickle(sd, target);
-          }
-        };
+        });
         if ((_a = this.room.engine.pcManager) === null || _a === void 0 ? void 0 : _a.subscriber) {
           this.room.engine.pcManager.subscriber.onIceCandidateError = ev => {
             if (ev instanceof RTCPeerConnectionIceErrorEvent) {
@@ -36123,189 +38484,7 @@ class TokenSourceFixed {}
  * A few common downstream implementers are {@link TokenSourceEndpoint}
  * and {@link TokenSourceCustom}.
  */
-class TokenSourceConfigurable {}new TextEncoder();
-  const decoder = new TextDecoder(),
-  strictDecoder = new TextDecoder("utf-8", {
-    fatal: true
-  });
-function decodeBase64(encoded) {
-  let url = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : false;
-  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(encoded, {
-    alphabet: url ? "base64url" : "base64"
-  });
-  if (url) {
-    if (encoded.includes("+") || encoded.includes("/")) throw new TypeError("Invalid base64url");
-    encoded = encoded.replace(/-/g, "+").replace(/_/g, "/");
-  }
-  const binary = atob(encoded),
-    bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}class JOSEError extends Error {
-  constructor(message, options) {
-    var _Error$captureStackTr;
-    super(message, options), _defineProperty(this, "code", "ERR_JOSE_GENERIC"), this.name = this.constructor.name, (_Error$captureStackTr = Error.captureStackTrace) === null || _Error$captureStackTr === void 0 ? void 0 : _Error$captureStackTr.call(Error, this, this.constructor);
-  }
-}
-_defineProperty(JOSEError, "code", "ERR_JOSE_GENERIC");
-class JWTClaimValidationFailed extends JOSEError {
-  constructor(message, payload) {
-    let claim = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : "unspecified";
-    let reason = arguments.length > 3 && arguments[3] !== undefined ? arguments[3] : "unspecified";
-    super(message, {
-      cause: {
-        claim,
-        reason,
-        payload
-      }
-    }), _defineProperty(this, "code", "ERR_JWT_CLAIM_VALIDATION_FAILED"), _defineProperty(this, "claim", void 0), _defineProperty(this, "reason", void 0), _defineProperty(this, "payload", void 0), this.claim = claim, this.reason = reason, this.payload = payload;
-  }
-}
-_defineProperty(JWTClaimValidationFailed, "code", "ERR_JWT_CLAIM_VALIDATION_FAILED");
-class JWTExpired extends JOSEError {
-  constructor(message, payload) {
-    let claim = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : "unspecified";
-    let reason = arguments.length > 3 && arguments[3] !== undefined ? arguments[3] : "unspecified";
-    super(message, {
-      cause: {
-        claim,
-        reason,
-        payload
-      }
-    }), _defineProperty(this, "code", "ERR_JWT_EXPIRED"), _defineProperty(this, "claim", void 0), _defineProperty(this, "reason", void 0), _defineProperty(this, "payload", void 0), this.claim = claim, this.reason = reason, this.payload = payload;
-  }
-}
-_defineProperty(JWTExpired, "code", "ERR_JWT_EXPIRED");
-class JOSEAlgNotAllowed extends JOSEError {
-  constructor() {
-    super(...arguments);
-    _defineProperty(this, "code", "ERR_JOSE_ALG_NOT_ALLOWED");
-  }
-}
-_defineProperty(JOSEAlgNotAllowed, "code", "ERR_JOSE_ALG_NOT_ALLOWED");
-class JOSENotSupported extends JOSEError {
-  constructor() {
-    super(...arguments);
-    _defineProperty(this, "code", "ERR_JOSE_NOT_SUPPORTED");
-  }
-}
-_defineProperty(JOSENotSupported, "code", "ERR_JOSE_NOT_SUPPORTED");
-class JWEDecryptionFailed extends JOSEError {
-  constructor() {
-    let message = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : "decryption operation failed";
-    let options = arguments.length > 1 ? arguments[1] : undefined;
-    super(message, options);
-    _defineProperty(this, "code", "ERR_JWE_DECRYPTION_FAILED");
-  }
-}
-_defineProperty(JWEDecryptionFailed, "code", "ERR_JWE_DECRYPTION_FAILED");
-class JWEInvalid extends JOSEError {
-  constructor() {
-    super(...arguments);
-    _defineProperty(this, "code", "ERR_JWE_INVALID");
-  }
-}
-_defineProperty(JWEInvalid, "code", "ERR_JWE_INVALID");
-class JWSInvalid extends JOSEError {
-  constructor() {
-    super(...arguments);
-    _defineProperty(this, "code", "ERR_JWS_INVALID");
-  }
-}
-_defineProperty(JWSInvalid, "code", "ERR_JWS_INVALID");
-class JWTInvalid extends JOSEError {
-  constructor() {
-    super(...arguments);
-    _defineProperty(this, "code", "ERR_JWT_INVALID");
-  }
-}
-_defineProperty(JWTInvalid, "code", "ERR_JWT_INVALID");
-class JWKInvalid extends JOSEError {
-  constructor() {
-    super(...arguments);
-    _defineProperty(this, "code", "ERR_JWK_INVALID");
-  }
-}
-_defineProperty(JWKInvalid, "code", "ERR_JWK_INVALID");
-class JWKSInvalid extends JOSEError {
-  constructor() {
-    super(...arguments);
-    _defineProperty(this, "code", "ERR_JWKS_INVALID");
-  }
-}
-_defineProperty(JWKSInvalid, "code", "ERR_JWKS_INVALID");
-class JWKSNoMatchingKey extends JOSEError {
-  constructor() {
-    let message = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : "no applicable key found in the JSON Web Key Set";
-    let options = arguments.length > 1 ? arguments[1] : undefined;
-    super(message, options);
-    _defineProperty(this, "code", "ERR_JWKS_NO_MATCHING_KEY");
-  }
-}
-_defineProperty(JWKSNoMatchingKey, "code", "ERR_JWKS_NO_MATCHING_KEY");
-class JWKSMultipleMatchingKeys extends JOSEError {
-  constructor() {
-    let message = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : "multiple matching keys found in the JSON Web Key Set";
-    let options = arguments.length > 1 ? arguments[1] : undefined;
-    super(message, options);
-    _defineProperty(this, Symbol.asyncIterator, _wrapAsyncGenerator(function* () {}));
-    _defineProperty(this, "code", "ERR_JWKS_MULTIPLE_MATCHING_KEYS");
-  }
-}
-_defineProperty(JWKSMultipleMatchingKeys, "code", "ERR_JWKS_MULTIPLE_MATCHING_KEYS");
-class JWKSTimeout extends JOSEError {
-  constructor() {
-    let message = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : "request timed out";
-    let options = arguments.length > 1 ? arguments[1] : undefined;
-    super(message, options);
-    _defineProperty(this, "code", "ERR_JWKS_TIMEOUT");
-  }
-}
-_defineProperty(JWKSTimeout, "code", "ERR_JWKS_TIMEOUT");
-class JWSSignatureVerificationFailed extends JOSEError {
-  constructor() {
-    let message = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : "signature verification failed";
-    let options = arguments.length > 1 ? arguments[1] : undefined;
-    super(message, options);
-    _defineProperty(this, "code", "ERR_JWS_SIGNATURE_VERIFICATION_FAILED");
-  }
-}
-_defineProperty(JWSSignatureVerificationFailed, "code", "ERR_JWS_SIGNATURE_VERIFICATION_FAILED");const invalid = "The input to be decoded is not correctly encoded.";
-function decode(input) {
-  try {
-    return decodeBase64(typeof input == "string" ? input : decoder.decode(input), !0);
-  } catch (cause) {
-    throw new TypeError(invalid, {
-      cause
-    });
-  }
-}function isObject(input) {
-  if (typeof input != "object" || input === null || Object.prototype.toString.call(input) !== "[object Object]") return false;
-  const prototype = Object.getPrototypeOf(input);
-  return prototype === null || Object.getPrototypeOf(prototype) === null;
-}function decodeJwt(jwt) {
-  if (typeof jwt != "string") throw new JWTInvalid("JWTs must use Compact JWS serialization, JWT must be a string");
-  const _jwt$split = jwt.split("."),
-    payload = _jwt$split[1],
-    length = _jwt$split.length;
-  if (length === 5) throw new JWTInvalid("Only JWTs using Compact JWS serialization can be decoded");
-  if (length !== 3) throw new JWTInvalid("Invalid JWT");
-  if (!payload) throw new JWTInvalid("JWTs must contain a payload");
-  let decoded;
-  try {
-    decoded = decode(payload);
-  } catch (_unused) {
-    throw new JWTInvalid("Failed to base64url decode the payload");
-  }
-  let result;
-  try {
-    result = JSON.parse(strictDecoder.decode(decoded));
-  } catch (_unused2) {
-    throw new JWTInvalid("Failed to parse the decoded payload as JSON");
-  }
-  if (!isObject(result)) throw new JWTInvalid("Invalid JWT Claims Set");
-  return result;
-}const ONE_SECOND_IN_MILLISECONDS = 1000;
+class TokenSourceConfigurable {}const ONE_SECOND_IN_MILLISECONDS = 1000;
 const ONE_MINUTE_IN_MILLISECONDS = 60 * ONE_SECOND_IN_MILLISECONDS;
 function isResponseTokenValid(response) {
   const jwtPayload = decodeTokenPayload(response.participantToken);
@@ -36350,6 +38529,7 @@ function areTokenSourceFetchOptionsEqual(a, b) {
       case 'agentName':
       case 'agentMetadata':
       case 'deployment':
+      case 'threadId':
         if (a[key] !== b[key]) {
           return false;
         }
@@ -36484,7 +38664,7 @@ class TokenSourceEndpoint extends TokenSourceCached {
     this.endpointOptions = options;
   }
   createRequestFromOptions(options) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e;
     const request = new TokenSourceRequest();
     for (const key of Object.keys(options)) {
       switch (key) {
@@ -36498,6 +38678,12 @@ class TokenSourceEndpoint extends TokenSourceCached {
           request.participantAttributes = (_a = options.participantAttributes) !== null && _a !== void 0 ? _a : {};
           break;
         case 'agentName':
+          // An explicit `undefined` (object shorthand keeps the key) must not force an agent dispatch
+          // into existence: protobuf rejects `undefined` for the string field and the whole request
+          // fails to serialize. Skip the field instead.
+          if (typeof options.agentName === 'undefined') {
+            break;
+          }
           request.roomConfig = (_b = request.roomConfig) !== null && _b !== void 0 ? _b : new RoomConfiguration();
           if (request.roomConfig.agents.length === 0) {
             request.roomConfig.agents.push(new RoomAgentDispatch());
@@ -36505,6 +38691,9 @@ class TokenSourceEndpoint extends TokenSourceCached {
           request.roomConfig.agents[0].agentName = options.agentName;
           break;
         case 'agentMetadata':
+          if (typeof options.agentMetadata === 'undefined') {
+            break;
+          }
           request.roomConfig = (_c = request.roomConfig) !== null && _c !== void 0 ? _c : new RoomConfiguration();
           if (request.roomConfig.agents.length === 0) {
             request.roomConfig.agents.push(new RoomAgentDispatch());
@@ -36512,11 +38701,24 @@ class TokenSourceEndpoint extends TokenSourceCached {
           request.roomConfig.agents[0].metadata = options.agentMetadata;
           break;
         case 'deployment':
+          if (typeof options.deployment === 'undefined') {
+            break;
+          }
           request.roomConfig = (_d = request.roomConfig) !== null && _d !== void 0 ? _d : new RoomConfiguration();
           if (request.roomConfig.agents.length === 0) {
             request.roomConfig.agents.push(new RoomAgentDispatch());
           }
           request.roomConfig.agents[0].deployment = options.deployment;
+          break;
+        case 'threadId':
+          if (typeof options.threadId === 'undefined') {
+            break;
+          }
+          request.roomConfig = (_e = request.roomConfig) !== null && _e !== void 0 ? _e : new RoomConfiguration();
+          if (request.roomConfig.agents.length === 0) {
+            request.roomConfig.agents.push(new RoomAgentDispatch());
+          }
+          request.roomConfig.agents[0].threadId = options.threadId;
           break;
         default:
           // ref: https://stackoverflow.com/a/58009992
@@ -36748,6 +38950,9 @@ class E2EEManager extends eventsExports.EventEmitter {
   }
   constructor(options, dcEncryptionEnabled) {
     super();
+    this.keysPostedToWorker = new WeakSet();
+    /** The `participant.isEncrypted` value last sent with `ParticipantEncryptionStatusChanged`. */
+    this.reportedEncryption = new WeakMap();
     this.decryptDataRequests = new Map();
     this.encryptDataRequests = new Map();
     this.log = getLogger(LoggerNames.E2EE, () => this.logContext);
@@ -36758,24 +38963,32 @@ class E2EEManager extends eventsExports.EventEmitter {
         data = _ev$data.data;
       switch (kind) {
         case 'error':
-          // If error has uuid, it's from an async operation (encrypt/decrypt).
-          // Reject the corresponding future and let the caller decide how to log/handle;
-          // logging here would duplicate whatever the caller does.
-          if (data.uuid) {
-            const decryptFuture = this.decryptDataRequests.get(data.uuid);
-            if (decryptFuture === null || decryptFuture === void 0 ? void 0 : decryptFuture.reject) {
-              decryptFuture.reject(data.error);
-              break;
+          {
+            const error = new Error(data.error.message);
+            error.name = data.error.name;
+            if (data.error.stack) {
+              // the stack from the worker, which shows where the error started
+              error.stack = data.error.stack;
             }
-            const encryptFuture = this.encryptDataRequests.get(data.uuid);
-            if (encryptFuture === null || encryptFuture === void 0 ? void 0 : encryptFuture.reject) {
-              encryptFuture.reject(data.error);
-              break;
+            // If error has uuid, it's from an async operation (encrypt/decrypt).
+            // Reject the corresponding future and let the caller decide how to log/handle;
+            // logging here would duplicate whatever the caller does.
+            if (data.uuid) {
+              const decryptFuture = this.decryptDataRequests.get(data.uuid);
+              if (decryptFuture === null || decryptFuture === void 0 ? void 0 : decryptFuture.reject) {
+                decryptFuture.reject(error);
+                break;
+              }
+              const encryptFuture = this.encryptDataRequests.get(data.uuid);
+              if (encryptFuture === null || encryptFuture === void 0 ? void 0 : encryptFuture.reject) {
+                encryptFuture.reject(error);
+                break;
+              }
             }
+            this.log.error(error.message);
+            this.emit(EncryptionEvent.EncryptionError, error, data.participantIdentity);
+            break;
           }
-          this.log.error(data.error.message);
-          this.emit(EncryptionEvent.EncryptionError, data.error, data.participantIdentity);
-          break;
         case 'initAck':
           if (data.enabled) {
             this.keyProvider.getKeys().forEach(keyInfo => {
@@ -36784,11 +38997,6 @@ class E2EEManager extends eventsExports.EventEmitter {
           }
           break;
         case 'enable':
-          if (data.enabled) {
-            this.keyProvider.getKeys().forEach(keyInfo => {
-              this.postKey(keyInfo, false);
-            });
-          }
           if (data.local) {
             if (this.encryptionEnabled !== data.enabled) {
               this.emit(EncryptionEvent.ParticipantEncryptionStatusChanged, data.enabled, this.room.localParticipant);
@@ -36799,7 +39007,7 @@ class E2EEManager extends eventsExports.EventEmitter {
             if (!participant) {
               throw TypeError("couldn't set encryption status, participant not found".concat(data.participantIdentity));
             }
-            this.emit(EncryptionEvent.ParticipantEncryptionStatusChanged, data.enabled, participant);
+            this.reportEncryptionStatus(participant);
           }
           break;
         case 'ratchetKey':
@@ -36985,6 +39193,53 @@ class E2EEManager extends eventsExports.EventEmitter {
       }
     }
   }
+  /** Emits `ParticipantEncryptionStatusChanged` if `participant.isEncrypted` changed. */
+  reportEncryptionStatus(participant) {
+    const encrypted = participant.isEncrypted;
+    if (this.reportedEncryption.get(participant) === encrypted) {
+      return;
+    }
+    this.reportedEncryption.set(participant, encrypted);
+    this.emit(EncryptionEvent.ParticipantEncryptionStatusChanged, encrypted, participant);
+  }
+  /**
+   * A participant update can change the encryption of a publication. Tell the worker for each
+   * subscribed track, so it decrypts exactly the tracks the SDK reports as encrypted, and report
+   * the participant's new state.
+   * @internal
+   */
+  handleParticipantUpdates(infos) {
+    var _a;
+    for (const info of infos) {
+      const participant = (_a = this.room) === null || _a === void 0 ? void 0 : _a.remoteParticipants.get(info.identity);
+      if (!participant) {
+        continue;
+      }
+      for (const pub of participant.trackPublications.values()) {
+        const track = pub.track;
+        // A reused receiver keeps the previous track's id until its `TrackSubscribed`, which a
+        // resume can delay, runs `handleReceiver`. That call also sends the current state.
+        if ((track === null || track === void 0 ? void 0 : track.receiver) && E2EE_TRACK_ID in track.receiver && track.receiver[E2EE_TRACK_ID] === track.mediaStreamID) {
+          this.postSetEncrypted(participant.identity, track.mediaStreamID, pub.isEncrypted);
+        }
+      }
+      // the first report comes from the `enable` round trip, which keeps its timing
+      if (this.reportedEncryption.has(participant)) {
+        this.reportEncryptionStatus(participant);
+      }
+    }
+  }
+  postSetEncrypted(participantIdentity, trackId, encrypted) {
+    const msg = {
+      kind: 'setEncrypted',
+      data: {
+        participantIdentity,
+        trackId,
+        encrypted
+      }
+    };
+    this.worker.postMessage(msg);
+  }
   setupEngine(engine) {
     engine.on(EngineEvent.RTPVideoMapUpdate, rtpMap => {
       this.postRTPMap(rtpMap);
@@ -37011,13 +39266,22 @@ class E2EEManager extends eventsExports.EventEmitter {
       };
       (_a = this.worker) === null || _a === void 0 ? void 0 : _a.postMessage(msg);
     }).on(RoomEvent.TrackSubscribed, (track, pub, participant) => {
-      this.setupE2EEReceiver(track, participant.identity, pub.trackInfo);
+      this.setupE2EEReceiver(track, participant.identity, pub.trackInfo).catch(e => {
+        const error = new CryptorError("failed to set up decryption for track ".concat(pub.trackSid, ": ").concat(e), CryptorErrorReason.InternalError, participant.identity);
+        this.log.error(error.message);
+        if (pub.track === track) {
+          track.stop();
+          pub.setTrack(undefined);
+          pub.setSubscribed(false);
+        }
+        this.emit(EncryptionEvent.EncryptionError, error, participant.identity);
+      });
     }).on(RoomEvent.SignalConnected, () => {
       if (!this.room) {
         throw new TypeError("expected room to be present on signal connect");
       }
       const latestKeyIndex = keyProvider.getLatestManuallySetKeyIndex();
-      keyProvider.getKeys().forEach(keyInfo => {
+      keyProvider.getKeys().filter(keyInfo => !this.keysPostedToWorker.has(keyInfo)).forEach(keyInfo => {
         var _a;
         this.postKey(keyInfo, latestKeyIndex === ((_a = keyInfo.keyIndex) !== null && _a !== void 0 ? _a : 0));
       });
@@ -37050,7 +39314,7 @@ class E2EEManager extends eventsExports.EventEmitter {
       if (!this.worker) {
         throw Error('could not encrypt data, worker is missing');
       }
-      const uuid = crypto.randomUUID();
+      const uuid = randomUUID();
       const msg = {
         kind: 'encryptDataRequest',
         data: {
@@ -37072,7 +39336,7 @@ class E2EEManager extends eventsExports.EventEmitter {
     if (!this.worker) {
       throw Error('could not handle encrypted data, worker is missing');
     }
-    const uuid = crypto.randomUUID();
+    const uuid = randomUUID();
     const msg = {
       kind: 'decryptDataRequest',
       data: {
@@ -37104,14 +39368,14 @@ class E2EEManager extends eventsExports.EventEmitter {
     };
     this.worker.postMessage(msg);
   }
-  postKey(_ref, updateCurrentKeyIndex) {
-    let key = _ref.key,
-      participantIdentity = _ref.participantIdentity,
-      keyIndex = _ref.keyIndex;
+  postKey(keyInfo, updateCurrentKeyIndex) {
     var _a;
     if (!this.worker) {
       throw Error('could not set key, worker is missing');
     }
+    const key = keyInfo.key,
+      participantIdentity = keyInfo.participantIdentity,
+      keyIndex = keyInfo.keyIndex;
     const msg = {
       kind: 'setKey',
       data: {
@@ -37123,6 +39387,7 @@ class E2EEManager extends eventsExports.EventEmitter {
       }
     };
     this.worker.postMessage(msg);
+    this.keysPostedToWorker.add(keyInfo);
   }
   postEnable(enabled, participantIdentity) {
     let local = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : false;
@@ -37185,14 +39450,16 @@ class E2EEManager extends eventsExports.EventEmitter {
     this.postEnable(pub.trackInfo.encryption !== Encryption_Type.NONE, participantIdentity);
   }
   setupE2EEReceiver(track, remoteId, trackInfo) {
-    if (!track.receiver) {
-      return;
-    }
-    if (!(trackInfo === null || trackInfo === void 0 ? void 0 : trackInfo.mimeType) || trackInfo.mimeType === '') {
-      throw new TypeError('MimeType missing from trackInfo, cannot set up E2EE cryptor');
-    }
-    const hasPacketTrailer = track.kind === 'video' && !!trackInfo.packetTrailerFeatures && trackInfo.packetTrailerFeatures.length > 0;
-    this.handleReceiver(track.receiver, track.mediaStreamID, remoteId, track.kind === 'video' ? mimeTypeToVideoCodecString(trackInfo.mimeType) : undefined, hasPacketTrailer, trackInfo.encryption !== Encryption_Type.NONE);
+    return __awaiter(this, void 0, void 0, function* () {
+      var _a;
+      if (!track.receiver) {
+        return;
+      }
+      // without a codec, the worker falls back to detecting it from the frames
+      const codec = track.kind === 'video' && (trackInfo === null || trackInfo === void 0 ? void 0 : trackInfo.mimeType.includes('/')) ? mimeTypeToVideoCodecString(trackInfo.mimeType) : undefined;
+      const hasPacketTrailer = track.kind === 'video' && !!((_a = trackInfo === null || trackInfo === void 0 ? void 0 : trackInfo.packetTrailerFeatures) === null || _a === void 0 ? void 0 : _a.length);
+      return this.handleReceiver(track.receiver, track.mediaStreamID, remoteId, codec, hasPacketTrailer, (trackInfo === null || trackInfo === void 0 ? void 0 : trackInfo.encryption) !== Encryption_Type.NONE);
+    });
   }
   setupE2EESender(track, sender) {
     var _a;
@@ -37226,6 +39493,9 @@ class E2EEManager extends eventsExports.EventEmitter {
           encrypted
         };
         receiver.transform = new RTCRtpScriptTransform(this.worker, options);
+        // The transform event and later `setEncrypted` messages reach the worker in no fixed
+        // order. This message makes sure that the worker ends with the current state.
+        this.postSetEncrypted(participantIdentity, trackId, encrypted);
       } else {
         if (E2EE_FLAG in receiver && E2EE_TRACK_ID in receiver) {
           // The transceiver is being reused for a new track. We cannot set up a new
@@ -37404,6 +39674,10 @@ const e2ee = /* @__PURE__ */defineExtension('e2ee', [], (room, _ctx, options) =>
         }
       })
     },
+    onParticipantUpdates: infos => {
+      var _a;
+      return (_a = manager === null || manager === void 0 ? void 0 : manager.handleParticipantUpdates) === null || _a === void 0 ? void 0 : _a.call(manager, infos);
+    },
     dispose
   };
 });/**
@@ -37455,7 +39729,7 @@ const chat = {
       },
       localParticipant: {
         sendChatMessage: (text, options) => send({
-          id: crypto.randomUUID(),
+          id: randomUUID(),
           message: text,
           timestamp: Date.now(),
           attachedFiles: options === null || options === void 0 ? void 0 : options.attachments
@@ -39001,6 +41275,7 @@ const rpc = {
         },
         rpcAck: ack => client.handleIncomingRpcAck(ack.requestId)
       },
+      onDisconnect: () => client.handleRoomDisconnected(),
       room: {
         registerRpcMethod,
         unregisterRpcMethod
@@ -39159,4 +41434,4 @@ class Room extends CoreRoom {
 }
 // `createLocalTracks({ video })` must work before any Room exists in the full build.
 registerVideoCapture();/** @deprecated Use {@link isBackupVideoCodec} instead */
-const isBackupCodec = isBackupVideoCodec;export{AudioPresets,BackupCodecPolicy$1 as BackupCodecPolicy,BaseKeyProvider,CLIENT_PROTOCOL_DATA_STREAM_RPC,CLIENT_PROTOCOL_DATA_STREAM_V2,CLIENT_PROTOCOL_DEFAULT,CheckStatus,Checker,ConnectionCheck,ConnectionError,ConnectionErrorReason,ConnectionQuality,ConnectionState,CriticalTimers,CryptorError,CryptorErrorReason,CryptorEvent,DataPacket_Kind,DataStreamError,DataStreamErrorReason,DataTrackPacket,DefaultReconnectPolicy,DeviceUnsupportedError,DisconnectReason,EncryptionEvent,Encryption_Type,EngineEvent,ExternalE2EEKeyProvider,FrameMetadataManager,KeyHandlerEvent,KeyProviderEvent,LivekitError,LivekitReasonedError,LocalAudioTrack,LocalDataTrack,LocalParticipant,LocalTrack,LocalTrackPublication,LocalTrackRecorder,LocalVideoTrack,LogLevel,LoggerNames,MediaDeviceFailure,_ as Mutex,NegotiationError,PROTOCOL_NEGOTIATED_DATA_CHANNELS,PacketTrailerManager,Participant,ParticipantEvent,ParticipantInfo_Kind as ParticipantKind,PublishDataError,PublishTrackError,RemoteAudioTrack,RemoteDataTrack,RemoteParticipant,RemoteTrack,RemoteTrackPublication,RemoteVideoTrack,Room,RoomEvent,RpcError,ScreenSharePresets,SignalReconnectError,SignalRequestError,SimulatedError,SubscriptionError,TokenSource,TokenSourceConfigurable,TokenSourceFixed,Track,TrackEvent,TrackInvalidError,TrackPublication,TrackType,UnexpectedConnectionState,UnsupportedServer,VideoPreset,VideoPresets,VideoPresets43,VideoQuality,areTokenSourceFetchOptionsEqual,asEncryptablePacket,attachToElement,attributeTypings as attributes,audioCodecs,canFailOverToAnotherRegion,clientProtocol,compareVersions,createAudioAnalyser,createE2EEKey,createKeyMaterialFromBuffer,createKeyMaterialFromString,createLocalAudioTrack,createLocalScreenTracks,createLocalTracks,createLocalVideoTrack,decodeTokenPayload,deriveKeys,detachTrack,facingModeFromDeviceLabel,facingModeFromLocalTrack,getBrowser,getEmptyAudioStreamTrack,getEmptyVideoStreamTrack,getLogger,getVideoCapture,importKey,isAudioCodec,isAudioTrack,isBackupCodec,isBackupVideoCodec,isBrowserSupported,isE2EESupported,isInsertableStreamSupported,isLocalParticipant,isLocalTrack,isRemoteParticipant,isRemoteTrack,isSVCCodec,isScriptTransformSupported,isSerializer,isVideoCodec,isVideoFrame,isVideoTrack,needsRbspUnescaping,parseRbsp,protocolVersion,ratchet,releaseEmptyAudioStreamTrack,serializers,setLogExtension,setLogLevel,setVideoCapture,supportsAV1,supportsAdaptiveStream,supportsAudioOutputSelection,supportsDynacast,supportsH265,supportsVP9,version,videoCodecs,writeRbsp};
+const isBackupCodec = isBackupVideoCodec;export{AudioPresets,BackupCodecPolicy$1 as BackupCodecPolicy,BaseKeyProvider,CLIENT_PROTOCOL_DATA_STREAM_RPC,CLIENT_PROTOCOL_DATA_STREAM_V2,CLIENT_PROTOCOL_DEFAULT,CLIENT_PROTOCOL_TRANSCRIPTION_STREAMS,CheckStatus,Checker,ConnectionCheck,ConnectionError,ConnectionErrorReason,ConnectionQuality,ConnectionState,CriticalTimers,CryptorError,CryptorErrorReason,CryptorEvent,DataPacket_Kind,DataStreamError,DataStreamErrorReason,DataTrackPacket,DefaultReconnectPolicy,DeviceUnsupportedError,DisconnectReason,EncryptionEvent,Encryption_Type,EngineEvent,ExternalE2EEKeyProvider,FrameMetadataManager,KeyHandlerEvent,KeyProviderEvent,LivekitError,LivekitReasonedError,LocalAudioTrack,LocalDataTrack,LocalParticipant,LocalTrack,LocalTrackPublication,LocalTrackRecorder,LocalVideoTrack,LogLevel,LoggerNames,MediaDeviceFailure,_ as Mutex,NegotiationError,PROTOCOL_NEGOTIATED_DATA_CHANNELS,PacketTrailerManager,Participant,ParticipantAgentAttributes,ParticipantEvent,ParticipantInfo_Kind as ParticipantKind,PublishDataError,PublishTrackError,RemoteAudioTrack,RemoteDataTrack,RemoteParticipant,RemoteTrack,RemoteTrackPublication,RemoteVideoTrack,Room,RoomEvent,RpcError,ScreenSharePresets,SignalReconnectError,SignalRequestError,SimulatedError,SubscriptionError,TokenSource,TokenSourceConfigurable,TokenSourceFixed,Track,TrackEvent,TrackInvalidError,TrackPublication,TrackType,UnexpectedConnectionState,UnsupportedServer,VideoPreset,VideoPresets,VideoPresets43,VideoQuality,areTokenSourceFetchOptionsEqual,asEncryptablePacket,attachToElement,attributeTypings as attributes,audioCodecs,canFailOverToAnotherRegion,clientProtocol,compareVersions,createAudioAnalyser,createE2EEKey,createKeyMaterialFromBuffer,createKeyMaterialFromString,createLocalAudioTrack,createLocalScreenTracks,createLocalTracks,createLocalVideoTrack,decodeTokenPayload,deriveKeys,detachTrack,facingModeFromDeviceLabel,facingModeFromLocalTrack,getBrowser,getEmptyAudioStreamTrack,getEmptyVideoStreamTrack,getLogger,getVideoCapture,importKey,isAudioCodec,isAudioTrack,isBackupCodec,isBackupVideoCodec,isBrowserSupported,isE2EESupported,isInsertableStreamSupported,isLocalParticipant,isLocalTrack,isRemoteParticipant,isRemoteTrack,isSVCCodec,isScriptTransformSupported,isSerializer,isVideoCodec,isVideoFrame,isVideoTrack,needsRbspUnescaping,parseRbsp,protocolVersion,ratchet,releaseEmptyAudioStreamTrack,serializers,setLogExtension,setLogLevel,setVideoCapture,setWrapperSdkInfo,supportsAV1,supportsAdaptiveStream,supportsAudioOutputSelection,supportsDynacast,supportsH265,supportsVP9,version,videoCodecs,writeRbsp};
