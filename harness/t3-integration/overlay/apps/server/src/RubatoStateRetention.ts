@@ -88,10 +88,10 @@ export interface RetentionReport {
 export const THREAD_STATE_EVENTS = [
   "thread.archived", "thread.unarchived", "thread.deleted", "thread.settled", "thread.unsettled",
   "thread.snoozed", "thread.unsnoozed", "thread.pinned", "thread.auto-settle-set", "thread.unpinned",
-  "thread.pin-reordered", "thread.active-reordered", "thread.tags-updated", "thread.metadata-updated",
-  "thread.pull-request-synced", "thread.issue-synced", "thread.runtime-mode-updated",
-  "thread.interaction-mode-updated", "thread.model-selection-updated", "thread.provider-switched",
-  "thread.visited", "thread.marked-unread", "thread.guest-share-updated",
+  "thread.pin-reordered", "thread.active-reordered", "thread.tags-updated", "thread.tool-overrides-updated",
+  "thread.metadata-updated", "thread.pull-request-synced", "thread.issue-synced",
+  "thread.runtime-mode-updated", "thread.interaction-mode-updated", "thread.model-selection-updated",
+  "thread.provider-switched", "thread.visited", "thread.marked-unread", "thread.guest-share-updated",
 ] as const;
 /** Versions of one message or node: only the newest counts (upstream compaction too). */
 const ENTITY_EVENTS = ["message.updated", "node.updated"] as const;

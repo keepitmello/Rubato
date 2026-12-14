@@ -22,11 +22,11 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("gt-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("gt-react")>()),
   useGT: () => (text: string | TemplateStringsArray, ...rest: unknown[]) => {
-    if (Array.isArray(text)) {
+    if (typeof text !== "string") {
       return text.reduce((acc, part, idx) => acc + part + (idx < rest.length ? String(rest[idx] ?? "") : ""), "");
     }
     const values = (rest[0] as Record<string, unknown> | undefined) ?? {};
-    return text.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
+    return text.replace(/\{(\w+)\}/g, (_: string, key: string) => String(values[key]));
   },
   useMessages: () => (text: string) => text,
   T: ({ children }: { children: ReactNode }) => children,
