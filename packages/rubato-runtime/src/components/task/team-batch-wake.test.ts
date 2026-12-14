@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { TeamModeConfigSchema } from "@rubato/team-core/config"
-import { listUnreadMessages, sendMessage } from "@rubato/team-core/team-mailbox"
+import { ackMessages, listUnreadMessages, sendMessage } from "@rubato/team-core/team-mailbox"
 import { createRuntimeState, listActiveTeams, transitionRuntimeState } from "@rubato/team-core/team-state-store"
 import { TeamSpecSchema } from "@rubato/team-core/types"
 import {
@@ -215,4 +215,106 @@ test("undelivered peer work prevents the aggregate", async () => {
   }, h.teamRunId, h.config, { isLead: false, activeMembers: ["owner", "verifier"] })
   expect((await h.makeWake().evaluate())[0]).toEqual({ kind: "wait", reason: "member-has-queued-work:verifier" })
   expect(await listUnreadMessages(h.teamRunId, "lead", h.config)).toEqual([])
+})
+
+test("quiescent team with open task on stopped member wakes lead once when the other finishes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-team-batch-quiescent-"))
+  roots.push(root)
+  const stateDir = { project_dir: root }
+  const config = TeamModeConfigSchema.parse({ base_dir: teamStorageBaseDir(stateDir) })
+  const spec = TeamSpecSchema.parse({
+    name: "quiescent-recovery",
+    members: [
+      { name: "gateway-owner", kind: "owner", model: "xai/grok-4.7", prompt: "fixture" },
+      { name: "ui-owner", kind: "owner", model: "xai/grok-4.7", prompt: "fixture" },
+    ],
+  })
+  const state = await createRuntimeState(spec, "lead-session", "project", config)
+  const teamRunId = state.teamRunId
+  await transitionRuntimeState(teamRunId, (current) => ({ ...current, status: "active" }), config)
+  const runtimeDir = resolveTeamRuntimeDirs(stateDir, teamRunId).runtimeDir
+  const map = { "gateway-owner": "st_00000011", "ui-owner": "st_00000012" }
+  await writeMemberTaskMap(runtimeDir, map)
+  const store = createTaskRecordStore(stateDir)
+  // gateway-owner stopped with Task 1 still in_progress; ui-owner is still running on Task 2.
+  store.save({
+    ...createTaskRecord({
+      parent_session_id: "lead-session",
+      root_session_id: "lead-session",
+      depth: 1,
+      name: `team:${teamRunId}:gateway-owner`,
+      execution_mode: "process",
+      model: "xai/grok-4.7",
+      notify_on_terminal: true,
+    }),
+    task_id: map["gateway-owner"],
+    status: "error",
+    error_message: "quota exceeded",
+  })
+  store.save({
+    ...createTaskRecord({
+      parent_session_id: "lead-session",
+      root_session_id: "lead-session",
+      depth: 1,
+      name: `team:${teamRunId}:ui-owner`,
+      execution_mode: "process",
+      model: "xai/grok-4.7",
+      notify_on_terminal: true,
+    }),
+    task_id: map["ui-owner"],
+    status: "running",
+  })
+  await createTeamTask({ teamRunId, config }, {
+    subject: "Fix gateway auth", description: "task 1", status: "in_progress", owner: "gateway-owner",
+  })
+  await createTeamTask({ teamRunId, config }, {
+    subject: "Fix UI drawer", description: "task 2", status: "completed", owner: "ui-owner",
+  })
+  const makeWake = () => {
+    const freshStore = createTaskRecordStore(stateDir)
+    const engine = {
+      stateDir: freshStore.stateDir,
+      store: freshStore,
+      manager: { get: (id: string) => freshStore.load(id) ?? undefined },
+    } as unknown as TaskEngine
+    return createRuntimeTeamBatchWake({
+      engine, stateDir, config,
+      sessionId: () => "lead-session",
+      listTeams: () => listActiveTeams(config),
+    })
+  }
+
+  // While ui-owner is still running, do not wake the lead.
+  expect((await makeWake().evaluate())[0]).toEqual({ kind: "wait", reason: "member-unfinished:ui-owner:running" })
+  expect(await listUnreadMessages(teamRunId, "lead", config)).toEqual([])
+
+  // ui-owner finishes and parks, but has queued unread mail -> still do not wake prematurely.
+  store.mutate(map["ui-owner"], (record) => ({
+    ...record, status: "completed", final_response: "ui-owner result body",
+  }))
+  await sendMessage({
+    version: 1, messageId: crypto.randomUUID(), from: "gateway-owner", to: "ui-owner",
+    kind: "message", body: "follow up", timestamp: Date.now(),
+  }, teamRunId, config, { isLead: false, activeMembers: ["gateway-owner", "ui-owner"] })
+  expect((await makeWake().evaluate())[0]).toEqual({ kind: "wait", reason: "member-has-queued-work:ui-owner" })
+
+  // Once ui-owner has no queued mail, team reaches quiescence -> lead wakes once.
+  const uiUnread = await listUnreadMessages(teamRunId, "ui-owner", config)
+  await ackMessages(teamRunId, "ui-owner", uiUnread.map((m) => m.messageId), config)
+
+  expect((await makeWake().evaluate())[0]).toEqual({
+    kind: "blocked", teamRunId, members: ["gateway-owner", "ui-owner"],
+  })
+  const leadMessages = await listUnreadMessages(teamRunId, "lead", config)
+  expect(leadMessages).toHaveLength(1)
+  expect(leadMessages[0]!.body).toContain("Team batch quiescent")
+  expect(leadMessages[0]!.body).toContain("completed ui-owner st_00000012")
+  expect(leadMessages[0]!.body).not.toContain("ui-owner result body")
+  expect(leadMessages[0]!.body).toContain("inactive gateway-owner st_00000011 (error)")
+  expect(leadMessages[0]!.body).toContain("Fix gateway auth")
+  expect(leadMessages[0]!.body).toContain("owner: gateway-owner")
+
+  // Re-evaluating the same quiescent state (even on a fresh store) must not send a second wake.
+  expect((await makeWake().evaluate())[0]).toEqual({ kind: "wait", reason: "already-woken" })
+  expect(await listUnreadMessages(teamRunId, "lead", config)).toHaveLength(1)
 })
