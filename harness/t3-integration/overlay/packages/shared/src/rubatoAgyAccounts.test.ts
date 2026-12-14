@@ -10,6 +10,7 @@ import {
   customLocalAgyAgentOf,
   isLocalAgyInstanceConfig,
   mapLegacyLocalAgySelection,
+  nextAgyAccountSlot,
   normalizeUnifiedAgyFavorites,
   normalizeUnifiedAgySelection,
   unifiedAgyFavoriteToggleChanges,
@@ -466,6 +467,40 @@ describe("agyPickerTag", () => {
   it("gives the login whose rows are plain no tag", () => {
     expect(agyPickerTag({ key: "agy-rubato-lead-main", name: "main" }, undefined, picker)).toBeNull();
     expect(agyPickerTag({ key: "agy-cli", name: null }, undefined, picker)).toBeNull();
+  });
+});
+
+describe("nextAgyAccountSlot", () => {
+  it("assigns the main slot when no primary Antigravity account exists", () => {
+    expect(nextAgyAccountSlot([])).toEqual({ id: "agy-rubato-lead-main", defaultLabel: "Main" });
+    expect(
+      nextAgyAccountSlot([
+        ["agy-rubato-lead-sub2", { displayName: "Antigravity [sub2]", environment: [agent("rubato-lead"), isolated] }],
+      ]),
+    ).toEqual({ id: "agy-rubato-lead-main", defaultLabel: "Main" });
+  });
+
+  it("assigns the next sub slot once a primary account is already configured", () => {
+    expect(
+      nextAgyAccountSlot([
+        ["agy-rubato-lead", { displayName: "Antigravity", environment: [agent("rubato-lead")] }],
+      ]),
+    ).toEqual({ id: "agy-rubato-lead-sub", defaultLabel: "Antigravity [sub]" });
+
+    expect(
+      nextAgyAccountSlot([
+        ["agy-rubato-lead-main", { displayName: "Main", environment: [agent("rubato-lead"), isolated] }],
+      ]),
+    ).toEqual({ id: "agy-rubato-lead-sub", defaultLabel: "Antigravity [sub]" });
+
+    expect(
+      nextAgyAccountSlot(
+        [
+          ["agy-rubato-lead-sub", { displayName: "Antigravity [sub]", environment: [agent("rubato-lead"), isolated] }],
+        ],
+        { "agy-rubato-lead-sub": "main" },
+      ),
+    ).toEqual({ id: "agy-rubato-lead-sub2", defaultLabel: "Antigravity [sub2]" });
   });
 });
 

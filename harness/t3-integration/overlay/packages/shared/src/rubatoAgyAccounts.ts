@@ -697,3 +697,51 @@ export function unifiedAgyFavoriteToggleChanges(
     changes: [{ provider: targetProvider, model: targetModel, favorite: true }],
   };
 }
+
+export interface NextAgyAccountSlot {
+  readonly id: string;
+  readonly defaultLabel: string;
+}
+
+/**
+ * Picks the instance id and default display name for a newly added Google account.
+ * When no enabled Antigravity login currently owns the primary (`main`) slot, the new
+ * account takes the main slot so it is not labeled `[sub]`; otherwise it takes the
+ * next free `sub` slot.
+ */
+export function nextAgyAccountSlot(
+  entries: ReadonlyArray<readonly [string, AgyInstanceInput]>,
+  accountNames?: Readonly<Record<string, string>> | undefined,
+): NextAgyAccountSlot {
+  const existingIds = new Set(entries.map(([id]) => id));
+  const hasPrimary = entries.some(([id, instance]) => {
+    if (instance.enabled === false) return false;
+    if (valueOf(instance.environment, LOCAL_AGY_AGENT) !== LEAD_AGENT) return false;
+    if (valueOf(instance.environment, LOCAL_AGY_LOGIN)) return false;
+    const isolated = /^(1|true)$/i.test(valueOf(instance.environment, LOCAL_AGY_ISOLATED));
+    if (!isolated) return true;
+    return /^(main|default)$/i.test(agyAccountRawLabel(id, instance, accountNames));
+  });
+  if (!hasPrimary) {
+    if (!existingIds.has("agy-rubato-lead-main")) {
+      return { id: "agy-rubato-lead-main", defaultLabel: "Main" };
+    }
+    for (let index = 2; index < 100; index += 1) {
+      const id = `agy-rubato-lead-main${index}`;
+      if (!existingIds.has(id)) {
+        return { id, defaultLabel: "Main" };
+      }
+    }
+  }
+  if (!existingIds.has("agy-rubato-lead-sub")) {
+    return { id: "agy-rubato-lead-sub", defaultLabel: "Antigravity [sub]" };
+  }
+  for (let index = 2; index < 100; index += 1) {
+    const id = `agy-rubato-lead-sub${index}`;
+    if (!existingIds.has(id)) {
+      return { id, defaultLabel: `Antigravity [sub${index}]` };
+    }
+  }
+  const suffix = Date.now().toString(36);
+  return { id: `agy-rubato-lead-${suffix}`, defaultLabel: `Antigravity [${suffix}]` };
+}
