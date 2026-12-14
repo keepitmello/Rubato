@@ -93,6 +93,19 @@ describe("Working docked at the bottom of the sidebar", () => {
       expect(at.top).toBeGreaterThanOrEqual(box.top);
       expect(at.bottom).toBeLessThanOrEqual(box.bottom + 1);
       expect(dock.getBoundingClientRect().bottom).toBeGreaterThan(box.bottom - 2);
+      const checkBackground = () => {
+        expect(getComputedStyle(dock).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+        const rect = dock.getBoundingClientRect();
+        const behind = dock.previousElementSibling!;
+        expect(document.elementsFromPoint(rect.left + 20, rect.top + 10).some(el => behind.contains(el))).toBe(false);
+      };
+      checkBackground();
+      const toggle = dock.querySelector<HTMLElement>('[data-rubato-block-handle="working"]')!;
+      toggle.click();
+      await vi.waitFor(() => expect(row.isConnected).toBe(false));
+      checkBackground();
+      toggle.click();
+      await vi.waitFor(() => expect(dock.textContent).toContain("Running right now"));
 
       // Scrolled to the end, Working is back in its own place, above Settled.
       viewport.scrollTop = viewport.scrollHeight;
