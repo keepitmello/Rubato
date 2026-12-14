@@ -646,7 +646,7 @@ describe("createAgyManagedRunner", () => {
     }
   }
 
-  test("uses the first isolated account when none is literally named main", async () => {
+  test("refuses to run on an isolated sub account when no primary account is configured", async () => {
     const fake = makeFakeAgy()
     const stateDir = path.join(fake.home, ".rubato", "t3-home", "userdata")
     mkdirSync(stateDir, { recursive: true })
@@ -670,11 +670,9 @@ describe("createAgyManagedRunner", () => {
     )
 
     const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
-    const handle = await runner.start(makeSpec(fake.cwd, { taskId: "task-no-main" }))
-    expect((await handle.waitForOutcome()).status).toBe("completed")
-    await handle.dispose()
-    expect(fake.readEnv().args).toContain(path.join(stateDir, "providers", "antigravity",
-      createHash("sha256").update("agy-rubato-lead-sub").digest("hex")))
+    await expect(runner.start(makeSpec(fake.cwd, { taskId: "task-no-main" }))).rejects.toThrow(
+      /No eligible Antigravity ACP account is configured/,
+    )
   })
 
   test("runs team members with rubato-teammate (never rubato-lead) and refuses to fall back to rubato-lead", async () => {

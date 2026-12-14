@@ -26,10 +26,22 @@ for (const { name, settings, expected } of agySelectionCases) {
     const accounts = await listConfiguredAgyAccounts(env)
     const model = agyModelSlug(AGY_AGENT_MODELS[0])
     if (!expected) {
-      expect(accounts).toEqual([])
+      expect(accounts.find((account: { primary: boolean }) => account.primary)).toBeUndefined()
+      for (const account of accounts) {
+        expect(account.primary).toBe(false)
+        expect(account.alias).not.toBe("main")
+        expect(typeof account.label).toBe("string")
+        expect(account.label.length).toBeGreaterThan(0)
+        expect(await resolveCompanionAgy({ alias: account.alias, model }, env)).toMatchObject({
+          profile: account.profile,
+          isolated: true,
+        })
+      }
       expect(() => resolveMainAgyProfileArgs(env, dir)).toThrow(AgyAccountConfigurationError)
       expect(resolveMainAgyProfile(env, dir)).toMatchObject({ ready: false, args: [] })
-      await expect(resolveCompanionAgy({ alias: "main", model }, env)).rejects.toThrow("eligible")
+      for (const alias of ["main", "default"]) {
+        await expect(resolveCompanionAgy({ alias, model }, env)).rejects.toThrow("eligible")
+      }
       return
     }
     const primary = accounts.find((account: { primary: boolean }) => account.primary)

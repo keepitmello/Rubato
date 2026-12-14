@@ -64,12 +64,15 @@ export function agyAccountRawLabel(instanceId, instance, accountNames) {
   return isolated ? instanceId : "main";
 }
 
-/** Preserve catalog ordering, including duplicate labels and multiple CLI instances. */
+/**
+ * Resolves the primary Antigravity account: an account explicitly labeled `main`/`default`,
+ * otherwise the non-isolated CLI login. Isolated sub accounts are never auto-promoted to primary.
+ */
 export function primaryAgyInstance(settings) {
   const eligible = eligibleAgyInstances(settings?.providerInstances);
   return eligible.find(([id, instance]) => /^(main|default)$/i.test(
     agyAccountRawLabel(id, instance, settings?.rubatoAccountNames),
-  )) ?? eligible.find(([, instance]) => !isIsolatedAgyInstance(instance)) ?? eligible[0];
+  )) ?? eligible.find(([, instance]) => !isIsolatedAgyInstance(instance));
 }
 
 export function agyInstanceProfile(instanceId, instance, stateDir, home) {

@@ -397,8 +397,7 @@ export function agyUnifiedAccountAliases(
 
   const primaryEntry =
     entries.find((entry) => /^(main|default)$/i.test(entry.rawLabel)) ??
-    entries.find((entry) => !entry.isolated) ??
-    entries[0]!;
+    entries.find((entry) => !entry.isolated);
 
   const usedAliases = new Set<string>();
   const assignAlias = (entry: (typeof entries)[number], isPrimary: boolean): string => {
@@ -414,10 +413,12 @@ export function agyUnifiedAccountAliases(
     return entry.instanceId;
   };
 
-  const ordered = [primaryEntry, ...entries.filter((entry) => entry !== primaryEntry)];
+  const ordered = primaryEntry
+    ? [primaryEntry, ...entries.filter((entry) => entry !== primaryEntry)]
+    : [...entries];
   const result = new Map<string, AgyUnifiedAccountAlias>();
   for (const entry of ordered) {
-    const primary = entry === primaryEntry;
+    const primary = Boolean(primaryEntry && entry === primaryEntry);
     const alias = assignAlias(entry, primary);
     result.set(entry.accountKey, {
       alias,
