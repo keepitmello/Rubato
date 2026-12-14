@@ -41,7 +41,7 @@ const testLayer = Layer.mergeAll(
     Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(configLayer))),
   ),
   WorkspacePreviewRevisions.layer,
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+  Layer.succeed(BuiltInDrivers.SourceControlDrivers, BuiltInDrivers.fromInstances([])),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const tokenOf = (relativeUrl: string) => {

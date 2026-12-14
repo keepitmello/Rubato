@@ -52,6 +52,11 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 }));
 vi.mock("./avatarPicture", () => ({ chooseFromAlbum: vi.fn(), takePhoto: vi.fn() }));
 vi.mock("./CompanionAvatar", () => ({ CompanionAvatar: () => null }));
+vi.mock("./companionAvatarDisplay", () => ({
+  hasCompanionMascot: () => false,
+  setCompanionMascot: vi.fn(),
+  useCompanionMascot: () => false,
+}));
 vi.mock("./companionsStore", () => ({
   useCompanion: () => ({ companion: { title: "Roo", macTitle: "Roo", threadId: "room" } }),
 }));

@@ -988,7 +988,7 @@ function useOpenLead(environmentId: ReturnType<typeof useReadyEnvironmentId>) {
   );
 }
 
-function RowButton({ onClick, title, children }: { onClick: () => void; title?: string; children: ReactNode }) {
+function RowButton({ onClick, title, children }: { onClick: () => void; title?: string | undefined; children: ReactNode }) {
   return (
     <button
       type="button"

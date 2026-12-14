@@ -7,6 +7,7 @@ import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/contex
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Minimize2Icon } from "lucide-react";
 
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
 import type { RubatoCacheSnapshot } from "~/state/rubatoSessionState";
 import { Button } from "../ui/button";
@@ -37,6 +38,7 @@ export function ContextWindowMeter(props: {
   environmentId?: EnvironmentId | undefined;
   rubatoCache?: RubatoCacheSnapshot | null | undefined;
 }) {
+  const locale = useFormattingLocale();
   const { usage, onCompact, compactDisabled, compactDisabledReason, environmentId } = props;
   const cache = props.rubatoCache ?? undefined;
   const usedPercentage = formatPercentage(usage.usedPercentage);
@@ -70,7 +72,7 @@ export function ContextWindowMeter(props: {
             aria-label={
               usage.maxTokens !== null && usedPercentage
                 ? `Context window ${usedPercentage} used`
-                : `Context window ${formatContextWindowTokens(usage.usedTokens)} tokens used`
+                : `Context window ${formatContextWindowTokens(usage.usedTokens, locale)} tokens used`
             }
           >
             <span className="relative flex size-5 items-center justify-center">
@@ -122,13 +124,13 @@ export function ContextWindowMeter(props: {
                 <span>{usedPercentage}</span>
                 <span className="mx-1">·</span>
                 <span>
-                  {formatContextWindowTokens(usage.usedTokens)}/
-                  {formatContextWindowTokens(usage.maxTokens ?? null)}
+                  {formatContextWindowTokens(usage.usedTokens, locale)}/
+                  {formatContextWindowTokens(usage.maxTokens ?? null, locale)}
                 </span>
               </div>
             ) : (
               <div className="text-popover-foreground text-2xs tabular-nums">
-                {formatContextWindowTokens(usage.usedTokens)}
+                {formatContextWindowTokens(usage.usedTokens, locale)}
               </div>
             )}
           </div>
@@ -151,7 +153,7 @@ export function ContextWindowMeter(props: {
             <div className="flex items-center justify-between gap-3 text-2xs leading-4">
               <span className="text-popover-foreground/65">Total processed</span>
               <span className="font-medium tabular-nums text-popover-foreground">
-                {formatContextWindowTokens(totalProcessedTokens)}
+                {formatContextWindowTokens(totalProcessedTokens, locale)}
               </span>
             </div>
           ) : null}

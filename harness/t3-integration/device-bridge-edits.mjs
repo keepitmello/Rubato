@@ -5,6 +5,18 @@ export const deviceBridgeOverlays = [
 ];
 
 export const deviceBridgeEdits = {
+  'apps/server/src/mcp/toolkits/device/handlers.ts': [
+    [
+      'function agentDeviceQuickStart(\n',
+      'export function agentDeviceQuickStart(\n',
+      'replace',
+    ],
+    [
+      'function pngDimensions(png: Uint8Array): { width: number; height: number } {\n',
+      'export function pngDimensions(png: Uint8Array): { width: number; height: number } {\n',
+      'replace',
+    ],
+  ],
   'apps/server/src/server.ts': [
     [
       'import * as DeviceService from "./device/DeviceService.ts";',

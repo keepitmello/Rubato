@@ -62,16 +62,16 @@ export const sidebarModelIconEdits = {
       'import type { Icon } from "../Icons";\nimport { threadModelIcon } from "../sidebar/rubatoThreadModelIcon";\n'],
     ['function SubagentAvatar({\n  driver,\n',
       'function SubagentAvatar({\n  modelIcon: ModelIcon,\n  driver,\n', 'replace'],
-    ['  status?: OrchestrationV2TurnItem["status"] | undefined;\n  className?: string;\n}) {\n',
-      '  status?: OrchestrationV2TurnItem["status"] | undefined;\n  className?: string;\n'
+    ['  anyInstanceBadge: boolean;\n  status?: OrchestrationV2TurnItem["status"] | undefined;\n  plain?: boolean | undefined;\n}) {\n',
+      '  anyInstanceBadge: boolean;\n  status?: OrchestrationV2TurnItem["status"] | undefined;\n  plain?: boolean | undefined;\n'
         + '  /** Rubato: the model\'s company logo, drawn in place of the provider instance\'s. */\n'
         + '  modelIcon?: Icon | null | undefined;\n}) {\n', 'replace'],
     ['      {driver ? (\n        <ProviderInstanceIcon\n',
-      '      {ModelIcon ? (\n        <ModelIcon className="size-3.5 text-foreground" />\n      ) : driver ? (\n        <ProviderInstanceIcon\n', 'replace'],
+      '      {ModelIcon ? (\n        <ModelIcon className={plain ? "size-4 text-foreground" : "size-3.5 text-foreground"} />\n      ) : driver ? (\n        <ProviderInstanceIcon\n', 'replace'],
     ['  driver,\n  remote,\n  ...props\n}: {\n',
       '  driver,\n  remote,\n  model,\n  ...props\n}: {\n', 'replace'],
-    ['  remote?: OrchestrationV2RemoteTaskChild | undefined;\n  status?: OrchestrationV2TurnItem["status"] | undefined;\n}) {\n',
-      '  remote?: OrchestrationV2RemoteTaskChild | undefined;\n  status?: OrchestrationV2TurnItem["status"] | undefined;\n'
+    ['  remote?: OrchestrationV2RemoteTaskChild | undefined;\n  status?: OrchestrationV2TurnItem["status"] | undefined;\n  plain?: boolean | undefined;\n}) {\n',
+      '  remote?: OrchestrationV2RemoteTaskChild | undefined;\n  status?: OrchestrationV2TurnItem["status"] | undefined;\n  plain?: boolean | undefined;\n'
         + '  /** Rubato: the subagent\'s model, so a Rubato subagent draws its company\'s logo. */\n'
         + '  model?: string | null | undefined;\n}) {\n', 'replace'],
     ['  const anyInstanceBadge = useAtomValue(providersAtom, (providers) =>\n',
@@ -79,16 +79,8 @@ export const sidebarModelIconEdits = {
         + '  const ModelIcon = model ? threadModelIcon(modelDriver, model) : null;\n'],
     ['      showBadge={showBadge}\n      anyInstanceBadge={anyInstanceBadge}\n',
       '      showBadge={ModelIcon ? false : showBadge}\n      anyInstanceBadge={anyInstanceBadge}\n      modelIcon={ModelIcon}\n', 'replace'],
-    ['        remote={remote}\n        status={status ?? undefined}\n',
-      '        remote={remote}\n        status={status ?? undefined}\n        model={agent?.model ?? agent?.modelSelection?.model}\n', 'replace'],
-  ],
-  'apps/web/src/components/chat/TimelineV2EventRow.tsx': [
-    ['      completedAt: live?.completedAt ?? item.completedAt,\n    };\n',
-      '      completedAt: live?.completedAt ?? item.completedAt,\n      model: live?.model ?? live?.modelSelection?.model ?? null,\n    };\n', 'replace'],
-    ['            {agents.slice(0, 3).map(({ item, status }) => (\n',
-      '            {agents.slice(0, 3).map(({ item, status, model }) => (\n', 'replace'],
-    ['                remote={item.remoteChild}\n                status={agents.length === 1 ? status : undefined}\n',
-      '                remote={item.remoteChild}\n                status={agents.length === 1 ? status : undefined}\n                model={model}\n', 'replace'],
+    ['        remote={remote}\n        plain\n',
+      '        remote={remote}\n        plain\n        model={agent?.model ?? agent?.modelSelection?.model}\n', 'replace'],
   ],
   // A subagent's hover card names its model's company beside that company's logo.
   'apps/web/src/components/chat/SubagentTooltipContent.tsx': [

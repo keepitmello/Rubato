@@ -99,7 +99,8 @@ jobs:
           git init -q "$RUNNER_TEMP/t3-source"
           git -C "$RUNNER_TEMP/t3-source" fetch -q --depth 1 https://github.com/pingdotgg/t3code.git "$T3_REVISION"
           git -C "$RUNNER_TEMP/t3-source" checkout -q FETCH_HEAD
-          npm install --prefix "$RUNNER_TEMP/t3-tools" --no-audit pnpm@11.10.0
+          PNPM_SPEC=$(node -p "(require(process.argv[1]).packageManager || 'pnpm@12.26.0').split('+')[0]" "$RUNNER_TEMP/t3-source/package.json")
+          npm install --prefix "$RUNNER_TEMP/t3-tools" --no-audit "$PNPM_SPEC"
           echo "$RUNNER_TEMP/t3-tools/node_modules/.bin" >> "$GITHUB_PATH"
           echo "$T3_REVISION" > "$RUNNER_TEMP/t3-revision.log"
       - name: Apply guarded provider integration

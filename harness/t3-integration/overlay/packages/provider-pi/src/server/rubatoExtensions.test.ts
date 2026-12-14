@@ -1,6 +1,8 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import {
   NodeId,
   ProjectId,
@@ -259,7 +261,7 @@ describe("rubatoExtensions", () => {
       });
       const plans = emitted.filter((e) => e.type === "plan.updated");
       expect(plans.length).toBe(3); // active, superseded, completed
-    }).pipe(Effect.provide(IdAllocator.layer)),
+    }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)))),
   );
 });
 

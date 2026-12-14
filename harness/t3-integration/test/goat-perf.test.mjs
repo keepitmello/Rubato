@@ -4,12 +4,10 @@ import { readFile } from 'node:fs/promises';
 import { goatPerfEdits } from '../goat-perf-edits.mjs';
 import { integrationEdits } from '../apply.mjs';
 
-test('goatPerfEdits registers all 6 target files into integrationEdits', () => {
+test('goatPerfEdits registers all 4 Rubato-unique target files into integrationEdits', () => {
   const expected = [
-    'packages/client-runtime/src/connection/wakeups.ts',
     'apps/web/src/connection/platform.ts',
     'apps/web/src/state/threads.ts',
-    'apps/web/src/lib/backgroundActivityReporter.ts',
     'apps/server/src/orchestration-v2/threadHistoryPaging.ts',
     'apps/web/src/components/chat/MessagesTimeline.tsx',
   ];
@@ -19,11 +17,7 @@ test('goatPerfEdits registers all 6 target files into integrationEdits', () => {
   }
 });
 
-test('goatPerfEdits encodes expected wakeup, keep-alive, paging, and timeline invariants', () => {
-  const wakeupsPatch = goatPerfEdits['packages/client-runtime/src/connection/wakeups.ts'][0][1];
-  assert.match(wakeupsPatch, /reason === "application-active" \|\| reason === "application-active-long"/);
-  assert.doesNotMatch(wakeupsPatch, /isApplicationActiveWakeup/);
-
+test('goatPerfEdits encodes expected keep-alive, paging, and timeline invariants', () => {
   const threadsPatch = goatPerfEdits['apps/web/src/state/threads.ts'].map((e) => e[1]).join('\n');
   assert.match(threadsPatch, /DEFAULT_MAX_KEPT_RUNNING_THREADS = 4/);
   assert.match(threadsPatch, /relationshipToParent === "subagent"/);

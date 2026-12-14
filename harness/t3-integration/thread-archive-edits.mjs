@@ -35,6 +35,6 @@ export const threadArchiveEdits = {
         '',
         '',
       ].join('\n')],
-    ['    threadShowCommand,\n  ]),\n', '    threadShowCommand,\n    threadArchiveCommand,\n  ]),\n', 'replace'],
+    ['    threadShowCommand,\n    threadConfigureCommand,\n  ]),\n', '    threadShowCommand,\n    threadConfigureCommand,\n    threadArchiveCommand,\n  ]),\n', 'replace'],
   ],
 };

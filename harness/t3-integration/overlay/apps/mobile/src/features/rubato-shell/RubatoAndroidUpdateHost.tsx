@@ -99,14 +99,16 @@ export function RubatoAndroidUpdateHost() {
       checkedAt = Date.now();
       try {
         const offer = await findAndroidOffer(Application.nativeBuildVersion, { environments });
-        if (!offer || declined.has(offer.build.versionCode)) return;
-        const ready = await downloadAndroidOffer(offer);
-        promptInstall(ready);
+        if (offer) {
+          if (!declined.has(offer.build.versionCode)) {
+            const ready = await downloadAndroidOffer(offer);
+            promptInstall(ready);
+          }
+        }
       } catch {
         // Background check/download failure stays quiet and retries on the next check window.
-      } finally {
-        busy = false;
       }
+      busy = false;
     };
 
     void check(desktopsJustLoaded);

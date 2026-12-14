@@ -131,7 +131,7 @@ export const mobileCompanionEdits = {
   'apps/mobile/src/features/threads/ThreadHeader.tsx': [
     ['import { useGT, useMessages } from "gt-react-native";\n',
       'import { Keyboard, Platform } from "react-native";\nimport { useNavigation } from "@react-navigation/native";\nimport { Toolbar } from "../../components/ui/Toolbar";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { rubatoCacheIsCold } from "../rubato-cache/coldCacheGuard";\nimport { RubatoContextRingButton, useRubatoContextRingIcon } from "../rubato-cache/RubatoContextRingButton";\n'],
-    ['  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);\n',
+    ['  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);\n',
       `  const navigation = useNavigation();
   const { threadId } = props.gitControls;
   const showActivity = !props.draft && Boolean(environmentId && threadId);
@@ -171,10 +171,10 @@ export const mobileCompanionEdits = {
       />
     ) : undefined;
   // Git remains one tap into the tools menu, without a second always-visible Git button.
-  const tools = terminalMenu && gitMenu && showActivity
-    ? { ...terminalMenu, items: [...terminalMenu.items, { id: "rubato-git", title: gitMenu.title, items: gitMenu.items }] }
+  const tools = terminalMenu && threadMenu && showActivity
+    ? { ...terminalMenu, items: [...terminalMenu.items, { id: "rubato-git", title: threadMenu.title, items: threadMenu.items }] }
     : terminalMenu;
-  const menus = [tools === terminalMenu ? gitMenu : null, tools].filter((menu): menu is AppBarMenu => menu !== null);
+  const menus = [tools === terminalMenu ? threadMenu : null, tools].filter((menu): menu is AppBarMenu => menu != null);
 `, 'replace'],
     ['      menus={menus}\n', '      menus={menus}\n      trailing={contextRingTrailing}\n', 'replace'],
   ],

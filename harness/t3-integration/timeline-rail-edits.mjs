@@ -19,7 +19,7 @@ export const timelineRailEdits = {
     // Nothing renders T3's TimelineMinimap now; re-exported, the import stays a module export
     // rather than an unused one.
     ['import { TimelineMinimap } from "./TimelineMinimap";\n',
-      'export { TimelineMinimap } from "./TimelineMinimap";\n',
+      'import { TimelineMinimap } from "./TimelineMinimap";\nexport { TimelineMinimap };\n',
       'replace'],
     ['import { deriveTimelineMinimapItems } from "./timelineMinimapItems";\n',
       'import { RubatoTimelineRail } from "./RubatoTimelineRail";\n'
@@ -30,8 +30,8 @@ export const timelineRailEdits = {
         + '  const rubatoMinimapTimes = rubatoTimelineItemTimes(rows, minimapItems);\n',
       'replace'],
     [
-      '            <TimelineMinimap\n              items={minimapItems}\n              hasPersistentGutter={minimapHasPersistentGutter}\n              hitStrip={minimapHitStrip}\n',
-      '            <RubatoTimelineRail\n              items={minimapItems}\n              times={rubatoMinimapTimes}\n              hasPersistentGutter={minimapHasPersistentGutter}\n              hitStripWidth={minimapHitStrip.width}\n',
+      '            <TimelineMinimap\n              ref={minimapRef}\n              items={minimapItems}\n              hasPersistentGutter={minimapHasPersistentGutter}\n              hitStrip={minimapHitStrip}\n',
+      '            <RubatoTimelineRail\n              ref={minimapRef}\n              items={minimapItems}\n              times={rubatoMinimapTimes}\n              hasPersistentGutter={minimapHasPersistentGutter}\n              hitStripWidth={minimapHitStrip.width}\n',
       'replace'],
   ],
 };

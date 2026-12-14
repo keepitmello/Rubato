@@ -7,6 +7,7 @@ import type {
   RubatoServiceState,
   RubatoServiceStatus,
 } from "@t3tools/contracts";
+import type { Msg } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -275,7 +276,7 @@ function CuaDriverSection({
   busy: string | null;
   act: (id: RubatoPermissionId | RubatoServiceId | null, action: RubatoPermissionAction) => Promise<void>;
   isMac: boolean;
-  sectionProps?: { readonly id?: string; readonly title?: string };
+  sectionProps?: { readonly id?: string; readonly title?: string | Msg };
   headerAction?: ReactNode;
   error?: string | null;
 }) {

@@ -228,21 +228,38 @@ export function sectionAtSidebarBlockSlot(
 }
 
 /** The pinned and inbox rows in list order, wherever the project's block sits. */
-export function collectSidebarInboxOrders(items: readonly SidebarListItem[]): {
+export function collectSidebarInboxOrders(
+  items: readonly SidebarListItem[],
+  targetSection?: SidebarSection | null,
+): {
   pinnedOrder: string[];
   activeOrder: string[];
+  pinnedRows: string[];
+  activeRows: string[];
+  hasGroupInSection: boolean;
 } {
   const pinnedOrder: string[] = [];
   const activeOrder: string[] = [];
+  const pinnedRows: string[] = [];
+  const activeRows: string[] = [];
+  let hasGroupInSection = false;
   let section = leadingSection(items);
   for (const item of items) {
     if (item.kind === "marker") {
       const opened = sectionOpenedBy(item.marker);
       if (opened !== undefined) section = opened;
-    } else if (section === "pinned") pinnedOrder.push(item.key);
-    else if (section === "active") activeOrder.push(item.key);
+      continue;
+    }
+    if (section === "pinned" || section === "active") {
+      (section === "pinned" ? pinnedRows : activeRows).push(item.key);
+      if (item.kind === "thread") {
+        (section === "pinned" ? pinnedOrder : activeOrder).push(item.key);
+      } else if (section === targetSection) {
+        hasGroupInSection = true;
+      }
+    }
   }
-  return { pinnedOrder, activeOrder };
+  return { pinnedOrder, activeOrder, pinnedRows, activeRows, hasGroupInSection };
 }
 
 /**

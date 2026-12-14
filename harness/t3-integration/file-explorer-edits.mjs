@@ -42,13 +42,6 @@ const explorerToggle = [
   '',
 ].join('\n');
 
-const pinFileProp = (indent) => [
-  '',
-  `${indent}onPinFile={(relativePath) => {`,
-  `${indent}  if (activeThreadRef) useRightPanelStore.getState().pinFile(activeThreadRef, relativePath);`,
-  `${indent}}}`,
-].join('\n');
-
 export const fileExplorerEdits = {
   // projects.manageEntry: create a folder, rename, move to trash. Its own RPC,
   // like projects.createFile, so an older server rejects it instead of guessing.
@@ -112,66 +105,21 @@ export const fileExplorerEdits = {
     ['import { create } from "zustand";', [
       'import {',
       '  closeFileSurfaces,',
-      '  type FileSurface,',
-      '  pinFileSurface,',
-      '  placeFileSurface,',
       '  renameFileSurfaces,',
       '} from "./rubatoFileTabs";',
       '',
     ].join('\n')],
-    ['      attachment?: ChatFileAttachment;\n',
-      '      /** Rubato: the next file opened from the explorer replaces a preview tab. */\n      preview?: boolean;\n'],
-    ['  openFile: (ref: ScopedThreadRef, relativePath: string, line?: number) => void;',
+    ['  keepFile: (ref: ScopedThreadRef, relativePath: string) => void;',
       [
-        '  openFile: (',
-        '    ref: ScopedThreadRef,',
-        '    relativePath: string,',
-        '    line?: number,',
-        '    options?: { readonly preview?: boolean },',
-        '  ) => void;',
-        '  /** Rubato: keeps a preview tab (rubatoFileTabs.ts). */',
-        '  pinFile: (ref: ScopedThreadRef, relativePath: string) => void;',
+        '  keepFile: (ref: ScopedThreadRef, relativePath: string) => void;',
         '  /** Rubato: follows a rename in the explorer into the tabs, folders included. */',
         '  renameFilePaths: (ref: ScopedThreadRef, from: string, to: string) => void;',
         '  /** Rubato: closes the tabs of an entry the explorer moved to the trash. */',
         '  closeFilePaths: (ref: ScopedThreadRef, relativePath: string) => void;',
       ].join('\n'),
       'replace'],
-    ['      openFile: (ref, requestedPath, line) =>', '      openFile: (ref, requestedPath, line, options) =>', 'replace'],
-    [
-      [
-        '            return {',
-        '              ...current,',
-        '              isOpen: true,',
-        '              activeSurfaceId: surface.id,',
-        '              surfaces: existing',
-        '                ? withoutStandaloneExplorer.map((entry) =>',
-        '                    entry.id === surface.id ? surface : entry,',
-        '                  )',
-        '                : [...withoutStandaloneExplorer, surface],',
-        '            };',
-      ].join('\n'),
-      [
-        '            return {',
-        '              ...current,',
-        '              isOpen: true,',
-        '              activeSurfaceId: surface.id,',
-        '              surfaces: placeFileSurface(',
-        '                withoutStandaloneExplorer,',
-        '                surface as FileSurface,',
-        '                options?.preview === true,',
-        '              ),',
-        '            };',
-      ].join('\n'),
-      'replace'],
     ['      openAttachment: (ref, attachment) =>',
       [
-        '      pinFile: (ref, relativePath) =>',
-        '        set((state) =>',
-        '          userAction(state, scopedThreadKey(ref), (current) =>',
-        '            pinFileSurface(current, relativePath),',
-        '          ),',
-        '        ),',
         '      renameFilePaths: (ref, from, to) =>',
         '        set((state) =>',
         '          userAction(state, scopedThreadKey(ref), (current) =>',
@@ -186,30 +134,6 @@ export const fileExplorerEdits = {
         '        ),',
         '',
       ].join('\n')],
-  ],
-  // The panel's opener is the explorer's: tree clicks, breadcrumbs, back and forward.
-  // The panel's opener moved out of ChatView into its actions hook.
-  'apps/web/src/components/chat/useRightPanelActions.ts': [
-    ['    useRightPanelStore.getState().openFile(activeThreadRef, relativePath);\n  };\n  const openFileSurfaceStable',
-      '    useRightPanelStore.getState().openFile(activeThreadRef, relativePath, undefined, {\n      preview: true,\n    });\n  };\n  const openFileSurfaceStable',
-      'replace'],
-  ],
-  'apps/web/src/components/ChatView.tsx': [
-    // Both tab bars (inline and sheet); the leading newline pins the indentation.
-    ['\n          onRenameDevice={(surfaceId, title) => {', pinFileProp('          ')],
-  ],
-  'apps/web/src/components/RightPanelTabs.tsx': [
-    ['  onRenameDevice?: (surfaceId: string, title: string) => void;', '  onPinFile?: (relativePath: string) => void;\n'],
-    // Each tab is its own component; double-clicking a preview tab pins it.
-    ['    canRename: boolean;\n    ownsDesktopTitleBar: boolean;\n', '    onPinFile?: ((relativePath: string) => void) | undefined;\n'],
-    ['                    onFinishRename={onFinishRenameTab}\n', '                    onPinFile={props.onPinFile}\n'],
-    ['              onDoubleClick={(event) => {\n                if (!event.shiftKey && surface.kind === "device" && props.canRename) {\n                  onStartRename(surface.id);\n                }\n              }}\n',
-      '              onDoubleClick={(event) => {\n                if (!event.shiftKey && surface.kind === "file" && surface.preview) {\n                  props.onPinFile?.(surface.relativePath);\n                }\n                if (!event.shiftKey && surface.kind === "device" && props.canRename) {\n                  onStartRename(surface.id);\n                }\n              }}\n',
-      'replace'],
-    // A preview tab reads in italics, as in VS Code.
-    ['<span className="truncate">{title}</span>',
-      '<span\n                              className={cn(\n                                "truncate",\n                                surface.kind === "file" && surface.preview && "italic",\n                              )}\n                            >\n                              {title}\n                            </span>',
-      'replace'],
   ],
   'apps/web/src/components/files/FileBrowserPanel.tsx': [
     ['import { useProjectPathSearch } from "~/state/queries";',
@@ -272,12 +196,8 @@ export const fileExplorerEdits = {
     ['import { FolderTree, Globe2, WrapTextIcon } from "lucide-react";',
       'import { ArrowLeft, ArrowRight, FolderTree, Globe2, WrapTextIcon } from "lucide-react";',
       'replace'],
-    ['import { useClientSettings } from "~/hooks/useSettings";', 'import { useRightPanelStore } from "~/rightPanelStore";\n'],
     ['import FileBrowserPanel from "./FileBrowserPanel";',
       'import { useFileNavigation } from "./fileNavigationHistory";\n'],
-    ['  onPendingChange,\n  selectedFilePending,\n  workspaceMutationId,\n}: FilePreviewPanelProps) {',
-      '  onPendingChange: reportPendingChange,\n  selectedFilePending,\n  workspaceMutationId,\n}: FilePreviewPanelProps) {',
-      'replace'],
     ['  const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);\n',
       [
         '  const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);',
@@ -290,11 +210,6 @@ export const fileExplorerEdits = {
         '    const target = navigation.step(delta);',
         '    if (target !== null) onOpenFile(target);',
         '  };',
-        '  // Rubato: editing a preview tab keeps it, as in an IDE.',
-        '  const onPendingChange = useStableCallback((path: string, pending: boolean) => {',
-        '    if (pending) useRightPanelStore.getState().pinFile(threadRef, path);',
-        '    reportPendingChange(path, pending);',
-        '  });',
         '',
       ].join('\n'),
       'replace'],
@@ -337,7 +252,7 @@ export const fileExplorerEdits = {
       ].join('\n')],
     ['                workspaceMutationId={workspaceMutationId}\n                {...(previewPath\n                  ? {\n                      onRefreshSelectedFile:',
       [
-        '                onPinFile={(path) => useRightPanelStore.getState().pinFile(threadRef, path)}',
+        '                onPinFile={(path) => useRightPanelStore.getState().keepFile(threadRef, path)}',
         '                onEntryRenamed={(from, to) =>',
         '                  useRightPanelStore.getState().renameFilePaths(threadRef, from, to)',
         '                }',

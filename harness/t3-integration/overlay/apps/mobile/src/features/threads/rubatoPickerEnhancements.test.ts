@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, type ServerConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -25,6 +25,7 @@ const makeOption = (
   subtitle = "",
 ): ModelOption => ({
   key: `${instanceId}:${model}`,
+  slug: model,
   label: model,
   subtitle,
   providerKey: instanceId,
@@ -232,6 +233,19 @@ describe("mobile legacy AGY migration & favorites normalization", () => {
   });
 
   it("filters local-AGY options out of buildModelOptions and /model popover while keeping non-local Antigravity and unlocking legacy threads", () => {
+    const effortCapabilities = {
+      optionDescriptors: [{
+        id: "reasoningEffort",
+        label: "Reasoning",
+        type: "select" as const,
+        options: [
+          { id: "low", label: "Low" },
+          { id: "medium", label: "Medium" },
+          { id: "high", label: "High", isDefault: true },
+        ],
+        currentValue: "high",
+      }],
+    };
     const fullConfig = {
       providers: [
         {
@@ -243,8 +257,8 @@ describe("mobile legacy AGY migration & favorites normalization", () => {
           status: "ready",
           auth: { status: "authenticated" },
           models: [
-            { slug: "agy/main/gemini-4-neon", name: "Neon 4", isDefault: true, capabilities: { optionDescriptors: [] } },
-            { slug: "agy/sub/gemini-4-neon", name: "Neon 4 [sub]", isDefault: false, capabilities: { optionDescriptors: [] } },
+            { slug: "agy/main/gemini-4-neon", name: "Neon 4", isDefault: true, capabilities: effortCapabilities },
+            { slug: "agy/sub/gemini-4-neon", name: "Neon 4 [sub]", isDefault: false, capabilities: effortCapabilities },
           ],
         },
         {
@@ -343,7 +357,7 @@ describe("mobile legacy AGY migration & favorites normalization", () => {
           rubato: { driver: "rubato-pi", enabled: true },
         },
       },
-    } as unknown as T3ServerConfig;
+    } as unknown as ServerConfig;
 
     const lockedLow = {
       instanceId: ProviderInstanceId.make("rubato"),

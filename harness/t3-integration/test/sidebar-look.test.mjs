@@ -43,7 +43,7 @@ test('a folded shelf header reads "Settled (4)" with v0.1.0 tones and an upward 
 
 test('the undo notice is a card at the top of the footer, which pads 4px top and bottom', skip, async () => {
   const chrome = await applied('apps/web/src/components/sidebar/SidebarChrome.tsx');
-  assert.match(chrome, /<SidebarFooter>\n\s+<RubatoThreadUndoNotice \/>/);
+  assert.match(chrome, /<SidebarFooter className="@container">\n\s+<RubatoThreadUndoNotice \/>/);
   assert.doesNotMatch(chrome, /<SidebarThreadUndoNotice \/>/);
   const notice = await applied('apps/web/src/components/sidebar/RubatoThreadUndoNotice.tsx');
   assert.match(notice, /<Alert role="status" variant="sidebar">/);
@@ -53,26 +53,30 @@ test('the undo notice is a card at the top of the footer, which pads 4px top and
 
 test('the narrow-window project picker keeps Rubato\'s order instead of lifting pinned projects', skip, async () => {
   const sidebar = await applied('apps/web/src/components/Sidebar.tsx');
-  const lookups = sidebar.slice(sidebar.indexOf('const projectScopeItems = ['), sidebar.indexOf('return {', sidebar.indexOf('const projectScopeItems = [')));
-  assert.match(lookups, /\.\.\.projectGroups\.filter\(\(group\) => !group\.archived\)\.map\(/);
-  assert.doesNotMatch(lookups, /pickableProjectGroups/);
+  const scopeDecl = sidebar.slice(sidebar.indexOf('const scopeGroups ='), sidebar.indexOf('resolveSidebarProjectScope', sidebar.indexOf('const scopeGroups =')));
+  assert.match(scopeDecl, /const scopeGroups = projectGroups\.filter\(\(group\) => !group\.archived\);/);
+  assert.doesNotMatch(scopeDecl, /pickableProjectGroups/);
 });
 
 test('the narrow-window drawer and project picker keep v0.1.0\'s size and gear', skip, async () => {
   const ui = await applied('apps/web/src/components/ui/sidebar.tsx');
   assert.match(ui, /const SIDEBAR_WIDTH_MOBILE = "auto";/);
   const sidebar = await applied('apps/web/src/components/Sidebar.tsx');
-  assert.match(sidebar, /anchor=\{rubatoSearchFieldRef\}\n\s+collisionAvoidance=\{\{ side: "flip", align: "shift" \}\}\n\s+className="max-w-\[min\(18rem,var\(--available-width\)\)\] overflow-hidden"/);
+  assert.match(sidebar, /anchorRef=\{rubatoSearchFieldRef\}/);
   assert.match(sidebar, /searchFieldRef=\{rubatoSearchFieldRef\}/);
-  assert.doesNotMatch(sidebar, /<ProjectRowActions/);
-  assert.match(sidebar, /<Button\n\s+className="ml-auto"\n\s+size="icon-xs"/);
+  const scopeMenu = await applied('apps/web/src/components/sidebar/SidebarProjectScopeMenu.tsx');
+  assert.match(scopeMenu, /anchor=\{anchorRef\}\n\s+collisionAvoidance=\{\{ side: "flip", align: "shift" \}\}\n\s+className="max-w-\[min\(18rem,var\(--available-width\)\)\] overflow-hidden"/);
+  assert.doesNotMatch(scopeMenu, /<ProjectRowActions/);
+  assert.match(scopeMenu, /<Button\n\s+className="ml-auto"\n\s+size="icon-xs"/);
   const header = await applied('apps/web/src/components/sidebar/SidebarThreadHeader.tsx');
   assert.match(header, /<div ref=\{searchFieldRef\} className="flex h-8 min-w-0 flex-1/);
 });
 
 test('thread cards hide the execution environment badge by default on desktop and mobile', skip, async () => {
-  const layout = await applied('packages/client-runtime/src/threadRowLayout.ts');
-  assert.match(layout, /hidden: \["environment:wide", "branch:wide"\],/);
-  assert.match(layout, /hidden: \["environment:wide", "projectName", "branch:wide", "terminals", "subagents", "issues"\],/);
-  assert.doesNotMatch(layout, /bottom: \[\s*"environment:wide"/);
+  const desktopLayout = await applied('packages/shared/src/sidebarRowLayout.ts');
+  assert.match(desktopLayout, /hidden: \["environment:wide", "branch:wide"\],/);
+  assert.doesNotMatch(desktopLayout, /bottom: \[\s*"environment:wide"/);
+  const mobileLayout = await applied('packages/client-runtime/src/threadRowLayout.ts');
+  assert.match(mobileLayout, /hidden: \["environment:wide", "projectName", "branch:wide", "terminals", "subagents", "issues"\],/);
+  assert.doesNotMatch(mobileLayout, /bottom: \[\s*"environment:wide"/);
 });

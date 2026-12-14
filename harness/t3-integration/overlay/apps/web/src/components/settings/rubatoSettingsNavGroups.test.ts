@@ -8,7 +8,7 @@ describe("the settings menu in Rubato's 4-group cognitive layout", () => {
     expect(SETTINGS_NAV_GROUPS.map((group) => group.paths)).toEqual([
       ["/settings/onboarding"],
       ["/settings/providers", "/settings/models", "/settings/companion", "/settings/prompts", "/settings/chat", "/settings/threads"],
-      ["/settings/browser", "/settings/permissions", "/settings/voice", "/settings/connections"],
+      ["/settings/tools", "/settings/browser", "/settings/permissions", "/settings/voice", "/settings/connections"],
       ["/settings/appearance", "/settings/sidebar", "/settings/notifications", "/settings/keybindings"],
       ["/settings/projects", "/settings/source-control", "/settings/maintenance", "/settings/about"],
     ]);

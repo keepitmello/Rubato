@@ -18,8 +18,8 @@ export const depsOverlays = [];
 
 export const depsEdits = {
   'apps/mobile/package.json': [
-    ['    "@clerk/expo": "catalog:",\n    "@clerk/expo-native-components": "0.4.8",\n    "@effect/atom-react": "catalog:",',
-      '    "@bacons/apple-targets": "5.0.0",\n    "@clerk/expo": "catalog:",\n    "@clerk/expo-native-components": "0.4.8",\n    "@config-plugins/react-native-webrtc": "15.0.2",\n    "@effect/atom-react": "catalog:",', 'replace'],
+    ['    "@clerk/expo": "catalog:",\n    "@clerk/expo-native-components": "1.1.3",\n    "@effect/atom-react": "catalog:",',
+      '    "@bacons/apple-targets": "5.0.0",\n    "@clerk/expo": "catalog:",\n    "@clerk/expo-native-components": "1.1.3",\n    "@config-plugins/react-native-webrtc": "15.0.2",\n    "@effect/atom-react": "catalog:",', 'replace'],
     ['    "@legendapp/list": "catalog:",\n    "@material/material-color-utilities": "0.3.0",',
       '    "@legendapp/list": "catalog:",\n    "@livekit/react-native": "3.1.0",\n    "@livekit/react-native-expo-plugin": "1.1.0",\n    "@livekit/react-native-webrtc": "150.1.1",\n    "@material/material-color-utilities": "0.3.0",', 'replace'],
     ['    "gt-react-native": "12.0.0-samsara.15",\n    "pele": "catalog:",',

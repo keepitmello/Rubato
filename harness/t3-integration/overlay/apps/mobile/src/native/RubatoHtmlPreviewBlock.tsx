@@ -64,18 +64,20 @@ export function RubatoHtmlPreviewBlock(props: {
   );
 
   const handleMessage = (event: WebViewMessageEvent) => {
+    let parsed: { type?: unknown; height?: unknown } | null = null;
     try {
-      const parsed = JSON.parse(event.nativeEvent.data) as { type?: unknown; height?: unknown };
-      if (
-        parsed?.type === "rubato-html-height" &&
-        typeof parsed.height === "number" &&
-        Number.isFinite(parsed.height) &&
-        parsed.height > 0
-      ) {
-        setHeight(Math.max(MIN_INLINE_HEIGHT, Math.min(MAX_INLINE_HEIGHT, Math.ceil(parsed.height) + 8)));
-      }
+      parsed = JSON.parse(event.nativeEvent.data) as { type?: unknown; height?: unknown };
     } catch {
       // Ignore non-JSON or unrelated messages from the preview document.
+      return;
+    }
+    if (
+      parsed?.type === "rubato-html-height" &&
+      typeof parsed.height === "number" &&
+      Number.isFinite(parsed.height) &&
+      parsed.height > 0
+    ) {
+      setHeight(Math.max(MIN_INLINE_HEIGHT, Math.min(MAX_INLINE_HEIGHT, Math.ceil(parsed.height) + 8)));
     }
   };
 

@@ -1,10 +1,8 @@
 import type { RightPanelSurface, ThreadRightPanelState } from "./rightPanelStore";
 
 /**
- * File tabs as an IDE explorer keeps them. A file opened from the explorer is a
- * preview: it takes the place of the current preview tab instead of adding a
- * tab per click, and stays once pinned (double-click, edit, or an open from
- * anywhere else). Renames and deletes in the explorer follow into the tabs.
+ * Keeps open workspace file tabs synchronized when the explorer renames or
+ * moves entries to the trash (preview/keep tabs are handled natively by T3).
  */
 export type FileSurface = Extract<RightPanelSurface, { kind: "file" }>;
 
@@ -12,50 +10,6 @@ const isWorkspaceFile = (surface: RightPanelSurface): surface is FileSurface =>
   surface.kind === "file" && surface.attachment === undefined;
 
 const within = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
-
-function withoutPreview(surface: FileSurface): FileSurface {
-  const { preview: _preview, ...pinned } = surface;
-  return pinned;
-}
-
-/** The tab list after opening `surface`. An existing tab stays where it is. */
-export function placeFileSurface(
-  surfaces: readonly RightPanelSurface[],
-  surface: FileSurface,
-  preview: boolean,
-): RightPanelSurface[] {
-  const existing = surfaces.find((entry) => entry.id === surface.id);
-  if (existing) {
-    // Opening a preview tab from anywhere but the explorer pins it.
-    const next =
-      existing.kind === "file" && existing.preview === true && preview
-        ? { ...surface, preview: true }
-        : withoutPreview(surface);
-    return surfaces.map((entry) => (entry.id === surface.id ? next : entry));
-  }
-  if (!preview) return [...surfaces, withoutPreview(surface)];
-  const next: FileSurface = { ...surface, preview: true };
-  const index = surfaces.findIndex((entry) => entry.kind === "file" && entry.preview === true);
-  return index < 0
-    ? [...surfaces, next]
-    : surfaces.map((entry, position) => (position === index ? next : entry));
-}
-
-export function pinFileSurface(
-  state: ThreadRightPanelState,
-  relativePath: string,
-): ThreadRightPanelState {
-  const id = `file:${relativePath}`;
-  if (!state.surfaces.some((entry) => entry.id === id && entry.kind === "file" && entry.preview)) {
-    return state;
-  }
-  return {
-    ...state,
-    surfaces: state.surfaces.map((entry) =>
-      entry.id === id && entry.kind === "file" ? withoutPreview(entry) : entry,
-    ),
-  };
-}
 
 /** Moves the tabs of `from` (a file, or a folder and everything in it) to `to`. */
 export function renameFileSurfaces(

@@ -48,10 +48,11 @@ function formatPercentage(value: number | null): string | null {
 
 export function formatColdCacheDescription(
   contextWindow: ContextWindowSnapshot | null | undefined,
+  locale?: string | undefined,
 ): string {
   const usedTokens = contextWindow?.usedTokens ?? null;
   if (usedTokens !== null && Number.isFinite(usedTokens) && usedTokens > 0) {
-    const tokens = formatContextWindowTokens(usedTokens);
+    const tokens = formatContextWindowTokens(usedTokens, locale);
     const percent = formatPercentage(contextWindow?.usedPercentage ?? null);
     if (percent !== null) {
       return `This session has ${tokens} of context (${percent}%) and its prompt cache is cold. Send anyway?`;

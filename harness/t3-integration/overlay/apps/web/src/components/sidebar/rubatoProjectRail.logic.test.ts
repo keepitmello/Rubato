@@ -391,7 +391,7 @@ describe("companion unread badge", () => {
     expect(hasCompanionUnread(comp, [seen], {})).toBe(false);
 
     // Local visit timestamp clears unread too.
-    expect(hasCompanionUnread(comp, [unseen], { "env-a:room-1": ago(0) })).toBe(false);
+    expect(hasCompanionUnread(comp, [unseen], { "env:room-1": ago(0) })).toBe(false);
 
     // Archived companion thread stays quiet.
     const archived = thread("room-1", "comp", { latestRun: run(ago(HOUR)), archivedAt: ago(0) });

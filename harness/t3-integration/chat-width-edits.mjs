@@ -36,16 +36,12 @@ const SETTINGS_TEST_NEW = [
   '    (chatWidthPercent) => {',
   '      const settings = decodeClientSettings({ chatWidthPercent });',
   '      expect(encodeClientSettings(settings).chatWidthPercent).toBe(chatWidthPercent);',
-  '      expect(decodeClientSettingsPatch({ chatWidthPercent }).chatWidthPercent).toBe(',
-  '        chatWidthPercent,',
-  '      );',
   '    },',
   '  );',
   '',
   '  it("rejects widths outside the slider range", () => {',
   '    for (const chatWidthPercent of [MIN_CHAT_WIDTH_PERCENT - 1, MAX_CHAT_WIDTH_PERCENT + 1, 50.5]) {',
   '      expect(() => decodeClientSettings({ chatWidthPercent })).toThrow();',
-  '      expect(() => decodeClientSettingsPatch({ chatWidthPercent })).toThrow();',
   '    }',
   '  });',
   '',
@@ -139,17 +135,16 @@ export const chatWidthEdits = {
       '  chatWidthPercent: ChatWidthPercent.pipe(\n    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_WIDTH_PERCENT)),\n  ),\n',
       'replace',
     ],
-    ['  chatWidth: Schema.optionalKey(ChatWidth),\n', '  chatWidthPercent: Schema.optionalKey(ChatWidthPercent),\n', 'replace'],
   ],
   'packages/contracts/src/settings.test.ts': [
     [
-      '  ClaudeSettings,\n  DEFAULT_SERVER_SETTINGS,\n  globalIdleCompaction,\n  idleCompactionPatch,\n  PROJECT_SCOPED_SERVER_SETTING_KEYS,\n',
-      '  ClaudeSettings,\n  DEFAULT_CHAT_WIDTH_PERCENT,\n  DEFAULT_SERVER_SETTINGS,\n  globalIdleCompaction,\n  idleCompactionPatch,\n  MAX_CHAT_WIDTH_PERCENT,\n  MIN_CHAT_WIDTH_PERCENT,\n  PROJECT_SCOPED_SERVER_SETTING_KEYS,\n',
+      '  ClaudeSettings,\n  DEFAULT_SERVER_SETTINGS,\n',
+      '  ClaudeSettings,\n  DEFAULT_CHAT_WIDTH_PERCENT,\n  DEFAULT_SERVER_SETTINGS,\n  MAX_CHAT_WIDTH_PERCENT,\n  MIN_CHAT_WIDTH_PERCENT,\n',
       'replace',
     ],
     // v0.1.11 dropped the preset tests this block replaced, so ours goes before the
     // next Client settings group.
-    ['describe("ClientSettings notifications", () => {\n', SETTINGS_TEST_NEW],
+    ['describe("ClientSettings quit confirmation", () => {\n', SETTINGS_TEST_NEW],
   ],
   'apps/web/src/index.css': [
     [

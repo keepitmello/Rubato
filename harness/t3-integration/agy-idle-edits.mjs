@@ -20,30 +20,16 @@ export const agyIdleEdits = {
       'replace',
     ],
     [
-      `      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
-        Math.max(
-          1,
+      '        const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;',
+      `        const override =
           options.idleTimeoutMs ??
-            (runtime.providerSession.capabilities.turns.supportsNativeResume === true
-              ? DEFAULT_IDLE_TIMEOUT_MS
-              : NO_NATIVE_RESUME_IDLE_TIMEOUT_MS),
-        );`,
-      `      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
-        Math.max(
-          1,
-          options.idleTimeoutMs ??
-            runtime.idleTimeoutMs?.() ??
-            (runtime.driver === "antigravity"
-              ? resolveAgyIdleTimeoutMs()
-              : runtime.providerSession.capabilities.turns.supportsNativeResume === true
-                ? DEFAULT_IDLE_TIMEOUT_MS
-                : NO_NATIVE_RESUME_IDLE_TIMEOUT_MS),
-        );`,
+          runtime.idleTimeoutMs ??
+          (runtime.driver === "antigravity" ? resolveAgyIdleTimeoutMs() : undefined);`,
       'replace',
     ],
     [
-      `          const hasPendingWork =
-            (probedRuntime.hasPendingBackgroundWork === undefined`,
+      `          const hasPendingRuntimeWork =
+            probedRuntime.hasPendingBackgroundWork === undefined`,
       `          // Rubato: never evict a session while an approval or elicitation request is pending.
           const hasPendingRuntimeRequests = Effect.forEach(entry.attachedThreadIds, (threadId) =>
             projectionStore.getThreadRecords(threadId, ["runtimeRequests"], {
@@ -62,11 +48,10 @@ export const agyIdleEdits = {
             Effect.orElseSucceed(() => true),
           );
           if (yield* hasPendingRuntimeRequests) {
-            yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
-            return yield* releaseIfStillIdle(input);
+            return "retry";
           }
-          const hasPendingWork =
-            (probedRuntime.hasPendingBackgroundWork === undefined`,
+          const hasPendingRuntimeWork =
+            probedRuntime.hasPendingBackgroundWork === undefined`,
       'replace',
     ],
     [
@@ -109,8 +94,7 @@ export const agyIdleEdits = {
             remaining.busyTurns.size === 0 &&
             remaining.idleGeneration === input.generation
           ) {
-            yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
-            return yield* releaseIfStillIdle(input);
+            return "retry";
           }`,
       'replace',
     ],
@@ -122,16 +106,10 @@ export const agyIdleEdits = {
       'replace',
     ],
     [
-      `        const canReportBackgroundWork =
-          continuationRequests !== undefined &&
-          (flavor.followAgentWorkState === true || Boolean(flavor.enablePostSettleContinuation));
-        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
-          if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;`,
-      `        const canReportBackgroundWork =
-          flavor.hasExtraPendingBackgroundWork !== undefined ||
-          (continuationRequests !== undefined &&
-            (flavor.followAgentWorkState === true || Boolean(flavor.enablePostSettleContinuation)));
-        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
+      `        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
+          if (pendingWirePrompts.size > 0) return true;`,
+      `        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
+          if (pendingWirePrompts.size > 0) return true;
           if (
             flavor.hasExtraPendingBackgroundWork !== undefined &&
             (yield* flavor
@@ -139,8 +117,7 @@ export const agyIdleEdits = {
               .pipe(Effect.catchCause(() => Effect.succeed(true))))
           ) {
             return true;
-          }
-          if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;`,
+          }`,
       'replace',
     ],
     [
@@ -175,7 +152,7 @@ export const agyIdleEdits = {
   ],
   'apps/server/src/orchestration-v2/ProviderSessionManager.test.ts': [
     [
-      'it.effect("ProviderSessionManagerV2 releases sessions when provider event streams fail", () =>\n',
+      'it.effect("ProviderSessionManagerV2 releases sessions when their provider instance retires", () =>\n',
       [
         'it.effect("ProviderSessionManagerV2 defers idle release while a live approval request is pending and releases once resolved", () =>',
         '  Effect.gen(function* () {',
@@ -199,14 +176,69 @@ export const agyIdleEdits = {
         '      yield* eventSink.write({',
         '        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],',
         '      });',
-        '      const pendingRequest = yield* makePendingRuntimeRequestEvents({',
-        '        idAllocator,',
-        '        threadId,',
-        '        providerSessionId,',
-        '        providerThread,',
-        '        now,',
+        '      const requestId = yield* idAllocator.allocate.runtimeRequest({',
+        '        driver: CODEX_DRIVER,',
+        '        nativeRequestId: "pending-approval",',
         '      });',
-        '      yield* eventSink.write({ events: pendingRequest.events });',
+        '      const nodeId = idAllocator.derive.approvalNode({ requestId });',
+        '      const node = {',
+        '        id: nodeId,',
+        '        threadId,',
+        '        runId: null,',
+        '        parentNodeId: null,',
+        '        rootNodeId: nodeId,',
+        '        kind: "approval_request" as const,',
+        '        status: "waiting" as const,',
+        '        countsForRun: false,',
+        '        providerThreadId: providerThread.id,',
+        '        providerTurnId: null,',
+        '        nativeItemRef: null,',
+        '        runtimeRequestId: requestId,',
+        '        checkpointScopeId: null,',
+        '        startedAt: now,',
+        '        completedAt: null,',
+        '      };',
+        '      const request = {',
+        '        id: requestId,',
+        '        nodeId,',
+        '        providerTurnId: null,',
+        '        nativeRequestRef: {',
+        '          driver: CODEX_DRIVER,',
+        '          nativeId: "pending-approval",',
+        '          strength: "strong" as const,',
+        '        },',
+        '        kind: "command" as const,',
+        '        status: "pending" as const,',
+        '        responseCapability: {',
+        '          type: "live" as const,',
+        '          providerSessionId,',
+        '        },',
+        '        createdAt: now,',
+        '        resolvedAt: null,',
+        '      };',
+        '      const runtimeRequestEvent = {',
+        '        id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),',
+        '        type: "runtime-request.updated" as const,',
+        '        threadId,',
+        '        nodeId,',
+        '        driver: CODEX_DRIVER,',
+        '        occurredAt: now,',
+        '        payload: request,',
+        '      };',
+        '      yield* eventSink.write({',
+        '        events: [',
+        '          {',
+        '            id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),',
+        '            type: "node.updated" as const,',
+        '            threadId,',
+        '            nodeId,',
+        '            driver: CODEX_DRIVER,',
+        '            occurredAt: now,',
+        '            payload: node,',
+        '          },',
+        '          runtimeRequestEvent,',
+        '        ],',
+        '      });',
         '      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });',
         '',
         '      // Pending approval blocks idle release past the idle timeout.',
@@ -216,9 +248,6 @@ export const agyIdleEdits = {
         '      assert.equal((yield* Ref.get(state)).closeCount, 0);',
         '',
         '      // Once resolved, the session releases cleanly on the next idle window.',
-        '      const runtimeRequestEvent = pendingRequest.events.find(',
-        '        (event) => event.type === "runtime-request.updated",',
-        '      )!;',
         '      yield* eventSink.write({',
         '        events: [',
         '          {',
@@ -244,40 +273,23 @@ export const agyIdleEdits = {
   ],
   'apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts': [
     [
-      '  it.effect("quarantines callbacks from a failed rollback replacement before retrying", () =>\n',
+      '  it.effect("retains finalized ACP prompts until every wire call settles", () =>\n',
       [
         '  it.effect("reports pending background work from flavor.hasExtraPendingBackgroundWork", () =>',
         '    Effect.gen(function* () {',
-        '      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;',
-        '      const mockAgentPath = yield* bundledMockAgentPath;',
         '      let extraPending = true;',
-        '      const instanceId = ProviderInstanceId.make("acp-extra-pending-work");',
-        '      const adapter = yield* makeAcpAdapterV2({',
-        '        instanceId,',
-        '        flavor: {',
-        '          driver: ACP_TEST_DRIVER,',
-        '          capabilities: AcpProviderCapabilitiesV2,',
-        '          makeRuntime: makeMockRuntime({ childProcessSpawner, mockAgentPath }),',
-        '          hasExtraPendingBackgroundWork: () => Effect.sync(() => extraPending),',
-        '        },',
-        '        selfInvocation: yield* resolveSelfInvocation(),',
+        '      const acp = yield* openAcpHarness({',
+        '        instanceId: ProviderInstanceId.make("acp-extra-pending-work"),',
+        '        threadId: ThreadId.make("thread-extra-pending-work"),',
+        '        ensureThread: false,',
+        '        flavor: { hasExtraPendingBackgroundWork: () => Effect.sync(() => extraPending) },',
         '      });',
-        '      const threadId = ThreadId.make("thread-extra-pending-work");',
-        '      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({',
-        '        runtimeMode: "full-access", interactionMode: "default", cwd: process.cwd(),',
-        '      });',
-        '      const modelSelection = { instanceId, model: "default" } as const;',
-        '      const runtime = yield* adapter.openSession({',
-        '        threadId,',
-        '        providerSessionId: ProviderSessionId.make("session-extra-pending-work"),',
-        '        modelSelection,',
-        '        runtimePolicy,',
-        '      });',
+        '      const runtime = acp.harness.session;',
         '      assert.isDefined(runtime.hasPendingBackgroundWork);',
         '      assert.isTrue(yield* runtime.hasPendingBackgroundWork!);',
         '      extraPending = false;',
         '      assert.isFalse(yield* runtime.hasPendingBackgroundWork!);',
-        '    }).pipe(Effect.provide(layerTest)),',
+        '    }).pipe(Effect.scoped, Effect.provide(layerTest)),',
         '  );',
         '',
         '',

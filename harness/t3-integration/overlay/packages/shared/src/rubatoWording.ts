@@ -187,6 +187,79 @@ function rubatoMessage(source: string, wording: Wording): string | null {
   return korean === undefined ? null : icuMessage(korean, text.names);
 }
 
+// ── Compiled GT AST entries (gt-react 12+): strings plus [name] / [name, kind, branches] ──
+
+function isCompiledAstNode(value: unknown): value is ReadonlyArray<unknown> {
+  if (!Array.isArray(value)) return false;
+  if (value.length === 1 && typeof value[0] === "string") return true;
+  return (
+    value.length === 3 &&
+    typeof value[0] === "string" &&
+    (value[1] === "plural" || value[1] === "select" || value[1] === "selectordinal") &&
+    isRecord(value[2])
+  );
+}
+
+function isCompiledAstArray(value: unknown): value is ReadonlyArray<unknown> {
+  return (
+    Array.isArray(value) &&
+    value.some(isCompiledAstNode) &&
+    value.every((part) => typeof part === "string" || isCompiledAstNode(part))
+  );
+}
+
+function astSourceText(source: unknown, pluralVar?: string): SourceText | null {
+  if (typeof source === "string") return { key: normalize(source), names: [] };
+  if (!Array.isArray(source)) return null;
+  let text = "";
+  const names: string[] = [];
+  for (const part of source) {
+    if (typeof part === "string") {
+      text += part;
+      continue;
+    }
+    if (Array.isArray(part) && part.length === 1 && typeof part[0] === "string") {
+      const varName = part[0] === "#" && pluralVar !== undefined ? pluralVar : part[0];
+      text += `{${names.length}}`;
+      names.push(varName);
+      continue;
+    }
+    if (Array.isArray(part) && part.length === 3 && typeof part[0] === "string" && part[1] === "plural" && isRecord(part[2])) {
+      if (!("other" in part[2]) || Object.keys(part[2]).some((key) => key.startsWith("="))) return null;
+      const inner = astSourceText(part[2].other, part[0]);
+      if (!inner) return null;
+      text += inner.key.replace(/\{(\d+)\}/g, (_whole, at: string) => `{${names.length + Number(at)}}`);
+      names.push(...inner.names);
+      continue;
+    }
+    return null;
+  }
+  return { key: normalize(text), names };
+}
+
+function compiledAstMessage(korean: string, names: ReadonlyArray<string>): unknown {
+  const out: Array<string | readonly [string]> = [];
+  const token = /\{(\d+)\}|[{}]|<\d+\/>/g;
+  let last = 0;
+  for (let match = token.exec(korean); match; match = token.exec(korean)) {
+    if (match.index > last) out.push(korean.slice(last, match.index));
+    const value = match[1];
+    const name = value === undefined ? undefined : names[Number(value)];
+    if (name === undefined) return null;
+    out.push([name]);
+    last = match.index + match[0].length;
+  }
+  if (last < korean.length) out.push(korean.slice(last));
+  return out.length === 1 && typeof out[0] === "string" ? out[0] : out;
+}
+
+function rubatoCompiledAst(source: ReadonlyArray<unknown>, wording: Wording): unknown {
+  const text = astSourceText(source);
+  if (!text) return null;
+  const korean = text.names.length === 0 ? wording.exact.get(text.key) : wording.templates.get(text.key);
+  return korean === undefined ? null : compiledAstMessage(korean, text.names);
+}
+
 // ── JSX entries (<T>…</T>): a list of text, values ({k}) and elements ({t}) ──
 
 type Part = string | Readonly<Record<string, unknown>>;
@@ -208,7 +281,7 @@ function jsxText(source: unknown): JsxText | null {
   for (const part of parts(source)) {
     if (typeof part === "string") key += part;
     else if (isRecord(part) && "t" in part) key += `<${elements.push(part) - 1}/>`;
-    else if (isRecord(part) && "k" in part) key += `{${values.push(part) - 1}}`;
+    else if (isRecord(part) && ("k" in part || "v" in part)) key += `{${values.push(part) - 1}}`;
     else return null;
   }
   return { key: normalize(key), values, elements };
@@ -219,7 +292,9 @@ function jsxText(source: unknown): JsxText | null {
  * select). i18n/extract.mjs uses it to leave T3's catalog text to T3's translators.
  */
 export function catalogKey(source: unknown): string | null {
-  return typeof source === "string" ? (sourceText(source)?.key ?? null) : (jsxText(source)?.key ?? null);
+  if (typeof source === "string") return sourceText(source)?.key ?? null;
+  if (isCompiledAstArray(source)) return astSourceText(source)?.key ?? null;
+  return jsxText(source)?.key ?? null;
 }
 
 function rubatoJsx(source: unknown, upstream: unknown, wording: Wording): unknown {
@@ -310,9 +385,60 @@ export function withGitHubPrTerm(message: string): string {
   return copied === 0 ? message : result + message.slice(copied);
 }
 
+function applyPrTermDeep(value: unknown): unknown {
+  if (typeof value === "string") return PR_TERM.reduce((text, [pattern, to]) => text.replace(pattern, to), value);
+  if (Array.isArray(value)) return value.map(applyPrTermDeep);
+  if (isRecord(value)) {
+    let changed = false;
+    const next: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      const updated = applyPrTermDeep(entry);
+      if (updated !== entry) changed = true;
+      next[key] = updated;
+    }
+    return changed ? next : value;
+  }
+  return value;
+}
+
 function prTermEntry(value: unknown): unknown {
   if (typeof value === "string") return withGitHubPrTerm(value);
-  if (Array.isArray(value)) return value.map((part) => (typeof part === "string" ? withGitHubPrTerm(part) : part));
+  if (Array.isArray(value)) {
+    if (
+      value.length === 3 &&
+      typeof value[0] === "string" &&
+      (value[1] === "select" || value[1] === "plural" || value[1] === "selectordinal") &&
+      isRecord(value[2])
+    ) {
+      const isProviderSwitch = value[1] === "select" && "mr" in value[2];
+      let changed = false;
+      const nextBranches: Record<string, unknown> = {};
+      for (const [key, branch] of Object.entries(value[2])) {
+        const updated =
+          isProviderSwitch && key !== "mr" && key !== "cr" ? applyPrTermDeep(branch) : prTermEntry(branch);
+        if (updated !== branch) changed = true;
+        nextBranches[key] = updated;
+      }
+      return changed ? [value[0], value[1], nextBranches] : value;
+    }
+    let changed = false;
+    const next = value.map((part) => {
+      const updated = prTermEntry(part);
+      if (updated !== part) changed = true;
+      return updated;
+    });
+    return changed ? next : value;
+  }
+  if (isRecord(value) && value.t === "Select" && isRecord(value.d) && isRecord(value.d.b) && "mr" in value.d.b) {
+    let changed = false;
+    const nextBranches: Record<string, unknown> = {};
+    for (const [key, branch] of Object.entries(value.d.b)) {
+      const updated = key !== "mr" && key !== "cr" ? applyPrTermDeep(branch) : branch;
+      if (updated !== branch) changed = true;
+      nextBranches[key] = updated;
+    }
+    return changed ? { ...value, d: { ...value.d, b: nextBranches } } : value;
+  }
   return value;
 }
 
@@ -355,10 +481,17 @@ export function brandRubatoCatalog<T>(catalog: T): T {
  */
 export function withRubatoWording(upstream: Catalog, english: Catalog, dictionary: UiDictionary): Catalog {
   const wording = indexWording(dictionary);
+  const compiled = Object.values(english).some(isCompiledAstArray);
   const merged: Record<string, unknown> = { ...upstream };
   for (const [hash, source] of Object.entries(english)) {
     const korean =
-      typeof source === "string" ? rubatoMessage(source, wording) : rubatoJsx(source, upstream[hash], wording);
+      typeof source === "string"
+        ? compiled
+          ? (wording.exact.get(normalize(source)) ?? null)
+          : rubatoMessage(source, wording)
+        : isCompiledAstArray(source)
+          ? rubatoCompiledAst(source, wording)
+          : rubatoJsx(source, upstream[hash], wording);
     if (korean !== null) merged[hash] = korean;
   }
   for (const [hash, value] of Object.entries(merged)) merged[hash] = brandCatalogValue(prTermEntry(value));

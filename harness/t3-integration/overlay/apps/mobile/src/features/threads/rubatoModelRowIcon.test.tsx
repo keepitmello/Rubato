@@ -47,6 +47,7 @@ function makeOption(overrides: {
 }): ModelOption {
   return {
     key: `${overrides.driver}:${overrides.model}`,
+    slug: overrides.model,
     label: overrides.model,
     subtitle: "Rubato",
     providerKey: overrides.driver,
@@ -73,8 +74,6 @@ function renderRow(option: ModelOption, showProvider = true) {
       favoritesLoaded
       onToggleFavorite={() => {}}
       showProvider={showProvider}
-      isFirst
-      isLast
       labelNumberOfLines={1}
     />,
   );

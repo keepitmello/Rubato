@@ -122,9 +122,9 @@ test('sidebar cards stay readable over the see-through material', { skip: !proce
   // A read or background thread's title sits one step below an unread one, never at the
   // secondary label's gray: 80% against 90-100% (sidebar-look-edits.mjs; T3's own is 75%).
   const title = row.slice(row.indexOf('variant !== "slim"'), row.indexOf('dir={textDirection(thread.title)}'));
-  assert.match(title, /variant !== "slim"\n\s+\? cn\(\n\s+titleWraps \? "line-clamp-2 break-words whitespace-normal" : "truncate",\n\s+shouldRecede\n\s+\? "text-foreground\/80"\n/);
-  assert.match(title, /: "text-foreground\/90",/);
-  assert.doesNotMatch(title, /text-foreground\/75/);
+  assert.match(title, /variant !== "slim"\n\s+\? cn\(\n\s+titleWraps \? "line-clamp-2 break-words whitespace-normal" : "truncate",\n\s+shouldRecede\n\s+\? "text-sidebar-foreground\/80"\n/);
+  assert.match(title, /: "text-sidebar-foreground\/90",/);
+  assert.doesNotMatch(title, /text-sidebar-foreground\/75/);
   // A working row no longer fades as a whole.
   assert.doesNotMatch(row, /status === "working" &&\n\s+"opacity-70/);
   // The default branch goes unnamed; the third line and its model logo stay.

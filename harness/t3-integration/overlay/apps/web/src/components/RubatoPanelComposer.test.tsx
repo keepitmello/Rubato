@@ -2,13 +2,25 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+vi.mock("~/i18n/I18nProvider", () => ({ useFormattingLocale: () => undefined }));
 // The send button reads its labels through GT, which the app sets up at startup.
 vi.mock("gt-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("gt-react")>()),
-  useGT:
-    () =>
-    (text: string, values: Record<string, unknown> = {}) =>
-      text.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key])),
+  useGT: () => {
+    const gt = (text: string | TemplateStringsArray | Record<string, unknown>, ...args: unknown[]): unknown => {
+      if (Array.isArray(text)) {
+        return text.reduce((out, part, i) => {
+          const arg = args[i];
+          const val = arg && typeof arg === "object" ? Object.values(arg as Record<string, unknown>).join("") : String(arg ?? "");
+          return out + part + (i < args.length ? val : "");
+        }, "");
+      }
+      if (text && typeof text === "object") return gt;
+      const values = (args[0] as Record<string, unknown> | undefined) ?? {};
+      return String(text).replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
+    };
+    return gt;
+  },
   useMessages: () => (text: string) => text,
   T: ({ children }: { children: ReactNode }) => children,
   Var: ({ children }: { children: ReactNode }) => children,

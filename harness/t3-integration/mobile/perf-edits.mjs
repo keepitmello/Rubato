@@ -24,7 +24,7 @@ export function rootPathnameFromState(state: NavigationState): string {
 }`, 'replace',
     ],
   ],
-  'apps/mobile/src/lib/threadActivity.ts': [
+  'packages/client-runtime/src/work-log/threadFeed.ts': [
     [
       '  const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();',
       '  const compactPromptRunIds = new Set<RunId>();\n  const compactedRunIds = new Set<RunId>();\n',

@@ -42,5 +42,5 @@ test('driver rejects slash-prefix-only checks and accepts Windows absolute paths
 test('inventory keeps Windows cwd sessions instead of requiring a leading slash', () => {
   assert.match(inventorySrc, /isAbsoluteLocalPath\(entry\.cwd\)/);
   assert.doesNotMatch(inventorySrc, /entry\.cwd\.startsWith\("\/"\)/);
-  assert.ok(inventorySrc.includes('split(/['), inventorySrc);
+  assert.ok(inventorySrc.includes('[\\\\/]'), inventorySrc);
 });

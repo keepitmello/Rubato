@@ -227,7 +227,7 @@ test("agyIdleEdits wire timeout, pending-approval protection, and Rubato MCP pen
   try {
     for (const rel of Object.keys(pin.targets)) {
       await mkdir(path.dirname(path.join(tmp, rel)), { recursive: true });
-      await writeFile(path.join(tmp, rel), execFileSync("git", ["-C", t3Source, "show", `${pin.upstreamCommit}:${rel}`]));
+      await writeFile(path.join(tmp, rel), execFileSync("git", ["-C", t3Source, "show", `${pin.upstreamCommit}:${rel}`], { maxBuffer: 1 << 28 }));
     }
     for (const rel of integrationOverlays) {
       await mkdir(path.dirname(path.join(tmp, rel)), { recursive: true });
@@ -236,14 +236,14 @@ test("agyIdleEdits wire timeout, pending-approval protection, and Rubato MCP pen
     assert.equal(applied.compatible, true);
 
     const psm = await readFile(path.join(tmp, "apps/server/src/orchestration-v2/ProviderSessionManager.ts"), "utf8");
-    assert.match(psm, /runtime\.idleTimeoutMs\?\.\(\) \?\?/);
+    assert.match(psm, /runtime\.idleTimeoutMs \?\?/);
     assert.match(psm, /runtime\.driver === "antigravity"\s*\? resolveAgyIdleTimeoutMs\(\)/);
     assert.match(psm, /hasPendingRuntimeRequests/);
     assert.match(psm, /keepIf: hasPendingRuntimeRequests/);
     assert.match(psm, /const remaining = \(yield\* Ref\.get\(sessions\)\)\.get\(key\);/);
 
     const piAdapter = await readFile(path.join(tmp, "packages/provider-pi/src/server/adapter.ts"), "utf8");
-    assert.match(piAdapter, /idleTimeoutMs: \(\) => options\.idleTimeoutMs!\(input\.threadId\)/);
+    assert.match(piAdapter, /get idleTimeoutMs\(\)/);
     assert.match(piAdapter, /options\.hasPendingBackgroundWork\(input\.threadId\)/);
 
     const acp = await readFile(path.join(tmp, "packages/provider-acp/src/server/adapter.ts"), "utf8");

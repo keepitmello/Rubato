@@ -50,9 +50,6 @@ test('mobile ProviderInstanceIcon shows plain displayName text and hides thread-
   assert.ok(instanceSection.includes('{props.displayName}'), 'shows full displayName instead of 2-letter initials');
   assert.ok(!instanceSection.includes('borderRadius: 999'), 'no pill background behind mobile label');
 
-  const listItems = applyFile('apps/mobile/src/features/threads/thread-list-v2-items.tsx');
+  const listItems = applyFile('apps/mobile/src/features/threads/thread-list-items.tsx');
   assert.ok(listItems.includes('showBadge={false}'), 'mobile thread list cards hide account badge');
-
-  const subagentGroup = applyFile('apps/mobile/src/features/threads/thread-subagent-group.tsx');
-  assert.ok(subagentGroup.includes('showBadge ? "min-w-7 px-1.5" : "w-7"'));
 });

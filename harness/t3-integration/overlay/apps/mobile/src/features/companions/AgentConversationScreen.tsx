@@ -31,7 +31,7 @@ import { useSharedValue } from "react-native-reanimated";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { AppBar } from "../../components/ui/AppBar";
 import * as Dialog from "../../components/ui/Dialog";
-import { buildThreadFeed, createThreadFeedCache, type ThreadFeedLatestRun } from "../../lib/threadActivity";
+import { buildThreadFeed, createThreadFeedCache, type ThreadFeedLatestRun } from "@t3tools/client-runtime/work-log/thread-feed";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
@@ -89,24 +89,32 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
     let saved: readonly AgentTranscriptItem[] = NO_ITEMS;
     let version: string | undefined;
     return startRoomPoll(POLL_MS.working, async (signal) => {
+      const payload: Record<string, unknown> = {
+        threadId: params.threadId,
+        taskId: params.taskId,
+        live: true,
+      };
+      if (params.cwd) payload.cwd = params.cwd;
+      if (version) payload.version = version;
+      let result: AgentTranscript;
       try {
-        const result = await postRubato<AgentTranscript>(
+        result = await postRubato<AgentTranscript>(
           environmentId, AGENTS_ROUTE, "transcript",
-          { threadId: params.threadId, taskId: params.taskId,
-            ...(params.cwd ? { cwd: params.cwd } : {}), ...(version ? { version } : {}), live: true },
+          payload,
           { signal, timeoutMs: 8_000 },
         );
-        if (signal.aborted) return false;
-        version = result.version;
-        if (!result.unchanged) saved = result.items ?? NO_ITEMS;
-        const next = withWriting(saved, result.writing);
-        setTranscript(next);
-        setControllable(result.controllable);
-        setFailed(false);
-        return agentTurnOpen(next) ? POLL_MS.working : POLL_MS.waiting;
       } catch {
         if (!signal.aborted) setFailed(true);
+        return;
       }
+      if (signal.aborted) return false;
+      version = result.version;
+      if (!result.unchanged) saved = result.items ?? NO_ITEMS;
+      const next = withWriting(saved, result.writing);
+      setTranscript(next);
+      setControllable(result.controllable);
+      setFailed(false);
+      return agentTurnOpen(next) ? POLL_MS.working : POLL_MS.waiting;
     });
   }, [focused, environmentId, params.threadId, params.taskId, params.cwd, sent]);
 

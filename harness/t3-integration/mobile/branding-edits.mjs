@@ -74,8 +74,8 @@ export const mobileBrandingEdits = {
       '              : gt`No model installed · Add one using ${{ product: "Rubato" }} on ${{ environment: props.label }}`', 'replace'],
   ],
   'apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx': [
-    ['                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`}',
-      '                : gt`Turn on microphone access for ${{ product: "Rubato" }} in Settings to use voice input.`}', 'replace'],
+    ['                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`',
+      '                : gt`Turn on microphone access for ${{ product: "Rubato" }} in Settings to use voice input.`', 'replace'],
   ],
   'apps/mobile/src/state/use-thread-composer-state.ts': [
     ['        msg`Update this environment\'s ${{ product: "T3 Code" }} server to use side chats.`,',

@@ -23,12 +23,12 @@ export const mobileWorkingAgentsEdits = {
   ],
   // A row's agents at work sit at the start of the line with the provider's logo, so the row keeps
   // its height; in a layout without that logo, under the title.
-  'apps/mobile/src/features/threads/thread-list-v2-items.tsx': [
+  'apps/mobile/src/features/threads/thread-list-items.tsx': [
     ['  readonly snoozePresetMinute: string | undefined;\n  readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;\n  readonly project: EnvironmentProject | null;\n',
       '  /** Rubato: the agents this thread runs, folded to one line (rubato-shell/workingAgents.tsx). */\n'
         + '  readonly rubatoAgentsSummary?: ReactNode;\n'],
-    ['    <ThreadRowLines\n      content={rowItemContent}\n      layout={rowLayout}\n',
-      '    <ThreadRowLines\n      content={rowItemContent}\n      layout={rowLayout}\n      rubatoAgentsSummary={props.rubatoAgentsSummary}\n', 'replace'],
+    ['    <ThreadRowLines\n      content={rowItemContent}\n      layout={props.outline?.differences.layout ?? rowLayout}\n',
+      '    <ThreadRowLines\n      content={rowItemContent}\n      layout={props.outline?.differences.layout ?? rowLayout}\n      rubatoAgentsSummary={props.rubatoAgentsSummary}\n', 'replace'],
     ['  readonly belowTitle?: ReactNode;\n}) {\n',
       '  readonly belowTitle?: ReactNode;\n  /** Rubato: the agents at work, at the start of the provider logo\'s line. */\n  readonly rubatoAgentsSummary?: ReactNode;\n}) {\n', 'replace'],
     ['  const slotTime = layout.top.at(-1)?.id === "time" ? layout.top.at(-1) : undefined;\n',
@@ -46,8 +46,8 @@ export const mobileWorkingAgentsEdits = {
       '            {isTitleLine && rubatoBelowTitle ? (\n              <View className="mt-1" style={{ paddingLeft: titleTextInset }}>\n                {rubatoBelowTitle}\n', 'replace'],
   ],
   'apps/mobile/src/features/home/HomeRouteScreen.tsx': [
-    ['          onSelectThread={handleSelectThread}\n',
-      '          rubatoCompanionWork={visibility.hiddenCompanionWork(threads)}\n'],
+    ['        onSelectThread={handleSelectThread}\n',
+      '        rubatoCompanionWork={visibility.hiddenCompanionWork(threads)}\n'],
   ],
   'apps/mobile/src/features/home/HomeScreen.tsx': [
     ['import { deriveHomeEmptyState } from "./home-empty-state";\n',
@@ -63,14 +63,16 @@ export const mobileWorkingAgentsEdits = {
       '  useWorkingAgentsPoll(props.projects, props.visible);',
       '  const rubatoCompanionLeads = usePhoneCompanionLeads(props.rubatoCompanionWork, props.visible);',
       '  const rubatoListItems = withCompanionWork(',
-      '    threadListV2Items,',
+      '    threadListItems,',
       '    rubatoCompanionLeads.groups.reduce((sum, group) => sum + group.leads.length, 0),',
       '    { enabled: workingShelfEnabled, expanded: workingShelfExpanded },',
-      '  ) as readonly ThreadListV2ListItem[];',
+      '  ) as readonly ThreadListRowItem[];',
       '',
     ].join('\n')],
-    ['  const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {\n', [
-      '  const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {',
+    ['  const homeListItems = insertThreadListShelfSpacer(threadListItems);\n',
+      '  const homeListItems = insertThreadListShelfSpacer(rubatoListItems);\n', 'replace'],
+    ['  const renderItem = ({ item }: { readonly item: HomeListItem }) => {\n', [
+      '  const renderItem = ({ item }: { readonly item: HomeListItem }) => {',
       '    if ((item as { readonly type: string }).type === "rubato-companion-work") {',
       '      return (',
       '        <PhoneCompanionWork',
@@ -83,7 +85,7 @@ export const mobileWorkingAgentsEdits = {
       '    }',
       '',
     ].join('\n'), 'replace'],
-    ['    return (\n      <ThreadListV2Row\n        rowLayout={rowLayout}\n', [
+    ['    return (\n      <ThreadListRow\n        threadSwipes={threadSwipes}\n        rowLayout={rowLayout}\n', [
       '    return (',
       '      <ThreadRowWithAgents',
       '        environmentId={thread.environmentId}',
@@ -91,21 +93,21 @@ export const mobileWorkingAgentsEdits = {
       '        pane={sidebarSurface ? "sidebar" : "screen"}',
       '        showTrailingDivider={item.showTrailingDivider}',
       '        renderRow={(rubatoTrailingDivider, rubatoAgentsSummary) => (',
-      '      <ThreadListV2Row',
+      '      <ThreadListRow',
+      '        threadSwipes={threadSwipes}',
       '        rowLayout={rowLayout}',
       '',
     ].join('\n'), 'replace'],
     ['        timeLabel={item.timeLabel}\n        showTrailingDivider={item.showTrailingDivider}\n',
       '        timeLabel={item.timeLabel}\n        showTrailingDivider={rubatoTrailingDivider}\n        rubatoAgentsSummary={rubatoAgentsSummary}\n', 'replace'],
-    ['        activationKey={item.key}\n      />\n    );\n  };\n  const v2KeyExtractor',
-      '        activationKey={item.key}\n      />\n        )}\n      />\n    );\n  };\n  const v2KeyExtractor', 'replace'],
+    ['        activationKey={item.key}\n      />\n    );\n  };\n  const keyExtractor',
+      '        activationKey={item.key}\n      />\n        )}\n      />\n    );\n  };\n  const keyExtractor', 'replace'],
     // The companion shelf can be the only content after companion work is filtered out of the thread list.
     ['  const hasAnyThreads =\n',
-      '  const hasAnyThreads =\n    rubatoListItems !== threadListV2Items ||\n', 'replace'],
-    ['  const hasRowsToLayOut = props.visible && hasAnyThreads && threadListV2Items.length > 0;\n',
+      '  const hasAnyThreads =\n    rubatoListItems !== threadListItems ||\n', 'replace'],
+    ['  const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListItems.length > 0);\n',
+      '  const listMounted = hasAnyThreads && (Platform.OS !== "android" || rubatoListItems.length > 0);\n', 'replace'],
+    ['  const hasRowsToLayOut = props.visible && hasAnyThreads && threadListItems.length > 0;\n',
       '  const hasRowsToLayOut = props.visible && hasAnyThreads && rubatoListItems.length > 0;\n', 'replace'],
-    ['  if (Platform.OS === "android" && threadListV2Items.length === 0) {\n',
-      '  if (Platform.OS === "android" && rubatoListItems.length === 0) {\n', 'replace'],
-    ['                data={threadListV2Items}\n', '                data={rubatoListItems}\n', 'replace'],
   ],
 };

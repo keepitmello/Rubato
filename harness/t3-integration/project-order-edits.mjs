@@ -35,7 +35,7 @@ export const projectOrderEdits = {
   'apps/web/src/hooks/useSidebarProjectGroups.ts': [
     ['import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../state/entities";\n',
       'import { useProjects } from "../state/entities";\n', 'replace'],
-    ['import { orderItemsByPreferredIds, sortSidebarV2ProjectGroups } from "../components/Sidebar.logic";\n',
+    ['import { orderItemsByPreferredIds, sortSidebarProjectGroups } from "../components/Sidebar.logic";\n',
       'import { orderItemsByPreferredIds } from "../components/Sidebar.logic";\n'
         + 'import { useRubatoProjectOrder } from "../components/sidebar/rubatoProjectOrder";\n',
       'replace'],
@@ -45,7 +45,7 @@ export const projectOrderEdits = {
         + '  const delegatedUnderParent = useDelegatedUnderParent();\n',
       '  // Rubato: the shared order reads the threads itself (project-order-edits.mjs).\n', 'replace'],
     [
-      '  return sortSidebarV2ProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);\n',
+      '  return sortSidebarProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);\n',
       '  // Rubato: the shared project order (project-order-edits.mjs).\n  return useRubatoProjectOrder(unsortedGroups).ordered;\n',
       'replace',
     ],
@@ -142,28 +142,28 @@ export const projectOrderEdits = {
     ],
     [
       [
-        '          ? [',
-        '              {',
-        '                value: NEW_THREAD_IN_GROUP,',
-        '                label: gt`Projects`,',
-        '                // Every project archived and no "No project" home leaves only adding one.',
-        '                items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],',
-        '              },',
-        '            ]',
-        '',
-      ].join('\n'),
-      [
-        '          ? // Rubato: My projects, Other projects, Edit project list… (project-order-edits.mjs).',
-        '            projectThreadItems.length > 0',
-        '            ? rubatoProjectThreadGroups',
-        '            : [',
+        '            ? [',
         '                {',
         '                  value: NEW_THREAD_IN_GROUP,',
         '                  label: gt`Projects`,',
         '                  // Every project archived and no "No project" home leaves only adding one.',
-        '                  items: [addProjectAction],',
+        '                  items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],',
         '                },',
         '              ]',
+        '',
+      ].join('\n'),
+      [
+        '            ? // Rubato: My projects, Other projects, Edit project list… (project-order-edits.mjs).',
+        '              projectThreadItems.length > 0',
+        '              ? rubatoProjectThreadGroups',
+        '              : [',
+        '                  {',
+        '                    value: NEW_THREAD_IN_GROUP,',
+        '                    label: gt`Projects`,',
+        '                    // Every project archived and no "No project" home leaves only adding one.',
+        '                    items: [addProjectAction],',
+        '                  },',
+        '                ]',
         '',
       ].join('\n'),
       'replace',
@@ -223,6 +223,7 @@ export const projectOrderEdits = {
       'replace'],
     [
       'export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<EnvironmentId, string>) {\n'
+        + '  const resolve = useMessages();\n'
         + '  const projects = useProjects();\n'
         + '  const threads = useVisibleThreadShells();\n',
       '// Rubato: the projects in the shared order (project-order-edits.mjs).\n'
@@ -234,6 +235,7 @@ export const projectOrderEdits = {
         + 'export function useRubatoSortedProjectOrder(\n'
         + '  environmentLabelById: ReadonlyMap<EnvironmentId, string>,\n'
         + ') {\n'
+        + '  const resolve = useMessages();\n'
         + '  const projects = useProjects();\n',
       'replace',
     ],
@@ -245,40 +247,46 @@ export const projectOrderEdits = {
     ['import { useSortedProjectGroups } from "../CommandPaletteLookups";\n',
       'import { inProjectOrder } from "../sidebar/rubatoProjectOrder";\n'],
     [
-      '  const projectPickerEntries = buildSidebarProjectPickerEntries({\n    groups: pickableProjectGroups(projectGroups),\n    preferredProjectRef: activeProjectRef,\n  });\n',
+      '  const projectPickerEntries = hasPopupContent\n    ? buildSidebarProjectPickerEntries({\n        groups: pickableGroups,\n        preferredProjectRef: activeProjectRef,\n      })\n    : [];\n',
       '  // Rubato: the shared order holds; neither a pin nor the current project lifts a row.\n'
-        + '  const projectPickerEntries = inProjectOrder(\n'
-        + '    buildSidebarProjectPickerEntries({\n      groups: pickableProjectGroups(projectGroups),\n      preferredProjectRef: activeProjectRef,\n    }),\n'
-        + '    projectGroups,\n'
-        + '  );\n',
+        + '  const projectPickerEntries = hasPopupContent\n'
+        + '    ? inProjectOrder(\n'
+        + '        buildSidebarProjectPickerEntries({\n'
+        + '          groups: pickableGroups,\n'
+        + '          preferredProjectRef: activeProjectRef,\n'
+        + '        }),\n'
+        + '        pickableGroups,\n'
+        + '      )\n'
+        + '    : [];\n',
       'replace',
     ],
     // Edit projects trails Add project and opens Settings > Projects, where a
     // project is reordered or removed from Rubato.
-    ['import { FolderPlusIcon } from "lucide-react";\n',
-      'import { FolderPlusIcon, PencilIcon } from "lucide-react";\n', 'replace'],
+    ['import { FolderPlusIcon, ListTreeIcon } from "lucide-react";\n',
+      'import { FolderPlusIcon, ListTreeIcon, PencilIcon } from "lucide-react";\n', 'replace'],
     ['import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";\n',
       'import { useOpenRubatoProjectList } from "../settings/RubatoProjectListSettings";\n'],
     ['const ADD_PROJECT_VALUE = "add-project";\n',
       'const ADD_PROJECT_VALUE = "add-project";\n'
         + '// Rubato: the "Edit projects" row (project-order-edits.mjs).\n'
         + 'const EDIT_PROJECTS_VALUE = "rubato-edit-projects";\n', 'replace'],
-    ['  const { environments } = useEnvironments();\n',
+    ['  const [pickerOpen, setPickerOpen] = useState(false);\n',
       '  const rubatoOpenProjectList = useOpenRubatoProjectList();\n'],
-    ['      { value: ADD_PROJECT_VALUE, label: gt`Add project` },\n',
-      '      { value: ADD_PROJECT_VALUE, label: gt`Add project` },\n'
-        + '      { value: EDIT_PROJECTS_VALUE, label: "Edit projects" },\n', 'replace'],
-    ['        item.value !== ADD_PROJECT_VALUE &&\n',
-      '        item.value !== ADD_PROJECT_VALUE &&\n        item.value !== EDIT_PROJECTS_VALUE &&\n', 'replace'],
-    ['          openAddProject();\n          return;\n        }\n',
-      '          openAddProject();\n          return;\n        }\n'
-        + '        if (item.value === EDIT_PROJECTS_VALUE) {\n'
-        + '          void rubatoOpenProjectList();\n'
-        + '          return;\n'
-        + '        }\n', 'replace'],
+    ['    ? [...menuEntries.map(({ group }) => group.projectKey), ADD_PROJECT_VALUE]\n',
+      '    ? [...menuEntries.map(({ group }) => group.projectKey), ADD_PROJECT_VALUE, EDIT_PROJECTS_VALUE]\n', 'replace'],
+    ['          if (key === ADD_PROJECT_VALUE) return false;\n',
+      '          if (key === ADD_PROJECT_VALUE || key === EDIT_PROJECTS_VALUE) return false;\n', 'replace'],
+    ['    key === ADD_PROJECT_VALUE\n      ? gt`Add project`\n',
+      '    key === ADD_PROJECT_VALUE\n      ? gt`Add project`\n      : key === EDIT_PROJECTS_VALUE\n        ? "Edit projects"\n', 'replace'],
+    ['    if (key === ADD_PROJECT_VALUE) {\n      onOpenAddProject();\n      return;\n    }\n',
+      '    if (key === ADD_PROJECT_VALUE) {\n      onOpenAddProject();\n      return;\n    }\n'
+        + '    if (key === EDIT_PROJECTS_VALUE) {\n'
+        + '      void rubatoOpenProjectList();\n'
+        + '      return;\n'
+        + '    }\n', 'replace'],
     ['                  <FolderPlusIcon className="size-4 shrink-0" />\n',
       '                  <FolderPlusIcon className="size-4 shrink-0" />\n'
-        + '                ) : item.value === EDIT_PROJECTS_VALUE ? (\n'
+        + '                ) : key === EDIT_PROJECTS_VALUE ? (\n'
         + '                  <PencilIcon className="size-4 shrink-0" />\n', 'replace'],
   ],
   'apps/web/src/hooks/useHandleNewThread.ts': [
@@ -323,11 +331,30 @@ export const projectOrderEdits = {
       'import { RubatoProjectListSettings } from "./RubatoProjectListSettings";\n', 'replace'],
     [
       [
-        '        <SettingsPageContainer className="gap-6">',
-        '          <ProjectActionsSettings />',
-        '          <SettingsScopeNotice inline target="project">',
-        '            {gt`Choose a project to manage its name, icon, checkouts and actions.`}',
-        '          </SettingsScopeNotice>',
+        '        <SettingsPageContainer className="min-h-full">',
+        '          <div className="flex flex-1 flex-col justify-center gap-4">',
+        '            <PageEmptyState',
+        '              icon={<FolderOpenIcon />}',
+        '              title={gt`Choose a project`}',
+        '              description={gt`Choose a project to manage its name, icon, checkouts and actions.`}',
+        '            >',
+        '              <Button',
+        '                size="sm"',
+        '                variant="outline"',
+        '                onClick={() => openCommandPalette({ open: "add-project" })}',
+        '              >',
+        '                <FolderPlusIcon />',
+        '                <T>Add project</T>',
+        '              </Button>',
+        '            </PageEmptyState>',
+        '            <ImportProjectsSection />',
+        '            {projectScopeMenuGroups(groups, value).length > 0 ? (',
+        '              <SettingsSection title={gt`Your projects`} variant="plain">',
+        '                <SettingsScopeNotice inline target="project" />',
+        '              </SettingsSection>',
+        '            ) : null}',
+        '            <ProjectActionsSettings />',
+        '          </div>',
         '        </SettingsPageContainer>',
         '',
       ].join('\n'),

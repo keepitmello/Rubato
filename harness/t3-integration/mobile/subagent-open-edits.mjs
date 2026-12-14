@@ -32,40 +32,38 @@ export const mobileSubagentOpenEdits = {
     ['  const agents = members.map((item) => {\n',
       '  // Rubato: a Rubato agent opens on the agent screen (rubatoSubagentOpen.ts).\n'
         + '  const openRubatoAgent = useOpenRubatoSubagent(props.environmentId, members[0]!.threadId);\n'],
-    ['                onPress={() => {\n                  if (target === null) return;\n',
-      '                onPress={() => {\n'
-        + '                  if (\n'
-        + '                    openRubatoAgent({\n'
-        + '                      nativeItemRef: agent.item.nativeItemRef,\n'
-        + '                      title: agent.title,\n'
-        + '                      status: agent.status,\n'
-        + '                      model: agent.model ?? agent.modelSelection?.model ?? null,\n'
-        + '                    })\n'
-        + '                  )\n'
-        + '                    return;\n'
-        + '                  if (target === null) return;\n', 'replace'],
+    ['            onPress={() => {\n              if (target === null) return;\n',
+      '            onPress={() => {\n'
+        + '              if (\n'
+        + '                openRubatoAgent({\n'
+        + '                  nativeItemRef: agent.nativeItemRef,\n'
+        + '                  title: agent.title,\n'
+        + '                  status: agent.status,\n'
+        + '                  model: agent.model ?? agent.modelSelection?.model ?? null,\n'
+        + '                })\n'
+        + '              )\n'
+        + '                return;\n'
+        + '              if (target === null) return;\n', 'replace'],
   ],
   'apps/mobile/src/features/threads/ThreadDetailScreen.tsx': [
-    ['import { useThreadTurnSubagents } from "./ThreadAgentsSheet";\n',
+    ['import { useThreadHasSubagents } from "./ThreadAgentsSheet";\n',
       'import { useRubatoAgentsPillSegment } from "./rubatoThreadAgents";\n'],
-    ['  const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);\n',
-      '  const agentsSegment = useRubatoAgentsPillSegment(\n'
-        + '    props.selectedThreadDetailRef,\n'
-        + '    resolveSubagentPillSegment(turnSubagents, messages),\n'
-        + '  );\n', 'replace'],
+    ['  const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);\n',
+      '  const rubatoAgentsSegment = useRubatoAgentsPillSegment(props.selectedThreadDetailRef, null);\n'
+        + '  const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef) || rubatoAgentsSegment !== null;\n', 'replace'],
   ],
   'apps/mobile/src/features/threads/ThreadAgentsSheet.tsx': [
     ['import { useOpenThreadInspector } from "./thread-inspector-navigation";\n',
       'import { RubatoThreadAgentsSheetBody, useRubatoThreadAgentsSheetView } from "./RubatoThreadAgentsSheetBody";\n'],
-    ['  const turn = useThreadTurnSubagents(target);\n',
+    ['  useMountThreadFamily(target, "sheet");\n',
       '  const rubatoAgentsView = useRubatoThreadAgentsSheetView(target);\n'],
-    ['      {subagents.length === 0 ? (\n',
+    ['      {sections.length === 0 ? (\n',
       '      {rubatoAgentsView.handled ? (\n'
         + '        <RubatoThreadAgentsSheetBody\n'
         + '          environmentId={target.environmentId}\n'
         + '          threadId={target.threadId}\n'
         + '          derived={rubatoAgentsView.derived}\n'
         + '        />\n'
-        + '      ) : subagents.length === 0 ? (\n', 'replace'],
+        + '      ) : sections.length === 0 ? (\n', 'replace'],
   ],
 };

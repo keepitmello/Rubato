@@ -87,6 +87,7 @@ export const sessionMessageEdits = {
         '    >',
         '      <CollapsibleUserMessageBody',
         '        text={row.message.text}',
+        '        quotes={[]}',
         '        renderContextReference={renderSessionContextReference}',
         '        skills={ctx.skills}',
         '        markdownCwd={ctx.markdownCwd}',

@@ -45,11 +45,11 @@ function svgPurifier() {
 }
 
 function sanitize(source: string): DocumentFragment {
-  return svgPurifier().sanitize(source, {
+  return (svgPurifier().sanitize(source, {
     USE_PROFILES: { svg: true, svgFilters: true },
     FORBID_TAGS: ["a", "image", "foreignObject", "style", "script", "iframe"],
     RETURN_DOM_FRAGMENT: true,
-  });
+  }) ?? document.createDocumentFragment());
 }
 
 function dimension(value: string | null): number {

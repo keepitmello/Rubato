@@ -53,8 +53,8 @@ export const providerBadgeEdits = {
   ],
   'apps/web/src/components/chat/V2LifecycleRow.tsx': [
     [
-      '        "relative inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted ring-2 ring-background",\n        className,',
-      '        "relative inline-flex shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted ring-2 ring-background",\n        showBadge ? "h-6 w-auto px-1.5" : "size-6",\n        className,',
+      '        "relative inline-flex size-6 shrink-0 items-center justify-center",\n        !plain && "rounded-full border border-border/70 bg-muted ring-2 ring-background",',
+      '        "relative inline-flex shrink-0 items-center justify-center",\n        showBadge ? "h-6 w-auto px-1.5" : "size-6",\n        !plain && "rounded-full border border-border/70 bg-muted ring-2 ring-background",',
       'replace',
     ],
   ],

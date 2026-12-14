@@ -50,24 +50,32 @@ describe("Rubato's wording over T3's Korean catalog", () => {
   });
 
   it("fills a template with the source's own value names", () => {
-    const hash = hashOf('Remove project "{label}"?');
-    expect(merged[hash]).toBe('"{label}" 프로젝트를 제거할까요?');
+    const hash = hashOf(['Remove project "', ["label"], '"?']);
+    expect(merged[hash]).toEqual(['"', ["label"], '" 프로젝트를 제거할까요?']);
   });
 
-  it("doubles apostrophes so ICU shows them", () => {
+  it("keeps literal apostrophes in compiled catalogs and doubles them in legacy ICU catalogs", () => {
     const hash = hashOf("A comment is anchored to the whole change, so switch to All commits to write one.");
-    expect(merged[hash]).toContain("''모든 커밋''");
+    expect(merged[hash]).toContain("'모든 커밋'");
+    const legacy = withRubatoWording(
+      { legacy: "댓글은 전체 변경 사항에 연결되므로 작성하려면 모든 커밋으로 전환하세요." },
+      { legacy: "A comment is anchored to the whole change, so switch to All commits to write one." },
+      rubato,
+    );
+    expect(legacy.legacy).toContain("''모든 커밋''");
   });
 
   it("rewrites a <T> entry around its values", () => {
-    const hash = hashOf(["Publishing repository to ", { i: 1, k: "_gt_value_1", v: "v" }, "..."]);
-    expect(merged[hash]).toEqual([{ i: 1, k: "_gt_value_1", v: "v" }, "에 repo 게시 중..."]);
+    const hash = hashOf(["Publishing repository to ", { i: 1, v: "v" }, "..."]);
+    expect(merged[hash]).toEqual([{ i: 1, v: "v" }, "에 repo 게시 중..."]);
   });
 
   it("puts Rubato's wording on a plural message", () => {
-    const hash = hashOf("{count, plural, one {{count} providers updated} other {{count} providers updated}}");
-    expect((korean as Catalog)[hash]).toBe("{count, plural, other {제공자 {count}개 업데이트됨}}");
-    expect(merged[hash]).toBe("프로바이더 {count}개 업데이트됨");
+    const hash = hashOf([
+      ["count", "plural", { one: [["count"], " providers updated"], other: [["count"], " providers updated"] }],
+    ]);
+    expect((korean as Catalog)[hash]).toEqual([["count", "plural", { other: ["제공자 ", ["count"], "개 업데이트됨"] }]]);
+    expect(merged[hash]).toEqual(["프로바이더 ", ["count"], "개 업데이트됨"]);
   });
 
   it("keeps T3's Korean where Rubato has no entry", () => {
@@ -80,13 +88,17 @@ describe("GitHub's term in provider-switched sentences", () => {
   const merged = withRubatoWording(korean as Catalog, english as Catalog, rubato);
 
   it("reads PR on GitHub's branch with the particle PR takes, and keeps GitLab's 병합 요청", () => {
-    const hash = hashOf(
-      "Opens a thread that knows which {term, select, mr {merge request} cr {change request} other {pull request}} you mean.",
-    );
-    expect((korean as Catalog)[hash]).toContain("other {풀 리퀘스트를}");
-    expect(merged[hash]).toBe(
-      "어떤 {term, select, mr {병합 요청을} cr {변경 요청을} other {PR을}} 말하는지 알고 있는 스레드를 엽니다.",
-    );
+    const hash = hashOf([
+      "Opens a thread that knows which ",
+      ["term", "select", { cr: "change request", mr: "merge request", other: "pull request" }],
+      " you mean.",
+    ]);
+    expect(JSON.stringify((korean as Catalog)[hash])).toContain("풀 리퀘스트를");
+    expect(merged[hash]).toEqual([
+      "어떤 ",
+      ["term", "select", { cr: "변경 요청을", mr: "병합 요청을", other: "PR을" }],
+      " 말하는지 알고 있는 스레드를 엽니다.",
+    ]);
   });
 
   it("reaches a switch nested in a plural and leaves selects without an mr branch alone", () => {
@@ -101,15 +113,25 @@ describe("GitHub's term in provider-switched sentences", () => {
   });
 
   it("leaves no 풀 리퀘스트 on GitHub's branch anywhere in the catalog", () => {
-    const left = Object.values(merged).filter(
-      (value) => typeof value === "string" && /select, mr \{/.test(value) && /other \{[^{}]*풀 리퀘스트/.test(value),
-    );
+    const left: unknown[] = [];
+    const scanSelect = (value: unknown) => {
+      if (typeof value === "string") {
+        if (/select, mr \{/.test(value) && /other \{[^{}]*풀 리퀘스트/.test(value)) left.push(value);
+      } else if (Array.isArray(value)) {
+        if (value.length === 3 && value[1] === "select" && value[2] && typeof value[2] === "object" && "mr" in value[2]) {
+          if (JSON.stringify((value[2] as Record<string, unknown>).other ?? "").includes("풀 리퀘스트")) left.push(value);
+        }
+        value.forEach(scanSelect);
+      }
+    };
+    Object.values(merged).forEach(scanSelect);
     expect(left).toEqual([]);
     const switches = Object.entries(korean as Catalog).filter(
-      ([, value]) => typeof value === "string" && /select, mr \{/.test(value),
+      ([, value]) => JSON.stringify(value).includes('"select"') && JSON.stringify(value).includes('"mr"'),
     );
+    expect(switches.length).toBeGreaterThan(0);
     for (const [hash, value] of switches) {
-      expect((merged[hash] as string).match(/병합 요청/g)?.length).toBe((value as string).match(/병합 요청/g)?.length);
+      expect(JSON.stringify(merged[hash]).match(/병합 요청/g)?.length).toBe(JSON.stringify(value).match(/병합 요청/g)?.length);
     }
   });
 });

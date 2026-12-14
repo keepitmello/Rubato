@@ -34,6 +34,22 @@ export function agentReport(agent: SessionAgent): string | undefined {
   return agent.awaiting?.[0]?.description ?? agent.activity ?? agent.lastToolName;
 }
 
+async function fetchSessionActivitySnapshot(
+  environmentId: string,
+  threadId: string,
+  signal: AbortSignal,
+): Promise<{ agents: SessionAgent[]; cache: RubatoCacheSnapshot | null }> {
+  const prepared = await awaitPrepared(environmentId as EnvironmentId, 4_000, signal);
+  if (!prepared) throw new Error("Mac unavailable");
+  const url = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/rubato/session-state?threadId=${encodeURIComponent(threadId)}`;
+  const response = await rubatoFetch(prepared, url, { method: "GET", signal });
+  if (!response.ok) throw new Error("Session unavailable");
+  const body = await response.json() as { agents?: SessionAgent[]; cache?: RubatoCacheSnapshot | null };
+  if (!Array.isArray(body.agents)) throw new Error("Invalid session state");
+  const cache = body.cache && typeof body.cache === "object" ? body.cache : null;
+  return { agents: body.agents, cache };
+}
+
 export function useSessionActivity(environmentId: string | undefined, threadId: string | undefined) {
   const focused = useIsFocused();
   const key = JSON.stringify([environmentId, threadId]);
@@ -47,15 +63,8 @@ export function useSessionActivity(environmentId: string | undefined, threadId: 
     if (!focused || !environmentId || !threadId) return;
     return startRoomPoll(3_000, async (signal) => {
       try {
-        const prepared = await awaitPrepared(environmentId as EnvironmentId, 4_000, signal);
-        if (!prepared) throw new Error("Mac unavailable");
-        const url = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/rubato/session-state?threadId=${encodeURIComponent(threadId)}`;
-        const response = await rubatoFetch(prepared, url, { method: "GET", signal });
-        if (!response.ok) throw new Error("Session unavailable");
-        const body = await response.json() as { agents?: SessionAgent[]; cache?: RubatoCacheSnapshot | null };
-        if (!Array.isArray(body.agents)) throw new Error("Invalid session state");
-        const cache = body.cache && typeof body.cache === "object" ? body.cache : null;
-        if (!signal.aborted) setSnapshot({ key, agents: body.agents, cache });
+        const result = await fetchSessionActivitySnapshot(environmentId, threadId, signal);
+        if (!signal.aborted) setSnapshot({ key, agents: result.agents, cache: result.cache });
       } catch {
         if (!signal.aborted) setSnapshot((prior) => ({
           key,

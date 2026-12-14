@@ -228,7 +228,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
             ) : (
               <div>
                 <MemoryRow
-                  trailing={
+                  actions={
                     <Button
                       size="sm"
                       variant="outline"
@@ -273,7 +273,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
             ) : (
               <div>
                 <MemoryRow
-                  trailing={
+                  actions={
                     <Button
                       size="sm"
                       variant="outline"

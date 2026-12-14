@@ -9,15 +9,25 @@ const fake = vi.hoisted(() => ({
 vi.mock("./environments", () => ({ usePrimaryEnvironmentId: () => "local" }));
 vi.mock("./session", async () => {
   const Option = await import("effect/Option");
+  const { Atom } = await import("effect/reactivity");
   const ready = Option.some({});
-  return { usePreparedConnection: () => ready };
+  return {
+    usePreparedConnection: () => ready,
+    readPreparedConnection: () => ready,
+    environmentSession: { preparedConnectionAtom: Atom.family(() => Atom.make(ready)) },
+  };
 });
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 // The settings page's icons read gt-react; the test renders without its provider.
 vi.mock("gt-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("gt-react")>()),
-  useGT: () => (text: string, values: Record<string, unknown> = {}) =>
-    text.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key])),
+  useGT: () => (text: string | TemplateStringsArray, ...rest: unknown[]) => {
+    if (Array.isArray(text)) {
+      return text.reduce((acc, part, idx) => acc + part + (idx < rest.length ? String(rest[idx] ?? "") : ""), "");
+    }
+    const values = (rest[0] as Record<string, unknown> | undefined) ?? {};
+    return text.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
+  },
   useMessages: () => (text: string) => text,
   T: ({ children }: { children: ReactNode }) => children,
 }));

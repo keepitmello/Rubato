@@ -13,19 +13,6 @@
 export const goatPerfOverlays = [];
 
 export const goatPerfEdits = {
-  'packages/client-runtime/src/connection/wakeups.ts': [
-    [
-      `export function shouldResubscribeAfterWakeup(reason: ConnectionWakeup): boolean {
-  return isApplicationActiveWakeup(reason);
-}`,
-      `export function shouldResubscribeAfterWakeup(reason: ConnectionWakeup): boolean {
-  // Routine focus/short-away probes verify socket liveness without tearing down
-  // live shell/thread subscriptions on every window or Space switch.
-  return reason === "application-active" || reason === "application-active-long";
-}`,
-      'replace',
-    ],
-  ],
   'apps/web/src/connection/platform.ts': [
     [
       `      Stream.callback<"application-active">((queue) =>
@@ -217,70 +204,6 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
       'replace',
     ],
   ],
-  'apps/web/src/lib/backgroundActivityReporter.ts': [
-    [
-      `import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";`,
-      `import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";`,
-      'replace',
-    ],
-    [
-      `    const report = Effect.gen(function* () {
-      const observedAtMs = yield* Clock.currentTimeMillis;
-      const entries = yield* SubscriptionRef.get(registry.entries);
-      yield* Effect.forEach(
-        entries.keys(),
-        (environmentId) =>
-          registry
-            .run(
-              environmentId,
-              request(
-                WS_METHODS.serverReportClientActivity,
-                createActivityReport(environmentId, lastInteractionAtMs, observedAtMs),
-              ),
-            )
-            // Not \`ignore\`: tearing down an environment mid-request interrupts its report,
-            // and an interrupt leaking out here would end the reporting loop for good.
-            // The timeout covers a live connection that never answers, which would stall it.
-            .pipe(Effect.timeout(\`\${REPORT_TIMEOUT_MS} millis\`), Effect.ignoreCause),
-        { concurrency: "unbounded", discard: true },
-      );
-    }).pipe(Effect.withSpan("web.backgroundActivity.report"));`,
-      `    const inFlight = new Set<EnvironmentId>();
-    const report = Effect.gen(function* () {
-      const observedAtMs = yield* Clock.currentTimeMillis;
-      const entries = yield* SubscriptionRef.get(registry.entries);
-      for (const [environmentId, entry] of entries) {
-        if (entry.enabled === false || inFlight.has(environmentId)) continue;
-        const state = yield* registry.state(environmentId).pipe(Effect.option);
-        if (Option.isNone(state) || state.value.phase !== "connected") continue;
-        // Mark in-flight synchronously before forking so overlapping passes never issue
-        // duplicate RPCs and stalled peers cannot delay healthy environment lease renewals.
-        inFlight.add(environmentId);
-        yield* registry
-          .run(
-            environmentId,
-            request(
-              WS_METHODS.serverReportClientActivity,
-              createActivityReport(environmentId, lastInteractionAtMs, observedAtMs),
-            ),
-          )
-          // Not \`ignore\`: tearing down an environment mid-request interrupts its report,
-          // and an interrupt leaking out here would end the reporting loop for good.
-          // The timeout covers a live connection that never answers, which would stall it.
-          .pipe(
-            Effect.timeout(\`\${REPORT_TIMEOUT_MS} millis\`),
-            Effect.ignoreCause,
-            Effect.ensuring(Effect.sync(() => inFlight.delete(environmentId))),
-            Effect.forkScoped,
-          );
-      }
-    }).pipe(Effect.withSpan("web.backgroundActivity.report"));`,
-      'replace',
-    ],
-  ],
   'apps/server/src/orchestration-v2/threadHistoryPaging.ts': [
     [
       `export const THREAD_HISTORY_PAGE_POLICY = {
@@ -288,6 +211,7 @@ import * as Queue from "effect/Queue";`,
   maxItems: 75,
   maxTurnItems: 500,
   maxEncodedBytes: 1_048_576,
+  trimUnmatchedTurn: true,
 } as const;
 
 export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;`,
@@ -296,6 +220,7 @@ export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;`,
   maxItems: 48,
   maxTurnItems: 250,
   maxEncodedBytes: 393_216,
+  trimUnmatchedTurn: true,
 } as const;
 
 export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 24;`,
@@ -321,10 +246,18 @@ export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 24;`,
     [
       `    if (laidOutData === rows) {
       setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
+      if (historyAutoLoadRef.current.phase === "settling") {
+        cancelAutoLoadSettleFrame();
+        dispatchHistoryAutoLoad("layout-settled");
+      }
     }`,
       `    if (laidOutData === rows) {
       setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
       if (!historyControls?.loading) setHistoryLoadSettling(false);
+      if (historyAutoLoadRef.current.phase === "settling") {
+        cancelAutoLoadSettleFrame();
+        dispatchHistoryAutoLoad("layout-settled");
+      }
     }`,
       'replace',
     ],
@@ -343,14 +276,14 @@ export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 24;`,
       'replace',
     ],
     [
-      `                !liveFollowEnabled ||
-                fullscreenAppRowId !== null
-                  ? false`,
-      `                !liveFollowEnabled ||
-                fullscreenAppRowId !== null ||
-                historyControls?.loading ||
-                historyLoadSettling
-                  ? false`,
+      `    !liveFollowEnabled ||
+    fullscreenAppRowId !== null
+      ? false`,
+      `    !liveFollowEnabled ||
+    fullscreenAppRowId !== null ||
+    historyControls?.loading ||
+    historyLoadSettling
+      ? false`,
       'replace',
     ],
   ],

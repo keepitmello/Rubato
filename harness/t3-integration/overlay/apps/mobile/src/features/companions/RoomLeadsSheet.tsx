@@ -17,7 +17,7 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useThreadListActions } from "../home/useThreadListActions";
-import { resolveThreadListV2Status } from "../threads/threadListV2";
+import { resolveThreadListStatus } from "../threads/threadList";
 import {
   moveThreadToCompanion,
   promoteCompanionThread,
@@ -31,7 +31,7 @@ import type { RoomLaunch } from "./roomModel";
 import { sessionSelectionLabel } from "./sessionModelLabel";
 
 function priority(thread: EnvironmentThreadShell): number {
-  const status = resolveThreadListV2Status(thread);
+  const status = resolveThreadListStatus(thread);
   if (status === "approval" || status === "input" || status === "request") return 0;
   return status === "working" || thread.blockedOnThreadWait ? 1 : 2;
 }
@@ -119,6 +119,7 @@ export function RoomWorkList(props: {
         <ThreadUndoNotice
           visible
           onOpenThread={({ environmentId, threadId }) => props.onOpen(`${environmentId}:${threadId}`)}
+          onClearanceChange={() => {}}
         />
       </GestureHandlerRootView>
   );
@@ -141,7 +142,7 @@ function WorkRow(props: {
   const theme = useUniwindTheme();
   const { thread } = props;
   const swipeRef = useRef<SwipeableMethods>(null);
-  const status = resolveThreadListV2Status(thread);
+  const status = resolveThreadListStatus(thread);
   const ended = roomLeadEndStatus(thread.latestRun?.status);
   const label =
     status === "approval" ? gt`Needs approval` : status === "input" || status === "request" ? gt`Needs input` :

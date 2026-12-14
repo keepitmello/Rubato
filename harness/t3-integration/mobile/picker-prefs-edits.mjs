@@ -8,8 +8,8 @@ export const mobilePickerPrefsOverlays = [
 export const mobilePickerPrefsEdits = {
   'apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx': [
     [
-      '        {props.showProvider ? (\n          <View className="shrink-0">\n            {badge?.showBadge ? (',
-      '        {props.showProvider || props.option.providerDriver === "rubato-pi" ? (\n          <View className="shrink-0">\n            {props.showProvider && badge?.showBadge ? (',
+      '        {props.showProvider ? (\n          <View className="w-[20px] shrink-0 items-center justify-center">\n            {badge?.showBadge ? (',
+      '        {props.showProvider || props.option.providerDriver === "rubato-pi" ? (\n          <View className="w-[20px] shrink-0 items-center justify-center">\n            {props.showProvider && badge?.showBadge ? (',
       'replace',
     ],
   ],
@@ -57,38 +57,23 @@ export const mobilePickerPrefsEdits = {
       'replace',
     ],
     [
-      '  const onToggle = () => session.toggleProvider(FAVORITES_SECTION_KEY);\n',
-      '  const onToggle = () => session.setProviderCollapsed(FAVORITES_SECTION_KEY, !props.item.collapsed);\n',
-      'replace',
-    ],
-    [
-      '  const onToggle = () => session.toggleProvider(props.provider.key);\n',
-      '  const onToggle = () => session.setProviderCollapsed(props.provider.key, !props.provider.collapsed);\n',
-      'replace',
-    ],
-    [
       '  const onToggle = () => session.toggleProvider(props.item.expansionKey);\n',
       '  const onToggle = () => session.setProviderCollapsed(props.item.expansionKey, !props.item.collapsed);\n',
       'replace',
     ],
     [
-      '        providerSectionIsCollapsed({\n          defaultExpanded: backendModels.some(session.isApplied),\n          hasExpansionOverride: session.providerExpansionOverrides.has(expansionKey),\n          isNarrowed: false,\n        });',
+      '        providerSectionIsCollapsed({\n          defaultExpanded: backendModels.some(session.isApplied),\n          hasExpansionOverride: session.providerExpansionOverrides.has(expansionKey),\n        });',
       '        resolveSectionCollapsed({\n          key: expansionKey,\n          defaultExpanded: backendModels.some(session.isApplied),\n          isNarrowed: false,\n          savedStates: session.pickerSectionStates,\n        });',
       'replace',
     ],
     [
-      '  const favoriteModels = isUnfiltered\n    ? favoriteCatalogModels(session.providerGroups, session.favoriteKeys)\n    : [];\n  const favoritesCollapsed = providerSectionIsCollapsed({\n    defaultExpanded: true,\n    hasExpansionOverride: session.providerExpansionOverrides.has(FAVORITES_SECTION_KEY),\n    isNarrowed: false,\n  });',
-      '  const favoriteModels = isUnfiltered ? session.favoriteSectionModels : [];\n  const favoritesCollapsed = resolveSectionCollapsed({\n    key: FAVORITES_SECTION_KEY,\n    defaultExpanded: true,\n    isNarrowed: false,\n    savedStates: session.pickerSectionStates,\n  });',
+      '    const models = searching\n      ? searchCatalogModels(groups, session.searchQuery, session.favoriteKeys)\n      : favoriteCatalogModels(groups, session.favoriteKeys);',
+      '    const models = searching\n      ? searchCatalogModels(groups, session.searchQuery, session.favoriteKeys)\n      : session.favoriteSectionModels;',
       'replace',
     ],
     [
-      '      const collapsed = providerSectionIsCollapsed({\n        defaultExpanded: isPrimary || containsAppliedSelection,\n        hasExpansionOverride: session.providerExpansionOverrides.has(group.providerKey),\n        isNarrowed,\n      });',
-      '      const collapsed = resolveSectionCollapsed({\n        key: group.providerKey,\n        defaultExpanded: isPrimary || containsAppliedSelection,\n        isNarrowed,\n        savedStates: session.pickerSectionStates,\n      });',
-      'replace',
-    ],
-    [
-      '      getItemType={(item) =>\n        item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind\n      }',
-      '      getItemType={(item) =>\n        item.kind === "model" && (item.showProvider || item.option.providerDriver === "rubato-pi")\n          ? "favoriteModel"\n          : item.kind\n      }',
+      '              getItemType={(item) =>\n                item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind\n              }',
+      '              getItemType={(item) =>\n                item.kind === "model" && (item.showProvider || item.option.providerDriver === "rubato-pi")\n                  ? "favoriteModel"\n                  : item.kind\n              }',
       'replace',
     ],
   ],

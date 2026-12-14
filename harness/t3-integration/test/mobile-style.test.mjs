@@ -153,7 +153,7 @@ test('every theme colour Rubato names exists on the phone', {skip: !process.env.
   for (const plain of ['white', 'black', 'transparent', 'current']) tokens.add(plain);
   const classes = /(?<![\w-])(?:active:)?(?:bg|text|border(?:-[trblxy])?|accent)-([a-z][a-z0-9-]*?)(?:\/\d+)?(?=[\s"'`]|$)/g;
   const notColors = new Set(['xs', 'sm', 'base', 'lg', 'xl', '2xl', '3xl', '2xs', '3xs', 'center', 'left', 'right',
-    'continuous', 'dashed', 'solid', 'dotted', 'none', 'hidden']);
+    'continuous', 'dashed', 'solid', 'dotted', 'none', 'hidden', 't', 'r', 'b', 'l', 'x', 'y']);
   const missing = [];
   for (const [name, text] of [...sources, ...additions]) {
     for (const match of text.matchAll(classes))

@@ -49,7 +49,7 @@ export const cacheEdits = {
     ['                  <ComposerFooterPrimaryActions\n',
       [
         '                  {/* Rubato: the context ring with the prompt cache (cache-edits.mjs). */}',
-        '                  {dictationTakesFooter || !settings.contextWindowMeterEnabled ? null : rubatoContextWindow ? (',
+        '                  {!settings.contextWindowMeterEnabled ? null : rubatoContextWindow ? (',
         '                    <ContextWindowMeter',
         '                      usage={rubatoContextWindow}',
         '                      onCompact={rubatoCompactAvailable ? compactThreadContextStable : undefined}',
@@ -72,8 +72,6 @@ export const cacheEdits = {
   'packages/contracts/src/settings.ts': [
     ['  boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n',
       '  // Rubato: the composer\'s context ring, off unless turned on (cache-edits.mjs).\n  contextWindowMeterEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n'],
-    ['  boringSidebarEnabled: Schema.optionalKey(Schema.Boolean),\n',
-      '  contextWindowMeterEnabled: Schema.optionalKey(Schema.Boolean),\n'],
   ],
   'apps/web/src/components/settings/LabsSettingsPanel.tsx': [
     ['        <BoringSidebarRow />\n', '        <RubatoContextRingRow />\n'],

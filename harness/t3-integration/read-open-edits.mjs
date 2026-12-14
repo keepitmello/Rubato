@@ -16,7 +16,7 @@ export const readOpenEdits = {
   // T3 splits the timeline's rows into their own modules; a work row is drawn here.
   'apps/web/src/components/chat/TimelineWorkEntryRow.tsx': [
     [
-      'import { FetchedToolOutput, V2ItemInspector } from "./V2ItemInspector";\n',
+      'import { WorkLogDetails, WorkLogRow } from "./WorkLog";\n',
       'import { RubatoReadOpenButton, rubatoReadOpenTarget } from "./RubatoReadOpenButton";\n',
     ],
     [

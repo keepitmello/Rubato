@@ -23,4 +23,10 @@ export const mobileDefaultModelEdits = {
       'replace',
     ],
   ],
+  'apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.test.tsx': [
+    [
+      'vi.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));\n',
+      'vi.mock("../rubato-models/DefaultModelSettingsSection", () => ({ DefaultModelSettingsSection: () => null }));\n',
+    ],
+  ],
 };

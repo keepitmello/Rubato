@@ -113,6 +113,8 @@ const makeHarness = Effect.fn("makeLocalAgyHarness")(function* (
   const installationUses: Array<string> = [];
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
     managedDirectory: root,
+    supported: true,
+    latestVersion: Effect.succeed(null),
     state: Effect.succeed({
       driver: ProviderDriverKind.make("antigravity"),
       operationId: null,
@@ -229,7 +231,7 @@ const layerTest = ProviderHostLive.layer.pipe(
         ),
       ),
       Layer.provideMerge(ModelManifest.layerTest),
-      Layer.provideMerge(IdAllocator.layer),
+      Layer.provideMerge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
       Layer.provideMerge(McpProviderSessions.layer),
     ),
   ),

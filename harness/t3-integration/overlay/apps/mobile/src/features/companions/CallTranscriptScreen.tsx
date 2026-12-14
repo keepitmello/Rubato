@@ -45,15 +45,17 @@ function CallTranscript({ companionId, callId, environmentId }: CompanionCallPar
   useEffect(() => {
     if (!focused || !active) return;
     return startRoomPoll(4_000, async (signal) => {
+      let found: CallRecord | null;
       try {
-        const found = await callApi.call(environmentId as EnvironmentId, companionId, callId, signal);
-        if (signal.aborted) return;
-        setCall(found);
-        setFailed(found ? null : copy.callGone);
-        if (found && found.status !== "ringing" && found.status !== "active") return false;
+        found = await callApi.call(environmentId as EnvironmentId, companionId, callId, signal);
       } catch (error) {
         if (!signal.aborted) setFailed(error instanceof Error ? error.message : String(error));
+        return;
       }
+      if (signal.aborted) return;
+      setCall(found);
+      setFailed(found ? null : copy.callGone);
+      if (found && found.status !== "ringing" && found.status !== "active") return false;
     });
   }, [environmentId, companionId, callId, focused, active]);
   const title = companion?.title ?? call?.title ?? companionId;

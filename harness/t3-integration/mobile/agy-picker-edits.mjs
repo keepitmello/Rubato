@@ -100,7 +100,7 @@ export const mobileAgyPickerEdits = {
     ],
   ],
   [sheet]: [
-    ['import { ModelRow, ChoiceRow } from "./ThreadSettingsRows";\n',
+    ['import { ModelRow } from "./ThreadSettingsRows";\n',
       'import { agyLoginGroups, type AgyLoginChoice } from "./rubatoAgyLoginGroups";\n' +
       'import {\n' +
       '  isMobileLegacyLocalAgyMigrating,\n' +
@@ -125,24 +125,18 @@ export const mobileAgyPickerEdits = {
       '        ? previous.favorite\n' +
       '        : favorites.some(\n' +
       '            (favorite) =>\n' +
-      '              favorite.provider === option.selection.instanceId &&\n' +
-      '              favorite.model === option.selection.model,\n' +
+      '              favorite.provider === row.provider &&\n' +
+      '              resolveModelFavoriteSlug(providers, favorite) === row.model,\n' +
       '          );\n' +
       '    const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };\n' +
       '    pendingFavorites.current.set(key, pending);\n' +
+      '    setRailChoice(rail);\n' +
       '    void Haptics.selectionAsync();\n' +
       '    const result = await saveSettings({\n' +
       '      environmentId: environmentId,\n' +
       '      input: {\n' +
       '        patch: {\n' +
-      '          setModelFavorites: [\n' +
-      '            {\n' +
-      '              provider: option.selection.instanceId,\n' +
-      '              model: option.selection.model,\n' +
-      '              favorite: pending.favorite,\n' +
-      '            },\n' +
-      '          ],\n',
-      '    const currentConfig = registry.get(environmentServerConfigsAtom).get(environmentId);\n' +
+      '          setModelFavorites: modelFavoriteChanges(providers, favorites, row, pending.favorite),\n',
       '    const { nextFavorite: computedNext, changes } = mobileFavoriteToggleChanges(\n' +
       '      favorites,\n' +
       '      option,\n' +
@@ -154,12 +148,13 @@ export const mobileAgyPickerEdits = {
       '        ? !previous.favorite\n' +
       '        : computedNext;\n' +
       '    const setModelFavorites = desiredFavorite\n' +
-      '      ? [{ provider: option.selection.instanceId, model: option.selection.model, favorite: true }]\n' +
+      '      ? modelFavoriteChanges(providers, favorites, row, true)\n' +
       '      : !computedNext\n' +
       '        ? [...changes]\n' +
-      '        : [{ provider: option.selection.instanceId, model: option.selection.model, favorite: false }];\n' +
+      '        : modelFavoriteChanges(providers, favorites, row, false);\n' +
       '    const pending = { favorite: desiredFavorite, settings: currentSettings, pending: true };\n' +
       '    pendingFavorites.current.set(key, pending);\n' +
+      '    setRailChoice(rail);\n' +
       '    void Haptics.selectionAsync();\n' +
       '    const result = await saveSettings({\n' +
       '      environmentId: environmentId,\n' +
@@ -192,22 +187,57 @@ export const mobileAgyPickerEdits = {
       '  readonly agyChoices: ReadonlyMap<string, AgyLoginChoice>;\n' +
       '  readonly pickAgyAgent: (railId: string, instanceId: string) => void;\n',
       'replace'],
-    ['  const [searchQuery, setSearchQuery] = useState("");\n',
+    ['  const [railChoice, setRailChoice] = useState<string>();\n' +
+      '  const rail =\n' +
+      '    railChoice === FAVORITES_SECTION_KEY ||\n' +
+      '    (railChoice !== undefined && providerGroups.some((group) => group.providerKey === railChoice))\n' +
+      '      ? railChoice\n' +
+      '      : favoriteCatalogModels(providerGroups, favoriteKeys).length > 0\n' +
+      '        ? FAVORITES_SECTION_KEY\n' +
+      '        : (providerGroups.find((group) => group.providerKey === props.selectedModel?.instanceId)\n' +
+      '            ?.providerKey ??\n' +
+      '          providerGroups[0]?.providerKey ??\n' +
+      '          FAVORITES_SECTION_KEY);\n',
       '  const [searchQuery, setSearchQuery] = useState("");\n' +
-      '  const [agyPicked, setAgyPicked] = useState<ReadonlyMap<string, string>>(() => new Map());\n',
+      '  const [agyPicked, setAgyPicked] = useState<ReadonlyMap<string, string>>(() => new Map());\n' +
+      '  const [railChoice, setRailChoice] = useState<string>();\n' +
+      '  // Rubato: one section per Antigravity login, its agents a choice above the models.\n' +
+      '  const agyLogins = agyLoginGroups({\n' +
+      '    groups: providerGroups,\n' +
+      '    instances: settings?.providerInstances,\n' +
+      '    accountNames: settings?.rubatoAccountNames,\n' +
+      '    pickerOrder: settings?.rubatoPickerOrder,\n' +
+      '    picked: agyPicked,\n' +
+      '    displayedInstanceId: props.selectedModel?.instanceId,\n' +
+      '    narrowed: searchQuery.trim().length > 0 || railChoice === FAVORITES_SECTION_KEY,\n' +
+      '  });\n' +
+      '  const displayedProviderGroups = agyLogins.groups;\n' +
+      '  const rail =\n' +
+      '    railChoice === FAVORITES_SECTION_KEY ||\n' +
+      '    (railChoice !== undefined && displayedProviderGroups.some((group) => group.providerKey === railChoice))\n' +
+      '      ? railChoice\n' +
+      '      : favoriteCatalogModels(displayedProviderGroups, favoriteKeys).length > 0\n' +
+      '        ? FAVORITES_SECTION_KEY\n' +
+      '        : (displayedProviderGroups.find((group) => group.models.some(isApplied))\n' +
+      '            ?.providerKey ??\n' +
+      '          displayedProviderGroups[0]?.providerKey ??\n' +
+      '          FAVORITES_SECTION_KEY);\n',
       'replace'],
-    ['  const value = {\n    environmentId,\n    providerInstanceId: props.providerInstanceId,\n    providerGroups,\n',
+    ['  const [searchQuery, setSearchQuery] = useState("");\n' +
+      '  const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(\n',
+      '  // Rubato: searchQuery declared above with agyLogins (agy-picker-edits.mjs).\n' +
+      '  const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(\n',
+      'replace'],
+    ['  const scannedInstanceId =\n' +
+      '    rail === FAVORITES_SECTION_KEY ? providerInstanceId : ProviderInstanceId.make(rail);\n',
+      '  const railGroup = displayedProviderGroups.find((group) => group.providerKey === rail);\n' +
+      '  const scannedInstanceId =\n' +
+      '    rail === FAVORITES_SECTION_KEY\n' +
+      '      ? providerInstanceId\n' +
+      '      : (railGroup?.models[0]?.selection.instanceId ?? providerInstanceId);\n',
+      'replace'],
+    ['  const value = {\n    environmentId,\n    ...(providerInstanceId ? { providerInstanceId } : {}),\n    providerGroups,\n',
       [
-        '  // Rubato: one section per Antigravity login, its agents a choice above the models.',
-        '  const agyLogins = agyLoginGroups({',
-        '    groups: providerGroups,',
-        '    instances: settings?.providerInstances,',
-        '    accountNames: settings?.rubatoAccountNames,',
-        '    pickerOrder: settings?.rubatoPickerOrder,',
-        '    picked: agyPicked,',
-        '    displayedInstanceId: (pendingModel?.selection ?? props.selectedModel)?.instanceId,',
-        '    narrowed: searchQuery.trim().length > 0 || favoritesOnly,',
-        '  });',
         '  const pickAgyAgent = (railId: string, instanceId: string) => {',
         '    void Haptics.selectionAsync();',
         '    setAgyPicked((current) => new Map(current).set(railId, instanceId));',
@@ -215,8 +245,8 @@ export const mobileAgyPickerEdits = {
         '',
         '  const value = {',
         '    environmentId,',
-        '    providerInstanceId: props.providerInstanceId,',
-        '    providerGroups: agyLogins.groups,',
+        '    ...(providerInstanceId ? { providerInstanceId } : {}),',
+        '    providerGroups: displayedProviderGroups,',
         '    agyChoices: agyLogins.choices,',
         '    pickAgyAgent,',
         '',
@@ -229,7 +259,7 @@ export const mobileAgyPickerEdits = {
       '      readonly railId: string;\n' +
       '      readonly choice: AgyLoginChoice;\n' +
       '    }\n'],
-    ['const modelItems = (\n',
+    ['function modelItems(models: ReadonlyArray<ModelOption>, showProvider = false) {\n',
       [
         '/** Rubato: the agents on one Antigravity login, as the desktop picker\'s choice above its models. */',
         'function ThreadSettingsAgyAgentChoice(props: {',
@@ -270,18 +300,17 @@ export const mobileAgyPickerEdits = {
         '',
         '',
       ].join('\n')],
-    ['        {\n          kind: "provider" as const,\n          key: `provider:${group.providerKey}`,\n          provider,\n        },\n',
-      '        {\n          kind: "provider" as const,\n          key: `provider:${group.providerKey}`,\n          provider,\n        },\n' +
-      '      ...(collapsed || (session.agyChoices.get(group.providerKey)?.agents.length ?? 0) < 2\n' +
-      '        ? []\n' +
-      '        : [\n' +
-      '            {\n' +
-      '              kind: "agyAgents" as const,\n' +
-      '              key: `agy-agents:${group.providerKey}`,\n' +
-      '              railId: group.providerKey,\n' +
-      '              choice: session.agyChoices.get(group.providerKey)!,\n' +
-      '            },\n' +
-      '          ]),\n',
+    ['      items.push({ kind: "header", key: `header:${group.providerKey}`, group });\n',
+      '      items.push({ kind: "header", key: `header:${group.providerKey}`, group });\n' +
+      '      const agyChoice = session.agyChoices.get(group.providerKey);\n' +
+      '      if (agyChoice && agyChoice.agents.length >= 2) {\n' +
+      '        items.push({\n' +
+      '          kind: "agyAgents",\n' +
+      '          key: `agy-agents:${group.providerKey}`,\n' +
+      '          railId: group.providerKey,\n' +
+      '          choice: agyChoice,\n' +
+      '        });\n' +
+      '      }\n',
       'replace'],
     ['    if (item.kind === "notice") {\n',
       '    if (item.kind === "agyAgents") {\n      return <ThreadSettingsAgyAgentChoice item={item} />;\n    }\n'],
@@ -297,10 +326,8 @@ export const mobileAgyPickerEdits = {
       'replace',
     ],
     [
-      '  const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;\n' +
-      '  const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n',
-      '  const rawModelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;\n' +
-      '  const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n' +
+      '  const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;\n',
+      '  const rawModelSelection = selectedDraft.modelSelection ?? threadModelSelection;\n' +
       '  const modelSelection = normalizeMobileLegacyAgySelection(rawModelSelection, serverConfig);\n',
       'replace',
     ],
@@ -331,23 +358,24 @@ export const mobileAgyPickerEdits = {
       'replace',
     ],
     [
-      '    const modelSelection = draft.modelSelection ?? thread.modelSelection;\n' +
-      '    const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n',
+      '    const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n' +
+      '    const modelSelection =\n' +
+      '      draft.modelSelection ?? resolveThreadModelSelection(serverConfig, thread);\n',
       '    const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n' +
       '    const modelSelection = normalizeMobileLegacyAgySelection(\n' +
-      '      draft.modelSelection ?? thread.modelSelection,\n' +
+      '      draft.modelSelection ?? resolveThreadModelSelection(serverConfig, thread),\n' +
       '      serverConfig,\n' +
       '    );\n',
       'replace',
     ],
     [
       '    // Goal commands belong to the thread itself, not the model or modes picked in the draft.\n' +
-      '    const modelSelection = thread.modelSelection;\n' +
-      '    const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n',
+      '    const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n' +
+      '    const modelSelection = resolveThreadModelSelection(serverConfig, thread);\n',
       '    // Goal commands belong to the thread itself, not the model or modes picked in the draft.\n' +
       '    const serverConfig = selectedEnvironmentRuntime?.serverConfig;\n' +
       '    const modelSelection = normalizeMobileLegacyAgySelection(\n' +
-      '      thread.modelSelection,\n' +
+      '      resolveThreadModelSelection(serverConfig, thread),\n' +
       '      serverConfig,\n' +
       '    );\n',
       'replace',

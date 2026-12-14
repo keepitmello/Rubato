@@ -281,9 +281,18 @@ export const themeEdits = {
       '    for (const theme of BUILT_IN_THEMES) {\n      expect(theme.appearance).toBe("light");\n',
       'replace',
     ],
-    [BOOT_MIX_TESTS, renameExamples(BOOT_MIX_TESTS), 'replace'],
     [
-      '  it("applies the matching half of an automatic mix to the splash", () => {\n',
+      '      storage: { [THEME_STORAGE_KEY]: "t3-chat", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },\n',
+      '      storage: { [THEME_STORAGE_KEY]: "nocturne", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },\n',
+      'replace',
+    ],
+    [
+      '        [THEME_STORAGE_KEY]: "t3-chat",\n        [THEME_APPEARANCE_MODE_STORAGE_KEY]: "dark",\n',
+      '        [THEME_STORAGE_KEY]: "nocturne",\n        [THEME_APPEARANCE_MODE_STORAGE_KEY]: "dark",\n',
+      'replace',
+    ],
+    [
+      '  it.each(parityCases)("matches the runtime appearance: $name", ({ storage, prefersDark }) => {\n',
       [
         '  // Rubato: Ocean is the look when no theme is chosen (theme-edits.mjs).',
         '  it("paints Ocean when no theme is chosen", () => {',

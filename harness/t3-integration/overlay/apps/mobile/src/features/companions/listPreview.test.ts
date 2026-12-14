@@ -4,7 +4,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
-import { buildThreadFeed } from "../../lib/threadActivity";
+import { buildThreadFeed } from "@t3tools/client-runtime/work-log/thread-feed";
 import { feedRoomPreview } from "./roomModel";
 import { listPreview } from "./listPreview";
 

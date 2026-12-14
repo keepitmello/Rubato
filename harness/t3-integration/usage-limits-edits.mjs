@@ -90,23 +90,36 @@ const PACE_FORECAST_LINE = [
 ].join('\n');
 
 const POOL_SECTION_OLD = [
-  'function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {',
+  'function PoolSection({',
+  '  pool,',
+  '  now,',
+  '  links,',
+  '}: {',
+  '  readonly pool: LimitPool;',
+  '  readonly now: number;',
+  '  readonly links: readonly ExternalUsageLink[];',
+  '}) {',
   '  const color = barColor(pool.driver);',
   '  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);',
   '  const windows = displayLimitWindows(pool);',
   '  const m = useMessages();',
   '  return (',
   '    <section className="flex flex-col gap-3">',
-  '      <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">',
-  '        <ProviderInstanceIcon',
-  '          driverKind={pool.driver}',
-  '          displayName={label}',
-  '          indicatorBackground="var(--background)"',
-  '          className="size-5"',
-  '          iconClassName="size-4 text-foreground/80"',
-  '        />',
-  '        {label}',
-  '      </h2>',
+  '      <div className="flex items-center gap-1">',
+  '        <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">',
+  '          <ProviderInstanceIcon',
+  '            driverKind={pool.driver}',
+  '            displayName={label}',
+  '            indicatorBackground="var(--background)"',
+  '            className="size-5"',
+  '            iconClassName="size-4 text-foreground/80"',
+  '          />',
+  '          {label}',
+  '        </h2>',
+  '        {links.map((link) => (',
+  '          <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />',
+  '        ))}',
+  '      </div>',
   '      {windows.map((window) => {',
 ].join('\n');
 
@@ -114,6 +127,7 @@ const POOL_SECTION_NEW = [
   'function PoolSection({',
   '  pool,',
   '  now,',
+  '  links,',
   '  collapsed = false,',
   '  onToggle,',
   '  onMove,',
@@ -123,6 +137,7 @@ const POOL_SECTION_NEW = [
   '}: {',
   '  readonly pool: LimitPool;',
   '  readonly now: number;',
+  '  readonly links: readonly ExternalUsageLink[];',
   '  readonly collapsed?: boolean;',
   '  readonly onToggle?: () => void;',
   '  readonly onMove?: (delta: -1 | 1) => void;',
@@ -162,6 +177,9 @@ const POOL_SECTION_NEW = [
   '            </span>',
   '          ) : null}',
   '        </button>',
+  '        {links.map((link) => (',
+  '          <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />',
+  '        ))}',
   '        <span className="ms-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover/pool:opacity-100 focus-within:opacity-100">',
   '          <Menu>',
   '            <MenuTrigger',
@@ -264,8 +282,8 @@ const CARD_NEW = [
 export const usageLimitsEdits = {
   'apps/web/src/components/usage/UsageLimitsPooled.tsx': [
     [
-      'import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";',
-      'import {\n  AlertTriangleIcon,\n  ChevronDownIcon,\n  ChevronRightIcon,\n  ChevronUpIcon,\n  ExternalLinkIcon,\n  SlidersHorizontalIcon,\n  TicketIcon,\n} from "lucide-react";',
+      'import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";',
+      'import {\n  AlertTriangleIcon,\n  ChevronDownIcon,\n  ChevronRightIcon,\n  ChevronUpIcon,\n  ExternalLinkIcon,\n  InfoIcon,\n  SlidersHorizontalIcon,\n  TicketIcon,\n} from "lucide-react";',
       'replace',
     ],
     ['} from "./UsageLimits";\n', '} from "./UsageLimits";\nimport { useRubatoUsageLayout } from "./rubatoUsageLayout";\nimport { UsageAccountNameControl, UsageWeightControl, useRubatoUsageAccountPrefs } from "./rubatoUsageWeights";\nimport { Menu, MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuPopup, MenuTrigger } from "../ui/menu";\n', 'replace'],
@@ -295,8 +313,8 @@ export const usageLimitsEdits = {
       'replace',
     ],
     [
-      '<span className="shrink-0 font-semibold text-foreground tabular-nums">{remaining}%</span>',
-      '<span className="shrink-0 font-semibold text-foreground tabular-nums">{remaining}%</span>\n      <PaceForecastLine window={window} now={now} className="min-w-0 flex-1" />',
+      '<span className="shrink-0 font-semibold text-foreground tabular-nums">\n        {usageLimitDisplayPercent(remaining, showUsed)}%\n      </span>',
+      '<span className="shrink-0 font-semibold text-foreground tabular-nums">\n        {usageLimitDisplayPercent(remaining, showUsed)}%\n      </span>\n      <PaceForecastLine window={window} now={now} className="min-w-0 flex-1" />',
       'replace',
     ],
     ['function LegendRow({', PACE_FORECAST_LINE],
@@ -377,13 +395,14 @@ export const usageLimitsEdits = {
       'replace',
     ],
     [
-      '        {pools.map((pool) => (\n          <Fragment key={pool.driver}>\n            <PoolSection pool={pool} now={now} />',
+      '        {pools.map((pool) => (\n          <Fragment key={pool.driver}>\n            <PoolSection\n              pool={pool}\n              now={now}\n              links={externalLinks.filter((link) => link.driver === pool.driver)}\n            />',
       [
         '        {pools.map((pool, index) => (',
         '          <Fragment key={pool.driver}>',
         '            <PoolSection',
         '              pool={pool}',
         '              now={now}',
+        '              links={externalLinks.filter((link) => link.driver === pool.driver)}',
         '              collapsed={layout.isCollapsed(pool.driver)}',
         '              onToggle={() => layout.toggle(pool.driver)}',
         '              onMove={(delta) =>',
@@ -427,8 +446,8 @@ export const usageLimitsEdits = {
     ['        sourceLabel: "CLI Proxy",', '        sourceLabel: source.kind === "rubato" ? "Rubato" : "CLI Proxy",', 'replace'],
   ],
   'packages/provider-pi/src/server/usage.ts': [
-    ['      { dir: resolvePiSessionsDir(environment, launchHome, path) },',
-      '      { dir: resolvePiSessionsDir(environment, launchHome, path) },\n'
+    ['      { dir: yield* resolvePiSessionsDir(environment, launchHome) },',
+      '      { dir: yield* resolvePiSessionsDir(environment, launchHome) },\n'
       + '      // Rubato: its sessions are Pi logs under its own home (rubatoVendorUsage.ts splits them by vendor).\n'
       + '      { dir: path.join(home, ".rubato-pi", "agent", "sessions") },',
       'replace'],
@@ -436,13 +455,13 @@ export const usageLimitsEdits = {
   'apps/server/src/usage/UsageService.ts': [
     ['import { grokUsageFormat } from "./grokTranscriptUsage.ts";',
       'import { splitRubatoVendorSources } from "./rubatoVendorUsage.ts";\n'],
-    ['    const crossFileSessions = sharedSessions(filesByDir.flat());',
+    ['    const crossFileSessions = sharedSessions(allFiles);',
       '    // Rubato: a Pi directory reports one source per model vendor (rubatoVendorUsage.ts).\n'
       + '    const rubatoSources = splitRubatoVendorSources(scannedDirs, filesByDir);\n'],
     ['    ] of scannedDirs.entries()) {\n      let scannedFiles = 0;',
       '    ] of rubatoSources.dirs.entries()) {\n      let scannedFiles = 0;', 'replace'],
-    ['      for (const file of filesByDir[index] ?? []) {\n        malformedRecords += file.malformedRecords.length;',
-      '      for (const file of rubatoSources.files[index] ?? []) {\n        malformedRecords += file.malformedRecords.length;', 'replace'],
+    ['      for (const file of filesByDir[index] ?? []) {\n        const cached = activeCachedFiles.get(file);',
+      '      for (const file of rubatoSources.files[index] ?? []) {\n        const cached = activeCachedFiles.get(file);', 'replace'],
   ],
   // Gemini and DeepSeek as usage kinds, with their names, colours and marks on the page.
   'packages/contracts/src/usage.ts': [

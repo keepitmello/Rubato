@@ -104,11 +104,17 @@ export const projectRailEdits = {
   // The Recent box folds running threads into the Working shelf as the sidebar does
   // (sidebar/rubatoProjectRail.logic.ts reads the sidebar's own logic module).
   'apps/web/src/components/Sidebar.logic.ts': [
-    ['export {\n  sortInboxThreadsByReturn,\n  sortWorkingThreadsBySend,\n} from "@t3tools/client-runtime/state/thread-inbox";\n',
-      'export {\n  isThreadWorking as isSidebarThreadWorking,\n  sortInboxThreadsByReturn,\n  sortWorkingThreadsBySend,\n} from "@t3tools/client-runtime/state/thread-inbox";\n',
+    ['import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";\n',
+      'import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";\nexport { isThreadWorking as isSidebarThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";\n',
       'replace'],
   ],
   'apps/web/src/components/Sidebar.tsx': [
+    ['    settledShelfExpanded,\n    toggleSettledShelf: () => setSettledShelfExpanded(',
+      '    workingShelfEnabled,\n    settledShelfExpanded,\n    toggleSettledShelf: () => setSettledShelfExpanded(',
+      'replace'],
+    ['    workingShelfExpanded,\n    toggleWorkingShelf,\n    projectFolders,\n',
+      '    workingShelfEnabled,\n    workingShelfExpanded,\n    toggleWorkingShelf,\n    projectFolders,\n',
+      'replace'],
     [
       '  const handleNewThreadClick = (event?: ReactMouseEvent) => {\n',
       [
@@ -134,21 +140,21 @@ export const projectRailEdits = {
     // The rail narrows the list on desktop, so the project filter beside the
     // search field would be a second control for the same thing. Phones keep it.
     [
-      '              projectScope={\n                <Combobox\n',
-      '              projectScope={\n                // Rubato: the rail narrows the list on desktop (project-rail-edits.mjs).\n                isMobile ? (\n                <Combobox\n',
+      '              projectScope={\n                <SidebarProjectScopeMenu\n',
+      '              projectScope={\n                // Rubato: the rail narrows the list on desktop (project-rail-edits.mjs).\n                isMobile ? (\n                <SidebarProjectScopeMenu\n',
       'replace',
     ],
     [
-      '                </Combobox>\n              }\n              onNewThread={handleNewThreadClick}\n',
-      '                </Combobox>\n                ) : scopedProjectGroup === null ? (\n                  <RubatoHomeProjectFilter groups={projectGroups} threads={threads} />\n                ) : null\n              }\n              onNewThread={handleNewThreadClick}\n',
+      '                  onOpenAddProject={openAddProjectCommandPalette}\n                />\n              }\n              onNewThread={handleNewThreadClick}\n',
+      '                  onOpenAddProject={openAddProjectCommandPalette}\n                />\n                ) : scopedProjectGroup === null ? (\n                  <RubatoHomeProjectFilter groups={projectGroups} threads={threads} />\n                ) : null\n              }\n              onNewThread={handleNewThreadClick}\n',
       'replace',
     ],
     // Home's header filter: the projects the user unchecked leave the
     // all-projects list and the Recent box (RubatoHomeProjectFilter.tsx).
     [
-      '  const threads = useQuietThreadShells();\n',
+      '  const threads = useQuietThreadShells(isSearchingThreads);\n',
       [
-        '  const threads = useQuietThreadShells();',
+        '  const threads = useQuietThreadShells(isSearchingThreads);',
         '  // Rubato: the all-projects list without the projects the user unchecked',
         '  // (RubatoHomeProjectFilter, project-rail-edits.mjs).',
         '  const { hidden: rubatoHiddenProjects } = useRubatoHomeHiddenProjects();',
@@ -257,7 +263,7 @@ export const projectRailEdits = {
   // route into the chat route's command installer.
   'apps/web/src/shortcuts/chatRouteCommands.ts': [
     [
-      'import { shouldCreateNewThreadInCurrentProject } from "../components/Sidebar.logic";\n',
+      'import { useUiStateStore } from "../uiStateStore";\n',
       'import { scopedNewThreadProjectRef } from "../components/sidebar/rubatoProjectRail.logic";\n',
     ],
     [
@@ -306,9 +312,6 @@ export const projectRailEdits = {
         + '  rubatoHomeProjects: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n'
         + '  // Rubato: how many threads the Recent box shows (project-rail-edits.mjs).\n'
         + '  rubatoRecentLimit: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(5))),\n'],
-    ['  composerRichTextEnabled: Schema.optionalKey(Schema.Boolean),\n',
-      '  rubatoHomeProjects: Schema.optionalKey(Schema.Boolean),\n'
-        + '  rubatoRecentLimit: Schema.optionalKey(Schema.Number),\n'],
   ],
   'apps/web/src/components/settings/settingsSearch.ts': [
     ['  {\n    id: "project-grouping",\n',

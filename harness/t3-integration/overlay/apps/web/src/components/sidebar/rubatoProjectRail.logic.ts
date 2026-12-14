@@ -15,13 +15,19 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
-  filterSidebarV2VisibleThreads,
+  filterVisibleThreadListThreads as filterSidebarV2VisibleThreads,
+  resolveThreadListSection as resolveSidebarThreadSection,
+} from "@t3tools/client-runtime/state/thread-list";
+import {
   hasUnseenCompletion,
-  isSidebarThreadWorking,
-  resolveSidebarThreadSection,
-  resolveSidebarThreadStatus,
-  resolveThreadLastVisitedAt,
+  resolveThreadListStatus as resolveSidebarThreadStatus,
+} from "@t3tools/client-runtime/state/thread-status";
+import {
+  isThreadWorking as isSidebarThreadWorking,
   sortInboxThreadsByReturn,
+} from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  resolveThreadLastVisitedAt,
 } from "../Sidebar.logic";
 
 export const RUBATO_QUIET_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -312,7 +318,7 @@ export function signalByGroup(
 ): Map<string, RubatoSignal> {
   const byMember = groupKeyByMember(groups);
   const signals = new Map<string, RubatoSignal>();
-  for (const thread of filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent)) {
+  for (const thread of filterSidebarV2VisibleThreads(threads, { delegatedUnderParent })) {
     const key = byMember.get(`${thread.environmentId}:${thread.projectId}`);
     if (key === undefined) continue;
     const signal = resolveThreadSignal(thread, localLastVisitedAtByKey[threadKeyOf(thread)]);
@@ -339,11 +345,9 @@ export function selectRecentThreads(input: {
   readonly delegatedUnderParent?: ReadonlySet<string>;
 }): ThreadShell[] {
   const inbox: ThreadShell[] = [];
-  for (const thread of filterSidebarV2VisibleThreads(
-    input.threads,
-    null,
-    input.delegatedUnderParent ?? NO_DELEGATED,
-  )) {
+  for (const thread of filterSidebarV2VisibleThreads(input.threads, {
+    delegatedUnderParent: input.delegatedUnderParent ?? NO_DELEGATED,
+  })) {
     const section = resolveSidebarThreadSection({
       snoozed: input.supportsSnooze(thread) && effectiveSnoozed(thread, { now: input.now }),
       settled: input.supportsSettlement(thread) && thread.settledOverride === "settled",
@@ -372,11 +376,10 @@ export function selectHomeThreads(input: {
 }): ThreadShell[] {
   const members =
     input.group === null ? null : new Set(input.group.memberProjectRefs.map(memberKey));
-  return filterSidebarV2VisibleThreads(
-    input.threads,
-    members,
-    input.delegatedUnderParent ?? NO_DELEGATED,
-  )
+  return filterSidebarV2VisibleThreads(input.threads, {
+    scopedProjectKeys: members,
+    delegatedUnderParent: input.delegatedUnderParent ?? NO_DELEGATED,
+  })
     .toSorted((a, b) => threadActivityMs(b) - threadActivityMs(a))
     .slice(0, input.limit ?? RUBATO_HOME_THREAD_LIMIT);
 }
@@ -413,7 +416,7 @@ export function homeFilterProjects<G extends RubatoGroupLike>(
 ): G[] {
   const latest = lastActivityByGroup(
     groups,
-    filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent),
+    filterSidebarV2VisibleThreads(threads, { delegatedUnderParent }),
   );
   return groups
     .filter((group) => latest.has(group.projectKey))
@@ -479,10 +482,13 @@ export function hasCompanionUnread(
     if (thread.archivedAt !== null || !ids.has(thread.id)) continue;
     const status = resolveSidebarThreadStatus(thread);
     if (status === "approval" || status === "input") return true;
-    const lastVisitedAt = resolveThreadLastVisitedAt(
-      thread.lastVisitedAt,
-      localLastVisitedAtByKey[threadKeyOf(thread)],
-    );
+    const localVisitedAt = localLastVisitedAtByKey[threadKeyOf(thread)];
+    const serverVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localVisitedAt);
+    const lastVisitedAt =
+      localVisitedAt &&
+      (!serverVisitedAt || Date.parse(localVisitedAt) > Date.parse(serverVisitedAt))
+        ? localVisitedAt
+        : serverVisitedAt;
     if (hasUnseenCompletion({ ...thread, lastVisitedAt })) return true;
   }
   return false;

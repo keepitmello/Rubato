@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+vi.mock("~/i18n/I18nProvider", () => ({ useFormattingLocale: () => undefined }));
 import { deriveLatestContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { ContextWindowMeter } from "./RubatoContextWindowMeter";
 import { warmingLeft } from "./RubatoCacheSection";

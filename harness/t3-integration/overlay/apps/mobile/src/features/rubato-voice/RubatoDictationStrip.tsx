@@ -22,8 +22,10 @@ import Animated, {
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { ComposerDictationStatus } from "../voice-input/ComposerDictationControl";
-import type { VoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
+import { ComposerDictationError } from "../voice-input/ComposerDictationControl";
+import type { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
+
+type VoiceComposerPresentation = ReturnType<typeof resolveVoiceComposerPresentation>;
 
 const TIMING = { duration: 180, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System } as const;
 /** The waveform: one sample every STEP, SPACING apart, gliding by SPACING per STEP. */
@@ -165,11 +167,10 @@ export function RubatoDictationStrip(props: {
         </Pressable>
       </Animated.View>
       {phase === "error" ? (
-        <ComposerDictationStatus
-          audioLevels={props.audioLevels}
-          elapsedSeconds={props.elapsedSeconds}
-          phase={phase}
-          presentation={props.presentation}
+        <ComposerDictationError
+          error={props.state.error}
+          code={props.state.errorCode}
+          onDismiss={props.onCancel}
         />
       ) : (
         <Animated.View className="min-w-0 flex-1 flex-row items-center pl-1" entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)}>

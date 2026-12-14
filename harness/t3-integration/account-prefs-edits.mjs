@@ -153,8 +153,8 @@ export const accountPrefsEdits = {
       'replace',
     ],
     [
-      '  getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;\n})',
-      '  getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;\n  /** Rubato: drag-and-drop rail reordering persisted to ServerSettings. */\n  onReorderInstances?: (nextOrder: ReadonlyArray<string>) => void;\n})',
+      '  getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;\n  /** Pins an Add provider action under the scrolling provider list. */\n  onAddProvider?: () => void;\n})',
+      '  getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;\n  /** Pins an Add provider action under the scrolling provider list. */\n  onAddProvider?: () => void;\n  /** Rubato: drag-and-drop rail reordering persisted to ServerSettings. */\n  onReorderInstances?: (nextOrder: ReadonlyArray<string>) => void;\n})',
       'replace',
     ],
     [

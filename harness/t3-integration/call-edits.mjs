@@ -25,7 +25,7 @@ export const callEdits = {
   // The call button sits in a companion room's composer beside dictation (user 2e97849e).
   'apps/web/src/components/chat/ChatComposer.tsx': [
     ['import { Button } from "../ui/button";', 'import { RubatoCallComposerButton } from "./RubatoCallComposerButton";\n'],
-    ['                {composerAttachButton && !dictationTakesFooter ? (\n',
+    ['                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}\n',
       '                <RubatoCallComposerButton environmentId={environmentId} threadId={activeThreadId} />\n'],
   ],
   'apps/web/src/routes/__root.tsx': [

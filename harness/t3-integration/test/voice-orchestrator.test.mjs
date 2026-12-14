@@ -17,7 +17,7 @@ async function orchestratorRuntime() {
     ProviderReplayHarness, CommandReceiptStore, SqlitePersistence, ServerSettings, Codex, Voice] = await Promise.all([
     'orchestration-v2/Orchestrator.ts', 'orchestration-v2/ThreadManagementService.ts', 'orchestration-v2/ProjectionStore.ts',
     'orchestration-v2/EventStore.ts', 'orchestration-v2/EffectOutbox.ts', 'orchestration-v2/ProviderAdapterRegistry.ts',
-    'orchestration-v2/testkit/ProviderReplayHarness.ts', 'orchestration-v2/CommandReceiptStore.ts', 'persistence/Sqlite.ts',
+    '../testkit/ProviderReplayHarness.ts', 'orchestration-v2/CommandReceiptStore.ts', 'persistence/Sqlite.ts',
     'serverSettings.ts', 'orchestration-v2/Adapters/CodexAdapterV2.ts', 'RubatoVoice.ts',
   ].map(src));
   const modelSelection = { instanceId: 'codex', model: 'gpt-5.1-codex' };

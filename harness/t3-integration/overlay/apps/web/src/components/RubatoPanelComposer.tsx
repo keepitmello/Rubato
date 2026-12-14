@@ -9,7 +9,7 @@ import { useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type React
 
 import { cn } from "~/lib/utils";
 import { ComposerPrimaryActions } from "./chat/ComposerPrimaryActions";
-import { ComposerSurface } from "./chat/ComposerSurface";
+import { ComposerSurface, composerMainSurfaceClassName } from "./chat/ComposerSurface";
 
 /** The thread composer's prompt grows to this height (max-h-52), then scrolls. */
 const MAX_HEIGHT_PX = 208;
@@ -69,7 +69,7 @@ export function RubatoPanelComposer({
       {error ? <p className="px-3 pb-1.5 text-xs text-destructive-foreground">{error}</p> : null}
       <ComposerSurface.Shell>
         <ComposerSurface.Host>
-          <ComposerSurface.Main>
+          <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
             <form onSubmit={submit} className="rounded-3xl" data-rubato-panel-composer="true">
               <div className="px-3 pt-3 pb-1.5 sm:px-4">
                 <textarea
@@ -108,7 +108,7 @@ export function RubatoPanelComposer({
                 </div>
               </div>
             </form>
-          </ComposerSurface.Main>
+          </div>
         </ComposerSurface.Host>
       </ComposerSurface.Shell>
     </div>

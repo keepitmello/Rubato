@@ -95,9 +95,9 @@ export const bundledRuntimeEdits = {
       '      yield* requestDesktopShutdownAndWait();\n' + stopEngine('      ') + '      quit.phase = "allowed";',
       'replace'],
     // Settings > About > Restart and other relaunches.
-    ['      yield* Ref.set(state.quitting, true);\n      yield* requestDesktopShutdownAndWait();\n      if (environment.isDevelopment) {',
-      '      yield* Ref.set(state.quitting, true);\n      markRubatoQuitting();\n      yield* requestDesktopShutdownAndWait();\n' +
-      stopEngine('      ') + '      if (environment.isDevelopment) {',
+    ['      yield* Ref.set(state.quitting, true);\n      const shutdown = requestDesktopShutdownAndWait();\n      yield* channelSwitch ? shutdown.pipe(Effect.timeout(SHUTDOWN_STALL_THRESHOLD)) : shutdown;\n      if (environment.isDevelopment && !channelSwitch) {',
+      '      yield* Ref.set(state.quitting, true);\n      markRubatoQuitting();\n      const shutdown = requestDesktopShutdownAndWait();\n      yield* channelSwitch ? shutdown.pipe(Effect.timeout(SHUTDOWN_STALL_THRESHOLD)) : shutdown;\n' +
+      stopEngine('      ') + '      if (environment.isDevelopment && !channelSwitch) {',
       'replace'],
     // An update install closes the windows itself; a hidden window must not hold it up.
     ['      quit.phase = "allowed";\n      // This event is synchronous',
