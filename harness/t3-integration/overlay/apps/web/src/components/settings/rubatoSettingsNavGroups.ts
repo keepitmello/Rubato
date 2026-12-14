@@ -32,7 +32,7 @@ export const RUBATO_MERGED_UPSTREAM_PATHS: ReadonlySet<string> = new Set([
 
 /** Sidebar label overrides for Rubato's reorganized tabs. */
 export const RUBATO_NAV_LABEL_OVERRIDES: Readonly<Partial<Record<SettingsPath, string>>> = {
-  "/settings/companion": msg("Companion (Segno)"),
+  "/settings/companion": msg("Companion"),
   "/settings/threads": msg("Sessions & Threads"),
   "/settings/permissions": msg("Permissions & Computer Use"),
   "/settings/connections": msg("Connections & Devices"),

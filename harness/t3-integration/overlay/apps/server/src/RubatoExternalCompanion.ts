@@ -87,7 +87,10 @@ export const rubatoExternalCompanionRouteLayer = Layer.unwrap(
     const handler = Effect.fn("external.handler")(function* (management: boolean) {
       const request = yield* HttpServerRequest.HttpServerRequest;
       if (management && !(yield* authorized(auth, request, [AuthEnvironmentMaintainScope]))) {
-        return HttpServerResponse.jsonUnsafe({ error: "Unauthorized" }, { status: 401 });
+        return HttpServerResponse.jsonUnsafe(
+          { error: "Unauthorized" },
+          { status: 401, headers: { "cache-control": "no-store" } },
+        );
       }
       const web = yield* HttpServerRequest.toWeb(request);
       const response = yield* Effect.tryPromise({ try: async () => (await load()).gateway.handle(web, io, management), catch: () => "Service unavailable" });

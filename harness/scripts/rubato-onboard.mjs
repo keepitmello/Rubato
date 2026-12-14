@@ -3,14 +3,16 @@
 // Designed so another agent in another harness (Claude Code, Codex, Antigravity,
 // Cursor, OpenCode, etc.) can diagnose, configure, and verify all 4 Rubato
 // onboarding steps without touching the GUI.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { listExternalCompanions, mutateExternalCompanion } from "../companion/registry.mjs";
 import { createAuthService } from "../t3-integration/src/auth/service.mjs";
 import { createEffortSettings } from "../t3-integration/src/auth/effort.mjs";
 import { createBrowserAgentService } from "../t3-integration/src/browser-agent/service.mjs";
 import { createCompanionService } from "../t3-integration/src/companion/service.mjs";
+import { setup as setupExternalCompanion } from "../t3-integration/src/external-companion/setup.mjs";
 import { createOnboardingService } from "../t3-integration/src/onboarding/service.mjs";
 import {
   BUNDLE_MANIFEST,
@@ -249,8 +251,57 @@ function usageText(platform = process.platform) {
     "  install-ego [--download-only] [--json]           Download (and optionally launch) ego (lite) installer",
     "  enable-segno [--json]                            Enable Segno companion",
     "  disable-segno [--json]                           Disable Segno companion",
+    "  external-companion <status|add|setup|rotate|disable|remove> [options]",
+    "                                                   Manage External Companions (Meta Muse / Generic MCP)",
     "",
   ].join("\n");
+}
+
+function readLocalEnvironmentId(t3Home) {
+  const file = path.join(t3Home, "userdata", "environment-id");
+  if (!existsSync(file)) return null;
+  const value = readFileSync(file, "utf8").trim();
+  return value || null;
+}
+
+function readExternalCompanionPorts(t3Home, flags, env) {
+  let desktopHttpsPort = 443;
+  const settingsFile = path.join(t3Home, "userdata", "desktop-settings.json");
+  if (existsSync(settingsFile)) {
+    try {
+      const parsed = JSON.parse(readFileSync(settingsFile, "utf8"));
+      if (Number.isInteger(parsed?.tailscaleServePort) && parsed.tailscaleServePort > 0) {
+        desktopHttpsPort = parsed.tailscaleServePort;
+      }
+    } catch {
+      /* best effort */
+    }
+  }
+  const rawServerPort = flags.port ?? env.T3CODE_PORT ?? 3773;
+  const rawHttpsPort = flags["https-port"] ?? desktopHttpsPort;
+  const serverPort = Number(rawServerPort);
+  const httpsPort = Number(rawHttpsPort);
+  if (!Number.isInteger(serverPort) || serverPort <= 0 || serverPort > 65535) {
+    throw new Error(`Invalid --port value: ${rawServerPort}`);
+  }
+  if (!Number.isInteger(httpsPort) || httpsPort <= 0 || httpsPort > 65535) {
+    throw new Error(`Invalid --https-port value: ${rawHttpsPort}`);
+  }
+  return { serverPort, httpsPort };
+}
+
+function formatExternalStatusText(payload) {
+  const lines = [
+    `External companions (environment=${payload.environmentId ?? "uninitialized"}, Tailscale HTTPS=${payload.ready ? "ready" : `not ready (${payload.reason})`})`,
+  ];
+  if (payload.companions.length === 0) {
+    lines.push("  (none)");
+  } else {
+    for (const c of payload.companions) {
+      lines.push(`  - ${c.id}  ${c.title} [${c.preset}] (${c.enabled ? "enabled" : "disabled"})`);
+    }
+  }
+  return `${lines.join("\n")}\n`;
 }
 
 export async function main(argv = process.argv.slice(2), io = {}) {
@@ -408,6 +459,160 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       if (asJson) reply(payload);
       else stdout.write(`Segno companion disabled.\n`);
       return 0;
+    }
+
+    if (command === "external-companion") {
+      const sub = positionals[0] ?? "status";
+      const t3Home = env.RUBATO_T3_HOME || env.T3CODE_HOME || path.join(home, ".rubato", "t3-home");
+      const environmentId = readLocalEnvironmentId(t3Home);
+      const { serverPort, httpsPort } = readExternalCompanionPorts(t3Home, flags, env);
+      const setupFn = io.setupExternalCompanion ?? setupExternalCompanion;
+      const publicCompanions = () =>
+        environmentId
+          ? listExternalCompanions(environmentId, env).map(({ id, title, preset, enabled, createdAt }) => ({
+              id,
+              title,
+              preset,
+              enabled,
+              createdAt,
+            }))
+          : [];
+
+      if (sub === "status" || sub === "list") {
+        const probe = await setupFn("probe", "muse", serverPort, httpsPort);
+        const payload = {
+          environmentId,
+          serverPort,
+          httpsPort,
+          ready: Boolean(probe.ready && environmentId),
+          reason: !environmentId
+            ? "Launch Rubato desktop once so it initializes its environment ID."
+            : probe.reason,
+          companions: publicCompanions(),
+        };
+        if (asJson) reply(payload);
+        else stdout.write(formatExternalStatusText(payload));
+        return 0;
+      }
+
+      if (!environmentId) {
+        throw new Error(
+          `Rubato environment ID not found at ${path.join(t3Home, "userdata", "environment-id")}. Launch Rubato desktop once first.`,
+        );
+      }
+
+      if (sub === "add") {
+        const rawPreset = typeof flags.preset === "string" ? flags.preset.trim().toLowerCase() : "muse";
+        if (rawPreset !== "muse" && rawPreset !== "generic") {
+          throw new Error(`Invalid --preset "${rawPreset}". Expected "muse" or "generic".`);
+        }
+        const title =
+          typeof flags.name === "string" && flags.name.trim()
+            ? flags.name.trim()
+            : rawPreset === "muse"
+              ? "Meta Muse"
+              : "Generic MCP";
+        const created = await mutateExternalCompanion(
+          environmentId,
+          { action: "create", title, preset: rawPreset },
+          env,
+        );
+        const setupInfo = await setupFn(created.id, rawPreset, serverPort, httpsPort);
+        const payload = {
+          ok: true,
+          id: created.id,
+          title,
+          preset: rawPreset,
+          environmentId,
+          ...setupInfo,
+          tokens: created.tokens,
+        };
+        if (asJson) reply(payload);
+        else {
+          stdout.write(
+            [
+              `Created external companion ${title} (${created.id}, preset=${rawPreset}).`,
+              setupInfo.ready
+                ? `MCP URL: ${setupInfo.mcpUrl}\nSignal URL: ${setupInfo.signalUrl}`
+                : `Tailscale HTTPS Serve not ready: ${setupInfo.reason}`,
+              `One-time MCP Bearer token: ${created.tokens.mcpToken}`,
+              `One-time Signal token: ${created.tokens.signalToken}`,
+              "Enter tokens only in your companion's secure credential fields (never paste them into chat).",
+              setupInfo.prompt ? `\nSetup prompt:\n${setupInfo.prompt}` : "",
+            ]
+              .filter(Boolean)
+              .join("\n") + "\n",
+          );
+        }
+        return 0;
+      }
+
+      const targetId = positionals[1] ?? (typeof flags.id === "string" ? flags.id : null);
+      if (!targetId) {
+        throw new Error(`Usage: external-companion ${sub} <id> [--json]`);
+      }
+      const existing = publicCompanions().find((c) => c.id === targetId);
+      if (!existing) {
+        throw new Error(`External companion not found: ${targetId}`);
+      }
+
+      if (sub === "setup") {
+        const setupInfo = await setupFn(existing.id, existing.preset, serverPort, httpsPort);
+        const payload = { ok: true, ...existing, ...setupInfo };
+        if (asJson) reply(payload);
+        else {
+          stdout.write(
+            setupInfo.ready
+              ? `MCP URL: ${setupInfo.mcpUrl}\nSignal URL: ${setupInfo.signalUrl}\n\nSetup prompt:\n${setupInfo.prompt}\n`
+              : `Tailscale HTTPS Serve not ready: ${setupInfo.reason}\n`,
+          );
+        }
+        return 0;
+      }
+
+      if (sub === "rotate") {
+        const rotated = await mutateExternalCompanion(
+          environmentId,
+          { action: "rotate", id: existing.id },
+          env,
+        );
+        const payload = { ok: true, id: existing.id, tokens: rotated.tokens };
+        if (asJson) reply(payload);
+        else {
+          stdout.write(
+            `Rotated tokens for ${existing.title} (${existing.id}).\nOne-time MCP Bearer token: ${rotated.tokens.mcpToken}\nOne-time Signal token: ${rotated.tokens.signalToken}\n`,
+          );
+        }
+        return 0;
+      }
+
+      if (sub === "disable") {
+        await mutateExternalCompanion(
+          environmentId,
+          { action: "update", id: existing.id, enabled: false },
+          env,
+        );
+        const payload = { ok: true, id: existing.id, enabled: false };
+        if (asJson) reply(payload);
+        else stdout.write(`Disabled external companion ${existing.title} (${existing.id}).\n`);
+        return 0;
+      }
+
+      if (sub === "remove") {
+        await mutateExternalCompanion(
+          environmentId,
+          { action: "delete", id: existing.id },
+          env,
+        );
+        const payload = { ok: true, id: existing.id, removed: true };
+        if (asJson) reply(payload);
+        else stdout.write(`Removed external companion ${existing.title} (${existing.id}).\n`);
+        return 0;
+      }
+
+      throw new Error(
+        `Unknown external-companion subcommand: ${sub}. Expected status, add, setup, rotate, disable, or remove.`,
+      );
     }
 
     const errMsg = `Unknown command: ${command}`;
