@@ -45,9 +45,12 @@ export const agySelectionCases: readonly SelectionCase[] = [
       cli: agyInstance(label), isolated: agyInstance("default", true),
     } }, expected: "cli",
   })),
-  { name: "all isolated fallback", settings: { providerInstances: {
+  { name: "all isolated without main/default has no primary", settings: { providerInstances: {
     first: agyInstance("sub", true), second: agyInstance("sub2", true),
-  } }, expected: "first" },
+  } }, expected: undefined },
+  { name: "single isolated sub2 has no primary", settings: { providerInstances: {
+    "agy-rubato-lead-sub2": agyInstance("Antigravity [sub2]", true),
+  } }, expected: undefined },
   { name: "duplicate primary labels", settings: { providerInstances: {
     first: agyInstance("default", true), second: agyInstance("main", true), cli: agyInstance("work"),
   } }, expected: "first" },

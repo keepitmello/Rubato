@@ -204,6 +204,25 @@ describe("unified AGY migration & favorites normalization", () => {
     expect(customLocalAgyAgentOf(instances["agy-rubato-lead-sub-helena"])).toBe("헬레나");
   });
 
+  it("keeps isolated sub accounts non-primary with their own label when no primary account exists", () => {
+    const onlySub2 = {
+      "agy-rubato-lead-sub2": {
+        driver: "antigravity",
+        displayName: "Antigravity [sub2]",
+        enabled: true,
+        environment: [agent("rubato-lead"), isolated],
+      },
+    };
+    const aliases = agyUnifiedAccountAliases(onlySub2);
+    expect(aliases.get("agy-rubato-lead-sub2")).toEqual({
+      alias: "sub2",
+      ownerInstanceId: "agy-rubato-lead-sub2",
+      primary: false,
+      label: "sub2",
+    });
+    expect(agyUnifiedAliasForInstance("agy-rubato-lead-sub2", onlySub2)).toBe("sub2");
+  });
+
   it("maps legacy local-AGY selections to unified rubato-pi routes and translates thought_level to reasoningEffort", () => {
     const mainMapped = mapLegacyLocalAgySelection(
       {

@@ -433,7 +433,7 @@ export async function listConfiguredAgyAccounts(env = process.env) {
   });
 
   const primaryId = primaryAgyInstance(settings)?.[0];
-  const primaryEntry = entries.find((entry) => entry.instanceId === primaryId);
+  const primaryEntry = primaryId ? entries.find((entry) => entry.instanceId === primaryId) : undefined;
 
   const usedAliases = new Set();
   const assignAlias = (entry, isPrimary) => {
@@ -452,9 +452,11 @@ export async function listConfiguredAgyAccounts(env = process.env) {
   };
 
   // Assign primary first so `main` is never stolen by another account.
-  const ordered = [primaryEntry, ...entries.filter((e) => e !== primaryEntry)];
+  const ordered = primaryEntry
+    ? [primaryEntry, ...entries.filter((e) => e !== primaryEntry)]
+    : [...entries];
   return ordered.map((entry) => {
-    const primary = entry === primaryEntry;
+    const primary = Boolean(primaryEntry && entry === primaryEntry);
     const alias = assignAlias(entry, primary);
     const label = primary ? null : entry.rawLabel;
     return { ...entry, primary, alias, label };
@@ -522,7 +524,7 @@ function resolveAgyInstanceEntry(instances, selection, accountNames) {
   if (wanted === 'default' || wanted === 'main') {
     const primary = primaryAgyInstance({ providerInstances: instances, rubatoAccountNames: accountNames });
     if (primary) return { resolvedId: primary[0], instance: primary[1] };
-    throw new Error('Could not resolve default Antigravity account; configure an eligible official AGY account.');
+    throw new Error('Could not resolve default Antigravity account; configure an eligible primary official AGY account.');
   }
   const byExactId = eligible.find(([id]) => id === selection.alias);
   if (byExactId) return { resolvedId: byExactId[0], instance: byExactId[1] };

@@ -876,7 +876,7 @@ test('rev 2: synthetic context-notes nudges/reminders never displace real user m
   route.close();
 });
 
-test('ordinary AGY clamps unoffered Opus/Codex efforts (xhigh/max/minimal) while scheduled routes keep strict refusal, and primary isolated account keeps alias main', async (t) => {
+test('ordinary AGY clamps unoffered Opus/Codex efforts (xhigh/max/minimal) while scheduled routes keep strict refusal, and unlabeled isolated account is not auto-promoted to main', async (t) => {
   const suffixedSession = {
     configOptions: [{
       id: 'model',
@@ -902,7 +902,7 @@ test('ordinary AGY clamps unoffered Opus/Codex efforts (xhigh/max/minimal) while
     /does not offer/,
   );
 
-  // Single isolated account without explicit "main" label still gets primary alias "main"
+  // Single isolated account without explicit "main"/"default" label stays non-primary and does not capture "main"
   const root = await mkdtemp(path.join(tmpdir(), 'rb-agy-primary-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const state = path.join(root, 't3');
@@ -923,8 +923,12 @@ test('ordinary AGY clamps unoffered Opus/Codex efforts (xhigh/max/minimal) while
   }));
   const env = { HOME: root, RUBATO_T3_STATE_DIR: state };
   const accounts = await listConfiguredAgyAccounts(env);
-  assert.deepEqual(accounts.map((a) => [a.alias, a.primary, a.label]), [['main', true, null]]);
-  const resolved = await resolveCompanionAgy(scheduledAgy('agy/main/gemini-4-neon'), env);
+  assert.deepEqual(accounts.map((a) => [a.alias, a.primary, a.label]), [['agy-rubato-lead-only', false, 'agy-rubato-lead-only']]);
+  await assert.rejects(
+    () => resolveCompanionAgy(scheduledAgy('agy/main/gemini-4-neon'), env),
+    /Could not resolve default Antigravity account/,
+  );
+  const resolved = await resolveCompanionAgy(scheduledAgy('agy/agy-rubato-lead-only/gemini-4-neon'), env);
   assert.equal(resolved.profile, accounts[0].profile);
 });
 
@@ -1253,4 +1257,55 @@ test('picker model ids use immutable instanceId so renaming labels or colliding 
     () => resolveCompanionAgy(scheduledAgy('agy/work/gemini-4-neon'), env),
     /Unknown Antigravity account alias "work"/,
   );
+});
+
+test('sole isolated sub2 account keeps its [sub2] picker label and refuses legacy main/default routes', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-agy-sole-sub2-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = path.join(root, 't3');
+  await mkdir(state, { recursive: true });
+  await writeFile(path.join(state, 'settings.json'), JSON.stringify({
+    providerInstances: {
+      'agy-rubato-lead-sub2': {
+        driver: 'antigravity',
+        displayName: 'Antigravity [sub2]',
+        enabled: true,
+        config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+        environment: [
+          { name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' },
+          { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' },
+        ],
+      },
+    },
+  }));
+
+  const env = { HOME: root, RUBATO_T3_STATE_DIR: state };
+  const accounts = await listConfiguredAgyAccounts(env);
+  assert.deepEqual(
+    accounts.map((a) => ({ id: a.instanceId, primary: a.primary, alias: a.alias, label: a.label })),
+    [{ id: 'agy-rubato-lead-sub2', primary: false, alias: 'sub2', label: 'sub2' }],
+  );
+
+  const models = await listConfiguredAgyModels(env);
+  assert.deepEqual(
+    models.map((m) => [m.id, m.name, m.agyAccount.primary, m.agyAccount.label]),
+    [
+      ['agy-rubato-lead-sub2/gemini-4-neon', 'Neon 4 [sub2]', false, 'sub2'],
+      ['agy-rubato-lead-sub2/gemini-4-carbon', 'Carbon 4 [sub2]', false, 'sub2'],
+      ['agy-rubato-lead-sub2/gemini-4-argon', 'Argon 4 [sub2]', false, 'sub2'],
+      ['agy-rubato-lead-sub2/gemini-4-hydrogen', 'Hydrogen 4 [sub2]', false, 'sub2'],
+    ],
+  );
+
+  for (const mainModel of ['agy/main/gemini-4-neon', 'agy/default/gemini-4-neon']) {
+    await assert.rejects(
+      () => resolveCompanionAgy(scheduledAgy(mainModel), env),
+      /Could not resolve default Antigravity account/,
+    );
+  }
+
+  const byAlias = await resolveCompanionAgy(scheduledAgy('agy/sub2/gemini-4-neon'), env);
+  const byInstanceId = await resolveCompanionAgy(scheduledAgy('agy/agy-rubato-lead-sub2/gemini-4-neon'), env);
+  assert.equal(byAlias.isolated, true);
+  assert.equal(byAlias.profile, byInstanceId.profile);
 });
