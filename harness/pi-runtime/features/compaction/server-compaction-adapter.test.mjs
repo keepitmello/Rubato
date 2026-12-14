@@ -12,8 +12,8 @@ import {
 import { createCompactionExtension } from "./extension.mjs";
 import { patchAnthropicMessagesServerCompaction } from "./patches.mjs";
 import {
-  CLAUDE_CODE_BILLING_HEADER,
-  CLAUDE_CODE_VERSION,
+  CLAUDE_CODE_USER_AGENT_REPLACEMENT,
+  CLAUDE_CODE_VERSION_GETTER,
 } from "../../../rubato-pi/src/transforms/misc-claude-code-version.mjs";
 
 // 0.86.1 nested pi-ai under pi-coding-agent; 1.0.1 hoists it as a sibling.
@@ -52,14 +52,14 @@ test("creating the compaction extension arms the server-compaction lane marker",
   assert.equal(globalThis[Symbol.for(ANTHROPIC_SERVER_COMPACTION_LANE_MARKER)], true);
 });
 
-// 1.0.1 stock already ships 2.1.280, equal to our declaration, so a staged-engine check cannot
-// tell who wrote it. Whatever literal stock ships, the patch must bake the declared constant.
-test("Claude Code version bake replaces any stock literal with the declared constant", () => {
+// Whatever literal stock ships, the patch must replace it with the runtime local CLI resolver.
+test("Claude Code version patch replaces any stock literal with runtime local CLI lookup", () => {
   const stock = readFileSync(join(stockPiAi, "api/anthropic-messages.js"), "utf8");
   const drifted = stock.replace(/const claudeCodeVersion = "[^"\n]*";/, 'const claudeCodeVersion = "0.0.0-stock-drift";');
   assert.notEqual(drifted, stock);
   const patched = patchAnthropicMessagesServerCompaction(drifted);
-  assert.ok(patched.includes(`const claudeCodeVersion = "${CLAUDE_CODE_VERSION}";`));
+  assert.ok(patched.includes(CLAUDE_CODE_VERSION_GETTER));
+  assert.ok(patched.includes(CLAUDE_CODE_USER_AGENT_REPLACEMENT));
   assert.ok(!patched.includes("0.0.0-stock-drift"));
-  assert.ok(patched.includes(CLAUDE_CODE_BILLING_HEADER));
+  assert.ok(patched.includes("claudeCodeBillingHeader(getClaudeCodeVersion())"));
 });

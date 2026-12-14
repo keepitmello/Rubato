@@ -41,6 +41,7 @@ const packageFile = (packageName, path, relative) => Object.freeze({
 // context-budget.mjs is owned by rubato-pi (the notes controller and providers use the
 // same file). The copy in this directory only re-exports it for source-tree imports.
 const CONTEXT_BUDGET_SOURCE = "../../../rubato-pi/src/context-budget.mjs";
+const CLAUDE_CODE_IDENTITY_SOURCE = "../../../rubato-pi/src/claude-code-identity.mjs";
 
 export const patches = compactionPatches;
 const STATUSLINE_RUNTIME_FILES = Object.freeze([
@@ -72,6 +73,7 @@ export const files = Object.freeze([
   packageFile("@earendil-works/pi-ai", "dist/rubato-features/compaction/guidance.mjs", "./guidance.mjs"),
   packageFile("@earendil-works/pi-ai", "dist/rubato-features/compaction/anthropic-server-compaction.mjs", "./anthropic-server-compaction.mjs"),
   packageFile("@earendil-works/pi-ai", "dist/rubato-features/compaction/anthropic-server-compaction-wire.mjs", "./anthropic-server-compaction-wire.mjs"),
+  packageFile("@earendil-works/pi-ai", "dist/rubato-features/compaction/claude-code-identity.mjs", CLAUDE_CODE_IDENTITY_SOURCE),
 ]);
 
 export const compactionFeature = Object.freeze({ id: "compaction", patches, files });
