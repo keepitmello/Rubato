@@ -119,4 +119,48 @@ describe("Working docked at the bottom of the sidebar", () => {
       restore();
     }
   });
+
+  it("does not remount rows above Working when Working appears or disappears (#80)", async () => {
+    const previous = getClientSettings();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS });
+    localStorage.setItem("t3code:sidebar:working-expanded", "true");
+    __resetSidebarFoldsForTests();
+    vi.mocked(useRubatoCompanion).mockReturnValue({ status: null, threadId: null, selectedId: null, companions: [] } as never);
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV);
+    vi.mocked(useProjects).mockReturnValue([project]);
+    const idleRows = [idle(0), idle(1)];
+    vi.mocked(useQuietThreadShells).mockReturnValue(idleRows);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: scopeThreadRef(ENV, ThreadId.make("idle-0")) });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null, activeThread: null, defaultProjectRef: null, defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(), routeDraftId: null, routeThreadRef: null,
+    });
+    vi.mocked(useStatusBoard).mockReturnValue(null);
+    const ui = () => (
+      <div style={{ width: 320, height: 640, display: "flex" }}>
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </div>
+    );
+    const screen = await render(ui());
+    try {
+      await vi.waitFor(() => expect(screen.container.querySelector('[data-sidebar-row*="idle-0"]')).not.toBeNull());
+      const rowBefore = screen.container.querySelector('[data-sidebar-row*="idle-0"]');
+      expect(screen.container.querySelector("[data-rubato-working-dock]")).toBeNull();
+
+      vi.mocked(useQuietThreadShells).mockReturnValue([running(), ...idleRows]);
+      await screen.rerender(ui());
+      await vi.waitFor(() => expect(screen.container.querySelector("[data-rubato-working-dock]")).not.toBeNull());
+      expect(screen.container.querySelector('[data-sidebar-row*="idle-0"]')).toBe(rowBefore);
+
+      vi.mocked(useQuietThreadShells).mockReturnValue(idleRows);
+      await screen.rerender(ui());
+      await vi.waitFor(() => expect(screen.container.querySelector("[data-rubato-working-dock]")).toBeNull());
+      expect(screen.container.querySelector('[data-sidebar-row*="idle-0"]')).toBe(rowBefore);
+    } finally {
+      await screen[Symbol.asyncDispose]();
+      __setClientSettingsForTests(previous);
+    }
+  });
 });
