@@ -491,7 +491,7 @@ export function patchReadMedia(source) {
 	next = replaceOnce(
 		next,
 		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments.",
-		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Video and audio files (mp4, mov, webm, mkv, mp3, wav, m4a, ...) are sent to Gemini models as media, re-encoded to 1 fps with mono audio; Gemini watches the frames and hears the audio.",
+		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Video and audio files (mp4, mov, webm, mkv, mp3, wav, m4a, ...) and PDF files (pdf) are sent to Gemini models as media (video and audio re-encoded to 1 fps with mono audio; PDFs sent directly).",
 		"read-media-description",
 	);
 	return replaceOnce(
@@ -512,12 +512,12 @@ export function patchReadMedia(source) {
 	);
 }
 
-/** Video and audio ride in image blocks; the terminal draws only real images. */
+/** Video, audio and PDF ride in image blocks; the terminal draws only real images. */
 export function patchToolExecutionMedia(source) {
 	return replaceOnce(
 		source,
 		'            const imageBlocks = this.result.content.filter((c) => c.type === "image");',
-		'            const imageBlocks = this.result.content.filter((c) => c.type === "image" && !/^(video|audio)\\//i.test(String(c.mimeType)));',
+		'            const imageBlocks = this.result.content.filter((c) => c.type === "image" && !/^(video|audio)\\//i.test(String(c.mimeType)) && !/^application\\/pdf$/i.test(String(c.mimeType)));',
 		"tool-execution-media",
 	);
 }

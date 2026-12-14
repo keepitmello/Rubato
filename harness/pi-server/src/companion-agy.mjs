@@ -1093,19 +1093,20 @@ function mediaExtensionForMime(mimeType) {
 
 /**
  * Official `agy acp` rejects non-image MIME types in `type: 'image'` blocks (`-32602 unsupported mimeType`),
- * while accepting `audio/*` via ACP `type: 'audio'` and `video/*` via embedded `type: 'resource'` blob.
+ * while accepting `audio/*` via ACP `type: 'audio'` and `video/*` / `application/pdf` via embedded `type: 'resource'` blob.
  */
 export function toAcpMediaBlock(item, index = 0) {
   const mimeType = String(item.mimeType);
   if (/^audio\//i.test(mimeType)) {
     return { type: 'audio', mimeType, data: item.data };
   }
-  if (/^video\//i.test(mimeType)) {
+  if (/^video\//i.test(mimeType) || /^application\/pdf$/i.test(mimeType)) {
     const ext = mediaExtensionForMime(mimeType);
+    const prefix = /^application\/pdf$/i.test(mimeType) ? 'doc' : 'clip';
     return {
       type: 'resource',
       resource: {
-        uri: `rubato://media/clip-${index + 1}.${ext}`,
+        uri: `rubato://media/${prefix}-${index + 1}.${ext}`,
         mimeType,
         blob: item.data,
       },
@@ -1117,15 +1118,18 @@ export function toAcpMediaBlock(item, index = 0) {
 function describeSteeredMedia(items) {
   const allVideo = items.every(item => /^video\//i.test(item.mimeType));
   const allAudio = items.every(item => /^audio\//i.test(item.mimeType));
+  const allPdf = items.every(item => /^application\/pdf$/i.test(item.mimeType));
   const allImage = items.every(item => /^image\//i.test(item.mimeType));
   if (items.length === 1) {
     if (allVideo) return 'The video';
     if (allAudio) return 'The audio clip';
+    if (allPdf) return 'The PDF';
     if (allImage) return 'The image';
     return 'The media attachment';
   }
   if (allVideo) return `The ${items.length} videos`;
   if (allAudio) return `The ${items.length} audio clips`;
+  if (allPdf) return `The ${items.length} PDFs`;
   if (allImage) return `The ${items.length} images`;
   return `The ${items.length} media attachments`;
 }
@@ -1176,6 +1180,7 @@ function serializeHistoryTurn(message) {
         if (item.type === 'image') {
           if (/^video\//i.test(String(item.mimeType))) return ['[Video attachment]'];
           if (/^audio\//i.test(String(item.mimeType))) return ['[Audio attachment]'];
+          if (/^application\/pdf$/i.test(String(item.mimeType))) return ['[PDF attachment]'];
           return ['[Image attachment]'];
         }
         return [];

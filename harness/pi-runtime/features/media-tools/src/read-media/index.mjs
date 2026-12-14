@@ -19,6 +19,7 @@ import { basename, extname, join } from "node:path";
 
 const VIDEO_EXTENSIONS = new Set([".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".mpeg", ".mpg", ".wmv", ".flv", ".3gp"]);
 const AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".weba"]);
+const PDF_EXTENSIONS = new Set([".pdf"]);
 
 /** APIs whose transport carries inline video and audio to Gemini (pi-ai google-shared and Rubato AGY ACP). */
 export const GEMINI_MEDIA_APIS = new Set([
@@ -42,6 +43,7 @@ export const MEDIA_BYTE_LIMIT = 12 * 1024 * 1024;
 
 export const VIDEO_MIME_TYPE = "video/mp4";
 export const AUDIO_MIME_TYPE = "audio/mp3";
+export const PDF_MIME_TYPE = "application/pdf";
 
 /**
  * Vertex rejects a request with more video parts than this: "Unable to submit request because
@@ -104,6 +106,7 @@ export function mediaKind(path) {
 	const extension = extname(String(path)).toLowerCase();
 	if (VIDEO_EXTENSIONS.has(extension)) return "video";
 	if (AUDIO_EXTENSIONS.has(extension)) return "audio";
+	if (PDF_EXTENSIONS.has(extension)) return "pdf";
 	return undefined;
 }
 
@@ -115,6 +118,10 @@ export function watchesMedia(model) {
 
 export function isTimedMediaMimeType(mimeType) {
 	return typeof mimeType === "string" && /^(video|audio)\//i.test(mimeType);
+}
+
+export function isNonImageMediaMimeType(mimeType) {
+	return typeof mimeType === "string" && (/^(video|audio)\//i.test(mimeType) || /^application\/pdf$/i.test(mimeType));
 }
 
 /** ffmpeg arguments that cut [start, start+duration) and re-encode it to what Gemini sees. */
@@ -177,7 +184,24 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 	const name = basename(path);
 	if (!watchesMedia(model)) {
 		const who = model?.id ? `${model.provider ?? ""}${model.provider ? "/" : ""}${model.id}` : "The current model";
-		return { content: [text(`${name} is ${kind}. ${who} cannot take ${kind} input; Gemini models on Google AI Studio, Vertex AI or Antigravity can.`)] };
+		const label = kind === "pdf" ? "a PDF" : kind;
+		const inputLabel = kind === "pdf" ? "PDF" : kind;
+		return { content: [text(`${name} is ${label}. ${who} cannot take ${inputLabel} input; Gemini models on Google AI Studio, Vertex AI or Antigravity can.`)] };
+	}
+
+	if (kind === "pdf") {
+		const bytes = await readFile(path, { signal });
+		if (bytes.byteLength > MEDIA_BYTE_LIMIT) {
+			return {
+				content: [text(`${name} is ${formatMegabytes(bytes.byteLength)}, over the ${formatMegabytes(MEDIA_BYTE_LIMIT)} limit for one read.`)],
+			};
+		}
+		return {
+			content: [
+				text(`Read PDF file [${PDF_MIME_TYPE}] ${name} (${formatMegabytes(bytes.byteLength)}).`),
+				{ type: "image", data: bytes.toString("base64"), mimeType: PDF_MIME_TYPE },
+			],
+		};
 	}
 
 	let duration;

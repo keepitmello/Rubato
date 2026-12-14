@@ -1370,5 +1370,20 @@ test('toAcpMediaBlock and steerToolImages map video to resource blob, audio to a
   assert.equal(audioSteered[0][0].text, '[The audio clip returned by your `read` tool call. This is tool output, not a new user message.]');
   assert.deepEqual(audioSteered[0][1], { type: 'audio', mimeType: 'audio/mp3', data: 'SUQz' });
   assert.equal(audioResult.content[1].text, '[The audio clip from this result is attached in the next message.]');
+
+  const pdfSteered = [];
+  const pdfResult = steerToolImages('read', {
+    content: [
+      { type: 'text', text: 'Read PDF file [application/pdf] spec.pdf' },
+      { type: 'image', mimeType: 'application/pdf', data: 'JVBERg==' },
+    ],
+  }, blocks => { pdfSteered.push(blocks); return true; });
+  assert.equal(pdfSteered.length, 1);
+  assert.equal(pdfSteered[0][0].text, '[The PDF returned by your `read` tool call. This is tool output, not a new user message.]');
+  assert.deepEqual(pdfSteered[0][1], {
+    type: 'resource',
+    resource: { uri: 'rubato://media/doc-1.pdf', mimeType: 'application/pdf', blob: 'JVBERg==' },
+  });
+  assert.equal(pdfResult.content[1].text, '[The PDF from this result is attached in the next message.]');
 });
 

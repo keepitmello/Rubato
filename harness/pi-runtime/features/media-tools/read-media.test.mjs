@@ -65,6 +65,7 @@ test("media files are recognised by extension, other files fall through", () => 
 	assert.equal(mediaKind("/a/b/Screen Recording.MOV"), "video");
 	assert.equal(mediaKind("x.webm"), "video");
 	assert.equal(mediaKind("x.m4a"), "audio");
+	assert.equal(mediaKind("report.PDF"), "pdf");
 	assert.equal(mediaKind("x.png"), undefined);
 	assert.equal(mediaKind("x.ts"), undefined);
 });
@@ -272,4 +273,23 @@ test("staged read sends video to Gemini as a high-resolution user turn after the
 	assert.equal(media.parts[1].inlineData.mimeType, VIDEO_MIME_TYPE);
 	assert.deepEqual(media.parts[1].mediaResolution, { level: "MEDIA_RESOLUTION_HIGH" });
 	assert.equal(contents.length, at + 2, "nothing follows the media turn");
+});
+
+test("PDF files are returned directly as application/pdf for Gemini models and rejected for non-Gemini", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "rubato-read-pdf-test-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const pdfPath = join(dir, "sample.pdf");
+	const bytes = Buffer.from("%PDF-1.4\n%%EOF\n", "utf8");
+	writeFileSync(pdfPath, bytes);
+
+	const { content } = await readMediaFile(pdfPath, gemini("rubato-ordinary-acp", "gemini-4-neon"));
+	assert.equal(content.length, 2);
+	assert.match(content[0].text, /^Read PDF file \[application\/pdf\] sample\.pdf/);
+	assert.equal(content[1].type, "image");
+	assert.equal(content[1].mimeType, "application/pdf");
+	assert.deepEqual(Buffer.from(content[1].data, "base64"), bytes);
+
+	const denied = await readMediaFile(pdfPath, claude);
+	assert.equal(denied.content.length, 1);
+	assert.match(denied.content[0].text, /anthropic\/claude-opus-5-5 cannot take PDF input/);
 });
