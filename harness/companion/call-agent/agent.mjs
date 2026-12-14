@@ -116,9 +116,10 @@ export function scribeV3LiveUrl(wsUrl) {
 
 /** Connects to ElevenLabs Scribe v3 Live with Rubato's multilingual and background-filter flags. */
 export async function scribeV3LiveWsConnect(wsUrl, { headers, signal, timeoutMs = 10000 } = {}) {
+  if (signal?.aborted) throw new Error('aborted');
   const ws = new WebSocket(scribeV3LiveUrl(wsUrl), { headers });
   await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { ws.close(); reject(new Error('connect timeout')); }, timeoutMs);
+    const timeout = setTimeout(() => { reject(new Error('connect timeout')); ws.close(); }, timeoutMs);
     const cleanup = () => {
       clearTimeout(timeout);
       signal?.removeEventListener('abort', onAbort);
@@ -129,7 +130,8 @@ export async function scribeV3LiveWsConnect(wsUrl, { headers, signal, timeoutMs 
     const onOpen = () => { cleanup(); resolve(); };
     const onError = error => { cleanup(); reject(error); };
     const onClose = code => { cleanup(); reject(new Error(`WebSocket returned ${code}`)); };
-    const onAbort = () => { cleanup(); ws.close(); reject(new Error('aborted')); };
+    // Closing a pending ws handshake emits 'error'. Let that listener clean up.
+    const onAbort = () => { reject(new Error('aborted')); ws.close(); };
     ws.once('open', onOpen);
     ws.once('error', onError);
     ws.once('close', onClose);
