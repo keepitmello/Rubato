@@ -9,11 +9,16 @@
 //   and the project lists leave out its folder (state/rubatoCompanion.ts).
 // Registered after settings-layout-edits.mjs, whose Settings lines these anchor on.
 export const companionOverlays = [
+  'apps/server/src/RubatoExternalCompanion.ts',
+  'apps/server/src/RubatoExternalCompanion.test.ts',
+  'apps/server/src/RubatoExternalQueue.ts',
+  'apps/server/src/RubatoExternalLeads.ts',
   'apps/server/src/RubatoCompanion.ts',
   'apps/server/src/RubatoCompanion.test.ts',
   'apps/server/src/RubatoCompanionRewind.ts',
   'apps/server/src/RubatoCompanionRewind.test.ts',
   'apps/server/src/RubatoCompanionModel.ts',
+  'apps/web/src/state/rubatoExternalCompanion.ts',
   'apps/web/src/state/rubatoCompanion.ts',
   'apps/web/src/state/rubatoCompanion.test.tsx',
   'apps/web/src/state/rubatoSidebarCompanionWork.ts',
@@ -23,6 +28,8 @@ export const companionOverlays = [
   'apps/web/src/state/rubatoCompanionModel.test.ts',
   'apps/web/src/hooks/rubatoCompanionProjectBoundary.test.ts',
   'apps/web/src/components/settings/RubatoCompanionSettings.tsx',
+  'apps/web/src/components/settings/RubatoExternalCompanionSettings.tsx',
+  'apps/web/src/components/settings/RubatoExternalCompanionSettings.test.tsx',
   // The profile picture: camera menu, round crop, pictures from the conversation (intent companion-manage).
   'apps/web/src/components/settings/RubatoCompanionPicture.tsx',
   'apps/web/src/components/settings/RubatoCompanionIconSetting.tsx',
@@ -88,8 +95,8 @@ export const companionEdits = {
       '    "./rubatoReplyBubbles": {\n      "types": "./src/rubatoReplyBubbles.ts",\n      "import": "./src/rubatoReplyBubbles.ts"\n    },\n    "./rubatoRoomPoll": {\n      "types": "./src/rubatoRoomPoll.ts",\n      "import": "./src/rubatoRoomPoll.ts"\n    },\n    "./rubatoCompanionModelChoice": {\n      "types": "./src/rubatoCompanionModelChoice.ts",\n      "import": "./src/rubatoCompanionModelChoice.ts"\n    },\n'],
   ],
   'apps/server/src/server.ts': [
-    ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoCompanionRouteLayer } from "./RubatoCompanion.ts";\nimport { rubatoCompanionModelRouteLayer } from "./RubatoCompanionModel.ts";\nimport { rubatoCompanionRewindRouteLayer } from "./RubatoCompanionRewind.ts";\n'],
-    ['    DeviceHubProxy.layer,\n', '    rubatoCompanionRouteLayer,\n    rubatoCompanionModelRouteLayer,\n    rubatoCompanionRewindRouteLayer,\n'],
+    ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoExternalCompanionRouteLayer } from "./RubatoExternalCompanion.ts";\nimport { rubatoCompanionRouteLayer } from "./RubatoCompanion.ts";\nimport { rubatoCompanionModelRouteLayer } from "./RubatoCompanionModel.ts";\nimport { rubatoCompanionRewindRouteLayer } from "./RubatoCompanionRewind.ts";\n'],
+    ['    DeviceHubProxy.layer,\n', '    rubatoExternalCompanionRouteLayer,\n    rubatoCompanionRouteLayer,\n    rubatoCompanionModelRouteLayer,\n    rubatoCompanionRewindRouteLayer,\n'],
   ],
   'apps/web/src/components/settings/settingsSearch.ts': [
     ['  {\n    id: "project-grouping",\n',
@@ -656,6 +663,7 @@ export const companionEdits = {
       'replace'],
     ['import { environmentPresentations } from "../state/presentation";\n',
       'import { isCompanionThread } from "../state/rubatoCompanion";\n'
+        + 'import { buildExternalCompanionFollowMenuItems, handleExternalCompanionFollowAction, EXTERNAL_FOLLOW_MENU_PREFIX } from "../state/rubatoExternalCompanion";\n'
         + 'import { buildCompanionMoveMenuItems, getCompanionWorkThreadInfo, moveThreadToCompanion, useSidebarCompanionWork } from "../state/rubatoSidebarCompanionWork";\n'],
     ['  buildThreadActionMenuItems,\n',
       '  buildThreadActionMenuItems as _rubatoBaseBuildThreadActionMenuItems,\n',
@@ -672,10 +680,17 @@ export const companionEdits = {
       '        const buildThreadActionMenuItems = (state: Parameters<typeof _rubatoBaseBuildThreadActionMenuItems>[0]) =>\n'
         + '          _rubatoBaseBuildThreadActionMenuItems(state).concat(\n'
         + '            buildCompanionMoveMenuItems(thread.environmentId, thread.id) as never,\n'
+        + '            buildExternalCompanionFollowMenuItems(thread.id) as never,\n'
         + '          );\n',
       'before'],
     ['        if (clicked.value?.startsWith("snooze:")) {\n',
-      '        if (clicked.value?.startsWith("rubato-move-companion:")) {\n'
+      '        if (clicked.value?.startsWith(EXTERNAL_FOLLOW_MENU_PREFIX)) {\n'
+        + '          void handleExternalCompanionFollowAction(thread.environmentId, thread.id, clicked.value).catch(() => {\n'
+        + '            toastManager.add({ type: "error", title: gt`Could not update companion alerts` });\n'
+        + '          });\n'
+        + '          return;\n'
+        + '        }\n'
+        + '        if (clicked.value?.startsWith("rubato-move-companion:")) {\n'
         + '          const info = getCompanionWorkThreadInfo(thread.environmentId, thread.id);\n'
         + '          const targetId = clicked.value.slice("rubato-move-companion:".length);\n'
         + '          if (info.sessionId && targetId) {\n'

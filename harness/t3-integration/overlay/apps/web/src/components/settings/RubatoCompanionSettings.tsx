@@ -21,7 +21,7 @@
 // second or two later, so it polls while the page is open. While the product runs no Telegram
 // (store.mjs TELEGRAM_ENABLED) the server answers no status and those rows do not show; the
 // Telegram row itself shows only for a profile that has Telegram.
-import { MessageCircleIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
+import { MessageCircleIcon, PlugIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -63,6 +63,12 @@ import {
   type TelegramStatus,
 } from "../../state/rubatoCompanion";
 import {
+  selectExternalCompanion,
+  useRubatoExternalCompanions,
+  type ExternalCompanion,
+  type ExternalCompanionTokens,
+} from "../../state/rubatoExternalCompanion";
+import {
   companionDraft,
   companionLine,
   companionListLine,
@@ -86,10 +92,15 @@ import {
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { RubatoCompanionPicture } from "./RubatoCompanionPicture";
 import { RubatoCompanionIconSetting } from "./RubatoCompanionIconSetting";
 import { RubatoGroupedCard, RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
+import {
+  ExternalCompanionCreateForm,
+  ExternalCompanionDetail,
+} from "./RubatoExternalCompanionSettings";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
 
@@ -383,14 +394,21 @@ const UNSELECTED_MODEL = "__none__";
 function CompanionStrip({
   companions,
   selected,
+  externalCompanions,
+  selectedExternal,
+  onExternalCreated,
 }: {
   companions: readonly CompanionChoice[];
   selected: CompanionChoice | undefined;
+  externalCompanions: readonly ExternalCompanion[];
+  selectedExternal: ExternalCompanion | null;
+  onExternalCreated: (id: string, tokens: ExternalCompanionTokens | null) => void;
 }) {
   const environmentId = useReadyEnvironmentId();
   const openRoom = useOpenCompanionRoom();
   const [creating, setCreating] = useState(false);
   const [choosing, setChoosing] = useState(false);
+  const [addKind, setAddKind] = useState<"builtin" | "external">("builtin");
   const [accountId, setAccountId] = useState("");
   const [model, setModel] = useState("");
   const providers = useAtomValue(primaryServerProvidersAtom);
@@ -403,6 +421,7 @@ function CompanionStrip({
     setCreating(true);
     try {
       const id = await createCompanion(environmentId, account && model ? { instanceId: account.instanceId, model } : null);
+      selectExternalCompanion(null);
       setChoosing(false);
       const threadId = await waitForCompanionRoom(environmentId, id);
       if (threadId !== null) await openRoom(threadId);
@@ -427,14 +446,17 @@ function CompanionStrip({
           className="flex min-w-0 flex-wrap items-center gap-1"
         >
           {companions.map((item) => {
-            const current = item.id === selected?.id;
+            const current = selectedExternal === null && item.id === selected?.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 data-rubato-companion-item={item.id}
                 aria-current={current ? "true" : undefined}
-                onClick={() => selectCompanion(item.id)}
+                onClick={() => {
+                  selectExternalCompanion(null);
+                  selectCompanion(item.id);
+                }}
                 className={cn(
                   "flex h-8 max-w-52 cursor-pointer items-center gap-2 rounded-[7px] pr-3 pl-1 text-[13px] transition-colors",
                   "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
@@ -448,6 +470,29 @@ function CompanionStrip({
               </button>
             );
           })}
+          {externalCompanions.map((item) => {
+            const current = selectedExternal?.id === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-rubato-external-companion-item={item.id}
+                aria-current={current ? "true" : undefined}
+                onClick={() => selectExternalCompanion(item.id)}
+                className={cn(
+                  "flex h-8 max-w-52 cursor-pointer items-center gap-2 rounded-[7px] pr-3 pl-2 text-[13px] transition-colors",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                  current
+                    ? "bg-card font-medium text-foreground shadow-xs/5 ring-[0.5px] ring-border"
+                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                  !item.enabled && !current && "opacity-60",
+                )}
+              >
+                <PlugIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                <span className="truncate">{item.title}</span>
+              </button>
+            );
+          })}
         </nav>
         <div className="flex shrink-0 items-center gap-2">
           <Button
@@ -455,106 +500,148 @@ function CompanionStrip({
             variant="ghost"
             size="sm"
             data-rubato-companion-new=""
-            aria-expanded={accounts.length ? choosing : undefined}
+            aria-expanded={choosing}
             disabled={creating || environmentId === null}
-            onClick={() => (accounts.length ? setChoosing(!choosing) : void create())}
+            onClick={() => setChoosing(!choosing)}
           >
             {creating ? <Spinner className="size-3.5" /> : <PlusIcon aria-hidden="true" className="size-3.5" />}
             <span>{creating ? "Waking it up…" : "New companion"}</span>
           </Button>
-          <Button size="sm" variant="outline" disabled={threadId === null || environmentId === null} onClick={() => void openRoom(threadId)}>
-            {selected?.settings.enabled === true && threadId === null ? (
-              <Spinner className="size-3.5" />
-            ) : (
-              <MessageCircleIcon aria-hidden="true" className="size-3.5" />
-            )}
-            Talk
-          </Button>
+          {selectedExternal === null ? (
+            <Button size="sm" variant="outline" disabled={threadId === null || environmentId === null} onClick={() => void openRoom(threadId)}>
+              {selected?.settings.enabled === true && threadId === null ? (
+                <Spinner className="size-3.5" />
+              ) : (
+                <MessageCircleIcon aria-hidden="true" className="size-3.5" />
+              )}
+              Talk
+            </Button>
+          ) : null}
         </div>
       </div>
-      {choosing && accounts.length > 0 ? (
+      {choosing ? (
         <SettingsGroup data-rubato-companion-new-choice="">
-          <Row
-            title="Provider"
-            control={
-              <Select
-                value={accountId || RUBATO_DEFAULT_ACCOUNT}
-                disabled={creating}
-                onValueChange={(value) => {
-                  if (typeof value !== "string") return;
-                  if (value === RUBATO_DEFAULT_ACCOUNT) {
-                    setAccountId("");
-                    setModel("");
-                    return;
-                  }
-                  const start = value === "gemini" ? companionGeminiStart(accounts) : null;
-                  const next = accounts.find((item) => item.instanceId === (start?.instanceId ?? value));
-                  setAccountId(next?.instanceId ?? "");
-                  setModel(next?.defaultModel ?? "");
-                }}
-              >
-                <SelectTrigger size="sm" aria-label="Provider" className="w-auto min-w-44 max-w-64" disabled={creating}>
-                  <SelectValue>
-                    {account ? <span translate="no">{`Gemini · ${account.label}`}</span> : "Rubato default"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value={RUBATO_DEFAULT_ACCOUNT}>Rubato default</SelectItem>
-                  {!accountId ? (
-                    <SelectItem value="gemini">
-                      <span translate="no">Gemini</span>
-                    </SelectItem>
-                  ) : null}
-                  {accounts.map((item) => (
-                    <SelectItem key={item.instanceId} value={item.instanceId}>
-                      <span translate="no">{`Gemini · ${item.label}`}</span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            }
-          />
-          {account ? (
-            <Row
-              title="Model"
-              control={
-                <Select
-                  value={model || UNSELECTED_MODEL}
-                  disabled={creating}
-                  onValueChange={(next) => {
-                    if (typeof next === "string") setModel(next === UNSELECTED_MODEL ? "" : next);
-                  }}
-                >
-                  <SelectTrigger size="sm" aria-label="Model" className="w-auto min-w-44 max-w-64" disabled={creating}>
-                    <SelectValue>
-                      {selectedModel ? <span translate="no">{selectedModel.name}</span> : "Select a model"}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup align="end" alignItemWithTrigger={false}>
-                    <SelectItem value={UNSELECTED_MODEL}>Select a model</SelectItem>
-                    {account.models.map((item) => (
-                      <SelectItem key={item.slug} value={item.slug}>
-                        <span translate="no">{item.name}</span>
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              }
-            />
-          ) : null}
-          <div className="flex justify-end gap-2 px-4 py-2.5">
-            <Button size="sm" variant="ghost" disabled={creating} onClick={() => setChoosing(false)}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              disabled={creating || (Boolean(accountId) && !account?.models.some((item) => item.slug === model))}
-              onClick={() => void create()}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+            <div className="min-w-0">
+              <div className="text-[13px] leading-4 text-foreground">Companion type</div>
+              <p className="mt-0.5 text-[11px] leading-[14px] text-muted-foreground">
+                Built-in runs inside Rubato. External connects <span translate="no">Meta Muse</span>, <span translate="no">GrokBot</span>, or any <span translate="no">MCP</span> client.
+              </p>
+            </div>
+            <ToggleGroup
+              value={[addKind]}
+              disabled={creating}
+              onValueChange={(next) => {
+                const picked = next[0];
+                if (picked === "builtin" || picked === "external") setAddKind(picked);
+              }}
             >
-              {creating ? <Spinner className="size-3.5" /> : null}
-              Create companion
-            </Button>
+              <Toggle value="builtin" data-rubato-add-kind="builtin">
+                Built-in Companion
+              </Toggle>
+              <Toggle value="external" data-rubato-add-kind="external">
+                External Companion
+              </Toggle>
+            </ToggleGroup>
           </div>
+          {addKind === "builtin" ? (
+            <>
+              {accounts.length > 0 ? (
+                <>
+                  <Row
+                    title="Provider"
+                    control={
+                      <Select
+                        value={accountId || RUBATO_DEFAULT_ACCOUNT}
+                        disabled={creating}
+                        onValueChange={(value) => {
+                          if (typeof value !== "string") return;
+                          if (value === RUBATO_DEFAULT_ACCOUNT) {
+                            setAccountId("");
+                            setModel("");
+                            return;
+                          }
+                          const start = value === "gemini" ? companionGeminiStart(accounts) : null;
+                          const next = accounts.find((item) => item.instanceId === (start?.instanceId ?? value));
+                          setAccountId(next?.instanceId ?? "");
+                          setModel(next?.defaultModel ?? "");
+                        }}
+                      >
+                        <SelectTrigger size="sm" aria-label="Provider" className="w-auto min-w-44 max-w-64" disabled={creating}>
+                          <SelectValue>
+                            {account ? <span translate="no">{`Gemini · ${account.label}`}</span> : "Rubato default"}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup align="end" alignItemWithTrigger={false}>
+                          <SelectItem value={RUBATO_DEFAULT_ACCOUNT}>Rubato default</SelectItem>
+                          {!accountId ? (
+                            <SelectItem value="gemini">
+                              <span translate="no">Gemini</span>
+                            </SelectItem>
+                          ) : null}
+                          {accounts.map((item) => (
+                            <SelectItem key={item.instanceId} value={item.instanceId}>
+                              <span translate="no">{`Gemini · ${item.label}`}</span>
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    }
+                  />
+                  {account ? (
+                    <Row
+                      title="Model"
+                      control={
+                        <Select
+                          value={model || UNSELECTED_MODEL}
+                          disabled={creating}
+                          onValueChange={(next) => {
+                            if (typeof next === "string") setModel(next === UNSELECTED_MODEL ? "" : next);
+                          }}
+                        >
+                          <SelectTrigger size="sm" aria-label="Model" className="w-auto min-w-44 max-w-64" disabled={creating}>
+                            <SelectValue>
+                              {selectedModel ? <span translate="no">{selectedModel.name}</span> : "Select a model"}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup align="end" alignItemWithTrigger={false}>
+                            <SelectItem value={UNSELECTED_MODEL}>Select a model</SelectItem>
+                            {account.models.map((item) => (
+                              <SelectItem key={item.slug} value={item.slug}>
+                                <span translate="no">{item.name}</span>
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                      }
+                    />
+                  ) : null}
+                </>
+              ) : null}
+              <div className="flex justify-end gap-2 px-4 py-2.5">
+                <Button size="sm" variant="ghost" disabled={creating} onClick={() => setChoosing(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  data-rubato-builtin-create-submit=""
+                  disabled={creating || (Boolean(accountId) && !account?.models.some((item) => item.slug === model))}
+                  onClick={() => void create()}
+                >
+                  {creating ? <Spinner className="size-3.5" /> : null}
+                  Create companion
+                </Button>
+              </div>
+            </>
+          ) : (
+            <ExternalCompanionCreateForm
+              onCancel={() => setChoosing(false)}
+              onCreated={(id, tokens) => {
+                setChoosing(false);
+                onExternalCreated(id, tokens);
+              }}
+            />
+          )}
         </SettingsGroup>
       ) : null}
     </div>
@@ -1427,12 +1514,41 @@ function ConnectionsSection({ companion, title }: { companion: CompanionChoice; 
 
 export function RubatoCompanionSettingsPanel() {
   const { companions, selectedId } = useRubatoCompanion();
+  const { companions: externalCompanions, selectedId: externalSelectedId } =
+    useRubatoExternalCompanions();
+  const [oneTimeTokens, setOneTimeTokens] = useState<{
+    readonly companionId: string;
+    readonly tokens: ExternalCompanionTokens;
+  } | null>(null);
   const selected = companions.find((item) => item.id === selectedId) ?? companions[0];
+  const selectedExternal =
+    externalCompanions.find((item) => item.id === externalSelectedId) ?? null;
+  const activeTokens =
+    selectedExternal !== null && oneTimeTokens?.companionId === selectedExternal.id
+      ? oneTimeTokens.tokens
+      : null;
   return (
     // One column across the settings pane: the companions above, the selected one's sections below.
     <div id="rubato-companion" data-rubato-companion-page="" className="flex min-w-0 flex-col gap-5">
-      <CompanionStrip companions={companions} selected={selected} />
-      {selected ? (
+      <CompanionStrip
+        companions={companions}
+        selected={selected}
+        externalCompanions={externalCompanions}
+        selectedExternal={selectedExternal}
+        onExternalCreated={(id, tokens) =>
+          setOneTimeTokens(tokens ? { companionId: id, tokens } : null)
+        }
+      />
+      {selectedExternal ? (
+        <ExternalCompanionDetail
+          key={selectedExternal.id}
+          companion={selectedExternal}
+          oneTimeTokens={activeTokens}
+          onTokensChange={(tokens) =>
+            setOneTimeTokens(tokens ? { companionId: selectedExternal.id, tokens } : null)
+          }
+        />
+      ) : selected ? (
         <CompanionDetail key={selected.id} companion={selected} />
       ) : (
         <div className="flex items-center gap-2 px-4 py-6 text-muted-foreground text-sm">

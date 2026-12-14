@@ -1,7 +1,7 @@
 // Advanced, local registration. The built-in companion keeps its historical home and identity.
 // Private names, paths and extension settings belong in the user's registry, never this bundle.
 import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -10,6 +10,9 @@ const ID = /^[a-z][a-z0-9-]{0,47}$/;
 const PRIVATE_ENV = /^RUBATO_COMPANION_|^ROO_|^MSEARCH_/;
 // The app's provider instance slug (t3code contracts providerInstance.ts PROVIDER_SLUG_PATTERN).
 const INSTANCE_ID = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
+export const EXTERNAL_COMPANION_PRESETS = Object.freeze(['muse', 'generic']);
+const EXTERNAL_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+const TOKEN_HASH = /^[0-9a-f]{64}$/;
 const MODEL_LIMIT = 200;
 
 /**
@@ -260,7 +263,11 @@ function writeRegistryFile(file, data, env) {
   // Refuse anything the engine itself would refuse to load.
   const temporary = `${file}.${randomUUID()}.tmp`;
   writeFileSync(temporary, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
-  try { listCompanions({ ...env, RUBATO_COMPANIONS_FILE: temporary }); }
+  try {
+    const checkEnv = { ...env, RUBATO_COMPANIONS_FILE: temporary };
+    listCompanions(checkEnv);
+    readAllExternalCompanions(checkEnv);
+  }
   catch (error) { rmSync(temporary, { force: true }); throw error; }
   renameSync(temporary, file);
 }
@@ -318,5 +325,166 @@ export function unregisterCompanion(id, env = process.env) {
     data.companions = list;
     writeRegistryFile(file, data, env);
     return removed;
+  });
+}
+
+function validEnvironmentId(value) {
+  if (typeof value !== 'string') throw new TypeError('environmentId is required');
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 200 || /[\u0000-\u001f]/.test(trimmed))
+    throw new TypeError('environmentId must be 1 to 200 printable characters');
+  return trimmed;
+}
+
+function validExternalTitle(value) {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > 120)
+    throw new TypeError('a title is 1 to 120 characters');
+  return value.trim();
+}
+
+function validExternalPreset(value) {
+  if (!EXTERNAL_COMPANION_PRESETS.includes(value))
+    throw new TypeError(`preset must be one of ${EXTERNAL_COMPANION_PRESETS.join(', ')}`);
+  return value;
+}
+
+function hashExternalToken(token) {
+  return createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+function generateExternalTokens() {
+  const mcpToken = randomBytes(32).toString('base64url');
+  let signalToken = randomBytes(32).toString('base64url');
+  while (signalToken === mcpToken) signalToken = randomBytes(32).toString('base64url');
+  return {
+    mcpToken,
+    signalToken,
+    mcpTokenHash: hashExternalToken(mcpToken),
+    signalTokenHash: hashExternalToken(signalToken),
+  };
+}
+
+function validateExternalCompanions(raw) {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new TypeError('externalCompanions must be a list');
+  const seen = new Set();
+  return raw.map((value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      throw new TypeError('each external companion must be an object');
+    if (typeof value.id !== 'string' || !EXTERNAL_ID.test(value.id) || seen.has(value.id))
+      throw new TypeError('each external companion needs a unique id');
+    const title = validExternalTitle(value.title);
+    const preset = validExternalPreset(value.preset);
+    const environmentId = validEnvironmentId(value.environmentId);
+    if (typeof value.enabled !== 'boolean')
+      throw new TypeError('external companion enabled must be true or false');
+    if (typeof value.mcpTokenHash !== 'string' || !TOKEN_HASH.test(value.mcpTokenHash))
+      throw new TypeError('external companion mcpTokenHash must be a sha256 hex digest');
+    if (typeof value.signalTokenHash !== 'string' || !TOKEN_HASH.test(value.signalTokenHash))
+      throw new TypeError('external companion signalTokenHash must be a sha256 hex digest');
+    if (value.mcpTokenHash === value.signalTokenHash)
+      throw new TypeError('external companion mcpTokenHash and signalTokenHash must be distinct');
+    if (typeof value.createdAt !== 'string' || !value.createdAt.trim() || Number.isNaN(Date.parse(value.createdAt)))
+      throw new TypeError('external companion createdAt must be an ISO timestamp');
+    seen.add(value.id);
+    return {
+      id: value.id,
+      title,
+      preset,
+      environmentId,
+      enabled: value.enabled,
+      mcpTokenHash: value.mcpTokenHash,
+      signalTokenHash: value.signalTokenHash,
+      createdAt: value.createdAt,
+    };
+  });
+}
+
+function readAllExternalCompanions(env = process.env) {
+  let data;
+  try { data = JSON.parse(readFileSync(registryPath(env), 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  return validateExternalCompanions(data?.externalCompanions);
+}
+
+function newExternalCompanionId(existingExternal, existingLocal) {
+  const taken = new Set([DEFAULT_COMPANION_ID, ...existingExternal.map((item) => item.id), ...existingLocal.map((item) => item?.id)]);
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const id = `ext-${randomBytes(8).toString('hex')}`;
+    if (!taken.has(id) && EXTERNAL_ID.test(id)) return id;
+  }
+  throw new Error('Could not pick a new external companion id');
+}
+
+/** Full matching external companion rows (including token hashes for internal auth) bound to `environmentId`. */
+export function listExternalCompanions(environmentId, env = process.env) {
+  const envId = validEnvironmentId(environmentId);
+  return readAllExternalCompanions(env)
+    .filter((entry) => entry.environmentId === envId)
+    .map((entry) => ({ ...entry }));
+}
+
+/** Creates, updates, rotates tokens for, or deletes one external companion bound to `environmentId`. */
+export function mutateExternalCompanion(environmentId, input, env = process.env) {
+  const envId = validEnvironmentId(environmentId);
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    throw new TypeError('external companion mutation input must be an object');
+  const action = input.action;
+  if (!['create', 'update', 'rotate', 'delete'].includes(action))
+    throw new TypeError(`Unknown external companion action: ${String(action)}`);
+  if (action !== 'create' && (typeof input.id !== 'string' || !input.id.trim()))
+    throw new TypeError('external companion id is required');
+  if (action === 'create') {
+    validExternalTitle(input.title);
+    validExternalPreset(input.preset);
+  }
+  if (action === 'update') {
+    if (input.title !== undefined) validExternalTitle(input.title);
+    if (input.enabled !== undefined && typeof input.enabled !== 'boolean')
+      throw new TypeError('external companion enabled must be true or false');
+  }
+  return withRegistryLock(env, (file) => {
+    const data = readRegistryFile(file);
+    if (!Array.isArray(data.companions)) throw new TypeError('companions must be a list');
+    const list = validateExternalCompanions(data.externalCompanions);
+    if (action === 'create') {
+      const id = newExternalCompanionId(list, data.companions);
+      const { mcpToken, signalToken, mcpTokenHash, signalTokenHash } = generateExternalTokens();
+      list.push({
+        id,
+        title: validExternalTitle(input.title),
+        preset: validExternalPreset(input.preset),
+        environmentId: envId,
+        enabled: true,
+        mcpTokenHash,
+        signalTokenHash,
+        createdAt: new Date().toISOString(),
+      });
+      data.externalCompanions = list;
+      writeRegistryFile(file, data, env);
+      return { id, tokens: { mcpToken, signalToken } };
+    }
+    const index = list.findIndex((item) => item.id === input.id && item.environmentId === envId);
+    if (index === -1) throw new TypeError(`Unknown external companion: ${input.id}`);
+    if (action === 'delete') {
+      list.splice(index, 1);
+      data.externalCompanions = list;
+      writeRegistryFile(file, data, env);
+      return { id: input.id };
+    }
+    const entry = list[index];
+    if (action === 'update') {
+      if (input.title !== undefined) entry.title = validExternalTitle(input.title);
+      if (input.enabled !== undefined) entry.enabled = input.enabled;
+      data.externalCompanions = list;
+      writeRegistryFile(file, data, env);
+      return { id: entry.id };
+    }
+    const { mcpToken, signalToken, mcpTokenHash, signalTokenHash } = generateExternalTokens();
+    entry.mcpTokenHash = mcpTokenHash;
+    entry.signalTokenHash = signalTokenHash;
+    data.externalCompanions = list;
+    writeRegistryFile(file, data, env);
+    return { id: entry.id, tokens: { mcpToken, signalToken } };
   });
 }

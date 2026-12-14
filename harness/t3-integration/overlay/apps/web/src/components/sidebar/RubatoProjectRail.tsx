@@ -13,6 +13,7 @@ import {
   ChartNoAxesColumnIcon,
   FoldersIcon,
   HouseIcon,
+  PlugIcon,
   SettingsIcon,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -23,6 +24,7 @@ import { cn } from "../../lib/utils";
 import { usePrimaryEnvironmentId, usePullRequestsSupported } from "../../state/environments";
 import { readLocalApi } from "../../localApi";
 import { acceptCompanionStatus, rubatoCompanion, selectCompanion, useRubatoCompanion, useReadyEnvironmentId } from "../../state/rubatoCompanion";
+import { selectExternalCompanion, useRubatoExternalCompanions } from "../../state/rubatoExternalCompanion";
 import { useRubatoOnboarding, useRubatoOnboardingDismissed } from "../../state/rubatoOnboarding";
 import { useDesktopFocusSync } from "../../state/rubatoPush";
 import { rubatoSchedule } from "../../state/rubatoSchedule";
@@ -215,6 +217,7 @@ export function RubatoProjectRail() {
   const removeProject = useRubatoRemoveProject();
   const openProjectList = useOpenRubatoProjectList();
   const companion = useRubatoCompanion();
+  const externalCompanions = useRubatoExternalCompanions();
   const environmentId = useReadyEnvironmentId();
   useDesktopFocusSync(environmentId, !isMobile);
   const { status: onboardingStatus } = useRubatoOnboarding(environmentId);
@@ -397,6 +400,7 @@ export function RubatoProjectRail() {
             active={active}
             unread={unread}
             onClick={() => {
+              selectExternalCompanion(null);
               selectCompanion(item.id);
               const action = companionRailAction(item, environmentId);
               if (action.kind === "enable") {
@@ -418,6 +422,25 @@ export function RubatoProjectRail() {
               <RubatoCompanionRailIcon companion={item} />
             </span>
           </RailButton>
+          );
+        })}
+        {externalCompanions.companions.map((item) => {
+          const active =
+            onPage("/settings/companion") && externalCompanions.selectedId === item.id;
+          return (
+            <RailButton
+              key={item.id}
+              label={item.enabled ? `${item.title} · External` : `${item.title} · External (off)`}
+              active={active}
+              onClick={() => {
+                selectExternalCompanion(item.id);
+                void navigate({ to: "/settings/companion" });
+              }}
+            >
+              <span className={item.enabled ? "" : "opacity-40"}>
+                <PlugIcon />
+              </span>
+            </RailButton>
           );
         })}
       </div>
