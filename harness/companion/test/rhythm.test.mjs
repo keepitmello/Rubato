@@ -504,6 +504,33 @@ test('schedule: its lines ride under the tick even at tick 0', async (t) => {
   assert.match(nudge, /^SCHEDULE_NIGHT 내일 10\/21/);
 });
 
+test('schedule: nudges still fire on their own when Heartbeat is off (#73)', async (t) => {
+  const env = sandbox(t);
+  const engine = engineFor(env);
+  writeFileSync(path.join(env.HOME, 'plan.md'), PLAN);
+  const k = await towerFor(t, env, engine, at(20, 22, 10), {
+    heartbeat: { enabled: false },
+    greetings: { enabled: false },
+    schedule: { sources: [{ location: '~/plan.md' }] },
+  });
+  assert.equal(k.of('heartbeat').length, 0, 'heartbeat stays off');
+  assert.equal(k.of('schedule').length, 1, 'night schedule preview still arrives');
+  const [head, night] = k.of('schedule')[0].text.split('\n');
+  assert.match(head, /^SCHEDULE now="[^"]+"$/);
+  assert.match(night, /^SCHEDULE_NIGHT 내일 10\/21/);
+
+  // Next morning 3h before 14:00 Interview -> arrives without Heartbeat, and once per window.
+  await k.poke(at(21, 11, 10));
+  assert.equal(k.of('schedule').length, 2);
+  assert.match(k.of('schedule')[1].text, /\nSCHEDULE_DUE 3시간 전: 10\/21 14:00 Interview/);
+  await k.poke(at(21, 11, 25));
+  assert.equal(k.of('schedule').length, 2, 'already-sent window does not repeat');
+  await k.poke(at(21, 13, 5));
+  assert.equal(k.of('schedule').length, 3);
+  assert.match(k.of('schedule')[2].text, /\nSCHEDULE_DUE 1시간 전: 10\/21 14:00 Interview/);
+  assert.equal(k.of('heartbeat').length, 0);
+});
+
 // ── waking up (scripts/session-start-hook.sh, pi-roo/roo-runtime.ts, skills wake and recall) ──
 
 test('wake: a conversation the control tower creates opens with the seed, and one recall follows once the wake turn has rested ten seconds', async (t) => {

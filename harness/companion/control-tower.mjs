@@ -65,7 +65,7 @@ import { COMPANION_TITLE, ONBOARDING_ITEMS, clearPersonaReviewRequest, onboardin
   pendingDefaultChanges, readFinished, readPersonaReviewRequest, readSettings, readState, seedPromptPieces, writePanel,
   writeState } from './companion.mjs';
 import { capabilityActive, companionActivityAt, clearWakeWish, ensureHomeRepo, ensureSegnoHome, readMood, readWakeWish, segnoPaths, wakeWishState } from './home.mjs';
-import { expandHome, scheduleNudges } from './schedule.mjs';
+import { expandHome, scheduleNudges, scheduleSources } from './schedule.mjs';
 import { INBOX_WAKE_STALE_MS, INBOX_WAKE_WINDOW_MS, inboxExists, inboxWakePath, openInbox, readInboxWakes } from './inbox.mjs';
 import { readDreamState } from './dream/dream.mjs';
 import { docsReportLine } from './dream/docs.mjs';
@@ -137,6 +137,13 @@ export function localIso(at) {
  * text after a blank line, where Roo's heartbeat skill sends Roo to open cron-prompts/<slot>.md. A
  * reflect tick carries the companion's reflect note the same way (`note`).
  */
+/** How often schedule nudges are checked on their own when Heartbeat is off (#73). */
+export const SCHEDULE_CHECK_MS = 10 * 60_000;
+
+export function scheduleText({ at, schedule = [] }) {
+  return [`SCHEDULE now="${timeLabel(at)}"`, ...schedule].join('\n');
+}
+
 export function heartbeatText({ tick, at, action = 'none', wish, location = '', schedule = [], docs = '', greeting = '', note = '' }) {
   const parts = ['HEARTBEAT', `tick=${tick}`, `now="${timeLabel(at)}"`];
   if (action !== 'none') parts.push(`action=${action}`);
@@ -660,6 +667,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
   let closed = false;
   let ticking;
   let nextBeatAt;
+  let nextScheduleAt;
   let homeReady;
   let lastSleepCheck;
   let lastBusyAt;
@@ -849,6 +857,16 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       return;
     }
     if (settings.heartbeat.enabled) await beat(active, sessionId, at, settings);
+    else await scheduleDue(sessionId, at);
+  }
+
+  async function scheduleDue(sessionId, at) {
+    if (scheduleSources(env).length === 0) return;
+    if (nextScheduleAt !== undefined && at < nextScheduleAt) return;
+    nextScheduleAt = at + SCHEDULE_CHECK_MS;
+    const schedule = await scheduleNudges({ now: at, env }).catch(() => []);
+    if (!schedule.length) return;
+    await notify(sessionId, scheduleText({ at, schedule }), 'schedule');
   }
 
   /**
