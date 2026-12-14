@@ -6,10 +6,9 @@ import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Type } from "typebox";
 
+import { loadPiFeatures } from "../../feature-catalog.mjs";
 import { resolvePiRuntime } from "../../resolve-runtime.mjs";
 import { stagePiRuntime } from "../../stage-runtime.mjs";
-import { toolExecutionFeature } from "../tool-execution/index.mjs";
-import { toolPolicyFeature } from "./feature.mjs";
 import { runCommandHook } from "./hooks.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
@@ -22,7 +21,7 @@ after(() => rm(scratchRoot, { recursive: true, force: true }));
 await stagePiRuntime({
   sourceRoot: runtimeRoot,
   outputRoot: stagedRoot,
-  features: [toolExecutionFeature, toolPolicyFeature],
+  features: await loadPiFeatures(["tool-policy"]),
 });
 
 async function createFixture(t, options = {}) {
