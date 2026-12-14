@@ -73,7 +73,11 @@ test("only Gemini on the google-shared encoders watches media", () => {
 	assert.equal(watchesMedia(gemini("google-vertex", "gemini-4-argon")), true);
 	assert.equal(watchesMedia(gemini("google-generative-ai")), true);
 	assert.equal(watchesMedia(gemini("google-gemini-cli")), true);
+	assert.equal(watchesMedia(gemini("rubato-ordinary-acp", "gemini-4-neon")), true);
+	assert.equal(watchesMedia(gemini("rubato-companion-acp", "gemini-4-neon")), true);
+	assert.equal(watchesMedia(gemini("rubato-scheduled-acp-daily", "gemini-4-carbon")), true);
 	assert.equal(watchesMedia(gemini("google-gemini-cli", "claude-sonnet-5-5")), false);
+	assert.equal(watchesMedia(gemini("rubato-ordinary-acp", "claude-sonnet-5-5")), false);
 	assert.equal(watchesMedia(gemini("cursor-agent", "gemini-3.8-flash")), false);
 	assert.equal(watchesMedia(claude), false);
 	assert.equal(watchesMedia(undefined), false);

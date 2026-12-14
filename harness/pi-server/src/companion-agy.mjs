@@ -1082,14 +1082,63 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
   }
 }
 
+function mediaExtensionForMime(mimeType) {
+  const sub = String(mimeType ?? '').toLowerCase().split('/')[1]?.split(';')[0]?.trim();
+  if (!sub) return 'bin';
+  if (sub === 'mpeg') return 'mp3';
+  if (sub === 'quicktime') return 'mov';
+  if (sub === 'x-matroska') return 'mkv';
+  return sub.replace(/[^a-z0-9]/g, '') || 'bin';
+}
+
+/**
+ * Official `agy acp` rejects non-image MIME types in `type: 'image'` blocks (`-32602 unsupported mimeType`),
+ * while accepting `audio/*` via ACP `type: 'audio'` and `video/*` via embedded `type: 'resource'` blob.
+ */
+export function toAcpMediaBlock(item, index = 0) {
+  const mimeType = String(item.mimeType);
+  if (/^audio\//i.test(mimeType)) {
+    return { type: 'audio', mimeType, data: item.data };
+  }
+  if (/^video\//i.test(mimeType)) {
+    const ext = mediaExtensionForMime(mimeType);
+    return {
+      type: 'resource',
+      resource: {
+        uri: `rubato://media/clip-${index + 1}.${ext}`,
+        mimeType,
+        blob: item.data,
+      },
+    };
+  }
+  return { type: 'image', mimeType, data: item.data };
+}
+
+function describeSteeredMedia(items) {
+  const allVideo = items.every(item => /^video\//i.test(item.mimeType));
+  const allAudio = items.every(item => /^audio\//i.test(item.mimeType));
+  const allImage = items.every(item => /^image\//i.test(item.mimeType));
+  if (items.length === 1) {
+    if (allVideo) return 'The video';
+    if (allAudio) return 'The audio clip';
+    if (allImage) return 'The image';
+    return 'The media attachment';
+  }
+  if (allVideo) return `The ${items.length} videos`;
+  if (allAudio) return `The ${items.length} audio clips`;
+  if (allImage) return `The ${items.length} images`;
+  return `The ${items.length} media attachments`;
+}
+
 function toAcpContentBlocks(content) {
   if (typeof content === 'string') return content ? [{ type: 'text', text: content }] : [];
   const blocks = [];
+  let mediaIndex = 0;
   for (const item of content ?? []) {
     if (item?.type === 'text' && typeof item.text === 'string') {
       blocks.push({ type: 'text', text: item.text });
     } else if (item?.type === 'image' && typeof item.mimeType === 'string' && typeof item.data === 'string') {
-      blocks.push({ type: 'image', mimeType: item.mimeType, data: item.data });
+      blocks.push(toAcpMediaBlock(item, mediaIndex++));
     }
   }
   return blocks;
@@ -1106,10 +1155,10 @@ export function steerToolImages(toolName, result, steer) {
   const isImage = item => item?.type === 'image' && typeof item.mimeType === 'string' && typeof item.data === 'string';
   const images = Array.isArray(result?.content) ? result.content.filter(isImage) : [];
   if (!images.length) return result;
-  const count = images.length === 1 ? 'The image' : `The ${images.length} images`;
+  const count = describeSteeredMedia(images);
   const accepted = steer([
     { type: 'text', text: `[${count} returned by your \`${toolName}\` tool call. This is tool output, not a new user message.]` },
-    ...images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data })),
+    ...images.map((item, index) => toAcpMediaBlock(item, index)),
   ]) === true;
   const note = accepted
     ? `[${count} from this result ${images.length === 1 ? 'is' : 'are'} attached in the next message.]`
@@ -1124,7 +1173,11 @@ function serializeHistoryTurn(message) {
         if (item.type === 'text') return [item.text];
         if (item.type === 'toolCall' && item.name === 'reply') return [`[Reply] ${item.arguments?.text ?? ''}`];
         if (item.type === 'toolCall' && item.name) return [`[Tool ${item.name}]`];
-        if (item.type === 'image') return ['[Image attachment]'];
+        if (item.type === 'image') {
+          if (/^video\//i.test(String(item.mimeType))) return ['[Video attachment]'];
+          if (/^audio\//i.test(String(item.mimeType))) return ['[Audio attachment]'];
+          return ['[Image attachment]'];
+        }
         return [];
       }).join('\n');
   if (!text) return null;
@@ -1271,9 +1324,10 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
       const blocks = [];
       if (typeof text === 'string' && text.trim()) blocks.push({ type: 'text', text });
       if (Array.isArray(images)) {
+        let mediaIndex = 0;
         for (const image of images) {
           if (image?.type === 'image' && typeof image.mimeType === 'string' && typeof image.data === 'string') {
-            blocks.push({ type: 'image', mimeType: image.mimeType, data: image.data });
+            blocks.push(toAcpMediaBlock(image, mediaIndex++));
           }
         }
       }
