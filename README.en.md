@@ -64,7 +64,7 @@ You don't need to spend hours crafting system prompts or hunting through skill r
 
 - **Product framing & reframing (`product-framing` · `product-reframing` · `metaframe`)** — Keeps fast models from building the wrong feature at top speed. Before code is written, it helps sharpen who it's for and why it beats current alternatives, researches outside angles when every idea looks the same, and steps back to rethink the problem when local fixes keep breaking each other.
 - **Task-driven frontend UX (`frontend-ux-router`)** — Designs screens, flows, and landing pages around what a person is actually trying to do on the page rather than dumping an inventory of backend fields.
-- **Prompt craft & visual delivery (`claude-prompting-lab` · `visual-delivery`)** — Brings research-backed model guidance to prompt and agent design, and ensures charts, diagrams, and tables read cleanly across light mode, dark mode, desktop, and mobile.
+- **Prompt craft & visual delivery (`harness-engineering` · `visual-delivery`)** — Brings research-backed model guidance to prompt and agent design, and ensures charts, diagrams, and tables read cleanly across light mode, dark mode, desktop, and mobile.
 
 ## Batteries Included — Built-In Features
 

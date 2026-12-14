@@ -2,7 +2,7 @@
 
 *Skill revision.* Not read during a run.
 
-Read this when revising the skill, not when running a team. Source snapshot: 2026-08-05. For general Claude 5 prompting, the user's `claude-prompting-lab` is canonical. This file lists only what team and harness design rest on beyond it.
+Read this when revising the skill, not when running a team. Source snapshot: 2026-08-05. For general Claude 5 prompting, the user's `harness-engineering` is canonical. This file lists only what team and harness design rest on beyond it.
 
 Before adopting any revision, check the candidate against `references/09-regression-scenarios.md`. Every scenario there is a promised behavior, most promoted from a real incident — a revision that silently drops one is itself the incident class that list exists to catch.
 
@@ -47,7 +47,7 @@ Skill(model-guide) owns model selection from authorized resources, supported set
 
 ## Local prompt-design basis
 
-This revision also follows the attached `claude-prompting-lab`: keep always-loaded instructions small, state outcomes and authority affirmatively, choose orchestration before polishing wording, use progressive disclosure, and add permanent rules only after observed failures.
+This revision also follows the attached `harness-engineering`: keep always-loaded instructions small, state outcomes and authority affirmatively, choose orchestration before polishing wording, use progressive disclosure, and add permanent rules only after observed failures.
 
 ## Accepted Pi revision, 2026-09-16
 

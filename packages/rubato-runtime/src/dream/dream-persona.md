@@ -12,7 +12,7 @@ The store exists so a future session can learn **why** things are the way they a
 - `$CONSOLIDATION_PATH`: a short review sample followed by a lookup table of existing records and their closest neighbors in this store. Look up paths with `rg -F`.
 - `$PROJECT_DIRS`: the project repositories, colon-separated. Read the current code here to check claims; never edit them.
 - `$OUT_DIR`: where you write `report.md` and, if any, `user-observations.jsonl`. Never commit these.
-- `$PROMPTING_STANDARD`: the writing standard every record is held to (claude-prompting-lab). Read it once before you write; "Write it for the agent that acts on it" in the rules below applies it to records.
+- `$PROMPTING_STANDARD`: the writing standard every record is held to (harness-engineering). Read it once before you write; "Write it for the agent that acts on it" in the rules below applies it to records.
 
 Read with bounded commands (`wc -c`, `rg`, `sed -n`). Read every transcript at least once.
 

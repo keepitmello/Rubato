@@ -69,7 +69,7 @@ export const COMPANION_EXCLUDED_SHARED_SKILLS = Object.freeze(new Set([
   "artifact-publish",
   "browser-cli",
   "chatgpt-work-outpost",
-  "claude-prompting-lab",
+  "harness-engineering",
   "codex-discusser",
   "codex-peer",
   "codex-reviewer",

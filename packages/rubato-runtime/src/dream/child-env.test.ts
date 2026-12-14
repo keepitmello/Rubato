@@ -19,12 +19,12 @@ describe("childEnv", () => {
     expect(env.PATH).toBe("/bin")
   })
 
-  // 2026-11-30, user: every document and memory is managed to the claude-prompting-lab standard.
+  // 2026-11-30, user: every document and memory is managed to the harness-engineering standard.
   test("#given any dream child #when its env is built #then it points at the bundle's prompting standard, which every writer persona names", () => {
     const env = childEnv({ HOME: "/home/u" })
     expect(env.PROMPTING_STANDARD).toBe(PROMPTING_STANDARD)
     expect(existsSync(PROMPTING_STANDARD)).toBe(true)
-    expect(readFileSync(PROMPTING_STANDARD, "utf8")).toContain("name: claude-prompting-lab")
+    expect(readFileSync(PROMPTING_STANDARD, "utf8")).toContain("name: harness-engineering")
     for (const persona of ["dream-persona.md", "../user-memory/user-dream-persona.md", "../user-memory/user-ask-persona.md", "../../../../harness/skills/memory-discipline/SKILL.md"]) {
       expect(readFileSync(join(import.meta.dir, persona), "utf8")).toContain("$PROMPTING_STANDARD")
     }

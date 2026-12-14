@@ -2,7 +2,7 @@
 // its memory; this one tends the documents the user named in the companion's settings
 // (`dream.docs.roots`, companion.mjs): one canonical place per topic, a repeated rule kept there and
 // replaced elsewhere by a one-line link, a document that disagrees with the code reported rather than
-// guessed, and the text rewritten to the prompting-lab standard (docs.md is the job's instructions).
+// guessed, and the text rewritten to the harness-engineering standard (docs.md is the job's instructions).
 //
 // It runs after the memory dream on the same night, as its own model run with its own watermark
 // (`blocks.docs` in dream/state.json) and cadence (`dream.docs.cadence`), so a slow or failing docs

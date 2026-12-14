@@ -332,10 +332,10 @@ describe("runSkillProposalPass two-stage prompting-lab pipeline", () => {
 
       mkdirSync(join(repoRoot, ".git"), { recursive: true })
       mkdirSync(join(bundledDir, "agent-taskforce"), { recursive: true })
-      mkdirSync(join(bundledDir, "claude-prompting-lab"), { recursive: true })
+      mkdirSync(join(bundledDir, "harness-engineering"), { recursive: true })
       mkdirSync(agentsSkillsDir, { recursive: true })
 
-      writeFileSync(join(bundledDir, "claude-prompting-lab", "SKILL.md"), "---\nname: claude-prompting-lab\ndescription: Prompting lab\n---\n# Prompting Lab Sentinel Rule\nFix structure before wording.\n", "utf8")
+      writeFileSync(join(bundledDir, "harness-engineering", "SKILL.md"), "---\nname: harness-engineering\ndescription: Prompting lab\n---\n# Prompting Lab Sentinel Rule\nFix structure before wording.\n", "utf8")
       const bundledOriginal = "---\nname: agent-taskforce\ndescription: Team orchestration\n---\n# Team\n- Never bypass user approval.\n"
       writeFileSync(join(bundledDir, "agent-taskforce", "SKILL.md"), bundledOriginal, "utf8")
       symlinkSync(join(bundledDir, "agent-taskforce"), join(agentsSkillsDir, "agent-taskforce"))

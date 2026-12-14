@@ -23,4 +23,4 @@ The lead works directly with the user on intent, framing and direction. Owners c
 
 ## Sibling boundaries
 
-Model selection and effort belong to `Skill(model-guide)`. Handoffs and continuity belong to `Skill(dispatching)`. Intent resolution belongs to `Skill(work-intent)`. Optional product framing belongs to `Skill(product-framing)`. General prompting design belongs to `Skill(claude-prompting-lab)`. Small direct work and one-off subagents need no invented mission, board or team ceremony.
+Model selection and effort belong to `Skill(model-guide)`. Handoffs and continuity belong to `Skill(dispatching)`. Intent resolution belongs to `Skill(work-intent)`. Optional product framing belongs to `Skill(product-framing)`. General prompting design belongs to `Skill(harness-engineering)`. Small direct work and one-off subagents need no invented mission, board or team ceremony.

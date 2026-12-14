@@ -1,5 +1,5 @@
 version: 1
-suite: claude-prompting-lab-example
+suite: harness-engineering-example
 model: replace-me
 prompt_version: replace-me
 trials_per_case: 3
