@@ -323,8 +323,12 @@ export interface ExternalFollowMenuItem {
  */
 export function buildExternalCompanionFollowMenuItems(
   threadId: string,
+  environmentId?: EnvironmentId | null,
 ): readonly ExternalFollowMenuItem[] {
   if (typeof isCompanionThread === "function" && isCompanionThread(threadId)) return [];
+  if (environmentId !== undefined && (loadedForEnv === null || environmentId !== loadedForEnv)) {
+    return [];
+  }
   const enabled = storeSnapshot.companions.filter((item) => item.enabled);
   if (enabled.length === 0) return [];
   const translate =
@@ -384,8 +388,9 @@ export async function handleExternalCompanionFollowAction(
 export function resetExternalCompanionStoreForTest(
   companions: readonly ExternalCompanion[] = [],
   selectedId: string | null = null,
+  environmentId: EnvironmentId | null = null,
 ) {
-  loadedForEnv = null;
+  loadedForEnv = environmentId;
   inflightRefresh = null;
   storeSnapshot = {
     companions,

@@ -680,7 +680,7 @@ export const companionEdits = {
       '        const buildThreadActionMenuItems = (state: Parameters<typeof _rubatoBaseBuildThreadActionMenuItems>[0]) =>\n'
         + '          _rubatoBaseBuildThreadActionMenuItems(state).concat(\n'
         + '            buildCompanionMoveMenuItems(thread.environmentId, thread.id) as never,\n'
-        + '            buildExternalCompanionFollowMenuItems(thread.id) as never,\n'
+        + '            buildExternalCompanionFollowMenuItems(thread.id, thread.environmentId) as never,\n'
         + '          );\n',
       'before'],
     ['        if (clicked.value?.startsWith("snooze:")) {\n',
