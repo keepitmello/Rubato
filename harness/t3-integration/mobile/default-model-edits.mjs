@@ -2,6 +2,8 @@
 // the same scoped server setting (`defaultModelSelection`) as PC Settings > Models.
 export const mobileDefaultModelOverlays = [
   'apps/mobile/src/features/rubato-models/DefaultModelSettingsSection.tsx',
+  'apps/mobile/src/features/rubato-models/defaultModelScope.ts',
+  'apps/mobile/src/features/rubato-models/defaultModelScope.test.ts',
 ];
 
 export const mobileDefaultModelEdits = {
