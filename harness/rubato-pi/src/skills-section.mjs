@@ -7,11 +7,7 @@ import { basename, dirname, join } from "node:path";
 // (~500ms) before senpi even spawned. Senpi still loads the same directories
 // via `--skill` for the TUI; this file only needs name/description/location.
 
-export function egoSelected(env = process.env) {
-  const config = env.RUBATO_BROWSER_AGENT_CONFIG ?? join(env.HOME ?? env.USERPROFILE ?? homedir(), ".rubato", "browser-agent.json");
-  try { return JSON.parse(readFileSync(config, "utf8")).backend === "ego"; }
-  catch { return false; }
-}
+import { browserSkillSelector } from "../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
 
 export const SKILL_DIRS = Object.freeze([
   { dir: join(homedir(), ".agents", "skills"), source: "agents" },
@@ -45,7 +41,7 @@ export function parseSkillFrontmatter(raw) {
 
 // Bundle skills reach ~/.agents/skills as symlinks (install-skills.sh), so a link is followed like
 // the folder or file it points to; `seen` keeps a link back up the tree from looping.
-function walkSkillFiles(dir, files = [], seen = new Set()) {
+function walkSkillFiles(dir, selected, files = [], seen = new Set()) {
   let real;
   try {
     real = realpathSync(dir);
@@ -62,7 +58,7 @@ function walkSkillFiles(dir, files = [], seen = new Set()) {
   }
   for (const entry of entries) {
     if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
-    if (entry.name.toLowerCase() === "ego-browser" && !egoSelected()) continue;
+    if (!selected(entry.name)) continue;
     const fullPath = join(dir, entry.name);
     let kind = entry;
     if (entry.isSymbolicLink()) {
@@ -73,7 +69,7 @@ function walkSkillFiles(dir, files = [], seen = new Set()) {
       }
     }
     if (kind.isDirectory()) {
-      walkSkillFiles(fullPath, files, seen);
+      walkSkillFiles(fullPath, selected, files, seen);
       continue;
     }
     if (kind.isFile() && entry.name === "SKILL.md") files.push(fullPath);
@@ -101,8 +97,9 @@ export function loadSkillFromPath(filePath, source = "agents") {
   };
 }
 
-export function loadSkillEntries(dirs = SKILL_DIRS, { load, filter } = {}) {
-  const keep = (skill, source) => !filter || filter(skill, source);
+export function loadSkillEntries(dirs = SKILL_DIRS, { load, filter, env } = {}) {
+  const selected = browserSkillSelector(env);
+  const keep = (skill, source) => selected(skill.name) && (!filter || filter(skill, source));
   if (load) {
     const byName = new Map();
     for (const { dir, source } of dirs) {
@@ -121,7 +118,7 @@ export function loadSkillEntries(dirs = SKILL_DIRS, { load, filter } = {}) {
   const byName = new Map();
   for (const { dir, source } of dirs) {
     if (!existsSync(dir)) continue;
-    for (const filePath of walkSkillFiles(dir)) {
+    for (const filePath of walkSkillFiles(dir, selected)) {
       const skill = loadSkillFromPath(filePath, source);
       if (skill && keep(skill, source) && !byName.has(skill.name)) byName.set(skill.name, skill);
     }

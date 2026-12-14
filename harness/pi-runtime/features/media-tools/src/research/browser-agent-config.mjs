@@ -6,7 +6,21 @@ import { resolveModelChain, resolvePreferredCandidates } from "./worker-models.m
 
 export const DEFAULT_EGO_MODEL = null;
 export const DEFAULT_EGO_THINKING = "low";
-export const VALID_BACKENDS = Object.freeze(["aside", "ego"]);
+const browserSkills = new Map([["aside", "aside"], ["ego-browser", "ego"]]);
+export const VALID_BACKENDS = Object.freeze([...browserSkills.values()]);
+
+export function browserSkillSelector(env = process.env) {
+	const { effectiveBackend } = readBrowserAgentSettings({ env });
+	return name => {
+		const owner = browserSkills.get(name.toLowerCase());
+		return !owner || owner === effectiveBackend;
+	};
+}
+
+export function inactiveBrowserCommand(command) {
+	const name = command.toLowerCase().replace(/\.(exe|cmd|bat)$/, "");
+	return browserSkills.has(name) && !browserSkillSelector()(name);
+}
 export const VALID_THINKING_LEVELS = Object.freeze(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 export const VALID_BROWSER_TIERS = Object.freeze(["fast", "standard", "deep", "visual"]);
 export const DEFAULT_BROWSER_TIER = "standard";
