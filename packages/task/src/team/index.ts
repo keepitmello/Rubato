@@ -55,6 +55,7 @@ export type {
   DecideTeamBatchWakeInput,
   TeamBatchDecision,
   TeamBatchMember,
+  TeamBatchOpenTask,
   TeamBatchTeam,
   TeamBatchWake,
   TeamBatchWakePorts,

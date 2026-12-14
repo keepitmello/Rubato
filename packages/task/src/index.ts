@@ -464,6 +464,7 @@ export type {
   ShutdownOutboundMessage,
   TeamBatchDecision,
   TeamBatchMember,
+  TeamBatchOpenTask,
   TeamBatchTeam,
   TeamBatchWake,
   TeamBatchWakePorts,

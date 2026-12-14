@@ -3,7 +3,12 @@ import { describe, expect, test } from "bun:test"
 import { writeCompletionResultFile } from "../completion/notification"
 import type { ParentNotifierMessage } from "../completion/types"
 import type { TaskRecord } from "../state"
-import { createTeamBatchWake, decideTeamBatchWake, type TeamBatchTeam } from "./team-batch-wake"
+import {
+  createTeamBatchWake,
+  decideTeamBatchWake,
+  type TeamBatchOpenTask,
+  type TeamBatchTeam,
+} from "./team-batch-wake"
 
 const TEAM_RUN = "2f9e2f40-87f7-4e92-a9ed-3516de761d81"
 const LEAD_SESSION = "01a0c81c-9dc1-7701-bd59-fc7a9612db8b"
@@ -36,6 +41,7 @@ function harness(options: {
   readonly records?: readonly TaskRecord[]
   readonly boardItems?: number
   readonly openBoardItems?: number
+  readonly openTasks?: readonly TeamBatchOpenTask[]
   readonly unread?: Readonly<Record<string, number>>
   readonly pendingInjected?: Readonly<Record<string, number>>
   readonly failDelivery?: boolean
@@ -56,7 +62,11 @@ function harness(options: {
     loadRecord: (taskId) => records.get(taskId) ?? null,
     boardState: async () => {
       if (options.boardGate !== undefined) await options.boardGate.promise
-      return { items: options.boardItems ?? 2, open: options.openBoardItems ?? 0 }
+      return {
+        items: options.boardItems ?? 2,
+        open: options.openBoardItems ?? 0,
+        ...(options.openTasks === undefined ? {} : { openTasks: options.openTasks }),
+      }
     },
     pendingInbound: async (_runId, memberName) =>
       (options.unread?.[memberName] ?? 0) + (options.pendingInjected?.[memberName] ?? 0),
@@ -179,6 +189,133 @@ describe("team batch wake decision", () => {
 
     // then: the whole batch is carried so the bookkeeping closes for every member
     expect(decision).toEqual({ kind: "stalled", members, withoutResult: ["verifier"] })
+  })
+
+  test("#given member A stopped with an open task #when member B completes and parks #then quiescence wakes as blocked", () => {
+    const members = [
+      { memberName: "gateway-owner", record: memberRecord("gateway-owner", "st_gw", { status: "error" }) },
+      { memberName: "ui-owner", record: memberRecord("ui-owner", "st_ui") },
+    ]
+    const openTasks: TeamBatchOpenTask[] = [
+      { id: "1", subject: "Fix gateway auth", status: "in_progress", owner: "gateway-owner" },
+    ]
+
+    const decision = decideTeamBatchWake({
+      members,
+      boardItems: 2,
+      openBoardItems: 1,
+      openTasks,
+      pendingInbound: new Set(),
+    })
+
+    expect(decision).toEqual({
+      kind: "blocked",
+      members,
+      completed: [members[1]!],
+      inactive: [members[0]!],
+      openTasks,
+      openBoardItems: 1,
+    })
+  })
+
+  test("#given member A stopped with an open task #when member B is still running #then it waits", () => {
+    const members = [
+      { memberName: "gateway-owner", record: memberRecord("gateway-owner", "st_gw", { status: "error" }) },
+      { memberName: "ui-owner", record: memberRecord("ui-owner", "st_ui", { status: "running" }) },
+    ]
+    const openTasks: TeamBatchOpenTask[] = [
+      { id: "1", subject: "Fix gateway auth", status: "in_progress", owner: "gateway-owner" },
+    ]
+
+    const decision = decideTeamBatchWake({
+      members,
+      boardItems: 2,
+      openBoardItems: 1,
+      openTasks,
+      pendingInbound: new Set(),
+    })
+
+    expect(decision).toEqual({ kind: "wait", reason: "member-unfinished:ui-owner:running" })
+  })
+
+  test("#given member A stopped with an open task #when live resident member B has queued mail #then it waits", () => {
+    const members = [
+      { memberName: "gateway-owner", record: memberRecord("gateway-owner", "st_gw", { status: "error" }) },
+      { memberName: "ui-owner", record: memberRecord("ui-owner", "st_ui") },
+    ]
+    const openTasks: TeamBatchOpenTask[] = [
+      { id: "1", subject: "Fix gateway auth", status: "in_progress", owner: "gateway-owner" },
+    ]
+
+    const decision = decideTeamBatchWake({
+      members,
+      boardItems: 2,
+      openBoardItems: 1,
+      openTasks,
+      pendingInbound: new Set(["ui-owner"]),
+    })
+
+    expect(decision).toEqual({ kind: "wait", reason: "member-has-queued-work:ui-owner" })
+  })
+
+  test("#given stopped member A has unread mail #when live resident member B parks #then dead mail does not block quiescence", () => {
+    const members = [
+      { memberName: "gateway-owner", record: memberRecord("gateway-owner", "st_gw", { status: "error" }) },
+      { memberName: "ui-owner", record: memberRecord("ui-owner", "st_ui") },
+    ]
+    const openTasks: TeamBatchOpenTask[] = [
+      { id: "1", subject: "Fix gateway auth", status: "in_progress", owner: "gateway-owner" },
+    ]
+
+    const decision = decideTeamBatchWake({
+      members,
+      boardItems: 2,
+      openBoardItems: 1,
+      openTasks,
+      pendingInbound: new Set(["gateway-owner"]),
+    })
+
+    expect(decision.kind).toBe("blocked")
+  })
+
+  test("#given member A was evicted with an open task #when member B parks #then quiescence wakes as blocked", () => {
+    const members = [
+      { memberName: "gateway-owner", record: memberRecord("gateway-owner", "st_gw", { residency_state: "evicted" }) },
+      { memberName: "ui-owner", record: memberRecord("ui-owner", "st_ui") },
+    ]
+    const openTasks: TeamBatchOpenTask[] = [
+      { id: "1", subject: "Fix gateway auth", status: "in_progress", owner: "gateway-owner" },
+    ]
+
+    const decision = decideTeamBatchWake({
+      members,
+      boardItems: 2,
+      openBoardItems: 1,
+      openTasks,
+      pendingInbound: new Set(),
+    })
+
+    expect(decision.kind).toBe("blocked")
+  })
+
+  test("#given open task belongs only to live resident member B #when member A is stopped #then it waits", () => {
+    const members = [
+      { memberName: "gateway-owner", record: memberRecord("gateway-owner", "st_gw", { status: "error" }) },
+      { memberName: "ui-owner", record: memberRecord("ui-owner", "st_ui") },
+    ]
+    const openTasks: TeamBatchOpenTask[] = [
+      { id: "2", subject: "Fix UI drawer", status: "in_progress", owner: "ui-owner" },
+    ]
+
+    const decision = decideTeamBatchWake({
+      members,
+      boardItems: 2,
+      openBoardItems: 1,
+      openTasks,
+      pendingInbound: new Set(),
+    })
+
+    expect(decision).toEqual({ kind: "wait", reason: "open-board-items:1" })
   })
 })
 
@@ -358,5 +495,39 @@ describe("team batch wake delivery", () => {
     // then
     expect(results).toEqual([])
     expect(h.delivered).toHaveLength(0)
+  })
+
+  test("#given member A stopped with open task and member B parked #when evaluated #then one blocked wake is delivered and not repeated", async () => {
+    const gateway = memberRecord("gateway-owner", "st_gw", { status: "error", final_response: undefined, error_message: "quota exceeded" })
+    const ui = memberRecord("ui-owner", "st_ui", { final_response: "UI task completed" })
+    writeCompletionResultFile(STATE_DIR, "st_ui", ui.notification.run_epoch, ui.final_response ?? "")
+    const h: Harness = harness({
+      members: [
+        { name: "gateway-owner", taskId: "st_gw" },
+        { name: "ui-owner", taskId: "st_ui" },
+      ],
+      records: [gateway, ui],
+      boardItems: 2,
+      openBoardItems: 1,
+      openTasks: [{ id: "1", subject: "Fix gateway auth", status: "in_progress", owner: "gateway-owner" }],
+    })
+
+    const first = await h.wake.evaluate()
+    expect(first).toEqual([{ kind: "blocked", teamRunId: TEAM_RUN, members: ["gateway-owner", "ui-owner"] }])
+    expect(h.delivered).toHaveLength(1)
+    const content = h.delivered[0]?.content ?? ""
+    expect(content).toContain("Team batch quiescent")
+    expect(content).toContain("0 running, 1 open task(s) stuck on inactive member(s)")
+    expect(content).toContain("completed ui-owner st_ui")
+    expect(content).toContain(`result ${STATE_DIR}/completion-results/st_ui/0.txt`)
+    expect(content).not.toContain("UI task completed")
+    expect(content).toContain("inactive gateway-owner st_gw (error)")
+    expect(content).toContain("open task #1 [in_progress] Fix gateway auth (owner: gateway-owner)")
+    expect(h.delivered[0]?.triggerTurn).toBe(true)
+
+    // Re-evaluating the same quiescent state must not send a duplicate wake.
+    const second = await h.wake.evaluate()
+    expect(second).toEqual([{ kind: "wait", reason: "already-woken" }])
+    expect(h.delivered).toHaveLength(1)
   })
 })

@@ -61,7 +61,17 @@ export function createRuntimeTeamBatchWake(deps: TeamBatchWakeDeps): TeamBatchWa
       const context: TeamTasklistContext = { teamRunId, config: deps.config }
       const items = await listTeamTasks(context)
       const live = items.filter((item) => item.status !== "deleted")
-      return { items: live.length, open: live.filter((item) => item.status !== "completed").length }
+      const openItems = live.filter((item) => item.status !== "completed")
+      return {
+        items: live.length,
+        open: openItems.length,
+        openTasks: openItems.map((item) => ({
+          id: item.id,
+          subject: item.subject,
+          status: item.status,
+          ...(item.owner === undefined ? {} : { owner: item.owner }),
+        })),
+      }
     },
     pendingInbound: async (teamRunId, memberName) => {
       const unread = await countUnreadTeamMessages(teamRunId, memberName, deps.config)
