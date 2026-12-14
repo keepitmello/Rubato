@@ -470,9 +470,16 @@ it("builds lead-thread follow menu items for ordinary leads only, and never on c
     ),
   ).toBe(true);
 
+  // Only threads in the environment whose external companions were loaded get follow items (#81)
+  resetExternalCompanionStoreForTest([muse], null, "local" as never);
+  expect(buildExternalCompanionFollowMenuItems("lead-2", "local" as never)).toEqual([
+    { id: "rubato-external-follow:muse-1:1", label: "Follow with Meta Muse" },
+  ]);
+  expect(buildExternalCompanionFollowMenuItems("lead-2", "remote-mac" as never)).toEqual([]);
+
   // Disabled external companions produce no menu item
-  resetExternalCompanionStoreForTest([extRow("muse-1", { enabled: false })]);
-  expect(buildExternalCompanionFollowMenuItems("lead-2")).toEqual([]);
+  resetExternalCompanionStoreForTest([extRow("muse-1", { enabled: false })], null, "local" as never);
+  expect(buildExternalCompanionFollowMenuItems("lead-2", "local" as never)).toEqual([]);
 
   // Clearing selection works cleanly
   selectExternalCompanion(null);
