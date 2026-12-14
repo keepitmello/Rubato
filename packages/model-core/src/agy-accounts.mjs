@@ -64,15 +64,22 @@ export function agyAccountRawLabel(instanceId, instance, accountNames) {
   return isolated ? instanceId : "main";
 }
 
+export function isPrimaryAgySlotId(instanceId) {
+  return /^agy-rubato-lead-main\d*$/i.test(String(instanceId ?? ""));
+}
+
 /**
  * Resolves the primary Antigravity account: an account explicitly labeled `main`/`default`,
- * otherwise the non-isolated CLI login. Isolated sub accounts are never auto-promoted to primary.
+ * otherwise the non-isolated CLI login, otherwise an account assigned the primary `main` slot.
+ * Isolated sub accounts are never auto-promoted to primary.
  */
 export function primaryAgyInstance(settings) {
   const eligible = eligibleAgyInstances(settings?.providerInstances);
   return eligible.find(([id, instance]) => /^(main|default)$/i.test(
     agyAccountRawLabel(id, instance, settings?.rubatoAccountNames),
-  )) ?? eligible.find(([, instance]) => !isIsolatedAgyInstance(instance));
+  ))
+    ?? eligible.find(([, instance]) => !isIsolatedAgyInstance(instance))
+    ?? eligible.find(([id]) => isPrimaryAgySlotId(id));
 }
 
 export function agyInstanceProfile(instanceId, instance, stateDir, home) {

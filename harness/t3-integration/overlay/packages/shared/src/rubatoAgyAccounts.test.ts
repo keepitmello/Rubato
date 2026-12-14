@@ -494,6 +494,21 @@ describe("nextAgyAccountSlot", () => {
     ).toEqual({ id: "agy-rubato-lead-sub", defaultLabel: "Antigravity [sub]" });
 
     expect(
+      nextAgyAccountSlot([
+        ["agy-rubato-lead-main", { displayName: "Work", environment: [agent("rubato-lead"), isolated] }],
+      ]),
+    ).toEqual({ id: "agy-rubato-lead-sub", defaultLabel: "Antigravity [sub]" });
+
+    expect(
+      nextAgyAccountSlot(
+        [
+          ["agy-rubato-lead-main", { displayName: "Main", environment: [agent("rubato-lead"), isolated] }],
+        ],
+        { "agy-rubato-lead-main": "Work" },
+      ),
+    ).toEqual({ id: "agy-rubato-lead-sub", defaultLabel: "Antigravity [sub]" });
+
+    expect(
       nextAgyAccountSlot(
         [
           ["agy-rubato-lead-sub", { displayName: "Antigravity [sub]", environment: [agent("rubato-lead"), isolated] }],
@@ -501,6 +516,31 @@ describe("nextAgyAccountSlot", () => {
         { "agy-rubato-lead-sub": "main" },
       ),
     ).toEqual({ id: "agy-rubato-lead-sub2", defaultLabel: "Antigravity [sub2]" });
+  });
+
+  it("keeps main alias in agyUnifiedAccountAliases when the main slot has a custom name (#83)", () => {
+    const instances = {
+      "agy-rubato-lead-main": {
+        driver: "antigravity",
+        displayName: "Work",
+        enabled: true,
+        config: { binaryPath: "/usr/local/bin/agy", authMethod: "oauth-personal" },
+        environment: [agent("rubato-lead"), isolated],
+      },
+    };
+    const aliases = agyUnifiedAccountAliases(instances);
+    expect(aliases.get("agy-rubato-lead-main")).toMatchObject({ alias: "main", primary: true });
+
+    const renamed = agyUnifiedAccountAliases(
+      {
+        "agy-rubato-lead-main": {
+          ...instances["agy-rubato-lead-main"],
+          displayName: "Main",
+        },
+      },
+      { "agy-rubato-lead-main": "Work" },
+    );
+    expect(renamed.get("agy-rubato-lead-main")).toMatchObject({ alias: "main", primary: true });
   });
 });
 
