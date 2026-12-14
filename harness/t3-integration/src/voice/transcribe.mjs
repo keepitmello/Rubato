@@ -57,6 +57,17 @@ export class TranscriptionError extends Error {
 
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const MAX_GATEWAY_AUDIO_BYTES = 10 * 1024 * 1024;
+export const ELEVENLABS_TRANSCRIBE_MODEL = 'scribe_v3';
+export const ELEVENLABS_BASE_URL = 'https://api.elevenlabs.io/v1';
+const ELEVENLABS_BATCH_MAX_KEYTERMS = 1000;
+const ELEVENLABS_BATCH_MAX_KEYTERM_CHARS = 50;
+
+/** ElevenLabs Scribe v3 파일 전사 keyterms 규격(최대 1,000개, 항목당 50자)에 맞게 다듬는다. */
+export function elevenLabsBatchKeyterms(hints = DEFAULT_HINTS) {
+  return transcriptionKeywords(hints)
+    .filter((word) => word.length <= ELEVENLABS_BATCH_MAX_KEYTERM_CHARS)
+    .slice(0, ELEVENLABS_BATCH_MAX_KEYTERMS);
+}
 
 /**
  * 이 세대부터 언어를 배열로 받는다. 단수 `language` 와 함께 보내면 오류다.
@@ -88,6 +99,67 @@ function appendTranscriptionFields(form, { model, languages, keywords }) {
   form.append('response_format', 'json');
 }
 
+/** ElevenLabs Scribe v3 파일 전사(`POST /v1/speech-to-text`). */
+export async function transcribeWithElevenLabs({
+  fetchImpl = fetch,
+  apiKey,
+  model = ELEVENLABS_TRANSCRIBE_MODEL,
+  audio,
+  filename = 'voice.m4a',
+  contentType = 'audio/mp4',
+  hints = DEFAULT_HINTS,
+  languages = ['en'],
+  baseUrl = ELEVENLABS_BASE_URL,
+  timeoutMs = 120000,
+} = {}) {
+  if (!apiKey) throw new TranscriptionError('missing-api-key', 'No ElevenLabs API key is configured on this Mac');
+  if (!audio || audio.length === 0) throw new TranscriptionError('empty-audio', 'The upload contained no audio');
+  if (audio.length > MAX_AUDIO_BYTES) {
+    throw new TranscriptionError('audio-too-large', `Audio exceeds ${MAX_AUDIO_BYTES} bytes`);
+  }
+  const form = new FormData();
+  form.append('file', new Blob([audio], { type: contentType }), filename);
+  form.append('model_id', model);
+  form.append('tag_audio_events', 'false');
+  // 한영 혼용처럼 언어가 2개 이상이면 language_code를 비워 자동 감지·혼용 전사를 유지한다.
+  if (Array.isArray(languages) && languages.length === 1 && languages[0]) {
+    form.append('language_code', languages[0]);
+  }
+  for (const term of elevenLabsBatchKeyterms(hints)) form.append('keyterms', term);
+
+  let response;
+  try {
+    response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/speech-to-text`, {
+      method: 'POST',
+      headers: { 'xi-api-key': apiKey },
+      body: form,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (cause) {
+    throw new TranscriptionError('transcription-unreachable', `ElevenLabs transcription request failed: ${cause?.message ?? cause}`);
+  }
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    if (response.status === 429) {
+      throw new TranscriptionError('rate-limited', `ElevenLabs transcription rate-limited: ${detail.slice(0, 200)}`, 429);
+    }
+    throw new TranscriptionError(
+      'transcription-rejected',
+      `ElevenLabs transcription failed with ${response.status}: ${detail.slice(0, 300)}`,
+      response.status,
+    );
+  }
+  const body = await response.text();
+  let text = body;
+  try {
+    const payload = JSON.parse(body);
+    if (typeof payload?.text === 'string') text = payload.text;
+  } catch { /* plain text fallback */ }
+  text = text.trim();
+  if (!text) throw new TranscriptionError('empty-transcription', 'The transcription came back empty');
+  return { text, provider: 'elevenlabs', model };
+}
+
 /**
  * 오디오 한 조각을 글로.
  * `fetchImpl`은 주입받는다 — 그래야 시험이 실제 API를 치지 않고 경로를 확인한다.
@@ -95,6 +167,8 @@ function appendTranscriptionFields(form, { model, languages, keywords }) {
 export async function transcribeAudio({
   fetchImpl = fetch,
   apiKey,
+  elevenlabsApiKey = null,
+  provider = 'auto',
   gatewayUrl = null,
   deviceId = null,
   model,
@@ -105,13 +179,36 @@ export async function transcribeAudio({
   hints = DEFAULT_HINTS,
   languages = ['en'],
   baseUrl = 'https://api.openai.com/v1',
+  elevenlabsBaseUrl = ELEVENLABS_BASE_URL,
   timeoutMs = 120000,
 } = {}) {
+  if (!audio || audio.length === 0) throw new TranscriptionError('empty-audio', 'The upload contained no audio');
+  const normalizedProvider = provider === 'elevenlabs' || provider === 'openai' ? provider : 'auto';
   const useGateway = !apiKey && typeof gatewayUrl === 'string' && gatewayUrl.trim() !== '';
-  if (!apiKey && !useGateway) throw new TranscriptionError('missing-api-key', 'No OpenAI API key is configured on this Mac');
+  const wantsElevenLabs = normalizedProvider !== 'openai';
+
+  if (wantsElevenLabs && elevenlabsApiKey) {
+    try {
+      return await transcribeWithElevenLabs({
+        fetchImpl,
+        apiKey: elevenlabsApiKey,
+        model: ELEVENLABS_TRANSCRIBE_MODEL,
+        audio,
+        filename,
+        contentType,
+        hints,
+        languages,
+        baseUrl: elevenlabsBaseUrl,
+        timeoutMs,
+      });
+    } catch (error) {
+      if (normalizedProvider === 'elevenlabs' || (!apiKey && !useGateway)) throw error;
+    }
+  }
+
+  if (!apiKey && !useGateway) throw new TranscriptionError('missing-api-key', 'No ElevenLabs or OpenAI API key is configured on this Mac');
   const effectiveModel = useGateway ? 'gpt-transcribe' : model;
   if (!effectiveModel) throw new TranscriptionError('missing-model', 'No transcription model is configured (voice.model)');
-  if (!audio || audio.length === 0) throw new TranscriptionError('empty-audio', 'The upload contained no audio');
   const maxBytes = useGateway ? MAX_GATEWAY_AUDIO_BYTES : MAX_AUDIO_BYTES;
   if (audio.length > maxBytes) {
     throw new TranscriptionError('audio-too-large', `Audio exceeds ${maxBytes} bytes`);
@@ -120,6 +217,7 @@ export async function transcribeAudio({
   const form = new FormData();
   form.append('file', new Blob([audio], { type: contentType }), filename);
   form.append('model', effectiveModel);
+  if (useGateway && normalizedProvider === 'openai') form.append('provider', 'openai');
   const keywords = transcriptionKeywords(hints);
   const modern = effectiveModel.startsWith(LANGUAGES_ARRAY_PREFIX);
   // 새 모델은 힌트를 `keywords` 로 받으므로 프롬프트에 같은 말을 겹쳐 넣지 않는다.
@@ -161,11 +259,16 @@ export async function transcribeAudio({
   }
   const body = await response.text();
   let text = body;
+  let payload = null;
   try {
-    const payload = JSON.parse(body);
+    payload = JSON.parse(body);
     if (typeof payload?.text === 'string') text = payload.text;
   } catch { /* JSON 이 아니면 본문이 곧 전사문이다 */ }
   text = text.trim();
   if (!text) throw new TranscriptionError('empty-transcription', 'The transcription came back empty');
-  return { text };
+  return {
+    text,
+    ...(typeof payload?.provider === 'string' ? { provider: payload.provider } : {}),
+    ...(typeof payload?.model === 'string' ? { model: payload.model } : {}),
+  };
 }

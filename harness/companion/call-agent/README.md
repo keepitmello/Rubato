@@ -11,7 +11,7 @@ caller ─ audio ─▶ LiveKit server (this Mac)
                      ▼
                call worker (agent.mjs)
                ├ end of turn: VAD + turn detector v1-mini, both local, Korean included
-               ├ transcription: OpenAI gpt-live-transcribe (key from ~/.rubato/voice.json)
+               ├ transcription: ElevenLabs scribe_v3_live default (OpenAI gpt-live-transcribe fallback)
                ├ words: the companion's session, sentence by sentence (bridge.mjs)
                └ voice: Fish Audio with the companion's voice-reply settings
 ```
