@@ -1,4 +1,4 @@
-import { isTimedMediaMimeType } from "../read-media/index.mjs";
+import { isNonImageMediaMimeType } from "../read-media/index.mjs";
 import { loadPhoton } from "../host-sdk.mjs";
 import { processImage } from "./image-process.mjs";
 import { createHash } from "node:crypto";
@@ -195,7 +195,7 @@ async function storedProcess(bytes, mimeType) {
  */
 export async function compactStoredImage(block, options = {}) {
 	if (block?.type !== "image" || typeof block.data !== "string" || block.data.length === 0) return block;
-	if (isTimedMediaMimeType(block.mimeType)) return block;
+	if (isNonImageMediaMimeType(block.mimeType)) return block;
 	const bytes = Buffer.from(block.data, "base64");
 	const dimensions = readImageDimensions(bytes);
 	if (dimensions && !exceedsLimit(dimensions, STORED_IMAGE_MAX_DIMENSION) && block.data.length < STORED_IMAGE_MAX_BASE64) {
@@ -216,7 +216,7 @@ export async function compactStoredImage(block, options = {}) {
  */
 export async function limitImageBlock(block, options = {}) {
 	if (block?.type !== "image" || typeof block.data !== "string" || block.data.length === 0) return block;
-	if (isTimedMediaMimeType(block.mimeType)) return block;
+	if (isNonImageMediaMimeType(block.mimeType)) return block;
 	const maxDimension = options.maxDimension ?? MANY_IMAGE_MAX_DIMENSION;
 	const cache = options.cache;
 	if (cache?.has(block.data)) return cache.get(block.data);
@@ -277,7 +277,7 @@ export const IMAGE_PROJECTION_ENTRY = "rubato.image-projection.v1";
 // codec failure/success after restart can silently replace pixels already sent (or
 // resurrect a previously omitted image). No codec invocation is needed to replay a pin.
 export async function pinnedImageBlock(block, pins = new Map(), options = {}) {
-	if (block?.type !== "image" || !block.data || isTimedMediaMimeType(block.mimeType)) return block;
+	if (block?.type !== "image" || !block.data || isNonImageMediaMimeType(block.mimeType)) return block;
 	const dimensions = readImageDimensions(Buffer.from(block.data, "base64"));
 	if (dimensions && !exceedsLimit(dimensions, options.maxDimension ?? MANY_IMAGE_MAX_DIMENSION)) return block;
 	const hash = (value) => createHash("sha256").update(value).digest("hex");
