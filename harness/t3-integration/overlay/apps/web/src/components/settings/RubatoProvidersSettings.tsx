@@ -63,6 +63,7 @@ import {
   agyAccounts,
   agyPickerTag,
   agySignInView,
+  nextAgyAccountSlot,
   type AgyAccount,
   type AgyAccountState,
 } from "@t3tools/shared/rubatoAgyAccounts";
@@ -1326,20 +1327,6 @@ function agyBinaryPathOf(entries: ReadonlyArray<readonly [string, ProviderInstan
   return "";
 }
 
-function nextAgyAccountSlot(existingIds: ReadonlySet<string>): { id: string; defaultLabel: string } {
-  if (!existingIds.has("agy-rubato-lead-sub")) {
-    return { id: "agy-rubato-lead-sub", defaultLabel: "Antigravity [sub]" };
-  }
-  for (let index = 2; index < 100; index += 1) {
-    const id = `agy-rubato-lead-sub${index}`;
-    if (!existingIds.has(id)) {
-      return { id, defaultLabel: `Antigravity [sub${index}]` };
-    }
-  }
-  const suffix = Date.now().toString(36);
-  return { id: `agy-rubato-lead-${suffix}`, defaultLabel: `Antigravity [${suffix}]` };
-}
-
 /**
  * Antigravity as a section: each Google login is one row (its picker tag, its state, a switch and a
  * menu), its sign-in opening under it only when it needs one or the menu asks; then "Add account"
@@ -1387,8 +1374,32 @@ function AntigravityAcpSection({
     if (addRequest > 0) setAddOpen(true);
   }, [addRequest]);
 
-  const existingIds = useMemo(() => new Set(entries.map(([id]) => id)), [entries]);
-  const nextSlot = useMemo(() => nextAgyAccountSlot(existingIds), [existingIds]);
+  const prevAccountStatesRef = useRef<Map<string, AgyAccountState> | null>(null);
+  useEffect(() => {
+    const nextStates = new Map<string, AgyAccountState>(accounts.map((account) => [account.key, account.state]));
+    const prevStates = prevAccountStatesRef.current;
+    prevAccountStatesRef.current = nextStates;
+    if (!prevStates) return;
+    const newlyConnected: string[] = [];
+    for (const [key, state] of nextStates) {
+      if (state === "connected" && prevStates.get(key) !== "connected") {
+        newlyConnected.push(key);
+      }
+    }
+    if (newlyConnected.length > 0) {
+      setSignInOpen((current) => {
+        let changed = false;
+        const next = new Set(current);
+        for (const key of newlyConnected) {
+          if (next.delete(key)) changed = true;
+        }
+        return changed ? next : current;
+      });
+      onChanged();
+    }
+  }, [accounts, onChanged]);
+
+  const nextSlot = useMemo(() => nextAgyAccountSlot(entries, accountNames), [entries, accountNames]);
   const pickerNames = useMemo(
     () =>
       (serverProviders.find((provider) => provider.driver === RUBATO_DRIVER)?.models ?? [])

@@ -31,6 +31,9 @@ export function useRubatoUsageAccountPrefs() {
     label: "usage account preferences update",
     reportFailure: true,
   });
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
 
   const { weights, settingsByEnv, defaultEnvironmentId } = useMemo(() => {
     const mergedWeights: Record<string, number> = {};
@@ -101,12 +104,16 @@ export function useRubatoUsageAccountPrefs() {
       if (!targetEnv) return;
       const nameKey = resolveAccountNameKey(account, settingsByEnv);
       const normalized = normalizeAccountName(rawName);
-      void update({
+      void Promise.resolve(update({
         environmentId: targetEnv,
         input: { patch: { rubatoAccountNames: { [nameKey]: normalized } } },
+      })).then(() => {
+        if (account.driver === "antigravity") {
+          void refreshProviders({ environmentId: targetEnv, input: { refreshModels: true } });
+        }
       });
     },
-    [settingsByEnv, targetEnvOf, update],
+    [refreshProviders, settingsByEnv, targetEnvOf, update],
   );
 
   return { weights, applyAccounts, applyPools, gridTemplate, weightOf, setWeight, setAccountName };
