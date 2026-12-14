@@ -1,5 +1,5 @@
-// Settings > Models: unified home for all role-based model assignments. The agent allocation opens
-// the page; then new conversations (default model and thinking effort), the browser and computer-use
+// Settings > Models: unified home for all role-based model assignments. New conversations (default
+// model and thinking effort) opens the page; then agent allocation, the browser and computer-use
 // workers, and the background workers (titles, memory dream, Rubato Guide), each folded to a one-line
 // summary, with links to Companions and Voice transcription.
 import { useAtomValue } from "@effect/atom-react";
@@ -279,8 +279,6 @@ export function RubatoModelsPage() {
 
   return (
     <SettingsPageContainer>
-      <RubatoAgentAllocationSection environmentId={environmentId} models={catalogue} />
-
       <SettingsSection id="rubato-default-model" title="New conversations">
         <SettingsRow
           serverScoped
@@ -364,6 +362,8 @@ export function RubatoModelsPage() {
           description="Used for every model unless it has its own level in Providers. A level picked in a conversation stays in that conversation."
         />
       </SettingsSection>
+
+      <RubatoAgentAllocationSection environmentId={environmentId} models={catalogue} />
 
       {/* Worker models are a tuning most people leave on Auto, so each set stays folded to one row. */}
       <FoldedSettingsSection

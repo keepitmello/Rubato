@@ -29,17 +29,18 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   EMPTY_ALLOCATION,
   EMPTY_SEAT,
+  findAllocationModel,
   placeModel,
   replaceRule,
+  resolveAllocationModelName,
   ruleSummary,
   SEAT_FOLLOWS,
   SEAT_FULL_NAME,
   seatLists,
-  seatSummary,
   withSeat,
 } from "./RubatoAgentAllocation.logic";
 import { DEFAULT_CHOICES, EFFORT_LABEL, offeredLevels } from "./RubatoEffortSettings.logic";
-import { RubatoGroupedCard, RubatoSettingsGroupSection } from "./RubatoSettingsPatterns";
+import { RubatoGroupedCard, RubatoSettingsGroupSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
 import { SettingResetButton, SettingsSection } from "./settingsLayout";
 
 export interface AllocationModel {
@@ -119,7 +120,9 @@ function DisclosureRow({
           ) : null}
         </span>
         {value ? (
-          <span className="min-w-0 max-w-[55%] truncate text-[13px] leading-4 text-muted-foreground">{value}</span>
+          <span className="flex min-w-0 max-w-[62%] items-center justify-end gap-1.5 text-[13px] leading-4 text-muted-foreground">
+            {value}
+          </span>
         ) : null}
         <ChevronRightIcon
           aria-hidden
@@ -137,11 +140,11 @@ function DisclosureRow({
 }
 
 function ModelName({ slug, models }: { readonly slug: string; readonly models: readonly AllocationModel[] }) {
-  const known = models.find((model) => model.slug === slug);
+  const known = findAllocationModel(slug, models);
   return (
     <span className="min-w-0 flex-1">
       <span className="block truncate text-[13px] leading-4" translate="no">
-        {known?.name ?? slug}
+        {known?.name ?? resolveAllocationModelName(slug, models)}
       </span>
       {known ? null : (
         <span className="mt-0.5 block text-[11px] leading-[14px] text-muted-foreground">Not in the current model list</span>
@@ -161,7 +164,7 @@ function EffortSelect({
   readonly models: readonly AllocationModel[];
   readonly onChange: (effort: AllocationEffort | null) => void;
 }) {
-  const known = models.find((model) => model.slug === slug);
+  const known = findAllocationModel(slug, models);
   const offered = known
     ? offeredLevels(known.capabilities)
     : DEFAULT_CHOICES.map((id) => ({ id, label: EFFORT_LABEL[id] }));
@@ -549,6 +552,61 @@ const GROUPS: ReadonlyArray<{ readonly title: string; readonly caption: string; 
   { title: "Subagents", caption: "When a lead or owner starts one", seats: ["subagentMain", "subagentLight"] },
 ];
 
+function ModelChip({ slug, name }: { readonly slug: string; readonly name: string }) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5 text-[12.5px] leading-4 text-foreground/90">
+      <ModelIcon slug={slug} />
+      <span className="truncate" translate="no">
+        {name}
+      </span>
+    </span>
+  );
+}
+
+function SeatValueSummary({
+  seat,
+  followsLabel,
+  nameOf,
+}: {
+  readonly seat: AllocationSeat;
+  readonly followsLabel: string | null;
+  readonly nameOf: (slug: string) => string;
+}) {
+  const hasUsual = seat.usual.length > 0;
+  const hasReserve = seat.reserve.length > 0;
+  if (!hasUsual && !hasReserve) {
+    return followsLabel ? (
+      <RubatoStatusTag tone="accent">{followsLabel}</RubatoStatusTag>
+    ) : (
+      <span>None</span>
+    );
+  }
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      {followsLabel ? <RubatoStatusTag tone="accent">{followsLabel}</RubatoStatusTag> : null}
+      {seat.usual.map((entry, index) => (
+        <span key={`u-${entry.model}-${index}`} className="inline-flex min-w-0 items-center gap-1">
+          {index > 0 ? <span className="text-muted-foreground/60">,</span> : null}
+          <ModelChip slug={entry.model} name={nameOf(entry.model)} />
+        </span>
+      ))}
+      {hasReserve ? (
+        <>
+          <span className="shrink-0 text-[11px] text-muted-foreground/70" aria-hidden>
+            →
+          </span>
+          {seat.reserve.map((entry, index) => (
+            <span key={`r-${entry.model}-${index}`} className="inline-flex min-w-0 items-center gap-1">
+              {index > 0 ? <span className="text-muted-foreground/60">,</span> : null}
+              <ModelChip slug={entry.model} name={nameOf(entry.model)} />
+            </span>
+          ))}
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 /** The allocation block as it renders, given loaded state; split out so it can be drawn without a server. */
 export function AgentAllocationView({
   stored,
@@ -564,8 +622,16 @@ export function AgentAllocationView({
   /** Seat ids, or `rule-<index>`, shown open on first render. */
   readonly initiallyOpen?: readonly string[];
 }) {
-  const nameOf = (slug: string) => models.find((model) => model.slug === slug)?.name ?? slug;
+  const nameOf = (slug: string) => resolveAllocationModelName(slug, models);
   const effortLabel = (effort: string) => EFFORT_LABEL[effort as AllocationEffort] ?? effort;
+  const rulesInitiallyOpen = initiallyOpen.some((id) => id.startsWith("rule-"));
+  const [rulesOpen, setRulesOpen] = useState(rulesInitiallyOpen);
+  const rulesSummary =
+    stored.rules.length === 0
+      ? "None"
+      : stored.rules.length === 1
+        ? "1 rule"
+        : `${stored.rules.length} rules`;
   return (
     <div className="space-y-7">
       {GROUPS.map((group) => (
@@ -576,16 +642,20 @@ export function AgentAllocationView({
         >
           {group.seats.map((seatId) => {
             const follows = SEAT_FOLLOWS[seatId];
-            const value =
-              stored.seats[seatId] === null && follows !== null
-                ? SAME_AS[follows]
-                : seatSummary(seatLists(stored, defaults, seatId), nameOf) || "None";
+            const isFollowing = stored.seats[seatId] === null && follows !== null;
+            const effectiveSeat = seatLists(stored, defaults, seatId);
             return (
               <DisclosureRow
                 key={seatId}
                 title={SEAT_TEXT[seatId].title}
                 subtitle={SEAT_TEXT[seatId].description}
-                value={value}
+                value={
+                  <SeatValueSummary
+                    seat={effectiveSeat}
+                    followsLabel={isFollowing ? SEAT_FULL_NAME[follows] : null}
+                    nameOf={nameOf}
+                  />
+                }
                 defaultOpen={initiallyOpen.includes(seatId)}
               >
                 <SeatEditor seatId={seatId} stored={stored} defaults={defaults} models={models} onSave={onSave} />
@@ -598,26 +668,48 @@ export function AgentAllocationView({
         title="Rules"
         footer="A model you name in a request still wins over this allocation."
       >
-        {stored.rules.map((rule, index) => (
-          <DisclosureRow
-            key={`${rule.kind}-${index}`}
-            title={ruleTitle(rule)}
-            subtitle={
-              rule.kind === "fixed" || rule.kind === "approval" ? (
-                RULE_TEXT[rule.kind]
-              ) : rule.kind === "note" ? (
-                <span translate="no">{rule.text}</span>
-              ) : undefined
-            }
-            value={ruleSummary(rule, nameOf, effortLabel)}
-            defaultOpen={initiallyOpen.includes(`rule-${index}`)}
+        <Collapsible open={rulesOpen} onOpenChange={setRulesOpen}>
+          <CollapsibleTrigger
+            data-rubato-list-row=""
+            className="flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <RuleEditor rule={rule} models={models} onChange={(next) => onSave(replaceRule(stored, index, next))} />
-          </DisclosureRow>
-        ))}
-        <div className="flex min-h-9 items-center px-4 py-1">
-          <AddRuleSelect models={models} onAdd={(rule) => onSave({ ...stored, rules: [...stored.rules, rule] })} />
-        </div>
+            <span className="min-w-0 flex-1 text-[13px] leading-4 text-foreground">
+              Exception rules and notes
+            </span>
+            <span className="shrink-0 text-[12px] text-muted-foreground">{rulesSummary}</span>
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-150 motion-reduce:transition-none",
+                rulesOpen && "rotate-90",
+              )}
+            />
+          </CollapsibleTrigger>
+          <CollapsiblePanel>
+            <div className="divide-y divide-border/50 border-t border-border/50">
+              {stored.rules.map((rule, index) => (
+                <DisclosureRow
+                  key={`${rule.kind}-${index}`}
+                  title={ruleTitle(rule)}
+                  subtitle={
+                    rule.kind === "fixed" || rule.kind === "approval" ? (
+                      RULE_TEXT[rule.kind]
+                    ) : rule.kind === "note" ? (
+                      <span translate="no">{rule.text}</span>
+                    ) : undefined
+                  }
+                  value={ruleSummary(rule, nameOf, effortLabel)}
+                  defaultOpen={initiallyOpen.includes(`rule-${index}`)}
+                >
+                  <RuleEditor rule={rule} models={models} onChange={(next) => onSave(replaceRule(stored, index, next))} />
+                </DisclosureRow>
+              ))}
+              <div className="flex min-h-9 items-center px-4 py-1">
+                <AddRuleSelect models={models} onAdd={(rule) => onSave({ ...stored, rules: [...stored.rules, rule] })} />
+              </div>
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
       </RubatoSettingsGroupSection>
     </div>
   );

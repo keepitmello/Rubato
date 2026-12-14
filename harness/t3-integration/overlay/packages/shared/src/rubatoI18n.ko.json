@@ -5452,7 +5452,10 @@
     "Google account": "Google 계정",
     "A backup copy is saved before deleting.": "지우기 전에 백업 폴더에 먼저 보관해 둬요.",
     "Your previous profile will move in here": "예전에 적어 둔 프로필이 이곳으로 옮겨져요",
-    "Service running": "실행 중"
+    "Service running": "실행 중",
+    "Exception rules and notes": "예외 규칙 및 참고",
+    "1 rule": "규칙 1개",
+    "Reset default model": "기본 모델 재설정"
   },
   "templates": [
     [
