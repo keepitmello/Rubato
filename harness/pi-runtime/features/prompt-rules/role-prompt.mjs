@@ -54,7 +54,7 @@ export function createRolePromptExtension({ env = process.env } = {}) {
     const promptHref = env.RUBATO_ROLE_PROMPT_MODULE;
     const roleHref = env.RUBATO_ROLE_CONTRACT_MODULE;
     if (!promptHref || !roleHref) return;
-    const [{ loadRolePrompt, promptForAgentStart, skillsListingOf, loadOpeningTurn, loadConfirmedRules, loadUserAgents, formatUserAgentsBlock, codaLast }, { resolveRole }] = await Promise.all([
+    const [{ loadRolePrompt, promptForAgentStart, skillsListingOf, filterBrowserSkills, loadOpeningTurn, loadConfirmedRules, loadUserAgents, formatUserAgentsBlock, codaLast }, { resolveRole }] = await Promise.all([
       import(promptHref),
       import(roleHref),
     ]);
@@ -163,6 +163,7 @@ export function createRolePromptExtension({ env = process.env } = {}) {
       }
       // The companion's closing piece is the last thing in the prompt, after the additions too
       // (Roo build.sh: "마지막 토큰 슬롯을 루 목소리로 점유").
+      if (typeof filterBrowserSkills === "function") composed = filterBrowserSkills(composed);
       if (typeof codaLast === "function") composed = codaLast(composed);
       return { systemPrompt: composed };
     });

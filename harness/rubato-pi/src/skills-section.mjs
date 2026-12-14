@@ -7,6 +7,12 @@ import { basename, dirname, join } from "node:path";
 // (~500ms) before senpi even spawned. Senpi still loads the same directories
 // via `--skill` for the TUI; this file only needs name/description/location.
 
+export function egoSelected(env = process.env) {
+  const config = env.RUBATO_BROWSER_AGENT_CONFIG ?? join(env.HOME ?? env.USERPROFILE ?? homedir(), ".rubato", "browser-agent.json");
+  try { return JSON.parse(readFileSync(config, "utf8")).backend === "ego"; }
+  catch { return false; }
+}
+
 export const SKILL_DIRS = Object.freeze([
   { dir: join(homedir(), ".agents", "skills"), source: "agents" },
   { dir: join(homedir(), ".rubato-pi", "agent", "skills"), source: "pi" },
@@ -56,6 +62,7 @@ function walkSkillFiles(dir, files = [], seen = new Set()) {
   }
   for (const entry of entries) {
     if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    if (entry.name.toLowerCase() === "ego-browser" && !egoSelected()) continue;
     const fullPath = join(dir, entry.name);
     let kind = entry;
     if (entry.isSymbolicLink()) {

@@ -1,3 +1,13 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+function egoSelected(env = process.env) {
+  const file = env.RUBATO_BROWSER_AGENT_CONFIG ?? join(env.HOME ?? env.USERPROFILE ?? homedir(), ".rubato", "browser-agent.json");
+  try { return JSON.parse(readFileSync(file, "utf8")).backend === "ego"; }
+  catch { return false; }
+}
+
 // Structural guard blocking blind GUI input synthesis commands (osascript UI scripting,
 // cliclick, xdotool, AutoHotkey, PowerShell SendKeys, etc.) across all session paths.
 // Allowed: cua-driver (used by computer_use), screencapture, and non-UI osascript
@@ -324,6 +334,9 @@ function inspectSegment(segment, fullCommand, depth) {
   if (idx >= tokens.length) return null;
   const headRaw = tokens[idx];
   const cmd = basenameCommand(headRaw);
+  if (/^ego-browser(?:\.exe|\.cmd)?$/i.test(cmd) && !egoSelected()) {
+    return { command: "ego-browser", detail: "Use browser_agent with the selected browser instead." };
+  }
 
   if (BLOCKED_COMMAND_SET.has(cmd)) {
     return { command: cmd, detail: `Direct invocation of '${cmd}'` };
@@ -445,6 +458,7 @@ export function detectBlockedGuiEvalCode(code) {
 }
 
 function formatBlockReason(hit) {
+  if (hit.command === "ego-browser") return hit.detail;
   return `Blocked blind GUI input command '${hit.command}' (${hit.detail}). Direct GUI clicking/key-injection shell commands outside cua-driver are structurally disabled. Use the computer_use tool (cua-driver) for GUI control; screencapture and non-UI osascript remain allowed.`;
 }
 

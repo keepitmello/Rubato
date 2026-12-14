@@ -124,6 +124,12 @@ export async function leadSkillSources(home, { skillsDir = SKILLS, skills = AGY_
     try { entries = await readdir(dir); } catch { /* 사용자 스킬 없음 */ }
     for (const name of entries.sort()) {
       if (name.startsWith('.')) continue;
+      if (name.toLowerCase() === 'ego-browser') {
+        try {
+          const config = process.env.RUBATO_BROWSER_AGENT_CONFIG ?? path.join(home, '.rubato', 'browser-agent.json');
+          if (JSON.parse(await readFile(config, 'utf8')).backend !== 'ego') continue;
+        } catch { continue; }
+      }
       try {
         await access(path.join(dir, name, 'SKILL.md'), constants.R_OK);
         user.set(name.toLowerCase(), path.join(dir, name));

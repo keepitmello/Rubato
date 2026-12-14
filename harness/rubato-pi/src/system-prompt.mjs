@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { skillsSection, SKILL_DIRS } from "./skills-section.mjs";
+import { egoSelected, skillsSection, SKILL_DIRS } from "./skills-section.mjs";
 import { resolveRole } from "./role-contract.mjs";
 import { codaLast, composeCompanionPrompt, COMPANION_ROLE } from "../../companion/companion.mjs";
 import { usesProductTexts } from "../../companion/registry.mjs";
@@ -468,6 +468,13 @@ export function extractHarnessExtras(existing) {
   return extras;
 }
 
+export function filterBrowserSkills(prompt, env = process.env) {
+  if (!prompt.includes("<name>ego-browser</name>")) return prompt;
+  if (egoSelected(env)) return prompt;
+  return prompt.replace(/<available_skills>[\s\S]*?<\/available_skills>/g, list =>
+    list.replace(/<skill>\s*<name>ego-browser<\/name>[\s\S]*?<\/skill>/g, ""));
+}
+
 export function replaceSystemPrompt(existing, role, hooks = {}) {
   const load = hooks.loadRolePrompt ?? ((nextRole) => loadRolePrompt(nextRole, hooks));
   // Tool usage lives in each tool's schema description; the prompt carries only role and identity.
@@ -507,7 +514,7 @@ export function replaceSystemPrompt(existing, role, hooks = {}) {
   if (hooks.includeReturn ?? nonInteractive) {
     parts.push((hooks.returnSkillSection ?? returnSkillSection)(hooks));
   }
-  const prompt = parts.filter((part) => part.length > 0).join("\n\n");
+  const prompt = filterBrowserSkills(parts.filter((part) => part.length > 0).join("\n\n"), hooks.env);
   // The companion's coda ends the prompt. A caller that appends more after this (the role-prompt
   // extension) asks for it still marked and moves it last itself.
   return hooks.renderCoda === false ? prompt : codaLast(prompt);
