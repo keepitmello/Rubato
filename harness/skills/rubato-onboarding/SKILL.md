@@ -1,6 +1,6 @@
 ---
 name: rubato-onboarding
-description: Complete Rubato's 4-step onboarding (models/auth, browser agent, computer use, Segno companion) via CLI, or help a user get the Rubato mobile app (Android APK / TestFlight) and pair their phone over Tailscale. Use when setting up Rubato or connecting a phone on Windows, macOS, or Linux.
+description: Complete Rubato's 4-step onboarding (models/auth, browser agent, computer use, Segno companion) via CLI, connect an External Companion (Meta Muse, GrokBot, or any MCP agent) without opening Settings, or help a user get the Rubato mobile app (Android APK / TestFlight) and pair their phone over Tailscale. Use when setting up Rubato, linking an external companion, or connecting a phone on Windows, macOS, or Linux.
 ---
 
 # Rubato Headless Onboarding
@@ -101,3 +101,25 @@ When a user asks for the Rubato mobile app or help pairing their phone:
   2. Install Tailscale on the Android phone (`https://play.google.com/store/apps/details?id=com.tailscale.ipn`) and sign in with the **same account**.
   3. If MagicDNS / HTTPS Certificates are not enabled on the user's tailnet yet, enable them once at `https://login.tailscale.com/admin/dns`.
   4. Open **Settings → Connections & Devices** in Rubato desktop: once step 2 shows Tailscale HTTPS ready, click **Create pairing QR** and scan it inside the Rubato Android app (**Add environment → Scan QR code**).
+
+## 6. External Companion Setup (Meta Muse / Generic MCP)
+
+When a user asks to connect Meta Muse, GrokBot, OpenClaw, or another external MCP companion to Rubato, complete the Rubato side headlessly via `<onboard> external-companion` — no Settings clicks or app restarts required (the running Rubato server picks up the new entry immediately):
+
+1. **Check Tailscale HTTPS Serve readiness & existing entries:**
+   ```bash
+   <onboard> external-companion status --json
+   ```
+   - If `environmentId` is missing, ask the user to launch Rubato desktop once first.
+   - If `ready` is `false`, finish Tailscale setup (Section 5: Tailscale running, MagicDNS + HTTPS Certificates enabled, and Tailscale Serve routing `/` on the HTTPS port to Rubato's local server).
+2. **Create the external companion (takes effect live without restart):**
+   ```bash
+   <onboard> external-companion add --name "Meta Muse" --preset muse --json
+   # or for other MCP agents:
+   <onboard> external-companion add --name "GrokBot" --preset generic --json
+   ```
+   This returns `id`, `mcpUrl`, `signalUrl`, a **secret-free `prompt`**, and one-time `tokens` (`mcpToken`, `signalToken`).
+   - Other management commands: `setup <id>`, `rotate <id>`, `disable <id>`, `remove <id>`.
+3. **Connect the external companion safely (NEVER paste tokens into chat):**
+   - **If the companion is Meta Muse and the user is signed into `https://muse.ai/` in their configured browser (`browser_agent`):** you can complete the connection directly — send the secret-free `prompt` to Muse, then enter `mcpToken` and `signalToken` **only** into Muse's native secure Custom Connector API-key modals (`Rubato` MCP and `Rubato Signal`), never into plain chat, and run a quick smoke check (`list_workspaces`, `list_leads`, `search_memory`, `create_lead`, automatic completion alert).
+   - **Otherwise:** give the user the copyable secret-free `prompt` and tell them to paste `mcpToken` (`Authorization: Bearer`) and `signalToken` (`X-Rubato-Signal-Token`) directly into their client's secure credential fields (never in chat messages or URLs).

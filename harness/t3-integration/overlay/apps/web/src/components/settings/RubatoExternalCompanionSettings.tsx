@@ -209,7 +209,7 @@ export function ExternalCompanionCreateForm({
           onClick={() => void submit()}
         >
           {creating ? <Spinner className="size-3.5" /> : null}
-          <span>{creating ? "Creating…" : "Create"}</span>
+          <span>{creating ? "Creating…" : "Create companion"}</span>
         </Button>
       </div>
     </div>
@@ -544,7 +544,7 @@ export function ExternalCompanionDetail({
           <div className="px-4 py-3">
             <pre
               data-rubato-external-prompt-text=""
-              className="max-h-56 overflow-auto rounded-md bg-muted/40 p-3 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap"
+              className="max-h-96 overflow-auto rounded-md bg-muted/40 p-3 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap"
             >
               {setup.prompt}
             </pre>

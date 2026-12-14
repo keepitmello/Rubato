@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -148,4 +148,101 @@ test("guide --json emits OS-specific headless runbook", async () => {
   const data = JSON.parse(io.out());
   assert.equal(data.platform, "win32");
   assert.ok(data.workflow.some((line) => line.includes("rubato-onboard.cmd")));
+});
+
+test("external-companion CLI manages add, status, setup, rotate, disable, and remove headlessly", async (t) => {
+  const f = await fixture(t, { platform: "darwin" });
+  const t3Userdata = path.join(f.home, ".rubato", "t3-home", "userdata");
+  await mkdir(t3Userdata, { recursive: true });
+  await writeFile(path.join(t3Userdata, "environment-id"), "env-headless-test-1\n", "utf8");
+
+  const setupExternalCompanion = async (id, preset, serverPort, httpsPort) => ({
+    ready: true,
+    reason: null,
+    mcpUrl: `https://mac.tailnet.ts.net${httpsPort === 443 ? "" : `:${httpsPort}`}/rubato/external-companion/${id}/mcp`,
+    signalUrl: `https://mac.tailnet.ts.net${httpsPort === 443 ? "" : `:${httpsPort}`}/rubato/external-companion/${id}/signal`,
+    prompt: `Setup ${preset} for ${id} on ${serverPort}`,
+  });
+  const deps = {
+    env: f.env,
+    platform: f.platform,
+    authService: f.authService,
+    browserService: f.browserService,
+    companionService: f.companionService,
+    onboardingService: f.onboardingService,
+    setupExternalCompanion,
+  };
+
+  // 1. Add external companion headlessly and get one-time tokens + secret-free setup prompt.
+  let createdId;
+  let firstMcpToken;
+  {
+    const io = capture();
+    const code = await onboardMain(
+      ["external-companion", "add", "--name", "Meta Muse", "--preset", "muse", "--json"],
+      { ...deps, ...io },
+    );
+    assert.equal(code, 0);
+    const res = JSON.parse(io.out());
+    assert.equal(res.ok, true);
+    assert.equal(res.title, "Meta Muse");
+    assert.equal(res.preset, "muse");
+    assert.equal(res.environmentId, "env-headless-test-1");
+    assert.equal(res.ready, true);
+    assert.ok(res.mcpUrl.includes(`/rubato/external-companion/${res.id}/mcp`));
+    assert.ok(res.tokens.mcpToken && res.tokens.signalToken);
+    assert.equal(res.prompt.includes(res.tokens.mcpToken), false);
+    assert.equal(res.prompt.includes(res.tokens.signalToken), false);
+    createdId = res.id;
+    firstMcpToken = res.tokens.mcpToken;
+  }
+
+  // 2. status & setup never leak tokens.
+  {
+    const io = capture();
+    const code = await onboardMain(["external-companion", "status", "--json"], { ...deps, ...io });
+    assert.equal(code, 0);
+    assert.equal(io.out().includes(firstMcpToken), false);
+    const res = JSON.parse(io.out());
+    assert.equal(res.ready, true);
+    assert.equal(res.companions.length, 1);
+    assert.equal(res.companions[0].id, createdId);
+  }
+  {
+    const io = capture();
+    const code = await onboardMain(["external-companion", "setup", createdId, "--json"], { ...deps, ...io });
+    assert.equal(code, 0);
+    assert.equal(io.out().includes(firstMcpToken), false);
+    const res = JSON.parse(io.out());
+    assert.equal(res.ok, true);
+    assert.equal(res.ready, true);
+  }
+
+  // 3. rotate issues fresh tokens, disable & remove revoke cleanly.
+  {
+    const io = capture();
+    const code = await onboardMain(["external-companion", "rotate", createdId, "--json"], { ...deps, ...io });
+    assert.equal(code, 0);
+    const res = JSON.parse(io.out());
+    assert.equal(res.ok, true);
+    assert.notEqual(res.tokens.mcpToken, firstMcpToken);
+  }
+  {
+    const io = capture();
+    const code = await onboardMain(["external-companion", "disable", createdId, "--json"], { ...deps, ...io });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(io.out()).enabled, false);
+  }
+  {
+    const io = capture();
+    const code = await onboardMain(["external-companion", "remove", createdId, "--json"], { ...deps, ...io });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(io.out()).removed, true);
+  }
+  {
+    const io = capture();
+    const code = await onboardMain(["external-companion", "status", "--json"], { ...deps, ...io });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(io.out()).companions.length, 0);
+  }
 });

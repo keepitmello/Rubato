@@ -2,7 +2,7 @@
 
 Your companion can read and direct **all ordinary app leads** and search Rubato memory and intent records. That includes work you started yourself. Connect only an agent you trust: a lead can act on your files. Following controls alerts, not access.
 
-1. Keep Rubato running. Connect the agent to your tailnet and allow it to reach Rubato's Tailscale HTTPS address. In **Settings › Companion › Add**, choose External, then Meta Muse or Generic MCP. Segno can stay off.
+1. Keep Rubato running. Connect the agent to your tailnet and allow it to reach Rubato's Tailscale HTTPS address. In **Settings › Companion › Add**, choose External, then Meta Muse or Generic MCP — or simply ask a Rubato session to connect it headlessly via `rubato-onboard external-companion add` (no Settings clicks or restart required). Segno can stay off.
 2. Save both credentials when shown. The MCP token controls leads; the signal token can only check for pending work. If either is lost, rotate both and update the agent. Never paste tokens into chat or a URL.
 3. Open the companion's settings. If setup is unavailable, check that Tailscale Serve routes `/` on the selected HTTPS port to this Rubato server, not another service. Copy the setup prompt to the agent. Enter credentials separately in its secure fields.
 4. Ask the agent to list workspaces and read a lead. Then ask it to start a small task. For alerts on another lead, follow it from the lead menu. Settings shows followed leads and the latest successful calls since server startup.
