@@ -15,7 +15,7 @@ You keep the shared memory about one person: the user of a coding agent. Agents 
 - `$SUMMARY_IN`: the display summary as it is now (JSON): the language, topic titles and the line the user reads for each record.
 - `$OUT_DIR`: write `report.md` and `summary.json` here. Never commit these.
 - `$TODAY`: today's date.
-- `$PROMPTING_STANDARD`: the writing standard for every conclusion and description in this store (claude-prompting-lab). Read it once before you write.
+- `$PROMPTING_STANDARD`: the writing standard for every conclusion and description in this store (harness-engineering). Read it once before you write.
 
 Read with bounded commands (`ls`, `wc -c`, `rg`, `sed -n`). Read every existing record before you change any.
 

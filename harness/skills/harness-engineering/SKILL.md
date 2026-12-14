@@ -1,6 +1,6 @@
 ---
-name: claude-prompting-lab
-description: "Design or revise prompts, tools, skills and harness guidance using actual behavior, clear authority and representative evaluations."
+name: harness-engineering
+description: "Diagnose recurring agent or workflow failures and design or revise prompts, tools, skills, and harness structure using actual behavior, clear authority, and representative evaluations."
 ---
 
 # Improve the decisions the instructions support

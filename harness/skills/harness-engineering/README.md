@@ -1,6 +1,6 @@
-# Claude Prompting Lab
+# Harness Engineering
 
-A model-aware Anthropic prompting skill synthesized from current official documentation, Claude 5-family model guides, the `claude-api` skill's audit and migration guides, system cards, Claude Code and Agent SDK docs, engineering posts, research papers, cookbooks, courses, and the official Agent Skills repositories.
+A model-aware harness, workflow, skill, and prompting engineering skill. It diagnoses recurring agent or workflow failures from actual behavior and fixes the right layer—harness structure, tools, work order, context, memory, skills, or prompts—backed by official documentation, Claude 5-family model guides, system cards, Claude Code and Agent SDK docs, engineering posts, research papers, and evaluation suites.
 
 Snapshot: 2026-12-09
 

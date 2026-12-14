@@ -254,10 +254,10 @@ describe("rubatoToolPresentation", () => {
   });
 
   it("splits read paths and companion tool rows into two-tone hierarchy", () => {
-    expect(splitToolLabelHierarchy("읽기 ~/.gemini/config/skills/claude-prompting-lab/SKILL.md")).toEqual({
+    expect(splitToolLabelHierarchy("읽기 ~/.gemini/config/skills/harness-engineering/SKILL.md")).toEqual({
       verb: "읽기",
       primary: "SKILL.md",
-      secondary: "~/.gemini/config/skills/claude-prompting-lab",
+      secondary: "~/.gemini/config/skills/harness-engineering",
     });
     expect(splitToolLabelHierarchy("기억 검색 · Seno setup")).toEqual({
       verb: "기억 검색",

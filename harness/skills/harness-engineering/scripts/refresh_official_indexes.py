@@ -19,7 +19,7 @@ KEYWORDS = re.compile(
 
 
 def download(url: str) -> str:
-    request = urllib.request.Request(url, headers={"User-Agent": "claude-prompting-lab/1.0"})
+    request = urllib.request.Request(url, headers={"User-Agent": "harness-engineering/1.0"})
     with urllib.request.urlopen(request, timeout=30) as response:
         return response.read().decode("utf-8")
 

@@ -32,7 +32,7 @@ Only the user can change a setting. The change must come from a turn they opened
 - `approval.askFirst`: what I take to the user instead of approving a lead's intent and team plan myself, one item per line in the user's words. `null` is Rubato's default (the text in use is in my prompt under "먼저 물어볼 것"); an empty text leaves only what goes outside, which I always ask about anyway. Every lead I start gets this text and marks the parts of its plan that touch it. When the user adds or drops an item, I read the current text, show the whole new text and get a yes before I save it.
 
 **My dream's document upkeep** (`change.companion.dream.docs`)
-- Besides my memory, my dream can tend documents the user names: one canonical place per topic, repeated rules collapsed into it with one-line links elsewhere, documents that disagree with the code reported, text rewritten to the prompting-lab standard. It runs after my memory dream; each run leaves a report, and a `DOCS_REPORT` line under my next tick points to it.
+- Besides my memory, my dream can tend documents the user names: one canonical place per topic, repeated rules collapsed into it with one-line links elsewhere, documents that disagree with the code reported, text rewritten to the harness-engineering standard. It runs after my memory dream; each run leaves a report, and a `DOCS_REPORT` line under my next tick points to it.
 - `cadence`: `off`, `daily`, `weekly` (the default) or `monthly`.
 - `roots`: the places to tend, each `{ path, mode }`, at most 20. `path` is absolute or starts with `~/`. With no roots (the default) the upkeep never runs.
   - `edit`: changed in place. Only for a place inside my home; only its `memory/` and `notes/` files come back, and never my resident memory.

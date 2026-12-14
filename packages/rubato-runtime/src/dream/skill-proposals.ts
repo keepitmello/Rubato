@@ -34,7 +34,7 @@ const TRIAGE_BUDGET_CHARS = 32_000
 const DRAFT_EVIDENCE_BUDGET_CHARS = 18_000
 
 const FALLBACK_PROMPTING_LAB = [
-  "# claude-prompting-lab (core principles)",
+  "# harness-engineering (core principles)",
   "- Start from actual behavior and delivered instructions; fix structure (tools/harness/order) before adding warnings.",
   "- Write purpose, discriminating conditions, and verifiable done criteria; avoid rigid step sequences or shouting.",
   "- Replace or refine existing passages rather than appending a new rule after every failure.",
@@ -66,7 +66,7 @@ export interface SkillProposalPassOptions {
   readonly sessionPaths: readonly string[]
   readonly sinceMs: (sessionId: string) => number
   readonly launch: ChildLaunch
-  /** Higher-capability model ladder used for Stage 2 claude-prompting-lab drafting. */
+  /** Higher-capability model ladder used for Stage 2 harness-engineering drafting. */
   readonly draftLadder: readonly DreamRung[]
   /** Lightweight ladder used for Stage 1 triage (defaults to DEFAULT_JOB_MODEL first, then draftLadder). */
   readonly triageLadder?: readonly DreamRung[]
@@ -154,8 +154,8 @@ export function parseDraftResponse(raw: string): { value: DraftResponse } | { er
 function loadPromptingLabGuide(options: { readonly promptingLabPath?: string; readonly repoRoot?: string; readonly home: string }): string {
   const candidates = [
     options.promptingLabPath,
-    options.repoRoot ? join(options.repoRoot, "harness", "skills", "claude-prompting-lab", "SKILL.md") : undefined,
-    join(options.home, ".agents", "skills", "claude-prompting-lab", "SKILL.md"),
+    options.repoRoot ? join(options.repoRoot, "harness", "skills", "harness-engineering", "SKILL.md") : undefined,
+    join(options.home, ".agents", "skills", "harness-engineering", "SKILL.md"),
   ].filter((p): p is string => Boolean(p))
   for (const file of candidates) {
     if (existsSync(file)) {
@@ -207,7 +207,7 @@ function formatDraftMessage(input: {
     `TARGET_SKILL_NAME: ${input.candidate.skillName}`,
     `TRIAGE_REASON: ${input.candidate.reason}`,
     "",
-    "## claude-prompting-lab reference",
+    "## harness-engineering reference",
     input.promptingLabGuide,
   ]
   if (input.existingContent !== undefined && input.existingSkill) {
@@ -236,7 +236,7 @@ function buildTriageLadder(draftLadder: readonly DreamRung[], explicit?: readonl
  * Two-stage verified skill proposal pass (Option A):
  * 1. Hard evidence filter (verifier PASS or >= 2 distinct confirmed sessions) — zero LLM calls if empty.
  * 2. Stage 1 lightweight triage (skill vs structural vs skip).
- * 3. Stage 2 higher-capability drafting guided by `claude-prompting-lab/SKILL.md` and full existing skill text.
+ * 3. Stage 2 higher-capability drafting guided by `harness-engineering/SKILL.md` and full existing skill text.
  * 4. Landing gate enforcement and staging as `pending` proposals (never writes to live skills).
  */
 export async function runSkillProposalPass(options: SkillProposalPassOptions): Promise<SkillProposalPassResult> {

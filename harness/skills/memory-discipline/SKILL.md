@@ -54,7 +54,7 @@ description: <one line; search results show this>
 
 ## Write it for the agent that acts on it
 
-A record comes back as guidance to an agent in the middle of a task, so it is written to the same standard as any prompt: `claude-prompting-lab` (`~/.agents/skills/claude-prompting-lab/SKILL.md`; a dream gets the path in `$PROMPTING_STANDARD`). Read it before writing a `skills/` record or a line that loads into sessions. Applied to a record:
+A record comes back as guidance to an agent in the middle of a task, so it is written to the same standard as any prompt: `harness-engineering` (`~/.agents/skills/harness-engineering/SKILL.md`; a dream gets the path in `$PROMPTING_STANDARD`). Read it before writing a `skills/` record or a line that loads into sessions. Applied to a record:
 
 - **Answer, condition, reason.** `## Conclusion` leads with what is true and what to do about it, names the condition that changes that action (when it holds, when it does not), and keeps the reason next to each constraint. A version or setting the answer depends on is a validity condition, not a date.
 - **The action, not a catalogue.** Say what to do. Keep a prohibition only where the boundary would otherwise be lost, with its reason and the safe alternative.

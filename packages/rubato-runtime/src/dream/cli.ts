@@ -405,7 +405,7 @@ async function main(argv: readonly string[]): Promise<number> {
       if (!json) process.stderr.write(`dream: ${store} forgetting ${forgot.status}${forgot.reason === undefined ? "" : ` (${forgot.reason})`}${(forgot.verdicts ?? []).filter((v) => v.verdict !== "keep").map((v) => ` ${v.verdict} ${v.path}`).join("")}\n`)
     }
     // Verified skill proposal pass (Option A): runs only when verified sessions exist (hard filter).
-    // Never touches live skills; stages pending proposals after claude-prompting-lab drafting + gate.
+    // Never touches live skills; stages pending proposals after harness-engineering drafting + gate.
     if (!trial && (record.status === "merged" || record.status === "noop") && record.runId !== "" && env.RUBATO_DISABLE_SKILL_PROPOSALS !== "1") {
       try {
         const storeState = states.get(store) ?? {}

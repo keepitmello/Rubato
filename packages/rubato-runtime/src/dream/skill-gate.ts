@@ -113,7 +113,7 @@ export function hasValidEvidence(evidence: readonly SkillEvidence[]): { ok: bool
  * - Blocks delete actions and unsafe skill names.
  * - Requires verified evidence (verifier PASS or >= 2 distinct confirmed sessions).
  * - Enforces author-only boundary for Rubato bundled skills.
- * - Enforces claude-prompting-lab metadata (`behaviorChange`, `preservedGuarantees`).
+ * - Enforces harness-engineering metadata (`behaviorChange`, `preservedGuarantees`).
  * - Blocks silent removal of existing safety/permission rules or drastic unbacked shrinking.
  * - Suppresses duplicates and previously rejected fingerprints.
  */
@@ -155,10 +155,10 @@ export function evaluateSkillProposalGate(input: SkillGateInput): SkillGateResul
   if (proposal.title.trim().length < 3) reasons.push("title is required")
   if (proposal.summary.trim().length < 8) reasons.push("summary is required")
   if (proposal.behaviorChange.trim().length < 8) {
-    reasons.push("behaviorChange is required by claude-prompting-lab standard")
+    reasons.push("behaviorChange is required by harness-engineering standard")
   }
   if (proposal.preservedGuarantees.trim().length < 8) {
-    reasons.push("preservedGuarantees is required by claude-prompting-lab standard")
+    reasons.push("preservedGuarantees is required by harness-engineering standard")
   }
 
   const draft = normalizeContent(proposal.draftContent).trim()

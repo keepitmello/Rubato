@@ -88,7 +88,7 @@ test('every companion filters out coding/worker/conflicting shared skills while 
   const shared = path.join(dir, 'shared');
   const own = path.join(dir, 'own-skills');
   const excludedSample = [
-    'vercel-react-best-practices', 'dispatched', 'memory-discipline', 'claude-prompting-lab',
+    'vercel-react-best-practices', 'dispatched', 'memory-discipline', 'harness-engineering',
     'codex-discusser', 'codex-peer', 'codex-reviewer', 'reverse-engineer-anything',
     'operate-duo-windows', 'wy-server', 'artifact-publish', 'context-handoff',
   ];

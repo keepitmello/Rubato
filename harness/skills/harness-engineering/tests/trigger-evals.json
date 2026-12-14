@@ -40,6 +40,18 @@
     "should_trigger": true
   },
   {
+    "query": "에이전트가 작업할 때마다 같은 단계에서 반복해서 어긋나는데 워크플로우랑 도구 구조를 진단해서 고쳐줘",
+    "should_trigger": true
+  },
+  {
+    "query": "이 스킬에 규칙을 계속 덧붙였더니 오히려 더 안 따르는데 구조적으로 다시 짜줘",
+    "should_trigger": true
+  },
+  {
+    "query": "하네스·컨텍스트·도구 경계가 꼬여서 작업이 자꾸 새는데 원인을 찾고 구조를 개선해줘",
+    "should_trigger": true
+  },
+  {
     "query": "이 문장을 영어로 번역해줘",
     "should_trigger": false
   },
