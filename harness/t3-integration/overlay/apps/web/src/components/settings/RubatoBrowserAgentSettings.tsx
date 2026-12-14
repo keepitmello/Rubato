@@ -1,31 +1,19 @@
 // Settings > General > Browser agent: choose between Aside (macOS) and ego (lite)
-// (macOS + Windows), plus the lightweight worker model and reasoning effort for ego (lite).
-import { useAtomValue } from "@effect/atom-react";
+// (macOS + Windows). Browser & Computer use models are configured in Settings > Models.
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import {
   rubatoBrowserAgentSettings,
   type BrowserAgentBackend,
   type BrowserAgentSettingsStatus,
-  type BrowserAgentThinking,
 } from "../../state/rubatoBrowserAgentSettings";
-import { primaryServerProvidersAtom } from "../../state/server";
-import { iconForProviderModel } from "../chat/rubatoModelIcons";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-
-const THINKING_LEVELS: ReadonlyArray<{ readonly id: BrowserAgentThinking; readonly label: string }> = [
-  { id: "minimal", label: "Minimal" },
-  { id: "low", label: "Low" },
-  { id: "medium", label: "Medium" },
-  { id: "high", label: "High" },
-];
 
 function reportError(title: string, error: unknown) {
   toastManager.add({
@@ -35,13 +23,8 @@ function reportError(title: string, error: unknown) {
   });
 }
 
-function ModelIcon({ slug }: { slug: string }) {
-  const Icon = iconForProviderModel("rubato-pi" as never, { slug });
-  return Icon ? <Icon className="size-4 shrink-0" aria-hidden /> : null;
-}
-
 export function RubatoBrowserAgentSettingsSection({
-  showModelControls = true,
+  showModelControls: _showModelControls = true,
   embedded = false,
 }: {
   readonly showModelControls?: boolean;
@@ -50,11 +33,6 @@ export function RubatoBrowserAgentSettingsSection({
 } = {}) {
   const navigate = useNavigate();
   const environmentId = useReadyEnvironmentId();
-  const providers = useAtomValue(primaryServerProvidersAtom);
-  const catalogue = useMemo(
-    () => providers.find((provider) => provider.driver === "rubato-pi")?.models ?? [],
-    [providers],
-  );
 
   const [status, setStatus] = useState<BrowserAgentSettingsStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -77,7 +55,7 @@ export function RubatoBrowserAgentSettingsSection({
   }, [load]);
 
   const applyUpdate = useCallback(
-    async (patch: { backend?: BrowserAgentBackend; egoModel?: string; egoThinking?: BrowserAgentThinking }) => {
+    async (patch: { backend: BrowserAgentBackend }) => {
       setSaving(true);
       try {
         const next = await rubatoBrowserAgentSettings.update(environmentId, patch);
@@ -90,15 +68,6 @@ export function RubatoBrowserAgentSettingsSection({
     },
     [environmentId],
   );
-
-  const modelOptions = useMemo(() => {
-    const items = catalogue.map((model) => ({ slug: model.slug, name: model.name }));
-    const current = status?.egoModel;
-    if (current && !items.some((item) => item.slug === current)) {
-      items.unshift({ slug: current, name: current });
-    }
-    return items;
-  }, [catalogue, status?.egoModel]);
 
   const wrap = (rows: ReactNode) =>
     embedded ? rows : (
@@ -122,8 +91,6 @@ export function RubatoBrowserAgentSettingsSection({
 
   const asideDisabled = !status.asideSupported || saving;
   const activeBackend = status.effectiveBackend;
-  const activeModelName =
-    (status.egoModel ? (modelOptions.find((item) => item.slug === status.egoModel)?.name ?? status.egoModel) : "Auto");
 
   return wrap(
     <>
@@ -174,76 +141,16 @@ export function RubatoBrowserAgentSettingsSection({
         }
       />
 
-      {activeBackend === "ego" && !showModelControls ? (
+      {activeBackend === "ego" ? (
         <SettingsRow
-          title="Task models & reasoning effort"
-          description={`Standard: ${activeModelName} (${status.egoThinking}). Fast / Standard / Deep / Visual managed in Settings › Models.`}
+          title="Models"
+          description="Browser & Computer use (Main / Light) models are managed in Settings › Models."
           control={
             <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>
               Open Models
             </Button>
           }
         />
-      ) : null}
-
-      {activeBackend === "ego" && showModelControls ? (
-        <>
-          <SettingsRow
-            title="Worker model"
-            description="Model used by the lightweight ego (lite) browser worker. Auto picks a fast model from your connected providers."
-            control={
-              <Select
-                value={status.egoModel}
-                disabled={saving}
-                onValueChange={(next) => {
-                  if (typeof next === "string" && next && next !== status.egoModel) {
-                    void applyUpdate({ egoModel: next });
-                  }
-                }}
-              >
-                <SelectTrigger size="sm" className="w-60">
-                  <SelectValue>
-                    <span className="flex items-center gap-2 truncate">
-                      {status.egoModel ? <ModelIcon slug={status.egoModel} /> : null}
-                      <span className="truncate">{activeModelName}</span>
-                    </span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {modelOptions.map((item) => (
-                    <SelectItem key={item.slug} value={item.slug}>
-                      <span className="flex items-center gap-2">
-                        <ModelIcon slug={item.slug} />
-                        <span>{item.name}</span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            }
-          />
-
-          <SettingsRow
-            title="Reasoning effort"
-            description="Lower effort keeps browser runs fast and concise."
-            control={
-              <div className="flex flex-wrap items-center gap-1.5">
-                {THINKING_LEVELS.map((level) => (
-                  <Button
-                    key={level.id}
-                    type="button"
-                    size="sm"
-                    variant={status.egoThinking === level.id ? "default" : "outline"}
-                    disabled={saving}
-                    onClick={() => void applyUpdate({ egoThinking: level.id })}
-                  >
-                    {level.label}
-                  </Button>
-                ))}
-              </div>
-            }
-          />
-        </>
       ) : null}
     </>,
   );

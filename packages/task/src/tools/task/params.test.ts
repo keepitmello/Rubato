@@ -6,7 +6,7 @@ import { buildTaskToolParams, TaskToolParams } from "./params"
 describe("TaskToolParams", () => {
   test("#given the schema #when inspected #then it exposes prompt model XOR preset effort summary and fast", () => {
     expect(TaskToolParams.type).toBe("object")
-    expect(Object.keys(TaskToolParams.properties)).toEqual(["prompt", "model", "preset", "effort", "summary", "fast"])
+    expect(Object.keys(TaskToolParams.properties)).toEqual(["prompt", "tier", "model", "preset", "effort", "summary", "fast"])
   })
 
   test("#given the schema #when fast is inspected #then it is an optional boolean", () => {

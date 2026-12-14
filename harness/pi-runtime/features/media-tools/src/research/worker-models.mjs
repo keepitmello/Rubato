@@ -5,6 +5,11 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readWorkerProgressSteps, workerProcessCleanup } from "./worker-control.mjs";
+import {
+	DEFAULT_WORKER_TIER,
+	EFFORTS,
+	resolveWorkerCandidates,
+} from "../../../session-link/agent-allocation.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUBATO_PROVIDER_OVERLAY_PATH = path.resolve(
@@ -96,9 +101,11 @@ export function isAgyModel(model) {
 
 export function agyModelSlug(model) {
 	const normalized = String(model ?? "").trim().toLowerCase();
-	return normalized.startsWith(`${AGY_PROVIDER_ID}/`)
+	const withoutProvider = normalized.startsWith(`${AGY_PROVIDER_ID}/`)
 		? normalized.slice(AGY_PROVIDER_ID.length + 1)
 		: normalized;
+	const slash = withoutProvider.lastIndexOf("/");
+	return slash >= 0 ? withoutProvider.slice(slash + 1) : withoutProvider;
 }
 
 export function modelProviderOf(model) {
@@ -271,6 +278,11 @@ export function detectConnectedProviders(env = process.env, platform = process.p
 	if (hasClaudeSetupTokenFile(env, platform) || env.ANTHROPIC_OAUTH_TOKEN?.trim() || env.ANTHROPIC_API_KEY?.trim()) {
 		connected.add("anthropic");
 	}
+	if (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim()) connected.add("b-ai");
+	if (env.OPENGATEWAY_API_KEY?.trim()) connected.add("opengateway");
+	if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) connected.add("google");
+	if (env.XAI_API_KEY?.trim()) connected.add("xai");
+	if (env.NANOGPT_API_KEY?.trim()) connected.add("nanogpt");
 	if (isLocalAgyReady(env, platform)) {
 		connected.add(AGY_PROVIDER_ID);
 	}
@@ -278,46 +290,63 @@ export function detectConnectedProviders(env = process.env, platform = process.p
 	return { connected, blocked };
 }
 
-export function resolvePreferredCandidates(preferredByTier, tier, env = process.env, platform = process.platform) {
-	const { connected, blocked } = detectConnectedProviders(env, platform);
-	const list = preferredByTier[tier] ?? preferredByTier.standard ?? [];
+/**
+ * Resolve the ordered `{ model, effort }[]` candidate chain for Browser (ego) & Computer Use
+ * workers from Settings › Models › Agent allocation (`workerMain` / `workerLight`), deprioritizing
+ * providers whose credential-pool slots are all currently blocked.
+ */
+export function resolveUnifiedWorkerCandidates({
+	tier = DEFAULT_WORKER_TIER,
+	allocation,
+	env = process.env,
+	platform = process.platform,
+	configPath,
+	connected,
+	pools = [],
+	explicitModel,
+	explicitEffort,
+	now = Date.now(),
+} = {}) {
+	const detected = connected ? { connected, blocked: new Set() } : detectConnectedProviders(env, platform, now);
+	const candidates = resolveWorkerCandidates({
+		tier,
+		allocation,
+		env,
+		configPath,
+		connected: detected.connected,
+		pools,
+		explicitModel,
+		explicitEffort,
+	});
+	if (explicitModel || detected.blocked.size === 0) return candidates;
 	const healthy = [];
 	const deprioritized = [];
-	for (const candidate of list) {
-		const prov = candidate.provider.toLowerCase();
-		if (!connected.has(prov)) continue;
-		if (blocked.has(prov)) deprioritized.push(candidate.model);
-		else healthy.push(candidate.model);
+	for (const entry of candidates) {
+		if (detected.blocked.has(modelProviderOf(entry.model))) deprioritized.push(entry);
+		else healthy.push(entry);
 	}
 	return [...healthy, ...deprioritized];
 }
 
-export function resolveModelChain({
-	preferredByTier,
-	configuredModel,
-	explicitModel,
-	tier,
-	env = process.env,
-	platform = process.platform,
-}) {
-	if (typeof explicitModel === "string" && explicitModel.trim()) {
-		return [explicitModel.trim()];
+export function formatWorkerCandidateSpec(entry) {
+	if (!entry || typeof entry.model !== "string" || !entry.model.trim()) return "";
+	const model = entry.model.trim();
+	const effort = typeof entry.effort === "string" && EFFORTS.includes(entry.effort.trim()) ? entry.effort.trim() : "";
+	return effort ? `${model}@${effort}` : model;
+}
+
+export function parseWorkerCandidateSpec(spec, fallbackEffort = null) {
+	if (typeof spec !== "string") return null;
+	const trimmed = spec.trim();
+	if (!trimmed) return null;
+	const at = trimmed.lastIndexOf("@");
+	if (at > 0) {
+		const maybeEffort = trimmed.slice(at + 1).trim().toLowerCase();
+		if (EFFORTS.includes(maybeEffort)) {
+			return { model: trimmed.slice(0, at).trim(), effort: maybeEffort };
+		}
 	}
-	const preferred = resolvePreferredCandidates(preferredByTier, tier, env, platform);
-	const ordered = [];
-	const seen = new Set();
-	const push = (model) => {
-		if (typeof model !== "string") return;
-		const trimmed = model.trim();
-		if (!trimmed || seen.has(trimmed)) return;
-		seen.add(trimmed);
-		ordered.push(trimmed);
-	};
-	if (typeof configuredModel === "string" && configuredModel.trim()) {
-		push(configuredModel);
-	}
-	for (const candidate of preferred) push(candidate);
-	return ordered;
+	return { model: trimmed, effort: fallbackEffort };
 }
 
 export function isZeroTurnFailoverError(reason, turns = 0) {
@@ -693,14 +722,23 @@ export async function runWorkerWithFailover({
 	dir,
 	runCandidate,
 }) {
-	const list = Array.isArray(candidates) ? candidates.filter((m) => typeof m === "string" && m.trim()) : [];
+	const list = (Array.isArray(candidates) ? candidates : [])
+		.map((item) => {
+			if (typeof item === "string" && item.trim()) return { model: item.trim(), effort: null };
+			if (item && typeof item === "object" && typeof item.model === "string" && item.model.trim()) {
+				return { model: item.model.trim(), effort: typeof item.effort === "string" ? item.effort.trim() || null : null };
+			}
+			return null;
+		})
+		.filter(Boolean);
 	if (list.length === 0) {
 		return { ok: false, error: "No candidate models available." };
 	}
 	const attempts = [];
 	for (let i = 0; i < list.length; i += 1) {
-		const model = list[i];
-		const res = await runCandidate(model, i);
+		const entry = list[i];
+		const { model } = entry;
+		const res = await runCandidate(model, i, entry);
 		if (res.ok) {
 			return {
 				...res,
@@ -724,7 +762,7 @@ export async function runWorkerWithFailover({
 	const summary = attempts.map((a) => `${a.model}: ${a.error}`).join(" | ");
 	return {
 		ok: false,
-		model: list[list.length - 1],
+		model: list[list.length - 1].model,
 		attemptedModels: attempts,
 		error: `All worker model candidates failed before starting: ${summary}`,
 	};

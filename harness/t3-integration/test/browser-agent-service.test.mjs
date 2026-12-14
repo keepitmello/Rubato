@@ -14,7 +14,7 @@ function makeTmp(t) {
   return join(dir, "browser-agent.json");
 }
 
-test("macOS service supports switching between aside and ego and saving ego model/thinking", async (t) => {
+test("macOS service supports switching between aside and ego with simplified backend-only status", async (t) => {
   const configPath = makeTmp(t);
   const service = createBrowserAgentService({
     configPath,
@@ -26,15 +26,12 @@ test("macOS service supports switching between aside and ego and saving ego mode
   assert.equal(s0.effectiveBackend, "aside");
   assert.equal(s0.asideSupported, true);
   assert.deepEqual(s0.installed, { aside: true, ego: true });
+  assert.equal("egoModels" in s0, false);
+  assert.equal("validTiers" in s0, false);
 
-  const s1 = await service.handle("update", {
-    backend: "ego",
-    egoModel: "anthropic/claude-haiku-5-5",
-    egoThinking: "minimal",
-  });
+  const s1 = await service.handle("update", { backend: "ego" });
   assert.equal(s1.effectiveBackend, "ego");
-  assert.equal(s1.egoModel, "anthropic/claude-haiku-5-5");
-  assert.equal(s1.egoThinking, "minimal");
+  assert.equal(s1.backend, "ego");
 });
 
 test("Windows service defaults to aside and allows switching between aside and ego", async (t) => {

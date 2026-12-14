@@ -27,7 +27,6 @@ import {
   listSessionMcpTools,
 } from '../pi-runtime/features/provider-execution/session-mcp.mjs';
 import { slimToolDescription } from '../pi-runtime/features/parity-gaps/slim.mjs';
-import { allocationSuffix, cachedAllocationReader } from '../pi-runtime/features/session-link/agent-allocation.mjs';
 import {
   BROKEN_ENV_FACTORY_NAME,
   REPORT_BROKEN_ENV_TOOL,
@@ -373,31 +372,16 @@ export async function createAgyLeadControlServer(session, { getPendingWork } = {
 export const isSessionRecordTool = name => /^(history_|notes_)/.test(name) ||
   name === 'new_context' || name === 'get_context_remaining';
 
-const readAllocationForTools = cachedAllocationReader();
-
 /**
- * Agent and team_create descriptions end with the seats from Settings › Models, as native sessions
- * see them through parity-gaps/slim.mjs. agy reads the stock definition text, so it is added here.
+ * Apply the canonical slim tool descriptions from parity-gaps/slim.mjs so AGY ACP exposes the
+ * exact same fixed descriptions as native Pi (live allocation is injected on model-guide read).
  */
-export function withAllocationDescription(tool, read = readAllocationForTools) {
-  if (tool?.name !== 'Agent' && tool?.name !== 'team_create') return tool;
-  let suffix = '';
-  try { suffix = allocationSuffix(tool.name, read()); } catch { return tool; }
-  if (!suffix || typeof tool.description !== 'string' || tool.description.endsWith(suffix)) return tool;
-  return { ...tool, description: tool.description + suffix };
-}
-
-/**
- * Apply the canonical slim tool descriptions from parity-gaps/slim.mjs (plus the seat allocation
- * suffix for Agent and team_create) so AGY ACP exposes the exact same descriptions as native Pi.
- */
-export function withSlimToolDescription(tool, read = readAllocationForTools) {
+export function withSlimToolDescription(tool) {
   if (!tool || typeof tool.name !== 'string') return tool;
   const slimmed = slimToolDescription(tool.name, tool.description);
-  const base = typeof slimmed === 'string' && slimmed !== tool.description
+  return typeof slimmed === 'string' && slimmed !== tool.description
     ? { ...tool, description: slimmed }
     : tool;
-  return withAllocationDescription(base, read);
 }
 
 /** Match Rubato's own direct lead tool surface for agy's always-loaded prefix. */

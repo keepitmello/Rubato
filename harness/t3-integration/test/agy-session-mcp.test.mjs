@@ -27,11 +27,15 @@ import {
   stableBackgroundNoticeId,
   syncAgyTurnBoundary,
   formatAgyChildWakePayload,
-  withAllocationDescription,
   withSlimToolDescription,
 } from '../agy-native-tools.mjs';
 import { SLIM_DESCRIPTIONS, slimToolDescription } from '../../pi-runtime/features/parity-gaps/slim.mjs';
-import { allocationSuffix, normalizeAllocation } from '../../pi-runtime/features/session-link/agent-allocation.mjs';
+import {
+  AGENT_DISPATCH_BLOCK,
+  ALLOCATION_NOTE_TOOL,
+  MODEL_GUIDE_REFRESH_BLOCK,
+  installModelGuideRuntime,
+} from '../../pi-runtime/features/session-link/model-guide-runtime.mjs';
 import {
   BROKEN_ENV_TOOL_DESCRIPTION,
   REPORT_BROKEN_ENV_TOOL,
@@ -840,84 +844,89 @@ test('batched rubato-runtime:wake team notices use deterministic ids, never pers
   );
 });
 
-test('agy sees the Agent and team_create descriptions end with the seats from Settings › Models', () => {
-  const allocation = normalizeAllocation({
-    seats: {
-      leadMain: { usual: [{ model: 'anthropic/claude-opus-5-5', effort: 'high' }], reserve: [] },
-      leadLight: { usual: [{ model: 'agy/main/gemini-4-neon', effort: 'low' }], reserve: [] },
-    },
-    rules: [{ kind: 'avoid', seat: 'verifier', models: ['openai-codex/gpt-6-astra'] }],
+test('native Pi and AGY ACP regular + companion expose identical slim descriptions without all-caps boosters', () => {
+  const rawTools = [
+    { name: 'Agent', description: 'Verbose stock Agent prose MUST be replaced', parameters: schema },
+    { name: 'team_create', description: 'Verbose stock team_create prose MUST be replaced', parameters: schema },
+    { name: 'bash', description: 'Verbose stock bash prose', parameters: schema },
+    { name: 'todo', description: 'Verbose stock todo prose', parameters: schema },
+    { name: 'monitor', description: 'Verbose stock monitor prose', parameters: schema },
+    { name: 'reply', description: 'Send a message to the user.', parameters: schema },
+  ];
+  const regularMcp = createSessionMcpTools({
+    listTools: () => rawTools.map(entry => withSlimToolDescription(entry)),
+    executeTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
   });
-  const read = () => allocation;
-  const agent = withAllocationDescription({ name: 'Agent', description: 'Start one child agent.' }, read);
-  assert.equal(agent.description, `Start one child agent.${allocationSuffix('Agent', allocation)}`);
-  assert.match(agent.description, /- Subagent main: usual anthropic\/claude-opus-5-5 \(high\)\n- Subagent light: usual agy\/main\/gemini-4-neon \(low\)/);
-  const team = withAllocationDescription({ name: 'team_create', description: 'Create a team.' }, read);
-  assert.match(team.description, /- Team verifier: usual anthropic\/claude-opus-5-5 \(high\); never openai-codex\/gpt-6-astra/);
-  const bash = { name: 'bash', description: 'Shell.' };
-  assert.equal(withAllocationDescription(bash, read), bash);
-  const broken = { name: 'Agent', description: 'Start one child agent.' };
-  assert.equal(withAllocationDescription(broken, () => { throw new Error('unreadable'); }), broken);
+  // Companion AGY ACP reads session.getAllTools(), which parity-gaps patches via slimToolDescription.
+  const companionSession = {
+    getCallableToolNames: () => ['Agent', 'bash', 'reply'],
+    getAllTools: () => rawTools
+      .filter(entry => ['Agent', 'bash', 'reply'].includes(entry.name))
+      .map(entry => ({ ...entry, description: slimToolDescription(entry.name, entry.description), exposure: 'direct' })),
+    getToolDefinition: () => undefined,
+  };
+  const companionMcp = createSessionMcpTools({
+    listTools: () => listSessionMcpTools(companionSession),
+    executeTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+  });
+
+  const pressurePattern = /\b(MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/;
+  for (const listed of regularMcp.list()) {
+    const expected = slimToolDescription(listed.name, rawTools.find(t => t.name === listed.name).description);
+    assert.equal(listed.description, expected, `regular AGY ACP matches native Pi for ${listed.name}`);
+    assert.doesNotMatch(listed.description, pressurePattern, `${listed.name} has no all-caps pressure boosters`);
+    assert.doesNotMatch(listed.description, /Model allocation from Settings/, `${listed.name} must not carry dynamic allocation suffix`);
+  }
+  for (const listed of companionMcp.list()) {
+    const expected = slimToolDescription(listed.name, rawTools.find(t => t.name === listed.name).description);
+    assert.equal(listed.description, expected, `companion AGY ACP matches native Pi for ${listed.name}`);
+    assert.doesNotMatch(listed.description, pressurePattern, `companion ${listed.name} has no all-caps pressure boosters`);
+    assert.doesNotMatch(listed.description, /Model allocation from Settings/, `companion ${listed.name} must not carry dynamic allocation suffix`);
+  }
+  // Already-slimmed tools from patched session.getAllTools() are idempotent through withSlimToolDescription.
+  const alreadySlimAgent = { name: 'Agent', description: slimToolDescription('Agent', 'raw'), parameters: schema };
+  assert.equal(withSlimToolDescription(alreadySlimAgent).description, alreadySlimAgent.description);
+  assert.equal(withSlimToolDescription({ name: 'bash', description: 'raw' }).description, SLIM_DESCRIPTIONS.bash);
+  assert.match(defaultCacheStamp(), /parity-gaps\/slim\.mjs:/);
 });
 
-test('native Pi and AGY ACP regular + companion expose identical slim descriptions without all-caps boosters', () => {
-  const allocation = normalizeAllocation({
-    seats: {
-      leadMain: { usual: [{ model: 'anthropic/claude-opus-5-5', effort: 'high' }], reserve: [] },
-      leadLight: { usual: [{ model: 'agy/main/gemini-4-neon', effort: 'low' }], reserve: [] },
-    },
-    rules: [],
-  });
-  const read = () => allocation;
-  const sym = Symbol.for('rubato.toolDescriptionSuffix.v1');
-  const prev = globalThis[sym];
-  globalThis[sym] = (name) => allocationSuffix(name, allocation);
-  try {
-    const rawTools = [
-      { name: 'Agent', description: 'Verbose stock Agent prose MUST be replaced', parameters: schema },
-      { name: 'team_create', description: 'Verbose stock team_create prose MUST be replaced', parameters: schema },
-      { name: 'bash', description: 'Verbose stock bash prose', parameters: schema },
-      { name: 'todo', description: 'Verbose stock todo prose', parameters: schema },
-      { name: 'monitor', description: 'Verbose stock monitor prose', parameters: schema },
-      { name: 'reply', description: 'Send a message to the user.', parameters: schema },
-    ];
-    const regularMcp = createSessionMcpTools({
-      listTools: () => rawTools.map(entry => withSlimToolDescription(entry, read)),
-      executeTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
-    });
-    // Companion AGY ACP reads session.getAllTools(), which parity-gaps patches via slimToolDescription.
-    const companionSession = {
-      getCallableToolNames: () => ['Agent', 'bash', 'reply'],
-      getAllTools: () => rawTools
-        .filter(entry => ['Agent', 'bash', 'reply'].includes(entry.name))
-        .map(entry => ({ ...entry, description: slimToolDescription(entry.name, entry.description), exposure: 'direct' })),
-      getToolDefinition: () => undefined,
-    };
-    const companionMcp = createSessionMcpTools({
-      listTools: () => listSessionMcpTools(companionSession),
-      executeTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
-    });
+test('AGY in-memory session (empty branch) enforces model-guide injection, pre-read gate, mid-window refresh, and deferred note tool', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rubato-agy-mg-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const configPath = path.join(dir, 'agent-allocation.json');
+  const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: configPath };
+  const rawSkill = readFileSync(path.join(import.meta.dirname, '../../skills/model-guide/SKILL.md'), 'utf8');
 
-    const pressurePattern = /\b(MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/;
-    for (const listed of regularMcp.list()) {
-      const expected = slimToolDescription(listed.name, rawTools.find(t => t.name === listed.name).description);
-      assert.equal(listed.description, expected, `regular AGY ACP matches native Pi for ${listed.name}`);
-      assert.doesNotMatch(listed.description, pressurePattern, `${listed.name} has no all-caps pressure boosters`);
-    }
-    for (const listed of companionMcp.list()) {
-      const expected = slimToolDescription(listed.name, rawTools.find(t => t.name === listed.name).description);
-      assert.equal(listed.description, expected, `companion AGY ACP matches native Pi for ${listed.name}`);
-      assert.doesNotMatch(listed.description, pressurePattern, `companion ${listed.name} has no all-caps pressure boosters`);
-    }
-    // Already-slimmed tools from patched session.getAllTools() are idempotent through withSlimToolDescription.
-    const alreadySlimAgent = { name: 'Agent', description: slimToolDescription('Agent', 'raw'), parameters: schema };
-    assert.equal(withSlimToolDescription(alreadySlimAgent, read).description, alreadySlimAgent.description);
-    assert.equal(withSlimToolDescription({ name: 'bash', description: 'raw' }, read).description, SLIM_DESCRIPTIONS.bash);
-    assert.match(defaultCacheStamp(), /parity-gaps\/slim\.mjs:/);
-  } finally {
-    if (prev === undefined) delete globalThis[sym];
-    else globalThis[sym] = prev;
-  }
+  const handlers = {};
+  const registered = new Map();
+  const pi = {
+    on: (name, fn) => (handlers[name] ??= []).push(fn),
+    registerTool: (tool) => registered.set(tool.name, tool),
+  };
+  installModelGuideRuntime(pi, { env, configPath, connected: new Set(['anthropic']) });
+  // AGY ACP runs an in-memory session whose branch is always empty ([]).
+  const agyCtx = { sessionManager: { getBranch: () => [] } };
+  const callHook = event => handlers.tool_call.map(fn => fn(event, agyCtx)).find(Boolean);
+  const resultHook = event => handlers.tool_result.map(fn => fn(event, agyCtx)).find(Boolean);
+
+  assert.equal(callHook({ toolName: 'Agent', toolCallId: 'a1', input: {} })?.reason, AGENT_DISPATCH_BLOCK);
+  callHook({ toolName: 'read', toolCallId: 'r1', input: { path: '~/.agents/skills/dispatching/SKILL.md' } });
+  resultHook({ toolName: 'read', toolCallId: 'r1', isError: false, content: [{ type: 'text', text: 'ok' }] });
+  callHook({ toolName: 'read', toolCallId: 'r2', input: { path: '~/.agents/skills/model-guide/SKILL.md' } });
+  const injected = resultHook({ toolName: 'read', toolCallId: 'r2', isError: false, content: [{ type: 'text', text: rawSkill }] });
+  assert.match(injected.content[0].text, /- Lead main: usual anthropic\/claude-opus-5-5 \(high\)/);
+  assert.doesNotMatch(injected.content[0].text, /## Spread by quota/, 'single usual model omits quota spread section');
+  assert.equal(callHook({ toolName: 'Agent', toolCallId: 'a2', input: {} }), undefined);
+
+  // Saving a note via deferred tool updates config and triggers model-guide-only refresh on next spawn.
+  const noteTool = registered.get(ALLOCATION_NOTE_TOOL);
+  assert.ok(noteTool && noteTool.exposure === undefined);
+  await noteTool.execute('n1', { action: 'add', text: 'AGY standing preference.' });
+  assert.equal(callHook({ toolName: 'team_create', toolCallId: 't1', input: {} })?.reason, MODEL_GUIDE_REFRESH_BLOCK);
+  callHook({ toolName: 'read', toolCallId: 'r3', input: { path: '~/.agents/skills/model-guide/SKILL.md' } });
+  const refreshed = resultHook({ toolName: 'read', toolCallId: 'r3', isError: false, content: [{ type: 'text', text: rawSkill }] });
+  assert.match(refreshed.content[0].text, /- Note: AGY standing preference\./);
+  assert.equal(callHook({ toolName: 'team_create', toolCallId: 't2', input: {} }), undefined);
 });
 
 test('AGY ACP exposes report_broken_environment directly for teammates/unattended runs and via search for interactive leads', () => {

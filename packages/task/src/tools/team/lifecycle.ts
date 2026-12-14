@@ -1,4 +1,5 @@
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent"
+import { AGENT_EFFORTS } from "@rubato/agent-core"
 import { Type } from "typebox"
 import type { Static } from "typebox"
 import { isPlainRecord } from "@rubato/utils"
@@ -17,7 +18,7 @@ type AvailableModels = readonly string[] | (() => readonly string[])
 
 function teamMemberModelSchema(availableModels: AvailableModels) {
   const schema = Type.String({
-    description: "Complete provider/model id from the same live host registry used by Agent. Unknown models fail closed.",
+    description: "Optional explicit provider/model id override from the live host registry. Omit to auto-pick from Settings › Models › Agent allocation (owner/verifier seat, preferring cross-family for verifiers). Unknown models fail closed.",
   })
   if (typeof availableModels !== "function" && availableModels.length > 0) {
     Object.defineProperty(schema, "enum", { enumerable: true, value: [...availableModels].sort() })
@@ -32,7 +33,7 @@ function inlineTeamSpecMemberSchema(availableModels: AvailableModels) {
       kind: Type.Union([Type.Literal("owner"), Type.Literal("verifier")], {
         description: "Taskforce role. Owners hold one bounded outcome; verifiers independently judge results and acceptance criteria.",
       }),
-      model: teamMemberModelSchema(availableModels),
+      model: Type.Optional(teamMemberModelSchema(availableModels)),
       effort: Type.Optional(TaskToolEffort),
       prompt: Type.String({ description: "Member instructions." }),
       task_summary: Type.Optional(
@@ -68,7 +69,7 @@ export function buildTeamCreateParams(availableModels: AvailableModels = []) {
     ),
     inline_spec: Type.Optional(
       Type.Union([inlineTeamSpecSchema(availableModels), Type.String({ description: "The same spec as a JSON string; parsed automatically. Passing the object form is preferred." })], {
-        description: "Inline team spec, e.g. { name, members: [{ name, kind: 'owner'|'verifier', model, effort?, prompt }] }. Members use the same live model catalog as Agent. A JSON string of the same object is also accepted and parsed automatically. Takes precedence when team_name is also provided.",
+        description: "Inline team spec, e.g. { name, members: [{ name, kind: 'owner'|'verifier', model?, effort?, prompt }] }. Omit model to auto-pick from Settings › Models (owner/verifier seats, cross-family verifier preference); pass explicit model/effort to override. A JSON string of the same object is also accepted and parsed automatically. Takes precedence when team_name is also provided.",
       }),
     ),
   })
@@ -134,7 +135,69 @@ function coerceInlineSpec(input: unknown): { readonly ok: true; readonly spec: u
   }
 }
 
-export async function runTeamCreate(service: TeamToolsService, params: TeamCreateInput): Promise<AgentToolResult<TeamCreateDetails>> {
+function resolveInlineMemberModels(
+  spec: unknown,
+  deps?: Pick<TeamToolDeps, "models" | "resolveSeatModel">,
+): { readonly ok: true; readonly spec: unknown } | { readonly ok: false; readonly reason: string } {
+  if (!deps?.resolveSeatModel || !isPlainRecord(spec) || !Array.isArray(spec.members)) {
+    return { ok: true, spec }
+  }
+  const availableModels = deps.models?.list?.() ?? []
+  const resolvePick = deps.resolveSeatModel
+  const resolvedMembers = spec.members.map((raw) => (isPlainRecord(raw) ? { ...raw } : raw))
+  const ownerModels: string[] = []
+
+  // Pass 1: resolve owners first so verifiers know which provider families owners are using.
+  for (const member of resolvedMembers) {
+    if (!isPlainRecord(member) || member.kind !== "owner") continue
+    const explicit = typeof member.model === "string" && member.model.trim().length > 0
+    if (!explicit) {
+      const picked = resolvePick({ seat: "owner", availableModels })
+      if (!picked) {
+        return { ok: false, reason: "No eligible model is configured or available for team owner seat in Settings › Models." }
+      }
+      member.model = picked.model
+      if (
+        member.effort === undefined
+        && typeof picked.effort === "string"
+        && (AGENT_EFFORTS as readonly string[]).includes(picked.effort)
+      ) {
+        member.effort = picked.effort
+      }
+    }
+    if (typeof member.model === "string" && member.model.trim().length > 0) {
+      ownerModels.push(member.model.trim())
+    }
+  }
+
+  // Pass 2: resolve verifiers, preferring a different provider family from owners when eligible.
+  for (const member of resolvedMembers) {
+    if (!isPlainRecord(member) || member.kind !== "verifier") continue
+    const explicit = typeof member.model === "string" && member.model.trim().length > 0
+    if (!explicit) {
+      const picked = resolvePick({ seat: "verifier", availableModels, preferDifferentFamilyFrom: ownerModels })
+      if (!picked) {
+        return { ok: false, reason: "No eligible model is configured or available for team verifier seat in Settings › Models." }
+      }
+      member.model = picked.model
+      if (
+        member.effort === undefined
+        && typeof picked.effort === "string"
+        && (AGENT_EFFORTS as readonly string[]).includes(picked.effort)
+      ) {
+        member.effort = picked.effort
+      }
+    }
+  }
+
+  return { ok: true, spec: { ...spec, members: resolvedMembers } }
+}
+
+export async function runTeamCreate(
+  service: TeamToolsService,
+  params: TeamCreateInput,
+  deps?: Pick<TeamToolDeps, "models" | "resolveSeatModel">,
+): Promise<AgentToolResult<TeamCreateDetails>> {
   const hasName = params.team_name !== undefined && params.team_name.length > 0
   const hasInline = params.inline_spec !== undefined
   if (!hasName && !hasInline) {
@@ -147,7 +210,11 @@ export async function runTeamCreate(service: TeamToolsService, params: TeamCreat
     if (!coerced.ok) {
       return toolResult(coerced.reason, { kind: "invalid_arguments", reason: coerced.reason })
     }
-    inlineSpec = coerced.spec
+    const withModels = resolveInlineMemberModels(coerced.spec, deps)
+    if (!withModels.ok) {
+      return toolResult(withModels.reason, { kind: "spec_error", code: "model_unavailable", reason: withModels.reason })
+    }
+    inlineSpec = withModels.spec
   }
 
   try {
@@ -222,7 +289,7 @@ export function createTeamCreateTool(deps: TeamToolDeps): ToolDefinition {
     // Always visible to the lead, like Agent: a lead that never sees team_create picks Agent by default.
     exposure: "direct",
     prepareArguments: prepareTeamCreateArguments,
-    execute: (_toolCallId: string, params: TeamCreateInput) => runTeamCreate(deps.service, params),
+    execute: (_toolCallId: string, params: TeamCreateInput) => runTeamCreate(deps.service, params, deps),
   }
 }
 

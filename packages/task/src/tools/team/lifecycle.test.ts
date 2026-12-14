@@ -262,12 +262,47 @@ describe("team_create inline_spec schema shape", () => {
     // then: the model must see the spec shape in the schema structure, not an empty {} that invites stringified JSON
     expect(serialized).not.toBe("{}")
     expect(serialized).toContain("members")
-    expect(serialized).toContain("Complete provider/model id")
+    expect(serialized).toContain("provider/model id")
     expect(serialized).not.toContain("category")
     expect(serialized).not.toContain("preset")
     expect(serialized).toContain('"kind"')
     expect(serialized).toContain('"owner"')
     expect(serialized).toContain('"verifier"')
+  })
+
+  test("#given inline members without model #when resolveSeatModel is wired #then owner and verifier auto-pick with cross-family preference and explicit overrides win", async () => {
+    const seenCalls: Array<{ seat: string; preferDifferentFamilyFrom?: readonly string[] }> = []
+    const service = createFakeTeamService({ createTeam: async () => fakeCreateResult() })
+    const result = await runTeamCreate(
+      service,
+      {
+        inline_spec: {
+          name: "auto-team",
+          members: [
+            { name: "builder", kind: "owner", prompt: "build it" },
+            { name: "checker", kind: "verifier", prompt: "verify it" },
+            { name: "explicit", kind: "owner", model: "xai/grok-4.7", effort: "low", prompt: "keep explicit" },
+          ],
+        },
+      },
+      {
+        models: { has: () => true, list: () => ["anthropic/claude-opus-5-5", "agy/gemini-4-neon", "xai/grok-4.7"] },
+        resolveSeatModel: ({ seat, preferDifferentFamilyFrom }) => {
+          seenCalls.push({ seat, preferDifferentFamilyFrom })
+          if (seat === "owner") return { model: "anthropic/claude-opus-5-5", effort: "high" }
+          if (preferDifferentFamilyFrom?.includes("anthropic/claude-opus-5-5")) {
+            return { model: "agy/gemini-4-neon", effort: "high" }
+          }
+          return { model: "anthropic/claude-opus-5-5", effort: "high" }
+        },
+      },
+    )
+    expect(result.details).toMatchObject({ kind: "created" })
+    const sentSpec = (service.calls[0]?.args[0] as { inlineSpec: { members: Array<Record<string, unknown>> } }).inlineSpec
+    expect(sentSpec.members[0]).toMatchObject({ name: "builder", model: "anthropic/claude-opus-5-5", effort: "high" })
+    expect(sentSpec.members[1]).toMatchObject({ name: "checker", model: "agy/gemini-4-neon", effort: "high" })
+    expect(sentSpec.members[2]).toMatchObject({ name: "explicit", model: "xai/grok-4.7", effort: "low" })
+    expect(seenCalls[1]?.preferDifferentFamilyFrom).toEqual(["anthropic/claude-opus-5-5", "xai/grok-4.7"])
   })
 
   test("#given a JSON-stringified inline spec #when team_create runs #then the parsed object reaches the service", async () => {

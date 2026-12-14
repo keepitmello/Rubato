@@ -52,6 +52,16 @@ export type TaskAgentInfo = {
   readonly description?: string
 }
 
+export type SeatModelPick = {
+  readonly model: string
+  readonly effort?: string | null
+}
+
+export type ResolveSubagentSeatModel = (input: {
+  readonly seat: "subagentMain" | "subagentLight"
+  readonly availableModels: readonly string[]
+}) => SeatModelPick | undefined
+
 export type TaskToolDeps = {
   readonly manager: TaskManager
   readonly rubatoConfig: RubatoConfig
@@ -59,6 +69,7 @@ export type TaskToolDeps = {
   readonly models?: ModelCatalog
   readonly host?: AgentHost
   readonly resolveAncestry?: ResolveAncestry
+  readonly resolveSeatModel?: ResolveSubagentSeatModel
 }
 
 export type TaskToolMode = "spawn"

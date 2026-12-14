@@ -15,6 +15,8 @@ export const SEAT_FOLLOWS: Readonly<Record<SeatId, SeatId | null>> = {
   verifier: "leadMain",
   subagentMain: "owner",
   subagentLight: "leadLight",
+  workerMain: null,
+  workerLight: null,
 };
 
 /** A seat's whole name, where it stands alone (rules, "Same as"). */
@@ -25,14 +27,60 @@ export const SEAT_FULL_NAME: Readonly<Record<SeatId, string>> = {
   verifier: "Team verifier",
   subagentMain: "Subagent main",
   subagentLight: "Subagent light",
+  workerMain: "Browser & Computer use main",
+  workerLight: "Browser & Computer use light",
 };
 
 export const EMPTY_ALLOCATION: Allocation = {
-  seats: { leadMain: null, leadLight: null, owner: null, verifier: null, subagentMain: null, subagentLight: null },
+  seats: {
+    leadMain: null,
+    leadLight: null,
+    owner: null,
+    verifier: null,
+    subagentMain: null,
+    subagentLight: null,
+    workerMain: null,
+    workerLight: null,
+  },
   rules: [],
 };
 
-export const EMPTY_SEAT: AllocationSeat = { usual: [], reserve: [] };
+export interface WorkerGroupEnvironment {
+  readonly browserBackend?: "aside" | "ego" | null;
+  readonly computerUseSupported?: boolean | null;
+}
+
+/**
+ * Caption for the unified Browser & Computer use seat pair, or null when neither
+ * built-in browser (ego lite) nor native computer use is active on this host.
+ */
+export function resolveWorkerGroupCaption({
+  browserBackend = null,
+  computerUseSupported = null,
+}: WorkerGroupEnvironment = {}): string | null {
+  const usesAside = browserBackend === "aside";
+  const supportsComputerUse = computerUseSupported !== false;
+  if (usesAside && !supportsComputerUse) return null;
+  if (usesAside) return "Desktop apps (Aside uses its own browser models)";
+  if (!supportsComputerUse) return "Built-in browser (ego lite)";
+  return "When controlling the browser or desktop apps";
+}
+
+export const EMPTY_SEAT: AllocationSeat = { usual: [], reserve: [], spreadQuota: true };
+
+/** Effective quota-spread flag for a seat (defaults to true when omitted). */
+export function seatSpreadsQuota(seat: AllocationSeat): boolean {
+  return seat.spreadQuota !== false;
+}
+
+/** Quota spread only applies when a seat has 2 or more usual models. */
+export function shouldShowQuotaSpread(seat: AllocationSeat): boolean {
+  return seat.usual.length >= 2;
+}
+
+export function withSeatSpreadQuota(seat: AllocationSeat, spreadQuota: boolean): AllocationSeat {
+  return { ...seat, spreadQuota };
+}
 
 export interface AllocationModelLike {
   readonly slug: string;
@@ -143,4 +191,32 @@ export function replaceRule(allocation: Allocation, index: number, rule: Allocat
     ? allocation.rules.filter((_, at) => at !== index)
     : allocation.rules.map((item, at) => (at === index ? rule : item));
   return { ...allocation, rules };
+}
+
+export type NoteAllocationRule = Extract<AllocationRule, { readonly kind: "note" }>;
+export type ExceptionAllocationRule = Exclude<AllocationRule, { readonly kind: "note" }>;
+
+export interface IndexedRule<T extends AllocationRule = AllocationRule> {
+  readonly index: number;
+  readonly rule: T;
+}
+
+/** Split stored rules into surfaced Notes and Exception rules while keeping original indices. */
+export function splitNotesAndRules(rules: readonly AllocationRule[]): {
+  readonly notes: readonly IndexedRule<NoteAllocationRule>[];
+  readonly exceptionRules: readonly IndexedRule<ExceptionAllocationRule>[];
+} {
+  const notes: IndexedRule<NoteAllocationRule>[] = [];
+  const exceptionRules: IndexedRule<ExceptionAllocationRule>[] = [];
+  rules.forEach((rule, index) => {
+    if (rule.kind === "note") notes.push({ index, rule });
+    else exceptionRules.push({ index, rule });
+  });
+  return { notes, exceptionRules };
+}
+
+export function addNote(allocation: Allocation, rawText: string): Allocation {
+  const text = rawText.trim();
+  if (!text) return allocation;
+  return { ...allocation, rules: [...allocation.rules, { kind: "note", text }] };
 }

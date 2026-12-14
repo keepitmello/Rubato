@@ -635,6 +635,35 @@ test("auth usage ends with every seat from Settings › Models in the order to u
     "Team verifier → anthropic/claude-opus-5-5 (high)",
     "Subagent main → anthropic/claude-opus-5-5 (high)",
     "Subagent light → anthropic/claude-sonnet-5-5 (high)",
+    "Browser & Computer use main → default model",
+    "Browser & Computer use light → default model",
     "Only with the user's approval: xai/grok-4.7",
   ].join("\n"));
+});
+
+test("auth usage respects spreadQuota: false by preserving listed priority order over quota score", () => {
+  const home = mkdtempSync(join(tmpdir(), "rubato-auth-nospread-"));
+  const config = join(home, "agent-allocation.json");
+  writeFileSync(config, JSON.stringify({
+    version: 1,
+    seats: {
+      leadMain: {
+        usual: [
+          { model: "anthropic/claude-opus-5-5", effort: "high" },
+          { model: "agy/main/gemini-4-neon", effort: "medium" },
+        ],
+        reserve: [],
+        spreadQuota: false,
+      },
+    },
+    rules: [],
+  }));
+  const usage = {
+    accounts: [
+      { provider: "anthropic", account: "main", usageLimits: { windows: [{ label: "Weekly", kind: "weekly", usedPercent: 80 }] } },
+      { provider: "google-antigravity", account: "agy", accountLabel: "main", usageLimits: { windows: [{ label: "Gemini · Weekly", kind: "weekly", usedPercent: 5 }] } },
+    ],
+  };
+  const out = formatAllocationNow(usage, { HOME: home, RUBATO_AGENT_ALLOCATION_CONFIG: config });
+  assert.match(out, /Lead main → anthropic\/claude-opus-5-5 \(high\) > agy\/main\/gemini-4-neon \(medium\)/);
 });

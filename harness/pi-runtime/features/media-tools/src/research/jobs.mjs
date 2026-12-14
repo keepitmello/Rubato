@@ -11,12 +11,11 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
 	DEFAULT_BROWSER_TIER,
+	DEFAULT_EGO_THINKING,
 	asideCliSearchDirs,
 	normalizeBrowserTier,
 	readBrowserAgentSettings,
-	resolveEgoModelCandidatesForTier,
-	resolveEgoModelForTier,
-	resolveEgoThinkingForTier,
+	resolveEgoCandidates,
 	resolveWorkerNode,
 } from "./browser-agent-config.mjs";
 let cachedNotifyBrowserMirror;
@@ -31,15 +30,52 @@ async function notifyBrowserMirror(...args) {
 	}
 	return cachedNotifyBrowserMirror ? cachedNotifyBrowserMirror(...args) : undefined;
 }
+let cachedQuotaLoader;
+async function defaultReadWorkerPools(env = process.env) {
+	if (cachedQuotaLoader === undefined) {
+		try {
+			const [quotaMod, usageMod] = await Promise.all([
+				import("../../../../../companion/quota.mjs"),
+				import("../../../../../scripts/rubato-usage.mjs"),
+			]);
+			cachedQuotaLoader = typeof quotaMod.readQuotaLine === "function" && typeof usageMod.leadPoolStates === "function"
+				? { readQuotaLine: quotaMod.readQuotaLine, leadPoolStates: usageMod.leadPoolStates }
+				: null;
+		} catch {
+			cachedQuotaLoader = null;
+		}
+	}
+	if (!cachedQuotaLoader) return [];
+	try {
+		let usage = cachedQuotaLoader.readQuotaLine.lastUsage?.() ?? null;
+		if (!usage) {
+			let timer;
+			try {
+				await Promise.race([
+					cachedQuotaLoader.readQuotaLine({ env }).catch(() => ""),
+					new Promise((resolveTimer) => {
+						timer = setTimeout(resolveTimer, 150);
+						timer.unref?.();
+					}),
+				]);
+			} finally {
+				clearTimeout(timer);
+			}
+			usage = cachedQuotaLoader.readQuotaLine.lastUsage?.() ?? null;
+		}
+		return usage ? cachedQuotaLoader.leadPoolStates(usage) : [];
+	} catch {
+		return [];
+	}
+}
 import {
+	DEFAULT_COMPUTER_USE_THINKING,
 	DEFAULT_COMPUTER_USE_TIER,
 	computerUseSupportedOnPlatform,
 	normalizeComputerUseTier,
-	readComputerUseSettings,
-	resolveComputerUseModelCandidatesForTier,
-	resolveComputerUseModelForTier,
-	resolveComputerUseThinkingForTier,
+	resolveComputerUseCandidates,
 } from "./computer-use-config.mjs";
+import { formatWorkerCandidateSpec } from "./worker-models.mjs";
 import { parseAsideStderrToProgress, stopWorker, workerFiles } from "./worker-control.mjs";
 
 export const BROWSER_AGENT = "browser_agent";
@@ -125,7 +161,8 @@ async function packEvidence(run, attachments) {
 	}
 }
 
-export async function prepareResearch(name, params, cwd, run) {
+export async function prepareResearch(name, params, cwd, run, options = {}) {
+	const readPools = typeof options.readPools === "function" ? options.readPools : defaultReadWorkerPools;
 	if (name === BROWSER_AGENT) {
 		const prompt = params.prompt.trim();
 		if (!prompt) throw new Error("A browser task is required.");
@@ -140,14 +177,25 @@ export async function prepareResearch(name, params, cwd, run) {
 			writeFileSync(promptFile, prompt, { mode: 0o600 });
 			writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 			const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
-			const candidates = explicitModel
-				? [explicitModel]
-				: resumed?.model
-					? [resumed.model, ...resolveEgoModelCandidatesForTier(browserSettings, tier).filter((m) => m !== resumed.model)]
-					: resolveEgoModelCandidatesForTier(browserSettings, tier);
-			const model = candidates[0] || resolveEgoModelForTier(browserSettings, tier) || undefined;
-			const fallbackModels = !explicitModel && candidates.length > 1 ? candidates.slice(1).join(",") : "";
-			const effort = resolveEgoThinkingForTier(browserSettings, tier, params.effort);
+			const explicitEffort = typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : undefined;
+			const pools = explicitModel ? [] : await Promise.resolve(readPools()).catch(() => []);
+			const baseCandidates = resolveEgoCandidates({
+				tier,
+				pools,
+				explicitModel: explicitModel || undefined,
+				explicitEffort,
+			});
+			const candidates = !explicitModel && resumed?.model
+				? [
+					{ model: resumed.model, effort: explicitEffort ?? baseCandidates.find((c) => c.model === resumed.model)?.effort ?? null },
+					...baseCandidates.filter((c) => c.model !== resumed.model),
+				]
+				: baseCandidates;
+			const model = candidates[0]?.model || undefined;
+			const effort = candidates[0]?.effort || explicitEffort || DEFAULT_EGO_THINKING;
+			const fallbackModels = !explicitModel && candidates.length > 1
+				? candidates.slice(1).map(formatWorkerCandidateSpec).filter(Boolean).join(",")
+				: "";
 			const workerNode = resolveWorkerNode();
 			return {
 				command: workerNode.command,
@@ -173,7 +221,7 @@ export async function prepareResearch(name, params, cwd, run) {
 			throw new Error("continue_id is only supported on the ego browser worker backend, not Aside.");
 		}
 		writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
-		const asideEffort = params.effort || (tier === "deep" ? "high" : undefined);
+		const asideEffort = params.effort || undefined;
 		return {
 			command: "aside",
 			args: ["exec", "--json", "--timeout=45m", ...target,
@@ -188,7 +236,6 @@ export async function prepareResearch(name, params, cwd, run) {
 		}
 		const prompt = (params.prompt ?? "").trim();
 		if (!prompt) throw new Error("A computer-use task is required.");
-		const cuaSettings = readComputerUseSettings();
 		const tier = normalizeComputerUseTier(params.tier, DEFAULT_COMPUTER_USE_TIER);
 		const resumed = readContinueContext(run, params.continue_id, "cua");
 		if (typeof params.continue_id === "string" && params.continue_id.trim() && !resumed) {
@@ -198,14 +245,25 @@ export async function prepareResearch(name, params, cwd, run) {
 		writeFileSync(promptFile, prompt, { mode: 0o600 });
 		writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 		const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
-		const candidates = explicitModel
-			? [explicitModel]
-			: resumed?.model
-				? [resumed.model, ...resolveComputerUseModelCandidatesForTier(cuaSettings, tier).filter((m) => m !== resumed.model)]
-				: resolveComputerUseModelCandidatesForTier(cuaSettings, tier);
-		const model = candidates[0] || resolveComputerUseModelForTier(cuaSettings, tier) || undefined;
-		const fallbackModels = !explicitModel && candidates.length > 1 ? candidates.slice(1).join(",") : "";
-		const effort = resolveComputerUseThinkingForTier(cuaSettings, tier, params.effort);
+		const explicitEffort = typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : undefined;
+		const pools = explicitModel ? [] : await Promise.resolve(readPools()).catch(() => []);
+		const baseCandidates = resolveComputerUseCandidates({
+			tier,
+			pools,
+			explicitModel: explicitModel || undefined,
+			explicitEffort,
+		});
+		const candidates = !explicitModel && resumed?.model
+			? [
+				{ model: resumed.model, effort: explicitEffort ?? baseCandidates.find((c) => c.model === resumed.model)?.effort ?? null },
+				...baseCandidates.filter((c) => c.model !== resumed.model),
+			]
+			: baseCandidates;
+		const model = candidates[0]?.model || undefined;
+		const effort = candidates[0]?.effort || explicitEffort || DEFAULT_COMPUTER_USE_THINKING;
+		const fallbackModels = !explicitModel && candidates.length > 1
+			? candidates.slice(1).map(formatWorkerCandidateSpec).filter(Boolean).join(",")
+			: "";
 		const session = resumed?.cuaSession || `cua-${basename(run).replace(/[^\w-]/g, "").slice(0, 12) || randomUUID().slice(0, 8)}`;
 		const workerNode = resolveWorkerNode();
 		return {

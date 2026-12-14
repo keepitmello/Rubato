@@ -8,7 +8,16 @@ import { postRubato } from "./rubatoHttp";
  */
 const MODELS_ROUTE = "/rubato/models";
 
-export const SEAT_IDS = ["leadMain", "leadLight", "owner", "verifier", "subagentMain", "subagentLight"] as const;
+export const SEAT_IDS = [
+  "leadMain",
+  "leadLight",
+  "owner",
+  "verifier",
+  "subagentMain",
+  "subagentLight",
+  "workerMain",
+  "workerLight",
+] as const;
 export type SeatId = (typeof SEAT_IDS)[number];
 
 export type AllocationEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -21,6 +30,8 @@ export interface AllocationEntry {
 export interface AllocationSeat {
   readonly usual: readonly AllocationEntry[];
   readonly reserve: readonly AllocationEntry[];
+  /** Default true when omitted in older stored configs. */
+  readonly spreadQuota?: boolean;
 }
 
 export type AllocationRule =
@@ -35,6 +46,14 @@ export interface Allocation {
   readonly rules: readonly AllocationRule[];
 }
 
+export interface DefaultsUpdateInfo {
+  /** True iff the user has customized seats and hasn't acknowledged the current upstream defaults version. */
+  readonly available: boolean;
+  readonly version: number;
+  readonly acknowledgedVersion: number | null;
+  readonly summary: string;
+}
+
 export interface AgentAllocationStatus {
   /** What the file says; null when there is no file. */
   readonly stored: Allocation | null;
@@ -43,6 +62,8 @@ export interface AgentAllocationStatus {
   readonly defaults: Allocation;
   readonly configPath: string;
   readonly configError: "invalid" | "unreadable" | null;
+  readonly hasCustomSeats?: boolean;
+  readonly defaultsUpdate?: DefaultsUpdateInfo;
 }
 
 function call(environmentId: EnvironmentId | null, action: string, body: Record<string, unknown> = {}) {
@@ -53,5 +74,9 @@ export const rubatoAgentAllocation = {
   status: (env: EnvironmentId | null) => call(env, "allocation-status"),
   update: (env: EnvironmentId | null, allocation: Allocation) =>
     call(env, "allocation-update", { seats: allocation.seats, rules: allocation.rules }),
+  adoptDefaults: (env: EnvironmentId | null) =>
+    call(env, "allocation-update", { adoptDefaults: true }),
+  dismissDefaultsUpdate: (env: EnvironmentId | null) =>
+    call(env, "allocation-update", { dismissDefaultsUpdate: true }),
   reset: (env: EnvironmentId | null) => call(env, "allocation-update", { reset: true }),
 };

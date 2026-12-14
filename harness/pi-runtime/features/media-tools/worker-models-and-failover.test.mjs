@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+	agyModelSlug,
 	isZeroTurnFailoverError,
 	readBlockedProviders,
 	runAgyWorker,
 	runWorkerWithFailover,
 } from "./src/research/worker-models.mjs";
-import { resolveComputerUseModelCandidatesForTier } from "./src/research/computer-use-config.mjs";
+import { resolveComputerUseCandidates } from "./src/research/computer-use-config.mjs";
 import { prepareResearch, COMPUTER_USE } from "./src/research/jobs.mjs";
 import { parseAsideStderrToProgress, workerFiles } from "./src/research/worker-control.mjs";
 import { parsePiJsonOutput } from "./src/research/ego-browser-run.mjs";
@@ -124,24 +125,33 @@ test("runAgyWorker executes agy/gemini-* via ACP JSON-RPC and supports session r
 });
 
 test("runWorkerWithFailover fails over on 0-turn provider errors but never duplicates after turns > 0", async () => {
+	assert.equal(agyModelSlug("agy/main/gemini-4-neon"), "gemini-4-neon");
+	assert.equal(agyModelSlug("agy/gemini-4-neon"), "gemini-4-neon");
 	assert.equal(isZeroTurnFailoverError("Anthropic OAuth account_on_hold", 0), true);
 	assert.equal(isZeroTurnFailoverError('Model "agy/gemini-4-neon" not found', 0), true);
 	assert.equal(isZeroTurnFailoverError("Anthropic OAuth account_on_hold", 1), false);
 
 	const seen = [];
 	const recovered = await runWorkerWithFailover({
-		candidates: ["anthropic/claude-sonnet-5-5", "agy/gemini-4-neon"],
-		runCandidate: async (model) => {
-			seen.push(model);
+		candidates: [
+			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+			{ model: "agy/main/gemini-4-neon", effort: "medium" },
+		],
+		runCandidate: async (model, _idx, entry) => {
+			seen.push({ model, effort: entry.effort });
 			if (model.startsWith("anthropic/")) {
 				return { ok: false, turns: 0, error: "403 account_on_hold" };
 			}
-			return { ok: true, turns: 2, answer: "Done via fallback" };
+			return { ok: true, turns: 2, answer: "Done via fallback", effortSetting: entry.effort };
 		},
 	});
 	assert.equal(recovered.ok, true);
-	assert.equal(recovered.model, "agy/gemini-4-neon");
-	assert.deepEqual(seen, ["anthropic/claude-sonnet-5-5", "agy/gemini-4-neon"]);
+	assert.equal(recovered.model, "agy/main/gemini-4-neon");
+	assert.equal(recovered.effortSetting, "medium");
+	assert.deepEqual(seen, [
+		{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+		{ model: "agy/main/gemini-4-neon", effort: "medium" },
+	]);
 	assert.equal(recovered.failedOverFrom?.length, 1);
 
 	const noDupSeen = [];
@@ -189,9 +199,9 @@ test("credential-pool-state deprioritizes blocked providers without mutating con
 		assert.equal(blocked.has("anthropic"), true);
 
 		const env = { HOME: dir, PI_CODING_AGENT_DIR: agentDir, PATH: "" };
-		const candidates = resolveComputerUseModelCandidatesForTier({ models: {} }, "standard", env);
-		assert.equal(candidates[0], "openai-codex/gpt-6.2-sol");
-		assert.equal(candidates[1], "anthropic/claude-sonnet-5-5");
+		const candidates = resolveComputerUseCandidates({ tier: "main", env });
+		assert.deepEqual(candidates[0], { model: "openai-codex/gpt-6.2-sol", effort: "high" });
+		assert.deepEqual(candidates[1], { model: "anthropic/claude-sonnet-5-5", effort: "high" });
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

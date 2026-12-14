@@ -10,6 +10,7 @@ const RUNTIME_FILES = Object.freeze([
   "host-sdk.mjs",
   "side-chat.mjs",
   "agent-allocation.mjs",
+  "model-guide-runtime.mjs",
 ]);
 
 export const patches = Object.freeze([]);

@@ -28,6 +28,7 @@ Never write tool-call logs, intermediate attempts, commit hashes, exact counts, 
 | A judgement whose answer you would **overwrite** if it changed | `decisions/<question>.md` |
 | A fact you **look up** and update but never reverse | `reference/<topic>.md` |
 | A repeatable procedure | `skills/<name>/SKILL.md` |
+| A standing model or effort preference, seat/task rule, or model comparison | `agent_allocation_note` (find via `tool_search`), not memory files |
 | A durable fact or preference about the user | Leave it for the dream; it keeps the shared user memory |
 | Ephemeral state or speculation | Nowhere |
 

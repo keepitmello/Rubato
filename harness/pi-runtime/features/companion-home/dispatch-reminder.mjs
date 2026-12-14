@@ -30,6 +30,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { companionHomeFor } from "./home.mjs";
 import { opensSkill } from "./prompt-piece-reminder.mjs";
+import { allocationConfigStamp } from "../session-link/agent-allocation.mjs";
+import { MODEL_GUIDE_REFRESH_BLOCK } from "../session-link/model-guide-runtime.mjs";
 
 export const DISPATCH_SKILL = "dispatching";
 export const MODEL_SKILL = "model-guide";
@@ -37,6 +39,7 @@ const SKILLS = [DISPATCH_SKILL, MODEL_SKILL];
 export const SHORT_SEND = 200;
 export const DISPATCH_BLOCK = `일을 넘기기 전에 skill(${DISPATCH_SKILL})(~/.agents/skills/${DISPATCH_SKILL}/SKILL.md)로 브리프를 쓰고 ` +
   `skill(${MODEL_SKILL})(~/.agents/skills/${MODEL_SKILL}/SKILL.md)로 모델을 고른 뒤 다시 보내.`;
+export { MODEL_GUIDE_REFRESH_BLOCK };
 /** How long a finished lead still counts as holding work in its folder. */
 export const HOLDER_WINDOW_MS = 48 * 60 * 60 * 1000;
 const HOLDER_ROWS = 6;
@@ -127,13 +130,14 @@ function isWindowBoundary(entry) {
 }
 
 /** The latest window boundary on the branch, and the skills a successful call opened after it. */
-function currentWindow(ctx) {
+function currentWindow(ctx, env) {
   const branch = ctx?.sessionManager?.getBranch?.();
   if (!Array.isArray(branch)) return undefined;
   const start = branch.findLastIndex(isWindowBoundary);
   const boundary = start < 0 ? null : String(branch[start].id ?? start);
   const opened = new Map();
   const reads = new Set();
+  let modelGuideStamp = null;
   for (const entry of branch.slice(start + 1)) {
     const message = entry?.type === "message" ? entry.message : undefined;
     if (message?.role === "assistant" && Array.isArray(message.content)) {
@@ -143,16 +147,23 @@ function currentWindow(ctx) {
         if (skill) opened.set(block.id, skill);
       }
     } else if (message?.role === "toolResult" && !message.isError && opened.has(message.toolCallId)) {
-      reads.add(opened.get(message.toolCallId));
+      const skill = opened.get(message.toolCallId);
+      reads.add(skill);
+      if (skill === MODEL_SKILL) {
+        modelGuideStamp = typeof message.details?.modelGuideAllocationStamp === "string"
+          ? message.details.modelGuideAllocationStamp
+          : allocationConfigStamp({ env });
+      }
     }
   }
-  return { boundary, reads };
+  return { boundary, reads, modelGuideStamp };
 }
 
 export function installDispatchReminder(pi, { env = process.env, sessionLink, readPanel = () => readCompanionPanel(env), listSessions, now = Date.now } = {}) {
   const read = new Set();
   const reading = new Map();
   const shownFolders = new Set();
+  let modelGuideStamp = null;
   let windowBoundary;
   const fetchSessions = listSessions ?? (typeof sessionLink?.list === "function"
     ? async (cwd) => (await sessionLink.list({ cwd, limit: 50 }))?.sessions ?? []
@@ -162,15 +173,17 @@ export function installDispatchReminder(pi, { env = process.env, sessionLink, re
     read.clear();
     reading.clear();
     shownFolders.clear();
+    modelGuideStamp = null;
     windowBoundary = undefined;
   };
   const syncWindow = (ctx) => {
-    const window = currentWindow(ctx);
+    const window = currentWindow(ctx, env);
     if (!window || window.boundary === windowBoundary) return;
     read.clear();
     reading.clear();
     shownFolders.clear();
     for (const skill of window.reads) read.add(skill);
+    modelGuideStamp = window.modelGuideStamp;
     windowBoundary = window.boundary;
   };
   // The folder a new lead would start in; none when the call names no folder and the session has none.
@@ -213,6 +226,10 @@ export function installDispatchReminder(pi, { env = process.env, sessionLink, re
     syncWindow(ctx);
     if (sendsBrief(event)) {
       if (!read.has(DISPATCH_SKILL) || !read.has(MODEL_SKILL)) return { block: true, reason: DISPATCH_BLOCK };
+      const currentStamp = allocationConfigStamp({ env });
+      if (modelGuideStamp !== null && modelGuideStamp !== currentStamp) {
+        return { block: true, reason: MODEL_GUIDE_REFRESH_BLOCK };
+      }
       if (event?.toolName === "session_create") return holderCheck(event, ctx);
       return undefined;
     }
@@ -223,7 +240,10 @@ export function installDispatchReminder(pi, { env = process.env, sessionLink, re
   pi.on("tool_result", (event) => {
     const skill = reading.get(event?.toolCallId);
     reading.delete(event?.toolCallId);
-    if (skill && !event?.isError) read.add(skill);
+    if (skill && !event?.isError) {
+      read.add(skill);
+      if (skill === MODEL_SKILL) modelGuideStamp = allocationConfigStamp({ env });
+    }
     return undefined;
   });
 }

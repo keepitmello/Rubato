@@ -14,12 +14,16 @@ import {
 	DEFAULT_EGO_THINKING,
 	VALID_THINKING_LEVELS,
 	normalizeBrowserTier,
-	readBrowserAgentSettings,
-	resolveDefaultEgoModel,
-	resolveEgoModelCandidatesForTier,
+	resolveEgoCandidates,
 	resolveWorkerNode,
 } from "./browser-agent-config.mjs";
-import { isAgyModel, resolveRubatoProviderOverlayPath, runAgyWorker, runWorkerWithFailover } from "./worker-models.mjs";
+import {
+	isAgyModel,
+	parseWorkerCandidateSpec,
+	resolveRubatoProviderOverlayPath,
+	runAgyWorker,
+	runWorkerWithFailover,
+} from "./worker-models.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_TIMEOUT_MS = 45 * 60_000;
@@ -306,7 +310,9 @@ function runPiEgoAttempt({
 async function main() {
 	const opts = parseCliArgs(process.argv.slice(2));
 	const tier = normalizeBrowserTier(opts.tier, DEFAULT_BROWSER_TIER);
-	const thinking = normalizeThinkingLevel(opts.effort, DEFAULT_EGO_THINKING);
+	const explicitEffort = typeof opts.effort === "string" && opts.effort.trim()
+		? normalizeThinkingLevel(opts.effort, DEFAULT_EGO_THINKING)
+		: undefined;
 	const workerEnv = buildWorkerEnv();
 	const dir = opts.promptFile ? dirname(resolve(opts.promptFile)) : null;
 	const sessionFile = (opts.sessionFile || "").trim() || (dir ? workerFiles(dir).session : "");
@@ -317,22 +323,31 @@ async function main() {
 	};
 	const explicitFallbackList = String(opts.fallbackModels || "")
 		.split(",")
-		.map((item) => item.trim())
+		.map((item) => parseWorkerCandidateSpec(item, explicitEffort ?? null))
 		.filter(Boolean);
-	const primaryModel = (opts.model || "").trim();
-	const candidates = explicitFallbackList.length > 0
-		? [...new Set([primaryModel, ...explicitFallbackList].filter(Boolean))]
-		: primaryModel
-			? [primaryModel]
-			: resolveEgoModelCandidatesForTier(readBrowserAgentSettings({ env: workerEnv }), tier, workerEnv);
-	const initialModel = candidates[0] || resolveDefaultEgoModel(workerEnv, tier) || "";
+	const primarySpec = parseWorkerCandidateSpec(opts.model || "", explicitEffort ?? null);
+	let candidates;
+	if (explicitFallbackList.length > 0) {
+		const seen = new Set();
+		candidates = [primarySpec, ...explicitFallbackList].filter((entry) => {
+			if (!entry || seen.has(entry.model)) return false;
+			seen.add(entry.model);
+			return true;
+		});
+	} else if (primarySpec) {
+		candidates = [primarySpec];
+	} else {
+		candidates = resolveEgoCandidates({ tier, env: workerEnv, explicitEffort });
+	}
+	const initialModel = candidates[0]?.model || "";
+	const initialEffort = normalizeThinkingLevel(candidates[0]?.effort ?? explicitEffort, DEFAULT_EGO_THINKING);
 	const fail = (error, extra = {}) => {
 		finish({
 			ok: false,
 			backend: "ego",
 			tier,
 			model: extra.model || initialModel || undefined,
-			effortSetting: thinking,
+			effortSetting: extra.effortSetting || initialEffort,
 			error,
 			...extra,
 		});
@@ -360,13 +375,14 @@ async function main() {
 	const outcome = await runWorkerWithFailover({
 		candidates,
 		dir,
-		runCandidate: async (candidateModel) => {
+		runCandidate: async (candidateModel, _idx, entry) => {
+			const candidateThinking = normalizeThinkingLevel(entry?.effort ?? explicitEffort, DEFAULT_EGO_THINKING);
 			if (isAgyModel(candidateModel)) {
 				const res = await runAgyWorker({
 					prompt,
 					systemPrompt: buildEgoWorkerSystemPrompt(),
 					model: candidateModel,
-					effort: thinking,
+					effort: candidateThinking,
 					cwd: process.cwd(),
 					env: workerEnv,
 					timeoutMs: opts.timeoutMs,
@@ -376,23 +392,25 @@ async function main() {
 				});
 				return {
 					...res,
+					effortSetting: res.effortSetting ?? candidateThinking,
 					...(res.sessionId ? { agySessionId: res.sessionId } : {}),
 				};
 			}
 			if (!piCli) {
 				return { ok: false, turns: 0, error: "Could not locate @earendil-works/pi-coding-agent CLI to run the ego browser worker." };
 			}
-			return runPiEgoAttempt({
+			const res = await runPiEgoAttempt({
 				piCli,
 				workerEnv,
 				dir,
 				sessionFile,
-				thinking,
+				thinking: candidateThinking,
 				model: candidateModel,
 				prompt,
 				timeoutMs: opts.timeoutMs,
 				progress,
 			});
+			return { ...res, effortSetting: candidateThinking };
 		},
 	});
 
@@ -403,7 +421,7 @@ async function main() {
 			tier,
 			answer: outcome.answer,
 			model: outcome.model,
-			effortSetting: outcome.effortSetting ?? thinking,
+			effortSetting: outcome.effortSetting ?? initialEffort,
 			turns: outcome.turns,
 			usage: outcome.usage,
 			...(outcome.sessionFile ? { sessionFile: outcome.sessionFile } : {}),

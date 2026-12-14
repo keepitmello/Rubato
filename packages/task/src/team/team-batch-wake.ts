@@ -8,8 +8,9 @@ import type { TaskRecord } from "../state"
  * A resident member's turn end is not assignment completion. Wake only after every roster member
  * finishes, all assigned board work closes, and no peer work remains queued. An empty board proves
  * nothing; a missing result is reported as stalled rather than successful. When the team reaches
- * quiescence (0 running members, no queued work for a live resident) with unfinished board items
- * stuck on stopped/inactive members, wake once with what completed and what is blocked.
+ * quiescence (0 running members, no queued work for any live resident) with unfinished board items
+ * remaining — whether members stopped/errored or all completed and parked without closing the
+ * board — wake once with what completed and which board items remain open.
  *
  * Publish a stable batch id to the durable lead mailbox before advancing aggregate_woken_epoch.
  * The mailbox owns reservation, persistence acknowledgment and restart dedupe. An in-memory steer
@@ -68,22 +69,12 @@ export function decideTeamBatchWake(input: DecideTeamBatchWakeInput): TeamBatchD
   if (input.openBoardItems > 0) {
     const liveResident = input.members.filter((member) => isLiveResidentCompleted(member.record))
     const inactive = input.members.filter((member) => !isLiveResidentCompleted(member.record))
-    if (inactive.length === 0) {
-      return { kind: "wait", reason: `open-board-items:${input.openBoardItems}` }
-    }
     // Queued mail for a live resident member will auto-wake it; mail for a stopped/inactive member
     // will never be delivered and must not hold quiescence forever.
     for (const member of liveResident) {
       if (input.pendingInbound.has(member.memberName)) {
         return { kind: "wait", reason: `member-has-queued-work:${member.memberName}` }
       }
-    }
-    const liveResidentNames = new Set(liveResident.map((member) => member.memberName))
-    const stuckTasks = input.openTasks === undefined
-      ? []
-      : input.openTasks.filter((task) => task.owner === undefined || !liveResidentNames.has(task.owner))
-    if (input.openTasks !== undefined && stuckTasks.length === 0) {
-      return { kind: "wait", reason: `open-board-items:${input.openBoardItems}` }
     }
     const owed = input.members.some((member) => aggregateWokenEpoch(member.record) < runEpoch(member.record))
     if (!owed) return { kind: "wait", reason: "already-woken" }
@@ -92,7 +83,7 @@ export function decideTeamBatchWake(input: DecideTeamBatchWakeInput): TeamBatchD
       members: input.members,
       completed: liveResident,
       inactive,
-      openTasks: stuckTasks,
+      openTasks: input.openTasks ?? [],
       openBoardItems: input.openBoardItems,
     }
   }
@@ -320,8 +311,15 @@ function buildBlockedMessage(
   openBoardItems: number,
 ): ParentNotifierMessage {
   const openCount = openTasks.length > 0 ? openTasks.length : openBoardItems
+  const inactiveNames = new Set(inactive.map((member) => member.memberName))
+  const hasTaskOnInactive = inactive.length > 0 && (
+    openTasks.length === 0 || openTasks.some((task) => task.owner === undefined || inactiveNames.has(task.owner))
+  )
+  const header = hasTaskOnInactive
+    ? `Team batch quiescent · ${team.teamName} · 0 running, ${openCount} open task(s) stuck on inactive member(s)`
+    : `Team batch quiescent · ${team.teamName} · 0 running, ${openCount} open board task(s) remaining`
   const lines: string[] = [
-    `Team batch quiescent · ${team.teamName} · 0 running, ${openCount} open task(s) stuck on inactive member(s)`,
+    header,
   ]
   if (completedDetails.length > 0) {
     lines.push(buildCompletionMessage(completedDetails).content)

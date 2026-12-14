@@ -6,7 +6,7 @@ import { InteractiveMode, getMarkdownTheme, initTheme } from "@earendil-works/pi
 
 import { loadPiFeatures, PI_FEATURE_NAMES } from "../../feature-catalog.mjs";
 import { CANDIDATE_FEATURE_NAMES } from "../rubato-components/candidate-main.mjs";
-import { COMPANION_DIRECT_SESSION_TOOLS, COMPANION_ONLY_TOOLS, COMPANION_WITHHELD_TOOLS, DELIVERY_MODES, DELIVER_REQUEST, EFFORT_LEVELS, SESSION_MESSAGE_TYPE, SESSION_TOOL_NAMES, buildEnvelope, createSessionLinkFactories, createSessionTools, parseDelivery, sessionMessageHeader } from "./index.mjs";
+import { ALLOCATION_NOTE_TOOL, AGENT_DISPATCH_BLOCK, COMPANION_DIRECT_SESSION_TOOLS, COMPANION_ONLY_TOOLS, COMPANION_WITHHELD_TOOLS, DELIVERY_MODES, DELIVER_REQUEST, EFFORT_LEVELS, MODEL_GUIDE_REFRESH_BLOCK, SESSION_MESSAGE_TYPE, SESSION_TOOL_NAMES, buildEnvelope, createSessionLinkFactories, createSessionTools, installModelGuideRuntime, parseDelivery, sessionMessageHeader } from "./index.mjs";
 import { LEAD_ACK } from "./message.mjs";
 import { createSessionMcpTools } from "../provider-execution/session-mcp.mjs";
 
@@ -156,15 +156,17 @@ test("a queued completion costs no second wake only after this companion answere
 
 test("without a sessionLink no conversation tool is registered, but received messages still land and render", () => {
   const pi = install(undefined);
-  assert.equal(pi.tools.size, 0);
+  assert.deepEqual([...pi.tools.keys()], [ALLOCATION_NOTE_TOOL]);
   assert.ok(pi.rpcHandlers.has(DELIVER_REQUEST));
   assert.ok(pi.renderers.has(SESSION_MESSAGE_TYPE));
 });
 
 test("the conversation tools carry the frozen names and descriptions that state the operating rules", () => {
   const pi = install(fakeLink().link);
-  assert.deepEqual([...pi.tools.keys()], ["session_list", "session_read", "session_search", "session_wait", "session_send", "session_create", "session_fork", "session_cache_warming"]);
-  assert.deepEqual([...pi.tools.keys()], [...SESSION_TOOL_NAMES]);
+  const sessionToolNames = [...pi.tools.keys()].filter((name) => name !== ALLOCATION_NOTE_TOOL);
+  assert.deepEqual(sessionToolNames, ["session_list", "session_read", "session_search", "session_wait", "session_send", "session_create", "session_fork", "session_cache_warming"]);
+  assert.deepEqual(sessionToolNames, [...SESSION_TOOL_NAMES]);
+  assert.ok(pi.tools.has(ALLOCATION_NOTE_TOOL));
   for (const tool of pi.tools.values()) {
     assert.ok(tool.description.length > 40, tool.name);
     assert.equal(tool.parameters.type, "object", tool.name);
@@ -377,7 +379,7 @@ test("session_create prints the lead seats in quota order next to the Quota line
     /\nQuota: Recommend: Neon > Claude\nAllocation now: Lead main → agy\/main\/gemini-4-neon \(medium\) > anthropic\/claude-opus-5-5 \(high\)$/);
 });
 
-test("only the companion's session_create description carries the lead seats from Settings › Models", async (t) => {
+test("session_create descriptions carry no dynamic allocation suffix (live allocation is injected on model-guide read)", async (t) => {
   const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -394,9 +396,115 @@ test("only the companion's session_create description carries the lead seats fro
     leadLight: { usual: [{ model: "anthropic/claude-sonnet-5-5", effort: "high" }], reserve: [] },
   } }));
   const companion = createSessionTools(() => ({}), { companion: true }).find((tool) => tool.name === "session_create").description;
-  assert.match(companion, /Model allocation from Settings › Models[^\n]*\n- Lead main: usual anthropic\/claude-opus-5-5 \(high\)\n- Lead light: usual anthropic\/claude-sonnet-5-5 \(high\)\n/);
+  assert.doesNotMatch(companion, /Model allocation from Settings/);
+  assert.match(companion, /model-guide/);
   const ordinary = createSessionTools(() => ({})).find((tool) => tool.name === "session_create").description;
   assert.doesNotMatch(ordinary, /Model allocation/);
+});
+
+test("model-guide runtime injects live allocation on read, gates Agent/team_create, refreshes mid-window, and saves notes without materializing seats", async (t) => {
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "rubato-mg-runtime-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const configPath = join(dir, "agent-allocation.json");
+  const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: configPath };
+  const rawSkill = readFileSync(join(import.meta.dirname, "../../../skills/model-guide/SKILL.md"), "utf8");
+
+  const handlers = {};
+  const tools = new Map();
+  const pi = {
+    on: (name, fn) => (handlers[name] ??= []).push(fn),
+    registerTool: (tool) => tools.set(tool.name, tool),
+  };
+  installModelGuideRuntime(pi, { env, configPath, connected: new Set(["anthropic", "agy"]) });
+  const callHook = (event) => handlers.tool_call.map((fn) => fn(event, {})).find(Boolean);
+  const resultHook = (event) => handlers.tool_result.map((fn) => fn(event, {})).find(Boolean);
+
+  // 1. Agent & team_create blocked before reading dispatching + model-guide.
+  assert.equal(callHook({ toolName: "Agent", toolCallId: "a1", input: {} })?.block, true);
+  assert.equal(callHook({ toolName: "team_create", toolCallId: "t1", input: {} })?.reason, AGENT_DISPATCH_BLOCK);
+  assert.equal(callHook({ toolName: "session_create", toolCallId: "s1", input: {} })?.reason, AGENT_DISPATCH_BLOCK);
+  // computer_use is blocked on model-guide only; browser_agent when Aside (default) is NOT blocked.
+  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c1", input: {} })?.block, true);
+  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b1", input: {} }), undefined);
+
+  // 2. Read dispatching + model-guide; model-guide receives live injected allocation.
+  callHook({ toolName: "read", toolCallId: "r1", input: { path: "~/.agents/skills/dispatching/SKILL.md" } });
+  resultHook({ toolName: "read", toolCallId: "r1", isError: false, content: [{ type: "text", text: "dispatching" }] });
+  callHook({ toolName: "read", toolCallId: "r2", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
+  const injected = resultHook({ toolName: "read", toolCallId: "r2", isError: false, content: [{ type: "text", text: rawSkill }] });
+  assert.match(injected.content[0].text, /- Lead main: usual anthropic\/claude-opus-5-5 \(high\), agy\/main\/gemini-4-neon \(high\) \[quota spread\]/);
+  assert.match(injected.content[0].text, /- Browser & Computer use main: usual anthropic\/claude-sonnet-5-5 \(high\), agy\/main\/gemini-4-neon \(medium\) \[quota spread\]/);
+  assert.match(injected.content[0].text, /- Browser & Computer use light: usual anthropic\/claude-haiku-5-5 \(high\), agy\/main\/gemini-4-neon \(low\) \[quota spread\]/);
+
+  // 3. Agent & team_create now pass.
+  assert.equal(callHook({ toolName: "Agent", toolCallId: "a2", input: {} }), undefined);
+  assert.equal(callHook({ toolName: "team_create", toolCallId: "t2", input: {} }), undefined);
+  assert.equal(callHook({ toolName: "session_create", toolCallId: "s2", input: {} }), undefined);
+  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c2", input: {} }), undefined);
+
+  // 4. Editing allocation mid-window blocks with refresh-only message (no need to re-read dispatching).
+  writeFileSync(configPath, JSON.stringify({
+    version: 1,
+    seats: { leadMain: { usual: [{ model: "anthropic/claude-opus-5-5", effort: "high" }], reserve: [], spreadQuota: false } },
+    rules: [{ kind: "note", text: "Live refreshed note." }],
+  }));
+  const stale = callHook({ toolName: "Agent", toolCallId: "a3", input: {} });
+  assert.equal(stale?.block, true);
+  assert.equal(stale?.reason, MODEL_GUIDE_REFRESH_BLOCK);
+  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c3", input: {} })?.block, true);
+
+  // 5. Re-reading ONLY model-guide refreshes live content and unblocks Agent.
+  callHook({ toolName: "read", toolCallId: "r3", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
+  const refreshed = resultHook({ toolName: "read", toolCallId: "r3", isError: false, content: [{ type: "text", text: rawSkill }] });
+  assert.match(refreshed.content[0].text, /- Note: Live refreshed note\./);
+  assert.equal(callHook({ toolName: "Agent", toolCallId: "a4", input: {} }), undefined);
+
+  // 6. Deferred agent_allocation_note tool saves standing notes without materializing untouched seats.
+  const noteTool = tools.get(ALLOCATION_NOTE_TOOL);
+  assert.equal(noteTool.exposure, undefined, "must stay deferred behind tool_search");
+  rmSync(configPath, { force: true });
+  const added = await noteTool.execute("n1", { action: "add", text: "Use Opus for architecture." });
+  assert.match(added.content[0].text, /Saved standing model note/);
+  const onDisk = JSON.parse(readFileSync(configPath, "utf8"));
+  assert.deepEqual(onDisk.seats, {}, "untouched seats must stay unset");
+  assert.deepEqual(onDisk.rules, [{ kind: "note", text: "Use Opus for architecture." }]);
+});
+
+test("model-guide pre-read gate applies to browser_agent only when ego backend is active (without requiring dispatching)", async (t) => {
+  const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "rubato-mg-ego-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const configPath = join(dir, "agent-allocation.json");
+  const rawSkill = readFileSync(join(import.meta.dirname, "../../../skills/model-guide/SKILL.md"), "utf8");
+
+  const handlers = {};
+  const pi = { on: (name, fn) => (handlers[name] ??= []).push(fn), registerTool() {} };
+  installModelGuideRuntime(pi, { env: { HOME: dir }, configPath, connected: new Set(["anthropic"]), isBrowserEgo: () => true });
+  const callHook = (event) => handlers.tool_call.map((fn) => fn(event, {})).find(Boolean);
+  const resultHook = (event) => handlers.tool_result.map((fn) => fn(event, {})).find(Boolean);
+
+  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b1", input: {} })?.block, true);
+  // Reading ONLY model-guide (not dispatching) unblocks browser_agent (ego) and computer_use.
+  callHook({ toolName: "read", toolCallId: "r1", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
+  resultHook({ toolName: "read", toolCallId: "r1", isError: false, content: [{ type: "text", text: rawSkill }] });
+  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b2", input: {} }), undefined);
+  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c2", input: {} }), undefined);
+});
+
+test("model-guide pre-read gate skips session_create in companion sessions so dispatch-reminder keeps ownership", (t) => {
+  const handlers = {};
+  const pi = { on: (name, fn) => (handlers[name] ??= []).push(fn), registerTool() {} };
+  installModelGuideRuntime(pi, { env: { HOME: "/nonexistent-rubato-test" }, companion: true });
+  const callHook = (event) => handlers.tool_call.map((fn) => fn(event, {})).find(Boolean);
+
+  assert.equal(callHook({ toolName: "session_create", toolCallId: "s1", input: {} }), undefined);
+  assert.equal(callHook({ toolName: "Agent", toolCallId: "a1", input: {} })?.block, true);
+  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c1", input: {} })?.block, true);
 });
 
 test("companion dispatch hint matches window-scoped skill reading instead of per-turn", () => {

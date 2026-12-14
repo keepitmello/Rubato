@@ -12,13 +12,13 @@ export type ComputerUseTierThinking = Record<ComputerUseTier, ComputerUseThinkin
 
 export interface ComputerUseSettingsStatus {
   readonly supported: boolean;
-  readonly models: ComputerUseTierModels;
-  readonly defaultModels: ComputerUseTierModels;
+  readonly models?: ComputerUseTierModels;
+  readonly defaultModels?: ComputerUseTierModels;
   readonly resolvedAutoModels?: ComputerUseTierModels;
-  readonly thinking: ComputerUseThinking;
-  readonly defaultThinking: ComputerUseThinking;
-  readonly thinkingByTier: ComputerUseTierThinking;
-  readonly defaultThinkingByTier: ComputerUseTierThinking;
+  readonly thinking?: ComputerUseThinking;
+  readonly defaultThinking?: ComputerUseThinking;
+  readonly thinkingByTier?: ComputerUseTierThinking;
+  readonly defaultThinkingByTier?: ComputerUseTierThinking;
   readonly resolvedAutoThinking?: Record<ComputerUseTier, ComputerUseThinking>;
   readonly configPath: string;
   readonly configError: "invalid" | "unreadable" | null;

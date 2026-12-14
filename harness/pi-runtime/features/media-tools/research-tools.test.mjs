@@ -94,7 +94,7 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 		buildToolSearchResultText(BROWSER_AGENT, browserMatches),
 		/^- browser_agent — Run a web research or browser automation task asynchronously on the configured browser backend/m,
 	);
-	assert.match(browserMatches[0].doc.description, /Choose 'tier' \(fast, standard, deep, visual\)/);
+	assert.match(browserMatches[0].doc.description, /Choose 'tier' \('main' default, or 'light'/);
 	assert.doesNotMatch(browserMatches[0].doc.description, /unrequested posts/);
 	assert.equal(search.search("deep_research")[0]?.name, DEEP_RESEARCH);
 	hooks.get("session_start")({}, ctx);
