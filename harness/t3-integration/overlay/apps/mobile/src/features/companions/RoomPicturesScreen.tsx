@@ -9,7 +9,7 @@ import { ActivityIndicator, Alert, FlatList, Pressable, useWindowDimensions, Vie
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { buildThreadFeed } from "../../lib/threadActivity";
+import { buildThreadFeed } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useAssetUrl } from "../../state/assets";
 import { fetchRoomPicture } from "./avatarPicture";
 import { copy } from "./copy";

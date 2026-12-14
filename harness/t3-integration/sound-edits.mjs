@@ -134,8 +134,6 @@ export const soundEdits = {
         '  ),',
         '',
       ].join('\n')],
-    ['  inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),\n',
-      '  notificationCompletionSound: Schema.optionalKey(NotificationSound),\n  notificationInputSound: Schema.optionalKey(NotificationSound),\n  notificationCompanionSound: Schema.optionalKey(NotificationSound),\n'],
   ],
   'apps/web/src/threadNotifications.ts': [
     // T3's own two sounds stay imported: unlockNotificationAudio still preloads them by URL.

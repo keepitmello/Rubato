@@ -97,7 +97,7 @@ export const threadFoldersEdits = {
         '',
       ].join('\n')],
     // After the project scope it gives way to.
-    ['  const toggleProjectScopeKey = (key: string) =>\n',
+    ['  const toggleProjectScopeKey = useStableCallback((key: string) =>\n',
       [
         '  // Rubato: the folder the list is narrowed to, in place of a project, and where a',
         '  // thread started meanwhile goes (thread-folders-edits.mjs).',
@@ -156,12 +156,13 @@ export const threadFoldersEdits = {
       'replace'],
     ['              ) : scopedProjectGroups.length > 0 ? (\n                <>\n                  <span>\n                    {settledCount > 0\n',
       '              ) : rubatoFolder !== null ? (\n                <span>{`No threads in ${rubatoFolder.name} yet`}</span>\n'],
-    ['          api.contextMenu.show(\n            buildThreadActionMenuItems({\n',
-      '          api.contextMenu.show(\n            // Rubato: Move to folder (thread-folders-edits.mjs).\n            withRubatoFolderMenu(rubatoFolders, thread, buildThreadActionMenuItems({\n',
+    ['          api.contextMenu.show(\n            buildSidebarThreadMenuItems({\n',
+      '          api.contextMenu.show(\n            // Rubato: Move to folder (thread-folders-edits.mjs).\n            withRubatoFolderMenu(rubatoFolders, thread, buildSidebarThreadMenuItems({\n',
       'replace'],
-    ['              snoozePresets,\n            }),\n            position,\n            source,\n          ),\n        );\n        if (clicked._tag === "Failure" || clicked.value === null) return;\n',
+    ['              snoozePresets,\n              confirmsDelete: confirmThreadDelete,\n            }),\n            position,\n            source,\n          ),\n        );\n        if (clicked._tag === "Failure" || clicked.value === null) return;\n',
       [
         '              snoozePresets,',
+        '              confirmsDelete: confirmThreadDelete,',
         '            })),',
         '            position,',
         '            source,',
@@ -196,8 +197,8 @@ export const threadFoldersEdits = {
   ],
   // Folders narrow the list before anything else reads it.
   'apps/mobile/src/features/home/HomeRouteScreen.tsx': [
-    ["  const threads = useWithoutCompanionThreads(\n    useLaunchingThreads(useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible)),\n  );",
-      "  // Rubato: the chosen thread folder narrows the list (thread-folders-edits.mjs).\n  const threads = useInRubatoFolder(\n    useWithoutCompanionThreads(\n      useLaunchingThreads(useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible)),\n    ),\n  );",
+    ["  const threads = useWithoutCompanionThreads(\n    useLaunchingThreads(\n      useAtomValueWhileVisible(\n        searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,\n        visible,\n      ),\n    ),\n  );",
+      "  // Rubato: the chosen thread folder narrows the list (thread-folders-edits.mjs).\n  const threads = useInRubatoFolder(\n    useWithoutCompanionThreads(\n      useLaunchingThreads(\n        useAtomValueWhileVisible(\n          searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,\n          visible,\n        ),\n      ),\n    ),\n  );",
       'replace'],
     ["import { useWithoutCompanionThreads } from \"../rubato-shell/companionThreads\";\n",
       "import { useInRubatoFolder } from \"../rubato-shell/threadFolders\";\n"],
@@ -223,19 +224,21 @@ export const threadFoldersEdits = {
       'replace'],
   ],
   // A thread's long-press menu: Move to Folder, after Rename.
-  'apps/mobile/src/features/threads/thread-list-v2-items.tsx': [
-    ['import { threadEnvironment } from "../../state/threads";\n',
+  'apps/mobile/src/features/threads/thread-list-items.tsx': [
+    ['import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";\n',
       'import { useRubatoThreadFolderMenu } from "../rubato-shell/threadFolders";\n'],
-    ["  const titleMenuItems = useMemo<MenuAction[]>(\n    () => [\n      {\n        id: \"rename\",\n        title: gt({ context: \"verb, thread action\" })`Rename`,\n        image: \"square.and.pencil\",\n      },\n",
-      "  // Rubato: Move to Folder (thread-folders-edits.mjs).\n  const rubatoFolderMenu = useRubatoThreadFolderMenu(thread);\n  const titleMenuItems = useMemo<MenuAction[]>(\n    () => [\n      {\n        id: \"rename\",\n        title: gt({ context: \"verb, thread action\" })`Rename`,\n        image: \"square.and.pencil\",\n      },\n      ...rubatoFolderMenu.items,\n",
+    ['  const menuActions = useMemo<MenuAction[]>(() => {\n',
+      '  // Rubato: Move to Folder (thread-folders-edits.mjs).\n  const rubatoFolderMenu = useRubatoThreadFolderMenu(thread);\n'],
+    ["      {\n        id: \"rename\",\n        title: gt({ context: \"verb, thread action\" })`Rename`,\n        image: \"square.and.pencil\",\n      },\n    ];\n",
+      "      {\n        id: \"rename\",\n        title: gt({ context: \"verb, thread action\" })`Rename`,\n        image: \"square.and.pencil\",\n      },\n      ...rubatoFolderMenu.items,\n    ];\n",
       'replace'],
-    ["    [\n      canTurnIntoProject,\n      gt,\n      m,\n      props.titleRegenerationSupported,\n",
-      "    [\n      canTurnIntoProject,\n      gt,\n      m,\n      rubatoFolderMenu.items,\n      props.titleRegenerationSupported,\n",
+    ["    groupMenuItems,\n    onStartMultiSelect,\n",
+      "    groupMenuItems,\n    rubatoFolderMenu.items,\n    onStartMultiSelect,\n",
       'replace'],
-    ["      if (nativeEvent.event === \"new-thread-on-branch\") onNewThreadOnBranch(thread);\n",
+    ["      if (nativeEvent.event === \"rename\") handleRename();\n",
       "      if (rubatoFolderMenu.handle(nativeEvent.event)) return;\n"],
-    ["    [\n      gt,\n      m,\n      onNewThreadOnBranch,\n      thread,\n",
-      "    [\n      gt,\n      m,\n      onNewThreadOnBranch,\n      rubatoFolderMenu,\n      thread,\n",
+    ["      gt,\n      m,\n      onNewThreadOnBranch,\n      onStartMultiSelect,\n      thread,\n",
+      "      gt,\n      m,\n      onNewThreadOnBranch,\n      onStartMultiSelect,\n      rubatoFolderMenu,\n      thread,\n",
       'replace'],
   ],
 };

@@ -29,7 +29,7 @@ export const browserMirrorEdits = {
       lines(
         '  pullRequestsAvailable: boolean;',
         '  deviceAvailable: boolean;',
-        '  sideChatAvailable?: boolean;',
+        '  subagentsAvailable?: boolean;',
         '',
       ),
       lines(
@@ -135,7 +135,7 @@ export const browserMirrorEdits = {
       ),
     ],
     [
-      '      <ExpandedImageDialogHost threadKey={routeThreadKey} />\n',
+      '      <ExpandedImageDialogHost\n        threadKey={routeThreadKey}\n',
       lines(
         '      {embedded ? null : (',
         '        <RubatoBrowserMirrorOverlay',

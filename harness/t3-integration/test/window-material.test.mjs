@@ -181,11 +181,10 @@ test('glass that loses its blur over a material paints solid, so the page text u
 test('the setting is a client setting the desktop window is made from', { skip: !process.env.T3_SOURCE }, async () => {
   const { source, effect } = t3Modules(process.env.T3_SOURCE);
   const Schema = await effect('Schema');
-  const { ClientSettingsSchema, ClientSettingsPatch, DEFAULT_CLIENT_SETTINGS } = await source('packages/contracts/src/settings.ts');
+  const { ClientSettingsSchema, DEFAULT_CLIENT_SETTINGS } = await source('packages/contracts/src/settings.ts');
   assert.equal(DEFAULT_CLIENT_SETTINGS.sidebarMaterial, undefined, 'no saved value means the machine default');
   for (const value of SIDEBAR_MATERIALS) {
     assert.equal(Schema.decodeUnknownSync(ClientSettingsSchema)({ sidebarMaterial: value }).sidebarMaterial, value);
-    assert.equal(Schema.decodeUnknownSync(ClientSettingsPatch)({ sidebarMaterial: value }).sidebarMaterial, value);
   }
   assert.throws(() => Schema.decodeUnknownSync(ClientSettingsSchema)({ sidebarMaterial: 'glass' }));
 
@@ -206,7 +205,7 @@ test('Liquid Glass ships as a macOS-only optional dependency, locked', { skip: !
   assert.equal(desktop.optionalDependencies?.['electron-liquid-glass'], '1.1.1');
   assert.equal(desktop.dependencies['electron-liquid-glass'], undefined);
   const lock = await applied('pnpm-lock.yaml');
-  assert.match(lock, /\n    optionalDependencies:\n      electron-liquid-glass:\n        specifier: 1\.1\.1\n        version: 1\.1\.1\n\n  apps\/marketing:\n/);
+  assert.match(lock, /\n    optionalDependencies:\n      electron-liquid-glass:\n        specifier: 1\.1\.1\n        version: 1\.1\.1\n\n  apps\/docs:\n/);
   assert.match(lock, /\n  electron-liquid-glass@1\.1\.1:\n    resolution: \{integrity: sha512-[^}]+\}\n    engines: \{node: '>=18'\}\n    os: \[darwin\]\n/);
   // Loaded by a name the bundler cannot follow, so it is not inlined.
   const main = await applied('apps/desktop/src/window/rubatoWindowMaterial.ts');

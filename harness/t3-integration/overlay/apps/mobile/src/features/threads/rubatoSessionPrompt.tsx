@@ -6,14 +6,16 @@
 // the first message is queued, takes the choice for the thread the message will open.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { Menu } from "../../components/ui/Menu";
 import * as Haptics from "expo-haptics";
 import { createContext, use, useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
+import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { postRubato } from "../companions/rubatoHttp";
@@ -70,36 +72,58 @@ export function RubatoSessionPromptDraft(props: { readonly draftKey: string | nu
 export function RubatoSessionPromptSection(props: {
   readonly environmentId: EnvironmentId | null;
   readonly instanceId: string | null | undefined;
-  readonly onOpen: () => void;
 }) {
   const draftKey = use(DraftContext);
   useAtomValue(environmentServerConfigsAtom);
   const available = draftKey !== null && opensOnPrompt(props.environmentId, props.instanceId);
   const choice = useSyncExternalStore(subscribe, () => rubatoSessionPromptChoice(draftKey));
+  const rows = useRubatoSessionPromptRows(available, props.environmentId, () => {});
   useEffect(() => {
     if (available && props.environmentId) void loadLibrary(props.environmentId).catch(() => {});
   }, [available, props.environmentId]);
-  if (!available) return null;
+  if (!available || !rows) return null;
   return (
-    <>
-      <Text className="px-5 pb-2 pt-5 text-sm font-t3-medium text-foreground-muted">{RUBATO_SESSION_PROMPT_TITLE}</Text>
-      <View className="mx-4 overflow-hidden rounded-2xl bg-grouped-card">
-        <Pressable
+    <View className="mb-3">
+      <Text className="mb-1.5 pl-1.5 text-xs font-t3-semibold text-foreground-muted">{RUBATO_SESSION_PROMPT_TITLE}</Text>
+      <View
+        className="overflow-hidden bg-grouped-card"
+        style={{ borderRadius: Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios }}
+      >
+        <Menu
+          accessible
           accessibilityRole="button"
           accessibilityLabel={`${RUBATO_SESSION_PROMPT_TITLE}: ${choice?.label ?? "Rubato 기본"}`}
-          onPress={props.onOpen}
-          className="flex-row items-center gap-2 bg-grouped-card px-4 py-2 active:bg-subtle"
-          style={{ minHeight: ROW_MIN_HEIGHT.item }}
+          actions={rows.map((item) => ({
+            id: item.id,
+            title: item.label,
+            ...(item.description ? { subtitle: item.description } : {}),
+            state: item.selected ? "on" : "off",
+            attributes: { disabled: !!item.disabled },
+          }))}
+          onPressAction={({ nativeEvent }) => {
+            const row = rows.find((item) => item.id === nativeEvent.event);
+            if (row && !row.disabled) row.onPress();
+          }}
         >
-          <Text className="text-sm font-t3-medium text-foreground">새 대화</Text>
-          <View className="flex-1" />
-          <Text className={choice ? "text-sm text-primary" : "text-sm text-foreground-muted"} numberOfLines={1}>
-            {choice?.label ?? "Rubato 기본"}
-          </Text>
-          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" type="monochrome" />
-        </Pressable>
+          <View
+            className="flex-row items-center gap-2 bg-grouped-card px-4 py-2"
+            style={{ minHeight: ROW_MIN_HEIGHT.item }}
+          >
+            <Text className="text-sm font-t3-medium text-foreground">새 대화</Text>
+            <View className="flex-1" />
+            <Text className={choice ? "text-sm text-primary" : "text-sm text-foreground-muted"} numberOfLines={1}>
+              {choice?.label ?? "Rubato 기본"}
+            </Text>
+            <SymbolView
+              name={{ ios: "chevron.up.chevron.down", android: "keyboard_arrow_down" }}
+              size={12}
+              tintColorClassName="accent-icon-subtle"
+              type="monochrome"
+            />
+          </View>
+        </Menu>
       </View>
-    </>
+    </View>
   );
 }
 

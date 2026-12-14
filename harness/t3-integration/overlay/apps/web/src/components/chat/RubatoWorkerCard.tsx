@@ -85,14 +85,18 @@ export function RubatoTimelineWorkerCard({
       : null,
   );
   const fetched = detail.data?.item;
-  const item = fetched?.type === projectedItem.item.type ? fetched : projectedItem.item;
-  const isBrowser = normalizeWorkerToolName(item.toolName) === "browser_agent";
-  const outputText = toolOutputText(item.output);
+  const item =
+    fetched && fetched.type === projectedItem.item.type
+      ? (fetched as typeof projectedItem.item)
+      : projectedItem.item;
+  const toolItem = item.type === "dynamic_tool" ? item : null;
+  const isBrowser = toolItem ? normalizeWorkerToolName(toolItem.toolName) === "browser_agent" : false;
+  const outputText = toolOutputText(toolItem?.output);
   const progressPath = parseProgressPath(outputText);
-  const snippet = extractTaskSnippet(item.input);
+  const snippet = extractTaskSnippet(toolItem?.input);
   const inputTier =
-    item.input && typeof item.input === "object" && typeof (item.input as Record<string, unknown>).tier === "string"
-      ? String((item.input as Record<string, unknown>).tier)
+    toolItem?.input && typeof toolItem.input === "object" && typeof (toolItem.input as Record<string, unknown>).tier === "string"
+      ? String((toolItem.input as Record<string, unknown>).tier)
       : null;
 
   const [expanded, setExpanded] = useState(false);

@@ -26,21 +26,26 @@ const shellBetween = [
   '',
 ].join('\n');
 const outerShell = "          AND message.role IN ('user', 'assistant')\n";
+const outerUserShell = "          AND message.role = 'user'\n";
 
 export const legacyImportEdits = {
   'apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts': [
     [
-      "        AND role IN ('user', 'assistant')\n      ORDER BY created_at ASC, message_id ASC\n",
-      `        AND role IN ('user', 'assistant')\n        AND ${MALFORMED('')}\n      ORDER BY created_at ASC, message_id ASC\n`,
+      "        AND message.role IN ('user', 'assistant')\n        ${\n",
+      `        AND message.role IN ('user', 'assistant')\n        AND ${MALFORMED('message.')}\n        \${\n`,
       'replace',
     ],
-    // The latest-message shell query: its ordinal subquery and its own filter. Taken first,
-    // so the identical subquery of the latest-user query is then the only one left.
+    // The latest-message shell query: its ordinal subquery and its own filter.
     [
       earlier + shellBetween + outerShell,
       earlierFixed + shellBetween + outerShell + `          AND ${MALFORMED('message.')}\n`,
       'replace',
     ],
-    [`${earlier}              AND (\n`, `${earlierFixed}              AND (\n`, 'replace'],
+    // The latest-user shell query: its ordinal subquery only (outer role is already 'user').
+    [
+      earlier + shellBetween + outerUserShell,
+      earlierFixed + shellBetween + outerUserShell,
+      'replace',
+    ],
   ],
 };

@@ -138,7 +138,8 @@ function useCompanionLaunchSessions(visible: boolean) {
         const { environmentId, companionId, ids } = result.value;
         const existing = (nextLaunches ?? workSnapshot.launches).get(environmentId) ?? NO_LAUNCHES;
         if (ids.some((id) => !existing.has(id))) {
-          (nextLaunches ??= new Map(workSnapshot.launches)).set(environmentId, new Set([...existing, ...ids]));
+          if (!nextLaunches) nextLaunches = new Map(workSnapshot.launches);
+          nextLaunches.set(environmentId, new Set([...existing, ...ids]));
         }
         if (companionId) {
           const currentOrigins = (nextOrigins ?? workSnapshot.origins).get(environmentId);
@@ -156,11 +157,13 @@ function useCompanionLaunchSessions(visible: boolean) {
         const { environmentId, placements, workingDismissed } = result.value;
         const prev = (nextPlacements ?? workSnapshot.placements).get(environmentId);
         if (!prev || JSON.stringify(prev) !== JSON.stringify(placements)) {
-          (nextPlacements ??= new Map(workSnapshot.placements)).set(environmentId, placements);
+          if (!nextPlacements) nextPlacements = new Map(workSnapshot.placements);
+          nextPlacements.set(environmentId, placements);
         }
         const prevDismissed = (nextDismissed ?? workSnapshot.workingDismissed).get(environmentId);
         if (!prevDismissed || JSON.stringify(prevDismissed) !== JSON.stringify(workingDismissed)) {
-          (nextDismissed ??= new Map(workSnapshot.workingDismissed)).set(environmentId, workingDismissed);
+          if (!nextDismissed) nextDismissed = new Map(workSnapshot.workingDismissed);
+          nextDismissed.set(environmentId, workingDismissed);
         }
       }
       if (nextLaunches || nextOrigins || nextPlacements || nextDismissed) {

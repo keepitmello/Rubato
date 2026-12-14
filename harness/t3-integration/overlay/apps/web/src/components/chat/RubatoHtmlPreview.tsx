@@ -103,10 +103,10 @@ export function RubatoHtmlPreview(props: {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [expanded]);
 
-  const label = title?.trim() || gt("HTML 미리보기");
-  const toggleLabel = showCode ? gt("미리보기") : gt("코드 보기");
-  const expandLabel = gt("크게 보기");
-  const closeLabel = gt("닫기");
+  const label = title?.trim() || gt`HTML 미리보기`;
+  const toggleLabel = showCode ? gt`미리보기` : gt`코드 보기`;
+  const expandLabel = gt`크게 보기`;
+  const closeLabel = gt`닫기`;
 
   return (
     <>

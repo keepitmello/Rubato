@@ -52,7 +52,7 @@ export const threadForkEdits = {
       '    ...(state.supports.fork\n      ? [{ id: "fork" as const, label: uiText("Fork thread"), icon: "git-branch" }]\n      : []),\n'],
   ],
   'apps/web/src/components/Sidebar.tsx': [
-    ['import {\n  buildDraftActionMenuItems,\n  buildThreadActionMenuItems,\n',
+    ['import {\n  buildDraftActionMenuItems,\n  buildGroupMenuItems,\n  buildSidebarThreadMenuItems,\n',
       'import { forkThread, threadCanFork } from "./sidebar/rubatoThreadFork";\n'],
     ['                titleRegeneration: configLoaded,\n',
       '                titleRegeneration: configLoaded,\n                fork: threadCanFork(thread),\n',

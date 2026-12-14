@@ -79,11 +79,11 @@ export const providerEdits = {
   'apps/web/src/components/onboarding/WelcomePage.tsx': [
     ['import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";',
       'import { RubatoWelcomeAgents, useRubatoWelcomeAgents } from "./RubatoWelcomeAgents";\n'],
-    ['  const agentReady = useWelcomeAgents(environmentId).readyCount > 0;',
+    ['  const { readyCount } = useWelcomeAgents(environmentId);\n  const agentReady = readyCount > 0;',
       '  const rubatoAgents = useRubatoWelcomeAgents(environmentId);\n  const agentReady = rubatoAgents.ready;', 'replace'],
     [
-      '              <AgentsSection\n                environmentId={environmentId}\n                label={label}\n                isPrimary={isPrimary}\n                onImportSourceEnabled={() => scans[0]?.refresh()}\n              />',
-      '              <WelcomeSection title={gt`Agents`}>\n                <RubatoWelcomeAgents environmentId={environmentId} agents={rubatoAgents} />\n              </WelcomeSection>',
+      '            <AgentsSection\n              environmentId={environmentId}\n              label={label}\n              isPrimary={isPrimary}\n              setupInstanceId={setupInstanceId}\n              onImportSourceEnabled={() => scans[0]?.refresh()}\n            />',
+      '            <WelcomeSection title={gt`Agents`}>\n              <RubatoWelcomeAgents environmentId={environmentId} agents={rubatoAgents} />\n            </WelcomeSection>',
       'replace',
     ],
   ],
@@ -168,8 +168,8 @@ export const providerEdits = {
       'replace',
     ],
     [
-      "          <ModelPickerSidebar\n            selectedInstanceId={selectedInstanceId}\n            onSelectInstance={handleSelectInstance}\n            onFocusSearch={focusSearchInput}\n            instanceEntries={sidebarInstanceEntries}\n            showFavorites\n            {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}\n            {...(lockedDisabledInstanceIds\n              ? {\n                  disabledInstanceIds: lockedDisabledInstanceIds,",
-      "          <ModelPickerSidebar\n            selectedInstanceId={railIdOf(selectedInstanceId)}\n            onSelectInstance={handleSelectInstance}\n            onFocusSearch={focusSearchInput}\n            instanceEntries={railEntries}\n            onReorderInstances={pickerOrder.saveOrder}\n            showFavorites\n            {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}\n            {...(railDisabledInstanceIds\n              ? {\n                  disabledInstanceIds: railDisabledInstanceIds,",
+      "          <ModelPickerSidebar\n            selectedInstanceId={selectedInstanceId}\n            onSelectInstance={handleSelectInstance}\n            onFocusSearch={focusSearchInput}\n            instanceEntries={sidebarInstanceEntries}\n            showFavorites\n            {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}\n            {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}\n            {...(lockedDisabledInstanceIds\n              ? {\n                  disabledInstanceIds: lockedDisabledInstanceIds,",
+      "          <ModelPickerSidebar\n            selectedInstanceId={railIdOf(selectedInstanceId)}\n            onSelectInstance={handleSelectInstance}\n            onFocusSearch={focusSearchInput}\n            instanceEntries={railEntries}\n            onReorderInstances={pickerOrder.saveOrder}\n            showFavorites\n            {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}\n            {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}\n            {...(railDisabledInstanceIds\n              ? {\n                  disabledInstanceIds: railDisabledInstanceIds,",
       'replace',
     ],
     [

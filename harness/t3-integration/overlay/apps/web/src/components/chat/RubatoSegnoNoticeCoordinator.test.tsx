@@ -20,7 +20,11 @@ const state = vi.hoisted(() => ({
 
 vi.mock("../../state/shell", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { environmentShell: { stateValueAtom: Atom.family((_id: string) => Atom.make<unknown>(null)) } };
+  const stateAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
+  return {
+    environmentShell: { stateValueAtom: stateAtom },
+    environmentSnapshotAtom: stateAtom,
+  };
 });
 vi.mock("../../state/threads", async () => {
   const { Atom } = await import("effect/reactivity");

@@ -88,7 +88,7 @@ export function RubatoThreadAgentsSheetBody(props: {
         accessibilityRole="button"
         accessibilityLabel={`${agent.name}, ${stateText}`}
         onPress={() => openAgent(agent)}
-        className="flex-row items-center gap-3 border-b border-border py-3 active:opacity-60"
+        className="flex-row items-center gap-3 border-b-[0.5px] border-border py-3 active:opacity-60"
       >
         <AgentModelMark
           model={agent.model}

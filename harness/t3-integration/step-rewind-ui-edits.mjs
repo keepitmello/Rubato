@@ -26,15 +26,15 @@ const lines = (...parts) => parts.join('\n');
 export const stepRewindUiEdits = {
   // A tool group's row names the steps under it, so its rewind lands after the last.
   'apps/web/src/components/chat/MessagesTimeline.logic.ts': [
-    ['      toolIcon?: WorkLogEntry["toolIcon"];\n      hasFailure: boolean;\n',
-      '      toolIcon?: WorkLogEntry["toolIcon"];\n      /** Rubato: the items under this group, for its step rewind. */\n      stepItemIds?: ReadonlyArray<string | undefined>;\n      hasFailure: boolean;\n',
+    ['      toolSourceKey?: string;\n      hasFailure: boolean;\n',
+      '      toolSourceKey?: string;\n      /** Rubato: the items under this group, for its step rewind. */\n      stepItemIds?: ReadonlyArray<string | undefined>;\n      hasFailure: boolean;\n',
       'replace'],
     ['            hiddenCount: visibleGroupedEntries.length,\n            expanded,\n',
       '            hiddenCount: visibleGroupedEntries.length,\n            stepItemIds: visibleGroupedEntries.map((entry) => entry.projectedItem?.item.id),\n            expanded,\n',
       'replace'],
   ],
   'apps/web/src/components/chat/MessagesTimeline.tsx': [
-    ['import { WorkLogBlock } from "./WorkLog";\n', lines(
+    ['import { WorkLogBlock, WorkLogRow } from "./WorkLog";\n', lines(
       'import {',
       '  RUBATO_STEP_DROPPED_CLASS,',
       '  RubatoStepRewindButton,',
@@ -143,11 +143,13 @@ export const stepRewindUiEdits = {
       'import { RubatoStepRewindButton } from "./RubatoStepRewind";\n'],
     [lines(
       '  const ctx = use(TimelineRowCtx);',
+      '  const serverIcon = useMcpServerIcon(row.toolSourceKey);',
       '  return (',
       '    <WorkGroupHeader',
       '      label={row.summary}',
       ''), lines(
       '  const ctx = use(TimelineRowCtx);',
+      '  const serverIcon = useMcpServerIcon(row.toolSourceKey);',
       '  const rubatoGroupActivity = use(TimelineRowActivityCtx);',
       '  return (',
       '    <div className="group/timeline-row flex items-center gap-1">',

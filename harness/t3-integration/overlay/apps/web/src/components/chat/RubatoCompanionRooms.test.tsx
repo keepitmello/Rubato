@@ -65,6 +65,7 @@ vi.mock("../../uiStateStore", () => ({
 vi.mock("../sidebar/rubatoProjectList", () => ({
   useRubatoProjectList: () => ({
     list: { listed: [], quiet: [] }, signals: [], lastActivity: {}, remove() {}, add() {}, move() {},
+    threads: [],
   }),
 }));
 vi.mock("../sidebar/RubatoProjectPicker", () => ({ RubatoProjectPicker: () => null }));

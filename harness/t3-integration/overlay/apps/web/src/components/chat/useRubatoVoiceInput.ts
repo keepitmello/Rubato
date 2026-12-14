@@ -78,7 +78,14 @@ export function useRubatoVoiceInput(input: {
     );
     liveRef.current = live;
     controllerRef.current = new VoiceInputController({
-      recorder: live.recorder,
+      recorder: {
+        get uri() {
+          return live.recorder.uri;
+        },
+        prepareToRecordAsync: () => live.recorder.prepareToRecordAsync(),
+        record: () => live.recorder.record({ forDuration: 0 }),
+        stop: () => live.recorder.stop(),
+      },
       getTranscriber: () => live.transcriber,
       requestPermission: async () => {
         // The Mac's key is minted while the microphone permission is checked.

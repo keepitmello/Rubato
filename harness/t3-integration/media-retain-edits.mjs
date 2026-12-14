@@ -78,12 +78,12 @@ export const mediaRetainEdits = {
     ],
     [
       '            case "message.updated": {\n'
-      + '              const payloadJson = yield* encodeMessagePayload(event.payload);\n',
+      + '              const payloadJson = encoded ?? (yield* encodeMessagePayload(event.payload));\n',
       '            case "message.updated": {\n'
       + '              if (event.payload.role === "assistant" && !event.payload.streaming) {\n'
       + '                retainMarkdownMedia(event.payload.text);\n'
       + '              }\n'
-      + '              const payloadJson = yield* encodeMessagePayload(event.payload);\n',
+      + '              const payloadJson = encoded ?? (yield* encodeMessagePayload(event.payload));\n',
       'replace',
     ],
   ],

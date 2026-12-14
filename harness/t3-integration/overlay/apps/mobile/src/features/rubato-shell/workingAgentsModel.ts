@@ -10,22 +10,22 @@ export interface CompanionWorkListItem {
 
 type ListItem = { readonly type: string; readonly key: string };
 type WorkingHeader = {
-  readonly type: "v2-working-shelf";
-  readonly key: "v2-working-shelf";
+  readonly type: "list-working-shelf";
+  readonly key: "list-working-shelf";
   readonly count: number;
   readonly expanded: boolean;
   readonly disabled: boolean;
 };
 
-const SHELF_HEADERS = new Set(["v2-working-shelf", "v2-snoozed-shelf", "v2-settled-shelf"]);
+const SHELF_HEADERS = new Set(["list-working-shelf", "list-snoozed-shelf", "list-settled-shelf"]);
 
 /** The keys of the thread rows under Working's header. */
 export function workingRowKeys(items: readonly ListItem[]): ReadonlySet<string> {
   const keys = new Set<string>();
   let inWorking = false;
   for (const item of items) {
-    if (SHELF_HEADERS.has(item.type)) inWorking = item.type === "v2-working-shelf";
-    else if (inWorking && item.type === "v2-thread") keys.add(item.key);
+    if (SHELF_HEADERS.has(item.type)) inWorking = item.type === "list-working-shelf";
+    else if (inWorking && item.type === "list-thread") keys.add(item.key);
   }
   return keys;
 }
@@ -44,13 +44,13 @@ export function withCompanionWork<I extends ListItem>(
   if (leads === 0 || !shelf.enabled) return items;
   const block: CompanionWorkListItem = { type: "rubato-companion-work", key: COMPANION_WORK_KEY };
   const out: (I | WorkingHeader | CompanionWorkListItem)[] = [...items];
-  const header = out.findIndex((item) => item.type === "v2-working-shelf");
+  const header = out.findIndex((item) => item.type === "list-working-shelf");
   if (header === -1) {
     const next = out.findIndex((item) => SHELF_HEADERS.has(item.type));
     const at = next === -1 ? out.length : next;
     const added: WorkingHeader = {
-      type: "v2-working-shelf",
-      key: "v2-working-shelf",
+      type: "list-working-shelf",
+      key: "list-working-shelf",
       count: leads,
       expanded: shelf.expanded,
       disabled: false,

@@ -46,8 +46,8 @@ export const sectionScaleEdits = {
     ['                  role="presentation"\n                  className={cn(\n                    "relative flex flex-col gap-px",\n',
       '                  data-rubato-section="cards"\n'],
     // The pinned label zooms with the cards; the drag stop under it follows.
-    ['SIDEBAR_DRAG_LABEL_HEIGHT * scale;',
-      'SIDEBAR_DRAG_LABEL_HEIGHT * scale * (readSectionScales(window.localStorage).cards / 100);',
+    ['(draggedGroup ? 0 : labelHeight * scale);',
+      '(draggedGroup ? 0 : labelHeight * scale * (readSectionScales(window.localStorage).cards / 100));',
       'replace'],
   ],
   'apps/web/src/components/chat/MessagesTimeline.tsx': [

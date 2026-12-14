@@ -85,8 +85,6 @@ export const companionEdits = {
   'packages/contracts/src/settings.ts': [
     ['  sidebarProjectGroupingMode: SidebarProjectGroupingMode.pipe(\n',
       '  rubatoShowCompanionLeads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n'],
-    ['  sidebarProjectGroupingMode: Schema.optionalKey(SidebarProjectGroupingMode),\n',
-      '  rubatoShowCompanionLeads: Schema.optionalKey(Schema.Boolean),\n'],
   ],
   'packages/shared/package.json': [
     ['    "./delimitedPreview": {\n',
@@ -516,10 +514,15 @@ export const companionEdits = {
   // RubatoSegnoInner renders ToolActivityIconView inside the companion room, where MessagesTimeline's
   // TimelineRowCtx provider is absent; fall back safely instead of crashing on destructuring null.
   'apps/web/src/components/chat/TimelineToolActivityIcon.tsx': [
-    ['  const { resolvedTheme } = use(TimelineRowCtx);\n',
-      '  const resolvedTheme =\n'
-        + '    (use(TimelineRowCtx) as { readonly resolvedTheme?: "light" | "dark" } | null)?.resolvedTheme ??\n'
-        + '    "light";\n',
+    ['  if (props.icon._tag === "website") {\n    const { resolvedTheme } = use(TimelineRowCtx);\n',
+      '  if (props.icon._tag === "website") {\n    const resolvedTheme =\n'
+        + '      (use(TimelineRowCtx) as { readonly resolvedTheme?: "light" | "dark" } | null)?.resolvedTheme ??\n'
+        + '      "light";\n',
+      'replace'],
+    ['  if (props.icon._tag === "themed-logo") {\n    const { resolvedTheme } = use(TimelineRowCtx);\n',
+      '  if (props.icon._tag === "themed-logo") {\n    const resolvedTheme =\n'
+        + '      (use(TimelineRowCtx) as { readonly resolvedTheme?: "light" | "dark" } | null)?.resolvedTheme ??\n'
+        + '      "light";\n',
       'replace'],
   ],
   // Segno's own folder is not a project to start work in: neither the new thread's default
@@ -612,7 +615,7 @@ export const companionEdits = {
   // v0.1.11 reads the settings and the open thread inside present(), and its titles already go
   // through m(msg(...)), so nothing wraps them here.
   'apps/web/src/components/ThreadNotificationCoordinator.tsx': [
-    ['import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";\n',
+    ['import {\n  resolveThreadListStatus,\n  type ThreadListStatus,\n} from "@t3tools/client-runtime/state/thread-status";\n',
       'import { notifySegnoCompletion } from "./chat/RubatoSegnoNotice";\n'
         + 'import { isCompanionThread } from "../state/rubatoCompanion";\n'
         + 'import { rubatoPush } from "../state/rubatoPush";\n'],
@@ -634,7 +637,7 @@ export const companionEdits = {
         + '            params: { environmentId, threadId: thread.id },\n'
         + '          }),\n'
         + '        onNotification: (notifiedEnvironmentId, notification) =>\n'
-        + '          trackNotification(notifiedEnvironmentId, thread.id, notification),\n'
+        + '          trackNotification(notifiedEnvironmentId, thread, notification),\n'
         + '      });\n'
         + '      return;\n'
         + '    }\n'
@@ -657,16 +660,16 @@ export const companionEdits = {
   ],
   // The thread list every sidebar section is laid out from.
   'apps/web/src/components/Sidebar.tsx': [
-    ['  const threads = useQuietThreadShells();\n',
+    ['  const threads = useQuietThreadShells(isSearchingThreads);\n',
       '  // Companion rooms and, by default, the work they start stay out of the sidebar.\n'
-        + '  const threads = useSidebarCompanionWork(useQuietThreadShells());\n',
+        + '  const threads = useSidebarCompanionWork(useQuietThreadShells(isSearchingThreads));\n',
       'replace'],
     ['import { environmentPresentations } from "../state/presentation";\n',
       'import { isCompanionThread } from "../state/rubatoCompanion";\n'
         + 'import { buildExternalCompanionFollowMenuItems, handleExternalCompanionFollowAction, EXTERNAL_FOLLOW_MENU_PREFIX } from "../state/rubatoExternalCompanion";\n'
         + 'import { buildCompanionMoveMenuItems, getCompanionWorkThreadInfo, moveThreadToCompanion, useSidebarCompanionWork } from "../state/rubatoSidebarCompanionWork";\n'],
-    ['  buildThreadActionMenuItems,\n',
-      '  buildThreadActionMenuItems as _rubatoBaseBuildThreadActionMenuItems,\n',
+    ['  buildSidebarThreadMenuItems,\n',
+      '  buildSidebarThreadMenuItems as _rubatoBaseBuildSidebarThreadMenuItems,\n',
       'replace'],
     ['        activeDraftThread: newThreadContext.activeDraftThread,\n'
         + '        activeThread: newThreadContext.activeThread ?? undefined,\n',
@@ -677,8 +680,8 @@ export const companionEdits = {
         + '            : undefined,\n',
       'replace'],
     ['        const isSettled = settledThreadKeysRef.current.has(threadKey);\n',
-      '        const buildThreadActionMenuItems = (state: Parameters<typeof _rubatoBaseBuildThreadActionMenuItems>[0]) =>\n'
-        + '          _rubatoBaseBuildThreadActionMenuItems(state).concat(\n'
+      '        const buildSidebarThreadMenuItems = (state: Parameters<typeof _rubatoBaseBuildSidebarThreadMenuItems>[0]) =>\n'
+        + '          _rubatoBaseBuildSidebarThreadMenuItems(state).concat(\n'
         + '            buildCompanionMoveMenuItems(thread.environmentId, thread.id) as never,\n'
         + '            buildExternalCompanionFollowMenuItems(thread.id, thread.environmentId) as never,\n'
         + '          );\n',

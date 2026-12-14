@@ -15,10 +15,10 @@ export const desktopReleaseOverlays = [
   'apps/web/src/components/sidebar/RubatoSidebarUpdatePill.tsx',
 ];
 
-// Pin hash for new upstream targets not yet in upstream.json (at commit 1b59ab3b4be76d6e07592c164071d5e231dbfbf8).
+// Pin hash for new upstream targets not yet in upstream.json (at commit e305ce735b1616446523182d6b9b661a346db173).
 export const desktopReleaseTargetHashes = {
   'apps/desktop/src/updates/DesktopUpdates.ts':
-    '83537c2f0dc362b74db55c719583a4d1aea89d43212ad7b494e87a4a9cee8945',
+    '64bc9bd9674804fe4a4f19cf51435456b5b92fa20d823386f60e100a6ead0f36',
 };
 
 const isRubatoRelease = '"electron" in process.versions && isPackagedRubato()';
@@ -95,7 +95,7 @@ export const desktopReleaseEdits = {
         '  );\n\n',
     ],
     [
-      '      const appUpdateYmlConfig = yield* readAppUpdateYml;',
+      '      const notAppliedInstall = yield* readNotAppliedInstall;',
       `      if (environment.isPackaged && ${isRubatoRelease}) {\n` +
         '        registerRubatoReleaseShutdown({\n' +
         '          prepare: () => Effect.runPromiseWith(context)(rubatoReleaseShutdown),\n' +

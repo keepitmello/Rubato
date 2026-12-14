@@ -8,34 +8,13 @@ export const mobileSessionPromptOverlays = [
 export const mobileSessionPromptEdits = {
   'apps/mobile/src/features/threads/ThreadSettingsSheet.tsx': [
     ['import { ChatGptSharingStatus } from "./ChatGptSharingStatus";\n',
-      'import {\n  RUBATO_SESSION_PROMPT_TITLE,\n  RubatoSessionPromptDraft,\n  RubatoSessionPromptSection,\n  useRubatoSessionPromptRows,\n} from "./rubatoSessionPrompt";\n'],
-    ['  | { readonly kind: "runtime" };\n',
-      '  | { readonly kind: "runtime" }\n  | { readonly kind: "rubato-session-prompt" };\n', 'replace'],
+      'import {\n  RubatoSessionPromptDraft,\n  RubatoSessionPromptSection,\n} from "./rubatoSessionPrompt";\n'],
     ['      <ChatGptSharingStatus provider={selectedProvider} />\n', [
       '      <ChatGptSharingStatus provider={selectedProvider} />',
       '      <RubatoSessionPromptSection',
       '        environmentId={session.environmentId}',
       '        instanceId={session.providerInstanceId}',
-      '        onOpen={() => props.onOpenSubmenu({ kind: "rubato-session-prompt" })}',
       '      />',
-      '',
-    ].join('\n'), 'replace'],
-    ['  const submenuContent =\n    props.submenu.kind === "runtime"\n', [
-      '  const rubatoPromptRows = useRubatoSessionPromptRows(',
-      '    props.submenu.kind === "rubato-session-prompt",',
-      '    session.environmentId,',
-      '    props.onSelected,',
-      '  );',
-      '  const submenuContent = rubatoPromptRows',
-      '    ? { rows: rubatoPromptRows }',
-      '    : props.submenu.kind === "runtime"',
-      '',
-    ].join('\n'), 'replace'],
-    ['              submenu.kind === "runtime"\n                ? gt({ context: "agent permission mode setting" })`Runtime`\n', [
-      '              submenu.kind === "rubato-session-prompt"',
-      '                ? RUBATO_SESSION_PROMPT_TITLE',
-      '                : submenu.kind === "runtime"',
-      '                ? gt({ context: "agent permission mode setting" })`Runtime`',
       '',
     ].join('\n'), 'replace'],
     ['  return (\n    <ThreadSettingsPickerScreen\n      environmentId={flow.selectedEnvironmentId}\n', [

@@ -25,10 +25,6 @@ export const localAgyOverlays = [
   'apps/server/src/provider/RubatoAgySkills.ts',
   'apps/server/src/provider/RubatoAgySkills.test.ts',
   'apps/server/src/provider/Drivers/RubatoLocalAgyDriver.test.ts',
-  'apps/server/src/provider/agyUsage.mjs',
-  'apps/server/src/provider/agyUsage.d.mts',
-  'apps/server/src/provider/antigravityUsageLimits.ts',
-  'apps/server/src/provider/antigravityUsageLimits.test.ts',
   'apps/server/src/preview/RubatoPortScannerFilter.ts',
   'apps/server/src/preview/RubatoPortScannerFilter.test.ts',
   'apps/web/src/components/chat/rubatoToolPresentation.ts',
@@ -37,6 +33,7 @@ export const localAgyOverlays = [
   'apps/mobile/src/lib/rubatoToolPresentation.ts',
   'apps/mobile/src/lib/rubatoToolPresentation.test.ts',
   'apps/mobile/src/features/threads/RubatoMobileToolLabel.tsx',
+  'packages/client-runtime/src/work-log/rubatoToolPresentation.ts',
 ];
 
 export const localAgyEdits = {
@@ -127,7 +124,7 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '          {canExpandProjectedItem ? (\n            <span\n              className={cn(\n                "flex size-4 shrink-0 items-center justify-center",\n                wrapLabel && "mt-1",\n              )}\n              aria-hidden\n            >\n              <ChevronRightIcon\n                className={cn(\n                  "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",\n                  expanded && "rotate-90",\n                )}\n              />\n            </span>\n          ) : null}\n',
+      '          {canExpandProjectedItem ? (\n            <span\n              className={cn(\n                "flex size-4 shrink-0 items-center justify-center",\n                wrapLabel && "mt-1",\n                !expanded &&\n                  "opacity-0 transition-opacity group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:opacity-100 pointer-coarse:opacity-100",\n              )}\n              aria-hidden\n            >\n              <ChevronRightIcon\n                className={cn(\n                  "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",\n                  expanded && "rotate-90",\n                )}\n              />\n            </span>\n          ) : null}\n',
       '          {(() => {\n            const durationLabel = workEntryDurationLabel(workEntry);\n            return durationLabel ? (\n              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/65">\n                {durationLabel}\n              </span>\n            ) : null;\n          })()}\n          {canExpandProjectedItem ? (\n            <span\n              className={cn(\n                "flex size-4 shrink-0 items-center justify-center",\n                wrapLabel && "mt-1",\n              )}\n              aria-hidden\n            >\n              <ChevronRightIcon\n                className={cn(\n                  "size-3 shrink-0 text-icon-muted transition-[transform,opacity] duration-200",\n                  expanded\n                    ? "rotate-90 opacity-70"\n                    : "opacity-25 group-hover/timeline-row:opacity-75",\n                )}\n              />\n            </span>\n          ) : null}\n',
       'replace',
     ],
@@ -203,10 +200,10 @@ export const localAgyEdits = {
       'replace',
     ],
   ],
-  'apps/mobile/src/lib/threadActivity.ts': [
+  'packages/client-runtime/src/work-log/threadFeed.ts': [
     [
       '  formatSearchToolLabel,\n} from "@t3tools/shared/toolActivityCopy";\n',
-      '  formatSearchToolLabel,\n} from "@t3tools/shared/toolActivityCopy";\nimport { formatRubatoMobileDynamicToolLabel, rubatoMobileTurnItemIconName, rubatoMobileWorkGroupIconName } from "./rubatoToolPresentation";\n',
+      '  formatSearchToolLabel,\n} from "@t3tools/shared/toolActivityCopy";\nimport { formatRubatoMobileDynamicToolLabel, rubatoMobileTurnItemIconName, rubatoMobileWorkGroupIconName } from "./rubatoToolPresentation.ts";\n',
       'replace',
     ],
     [
@@ -269,8 +266,8 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '            <WorkLogLabel\n              tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n            >\n              {displayText}\n',
-      '            <WorkLogLabel\n              tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n            >\n              <RubatoMobileToolLabel\n                text={displayText}\n                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n              />\n',
+      '              <WorkLogLabel\n                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n              >\n                {displayText}\n',
+      '              <WorkLogLabel\n                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n              >\n                <RubatoMobileToolLabel\n                  text={displayText}\n                  tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n                />\n',
       'replace',
     ],
     [
@@ -299,13 +296,61 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '            isAgentCli: isServerSpawnedChild(Number(match[2]), serverPid, launcherPid),\n',
-      '            isAgentCli:\n              isServerSpawnedChild(Number(match[2]), serverPid, launcherPid) ||\n              isInternalAgentProcess(match[3]!),\n',
+      'interface PsEnvironmentRow {\n  readonly parent: number;\n  readonly group: number;\n  readonly threadId: ThreadId | null;\n}\n',
+      'interface PsEnvironmentRow {\n  readonly parent: number;\n  readonly group: number;\n  readonly threadId: ThreadId | null;\n  readonly command: string;\n}\n',
       'replace',
     ],
     [
-      '      return [\n        pid,\n        { threadId, isAgentCli: isServerSpawnedChild(parent, process.pid, launcherPid) },\n      ] as const;\n',
-      '      const cmdline = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(\n        Effect.orElseSucceed(() => ""),\n      );\n      return [\n        pid,\n        {\n          threadId,\n          isAgentCli:\n            isServerSpawnedChild(parent, process.pid, launcherPid) ||\n            isInternalAgentProcess(cmdline),\n        },\n      ] as const;\n',
+      '      threadId: value && !DEVTOOLS_PORT_ARGUMENT.test(match[4]!) ? ThreadId.make(value) : null,\n    });\n',
+      '      threadId: value && !DEVTOOLS_PORT_ARGUMENT.test(match[4]!) ? ThreadId.make(value) : null,\n      command: match[4]!,\n    });\n',
+      'replace',
+    ],
+    [
+      '      const isDevTools = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(\n' +
+        '        Effect.map((cmdline) => DEVTOOLS_PORT_ARGUMENT.test(cmdline)),\n' +
+        '        Effect.orElseSucceed(() => false),\n' +
+        '      );\n' +
+        '      if (isDevTools) return [pid, null] as const;\n',
+      '      const cmdline = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(\n' +
+        '        Effect.orElseSucceed(() => ""),\n' +
+        '      );\n' +
+        '      if (DEVTOOLS_PORT_ARGUMENT.test(cmdline)) return [pid, null] as const;\n',
+      'replace',
+    ],
+    [
+      '          isAgentCli:\n' +
+        '            isServerSpawnedChild(stat?.parent ?? null, process.pid, launcherPid) ||\n' +
+        '            isServerSpawnedChild(leader?.parent ?? null, process.pid, launcherPid),\n',
+      '          isAgentCli:\n' +
+        '            isServerSpawnedChild(stat?.parent ?? null, process.pid, launcherPid) ||\n' +
+        '            isServerSpawnedChild(leader?.parent ?? null, process.pid, launcherPid) ||\n' +
+        '            isInternalAgentProcess(cmdline),\n',
+      'replace',
+    ],
+    [
+      '        [...rows].map(([pid, { parent, group, threadId }]) => [\n' +
+        '          pid,\n' +
+        '          threadId === null\n' +
+        '            ? null\n' +
+        '            : {\n' +
+        '                threadId,\n' +
+        '                isAgentCli:\n' +
+        '                  isServerSpawnedChild(parent, process.pid, launcherPid) ||\n' +
+        '                  isServerSpawnedChild(leaderParent(group), process.pid, launcherPid),\n' +
+        '              },\n' +
+        '        ]),\n',
+      '        [...rows].map(([pid, { parent, group, threadId, command }]) => [\n' +
+        '          pid,\n' +
+        '          threadId === null\n' +
+        '            ? null\n' +
+        '            : {\n' +
+        '                threadId,\n' +
+        '                isAgentCli:\n' +
+        '                  isServerSpawnedChild(parent, process.pid, launcherPid) ||\n' +
+        '                  isServerSpawnedChild(leaderParent(group), process.pid, launcherPid) ||\n' +
+        '                  isInternalAgentProcess(command),\n' +
+        '              },\n' +
+        '        ]),\n',
       'replace',
     ],
   ],
@@ -320,8 +365,8 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '    AGY_ACP_FORCE_FILE_STORAGE: "1",\n',
-      '    AGY_ACP_FORCE_FILE_STORAGE: "1",\n    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",\n',
+      '    GEMINI_HOME: profile.geminiHome,\n    AGY_ACP_FORCE_FILE_STORAGE: "1",\n',
+      '    GEMINI_HOME: profile.geminiHome,\n    AGY_ACP_FORCE_FILE_STORAGE: "1",\n    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",\n',
       'replace',
     ],
   ],
@@ -334,162 +379,6 @@ export const localAgyEdits = {
     [
       '        AGY_ACP_FORCE_FILE_STORAGE: "1",\n',
       '        AGY_ACP_FORCE_FILE_STORAGE: "1",\n        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",\n',
-      'replace',
-    ],
-  ],
-  // Upstream removed Antigravity usage-limit probing in 96423cb5e2 (#43026) because it used
-  // agy's OAuth token directly. Rubato restores the provider/driver wiring here and reads the
-  // limits with the official `agy usage --json` instead (antigravityUsageLimits.ts, agyUsage.mjs).
-  'apps/server/src/provider/AntigravityProvider.ts': [
-    [
-      '  type ServerProviderSlashCommand,\n} from "@t3tools/contracts";\n',
-      '  type ServerProviderSlashCommand,\n  type ServerProviderUsageLimits,\n} from "@t3tools/contracts";\n',
-      'replace',
-    ],
-    [
-      'import * as DateTime from "effect/DateTime";\n',
-      'import * as Context from "effect/Context";\nimport * as DateTime from "effect/DateTime";\nimport * as Deferred from "effect/Deferred";\nimport * as FiberHandle from "effect/FiberHandle";\n',
-      'replace',
-    ],
-    [
-      'import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";\n',
-      'import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";\nimport { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";\n',
-      'replace',
-    ],
-    [
-      'const AUTH_UNCHECKED_MESSAGE =\n  "Antigravity is installed. Google account access is not checked yet.";\n',
-      'const AUTH_UNCHECKED_MESSAGE =\n  "Antigravity is installed. Google account access is not checked yet.";\nconst PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {\n  defaultValue: () => false,\n});\n',
-      'replace',
-    ],
-    [
-      '  readonly supportsTextGeneration: Effect.Effect<boolean>;\n',
-      '  readonly supportsTextGeneration: Effect.Effect<boolean>;\n  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;\n  readonly clearUsage?: Effect.Effect<void>;\n',
-      'replace',
-    ],
-    [
-      '  const getSnapshot = SubscriptionRef.get(metadata).pipe(\n    Effect.flatMap((state) => options.stampIdentity(state.draft)),\n  );\n',
-      '  const getSnapshot = SubscriptionRef.get(metadata).pipe(\n    Effect.flatMap((state) => options.stampIdentity(state.draft)),\n  );\n\n' +
-      '  const usageRead = yield* FiberHandle.make();\n' +
-      '  const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();\n' +
-      '  const scope = yield* Effect.scope;\n' +
-      '  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* () {\n' +
-      '    if (!options.probeUsage || (yield* PublishingUsage)) return;\n' +
-      '    yield* FiberHandle.run(\n' +
-      '      usageRead,\n' +
-      '      options.probeUsage.pipe(\n' +
-      '        Effect.flatMap((probed) =>\n' +
-      '          SubscriptionRef.update(metadata, (state) => ({\n' +
-      '            ...state,\n' +
-      '            draft: {\n' +
-      '              ...state.draft,\n' +
-      '              usageLimits: resolveUsageLimitsAfterProbe({\n' +
-      '                published: state.draft.usageLimits,\n' +
-      '                probed,\n' +
-      '              }),\n' +
-      '            },\n' +
-      '          })),\n' +
-      '        ),\n' +
-      '        Effect.andThen(\n' +
-      '          Deferred.await(republish).pipe(\n' +
-      '            Effect.flatten,\n' +
-      '            Effect.provideService(PublishingUsage, true),\n' +
-      '            Effect.ignoreCause({ log: true }),\n' +
-      '            Effect.forkIn(scope),\n' +
-      '          ),\n' +
-      '        ),\n' +
-      '      ),\n' +
-      '      { onlyIfMissing: true, startImmediately: false },\n' +
-      '    );\n' +
-      '  });\n' +
-      '  const resetUsage = Effect.gen(function* () {\n' +
-      '    yield* FiberHandle.clear(usageRead);\n' +
-      '    if (options.clearUsage) yield* options.clearUsage;\n' +
-      '  });\n',
-      'replace',
-    ],
-    [
-      '          checkedAt: updatedAt,\n          ...(missingInstallation\n',
-      '          checkedAt: updatedAt,\n          usageLimits: missingInstallation ? undefined : draft.usageLimits,\n          ...(missingInstallation\n',
-      'replace',
-    ],
-    [
-      '    return yield* options.stampIdentity(next.draft);\n  });\n',
-      '    if (initialized !== undefined) yield* refreshUsage();\n    return yield* options.stampIdentity(next.draft);\n  });\n',
-      'replace',
-    ],
-    [
-      '  const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (\n',
-      '  yield* Deferred.succeed(republish, managed.refresh);\n\n  const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (\n',
-      'replace',
-    ],
-    [
-      '    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);\n  });\n',
-      '    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);\n    if (!(yield* SubscriptionRef.get(metadata)).draft.usageLimits) yield* refreshUsage();\n  });\n',
-      'replace',
-    ],
-    [
-      '  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {\n    if (!settings.enabled) return;\n',
-      '  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {\n    yield* resetUsage;\n    if (!settings.enabled) return;\n',
-      'replace',
-    ],
-    [
-      '          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,\n          supportsTextGeneration: false,\n        },\n      } satisfies AntigravityProviderState,\n    ]);\n',
-      '          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,\n          supportsTextGeneration: false,\n          usageLimits: undefined,\n        },\n      } satisfies AntigravityProviderState,\n    ]);\n',
-      'replace',
-    ],
-    [
-      '    onSignedOut: clearAccountMetadata(),\n',
-      '    onSignedIn: resetUsage.pipe(\n' +
-      '      Effect.andThen(\n' +
-      '        SubscriptionRef.update(metadata, (state) => {\n' +
-      '          const { usageLimits: _previousAccount, ...draft } = state.draft;\n' +
-      '          return { ...state, draft };\n' +
-      '        }),\n' +
-      '      ),\n' +
-      '      Effect.andThen(\n' +
-      '        Deferred.await(republish).pipe(\n' +
-      '          Effect.flatten,\n' +
-      '          Effect.provideService(PublishingUsage, true),\n' +
-      '        ),\n' +
-      '      ),\n' +
-      '      Effect.asVoid,\n' +
-      '    ),\n' +
-      '    onSignedOut: clearAccountMetadata(),\n',
-      'replace',
-    ],
-  ],
-  'packages/shared/src/usageLimits.ts': [
-    [
-      '    case "codex": {\n',
-      '    case "antigravity": {\n' +
-      '      const family = model.match(/^(gemini|claude|gpt)-/)?.[1];\n' +
-      '      return exhausted.find((window) => {\n' +
-      '        const pool = window.id.match(/^(gemini|claude|gpt|3p)-/)?.[1];\n' +
-      '        return (\n' +
-      '          pool === undefined ||\n' +
-      '          family === undefined ||\n' +
-      '          pool === family ||\n' +
-      '          (pool === "3p" && (family === "claude" || family === "gpt"))\n' +
-      '        );\n' +
-      '      });\n' +
-      '    }\n' +
-      '    case "codex": {\n',
-      'replace',
-    ],
-    [
-      'export function displayLimitWindows(pool: LimitPool) {\n  if (pool.driver !== "cursor") return pool.windows;\n',
-      'export function displayLimitWindows(pool: LimitPool) {\n' +
-      '  if (pool.driver === "antigravity") {\n' +
-      '    return [...pool.windows].sort(\n' +
-      '      (left, right) =>\n' +
-      '        Number(!left.id.startsWith("gemini-")) - Number(!right.id.startsWith("gemini-")) ||\n' +
-      '        left.id\n' +
-      '          .replace(/-(5h|weekly|quota)$/, "")\n' +
-      '          .localeCompare(right.id.replace(/-(5h|weekly|quota)$/, "")) ||\n' +
-      '        WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind],\n' +
-      '    );\n' +
-      '  }\n' +
-      '  if (pool.driver !== "cursor") return pool.windows;\n',
       'replace',
     ],
   ],
@@ -511,7 +400,6 @@ export const localAgyEdits = {
   [driver]: [
     [
       'import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";\n',
-      'import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";\n' +
       'import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";\n' +
       'import * as SqlClient from "effect/sql/SqlClient";\n' +
       'import { agyLeadPrompt, agyThreadPrompt, AgyPromptFileError } from "../RubatoAgyThreadPrompt.ts";\n' +
@@ -540,15 +428,22 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '            stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog)),',
-      `            (() => {
-              const classified = ModelCatalog.applyModelCatalog(draft, catalog);
-              return stampIdentity(
-                localAgent
-                  ? { ...classified, models: localAgyModels(classified.models, displayName ?? localAgent) }
-                  : classified,
-              );
-            })(),`,
+      '          const snapshot = stampIdentity(\n' +
+        '            // The manifest default can be a runtime 1.3 ID; it marks the listed model it belongs to.\n' +
+        '            ModelCatalog.applyModelCatalog(draft, catalog, {\n' +
+        '              family: (slug) =>\n' +
+        '                listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),\n' +
+        '            }),\n' +
+        '          );',
+      `          const classified = ModelCatalog.applyModelCatalog(draft, catalog, {
+            family: (slug) =>
+              listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),
+          });
+          const snapshot = stampIdentity(
+            localAgent
+              ? { ...classified, models: localAgyModels(classified.models, displayName ?? localAgent) }
+              : classified,
+          );`,
       'replace',
     ],
     // The spawn is the only difference for sessions: upstream's runtime wrapper still maps
@@ -601,7 +496,7 @@ export const localAgyEdits = {
           managedVersionDirectory: null,
         };
         if (!localIsolated) {
-          return { executable, spawn: localAgyApprovalSpawn(localBaseSpawn, environment) };
+          return { executable, profileMcpNames: [] as ReadonlyArray<string>, spawn: localAgyApprovalSpawn(localBaseSpawn, environment) };
         }
         const profile = yield* prepareAntigravityProfile({
           profileDirectory,
@@ -639,7 +534,7 @@ export const localAgyEdits = {
           }),
           agent,
         );
-        return { executable, spawn: localAgyApprovalSpawn(isolatedSpawn, environment) };
+        return { executable, profileMcpNames: [] as ReadonlyArray<string>, spawn: localAgyApprovalSpawn(isolatedSpawn, environment) };
       }
 `,
     ],
@@ -649,11 +544,11 @@ export const localAgyEdits = {
       '        authMethod: auth.authMethod,\n        childProcessSpawner: spawner,\n',
       'replace',
     ],
-    ['      baseEnv: NodeJS.ProcessEnv,\n', '      baseEnv: NodeJS.ProcessEnv,\n      promptAgent?: string,\n', 'replace'],
-    ['      const { processEnvironment: threadEnvironment, ...runtimeInput } = input;\n',
-      '      const { processEnvironment: threadEnvironment, sessionSystemPromptAppend, ...runtimeInput } = input;\n', 'replace'],
+    ['      baseEnv: NodeJS.ProcessEnv,\n      profileMcpLogFile?: string,\n', '      baseEnv: NodeJS.ProcessEnv,\n      profileMcpLogFile?: string,\n      promptAgent?: string,\n', 'replace'],
+    ['      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;\n',
+      '      const { processEnvironment: threadEnvironment, profileMcpLogFile, sessionSystemPromptAppend, ...runtimeInput } = input;\n', 'replace'],
     ['        ...runtimeInput,\n', '        ...runtimeInput,\n        ...(!promptAgent && sessionSystemPromptAppend !== undefined ? { sessionSystemPromptAppend } : {}),\n', 'replace'],
-    ['      const { executable, spawn } = yield* prepareSpawn(\n', `      const appThread = yield* AgentScopeThreadId;
+    ['      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(\n', `      const appThread = yield* AgentScopeThreadId;
       if (localAgent && appThread && !promptSql) {
         return yield* new ProviderSetupError({ instanceId, operation: "start", detail: "The conversation prompt database is unavailable." });
       }
@@ -670,7 +565,7 @@ export const localAgyEdits = {
           )
         : undefined;
 `],
-    ['          : { ...processEnvironment, ...threadEnvironment },\n', '          : { ...processEnvironment, ...threadEnvironment },\n        promptAgent ?? leadSnapshotAgent,\n', 'replace'],
+    ['        profileMcpLogFile,\n      );\n', '        profileMcpLogFile,\n        promptAgent ?? leadSnapshotAgent,\n      );\n', 'replace'],
     [
       '      const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(\n',
       `      if (localAgent) {
@@ -692,22 +587,6 @@ export const localAgyEdits = {
         };
       }
 `,
-    ],
-    [
-      '    const provider = yield* makeAntigravityProvider(settings, {\n',
-      '    // Rubato: limits come from agy\'s own `agy usage --json` (antigravityUsageLimits.ts). Only\n' +
-      '    // Google sign-ins have them; the login agy already holds is read without a profile.\n' +
-      '    const usage =\n' +
-      '      auth.authMethod === "oauth-personal" || auth.authMethod === "oauth-business"\n' +
-      '        ? yield* makeAntigravityUsageProbe({\n' +
-      '            executablePath: settings.binaryPath,\n' +
-      '            baseEnv: processEnvironment,\n' +
-      '            ...(localExistingLogin ? {} : { profileDirectory }),\n' +
-      '          })\n' +
-      '        : undefined;\n' +
-      '    const provider = yield* makeAntigravityProvider(settings, {\n' +
-      '      ...(usage ? { probeUsage: usage.probe, clearUsage: usage.clear } : {}),\n',
-      'replace',
     ],
     [
       '      supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(',
@@ -733,7 +612,7 @@ export const localAgyEdits = {
     ],
     // A sign-in, or a session that started, on an isolated login speaks for the other agents on it.
     [
-      '      onAuthenticated: publishCatalog,\n',
+      '      onAuthenticated: (started, runtime) =>\n        Effect.suspend(() => provider.onSignedIn).pipe(\n          Effect.andThen(publishCatalog(started, runtime)),\n        ),\n',
       '      onAuthenticated: (started, runtime) =>\n        Effect.suspend(() => provider.onSignedIn).pipe(\n          Effect.andThen(publishCatalog(started, runtime)),\n          Effect.andThen(recheckLocalLogin),\n        ),\n',
       'replace',
     ],

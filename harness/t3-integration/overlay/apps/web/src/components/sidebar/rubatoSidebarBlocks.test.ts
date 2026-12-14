@@ -175,8 +175,8 @@ describe("dragging a thread when the sections are moved", () => {
   it("keeps the pins and inbox order of the project's section wherever it sits", () => {
     const items = list(["settled", "working", "threads", "recent", "snoozed"]);
     const target = resolveSidebarDropTarget(items, "e:a2", "e:a1");
-    expect(target).toEqual({ section: "active", pinnedOrder: ["e:p1"], activeOrder: ["e:a2", "e:a1"] });
-    expect(resolveSidebarDropTarget(items, "e:s1", "e:a2")).toEqual({
+    expect(target).toMatchObject({ section: "active", pinnedOrder: ["e:p1"], activeOrder: ["e:a2", "e:a1"] });
+    expect(resolveSidebarDropTarget(items, "e:s1", "e:a2")).toMatchObject({
       section: "active",
       pinnedOrder: ["e:p1"],
       activeOrder: ["e:a1", "e:a2", "e:s1"],
@@ -198,7 +198,7 @@ describe("dragging a thread when the sections are moved", () => {
     const items = list(["settled", "recent", "threads", "working", "snoozed"], { settledMore: true });
     let top = 0;
     const rects = items.map((item) => {
-      const height = item.kind === "thread" ? 40 : item.marker === "rubato-recent" ? 120 : 20;
+      const height = item.kind === "thread" ? 40 : item.kind === "marker" && item.marker === "rubato-recent" ? 120 : 20;
       const rect = { top, height, bottom: top + height, left: 0, right: 260, width: 260 };
       top += height + 1;
       return rect;

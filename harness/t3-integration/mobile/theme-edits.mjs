@@ -14,7 +14,7 @@ export const mobileThemeEdits = {
   ...themeTests,
   // Themes: the Rubato library themes the desktop offers (packages/shared rubatoThemes.ts,
   // reached through BUILT_IN_THEMES), Ocean first and by default; T3's standard palette is not offered.
-  'apps/mobile/src/lib/mobileTheme.ts': [
+  'packages/shared/src/mobileTheme.ts': [
     ['export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;\n',
       'export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;\n/** Rubato: a fresh install, or a saved theme this build lacks, shows Ocean, as the desktop does. */\nexport const RUBATO_DEFAULT_MOBILE_THEME_ID = "ocean" as const;\n', 'replace'],
     ['  { id: DEFAULT_MOBILE_THEME_ID, label: "T3 Code" },\n  { id: "material-you", label: "Material You" },',

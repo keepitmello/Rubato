@@ -20,17 +20,10 @@ export const mobileProviderBadgeEdits = {
       'replace',
     ],
   ],
-  'apps/mobile/src/features/threads/thread-list-v2-items.tsx': [
+  'apps/mobile/src/features/threads/thread-list-items.tsx': [
     [
       '            showBadge={agents.instance.showBadge}\n            surfaceColor={tone.providerSurfaceColor}',
       '            showBadge={false}\n            surfaceColor={tone.providerSurfaceColor}',
-      'replace',
-    ],
-  ],
-  'apps/mobile/src/features/threads/thread-subagent-group.tsx': [
-    [
-      '      accessible={false}\n      className="h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-card"',
-      '      accessible={false}\n      className={cn(\n        "h-7 shrink-0 items-center justify-center rounded-full border border-border bg-card",\n        showBadge ? "min-w-7 px-1.5" : "w-7",\n      )}',
       'replace',
     ],
   ],

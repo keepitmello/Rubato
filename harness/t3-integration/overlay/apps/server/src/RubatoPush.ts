@@ -11,6 +11,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { EnvironmentAuth } from "./auth/EnvironmentAuth.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import { makeForegroundWorkTracker } from "./orchestration-v2/foregroundWork.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { shouldPublishAgentAwarenessEvent } from "./relay/AgentAwarenessRelay.ts";
 import { bridgeModuleOf, tryBridge } from "./RubatoMemory.ts";
@@ -125,9 +126,10 @@ export const rubatoPushLayer = Layer.unwrap(
     }).pipe(Effect.catchCause((cause) => Effect.logWarning("Rubato push: running threads not read for the Live Activity", { cause })));
     yield* Effect.forkScoped(seed);
 
+    const isForegroundItem = makeForegroundWorkTracker();
     yield* Effect.forkScoped(
       Stream.runForEach(threads.streamDomainEvents, (event) =>
-        shouldPublishAgentAwarenessEvent(event) ? publish(event.threadId) : Effect.void,
+        shouldPublishAgentAwarenessEvent(event, isForegroundItem(event)) ? publish(event.threadId) : Effect.void,
       ),
     );
 

@@ -34,9 +34,9 @@ export const phoneEdits = {
       'replace'],
     ['        // Bearer and T3 Connect sessions keep their fixed lifetimes, so unlinking still cuts off.\n'
       + '        const bearer = yield* pair();\n'
-      + '        expect(yield* refused(bearer.access_token, key.thumbprint)).toBe(\n'
-      + '          "ServerAuthInvalidCredentialError",\n'
-      + '        );\n',
+      + '        const nonRenewableBearer = yield* refused(bearer.access_token, key.thumbprint);\n'
+      + '        expect(nonRenewableBearer._tag).toBe("ServerAuthInvalidCredentialError");\n'
+      + '        expect(nonRenewableBearer).not.toHaveProperty("credentialFailureReason");\n',
       '        // Rubato: an active direct-pairing bearer upgrades once into a renewable DPoP session,\n'
       + '        // revoking the old bearer immediately; expired bearers and T3 Connect sessions stay refused.\n'
       + '        const bearer = yield* pair();\n'
@@ -63,22 +63,27 @@ export const phoneEdits = {
       + '        );\n'
       + '        const expiredBearer = yield* pair();\n'
       + '        yield* TestClock.adjust("31 days");\n'
-      + '        expect(yield* refused(expiredBearer.access_token, key.thumbprint)).toBe(\n'
+      + '        expect((yield* refused(expiredBearer.access_token, key.thumbprint))._tag).toBe(\n'
       + '          "ServerAuthInvalidCredentialError",\n'
       + '        );\n',
       'replace'],
     ['        // Idle past the window, the device pairs again.\n'
       + '        const idle = yield* pair(key.thumbprint);\n'
       + '        yield* TestClock.adjust("31 days");\n'
-      + '        expect(yield* refused(idle.access_token, key.thumbprint)).toBe(\n'
-      + '          "ServerAuthInvalidCredentialError",\n'
-      + '        );\n',
+      + '        expect(yield* refused(idle.access_token, key.thumbprint)).toMatchObject({\n'
+      + '          _tag: "ServerAuthInvalidCredentialError",\n'
+      + '          credentialFailureReason: "session_expired",\n'
+      + '        });\n',
       '        // Idle past the 365-day renewal window, the device pairs again.\n'
       + '        const idle = yield* pair(key.thumbprint);\n'
       + '        yield* TestClock.adjust("366 days");\n'
-      + '        expect(yield* refused(idle.access_token, key.thumbprint)).toBe(\n'
-      + '          "ServerAuthInvalidCredentialError",\n'
-      + '        );\n',
+      + '        expect(yield* refused(idle.access_token, key.thumbprint)).toMatchObject({\n'
+      + '          _tag: "ServerAuthInvalidCredentialError",\n'
+      + '          credentialFailureReason: "session_expired",\n'
+      + '        });\n',
+      'replace'],
+    ['            .authenticateHttpRequest(makeBearerRequest(bearer.access_token))\n',
+      '            .authenticateHttpRequest(makeBearerRequest(expiredBearer.access_token))\n',
       'replace'],
   ],
   'apps/server/src/auth/SessionStore.ts': [
@@ -360,6 +365,6 @@ export const phoneEdits = {
     ['  "/settings/scheduled-tasks": CalendarClockIcon,\n', '  "/settings/phone": SmartphoneIcon,\n'],
   ],
   'apps/web/src/components/settings/SettingsScopeSentence.tsx': [
-    ['  "/settings/about",\n]);', '  "/settings/phone",\n'],
+    ['  "/settings/about",\n  "/settings/open-source-licenses",\n]);', '  "/settings/phone",\n'],
   ],
 };

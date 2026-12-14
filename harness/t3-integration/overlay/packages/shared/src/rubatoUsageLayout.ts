@@ -5,7 +5,7 @@
  * phone in its preferences (apps/mobile/src/features/rubato-shell/usageLayout.ts); a provider seen
  * for the first time joins at the end, and a window seen for the first time keeps its default.
  */
-import { displayLimitWindows, type LimitPool, type LimitPoolWindow } from "./usageLimits.ts";
+import { displayLimitWindows, sortUsageWindows, type LimitPool, type LimitPoolWindow } from "./usageLimits.ts";
 
 export interface UsageLayout {
   readonly order: ReadonlyArray<string>;
@@ -63,7 +63,11 @@ export function limitWindowChoices(
   layout: UsageLayout = EMPTY_USAGE_LAYOUT,
 ): LimitWindowChoice[] {
   const chosen = layout.windows?.[pool.driver] ?? {};
-  return arrangeBy(displayLimitWindows(pool), (window) => window.id, layout.windowOrder?.[pool.driver] ?? []).map(
+  return arrangeBy(
+    sortUsageWindows(pool.driver, displayLimitWindows(pool)),
+    (window) => window.id,
+    layout.windowOrder?.[pool.driver] ?? [],
+  ).map(
     (window) => ({ window, shown: chosen[window.id] ?? shownByDefault(pool.driver, window) }),
   );
 }

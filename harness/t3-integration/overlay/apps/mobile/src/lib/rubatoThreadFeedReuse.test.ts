@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { buildThreadFeed, createThreadFeedCache, type LocalThreadMessage } from "./threadActivity";
+import { buildThreadFeed, createThreadFeedCache, type LocalThreadMessage } from "@t3tools/client-runtime/work-log/thread-feed";
 import { MessageId } from "@t3tools/contracts";
 
 it("reuses an unchanged feed without dropping new rows, a locale switch or an optimistic send", () => {

@@ -28,7 +28,7 @@ test('overlay is guarded, idempotent, reversible and rejects dirty upstream befo
   for(const relative of Object.keys(pin.targets)) {
     if(manifest.files[relative]) continue;
     await mkdir(path.dirname(path.join(root,relative)),{recursive:true});
-    await writeFile(path.join(root,relative),execFileSync('git',['-C',source,'show',`${pin.upstreamCommit}:${relative}`]));
+    await writeFile(path.join(root,relative),execFileSync('git',['-C',source,'show',`${pin.upstreamCommit}:${relative}`],{maxBuffer:1<<28}));
   }
   // 새 overlay 파일도 포함한 이번 설치의 매니페스트와 비교한다.
   await mkdir(path.join(root,'apps/desktop/src/updates'),{recursive:true});
@@ -122,7 +122,7 @@ test('a target that left the list across a pin bump is the new pin original, not
   const git=(...args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'});
   for(const relative of Object.keys(pin.targets)) {
     await mkdir(path.dirname(path.join(root,relative)),{recursive:true});
-    await writeFile(path.join(root,relative),execFileSync('git',['-C',source,'show',`${pin.upstreamCommit}:${relative}`]));
+    await writeFile(path.join(root,relative),execFileSync('git',['-C',source,'show',`${pin.upstreamCommit}:${relative}`],{maxBuffer:1<<28}));
   }
   // Overlay files land in directories the pin may not have yet.
   const overlay=fileURLToPath(new URL('../overlay/',import.meta.url));
@@ -158,7 +158,7 @@ test('an update finds a file renamed only in case, and leaves paths the new pin 
   const git=(...args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'});
   for(const relative of Object.keys(pin.targets)) {
     await mkdir(path.dirname(path.join(root,relative)),{recursive:true});
-    await writeFile(path.join(root,relative),execFileSync('git',['-C',source,'show',`${pin.upstreamCommit}:${relative}`]));
+    await writeFile(path.join(root,relative),execFileSync('git',['-C',source,'show',`${pin.upstreamCommit}:${relative}`],{maxBuffer:1<<28}));
   }
   const overlay=fileURLToPath(new URL('../overlay/',import.meta.url));
   for(const relative of execFileSync('find',['.','-type','f'],{cwd:overlay,encoding:'utf8'}).split('\n').filter(Boolean))

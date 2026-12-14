@@ -56,10 +56,6 @@ export const statusBoardEdits = {
         + '  rubatoCompanionDensity: Schema.Literals(["card", "mid", "slim"]).pipe(\n'
         + '    Schema.withDecodingDefault(Effect.succeed("card" as const)),\n'
         + '  ),\n'],
-    ['  sidebarWorkingShelfEnabled: Schema.optionalKey(Schema.Boolean),\n',
-      '  rubatoWorkingAgents: Schema.optionalKey(Schema.Boolean),\n'
-        + '  rubatoWorkingDensity: Schema.optionalKey(Schema.Literals(["card", "mid", "slim"])),\n'
-        + '  rubatoCompanionDensity: Schema.optionalKey(Schema.Literals(["card", "mid", "slim"])),\n'],
   ],
   'apps/web/src/components/settings/settingsSearch.ts': [
     ['  {\n    id: "working-shelf",\n', [
@@ -118,11 +114,12 @@ export const statusBoardEdits = {
       '`Working`}\n                              count={workingThreads.length + rubatoCompanionLeadCount}\n',
       'replace'],
     // Rubato: Working's threads as a card, two lines or one (Settings > Sidebar).
-    ['                          variant={rowVariant}\n                          layout={rowLayout}\n', [
-      '                          variant={section === "working" && rubatoWorkingDensity === "slim" ? "slim" : rowVariant}',
-      '                          layout={section === "working" ? workingRowLayout(rowLayout, rubatoWorkingDensity) : rowLayout}',
-      '',
-    ].join('\n'), 'replace'],
+    ['                          variant={rowVariant}\n',
+      '                          variant={section === "working" && rubatoWorkingDensity === "slim" ? "slim" : rowVariant}\n',
+      'replace'],
+    ['                          layout={rowLayout}\n',
+      '                          layout={section === "working" ? workingRowLayout(rowLayout, rubatoWorkingDensity) : rowLayout}\n',
+      'replace'],
     ['                        case "rubato-settled-more":\n', [
       '                        case "rubato-companion-work":',
       '                          items.push(',
@@ -150,10 +147,11 @@ export const statusBoardEdits = {
     ['  const partition = partitionSidebarThreads({\n',
       '  const rubatoAgentThreads = useWorkingAgentThreadKeys();\n'],
     ['    clockKey: `${nowMinute}:', '    rubatoAgentThreads,\n'],
-    ['    (manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread))\n', [
-      '    ((manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread)) ||',
+    ['    isWorking: inboxObservation.isWorking,\n', [
+      '    isWorking: (thread) =>',
+      '      inboxObservation.isWorking(thread) ||',
       '      // Rubato: a thread stays in Working while an agent it started is at work (status-board-edits.mjs).',
-      '      input.rubatoAgentThreads.has(threadShellKey(thread)))',
+      '      input.rubatoAgentThreads.has(threadShellKey(thread)),',
       '',
     ].join('\n'), 'replace'],
   ],
@@ -208,7 +206,7 @@ export const statusBoardEdits = {
     ].join('\n'), 'replace'],
     // A slim Working row (Settings > Sidebar) shows its agents boxed and its provider before the time,
     // and unfolds the agents' lines under it.
-    ['            {sortable?.isDragging ? (\n              dragDestination\n            ) : (\n              <span\n                className={cn(\n                  "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end",\n', [
+    ['            {sortable?.isDragging ? (\n              dragDestination\n            ) : (\n              <span\n                className={cn(\n                  "relative ml-auto flex h-6 shrink-0 items-center justify-end",\n', [
       '            {props.navigationParent === "shelf:working" ? (',
       '              <span className="ml-auto flex shrink-0 items-center gap-2">',
       '                {rubatoAgents.length > 0 ? (',

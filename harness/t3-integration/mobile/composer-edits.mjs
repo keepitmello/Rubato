@@ -155,7 +155,7 @@ export const mobileComposerEdits = {
     ['} from "../voice-input/ComposerDictationControl";\n',
       '} from "../voice-input/ComposerDictationControl";\nimport { RubatoLiveWords } from "../rubato-voice/RubatoLiveWords";\n', 'replace'],
     ['          <View\n            onLayout={(event) => {\n              compactEditor.onRowLayout(event);',
-      '          <RubatoLiveWords\n            visible={isVoiceInputPresented}\n            draft={draftMessage}\n            selection={composerMenu.selection}\n            textStyle={bodyText}\n          />\n'],
+      '          <RubatoLiveWords\n            visible={showDictationLevel}\n            draft={draftMessage}\n            selection={composerMenu.selection}\n            textStyle={bodyText}\n          />\n'],
   ],
   // A scheduled task's prompt is a plain text field: it shows the heard words grey while dictating.
   'apps/mobile/src/features/settings/components/ScheduledTaskPromptField.tsx': [
@@ -163,9 +163,11 @@ export const mobileComposerEdits = {
       "import { useLiveDictationValue } from \"../../rubato-voice/RubatoComposerField\";\n"],
     ["  const voice = props.voiceInput;\n",
       "  const voice = props.voiceInput;\n  // Rubato: the words heard so far, in the field while dictation runs (live dictation).\n  const liveValue = useLiveDictationValue(voice.isBusy, props.value, props.selection);\n", 'replace'],
-    ["          value={props.value}\n          onChangeText={props.onChange}\n          selection={props.selection}\n          onSelectionChange={({ nativeEvent }) => props.onChangeSelection(nativeEvent.selection)}",
-      "          value={liveValue ?? props.value}\n          onChangeText={props.onChange}\n          selection={liveValue === null ? props.selection : undefined}\n          onSelectionChange={({ nativeEvent }) => {\n            if (liveValue === null) props.onChangeSelection(nativeEvent.selection);\n          }}", 'replace'],
-    ["          className=\"max-h-40 min-h-24 min-w-0 flex-1 font-sans text-base text-foreground\"\n",
-      "          className={\n            liveValue === null\n              ? \"max-h-40 min-h-24 min-w-0 flex-1 font-sans text-base text-foreground\"\n              : \"max-h-40 min-h-24 min-w-0 flex-1 font-sans text-base text-foreground-muted\"\n          }\n", 'replace'],
+    ["  const dictationCoversDraft =\n    !voice.draftHadText &&",
+      "  const dictationCoversDraft =\n    !voice.draftHadText &&\n    !liveValue &&", 'replace'],
+    ["            value={props.value}\n            onChangeText={props.onChange}\n            selection={props.selection}\n            onSelectionChange={({ nativeEvent }) => props.onChangeSelection(nativeEvent.selection)}",
+      "            value={liveValue ?? props.value}\n            onChangeText={props.onChange}\n            selection={liveValue === null ? props.selection : undefined}\n            onSelectionChange={({ nativeEvent }) => {\n              if (liveValue === null) props.onChangeSelection(nativeEvent.selection);\n            }}", 'replace'],
+    ["            className=\"max-h-40 min-h-24 min-w-0 font-sans text-base text-foreground\"\n",
+      "            className={\n              liveValue === null\n                ? \"max-h-40 min-h-24 min-w-0 font-sans text-base text-foreground\"\n                : \"max-h-40 min-h-24 min-w-0 font-sans text-base text-foreground-muted\"\n            }\n", 'replace'],
   ],
 };

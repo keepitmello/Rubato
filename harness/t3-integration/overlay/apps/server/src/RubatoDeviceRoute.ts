@@ -202,6 +202,7 @@ export const rubatoDeviceRouteLayer = Layer.unwrap(
               deviceId: session.deviceId,
             };
             const agent = yield* devices.agentTarget(opened);
+            const hostKind = after.hosts.find((host) => host.id === device.hostId)?.kind;
             const targetArgs = [
               ...(agent.agentDeviceId === null
                 ? []
@@ -216,7 +217,20 @@ export const rubatoDeviceRouteLayer = Layer.unwrap(
                 device,
                 threadId,
                 agentDevice: { command, targetArgs, session: agent.session },
-                quickStart: agentDeviceQuickStart(device, Option.isSome(launcher) ? [] : targetArgs, command),
+                quickStart: agentDeviceQuickStart(
+                  device,
+                  Option.isSome(launcher) ? [] : targetArgs,
+                  command,
+                  hostKind === "simlock"
+                    ? {
+                        kind: "simlock",
+                        ...(agent.installDirectory ? { installDirectory: agent.installDirectory } : {}),
+                      }
+                    : hostKind === "eas"
+                      ? { kind: "eas" }
+                      : undefined,
+                  process.platform,
+                ),
               },
             };
           }

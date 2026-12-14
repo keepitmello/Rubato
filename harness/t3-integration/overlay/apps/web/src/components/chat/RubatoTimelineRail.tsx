@@ -14,8 +14,10 @@
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import {
   type MouseEvent,
+  type Ref,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -47,6 +49,7 @@ const EXPANDED_WIDTH = "22rem";
 const PREVIEW_EDGE_PX = 48;
 
 export interface RubatoTimelineRailProps {
+  readonly ref?: Ref<{ setCurrentIndex(index: number | null): void; setAtEnd(atEnd: boolean): void }>;
   readonly items: ReadonlyArray<TimelineMinimapItem>;
   /** When each item's turn was, in epoch ms, by index; days are named only when they are known. */
   readonly times?: ReadonlyArray<number | null> | undefined;
@@ -54,7 +57,7 @@ export interface RubatoTimelineRailProps {
   readonly pendingIds?: ReadonlySet<string> | undefined;
   readonly hasPersistentGutter: boolean;
   readonly hitStripWidth: number;
-  readonly currentIndex: number | null;
+  readonly currentIndex?: number | null | undefined;
   readonly stripMap: Map<string, HTMLSpanElement>;
   readonly onWheel: (event: WheelEvent) => void;
   readonly onSelect: (item: TimelineMinimapItem) => void;
@@ -91,17 +94,24 @@ function railIndexOf(target: EventTarget | null): number | null {
 }
 
 export function RubatoTimelineRail({
+  ref,
   items,
   times,
   pendingIds,
   hasPersistentGutter,
   hitStripWidth,
-  currentIndex,
+  currentIndex: currentIndexProp,
   stripMap,
   onWheel,
   onSelect,
 }: RubatoTimelineRailProps) {
   const locale = useRailLocale();
+  const [imperativeIndex, setImperativeIndex] = useState<number | null>(null);
+  useImperativeHandle(ref, () => ({
+    setCurrentIndex: setImperativeIndex,
+    setAtEnd: () => {},
+  }));
+  const currentIndex = currentIndexProp !== undefined ? currentIndexProp : imperativeIndex;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);

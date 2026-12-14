@@ -56,7 +56,7 @@ const composerVoiceControl = [
   '                    onCancel={voiceInput.cancel}',
   '                  />',
   '                ) : null}',
-  '                {composerAttachButton && !dictationTakesFooter ? (',
+  '                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}',
 ].join('\n');
 
 // The mic sits left of the attach control, which v0.1.11 builds into a variable and
@@ -72,14 +72,14 @@ export const voiceEdits = {
       '    (activeVoiceInput.preparing ? gt`Preparing voice input` : null);', 'replace'],
     ['    enabled: voiceInputActive && !speechInput.preparing,',
       '    enabled: voiceInputActive && !activeVoiceInput.preparing,', 'replace'],
-    ['                {composerAttachButton && !dictationTakesFooter ? (', composerVoiceControl, 'replace'],
+    ['                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}', composerVoiceControl, 'replace'],
     // The Mac app keeps one microphone, Rubato's: T3's own dictation button, its recording
     // capsule and its shortcut stay off there. A browser without the Mac app keeps T3's.
     ['    speech: speechInput,\n    disabled: dictationDisabled,\n',
       '    speech: speechInput,\n    disabled: dictationDisabled || isElectron,\n', 'replace'],
-    ['                    {speechInput.available ? (\n',
-      '                    {speechInput.available && !isElectron ? (\n', 'replace'],
-    ['                <ComposerContextActionsContext value={composerContextActions}>\n                  <ComposerPromptEditor\n',
+    ['  const speechControls =\n    showMic || speechInput.state.phase === "error" ? (\n',
+      '  const speechControls =\n    (showMic || speechInput.state.phase === "error") && !isElectron ? (\n', 'replace'],
+    ['                <div className={cn(dictationCoversDraft && "opacity-0")}>\n',
       [
         '                {voiceInput.showsLive ? (',
         '                  <RubatoLiveDictationText',
@@ -160,7 +160,7 @@ export const voiceEdits = {
   // Every phone composer dictates through this hook; the Mac composer marks it in
   // useRubatoVoiceInput.ts. A GitHub issue comment is read by people, not a model, so it opts out.
   'apps/mobile/src/features/voice-input/useVoiceInputController.ts': [
-    ['import { useGlobalVoiceInput } from "./VoiceInputProvider";\n',
+    ['import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";\n',
       'import { withRubatoVoiceMark } from "@t3tools/shared/rubatoLiveDictation";\n'],
     ['  readonly onChangeSelection: (selection: ComposerEditorSelection) => void;\n}) {\n',
       '  readonly onChangeSelection: (selection: ComposerEditorSelection) => void;\n  /** Rubato: true where the text goes to people, not a model; no voice mark. */\n  readonly withoutVoiceMark?: boolean;\n}) {\n', 'replace'],
@@ -193,11 +193,11 @@ export const voiceEdits = {
   'apps/mobile/src/features/threads/ThreadFeed.tsx': [
     ['import type { ToolCallVisibility } from "@t3tools/contracts/settings";\n',
       'import { rubatoVoiceDisplay } from "@t3tools/contracts";\nimport { rubatoFaintInk } from "../companions/roomColors";\n'],
-    ['    const renderedText = presentation.text;\n',
-      '    const voice = isUser ? rubatoVoiceDisplay(presentation.text) : { text: presentation.text, voiced: false };\n    const renderedText = voice.text;\n', 'replace'],
+    ['    const renderedText = isUser\n      ? withoutVoiceReferences(\n          presentation.text,\n          message.context,\n          attachments.length > 0 ? attachments : pendingAttachments,\n        )\n      : presentation.text;\n',
+      '    const rawRenderedText = isUser\n      ? withoutVoiceReferences(\n          presentation.text,\n          message.context,\n          attachments.length > 0 ? attachments : pendingAttachments,\n        )\n      : presentation.text;\n    const voice = isUser ? rubatoVoiceDisplay(rawRenderedText) : { text: rawRenderedText, voiced: false };\n    const renderedText = voice.text;\n', 'replace'],
     ['                        <UserMessageContent\n                          text={renderedText}\n',
       '                        {voice.voiced && !message.context?.records.length && !renderedText.includes("t3-context:") ? (\n                          <Text\n                            selectable\n                            style={{\n                              color: styles.nativeTextStyle.color,\n                              fontSize: styles.nativeTextStyle.fontSize,\n                              lineHeight: styles.nativeTextStyle.lineHeight,\n                              fontFamily: styles.nativeTextStyle.fontFamily,\n                              textDecorationLine: "underline",\n                              // A very light line in the bubble\'s own ink under spoken words.\n                              textDecorationColor: rubatoFaintInk(styles.nativeTextStyle.color),\n                            }}\n                          >\n                            {renderedText}\n                          </Text>\n                        ) : (\n                        <UserMessageContent\n                          text={renderedText}\n', 'replace'],
-    ['                          renderImage={props.renderMarkdownImage}\n                        />\n                      </CollapsibleUserMessageBody>',
-      '                          renderImage={props.renderMarkdownImage}\n                        />\n                        )}\n                      </CollapsibleUserMessageBody>', 'replace'],
+    ['                          renderImage={props.renderMarkdownImage}\n                          onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}\n                        />\n                      </CollapsibleUserMessageBody>',
+      '                          renderImage={props.renderMarkdownImage}\n                          onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}\n                        />\n                        )}\n                      </CollapsibleUserMessageBody>', 'replace'],
   ],
 };

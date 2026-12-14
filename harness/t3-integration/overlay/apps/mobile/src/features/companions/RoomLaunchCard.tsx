@@ -27,9 +27,8 @@ export function RoomLaunchCard({ environmentId, launch }: { environmentId: Envir
       else Alert.alert(gt`Thread isn’t ready yet`, gt`Try opening it again in a moment.`);
     } catch {
       Alert.alert(gt`Couldn’t open the thread`, gt`Check the connection to your Mac and try again.`);
-    } finally {
-      setOpening(false);
     }
+    setOpening(false);
   }
   return (
     <Pressable

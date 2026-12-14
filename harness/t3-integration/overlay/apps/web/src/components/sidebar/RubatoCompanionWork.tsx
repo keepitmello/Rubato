@@ -151,7 +151,7 @@ function CompanionGroup(props: {
             title={l("완료 항목 모두 치우기", "Clear completed")}
             aria-label={l("완료 항목 모두 치우기", "Clear completed")}
             onClick={clearAllIdle}
-            className="mr-1 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-foreground focus-visible:opacity-100 group-hover/chead:opacity-100"
+            className="mr-1 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:opacity-100 group-hover/chead:opacity-100"
           >
             <XIcon aria-hidden className="size-3" />
           </button>
@@ -286,7 +286,7 @@ function LeadRow(props: {
       aria-label={l("목록에서 치우기", "Dismiss from list")}
       onClick={dismissLead}
       onKeyDown={keep}
-      className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-foreground focus-visible:opacity-100 group-hover/lead:opacity-100"
+      className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:opacity-100 group-hover/lead:opacity-100"
     >
       <XIcon aria-hidden className="size-3" />
     </button>

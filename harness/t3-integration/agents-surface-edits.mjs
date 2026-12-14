@@ -72,9 +72,7 @@ export const agentsSurfaceEdits = {
   ],
   // Upstream's migration test drops a stored Agents tab; Rubato keeps it.
   'apps/web/src/rightPanelStore.test.ts': [
-    ['    { kind: "plan", isOpen: true },\n    { kind: "agents", isOpen: true },\n    { kind: "agents", isOpen: false },\n  ])',
-      '    { kind: "plan", isOpen: true },\n  ])', 'replace'],
-    ['  it("persists inline preference without restoring an open popover", () => {\n', lines(
+    ['  it("keeps side chat tabs saved before they became thread surfaces", () => {\n', lines(
       '  // Rubato: the Agents tab survives the stored-state migration (agents-surface-edits.mjs).',
       '  it("keeps a stored Agents tab", () => {',
       '    const panelState = {',
@@ -129,6 +127,7 @@ export const agentsSurfaceEdits = {
       '      shortcut: "L",',
       '      available: props.pullRequestsAvailable,',
       '      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequests),',
+      '      onPreload: preloadThreadPullRequestsPanel,',
       '      onClick: props.onAddPullRequests,',
       '    },',
       ''), lines(
@@ -138,6 +137,7 @@ export const agentsSurfaceEdits = {
       '      shortcut: "L",',
       '      available: props.pullRequestsAvailable,',
       '      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequests),',
+      '      onPreload: preloadThreadPullRequestsPanel,',
       '      onClick: props.onAddPullRequests,',
       '    },',
       '') + launcherItem('SURFACE_UNAVAILABLE_HINTS', true), 'replace'],
@@ -148,6 +148,7 @@ export const agentsSurfaceEdits = {
       '      shortcut: "L",',
       '      available: props.pullRequestsAvailable,',
       '      disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequests),',
+      '      onPreload: preloadThreadPullRequestsPanel,',
       '      onClick: props.onAddPullRequests,',
       '    },',
       ''), lines(
@@ -157,6 +158,7 @@ export const agentsSurfaceEdits = {
       '      shortcut: "L",',
       '      available: props.pullRequestsAvailable,',
       '      disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequests),',
+      '      onPreload: preloadThreadPullRequestsPanel,',
       '      onClick: props.onAddPullRequests,',
       '    },',
       '') + launcherItem('SURFACE_DISABLED_REASONS', false), 'replace'],
@@ -177,8 +179,10 @@ export const agentsSurfaceEdits = {
       '    case "agents":\n      return <Bot className="size-3 shrink-0" />;\n'],
     [lines(
       '            deviceAvailable={props.deviceAvailable}',
+      '            subagentsAvailable={props.subagentsAvailable === true}',
       '            sideChatAvailable={props.sideChatAvailable === true}',), lines(
       '            deviceAvailable={props.deviceAvailable}',
+      '            subagentsAvailable={props.subagentsAvailable === true}',
       '            onAddAgents={props.onAddAgents}',
       '            agentsAvailable={props.agentsAvailable}',
       '            liveAgentCount={props.liveAgentCount}',
@@ -187,8 +191,28 @@ export const agentsSurfaceEdits = {
   'apps/web/src/components/chat/TimelineWorkEntryRow.tsx': [
     ['import { WorkLogDetails, WorkLogRow } from "./WorkLog";\n',
       'import { RubatoSpawnRow, useRubatoSpawn } from "./RubatoSpawnRow";\n'],
-    ['export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {\n  const ctx = use(TimelineRowCtx);\n  const item = props.workEntry.projectedItem?.item;\n',
-      'export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {\n  const ctx = use(TimelineRowCtx);\n  const item = props.workEntry.projectedItem?.item;\n  // Rubato: a spawn call is drawn as the agent it started (RubatoSpawnRow.tsx).\n  const rubatoSpawn = useRubatoSpawn(ctx.routeThreadKey, item);\n  if (rubatoSpawn) return <RubatoSpawnRow spawn={rubatoSpawn} threadRef={ctx.threadRef} />;\n',
+    [lines(
+      'export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {',
+      '  const item = props.workEntry.projectedItem?.item;',
+      '  const childThreadId =',
+      '    item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;',
+      '  if (item?.type !== "notification" || childThreadId === undefined) {',
+      '    return <WorkEntryLogRow {...props} />;',
+      '  }',
+      '  const ctx = use(TimelineRowCtx);',
+      ''), lines(
+      'export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {',
+      '  const ctx = use(TimelineRowCtx);',
+      '  const item = props.workEntry.projectedItem?.item;',
+      '  // Rubato: a spawn call is drawn as the agent it started (RubatoSpawnRow.tsx).',
+      '  const rubatoSpawn = useRubatoSpawn(ctx.routeThreadKey, item);',
+      '  if (rubatoSpawn) return <RubatoSpawnRow spawn={rubatoSpawn} threadRef={ctx.threadRef} />;',
+      '  const childThreadId =',
+      '    item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;',
+      '  if (item?.type !== "notification" || childThreadId === undefined) {',
+      '    return <WorkEntryLogRow {...props} />;',
+      '  }',
+      ''),
       'replace'],
   ],
   'apps/web/src/components/ChatView.tsx': [
@@ -205,9 +229,14 @@ export const agentsSurfaceEdits = {
       'import { watchPanelViews } from "../rubatoPanelViews";',
       '')],
     [lines(
-      '  const { state: deviceState, loaded: deviceStateLoaded } = useDeviceState(',
-      '    activeThreadRef?.environmentId ?? null,',
-      '  );',
+      '  const proactiveSubagents =',
+      '    isServerThread && !embedded',
+      '      ? deriveProactiveSubagentsKey({',
+      '          subagents: projectedSubagents,',
+      '          childSubagentShells,',
+      '          reopenedRemoteTaskIds: reopenedRemoteTasks,',
+      '        })',
+      '      : { key: null, activeKey: null };',
       ''), lines(
       '  // Rubato: the Agents surface and the Speed label (agents-surface-edits.mjs).',
       '  const rubatoSessionState = useRubatoSessionState(isServerThread ? activeThreadRef : null);',
@@ -225,10 +254,14 @@ export const agentsSurfaceEdits = {
       '    if (!activeThreadRef) return;',
       '    useRightPanelStore.getState().open(activeThreadRef, "agents");',
       '  };',
-      '  const { state: deviceState, loaded: deviceStateLoaded } = useDeviceState(',
-      '    activeThreadRef?.environmentId ?? null,',
-      '  );',
+      '  // Rubato: keep Rubato Agents panel and suppress proactive upstream Subagents tab.',
+      '  void deriveProactiveSubagentsKey;',
+      '  const proactiveSubagents = { key: null, activeKey: null };',
       ''), 'replace'],
+    ['    addSubagentsSurfaceStable,\n',
+      '    // Rubato: upstream Subagents surface hidden in favor of Rubato Agents (agents-surface-edits.mjs).\n', 'replace'],
+    ['      onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}\n',
+      '      onBackToSubagents={activeThreadRef ? addAgentsSurface : undefined}\n', 'replace'],
     ['      sideChatParentPanel={sideChatParentPanel}\n', lines(
       '      agentPanelModel={agentPanelModel}',
       '      cwd={gitCwd}',
@@ -238,8 +271,28 @@ export const agentsSurfaceEdits = {
     // context ring with the prompt cache beside it (cache-edits.mjs).
     ['                                canOperateThread={canOperateThread}\n                                reportedModelSelection={reportedModelSelection}\n',
       '                                sessionSpeedLabel={sessionSpeedLabel}\n'],
-    ['          onAddDevice={addDeviceSurfaceStable}\n          onAddSideChat=',
+    ['          onAddDevice={addDeviceSurfaceStable}\n          onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}\n          onAddSideChat=',
       panelProps('          ') + '          onAddSideChat=', 'replace'],
+  ],
+  // Rubato: hide upstream duplicate "Show subagents" command-palette entry (agents-surface-edits.mjs).
+  'apps/web/src/components/CommandPalette.tsx': [
+    [lines(
+      '    actionItems.push({',
+      '      kind: "action",',
+      '      value: "action:open-thread-subagents",',
+      '      searchTerms: ["subagents", "agents", "lineage", "delegated", "children", "panel"],',
+      '      title: gt`Show subagents`,',
+      '      disabled: !hasSubagents,',
+      '      icon: <BotIcon className={ITEM_ICON_CLASS} />,',
+      '      run: async () => {',
+      '        useRightPanelStore.getState().open(threadRef, "subagents");',
+      '      },',
+      '    });',
+      ''), lines(
+      '    // Rubato: hide upstream Subagents palette entry (agents-surface-edits.mjs).',
+      '    void threadRef;',
+      '    void hasSubagents;',
+      ''), 'replace'],
   ],
   'apps/web/src/components/chat/RightPanelSurfaceContent.tsx': [
     ['  ScopedThreadRef,\n', '  ScopedThreadRef,\n  ThreadId,\n', 'replace'],

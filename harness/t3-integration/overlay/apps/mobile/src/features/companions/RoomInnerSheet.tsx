@@ -55,9 +55,17 @@ export function useRoomSpanSummaries(input: {
     const controller = new AbortController();
     const boundaries = key ? key.split(",").map(Number) : [];
     const load = async () => {
+      const revision = last.current?.key === cacheKey ? last.current.revision : undefined;
+      const body: Record<string, unknown> = { companionId, boundaries };
+      if (after !== undefined) body.after = after;
+      if (revision !== undefined) body.revision = revision;
+      let answer: {
+        spans?: ReadonlyArray<RoomSpanSummary | null>;
+        revision?: string;
+        unchanged?: true;
+      } | null = null;
       try {
-        const revision = last.current?.key === cacheKey ? last.current.revision : undefined;
-        const answer = await postRubato<{
+        answer = await postRubato<{
           spans?: ReadonlyArray<RoomSpanSummary | null>;
           revision?: string;
           unchanged?: true;
@@ -65,20 +73,15 @@ export function useRoomSpanSummaries(input: {
           environmentId,
           "/rubato/companion",
           "inner",
-          {
-            companionId,
-            boundaries,
-            ...(after === undefined ? {} : { after }),
-            ...(revision === undefined ? {} : { revision }),
-          },
+          body,
           { timeoutMs: 6_000, signal: controller.signal },
         );
-        if (!stopped && answer.spans) {
-          last.current = { key: cacheKey, ...(answer.revision ? { revision: answer.revision } : {}) };
-          setSpans(answer.spans);
-        }
       } catch {
         // Keep the last summaries shown while the Mac is unreachable or restarting.
+      }
+      if (!stopped && answer?.spans) {
+        last.current = { key: cacheKey, ...(answer.revision ? { revision: answer.revision } : {}) };
+        setSpans(answer.spans);
       }
       if (!stopped) {
         timer = setTimeout(() => void load(), working ? SUMMARY_POLL_WORKING_MS : SUMMARY_POLL_IDLE_MS);
@@ -116,24 +119,27 @@ function useRoomInnerItems(input: {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
     const load = async () => {
+      const body: Record<string, unknown> = { companionId };
+      if (place.after !== null) body.after = place.after;
+      if (place.until !== null) body.until = place.until;
+      let answer: { items?: ReadonlyArray<RoomInnerItem> } | null = null;
+      let loadFailed = false;
       try {
-        const answer = await postRubato<{ items?: ReadonlyArray<RoomInnerItem> }>(
+        answer = await postRubato<{ items?: ReadonlyArray<RoomInnerItem> }>(
           environmentId,
           "/rubato/companion",
           "inner-items",
-          {
-            companionId,
-            ...(place.after === null ? {} : { after: place.after }),
-            ...(place.until === null ? {} : { until: place.until }),
-          },
+          body,
           { timeoutMs: 8_000, signal: controller.signal },
         );
-        if (!stopped) {
-          setState({ key: requestKey, items: Array.isArray(answer.items) ? answer.items : [], failed: false });
-        }
       } catch {
-        if (!stopped) {
+        loadFailed = true;
+      }
+      if (!stopped) {
+        if (loadFailed) {
           setState((current) => (current.key === requestKey && current.items !== null ? current : { key: requestKey, items: null, failed: true }));
+        } else {
+          setState({ key: requestKey, items: Array.isArray(answer?.items) ? answer.items : [], failed: false });
         }
       }
       if (!stopped && live) {

@@ -33,21 +33,17 @@ export function CompanionThreadBar(props: {
   const handlePromote = async () => {
     if (busy) return;
     setBusy(true);
-    try {
-      await promoteCompanionThread(props.environmentId, sessionId, info.companionId);
-    } finally {
+    await promoteCompanionThread(props.environmentId, sessionId, info.companionId).finally(() => {
       setBusy(false);
-    }
+    });
   };
 
   const handleMove = async (targetCompanionId: string) => {
     if (busy) return;
     setBusy(true);
-    try {
-      await moveThreadToCompanion(props.environmentId, sessionId, targetCompanionId);
-    } finally {
+    await moveThreadToCompanion(props.environmentId, sessionId, targetCompanionId).finally(() => {
       setBusy(false);
-    }
+    });
   };
 
   return (
@@ -61,8 +57,7 @@ export function CompanionThreadBar(props: {
     >
       <View className="flex-1 flex-row items-center gap-2">
         <View
-          className="size-2 rounded-full"
-          style={{ backgroundColor: info.promoted ? "#16a34a" : theme["--color-primary"] }}
+          className={info.promoted ? "size-2 rounded-full bg-adaptive-emerald-600-400" : "size-2 rounded-full bg-primary"}
         />
         <Text numberOfLines={1} className="flex-1 text-xs font-medium text-foreground-muted">
           {info.promoted
@@ -83,8 +78,8 @@ export function CompanionThreadBar(props: {
           }}
         >
           <View
-            style={{ borderColor: theme["--color-border"] }}
-            className="rounded-full border px-2.5 py-1"
+            style={{ borderColor: theme["--color-border"], borderWidth: 0.5 }}
+            className="rounded-full px-2.5 py-1"
           >
             <Text className="text-xs font-semibold text-foreground">{gt`Move to companion`}</Text>
           </View>

@@ -67,6 +67,9 @@ export const draftThreadIdEdits = {
         + '                        projectId: input.projectId,\n'
         + '                        message: "Failed to launch thread",\n'
         + '                        cause,\n'
+        + '                        ...(isOrchestratorThreadAlreadyExistsError(cause.cause)\n'
+        + '                          ? { threadIdTaken: true as const }\n'
+        + '                          : {}),\n'
         + '                      }),\n',
       '                    ThreadLaunchError: (cause) =>\n'
         + '                      new OrchestrationV2ThreadLaunchError({\n'
@@ -75,6 +78,9 @@ export const draftThreadIdEdits = {
         + '                        message: "Failed to launch thread",\n'
         + '                        ...(launchThreadIdInUse(cause) ? { threadIdInUse: true } : {}),\n'
         + '                        cause,\n'
+        + '                        ...(isOrchestratorThreadAlreadyExistsError(cause.cause)\n'
+        + '                          ? { threadIdTaken: true as const }\n'
+        + '                          : {}),\n'
         + '                      }),\n',
       'replace',
     ],
@@ -82,41 +88,50 @@ export const draftThreadIdEdits = {
   // The launch path ws.ts calls: a second create on a held id is the refusal the client re-keys on.
   'apps/server/src/orchestration-v2/ThreadLaunchService.test.ts': [
     [
-      'import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";\n',
-      'import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";\n'
+      'import * as EffectOutbox from "./EffectOutbox.ts";\n',
+      'import * as EffectOutbox from "./EffectOutbox.ts";\n'
         + 'import { launchThreadIdInUse } from "./rubatoLaunchThreadIdInUse.ts";\n',
       'replace',
     ],
     [
-      '    assert.propertyVal(duplicate.failure.cause, "_tag", "OrchestratorThreadAlreadyExistsError");\n',
-      '    assert.propertyVal(duplicate.failure.cause, "_tag", "OrchestratorThreadAlreadyExistsError");\n'
-        + '    assert.isTrue(launchThreadIdInUse(duplicate.failure));\n',
+      '        const settled = yield* preparationSettled(threadId);\n'
+        + '        assert.equal(settled.runs[0]?.status, "starting");\n',
+      '        const settled = yield* preparationSettled(threadId);\n'
+        + '        assert.equal(settled.runs[0]?.status, "starting");\n'
+        + '        const duplicate = yield* launches\n'
+        + '          .launch(launchInput({ command: "command:launch:duplicate-id", thread: threadId, message: "Again" }))\n'
+        + '          .pipe(Effect.flip);\n'
+        + '        assert.equal(duplicate._tag, "ThreadLaunchError");\n'
+        + '        if (duplicate._tag !== "ThreadLaunchError") return;\n'
+        + '        assert.isTrue(launchThreadIdInUse(duplicate));\n',
       'replace',
     ],
   ],
   'apps/web/src/components/chat/useComposerSend.ts': [
     [
-      'import { wasBootstrapThreadDeleted } from "@t3tools/client-runtime/errors";\n',
-      'import { wasBootstrapThreadDeleted } from "@t3tools/client-runtime/errors";\n'
+      'import { wasBootstrapThreadDeleted, wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";\n',
+      'import { wasBootstrapThreadDeleted, wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";\n'
         + 'import {\n  threadIdAfterFailedDraftLaunch,\n  wasLaunchThreadIdInUse,\n} from "./rubatoDraftThreadIdInUse";\n',
       'replace',
     ],
     [
-      '        restoreFailedDraftThread(\n'
+      '        const failureError = squashAtomCommandFailure(failure);\n'
+        + '        restoreFailedDraftThread(\n'
         + '          draftId,\n'
         + '          draftThread,\n'
-        + '          wasBootstrapThreadDeleted(squashAtomCommandFailure(failure))\n'
+        + '          wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError)\n'
         + '            ? newThreadId()\n'
         + '            : threadIdForSend,\n'
         + '        );\n',
       '        // Rubato: a draft whose id another thread holds takes a fresh one (draft-thread-id-edits.mjs).\n'
-        + '        const draftLaunchError = squashAtomCommandFailure(failure);\n'
+        + '        const failureError = squashAtomCommandFailure(failure);\n'
         + '        restoreFailedDraftThread(\n'
         + '          draftId,\n'
         + '          draftThread,\n'
         + '          threadIdAfterFailedDraftLaunch({\n'
-        + '            error: draftLaunchError,\n'
-        + '            bootstrapThreadDeleted: wasBootstrapThreadDeleted(draftLaunchError),\n'
+        + '            error: failureError,\n'
+        + '            bootstrapThreadDeleted:\n'
+        + '              wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError),\n'
         + '            threadId: threadIdForSend,\n'
         + '            mint: newThreadId,\n'
         + '          }),\n'

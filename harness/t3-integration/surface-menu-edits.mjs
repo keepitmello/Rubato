@@ -33,8 +33,8 @@ export const surfaceMenuEdits = {
     ['                        <SurfaceMenuItem\n                          key={action.label}\n',
       '                        <SurfaceMenuItem\n                          key={action.label}\n                          className={groupStart}\n',
       'replace'],
-    ['  shortcut: string;\n  onClick: () => void;\n  children: ReactNode;\n}) {\n  const item = (\n    <MenuItem\n      className={!props.available ? "data-disabled:pointer-events-auto" : undefined}\n',
-      '  shortcut: string;\n  onClick: () => void;\n  children: ReactNode;\n  className?: string | undefined;\n}) {\n  const item = (\n    <MenuItem\n      className={cn(!props.available && "data-disabled:pointer-events-auto", props.className)}\n',
+    ['  shortcut: string;\n  onPreload?: () => void;\n  onClick: () => void;\n  children: ReactNode;\n}) {\n  const item = (\n    <MenuItem\n      className={!props.available ? "data-disabled:pointer-events-auto" : undefined}\n',
+      '  shortcut: string;\n  onPreload?: () => void;\n  onClick: () => void;\n  children: ReactNode;\n  className?: string | undefined;\n}) {\n  const item = (\n    <MenuItem\n      className={cn(!props.available && "data-disabled:pointer-events-auto", props.className)}\n',
       'replace'],
   ],
 };

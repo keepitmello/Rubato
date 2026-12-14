@@ -32,6 +32,11 @@ export type CompanionProfileParams = {
 
 const AVATAR = 132;
 
+// Outside the component so React Compiler does not treat copy.use* string keys as hook references.
+function mascotToggleLabel(showMascot: boolean) {
+  return showMascot ? copy.useProfilePicture : copy.useMascot;
+}
+
 export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfileParams>) {
   const route = useRoute<RouteProp<Record<string, CompanionProfileParams>>>();
   const navigation = useNavigation();
@@ -62,10 +67,9 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error) {
       Alert.alert(copy.modelFailed, error instanceof Error ? error.message : String(error));
-    } finally {
-      picking.current = false;
-      setSwitching(false);
     }
+    picking.current = false;
+    setSwitching(false);
   };
   const promptModelSwitch = (selection: CompanionModelSelection) => {
     if (!ref || picking.current) return;
@@ -108,7 +112,7 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
     );
   const options: Array<{ readonly label: string; readonly onPress: () => void }> = [
     ...(hasCompanionMascot(companionId) ? [{
-      label: showMascot ? copy.useProfilePicture : copy.useMascot,
+      label: mascotToggleLabel(showMascot),
       onPress: () => {
         try {
           setCompanionMascot(companionId, !showMascot);

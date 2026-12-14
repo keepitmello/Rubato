@@ -97,11 +97,14 @@ export const settingsLayoutEdits = {
       '  // Rubato: without the rows Rubato hides, and sent to where Rubato keeps a setting (settings-layout-edits.mjs).\n'
         + '  return rubatoSettingsSearchItems(filterAvailableSettingsSearchItems({\n',
       'replace'],
-    ['    hasSecretProvidersEnvironment,\n  });\n}\n',
-      '    hasSecretProvidersEnvironment,\n  }));\n}\n',
+    ['    hasMcpGatewayEnvironment,\n  });\n}\n',
+      '    hasMcpGatewayEnvironment,\n  }));\n}\n',
       'replace'],
   ],
   'apps/web/src/components/settings/settingsSearch.ts': [
+    ['const SETTINGS_SEARCH_ITEMS = [\n',
+      'export const SETTINGS_SEARCH_ITEMS = [\n',
+      'replace'],
     ['  | "/settings/general"\n',
       '  | "/settings/onboarding"\n  | "/settings/models"\n  | "/settings/notifications"\n  | "/settings/sidebar"\n  | "/settings/general"\n',
       'replace'],
@@ -119,8 +122,8 @@ export const settingsLayoutEdits = {
       '// Rubato: Rubato\'s rows read their id and title here as well (settings-layout-edits.mjs).\n'
         + 'export function searchableSetting(id: SettingsSearchItemId): {\n',
       'replace'],
-    ['      "/settings/providers",\n      "/settings/threads",\n',
-      '      "/settings/companion",\n      "/settings/providers",\n      "/settings/models",\n      "/settings/threads",\n      "/settings/permissions",\n',
+    ['      "/settings/providers",\n      "/settings/tools",\n      "/settings/threads",\n',
+      '      "/settings/companion",\n      "/settings/providers",\n      "/settings/models",\n      "/settings/tools",\n      "/settings/threads",\n      "/settings/permissions",\n',
       'replace'],
     ['    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],\n',
       '    paths: ["/settings/connections", "/settings/phone", "/settings/access", "/settings/secrets"],\n',
@@ -224,20 +227,26 @@ export const settingsLayoutEdits = {
   'apps/web/src/components/settings/VoiceSettingsPanel.tsx': [
     ['import { useSearchableSetting } from "./settingsSearch";\n',
       'import { RubatoVoiceSettingsSection } from "./RubatoVoiceSettings";\n'],
-    ['      </SettingsSection>\n    </SettingsPageContainer>\n  );\n}\n',
-      '      </SettingsSection>\n'
+    ['      <ReadAloudSettingsSection />\n    </SettingsPageContainer>\n  );\n}\n',
+      '      <ReadAloudSettingsSection />\n'
         + '      {/* Rubato: the composer microphone (voice-edits.mjs). */}\n'
         + '      <RubatoVoiceSettingsSection />\n'
         + '    </SettingsPageContainer>\n  );\n}\n',
       'replace'],
   ],
-  'apps/web/src/routes/_chat.settings.tsx': [
-    ['import { useEnvironments } from "../state/environments";\n',
-      'import { isRubatoOnboardingIncomplete } from "../state/rubatoOnboarding";\n'],
-    ['    if (location.pathname === "/settings") {\n      throw redirect({ to: "/settings/general", replace: true });\n    }\n',
-      '    if (location.pathname === "/settings") {\n'
-        + '      throw redirect({ to: isRubatoOnboardingIncomplete() ? "/settings/onboarding" : "/settings/providers", replace: true });\n'
-        + '    }\n',
+  'apps/web/src/components/settings/settingsScopeNavigation.ts': [
+    ['import { movedSettingsPath } from "./settingsSearch";\n',
+      'import { isRubatoOnboardingIncomplete } from "../../state/rubatoOnboarding";\n'],
+    ['  if (pathname === "/settings") {\n    throw redirect({ to: "/settings/general", replace: true });\n  }\n',
+      '  if (pathname === "/settings") {\n'
+        + '    throw redirect({ to: isRubatoOnboardingIncomplete() ? "/settings/onboarding" : "/settings/providers", replace: true });\n'
+        + '  }\n',
+      'replace'],
+  ],
+  // Rubato: /settings lands on Providers (or Onboarding when incomplete) instead of General.
+  'apps/web/src/components/settings/settingsScopeNavigation.test.ts': [
+    ['    ["/settings", "/settings/general"],\n    ["/settings/", "/settings/general"],\n',
+      '    ["/settings", "/settings/providers"],\n    ["/settings/", "/settings/providers"],\n',
       'replace'],
   ],
   // Wire composite pages into the 7 consolidated route files without splitting upstream panels.

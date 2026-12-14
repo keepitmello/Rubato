@@ -48,7 +48,7 @@ import { reportsEdits, reportsOverlays } from './reports-edits.mjs';
 import { callEdits, callOverlays } from './call-edits.mjs';
 import { piAdapterEdits, piAdapterOverlays } from './pi-adapter-edits.mjs';
 import { legacyImportEdits, legacyImportOverlays } from './legacy-import-edits.mjs';
-import { handoffRecoveryEdits } from './handoff-recovery-edits.mjs';
+import { handoffRecoveryEdits, handoffRecoveryOverlays } from './handoff-recovery-edits.mjs';
 import { themeEdits, themeOverlays } from './theme-edits.mjs';
 import { polishEdits, polishOverlays } from './polish-edits.mjs';
 import { chatTableEdits, chatTableOverlays } from './chat-table-edits.mjs';
@@ -307,7 +307,7 @@ const edits = {
       ].join('\n')],
   ],
   'apps/web/src/components/RightPanelTabs.tsx': [
-    ['import type { RightPanelSurface } from "~/rightPanelStore";', 'import { NewMarkdownNoteDialog, type MarkdownNoteTarget } from "./files/NewMarkdownNoteDialog";\n'],
+    ['import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";', 'import { NewMarkdownNoteDialog, type MarkdownNoteTarget } from "./files/NewMarkdownNoteDialog";\n'],
     ['  FileDiff,\n  Files,', '  FileDiff,\n  FilePenLine,\n  Files,', 'replace'],
     ['interface RightPanelTabsProps {', 'interface RightPanelTabsProps {\n  noteTarget?: MarkdownNoteTarget | undefined;', 'replace'],
     ['function RightPanelEmptyState(props: {', 'function RightPanelEmptyState(props: {\n  onAddNote?: (() => void) | undefined;', 'replace'],
@@ -731,7 +731,7 @@ const edits = {
   ],
   'apps/web/src/composer-logic.test.ts': [
     [
-      '  it("does not keep a subcommand trigger active after /model arguments", () => {',
+      '});\n\ndescribe("expandCollapsedComposerCursor", () => {',
       [
         '  it("opens the slash menu from a bare slash after other text", () => {',
         '    const text = "then /";',
@@ -813,6 +813,11 @@ const edits = {
       ].join('\n')],
   ],
   'apps/web/src/hooks/useHandleNewThread.test.ts': [
+    [
+      '    composerDraftHasUserContent: () => false,\n',
+      '    composerDraftHasUserContent: (draft?: { readonly prompt?: string }) => Boolean(draft?.prompt),\n',
+      'replace',
+    ],
     ['describe.each([\n  ["new", null],\n',
       [
         '// Rubato: the legacy sidebar has no draft rows, so a plain new-thread request',
@@ -1053,6 +1058,7 @@ for (const [relative, changes] of Object.entries(legacyImportEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // Context handoffs into a provider that keeps its own thread: an uncertain delivery is re-delivered, and the budget asks the session what it holds (handoff-recovery-edits.mjs).
+overlays.push(...handoffRecoveryOverlays);
 for (const [relative, changes] of Object.entries(handoffRecoveryEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }

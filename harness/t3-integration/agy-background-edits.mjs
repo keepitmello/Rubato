@@ -27,12 +27,50 @@ export const agyBackgroundEdits = {
       'replace',
     ],
     [
-      '{ prompt: steerPrompt },',
-      `{ prompt: steerPrompt,
-                              ...(!flavor.rubatoBackgroundOrigin ? {} : { _meta: { rubato: {
-                                backgroundOrigin: { threadId: turnInput.threadId, runId: turnInput.runId },
-                              } } }),
-                            },`,
+      `                          runPromptAttempt({
+                            prompt: steerPrompt,
+                            ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
+                          }).pipe(`,
+      `                          runPromptAttempt({
+                            prompt: steerPrompt,
+                            ...(steerMeta === undefined && !flavor.rubatoBackgroundOrigin
+                              ? {}
+                              : {
+                                  _meta: {
+                                    ...(steerMeta ?? {}),
+                                    ...(!flavor.rubatoBackgroundOrigin
+                                      ? {}
+                                      : {
+                                          rubato: {
+                                            backgroundOrigin: {
+                                              threadId: turnInput.threadId,
+                                              runId: turnInput.runId,
+                                            },
+                                          },
+                                        }),
+                                  },
+                                }),
+                          }).pipe(`,
+      'replace',
+    ],
+    [
+      '                              () => runPromptAttempt({ prompt: steerPrompt }),',
+      `                              () =>
+                                runPromptAttempt({
+                                  prompt: steerPrompt,
+                                  ...(!flavor.rubatoBackgroundOrigin
+                                    ? {}
+                                    : {
+                                        _meta: {
+                                          rubato: {
+                                            backgroundOrigin: {
+                                              threadId: turnInput.threadId,
+                                              runId: turnInput.runId,
+                                            },
+                                          },
+                                        },
+                                      }),
+                                }),`,
       'replace',
     ],
   ],
@@ -48,8 +86,8 @@ export const agyBackgroundEdits = {
       'replace',
     ],
     [
-      '        prompt: (payload, promptOptions) =>\n          Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),\n',
-      '        prompt: (payload, promptOptions) =>\n          Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(applyRubatoSessionPrompt(payload), promptOptions))),\n',
+      '          reads.reset();\n          return yield* runtime.prompt(payload, promptOptions);\n',
+      '          reads.reset();\n          return yield* runtime.prompt(applyRubatoSessionPrompt(payload), promptOptions);\n',
       'replace',
     ],
     [
@@ -97,7 +135,7 @@ export const agyBackgroundEdits = {
       'replace',
     ],
     [
-      'import { threadIssueKeysEqual } from "@t3tools/contracts";',
+      'import { sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";',
       'import { backgroundOriginOpen } from "../provider/RubatoBackgroundNotice.ts";\n',
     ],
     [
@@ -123,44 +161,27 @@ export const agyBackgroundEdits = {
   ],
   'apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts': [
     [
-      '  it.effect("quarantines callbacks from a failed rollback replacement before retrying", () =>\n',
+      '  it.effect("retains finalized ACP prompts until every wire call settles", () =>\n',
       `  it.effect("binds background reports to the exact app run only for the local AGY approval bridge", () =>
     Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const mockAgentPath = yield* bundledMockAgentPath;
       for (const native of [false, true]) {
-        const instanceId = ProviderInstanceId.make("acp-background-" + native);
         const captured: Array<unknown> = [];
-        const adapter = yield* makeAcpAdapterV2({
-          instanceId,
-          flavor: {
-            driver: ACP_TEST_DRIVER,
-            capabilities: AcpProviderCapabilitiesV2,
-            makeRuntime: makeMockRuntime({ childProcessSpawner, mockAgentPath,
-              wrapRuntime: (runtime) => ({ ...runtime, prompt: (payload, options) =>
-                Effect.sync(() => { captured.push(payload._meta); }).pipe(Effect.andThen(runtime.prompt(payload, options))),
-              }),
-            }),
-            ...(native ? { rubatoBackgroundOrigin: true } : {}),
+        const acp = yield* openAcpHarness({
+          instanceId: ProviderInstanceId.make("acp-background-" + native),
+          threadId: ThreadId.make("thread-background-" + native),
+          flavor: { ...(native ? { rubatoBackgroundOrigin: true } : {}) },
+          runtime: {
+            onPrompt: (payload) => {
+              captured.push(payload._meta);
+              return Effect.succeed(END_TURN);
+            },
           },
-          selfInvocation: yield* resolveSelfInvocation(),
         });
-        const threadId = ThreadId.make("thread-background-" + native);
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access", interactionMode: "default", cwd: process.cwd(),
-        });
-        const modelSelection = { instanceId, model: "default" } as const;
-        const runtime = yield* adapter.openSession({ threadId,
-          providerSessionId: ProviderSessionId.make("session-background-" + native), modelSelection, runtimePolicy });
-        const providerThread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
-        const input = makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy,
-          now: yield* DateTime.now, ordinal: 1 });
-        yield* runtime.startTurn(input);
-        yield* runtime.events.pipe(Stream.filter(event => event.type === "turn.terminal"), Stream.runHead);
+        const { turn } = yield* acp.thread.turn("hello");
         assert.deepEqual(captured, [native
-          ? { rubato: { backgroundOrigin: { threadId, runId: input.runId } } } : undefined]);
+          ? { rubato: { backgroundOrigin: { threadId: acp.threadId, runId: turn.runId } } } : undefined]);
       }
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
 `,

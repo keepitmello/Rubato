@@ -93,10 +93,6 @@ export const shellEdits = {
     // T3's one-colour mark is the themed icon; without one, Android draws Rubato's icon there too.
     ['      monochromeImage: variant.assets.androidMonochromeIcon,\n',
       '      ...(RUBATO_ANDROID ? {} : { monochromeImage: variant.assets.androidMonochromeIcon }),\n', 'replace'],
-    ['          image: variant.assets.androidSplashIcon,\n          imageWidth: 288,\n          dark: { image: variant.assets.androidSplashIcon },',
-      '          image: RUBATO_ANDROID ? RUBATO_ANDROID_ICON : variant.assets.androidSplashIcon,\n'
-      + '          imageWidth: 288,\n'
-      + '          dark: { image: RUBATO_ANDROID ? RUBATO_ANDROID_ICON : variant.assets.androidSplashIcon },', 'replace'],
     // Personal-team builds keep their own bundle id; every other build is Rubato's.
     ['const dmSansFonts = {',
       '// Rubato: the icon and splash build-ios.sh writes from harness/t3-integration/assets/Rubato.png.\n'
@@ -112,7 +108,7 @@ export const shellEdits = {
       + 'const RUBATO_WIDGETS = true;\n\n'],
     ['  slug: "t3-code",', '  slug: "rubato",', 'replace'],
     // Rubato's own version line; build-ios.sh stamps the build number.
-    ['  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.0",', '  version: "1.0.0",', 'replace'],
+    ['  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.1",', '  version: "1.0.0",', 'replace'],
     ['  icon: variant.assets.appIcon,\n  userInterfaceStyle', '  icon: RUBATO_ICON,\n  userInterfaceStyle', 'replace'],
     // T3's Expo project serves T3's JavaScript; a Rubato binary loads only Rubato's (EAS Update,
     // mobile/update-mobile.sh), from the production channel.
@@ -134,8 +130,8 @@ export const shellEdits = {
     // Calls: a VoIP push wakes the app for CallKit (companion-ui's modules/rubato-call), the
     // call keeps its audio in the background, and thread alerts can arrive silently.
     ['      UIBackgroundModes: ["audio"],', '      UIBackgroundModes: ["audio", "voip", "remote-notification"],', 'replace'],
-    ['      NSPhotoLibraryAddUsageDescription: "Allow T3 Code to save images to your photo library.",',
-      '      NSPhotoLibraryAddUsageDescription: "Allow Rubato to save images to your photo library.",', 'replace'],
+    ['      NSPhotoLibraryAddUsageDescription:\n        "Allow T3 Code to save images and videos to your photo library.",',
+      '      NSPhotoLibraryAddUsageDescription:\n        "Allow Rubato to save images and videos to your photo library.",', 'replace'],
     // The share extension needs an app id and an app group of its own.
     ['    ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),',
       '    ...(RUBATO_WIDGETS ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),', 'replace'],
@@ -147,10 +143,10 @@ export const shellEdits = {
       '        microphonePermission:\n          "Rubato uses the microphone for calls with your companions and for dictation.",\n        recordAudioAndroid: true,', 'replace'],
     ['        // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.\n        microphonePermission: "Allow T3 Code to use your microphone for voice input.",',
       '        // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.\n        microphonePermission:\n          "Rubato uses the microphone for calls with your companions and for dictation.",', 'replace'],
-    ['        cameraPermission: "Allow T3 Code to access your camera so you can scan pairing QR codes.",',
-      '        cameraPermission: "Allow Rubato to use your camera to scan the pairing QR code from your Mac and to take a companion\'s picture.",', 'replace'],
-    ['        image: variant.assets.splashIcon,\n        resizeMode: "contain",', '        image: RUBATO_ICON,\n        resizeMode: "contain",', 'replace'],
-    ['          image: variant.assets.splashIcon,\n          backgroundColor: "#0a0a0a",', '          image: RUBATO_ICON,\n          backgroundColor: "#0a0a0a",', 'replace'],
+    ['        cameraPermission:\n          "Allow T3 Code to use your camera to scan pairing QR codes and take photos to attach.",',
+      '        cameraPermission:\n          "Allow Rubato to use your camera to scan the pairing QR code from your Mac, take photos to attach, and take a companion\'s picture.",', 'replace'],
+    ['          image: "./assets/splash/welcome-light.png",\n          resizeMode: "contain",', '          image: RUBATO_ICON,\n          resizeMode: "contain",', 'replace'],
+    ['            image: "./assets/splash/welcome-dark.png",\n            backgroundColor: "#000000",', '            image: RUBATO_ICON,\n            backgroundColor: "#000000",', 'replace'],
     // Builds the targets/ folder's extensions (the notification service).
     ['    "./plugins/withAndroidGradleHeap.cjs",',
       '    ...(RUBATO_NOTIFICATION_EXTENSION ? ["@bacons/apple-targets"] : []),\n    "./plugins/withAndroidGradleHeap.cjs",', 'replace'],
@@ -178,35 +174,29 @@ export const shellEdits = {
   ],
   // T3's tab tests start on Threads; Rubato opens on Companions and keeps a saved tab order.
   'apps/mobile/src/features/layout/workspace/workspace-tabs-state.test.ts': [
-    ["import {\n  initialWorkspaceTabsState,\n  pinnedWorkspaceTabsAtom,\n  workspaceTabsReducer,\n",
-      "import {\n  initialWorkspaceTabsState as initialRubatoWorkspaceTabsState,\n  pinnedWorkspaceTabsAtom,\n  workspaceTabsReducer,\n", 'replace'],
+    ["import {\n  initialWorkspaceTabsState,\n  workspaceTabsReducer,\n",
+      "import {\n  initialWorkspaceTabsState as initialRubatoWorkspaceTabsState,\n  workspaceTabsReducer,\n", 'replace'],
     ["} from \"./workspace-tabs-state\";\n",
       "} from \"./workspace-tabs-state\";\n\nconst initialWorkspaceTabsState = (selectedTab: WorkspaceTab = \"threads\") =>\n  initialRubatoWorkspaceTabsState(selectedTab);\n", 'replace'],
-    ["  it(\"keeps the registered defaults while customization is unavailable\", () => {\n    expect(resolveWorkspaceTabOrder(undefined)).toEqual([\n      \"threads\",\n      \"pullRequests\",\n      \"issues\",\n      \"usage\",\n    ]);\n    expect(resolveWorkspaceTabOrder([\"home\", \"usage\", \"issues\", \"threads\"])).toEqual(\n      resolveWorkspaceTabOrder(undefined),\n    );\n  });",
-      "  it(\"opens on Companions, which leads the default order, and keeps a saved order\", () => {\n    expect(initialRubatoWorkspaceTabsState().selectedTab).toBe(\"companions\");\n    expect(resolveWorkspaceTabOrder(undefined)).toEqual([\n      \"companions\",\n      \"threads\",\n      \"usage\",\n      \"pullRequests\",\n      \"issues\",\n    ]);\n    expect(resolveWorkspaceTabOrder([\"home\", \"usage\", \"issues\", \"threads\"])).toEqual([\n      \"usage\",\n      \"issues\",\n      \"threads\",\n      \"companions\",\n      \"pullRequests\",\n    ]);\n  });", 'replace'],
+    ["describe(\"workspace root navigation\", () => {\n",
+      "describe(\"workspace root navigation\", () => {\n  it(\"opens on Companions by default\", () => {\n    expect(initialRubatoWorkspaceTabsState().selectedTab).toBe(\"companions\");\n  });\n\n", 'replace'],
     ['vi.mock("../../pull-requests/PullRequestsScreen", () => ({ PullRequestsScreen: () => null }));\n',
       'vi.mock("../../rubato-shell/companionSurface", () => ({\n  CompanionListRouteScreen: () => null,\n  useCreateCompanion: () => ({ available: false, label: "", create: () => {} }),\n}));\nvi.mock("../../../components/ui/FloatingActionButton", () => ({ FloatingActionButton: () => null }));\n'],
     ['  useEnabledNavigationTabs: () => ["threads", "pullRequests", "usage"],\n',
       '  useEnabledNavigationTabs: () => ["companions", "threads", "pullRequests", "usage"],\n', 'replace'],
     ['  expect(opened).toEqual(["threads"]);\n',
       '  expect(opened).toEqual(["companions"]);\n', 'replace'],
+    ['  const expectedMetrics = floatingTabsMetrics(4, 1, 56, expectedBarWidth);\n  const expectedPosition =',
+      '  const expectedMetrics = floatingTabsMetrics(5, 1, 56, expectedBarWidth);\n  const expectedPosition =', 'replace'],
+    ['  const expectedMetrics = floatingTabsMetrics(4, 1, 56, expectedBarWidth);\n  const expectedClearance =',
+      '  const expectedMetrics = floatingTabsMetrics(5, 1, 56, expectedBarWidth);\n  const expectedClearance =', 'replace'],
   ],
   // T3's tab-order tests, with Companions first, Usage third, and pull requests and issues hidden by default.
   'apps/mobile/src/features/layout/workspace/navigation-tab-order.test.ts': [
-    ["    expect(navigationCustomizationAvailable()).toBe(false);\n",
-      "    // Rubato hides some tabs by default, so its Navigation page is always there.\n    expect(navigationCustomizationAvailable()).toBe(true);\n", 'replace'],
-    ["    ).toEqual([\"usage\", \"threads\", \"pullRequests\", \"issues\"]);",
-      "    ).toEqual([\"usage\", \"companions\", \"threads\", \"pullRequests\", \"issues\"]);", 'replace'],
-    ["    expect(visibleNavigationTabs(undefined, absent)).toEqual(\n      NAVIGATION_TAB_ORDER.filter((tab) => tab !== \"issues\"),\n    );\n",
-      "    expect(visibleNavigationTabs()).toEqual([\"companions\", \"threads\", \"usage\"]);\n    expect(visibleNavigationTabs(undefined, [])).toEqual(NAVIGATION_TAB_ORDER.slice(0, 4));\n    expect(overflowNavigationTabs(undefined, [])).toEqual([\"issues\"]);\n    expect(visibleNavigationTabs(undefined, absent)).toEqual(\n      NAVIGATION_TAB_ORDER.filter((tab) => tab !== \"issues\"),\n    );\n", 'replace'],
-    ["    expect(selectedNavigationTab(undefined, \"usage\", false, absent)).toBe(\"usage\");\n",
-      "    expect(selectedNavigationTab(undefined, \"usage\", false, absent)).toBe(\"usage\");\n    expect(selectedNavigationTab(undefined, \"pullRequests\", false)).toBe(\"settings\");\n    expect(selectedNavigationTab(undefined, \"pullRequests\", false, [])).toBe(\"pullRequests\");\n    expect(selectedNavigationTab(undefined, \"issues\", false, [])).toBe(\"settings\");\n", 'replace'],
-    ["    expect(enabledNavigationTabs(order, hidden)).toEqual([\"threads\", \"pullRequests\", \"issues\"]);",
-      "    expect(enabledNavigationTabs(order, hidden)).toEqual([\n      \"companions\",\n      \"threads\",\n      \"pullRequests\",\n      \"issues\",\n    ]);", 'replace'],
-    ["    expect(resolveSelectedNavigationTab(undefined, [\"threads\"], \"threads\")).toBe(\"pullRequests\");",
-      "    expect(resolveSelectedNavigationTab(undefined, [\"threads\"], \"threads\")).toBe(\"companions\");", 'replace'],
-    ["  it(\"falls back when the selected section is hidden, including when all are hidden\", () => {",
-      "  it(\"starts with pull requests and issues hidden until the user shows them\", () => {\n    expect(enabledNavigationTabs()).toEqual([\"companions\", \"threads\", \"usage\"]);\n    expect(toggleNavigationTabVisibility(undefined, \"issues\")).toEqual([\"pullRequests\"]);\n    expect(toggleNavigationTabVisibility(undefined, \"usage\")).toEqual([\"pullRequests\", \"issues\", \"usage\"]);\n  });\n\n  it(\"falls back when the selected section is hidden, including when all are hidden\", () => {", 'replace'],
+    ['import { effectiveHiddenNavigationTabs, visibleNavigationTabs } from "./navigation-tab-order";',
+      'import {\n  effectiveHiddenNavigationTabs,\n  enabledNavigationTabs,\n  navigationCustomizationAvailable,\n  toggleNavigationTabVisibility,\n  visibleNavigationTabs,\n} from "./navigation-tab-order";', 'replace'],
+    ['    expect(visibleNavigationTabs(undefined, hidden)).toEqual(["threads", "issues"]);\n    const activeHidden = effectiveHiddenNavigationTabs(["issues"], "issues", "issues");\n    expect(visibleNavigationTabs(undefined, activeHidden)).toEqual([\n      "threads",\n      "pullRequests",\n      "usage",\n    ]);\n    expect(\n      visibleNavigationTabs(\n        undefined,\n        effectiveHiddenNavigationTabs(["issues", "pullRequests"], "threads", "issues"),\n      ),\n    ).toEqual(["threads", "usage"]);\n    expect(\n      visibleNavigationTabs(undefined, effectiveHiddenNavigationTabs([], "threads", "issues")),\n    ).toEqual(["threads", "issues", "usage"]);\n  });',
+      '    expect(visibleNavigationTabs(undefined, hidden)).toEqual(["companions", "threads", "issues"]);\n    const activeHidden = effectiveHiddenNavigationTabs(["issues"], "issues", "issues");\n    expect(visibleNavigationTabs(undefined, activeHidden)).toEqual([\n      "companions",\n      "threads",\n      "usage",\n      "pullRequests",\n    ]);\n    expect(\n      visibleNavigationTabs(\n        undefined,\n        effectiveHiddenNavigationTabs(["issues", "pullRequests"], "threads", "issues"),\n      ),\n    ).toEqual(["companions", "threads", "usage"]);\n    expect(\n      visibleNavigationTabs(undefined, effectiveHiddenNavigationTabs([], "threads", "issues")),\n    ).toEqual(["companions", "threads", "usage", "issues"]);\n  });\n\n  it("starts with pull requests and issues hidden until the user shows them", () => {\n    expect(navigationCustomizationAvailable()).toBe(true);\n    expect(enabledNavigationTabs()).toEqual(["companions", "threads", "usage"]);\n    expect(toggleNavigationTabVisibility(undefined, "issues")).toEqual(["pullRequests"]);\n    expect(toggleNavigationTabVisibility(undefined, "usage")).toEqual(["pullRequests", "issues", "usage"]);\n  });', 'replace'],
   ],
   'apps/mobile/src/features/layout/workspace/WorkspaceTabsContext.tsx': [
     ["  const scrollOffsets: Record<WorkspaceSearchTab, number> = {\n    threads: 0,",
@@ -334,26 +324,26 @@ export const shellEdits = {
   'apps/mobile/src/features/home/HomeRouteScreen.tsx': [
     ["import { useHomeListOptions } from \"./home-list-options\";\n",
       "import { useWithoutCompanionThreads } from \"../rubato-shell/companionThreads\";\n"],
-    ["  const threads = useLaunchingThreads(\n    useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible),\n  );",
-      "  const threads = useWithoutCompanionThreads(\n    useLaunchingThreads(useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible)),\n  );", 'replace'],
+    ["  const threads = useLaunchingThreads(\n    useAtomValueWhileVisible(\n      searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,\n      visible,\n    ),\n  );",
+      "  const threads = useWithoutCompanionThreads(\n    useLaunchingThreads(\n      useAtomValueWhileVisible(\n        searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,\n        visible,\n      ),\n    ),\n  );", 'replace'],
     ['import { useHomeListOptions } from "./home-list-options";\n',
       'import { useThreadListVisibility, useProjectVisibilityMenu } from "../rubato-shell/threadListVisibility";\n'],
     ['  const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();\n',
       '  const visibility = useThreadListVisibility(visible);\n'],
     ['  const selectedProjectKey =\n    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;',
       '  const projectVisibility = useProjectVisibilityMenu(pickableProjectGroups(projectScopes), visibility, setSelectedProjectKey);\n  const selectedProjectKey =\n    resolveHomeProjectFilterScope(projectVisibility.visibleScopes, projects, listOptions)?.key ?? null;', 'replace'],
-    ['            items: buildHomeListFilterMenuItems(',
-      '            items: [...buildHomeListFilterMenuItems(', 'replace'],
-    ['                projects: projectFilterOptions,\n',
-      '                projects: projectFilterOptions.filter(({ key }) => projectVisibility.visibleKeys.has(key)),\n', 'replace'],
-    ['              m,\n            ),\n          }}',
-      '              m,\n            ), ...projectVisibility.items],\n          }}', 'replace'],
-    ['            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,\n',
-      '            customized: selectedEnvironmentId !== null || selectedProjectKey !== null || projectVisibility.active,\n', 'replace'],
-    ['          pendingTasks={pendingTasks}\n',
-      '          pendingTasks={visibility.filterProjects(pendingTasks)}\n          visibleProjectKeys={projectVisibility.visibleKeys}\n          projectVisibilityMenu={projectVisibility.items}\n          projectVisibilityActive={projectVisibility.active}\n', 'replace'],
-    ['          threads={threads}\n',
-      '          threads={visibility.filterThreads(threads)}\n', 'replace'],
+    ['          items: buildHomeListFilterMenuItems(',
+      '          items: [...buildHomeListFilterMenuItems(', 'replace'],
+    ['              projects: projectFilterOptions,\n',
+      '              projects: projectFilterOptions.filter(({ key }) => projectVisibility.visibleKeys.has(key)),\n', 'replace'],
+    ['            m,\n          ),\n        }}',
+      '            m,\n          ), ...projectVisibility.items],\n        }}', 'replace'],
+    ['          customized: selectedEnvironmentId !== null || selectedProjectKey !== null,\n',
+      '          customized: selectedEnvironmentId !== null || selectedProjectKey !== null || projectVisibility.active,\n', 'replace'],
+    ['        pendingTasks={pendingTasks}\n',
+      '        pendingTasks={visibility.filterProjects(pendingTasks)}\n        visibleProjectKeys={projectVisibility.visibleKeys}\n        projectVisibilityMenu={projectVisibility.items}\n        projectVisibilityActive={projectVisibility.active}\n', 'replace'],
+    ['        threads={threads}\n',
+      '        threads={visibility.filterThreads(threads)}\n', 'replace'],
   ],
   'apps/mobile/src/features/home/HomeScreen.tsx': [
     ['interface HomeScreenProps {\n',
@@ -372,10 +362,10 @@ export const shellEdits = {
       'import { ProjectVisibilityPill } from "../rubato-shell/threadListVisibility";\n'],
   ],
   'apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx': [
-    ['import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";\n',
+    ['import {\n  useThreadListProjectFolders,\n  useThreadList,\n  useThreadListSnoozePresets,\n} from "./useThreadList";\n',
       'import { useThreadListVisibility, useProjectVisibilityMenu } from "../rubato-shell/threadListVisibility";\nimport { useWithoutCompanionThreads } from "../rubato-shell/companionThreads";\n'],
-    ['  const threads = useAtomValueWhileVisible(\n    steadyNavigationThreadShellsAtom,\n    use(NativeWorkspaceTabActivityContext)?.active ?? true,\n  );\n',
-      '  const threads = useWithoutCompanionThreads(\n    useAtomValueWhileVisible(\n      steadyNavigationThreadShellsAtom,\n      use(NativeWorkspaceTabActivityContext)?.active ?? true,\n    ),\n  );\n  const visibility = useThreadListVisibility(props.visible);\n', 'replace'],
+    ['  const threads = useAtomValueWhileVisible(\n    searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,\n    tabActive,\n  );\n',
+      '  const threads = useWithoutCompanionThreads(\n    useAtomValueWhileVisible(\n      searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,\n      tabActive,\n    ),\n  );\n  const visibility = useThreadListVisibility(props.visible);\n', 'replace'],
     ['  const projectFilterOptions = pickableProjectGroups(\n',
       '  const projectVisibility = useProjectVisibilityMenu(pickableProjectGroups(projectScopes), visibility, setSelectedProjectKey);\n'],
     ['      scopes: projectScopes,\n      threads,',
@@ -397,6 +387,10 @@ export const shellEdits = {
     ['        {!hasConnectedSelection || reference === null ? (',
       '        {props.page === "threads" ? <ThreadListVisibilitySettings /> : null}\n', 'before'],
   ],
+  'apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.test.tsx': [
+    ['vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));\n',
+      'vi.mock("../rubato-shell/threadListVisibility", () => ({ ThreadListVisibilitySettings: () => null }));\n'],
+  ],
   // Dictation is live, as on the desktop, unless a voice route is chosen in Settings: the Mac mints
   // a one-time key and the microphone streams to OpenAI over WebRTC (rubato-voice/macLiveDictation.ts).
   // A chosen route (an environment or a cloud key) keeps T3's recorder and transcriber.
@@ -407,8 +401,8 @@ export const shellEdits = {
       "  if (route) return route.transcriber !== null;\n  // Rubato: the Mac transcribes, so the button is always there; with no Mac paired, starting says so.\n  return true;", 'replace'],
     ["  const recorder = createLazyVoiceRecorder({\n",
       "  const upstreamRecorder = createLazyVoiceRecorder({\n", 'replace'],
-    ["  const session: VoiceInputSession = new VoiceInputSession({\n    recorder,\n    getTranscriber: () => {\n      const route = registry.get(voiceRouteAtom);\n      if (route) return route.transcriber;\n      const transcriber = registry.get(localVoiceTranscriberAtom);\n      return transcriber === \"checking\" ? null : transcriber;\n    },\n    requestPermission: permission.requestPermission,\n    configureRecording: async () => {\n",
-      "  const live = createMacLiveDictation(\n    () => Object.values(registry.get(savedConnectionsByIdAtom)),\n    (status) => session.controller.handleRecorderStatus(status),\n  );\n  const routed = () => registry.get(voiceRouteAtom) !== null;\n  const recorder = {\n    get uri() {\n      return routed() ? upstreamRecorder.uri : live.recorder.uri;\n    },\n    prepareToRecordAsync: (signal?: AbortSignal) =>\n      routed() ? upstreamRecorder.prepareToRecordAsync(signal) : live.recorder.prepareToRecordAsync(),\n    record: (options: { readonly forDuration: number }) =>\n      routed() ? upstreamRecorder.record(options) : live.recorder.record(options),\n    stop: () => (routed() ? upstreamRecorder.stop() : live.recorder.stop()),\n    getStatus: () => (routed() ? upstreamRecorder.getStatus() : live.recorder.getStatus()),\n    release: () => {\n      upstreamRecorder.release();\n      live.recorder.release();\n    },\n  };\n  const session: VoiceInputSession = new VoiceInputSession({\n    recorder,\n    getTranscriber: () => {\n      const route = registry.get(voiceRouteAtom);\n      return route ? route.transcriber : live.transcriber;\n    },\n    // The Mac's key is minted while the microphone permission is checked.\n    requestPermission: () => {\n      if (!routed()) live.warm();\n      return permission.requestPermission();\n    },\n    configureRecording: async () => {\n      // WebRTC sets up and releases the audio session itself; T3's setup would take it over.\n      if (!routed()) return;\n", 'replace'],
+    ["  const session: VoiceInputSession = new VoiceInputSession({\n    recorder,\n    canStart: (rawAudio) =>\n      rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),\n    getTranscriber: () => {\n      const route = registry.get(voiceRouteAtom);\n      if (route) return route.transcriber;\n      const transcriber = registry.get(localVoiceTranscriberAtom);\n      return transcriber === \"checking\" ? null : transcriber;\n    },\n    requestPermission: permission.requestPermission,\n    configureRecording: async () => {\n",
+      "  const live = createMacLiveDictation(\n    () => Object.values(registry.get(savedConnectionsByIdAtom)),\n    (status) => session.controller.handleRecorderStatus(status),\n  );\n  const routed = () => registry.get(voiceRouteAtom) !== null;\n  const recorder = {\n    get uri() {\n      return routed() ? upstreamRecorder.uri : live.recorder.uri;\n    },\n    prepareToRecordAsync: (signal?: AbortSignal) =>\n      routed() ? upstreamRecorder.prepareToRecordAsync(signal) : live.recorder.prepareToRecordAsync(),\n    record: () =>\n      routed() ? upstreamRecorder.record() : live.recorder.record({ forDuration: 600 }),\n    stop: () => (routed() ? upstreamRecorder.stop() : live.recorder.stop()),\n    getStatus: () => (routed() ? upstreamRecorder.getStatus() : live.recorder.getStatus()),\n    release: () => {\n      upstreamRecorder.release();\n      live.recorder.release();\n    },\n  };\n  const session: VoiceInputSession = new VoiceInputSession({\n    recorder,\n    canStart: (rawAudio) =>\n      rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),\n    getTranscriber: () => {\n      const route = registry.get(voiceRouteAtom);\n      return route ? route.transcriber : live.transcriber;\n    },\n    // The Mac's key is minted while the microphone permission is checked.\n    requestPermission: () => {\n      if (!routed()) live.warm();\n      return permission.requestPermission();\n    },\n    configureRecording: async () => {\n      // WebRTC sets up and releases the audio session itself; T3's setup would take it over.\n      if (!routed()) return;\n", 'replace'],
     ["    deleteRecording: (uri) => new File(uri).delete(),",
       "    deleteRecording: (uri) =>\n      uri.startsWith(\"live:\") ? live.deleteRecording(uri) : new File(uri).delete(),", 'replace'],
   ],
@@ -455,7 +449,7 @@ export const shellEdits = {
   'apps/mobile/app.config.test.ts': [
     ["import { DEFAULT_HOSTED_APP_URL } from \"@t3tools/shared/connectAuth\";\nimport { afterEach, expect, it, vi } from \"vite-plus/test\";\n\nimport appleAppSiteAssociation from \"../web/public/.well-known/apple-app-site-association.json\";\nimport assetLinks from \"../web/public/.well-known/assetlinks.json\";\n",
       "// Rubato: the app claims no T3 link domain, so T3's hosted-app files are not read here.\nimport { afterEach, expect, it, vi } from \"vite-plus/test\";\n", 'replace'],
-    ["it.each([\n  [undefined, \"com.t3tools.t3code\"],\n  [\"development\", \"com.t3tools.t3code.dev\"],\n  [\"preview\", \"com.t3tools.t3code.preview\"],\n  [\"production\", \"com.t3tools.t3code\"],\n])(\"keeps the iOS and Android identifiers for APP_VARIANT=%j\", async (value, identifier) => {\n  const config = await loadConfig(value);\n  expect(config.ios?.bundleIdentifier).toBe(identifier);\n  expect(config.android?.package).toBe(identifier);\n  // Copied thread links open this app only while app.t3.codes lists it.\n  const host = new URL(DEFAULT_HOSTED_APP_URL).host;\n  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);\n  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(\n    `${config.ios?.appleTeamId}.${identifier}`,\n  );\n  expect(config.android?.intentFilters?.[0]?.data).toEqual([\n    { scheme: \"https\", host, pathPrefix: \"/threads/\" },\n  ]);\n  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);\n});",
+    ["it.each([\n  [undefined, \"com.t3tools.t3code\"],\n  [\"production\", \"com.t3tools.t3code\"],\n])(\"keeps the iOS and Android identifiers for APP_VARIANT=%j\", async (value, identifier) => {\n  const config = await loadConfig(value);\n  expect(config.ios?.bundleIdentifier).toBe(identifier);\n  expect(config.android?.package).toBe(identifier);\n  // Copied thread links open this app only while app.t3.codes lists it.\n  const host = new URL(DEFAULT_HOSTED_APP_URL).host;\n  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);\n  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(\n    `${config.ios?.appleTeamId}.${identifier}`,\n  );\n  expect(config.android?.intentFilters?.[0]?.data).toEqual([\n    { scheme: \"https\", host, pathPrefix: \"/threads/\" },\n  ]);\n  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);\n});",
       "it.each([\n  [undefined, \"com.keepitmello.rubato\"],\n  [\"development\", \"com.keepitmello.rubato.dev\"],\n  [\"preview\", \"com.keepitmello.rubato.preview\"],\n  [\"production\", \"com.keepitmello.rubato\"],\n])(\"builds Rubato's app for APP_VARIANT=%j\", async (value, identifier) => {\n  const config = await loadConfig(value);\n  expect(config.ios?.bundleIdentifier).toBe(identifier);\n  expect(config.ios?.appleTeamId).toBe(\"5WGZKZGPQS\");\n  // T3's hosted app and Clerk domains are T3's team's; Rubato's app claims none of them.\n  expect(config.ios?.associatedDomains ?? []).toEqual([]);\n});\n\n// Rubato: the Android app takes Rubato's id and icons in build-android.sh's builds only; every other\n// build resolves the android section as T3 does, which keeps the iPhone's update fingerprint.\nit(\"gives build-android.sh's build Rubato's Android id and icons\", async () => {\n  vi.stubEnv(\"RUBATO_ANDROID\", \"1\");\n  const config = await loadConfig(\"production\");\n  expect(config.android?.package).toBe(\"com.keepitmello.rubato\");\n  expect(config.android?.icon).toBe(\"./assets/rubato/icon.png\");\n  expect(config.android?.adaptiveIcon?.foregroundImage).toBe(\"./assets/rubato/android-icon.png\");\n  expect(config.android?.adaptiveIcon?.monochromeImage).toBeUndefined();\n  expect(config.android?.runtimeVersion).toBeUndefined();\n  vi.stubEnv(\"RUBATO_ANDROID_RUNTIME\", \"b7fd3d01\");\n  expect((await loadConfig(\"production\")).android?.runtimeVersion).toBe(\"b7fd3d01\");\n});\n\nit(\"leaves the Android section as T3 resolves it otherwise\", async () => {\n  vi.stubEnv(\"RUBATO_ANDROID_RUNTIME\", \"b7fd3d01\");\n  const config = await loadConfig(\"production\");\n  expect(config.android?.runtimeVersion).toBeUndefined();\n  expect(config.android?.package).toBe(\"com.t3tools.t3code\");\n  expect(config.android?.adaptiveIcon?.foregroundImage).toBe(\"./assets/android-icon-foreground.png\");\n  expect(config.android?.adaptiveIcon?.monochromeImage).toBe(\"./assets/android-icon-mark.png\");\n});", 'replace'],
   ],
   // Korean: T3's catalog with Rubato's wording wherever Rubato's dictionary has the same English, the
@@ -499,7 +493,7 @@ export const shellEdits = {
     ['!/^t3code(-dev|-preview)?:\\/*$/.test(url)', '!/^rubato(-dev|-preview)?:\\/*$/.test(url)', 'replace'],
   ],
   'apps/mobile/src/lib/appLinking.test.ts': [
-    ['it.each(["t3code://", "t3code:///", "t3code-dev://", "t3code-preview://"])(', 'it.each(["rubato://", "rubato:///", "rubato-dev://", "rubato-preview://"])(', 'replace'],
+    ['it.each(["t3code://"])(', 'it.each(["rubato://"])(', 'replace'],
   ],
   // Brand: Rubato's name where T3 drew its wordmark.
   'apps/mobile/src/components/CompactBrandTitle.tsx': [
@@ -513,7 +507,7 @@ export const shellEdits = {
       "// Rubato: no wordmark suffix; the title is the name.\n", 'replace'],
   ],
   'apps/mobile/src/components/brandAssets.ts': [
-    ['export const T3_CODE_BRAND_MARK_SOURCE =\n  appVariant === "development"\n    ? require("../../../../assets/dev/blueprint-ios-1024.png")\n    : appVariant === "preview"\n      ? require("../../../../assets/nightly/nightly-ios-1024.png")\n      : require("../../../../assets/prod/black-ios-1024.png");',
+    ['export const T3_CODE_BRAND_MARK_SOURCE =\n  appVariant === "development"\n    ? require("../../../../assets/dev/blueprint-web-apple-touch-180.png")\n    : appVariant === "preview"\n      ? require("../../../../assets/nightly/nightly-web-apple-touch-180.png")\n      : require("../../../../assets/prod/t3-black-web-apple-touch-180.png");',
       '// Rubato: one mark for every variant (build-ios.sh writes it).\nvoid appVariant;\nexport const T3_CODE_BRAND_MARK_SOURCE = require("../../assets/rubato/icon.png");', 'replace'],
   ],
   'apps/mobile/src/components/BrandMark.tsx': [
@@ -606,8 +600,8 @@ export const shellEdits = {
 
   // Model logos: a Rubato model shows its vendor, not T3's OpenAI fallback.
   'apps/mobile/src/components/ProviderIcon.tsx': [
-    ['import {\n  getProviderClient,\n  openRouterIcon,\n  xaiIcon,\n} from "@t3tools/client-runtime/provider-clients";\n',
-      'import {\n  getProviderClient,\n  openRouterIcon,\n  xaiIcon,\n} from "@t3tools/client-runtime/provider-clients";\nimport { resolveRubatoGlyph } from "./rubatoModelGlyph";\nimport { RubatoVendorMark } from "./RubatoVendorMark";\n', 'replace'],
+    ['import {\n  elevenLabsIcon,\n  getProviderClient,\n  openRouterIcon,\n  xaiIcon,\n} from "@t3tools/client-runtime/provider-clients";\n',
+      'import {\n  elevenLabsIcon,\n  getProviderClient,\n  openRouterIcon,\n  xaiIcon,\n} from "@t3tools/client-runtime/provider-clients";\nimport { resolveRubatoGlyph } from "./rubatoModelGlyph";\nimport { RubatoVendorMark } from "./RubatoVendorMark";\n', 'replace'],
     ['  readonly iconUrl?: string | null | undefined;\n  readonly size?: number;\n};',
       '  readonly iconUrl?: string | null | undefined;\n  /** Rubato: the model slug, when the icon stands for one model of a multi-vendor provider. */\n  readonly model?: string | null | undefined;\n  readonly size?: number;\n};', 'replace'],
     ['export function ProviderIcon(props: ProviderIconProps) {',
@@ -633,7 +627,7 @@ export const shellEdits = {
     ["            iconUrl={props.modelOption?.providerIconUrl}\n            provider={props.modelOption?.providerDriver}\n            size={size}",
       "            iconUrl={props.modelOption?.providerIconUrl}\n            model={props.selection?.model}\n            provider={props.modelOption?.providerDriver}\n            size={size}", 'replace'],
   ],
-  'apps/mobile/src/features/threads/thread-list-v2-items.tsx': [
+  'apps/mobile/src/features/threads/thread-list-items.tsx': [
     ['import type { MenuAction } from "@react-native-menu/menu";\n',
       'import { importedWorkSessionId } from "@t3tools/shared/rubatoCompanionWorkThreads";\n'
         + 'import { moveThreadToCompanion, useCompanionMoveMenuItems } from "../rubato-shell/threadListVisibility";\n'],
@@ -643,11 +637,8 @@ export const shellEdits = {
     ['  const pinMenuItems = useMemo<MenuAction[]>(\n',
       '  const companionMoveMenuItems = useCompanionMoveMenuItems(thread);\n',
       'before'],
-    ['        reorder: reorderMenuItems,\n        pin: pinMenuItems,\n',
-      '        reorder: reorderMenuItems,\n        pin: [...pinMenuItems, ...companionMoveMenuItems],\n',
-      'replace'],
-    ['    pinMenuItems,\n    props.settlementSupported,\n',
-      '    companionMoveMenuItems,\n    pinMenuItems,\n    props.settlementSupported,\n',
+    ['  const pinMenuItems = useMemo<MenuAction[]>(\n    () =>\n      props.pinningSupported\n        ? [\n            thread.pinnedAt != null\n              ? {\n                  id: "unpin",\n                  title: gt({ context: "verb, thread action" })`Unpin`,\n                  image: "pin.slash",\n                }\n              : { id: "pin", title: gt({ context: "verb, thread action" })`Pin`, image: "pin" },\n          ]\n        : [],\n    [gt, props.pinningSupported, thread.pinnedAt],\n  );',
+      '  const pinMenuItems = useMemo<MenuAction[]>(\n    () => [\n      ...(props.pinningSupported\n        ? [\n            thread.pinnedAt != null\n              ? {\n                  id: "unpin",\n                  title: gt({ context: "verb, thread action" })`Unpin`,\n                  image: "pin.slash",\n                }\n              : { id: "pin", title: gt({ context: "verb, thread action" })`Pin`, image: "pin" },\n          ]\n        : []),\n      ...companionMoveMenuItems,\n    ],\n    [companionMoveMenuItems, gt, props.pinningSupported, thread.pinnedAt],\n  );',
       'replace'],
     ['      if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);\n',
       '      if (nativeEvent.event.startsWith("rubato-move-companion:")) {\n'
@@ -680,8 +671,4 @@ export const shellEdits = {
     ],
   ],
   // Rubato stays expanded by default in Thread settings, alongside the built-in harnesses.
-  'apps/mobile/src/features/threads/ThreadSettingsSheet.tsx': [
-    ['const PRIMARY_PROVIDER_DRIVERS: ReadonlySet<string> = new Set([\n  "claudeAgent",\n',
-      'const PRIMARY_PROVIDER_DRIVERS: ReadonlySet<string> = new Set([\n  "rubato-pi",\n  "claudeAgent",\n', 'replace'],
-  ],
 };

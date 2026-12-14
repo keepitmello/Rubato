@@ -48,7 +48,6 @@ export const windowMaterialEdits = {
         '',
       ].join('\n'),
     ],
-    ['  glassOpacity: Schema.optionalKey(GlassOpacity),\n', '  sidebarMaterial: Schema.optionalKey(SidebarMaterialSetting),\n'],
   ],
   'apps/desktop/src/window/DesktopWindow.ts': [
     [
@@ -135,21 +134,12 @@ export const windowMaterialEdits = {
   // in apps/desktop, without the unrelated peer re-resolution it also does.
   'pnpm-lock.yaml': [
     [
-      '\n  apps/marketing:\n',
+      '\n  apps/docs:\n',
       [
         '    optionalDependencies:',
         '      electron-liquid-glass:',
         '        specifier: 1.1.1',
         '        version: 1.1.1',
-        '',
-      ].join('\n'),
-    ],
-    [
-      '  bippy@0.5.41:\n    resolution:',
-      [
-        '  bindings@1.5.0:',
-        '    resolution: {integrity: sha512-p2q/t/mhvuOj/UeLlV6566GD/guowlr0hHxClI0W9m7MWYkL1F0hLo+0Aexs9HSPCtR1SXQ0TD3MMKrXZajbiQ==}',
-        '',
         '',
       ].join('\n'),
     ],
@@ -160,26 +150,6 @@ export const windowMaterialEdits = {
         '    resolution: {integrity: sha512-AfPxcu6RJYxlsW2sjgjDEON0rVOjhh5QYM6ur5hsfILQmfY5ewHCWJZJZoDsQxhjeW1DAhbRbvB79IvgW4ansA==}',
         "    engines: {node: '>=18'}",
         '    os: [darwin]',
-        '',
-        '',
-      ].join('\n'),
-    ],
-    [
-      '  filelist@1.0.6:\n    resolution:',
-      [
-        '  file-uri-to-path@1.0.0:',
-        '    resolution: {integrity: sha512-0Zt+s3L7Vf1biwWZ29aARiVYLx7iMGnEUl9x33fbB/j3jR81u/O2LbqK+Bm1CDSNDKVtJ/YjwY7TUd5SkeLQLw==}',
-        '',
-        '',
-      ].join('\n'),
-    ],
-    [
-      '  bippy@0.5.41(react@19.3.0):\n',
-      [
-        '  bindings@1.5.0:',
-        '    dependencies:',
-        '      file-uri-to-path: 1.0.0',
-        '    optional: true',
         '',
         '',
       ].join('\n'),
@@ -197,10 +167,6 @@ export const windowMaterialEdits = {
         '',
         '',
       ].join('\n'),
-    ],
-    [
-      '  filelist@1.0.6:\n    dependencies:\n',
-      ['  file-uri-to-path@1.0.0:', '    optional: true', '', ''].join('\n'),
     ],
   ],
   // Right after @import "./rubatoPolish.css" and BEFORE @property --resizable-width

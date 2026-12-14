@@ -1,6 +1,6 @@
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
 import { DateTime } from "effect";
-import { buildThreadFeed } from "../../lib/threadActivity";
+import { buildThreadFeed } from "@t3tools/client-runtime/work-log/thread-feed";
 import { feedRoomPreview } from "./roomModel";
 
 /** A row needs the newest displayable message, not activities or a retained feed per room.

@@ -22,16 +22,25 @@ const NEWEST_THREAD_EVENT = `FROM orchestration_events INDEXED BY idx_orchestrat
 
 export const stateQueryEdits = {
   'apps/server/src/orchestration-v2/ProjectionStore.ts': [
-    [`        sql<{ readonly snapshot_sequence: number | null }>\`
+    [`      const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>\`
         SELECT MAX(sequence) AS snapshot_sequence
         FROM orchestration_events
         WHERE application_event_version = 2
           AND aggregate_kind = 'thread'
-      \`,`,
-    `        sql<{ readonly snapshot_sequence: number | null }>\`
+      \`;`,
+    `      const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>\`
         SELECT sequence AS snapshot_sequence
         ${NEWEST_THREAD_EVENT}
-      \`,`,
+      \`;`,
+    'replace'],
+    [`          const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>\`
+          SELECT MAX(sequence) AS snapshot_sequence FROM orchestration_events
+          WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+        \`;`,
+    `          const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>\`
+          SELECT sequence AS snapshot_sequence
+          ${NEWEST_THREAD_EVENT}
+        \`;`,
     'replace'],
   ],
   'apps/server/src/persistence/OrchestrationEventStore.ts': [

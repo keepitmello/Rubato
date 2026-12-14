@@ -29,7 +29,7 @@ test('both composers: the model leads; speed, mic, call, attach, ring and send f
     'data-rubato-speed-label',
     '<RubatoVoiceControl',
     '<RubatoCallComposerButton',
-    '{composerAttachButton && !dictationTakesFooter ? composerAttachButton : null}',
+    '{composerAttachButton ? composerAttachButton : null}',
     '<ContextWindowMeter',
     '<ComposerFooterPrimaryActions',
   ]);

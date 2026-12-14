@@ -61,8 +61,9 @@ export const assetRevisionEdits = {
   ],
   'apps/web/src/assets/assetUrls.ts': [
     [
-      'import { AsyncResult } from "effect/reactivity";\n',
-      'import { useCallback, useEffect, useEffectEvent } from "react";\nimport { useStableCallback } from "~/hooks/useStableCallback";\n',
+      'import { useState } from "react";\n',
+      'import { useCallback, useEffect, useEffectEvent, useState } from "react";\nimport { useStableCallback } from "~/hooks/useStableCallback";\n',
+      'replace',
     ],
     [
       '  const refresh = useAtomQueryRunner(assetEnvironment.createUrl, {\n    reportFailure: false,\n    refresh: true,\n  });\n  return async () => {\n',

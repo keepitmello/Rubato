@@ -51,7 +51,7 @@ export const memoryEdits = {
     ['  "/settings/archived": ArchiveIcon,\n', '  "/settings/memory": BrainIcon,\n'],
   ],
   'apps/web/src/components/settings/SettingsScopeSentence.tsx': [
-    ['  "/settings/about",\n]);', '  "/settings/memory",\n'],
+    ['  "/settings/about",\n  "/settings/open-source-licenses",\n]);', '  "/settings/memory",\n'],
   ],
 
 };

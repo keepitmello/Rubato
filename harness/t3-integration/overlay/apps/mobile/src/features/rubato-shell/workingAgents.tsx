@@ -679,7 +679,7 @@ function LeadRow(props: {
     <Text
       className={
         endStatus === "failed"
-          ? "text-xs tabular-nums text-destructive"
+          ? "text-xs tabular-nums text-danger"
           : "text-xs tabular-nums text-foreground-muted"
       }
     >

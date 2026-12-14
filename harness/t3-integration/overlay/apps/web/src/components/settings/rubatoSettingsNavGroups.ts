@@ -67,6 +67,7 @@ const RUBATO_GROUPS: ReadonlyArray<{
   {
     heading: msg("Tools & Permissions"),
     paths: [
+      "/settings/tools",
       "/settings/browser",
       "/settings/permissions",
       "/settings/voice",

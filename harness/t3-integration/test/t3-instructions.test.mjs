@@ -17,7 +17,7 @@ test('T3 injected orchestration instructions are completely disabled', { skip: !
     assert.equal(text.split(anchor).length, 2, `${relative}: anchor must match once`);
     text = mode === 'replace' ? text.replace(anchor, addition) : text.replace(anchor, addition + anchor);
   }
-  assert.ok(text.includes('export const t3CodeOrchestrationSections = (_nativeSubagents = true): ReadonlyArray<string> => [];'));
+  assert.match(text, /export const t3CodeOrchestrationSections = \(\s*_nativeSubagents = true,\s*_options: \{ readonly themeRouting\?: boolean \} = \{\},\s*\): ReadonlyArray<string> => \[\];/);
   assert.ok(text.includes('export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = "";'));
   assert.ok(text.includes('export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = "";'));
   assert.ok(text.includes('export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS = "";'));

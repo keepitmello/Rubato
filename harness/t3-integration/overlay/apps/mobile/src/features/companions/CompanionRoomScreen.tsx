@@ -56,7 +56,8 @@ import { threadEnvironment } from "../../state/threads";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { appendPendingThreadMessages } from "../threads/pending-thread-feed";
-import { ComposerDictationPrimaryAction } from "../voice-input/ComposerDictationControl";
+import type { ComposerMediaSource } from "../../lib/composerImages";
+import { ComposerDictationButton } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { RubatoComposerField } from "../rubato-voice/RubatoComposerField";
 import { RubatoDictationStrip } from "../rubato-voice/RubatoDictationStrip";
@@ -465,7 +466,7 @@ function SendButton(props: { readonly color: string; readonly disabled: boolean;
 function RoomComposer(props: {
   readonly environmentId: EnvironmentId;
   readonly supportsFiles: boolean;
-  readonly onPickMedia: () => Promise<void>;
+  readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickFiles: () => Promise<void>;
   readonly onRemoveAttachment: (id: string) => void;
   readonly onPasteImages: (uris: ReadonlyArray<string>) => Promise<unknown>;
@@ -509,7 +510,7 @@ function RoomComposer(props: {
     onChangeDraftMessage: props.onChange,
     onChangeSelection: setSelection,
   });
-  const presentation = resolveVoiceComposerPresentation(dictation.state, dictation.elapsedSeconds);
+  const presentation = resolveVoiceComposerPresentation(dictation.state);
   const dictating = presentation.statusLabel !== null || dictation.isBusy;
   // Editing a sent message brings its words here: the field opens on them, the cursor at the end.
   const editorRef = useRef<ComposerEditorHandle>(null);
@@ -619,12 +620,12 @@ function RoomComposer(props: {
                     {!dictating ? (
                       // The microphone's 44 pt target leans into the gap before send.
                       <View style={hasText ? { marginRight: -4 } : undefined}>
-                        <ComposerDictationPrimaryAction
+                        <ComposerDictationButton
                           state={dictation.state}
-                          presentation={presentation}
+                          statusLabel={presentation.statusLabel}
                           isAvailable={dictation.isAvailable}
                           onStart={dictation.start}
-                          onConfirm={() => void dictation.stop()}
+                          onStop={() => void dictation.stop()}
                           onCancel={dictation.cancel}
                         />
                       </View>

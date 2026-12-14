@@ -63,7 +63,6 @@ describe("Rubato's labels in a thread's right-click menu, Korean interface", () 
     const items = buildThreadActionMenuItems({
       canOperate: true,
       branch: null,
-      projectFilter: null,
       isPinned: false,
       isSettled: false,
       autoSettleEnabled: true,
