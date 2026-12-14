@@ -16,6 +16,8 @@ import {
   listConfiguredAgyAccounts,
   openCompanionAgy,
   resolveCompanionAgy,
+  steerToolImages,
+  toAcpMediaBlock,
 } from '../src/companion-agy.mjs';
 import { SCHEDULED_AGY_EFFORTS, scheduledAgy } from '../src/scheduled-agy.mjs';
 
@@ -1320,5 +1322,53 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   const effortSetOnFork = wire.find(entry => entry.method === 'session/set_config_option' && entry.params?.sessionId === 'forked-1' && entry.params?.value === 'high');
   assert.ok(effortSetOnFork, 'effort must be re-applied to the forked session');
+});
+
+test('toAcpMediaBlock and steerToolImages map video to resource blob, audio to audio block, and image to image block', () => {
+  assert.deepEqual(toAcpMediaBlock({ type: 'image', mimeType: 'image/png', data: 'iVBOR' }), {
+    type: 'image',
+    mimeType: 'image/png',
+    data: 'iVBOR',
+  });
+  assert.deepEqual(toAcpMediaBlock({ type: 'image', mimeType: 'audio/mp3', data: 'SUQz' }), {
+    type: 'audio',
+    mimeType: 'audio/mp3',
+    data: 'SUQz',
+  });
+  assert.deepEqual(toAcpMediaBlock({ type: 'image', mimeType: 'video/mp4', data: 'AAAA' }, 0), {
+    type: 'resource',
+    resource: {
+      uri: 'rubato://media/clip-1.mp4',
+      mimeType: 'video/mp4',
+      blob: 'AAAA',
+    },
+  });
+
+  const steered = [];
+  const videoResult = steerToolImages('read', {
+    content: [
+      { type: 'text', text: 'Read video file [video/mp4] demo.mp4' },
+      { type: 'image', mimeType: 'video/mp4', data: 'AAAA' },
+    ],
+  }, blocks => { steered.push(blocks); return true; });
+  assert.equal(steered.length, 1);
+  assert.equal(steered[0][0].text, '[The video returned by your `read` tool call. This is tool output, not a new user message.]');
+  assert.deepEqual(steered[0][1], {
+    type: 'resource',
+    resource: { uri: 'rubato://media/clip-1.mp4', mimeType: 'video/mp4', blob: 'AAAA' },
+  });
+  assert.equal(videoResult.content[1].text, '[The video from this result is attached in the next message.]');
+
+  const audioSteered = [];
+  const audioResult = steerToolImages('read', {
+    content: [
+      { type: 'text', text: 'Read audio file [audio/mp3] voice.mp3' },
+      { type: 'image', mimeType: 'audio/mp3', data: 'SUQz' },
+    ],
+  }, blocks => { audioSteered.push(blocks); return true; });
+  assert.equal(audioSteered.length, 1);
+  assert.equal(audioSteered[0][0].text, '[The audio clip returned by your `read` tool call. This is tool output, not a new user message.]');
+  assert.deepEqual(audioSteered[0][1], { type: 'audio', mimeType: 'audio/mp3', data: 'SUQz' });
+  assert.equal(audioResult.content[1].text, '[The audio clip from this result is attached in the next message.]');
 });
 

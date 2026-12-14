@@ -20,8 +20,14 @@ import { basename, extname, join } from "node:path";
 const VIDEO_EXTENSIONS = new Set([".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".mpeg", ".mpg", ".wmv", ".flv", ".3gp"]);
 const AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".weba"]);
 
-/** APIs whose encoder is pi-ai's google-shared, where Gemini takes inline video and audio. */
-export const GEMINI_MEDIA_APIS = new Set(["google-generative-ai", "google-vertex", "google-gemini-cli"]);
+/** APIs whose transport carries inline video and audio to Gemini (pi-ai google-shared and Rubato AGY ACP). */
+export const GEMINI_MEDIA_APIS = new Set([
+	"google-generative-ai",
+	"google-vertex",
+	"google-gemini-cli",
+	"rubato-ordinary-acp",
+	"rubato-companion-acp",
+]);
 
 export const MEDIA_FPS = 1;
 /** Short side of re-encoded video frames, in pixels. */
@@ -102,7 +108,9 @@ export function mediaKind(path) {
 }
 
 export function watchesMedia(model) {
-	return Boolean(model && GEMINI_MEDIA_APIS.has(model.api) && /gemini/i.test(String(model.id)));
+	if (!model || !/gemini/i.test(String(model.id))) return false;
+	const api = String(model.api ?? "");
+	return GEMINI_MEDIA_APIS.has(api) || api.startsWith("rubato-scheduled-acp-");
 }
 
 export function isTimedMediaMimeType(mimeType) {
