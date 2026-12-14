@@ -11,7 +11,7 @@
 
 Running several coding agents at once gets exhausting fast. You bounce between tabs, remember what each thread knows, rewrite context by hand, and wade through walls of stiff, jargon-heavy status reports. The smarter the models get, the faster your own attention becomes the bottleneck.
 
-Built from [T3 Code](https://github.com/pingdotgg/t3code), **Rubato** unifies Claude, OpenAI Codex, and Gemini (Antigravity) on **a single battle-tested Pi harness** and redesigns the UI around it. Talk casually with **Segno** — an always-on Chief of Staff — while project leads and multi-model **taskforces** handle building and real verification behind the scenes. Browser automation, macOS computer use, and product skills come built in, ready to run on the subscriptions you already pay for.
+Built from [T3 Code](https://github.com/pingdotgg/t3code), **Rubato** unifies Claude, OpenAI Codex, and Gemini (Antigravity) on **a single battle-tested Pi harness** and redesigns the UI around it. Talk casually with **Segno** — the built-in Chief of Staff — or plug in your own **external companion** (Meta Muse or any MCP agent) while project leads and multi-model **taskforces** handle building and real verification behind the scenes. Browser automation, macOS computer use, and product skills come built in, ready to run on the subscriptions you already pay for.
 
 The name comes from *tempo rubato* ("stolen time" in music): move briskly on straightforward tasks, and take the time and team structure a hard problem actually deserves.
 
@@ -26,6 +26,7 @@ Even when half a dozen workstreams are moving at once, you never have to play hu
 - **A head who sees the whole business and sets direction** — Segno holds the goals and priorities of all your projects, the reasons behind past decisions, and the principles you care about, over months. It catches a decision in one project that collides with another, and even when you haven't called, it brings up stalled work and what to do next.
 - **Execution by Segno's organization** — Segno doesn't design or write code itself. It puts a lead on each goal, and the team that lead assembles handles everything from design through implementation and verification. Because Segno isn't tied up in execution, it keeps sight of the whole even with several goals running at once.
 - **Approvals that flow like a company's** — Segno signs off on leads' plans and team rosters with your authority. Only what belongs to you as the head—screen design, anything going out to others, things hard to undo, choices with big costs—comes up to you.
+- **A harness & agent team for your own companion** — Already living in an external companion (Meta Muse, GrokBot, or any MCP-capable agent)? [Connect it as an External Companion](docs/external-companion.md) alongside or instead of built-in Segno. Rubato stays on your machine and exposes bounded lead control, memory/intent search, and automatic completion wakeups over standard stateless MCP.
 
 ### Taskforces That Finish It Right the First Time
 
@@ -38,7 +39,7 @@ Small tasks finish right away in a single session. When splitting work actually 
 
 ![A common multi-agent flow compared with Rubato. The user steps in 2 times instead of 5](docs/philosophy/images/org-flow.en.png)
 
-What Segno, leads, owners and verifiers each hold, and which decisions always reach you, is drawn in the [design philosophy](docs/philosophy/README.md#roles) (Korean).
+What the companion (Segno or an external companion), leads, owners and verifiers each hold, and which decisions always reach you, is drawn in the [design philosophy](docs/philosophy/README.md#roles) (Korean).
 
 ## Replies Built to Scan, Not Decipher
 
@@ -92,7 +93,7 @@ Everything ships inside one desktop installer — engine, tools, and skills incl
 1. **Download and run the installer** — Always fetches and installs the latest version automatically, then opens Rubato:
    - **macOS (Apple Silicon)**: [Download Rubato-Installer.dmg](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.dmg) → open the file and double-click **Install Rubato**.
    - **Windows (x64)**: [Download Rubato-Installer.exe](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.exe) → run the downloaded file. *(If Windows SmartScreen appears while unsigned, click **More info → Run anyway**.)*
-2. **Connect your subscriptions** — Sign in under **Settings → Providers** with the accounts or API keys you already pay for (Claude, OpenAI Codex, Cursor, xAI, Kiro, Antigravity) and start talking right away.
+2. **Connect your subscriptions** — Sign in under **Settings → Providers** with the accounts or API keys you already pay for (Claude, OpenAI Codex, Cursor, xAI, Kiro, Antigravity) and start talking right away. You can also ask any Rubato session to handle onboarding or [connect an external companion](docs/external-companion.md) without hunting through Settings.
 3. **Pair your phone (optional)** — Turn on [Tailscale](https://tailscale.com/download) on your computer and phone, then scan the QR code in **Settings → Connections** from the **iOS** (TestFlight) or **Android** app to pick up your desktop sessions from anywhere.
 
 Close the window anytime — Rubato stays quietly in your macOS menu bar or Windows system tray so ongoing runs, schedules, and mobile access stay alive. Updates download in the background while you work and wait for active tasks to finish cleanly before restarting. *(Looking for release notes or versioned archives? See [GitHub Releases](https://github.com/keepitmello/Rubato/releases).)*
@@ -105,8 +106,9 @@ Close the window anytime — Rubato stays quietly in your macOS menu bar or Wind
   - [Opening Thought and Carrying It to Outcomes](docs/philosophy/thinking.md)
   - [How a Taskforce Works Together](docs/philosophy/taskforce.md)
   - [Working Memory and Three-Axis Long-Term Memory](docs/philosophy/memory.md)
-  - [Segno, Chief of Staff](docs/philosophy/segno.md)
+  - [Chief of Staff & Segno](docs/philosophy/segno.md)
   - [A Lightweight Harness Built to Last](docs/philosophy/lightweight-harness.md)
+- [Connect an External Companion](docs/external-companion.md) — Plug Meta Muse or any MCP companion into Rubato
 - [Harness Operations Guide](harness/README.md) — Accounts, permissions, schedules, and memory settings
 
 ## Local Source Mode (For Contributors)
