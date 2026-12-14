@@ -6,6 +6,7 @@ import test from 'node:test';
 import { CALL_SAY_TOOL, createCompanionCall } from '../../../pi-runtime/features/companion-home/call.mjs';
 import { createBridge, createSpeechBetween, cutFrom, TALK_OVER_SECONDS } from '../bridge.mjs';
 import { callableCompanions, resolveCompanion, voiceChoices } from '../companion.mjs';
+import { sanitizeElevenLabsKeyterms, scribeV3LiveUrl, transcriptionEngine } from '../agent.mjs';
 
 // The companion's real call bridge on a fake session: `say` streams call_say the way a model
 // writes it, `hang` leaves the turn unfinished.
@@ -167,4 +168,41 @@ test('words the companion says while it works play in order, and wait while the 
   assert.deepEqual(spoken, [['봤어. ', '정의는 하나도 없더라.']]);
   assert.equal(companion.aborts(), 0);
   await call.end();
+});
+
+test('call transcription defaults to ElevenLabs Scribe v3 Live with OpenAI fallback and respects liveProvider', async t => {
+  const { initializeLogger } = await import('@livekit/agents');
+  initializeLogger({ pretty: false, level: 'silent' });
+  const home = mkdtempSync(path.join(tmpdir(), 'call-stt-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const companion = { keywords: ['세뇨', '루바토', '세뇨', 'this-keyword-is-way-too-long-for-elevenlabs'] };
+
+  assert.deepEqual(sanitizeElevenLabsKeyterms(companion.keywords), ['세뇨', '루바토']);
+  const patched = new URL(scribeV3LiveUrl('wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v3_live&commit_strategy=vad'));
+  assert.equal(patched.searchParams.get('multilang_mode'), 'true');
+  assert.equal(patched.searchParams.get('filter_background_audio'), 'true');
+
+  const both = transcriptionEngine(companion, { env: { HOME: home, ELEVENLABS_API_KEY: 'el-k', OPENAI_API_KEY: 'oa-k' } });
+  assert.equal(both.id, 'elevenlabs:scribe_v3_live');
+  assert.equal(both.fallback, 'openai:gpt-live-transcribe');
+
+  const elevenOnly = transcriptionEngine(companion, { env: { HOME: home, ELEVENLABS_API_KEY: 'el-k' } });
+  assert.equal(elevenOnly.id, 'elevenlabs:scribe_v3_live');
+  assert.equal(elevenOnly.fallback, null);
+
+  const openAiOnly = transcriptionEngine(companion, { env: { HOME: home, OPENAI_API_KEY: 'oa-k' } });
+  assert.equal(openAiOnly.id, 'openai:gpt-live-transcribe');
+  assert.equal(openAiOnly.fallback, null);
+
+  const voiceDir = path.join(home, '.rubato');
+  mkdirSync(voiceDir, { recursive: true });
+  writeFileSync(path.join(voiceDir, 'voice.json'), JSON.stringify({ liveProvider: 'openai', elevenlabsApiKey: 'el-k', openaiApiKey: 'oa-k' }));
+  const forcedOpenAi = transcriptionEngine(companion, { env: { HOME: home } });
+  assert.equal(forcedOpenAi.id, 'openai:gpt-live-transcribe');
+
+  writeFileSync(path.join(voiceDir, 'voice.json'), JSON.stringify({ elevenlabsApiKey: 'el-from-voice-json' }));
+  const fromVoiceJson = transcriptionEngine(companion, { env: { HOME: home } });
+  assert.equal(fromVoiceJson.id, 'elevenlabs:scribe_v3_live');
+
+  assert.throws(() => transcriptionEngine(companion, { env: { HOME: home, RUBATO_VOICE_CONFIG: path.join(home, 'missing.json') } }), /ElevenLabs or OpenAI/);
 });

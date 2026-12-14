@@ -307,6 +307,7 @@
     "apps/mobile/src/features/threads/ThreadAgentsSheet.tsx": "779a8dd7e150e407fca6550345255363b0e0a16e4147d593cf9b1b73662fe36f",
     "apps/mobile/src/features/threads/NewTaskRouteScreen.tsx": "82e75b8d3209b57aa0333019c0d1e46214a684ea6eff992f44e236aac25b574c",
     "apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx": "068dd222daa477118506aabc25351a7586fabb0a5b707bc8623d87d8fa5ba809",
+    "apps/mobile/src/features/files/ThreadFilesRouteScreen.tsx": "3a7b80b76e82838171fac0465efe837f3a365c27326a458fe65398c469ebd78c",
     "packages/shared/src/serverSettings.ts": "bb8df1154b5ad3a343ca5848dd13a63e9e8f266fa1431fb15c4d7167cd7bde04",
     "apps/mobile/src/features/home/home-list-options.ts": "aa54a3ecb277c6bf8ffa003f13f137715d582fa0c0746ef5df8b8c1e3dcbc044",
     "apps/web/src/components/chat/ModelPickerSidebar.tsx": "1fa66b16376ff69c104f715b32f864085d685aa3e4d01735c68285cf513546bc",
