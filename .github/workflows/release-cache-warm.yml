@@ -108,7 +108,7 @@ jobs:
           if [[ "${{ steps.cache-electron.outputs.cache-hit }}" != "true" ]]; then
             npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
             npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
-            npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-offline
+            npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
           fi
 
           if [[ "${{ steps.cache-pods.outputs.cache-hit }}" != "true" && "${{ github.event_name != 'workflow_dispatch' || inputs.warm_ios_pods }}" == "true" ]]; then
@@ -206,7 +206,7 @@ jobs:
           pnpm store prune || true
           npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
           npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
-          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-offline
+          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
 
       - name: Save pruned Windows pnpm store
         if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' }}
