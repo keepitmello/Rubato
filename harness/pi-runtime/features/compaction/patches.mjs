@@ -4,8 +4,9 @@ import {
   serverCompactionMarkerStatement,
 } from "./anthropic-server-compaction.mjs";
 import {
-  CLAUDE_CODE_BILLING_HEADER,
-  CLAUDE_CODE_VERSION,
+  CLAUDE_CODE_USER_AGENT_NEEDLE,
+  CLAUDE_CODE_USER_AGENT_REPLACEMENT,
+  CLAUDE_CODE_VERSION_GETTER,
   CLAUDE_CODE_WIRE_TOOL_NAMES,
 } from "../../../rubato-pi/src/transforms/misc-claude-code-version.mjs";
 
@@ -51,6 +52,7 @@ function replaceConstTemplate(source, constName, nextBody, label) {
 const GUIDANCE_IMPORT = 'import { COMPACTION_BRIEFING_GUIDANCE } from "../../rubato-features/compaction/guidance.mjs";';
 const THRESHOLD_IMPORT = 'import { resolveClientCompactionThresholdRatio } from "../../rubato-features/compaction/threshold.mjs";';
 const PARAMS_IMPORT = 'import { applyAnthropicServerCompactionParams } from "../rubato-features/compaction/anthropic-server-compaction-wire.mjs";';
+const CLAUDE_IDENTITY_IMPORT = 'import { claudeCodeBillingHeader, resolveClaudeCodeVersion, scheduleClaudeCodeAutoUpdate } from "../rubato-features/compaction/claude-code-identity.mjs";';
 
 export function patchCompactionPromptsAndThreshold(source) {
   unpatched(source, GUIDANCE_IMPORT, "compaction-js");
@@ -113,31 +115,30 @@ export function patchAnthropicMessagesServerCompaction(source) {
   let next = replaceOnce(
     source,
     'import Anthropic, {} from "@anthropic-ai/sdk";',
-    'import Anthropic, {} from "@anthropic-ai/sdk";\n' + PARAMS_IMPORT,
+    'import Anthropic, {} from "@anthropic-ai/sdk";\n' + PARAMS_IMPORT + "\n" + CLAUDE_IDENTITY_IMPORT,
     "anthropic-import",
   );
-  // Claude Code 신원(버전 상수·billing header)을 굽는 자리는 여기 하나다.
-  //
-  // 값은 `rubato-pi/src/transforms/misc-claude-code-version.mjs` 가 선언하고, 이
-  // 패치가 그 상수를 읽어 굽는다 — 리터럴을 여기 다시 적지 않는다. 실제로 여기에
-  // 리터럴이 박혀 있었고, 선언만 2.1.280 으로 올린 커밋(`3add4ee3c`)이 엔진에
-  // 아무 영향도 못 냈다. 값이 둘이면 어느 쪽이 이기는지가 순서에 달린다.
-  //
-  // misc-vendor 의 load transform 에도 같은 주입이 있는데, 그쪽은 이 파일에 닿지
-  // 않는다. 빌드가 stock `2.1.251` 을 그대로 남겨 두는 것을 확인했다
-  // (2026-09-23: 주입을 들어내고 구웠더니 엔진이 2.1.251 로 나가 400).
-  // Stock bumps this literal on its own (0.86.1: 2.1.251, 1.0.1: 2.1.280), so match whatever
-  // literal stock ships and replace it with ours; the declared constant stays the only source.
+  // Claude Code 신원(버전·billing header)은 빌드 시점에 리터럴로 고정하지 않고,
+  // 각 사용자 기기에 설치된 공식 Claude Code CLI 버전을 런타임에 읽어 쓴다
+  // (`rubato-pi/src/claude-code-identity.mjs`, 하한 CLAUDE_CODE_MIN_VERSION).
+  // 로컬 CLI 가 최신보다 뒤처져 있으면 백그라운드에서 `claude update` 를 실행해
+  // 다음 요청부터 최신 버전을 보내도록 갱신한다.
   next = replaceOncePattern(
     next,
     /const claudeCodeVersion = "[^"\n]*";/g,
-    `const claudeCodeVersion = "${CLAUDE_CODE_VERSION}";`,
+    CLAUDE_CODE_VERSION_GETTER,
     "claude-code-version",
   );
   next = replaceOnce(
     next,
+    CLAUDE_CODE_USER_AGENT_NEEDLE,
+    CLAUDE_CODE_USER_AGENT_REPLACEMENT,
+    "claude-code-user-agent",
+  );
+  next = replaceOnce(
+    next,
     'text: "You are Claude Code, Anthropic\'s official CLI for Claude.",',
-    `text: "${CLAUDE_CODE_BILLING_HEADER}",\n            },\n            {\n                type: "text",\n                text: "You are Claude Code, Anthropic's official CLI for Claude.",`,
+    `text: claudeCodeBillingHeader(getClaudeCodeVersion()),\n            },\n            {\n                type: "text",\n                text: "You are Claude Code, Anthropic's official CLI for Claude.",`,
     "claude-code-billing-header",
   );
   next = replaceOnce(

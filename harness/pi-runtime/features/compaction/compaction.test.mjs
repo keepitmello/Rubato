@@ -20,9 +20,11 @@ import { runtimeFactoriesFeature } from "../runtime-factories/feature.mjs";
 import { applyFeatureToggles } from "../rubato-components/feature-toggles.mjs";
 import { compactionFeature, files, patches } from "./feature.mjs";
 import {
-  CLAUDE_CODE_BILLING_HEADER,
-  CLAUDE_CODE_VERSION,
+  CLAUDE_CODE_USER_AGENT_REPLACEMENT,
+  CLAUDE_CODE_VERSION_GETTER,
   CLAUDE_CODE_WIRE_TOOL_NAMES,
+  claudeCodeBillingHeader,
+  resolveClaudeCodeVersion,
 } from "../../../rubato-pi/src/transforms/misc-claude-code-version.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
@@ -216,15 +218,17 @@ test("feature is additive-only and documents the notes vs summary relationship",
   }
 });
 
-test("the staged engine sends the declared Claude Code identity, not stock's", () => {
-  // 이 패치가 유일한 주입점이다. 빠지면 stock 2.1.251 이 그대로 나가 400 을 받는다
-  // (2026-09-23 실측). 선언을 올려도 구운 엔진이 안 따라가면 여기서 깨진다.
+test("the staged engine resolves the local Claude Code identity dynamically at runtime", () => {
+  // 이 패치가 유일한 주입점이다. 빠지면 stock 고정 리터럴이 그대로 나가 400 이나
+  // 구버전 식별이 발생한다. 빌드 시점 리터럴 대신 런타임 로컬 CLI 감지로 치환돼야 한다.
   const wire = readFileSync(join(
     runtime.packages["@earendil-works/pi-ai"].dir,
     "dist/api/anthropic-messages.js",
   ), "utf8");
-  assert.ok(wire.includes(`const claudeCodeVersion = "${CLAUDE_CODE_VERSION}";`));
-  assert.ok(wire.includes(CLAUDE_CODE_BILLING_HEADER));
+  assert.ok(wire.includes(CLAUDE_CODE_VERSION_GETTER));
+  assert.ok(wire.includes(CLAUDE_CODE_USER_AGENT_REPLACEMENT));
+  assert.ok(wire.includes("claudeCodeBillingHeader(getClaudeCodeVersion())"));
+  assert.equal(/const claudeCodeVersion = "[^"\n]*";/.test(wire), false);
 });
 
 test("OAuth sends deep_research under its wire casing and maps the model's call back", async () => {
@@ -250,6 +254,7 @@ test("OAuth sends deep_research under its wire casing and maps the model's call 
   ];
 
   let payload;
+  let capturedHeaders;
   const sse = [
     ["message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: model.id, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } }],
     ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_next", name: "Deep_Research", input: {} } }],
@@ -258,13 +263,19 @@ test("OAuth sends deep_research under its wire casing and maps the model's call 
     ["message_delta", { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 1 } }],
     ["message_stop", { type: "message_stop" }],
   ].map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("");
-  const fetch = async () => new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+  const fetch = async (_url, init) => {
+    capturedHeaders = new Headers(init?.headers);
+    return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
   const result = await anthropic.stream(model, { messages }, {
     apiKey: "sk-ant-oat01-test-not-real",
     fetch,
     onPayload: (params) => { payload = structuredClone(params); },
   }).result();
 
+  const expectedVersion = resolveClaudeCodeVersion();
+  assert.equal(capturedHeaders?.get("user-agent"), `claude-cli/${expectedVersion}`);
+  assert.equal(payload?.system?.[0]?.text, claudeCodeBillingHeader(expectedVersion));
   const body = JSON.stringify(payload);
   assert.doesNotMatch(body, /"name":"deep_research"/, "no tool name on the wire is exactly deep_research");
   assert.ok(payload.tools.some((entry) => entry.name === "Deep_Research"));

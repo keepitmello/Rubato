@@ -163,13 +163,14 @@ test("every account gets its own row; setup-token reads its last reply, failures
     "https://chatgpt.com/backend-api/wham/usage": {
       body: { email: "me@example.com", plan_type: "pro", rate_limit: { primary_window: { used_percent: 62, limit_window_seconds: 604800, reset_at: 1792651174 } }, rate_limit_reset_credits: { available_count: 3, applicable_available_count: 0 } },
     },
-    "https://api.anthropic.com/api/oauth/usage": (init) => init.headers.authorization === "Bearer oauth-a"
-      ? { body: { five_hour: { utilization: 2, resets_at: "2026-10-17T20:59:59Z" } } }
-      : { status: 429 },
+    "https://api.anthropic.com/api/oauth/usage": () => {
+      throw new Error("Anthropic OAuth usage endpoint must never be called");
+    },
   });
   const observed = {
     version: 1,
     accounts: {
+      "anthropic/default": { observedAt: "2026-10-17T17:58:00.000Z", windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 2 }] },
       "anthropic/setup-token": { observedAt: "2026-10-17T17:55:00.000Z", windows: observedAnthropicWindows(new Headers(REPLY_HEADERS)) },
     },
   };
@@ -197,17 +198,17 @@ test("every account gets its own row; setup-token reads its last reply, failures
     { expiresAt: "2026-12-12T22:26:47.000Z" },
   ], "usable reset passes ride on the account row, soonest expiry first");
   assert.equal(byAccount["anthropic/default"].usageLimits.windows[0].usedPercent, 2);
-  assert.equal(byAccount["anthropic/default"].usageLimits.checkedAt, new Date(NOW).toISOString());
+  assert.equal(byAccount["anthropic/default"].usageLimits.checkedAt, "2026-10-17T17:58:00.000Z");
 
-  const refused = byAccount["anthropic/login-2"].usageLimits;
-  assert.deepEqual(refused.windows, []);
-  assert.equal(refused.unavailable.reason, "probeFailed");
-  assert.match(refused.unavailable.message, /rate limiting/);
+  const unobserved = byAccount["anthropic/login-2"].usageLimits;
+  assert.deepEqual(unobserved.windows, []);
+  assert.equal(unobserved.unavailable.reason, "probeFailed");
+  assert.match(unobserved.unavailable.message, /No reply from this account yet/);
 
   const setupToken = byAccount["anthropic/setup-token"].usageLimits;
   assert.equal(setupToken.checkedAt, "2026-10-17T17:55:00.000Z", "a reply's reading is as old as the reply");
   assert.deepEqual(setupToken.windows.map((window) => window.usedPercent), [50, 72]);
-  assert.equal(calls.filter((call) => call.url.includes("anthropic")).length, 2, "setup-token never calls the usage endpoint");
+  assert.equal(calls.filter((call) => call.url.includes("anthropic")).length, 0, "no Anthropic account calls the OAuth usage endpoint");
 });
 
 test("rows name each account's lane and list the main account before the sub", async () => {
@@ -226,8 +227,10 @@ test("rows name each account's lane and list the main account before the sub", a
   assert.deepEqual(rows.map((row) => [row.account, row.modelSuffix]), [["setup-token", ""], ["default", "-sub"]]);
 });
 
-test("an OAuth account whose read fails falls back to its last reply", async () => {
-  const { fetchImpl } = fakeFetch({ "https://api.anthropic.com/api/oauth/usage": { status: 429 } });
+test("an OAuth account reads its last reply headers passively without probing the usage endpoint", async () => {
+  const { fetchImpl, calls } = fakeFetch({
+    "https://api.anthropic.com/api/oauth/usage": () => { throw new Error("must not call"); },
+  });
   const { accounts: rows } = await collectUsage({
     providers: [{ id: "anthropic", label: "Anthropic" }],
     accountsOf: async () => [{ name: "login-2", source: "login" }],
@@ -240,9 +243,10 @@ test("an OAuth account whose read fails falls back to its last reply", async () 
   assert.equal(rows[0].usageLimits.unavailable, undefined);
   assert.equal(rows[0].usageLimits.windows[0].usedPercent, 3);
   assert.equal(rows[0].usageLimits.checkedAt, "2026-10-17T17:00:00.000Z");
+  assert.equal(calls.length, 0);
 });
 
-test("an OAuth account reuses fresh observed reply headers without calling the usage endpoint, and caches endpoint reads", async () => {
+test("an OAuth account never probes the usage endpoint even when the last observed reply is older than 5m", async () => {
   const observedPath = join(scratch, "anthropic-shared-cache", "usage-observed.json");
   let now = NOW;
   const { fetchImpl, calls } = fakeFetch({
@@ -270,19 +274,19 @@ test("an OAuth account reuses fresh observed reply headers without calling the u
   assert.equal(first.accounts[0].usageLimits.windows[0].usedPercent, 41);
   assert.equal(first.accounts[0].usageLimits.checkedAt, freshReplyAt);
 
-  // Stale observation (>= 5m): probes once and writes the shared cache file.
+  // Stale observation (>= 5m): still returns the last observed reply without calling the usage endpoint.
   const staleReplyAt = new Date(now - ANTHROPIC_USAGE_MAX_AGE_MS - 1_000).toISOString();
   const second = await run({
     accounts: { "anthropic/default": { observedAt: staleReplyAt, windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 41 }] } },
   });
-  assert.equal(calls.length, 1);
-  assert.equal(second.accounts[0].usageLimits.windows[0].usedPercent, 17);
+  assert.equal(calls.length, 0, "stale observation must not trigger background OAuth usage probes");
+  assert.equal(second.accounts[0].usageLimits.windows[0].usedPercent, 41);
+  assert.equal(second.accounts[0].usageLimits.checkedAt, staleReplyAt);
 
-  // Within 5m of that endpoint read, another caller reading the shared file makes no network call.
-  now += ANTHROPIC_USAGE_MAX_AGE_MS - 10_000;
-  const third = await run(readObservedUsage(observedPath));
-  assert.equal(calls.length, 1, "shared cache suppresses repeat endpoint probes within the TTL");
-  assert.equal(third.accounts[0].usageLimits.windows[0].usedPercent, 17);
+  // No observation yet: waits for the next real call instead of probing.
+  const third = await run({ accounts: {} });
+  assert.equal(calls.length, 0);
+  assert.equal(third.accounts[0].usageLimits.unavailable?.reason, "probeFailed");
 });
 
 test("direct google-antigravity usage is disconnected and makes no requests", async () => {

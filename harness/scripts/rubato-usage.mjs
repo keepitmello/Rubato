@@ -13,14 +13,13 @@
 // (t3-integration/overlay/apps/server/src/provider/agyUsage.mjs). Its terms forbid using
 // agy's OAuth login outside agy, so this never reads agy's token or calls Google itself.
 //
-// Anthropic setup-token accounts cannot call the usage endpoint (their token lacks the
-// scope, and the endpoint rate-limits them for an hour). Their windows come from the last
-// real call's response headers, which the credential pool records
-// (pi-runtime/features/providers/auth-pool/usage-observed.mjs).
+// Anthropic accounts (both OAuth logins and setup-token) never probe
+// api.anthropic.com/api/oauth/usage. Every real inference response already carries
+// unified rate-limit headers, which the credential pool records passively in
+// usage-observed.json (pi-runtime/features/providers/auth-pool/usage-observed.mjs).
 import {
   anthropicEndpointWindows,
   observedAccountUsage,
-  recordObservedUsage,
 } from "../pi-runtime/features/providers/auth-pool/usage-observed.mjs";
 import { geminiDailyWindows, readGeminiRequests } from "../rubato-pi/src/gemini-request-count.mjs";
 
@@ -175,34 +174,10 @@ async function readCodex({ slot, fetchImpl }) {
 /** `api.anthropic.com/api/oauth/usage` → windows. `utilization` is already a percentage. */
 export const anthropicUsageWindows = anthropicEndpointWindows;
 
-async function readAnthropic({ slot, account, observed, observedPath, fetchImpl, now = Date.now }) {
+async function readAnthropic({ account, observed }) {
   const seen = observedAccountUsage(observed, "anthropic", account.name);
-  const fromObservation = () => seen
-    ? { windows: seen.windows, checkedAt: seen.observedAt }
-    : undefined;
-  const seenAt = seen ? Date.parse(seen.observedAt) : NaN;
-  if (seen && Number.isFinite(seenAt) && now() - seenAt < ANTHROPIC_USAGE_MAX_AGE_MS) {
-    return fromObservation();
-  }
-  if (!slot?.access) {
-    const known = fromObservation();
-    if (known) return known;
-    throw new UsageReadError("No reply from this account yet. Its usage shows after Rubato's next call with it.");
-  }
-  try {
-    const body = await requestJson(fetchImpl, "https://api.anthropic.com/api/oauth/usage", {
-      headers: { authorization: `Bearer ${slot.access}`, "anthropic-beta": "oauth-2025-04-20" },
-    }, "Anthropic");
-    const windows = anthropicUsageWindows(body);
-    if (observedPath && windows.length > 0) {
-      try { recordObservedUsage(observedPath, "anthropic", account.name, windows, now()); } catch { /* cache write is best-effort */ }
-    }
-    return { windows };
-  } catch (error) {
-    const known = fromObservation();
-    if (known) return known;
-    throw error;
-  }
+  if (seen) return { windows: seen.windows, checkedAt: seen.observedAt };
+  throw new UsageReadError("No reply from this account yet. Its usage shows after Rubato's next call with it.");
 }
 
 // ── Cursor ──────────────────────────────────────────────────────────────────

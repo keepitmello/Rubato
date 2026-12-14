@@ -1,22 +1,45 @@
 import { replaceOnce } from "./misc-replace.mjs";
+import {
+  CLAUDE_CODE_LATEST_URL,
+  CLAUDE_CODE_MIN_VERSION,
+  checkAndUpdateClaudeCode,
+  claudeCodeBillingHeader,
+  compareSemver,
+  detectInstalledClaudeCode,
+  detectInstalledClaudeCodeVersion,
+  parseClaudeCodeVersion,
+  resetClaudeCodeVersionCache,
+  resolveClaudeCodeVersion,
+  scheduleClaudeCodeAutoUpdate,
+} from "../claude-code-identity.mjs";
+
+export {
+  CLAUDE_CODE_LATEST_URL,
+  CLAUDE_CODE_MIN_VERSION,
+  checkAndUpdateClaudeCode,
+  claudeCodeBillingHeader,
+  compareSemver,
+  detectInstalledClaudeCode,
+  detectInstalledClaudeCodeVersion,
+  parseClaudeCodeVersion,
+  resetClaudeCodeVersionCache,
+  resolveClaudeCodeVersion,
+  scheduleClaudeCodeAutoUpdate,
+};
 
 /**
- * Anthropic 은 모델마다 Claude Code 하한을 둔다. 지금 가장 높은 하한이 이 값이다.
+ * Live Claude Code version resolved from the user's installed CLI (floored at
+ * `CLAUDE_CODE_MIN_VERSION`, currently 2.1.290 for Fable 5.2).
  *
- *   Fable 5.1 → 2.1.251, Opus 5.5 → 2.1.280, Fable 5.2 → 2.1.290
- *
- * 하한 아래로 보내면 서버가 `claude_code_version_too_old` 로 400 을 돌려준다 —
- * `user-agent` 만 봐서 정해지는 값이다 (2026-09-22 실측: 같은 body 가
- * `claude-cli/2.1.280` 으로는 통과하고 `claude-cli/2.1.277` 로는 거절된다).
- * Fable 5.2 는 2.1.280 을 "2.1.290 or newer is required" 로 거절한다 (2026-11-10 실측).
- * 그래서 이 상수는 "이 기기 Claude Code 와 맞춘다"가 아니라 **쓰는 모델의 하한을
- * 덮는 값**이다. 기기 설치본이 이보다 낮아도 된다.
+ * Patched `anthropic-messages.js` resolves this dynamically at runtime via
+ * `claude-code-identity.mjs` instead of baking a hardcoded build-time string, and
+ * triggers a non-blocking background `claude update` when the local CLI trails
+ * Anthropic's latest release.
  */
-export const CLAUDE_CODE_VERSION = "2.1.290";
+export const CLAUDE_CODE_VERSION = resolveClaudeCodeVersion();
 
 /** First OAuth system block. Routes the request onto the Claude Code weekly pool. */
-export const CLAUDE_CODE_BILLING_HEADER =
-  `x-anthropic-billing-header: cc_version=${CLAUDE_CODE_VERSION}; cc_entrypoint=cli;`;
+export const CLAUDE_CODE_BILLING_HEADER = claudeCodeBillingHeader(CLAUDE_CODE_VERSION);
 
 /**
  * OAuth 요청에서 대소문자만 바꿔 내보낼 도구 이름. stock 의 Claude Code 도구 표
@@ -29,10 +52,13 @@ export const CLAUDE_CODE_BILLING_HEADER =
  */
 export const CLAUDE_CODE_WIRE_TOOL_NAMES = Object.freeze(["Deep_Research"]);
 
-const VERSION_NEEDLE = 'const claudeCodeVersion = "2.1.251";';
-const VERSION_REPLACEMENT = `const claudeCodeVersion = "${CLAUDE_CODE_VERSION}";`;
+export const CLAUDE_CODE_VERSION_GETTER =
+  "const getClaudeCodeVersion = () => { scheduleClaudeCodeAutoUpdate(); return resolveClaudeCodeVersion(); };";
+export const CLAUDE_CODE_USER_AGENT_NEEDLE = '"user-agent": `claude-cli/${claudeCodeVersion}`,';
+export const CLAUDE_CODE_USER_AGENT_REPLACEMENT = '"user-agent": `claude-cli/${getClaudeCodeVersion()}`,';
+
 const IDENTITY_NEEDLE = 'text: "You are Claude Code, Anthropic\'s official CLI for Claude.",';
-const IDENTITY_REPLACEMENT = `text: "${CLAUDE_CODE_BILLING_HEADER}",
+const IDENTITY_REPLACEMENT = `text: claudeCodeBillingHeader(getClaudeCodeVersion()),
             },
             {
                 type: "text",
@@ -43,15 +69,22 @@ export function isAnthropicMessagesUrl(url) {
 }
 
 /**
- * pinned anthropic-messages 의 Claude Code 신원을 현재 세대에 맞춘다.
- * Fable 5.1 은 2.1.75 를 거절한다.
- * billing header 가 빠지면 통합 주간이 남아도 Opus/Sonnet 이 raw API 로 429 난다.
+ * Replaces any stock `const claudeCodeVersion = "...";` literal and its user-agent
+ * reference with a runtime lookup against the user's installed Claude Code CLI.
  *
  * @param {string} source
  * @returns {string}
  */
 export function injectClaudeCodeVersion(source) {
-  return replaceOnce(source, VERSION_NEEDLE, VERSION_REPLACEMENT, "claude-code-version");
+  const matches = source.match(/const claudeCodeVersion = "[^"\n]*";/g);
+  if (!matches || matches.length !== 1) {
+    throw new Error(`[misc-claude-code-version:claude-code-version] expected 1 match, got ${matches?.length ?? 0}`);
+  }
+  let next = source.replace(/const claudeCodeVersion = "[^"\n]*";/, CLAUDE_CODE_VERSION_GETTER);
+  if (next.includes(CLAUDE_CODE_USER_AGENT_NEEDLE)) {
+    next = replaceOnce(next, CLAUDE_CODE_USER_AGENT_NEEDLE, CLAUDE_CODE_USER_AGENT_REPLACEMENT, "claude-code-user-agent");
+  }
+  return next;
 }
 
 export function injectClaudeCodeBillingHeader(source) {
