@@ -11,7 +11,7 @@
 
 코딩 에이전트를 여러 개 돌려보면 금방 피곤해집니다. 창을 오가며 진행 상황을 확인하고 각 세션이 뭘 아는지 기억해 다시 설명해야 합니다. 거기에 에이전트들이 어렵고 딱딱한 말로 쏟아내는 장문의 보고서까지 읽다 보면 정작 내가 지쳐서 병목이 됩니다.
 
-**Rubato**는 [T3 Code](https://github.com/pingdotgg/t3code)에서 출발해, **검증된 Pi 하네스 하나로 Claude · Codex · Gemini(Antigravity)를 통합하고 UI까지 다시 설계한** 에이전트 앱입니다. 늘 곁에서 여러 프로젝트를 챙기는 상주 파트너 **세뇨(Segno)**와 편하게 이야기하면, 뒤에서 리드와 멀티모델 **태스크포스**가 구현과 검증까지 끝낸 결과를 가져옵니다. 브라우저 조작, 컴퓨터 유즈, 제품 기획 스킬까지 처음부터 들어 있어 평소 쓰는 구독 계정을 연결해 바로 시작할 수 있습니다.
+**Rubato**는 [T3 Code](https://github.com/pingdotgg/t3code)에서 출발해, **검증된 Pi 하네스 하나로 Claude · Codex · Gemini(Antigravity)를 통합하고 UI까지 다시 설계한** 에이전트 앱입니다. 내장 Chief of Staff **세뇨(Segno)**는 물론, 이미 매일 대화하는 **외부 컴패니언**(Meta Muse 등 MCP 에이전트)을 연결해도 뒤에서 리드와 멀티모델 **태스크포스**가 구현과 검증까지 끝낸 결과를 가져옵니다. 브라우저 조작, 컴퓨터 유즈, 제품 기획 스킬까지 처음부터 들어 있어 평소 쓰는 구독 계정을 연결해 바로 시작할 수 있습니다.
 
 이름은 악보 용어 *tempo rubato*(훔친 시간)에서 따왔습니다. 가벼운 일은 군더더기 없이 빠르게 끝내고 깊이 고민할 문제에는 충분한 시간과 팀을 들여 제대로 풀어낸다는 뜻을 담았습니다.
 
@@ -26,6 +26,7 @@
 - **사업 전체를 보고 방향을 잡는 총괄** — 여러 프로젝트의 목표와 우선순위, 지난 결정의 이유, 사용자가 중요하게 여기는 원칙을 몇 달에 걸쳐 쥐고 있습니다. 한 프로젝트의 결정이 다른 일과 부딪히면 먼저 잡아내고, 부르지 않을 때도 멈춘 일과 다음에 할 일을 먼저 꺼내 옵니다.
 - **실행은 세뇨의 조직이** — 세뇨는 직접 설계하거나 코드를 짜지 않습니다. 목표마다 리드를 두고, 리드가 꾸린 팀이 설계부터 구현과 검증까지 맡습니다. 세뇨가 실행에 묶이지 않으니 여러 목표가 동시에 굴러가도 전체를 놓치지 않습니다.
 - **회사처럼 흐르는 결재** — 리드의 계획과 팀 구성은 세뇨가 사용자의 권한으로 결재합니다. 화면 디자인, 밖으로 나가는 일, 되돌리기 어려운 일, 큰 비용이 걸린 선택처럼 대표가 정할 일만 사용자에게 올라옵니다.
+- **당신의 외부 컴패니언을 위한 하네스와 팀** — 이미 쓰는 외부 컴패니언(Meta Muse, GrokBot 등 MCP 지원 에이전트)이 있다면 내장 세뇨 대신, 또는 세뇨와 나란히 [외부 컴패니언으로 연결](docs/external-companion.md)해 같은 Chief of Staff 자리에 앉힐 수 있습니다. 루바토는 내 컴퓨터에서 그대로 돌면서 리드 생성·지시·기억 검색·완료 자동 깨우기를 표준 MCP로 제공합니다.
 
 ### 한 번에 제대로 끝내는 리드와 태스크포스
 
@@ -38,7 +39,7 @@
 
 ![흔한 다중 에이전트 흐름과 Rubato의 흐름 비교. 사용자가 손대는 횟수는 5번에서 2번으로 줄어든다](docs/philosophy/images/org-flow.ko.png)
 
-세뇨·리드·오너·검증자가 각각 무엇을 맡고, 어떤 결정이 사용자에게 오는지는 [설계 철학의 조직 그림](docs/philosophy/README.md#roles)에 정리했습니다.
+컴패니언(세뇨 또는 외부 컴패니언)·리드·오너·검증자가 각각 무엇을 맡고, 어떤 결정이 사용자에게 오는지는 [설계 철학의 조직 그림](docs/philosophy/README.md#roles)에 정리했습니다.
 
 ## 읽느라 지치지 않는 대화
 
@@ -92,7 +93,7 @@ Rubato의 [기억](docs/philosophy/memory.md)은 몇 달을 함께 일해도 첫
 1. **설치** — 아래 설치 파일을 받아 실행하면 항상 최신 버전을 자동으로 내려받아 설치하고 실행까지 마칩니다.
    - **macOS (Apple Silicon)**: [Rubato-Installer.dmg 바로 받기](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.dmg) → 파일을 열고 **Install Rubato**를 더블클릭합니다.
    - **Windows (x64)**: [Rubato-Installer.exe 바로 받기](https://github.com/keepitmello/Rubato/releases/download/installer/Rubato-Installer.exe) → 받은 파일을 바로 실행합니다. *(파란 Windows 보안 안내창이 뜨면 **추가 정보 → 실행**을 누르세요.)*
-2. **계정 연결** — **설정 → Providers**에서 평소 쓰는 구독 계정이나 API 키(Claude, OpenAI Codex, Cursor, xAI, Kiro, Antigravity)에 로그인하면 바로 대화를 시작할 수 있습니다.
+2. **계정·기능 연결** — **설정 → Providers**에서 평소 쓰는 구독 계정이나 API 키(Claude, OpenAI Codex, Cursor, xAI, Kiro, Antigravity)에 로그인하면 바로 대화를 시작할 수 있습니다. 초기 설정이나 [외부 컴패니언 연결](docs/external-companion.md)은 설정 화면을 뒤지지 않고 루바토 세션에 말로 시켜서 바로 끝낼 수도 있습니다.
 3. **모바일 연결 (선택, Android 지원 · iOS TestFlight 준비 중)** — **설정 → 연결 및 기기** 맨 위의 3단계 안내를 따라 [Rubato.apk](https://github.com/keepitmello/Rubato/releases/latest/download/Rubato.apk) 설치 → 데스크톱·휴대폰 [Tailscale](https://tailscale.com/download) 로그인 → 연결 QR 스캔 순으로 진행하면 밖에서도 내 데스크톱 루바토를 그대로 이어서 씁니다.
 
 창을 닫아도 맥 메뉴바와 윈도우 시스템 트레이에 조용히 남아 하던 일과 원격 연결을 계속 이어갑니다. 업데이트도 작업 도중 백그라운드에서 받아 두었다가 진행 중인 실행이 안전하게 끝난 뒤 깔끔하게 올라갑니다. *(버전별 릴리스 노트나 이전 버전은 [GitHub Releases](https://github.com/keepitmello/Rubato/releases)에서 확인할 수 있습니다.)*
@@ -105,8 +106,9 @@ Rubato가 왜 이렇게 일하는지 궁금하다면 아래 글에서 자세한 
   - [생각을 열고 결과로 이어가는 방식](docs/philosophy/thinking.md)
   - [태스크포스가 함께 일하는 방식](docs/philosophy/taskforce.md)
   - [작업기억과 세 축의 장기기억](docs/philosophy/memory.md)
-  - [Chief of Staff 세뇨](docs/philosophy/segno.md)
+  - [Chief of Staff와 세뇨](docs/philosophy/segno.md)
   - [가볍게 오래 쓰는 하네스](docs/philosophy/lightweight-harness.md)
+- [외부 컴패니언 연결 안내](docs/external-companion.md) — Meta Muse 등 MCP 에이전트를 루바토에 연결하는 방법
 - [하네스 운영 가이드](harness/README.md) — 계정·권한·예약 작업·기억 상세 설정
 
 ## 로컬 소스 실행 (기여자용)
