@@ -19,6 +19,7 @@
 //   subagent-vendor-edits.mjs  a subagent's row and avatar show its model's company, not Rubato
 //   subagent-open-edits.mjs  a Rubato agent's card opens its conversation on the agent screen
 //   project-list-edits.mjs  swipe to remove a project, Settings > Projects as the project list
+//   default-model-edits.mjs  Settings > Threads gets the scoped Default model row and picker sheet
 //
 // Two files must never edit one file at the same anchor: apply.mjs undoes an edit by
 // finding addition+anchor, and a second addition in between hides the first.
@@ -44,6 +45,7 @@ import { mobileWorkingAgentsEdits, mobileWorkingAgentsOverlays } from './working
 import { mobileSubagentVendorEdits, mobileSubagentVendorOverlays } from './subagent-vendor-edits.mjs';
 import { mobileSubagentOpenEdits, mobileSubagentOpenOverlays } from './subagent-open-edits.mjs';
 import { mobileProjectListEdits, mobileProjectListOverlays } from './project-list-edits.mjs';
+import { mobileDefaultModelEdits, mobileDefaultModelOverlays } from './default-model-edits.mjs';
 
 const tables = [
   [shellEdits, shellOverlays],
@@ -68,6 +70,7 @@ const tables = [
   [mobileSubagentVendorEdits, mobileSubagentVendorOverlays],
   [mobileSubagentOpenEdits, mobileSubagentOpenOverlays],
   [mobileProjectListEdits, mobileProjectListOverlays],
+  [mobileDefaultModelEdits, mobileDefaultModelOverlays],
 ];
 
 export const mobileOverlays = tables.flatMap(([, overlays]) => overlays);

@@ -34,6 +34,65 @@ export const EMPTY_ALLOCATION: Allocation = {
 
 export const EMPTY_SEAT: AllocationSeat = { usual: [], reserve: [] };
 
+export interface AllocationModelLike {
+  readonly slug: string;
+  readonly name: string;
+}
+
+function normalizedModelLeaf(slug: string): string {
+  const leaf = slug.trim().split("/").at(-1) ?? slug.trim();
+  return leaf.replace(/-sub$/i, "").toLowerCase();
+}
+
+function humanizeModelSlug(slug: string): string {
+  const leaf = (slug.trim().split("/").at(-1) ?? slug.trim()).replace(/-sub$/i, "");
+  if (!leaf) return slug;
+  const parts = leaf.split("-").filter(Boolean);
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const cur = parts[i]!;
+    const next = parts[i + 1];
+    // Join version pairs like "5", "5" -> "5.5" or "4", "7" -> "4.7".
+    if (/^\d+$/.test(cur) && next && /^\d+$/.test(next) && i > 0) {
+      out.push(`${cur}.${next}`);
+      i += 1;
+      continue;
+    }
+    if (/^gpt$/i.test(cur)) out.push("GPT");
+    else if (/^glm$/i.test(cur)) out.push("GLM");
+    else out.push(cur.charAt(0).toUpperCase() + cur.slice(1));
+  }
+  return out.join(" ");
+}
+
+/** Find a catalogue entry for an allocation slug, tolerating canonical `/main/` and `-sub` forms. */
+export function findAllocationModel<T extends AllocationModelLike>(
+  slug: string,
+  models: readonly T[],
+): T | undefined {
+  const exact = models.find((model) => model.slug === slug);
+  if (exact) return exact;
+  const trimmed = slug.trim();
+  if (!trimmed) return undefined;
+  const provider = trimmed.split("/")[0]?.toLowerCase() ?? "";
+  const targetLeaf = normalizedModelLeaf(trimmed);
+  const sameProvider = models.find(
+    (model) =>
+      model.slug.split("/")[0]?.toLowerCase() === provider &&
+      normalizedModelLeaf(model.slug) === targetLeaf,
+  );
+  if (sameProvider) return sameProvider;
+  return models.find((model) => normalizedModelLeaf(model.slug) === targetLeaf);
+}
+
+/** Human-readable model name for an allocation slug (never leaks raw `agy/main/...` paths). */
+export function resolveAllocationModelName(
+  slug: string,
+  models: readonly AllocationModelLike[],
+): string {
+  return findAllocationModel(slug, models)?.name ?? humanizeModelSlug(slug);
+}
+
 /** The seat whose lists this one shows: itself when it has its own, else the one it follows. */
 export function seatSource(allocation: Allocation, seatId: SeatId): SeatId {
   let id: SeatId = seatId;

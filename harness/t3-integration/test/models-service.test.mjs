@@ -144,3 +144,21 @@ test("Permissions & Computer Use page and IPC stay available on Windows", () => 
   assert.doesNotMatch(permEdits, /macOnly:\s*true/);
   assert.match(onboardingSvc, /Programs', 'Cua', 'cua-driver', 'bin'/);
 });
+
+test("RubatoModelsPage leads with New conversations default model and wires mobile Default model", () => {
+  const modelsPage = readFileSync(join(SETTINGS_DIR, "RubatoModelsPage.tsx"), "utf8");
+  const defaultIdx = modelsPage.indexOf('id="rubato-default-model"');
+  const allocIdx = modelsPage.indexOf("<RubatoAgentAllocationSection");
+  assert.ok(defaultIdx > 0, "New conversations default model section must exist");
+  assert.ok(allocIdx > 0, "Agent allocation section must exist");
+  assert.ok(defaultIdx < allocIdx, "Default model section must appear above Agent allocation");
+
+  const allocView = readFileSync(join(SETTINGS_DIR, "RubatoAgentAllocation.tsx"), "utf8");
+  assert.match(allocView, /resolveAllocationModelName/);
+  assert.match(allocView, /SeatValueSummary/);
+  assert.match(allocView, /RubatoStatusTag/);
+
+  const mobileEdits = readFileSync(join(TEST_DIR, "../mobile/default-model-edits.mjs"), "utf8");
+  assert.match(mobileEdits, /DefaultModelSettingsSection/);
+  assert.match(mobileEdits, /"defaultModelSelection"/);
+});
