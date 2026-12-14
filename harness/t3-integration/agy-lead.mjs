@@ -12,7 +12,7 @@
 import { accessSync, constants as fsConstants } from 'node:fs';
 import { access, constants, lstat, mkdir, readdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { browserSkillSelector } from '../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
+import { BROWSER_SKILL_NAMES, browserSkillSelector } from '../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
 import { fileURLToPath } from 'node:url';
 import { agentHeader, GENERATED_MARK } from './overlay/apps/server/src/provider/agyPrompt.mjs';
 import { isSupportedPiNodeVersion, readNodeBinaryVersion } from './agy-mcp-client.mjs';
@@ -391,7 +391,7 @@ export async function installLeadSkills(
   const destRoot = path.join(home, '.gemini', 'config', 'skills');
   await mkdir(destRoot, { recursive: true });
   const linkType = platform === 'win32' ? 'junction' : 'dir';
-  const results = { linked: [], updated: [], unchanged: [], kept: [], missing: [] };
+  const results = { linked: [], updated: [], unchanged: [], kept: [], missing: [], removed: [] };
 
   const userRoot = userSkillsDir(home) + path.sep;
   for (const [name, source] of await leadSkillSources(home, { skillsDir, skills })) {
@@ -426,6 +426,20 @@ export async function installLeadSkills(
     await unlink(linkPath);
     await symlink(source, linkPath, linkType);
     results.updated.push(name);
+  }
+
+  const selected = browserSkillSelector(home ? { ...process.env, HOME: home } : process.env);
+  for (const name of BROWSER_SKILL_NAMES) {
+    if (selected(name)) continue;
+    const linkPath = path.join(destRoot, name);
+    let existing = null;
+    try { existing = await lstat(linkPath); } catch { /* absent */ }
+    if (!existing || !existing.isSymbolicLink()) continue;
+    const currentRaw = await readlink(linkPath);
+    const currentResolved = path.resolve(destRoot, currentRaw);
+    if (!isRubatoSkillLink(currentResolved, name) && !currentResolved.startsWith(userRoot)) continue;
+    await unlink(linkPath);
+    results.removed.push(name);
   }
   return results;
 }
