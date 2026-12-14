@@ -52,6 +52,7 @@
     "apps/mobile/src/features/agent-awareness/remoteRegistration.ts": "a42d14ab46c18056b42e9f14095d99363c9f62eff0f926d4f735a7bb7cedb558",
     "apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx": "9e1302783ca2730828d8e2a4211f8c1ec2beb6e48a3f43e1d165a03d844493ae",
     "apps/mobile/src/features/diagnostics/crash-log-model.ts": "90fe4de1f6f1b02f527c0b3dcee3a87d2b5859b6c62a23cd65d7a440395d487a",
+    "apps/mobile/src/features/files/ThreadFilesRouteScreen.tsx": "9be807df0f8b4c53857769f85b2c2e2b34b9d6928bd36bcfa036ede7a772dfab",
     "apps/mobile/src/features/home/HomeRouteScreen.tsx": "605a39f3452a0e960f42d3687f0ff1050faaadcadc4916995b72fb475f200112",
     "apps/mobile/src/features/home/HomeScreen.tsx": "055a19d55846e305142db7f5faddedad6e2a0b82f80db7041b9afc417db028da",
     "apps/mobile/src/features/home/ThreadListFilters.tsx": "86a62fa2ad35b181b86989a29149d4621dfda7c5904baf577ba6446ba64b04d2",
