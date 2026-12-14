@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { egoSelected, skillsSection, SKILL_DIRS } from "./skills-section.mjs";
+import { skillsSection, SKILL_DIRS } from "./skills-section.mjs";
+import { browserSkillSelector } from "../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
 import { resolveRole } from "./role-contract.mjs";
 import { codaLast, composeCompanionPrompt, COMPANION_ROLE } from "../../companion/companion.mjs";
 import { usesProductTexts } from "../../companion/registry.mjs";
@@ -469,10 +470,12 @@ export function extractHarnessExtras(existing) {
 }
 
 export function filterBrowserSkills(prompt, env = process.env) {
-  if (!prompt.includes("<name>ego-browser</name>")) return prompt;
-  if (egoSelected(env)) return prompt;
+  if (!prompt.includes("<available_skills>")) return prompt;
+  const selected = browserSkillSelector(env);
   return prompt.replace(/<available_skills>[\s\S]*?<\/available_skills>/g, list =>
-    list.replace(/<skill>\s*<name>ego-browser<\/name>[\s\S]*?<\/skill>/g, ""));
+    list.replace(/<skill>\s*<name>([^<]+)<\/name>[\s\S]*?<\/skill>/g,
+      (entry, name) => selected(name.trim()) ? entry : "")
+      .replace(/^\["([^"]+)",.*$/gm, (row, name) => selected(name) ? row : ""));
 }
 
 export function replaceSystemPrompt(existing, role, hooks = {}) {
@@ -500,9 +503,9 @@ export function replaceSystemPrompt(existing, role, hooks = {}) {
         .map(dir => ({ dir, source: 'personal-companion' }));
       const product = usesProductTexts(env) ? COMPANION_PRODUCT_SKILL_DIRS : [];
       const filter = (skill, source) => COMPANION_OWN_SKILL_SOURCES.has(source) || !COMPANION_EXCLUDED_SHARED_SKILLS.has(skill.name);
-      parts.push(listSkills([...personal, ...(hooks.skillDirs ?? SKILL_DIRS), ...COMPANION_SKILL_DIRS, ...product], { filter }));
+      parts.push(listSkills([...personal, ...(hooks.skillDirs ?? SKILL_DIRS), ...COMPANION_SKILL_DIRS, ...product], { filter, env }));
     } else {
-      parts.push(listSkills(hooks.skillDirs));
+      parts.push(listSkills(hooks.skillDirs, { env }));
     }
   }
   // Print/json sessions start from a brief. Inline the dispatched and return

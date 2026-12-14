@@ -12,6 +12,7 @@
 import { accessSync, constants as fsConstants } from 'node:fs';
 import { access, constants, lstat, mkdir, readdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { browserSkillSelector } from '../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
 import { fileURLToPath } from 'node:url';
 import { agentHeader, GENERATED_MARK } from './overlay/apps/server/src/provider/agyPrompt.mjs';
 import { isSupportedPiNodeVersion, readNodeBinaryVersion } from './agy-mcp-client.mjs';
@@ -118,25 +119,21 @@ function userSkillsDir(home) {
 export async function leadSkillSources(home, { skillsDir = SKILLS, skills = AGY_SKILLS } = {}) {
   // macOS·Windows 는 대소문자를 안 가려서 metaFrame 과 metaframe 이 한 자리다.
   const user = new Map();
+  const selected = browserSkillSelector(home ? { ...process.env, HOME: home } : process.env);
   if (home) {
     const dir = userSkillsDir(home);
     let entries = [];
     try { entries = await readdir(dir); } catch { /* 사용자 스킬 없음 */ }
     for (const name of entries.sort()) {
       if (name.startsWith('.')) continue;
-      if (name.toLowerCase() === 'ego-browser') {
-        try {
-          const config = process.env.RUBATO_BROWSER_AGENT_CONFIG ?? path.join(home, '.rubato', 'browser-agent.json');
-          if (JSON.parse(await readFile(config, 'utf8')).backend !== 'ego') continue;
-        } catch { continue; }
-      }
+      if (!selected(name)) continue;
       try {
         await access(path.join(dir, name, 'SKILL.md'), constants.R_OK);
         user.set(name.toLowerCase(), path.join(dir, name));
       } catch { /* 스킬 아님 */ }
     }
   }
-  const sources = skills.map((name) => {
+  const sources = skills.filter(selected).map((name) => {
     const own = user.get(name.toLowerCase());
     user.delete(name.toLowerCase());
     return [name, own ?? path.resolve(skillsDir, name)];
