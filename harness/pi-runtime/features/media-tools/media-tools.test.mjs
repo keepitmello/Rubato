@@ -10,9 +10,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { stagePiRuntime } from "../../stage-runtime.mjs";
-import { toolExecutionFeature } from "../tool-execution/index.mjs";
-import { sessionPromptFeature } from "../session-prompt/patches.mjs";
-import { feature, files } from "./patches.mjs";
+import { loadPiFeatures } from "../../feature-catalog.mjs";
+import { files } from "./patches.mjs";
 
 const runtimeRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const PNG_DATA = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -175,7 +174,7 @@ test("staged stock SDK executes webfetch and look_at, and keeps the image tools 
 	const staged = await stagePiRuntime({
 		sourceRoot: runtimeRoot,
 		outputRoot,
-		features: [toolExecutionFeature, sessionPromptFeature, feature],
+		features: await loadPiFeatures(["media-tools"]),
 	});
 	const mediaFiles = staged.receipt.addedFiles.filter((entry) => entry.feature === "media-tools");
 	assert.equal(mediaFiles.length, files.length);
@@ -301,18 +300,21 @@ test("staged stock SDK executes webfetch and look_at, and keeps the image tools 
 	const extensionErrors = [];
 	await session.bindExtensions({ onError: (error) => extensionErrors.push(error) });
 	assert.deepEqual(extensionErrors, []);
+	// The selected runtime registers webfetch for tool-search rather than the initial prompt.
 	assert.equal(typeof session.getToolDefinition("webfetch")?.execute, "function");
-	assert.equal(session.getActiveToolNames().includes("webfetch"), true);
+	assert.equal(session.getActiveToolNames().includes("webfetch"), false);
 	assert.equal(typeof session.getToolDefinition("look_at")?.execute, "function");
 	assert.equal(session.getActiveToolNames().includes("look_at"), true);
 	for (const name of ["image_create", "image_edit"]) {
 		assert.equal(typeof session.getToolDefinition(name)?.execute, "function");
-		assert.equal(session.getActiveToolNames().includes(name), true);
+		assert.equal(session.getActiveToolNames().includes(name), false);
 	}
 	assert.equal(session.getToolDefinition("generate_image"), undefined);
 	// Without a ChatGPT login the image skill stays out of the prompt.
 	assert.equal(resourceLoader.getSkills().skills.some((skill) => skill.name === "gpt-image-gen"), false);
 
+	// Activate the deferred tools before exercising their registered handlers.
+	session.setActiveToolsByName([...session.getActiveToolNames(), "webfetch", "image_create", "image_edit"]);
 	const updates = [];
 	const fetched = await extensionApi.executeTool(
 		"webfetch",
