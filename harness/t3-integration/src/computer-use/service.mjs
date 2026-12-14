@@ -1,16 +1,13 @@
-// Settings > Models > Computer use: server half for choosing per-tier models and reasoning effort
-// for the isolated macOS Cua Driver worker. Persists to ~/.rubato/computer-use.json via
-// media-tools/src/research/computer-use-config.mjs.
+// Settings > Models > Computer use: server half for platform/installation status of the isolated
+// Cua Driver worker. Model and effort selection live in Settings > Models > Agent allocation
+// (workerMain / workerLight).
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import {
   ComputerUseSettingsError,
-  VALID_COMPUTER_USE_TIERS,
-  VALID_THINKING_LEVELS,
   readComputerUseSettings,
-  writeComputerUseSettings,
 } from '../../../pi-runtime/features/media-tools/src/research/computer-use-config.mjs';
 
 function hasExecutable(name, { platform = process.platform, env = process.env } = {}) {
@@ -44,20 +41,15 @@ export function createComputerUseService({
     return {
       ...settings,
       platform,
-      validTiers: [...VALID_COMPUTER_USE_TIERS],
-      validThinkingLevels: [...VALID_THINKING_LEVELS],
       installed: probeInstalled(),
     };
   }
 
   return {
     async handle(action, input = {}) {
+      void input;
       if (action === 'status') {
         return buildStatus(readComputerUseSettings({ configPath, platform, env }));
-      }
-      if (action === 'update') {
-        const updated = writeComputerUseSettings(input, { configPath, platform, env });
-        return buildStatus(updated);
       }
       throw new ComputerUseSettingsError('unknown-action', `Unknown computer-use action: ${action}`, undefined, 404);
     },

@@ -6,9 +6,7 @@ import test from "node:test";
 import {
 	VALID_BROWSER_TIERS,
 	readBrowserAgentSettings,
-	resolveDefaultEgoModel,
-	resolveEgoModelForTier,
-	resolveEgoThinkingForTier,
+	resolveEgoCandidates,
 	resolveWorkerNode,
 	writeBrowserAgentSettings,
 } from "./src/research/browser-agent-config.mjs";
@@ -16,10 +14,7 @@ import {
 	VALID_COMPUTER_USE_TIERS,
 	computerUseSupportedOnPlatform,
 	readComputerUseSettings,
-	resolveComputerUseModelForTier,
-	resolveComputerUseThinkingForTier,
-	resolveDefaultComputerUseModel,
-	writeComputerUseSettings,
+	resolveComputerUseCandidates,
 } from "./src/research/computer-use-config.mjs";
 import {
 	buildCuaWorkerSystemPrompt,
@@ -44,140 +39,137 @@ function withTempDir(fn) {
 		.finally(() => rmSync(dir, { recursive: true, force: true }));
 }
 
-test("browser-agent-config supports per-tier egoModels and stays backward-compatible with legacy egoModel", () =>
+test("browser-agent-config stores only backend selection and ignores legacy 4-tier fields", () =>
 	withTempDir((dir) => {
 		const configPath = join(dir, "browser-agent.json");
-		// Legacy config with only egoModel
 		writeFileSync(configPath, JSON.stringify({ backend: "ego", egoModel: "xai/grok-4.7", egoThinking: "low" }));
-		const migrated = readBrowserAgentSettings({ configPath, platform: "darwin" });
-		assert.equal(migrated.egoModel, "xai/grok-4.7");
-		assert.equal(migrated.egoModels.standard, "xai/grok-4.7");
-		assert.equal(migrated.egoModels.deep, null);
-
-		// Update individual tiers
-		const updated = writeBrowserAgentSettings(
-			{ egoModels: { fast: "anthropic/claude-haiku-5-5", deep: "openai-codex/gpt-6.2-sol", visual: "anthropic/claude-sonnet-5-5" } },
-			{ configPath, platform: "darwin" },
-		);
-		assert.deepEqual(updated.egoModels, {
-			fast: "anthropic/claude-haiku-5-5",
-			standard: "xai/grok-4.7",
-			deep: "openai-codex/gpt-6.2-sol",
-			visual: "anthropic/claude-sonnet-5-5",
-		});
-		assert.equal(resolveEgoModelForTier(updated, "fast"), "anthropic/claude-haiku-5-5");
-		assert.equal(resolveEgoModelForTier(updated, "deep"), "openai-codex/gpt-6.2-sol");
-		assert.equal(resolveEgoModelForTier(updated, "visual"), "anthropic/claude-sonnet-5-5");
-		assert.equal(resolveEgoThinkingForTier(updated, "fast"), "low");
-		assert.equal(resolveEgoThinkingForTier(updated, "deep"), "high");
-		assert.equal(resolveEgoThinkingForTier(updated, "visual"), "medium");
-		assert.equal(resolveEgoThinkingForTier(updated, "deep", "minimal"), "minimal");
-
-		// Reject unknown tier
-		assert.throws(
-			() => writeBrowserAgentSettings({ egoModels: { turbo: "xai/grok-4.7" } }, { configPath, platform: "darwin" }),
-			/Unknown browser tier/,
-		);
+		const readBack = readBrowserAgentSettings({ configPath, platform: "darwin" });
+		assert.equal(readBack.effectiveBackend, "ego");
+		assert.equal("egoModels" in readBack, false);
+		assert.equal("egoThinkingByTier" in readBack, false);
+		assert.deepEqual([...VALID_BROWSER_TIERS], ["main", "light"]);
+		assert.deepEqual([...VALID_COMPUTER_USE_TIERS], ["main", "light"]);
 	}));
 
-test("auto model defaults follow benchmark-backed matrix across subscription combinations", () =>
+test("unified worker candidate resolution follows Dec 15 defaults across subscription and API-only combinations", () =>
 	withTempDir((dir) => {
 		const authPath = join(dir, "auth.json");
-		const env = { PI_CODING_AGENT_DIR: dir };
+		const env = { HOME: dir, PI_CODING_AGENT_DIR: dir, PATH: "" };
 
-		// Claude + Codex + Gemini + xAI
+		// Claude + Codex
 		writeFileSync(authPath, JSON.stringify({
 			anthropic: { key: "k1" },
 			"openai-codex": { access: "t1" },
-			google: { key: "g1" },
-			xai: { key: "x1" },
 		}));
-		assert.equal(resolveDefaultEgoModel(env, "fast"), "anthropic/claude-haiku-5-5");
-		assert.equal(resolveDefaultEgoModel(env, "standard"), "anthropic/claude-sonnet-5-5");
-		assert.equal(resolveDefaultEgoModel(env, "deep"), "openai-codex/gpt-6.2-sol");
-		assert.equal(resolveDefaultEgoModel(env, "visual"), "anthropic/claude-sonnet-5-5");
-		assert.equal(resolveDefaultComputerUseModel(env, "fast"), "anthropic/claude-haiku-5-5");
-		assert.equal(resolveDefaultComputerUseModel(env, "standard"), "anthropic/claude-sonnet-5-5");
-		assert.equal(resolveDefaultComputerUseModel(env, "deep"), "anthropic/claude-opus-5-5");
-		assert.equal(resolveDefaultComputerUseModel(env, "visual"), "anthropic/claude-sonnet-5-5");
+		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
+			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+			{ model: "openai-codex/gpt-6.2-sol", effort: "high" },
+		]);
+		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [
+			{ model: "anthropic/claude-haiku-5-5", effort: "high" },
+			{ model: "openai-codex/gpt-6.2-sol", effort: "low" },
+		]);
 
 		// Codex only
 		writeFileSync(authPath, JSON.stringify({ "openai-codex": { access: "t1" } }));
-		assert.equal(resolveDefaultEgoModel(env, "fast"), "openai-codex/gpt-6-luna");
-		assert.equal(resolveDefaultEgoModel(env, "standard"), "openai-codex/gpt-6.2-sol");
-		assert.equal(resolveDefaultEgoModel(env, "deep"), "openai-codex/gpt-6.2-sol");
-		assert.equal(resolveDefaultComputerUseModel(env, "fast"), "openai-codex/gpt-6.2-sol");
-		assert.equal(resolveDefaultComputerUseModel(env, "deep"), "openai-codex/gpt-6.2-sol");
+		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
+			{ model: "openai-codex/gpt-6.2-sol", effort: "high" },
+			{ model: "openai-codex/gpt-6.3-astra", effort: "medium" },
+		]);
+		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [
+			{ model: "openai-codex/gpt-6.2-sol", effort: "low" },
+		]);
 
 		// Claude only
 		writeFileSync(authPath, JSON.stringify({ anthropic: { key: "k1" } }));
-		assert.equal(resolveDefaultEgoModel(env, "fast"), "anthropic/claude-haiku-5-5");
-		assert.equal(resolveDefaultEgoModel(env, "standard"), "anthropic/claude-sonnet-5-5");
-		assert.equal(resolveDefaultEgoModel(env, "deep"), "anthropic/claude-opus-5-5");
-		assert.equal(resolveDefaultEgoModel(env, "visual"), "anthropic/claude-sonnet-5-5");
+		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
+			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+			{ model: "anthropic/claude-opus-5-5", effort: "high" },
+		]);
+		assert.deepEqual(resolveEgoCandidates({ tier: "light", env }), [
+			{ model: "anthropic/claude-haiku-5-5", effort: "high" },
+			{ model: "anthropic/claude-sonnet-5-5", effort: "medium" },
+		]);
 
-		// Gemini only (Hydrogen preferred over Argon)
-		writeFileSync(authPath, JSON.stringify({ google: { key: "g1" }, "google-vertex": { access: "v1" } }));
-		assert.equal(resolveDefaultEgoModel(env, "fast"), "google/gemini-4-hydrogen");
-		assert.equal(resolveDefaultEgoModel(env, "standard"), "google/gemini-4-hydrogen");
-		assert.equal(resolveDefaultComputerUseModel(env, "standard"), "google/gemini-4-hydrogen");
+		// API-only: DeepSeek + Google + xAI
+		writeFileSync(authPath, JSON.stringify({ "b-ai": { key: "d1" }, google: { key: "g1" }, xai: { key: "x1" } }));
+		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
+			{ model: "b-ai/deepseek-v4.1-flash", effort: null },
+			{ model: "google/gemini-4-hydrogen", effort: "high" },
+			{ model: "xai/grok-4.7", effort: "medium" },
+		]);
+		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [
+			{ model: "b-ai/deepseek-v4.1-flash", effort: null },
+			{ model: "google/gemini-4-hydrogen", effort: "medium" },
+			{ model: "xai/grok-4.7", effort: "low" },
+		]);
 
 		// xAI only
 		writeFileSync(authPath, JSON.stringify({ xai: { key: "x1" } }));
-		assert.equal(resolveDefaultEgoModel(env, "standard"), "xai/grok-4.7");
-		assert.equal(resolveDefaultComputerUseModel(env, "visual"), "xai/grok-4.7");
+		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [{ model: "xai/grok-4.7", effort: "medium" }]);
+		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [{ model: "xai/grok-4.7", effort: "low" }]);
 	}));
 
-test("prepareResearch routes browser_agent tiers cleanly for ego and aside", () =>
+test("prepareResearch routes browser_agent main/light tiers from agent-allocation for ego and aside", () =>
 	withTempDir(async (dir) => {
 		const configPath = join(dir, "browser-agent.json");
+		const allocPath = join(dir, "agent-allocation.json");
 		const prevCfg = process.env.RUBATO_BROWSER_AGENT_CONFIG;
+		const prevAlloc = process.env.RUBATO_AGENT_ALLOCATION_CONFIG;
 		process.env.RUBATO_BROWSER_AGENT_CONFIG = configPath;
+		process.env.RUBATO_AGENT_ALLOCATION_CONFIG = allocPath;
 		try {
-			writeBrowserAgentSettings(
-				{
-					backend: "ego",
-					egoModels: {
-						fast: "xai/grok-4.7",
-						deep: "openai-codex/gpt-6.2-sol",
-						visual: "anthropic/claude-sonnet-5-5",
+			writeBrowserAgentSettings({ backend: "ego" }, { configPath, platform: "darwin" });
+			writeFileSync(allocPath, JSON.stringify({
+				version: 1,
+				seats: {
+					workerMain: {
+						usual: [{ model: "anthropic/claude-sonnet-5-5", effort: "high" }],
+						reserve: [{ model: "openai-codex/gpt-6.2-sol", effort: "high" }],
 					},
-					egoThinking: "low",
+					workerLight: {
+						usual: [{ model: "xai/grok-4.7", effort: "low" }],
+						reserve: [],
+					},
 				},
-				{ configPath, platform: "darwin" },
-			);
+				rules: [],
+			}));
 
-			const runVisual = join(dir, "run-visual");
-			const runDeep = join(dir, "run-deep");
+			const runMain = join(dir, "run-main");
+			const runLight = join(dir, "run-light");
 			const { mkdirSync } = await import("node:fs");
-			mkdirSync(runVisual, { recursive: true });
-			mkdirSync(runDeep, { recursive: true });
+			mkdirSync(runMain, { recursive: true });
+			mkdirSync(runLight, { recursive: true });
 
-			const visualReq = await prepareResearch(BROWSER_AGENT, { prompt: "Inspect captcha", tier: "visual" }, dir, runVisual);
-			assert.equal(visualReq.command, process.execPath);
-			assert.equal(visualReq.args[0], EGO_BROWSER_RUNNER);
-			assert.ok(visualReq.args.includes("--tier"));
-			assert.ok(visualReq.args.includes("visual"));
-			assert.ok(visualReq.args.includes("--model=anthropic/claude-sonnet-5-5"));
-			assert.ok(visualReq.args.includes("--effort=medium"));
+			const mainReq = await prepareResearch(BROWSER_AGENT, { prompt: "Inspect checkout flow", tier: "main" }, dir, runMain);
+			assert.equal(mainReq.command, process.execPath);
+			assert.equal(mainReq.args[0], EGO_BROWSER_RUNNER);
+			assert.ok(mainReq.args.includes("--tier"));
+			assert.ok(mainReq.args.includes("main"));
+			assert.ok(mainReq.args.includes("--model=anthropic/claude-sonnet-5-5"));
+			assert.ok(mainReq.args.includes("--effort=high"));
+			assert.ok(mainReq.args.includes("--fallback-models=openai-codex/gpt-6.2-sol@high"));
 
-			const deepReq = await prepareResearch(BROWSER_AGENT, { prompt: "Cross-check 5 docs", tier: "deep" }, dir, runDeep);
-			assert.ok(deepReq.args.includes("--model=openai-codex/gpt-6.2-sol"));
-			assert.ok(deepReq.args.includes("--effort=high"));
+			const lightReq = await prepareResearch(BROWSER_AGENT, { prompt: "Quick title check", tier: "light" }, dir, runLight);
+			assert.ok(lightReq.args.includes("light"));
+			assert.ok(lightReq.args.includes("--model=xai/grok-4.7"));
+			assert.ok(lightReq.args.includes("--effort=low"));
 
-			// Switch to aside: does not force ego model, boosts deep effort to high when effort omitted
+			// Switch to aside: does not force ego model or effort unless explicitly requested
 			writeBrowserAgentSettings({ backend: "aside" }, { configPath, platform: "darwin" });
-			const asideReq = await prepareResearch(BROWSER_AGENT, { prompt: "Deep check", tier: "deep" }, dir, runDeep);
+			const asideReq = await prepareResearch(BROWSER_AGENT, { prompt: "Check pricing", tier: "main" }, dir, runMain);
 			assert.equal(asideReq.command, "aside");
-			assert.ok(asideReq.args.includes("--effort=high"));
 			assert.ok(!asideReq.args.some((a) => a.startsWith("--model=")));
+			assert.ok(!asideReq.args.some((a) => a.startsWith("--effort=")));
 		} finally {
 			if (prevCfg === undefined) delete process.env.RUBATO_BROWSER_AGENT_CONFIG;
 			else process.env.RUBATO_BROWSER_AGENT_CONFIG = prevCfg;
+			if (prevAlloc === undefined) delete process.env.RUBATO_AGENT_ALLOCATION_CONFIG;
+			else process.env.RUBATO_AGENT_ALLOCATION_CONFIG = prevAlloc;
 		}
 	}));
 
-test("computer-use config, service, and parallel job session isolation work end-to-end", () =>
+test("computer-use status service and parallel job session isolation work end-to-end", () =>
 	withTempDir(async (dir) => {
 		const configPath = join(dir, "computer-use.json");
 		const svc = createComputerUseService({
@@ -188,35 +180,38 @@ test("computer-use config, service, and parallel job session isolation work end-
 
 		const initial = await svc.handle("status");
 		assert.equal(initial.supported, true);
-		assert.deepEqual(initial.validTiers, [...VALID_COMPUTER_USE_TIERS]);
-		assert.equal(initial.models.visual, null);
+		assert.deepEqual(initial.installed, { cuaDriver: true });
+		assert.equal("models" in initial, false);
+		assert.equal("validTiers" in initial, false);
 
-		const req = new Request("http://localhost/rubato/computer-use/update", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({
-				models: { fast: "xai/grok-4.7", visual: "anthropic/claude-sonnet-5-5" },
-				thinking: "medium",
-			}),
-		});
-		const res = await handleComputerUseRequest(svc, req);
-		assert.equal(res.status, 200);
-		const body = await res.json();
-		assert.equal(body.models.fast, "xai/grok-4.7");
-		assert.equal(body.models.visual, "anthropic/claude-sonnet-5-5");
-		assert.equal(body.thinking, "medium");
+		const statusRes = await handleComputerUseRequest(
+			svc,
+			new Request("http://localhost/rubato/computer-use/status", { method: "GET" }),
+		);
+		assert.equal(statusRes.status, 200);
+		const body = await statusRes.json();
+		assert.equal(body.supported, true);
+		assert.equal(body.installed.cuaDriver, true);
 
 		const readBack = readComputerUseSettings({ configPath, platform: "darwin" });
-		assert.equal(resolveComputerUseModelForTier(readBack, "visual"), "anthropic/claude-sonnet-5-5");
-		assert.equal(resolveComputerUseThinkingForTier(readBack, "deep"), "high");
+		assert.equal(readBack.supported, true);
 
 		// Prompt embeds unique session label
 		const sysPrompt = buildCuaWorkerSystemPrompt("cua-alpha");
 		assert.match(sysPrompt, /"session":"cua-alpha"/);
 
 		if (process.platform === "darwin") {
-			const prevCfg = process.env.RUBATO_COMPUTER_USE_CONFIG;
-			process.env.RUBATO_COMPUTER_USE_CONFIG = configPath;
+			const allocPath = join(dir, "agent-allocation.json");
+			writeFileSync(allocPath, JSON.stringify({
+				version: 1,
+				seats: {
+					workerMain: { usual: [{ model: "anthropic/claude-sonnet-5-5", effort: "high" }], reserve: [] },
+					workerLight: { usual: [{ model: "anthropic/claude-haiku-5-5", effort: "high" }], reserve: [] },
+				},
+				rules: [],
+			}));
+			const prevAlloc = process.env.RUBATO_AGENT_ALLOCATION_CONFIG;
+			process.env.RUBATO_AGENT_ALLOCATION_CONFIG = allocPath;
 			try {
 				const launched = [];
 				const jobs = researchJobs({
@@ -227,7 +222,7 @@ test("computer-use config, service, and parallel job session isolation work end-
 						const sessionIdx = args.indexOf("--session");
 						const tierIdx = args.indexOf("--tier");
 						const session = sessionIdx >= 0 ? args[sessionIdx + 1] : "cua-x";
-						const tier = tierIdx >= 0 ? args[tierIdx + 1] : "standard";
+						const tier = tierIdx >= 0 ? args[tierIdx + 1] : "main";
 						writeFileSync(stdoutPath, `${JSON.stringify({
 							ok: true,
 							backend: "cua",
@@ -235,7 +230,7 @@ test("computer-use config, service, and parallel job session isolation work end-
 							session,
 							answer: `Verified ${session}`,
 							model: "anthropic/claude-sonnet-5-5",
-							effortSetting: "medium",
+							effortSetting: "high",
 							turns: 2,
 						})}\n`);
 						done({ code: 0, signal: null });
@@ -245,19 +240,19 @@ test("computer-use config, service, and parallel job session isolation work end-
 
 				// Run two computer_use tasks in parallel -> distinct session labels
 				const [r1, r2] = await Promise.all([
-					jobs.run(COMPUTER_USE, { prompt: "Check Notes", tier: "visual" }, dir),
-					jobs.run(COMPUTER_USE, { prompt: "Check Calendar", tier: "fast" }, dir),
+					jobs.run(COMPUTER_USE, { prompt: "Check Notes", tier: "main" }, dir),
+					jobs.run(COMPUTER_USE, { prompt: "Check Calendar", tier: "light" }, dir),
 				]);
 				assert.equal(launched.length, 2);
 				assert.equal(launched[0].args[0], CUA_WORKER_RUNNER);
 				assert.equal(r1.result.ok, true);
 				assert.equal(r2.result.ok, true);
 				assert.notEqual(r1.result.session, r2.result.session);
-				assert.equal(r1.result.tier, "visual");
-				assert.equal(r2.result.tier, "fast");
+				assert.equal(r1.result.tier, "main");
+				assert.equal(r2.result.tier, "light");
 			} finally {
-				if (prevCfg === undefined) delete process.env.RUBATO_COMPUTER_USE_CONFIG;
-				else process.env.RUBATO_COMPUTER_USE_CONFIG = prevCfg;
+				if (prevAlloc === undefined) delete process.env.RUBATO_AGENT_ALLOCATION_CONFIG;
+				else process.env.RUBATO_AGENT_ALLOCATION_CONFIG = prevAlloc;
 			}
 		}
 	}));
@@ -285,34 +280,111 @@ test("registerResearchTools exposes browser_agent tier and computer_use tool", (
 	);
 });
 
-test("manual per-tier reasoning effort is preserved and never overridden by Auto defaults", () =>
+test("explicit effort override takes precedence over unified seat effort for both ego and computer_use", () =>
 	withTempDir((dir) => {
-		const baPath = join(dir, "browser-agent.json");
-		const ba = writeBrowserAgentSettings(
-			{ egoThinkingByTier: { deep: "minimal", visual: "low", fast: "high" } },
-			{ configPath: baPath, platform: "darwin" },
+		const allocPath = join(dir, "agent-allocation.json");
+		writeFileSync(allocPath, JSON.stringify({
+			version: 1,
+			seats: {
+				workerMain: { usual: [{ model: "anthropic/claude-sonnet-5-5", effort: "high" }], reserve: [] },
+				workerLight: { usual: [{ model: "anthropic/claude-haiku-5-5", effort: "high" }], reserve: [] },
+			},
+			rules: [],
+		}));
+		const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: allocPath };
+		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [{ model: "anthropic/claude-sonnet-5-5", effort: "high" }]);
+		assert.deepEqual(
+			resolveEgoCandidates({ tier: "main", env, explicitEffort: "minimal" }),
+			[{ model: "anthropic/claude-sonnet-5-5", effort: "minimal" }],
 		);
-		assert.equal(resolveEgoThinkingForTier(ba, "deep"), "minimal");
-		assert.equal(resolveEgoThinkingForTier(ba, "visual"), "low");
-		assert.equal(resolveEgoThinkingForTier(ba, "fast"), "high");
-		assert.equal(resolveEgoThinkingForTier(ba, "standard"), "low");
+		assert.deepEqual(
+			resolveComputerUseCandidates({ tier: "light", env, explicitEffort: "low" }),
+			[{ model: "anthropic/claude-haiku-5-5", effort: "low" }],
+		);
+	}));
 
-		// Resetting deep back to null restores Auto (high)
-		const baReset = writeBrowserAgentSettings(
-			{ egoThinkingByTier: { deep: null } },
-			{ configPath: baPath, platform: "darwin" },
-		);
-		assert.equal(resolveEgoThinkingForTier(baReset, "deep"), "high");
+test("prepareResearch passes quota pools into browser_agent (ego) and computer_use for spreadQuota, priority order, and reserve fallback", () =>
+	withTempDir(async (dir) => {
+		const { mkdirSync } = await import("node:fs");
+		const configPath = join(dir, "browser-agent.json");
+		const allocPath = join(dir, "agent-allocation.json");
+		const prevCfg = process.env.RUBATO_BROWSER_AGENT_CONFIG;
+		const prevAlloc = process.env.RUBATO_AGENT_ALLOCATION_CONFIG;
+		process.env.RUBATO_BROWSER_AGENT_CONFIG = configPath;
+		process.env.RUBATO_AGENT_ALLOCATION_CONFIG = allocPath;
+		try {
+			writeBrowserAgentSettings({ backend: "ego" }, { configPath, platform: "darwin" });
+			writeFileSync(allocPath, JSON.stringify({
+				version: 1,
+				seats: {
+					workerMain: {
+						usual: [
+							{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+							{ model: "agy/main/gemini-4-neon", effort: "medium" },
+						],
+						reserve: [{ model: "openai-codex/gpt-6.2-sol", effort: "high" }],
+						spreadQuota: true,
+					},
+				},
+				rules: [],
+			}));
 
-		const cuaPath = join(dir, "computer-use.json");
-		const cua = writeComputerUseSettings(
-			{ thinkingByTier: { deep: "low", visual: "minimal" } },
-			{ configPath: cuaPath, platform: "darwin" },
-		);
-		assert.equal(resolveComputerUseThinkingForTier(cua, "deep"), "low");
-		assert.equal(resolveComputerUseThinkingForTier(cua, "visual"), "minimal");
-		// Untouched fast still uses Auto (low)
-		assert.equal(resolveComputerUseThinkingForTier(cua, "fast"), "low");
+			const runSpread = join(dir, "run-spread");
+			const runExhausted = join(dir, "run-exhausted");
+			const runPriority = join(dir, "run-priority");
+			mkdirSync(runSpread, { recursive: true });
+			mkdirSync(runExhausted, { recursive: true });
+			mkdirSync(runPriority, { recursive: true });
+
+			// (a) spreadQuota: true with Neon outranking Claude -> Neon first
+			const spreadPools = () => [
+				{ label: "Claude", tier: 0, score: 12, out: false },
+				{ label: "Neon", tier: 0, score: 92, out: false },
+			];
+			const egoSpread = await prepareResearch(BROWSER_AGENT, { prompt: "Spread check", tier: "main" }, dir, runSpread, { readPools: spreadPools });
+			assert.ok(egoSpread.args.includes("--model=agy/main/gemini-4-neon"));
+			assert.ok(egoSpread.args.includes("--effort=medium"));
+			assert.ok(egoSpread.args.includes("--fallback-models=anthropic/claude-sonnet-5-5@high,openai-codex/gpt-6.2-sol@high"));
+
+			if (computerUseSupportedOnPlatform()) {
+				const cuaSpread = await prepareResearch(COMPUTER_USE, { prompt: "CUA spread", tier: "main" }, dir, runSpread, { readPools: spreadPools });
+				assert.ok(cuaSpread.args.includes("--model=agy/main/gemini-4-neon"));
+				assert.ok(cuaSpread.args.includes("--effort=medium"));
+			}
+
+			// (b) spreadQuota: true with Claude & Neon out -> reserve GPT-6.2 Sol
+			const exhaustedPools = () => [
+				{ label: "Claude", tier: 3, score: -Infinity, out: true },
+				{ label: "Neon", tier: 3, score: -Infinity, out: true },
+			];
+			const egoReserve = await prepareResearch(BROWSER_AGENT, { prompt: "Reserve check", tier: "main" }, dir, runExhausted, { readPools: exhaustedPools });
+			assert.ok(egoReserve.args.includes("--model=openai-codex/gpt-6.2-sol"));
+			assert.ok(egoReserve.args.includes("--effort=high"));
+
+			// (c) spreadQuota: false -> listed priority (Sonnet first even when Neon has higher score)
+			writeFileSync(allocPath, JSON.stringify({
+				version: 1,
+				seats: {
+					workerMain: {
+						usual: [
+							{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+							{ model: "agy/main/gemini-4-neon", effort: "medium" },
+						],
+						reserve: [{ model: "openai-codex/gpt-6.2-sol", effort: "high" }],
+						spreadQuota: false,
+					},
+				},
+				rules: [],
+			}));
+			const egoPriority = await prepareResearch(BROWSER_AGENT, { prompt: "Priority check", tier: "main" }, dir, runPriority, { readPools: spreadPools });
+			assert.ok(egoPriority.args.includes("--model=anthropic/claude-sonnet-5-5"));
+			assert.ok(egoPriority.args.includes("--effort=high"));
+		} finally {
+			if (prevCfg === undefined) delete process.env.RUBATO_BROWSER_AGENT_CONFIG;
+			else process.env.RUBATO_BROWSER_AGENT_CONFIG = prevCfg;
+			if (prevAlloc === undefined) delete process.env.RUBATO_AGENT_ALLOCATION_CONFIG;
+			else process.env.RUBATO_AGENT_ALLOCATION_CONFIG = prevAlloc;
+		}
 	}));
 
 test("resolveWorkerNode prefers standalone Node under Electron and falls back cleanly", () => {

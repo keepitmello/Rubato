@@ -1,7 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 
 import { DELIVERY_MODES, TEXT_CHARS } from "./message.mjs";
-import { TOOL_SEATS, formatAllocation, readAllocation } from "./agent-allocation.mjs";
 
 // The conversation tools. Each one is a thin call into the engine's `sessionLink`; the engine
 // owns every rule about targets, rate limits and sizes and refuses by throwing an error with a
@@ -251,15 +250,6 @@ async function untilAborted(start, signal) {
     signal.addEventListener("abort", onAbort, { once: true });
     call.then(resolvePromise, reject).finally(() => signal.removeEventListener("abort", onAbort));
   });
-}
-
-/** The lead seats from Settings › Models, read when the companion's tools are built. */
-function leadSeats() {
-  try {
-    return `\n\n${formatAllocation(readAllocation().allocation, TOOL_SEATS.session_create)}`;
-  } catch {
-    return "";
-  }
 }
 
 function define(tool) {
@@ -527,7 +517,7 @@ function sessionTools(getLink, { companion }) {
     define({
       name: "session_create",
       label: "Create conversation",
-      description: "Create a new conversation in a folder and start it with a first message. " + (companion ? COMPANION_CREATE_WHEN + leadSeats() : CREATE_WHEN),
+      description: "Create a new conversation in a folder and start it with a first message. " + (companion ? COMPANION_CREATE_WHEN : CREATE_WHEN),
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -540,11 +530,12 @@ function sessionTools(getLink, { companion }) {
           ...(companion ? { fresh: { type: "boolean", description: "Start a new lead immediately without pausing to list running or cache-warm leads already in that folder. Use for a clearly separate topic. Default false." } } : {}),
           cwd: { type: "string", minLength: 1, description: "Folder for the new conversation; defaults to this conversation's folder." },
           title: { type: "string", minLength: 1, description: "Optional title for the new conversation." },
-          model: { type: "string", minLength: 1, description: "Optional model it runs on, as provider/model-id (anthropic/claude-opus-5-5) or just the model id " +
+          tier: { type: "string", enum: ["main", "light"], description: "Seat slot in Settings › Models › Agent allocation (Lead main / Lead light). Omit model and pass tier ('main' default, or 'light' for quick read-only checks) to let Rubato auto-pick and quota-spread from Settings › Models. Ignored when an explicit model is passed." },
+          model: { type: "string", minLength: 1, description: "Optional explicit model override, as provider/model-id (anthropic/claude-opus-5-5) or just the model id " +
             "(claude-opus-5-5). Official Antigravity accepts short aliases: agy/gemini-4-neon (main), agy/main/gemini-4-neon, agy/sub/gemini-4-neon, agy/sub2/gemini-4-neon " +
             "(explicit rubato-agy-cli/ and rubato-agy-profile/ routes also work). " +
-            "Omit for the user's default. An unavailable model is refused with the list of available ones." },
-          effort: { type: "string", enum: [...EFFORT_LEVELS], description: "Optional thinking effort it runs at. Omit for the default. " +
+            "Omit to auto-pick from Settings › Models via tier (or the user's default). An unavailable model is refused with the list of available ones." },
+          effort: { type: "string", enum: [...EFFORT_LEVELS], description: "Optional thinking effort override. Omit to follow the chosen seat's default. " +
             "A level the model does not support drops to its nearest one; the result says which took effect." },
         },
       },
@@ -562,6 +553,7 @@ function sessionTools(getLink, { companion }) {
           ...(companion && params.role !== undefined ? { role: params.role } : {}),
           ...(companion && params.goal !== undefined ? { goal: params.goal } : {}),
           ...(companion && params.fresh === true ? { fresh: true } : {}),
+          ...(params.tier === undefined ? {} : { tier: params.tier }),
           ...(model === undefined ? {} : { model }),
           ...(params.effort === undefined ? {} : { thinking: params.effort }),
         }), signal);

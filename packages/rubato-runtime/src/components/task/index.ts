@@ -37,6 +37,7 @@ import { createRuntimeTeamBatchWake } from "./team-batch-wake"
 import { wireSessionStartProcessSweep } from "./process-sweep"
 import { createTaskStatusUi } from "./status-ui"
 import { missingTaskCapabilities } from "./surface"
+import { createRuntimeSeatModelResolver } from "./seat-allocation"
 import { createTaskSkillLoader } from "./task-skill-loader"
 
 const TASK_ENABLED_FLAG = "rubato-task"
@@ -102,8 +103,9 @@ export function createTaskComponent(options: TaskComponentOptions = {}): RubatoC
       pi.registerMessageRenderer?.(TASK_COMPLETION_MESSAGE_TYPE, renderTaskCompletion)
       pi.registerMessageRenderer?.(TEAM_MEMBER_LIVENESS_MESSAGE_TYPE, renderTeamMemberLiveness)
       const models = liveModelCatalog(() => engine.runtime.modelRegistry())
-      const teamTools = createTeamToolContext(pi, ctx, engine, models)
-      registerTaskTools(pi, engine, models)
+      const resolveSeatModel = createRuntimeSeatModelResolver(options.env ?? process.env)
+      const teamTools = createTeamToolContext(pi, ctx, engine, models, resolveSeatModel)
+      registerTaskTools(pi, engine, models, resolveSeatModel)
       if (!memberProcess) {
         registerTeamTools(pi, teamTools)
         registerRemovedTeamWaitHint(pi)
@@ -204,6 +206,7 @@ function registerTaskTools(
   pi: SenpiExtensionAPI,
   engine: TaskEngine,
   models: ReturnType<typeof liveModelCatalog>,
+  resolveSeatModel: ReturnType<typeof createRuntimeSeatModelResolver>,
 ): void {
   const resolveCallerSessionId = defaultResolveCallerSessionId
   const manager = engine.manager
@@ -213,6 +216,7 @@ function registerTaskTools(
       rubatoConfig: engine.rubatoConfig,
       agents: engine.agents,
       models,
+      resolveSeatModel,
     }),
   })
   pi.registerTool({
@@ -234,6 +238,7 @@ function createTeamToolContext(
   ctx: ComponentContext,
   engine: TaskEngine,
   models: ReturnType<typeof liveModelCatalog>,
+  resolveSeatModel: ReturnType<typeof createRuntimeSeatModelResolver>,
 ): TeamToolContext {
   const serviceDeps = {
     manager: engine.manager,
@@ -265,6 +270,7 @@ function createTeamToolContext(
   return {
     service,
     models,
+    resolveSeatModel,
     reconcileTeamMailbox: createTeamMailboxReconciler(serviceDeps),
     deliveryJournal,
     leadPollers,
@@ -298,6 +304,7 @@ function wireTeamBoardRpcBridge(
 type TeamToolContext = {
   readonly service: TeamToolsService
   readonly models: ReturnType<typeof liveModelCatalog>
+  readonly resolveSeatModel: ReturnType<typeof createRuntimeSeatModelResolver>
   readonly reconcileTeamMailbox: () => Promise<void>
   readonly deliveryJournal: LeadDeliveryJournal
   readonly leadPollers: LeadPollerLifecycle
@@ -305,5 +312,5 @@ type TeamToolContext = {
 }
 
 function registerTeamTools(pi: SenpiExtensionAPI, context: TeamToolContext): void {
-  for (const tool of buildLeadTeamTools({ service: context.service, models: context.models })) pi.registerTool({ ...tool })
+  for (const tool of buildLeadTeamTools({ service: context.service, models: context.models, resolveSeatModel: context.resolveSeatModel })) pi.registerTool({ ...tool })
 }

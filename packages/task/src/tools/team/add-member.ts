@@ -1,4 +1,5 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
+import { AGENT_EFFORTS } from "@rubato/agent-core"
 import { Type, type Static } from "typebox"
 
 import { isPlainRecord } from "@rubato/utils"
@@ -7,6 +8,7 @@ import { clampTaskSummary, TASK_SUMMARY_MAX_LENGTH } from "../../task-summary"
 import { SenpiTeamRuntimeError, SenpiTeamSpecError, TeamMemberAddError } from "../../team"
 import { toolResult } from "../control"
 import { stableModelEnum, TaskToolEffort } from "../task/params"
+import type { TaskToolEffort as TaskToolEffortValue } from "../task/params"
 import type { TeamToolDeps, TeamToolsService } from "./types"
 
 export const TeamAddMemberParams = Type.Object({
@@ -15,7 +17,7 @@ export const TeamAddMemberParams = Type.Object({
   kind: Type.Union([Type.Literal("owner"), Type.Literal("verifier")], {
     description: "Taskforce role. Owners hold one bounded outcome; verifiers independently judge results and acceptance criteria.",
   }),
-  model: Type.String({ description: "Exact approved provider/model from the live Agent catalog; no fallback." }),
+  model: Type.Optional(Type.String({ description: "Optional explicit provider/model override from the live Agent catalog. Omit to auto-pick from Settings › Models › Agent allocation (owner/verifier seat, preferring cross-family for verifiers)." })),
   prompt: Type.String({ minLength: 1, description: "English brief: accepted intent_ref, outcome, write ownership, peers to coordinate with and done evidence." }),
   effort: Type.Optional(TaskToolEffort),
   task_summary: Type.Optional(Type.String({ maxLength: TASK_SUMMARY_MAX_LENGTH, description: "One-line summary of the new member's assignment." })),
@@ -23,15 +25,58 @@ export const TeamAddMemberParams = Type.Object({
 
 export type TeamAddMemberInput = Static<typeof TeamAddMemberParams>
 
-export async function runTeamAddMember(service: TeamToolsService, input: TeamAddMemberInput) {
+export async function runTeamAddMember(
+  service: TeamToolsService,
+  input: TeamAddMemberInput,
+  deps?: Pick<TeamToolDeps, "models" | "resolveSeatModel">,
+) {
+  let model = typeof input.model === "string" && input.model.trim().length > 0 ? input.model.trim() : undefined
+  let effort = input.effort
+  if (model === undefined) {
+    if (!deps?.resolveSeatModel) {
+      return toolResult("model is required when no seat allocation resolver is configured.", {
+        kind: "add_rejected",
+        code: "model_unavailable",
+        reason: "model is required when no seat allocation resolver is configured.",
+      })
+    }
+    let ownerModels: string[] = []
+    if (input.kind === "verifier") {
+      try {
+        const state = await service.status(input.team_run_id)
+        ownerModels = Object.values(state.members ?? {})
+          .filter((m) => m.kind === "owner" && m.model?.providerID && m.model?.modelID)
+          .map((m) => `${m.model!.providerID}/${m.model!.modelID}`)
+      } catch {
+        // Team status lookup is best-effort for cross-family preference.
+      }
+    }
+    const picked = deps.resolveSeatModel({
+      seat: input.kind,
+      availableModels: deps.models?.list?.() ?? [],
+      ...(ownerModels.length > 0 ? { preferDifferentFamilyFrom: ownerModels } : {}),
+    })
+    if (!picked) {
+      const reason = `No eligible model is configured or available for team ${input.kind} seat in Settings › Models.`
+      return toolResult(reason, { kind: "add_rejected", code: "model_unavailable", reason })
+    }
+    model = picked.model
+    if (
+      effort === undefined
+      && typeof picked.effort === "string"
+      && (AGENT_EFFORTS as readonly string[]).includes(picked.effort)
+    ) {
+      effort = picked.effort as TaskToolEffortValue
+    }
+  }
   try {
     const result = await service.addMember({
       teamRunId: input.team_run_id,
       name: input.name,
       kind: input.kind,
-      model: input.model,
+      model,
       prompt: input.prompt,
-      ...(input.effort !== undefined ? { effort: input.effort } : {}),
+      ...(effort !== undefined ? { effort } : {}),
       ...(input.task_summary !== undefined ? { taskSummary: input.task_summary } : {}),
     })
     return toolResult(
@@ -57,7 +102,7 @@ export async function runTeamAddMember(service: TeamToolsService, input: TeamAdd
 export function createTeamAddMemberTool(deps: TeamToolDeps): ToolDefinition {
   const parameters = Type.Object({
     ...TeamAddMemberParams.properties,
-    model: Type.String({ ...TeamAddMemberParams.properties.model }),
+    model: Type.Optional(Type.String({ description: "Optional explicit provider/model override from the live Agent catalog. Omit to auto-pick from Settings › Models › Agent allocation (owner/verifier seat, preferring cross-family for verifiers)." })),
   }, { additionalProperties: false })
   Object.defineProperty(parameters.properties.model, "enum", {
     configurable: true,
@@ -70,7 +115,7 @@ export function createTeamAddMemberTool(deps: TeamToolDeps): ToolDefinition {
     description: "Lead-only: add an owner or verifier to an existing active team under a new name, keeping the team's peers, mail and board. Use it instead of creating a second team when the approved roster grows. Existing peers can message the new member immediately. To remove a member, use team_shutdown_request then team_approve_shutdown; to swap a member's model or recover a failed one, use team_replace_member. Returns add_rejected without starting anything when the name is taken, the team is full or the model is unavailable.",
     parameters,
     prepareArguments: prepareTeamAddMemberArguments,
-    execute: (_id, input: TeamAddMemberInput) => runTeamAddMember(deps.service, input),
+    execute: (_id, input: TeamAddMemberInput) => runTeamAddMember(deps.service, input, deps),
   }
 }
 

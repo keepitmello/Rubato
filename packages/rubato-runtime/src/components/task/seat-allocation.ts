@@ -1,0 +1,385 @@
+import { readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+
+export type RuntimeSeatId = "leadMain" | "leadLight" | "owner" | "verifier" | "subagentMain" | "subagentLight"
+
+export type SeatEntry = {
+  readonly model: string
+  readonly effort: string | null
+}
+
+export type QuotaPoolState = {
+  readonly label: string
+  readonly tier: number
+  readonly score: number
+  readonly out?: boolean
+}
+
+export type SeatResolverOptions = {
+  readonly readPools?: () => readonly QuotaPoolState[]
+}
+
+type StoredSeat = {
+  readonly usual: readonly SeatEntry[]
+  readonly reserve: readonly SeatEntry[]
+  readonly spreadQuota: boolean
+}
+
+type StoredRule =
+  | { readonly kind: "avoid"; readonly seat: RuntimeSeatId; readonly models: readonly string[] }
+  | { readonly kind: string }
+
+const SEAT_FOLLOWS: Readonly<Record<RuntimeSeatId, RuntimeSeatId | null>> = {
+  leadMain: null,
+  leadLight: null,
+  owner: "leadMain",
+  verifier: "leadMain",
+  subagentMain: "owner",
+  subagentLight: "leadLight",
+}
+
+const EFFORTS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"])
+const QUOTA_READ_PROVIDERS = new Set(["anthropic", "agy"])
+
+type DefaultCandidate = {
+  readonly provider: string
+  readonly model: string
+  readonly effort: string | null
+  readonly singleReserve: SeatEntry | null
+}
+
+const DEFAULT_LEAD_MAIN: readonly DefaultCandidate[] = [
+  { provider: "anthropic", model: "anthropic/claude-opus-5-5", effort: "high", singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" } },
+  { provider: "agy", model: "agy/main/gemini-4-neon", effort: "high", singleReserve: { model: "agy/main/gemini-4-neon", effort: "medium" } },
+  { provider: "openai-codex", model: "openai-codex/gpt-6.3-astra", effort: "high", singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "high" } },
+]
+
+const DEFAULT_LEAD_LIGHT: readonly DefaultCandidate[] = [
+  { provider: "anthropic", model: "anthropic/claude-sonnet-5-5", effort: "high", singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" } },
+  { provider: "agy", model: "agy/main/gemini-4-neon", effort: "low", singleReserve: null },
+  { provider: "openai-codex", model: "openai-codex/gpt-6.2-sol", effort: "medium", singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "low" } },
+]
+
+const DEFAULT_API_MAIN: readonly DefaultCandidate[] = [
+  { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
+  { provider: "opengateway", model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null, singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null } },
+  { provider: "google", model: "google/gemini-4-hydrogen", effort: "high", singleReserve: null },
+  { provider: "xai", model: "xai/grok-4.7", effort: "medium", singleReserve: null },
+  { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
+]
+
+const DEFAULT_API_LIGHT: readonly DefaultCandidate[] = [
+  { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
+  { provider: "opengateway", model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null, singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null } },
+  { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
+  { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
+  { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
+]
+
+export function providerFamily(model: string): string {
+  const raw = model.trim().toLowerCase()
+  const [provider = "", ...rest] = raw.split("/")
+  const slug = rest.join("/")
+  if (provider === "anthropic" || slug.includes("claude")) return "anthropic"
+  if (provider === "agy" || provider === "google" || provider === "google-vertex" || slug.includes("gemini")) return "google"
+  if (provider === "openai-codex" || provider === "openai" || slug.includes("gpt-")) return "openai"
+  return provider || "other"
+}
+
+/** Maps a model id to its rubato-usage.mjs leadPoolStates label, or null if quota is not tracked. */
+export function modelPool(model: string): string | null {
+  const [provider = "", ...rest] = model.trim().split("/")
+  if (provider === "anthropic") {
+    const lane = /-(sub\d*)$/.exec(rest.join("/"))
+    return lane ? `Claude ${lane[1]}` : "Claude"
+  }
+  if (provider === "agy") {
+    return rest.length === 1 || rest[0] === "main" || rest[0] === "default" ? "Neon" : null
+  }
+  return null
+}
+
+const OBSERVED_MAX_AGE_MS = 30 * 60_000
+const LIVE_REFRESH_TTL_MS = 5 * 60_000
+
+/**
+ * Lightweight synchronous fallback from passive `usage-observed.json` headers so Anthropic
+ * exhaustion (`out: true`) and headroom are visible immediately without blocking spawn.
+ */
+function readObservedAnthropicPools(env: NodeJS.ProcessEnv, now = Date.now()): QuotaPoolState[] {
+  const home = env.HOME ?? env.USERPROFILE ?? homedir()
+  const agentDir = env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent")
+  try {
+    const doc = JSON.parse(readFileSync(join(agentDir, "usage-observed.json"), "utf8")) as {
+      accounts?: Record<string, {
+        observedAt?: number
+        windows?: Array<{ label?: string; kind?: string; usedPercent?: number; resetsAt?: number }>
+      }>
+    }
+    const out: QuotaPoolState[] = []
+    for (const [key, entry] of Object.entries(doc?.accounts ?? {})) {
+      if (!key.startsWith("anthropic:")) continue
+      if (typeof entry?.observedAt !== "number" || now - entry.observedAt > OBSERVED_MAX_AGE_MS) continue
+      const accountName = key.slice("anthropic:".length)
+      const label = /^sub\d*$/.test(accountName) ? `Claude ${accountName}` : "Claude"
+      const windows = Array.isArray(entry.windows) ? entry.windows : []
+      const weekly = windows.find((w) => w.kind === "weekly" || /week|7d/i.test(String(w.label ?? "")))
+      const session = windows.find((w) => w.kind === "session" || /5h|session/i.test(String(w.label ?? "")))
+      const active = weekly ?? session
+      if (!active || typeof active.usedPercent !== "number") continue
+      const left = Math.max(0, Math.min(100, 100 - active.usedPercent))
+      const sessionLeft = typeof session?.usedPercent === "number" ? Math.max(0, 100 - session.usedPercent) : 100
+      const exhausted = left <= 0 || sessionLeft <= 0
+      const isFallback = label !== "Claude"
+      out.push({
+        label,
+        tier: exhausted ? 3 : isFallback ? 2 : sessionLeft < 20 ? 1 : 0,
+        score: exhausted ? Number.NEGATIVE_INFINITY : left,
+        out: exhausted,
+      })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+function createDefaultPoolReader(env: NodeJS.ProcessEnv): () => readonly QuotaPoolState[] {
+  let cachedPools: readonly QuotaPoolState[] = []
+  let cachedAt = 0
+  let refreshing = false
+
+  const triggerBackgroundRefresh = () => {
+    if (refreshing) return
+    refreshing = true
+    void (async () => {
+      try {
+        const quotaPath = "../../../../../harness/companion/quota.mjs"
+        const usagePath = "../../../../../harness/scripts/rubato-usage.mjs"
+        const [quotaMod, usageMod] = await Promise.all([
+          import(quotaPath) as Promise<{ readQuotaLine?: ((opts: { env: NodeJS.ProcessEnv }) => Promise<string>) & { lastUsage?: () => unknown } }>,
+          import(usagePath) as Promise<{ leadPoolStates?: (usage: unknown) => QuotaPoolState[] }>,
+        ])
+        if (quotaMod.readQuotaLine && usageMod.leadPoolStates) {
+          await quotaMod.readQuotaLine({ env }).catch(() => "")
+          const usage = quotaMod.readQuotaLine.lastUsage?.()
+          if (usage) {
+            cachedPools = usageMod.leadPoolStates(usage)
+            cachedAt = Date.now()
+          }
+        }
+      } catch {
+        // Non-blocking: fail open to observed/empty pools when quota modules are unavailable.
+      } finally {
+        refreshing = false
+      }
+    })()
+  }
+
+  return () => {
+    const now = Date.now()
+    if (cachedAt > 0 && now - cachedAt <= OBSERVED_MAX_AGE_MS) {
+      if (now - cachedAt >= LIVE_REFRESH_TTL_MS) triggerBackgroundRefresh()
+      return cachedPools
+    }
+    triggerBackgroundRefresh()
+    return readObservedAnthropicPools(env, now)
+  }
+}
+function matchCatalogModel(model: string, availableSet: ReadonlySet<string> | null): string | null {
+  if (availableSet === null || availableSet.size === 0) return model
+  if (availableSet.has(model)) return model
+  if (model.startsWith("agy/")) {
+    const parts = model.split("/")
+    if (parts.length >= 3 && (parts[1] === "main" || parts[1] === "default")) {
+      const shortId = `agy/${parts.slice(2).join("/")}`
+      if (availableSet.has(shortId)) return shortId
+    } else if (parts.length === 2) {
+      const mainId = `agy/main/${parts[1]}`
+      if (availableSet.has(mainId)) return mainId
+    }
+  }
+  return null
+}
+
+function normalizeEntry(raw: unknown): SeatEntry | null {
+  const model = typeof raw === "string"
+    ? raw.trim()
+    : raw !== null && typeof raw === "object" && typeof (raw as { model?: unknown }).model === "string"
+      ? (raw as { model: string }).model.trim()
+      : ""
+  if (!model || !model.includes("/")) return null
+  const rawEffort = raw !== null && typeof raw === "object" ? (raw as { effort?: unknown }).effort : null
+  const effort = typeof rawEffort === "string" && EFFORTS.has(rawEffort) ? rawEffort : null
+  return { model, effort }
+}
+
+function normalizeSeat(raw: unknown): StoredSeat | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null
+  const obj = raw as { usual?: unknown; reserve?: unknown; spreadQuota?: unknown }
+  const usual = (Array.isArray(obj.usual) ? obj.usual : []).map(normalizeEntry).filter((e): e is SeatEntry => e !== null)
+  const reserve = (Array.isArray(obj.reserve) ? obj.reserve : []).map(normalizeEntry).filter((e): e is SeatEntry => e !== null)
+  return { usual, reserve, spreadQuota: obj.spreadQuota !== false }
+}
+
+function detectConnectedFromCatalogAndEnv(availableModels: readonly string[], env: NodeJS.ProcessEnv): Set<string> {
+  const connected = new Set<string>()
+  for (const model of availableModels) {
+    const slash = model.indexOf("/")
+    if (slash > 0) connected.add(model.slice(0, slash).toLowerCase())
+  }
+  const home = env.HOME ?? env.USERPROFILE ?? homedir()
+  try {
+    const auth = JSON.parse(readFileSync(join(env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent"), "auth.json"), "utf8")) as Record<string, unknown>
+    for (const [provider, cred] of Object.entries(auth ?? {})) {
+      if (cred && typeof cred === "object") {
+        const c = cred as { access?: unknown; key?: unknown; token?: unknown; refresh?: unknown }
+        if (c.access || c.key || c.token || c.refresh) connected.add(provider.toLowerCase())
+      }
+    }
+  } catch { /* no auth.json */ }
+  if (env.ANTHROPIC_API_KEY?.trim() || env.ANTHROPIC_OAUTH_TOKEN?.trim()) connected.add("anthropic")
+  if (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim()) connected.add("b-ai")
+  if (env.OPENGATEWAY_API_KEY?.trim()) connected.add("opengateway")
+  if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) connected.add("google")
+  if (env.XAI_API_KEY?.trim()) connected.add("xai")
+  if (env.NANOGPT_API_KEY?.trim()) connected.add("nanogpt")
+  return connected
+}
+
+function defaultSeatFor(
+  primary: readonly DefaultCandidate[],
+  apiFallback: readonly DefaultCandidate[],
+  connected: ReadonlySet<string>,
+): StoredSeat {
+  const available = primary.filter((c) => connected.has(c.provider))
+  if (available.length > 0) {
+    const withQuota = available.filter((c) => QUOTA_READ_PROVIDERS.has(c.provider))
+    const usual = withQuota.length > 0 ? withQuota : available.slice(0, 1)
+    const reserve = available.length === 1
+      ? (available[0]?.singleReserve ? [available[0].singleReserve] : [])
+      : available.filter((c) => !usual.includes(c))
+    return {
+      usual: usual.map(({ model, effort }) => ({ model, effort })),
+      reserve: reserve.map(({ model, effort }) => ({ model, effort })),
+      spreadQuota: true,
+    }
+  }
+  const apiAvailable = apiFallback.filter((c) => connected.has(c.provider))
+  if (apiAvailable.length === 0) return { usual: [], reserve: [], spreadQuota: true }
+  const usual = apiAvailable.slice(0, 1)
+  const reserve = apiAvailable.length === 1
+    ? (apiAvailable[0]?.singleReserve ? [apiAvailable[0].singleReserve] : [])
+    : apiAvailable.slice(1)
+  return {
+    usual: usual.map(({ model, effort }) => ({ model, effort })),
+    reserve: reserve.map(({ model, effort }) => ({ model, effort })),
+    spreadQuota: true,
+  }
+}
+
+function readStoredConfig(env: NodeJS.ProcessEnv): {
+  readonly seats: Partial<Record<RuntimeSeatId, StoredSeat | null>>
+  readonly rules: readonly StoredRule[]
+} | null {
+  const home = env.HOME ?? env.USERPROFILE ?? homedir()
+  const configPath = env.RUBATO_AGENT_ALLOCATION_CONFIG ?? join(home, ".rubato", "agent-allocation.json")
+  try {
+    const raw = JSON.parse(readFileSync(configPath, "utf8")) as { seats?: Record<string, unknown>; rules?: unknown }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+    const seats: Partial<Record<RuntimeSeatId, StoredSeat | null>> = {}
+    for (const id of Object.keys(SEAT_FOLLOWS) as RuntimeSeatId[]) {
+      seats[id] = normalizeSeat(raw.seats?.[id])
+    }
+    const rules = Array.isArray(raw.rules) ? (raw.rules as StoredRule[]) : []
+    return { seats, rules }
+  } catch {
+    return null
+  }
+}
+
+export function createRuntimeSeatModelResolver(
+  env: NodeJS.ProcessEnv = process.env,
+  options: SeatResolverOptions = {},
+) {
+  const readPools = options.readPools ?? createDefaultPoolReader(env)
+  return (input: {
+    readonly seat: "subagentMain" | "subagentLight" | "owner" | "verifier"
+    readonly availableModels: readonly string[]
+    readonly preferDifferentFamilyFrom?: readonly string[]
+  }): SeatEntry | undefined => {
+    const stored = readStoredConfig(env)
+    const connected = detectConnectedFromCatalogAndEnv(input.availableModels, env)
+    const defaultMain = defaultSeatFor(DEFAULT_LEAD_MAIN, DEFAULT_API_MAIN, connected)
+    const defaultLight = defaultSeatFor(DEFAULT_LEAD_LIGHT, DEFAULT_API_LIGHT, connected)
+
+    const resolvedSeats: Record<RuntimeSeatId, StoredSeat | null> = {
+      leadMain: stored?.seats.leadMain ?? defaultMain,
+      leadLight: stored?.seats.leadLight ?? defaultLight,
+      owner: stored?.seats.owner ?? null,
+      verifier: stored?.seats.verifier ?? null,
+      subagentMain: stored?.seats.subagentMain ?? null,
+      subagentLight: stored?.seats.subagentLight ?? null,
+    }
+
+    let sourceId: RuntimeSeatId = input.seat
+    for (let hops = 0; hops < 6 && resolvedSeats[sourceId] === null; hops += 1) {
+      const parent: RuntimeSeatId | null = SEAT_FOLLOWS[sourceId]
+      if (parent === null) break
+      sourceId = parent
+    }
+    const seat = resolvedSeats[sourceId] ?? defaultMain
+    const avoided = new Set<string>()
+    for (const rule of stored?.rules ?? []) {
+      if (rule.kind === "avoid" && "seat" in rule && rule.seat === input.seat && Array.isArray(rule.models)) {
+        for (const m of rule.models) avoided.add(m)
+      }
+    }
+
+    const availableSet = input.availableModels.length > 0 ? new Set(input.availableModels) : null
+    const avoidFamilies = new Set((input.preferDifferentFamilyFrom ?? []).map(providerFamily))
+    let pools: readonly QuotaPoolState[] = []
+    try {
+      pools = readPools() ?? []
+    } catch {
+      pools = []
+    }
+    const byLabel = new Map(pools.map((pool) => [pool.label, pool]))
+
+    const pickFrom = (entries: readonly SeatEntry[], spread: boolean): SeatEntry | undefined => {
+      const eligible: Array<{
+        readonly entry: SeatEntry
+        readonly pool: QuotaPoolState | undefined
+        readonly sameFamily: boolean
+        readonly index: number
+      }> = []
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]
+        if (!entry || avoided.has(entry.model)) continue
+        const matched = matchCatalogModel(entry.model, availableSet)
+        if (!matched) continue
+        const pool = byLabel.get(modelPool(entry.model) ?? "") ?? byLabel.get(modelPool(matched) ?? "")
+        if (pool?.out) continue
+        eligible.push({
+          entry: { model: matched, effort: entry.effort },
+          pool,
+          sameFamily: avoidFamilies.size > 0 && avoidFamilies.has(providerFamily(matched)),
+          index: i,
+        })
+      }
+      eligible.sort((a, b) => {
+        if (a.sameFamily !== b.sameFamily) return a.sameFamily ? 1 : -1
+        if (!spread) return a.index - b.index
+        if (a.pool && b.pool) return (a.pool.tier - b.pool.tier) || (b.pool.score - a.pool.score) || (a.index - b.index)
+        if (a.pool || b.pool) return a.pool ? -1 : 1
+        return a.index - b.index
+      })
+      return eligible[0]?.entry
+    }
+
+    const spreadUsual = seat.spreadQuota !== false && seat.usual.length >= 2
+    const spreadReserve = seat.spreadQuota !== false && seat.reserve.length >= 2
+    return pickFrom(seat.usual, spreadUsual) ?? pickFrom(seat.reserve, spreadReserve)
+  }
+}

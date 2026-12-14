@@ -22,6 +22,16 @@ export const TaskToolEffort = Type.Union(
 
 export type TaskToolEffort = (typeof AGENT_EFFORTS)[number]
 
+export const TaskToolTier = Type.Union(
+  [Type.Literal("main"), Type.Literal("light")],
+  {
+    description:
+      "Seat slot in Settings › Models › Agent allocation (Subagent main / Subagent light). Omit model and preset to auto-pick from this seat (defaults to 'main'); pass explicit model or preset to override.",
+  },
+)
+
+export type TaskToolTier = "main" | "light"
+
 type AvailableModels = readonly string[] | (() => readonly string[])
 
 /**
@@ -57,7 +67,7 @@ export function stableModelEnum(availableModels: () => readonly string[]): () =>
 function modelSchema(availableModels: AvailableModels) {
   const schema = Type.String({
     description:
-      "Complete provider/model id from the live host registry. Exactly one of model or preset is required.",
+      "Explicit provider/model id override from the live host registry. Omit to auto-pick from Settings › Models › Agent allocation via tier.",
   })
   if (typeof availableModels !== "function" && availableModels.length > 0) {
     Object.defineProperty(schema, "enum", { enumerable: true, value: [...availableModels].sort() })
@@ -68,11 +78,12 @@ function modelSchema(availableModels: AvailableModels) {
 export function buildTaskToolParams(availableModels: AvailableModels = []) {
   const schema = Type.Object({
     prompt: Type.String({ description: "The instruction for the child agent." }),
+    tier: Type.Optional(TaskToolTier),
     model: Type.Optional(modelSchema(availableModels)),
     preset: Type.Optional(
       Type.String({
         description:
-          "Named agent persona from the loaded agent set. Exactly one of model or preset is required. Cannot be combined with model.",
+          "Named agent persona from the loaded agent set. Cannot be combined with model.",
       }),
     ),
     effort: Type.Optional(TaskToolEffort),

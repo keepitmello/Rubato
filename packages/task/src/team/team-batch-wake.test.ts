@@ -102,8 +102,8 @@ describe("team batch wake decision", () => {
     expect(decision).toEqual({ kind: "wait", reason: "no-assigned-work" })
   })
 
-  test("#given an assigned item is still open #when every member is parked #then it waits", () => {
-    // given: a member parked while its assigned item is still open is a member waiting, not a batch end
+  test("#given an assigned item is still open #when every member is parked with no queued mail #then quiescence wakes as blocked", () => {
+    // given: nobody is running and nobody has queued mail, so nothing can close the open item without the lead
     const members = [
       { memberName: "owner", record: memberRecord("owner", "st_owner") },
       { memberName: "verifier", record: memberRecord("verifier", "st_verifier") },
@@ -113,7 +113,37 @@ describe("team batch wake decision", () => {
     const decision = decideTeamBatchWake({ members, boardItems: 2, openBoardItems: 1, pendingInbound: new Set() })
 
     // then
-    expect(decision).toEqual({ kind: "wait", reason: "open-board-items:1" })
+    expect(decision).toEqual({
+      kind: "blocked",
+      members,
+      completed: members,
+      inactive: [],
+      openTasks: [],
+      openBoardItems: 1,
+    })
+  })
+
+  test("#given open items remain #when every member is parked but one has queued mail #then it waits", () => {
+    // given: queued mail will auto-wake the parked resident member, so the team is not quiescent
+    const members = [
+      { memberName: "owner", record: memberRecord("owner", "st_owner") },
+      { memberName: "verifier", record: memberRecord("verifier", "st_verifier") },
+    ]
+
+    // when
+    const decision = decideTeamBatchWake({
+      members,
+      boardItems: 2,
+      openBoardItems: 2,
+      openTasks: [
+        { id: "1", subject: "Engine work", status: "pending" },
+        { id: "2", subject: "UI work", status: "in_progress", owner: "verifier" },
+      ],
+      pendingInbound: new Set(["owner"]),
+    })
+
+    // then
+    expect(decision).toEqual({ kind: "wait", reason: "member-has-queued-work:owner" })
   })
 
   test("#given a member is about to be revived by queued mail #when everything else is closed #then it waits", () => {
@@ -298,7 +328,7 @@ describe("team batch wake decision", () => {
     expect(decision.kind).toBe("blocked")
   })
 
-  test("#given open task belongs only to live resident member B #when member A is stopped #then it waits", () => {
+  test("#given open task belongs only to live resident member B #when member A is stopped and B is parked #then quiescence wakes as blocked", () => {
     const members = [
       { memberName: "gateway-owner", record: memberRecord("gateway-owner", "st_gw", { status: "error" }) },
       { memberName: "ui-owner", record: memberRecord("ui-owner", "st_ui") },
@@ -315,7 +345,14 @@ describe("team batch wake decision", () => {
       pendingInbound: new Set(),
     })
 
-    expect(decision).toEqual({ kind: "wait", reason: "open-board-items:1" })
+    expect(decision).toEqual({
+      kind: "blocked",
+      members,
+      completed: [members[1]!],
+      inactive: [members[0]!],
+      openTasks,
+      openBoardItems: 1,
+    })
   })
 })
 
@@ -523,6 +560,46 @@ describe("team batch wake delivery", () => {
     expect(content).not.toContain("UI task completed")
     expect(content).toContain("inactive gateway-owner st_gw (error)")
     expect(content).toContain("open task #1 [in_progress] Fix gateway auth (owner: gateway-owner)")
+    expect(h.delivered[0]?.triggerTurn).toBe(true)
+
+    // Re-evaluating the same quiescent state must not send a duplicate wake.
+    const second = await h.wake.evaluate()
+    expect(second).toEqual([{ kind: "wait", reason: "already-woken" }])
+    expect(h.delivered).toHaveLength(1)
+  })
+
+  test("#given all members completed and parked while board tasks remain open #when evaluated #then one quiescent wake surfaces open tasks and does not repeat", async () => {
+    const engine = memberRecord("engine-owner", "st_engine", { final_response: "Engine work done" })
+    const ui = memberRecord("ui-owner", "st_ui", { final_response: "UI work done" })
+    writeCompletionResultFile(STATE_DIR, "st_engine", engine.notification.run_epoch, engine.final_response ?? "")
+    writeCompletionResultFile(STATE_DIR, "st_ui", ui.notification.run_epoch, ui.final_response ?? "")
+    const h: Harness = harness({
+      members: [
+        { name: "engine-owner", taskId: "st_engine" },
+        { name: "ui-owner", taskId: "st_ui" },
+      ],
+      records: [engine, ui],
+      boardItems: 2,
+      openBoardItems: 2,
+      openTasks: [
+        { id: "1", subject: "Engine runtime", status: "pending" },
+        { id: "2", subject: "Settings UI", status: "in_progress", owner: "ui-owner" },
+      ],
+    })
+
+    const first = await h.wake.evaluate()
+    expect(first).toEqual([{ kind: "blocked", teamRunId: TEAM_RUN, members: ["engine-owner", "ui-owner"] }])
+    expect(h.delivered).toHaveLength(1)
+    const content = h.delivered[0]?.content ?? ""
+    expect(content).toContain("Team batch quiescent")
+    expect(content).toContain("0 running, 2 open board task(s) remaining")
+    expect(content).not.toContain("stuck on inactive member(s)")
+    expect(content).toContain("completed engine-owner st_engine")
+    expect(content).toContain(`result ${STATE_DIR}/completion-results/st_engine/0.txt`)
+    expect(content).toContain("completed ui-owner st_ui")
+    expect(content).toContain(`result ${STATE_DIR}/completion-results/st_ui/0.txt`)
+    expect(content).toContain("open task #1 [pending] Engine runtime (owner: unassigned)")
+    expect(content).toContain("open task #2 [in_progress] Settings UI (owner: ui-owner)")
     expect(h.delivered[0]?.triggerTurn).toBe(true)
 
     // Re-evaluating the same quiescent state must not send a duplicate wake.

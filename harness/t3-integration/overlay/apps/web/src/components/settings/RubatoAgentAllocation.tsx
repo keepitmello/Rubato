@@ -14,12 +14,18 @@ import {
   type AllocationRule,
   type AllocationSeat,
   type AgentAllocationStatus,
+  type DefaultsUpdateInfo,
   rubatoAgentAllocation,
   SEAT_IDS,
   type SeatId,
 } from "../../state/rubatoAgentAllocation";
+import {
+  ALLOCATION_DEFAULTS_HANDLED_EVENT,
+  emitAllocationDefaultsHandled,
+} from "../desktop/RubatoAllocationDefaultsNotice";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -27,17 +33,25 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
+  addNote,
   EMPTY_ALLOCATION,
   EMPTY_SEAT,
   findAllocationModel,
+  type NoteAllocationRule,
   placeModel,
   replaceRule,
   resolveAllocationModelName,
+  resolveWorkerGroupCaption,
   ruleSummary,
   SEAT_FOLLOWS,
   SEAT_FULL_NAME,
   seatLists,
+  seatSpreadsQuota,
+  shouldShowQuotaSpread,
+  splitNotesAndRules,
+  type WorkerGroupEnvironment,
   withSeat,
+  withSeatSpreadQuota,
 } from "./RubatoAgentAllocation.logic";
 import { DEFAULT_CHOICES, EFFORT_LABEL, offeredLevels } from "./RubatoEffortSettings.logic";
 import { RubatoGroupedCard, RubatoSettingsGroupSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
@@ -56,6 +70,8 @@ const SEAT_TEXT: Readonly<Record<SeatId, { readonly title: string; readonly desc
   verifier: { title: "Verifier", description: "Checks the result apart from whoever built it." },
   subagentMain: { title: "Main work", description: "Delegated work with its own brief." },
   subagentLight: { title: "Light work", description: "Quick work such as lookups and checks." },
+  workerMain: { title: "Main work", description: "Multi-step browser and desktop tasks, screenshots, and recovery." },
+  workerLight: { title: "Light work", description: "Quick lookups, simple clicks, and single-page checks." },
 };
 
 const SAME_AS: Readonly<Record<SeatId, string>> = {
@@ -65,6 +81,8 @@ const SAME_AS: Readonly<Record<SeatId, string>> = {
   verifier: "Same as Team verifier",
   subagentMain: "Same as Subagent main",
   subagentLight: "Same as Subagent light",
+  workerMain: "Same as Browser & Computer use main",
+  workerLight: "Same as Browser & Computer use light",
 };
 
 const NOT_USED_AS: Readonly<Record<SeatId, string>> = {
@@ -74,6 +92,8 @@ const NOT_USED_AS: Readonly<Record<SeatId, string>> = {
   verifier: "Not used as Team verifier",
   subagentMain: "Not used as Subagent main",
   subagentLight: "Not used as Subagent light",
+  workerMain: "Not used as Browser & Computer use main",
+  workerLight: "Not used as Browser & Computer use light",
 };
 
 const DEFAULT_EFFORT = "__default__";
@@ -311,11 +331,19 @@ function SeatEditor({
   const remove = (slug: string) =>
     editable &&
     save({
+      ...editable,
       usual: editable.usual.filter((entry) => entry.model !== slug),
       reserve: editable.reserve.filter((entry) => entry.model !== slug),
     });
   const setEffort = (list: "usual" | "reserve") => (slug: string, effort: AllocationEffort | null) =>
     editable && save({ ...editable, [list]: editable[list].map((entry) => (entry.model === slug ? { ...entry, effort } : entry)) });
+  const showQuotaSpread = editable ? shouldShowQuotaSpread(editable) : false;
+  const spreadsQuota = editable ? seatSpreadsQuota(editable) : true;
+  const usualCaption = showQuotaSpread
+    ? spreadsQuota
+      ? "Taken in turn by quota room"
+      : "Used in listed order"
+    : undefined;
 
   return (
     <>
@@ -352,7 +380,7 @@ function SeatEditor({
         <>
           <ModelList
             title="Usual models"
-            caption="Taken in turn by quota room"
+            {...(usualCaption ? { caption: usualCaption } : {})}
             entries={editable.usual}
             models={models}
             taken={taken}
@@ -360,6 +388,22 @@ function SeatEditor({
             onRemove={remove}
             onEffort={setEffort("usual")}
           />
+          {showQuotaSpread ? (
+            <label className="mt-1 flex cursor-pointer items-start gap-2.5 px-4 py-2">
+              <Checkbox
+                className="mt-0.5"
+                checked={spreadsQuota}
+                onCheckedChange={(checked) => save(withSeatSpreadQuota(editable, checked === true))}
+                aria-label="Quota spread"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] leading-4 text-foreground">Quota spread</span>
+                <span className="mt-0.5 block text-[11px] leading-[15px] text-muted-foreground">
+                  Spread across models by quota room. Turn off to use them in listed order.
+                </span>
+              </span>
+            </label>
+          ) : null}
           <ModelList
             title="Reserve models"
             caption="Only when every usual model is out"
@@ -458,7 +502,7 @@ function RuleEditor({
   if (rule.kind === "note") {
     return (
       <div className="space-y-2 px-4 pt-2.5">
-        <TextField value={rule.text} label="Note" onCommit={(text) => onChange({ ...rule, text })} />
+        <TextField value={rule.text} label="Model notes" onCommit={(text) => onChange({ ...rule, text })} />
         <div className="flex justify-end">{removeButton}</div>
       </div>
     );
@@ -511,7 +555,7 @@ function ruleTitle(rule: AllocationRule): ReactNode {
   if (rule.kind === "fixed") return <span translate="no">{rule.work}</span>;
   if (rule.kind === "avoid") return NOT_USED_AS[rule.seat];
   if (rule.kind === "approval") return "Only with permission";
-  return "Note";
+  return "Model notes";
 }
 
 function AddRuleSelect({ models, onAdd }: { readonly models: readonly AllocationModel[]; readonly onAdd: (rule: AllocationRule) => void }) {
@@ -521,7 +565,6 @@ function AddRuleSelect({ models, onAdd }: { readonly models: readonly Allocation
     fixed: () => ({ kind: "fixed", work: "Design", model: first, effort: null }),
     avoid: () => ({ kind: "avoid", seat: "verifier", models: [first] }),
     approval: () => ({ kind: "approval", models: [first] }),
-    note: () => ({ kind: "note", text: "Write what agents should know when they pick a model." }),
   };
   return (
     <Select
@@ -540,9 +583,178 @@ function AddRuleSelect({ models, onAdd }: { readonly models: readonly Allocation
         <SelectItem value="fixed">A fixed model for a kind of work</SelectItem>
         <SelectItem value="avoid">Models kept out of a seat</SelectItem>
         <SelectItem value="approval">Models used only with permission</SelectItem>
-        <SelectItem value="note">Note</SelectItem>
       </SelectPopup>
     </Select>
+  );
+}
+
+function NoteRow({
+  note,
+  onChange,
+  onRemove,
+}: {
+  readonly note: NoteAllocationRule;
+  readonly onChange: (text: string) => void;
+  readonly onRemove: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(note.text);
+  useEffect(() => {
+    if (!editing) setDraft(note.text);
+  }, [editing, note.text]);
+
+  const commit = () => {
+    const trimmed = draft.trim();
+    setEditing(false);
+    if (trimmed && trimmed !== note.text) onChange(trimmed);
+    else setDraft(note.text);
+  };
+
+  if (editing) {
+    return (
+      <div data-rubato-list-row="" className="flex min-h-11 items-center gap-2 px-4 py-2">
+        <Input
+          size="sm"
+          autoFocus
+          translate="no"
+          aria-label="Edit note"
+          value={draft}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commit();
+            } else if (event.key === "Escape") {
+              setDraft(note.text);
+              setEditing(false);
+            }
+          }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div data-rubato-list-row="" className="flex min-h-11 items-center gap-2.5 px-4 py-2">
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        className="min-w-0 flex-1 cursor-pointer text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
+      >
+        <span translate="no" className="block whitespace-pre-wrap break-words text-[13px] leading-[18px] text-foreground">
+          {note.text}
+        </span>
+      </button>
+      <Button size="icon-xs" variant="ghost" aria-label="Remove note" onClick={onRemove}>
+        <MinusIcon />
+      </Button>
+    </div>
+  );
+}
+
+function AddNoteRow({ onAdd }: { readonly onAdd: (text: string) => void }) {
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState("");
+
+  const commit = () => {
+    const trimmed = draft.trim();
+    if (trimmed) onAdd(trimmed);
+    setDraft("");
+    setAdding(false);
+  };
+
+  if (adding) {
+    return (
+      <div className="flex min-h-11 items-center gap-2 px-4 py-2">
+        <Input
+          size="sm"
+          autoFocus
+          translate="no"
+          aria-label="New note"
+          placeholder="Write a standing model preference…"
+          value={draft}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commit();
+            } else if (event.key === "Escape") {
+              setDraft("");
+              setAdding(false);
+            }
+          }}
+        />
+        <Button size="xs" onClick={commit} disabled={!draft.trim()}>
+          Save
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => {
+            setDraft("");
+            setAdding(false);
+          }}
+        >
+          Cancel
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-9 items-center px-4 py-1">
+      <Button
+        size="sm"
+        variant="ghost"
+        className="-ms-1.5 h-8 px-1.5 text-[13px] font-normal"
+        onClick={() => setAdding(true)}
+      >
+        <PlusIcon className="size-3.5" aria-hidden />
+        Add note
+      </Button>
+    </div>
+  );
+}
+
+function DefaultsUpdateBanner({
+  defaultsUpdate,
+  busy = false,
+  onAdopt,
+  onDismiss,
+}: {
+  readonly defaultsUpdate: DefaultsUpdateInfo;
+  readonly busy?: boolean;
+  readonly onAdopt?: () => void;
+  readonly onDismiss?: () => void;
+}) {
+  return (
+    <RubatoGroupedCard>
+      <div className="space-y-2.5 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <RubatoStatusTag tone="info">Update</RubatoStatusTag>
+          <span className="text-[13px] font-medium leading-4 text-foreground">
+            New recommended defaults available
+          </span>
+        </div>
+        <div className="space-y-1">
+          {defaultsUpdate.summary ? (
+            <p className="text-[12px] leading-[17px] text-foreground/90">{defaultsUpdate.summary}</p>
+          ) : null}
+          <p className="text-[11px] leading-[16px] text-muted-foreground">
+            Your customized seats were kept. Adopting updates seats to the new defaults while preserving your rules and notes.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+          <Button size="xs" variant="outline" disabled={busy} onClick={onDismiss}>
+            Keep current settings
+          </Button>
+          <Button size="xs" disabled={busy} onClick={onAdopt}>
+            Use recommended defaults
+          </Button>
+        </div>
+      </div>
+    </RubatoGroupedCard>
   );
 }
 
@@ -576,14 +788,14 @@ function SeatValueSummary({
   const hasReserve = seat.reserve.length > 0;
   if (!hasUsual && !hasReserve) {
     return followsLabel ? (
-      <RubatoStatusTag tone="accent">{followsLabel}</RubatoStatusTag>
+      <RubatoStatusTag tone="neutral">{followsLabel}</RubatoStatusTag>
     ) : (
       <span>None</span>
     );
   }
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      {followsLabel ? <RubatoStatusTag tone="accent">{followsLabel}</RubatoStatusTag> : null}
+      {followsLabel ? <RubatoStatusTag tone="neutral">{followsLabel}</RubatoStatusTag> : null}
       {seat.usual.map((entry, index) => (
         <span key={`u-${entry.model}-${index}`} className="inline-flex min-w-0 items-center gap-1">
           {index > 0 ? <span className="text-muted-foreground/60">,</span> : null}
@@ -613,28 +825,60 @@ export function AgentAllocationView({
   defaults,
   models,
   onSave,
+  defaultsUpdate,
+  updatingDefaults = false,
+  onAdoptDefaults,
+  onDismissDefaultsUpdate,
+  browserBackend = null,
+  computerUseSupported = null,
   initiallyOpen = [],
 }: {
   readonly stored: Allocation;
   readonly defaults: Allocation;
   readonly models: readonly AllocationModel[];
   readonly onSave: (next: Allocation) => void;
+  readonly defaultsUpdate?: DefaultsUpdateInfo | null;
+  readonly updatingDefaults?: boolean;
+  readonly onAdoptDefaults?: () => void;
+  readonly onDismissDefaultsUpdate?: () => void;
+  readonly browserBackend?: WorkerGroupEnvironment["browserBackend"];
+  readonly computerUseSupported?: WorkerGroupEnvironment["computerUseSupported"];
   /** Seat ids, or `rule-<index>`, shown open on first render. */
   readonly initiallyOpen?: readonly string[];
 }) {
   const nameOf = (slug: string) => resolveAllocationModelName(slug, models);
   const effortLabel = (effort: string) => EFFORT_LABEL[effort as AllocationEffort] ?? effort;
+  const { notes, exceptionRules } = splitNotesAndRules(stored.rules);
   const rulesInitiallyOpen = initiallyOpen.some((id) => id.startsWith("rule-"));
   const [rulesOpen, setRulesOpen] = useState(rulesInitiallyOpen);
+  const workerCaption = resolveWorkerGroupCaption({ browserBackend, computerUseSupported });
+  const groups = workerCaption
+    ? [
+        ...GROUPS,
+        {
+          title: "Browser & Computer use",
+          caption: workerCaption,
+          seats: ["workerMain", "workerLight"] as readonly SeatId[],
+        },
+      ]
+    : GROUPS;
   const rulesSummary =
-    stored.rules.length === 0
+    exceptionRules.length === 0
       ? "None"
-      : stored.rules.length === 1
+      : exceptionRules.length === 1
         ? "1 rule"
-        : `${stored.rules.length} rules`;
+        : `${exceptionRules.length} rules`;
   return (
     <div className="space-y-7">
-      {GROUPS.map((group) => (
+      {defaultsUpdate?.available ? (
+        <DefaultsUpdateBanner
+          defaultsUpdate={defaultsUpdate}
+          busy={updatingDefaults}
+          {...(onAdoptDefaults ? { onAdopt: onAdoptDefaults } : {})}
+          {...(onDismissDefaultsUpdate ? { onDismiss: onDismissDefaultsUpdate } : {})}
+        />
+      ) : null}
+      {groups.map((group) => (
         <RubatoSettingsGroupSection
           key={group.title}
           title={group.title}
@@ -665,6 +909,26 @@ export function AgentAllocationView({
         </RubatoSettingsGroupSection>
       ))}
       <RubatoSettingsGroupSection
+        title="Model notes"
+        footer="Standing model preferences agents read before picking a model."
+      >
+        {notes.length === 0 ? (
+          <p className="px-4 py-2.5 text-[12px] leading-[17px] text-muted-foreground">
+            No notes yet. Tell Rubato your model preferences in chat or add one here.
+          </p>
+        ) : (
+          notes.map(({ index, rule }) => (
+            <NoteRow
+              key={`note-${index}`}
+              note={rule}
+              onChange={(text) => onSave(replaceRule(stored, index, { kind: "note", text }))}
+              onRemove={() => onSave(replaceRule(stored, index, null))}
+            />
+          ))
+        )}
+        <AddNoteRow onAdd={(text) => onSave(addNote(stored, text))} />
+      </RubatoSettingsGroupSection>
+      <RubatoSettingsGroupSection
         title="Rules"
         footer="A model you name in a request still wins over this allocation."
       >
@@ -674,7 +938,7 @@ export function AgentAllocationView({
             className="flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span className="min-w-0 flex-1 text-[13px] leading-4 text-foreground">
-              Exception rules and notes
+              Exception rules
             </span>
             <span className="shrink-0 text-[12px] text-muted-foreground">{rulesSummary}</span>
             <ChevronRightIcon
@@ -687,16 +951,12 @@ export function AgentAllocationView({
           </CollapsibleTrigger>
           <CollapsiblePanel>
             <div className="divide-y divide-border/50 border-t border-border/50">
-              {stored.rules.map((rule, index) => (
+              {exceptionRules.map(({ rule, index }) => (
                 <DisclosureRow
                   key={`${rule.kind}-${index}`}
                   title={ruleTitle(rule)}
                   subtitle={
-                    rule.kind === "fixed" || rule.kind === "approval" ? (
-                      RULE_TEXT[rule.kind]
-                    ) : rule.kind === "note" ? (
-                      <span translate="no">{rule.text}</span>
-                    ) : undefined
+                    rule.kind === "fixed" || rule.kind === "approval" ? RULE_TEXT[rule.kind] : undefined
                   }
                   value={ruleSummary(rule, nameOf, effortLabel)}
                   defaultOpen={initiallyOpen.includes(`rule-${index}`)}
@@ -718,12 +978,21 @@ export function AgentAllocationView({
 export function RubatoAgentAllocationSection({
   environmentId,
   models,
+  browserBackend = null,
+  computerUseSupported = null,
+  headerAction,
+  topContent,
 }: {
   readonly environmentId: EnvironmentId | null;
   readonly models: readonly AllocationModel[];
+  readonly browserBackend?: WorkerGroupEnvironment["browserBackend"];
+  readonly computerUseSupported?: WorkerGroupEnvironment["computerUseSupported"];
+  readonly headerAction?: ReactNode;
+  readonly topContent?: ReactNode;
 }) {
   const [status, setStatus] = useState<AgentAllocationStatus | null>(null);
   const [stored, setStored] = useState<Allocation | null>(null);
+  const [updatingDefaults, setUpdatingDefaults] = useState(false);
 
   const load = useCallback(async () => {
     if (environmentId === null) return;
@@ -737,6 +1006,13 @@ export function RubatoAgentAllocationSection({
   }, [environmentId]);
   useEffect(() => {
     void load();
+  }, [load]);
+  useEffect(() => {
+    const onHandled = () => {
+      void load();
+    };
+    window.addEventListener(ALLOCATION_DEFAULTS_HANDLED_EVENT, onHandled);
+    return () => window.removeEventListener(ALLOCATION_DEFAULTS_HANDLED_EVENT, onHandled);
   }, [load]);
 
   const save = async (next: Allocation) => {
@@ -752,8 +1028,44 @@ export function RubatoAgentAllocationSection({
     }
   };
 
+  const adoptDefaults = async () => {
+    if (updatingDefaults) return;
+    setUpdatingDefaults(true);
+    try {
+      const saved = await rubatoAgentAllocation.adoptDefaults(environmentId);
+      setStatus(saved);
+      setStored(saved.stored ?? EMPTY_ALLOCATION);
+      emitAllocationDefaultsHandled(saved.defaultsUpdate?.version);
+    } catch (error) {
+      reportError("Could not apply recommended defaults", error);
+    } finally {
+      setUpdatingDefaults(false);
+    }
+  };
+
+  const dismissDefaultsUpdate = async () => {
+    if (updatingDefaults) return;
+    setUpdatingDefaults(true);
+    try {
+      const saved = await rubatoAgentAllocation.dismissDefaultsUpdate(environmentId);
+      setStatus(saved);
+      setStored(saved.stored ?? EMPTY_ALLOCATION);
+      emitAllocationDefaultsHandled(saved.defaultsUpdate?.version);
+    } catch (error) {
+      reportError("Could not save your choice", error);
+    } finally {
+      setUpdatingDefaults(false);
+    }
+  };
+
   return (
-    <SettingsSection id="rubato-agent-allocation" title="Agent allocation" variant="plain">
+    <SettingsSection
+      id="rubato-agent-allocation"
+      title="Agent allocation"
+      variant="plain"
+      {...(headerAction ? { headerAction } : {})}
+    >
+      {topContent}
       {status && stored ? (
         <>
           {status.configError ? (
@@ -768,6 +1080,12 @@ export function RubatoAgentAllocationSection({
             defaults={status.defaults ?? { ...EMPTY_ALLOCATION, seats: { ...EMPTY_ALLOCATION.seats, leadMain: EMPTY_SEAT } }}
             models={models}
             onSave={(next) => void save(next)}
+            defaultsUpdate={status.defaultsUpdate ?? null}
+            updatingDefaults={updatingDefaults}
+            onAdoptDefaults={() => void adoptDefaults()}
+            onDismissDefaultsUpdate={() => void dismissDefaultsUpdate()}
+            browserBackend={browserBackend}
+            computerUseSupported={computerUseSupported}
           />
         </>
       ) : (

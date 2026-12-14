@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCompanionHomeFactories } from '../../pi-runtime/features/companion-home/index.mjs';
-import { DISPATCH_BLOCK, SHORT_SEND, installDispatchReminder, isWarmCache } from '../../pi-runtime/features/companion-home/dispatch-reminder.mjs';
+import { DISPATCH_BLOCK, MODEL_GUIDE_REFRESH_BLOCK, SHORT_SEND, installDispatchReminder, isWarmCache } from '../../pi-runtime/features/companion-home/dispatch-reminder.mjs';
 import { createSessionTools } from '../../pi-runtime/features/session-link/tools.mjs';
 
 const DISPATCHING = '/Users/x/.agents/skills/dispatching/SKILL.md';
@@ -307,6 +307,37 @@ test('the holder check comes after the reads, only for session_create, and never
   assert.equal(await run.call(...send()), undefined, 'a brief to an existing lead is the wanted path');
   assert.equal(await run.call('session_create', { cwd: '/repo/empty', text: long }), undefined);
   assert.equal(await run.call('session_create', { cwd: 'demo-app', text: long }), undefined, 'relative to the companion home, not the repo');
+});
+
+test('editing agent-allocation.json mid-window requires re-reading only model-guide before companion session_create', async (t) => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'rubato-dispatch-refresh-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const configPath = join(dir, 'agent-allocation.json');
+  const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: configPath };
+
+  const handlers = {};
+  installDispatchReminder({ on: (name, handler) => (handlers[name] ??= []).push(handler) }, {
+    env,
+    readPanel: () => ({ leads: [], finished: [] }),
+  });
+  const call = (toolName, input, id = 'c1') => handlers.tool_call.map((h) => h({ toolName, input, toolCallId: id }, {})).find(Boolean)?.reason;
+  const done = (id = 'c1') => handlers.tool_result.forEach((h) => h({ toolCallId: id, isError: false }));
+
+  // Read both skills once.
+  call('read', { path: '~/.agents/skills/dispatching/SKILL.md' }, 'r1'); done('r1');
+  call('read', { path: '~/.agents/skills/model-guide/SKILL.md' }, 'r2'); done('r2');
+  assert.equal(call('session_create', { cwd: '/repo/empty', text: long }, 's1'), undefined);
+
+  // Edit allocation config mid-window -> blocked with MODEL_GUIDE_REFRESH_BLOCK.
+  writeFileSync(configPath, JSON.stringify({ version: 1, seats: {}, rules: [{ kind: 'note', text: 'Updated mid-window.' }] }));
+  assert.equal(call('session_create', { cwd: '/repo/empty', text: long }, 's2'), MODEL_GUIDE_REFRESH_BLOCK);
+
+  // Re-read ONLY model-guide -> unblocks without re-reading dispatching.
+  call('read', { path: '~/.agents/skills/model-guide/SKILL.md' }, 'r3'); done('r3');
+  assert.equal(call('session_create', { cwd: '/repo/empty', text: long }, 's3'), undefined);
 });
 
 test('a relative folder resolves against the session folder, and a new context window shows the leads again', async () => {

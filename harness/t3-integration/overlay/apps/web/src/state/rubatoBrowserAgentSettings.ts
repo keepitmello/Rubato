@@ -14,19 +14,20 @@ export type BrowserAgentTierThinking = Record<BrowserAgentTier, BrowserAgentThin
 
 export interface BrowserAgentSettingsStatus {
   readonly backend: BrowserAgentBackend;
-  readonly savedBackend: BrowserAgentBackend | null;
+  readonly savedBackend?: BrowserAgentBackend | null;
   readonly effectiveBackend: BrowserAgentBackend;
   readonly defaultBackend: BrowserAgentBackend;
   readonly asideSupported: boolean;
-  readonly egoModel: string | null;
-  readonly defaultEgoModel: string | null;
-  readonly egoModels: BrowserAgentTierModels;
-  readonly defaultEgoModels: BrowserAgentTierModels;
+  readonly validBackends?: readonly BrowserAgentBackend[];
+  readonly egoModel?: string | null;
+  readonly defaultEgoModel?: string | null;
+  readonly egoModels?: BrowserAgentTierModels;
+  readonly defaultEgoModels?: BrowserAgentTierModels;
   readonly resolvedAutoModels?: BrowserAgentTierModels;
-  readonly egoThinking: BrowserAgentThinking;
-  readonly defaultEgoThinking: BrowserAgentThinking;
-  readonly egoThinkingByTier: BrowserAgentTierThinking;
-  readonly defaultEgoThinkingByTier: BrowserAgentTierThinking;
+  readonly egoThinking?: BrowserAgentThinking;
+  readonly defaultEgoThinking?: BrowserAgentThinking;
+  readonly egoThinkingByTier?: BrowserAgentTierThinking;
+  readonly defaultEgoThinkingByTier?: BrowserAgentTierThinking;
   readonly resolvedAutoThinking?: Record<BrowserAgentTier, BrowserAgentThinking>;
   readonly configPath: string;
   readonly configError: "invalid" | "unreadable" | null;

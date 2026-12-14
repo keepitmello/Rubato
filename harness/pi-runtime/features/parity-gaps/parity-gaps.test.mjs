@@ -75,16 +75,10 @@ test("SLIM_DESCRIPTIONS avoids unwarranted all-caps pressure boosters and slimTo
   }
   assert.equal(SLIM_DESCRIPTIONS[REPORT_BROKEN_ENV_TOOL], BROKEN_ENV_TOOL_DESCRIPTION);
   assert.match(SLIM_DESCRIPTIONS[REPORT_BROKEN_ENV_TOOL], /Fix issues within your own scope directly instead of reporting them\./);
-  const sym = Symbol.for("rubato.toolDescriptionSuffix.v1");
-  const prev = globalThis[sym];
-  globalThis[sym] = (name) => (name === "Agent" ? "\n\nSeats: main" : "");
-  try {
-    const once = slimToolDescription("Agent", "stock");
-    const twice = slimToolDescription("Agent", once);
-    assert.equal(once, `${SLIM_DESCRIPTIONS.Agent}\n\nSeats: main`);
-    assert.equal(twice, once, "applying slimToolDescription twice must not duplicate the suffix");
-  } finally {
-    if (prev === undefined) delete globalThis[sym];
-    else globalThis[sym] = prev;
-  }
+  const once = slimToolDescription("Agent", "stock");
+  const twice = slimToolDescription("Agent", once);
+  assert.equal(once, SLIM_DESCRIPTIONS.Agent);
+  assert.equal(twice, once, "applying slimToolDescription twice is idempotent");
+  assert.match(once, /Skill\(model-guide\)/);
+  assert.doesNotMatch(once, /Model allocation from Settings/);
 });

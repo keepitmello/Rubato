@@ -103,7 +103,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
       { name: "rubato-gpt-apply-patch", factory: registerApplyPatchExtension },
       { name: "rubato-todo", factory: createTodoExtension() },
       { name: "rubato-goal", factory: createGoalExtension({ agentDir, env }) },
-      ...createSessionLinkFactories({ sessionLink, companion: false }),
+      ...createSessionLinkFactories({ sessionLink, companion: false, env }),
       ...createAdapterHookFactories().filter((item) => item.name !== "rubato-measurement"),
       { name: "rubato-bash-timeout", factory: createBashTimeoutExtension() },
       { name: "rubato-gui-command-guard", factory: createGuiCommandGuardExtension() },
@@ -153,7 +153,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
     // `sessionLink` comes from the engine (pi-server hosted-runtime.mjs); outside it the tools stay unregistered.
     // The companion follows the conversations it starts through the messages they send it, so it
     // gets no tool that waits on one (harness/prompts/companion/tools.pi.md).
-    ...createSessionLinkFactories({ sessionLink, companion: env.RUBATO_PI_ROLE === "companion" }),
+    ...createSessionLinkFactories({ sessionLink, companion: env.RUBATO_PI_ROLE === "companion", env }),
     // The companion's only way out to a messenger; the message is queued and held for approval
     // unless it is addressed to the person (harness/companion/messenger).
     ...(env.RUBATO_PI_ROLE === "companion" ? createCompanionMessengerFactories({ sessionLink,

@@ -5,8 +5,6 @@ import { join } from "node:path";
 import test from "node:test";
 import {
 	BrowserAgentSettingsError,
-	DEFAULT_EGO_MODEL,
-	DEFAULT_EGO_THINKING,
 	readBrowserAgentSettings,
 	writeBrowserAgentSettings,
 } from "./src/research/browser-agent-config.mjs";
@@ -31,8 +29,6 @@ test("browser-agent config defaults to aside on both macOS and Windows", (t) => 
 	const mac = readBrowserAgentSettings({ configPath, platform: "darwin" });
 	assert.equal(mac.effectiveBackend, "aside");
 	assert.equal(mac.asideSupported, true);
-	assert.equal(mac.egoModel, DEFAULT_EGO_MODEL);
-	assert.equal(mac.egoThinking, DEFAULT_EGO_THINKING);
 
 	const win = readBrowserAgentSettings({ configPath, platform: "win32" });
 	assert.equal(win.effectiveBackend, "aside");
@@ -44,7 +40,7 @@ test("browser-agent config allows selecting aside or ego on Windows", (t) => {
 	const configPath = join(dir, "browser-agent.json");
 
 	const winAside = writeBrowserAgentSettings(
-		{ backend: "aside", egoModel: "anthropic/claude-haiku-5-5", egoThinking: "medium" },
+		{ backend: "aside" },
 		{ configPath, platform: "win32" },
 	);
 	assert.equal(winAside.effectiveBackend, "aside");
@@ -52,11 +48,13 @@ test("browser-agent config allows selecting aside or ego on Windows", (t) => {
 
 	const winRead = readBrowserAgentSettings({ configPath, platform: "win32" });
 	assert.equal(winRead.effectiveBackend, "aside");
-	assert.equal(winRead.egoModel, "anthropic/claude-haiku-5-5");
-	assert.equal(winRead.egoThinking, "medium");
 
 	const winEgo = writeBrowserAgentSettings({ backend: "ego" }, { configPath, platform: "win32" });
 	assert.equal(winEgo.effectiveBackend, "ego");
+	assert.throws(
+		() => writeBrowserAgentSettings({ backend: "chrome" }, { configPath, platform: "win32" }),
+		BrowserAgentSettingsError,
+	);
 });
 
 test("ego-browser-run helpers normalize effort and parse pi JSON stream", () => {
@@ -84,18 +82,30 @@ test("ego-browser-run helpers normalize effort and parse pi JSON stream", () => 
 	assert.deepEqual(parsed.usage, { input: 1500, output: 350, cacheRead: 1700 });
 });
 
-test("browser_agent delegates to ego-browser-run when configured backend is ego", async (t) => {
+test("browser_agent delegates to ego-browser-run using unified agent-allocation workerMain/workerLight", async (t) => {
 	const dir = makeTmpDir(t);
 	const configPath = join(dir, "browser-agent.json");
-	writeBrowserAgentSettings(
-		{ backend: "ego", egoModel: "xai/grok-4.7", egoThinking: "low" },
-		{ configPath, platform: "darwin" },
-	);
+	const allocPath = join(dir, "agent-allocation.json");
+	writeBrowserAgentSettings({ backend: "ego" }, { configPath, platform: "darwin" });
+	writeFileSync(allocPath, JSON.stringify({
+		version: 1,
+		seats: {
+			workerMain: {
+				usual: [{ model: "xai/grok-4.7", effort: "low" }],
+				reserve: [{ model: "openai-codex/gpt-6.2-sol", effort: "high" }],
+			},
+		},
+		rules: [],
+	}));
 	const prevEnv = process.env.RUBATO_BROWSER_AGENT_CONFIG;
+	const prevAllocEnv = process.env.RUBATO_AGENT_ALLOCATION_CONFIG;
 	process.env.RUBATO_BROWSER_AGENT_CONFIG = configPath;
+	process.env.RUBATO_AGENT_ALLOCATION_CONFIG = allocPath;
 	t.after(() => {
 		if (prevEnv === undefined) delete process.env.RUBATO_BROWSER_AGENT_CONFIG;
 		else process.env.RUBATO_BROWSER_AGENT_CONFIG = prevEnv;
+		if (prevAllocEnv === undefined) delete process.env.RUBATO_AGENT_ALLOCATION_CONFIG;
+		else process.env.RUBATO_AGENT_ALLOCATION_CONFIG = prevAllocEnv;
 	});
 
 	const calls = [];
@@ -123,8 +133,10 @@ test("browser_agent delegates to ego-browser-run when configured backend is ego"
 
 	assert.equal(calls[0].command, process.execPath);
 	assert.equal(calls[0].args[0], EGO_BROWSER_RUNNER);
+	assert.ok(calls[0].args.includes("main"));
 	assert.ok(calls[0].args.includes("--model=xai/grok-4.7"));
 	assert.ok(calls[0].args.includes("--effort=low"));
+	assert.ok(calls[0].args.includes("--fallback-models=openai-codex/gpt-6.2-sol@high"));
 	const promptIdx = calls[0].args.indexOf("--prompt-file");
 	assert.equal(readFileSync(calls[0].args[promptIdx + 1], "utf8"), "Check example.com title");
 

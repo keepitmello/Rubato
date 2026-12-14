@@ -318,3 +318,97 @@ test("quiescent team with open task on stopped member wakes lead once when the o
   expect((await makeWake().evaluate())[0]).toEqual({ kind: "wait", reason: "already-woken" })
   expect(await listUnreadMessages(teamRunId, "lead", config)).toHaveLength(1)
 })
+
+test("all resident members completing with open board tasks wakes lead once with open task status", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-team-batch-open-board-"))
+  roots.push(root)
+  const stateDir = { project_dir: root }
+  const config = TeamModeConfigSchema.parse({ base_dir: teamStorageBaseDir(stateDir) })
+  const spec = TeamSpecSchema.parse({
+    name: "dynamic-model-guide",
+    members: [
+      { name: "engine-owner", kind: "owner", model: "agy/gemini-4-neon", prompt: "fixture" },
+      { name: "ui-owner", kind: "owner", model: "agy/gemini-4-neon", prompt: "fixture" },
+    ],
+  })
+  const state = await createRuntimeState(spec, "lead-session", "project", config)
+  const teamRunId = state.teamRunId
+  await transitionRuntimeState(teamRunId, (current) => ({ ...current, status: "active" }), config)
+  const runtimeDir = resolveTeamRuntimeDirs(stateDir, teamRunId).runtimeDir
+  const map = { "engine-owner": "st_00000021", "ui-owner": "st_00000022" }
+  await writeMemberTaskMap(runtimeDir, map)
+  const store = createTaskRecordStore(stateDir)
+  store.save({
+    ...createTaskRecord({
+      parent_session_id: "lead-session",
+      root_session_id: "lead-session",
+      depth: 1,
+      name: `team:${teamRunId}:engine-owner`,
+      execution_mode: "process",
+      model: "agy/gemini-4-neon",
+      notify_on_terminal: true,
+    }),
+    task_id: map["engine-owner"],
+    status: "completed",
+    residency_state: "resident",
+    final_response: "engine-owner finished",
+  })
+  store.save({
+    ...createTaskRecord({
+      parent_session_id: "lead-session",
+      root_session_id: "lead-session",
+      depth: 1,
+      name: `team:${teamRunId}:ui-owner`,
+      execution_mode: "process",
+      model: "agy/gemini-4-neon",
+      notify_on_terminal: true,
+    }),
+    task_id: map["ui-owner"],
+    status: "running",
+    residency_state: "resident",
+  })
+  await createTeamTask({ teamRunId, config }, {
+    subject: "Engine runtime work", description: "task 1", status: "pending",
+  })
+  await createTeamTask({ teamRunId, config }, {
+    subject: "Settings UI work", description: "task 2", status: "in_progress", owner: "ui-owner",
+  })
+  const makeWake = () => {
+    const freshStore = createTaskRecordStore(stateDir)
+    const engine = {
+      stateDir: freshStore.stateDir,
+      store: freshStore,
+      manager: { get: (id: string) => freshStore.load(id) ?? undefined },
+    } as unknown as TaskEngine
+    return createRuntimeTeamBatchWake({
+      engine, stateDir, config,
+      sessionId: () => "lead-session",
+      listTeams: () => listActiveTeams(config),
+    })
+  }
+
+  // While ui-owner is still running, do not wake the lead prematurely.
+  expect((await makeWake().evaluate())[0]).toEqual({ kind: "wait", reason: "member-unfinished:ui-owner:running" })
+  expect(await listUnreadMessages(teamRunId, "lead", config)).toEqual([])
+
+  // Once ui-owner also completes and parks with open board tasks remaining, wake lead once.
+  store.mutate(map["ui-owner"], (record) => ({
+    ...record, status: "completed", residency_state: "resident", final_response: "ui-owner finished",
+  }))
+  expect((await makeWake().evaluate())[0]).toEqual({
+    kind: "blocked", teamRunId, members: ["engine-owner", "ui-owner"],
+  })
+  const leadMessages = await listUnreadMessages(teamRunId, "lead", config)
+  expect(leadMessages).toHaveLength(1)
+  expect(leadMessages[0]!.body).toContain("Team batch quiescent · dynamic-model-guide · 0 running, 2 open board task(s) remaining")
+  expect(leadMessages[0]!.body).toContain("completed engine-owner st_00000021")
+  expect(leadMessages[0]!.body).toContain("completed ui-owner st_00000022")
+  expect(leadMessages[0]!.body).toContain("open task #1 [pending] Engine runtime work (owner: unassigned)")
+  expect(leadMessages[0]!.body).toContain("open task #2 [in_progress] Settings UI work (owner: ui-owner)")
+  expect(leadMessages[0]!.body).not.toContain("engine-owner finished")
+  expect(leadMessages[0]!.body).not.toContain("ui-owner finished")
+
+  // Re-evaluating the same quiescent state must not send a second wake.
+  expect((await makeWake().evaluate())[0]).toEqual({ kind: "wait", reason: "already-woken" })
+  expect(await listUnreadMessages(teamRunId, "lead", config)).toHaveLength(1)
+})

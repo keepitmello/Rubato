@@ -1,10 +1,11 @@
+import { AGENT_EFFORTS } from "@rubato/agent-core"
 import type { AgentError, AgentHost, ResolvedAgentSpec } from "@rubato/agent-core"
 import { resolveAgentRequest } from "@rubato/agent-core"
 import type { AgentToolResult, AgentToolUpdateCallback } from "@earendil-works/pi-coding-agent"
 
 import { createSenpiAgentHost } from "../host/senpi-agent-host"
 import { agentPresetCatalog, closedModelCatalog } from "./catalogs"
-import type { TaskToolParamsStatic } from "./params"
+import type { TaskToolEffort, TaskToolParamsStatic } from "./params"
 import { startedDetails } from "./result-details"
 import { backgroundStartText } from "./start-presentation"
 import type { TaskToolContext, TaskToolDeps, TaskToolDetails } from "./types"
@@ -36,11 +37,32 @@ export function buildTaskExecute(deps: TaskToolDeps): TaskExecute {
       models: deps.models ?? closedModelCatalog(),
       presets: agentPresetCatalog(deps.agents),
     }
+    let effectiveModel = params.model
+    let effectiveEffort = params.effort
+    if (effectiveModel === undefined && params.preset === undefined && deps.resolveSeatModel !== undefined) {
+      const seat = params.tier === "light" ? "subagentLight" : "subagentMain"
+      const picked = deps.resolveSeatModel({ seat, availableModels: catalogs.models.list?.() ?? [] })
+      if (picked !== undefined) {
+        effectiveModel = picked.model
+        if (
+          effectiveEffort === undefined
+          && typeof picked.effort === "string"
+          && (AGENT_EFFORTS as readonly string[]).includes(picked.effort)
+        ) {
+          effectiveEffort = picked.effort as TaskToolEffort
+        }
+      } else if (params.tier !== undefined) {
+        return invalidArguments(
+          `No eligible model is configured or available for Agent tier '${params.tier}' in Settings › Models.`,
+          "model_unavailable",
+        )
+      }
+    }
     const resolved = resolveAgentRequest({
       prompt: params.prompt,
-      ...(params.model === undefined ? {} : { model: params.model }),
+      ...(effectiveModel === undefined ? {} : { model: effectiveModel }),
       ...(params.preset === undefined ? {} : { preset: params.preset }),
-      ...(params.effort === undefined ? {} : { effort: params.effort }),
+      ...(effectiveEffort === undefined ? {} : { effort: effectiveEffort }),
       ...(params.summary === undefined ? {} : { summary: params.summary }),
     }, catalogs)
     if (!resolved.ok) return invalidArguments(resolved.error.message, resolved.error.code)

@@ -1,23 +1,34 @@
 // Settings › Models › Agent allocation: which models fill each agent seat, in
 // ~/.rubato/agent-allocation.json. This file is the one reader, writer and renderer of that
 // setting. The Settings page (t3-integration/src/models/service.mjs) edits it; agents see it
-// rendered where they choose a model: the Agent and team_create tool descriptions
-// (pi-runtime/features/parity-gaps/slim.mjs for native sessions, agy-native-tools.mjs for
-// Antigravity), the companion's session_create description and result (next to its quota line),
-// and `rubato auth usage`. Prompts and skills carry no copy of it.
+// dynamically injected when reading Skill(model-guide) (session-link/model-guide-runtime.mjs,
+// shared across native Pi and Antigravity ACP, ordinary and companion), in the companion's
+// session_create result (next to its quota line), and in `rubato auth usage`. Tool descriptions
+// and prompts carry no copy of it.
 //
-// Node built-ins only: it ships as a runtime file beside the session-link extension (feature.mjs),
-// and the stock runtime's tool wrapper reaches it through a process global
-// (installToolDescriptionAllocation) instead of an import.
+// Node built-ins only: it ships as a runtime file beside the session-link extension (feature.mjs).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 export const ALLOCATION_VERSION = 1;
+/** Bumped whenever upstream seat defaults change so customized users see a one-time notice. */
+export const DEFAULTS_VERSION = 3;
+export const DEFAULTS_UPDATE_SUMMARY =
+  "Unified Browser & Computer use into Main/Light seats, updated Main to Neon (high) & GPT-6.3 Astra (high), Light to Neon (low) & GPT-6.2 Sol (medium), and added per-provider reserve & API-only fallbacks.";
 
 /** Seats in page order. A seat with nothing stored follows the one named here. */
-export const SEAT_IDS = Object.freeze(["leadMain", "leadLight", "owner", "verifier", "subagentMain", "subagentLight"]);
+export const SEAT_IDS = Object.freeze([
+  "leadMain",
+  "leadLight",
+  "owner",
+  "verifier",
+  "subagentMain",
+  "subagentLight",
+  "workerMain",
+  "workerLight",
+]);
 export const SEAT_FOLLOWS = Object.freeze({
   leadMain: null,
   leadLight: null,
@@ -25,6 +36,8 @@ export const SEAT_FOLLOWS = Object.freeze({
   verifier: "leadMain",
   subagentMain: "owner",
   subagentLight: "leadLight",
+  workerMain: null,
+  workerLight: null,
 });
 export const SEAT_NAMES = Object.freeze({
   leadMain: "Lead main",
@@ -33,13 +46,19 @@ export const SEAT_NAMES = Object.freeze({
   verifier: "Team verifier",
   subagentMain: "Subagent main",
   subagentLight: "Subagent light",
+  workerMain: "Browser & Computer use main",
+  workerLight: "Browser & Computer use light",
 });
 /** Which seats each spawning tool fills. */
 export const TOOL_SEATS = Object.freeze({
   session_create: Object.freeze(["leadMain", "leadLight"]),
   team_create: Object.freeze(["owner", "verifier"]),
   Agent: Object.freeze(["subagentMain", "subagentLight"]),
+  browser_agent: Object.freeze(["workerMain", "workerLight"]),
+  computer_use: Object.freeze(["workerMain", "workerLight"]),
 });
+export const WORKER_TIERS = Object.freeze(["main", "light"]);
+export const DEFAULT_WORKER_TIER = "main";
 export const EFFORTS = Object.freeze(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 export const RULE_KINDS = Object.freeze(["fixed", "avoid", "approval", "note"]);
 
@@ -49,18 +68,119 @@ const MAX_TEXT = 300;
 const MODEL_ID = /^[A-Za-z0-9][\w.:@+-]*(?:\/[\w.:@+-]+)+$/;
 
 // A fresh install's seats, from whichever of these providers is connected (detectConnected).
-const DEFAULT_MAIN = Object.freeze([
-  { provider: "anthropic", model: "anthropic/claude-opus-5-5", effort: "high" },
-  { provider: "agy", model: "agy/main/gemini-4-neon", effort: "medium" },
-  { provider: "openai-codex", model: "openai-codex/gpt-6-astra", effort: "high" },
+// Dec 15, 2026 per-effort benchmark + Antigravity quota-burn sweet spots.
+const DEFAULT_LEAD_MAIN = Object.freeze([
+  {
+    provider: "anthropic",
+    model: "anthropic/claude-opus-5-5",
+    effort: "high",
+    singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" },
+  },
+  {
+    provider: "agy",
+    model: "agy/main/gemini-4-neon",
+    effort: "high",
+    singleReserve: { model: "agy/main/gemini-4-neon", effort: "medium" },
+  },
+  {
+    provider: "openai-codex",
+    model: "openai-codex/gpt-6.3-astra",
+    effort: "high",
+    singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "high" },
+  },
 ]);
-const DEFAULT_LIGHT = Object.freeze([
-  { provider: "anthropic", model: "anthropic/claude-sonnet-5-5", effort: "high" },
-  { provider: "agy", model: "agy/main/gemini-4-neon", effort: "low" },
-  { provider: "openai-codex", model: "openai-codex/gpt-6.1-sol", effort: "medium" },
+const DEFAULT_LEAD_LIGHT = Object.freeze([
+  {
+    provider: "anthropic",
+    model: "anthropic/claude-sonnet-5-5",
+    effort: "high",
+    singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" },
+  },
+  {
+    provider: "agy",
+    model: "agy/main/gemini-4-neon",
+    effort: "low",
+    singleReserve: null,
+  },
+  {
+    provider: "openai-codex",
+    model: "openai-codex/gpt-6.2-sol",
+    effort: "medium",
+    singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "low" },
+  },
+]);
+const DEFAULT_WORKER_MAIN = Object.freeze([
+  {
+    provider: "anthropic",
+    model: "anthropic/claude-sonnet-5-5",
+    effort: "high",
+    singleReserve: { model: "anthropic/claude-opus-5-5", effort: "high" },
+  },
+  {
+    provider: "agy",
+    model: "agy/main/gemini-4-neon",
+    effort: "medium",
+    singleReserve: { model: "agy/main/gemini-4-neon", effort: "low" },
+  },
+  {
+    provider: "openai-codex",
+    model: "openai-codex/gpt-6.2-sol",
+    effort: "high",
+    singleReserve: { model: "openai-codex/gpt-6.3-astra", effort: "medium" },
+  },
+]);
+const DEFAULT_WORKER_LIGHT = Object.freeze([
+  {
+    provider: "anthropic",
+    model: "anthropic/claude-haiku-5-5",
+    effort: "high",
+    singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "medium" },
+  },
+  {
+    provider: "agy",
+    model: "agy/main/gemini-4-neon",
+    effort: "low",
+    singleReserve: null,
+  },
+  {
+    provider: "openai-codex",
+    model: "openai-codex/gpt-6.2-sol",
+    effort: "low",
+    singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "medium" },
+  },
+]);
+// API-only fallback when none of anthropic, agy, or openai-codex is connected.
+const DEFAULT_API_MAIN = Object.freeze([
+  { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
+  {
+    provider: "opengateway",
+    model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast",
+    effort: null,
+    singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null },
+  },
+  { provider: "google", model: "google/gemini-4-hydrogen", effort: "high", singleReserve: null },
+  { provider: "xai", model: "xai/grok-4.7", effort: "medium", singleReserve: null },
+  { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
+]);
+const DEFAULT_API_LIGHT = Object.freeze([
+  { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
+  {
+    provider: "opengateway",
+    model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast",
+    effort: null,
+    singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null },
+  },
+  { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
+  { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
+  { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
 ]);
 // Claude and Neon have a quota the recommendation reads; Codex joins the usual list only without them.
 const QUOTA_READ_PROVIDERS = new Set(["anthropic", "agy"]);
+
+export const LIVE_ALLOCATION_START = "<!-- RUBATO_LIVE_ALLOCATION_START -->";
+export const LIVE_ALLOCATION_END = "<!-- RUBATO_LIVE_ALLOCATION_END -->";
+export const QUOTA_SPREAD_START = "<!-- RUBATO_QUOTA_SPREAD_START -->";
+export const QUOTA_SPREAD_END = "<!-- RUBATO_QUOTA_SPREAD_END -->";
 
 export function allocationPath(env = process.env) {
   return env.RUBATO_AGENT_ALLOCATION_CONFIG
@@ -87,19 +207,29 @@ function entryList(raw, skip = new Set()) {
   const out = [];
   for (const item of Array.isArray(raw) ? raw : []) {
     const entry = normalizeEntry(item);
-    if (!entry || skip.has(entry.model) || out.some((other) => other.model === entry.model)) continue;
+    if (!entry) continue;
+    const isSkipped = skip instanceof Map
+      ? skip.has(entry.model) && (entry.effort === null || skip.get(entry.model).has(entry.effort))
+      : skip.has(entry.model);
+    if (isSkipped || out.some((other) => other.model === entry.model)) continue;
     out.push(entry);
     if (out.length === MAX_MODELS) break;
   }
   return out;
 }
 
-/** A seat's own lists, or null when it follows another. A model listed as usual is not also a reserve. */
+/** A seat's own lists, or null when it follows another. A usual model (at the same or unspecified effort) is not also a reserve. */
 export function normalizeSeat(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const usual = entryList(raw.usual);
-  const reserve = entryList(raw.reserve, new Set(usual.map((entry) => entry.model)));
-  return { usual, reserve };
+  const usualEfforts = new Map();
+  for (const entry of usual) {
+    if (!usualEfforts.has(entry.model)) usualEfforts.set(entry.model, new Set());
+    usualEfforts.get(entry.model).add(entry.effort);
+  }
+  const reserve = entryList(raw.reserve, usualEfforts);
+  const spreadQuota = raw.spreadQuota !== false;
+  return { usual, reserve, spreadQuota };
 }
 
 function modelList(raw) {
@@ -133,6 +263,15 @@ export function normalizeAllocation(raw) {
   return { seats, rules };
 }
 
+function normalizeVersion(value) {
+  return Number.isInteger(value) && value >= 1 ? value : null;
+}
+
+/** True when the stored file explicitly customizes at least one seat (notes/rules alone do not count). */
+export function hasCustomSeats(stored) {
+  return Boolean(stored && SEAT_IDS.some((id) => stored.seats[id] !== null));
+}
+
 /** Providers a fresh install can use, from the same places the worker defaults look (auth.json, the app's Antigravity accounts). */
 export function detectConnected(env = process.env) {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
@@ -146,6 +285,11 @@ export function detectConnected(env = process.env) {
     }
   } catch { /* no auth file yet */ }
   if (env.ANTHROPIC_API_KEY?.trim() || env.ANTHROPIC_OAUTH_TOKEN?.trim()) connected.add("anthropic");
+  if (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim()) connected.add("b-ai");
+  if (env.OPENGATEWAY_API_KEY?.trim()) connected.add("opengateway");
+  if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) connected.add("google");
+  if (env.XAI_API_KEY?.trim()) connected.add("xai");
+  if (env.NANOGPT_API_KEY?.trim()) connected.add("nanogpt");
   const state = env.RUBATO_T3_STATE_DIR?.trim()
     || join(env.RUBATO_T3_HOME?.trim() || env.T3CODE_HOME?.trim() || join(home, ".rubato", "t3-home"), "userdata");
   try {
@@ -157,20 +301,33 @@ export function detectConnected(env = process.env) {
   return connected;
 }
 
-function defaultSeat(candidates, connected) {
-  const available = candidates.filter((candidate) => connected.has(candidate.provider));
-  const withQuota = available.filter((candidate) => QUOTA_READ_PROVIDERS.has(candidate.provider));
-  const usual = withQuota.length > 0 ? withQuota : available.slice(0, 1);
-  const reserve = available.filter((candidate) => !usual.includes(candidate));
+function defaultSeat(primaryCandidates, apiCandidates, connected) {
   const entry = ({ model, effort }) => ({ model, effort });
-  return { usual: usual.map(entry), reserve: reserve.map(entry) };
+  const available = primaryCandidates.filter((candidate) => connected.has(candidate.provider));
+  if (available.length > 0) {
+    const withQuota = available.filter((candidate) => QUOTA_READ_PROVIDERS.has(candidate.provider));
+    const usual = withQuota.length > 0 ? withQuota : available.slice(0, 1);
+    const reserve = available.length === 1
+      ? (available[0].singleReserve ? [available[0].singleReserve] : [])
+      : available.filter((candidate) => !usual.includes(candidate));
+    return { usual: usual.map(entry), reserve: reserve.map(entry), spreadQuota: true };
+  }
+  const apiAvailable = apiCandidates.filter((candidate) => connected.has(candidate.provider));
+  if (apiAvailable.length === 0) return { usual: [], reserve: [], spreadQuota: true };
+  const usual = apiAvailable.slice(0, 1);
+  const reserve = apiAvailable.length === 1
+    ? (apiAvailable[0].singleReserve ? [apiAvailable[0].singleReserve] : [])
+    : apiAvailable.slice(1);
+  return { usual: usual.map(entry), reserve: reserve.map(entry), spreadQuota: true };
 }
 
-/** What the two lead seats hold when nothing is stored: today's connected providers, not anyone's table. */
+/** What standalone seats hold when nothing is stored: today's connected providers, not anyone's table. */
 export function defaultAllocation(connected = new Set()) {
   const seats = Object.fromEntries(SEAT_IDS.map((id) => [id, null]));
-  seats.leadMain = defaultSeat(DEFAULT_MAIN, connected);
-  seats.leadLight = defaultSeat(DEFAULT_LIGHT, connected);
+  seats.leadMain = defaultSeat(DEFAULT_LEAD_MAIN, DEFAULT_API_MAIN, connected);
+  seats.leadLight = defaultSeat(DEFAULT_LEAD_LIGHT, DEFAULT_API_LIGHT, connected);
+  seats.workerMain = defaultSeat(DEFAULT_WORKER_MAIN, DEFAULT_API_MAIN, connected);
+  seats.workerLight = defaultSeat(DEFAULT_WORKER_LIGHT, DEFAULT_API_LIGHT, connected);
   return { seats, rules: [] };
 }
 
@@ -183,6 +340,24 @@ function readStored(configPath) {
   }
 }
 
+function writeFileAtomic(path, payload) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+/** Lightweight stamp of the allocation file on disk, for mid-window change detection. */
+export function allocationConfigStamp({ env = process.env, configPath } = {}) {
+  const path = configPath ?? allocationPath(env);
+  try {
+    const info = statSync(path);
+    return `${info.mtimeMs}:${info.size}:${info.ino}`;
+  } catch {
+    return "missing";
+  }
+}
+
 /**
  * The allocation in force. `stored` is what the file says (null seats follow); `allocation` fills
  * an unset lead seat from the connected-provider default, so every seat resolves.
@@ -191,17 +366,35 @@ export function readAllocation({ env = process.env, configPath, connected } = {}
   const path = configPath ?? allocationPath(env);
   const { raw, configError } = readStored(path);
   const stored = raw === null ? null : normalizeAllocation(raw);
+  const acknowledgedVersion = raw === null ? null : normalizeVersion(raw.acknowledgedDefaultsVersion);
   const fallback = defaultAllocation(connected ?? detectConnected(env));
   const allocation = stored === null
     ? fallback
     : {
-      seats: { ...stored.seats, leadMain: stored.seats.leadMain ?? fallback.seats.leadMain, leadLight: stored.seats.leadLight ?? fallback.seats.leadLight },
+      seats: {
+        ...stored.seats,
+        leadMain: stored.seats.leadMain ?? fallback.seats.leadMain,
+        leadLight: stored.seats.leadLight ?? fallback.seats.leadLight,
+        workerMain: stored.seats.workerMain ?? fallback.seats.workerMain,
+        workerLight: stored.seats.workerLight ?? fallback.seats.workerLight,
+      },
       rules: stored.rules,
     };
-  return { stored, allocation, defaults: fallback, configPath: path, configError };
+  const custom = hasCustomSeats(stored);
+  const defaultsUpdate = {
+    available: custom && (acknowledgedVersion ?? 1) < DEFAULTS_VERSION,
+    version: DEFAULTS_VERSION,
+    acknowledgedVersion,
+    summary: DEFAULTS_UPDATE_SUMMARY,
+  };
+  return { stored, allocation, defaults: fallback, configPath: path, configError, hasCustomSeats: custom, defaultsUpdate };
 }
 
-/** Replace the whole stored allocation (the page sends all of it), or remove the file when `reset` is true. */
+/**
+ * Replace the stored allocation (the page sends all of it), adopt new upstream defaults while
+ * keeping rules/notes (`adoptDefaults: true`), dismiss the defaults update notice
+ * (`dismissDefaultsUpdate: true` / `acknowledgeDefaultsVersion`), or remove the file (`reset: true`).
+ */
 export function writeAllocation(input, { env = process.env, configPath, connected } = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Agent allocation must be an object.");
   const path = configPath ?? allocationPath(env);
@@ -209,13 +402,116 @@ export function writeAllocation(input, { env = process.env, configPath, connecte
     rmSync(path, { force: true });
     return readAllocation({ env, configPath: path, connected });
   }
+  const { raw: existingRaw } = readStored(path);
+  const existingStored = existingRaw === null ? null : normalizeAllocation(existingRaw);
+  const existingAck = existingRaw === null ? null : normalizeVersion(existingRaw.acknowledgedDefaultsVersion);
+
+  if (input.adoptDefaults === true) {
+    const rules = existingStored?.rules ?? [];
+    if (rules.length === 0) {
+      rmSync(path, { force: true });
+    } else {
+      writeFileAtomic(path, {
+        version: ALLOCATION_VERSION,
+        acknowledgedDefaultsVersion: DEFAULTS_VERSION,
+        seats: {},
+        rules,
+      });
+    }
+    return readAllocation({ env, configPath: path, connected });
+  }
+
+  if (input.dismissDefaultsUpdate === true || input.acknowledgeDefaultsVersion !== undefined) {
+    if (existingStored === null) return readAllocation({ env, configPath: path, connected });
+    const ack = normalizeVersion(input.acknowledgeDefaultsVersion) ?? DEFAULTS_VERSION;
+    const kept = Object.fromEntries(Object.entries(existingStored.seats).filter(([, seat]) => seat !== null));
+    writeFileAtomic(path, {
+      version: ALLOCATION_VERSION,
+      acknowledgedDefaultsVersion: ack,
+      seats: kept,
+      rules: existingStored.rules,
+    });
+    return readAllocation({ env, configPath: path, connected });
+  }
+
   const { seats, rules } = normalizeAllocation(input);
   const kept = Object.fromEntries(Object.entries(seats).filter(([, seat]) => seat !== null));
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ version: ALLOCATION_VERSION, seats: kept, rules }, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, path);
+  const nextHasCustom = Object.keys(kept).length > 0;
+  const prevHasCustom = hasCustomSeats(existingStored);
+  let ack = normalizeVersion(input.acknowledgedDefaultsVersion);
+  if (ack === null) {
+    ack = nextHasCustom && !prevHasCustom ? DEFAULTS_VERSION : existingAck;
+  }
+  writeFileAtomic(path, {
+    version: ALLOCATION_VERSION,
+    ...(ack !== null ? { acknowledgedDefaultsVersion: ack } : {}),
+    seats: kept,
+    rules,
+  });
   return readAllocation({ env, configPath: path, connected });
+}
+
+/**
+ * Manage standing model notes in `~/.rubato/agent-allocation.json` without ever materializing
+ * default seats into `stored.seats` (untouched seats remain null so they keep auto-tracking
+ * upstream defaults).
+ */
+export function mutateAllocationNotes({ action, text } = {}, { env = process.env, configPath, connected } = {}) {
+  const path = configPath ?? allocationPath(env);
+  const { raw: existingRaw, configError } = readStored(path);
+  if (configError) throw new Error(`Agent allocation file is ${configError} (${path}).`);
+  const existingStored = existingRaw === null ? normalizeAllocation({}) : normalizeAllocation(existingRaw);
+  const existingAck = existingRaw === null ? null : normalizeVersion(existingRaw.acknowledgedDefaultsVersion);
+  const keptSeats = Object.fromEntries(Object.entries(existingStored.seats).filter(([, seat]) => seat !== null));
+  const notesOf = (rules) => rules.filter((rule) => rule.kind === "note").map((rule) => rule.text);
+
+  if (action === "list") {
+    return { action: "list", notes: notesOf(existingStored.rules), status: readAllocation({ env, configPath: path, connected }) };
+  }
+  const cleaned = cleanText(text);
+  if (!cleaned) throw new Error(`Note text is required for action "${action}".`);
+
+  if (action === "add") {
+    const lower = cleaned.toLowerCase();
+    const duplicate = existingStored.rules.some((rule) => rule.kind === "note" && rule.text.toLowerCase() === lower);
+    if (duplicate) {
+      return { action: "add", added: false, note: cleaned, notes: notesOf(existingStored.rules), status: readAllocation({ env, configPath: path, connected }) };
+    }
+    if (existingStored.rules.length >= MAX_RULES) {
+      throw new Error(`Cannot add note: maximum of ${MAX_RULES} rules/notes reached. Remove an outdated note first.`);
+    }
+    const nextRules = [...existingStored.rules, { kind: "note", text: cleaned }];
+    writeFileAtomic(path, {
+      version: ALLOCATION_VERSION,
+      ...(existingAck !== null ? { acknowledgedDefaultsVersion: existingAck } : {}),
+      seats: keptSeats,
+      rules: nextRules,
+    });
+    return { action: "add", added: true, note: cleaned, notes: notesOf(nextRules), status: readAllocation({ env, configPath: path, connected }) };
+  }
+
+  if (action === "remove") {
+    const lower = cleaned.toLowerCase();
+    const removed = [];
+    const nextRules = existingStored.rules.filter((rule) => {
+      if (rule.kind === "note" && (rule.text.toLowerCase() === lower || rule.text.toLowerCase().includes(lower))) {
+        removed.push(rule.text);
+        return false;
+      }
+      return true;
+    });
+    if (removed.length > 0) {
+      writeFileAtomic(path, {
+        version: ALLOCATION_VERSION,
+        ...(existingAck !== null ? { acknowledgedDefaultsVersion: existingAck } : {}),
+        seats: keptSeats,
+        rules: nextRules,
+      });
+    }
+    return { action: "remove", removed, notes: notesOf(nextRules), status: readAllocation({ env, configPath: path, connected }) };
+  }
+
+  throw new Error(`Unknown allocation note action: ${String(action)}`);
 }
 
 /** The seat a following seat copies, walking the chain to one with its own lists. */
@@ -227,10 +523,25 @@ export function seatSource(allocation, seatId) {
 
 /** A seat's usual and reserve lists, with models a rule keeps out of that seat removed. */
 export function resolveSeat(allocation, seatId) {
-  const own = allocation.seats[seatSource(allocation, seatId)] ?? { usual: [], reserve: [] };
+  const own = allocation.seats[seatSource(allocation, seatId)] ?? { usual: [], reserve: [], spreadQuota: true };
   const avoid = new Set(allocation.rules.filter((rule) => rule.kind === "avoid" && rule.seat === seatId).flatMap((rule) => rule.models));
   const keep = (entry) => !avoid.has(entry.model);
-  return { usual: own.usual.filter(keep), reserve: own.reserve.filter(keep), avoid: [...avoid] };
+  return {
+    usual: own.usual.filter(keep),
+    reserve: own.reserve.filter(keep),
+    avoid: [...avoid],
+    spreadQuota: own.spreadQuota !== false,
+  };
+}
+
+/** True when a resolved seat spreads across 2+ usual models by quota headroom and pace. */
+export function seatUsesQuotaSpread(seat) {
+  return seat?.spreadQuota !== false && Array.isArray(seat?.usual) && seat.usual.length >= 2;
+}
+
+/** True when any resolved seat in `seatIds` uses quota spreading. */
+export function anySeatUsesQuotaSpread(allocation, seatIds = SEAT_IDS) {
+  return seatIds.some((id) => seatUsesQuotaSpread(resolveSeat(allocation, id)));
 }
 
 // ── What agents read ─────────────────────────────────────────────────────────
@@ -242,8 +553,10 @@ export function formatEntry({ model, effort }) {
 const list = (entries) => entries.map(formatEntry).join(", ");
 
 function seatLine(allocation, seatId) {
-  const { usual, reserve, avoid } = resolveSeat(allocation, seatId);
-  const parts = [usual.length > 0 ? `usual ${list(usual)}` : "no usual model set (use the default model)"];
+  const seat = resolveSeat(allocation, seatId);
+  const { usual, reserve, avoid } = seat;
+  const mode = usual.length >= 2 ? (seatUsesQuotaSpread(seat) ? " [quota spread]" : " [priority order]") : "";
+  const parts = [usual.length > 0 ? `usual ${list(usual)}${mode}` : "no usual model set (use the default model)"];
   if (reserve.length > 0) parts.push(`reserve ${list(reserve)}`);
   if (avoid.length > 0) parts.push(`never ${avoid.join(", ")}`);
   return `- ${SEAT_NAMES[seatId]}: ${parts.join("; ")}`;
@@ -258,15 +571,45 @@ function ruleLines(allocation) {
   });
 }
 
-/** The allocation for the seats a spawning tool fills, as the tool description shows it. */
+/** The allocation for the named seats, rendered with per-seat quota-spread vs priority-order mode. */
 export function formatAllocation(allocation, seatIds) {
+  const spreads = anySeatUsesQuotaSpread(allocation, seatIds);
+  const footer = spreads
+    ? "Seats marked [quota spread] take turns by quota headroom and pace (the Recommend order in the Quota line or `rubato auth usage`); " +
+      "other seats follow their listed priority order. Use a reserve model only when every usual model is out."
+    : "Use each seat's usual models in listed priority order; use a reserve model only when every usual model is unavailable or out.";
   return [
     "Model allocation from Settings › Models (a model or effort the user names still wins):",
     ...seatIds.map((id) => seatLine(allocation, id)),
     ...ruleLines(allocation),
-    "Usual models take turns by quota headroom and pace (the Recommend order in the Quota line or `rubato auth usage`); " +
-      "a reserve model only when every usual model is out.",
+    footer,
   ].join("\n");
+}
+
+/** Live allocation block injected into Skill(model-guide) on read. */
+export function renderLiveAllocationForModelGuide(allocation) {
+  return formatAllocation(allocation, SEAT_IDS);
+}
+
+/**
+ * Inject the user's live resolved allocation into `model-guide/SKILL.md` content and conditionally
+ * omit quota-spreading prose when no seat has quota spreading enabled.
+ */
+export function injectModelGuideAllocation(markdown, allocation) {
+  if (typeof markdown !== "string") return markdown;
+  let out = markdown;
+  const liveBlock = renderLiveAllocationForModelGuide(allocation);
+  const allocPattern = new RegExp(`${LIVE_ALLOCATION_START}[\\s\\S]*?${LIVE_ALLOCATION_END}`);
+  if (allocPattern.test(out)) {
+    out = out.replace(allocPattern, () => liveBlock);
+  }
+  const quotaPattern = new RegExp(`\\n?${QUOTA_SPREAD_START}([\\s\\S]*?)${QUOTA_SPREAD_END}\\n?`, "g");
+  if (anySeatUsesQuotaSpread(allocation)) {
+    out = out.replace(quotaPattern, (_, body) => `\n${body.trim()}\n`);
+  } else {
+    out = out.replace(quotaPattern, "\n");
+  }
+  return out.replace(/\n{3,}/g, "\n\n");
 }
 
 /** The quota pool a model draws on, named as rubato-usage.mjs names lead pools; null when quota is not read for it. */
@@ -282,23 +625,25 @@ export function modelPool(model) {
 
 /**
  * A seat's models in the order to use them now. `pools` are rubato-usage.mjs leadPoolStates: a pool
- * marked out drops its models, readable pools go first by tier and score, models without a read
- * quota keep their place after them. Reserve models come in only when no usual model is left.
+ * marked out drops its models. When quota spreading is enabled on a seat with 2+ usual models,
+ * readable pools go first by tier and score and models without a read quota follow; otherwise
+ * listed priority order is preserved. Reserve models come in only when no usual model is left.
  */
 export function orderSeat(seat, pools = []) {
   const byLabel = new Map(pools.map((pool) => [pool.label, pool]));
-  const rank = (entries) => entries
+  const rank = (entries, spread) => entries
     .map((entry, index) => ({ entry, index, pool: byLabel.get(modelPool(entry.model)) }))
     .filter((item) => !item.pool?.out)
     .sort((a, b) => {
+      if (!spread) return a.index - b.index;
       if (a.pool && b.pool) return (a.pool.tier - b.pool.tier) || (b.pool.score - a.pool.score) || (a.index - b.index);
       if (a.pool || b.pool) return a.pool ? -1 : 1;
       return a.index - b.index;
     })
     .map((item) => item.entry);
-  const usual = rank(seat.usual);
+  const usual = rank(seat.usual, seatUsesQuotaSpread(seat));
   if (usual.length > 0 || seat.usual.length === 0) return { picks: usual, reserve: false };
-  return { picks: rank(seat.reserve), reserve: true };
+  return { picks: rank(seat.reserve, seat?.spreadQuota !== false && seat.reserve.length >= 2), reserve: true };
 }
 
 /** One line per call site: each seat's models in the order to use them now. */
@@ -316,47 +661,140 @@ export function formatRules(allocation) {
   return ruleLines(allocation).map((line) => line.slice(2)).join(" | ");
 }
 
-// ── Tool descriptions ────────────────────────────────────────────────────────
-
-export const TOOL_DESCRIPTION_SUFFIX = Symbol.for("rubato.toolDescriptionSuffix.v1");
-
-/** A reader that re-reads the file only when it changed, for a description rebuilt on every tool refresh. */
-export function cachedAllocationReader({ env = process.env, configPath } = {}) {
-  const path = configPath ?? allocationPath(env);
-  let key;
-  let value;
-  return () => {
-    let stamp = "missing";
-    try {
-      const info = statSync(path);
-      stamp = `${info.mtimeMs}:${info.size}`;
-    } catch { /* default allocation */ }
-    // A missing file follows the connected providers, which can change without touching it.
-    if (stamp !== key || stamp === "missing") {
-      value = readAllocation({ env, configPath: path }).allocation;
-      key = stamp;
-    }
-    return value;
-  };
+export function normalizeWorkerTier(tier, fallback = DEFAULT_WORKER_TIER) {
+  if (typeof tier !== "string") return fallback;
+  const lower = tier.trim().toLowerCase();
+  return WORKER_TIERS.includes(lower) ? lower : fallback;
 }
 
-/** The text a spawning tool's description ends with; empty for any other tool. */
-export function allocationSuffix(toolName, allocation) {
-  const seats = TOOL_SEATS[toolName];
-  return seats && toolName !== "session_create" ? `\n\n${formatAllocation(allocation, seats)}` : "";
+export function workerSeatForTier(tier = DEFAULT_WORKER_TIER) {
+  return normalizeWorkerTier(tier, DEFAULT_WORKER_TIER) === "light" ? "workerLight" : "workerMain";
+}
+
+/** Coarse provider family for cross-family verifier preference (anthropic / google / openai / other). */
+export function providerFamily(model) {
+  const raw = String(model ?? "").trim().toLowerCase();
+  const [provider, ...rest] = raw.split("/");
+  const slug = rest.join("/");
+  if (provider === "anthropic" || slug.includes("claude")) return "anthropic";
+  if (provider === "agy" || provider === "google" || provider === "google-vertex" || slug.includes("gemini")) return "google";
+  if (provider === "openai-codex" || provider === "openai" || slug.includes("gpt-")) return "openai";
+  return provider || "other";
+}
+
+function matchAvailableModel(model, availableSet) {
+  if (!availableSet) return model;
+  if (availableSet.has(model)) return model;
+  if (model.startsWith("agy/")) {
+    const parts = model.split("/");
+    if (parts.length >= 3 && ["main", "default"].includes(parts[1])) {
+      const shortId = `agy/${parts.slice(2).join("/")}`;
+      if (availableSet.has(shortId)) return shortId;
+    } else if (parts.length === 2) {
+      const mainId = `agy/main/${parts[1]}`;
+      if (availableSet.has(mainId)) return mainId;
+    }
+  }
+  return null;
 }
 
 /**
- * Let the stock tool wrapper (parity-gaps/slim.mjs) end the Agent and team_create descriptions with
- * the allocation. One per process: every session in it belongs to the same person.
+ * Ordered `(model, effort)` candidate chain for any seat in Settings › Models › Agent allocation.
+ * Respects usual models, `spreadQuota` with optional `pools`, `avoid` rules, reserve fallbacks,
+ * optional live `availableModels` catalog filtering, and optional cross-family preference
+ * (`preferDifferentFamilyFrom`, e.g. for team verifiers vs owners).
  */
-export function installToolDescriptionAllocation({ env = process.env, read = cachedAllocationReader({ env }) } = {}) {
-  globalThis[TOOL_DESCRIPTION_SUFFIX] = (toolName) => {
-    if (!TOOL_SEATS[toolName] || toolName === "session_create") return "";
-    try {
-      return allocationSuffix(toolName, read());
-    } catch {
-      return "";
-    }
+export function resolveSeatCandidates({
+  seatId,
+  allocation,
+  env = process.env,
+  configPath,
+  connected,
+  pools = [],
+  availableModels,
+  preferDifferentFamilyFrom = [],
+  explicitModel,
+  explicitEffort,
+} = {}) {
+  const effortOverride = typeof explicitEffort === "string" && EFFORTS.includes(explicitEffort.trim())
+    ? explicitEffort.trim()
+    : null;
+  if (typeof explicitModel === "string" && explicitModel.trim()) {
+    return [{ model: explicitModel.trim(), effort: effortOverride }];
+  }
+  if (!SEAT_IDS.includes(seatId)) return [];
+  const resolvedAlloc = allocation ?? readAllocation({ env, configPath, connected }).allocation;
+  const seat = resolveSeat(resolvedAlloc, seatId);
+  const byLabel = new Map(pools.map((pool) => [pool.label, pool]));
+  const availableSet = Array.isArray(availableModels)
+    ? new Set(availableModels.filter((m) => typeof m === "string" && m.trim()).map((m) => m.trim()))
+    : null;
+  const avoidFamilies = new Set(
+    (Array.isArray(preferDifferentFamilyFrom) ? preferDifferentFamilyFrom : [])
+      .filter((m) => typeof m === "string" && m.trim())
+      .map(providerFamily),
+  );
+
+  const rank = (entries, spread) => {
+    const ranked = entries
+      .map((entry, index) => {
+        const matchedModel = matchAvailableModel(entry.model, availableSet);
+        if (!matchedModel) return null;
+        return {
+          entry: { model: matchedModel, effort: entry.effort ?? null },
+          index,
+          pool: byLabel.get(modelPool(entry.model)),
+          sameFamily: avoidFamilies.size > 0 && avoidFamilies.has(providerFamily(matchedModel)),
+        };
+      })
+      .filter((item) => item !== null && !item.pool?.out)
+      .sort((a, b) => {
+        if (a.sameFamily !== b.sameFamily) return a.sameFamily ? 1 : -1;
+        if (!spread) return a.index - b.index;
+        if (a.pool && b.pool) return (a.pool.tier - b.pool.tier) || (b.pool.score - a.pool.score) || (a.index - b.index);
+        if (a.pool || b.pool) return a.pool ? -1 : 1;
+        return a.index - b.index;
+      });
+    return ranked.map((item) => item.entry);
   };
+
+  const usual = rank(seat.usual, seatUsesQuotaSpread(seat));
+  const reserve = rank(seat.reserve, seat?.spreadQuota !== false && seat.reserve.length >= 2);
+  const out = [];
+  const seen = new Set();
+  for (const entry of [...usual, ...reserve]) {
+    if (seen.has(entry.model)) continue;
+    seen.add(entry.model);
+    out.push({ model: entry.model, effort: effortOverride ?? entry.effort ?? null });
+  }
+  return out;
+}
+
+/**
+ * Ordered `(model, effort)` candidate chain for the unified Browser & Computer use worker.
+ * Respects usual models, `spreadQuota` with optional `pools`, `avoid` rules, reserve fallbacks,
+ * and connected-provider defaults so 0-turn failover can walk the entire seat chain.
+ */
+export function resolveWorkerCandidates({
+  tier = DEFAULT_WORKER_TIER,
+  allocation,
+  env = process.env,
+  configPath,
+  connected,
+  pools = [],
+  availableModels,
+  explicitModel,
+  explicitEffort,
+} = {}) {
+  return resolveSeatCandidates({
+    seatId: workerSeatForTier(tier),
+    allocation,
+    env,
+    configPath,
+    connected,
+    pools,
+    availableModels,
+    explicitModel,
+    explicitEffort,
+  });
 }

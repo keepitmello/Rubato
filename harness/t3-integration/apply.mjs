@@ -91,7 +91,7 @@ import { statusBoardEdits, statusBoardOverlays } from './status-board-edits.mjs'
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const hash = (value) => createHash('sha256').update(value).digest('hex');
-const overlays = ['apps/server/src/provider/Drivers/RubatoPiDriver.ts', 'apps/server/src/provider/Drivers/RubatoPiDriver.test.ts', 'apps/server/src/provider/RubatoPiSessions.ts', 'apps/server/src/provider/RubatoPiInventory.ts', 'apps/web/src/components/RubatoIcon.tsx', 'apps/web/src/components/DeepSeekIcon.tsx', 'apps/web/src/components/OpenGatewayIcon.tsx', 'apps/web/src/components/ZhipuIcon.tsx', 'apps/web/src/components/GeminiIcon.tsx', 'apps/web/src/components/chat/rubatoModelIcons.tsx', 'apps/server/src/workspace/createWorkspaceFile.ts', 'apps/web/src/components/files/NewMarkdownNoteDialog.tsx', 'apps/desktop/src/updates/RubatoUpdates.ts', 'apps/web/src/components/desktop/RubatoUpdateDialog.tsx'];
+const overlays = ['apps/server/src/provider/Drivers/RubatoPiDriver.ts', 'apps/server/src/provider/Drivers/RubatoPiDriver.test.ts', 'apps/server/src/provider/RubatoPiSessions.ts', 'apps/server/src/provider/RubatoPiInventory.ts', 'apps/web/src/components/RubatoIcon.tsx', 'apps/web/src/components/DeepSeekIcon.tsx', 'apps/web/src/components/OpenGatewayIcon.tsx', 'apps/web/src/components/ZhipuIcon.tsx', 'apps/web/src/components/GeminiIcon.tsx', 'apps/web/src/components/chat/rubatoModelIcons.tsx', 'apps/server/src/workspace/createWorkspaceFile.ts', 'apps/web/src/components/files/NewMarkdownNoteDialog.tsx', 'apps/desktop/src/updates/RubatoUpdates.ts', 'apps/web/src/components/desktop/RubatoUpdateDialog.tsx', 'apps/web/src/components/desktop/RubatoAllocationDefaultsNotice.tsx', 'apps/web/src/components/desktop/RubatoAllocationDefaultsNotice.test.tsx', 'apps/web/src/components/settings/RubatoAgentAllocation.test.tsx'];
 overlays.push('apps/web/src/environments/primary/auth.recovery.test.ts');
 overlays.push('apps/web/src/components/chat/rubatoModelIcons.test.ts');
 // 값이 [anchor, addition] 이면 anchor 앞에 붙이고, [from, to, 'replace'] 면 갈아끼운다.
@@ -246,8 +246,8 @@ const edits = {
   ],
   'apps/web/src/routes/__root.tsx': [
     ['import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";',
-      'import { RubatoUpdateDialog } from "../components/desktop/RubatoUpdateDialog";\n'],
-    ['      <SshPasswordPromptDialog />', '      <RubatoUpdateDialog />\n'],
+      'import { RubatoUpdateDialog } from "../components/desktop/RubatoUpdateDialog";\nimport { RubatoAllocationDefaultsNotice } from "../components/desktop/RubatoAllocationDefaultsNotice";\n'],
+    ['      <SshPasswordPromptDialog />', '      <RubatoUpdateDialog />\n      <RubatoAllocationDefaultsNotice />\n'],
   ],
   // Creation is a separate RPC so an older server cannot silently ignore a
   // create-only flag and route the request to its overwriting writeFile method.

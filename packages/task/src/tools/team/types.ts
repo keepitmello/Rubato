@@ -51,9 +51,21 @@ export type TeamToolsService = {
   rejectShutdown(teamRunId: string, member: string, reason: string): Promise<RuntimeState>
 }
 
+export type TeamSeatModelPick = {
+  readonly model: string
+  readonly effort?: string | null
+}
+
+export type ResolveTeamSeatModel = (input: {
+  readonly seat: "owner" | "verifier"
+  readonly availableModels: readonly string[]
+  readonly preferDifferentFamilyFrom?: readonly string[]
+}) => TeamSeatModelPick | undefined
+
 export type TeamToolDeps = {
   readonly service: TeamToolsService
   readonly models?: ModelCatalog
+  readonly resolveSeatModel?: ResolveTeamSeatModel
 }
 
 export type LeadTeamToolDeps = TeamToolDeps

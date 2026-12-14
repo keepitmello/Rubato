@@ -14,13 +14,17 @@ import {
 	DEFAULT_COMPUTER_USE_TIER,
 	computerUseSupportedOnPlatform,
 	normalizeComputerUseTier,
-	readComputerUseSettings,
-	resolveComputerUseModelCandidatesForTier,
-	resolveDefaultComputerUseModel,
+	resolveComputerUseCandidates,
 } from "./computer-use-config.mjs";
 import { normalizeThinkingLevel, parsePiJsonOutput, resolvePiCliPath } from "./ego-browser-run.mjs";
 import { saveWorkerResult, watchWorkerStop, workerFiles, workerProgress, workerProcessCleanup } from "./worker-control.mjs";
-import { isAgyModel, resolveRubatoProviderOverlayPath, runAgyWorker, runWorkerWithFailover } from "./worker-models.mjs";
+import {
+	isAgyModel,
+	parseWorkerCandidateSpec,
+	resolveRubatoProviderOverlayPath,
+	runAgyWorker,
+	runWorkerWithFailover,
+} from "./worker-models.mjs";
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 
@@ -296,7 +300,9 @@ function runPiCuaAttempt({
 async function main() {
 	const opts = parseCliArgs(process.argv.slice(2));
 	const tier = normalizeComputerUseTier(opts.tier, DEFAULT_COMPUTER_USE_TIER);
-	const thinking = normalizeThinkingLevel(opts.effort, DEFAULT_COMPUTER_USE_THINKING);
+	const explicitEffort = typeof opts.effort === "string" && opts.effort.trim()
+		? normalizeThinkingLevel(opts.effort, DEFAULT_COMPUTER_USE_THINKING)
+		: undefined;
 	const session = (opts.session || "cua-1").trim() || "cua-1";
 	const workerEnv = buildWorkerEnv();
 	const dir = opts.promptFile ? dirname(resolve(opts.promptFile)) : null;
@@ -308,15 +314,24 @@ async function main() {
 	};
 	const explicitFallbackList = String(opts.fallbackModels || "")
 		.split(",")
-		.map((item) => item.trim())
+		.map((item) => parseWorkerCandidateSpec(item, explicitEffort ?? null))
 		.filter(Boolean);
-	const primaryModel = (opts.model || "").trim();
-	const candidates = explicitFallbackList.length > 0
-		? [...new Set([primaryModel, ...explicitFallbackList].filter(Boolean))]
-		: primaryModel
-			? [primaryModel]
-			: resolveComputerUseModelCandidatesForTier(readComputerUseSettings({ env: workerEnv }), tier, workerEnv);
-	const initialModel = candidates[0] || resolveDefaultComputerUseModel(workerEnv, tier) || "";
+	const primarySpec = parseWorkerCandidateSpec(opts.model || "", explicitEffort ?? null);
+	let candidates;
+	if (explicitFallbackList.length > 0) {
+		const seen = new Set();
+		candidates = [primarySpec, ...explicitFallbackList].filter((entry) => {
+			if (!entry || seen.has(entry.model)) return false;
+			seen.add(entry.model);
+			return true;
+		});
+	} else if (primarySpec) {
+		candidates = [primarySpec];
+	} else {
+		candidates = resolveComputerUseCandidates({ tier, env: workerEnv, explicitEffort });
+	}
+	const initialModel = candidates[0]?.model || "";
+	const initialEffort = normalizeThinkingLevel(candidates[0]?.effort ?? explicitEffort, DEFAULT_COMPUTER_USE_THINKING);
 	const fail = (error, extra = {}) => {
 		finish({
 			ok: false,
@@ -324,7 +339,7 @@ async function main() {
 			tier,
 			session,
 			model: extra.model || initialModel || undefined,
-			effortSetting: thinking,
+			effortSetting: extra.effortSetting || initialEffort,
 			error,
 			...extra,
 		});
@@ -356,13 +371,14 @@ async function main() {
 	const outcome = await runWorkerWithFailover({
 		candidates,
 		dir,
-		runCandidate: async (candidateModel) => {
+		runCandidate: async (candidateModel, _idx, entry) => {
+			const candidateThinking = normalizeThinkingLevel(entry?.effort ?? explicitEffort, DEFAULT_COMPUTER_USE_THINKING);
 			if (isAgyModel(candidateModel)) {
 				const res = await runAgyWorker({
 					prompt,
 					systemPrompt: buildCuaWorkerSystemPrompt(session, new Date(), { env: workerEnv }),
 					model: candidateModel,
-					effort: thinking,
+					effort: candidateThinking,
 					cwd: process.cwd(),
 					env: workerEnv,
 					timeoutMs: opts.timeoutMs,
@@ -372,24 +388,26 @@ async function main() {
 				});
 				return {
 					...res,
+					effortSetting: res.effortSetting ?? candidateThinking,
 					...(res.sessionId ? { agySessionId: res.sessionId } : {}),
 				};
 			}
 			if (!piCli) {
 				return { ok: false, turns: 0, error: "Could not locate @earendil-works/pi-coding-agent CLI to run the computer-use worker." };
 			}
-			return runPiCuaAttempt({
+			const res = await runPiCuaAttempt({
 				piCli,
 				workerEnv,
 				dir,
 				session,
 				sessionFile,
-				thinking,
+				thinking: candidateThinking,
 				model: candidateModel,
 				prompt,
 				timeoutMs: opts.timeoutMs,
 				progress,
 			});
+			return { ...res, effortSetting: candidateThinking };
 		},
 	});
 
@@ -401,7 +419,7 @@ async function main() {
 			session,
 			answer: outcome.answer,
 			model: outcome.model,
-			effortSetting: outcome.effortSetting ?? thinking,
+			effortSetting: outcome.effortSetting ?? initialEffort,
 			turns: outcome.turns,
 			usage: outcome.usage,
 			...(outcome.sessionFile ? { sessionFile: outcome.sessionFile } : {}),

@@ -63,6 +63,43 @@ test("models service reads, saves and resets the agent allocation", async (t) =>
   await assert.rejects(service.handle("allocation-update", null), /must be an object/);
 });
 
+test("models service handles spreadQuota, versioned defaultsUpdate, adoptDefaults (preserving notes), and dismissDefaultsUpdate", async (t) => {
+  const { writeFileSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "rubato-models-ver-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const allocationPath = join(dir, "agent-allocation.json");
+  const service = createModelsService({ allocationPath, connected: new Set(["anthropic", "agy", "openai-codex"]), env: { HOME: dir } });
+
+  // Legacy v1 customized file surfaces defaultsUpdate.available === true.
+  writeFileSync(allocationPath, JSON.stringify({
+    version: 1,
+    seats: {
+      leadMain: { usual: [{ model: "anthropic/claude-opus-5-5", effort: "high" }, { model: "agy/main/gemini-4-neon", effort: "medium" }], reserve: [], spreadQuota: false },
+    },
+    rules: [{ kind: "note", text: "Keep my note." }],
+  }));
+  const legacy = await service.handle("allocation-status");
+  assert.equal(legacy.hasCustomSeats, true);
+  assert.equal(legacy.defaultsUpdate.available, true);
+  assert.equal(legacy.stored.seats.leadMain.spreadQuota, false);
+
+  const dismissed = await service.handle("allocation-update", { dismissDefaultsUpdate: true });
+  assert.equal(dismissed.defaultsUpdate.available, false);
+  assert.equal(dismissed.stored.seats.leadMain.spreadQuota, false);
+
+  const adopted = await service.handle("allocation-update", { adoptDefaults: true });
+  assert.equal(adopted.hasCustomSeats, false);
+  assert.equal(adopted.defaultsUpdate.available, false);
+  assert.equal(adopted.stored.seats.leadMain, null);
+  assert.deepEqual(adopted.stored.rules, [{ kind: "note", text: "Keep my note." }]);
+  assert.equal(adopted.allocation.seats.leadMain.reserve[0].model, "openai-codex/gpt-6.3-astra");
+  assert.equal(adopted.allocation.seats.leadMain.reserve[0].effort, "high");
+  assert.equal(adopted.allocation.seats.workerMain.usual[0].model, "anthropic/claude-sonnet-5-5");
+  assert.equal(adopted.allocation.seats.workerMain.usual[1].model, "agy/main/gemini-4-neon");
+  assert.equal(adopted.allocation.seats.workerMain.reserve[0].model, "openai-codex/gpt-6.2-sol");
+  assert.equal(adopted.allocation.seats.workerLight.usual[0].model, "anthropic/claude-haiku-5-5");
+});
+
 test("RubatoModelsPage and RubatoOnboardingPage use ProviderModelPicker + TraitsPicker for default model and show computer-use auto model name", () => {
   const modelsPage = readFileSync(join(SETTINGS_DIR, "RubatoModelsPage.tsx"), "utf8");
   const onboardingPage = readFileSync(join(SETTINGS_DIR, "RubatoOnboardingPage.tsx"), "utf8");
@@ -80,14 +117,9 @@ test("RubatoModelsPage and RubatoOnboardingPage use ProviderModelPicker + Traits
     );
   }
 
-  assert.match(modelsPage, /const updateComputerUse = async/, "RubatoModelsPage must define updateComputerUse");
-  const cuSectionIdx = modelsPage.indexOf('id="rubato-computer-use-models"');
-  assert.ok(cuSectionIdx > 0, "Computer use models section must exist");
-  const nextSectionIdx = modelsPage.indexOf('id="rubato-worker-models"', cuSectionIdx);
-  assert.ok(nextSectionIdx > cuSectionIdx, "Helper workers section must follow Computer use section");
-  const cuSection = modelsPage.slice(cuSectionIdx, nextSectionIdx);
-  assert.match(cuSection, /Auto · \$\{nameOf\(autoSlug\)\}/, "Computer use trigger must show resolved auto model name");
-  assert.match(cuSection, /Auto \(\$\{nameOf\(autoSlug\)\}\)/, "Computer use Auto option must show resolved auto model name");
+  assert.doesNotMatch(modelsPage, /id="rubato-computer-use-models"/, "Legacy Computer use models card must be removed");
+  assert.doesNotMatch(modelsPage, /id="rubato-browser-task-models"/, "Legacy Browser task models card must be removed");
+  assert.match(modelsPage, /Compare models/, "Models page must expose Compare models button");
 });
 
 test("settings pages avoid missing imports and continuous scroll-lag triggers", () => {
