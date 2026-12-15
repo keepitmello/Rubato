@@ -208,6 +208,7 @@ describe("event-bridge native task telemetry and controls", () => {
         idOrName: current.task_id,
         message: "UI steering received",
         deliverAs: "steer",
+        resumePersisted: true,
         callerSessionId: "parent-session",
       },
     ])

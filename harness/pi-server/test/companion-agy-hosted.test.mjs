@@ -42,13 +42,16 @@ const { appendFileSync } = require('node:fs');
 const { spawn } = require('node:child_process');
 const out = data => console.log(JSON.stringify(data));
 const sessionId = 'acp-fixture';
+// The title generator uses the same executable but owns a separate, tool-free session.
+const agent = process.argv.includes('--agent') ? process.argv[process.argv.indexOf('--agent') + 1] : '';
+const room = agent.startsWith('rubato-companion-');
 let model = ${JSON.stringify(otherModel)};
 let mcp;
 forCommand();
 async function forCommand() {
  for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line);
-  appendFileSync(${JSON.stringify(protocol)}, JSON.stringify({ pid: process.pid, method, params, agent: process.argv.at(-1) }) + '\\n');
+  if (room) appendFileSync(${JSON.stringify(protocol)}, JSON.stringify({ pid: process.pid, method, params, agent }) + '\\n');
   let result = {};
   if (method === 'initialize') result = { agentCapabilities: { sessionCapabilities: { resume: {} } } };
   if (method === 'session/new' || method === 'session/resume') {
@@ -60,7 +63,12 @@ async function forCommand() {
     model = params.value;
     result = { configOptions: [{ id: 'model', currentValue: model }] };
   }
-  if (method === 'session/prompt') {
+  if (method === 'session/prompt' && !room) {
+    out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: {
+      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fixture title' },
+    } } });
+    result = { stopReason: 'end_turn' };
+  } else if (method === 'session/prompt') {
     const proxy = spawn(mcp.command, mcp.args, { env: Object.fromEntries(mcp.env.map(e => [e.name, e.value])) });
     proxy.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\\n' +
       JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call',
@@ -140,7 +148,8 @@ async function forCommand() {
     await client.attach(sessionId);
     await client.command({ type: 'prompt', message: 'After engine restart only.' });
     observed = await waitForTurn(4);
-    assert.match(observed.text, /^After engine restart only\./);
+    assert.match(observed.text, /Antigravity.*restart.*Rubato/i);
+    assert.match(observed.text, /\nAfter engine restart only\./);
     assert.doesNotMatch(observed.text, /First message|Second message|Rubato conversation history/);
     wire = (await readFile(protocol, 'utf8')).trim().split('\n').map(JSON.parse);
     assert.equal(new Set(wire.map(row => row.pid)).size, 2);

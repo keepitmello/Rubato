@@ -264,7 +264,7 @@ test('ordinary AGY route handles mid-thread effort change in-place, Claude/Codex
   route.close();
 });
 
-test('CLI hardening: 401 expiry restart+resume, 60m proactive recycle, follow-up 404 recovery vs first-turn fast-fail, and empty catalog retry', async () => {
+test('CLI hardening: recover on 401 but keep healthy workers, follow-up 404 recovery vs first-turn fast-fail, and empty catalog retry', async () => {
   // (d) Empty model catalog retries once then succeeds
   let emptyAttempts = 0;
   const sessionEmpty = makeSessionManager('empty-cat');
@@ -303,7 +303,7 @@ test('CLI hardening: 401 expiry restart+resume, 60m proactive recycle, follow-up
   assert.equal(resEmpty.stopReason, 'stop');
   routeEmpty.close();
 
-  // (a) 401 UNAUTHENTICATED restarts worker and resumes with "continue" + 60m proactive recycle
+  // (a) A real 401 replaces the worker. Elapsed time alone must not do so.
   let clock = 1_000_000;
   const sessionAuth = makeSessionManager('auth-401');
   const openedAuth = [];
@@ -315,7 +315,6 @@ test('CLI hardening: 401 expiry restart+resume, 60m proactive recycle, follow-up
     modelId: 'main/gemini-4-neon',
     account: { model: 'gemini-4-neon' },
     sessionManager: sessionAuth,
-    runtimeMaxAgeMs: 60_000,
     now: () => clock,
     createAssistantMessageEventStream: makeStreamFactory(),
     getCurrentSystemPrompt: () => 'sys',
@@ -367,8 +366,8 @@ test('CLI hardening: 401 expiry restart+resume, 60m proactive recycle, follow-up
   assert.notEqual(openedAuth[0].bearer, openedAuth[1].bearer);
   assert.equal(closedMcps.includes(openedAuth[0].bearer), true);
 
-  // Advance past 60m -> next turn proactively recycles worker before prompting
-  clock += 65_000;
+  // Reproduce the lead's next input after 55m03s on the same ACP connection.
+  clock += 3_303_000;
   sessionAuth.addUser('turn 2');
   const r2 = await routeAuth.config.streamSimple(routeAuth.config.models[0], {
     messages: [{ role: 'user', content: 'turn 1' }, { role: 'assistant', content: [{ type: 'text', text: 'ok-2' }] }, { role: 'user', content: 'turn 2' }],
@@ -378,9 +377,9 @@ test('CLI hardening: 401 expiry restart+resume, 60m proactive recycle, follow-up
     providerOpenSessionMcp: openMcp,
   }).result;
   assert.equal(r2.stopReason, 'stop');
-  assert.equal(openedAuth.length, 3, 'proactively recycled aged worker');
-  assert.equal(openedAuth[2].sessionId, 'sess-auth');
-  assert.notEqual(openedAuth[1].bearer, openedAuth[2].bearer);
+  assert.equal(openedAuth.length, 2, 'a healthy lead stays on the recovered worker');
+  assert.deepEqual(promptHistory.at(-1), { idx: 2, text: 'turn 2' });
+  assert.deepEqual(closedMcps, [openedAuth[0].bearer]);
   routeAuth.close();
 
   // (c) Follow-up turn first-call 404 recovers once on proven unchanged model, while first turn fast-fails

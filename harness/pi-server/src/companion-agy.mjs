@@ -63,8 +63,12 @@ export function isAgyWindowBoundary(entry) {
 }
 /** Shared across pi-server and built rubato-pi candidates for mid-turn context remaining estimates. */
 export const IN_FLIGHT_CONTEXT_USAGE = Symbol.for('rubato.contextNotes.inFlightUsage');
-/** Recycle long-lived `agy acp` processes before Google's 60-minute OAuth token expiry cliff (#48319). */
-export const AGY_RUNTIME_MAX_AGE_MS = 55 * 60 * 1000;
+// Age is evidence for the silent token-expiry bug (#48319) only after an empty end_turn.
+// It is not a lifetime limit: replacing a healthy worker injects a native restart notice.
+const AGY_EMPTY_RETRY_MIN_AGE_MS = 55 * 60 * 1000;
+const ACP_RESUME_CONTEXT = '[Rubato runtime] An Antigravity server restart notice concerns its own process. ' +
+  'It does not establish that Rubato restarted or that its team members, subagents or background jobs stopped. ' +
+  'If their status matters, check Rubato records (session_read for agents). Do not report or revive work based on that notice alone.';
 const EMPTY_CATALOG_RETRY_MS = 500;
 const IMAGE_TOKEN_ESTIMATE = 1600;
 const AGY_THINKING_LEVEL_MAP = Object.freeze({ low: 'low', medium: 'medium', high: 'high' });
@@ -893,7 +897,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
       mcpServers: [mcp],
       ...(messageId ? { _meta: { jetbrains: { air: { fork: { messageId } } } } } : {}),
     });
-    let session;
+    let session, resumedSessionId;
     if (forkSessionId) {
       if (!supportsFork) throw new Error('Antigravity does not support session/fork');
       session = await connection.request('session/fork', buildForkParams(forkSessionId, forkMessageId));
@@ -903,6 +907,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
       // Replayed updates during load are not a new reply. Tools stay unavailable
       // until the actual prompt, and a failed resume never silently starts over.
       session = await connection.request(resumeMethod, { sessionId, cwd, mcpServers: [mcp] });
+      resumedSessionId = sessionId;
     } else {
       session = await connection.request('session/new', { cwd, mcpServers: [mcp] });
       sessionId = session?.sessionId;
@@ -1054,6 +1059,12 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
         };
         signal?.addEventListener('abort', onTurnAbort, { once: true });
         try {
+          // Scope the CLI's native restart notice once, on the actual resume/load only.
+          // Keep it out of the user's stored input, later turns, forks and live steers.
+          if (resumedSessionId === sessionId) {
+            prompt = [{ type: 'text', text: ACP_RESUME_CONTEXT }, ...prompt];
+            resumedSessionId = undefined;
+          }
           active.running = connection.request('session/prompt', { sessionId, prompt });
           let result = await active.running;
           while (active.steeredQueue.length > 0) {
@@ -1309,7 +1320,7 @@ export const DRAINED_RESUME_PROMPT = 'Rubato restarted while you were working, a
 
 export function createCompanionAgyProvider({ account, companionId, scheduled, ordinary = false, modelId: explicitModelId,
   getThinkingLevel, resolveAccount, createAssistantMessageEventStream, getCurrentSystemPrompt,
-  sessionManager, open = openCompanionAgy, markResolved, runtimeMaxAgeMs = AGY_RUNTIME_MAX_AGE_MS,
+  sessionManager, open = openCompanionAgy, markResolved,
   emptyCatalogRetryMs = EMPTY_CATALOG_RETRY_MS, speedStore, speedStateDir, now = Date.now,
   drainGate = () => globalThis[DRAIN_GATE_KEY], drainCheckMs = DRAIN_CHECK_MS }) {
   const isSession = Boolean(scheduled || ordinary);
@@ -1501,17 +1512,14 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               }
             }
           }
-          // Proactively recycle aged `agy acp` processes before Google's 60m token expiry (#48319).
-          const connectionAged = Boolean(connection?.startedAt && runtimeMaxAgeMs > 0 && (now() - connection.startedAt) >= runtimeMaxAgeMs);
           const canForkInPlace = Boolean(
             forkRequest &&
             liveKey === key &&
             connection &&
             !connection.closed &&
-            !connectionAged &&
             typeof connection.fork === 'function',
           );
-          if (!canForkInPlace && (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed || connectionAged)) {
+          if (!canForkInPlace && (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed)) {
             closeConnection();
           }
           let prompt = resumeOnly ? [{ type: 'text', text: DRAINED_RESUME_PROMPT }]
@@ -1827,9 +1835,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 await connection.prompt({ prompt: dispatchPrompt, signal, onUpdate: handleUpdate });
                 if (drained) break;
                 const hasVisibleResult = output.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()));
-                const agedProcess = Boolean(connection?.startedAt && runtimeMaxAgeMs > 0 && (now() - connection.startedAt) >= runtimeMaxAgeMs);
-                // Silent empty completion after 60m token expiry (#48319): recycle worker and resume once.
-                if (!hasVisibleResult && agedProcess && !retriedAuth && !signal.aborted && state?.sessionId) {
+                // Silent empty completion near token expiry (#48319): recycle and resume once.
+                if (!hasVisibleResult && !retriedAuth && !signal.aborted && state?.sessionId &&
+                    Number.isFinite(connection.startedAt) && now() - connection.startedAt >= AGY_EMPTY_RETRY_MIN_AGE_MS) {
                   retriedAuth = true;
                   closeConnection();
                   connection = await openConnection(state.sessionId);

@@ -132,7 +132,13 @@ test('a run going when the drain began stays one to continue though it ended dur
 
 test('sessions queued in resume.json report resuming:true in directory.list until resumeAfterRestart finishes them (#60)', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'rb-drain-resuming-'));
-  t.after(() => rm(root, { force: true, recursive: true }));
+  let releaseFirst, second, reader;
+  t.after(async () => {
+    releaseFirst?.();
+    await reader?.close();
+    await second?.close();
+    await rm(root, { force: true, recursive: true });
+  });
 
   // Seed two stored sessions via a first server.
   const first = await serveProfile({ agentDir: root, workerFactory: workers, drainGate: fakeGate() });
@@ -155,7 +161,6 @@ test('sessions queued in resume.json report resuming:true in directory.list unti
   }));
 
   // Hold the first session's worker start so the second session is still waiting in the resume queue.
-  let releaseFirst;
   let firstStartHit;
   const firstStartPromise = new Promise((resolve) => { firstStartHit = resolve; });
   const gatedWorkers = (metadata) => {
@@ -170,15 +175,10 @@ test('sessions queued in resume.json report resuming:true in directory.list unti
     return worker;
   };
 
-  const second = await serveProfile({ agentDir: root, workerFactory: gatedWorkers, drainGate: fakeGate() });
-  t.after(async () => {
-    releaseFirst?.();
-    await second.close();
-  });
+  second = await serveProfile({ agentDir: root, workerFactory: gatedWorkers, drainGate: fakeGate() });
   await firstStartPromise;
 
-  const reader = await new SessionClient(second.descriptor).connect();
-  t.after(() => reader.close());
+  reader = await new SessionClient(second.descriptor).connect();
   const midList = await reader.list();
   assert.equal(midList.find((item) => item.sessionId === secondSession.sessionId)?.resuming, true,
     'queued session not yet attached must report resuming:true');
