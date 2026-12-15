@@ -38,15 +38,52 @@ type DictationRow = {
   };
 };
 
-function excerpt(text: string, limit: number): string {
-  // A prefix cut in mid-sentence can make Scribe invent a completion before the first word.
-  // Take one complete opening sentence or a short unpunctuated utterance, never a fragment.
-  const prefix = text.slice(0, limit * 2 + 2);
-  const plain = prefix.replaceAll(RUBATO_VOICE_MARK, "").replace(/^\[voice\]\s*/, "").trim().replace(/\s+/g, " ");
-  const sentence = plain.match(/^.*?[.!?。！？](?=\s)/)?.[0] ?? (prefix === text ? plain : "");
-  if (!sentence || Array.from(sentence).length > limit) return "";
-  if (/```|<[^>]+>|https?:\/\/|(?:api[_ -]?key|password|token|secret)\s*[:=]|[a-z0-9_-]{32,}/i.test(sentence)) return "";
-  return /[.!?。！？]$/.test(sentence) ? sentence : `${sentence}.`;
+// Stop before code, attachments or credentials rather than treating their contents as prose.
+const nonProse = /`|~~~|<|https?:\/\/|\]\(|\[Attached |\[Image:|(?:^|\s)(?:~?\/|[a-z]:\\)|(?:api[_ -]?key|password|token|secret)\s*[:=]|[a-z0-9_-]{32,}/i;
+
+function sentences(text: string, limit: number): string[] {
+  // Bound work at mic-down. Scribe can invent a completion if the prefix ends mid-sentence.
+  const prefix = text.slice(0, 4096).split(nonProse, 1)[0]!;
+  const plain = prefix.replaceAll(RUBATO_VOICE_MARK, "").replace(/^\[voice\]\s*/, "")
+    .replaceAll("**", "").trim().replace(/\s+/g, " ");
+  const complete = plain.replace(/([.!?。！？]) /g, "$1\n").split("\n");
+  // Allow a short, standalone utterance without a full stop, but never a truncated tail.
+  if (!/[.!?。！？]$/.test(plain)) {
+    if (complete.length === 1 && prefix === text && !/[,，:：;；-]$/.test(plain)) {
+      complete[0] = `${plain}.`;
+    } else {
+      complete.pop();
+    }
+  }
+  return complete
+    .map(s => s.replace(/^[-*#]+\s+/, ""))
+    .filter(s => /\p{L}/u.test(s) && !s.includes("|") && Array.from(s).length <= limit);
+}
+
+function userExcerpt(text: string): string {
+  const limit = 128;
+  let result = "";
+  for (const sentence of sentences(text, limit).reverse()) {
+    const next = result ? `${sentence} ${result}` : sentence;
+    if (Array.from(next).length <= limit) result = next;
+  }
+  return result;
+}
+
+function answerExcerpt(text: string): string {
+  // Prefer a vocabulary-rich sentence over a greeting; break ties toward the follow-up.
+  let best = "";
+  let bestScore = 0;
+  for (const sentence of sentences(text, 96)) {
+    const words = new Set(sentence.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu));
+    const score = Math.min(7, words.size) + (/[A-Z]{2}|[a-z][A-Z]/.test(sentence) ? 2 : 0)
+      + (/[?？]$/.test(sentence) ? 1 : 0);
+    if (score > 0 && score >= bestScore) {
+      best = sentence;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 
 // Only short excerpts from this composer's visible conversation, never a serialized projection,
@@ -61,8 +98,8 @@ export function dictationContext(
   if (!projection || projection.thread.id !== threadId) return "";
   const rows = projection.visibleTurnItems;
   const parts: string[] = [];
-  let remaining = 2;
-  for (let i = rows.length - 1; i >= 0 && remaining > 0; i--) {
+  let sawAnswer = false;
+  for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
     if (row.sourceThreadId !== threadId) continue;
     const item = row.item;
@@ -71,15 +108,17 @@ export function dictationContext(
       item.senderThreadId || item.scheduledTaskId || (item.createdBy && item.createdBy !== "user")
     );
     if (!automated && item.status !== "pending" && item.status !== "cancelled" && !item.streaming && item.text) {
-      remaining--;
-      const text = excerpt(item.text, 96);
+      if (sawAnswer && item.type === "assistant_message") break;
+      const text = item.type === "user_message" ? userExcerpt(item.text) : answerExcerpt(item.text);
       if (text) parts.unshift(text);
+      if (item.type === "user_message") break;
+      sawAnswer = true;
     }
     if (item.freshContext) break;
   }
   // Automatic titles may repeat the first message verbatim.
-  const title = excerpt(projection.thread.title, 40);
-  if (title && !parts.includes(title)) parts.unshift(title);
+  const title = sentences(projection.thread.title, 40)[0];
+  if (title && !parts.some(part => part.startsWith(title))) parts.unshift(title);
   return parts.join(" ");
 }
 

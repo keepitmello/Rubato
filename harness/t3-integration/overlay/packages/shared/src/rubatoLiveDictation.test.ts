@@ -191,7 +191,41 @@ describe("dictation context", () => {
     expect(context("", rows)).toBe("");
   });
 
-  it("uses complete opening sentences, never an arbitrary cutoff or the text after it", () => {
+  it("keeps the speaker's wording and picks a topical sentence instead of a greeting", () => {
+    expect(context("실시간 받아쓰기", [
+      row("user_message", "[voice] 어, 전사 말이야. 일레븐랩스에 뭘 보내?"),
+      row("assistant_message", "응. **ElevenLabs에 스레드 제목과 직전 대화를 보내.** 한번 더 볼게."),
+    ])).toBe("실시간 받아쓰기. 어, 전사 말이야. 일레븐랩스에 뭘 보내? ElevenLabs에 스레드 제목과 직전 대화를 보내.");
+  });
+
+  it("fits recent whole sentences in the user budget and skips oversized answers", () => {
+    const recent = `${"가".repeat(120)}. 다음 질문?`;
+    expect(context("나".repeat(41), [
+      row("user_message", `첫 질문. ${recent}`),
+      row("assistant_message", `${"다".repeat(96)}. 어떤 모델이야?`),
+    ])).toBe(`${recent} 어떤 모델이야?`);
+  });
+
+  it("does not reach into a previous exchange for another sentence", () => {
+    expect(context("", [
+      row("assistant_message", "예전 질문에 대한 답변이야."),
+      row("user_message", "새로운 주제야."),
+    ])).toBe("새로운 주제야.");
+  });
+
+  it("stops before embedded code, links, attachments and secrets even after a greeting", () => {
+    for (const block of [
+      "```sh\n숨은 코드 문장이야.\n```", "~~~\n닫히지 않은 코드야.", "token: hidden.",
+      "[파일](/Users/private.txt)", "<t3_context>hidden</t3_context>", "[Attached file: private.txt]",
+    ]) {
+      expect(context("", [
+        row("user_message", `음성 전사. ${block}\n보내지 마.`),
+        row("assistant_message", `응. ${block}\n추가 정보가 아주 많이 들어 있어.`),
+      ])).toBe("음성 전사.");
+    }
+  });
+
+  it("uses a complete question, never an arbitrary cutoff or an unfinished tail", () => {
     const text = context("당근 지원서 인터뷰", [
       row("user_message", "🎵".repeat(500)),
       row("assistant_message", "AI가 너를 알게 하려고 해 본 게 있어? 어떤 기록에서 뭘 뽑았고,"),
