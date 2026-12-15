@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { comparePreconditions, evaluatePostcondition, projectObservation, redactObservation, resolveReference } from "./observation.mjs";
+import { actionGuard, rematch, evaluatePostcondition, projectObservation, redactObservation, resolveReference } from "./observation.mjs";
 
 export async function acquireDesktopLease({ lockPath, signal, onWaiting }) {
 	const { DatabaseSync } = await import("node:sqlite");
@@ -51,11 +51,11 @@ export function classifyAction(grant, control, step) {
 }
 
 export function createController({ grant, driver, target, lease, checkpoint, emitProgress = () => {}, signal,
-	stopRequested = () => false, clock = Date.now, delay = sleep }) {
+	stopRequested = () => false, clock = Date.now, reusePost = true, delay = sleep }) {
 	const scope = Object.freeze({ ...grant });
 	const local = new AbortController();
 	const cancelled = AbortSignal.any([signal, local.signal]);
-	let state, answer, pending, lastVerified, blocker;
+	let finalGuard, state, answer, pending, lastVerified, blocker;
 	let remaining = scope.budget;
 	let busy = false;
 	function check(deadline = Infinity) {
@@ -71,13 +71,21 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 		check();
 		return projectObservation(await driver.observe(target, { wait, signal: requestSignal }), state);
 	}
+	async function verifyFinal() {
+		const fresh = await read(cancelled);
+		if (finalGuard) rematch(fresh, finalGuard);
+		return fresh.context === state.context;
+	}
 	async function act(plan) {
 		validatePlan(plan);
 		const deadline = clock() + 10_000;
 		const planSignal = AbortSignal.any([cancelled, AbortSignal.timeout(10_000)]);
 		const initial = state;
+		const guards = new Map();
+		let reusable = false;
 		for (const step of plan.steps) {
 			if (!step.ref) continue;
+			guards.set(step.ref, actionGuard(initial, step.ref));
 			if (!classifyAction(scope, resolveReference(initial, plan.observation, step.ref), step)) throw new Error("Action requires authorization or is outside the draft scope");
 		}
 		for (const [index, step] of plan.steps.entries()) {
@@ -85,6 +93,7 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 			if (--remaining < 0) throw new Error("Action budget exceeded");
 			emitProgress("acting", index + 1, plan.steps.length);
 			if (step.wait_for) {
+				reusable = false;
 				const until = Math.min(deadline, clock() + (step.timeout_ms ?? 3000));
 				const waitSignal = AbortSignal.any([planSignal, AbortSignal.timeout(Math.max(0, until - clock()))]);
 				for (const ms of [150, 300, 600, 900]) {
@@ -96,28 +105,26 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 				if (evaluatePostcondition(state, step.wait_for) !== "satisfied") throw new Error("Wait condition not verified");
 				continue;
 			}
-			const fresh = await read(planSignal);
-			if (fresh.truncated || !comparePreconditions(state, fresh)) throw new Error("Window content changed or incomplete");
-			const original = resolveReference(initial, plan.observation, step.ref);
-			const control = resolveReference(fresh, fresh.id, step.ref);
-			if (!classifyAction(scope, control, step) || original.name !== control.name || control.role !== original.role ||
-				fresh.controls.filter((c) => c.role === control.role && c.name === control.name).length !== 1) throw new Error("Ambiguous desktop target");
+			const fresh = reusable && reusePost && step.op === "fill" ? state : await read(planSignal);
+			const guard = guards.get(step.ref);
+			const control = rematch(fresh, guard);
+			if (!classifyAction(scope, control, step)) throw new Error("Target changed");
 			const action = { id: randomUUID(), kind: step.op, startedAt: clock() };
 			record(action);
 			try { check(deadline); planSignal.throwIfAborted(); } catch (error) { record(null); throw error; }
-			const response = await driver.perform(target, { ...step, token: control.token }, planSignal);
+			const response = await driver.perform(target, { ...step, token: control.token, revision: fresh.revision }, planSignal);
 			if (response.effect === "refused") {
-				record(null);
 				throw new Error("Background input refused; foreground authorization required");
 			}
 			emitProgress("verifying", index + 1, plan.steps.length);
 			state = fresh;
 			const post = await read(planSignal);
 			const expectedValue = step.op === "fill" ? step.text : "1";
-			const verified = evaluatePostcondition(post, { role: control.role, name: control.name, value: expectedValue }) === "satisfied"
-				|| (step.op === "fill" && control.name === control.value
-					&& evaluatePostcondition(post, { role: control.role, name: step.text, value: expectedValue }) === "satisfied");
-			if (response.effect === "partial" || post.truncated || !verified) throw new Error("Unverified delivery");
+			const updated = rematch(post, guard, true);
+			if (response.effect === "partial" || updated.value !== expectedValue) throw new Error("Unverified delivery");
+			finalGuard = actionGuard(post, updated.ref);
+			guards.set(step.ref, finalGuard);
+			reusable = response.effect === "confirmed" && step.op === "fill" && !response.requiresReadback;
 			state = post;
 			lastVerified = action;
 			record(null);
@@ -144,7 +151,7 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 				if (tool === "act") return await act(args);
 				if (tool === "inspect" && args.ref) return redactObservation(state, args.ref);
 				if (tool !== "finish" || !text(args.answer) || !args.answer.trim() || !state.controls.length ||
-					(scope.editDraft && !lastVerified) || !comparePreconditions(state, await read(cancelled))) throw new Error("Final outcome not verified");
+					(scope.editDraft && !lastVerified) || !await verifyFinal()) throw new Error("Final outcome not verified");
 				check();
 				answer = args.answer.trim();
 				return { verified: true };

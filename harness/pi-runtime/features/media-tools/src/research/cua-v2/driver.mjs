@@ -8,7 +8,8 @@ export function normalizeDriverResult(result) {
 		try { data = JSON.parse(result.content?.find((part) => part.type === "text")?.text); } catch { data = {}; }
 	}
 	const effect = data?.effect;
-	return { data, effect: effects.has(effect) ? effect : "unknown", failed: !!result.isError || data?.ok === false };
+	const requiresReadback = /-2520[056]\b/.test(JSON.stringify([data?.error, data?.code, result.isError && result.content]));
+	return { data, requiresReadback, effect: effects.has(effect) ? effect : "unknown", failed: !!result.isError || data?.ok === false };
 }
 
 export function createCuaDriver({ executable = "cua-driver", args = ["mcp", "--text-only"], session, signal }) {
@@ -19,7 +20,7 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp", "--t
 		const result = await client.callTool({ name, arguments: { ...params, session } }, undefined,
 			{ timeout: 4500, signal, ...options });
 		const normalized = normalizeDriverResult(result);
-		if (normalized.failed && normalized.effect !== "refused") throw new Error("Driver request failed: " + name);
+		if (normalized.failed && !normalized.requiresReadback && normalized.effect !== "refused") throw new Error("Driver request failed: " + name);
 		return normalized;
 	}
 	async function windows(filter) {
@@ -53,26 +54,22 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp", "--t
 					&& (!title || w.title === title) && (w.layer ?? 0) === 0)
 				: (await windows({ app })).filter((w) => w.app_name?.toLowerCase() === app.toLowerCase()
 					&& (!title || w.title === title) && (w.layer ?? 0) === 0);
-			const [w] = found;
-			if (found.length !== 1 || !Number.isInteger(w.pid) || !Number.isInteger(w.window_id)) throw new Error("Unique target window required");
-			return { pid: w.pid, window_id: w.window_id, title: w.title, app: matchedApp?.name || w.app_name, displayApp: w.app_name, bundleId: matchedApp?.bundle_id };
+			const visible = found.filter(w => w.is_on_screen && w.on_current_space !== false);
+			const [w] = visible.length === 1 ? visible : found;
+			if (visible.length !== 1 && found.length !== 1 || !Number.isInteger(w.pid) || !Number.isInteger(w.window_id)) throw new Error("Unique target window required");
+			return { bounds: w.bounds, space_ids: w.space_ids, on_current_space: w.on_current_space, pid: w.pid, window_id: w.window_id, title: w.title, app: matchedApp?.name || w.app_name, displayApp: w.app_name, bundleId: matchedApp?.bundle_id };
 		},
-		async observe(target, { wait = false, signal: requestSignal = signal } = {}) {
+		async observe(target, { wait = false, query, expanded, signal: requestSignal = signal } = {}) {
 			const { pid, window_id } = target;
-			const list = await windows({ pid });
-			const expectedAppName = target.displayApp ?? target.app;
-			if (!list.some((w) => w.pid === pid && w.window_id === window_id && w.app_name === expectedAppName && w.title === target.title)
-				|| list.some((w) => w.is_on_screen !== false && (w.layer === 8 || /sheet|dialog|modal/i.test(w.kind)))) {
-				throw new Error("Target changed or modal appeared");
-			}
+			const [max_elements, max_depth, timeout_ms] = query ? [24, 30, 400] : expanded ? [500, 35, 1500] : wait ? [80, 12, 200] : [250, 25, 800];
 			const { data } = await call("get_window_state", { pid, window_id, include_screenshot: false, tree_format: "elements",
-				max_elements: wait ? 80 : 250, max_depth: wait ? 12 : 25, timeout_ms: wait ? 200 : 800 }, { signal: requestSignal });
+				query, max_elements, max_depth, timeout_ms }, { signal: requestSignal });
 			if (!data?.snapshot_id || !Array.isArray(data.elements) || data.degraded_reason || data.modal ||
 				(data.pid != null && data.pid !== pid) || (data.window_id != null && data.window_id !== window_id)) throw new Error("Invalid target snapshot");
-			return data;
+			return { ...data, pid, window_id, query };
 		},
 		perform({ pid, window_id }, action, requestSignal = signal) {
-			const params = { pid, window_id, element_token: action.token };
+			const params = { pid, window_id, element_token: action.token, ui_tree_revision: action.revision };
 			if (action.op === "fill") return call("set_value", { ...params, value: action.text }, { signal: requestSignal });
 			if (action.op === "click") return call("click", { ...params, delivery_mode: "background" }, { signal: requestSignal });
 			throw new Error("Unsupported input");

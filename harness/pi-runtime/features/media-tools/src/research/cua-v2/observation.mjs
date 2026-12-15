@@ -6,31 +6,58 @@ function visible(control) {
 export function projectObservation(raw, previous) {
 	const generation = (previous?.generation ?? 0) + 1;
 	const controls = [];
+	const byIndex = new Map(raw.elements.map((e, i) => [e.index ?? i, e]));
+	let protectedContent = !!raw.protected;
+	function ancestors(row) {
+		const seen = new Set([row]);
+		const path = [];
+		for (let p = byIndex.get(row.parent_index); p && !seen.has(p); p = byIndex.get(p.parent_index)) {
+			seen.add(p);
+			if (p.secure || p.protected || /secure|password/i.test(p.role)) return null;
+			path.push([p.role, p.identifier, /^(AX)?Window$/.test(p.role) ? null : p.label]);
+		}
+		return path;
+	}
 	for (const e of raw.elements) {
 		if (/^(AX)?(Sheet|Dialog|AlertDialog)$/i.test(e.role)) throw new Error("Unexpected modal");
-		if (e.secure || e.is_secure || e.protected || /secure|password|passcode/i.test([e.role, e.subrole, e.label].join(" "))) continue;
+		const path = ancestors(e);
+		if (!path || e.secure || e.is_secure || e.protected || /secure|password|passcode/i.test([e.role, e.subrole, e.label].join(" "))) { protectedContent = true; continue; }
 		const token = e.element_token;
 		controls.push({ ref: "e" + controls.length, role: String(e.role), name: String(e.label ?? ""),
-			value: e.value == null ? undefined : String(e.value), parent: e.parent_index,
+			value: e.value == null ? undefined : String(e.value), identity: JSON.stringify([e.role, e.identifier, e.label === e.value && /Text/.test(e.role) ? null : e.label, path]),
+			selection: JSON.stringify(e.selected_text_range ?? e.selection),
 			token: token?.startsWith(raw.snapshot_id + ":") ? token : null });
 	}
 	const countsKnown = Number.isInteger(raw.total_element_count) && Number.isInteger(raw.returned_element_count);
 	const incomplete = raw.elements_complete === false && (!countsKnown || raw.returned_element_count < raw.total_element_count);
-	return { generation, id: "o" + generation, controls, truncated: !!raw.truncated || incomplete };
+	const coverage = {
+		walk: raw.degraded_reason ? "unavailable" : raw.truncated ? "partial" : "complete",
+		projection: incomplete || raw.query ? "partial" : "complete",
+		modelViewLimited: false,
+		content: raw.degraded_reason ? "unavailable" : controls.some(c => !/^(AX)?(Window|Group|WebArea)$/.test(c.role)) ? "semantic" : "sparse",
+	};
+	const context = JSON.stringify([raw.pid, raw.window_id, raw.document ?? raw.document_id, raw.modal_id]);
+	return { generation, id: "o" + generation, controls, coverage, protectedContent, context,
+		revision: raw.ui_tree_revision, snapshot: raw.snapshot_id, truncated: coverage.walk !== "complete" || coverage.projection !== "complete" };
+}
+
+export function actionGuard(state, ref) {
+	const { identity, value, selection } = resolveReference(state, state.id, ref);
+	return { context: state.context, identity, value, selection };
+}
+
+export function rematch(state, guard, readback = false) {
+	const matches = state.controls.filter(c => c.identity === guard.identity);
+	const [control] = matches;
+	if (guard.context !== state.context || matches.length !== 1 || !readback &&
+		(control.value !== guard.value || control.selection !== guard.selection)) throw new Error("Target changed or ambiguous");
+	return control;
 }
 
 export function resolveReference(state, observation, ref) {
 	const control = state?.controls.find((item) => item.ref === ref);
 	if (!control || state.id !== observation) throw new Error("Stale observation");
 	return control;
-}
-
-export function comparePreconditions(before, after) {
-	// Deliberately omit z-order, frontmost, focus, geometry and transient driver tokens.
-	return before.controls.length === after.controls.length && before.controls.every((a, index) => {
-		const b = after.controls[index];
-		return a.role === b.role && a.name === b.name && a.parent === b.parent && a.value === b.value;
-	});
 }
 
 export function evaluatePostcondition(state, predicate) {
@@ -49,5 +76,6 @@ export function redactObservation(state, ref) {
 		if (budget < 0) break;
 		rows.push(row);
 	}
-	return { observation: state.id, controls: rows, truncated: state.truncated || rows.length < controls.length };
+	const coverage = { ...state.coverage, modelViewLimited: rows.length < controls.length };
+	return { observation: state.id, controls: rows, coverage, truncated: state.truncated || coverage.modelViewLimited };
 }

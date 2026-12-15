@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCuaDriver } from "./src/research/cua-v2/driver.mjs";
-import { projectObservation, resolveReference, comparePreconditions, evaluatePostcondition, redactObservation } from "./src/research/cua-v2/observation.mjs";
+import { projectObservation, resolveReference, actionGuard, rematch, evaluatePostcondition, redactObservation } from "./src/research/cua-v2/observation.mjs";
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -59,12 +59,13 @@ if (process.argv[2] === "fake") {
 			{ role: "AXSecureTextField", value: "secret" }] };
 		const a = projectObservation(raw);
 		const b = projectObservation({ ...raw, frontmost: true, focus: 99 }, a);
-		assert.ok(comparePreconditions(a, b));
+		const guard = actionGuard(a, "e0");
+		assert.equal(rematch(b, guard).value, "draft");
 		assert.throws(() => resolveReference(b, a.id, "e0"), /Stale/);
 		assert.doesNotMatch(JSON.stringify(redactObservation(b)), /secret|s1:0/);
 		raw.elements[0].value = "user edit";
 		const c = projectObservation({ ...raw, truncated: true }, b);
-		assert.ok(!comparePreconditions(b, c));
+		assert.throws(() => rematch(c, guard), /changed/);
 		assert.equal(evaluatePostcondition(c, { role: "button", name: "missing" }), "unknown");
 		assert.throws(() => projectObservation({ elements: [{ role: "AXSheet" }] }), /modal/);
 		assert.equal(projectObservation({ ...raw, truncated: false, elements_complete: false, returned_element_count: 15, total_element_count: 15 }).truncated, false);
