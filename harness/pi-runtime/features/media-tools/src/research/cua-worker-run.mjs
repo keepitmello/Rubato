@@ -9,7 +9,8 @@ import { spawn } from "node:child_process";
 import { resolveWorkerNode } from "./browser-agent-config.mjs";
 import { createExecution } from "./cua-v2/execution.mjs";
 import { CUA_TOOL_NAMES } from "./cua-v2/extension.mjs";
-import { acquireDesktopLease, createController, recoverCheckpoint } from "./cua-v2/controller.mjs";
+import { acquireDesktopLease, createController, fingerprint, recoverCheckpoint } from "./cua-v2/controller.mjs";
+import { projectObservation } from "./cua-v2/observation.mjs";
 import { createCuaDriver } from "./cua-v2/driver.mjs";
 import { rmSync, appendFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -344,6 +345,30 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	if (recoverCheckpoint(saved) === "Uncertain" || controller?.unresolved) return { ...uncertainDesktopResult(saved), stopped };
 	if (stopped) return { ok: false, stopped, error: "Computer-use worker stopped" };
 	return result.ok ? result : { ...result, blocked: true, lastVerified: saved?.lastVerified?.id };
+}
+
+// A receipt is data, never an executable plan. No Pi, input, focus, or replay.
+export async function reconcileDesktop(pending, { home = homedir(), driverFactory = createCuaDriver } = {}) {
+	const proof = pending?.readback;
+	if (!proof || !Number.isInteger(proof.pid) || !Number.isInteger(proof.window)) return false;
+	const signal = AbortSignal.timeout(12_000);
+	const lease = await acquireDesktopLease({ lockPath: join(home, ".rubato/desktop.sqlite"), signal });
+	let driver;
+	try {
+		driver = driverFactory({ executable: findDriver(), session: randomUUID(), signal });
+		await driver.connect();
+		const window = (await driver.windows({ pid: proof.pid })).find(w => w.window_id === proof.window && w.pid === proof.pid);
+		if (!window?.app_name) return false;
+		const target = await driver.discoverTarget({ app: window.app_name, title: window.title });
+		if (target.pid !== proof.pid || target.window_id !== proof.window) return false;
+		const state = projectObservation(await driver.observe(target));
+		const matches = state.controls.filter(c => fingerprint(c.identity) === proof.identity);
+		return !signal.aborted && !state.protectedContent && matches.length === 1 && matches[0].value !== undefined &&
+			fingerprint([target.app, target.bundleId, target.title, state.context]) === proof.context && fingerprint(matches[0].value) === proof.expected;
+	} finally {
+		try { await driver?.endSession(); }
+		finally { try { await driver?.close(); } finally { lease.release(); } }
+	}
 }
 
 function findDriver() {

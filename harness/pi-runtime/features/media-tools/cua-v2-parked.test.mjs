@@ -4,10 +4,10 @@ import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { executeDesktopJob } from "./src/research/cua-worker-run.mjs";
+import { reconcileDesktop, executeDesktopJob } from "./src/research/cua-worker-run.mjs";
 import { requestWorkerStop, readCuaCheckpoint, workerFiles } from "./src/research/worker-control.mjs";
 
-for (const scenario of ["warm", "cold", "expire", "reject", "drift", "release", "park", "waiting", "connect", "observe", "resumed", "crash"]) {
+for (const scenario of ["warm", "cold", "expire", "reject", "drift", "release", "park", "waiting", "connect", "observe", "resumed", "crash", "uncertain"]) {
 	test(`parked desktop: ${scenario}`, async t => {
 		const home = mkdtempSync(join(tmpdir(), "park-"));
 		t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -30,7 +30,7 @@ for (const scenario of ["warm", "cold", "expire", "reject", "drift", "release", 
 					if (sessions === 2) stop("observe");
 					return { snapshot_id: "s", elements: [{ role: "AXTextArea", element_token: "s:0", value }] };
 				},
-				perform(_target, step) { actions++; value = step.text; return { effect: "confirmed" }; },
+				perform(_target, step) { actions++; value = step.text; if (scenario === "uncertain") throw new Error("lost reply"); return { effect: "confirmed" }; },
 				endSession() { stop("release"); }, close() {},
 			}),
 			decide(approval) {
@@ -61,7 +61,19 @@ for (const scenario of ["warm", "cold", "expire", "reject", "drift", "release", 
 		assert.equal(launches, 1);
 		assert.equal(alarms.size, 0);
 		const success = ["warm", "cold"].includes(scenario);
-		assert.equal(actions, Number(success));
+		assert.equal(actions, Number(success || scenario === "uncertain"));
+		if (scenario === "uncertain") {
+			assert.equal(result.uncertain, true);
+			const { pending } = readCuaCheckpoint(home);
+			assert.doesNotMatch(JSON.stringify(pending), /private|before/);
+			const target = { app: "Notes", app_name: "Notes", window_id: 2, pid: 1 };
+			const driverFactory = () => ({ connect() {}, windows: () => [target], discoverTarget: () => target,
+				observe: () => ({ snapshot_id: "r", elements: [{ role: "AXTextArea", value }] }),
+				perform: assert.fail, endSession() {}, close() {} });
+			assert.ok(await reconcileDesktop(pending, { home, driverFactory }));
+			value = "different";
+			assert.equal(await reconcileDesktop(pending, { home, driverFactory }), false);
+		}
 		assert.equal(result.ok, success);
 		if (success) assert.deepEqual(phases, scenario === "cold" ? ["parked", "cold", "resumed"] : ["parked", "resumed"]);
 		if (scenario === "crash") await assert.rejects(executeDesktopJob(opts, { home }), /clean checkpoint/);

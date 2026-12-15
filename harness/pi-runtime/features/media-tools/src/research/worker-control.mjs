@@ -204,6 +204,15 @@ export function parseAsideStderrToProgress(stderrText) {
 	return steps;
 }
 
+export function desktopResolution(state) {
+	const resolution = state?.resolution;
+	if (!["controller_verified", "user_confirmed", "ended"].includes(resolution)) return;
+	return { ok: resolution !== "ended", backend: "cua", resolution, retryAllowed: false,
+		answer: resolution === "user_confirmed" ? "User confirmed completion (not controller verified)." :
+			resolution === "controller_verified" ? "Controller verified the expected value by readback." : undefined,
+		error: resolution === "ended" ? "Task closed without verifying completion. Do not repeat." : undefined };
+}
+
 export function uncertainDesktopResult(checkpoint) {
 	return { ok: false, backend: "cua", blocked: true, uncertain: true, delivery_uncertain: true, retryAllowed: false,
 		lastVerified: checkpoint?.lastVerified?.id, pendingAction: checkpoint?.pending?.id,

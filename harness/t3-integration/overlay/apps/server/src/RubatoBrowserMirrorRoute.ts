@@ -17,6 +17,8 @@ interface BrowserMirrorServiceLike {
   readonly sessionStart: (input?: Record<string, unknown>) => unknown;
   readonly sessionStop: (input?: Record<string, unknown>) => Promise<unknown>;
   readonly getStatus: () => unknown;
+  readonly desktopAction: (action: string, input: Record<string, unknown>) => Promise<unknown>;
+  readonly workerDecision: (input: Record<string, unknown>) => unknown;
   readonly stopDesktopWorker?: (input: Record<string, unknown>) => unknown;
   readonly getWorkerProgress?: (input?: Record<string, unknown>) => unknown;
   readonly captureFrame: (input?: Record<string, unknown>) => Promise<unknown>;
@@ -44,6 +46,28 @@ function loadMirrorService(file: string): Promise<BrowserMirrorServiceLike> {
   return pending;
 }
 
+const interactiveActions = new Set([
+  "worker-approve", "worker-reject", "worker-reconcile", "worker-confirm-complete", "worker-end",
+]);
+
+export function workerAccess(auth: EnvironmentAuth["Service"], request: HttpServerRequest.HttpServerRequest, action: string) {
+  return Effect.gen(function* () {
+    const interactive = yield* authorized(auth, request);
+    return { interactive, allowed: interactive || (!interactiveActions.has(action) && isLocalBridgeAuthorized(request)) };
+  });
+}
+
+export function handleWorkerAction(service: BrowserMirrorServiceLike, action: string, body: Record<string, unknown>, interactive: boolean) {
+  if (action === "worker-progress") return service.getWorkerProgress?.({ progressPath: body.progressPath, interactive }) ?? { ok: false };
+  if (action === "worker-decision") return service.workerDecision(body);
+  if ("progressPath" in body) return { ok: false };
+  const { jobId, token, sessionKey, generation, approvalId } = body;
+  const input = { jobId, token, sessionKey, generation, approvalId };
+  if (action === "worker-stop") return service.stopDesktopWorker?.(input) ?? { ok: false };
+  if (!interactive || !interactiveActions.has(action)) return { ok: false };
+  return service.desktopAction(action, input);
+}
+
 export const rubatoBrowserMirrorRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth;
@@ -55,11 +79,10 @@ export const rubatoBrowserMirrorRouteLayer = Layer.unwrap(
       "/rubato/browser-mirror/:action",
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const ok = isLocalBridgeAuthorized(request) || (yield* authorized(auth, request));
-        if (!ok) return HttpServerResponse.empty({ status: 401 });
-
         const url = Option.getOrUndefined(HttpServerRequest.toURL(request));
         const action = url?.pathname.split("/").filter(Boolean).at(-1) ?? "";
+        const access = yield* workerAccess(auth, request, action);
+        if (!access.allowed) return HttpServerResponse.empty({ status: 401 });
         const body = (yield* request.json.pipe(Effect.orElseSucceed(() => ({})))) as Record<
           string,
           unknown
@@ -81,13 +104,10 @@ export const rubatoBrowserMirrorRouteLayer = Layer.unwrap(
 
         const result = yield* tryBridge("browser-mirror", async () => {
           const service = await loadMirrorService(serviceFile);
+          if (action.startsWith("worker-")) return handleWorkerAction(service, action, body, access.interactive);
           switch (action) {
             case "status":
               return service.getStatus();
-            case "worker-stop":
-              return service.stopDesktopWorker?.({ jobId: body.jobId, token: body.token }) ?? { ok: false };
-            case "worker-progress":
-              return service.getWorkerProgress ? service.getWorkerProgress(body) : { ok: false, steps: [], done: false };
             case "frame":
               return await service.captureFrame(body);
             case "input":

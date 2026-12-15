@@ -1,7 +1,7 @@
 // Shared Browser Agent mirror, interactive takeover, and recording service.
 // Supports both `ego` (ego-browser nodejs) and `aside` (aside repl / aside session).
 import { execFile as execFileCb } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -11,7 +11,7 @@ import {
   asideCliSearchDirs,
   readBrowserAgentSettings,
 } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
-import { requestWorkerStop, readWorkerProgressSteps, stopWorker, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
+import { desktopResolution, readCuaCheckpoint, saveCuaCheckpoint, saveWorkerResult, requestWorkerStop, readWorkerProgressSteps, stopWorker, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
 import { withStandardToolEnv } from "../../../rubato-pi/src/runtime-paths.mjs";
 
 const execFileDefault = promisify(execFileCb);
@@ -323,6 +323,10 @@ export function createBrowserMirrorService({
   recordingsDir,
   stopWorkerFn = stopWorker,
   workerHome = os.homedir(),
+  reconcile = async (pending) => {
+    const { reconcileDesktop } = await import("../../../pi-runtime/features/media-tools/src/research/cua-worker-run.mjs");
+    return reconcileDesktop(pending, { home: workerHome });
+  },
 } = {}) {
   const sessions = new Map();
   let activeSessionId = null;
@@ -555,44 +559,93 @@ export function createBrowserMirrorService({
     };
   }
 
-  // Only issue a short-lived control handle for a canonical, active desktop job.
-  // Never resolve a caller-provided path in the write endpoint.
+  // Handles never contain a caller-selected path. Re-open and revalidate at use.
   const desktopControls = new Map();
-  function activeDesktop(dir) {
+  const decisions = new Map();
+  const checking = new Set();
+  const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  function desktop(dir) {
     try {
       const root = realpathSync(path.join(workerHome, ".rubato-pi", "agent", "sessions"));
+      const session = path.dirname(path.dirname(dir));
+      const files = workerFiles(dir);
       const jobFile = path.join(dir, "job.json");
-      if (!dir.startsWith(root + path.sep) || realpathSync(dir) !== dir ||
-          path.basename(path.dirname(dir)) !== "research" || !path.basename(path.dirname(path.dirname(dir))).endsWith("-artifacts") ||
-          lstatSync(jobFile).isSymbolicLink() || existsSync(workerFiles(dir).result) || existsSync(path.join(dir, "final.json"))) return null;
+      const final = path.join(dir, "final.json");
+      if (!dir.startsWith(root + path.sep) || realpathSync(dir) !== dir || path.basename(path.dirname(dir)) !== "research" ||
+          !path.basename(session).endsWith("-artifacts") || [jobFile, files.cuaState, files.result, final, files.progress].some(
+            file => existsSync(file) && !lstatSync(file).isFile())) return null;
       const job = JSON.parse(readFileSync(jobFile, "utf8"));
       if (job.name !== "computer_use" || job.backend !== "cua" || job.id !== path.basename(dir) ||
-          !/^[a-f0-9-]{36}$/i.test(job.id) || realpathSync(job.dir) !== dir || !isPidAlive(job.pid)) return null;
-      return job;
+          !/^[a-f0-9-]{36}$/i.test(job.id) || realpathSync(job.dir) !== dir) return null;
+      const state = readCuaCheckpoint(dir);
+      const live = !existsSync(files.result) && !existsSync(final) && isPidAlive(job.pid);
+      const receipt = !live && state?.unresolved && state.pending?.id ? state.pending : null;
+      const approval = live && !state?.unresolved && state?.approval?.jobId === job.id && state.approval.expiresAt > now() &&
+        !existsSync(files.stop) ? state.approval : null;
+      const binding = { jobId: job.id, sessionKey: digest(session), approvalId: approval?.approvalId ?? receipt?.id ?? null,
+        generation: approval?.generation ?? receipt?.generation ?? 0 };
+      const key = digest([job.pid, job.started, binding, approval, receipt]);
+      return { dir, live, receipt, approval, state, key, binding };
     } catch { return null; }
   }
 
-  function desktopControl(dir) {
-    const job = activeDesktop(dir);
-    if (!job) return null;
-    for (const [token, owner] of desktopControls) {
-      if (owner.until <= now()) desktopControls.delete(token);
-      else if (owner.dir === dir && owner.pid === job.pid && owner.started === job.started) {
-        owner.until = now() + 60_000;
-        return { jobId: job.id, token };
-      }
-    }
-    if (desktopControls.size >= 64) desktopControls.delete(desktopControls.keys().next().value);
-    const token = randomUUID();
-    desktopControls.set(token, { dir, pid: job.pid, started: job.started, until: now() + 60_000 });
-    return { jobId: job.id, token };
+  function controls(current) {
+    if (!current?.live && !current?.receipt) return { control: null };
+    const { key, dir, binding, receipt, approval } = current;
+    for (const [id, entry] of desktopControls) if (entry.until <= now()) desktopControls.delete(id);
+    for (const [id, entry] of decisions) if (entry.approval.expiresAt <= now()) decisions.delete(id);
+    const token = [...desktopControls].find(([, entry]) => entry.key === key)?.[0] ?? randomUUID();
+    desktopControls.set(token, { dir, key, until: now() + 60_000 });
+    if (desktopControls.size > 128) desktopControls.delete(desktopControls.keys().next().value);
+    return { control: { ...binding, token },
+      approval: approval && !decisions.has(approval.approvalId) ? { summary: approval.redactedSummary, expiresAt: approval.expiresAt } : null,
+      receipt: receipt ? { summary: receipt.redactedSummary ?? receipt.kind, before: "Target matched", after: "Outcome not verified",
+        reason: "Delivery may have completed. Do not repeat the action." } : null };
   }
 
-  function stopDesktopWorker({ token, jobId } = {}) {
-    const owner = desktopControls.get(token);
-    const job = owner && owner.until > now() && activeDesktop(owner.dir);
-    if (!job || job.id !== jobId || job.started !== owner.started || job.pid !== owner.pid) return { ok: false };
-    return { ok: requestWorkerStop(owner.dir) };
+  function bound(input) {
+    const owner = desktopControls.get(input?.token);
+    if (!owner || owner.until <= now() || "progressPath" in input) return null;
+    const current = desktop(owner.dir);
+    if (current?.key !== owner.key || Object.entries(current.binding).some(([k, v]) => input[k] !== v)) return null;
+    return current;
+  }
+
+  function stopDesktopWorker(input) {
+    const current = bound(input);
+    return { ok: !!current?.live && requestWorkerStop(current.dir) };
+  }
+
+  // A bridge reader can never create a decision. Retain the spent id until expiry.
+  function workerDecision(input) {
+    const entry = decisions.get(input.approvalId);
+    if (!entry || entry.spent || entry.approval.expiresAt <= now() || digest(input) !== digest(entry.approval) ||
+        desktop(entry.dir)?.key !== entry.key) return { decision: null };
+    entry.spent = true;
+    return { decision: entry.decision };
+  }
+
+  async function desktopAction(action, input) {
+    const current = bound(input);
+    if (!current) return { ok: false };
+    const { dir, key, approval, receipt, state } = current;
+    if (approval && ["worker-approve", "worker-reject"].includes(action)) {
+      if (decisions.has(approval.approvalId)) return { ok: false };
+      decisions.set(approval.approvalId, { dir, key, approval, decision: action.slice(7) });
+      return { ok: true };
+    }
+    if (!receipt || checking.has(dir) || !["worker-confirm-complete", "worker-end", "worker-reconcile"].includes(action)) return { ok: false };
+    checking.add(dir);
+    try {
+      if (action === "worker-reconcile" && !await reconcile(receipt)) return { ok: false, uncertain: true };
+      if (desktop(dir)?.key !== key) return { ok: false };
+      const resolution = action === "worker-end" ? "ended" : action === "worker-confirm-complete" ? "user_confirmed" : "controller_verified";
+      const resolved = { ...state, resolution, attempted: receipt, unresolved: false, pending: null };
+      saveCuaCheckpoint(dir, resolved);
+      const result = desktopResolution(resolved);
+      saveWorkerResult(dir, result);
+      return { ok: true, resolution };
+    } finally { checking.delete(dir); }
   }
 
   function getWorkerProgress(input = {}) {
@@ -643,13 +696,16 @@ export function createBrowserMirrorService({
         } catch { /* ignore */ }
       }
     }
+    const current = desktop(resolvedDir);
+    result = desktopResolution(current?.state) ?? result;
     return {
       ok: true,
       steps,
-      done: Boolean(result),
+      done: Boolean(result || current?.receipt),
+      resolution: result?.resolution,
       stopped: result?.stopped === true,
-      uncertain: result?.uncertain === true,
-      control: result ? null : desktopControl(resolvedDir),
+      uncertain: !!current?.receipt || result?.uncertain === true,
+      ...(input.interactive === true && (rawPath === canonicalFile || path.join(realpathSync(home), path.relative(home, rawPath)) === canonicalFile) ? controls(current) : { control: null }),
       succeeded: result ? result.ok === true : null,
       model: typeof result?.model === "string" ? result.model : null,
       error: typeof result?.error === "string" ? result.error : null,
@@ -966,7 +1022,7 @@ export function createBrowserMirrorService({
     sessionStop,
     getStatus,
     getWorkerProgress,
-    stopDesktopWorker,
+    desktopAction, workerDecision, stopDesktopWorker,
     captureFrame,
     sendInput,
     startRecording,

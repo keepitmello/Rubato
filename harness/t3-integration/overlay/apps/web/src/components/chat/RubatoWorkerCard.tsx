@@ -28,7 +28,10 @@ function normalizeWorkerToolName(toolName: string | null | undefined): string | 
 interface WorkerProgressResponse {
   readonly ok: boolean;
   readonly steps: ReadonlyArray<BrowserMirrorStep & { readonly since?: number }>;
-  readonly control?: { jobId: string; token: string } | null;
+  readonly approval?: { summary: string; expiresAt: number } | null;
+  readonly receipt?: { summary: string; before: string; after: string; reason: string } | null;
+  readonly resolution?: string;
+  readonly control?: { jobId: string; token: string; sessionKey: string; approvalId: string | null; generation: number } | null;
   readonly stopped?: boolean;
   readonly uncertain?: boolean;
   readonly done: boolean;
@@ -126,7 +129,7 @@ export function RubatoTimelineWorkerCard({
         );
         if (cancelled) return;
         if (res?.ok) setProgress(res);
-        if (!res?.done) {
+        if (!res?.done || res.receipt) {
           timer = setTimeout(() => void poll(), POLL_MS);
         }
       } catch {
@@ -157,6 +160,18 @@ export function RubatoTimelineWorkerCard({
       setStopState("failed");
     }
   }
+  const [decision, setDecision] = useState<"pending" | "failed" | null>(null);
+  async function decide(action: string) {
+    if (!progress?.control || !environmentId || decision === "pending") return;
+    setDecision("pending");
+    try {
+      const result = await postBrowserMirror<{ ok: boolean }>(environmentId, action, progress.control);
+      setDecision(result.ok ? null : "failed");
+    } catch { setDecision("failed"); }
+  }
+  const choices = progress?.receipt
+    ? [["worker-reconcile", "Check again"], ["worker-confirm-complete", "I verified it completed"], ["worker-end", "End task"]] as const
+    : [["worker-approve", "Approve once"], ["worker-reject", "Reject"]] as const;
   const latestStep = steps.at(-1)?.summary ?? "";
   const elapsed = since && !isDone ? Math.max(0, Math.floor((now - since) / 1000)) : null;
   const firstTimeMs = steps[0]?.time ? Date.parse(steps[0].time) : null;
@@ -258,6 +273,23 @@ export function RubatoTimelineWorkerCard({
         </div>
       </div>
 
+      {!isBrowser && progress?.control && (progress.approval || progress.receipt) ? (
+        <div className="space-y-2 border-t border-border px-3 py-2 text-xs">
+          <strong>{progress.receipt ? "Uncertain" : "Approval needed"}</strong>
+          <p>{progress.receipt?.summary ?? progress.approval?.summary}</p>
+          {progress.receipt ? <p>{progress.receipt.before} → {progress.receipt.after}. {progress.receipt.reason}</p> : null}
+          <div className="flex flex-wrap gap-2">
+            {choices.map(([action, label]) => (
+              <button key={action} type="button" disabled={decision === "pending" || stopState === "pending"}
+                className="rounded border border-border px-2 py-1 hover:bg-muted disabled:opacity-60"
+                onClick={() => void decide(action)}>{label}</button>
+            ))}
+          </div>
+          {decision === "failed" ? <p role="status">Could not confirm. Check the current status.</p> : null}
+        </div>
+      ) : null}
+      {progress?.resolution ? <p className="px-3 pb-2 text-xs">{progress.resolution === "user_confirmed" ? "Confirmed by you" :
+        progress.resolution === "ended" ? "Ended without verification" : "Verified by readback"}</p> : null}
       {expanded && steps.length > 0 ? (
         <div className="border-t border-border/60 bg-muted/25 px-3.5 py-2.5">
           <div className="ml-1.5 flex flex-col gap-1.5 border-l border-border pl-3">

@@ -76,7 +76,7 @@ import {
 	resolveComputerUseCandidates,
 } from "./computer-use-config.mjs";
 import { isAgyModel, formatWorkerCandidateSpec } from "./worker-models.mjs";
-import { uncertainDesktopResult, readCuaCheckpoint, requestWorkerStop, parseAsideStderrToProgress, stopWorker, workerFiles } from "./worker-control.mjs";
+import { desktopResolution, uncertainDesktopResult, readCuaCheckpoint, requestWorkerStop, parseAsideStderrToProgress, stopWorker, workerFiles } from "./worker-control.mjs";
 
 export const BROWSER_AGENT = "browser_agent";
 export const COMPUTER_USE = "computer_use";
@@ -563,6 +563,13 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			const checkpoint = readCuaCheckpoint(job.dir);
 			const files = workerFiles(job.dir);
 			if (checkpoint?.pending || checkpoint?.unresolved) return uncertainDesktopResult(checkpoint);
+			if (checkpoint?.resolution) {
+				const resolved = desktopResolution(checkpoint);
+				if (!resolved?.ok) return resolved ?? uncertainDesktopResult(checkpoint);
+				const response = at(job, "response.md");
+				writeFileSync(response, resolved.answer, { mode: 0o600 });
+				return { ...resolved, response };
+			}
 			if (existsSync(files.stop)) return { ok: false, backend: "cua", stopped: true, error: "Desktop task stopped" };
 			const result = cuaWorkerResult(existsSync(files.result) ? files.result : stdout(job), () => ended?.code === 0 || !ended);
 			if (result.delivery_uncertain) return result;
@@ -651,6 +658,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			let result;
 			try {
 				result = json(at(job, "final.json"));
+				if (job.backend === "cua" && result?.uncertain && readCuaCheckpoint(job.dir)?.resolution) result = undefined;
 				if (!result) {
 					result = advance(job);
 					if (!result) continue;

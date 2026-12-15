@@ -35,10 +35,12 @@ function intent(target, state, control, step) {
 	const targetDigest = fingerprint([app, bundleId, pid, window_id, title, actionGuard(state, control.ref),
 		state.controls.map(c => [c.identity, c.value, c.selection])]);
 	const route = step.op === "fill" ? "set_value" : "background";
+	const destination = /^[\p{L}\p{N} ._-]{1,48}$/u.test(app ?? "") ? app : "Desktop";
+	const effect = /^(send|post|publish|delete|submit|save|pay|전송|게시|삭제|제출|저장|결제)$/i.test(control.name) ? ` · ${control.name}` : "";
 	const actionDigest = fingerprint([targetDigest, route, step]);
 	const role = /^(AX)?(Button|TextArea|TextField|Tab|RadioButton|List)$/.test(control.role) ? control.role : "control";
 	return { targetDigest, actionDigest, kind: step.op,
-		redactedSummary: `${step.op} · ${role} · ${route}${step.text ? ` · ${step.text.length} characters` : ""}` };
+		redactedSummary: `${destination} · ${step.op} · ${role}${effect} · ${route}${step.text ? ` · ${step.text.length} characters` : ""}` };
 }
 
 export function createController({ park, wall = Date.now, grant, driver, target, source, lease, checkpoint, emitProgress = () => {}, signal,
@@ -138,7 +140,13 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 			const expected = expectedValue(control, step);
 			if (expected === undefined && !["press", "hotkey"].includes(step.op) &&
 				(!step.expect || evaluatePostcondition(fresh, step.expect) === "satisfied")) throw new Error("Distinct postcondition required");
-			const action = { id: randomUUID(), kind: step.op, startedAt: clock() };
+			const action = { id: randomUUID(), kind: step.op, startedAt: wall(), generation: approved?.generation ?? completed.length + 1,
+				redactedSummary: intent(target, fresh, control, step).redactedSummary };
+			if (expected !== undefined && expected !== control.value && Number.isInteger(target.pid)) {
+				action.readback = { pid: target.pid, window: target.window_id,
+					context: fingerprint([target.app, target.bundleId, target.title, fresh.context]),
+					identity: fingerprint(control.identity), expected: fingerprint(expected) };
+			}
 			record(action);
 			try {
 				check(deadline);

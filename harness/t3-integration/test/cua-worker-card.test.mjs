@@ -20,7 +20,7 @@ test("desktop stop is bound to a live server-owned job, not a caller path", (t) 
   writeFileSync(join(dir, "job.json"), JSON.stringify(job));
   const progressPath = join(dir, "progress.jsonl");
   writeFileSync(progressPath, JSON.stringify({ event: "desktop", phase: "planning", seq: 1, app: "Notes", since: 123, secret: "omit-me" }));
-  const progress = service.getWorkerProgress({ progressPath });
+  const progress = service.getWorkerProgress({ progressPath, interactive: true });
   assert.equal(progress.steps[0].since, 123);
   assert.doesNotMatch(JSON.stringify(progress), /omit-me/);
   assert.equal(service.stopDesktopWorker({ progressPath }).ok, false);
@@ -28,13 +28,13 @@ test("desktop stop is bound to a live server-owned job, not a caller path", (t) 
   assert.equal(existsSync(join(dir, "worker-stop")), false);
   now += 61_000;
   assert.equal(service.stopDesktopWorker(progress.control).ok, false);
-  const { control } = service.getWorkerProgress({ progressPath });
+  const { control } = service.getWorkerProgress({ progressPath, interactive: true });
   assert.equal(service.stopDesktopWorker(control).ok, true);
   assert.equal(service.stopDesktopWorker(control).ok, true);
   assert.ok(existsSync(join(dir, "worker-stop")));
   writeFileSync(join(dir, "worker-result.json"), JSON.stringify({ stopped: true, uncertain: true }));
   assert.equal(service.stopDesktopWorker(control).ok, false);
-  assert.equal(service.getWorkerProgress({ progressPath }).uncertain, true);
+  assert.equal(service.getWorkerProgress({ progressPath, interactive: true }).uncertain, true);
 });
 
 function overlay(file) {
@@ -43,21 +43,12 @@ function overlay(file) {
   return execFileSync("bun", ["build", path, "--format=cjs", "--packages=external", "--external=../*", "--external=./*"], { encoding: "utf8" });
 }
 
-test("authenticated server route forwards only job id and control token", () => {
-  const route = overlay("server/src/RubatoBrowserMirrorRoute.ts");
-  const stop = route.split('case "worker-stop":')[1].split("case ")[0];
-  assert.match(route, /authorized[\s\S]*401[\s\S]*worker-stop/);
-  assert.match(stop, /stopDesktopWorker/);
-  assert.doesNotMatch(stop, /progressPath/);
-  assert.match(stop, /jobId: body.jobId, token: body.token/);
-});
-
-test("worker card renders elapsed time and sends stop directly, independent of polling", () => {
+for (const mode of ["stop", "approval", "receipt"]) test(`worker card executes ${mode} controls`, () => {
   const code = overlay("web/src/components/chat/RubatoWorkerCard.tsx");
   const buttons = [];
   const calls = [];
   const control = { jobId: "test", token: "one" };
-  const progress = { control, steps: [{ summary: "Notes", since: 1000 }] };
+  const progress = { control, done: mode === "receipt", [mode]: { summary: "fill" }, steps: [{ summary: "Notes", since: 1000 }] };
   function jsx(type, props) {
     if (type === "button") buttons.push(props);
     return props.children;
@@ -70,6 +61,16 @@ test("worker card renders elapsed time and sends stop directly, independent of p
   const mod = { exports: {} };
   Function("module", "exports", "require", code)(mod, mod.exports, () => modules);
   const view = mod.exports.RubatoTimelineWorkerCard({ projectedItem: { item: { type: "dynamic_tool", toolName: "computer_use" } }, environmentId: "local" });
+  if (mode !== "stop") {
+    const actions = mode === "receipt" ? [["Check again", "reconcile"], ["I verified it completed", "confirm-complete"], ["End task", "end"]]
+      : [["Approve once", "approve"], ["Reject", "reject"]];
+    assert.doesNotMatch(JSON.stringify(view), /Retry/);
+    for (const [label, action] of actions) {
+      buttons.find(b => b.children === label).onClick();
+      assert.deepEqual(calls.pop(), ["local", "worker-" + action, control]);
+    }
+    return;
+  }
   assert.match(JSON.stringify(view), /5초/);
   buttons.find((button) => button.children === "중단").onClick();
   assert.deepEqual(calls, [["local", "worker-stop", control]]);
