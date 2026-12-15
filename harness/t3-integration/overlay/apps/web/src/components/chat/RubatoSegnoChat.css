@@ -12,6 +12,7 @@
 }
 [data-rubato-segno-scroller] {
   scrollbar-gutter: stable;
+  overflow-anchor: none;
 }
 /* The theme's dark action color is light with dark text; a bubble that size reads better deeper, with
    light text, as iMessage's does. */
