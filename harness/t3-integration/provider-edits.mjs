@@ -15,6 +15,8 @@ export const providerOverlays = [
   'apps/web/src/rubatoAccountModelOrder.ts',
   'apps/web/src/rubatoAccountLabel.ts',
   'apps/web/src/components/settings/RubatoProvidersSettings.tsx',
+  'apps/web/src/components/settings/rubatoProviders.logic.ts',
+  'apps/web/src/components/settings/rubatoProviders.logic.test.ts',
   // Antigravity: Google logins as accounts, agy agents on them as system prompts.
   'packages/shared/src/rubatoAgyAccounts.ts',
   'packages/shared/src/rubatoProviderLabels.ts',

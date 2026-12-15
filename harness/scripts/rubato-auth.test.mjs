@@ -263,14 +263,20 @@ test("pin and remove operate on stored oauth slots", async () => {
   assert.notEqual(after.pinned, "login-2");
 });
 
-test("setup-token cannot be removed from auth.json", async () => {
+test("setup-token is removable and deletes the token file without touching auth.json", async () => {
   const dir = tempHome();
   const env = isolatedEnv(dir);
   const tokenPath = writeSetupToken("sk-ant-oat-keep", { env, home: dir });
   env.RUBATO_CLAUDE_SETUP_TOKEN_FILE = tokenPath;
   const ctx = { ...capture(), env, home: dir };
-  assert.equal(await handleAuthArgs(["remove", "anthropic", "setup-token"], ctx), "error");
-  assert.match(ctx.text(), /cannot be removed|Environment provider account/);
+  const before = await statusJson(ctx);
+  const beforeAccount = before.providers.find((p) => p.id === "anthropic").accounts.find((a) => a.source === "setup-token");
+  assert.equal(beforeAccount?.removable, true);
+  assert.equal(await handleAuthArgs(["remove", "anthropic", "setup-token"], ctx), "ok");
+  assert.equal(existsSync(tokenPath), false);
+  assert.equal(existsSync(env.RUBATO_AUTH_PATH), false);
+  const after = await statusJson(ctx);
+  assert.equal(after.providers.find((p) => p.id === "anthropic").accounts.length, 0);
 });
 
 test("arrow keys alone reach a provider and start oauth", async () => {

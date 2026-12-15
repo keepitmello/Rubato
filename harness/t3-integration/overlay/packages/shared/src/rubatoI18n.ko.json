@@ -5526,7 +5526,22 @@
     "Edit group": "그룹 편집",
     "Ungroup threads": "그룹 해제",
     "No matching groups or projects.": "일치하는 그룹이나 프로젝트가 없습니다.",
-    "Group threads from any project using a thread’s group button.": "어느 프로젝트의 스레드든 카드의 그룹 버튼으로 묶을 수 있습니다."
+    "Group threads from any project using a thread’s group button.": "어느 프로젝트의 스레드든 카드의 그룹 버튼으로 묶을 수 있습니다.",
+    "Environment variable": "환경 변수",
+    "Google sign-in": "Google 로그인",
+    "Connect Antigravity": "Antigravity 연결",
+    "Checking Antigravity runtime…": "Antigravity 런타임 확인 중…",
+    "Install Antigravity runtime": "Antigravity 런타임 설치",
+    "Downloads the official Antigravity CLI for this device and continues straight to Google sign-in.": "이 기기에 맞는 공식 Antigravity CLI를 자동으로 설치하고 바로 Google 로그인으로 이어가요.",
+    "Install and continue": "자동 설치하고 계속",
+    "Automatic installation failed. Try again or specify an existing binary path.": "자동 설치에 실패했어요. 다시 시도하거나 이미 설치된 실행 파일 경로를 지정해 주세요.",
+    "Use an existing binary path": "이미 설치된 실행 파일 경로 지정",
+    "Preparing Google sign-in…": "Google 로그인 준비 중…",
+    "Antigravity connected": "Antigravity 연결됨",
+    "Could not create the Antigravity slot.": "Antigravity 계정을 준비하지 못했어요.",
+    "Extracting runtime…": "런타임 압축 푸는 중…",
+    "Verifying runtime…": "런타임 확인 중…",
+    "If the browser is on another device, paste the code or redirect URL here.": "브라우저가 다른 기기에 있다면 코드나 리디렉션 URL을 여기에 붙여넣으세요."
   },
   "templates": [
     [
@@ -9628,6 +9643,22 @@
     [
       "{0} dream daily",
       "{0}곳 매일 꿈"
+    ],
+    [
+      "Downloading {0} MB of {1} MB",
+      "다운로드 중 {0} MB / {1} MB"
+    ],
+    [
+      "Downloading {0} MB",
+      "다운로드 중 {0} MB"
+    ],
+    [
+      "Remove the {0} setup-token account? Other tools sharing this token file will also be signed out.",
+      "{0} 설정 토큰 계정을 삭제할까요? 같은 토큰 파일을 쓰는 다른 도구에서도 함께 로그아웃돼요."
+    ],
+    [
+      "Show {0}",
+      "{0} 표시"
     ]
   ],
   "patterns": [

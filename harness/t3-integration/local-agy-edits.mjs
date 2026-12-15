@@ -451,15 +451,44 @@ export const localAgyEdits = {
     [
       '      const executable = yield* installation.acquire(settings.binaryPath, processEnvironment).pipe(\n',
       `      if (localAgent) {
-        if (auth.authMethod !== "oauth-personal" || !path.isAbsolute(settings.binaryPath)) {
+        if (auth.authMethod !== "oauth-personal") {
           return yield* new ProviderSetupError({
             instanceId,
             operation: "configure",
-            detail: "Use an absolute path to official agy and sign in with Google.",
+            detail: "Sign in to Antigravity with Google.",
           });
         }
+        const configuredBinary = settings.binaryPath.trim();
+        let executable: AntigravityInstallation.AntigravityExecutable;
+        if (configuredBinary) {
+          if (!path.isAbsolute(configuredBinary)) {
+            return yield* new ProviderSetupError({
+              instanceId,
+              operation: "configure",
+              detail: "Use an absolute path to official agy or leave it blank to use the managed runtime.",
+            });
+          }
+          executable = {
+            executablePath: configuredBinary,
+            source: "override",
+            version: null,
+            managedVersionDirectory: null,
+          };
+        } else {
+          executable = yield* installation.acquire(undefined, processEnvironment).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderSetupError({
+                  instanceId,
+                  operation: "resolve",
+                  detail: cause.detail,
+                  cause,
+                }),
+            ),
+          );
+        }
         const agent = promptAgent ?? localAgent;
-        const localBaseSpawn = localAgySpawn(settings.binaryPath, agent, cwd, userHome, baseEnv);
+        const localBaseSpawn = localAgySpawn(executable.executablePath, agent, cwd, userHome, baseEnv);
         const agentMissing = (cause?: unknown) =>
           new ProviderSetupError({
             instanceId,
@@ -489,12 +518,6 @@ export const localAgyEdits = {
             rememberLocalAgyAgent(localBaseSpawn.command, userHome, agent),
           );
         }
-        const executable: AntigravityInstallation.AntigravityExecutable = {
-          executablePath: settings.binaryPath,
-          source: "override",
-          version: null,
-          managedVersionDirectory: null,
-        };
         if (!localIsolated) {
           return { executable, profileMcpNames: [] as ReadonlyArray<string>, spawn: localAgyApprovalSpawn(localBaseSpawn, environment) };
         }
@@ -569,15 +592,30 @@ export const localAgyEdits = {
     [
       '      const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(\n',
       `      if (localAgent) {
-        const available = yield* fileSystem
-          .exists(settings.binaryPath)
-          .pipe(Effect.orElseSucceed(() => false));
-        if (!available || !path.isAbsolute(settings.binaryPath)) {
-          return yield* new ProviderSetupError({
-            instanceId,
-            operation: "resolve",
-            detail: "The official agy binary is missing. Install it and sign in with agy.",
-          });
+        const configuredBinary = settings.binaryPath.trim();
+        if (configuredBinary) {
+          const available = yield* fileSystem
+            .exists(configuredBinary)
+            .pipe(Effect.orElseSucceed(() => false));
+          if (!available || !path.isAbsolute(configuredBinary)) {
+            return yield* new ProviderSetupError({
+              instanceId,
+              operation: "resolve",
+              detail: "The official agy binary is missing. Install it or use the automatic runtime install.",
+            });
+          }
+        } else {
+          yield* installation.resolve(undefined, processEnvironment).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderSetupError({
+                  instanceId,
+                  operation: "resolve",
+                  detail: cause.detail,
+                  cause,
+                }),
+            ),
+          );
         }
         return {
           protocolVersion: 1,

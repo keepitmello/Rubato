@@ -19,7 +19,7 @@
 // 이관 경로는 없다 — 그것을 하면 setup-token 이 두 곳에 살고, 우리가 갱신하지 않는
 // 값을 우리가 소유한 것처럼 보이게 된다.
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -266,6 +266,62 @@ export async function readClaudeSetupToken({
   }
   signal?.throwIfAborted?.();
   return fromKeychain ? { token: fromKeychain, source: CLAUDE_SETUP_TOKEN_SOURCES.keychain } : undefined;
+}
+
+function spawnKeychainDelete({ account, env, spawnImpl = spawn }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    let child;
+    try {
+      child = spawnImpl(
+        "security",
+        ["delete-generic-password", "-s", claudeSetupTokenService(account), "-a", env?.USER ?? ""],
+        { stdio: ["ignore", "ignore", "ignore"] },
+      );
+    } catch {
+      finish(false);
+      return;
+    }
+    child.on("error", () => finish(false));
+    child.on("close", (code) => finish(code === 0));
+  });
+}
+
+/**
+ * Remove a Claude setup-token from its file and (on macOS) Keychain entry.
+ * Returns `{ removed, path }` where `removed` is true if either store held a token.
+ */
+export async function removeClaudeSetupToken({
+  env = process.env,
+  home = homedir(),
+  unlinkImpl = unlink,
+  spawnImpl,
+  keychainDelete = spawnKeychainDelete,
+  platform = process.platform,
+} = {}) {
+  const account = claudeAccount(env);
+  const path = claudeSetupTokenPath(env, home);
+  let removedFile = false;
+  try {
+    await unlinkImpl(path);
+    removedFile = true;
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  let removedKeychain = false;
+  if (platform === "darwin" || spawnImpl !== undefined) {
+    try {
+      removedKeychain = Boolean(await keychainDelete({ account, env, ...(spawnImpl ? { spawnImpl } : {}) }));
+    } catch {
+      removedKeychain = false;
+    }
+  }
+  return { removed: removedFile || removedKeychain, path };
 }
 
 /**

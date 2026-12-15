@@ -64,7 +64,14 @@ test('the Claude setup-token lands in its own file, not auth.json', async (t) =>
   assert.equal((await readFile(path.join(f.home, 'setup-token'), 'utf8')).trim(), 'sk-ant-oat-gui-test');
   assert.equal(existsSync(f.env.RUBATO_AUTH_PATH), false);
   const claude = provider(await f.service.handle('status'), 'anthropic');
-  assert.equal(claude.accounts.find((account) => account.source === 'setup-token')?.type, 'setup-token');
+  const setupAccount = claude.accounts.find((account) => account.source === 'setup-token');
+  assert.equal(setupAccount?.type, 'setup-token');
+  assert.equal(setupAccount?.removable, true);
+
+  await f.service.handle('remove', { provider: 'anthropic', account: 'setup-token' });
+  assert.equal(existsSync(path.join(f.home, 'setup-token')), false);
+  const afterRemove = provider(await f.service.handle('status'), 'anthropic');
+  assert.equal(afterRemove.accounts.length, 0);
 });
 
 test('a cancelled login ends as cancelled and stores nothing', async (t) => {
