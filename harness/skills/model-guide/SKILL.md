@@ -21,7 +21,7 @@ Explicit user choices always win: the user's lead model, named models, allowed p
 - **Fallback to harness pick:** When any model in the chosen pool fits equally well, pass `tier` (`"main"` or `"light"`) and omit `model` (or omit `model` for team `owner`/`verifier` members). Rubato then picks from the pool by quota headroom, prefers a cross-family model for team verifiers, and automatically fails over to another model in the pool if one is exhausted or fails before starting.
 - **When every model in a pool is out or fails before starting:** Check the rules and notes in the live allocation above (for example, a fallback model noted for exhaustion) and retry with an explicit `model` override if a note specifies one.
 - **Browser & Desktop** drives `browser_agent` (when using the built-in ego lite backend) and `computer_use` workers automatically via their `tier` parameter. When Aside is the active browser backend, Aside uses its own browser model settings while this pool still drives `computer_use`.
-- **Neon vs Astra strengths:** When both Gemini 4 Neon and GPT-6.3 Astra are available in the pool, Neon is stronger at big-picture framing, direction, hypothesis design, and user translation, while Astra is stronger at focused, thorough execution within a clear target and boundary.
+- **Neon vs Astra strengths:** When both Gemini 4 Neon and GPT-6.3 Astra are available in the pool, Neon is stronger at big-picture framing, goal setting, direction, and user translation, while Astra is stronger at focused, thorough execution—including testing ambitious hypotheses beyond conventional defaults—within a clear target and boundary.
 
 Use each entry's effort by default; override it only when the user asks or the task clearly calls for it.
 
