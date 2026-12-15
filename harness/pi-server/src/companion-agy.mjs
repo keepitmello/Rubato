@@ -1,7 +1,7 @@
 import { eligibleAgyInstances, agyBracketTag, agyAccountRawLabel, primaryAgyInstance, agyInstanceProfile } from '../../../packages/model-core/src/agy-accounts.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { link, lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -296,7 +296,7 @@ async function syncSharedEntry(src, dest, isAuthToken) {
   const useHardLink = process.platform === 'win32' && srcStat.isFile();
   if (destStat?.isSymbolicLink()) {
     const target = await readlink(dest).catch(() => null);
-    if (target === src) return;
+    if (target && path.resolve(path.dirname(dest), target) === path.resolve(src)) return;
   } else if (destStat) {
     // An atomic replacement of a canonical file leaves existing hard links
     // pointing at the old file. Reattach on slot open; never publish slot auth
@@ -304,7 +304,16 @@ async function syncSharedEntry(src, dest, isAuthToken) {
     if (!destStat.isFile() || (!isAuthToken && !useHardLink)) return;
     if (useHardLink && destStat.dev === srcStat.dev && destStat.ino === srcStat.ino) return;
   }
-  if (destStat) await unlink(dest).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  if (destStat) {
+    await unlink(dest).catch(async (error) => {
+      if (error.code === 'ENOENT') return;
+      if (process.platform === 'win32' && destStat.isSymbolicLink()) {
+        await rmdir(dest).catch((rmErr) => { if (rmErr.code !== 'ENOENT') throw rmErr; });
+        return;
+      }
+      throw error;
+    });
+  }
   const createLink = useHardLink ? link(src, dest)
     : symlink(src, dest, process.platform === 'win32' && srcStat.isDirectory() ? 'junction' : undefined);
   await createLink.catch(error => { if (error.code !== 'EEXIST') throw error; });
