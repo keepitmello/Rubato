@@ -246,7 +246,7 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 				answer = args.answer.trim();
 				return { verified: true };
 			} catch (error) {
-				blocker = pending ? "delivery_uncertain" : "Desktop blocked: target, permission or execution limit";
+				blocker = pending ? "delivery_uncertain" : error.desktopCode || "target_changed";
 				throw error;
 			} finally {
 				busy = false;

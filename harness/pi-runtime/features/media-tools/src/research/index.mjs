@@ -30,7 +30,8 @@ const webParameters = Type.Object({
 }, { additionalProperties: false });
 
 const computerUseParameters = Type.Object({
-	app: Type.String({ minLength: 1, maxLength: 128, description: "Exact name of the running target application." }),
+	app: Type.String({ minLength: 1, maxLength: 128, description: "Exact name of the target application." }),
+	launch_if_closed: Type.Optional(Type.Boolean({ description: "Start the installed app in background on macOS if closed (default true)." })),
 	window_title: optionalString("Exact window title when multiple windows are open."),
 	remote_workspace: Type.Optional(Type.Object({
 		landmark: Type.String({ minLength: 1, maxLength: 128, description: "Exact accessible label of the peer viewport. Also bind window_title to this session. Never include local session controls." }),
@@ -119,7 +120,7 @@ function completion(job, result) {
 		? `\nCompleted before failure:\n${result.partialSteps.map((s) => `- ${s.summary}`).join("\n")}`
 		: "";
 	if (!result.ok) {
-		return `${name} did not complete: ${result.error}${where}${workerIdLine}${partialLine}`
+		return `${name} did not complete: ${result.error}${result.candidates ? ` (window_title candidates: ${JSON.stringify(result.candidates)})` : ""}${where}${workerIdLine}${partialLine}`
 			+ (result.receipt ? `\nOutpost receipt: ${result.receipt}` : "")
 			+ (result.diagnostic ? `\nDiagnostics: ${result.diagnostic}` : "");
 	}

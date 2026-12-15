@@ -11,7 +11,7 @@ import { createExecution } from "./cua-v2/execution.mjs";
 import { CUA_TOOL_NAMES } from "./cua-v2/extension.mjs";
 import { acquireDesktopLease, createController, fingerprint, recoverCheckpoint } from "./cua-v2/controller.mjs";
 import { projectObservation } from "./cua-v2/observation.mjs";
-import { createCuaDriver } from "./cua-v2/driver.mjs";
+import { createCuaDriver, desktopFailure } from "./cua-v2/driver.mjs";
 import { rmSync, appendFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -268,7 +268,7 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 		emitProgress("observing");
 		driver = driverFactory({ executable: findDriver(), session: opts.session, signal });
 		await driver.connect();
-		const target = await driver.discoverTarget(task);
+		const target = await driver.discoverTarget({ ...task, launchIfClosed: !generation && task.launchIfClosed === true });
 		const source = task.sourceApp ? await driver.discoverTarget({ app: task.sourceApp }) : undefined;
 		check();
 		return { driver, lease, target, source };
@@ -292,7 +292,7 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 			const decision = await decide(approval, waiting, home);
 			check();
 			waiting.throwIfAborted();
-			if (decision !== "approve" || wall() >= approval.expiresAt) throw new Error("Approval declined or expired");
+			if (decision !== "approve" || wall() >= approval.expiresAt) throw desktopFailure(wall() >= approval.expiresAt ? "approval_expired" : "approval_rejected");
 			persist(undefined);
 			const binding = await open(waiting);
 			waiting.throwIfAborted();
@@ -301,6 +301,9 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 			timer = timers.setTimeout(cancel, expiresAt - clock());
 			phase("resumed");
 			return { ...binding, approval };
+		} catch (error) {
+			if (expiry.signal.aborted || wall() >= approval.expiresAt) throw desktopFailure("approval_expired");
+			throw error;
 		} finally {
 			timers.clearTimeout(grace);
 			timers.clearTimeout(alarm);
@@ -330,8 +333,8 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 			const answer = attempt.ok && controller.finish();
 			return answer ? { ...attempt, answer } : { ...attempt, ok: false, error: controller.error || attempt.error || "No verified desktop result" };
 		} });
-	} catch {
-		result = { ok: false, error: controller?.error || "Desktop unavailable, ambiguous target or permission missing" };
+	} catch (error) {
+		result = { ok: false, candidates: error.candidates, error: controller?.error || error.desktopCode || "target_changed" };
 	} finally {
 		try { await release(); } catch { result = { ok: false, error: "Could not confirm desktop session cleanup" }; }
 		finally {
@@ -344,8 +347,9 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	const stopped = signal.aborted || stopRequested();
 	const saved = readCuaCheckpoint(dir);
 	if (recoverCheckpoint(saved) === "Uncertain" || controller?.unresolved) return { ...uncertainDesktopResult(saved), stopped };
-	if (stopped) return { ok: false, stopped, error: "Computer-use worker stopped" };
-	return result.ok ? result : { ...result, blocked: true, lastVerified: saved?.lastVerified?.id };
+	if (stopped) return { ok: false, stopped, code: "execution_timeout", error: "Computer-use worker stopped" };
+	const code = controller?.error || (/model_unavailable|Pi |provider/i.test(result.error) ? "provider_unavailable" : result.error);
+	return result.ok ? result : { ...result, code, blocked: true, lastVerified: saved?.lastVerified?.id };
 }
 
 // A receipt is data, never an executable plan. No Pi, input, focus, or replay.

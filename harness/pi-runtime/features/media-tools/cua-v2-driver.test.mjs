@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createCuaDriver } from "./src/research/cua-v2/driver.mjs";
+import { createCuaDriver, preflight } from "./src/research/cua-v2/driver.mjs";
 import { projectObservation, resolveReference, actionGuard, rematch, evaluatePostcondition, redactObservation } from "./src/research/cua-v2/observation.mjs";
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -9,20 +9,23 @@ import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
 if (process.argv[2] === "fake") {
 	const server = new Server({ name: "fake", version: "1" }, { capabilities: { tools: {} } });
-	let count = 0;
+	let count = 0, started = false;
 	server.setRequestHandler(CallToolRequestSchema, ({ params: { name, arguments: args } }) => {
 		assert.equal(args.session, "fake");
 		let data = {};
 		if (name === "list_apps") {
 			data.apps = [
+				{ pid: started ? 44 : 0, name: "Cold", bundle_id: "org.example.cold", running: started },
 				{ pid: 42, name: "Notes", bundle_id: "com.apple.Notes", running: true },
 				{ pid: 77, name: "TextEdit", bundle_id: "com.apple.TextEdit", running: true },
 				{ pid: 88, name: "Calculator", bundle_id: "com.apple.calculator", running: true },
 				{ pid: 99, name: "DualApp", bundle_id: "com.example.dual", running: true },
 			];
 		}
+		if (name === "launch_app") started = JSON.stringify(args) === JSON.stringify({ bundle_id: "org.example.cold", session: "fake" });
 		if (name === "list_windows") {
 			const all = [
+				{ pid: 44, window_id: 6, app_name: "Cold" },
 				{ pid: 42, window_id: 8, app_name: "Notes" },
 				{ pid: 77, window_id: 9, app_name: "텍스트 편집기", title: "draft.txt" },
 				{ pid: 88, window_id: 10, app_name: "계산기", title: "", is_on_screen: true, layer: 0 },
@@ -50,7 +53,7 @@ if (process.argv[2] === "fake") {
 	await server.connect(new StdioServerTransport());
 } else {
 	test("persistent stdio MCP uses one named AX session and never escalates", async (t) => {
-		const driver = createCuaDriver({ executable: process.execPath, args: [import.meta.filename, "fake"], session: "fake" });
+		const driver = createCuaDriver({ platform: "darwin", executable: process.execPath, args: [import.meta.filename, "fake"], session: "fake" });
 		t.after(() => driver.close());
 		await driver.connect();
 		const target = await driver.discoverTarget({ app: "Notes" });
@@ -69,7 +72,9 @@ if (process.argv[2] === "fake") {
 		const calc = await driver.discoverTarget({ app: "com.apple.calculator" });
 		assert.equal(calc.window_id, 11);
 		assert.equal(calc.displayApp, "계산기");
-		await assert.rejects(() => driver.discoverTarget({ app: "DualApp" }), /Unique target window required/);
+		await assert.rejects(() => driver.discoverTarget({ app: "DualApp" }), { desktopCode: "target_ambiguous", candidates: [{ title: "Doc A", windowId: 12 }, { title: "Doc B", windowId: 13 }] });
+		await assert.rejects(driver.discoverTarget({ app: "Cold" }), { desktopCode: "app_not_running" });
+		assert.equal((await driver.discoverTarget({ app: "Cold", launchIfClosed: true })).pid, 44);
 		await driver.endSession();
 	});
 	test("peeking or changing focus is harmless; stale tokens, edits and modals are not", () => {
@@ -91,3 +96,16 @@ if (process.argv[2] === "fake") {
 		assert.equal(projectObservation({ ...raw, truncated: false, elements_complete: false }).truncated, true);
 	});
 }
+
+test("daemon recovery is background only; AX-only remains usable", async () => {
+	let started = false;
+	const run = async (bin, args) => {
+		if (bin === "/usr/bin/open") {
+			assert.deepEqual(args, ["-g", "-a", "/Applications/CuaDriver.app"]);
+			started = true;
+		}
+		return { stdout: args[0] === "permissions" ? '{"accessibility":{"granted":true}}' : started ? "daemon is running" : "" };
+	};
+	assert.equal(await preflight("driver", undefined, run, async () => {}), false);
+	await assert.rejects(preflight("driver", undefined, () => { throw { code: "ENOENT" }; }), { desktopCode: "driver_missing" });
+});

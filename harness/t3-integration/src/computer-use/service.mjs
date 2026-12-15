@@ -33,9 +33,7 @@ export function createComputerUseService({
   detectInstalled,
 } = {}) {
   const probeInstalled = detectInstalled ?? (() => ({
-    cuaDriver: platform === 'darwin'
-      ? (existsSync('/Applications/CuaDriver.app') || hasExecutable('cua-driver', { platform, env }))
-      : hasExecutable('cua-driver', { platform, env }),
+    cuaDriver: hasExecutable('cua-driver', { platform, env }),
   }));
 
   function buildStatus(settings) {
