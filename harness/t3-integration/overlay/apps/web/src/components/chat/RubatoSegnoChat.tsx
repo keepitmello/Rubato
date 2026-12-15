@@ -946,7 +946,6 @@ function RubatoSegnoRoom(props: {
     if (performance.now() - lastUserGestureAt.current < USER_GESTURE_MS) return;
     snapToEnd();
   }, [snapToEnd]);
-  }, []);
   const glideToEnd = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
