@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   DEFAULTS_VERSION,
   SEAT_IDS,
+  SELECTION_MODES,
   anySeatUsesQuotaSpread,
   defaultAllocation,
   detectConnected,
@@ -18,7 +19,9 @@ import {
   normalizeAllocation,
   orderSeat,
   readAllocation,
+  resetRoundRobinState,
   resolveSeat,
+  resolveSeatCandidates,
   resolveWorkerCandidates,
   seatSource,
   seatUsesQuotaSpread,
@@ -35,11 +38,16 @@ const ASTRA = "openai-codex/gpt-6.3-astra";
 const SOL = "openai-codex/gpt-6.1-sol";
 const SOL62 = "openai-codex/gpt-6.2-sol";
 
-// The shape this Mac starts from (the table model-guide used to carry).
 const PERSONAL = {
   seats: {
-    leadMain: { usual: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "medium" }], reserve: [{ model: OPUS_SUB, effort: "high" }] },
-    leadLight: { usual: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "low" }], reserve: [] },
+    leadMain: {
+      models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "medium" }, { model: OPUS_SUB, effort: "high" }],
+      selectionMode: "quota",
+    },
+    leadLight: {
+      models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "low" }],
+      selectionMode: "quota",
+    },
   },
   rules: [
     { kind: "fixed", work: "영상, 디자인", model: OPUS, effort: "high" },
@@ -54,12 +62,19 @@ function tempHome(t) {
   return home;
 }
 
-test("normalizing keeps valid models and efforts, drops the rest, and keeps a usual model out of the reserve", () => {
+test("normalizing keeps valid models and efforts, migrates legacy usual/reserve and spreadQuota without loss, and drops invalid entries", () => {
+  assert.deepEqual([...SELECTION_MODES], ["quota", "priority", "random", "round-robin", "custom"]);
   const { seats, rules } = normalizeAllocation({
     seats: {
       leadMain: {
         usual: [{ model: OPUS, effort: "high" }, { model: "not a model", effort: "high" }, { model: NEON, effort: "loud" }, OPUS],
         reserve: [{ model: OPUS }, { model: OPUS_SUB, effort: "high" }],
+        spreadQuota: false,
+      },
+      leadLight: {
+        models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "low" }],
+        selectionMode: "custom",
+        selectionNote: "  Use   Neon for quick docs  ",
       },
       owner: "nope",
       mystery: { usual: [{ model: OPUS }] },
@@ -75,9 +90,14 @@ test("normalizing keeps valid models and efforts, drops the rest, and keeps a us
     ],
   });
   assert.deepEqual(seats.leadMain, {
-    usual: [{ model: OPUS, effort: "high" }, { model: NEON, effort: null }],
-    reserve: [{ model: OPUS_SUB, effort: "high" }],
-    spreadQuota: true,
+    models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: null }, { model: OPUS_SUB, effort: "high" }],
+    selectionMode: "priority",
+    selectionNote: "",
+  });
+  assert.deepEqual(seats.leadLight, {
+    models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "low" }],
+    selectionMode: "custom",
+    selectionNote: "Use Neon for quick docs",
   });
   assert.equal(seats.owner, null);
   assert.equal("mystery" in seats, false);
@@ -91,140 +111,140 @@ test("normalizing keeps valid models and efforts, drops the rest, and keeps a us
 test("a fresh install starts from its connected providers across all 8 combinations + API-only fallbacks", (t) => {
   assert.equal(SEAT_IDS.length, 8);
 
-  // 1. All-3: Claude + AGY (quota spread) + Codex (reserve)
+  // 1. All-3: Claude + AGY + Codex in one unified list with quota spread
   const all3 = defaultAllocation(new Set(["anthropic", "agy", "openai-codex"]));
   assert.deepEqual(all3.seats.leadMain, {
-    usual: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }],
-    reserve: [{ model: ASTRA, effort: "high" }],
-    spreadQuota: true,
+    models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }, { model: ASTRA, effort: "high" }],
+    selectionMode: "quota",
+    selectionNote: "",
   });
   assert.deepEqual(all3.seats.leadLight, {
-    usual: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "low" }],
-    reserve: [{ model: SOL62, effort: "medium" }],
-    spreadQuota: true,
+    models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "low" }, { model: SOL62, effort: "medium" }],
+    selectionMode: "quota",
+    selectionNote: "",
   });
   assert.deepEqual(all3.seats.workerMain, {
-    usual: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "medium" }],
-    reserve: [{ model: SOL62, effort: "high" }],
-    spreadQuota: true,
+    models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "medium" }, { model: SOL62, effort: "high" }],
+    selectionMode: "quota",
+    selectionNote: "",
   });
   assert.deepEqual(all3.seats.workerLight, {
-    usual: [{ model: HAIKU, effort: "high" }, { model: NEON, effort: "low" }],
-    reserve: [{ model: SOL62, effort: "low" }],
-    spreadQuota: true,
+    models: [{ model: HAIKU, effort: "high" }, { model: NEON, effort: "low" }, { model: SOL62, effort: "low" }],
+    selectionMode: "quota",
+    selectionNote: "",
   });
 
-  // 2. Claude-only
+  // 2. Claude-only: single ordered list in priority order (Opus -> Sonnet, etc.)
   const claudeOnly = defaultAllocation(new Set(["anthropic"]));
   assert.deepEqual(claudeOnly.seats.leadMain, {
-    usual: [{ model: OPUS, effort: "high" }],
-    reserve: [{ model: SONNET, effort: "high" }],
-    spreadQuota: true,
+    models: [{ model: OPUS, effort: "high" }, { model: SONNET, effort: "high" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
   assert.deepEqual(claudeOnly.seats.leadLight, {
-    usual: [{ model: SONNET, effort: "high" }],
-    reserve: [{ model: HAIKU, effort: "high" }],
-    spreadQuota: true,
+    models: [{ model: SONNET, effort: "high" }, { model: HAIKU, effort: "high" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
   assert.deepEqual(claudeOnly.seats.workerMain, {
-    usual: [{ model: SONNET, effort: "high" }],
-    reserve: [{ model: OPUS, effort: "high" }],
-    spreadQuota: true,
+    models: [{ model: SONNET, effort: "high" }, { model: OPUS, effort: "high" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
   assert.deepEqual(claudeOnly.seats.workerLight, {
-    usual: [{ model: HAIKU, effort: "high" }],
-    reserve: [{ model: SONNET, effort: "medium" }],
-    spreadQuota: true,
+    models: [{ model: HAIKU, effort: "high" }, { model: SONNET, effort: "medium" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
   assert.deepEqual(claudeOnly.rules, []);
 
   // 3. AGY-only (never uses Hydrogen in AGY agent seats)
   const agyOnly = defaultAllocation(new Set(["agy"]));
   assert.deepEqual(agyOnly.seats.leadMain, {
-    usual: [{ model: NEON, effort: "high" }],
-    reserve: [{ model: NEON, effort: "medium" }],
-    spreadQuota: true,
+    models: [{ model: NEON, effort: "high" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
   assert.deepEqual(agyOnly.seats.leadLight, {
-    usual: [{ model: NEON, effort: "low" }],
-    reserve: [],
-    spreadQuota: true,
+    models: [{ model: NEON, effort: "low" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
   assert.deepEqual(agyOnly.seats.workerMain, {
-    usual: [{ model: NEON, effort: "medium" }],
-    reserve: [{ model: NEON, effort: "low" }],
-    spreadQuota: true,
+    models: [{ model: NEON, effort: "medium" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
   assert.deepEqual(agyOnly.seats.workerLight, {
-    usual: [{ model: NEON, effort: "low" }],
-    reserve: [],
-    spreadQuota: true,
+    models: [{ model: NEON, effort: "low" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
 
   // 4. Codex-only
   const codexOnly = defaultAllocation(new Set(["openai-codex"]));
   assert.deepEqual(codexOnly.seats.leadMain, {
-    usual: [{ model: ASTRA, effort: "high" }],
-    reserve: [{ model: SOL62, effort: "high" }],
-    spreadQuota: true,
+    models: [{ model: ASTRA, effort: "high" }, { model: SOL62, effort: "high" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
   assert.deepEqual(codexOnly.seats.leadLight, {
-    usual: [{ model: SOL62, effort: "medium" }],
-    reserve: [{ model: SOL62, effort: "low" }],
-    spreadQuota: true,
+    models: [{ model: SOL62, effort: "medium" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
   assert.deepEqual(codexOnly.seats.workerMain, {
-    usual: [{ model: SOL62, effort: "high" }],
-    reserve: [{ model: ASTRA, effort: "medium" }],
-    spreadQuota: true,
+    models: [{ model: SOL62, effort: "high" }, { model: ASTRA, effort: "medium" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
   assert.deepEqual(codexOnly.seats.workerLight, {
-    usual: [{ model: SOL62, effort: "low" }],
-    reserve: [{ model: SOL62, effort: "medium" }],
-    spreadQuota: true,
+    models: [{ model: SOL62, effort: "low" }],
+    selectionMode: "priority",
+    selectionNote: "",
   });
 
   // 5. Claude + AGY
   const claudeAgy = defaultAllocation(new Set(["anthropic", "agy"]));
-  assert.deepEqual(claudeAgy.seats.leadMain.usual, [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }]);
-  assert.deepEqual(claudeAgy.seats.leadMain.reserve, []);
-  assert.deepEqual(claudeAgy.seats.workerMain.usual, [{ model: SONNET, effort: "high" }, { model: NEON, effort: "medium" }]);
-  assert.deepEqual(claudeAgy.seats.workerMain.reserve, []);
+  assert.deepEqual(claudeAgy.seats.leadMain.models, [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }]);
+  assert.equal(claudeAgy.seats.leadMain.selectionMode, "quota");
+  assert.deepEqual(claudeAgy.seats.workerMain.models, [{ model: SONNET, effort: "high" }, { model: NEON, effort: "medium" }]);
 
   // 6. Claude + Codex
   const claudeCodex = defaultAllocation(new Set(["anthropic", "openai-codex"]));
-  assert.deepEqual(claudeCodex.seats.leadMain.usual, [{ model: OPUS, effort: "high" }]);
-  assert.deepEqual(claudeCodex.seats.leadMain.reserve, [{ model: ASTRA, effort: "high" }]);
-  assert.deepEqual(claudeCodex.seats.workerLight.usual, [{ model: HAIKU, effort: "high" }]);
-  assert.deepEqual(claudeCodex.seats.workerLight.reserve, [{ model: SOL62, effort: "low" }]);
+  assert.deepEqual(claudeCodex.seats.leadMain.models, [{ model: OPUS, effort: "high" }, { model: ASTRA, effort: "high" }]);
+  assert.deepEqual(claudeCodex.seats.workerLight.models, [{ model: HAIKU, effort: "high" }, { model: SOL62, effort: "low" }]);
 
   // 7. AGY + Codex
   const agyCodex = defaultAllocation(new Set(["agy", "openai-codex"]));
-  assert.deepEqual(agyCodex.seats.leadMain.usual, [{ model: NEON, effort: "high" }]);
-  assert.deepEqual(agyCodex.seats.leadMain.reserve, [{ model: ASTRA, effort: "high" }]);
-  assert.deepEqual(agyCodex.seats.workerMain.usual, [{ model: NEON, effort: "medium" }]);
-  assert.deepEqual(agyCodex.seats.workerMain.reserve, [{ model: SOL62, effort: "high" }]);
+  assert.deepEqual(agyCodex.seats.leadMain.models, [{ model: NEON, effort: "high" }, { model: ASTRA, effort: "high" }]);
+  assert.deepEqual(agyCodex.seats.workerMain.models, [{ model: NEON, effort: "medium" }, { model: SOL62, effort: "high" }]);
 
   // 8. API-only fallbacks (DeepSeek / OpenGateway / Google / xAI / NanoGPT)
   const apiMulti = defaultAllocation(new Set(["b-ai", "google", "xai", "nanogpt"]));
-  assert.deepEqual(apiMulti.seats.leadMain.usual, [{ model: "b-ai/deepseek-v4.1-flash", effort: null }]);
-  assert.deepEqual(apiMulti.seats.leadMain.reserve, [
+  assert.deepEqual(apiMulti.seats.leadMain.models, [
+    { model: "b-ai/deepseek-v4.1-flash", effort: null },
     { model: "google/gemini-4-hydrogen", effort: "high" },
     { model: "xai/grok-4.7", effort: "medium" },
     { model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low" },
   ]);
-  assert.deepEqual(apiMulti.seats.workerLight.reserve, [
+  assert.equal(apiMulti.seats.leadMain.selectionMode, "priority");
+  assert.deepEqual(apiMulti.seats.workerLight.models, [
+    { model: "b-ai/deepseek-v4.1-flash", effort: null },
     { model: "google/gemini-4-hydrogen", effort: "medium" },
     { model: "xai/grok-4.7", effort: "low" },
     { model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low" },
   ]);
   const openGatewayOnly = defaultAllocation(new Set(["opengateway"]));
   assert.deepEqual(openGatewayOnly.seats.workerMain, {
-    usual: [{ model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null }],
-    reserve: [{ model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null }],
-    spreadQuota: true,
+    models: [
+      { model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null },
+      { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null },
+    ],
+    selectionMode: "priority",
+    selectionNote: "",
   });
-  assert.deepEqual(defaultAllocation(new Set()).seats.leadMain, { usual: [], reserve: [], spreadQuota: true });
+  assert.deepEqual(defaultAllocation(new Set()).seats.leadMain, { models: [], selectionMode: "quota", selectionNote: "" });
 
   const home = tempHome(t);
   mkdirSync(join(home, ".rubato-pi", "agent"), { recursive: true });
@@ -239,7 +259,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
   );
   const { stored, allocation } = readAllocation({ env: { HOME: home } });
   assert.equal(stored, null);
-  assert.deepEqual(allocation.seats.leadMain.usual.map((entry) => entry.model), [OPUS, NEON]);
+  assert.deepEqual(allocation.seats.leadMain.models.map((entry) => entry.model), [OPUS, NEON]);
 });
 
 test("resolveWorkerCandidates resolves unified workerMain/workerLight chains with spreadQuota, avoid rules, and overrides", () => {
@@ -285,17 +305,20 @@ test("the stored file round-trips, unset seats follow, and reset goes back to th
   const onDisk = JSON.parse(readFileSync(file, "utf8"));
   assert.equal(onDisk.version, 1);
   assert.deepEqual(Object.keys(onDisk.seats), ["leadMain", "leadLight"]);
-  assert.deepEqual(saved.stored.seats.leadMain, { ...PERSONAL.seats.leadMain, spreadQuota: true });
+  assert.deepEqual(saved.stored.seats.leadMain, { ...PERSONAL.seats.leadMain, selectionNote: "" });
 
   const { allocation } = saved;
   assert.equal(seatSource(allocation, "subagentMain"), "leadMain");
   assert.equal(seatSource(allocation, "subagentLight"), "leadLight");
-  assert.deepEqual(resolveSeat(allocation, "owner").usual, PERSONAL.seats.leadMain.usual);
+  assert.deepEqual(resolveSeat(allocation, "owner").models, PERSONAL.seats.leadMain.models);
   // The verifier copies the lead's lists, minus the models a rule keeps out of it.
   assert.deepEqual(resolveSeat(allocation, "verifier").avoid, [ASTRA, SOL]);
 
   writeAllocation({ seats: { leadMain: null, leadLight: PERSONAL.seats.leadLight } }, { env, connected });
-  assert.deepEqual(readAllocation({ env, connected }).allocation.seats.leadMain.usual, [{ model: OPUS, effort: "high" }]);
+  assert.deepEqual(readAllocation({ env, connected }).allocation.seats.leadMain.models, [
+    { model: OPUS, effort: "high" },
+    { model: SONNET, effort: "high" },
+  ]);
 
   writeAllocation({ reset: true }, { env, connected });
   assert.equal(existsSync(file), false);
@@ -309,36 +332,42 @@ test("an unreadable file reports why and the default still applies", (t) => {
   writeFileSync(join(home, ".rubato", "agent-allocation.json"), "{ nope");
   const read = readAllocation({ env: { HOME: home }, connected: new Set(["anthropic"]) });
   assert.equal(read.configError, "invalid");
-  assert.deepEqual(read.allocation.seats.leadMain.usual, [{ model: OPUS, effort: "high" }]);
+  assert.deepEqual(read.allocation.seats.leadMain.models, [
+    { model: OPUS, effort: "high" },
+    { model: SONNET, effort: "high" },
+  ]);
 });
 
-test("formatAllocation renders per-seat quota-spread vs priority-order mode and rules", () => {
+test("formatAllocation renders per-seat selection modes and rules", () => {
   const allocation = normalizeAllocation({ ...PERSONAL, rules: [...PERSONAL.rules, { kind: "note", text: "Gemini Task has its own quota." }] });
   assert.equal(formatAllocation(allocation, ["owner", "verifier"]), [
     "Model allocation from Settings › Models (a model or effort the user names still wins):",
-    `- Team owner: usual ${OPUS} (high), ${NEON} (medium) [quota spread]; reserve ${OPUS_SUB} (high)`,
-    `- Team verifier: usual ${OPUS} (high), ${NEON} (medium) [quota spread]; reserve ${OPUS_SUB} (high); never ${ASTRA}, ${SOL}`,
+    `- Team owner: ${OPUS} (high), ${NEON} (medium), ${OPUS_SUB} (high) [quota spread]`,
+    `- Team verifier: ${OPUS} (high), ${NEON} (medium), ${OPUS_SUB} (high) [quota spread]; never ${ASTRA}, ${SOL}`,
     `- 영상, 디자인, in any seat: ${OPUS} (high)`,
     "- Only with the user's approval: anthropic/claude-fable-5-2, xai/grok-4.7",
     "- Note: Gemini Task has its own quota.",
-    "Seats marked [quota spread] take turns by quota headroom and pace (the Recommend order in the Quota line or `rubato auth usage`); other seats follow their listed priority order. Use a reserve model only when every usual model is out.",
+    "Seats marked [quota spread] take turns by quota headroom and pace (the Recommend order in the Quota line or `rubato auth usage`). Other seats follow their listed order. If every model in a seat is out or unavailable, check the rules/notes below and pass an explicit model override.",
   ].join("\n"));
-  assert.match(formatAllocation(defaultAllocation(new Set()), ["leadMain"]), /- Lead main: no usual model set \(use the default model\)/);
+  assert.match(formatAllocation(defaultAllocation(new Set()), ["leadMain"]), /- Lead main: no model set \(use the default model\)/);
 
   const priorityOnly = normalizeAllocation({
     seats: {
-      leadMain: { usual: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "medium" }], reserve: [], spreadQuota: false },
-      leadLight: { usual: [{ model: SONNET, effort: "high" }], reserve: [], spreadQuota: true },
+      leadMain: { models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "medium" }], selectionMode: "priority" },
+      leadLight: { models: [{ model: SONNET, effort: "high" }], selectionMode: "quota" },
+      workerMain: { models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "medium" }], selectionMode: "custom", selectionNote: "Use Neon for UI" },
     },
     rules: [],
   });
   assert.equal(anySeatUsesQuotaSpread(priorityOnly), false);
-  const renderedPriority = formatAllocation(priorityOnly, ["leadMain", "leadLight"]);
-  assert.match(renderedPriority, /- Lead main: usual .* \[priority order\]/);
+  const renderedPriority = formatAllocation(priorityOnly, ["leadMain", "leadLight", "workerMain"]);
+  assert.match(renderedPriority, /- Lead main: .* \[listed order\]/);
+  assert.match(renderedPriority, /- Browser & Computer use main: .* \[custom: Use Neon for UI\]/);
   assert.doesNotMatch(renderedPriority, /rubato auth usage|quota headroom/);
 });
 
-test("a seat's models go in quota order, and reserve only when every usual model is out", () => {
+test("orderSeat and resolveSeatCandidates honor quota, priority, random, round-robin, and custom modes", () => {
+  resetRoundRobinState();
   const seat = normalizeAllocation(PERSONAL).seats.leadMain;
   assert.equal(modelPool(OPUS), "Claude");
   assert.equal(modelPool(OPUS_SUB), "Claude sub");
@@ -351,33 +380,78 @@ test("a seat's models go in quota order, and reserve only when every usual model
     { label: "Neon", out: false, tier: 0, score: 14 },
     { label: "Claude sub", out: false, tier: 2, score: 20 },
   ];
-  assert.deepEqual(orderSeat(seat, neonAhead).picks.map((entry) => entry.model), [NEON, OPUS]);
-  assert.deepEqual(orderSeat(seat, []).picks.map((entry) => entry.model), [OPUS, NEON]);
+  assert.deepEqual(orderSeat(seat, neonAhead).picks.map((entry) => entry.model), [NEON, OPUS, OPUS_SUB]);
+  assert.deepEqual(orderSeat(seat, []).picks.map((entry) => entry.model), [OPUS, NEON, OPUS_SUB]);
 
   const claudeOut = [{ label: "Claude", out: true, tier: 3, score: -Infinity }, { label: "Neon", out: false, tier: 1, score: 2 }];
-  assert.deepEqual(orderSeat(seat, claudeOut).picks.map((entry) => entry.model), [NEON]);
+  assert.deepEqual(orderSeat(seat, claudeOut).picks.map((entry) => entry.model), [NEON, OPUS_SUB]);
 
   const allOut = [{ label: "Claude", out: true, tier: 3, score: -Infinity }, { label: "Neon", out: true, tier: 3, score: -Infinity }];
-  assert.deepEqual(orderSeat(seat, allOut), { picks: [{ model: OPUS_SUB, effort: "high" }], reserve: true });
+  assert.deepEqual(orderSeat(seat, allOut), { picks: [{ model: OPUS_SUB, effort: "high" }] });
 
-  const mixed = { usual: [{ model: ASTRA, effort: null }, { model: OPUS, effort: "high" }], reserve: [] };
+  const mixed = { models: [{ model: ASTRA, effort: null }, { model: OPUS, effort: "high" }], selectionMode: "quota", selectionNote: "" };
   assert.deepEqual(orderSeat(mixed, neonAhead).picks.map((entry) => entry.model), [OPUS, ASTRA]);
 
   const allocation = normalizeAllocation(PERSONAL);
   assert.equal(
     formatSeatPicks(allocation, ["leadMain", "leadLight"], allOut),
-    `Lead main → reserve ${OPUS_SUB} (high) | Lead light → every model is out`,
+    `Lead main → ${OPUS_SUB} (high) | Lead light → every model is out`,
   );
   assert.equal(formatSeatPicks(allocation, ["leadLight"], neonAhead), `Lead light → ${NEON} (low) > ${SONNET} (high)`);
   const subOut = [...allOut, { label: "Claude sub", out: true, tier: 3, score: -Infinity }];
   assert.equal(formatSeatPicks(allocation, ["leadMain"], subOut), "Lead main → every model is out");
 
-  // When spreadQuota is false, listed priority order is preserved even if Neon has higher quota score,
-  // while an exhausted (0%) pool is still skipped.
-  const noSpread = { ...seat, spreadQuota: false };
+  // Priority order preserves listed order even if Neon has higher quota score, while skipping 0% pools.
+  const noSpread = { ...seat, selectionMode: "priority" };
   assert.equal(seatUsesQuotaSpread(noSpread), false);
-  assert.deepEqual(orderSeat(noSpread, neonAhead).picks.map((entry) => entry.model), [OPUS, NEON]);
-  assert.deepEqual(orderSeat(noSpread, claudeOut).picks.map((entry) => entry.model), [NEON]);
+  assert.deepEqual(orderSeat(noSpread, neonAhead).picks.map((entry) => entry.model), [OPUS, NEON, OPUS_SUB]);
+  assert.deepEqual(orderSeat(noSpread, claudeOut).picks.map((entry) => entry.model), [NEON, OPUS_SUB]);
+
+  // Round-robin rotates cleanly across consecutive resolveSeatCandidates calls.
+  const rrAlloc = normalizeAllocation({
+    seats: {
+      leadMain: {
+        models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }, { model: ASTRA, effort: "high" }],
+        selectionMode: "round-robin",
+      },
+    },
+    rules: [],
+  });
+  assert.equal(resolveSeatCandidates({ seatId: "leadMain", allocation: rrAlloc })[0].model, OPUS);
+  assert.equal(resolveSeatCandidates({ seatId: "leadMain", allocation: rrAlloc })[0].model, NEON);
+  assert.equal(resolveSeatCandidates({ seatId: "leadMain", allocation: rrAlloc })[0].model, ASTRA);
+  assert.equal(resolveSeatCandidates({ seatId: "leadMain", allocation: rrAlloc })[0].model, OPUS);
+
+  // Random uses injected PRNG deterministically.
+  const randAlloc = normalizeAllocation({
+    seats: {
+      leadMain: {
+        models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }, { model: ASTRA, effort: "high" }],
+        selectionMode: "random",
+      },
+    },
+    rules: [],
+  });
+  assert.deepEqual(
+    resolveSeatCandidates({ seatId: "leadMain", allocation: randAlloc, random: () => 0 }).map((c) => c.model),
+    [NEON, ASTRA, OPUS],
+  );
+
+  // Custom condition falls back to listed order for harness auto-pick.
+  const customAlloc = normalizeAllocation({
+    seats: {
+      leadMain: {
+        models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }],
+        selectionMode: "custom",
+        selectionNote: "Use Neon for quick checks",
+      },
+    },
+    rules: [],
+  });
+  assert.deepEqual(
+    resolveSeatCandidates({ seatId: "leadMain", allocation: customAlloc, pools: neonAhead }).map((c) => c.model),
+    [OPUS, NEON],
+  );
 });
 
 test("native Agent and team_create descriptions stay fixed and point to Skill(model-guide) and Skill(dispatching)", () => {
@@ -407,7 +481,7 @@ test("untouched seats auto-track upstream defaults (even with notes), while cust
   assert.equal(noted.status.hasCustomSeats, false);
   assert.equal(noted.status.defaultsUpdate.available, false);
   assert.equal(noted.status.stored.seats.leadMain, null);
-  assert.equal(noted.status.allocation.seats.leadMain.reserve[0].model, ASTRA);
+  assert.equal(noted.status.allocation.seats.leadMain.models[2].model, ASTRA);
 
   // 3. Legacy v1 customized file (no acknowledgedDefaultsVersion) surfaces defaultsUpdate.available = true.
   const file = join(home, ".rubato", "agent-allocation.json");
@@ -425,7 +499,7 @@ test("untouched seats auto-track upstream defaults (even with notes), while cust
   assert.equal(dismissed.hasCustomSeats, true);
   assert.equal(dismissed.defaultsUpdate.available, false);
   assert.equal(dismissed.defaultsUpdate.acknowledgedVersion, DEFAULTS_VERSION);
-  assert.deepEqual(dismissed.stored.seats.leadMain.usual, [{ model: OPUS, effort: "high" }]);
+  assert.deepEqual(dismissed.stored.seats.leadMain.models, [{ model: OPUS, effort: "high" }]);
   assert.deepEqual(dismissed.stored.rules, [{ kind: "note", text: "Keep this note." }]);
 
   // 5. Adopting defaults resets customized seats to null while preserving rules & notes.
@@ -434,7 +508,7 @@ test("untouched seats auto-track upstream defaults (even with notes), while cust
   assert.equal(adopted.defaultsUpdate.available, false);
   assert.equal(adopted.stored.seats.leadMain, null);
   assert.deepEqual(adopted.stored.rules, [{ kind: "note", text: "Keep this note." }]);
-  assert.equal(adopted.allocation.seats.leadMain.reserve[0].model, ASTRA);
+  assert.equal(adopted.allocation.seats.leadMain.models[2].model, ASTRA);
 });
 
 test("injectModelGuideAllocation injects live allocation into public model-guide/SKILL.md and conditionally omits quota spread prose", () => {
@@ -446,20 +520,20 @@ test("injectModelGuideAllocation injects live allocation into public model-guide
   const withSpread = normalizeAllocation(PERSONAL);
   const renderedSpread = injectModelGuideAllocation(rawSkill, withSpread);
   assert.match(renderedSpread, /## Current allocation\n\nModel allocation from Settings › Models/);
-  assert.match(renderedSpread, /- Lead main: usual anthropic\/claude-opus-5-5 \(high\), agy\/main\/gemini-4-neon \(medium\) \[quota spread\]/);
+  assert.match(renderedSpread, /- Lead main: anthropic\/claude-opus-5-5 \(high\), agy\/main\/gemini-4-neon \(medium\), anthropic\/claude-opus-5-5-sub \(high\) \[quota spread\]/);
   assert.match(renderedSpread, /## Spread by quota/);
   assert.match(renderedSpread, /rubato auth usage/);
   assert.doesNotMatch(renderedSpread, /RUBATO_LIVE_ALLOCATION|RUBATO_QUOTA_SPREAD/);
 
   const noSpread = normalizeAllocation({
     seats: {
-      leadMain: { usual: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "medium" }], reserve: [], spreadQuota: false },
-      leadLight: { usual: [{ model: SONNET, effort: "high" }], reserve: [], spreadQuota: true },
+      leadMain: { models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "medium" }], selectionMode: "priority" },
+      leadLight: { models: [{ model: SONNET, effort: "high" }], selectionMode: "quota" },
     },
     rules: [{ kind: "note", text: "Prefer Opus for architecture." }],
   });
   const renderedNoSpread = injectModelGuideAllocation(rawSkill, noSpread);
-  assert.match(renderedNoSpread, /- Lead main: usual .* \[priority order\]/);
+  assert.match(renderedNoSpread, /- Lead main: .* \[listed order\]/);
   assert.match(renderedNoSpread, /- Note: Prefer Opus for architecture\./);
   assert.doesNotMatch(renderedNoSpread, /## Spread by quota/);
   assert.doesNotMatch(renderedNoSpread, /rubato auth usage/);

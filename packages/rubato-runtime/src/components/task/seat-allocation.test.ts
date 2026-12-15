@@ -149,4 +149,89 @@ describe("createRuntimeSeatModelResolver", () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  test("#given single-list random, round-robin, and custom modes #when resolving #then honors each mode and returns undefined when all models are exhausted", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rubato-seat-alloc-modes-"))
+    const catalog = [
+      "anthropic/claude-opus-5-5",
+      "agy/gemini-4-neon",
+      "openai-codex/gpt-6.3-astra",
+    ]
+    try {
+      const configPath = join(dir, "agent-allocation.json")
+      const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: configPath }
+
+      // Round-robin cycles through models on each call
+      writeFileSync(configPath, JSON.stringify({
+        version: 1,
+        seats: {
+          leadMain: {
+            models: [
+              { model: "anthropic/claude-opus-5-5", effort: "high" },
+              { model: "agy/main/gemini-4-neon", effort: "high" },
+              { model: "openai-codex/gpt-6.3-astra", effort: "high" },
+            ],
+            selectionMode: "round-robin",
+          },
+        },
+        rules: [],
+      }))
+      const rrResolver = createRuntimeSeatModelResolver(env)
+      expect(rrResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("anthropic/claude-opus-5-5")
+      expect(rrResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("agy/gemini-4-neon")
+      expect(rrResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("openai-codex/gpt-6.3-astra")
+      expect(rrResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("anthropic/claude-opus-5-5")
+
+      // Random picks via injected PRNG
+      writeFileSync(configPath, JSON.stringify({
+        version: 1,
+        seats: {
+          leadMain: {
+            models: [
+              { model: "anthropic/claude-opus-5-5", effort: "high" },
+              { model: "agy/main/gemini-4-neon", effort: "high" },
+              { model: "openai-codex/gpt-6.3-astra", effort: "high" },
+            ],
+            selectionMode: "random",
+          },
+        },
+        rules: [],
+      }))
+      const randomResolver = createRuntimeSeatModelResolver(env, { random: () => 0.7 })
+      expect(randomResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("openai-codex/gpt-6.3-astra")
+
+      // Custom condition falls back to listed order for harness auto-pick, and returns undefined when all out
+      writeFileSync(configPath, JSON.stringify({
+        version: 1,
+        seats: {
+          leadMain: {
+            models: [
+              { model: "anthropic/claude-opus-5-5", effort: "high" },
+              { model: "agy/main/gemini-4-neon", effort: "high" },
+            ],
+            selectionMode: "custom",
+            selectionNote: "Use Neon for UI, Opus for architecture",
+          },
+        },
+        rules: [],
+      }))
+      const customResolver = createRuntimeSeatModelResolver(env, {
+        readPools: () => [
+          { label: "Claude", tier: 0, score: 10, out: false },
+          { label: "Neon", tier: 0, score: 90, out: false },
+        ],
+      })
+      expect(customResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("anthropic/claude-opus-5-5")
+
+      const allOutResolver = createRuntimeSeatModelResolver(env, {
+        readPools: () => [
+          { label: "Claude", tier: 3, score: Number.NEGATIVE_INFINITY, out: true },
+          { label: "Neon", tier: 3, score: Number.NEGATIVE_INFINITY, out: true },
+        ],
+      })
+      expect(allOutResolver({ seat: "subagentMain", availableModels: catalog })).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

@@ -46,78 +46,107 @@ afterEach(() => {
 });
 
 describe("AgentAllocationView", () => {
-  it("shows Quota spread checkbox only when a seat has 2+ usual models and updates caption/value", () => {
+  it("renders a single model list (no Usual/Reserve split), supports keyboard reordering, 5 selection modes, custom condition input, and upstream recommendation apply", () => {
     const onSave = vi.fn();
-    const twoUsual: Allocation = {
+    const defaults: Allocation = {
       ...EMPTY_ALLOCATION,
       seats: {
         ...EMPTY_ALLOCATION.seats,
         leadMain: {
-          usual: [
+          models: [
+            { model: "anthropic/claude-opus-5-5", effort: "high" },
+            { model: "agy/main/gemini-4-neon", effort: "high" },
+            { model: "openai-codex/gpt-6.3-astra", effort: "high" },
+          ],
+          selectionMode: "quota",
+        },
+      },
+    };
+    const twoModels: Allocation = {
+      ...EMPTY_ALLOCATION,
+      seats: {
+        ...EMPTY_ALLOCATION.seats,
+        leadMain: {
+          models: [
             { model: "anthropic/claude-opus-5-5", effort: "high" },
             { model: "agy/main/gemini-4-neon", effort: "medium" },
           ],
-          reserve: [],
-          spreadQuota: true,
+          selectionMode: "quota",
         },
         leadLight: {
-          usual: [{ model: "agy/main/gemini-4-neon", effort: "low" }],
-          reserve: [],
-          spreadQuota: true,
+          models: [{ model: "agy/main/gemini-4-neon", effort: "low" }],
+          selectionMode: "priority",
         },
       },
     };
 
     const { container, unmount } = renderView({
-      stored: twoUsual,
-      defaults: EMPTY_ALLOCATION,
+      stored: twoModels,
+      defaults,
       models: MODELS,
       onSave,
       initiallyOpen: ["leadMain", "leadLight"],
     });
 
-    const checkboxes = container.querySelectorAll('[aria-label="Quota spread"]');
-    expect(checkboxes.length).toBe(1);
-    expect(container.textContent).toContain("Taken in turn by quota room");
+    // No Usual/Reserve split anywhere.
+    expect(container.textContent).not.toContain("Usual models");
+    expect(container.textContent).not.toContain("Reserve models");
+    // Selection mode shown only for seats with 2+ models (leadMain yes, leadLight no).
+    expect(container.querySelectorAll('[aria-label="Selection mode"]').length).toBe(1);
+    expect(container.textContent).toContain("Spread by quota");
+    // Per-seat upstream recommendation bar and Apply recommended button always available.
+    expect(container.textContent).toContain("Upstream default");
+    const applyRecBtn = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Apply recommended",
+    );
+    expect(applyRecBtn).toBeTruthy();
 
+    // Keyboard ArrowUp on second model's reorder grip swaps order cleanly.
+    const gripBtn = container.querySelector('[aria-label="Reorder Gemini 4 Neon"]') as HTMLElement | null;
+    expect(gripBtn).toBeTruthy();
     act(() => {
-      (checkboxes[0] as HTMLElement).click();
+      gripBtn!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
     });
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave.mock.calls[0]![0].seats.leadMain?.spreadQuota).toBe(false);
+    expect(onSave.mock.calls[0]![0].seats.leadMain?.models.map((e: { model: string }) => e.model)).toEqual([
+      "agy/main/gemini-4-neon",
+      "anthropic/claude-opus-5-5",
+    ]);
+
+    // Clicking per-seat Apply recommended resets standalone leadMain to track upstream defaults (null).
+    act(() => {
+      applyRecBtn!.click();
+    });
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(onSave.mock.calls[1]![0].seats.leadMain).toBeNull();
 
     unmount();
 
-    // When spreadQuota is OFF, caption reflects listed order and never claims quota room.
-    const spreadOff: Allocation = {
-      ...twoUsual,
+    // When selectionMode is custom, renders the single-line custom condition input and rank numbers.
+    const customMode: Allocation = {
+      ...twoModels,
       seats: {
-        ...twoUsual.seats,
-        leadMain: { ...twoUsual.seats.leadMain!, spreadQuota: false },
+        ...twoModels.seats,
+        leadMain: {
+          ...twoModels.seats.leadMain!,
+          selectionMode: "custom",
+          selectionNote: "Use Neon for UI",
+        },
       },
     };
-    const viewOff = renderView({
-      stored: spreadOff,
+    const viewCustom = renderView({
+      stored: customMode,
       defaults: EMPTY_ALLOCATION,
       models: MODELS,
       onSave,
       initiallyOpen: ["leadMain"],
     });
-    expect(viewOff.container.textContent).toContain("Used in listed order");
-    expect(viewOff.container.textContent).not.toContain("Taken in turn by quota room");
-    viewOff.unmount();
-
-    // When only 1 usual model, no checkbox and no quota-room claim.
-    const viewSingle = renderView({
-      stored: twoUsual,
-      defaults: EMPTY_ALLOCATION,
-      models: MODELS,
-      onSave,
-      initiallyOpen: ["leadLight"],
-    });
-    expect(viewSingle.container.querySelectorAll('[aria-label="Quota spread"]').length).toBe(0);
-    expect(viewSingle.container.textContent).not.toContain("Taken in turn by quota room");
-    viewSingle.unmount();
+    expect(viewCustom.container.textContent).toContain("Custom condition");
+    const condInput = viewCustom.container.querySelector(
+      'input[aria-label="Custom selection condition"]',
+    ) as HTMLInputElement | null;
+    expect(condInput?.value).toBe("Use Neon for UI");
+    viewCustom.unmount();
   });
 
   it("surfaces Model notes directly with translate='no' and supports Add note without opening Add rule", () => {
@@ -226,14 +255,12 @@ describe("AgentAllocationView", () => {
       seats: {
         ...EMPTY_ALLOCATION.seats,
         workerMain: {
-          usual: [{ model: "anthropic/claude-opus-5-5", effort: "high" }],
-          reserve: [],
-          spreadQuota: true,
+          models: [{ model: "anthropic/claude-opus-5-5", effort: "high" }],
+          selectionMode: "priority",
         },
         workerLight: {
-          usual: [{ model: "agy/main/gemini-4-neon", effort: "low" }],
-          reserve: [],
-          spreadQuota: true,
+          models: [{ model: "agy/main/gemini-4-neon", effort: "low" }],
+          selectionMode: "priority",
         },
       },
     };
