@@ -154,7 +154,7 @@ function resolveInlineMemberModels(
     if (!explicit) {
       const picked = resolvePick({ seat: "owner", availableModels })
       if (!picked) {
-        return { ok: false, reason: "No eligible model is configured or available for team owner seat in Settings › Models." }
+        return { ok: false, reason: "No eligible model is configured or available for team owner seat in Settings › Models (configured models may all be out of quota). Check your model-guide notes/rules or pass an explicit model override." }
       }
       member.model = picked.model
       if (
@@ -177,7 +177,7 @@ function resolveInlineMemberModels(
     if (!explicit) {
       const picked = resolvePick({ seat: "verifier", availableModels, preferDifferentFamilyFrom: ownerModels })
       if (!picked) {
-        return { ok: false, reason: "No eligible model is configured or available for team verifier seat in Settings › Models." }
+        return { ok: false, reason: "No eligible model is configured or available for team verifier seat in Settings › Models (configured models may all be out of quota). Check your model-guide notes/rules or pass an explicit model override." }
       }
       member.model = picked.model
       if (

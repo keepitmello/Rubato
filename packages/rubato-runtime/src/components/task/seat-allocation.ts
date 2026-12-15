@@ -4,6 +4,9 @@ import { join } from "node:path"
 
 export type RuntimeSeatId = "leadMain" | "leadLight" | "owner" | "verifier" | "subagentMain" | "subagentLight"
 
+export const SELECTION_MODES = ["quota", "priority", "random", "round-robin", "custom"] as const
+export type SelectionMode = (typeof SELECTION_MODES)[number]
+
 export type SeatEntry = {
   readonly model: string
   readonly effort: string | null
@@ -18,12 +21,13 @@ export type QuotaPoolState = {
 
 export type SeatResolverOptions = {
   readonly readPools?: () => readonly QuotaPoolState[]
+  readonly random?: () => number
 }
 
 type StoredSeat = {
-  readonly usual: readonly SeatEntry[]
-  readonly reserve: readonly SeatEntry[]
-  readonly spreadQuota: boolean
+  readonly models: readonly SeatEntry[]
+  readonly selectionMode: SelectionMode
+  readonly selectionNote: string
 }
 
 type StoredRule =
@@ -40,7 +44,7 @@ const SEAT_FOLLOWS: Readonly<Record<RuntimeSeatId, RuntimeSeatId | null>> = {
 }
 
 const EFFORTS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"])
-const QUOTA_READ_PROVIDERS = new Set(["anthropic", "agy"])
+const SELECTION_MODE_SET = new Set<string>(SELECTION_MODES)
 
 type DefaultCandidate = {
   readonly provider: string
@@ -215,12 +219,42 @@ function normalizeEntry(raw: unknown): SeatEntry | null {
   return { model, effort }
 }
 
+function normalizeSelectionMode(rawMode: unknown, legacySpreadQuota: unknown): SelectionMode {
+  if (typeof rawMode === "string" && SELECTION_MODE_SET.has(rawMode)) {
+    return rawMode as SelectionMode
+  }
+  if (legacySpreadQuota === false) return "priority"
+  return "quota"
+}
+
+function dedupeEntries(entries: readonly SeatEntry[]): SeatEntry[] {
+  const seen = new Set<string>()
+  const out: SeatEntry[] = []
+  for (const entry of entries) {
+    if (seen.has(entry.model)) continue
+    seen.add(entry.model)
+    out.push(entry)
+  }
+  return out
+}
+
 function normalizeSeat(raw: unknown): StoredSeat | null {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null
-  const obj = raw as { usual?: unknown; reserve?: unknown; spreadQuota?: unknown }
-  const usual = (Array.isArray(obj.usual) ? obj.usual : []).map(normalizeEntry).filter((e): e is SeatEntry => e !== null)
-  const reserve = (Array.isArray(obj.reserve) ? obj.reserve : []).map(normalizeEntry).filter((e): e is SeatEntry => e !== null)
-  return { usual, reserve, spreadQuota: obj.spreadQuota !== false }
+  const obj = raw as {
+    models?: unknown
+    usual?: unknown
+    reserve?: unknown
+    selectionMode?: unknown
+    selectionNote?: unknown
+    spreadQuota?: unknown
+  }
+  const rawList = Array.isArray(obj.models)
+    ? obj.models
+    : [...(Array.isArray(obj.usual) ? obj.usual : []), ...(Array.isArray(obj.reserve) ? obj.reserve : [])]
+  const models = dedupeEntries(rawList.map(normalizeEntry).filter((e): e is SeatEntry => e !== null))
+  const selectionMode = normalizeSelectionMode(obj.selectionMode, obj.spreadQuota)
+  const selectionNote = typeof obj.selectionNote === "string" ? obj.selectionNote.replace(/\s+/g, " ").trim() : ""
+  return { models, selectionMode, selectionNote }
 }
 
 function detectConnectedFromCatalogAndEnv(availableModels: readonly string[], env: NodeJS.ProcessEnv): Set<string> {
@@ -255,27 +289,34 @@ function defaultSeatFor(
 ): StoredSeat {
   const available = primary.filter((c) => connected.has(c.provider))
   if (available.length > 0) {
-    const withQuota = available.filter((c) => QUOTA_READ_PROVIDERS.has(c.provider))
-    const usual = withQuota.length > 0 ? withQuota : available.slice(0, 1)
-    const reserve = available.length === 1
-      ? (available[0]?.singleReserve ? [available[0].singleReserve] : [])
-      : available.filter((c) => !usual.includes(c))
+    if (available.length === 1) {
+      const first = available[0]!
+      const list: SeatEntry[] = [{ model: first.model, effort: first.effort }]
+      if (first.singleReserve && first.singleReserve.model !== first.model) {
+        list.push(first.singleReserve)
+      }
+      return { models: list, selectionMode: "priority", selectionNote: "" }
+    }
     return {
-      usual: usual.map(({ model, effort }) => ({ model, effort })),
-      reserve: reserve.map(({ model, effort }) => ({ model, effort })),
-      spreadQuota: true,
+      models: available.map(({ model, effort }) => ({ model, effort })),
+      selectionMode: "quota",
+      selectionNote: "",
     }
   }
   const apiAvailable = apiFallback.filter((c) => connected.has(c.provider))
-  if (apiAvailable.length === 0) return { usual: [], reserve: [], spreadQuota: true }
-  const usual = apiAvailable.slice(0, 1)
-  const reserve = apiAvailable.length === 1
-    ? (apiAvailable[0]?.singleReserve ? [apiAvailable[0].singleReserve] : [])
-    : apiAvailable.slice(1)
+  if (apiAvailable.length === 0) return { models: [], selectionMode: "quota", selectionNote: "" }
+  if (apiAvailable.length === 1) {
+    const first = apiAvailable[0]!
+    const list: SeatEntry[] = [{ model: first.model, effort: first.effort }]
+    if (first.singleReserve && first.singleReserve.model !== first.model) {
+      list.push(first.singleReserve)
+    }
+    return { models: list, selectionMode: "priority", selectionNote: "" }
+  }
   return {
-    usual: usual.map(({ model, effort }) => ({ model, effort })),
-    reserve: reserve.map(({ model, effort }) => ({ model, effort })),
-    spreadQuota: true,
+    models: apiAvailable.map(({ model, effort }) => ({ model, effort })),
+    selectionMode: "priority",
+    selectionNote: "",
   }
 }
 
@@ -304,6 +345,8 @@ export function createRuntimeSeatModelResolver(
   options: SeatResolverOptions = {},
 ) {
   const readPools = options.readPools ?? createDefaultPoolReader(env)
+  const random = options.random ?? Math.random
+  const roundRobinCursors = new Map<RuntimeSeatId, number>()
   return (input: {
     readonly seat: "subagentMain" | "subagentLight" | "owner" | "verifier"
     readonly availableModels: readonly string[]
@@ -347,39 +390,51 @@ export function createRuntimeSeatModelResolver(
     }
     const byLabel = new Map(pools.map((pool) => [pool.label, pool]))
 
-    const pickFrom = (entries: readonly SeatEntry[], spread: boolean): SeatEntry | undefined => {
-      const eligible: Array<{
-        readonly entry: SeatEntry
-        readonly pool: QuotaPoolState | undefined
-        readonly sameFamily: boolean
-        readonly index: number
-      }> = []
-      for (let i = 0; i < entries.length; i += 1) {
-        const entry = entries[i]
-        if (!entry || avoided.has(entry.model)) continue
-        const matched = matchCatalogModel(entry.model, availableSet)
-        if (!matched) continue
-        const pool = byLabel.get(modelPool(entry.model) ?? "") ?? byLabel.get(modelPool(matched) ?? "")
-        if (pool?.out) continue
-        eligible.push({
-          entry: { model: matched, effort: entry.effort },
-          pool,
-          sameFamily: avoidFamilies.size > 0 && avoidFamilies.has(providerFamily(matched)),
-          index: i,
-        })
-      }
-      eligible.sort((a, b) => {
-        if (a.sameFamily !== b.sameFamily) return a.sameFamily ? 1 : -1
-        if (!spread) return a.index - b.index
+    type EligibleItem = {
+      readonly entry: SeatEntry
+      readonly pool: QuotaPoolState | undefined
+      readonly sameFamily: boolean
+      readonly index: number
+    }
+    const eligible: EligibleItem[] = []
+    for (let i = 0; i < seat.models.length; i += 1) {
+      const entry = seat.models[i]
+      if (!entry || avoided.has(entry.model)) continue
+      const matched = matchCatalogModel(entry.model, availableSet)
+      if (!matched) continue
+      const pool = byLabel.get(modelPool(entry.model) ?? "") ?? byLabel.get(modelPool(matched) ?? "")
+      if (pool?.out) continue
+      eligible.push({
+        entry: { model: matched, effort: entry.effort },
+        pool,
+        sameFamily: avoidFamilies.size > 0 && avoidFamilies.has(providerFamily(matched)),
+        index: i,
+      })
+    }
+    if (eligible.length === 0) return undefined
+
+    const preferred = eligible.filter((item) => !item.sameFamily)
+    const poolGroup = preferred.length > 0 ? preferred : eligible
+    const mode = seat.selectionMode
+
+    if (poolGroup.length === 1) return poolGroup[0]?.entry
+    if (mode === "quota") {
+      const sorted = [...poolGroup].sort((a, b) => {
         if (a.pool && b.pool) return (a.pool.tier - b.pool.tier) || (b.pool.score - a.pool.score) || (a.index - b.index)
         if (a.pool || b.pool) return a.pool ? -1 : 1
         return a.index - b.index
       })
-      return eligible[0]?.entry
+      return sorted[0]?.entry
     }
-
-    const spreadUsual = seat.spreadQuota !== false && seat.usual.length >= 2
-    const spreadReserve = seat.spreadQuota !== false && seat.reserve.length >= 2
-    return pickFrom(seat.usual, spreadUsual) ?? pickFrom(seat.reserve, spreadReserve)
+    if (mode === "random") {
+      const idx = Math.floor(random() * poolGroup.length)
+      return poolGroup[Math.max(0, Math.min(poolGroup.length - 1, idx))]?.entry
+    }
+    if (mode === "round-robin") {
+      const cursor = roundRobinCursors.get(input.seat) ?? 0
+      roundRobinCursors.set(input.seat, cursor + 1)
+      return poolGroup[cursor % poolGroup.length]?.entry
+    }
+    return poolGroup[0]?.entry
   }
 }

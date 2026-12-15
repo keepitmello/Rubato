@@ -43,18 +43,23 @@ test("models service reads, saves and resets the agent allocation", async (t) =>
 
   const fresh = await service.handle("allocation-status");
   assert.equal(fresh.stored, null);
-  assert.deepEqual(fresh.allocation.seats.leadMain.usual, [{ model: "anthropic/claude-opus-5-5", effort: "high" }]);
+  assert.deepEqual(fresh.allocation.seats.leadMain.models, [
+    { model: "anthropic/claude-opus-5-5", effort: "high" },
+    { model: "anthropic/claude-sonnet-5-5", effort: "high" },
+  ]);
+  assert.equal(fresh.allocation.seats.leadMain.selectionMode, "priority");
 
   const res = await handleModelsRequest(service, new Request("http://local/rubato/models/allocation-update", {
     method: "POST",
     body: JSON.stringify({
-      seats: { verifier: { usual: [{ model: "agy/main/gemini-4-neon", effort: "medium" }], reserve: [] } },
+      seats: { verifier: { models: [{ model: "agy/main/gemini-4-neon", effort: "medium" }], selectionMode: "priority" } },
       rules: [{ kind: "approval", models: ["anthropic/claude-fable-5-2"] }],
     }),
   }));
   assert.equal(res.status, 200);
   const saved = await res.json();
-  assert.deepEqual(saved.stored.seats.verifier.usual, [{ model: "agy/main/gemini-4-neon", effort: "medium" }]);
+  assert.deepEqual(saved.stored.seats.verifier.models, [{ model: "agy/main/gemini-4-neon", effort: "medium" }]);
+  assert.equal(saved.stored.seats.verifier.selectionMode, "priority");
   assert.equal(saved.stored.seats.owner, null);
   assert.deepEqual(JSON.parse(readFileSync(allocationPath, "utf8")).rules, [{ kind: "approval", models: ["anthropic/claude-fable-5-2"] }]);
 
@@ -63,7 +68,7 @@ test("models service reads, saves and resets the agent allocation", async (t) =>
   await assert.rejects(service.handle("allocation-update", null), /must be an object/);
 });
 
-test("models service handles spreadQuota, versioned defaultsUpdate, adoptDefaults (preserving notes), and dismissDefaultsUpdate", async (t) => {
+test("models service migrates legacy spreadQuota/reserve, handles versioned defaultsUpdate, adoptDefaults (preserving notes), and dismissDefaultsUpdate", async (t) => {
   const { writeFileSync } = await import("node:fs");
   const dir = mkdtempSync(join(tmpdir(), "rubato-models-ver-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -74,30 +79,44 @@ test("models service handles spreadQuota, versioned defaultsUpdate, adoptDefault
   writeFileSync(allocationPath, JSON.stringify({
     version: 1,
     seats: {
-      leadMain: { usual: [{ model: "anthropic/claude-opus-5-5", effort: "high" }, { model: "agy/main/gemini-4-neon", effort: "medium" }], reserve: [], spreadQuota: false },
+      leadMain: {
+        usual: [{ model: "anthropic/claude-opus-5-5", effort: "high" }, { model: "agy/main/gemini-4-neon", effort: "medium" }],
+        reserve: [{ model: "openai-codex/gpt-6.3-astra", effort: "high" }],
+        spreadQuota: false,
+      },
     },
     rules: [{ kind: "note", text: "Keep my note." }],
   }));
   const legacy = await service.handle("allocation-status");
   assert.equal(legacy.hasCustomSeats, true);
   assert.equal(legacy.defaultsUpdate.available, true);
-  assert.equal(legacy.stored.seats.leadMain.spreadQuota, false);
+  assert.equal(legacy.stored.seats.leadMain.selectionMode, "priority");
+  assert.deepEqual(legacy.stored.seats.leadMain.models.map((e) => e.model), [
+    "anthropic/claude-opus-5-5",
+    "agy/main/gemini-4-neon",
+    "openai-codex/gpt-6.3-astra",
+  ]);
 
   const dismissed = await service.handle("allocation-update", { dismissDefaultsUpdate: true });
   assert.equal(dismissed.defaultsUpdate.available, false);
-  assert.equal(dismissed.stored.seats.leadMain.spreadQuota, false);
+  assert.equal(dismissed.stored.seats.leadMain.selectionMode, "priority");
 
   const adopted = await service.handle("allocation-update", { adoptDefaults: true });
   assert.equal(adopted.hasCustomSeats, false);
   assert.equal(adopted.defaultsUpdate.available, false);
   assert.equal(adopted.stored.seats.leadMain, null);
   assert.deepEqual(adopted.stored.rules, [{ kind: "note", text: "Keep my note." }]);
-  assert.equal(adopted.allocation.seats.leadMain.reserve[0].model, "openai-codex/gpt-6.3-astra");
-  assert.equal(adopted.allocation.seats.leadMain.reserve[0].effort, "high");
-  assert.equal(adopted.allocation.seats.workerMain.usual[0].model, "anthropic/claude-sonnet-5-5");
-  assert.equal(adopted.allocation.seats.workerMain.usual[1].model, "agy/main/gemini-4-neon");
-  assert.equal(adopted.allocation.seats.workerMain.reserve[0].model, "openai-codex/gpt-6.2-sol");
-  assert.equal(adopted.allocation.seats.workerLight.usual[0].model, "anthropic/claude-haiku-5-5");
+  assert.deepEqual(adopted.allocation.seats.leadMain.models, [
+    { model: "anthropic/claude-opus-5-5", effort: "high" },
+    { model: "agy/main/gemini-4-neon", effort: "high" },
+    { model: "openai-codex/gpt-6.3-astra", effort: "high" },
+  ]);
+  assert.deepEqual(adopted.allocation.seats.workerMain.models, [
+    { model: "anthropic/claude-sonnet-5-5", effort: "high" },
+    { model: "agy/main/gemini-4-neon", effort: "medium" },
+    { model: "openai-codex/gpt-6.2-sol", effort: "high" },
+  ]);
+  assert.equal(adopted.allocation.seats.workerLight.models[0].model, "anthropic/claude-haiku-5-5");
 });
 
 test("RubatoModelsPage and RubatoOnboardingPage use ProviderModelPicker + TraitsPicker for default model and show computer-use auto model name", () => {

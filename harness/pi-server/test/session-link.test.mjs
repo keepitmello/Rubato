@@ -1584,9 +1584,9 @@ test('the lead seats returned to a companion follow the stored setting and the q
     { provider: 'google-antigravity', account: 'agy', accountLabel: 'main', usageLimits: { windows: [{ label: 'Gemini · Weekly', kind: 'weekly', usedPercent: 40 }] } },
   ] };
   assert.equal(leadAllocationLine({ usage, env }),
-    'Lead main → agy/main/gemini-4-neon (medium) | Lead light → every model is out | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
+    'Lead main → agy/main/gemini-4-neon (medium) > anthropic/claude-opus-5-5-sub (high) | Lead light → every model is out | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
   assert.equal(leadAllocationLine({ usage: null, env }),
-    'Lead main → anthropic/claude-opus-5-5 (high) > agy/main/gemini-4-neon (medium) | Lead light → anthropic/claude-sonnet-5-5 (high) | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
+    'Lead main → anthropic/claude-opus-5-5 (high) > agy/main/gemini-4-neon (medium) > anthropic/claude-opus-5-5-sub (high) | Lead light → anthropic/claude-sonnet-5-5 (high) | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
 });
 
 test('session_create accepts fresh: true for companions only and rejects non-boolean fresh', async (t) => {

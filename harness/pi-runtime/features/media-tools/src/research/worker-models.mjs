@@ -732,7 +732,7 @@ export async function runWorkerWithFailover({
 		})
 		.filter(Boolean);
 	if (list.length === 0) {
-		return { ok: false, error: "No candidate models available." };
+		return { ok: false, error: "No candidate models available for this seat (configured models may all be out of quota). Check your model-guide notes/rules or pass an explicit model override." };
 	}
 	const attempts = [];
 	for (let i = 0; i < list.length; i += 1) {
@@ -764,6 +764,6 @@ export async function runWorkerWithFailover({
 		ok: false,
 		model: list[list.length - 1].model,
 		attemptedModels: attempts,
-		error: `All worker model candidates failed before starting: ${summary}`,
+		error: `All worker model candidates failed before starting: ${summary}. Check your model-guide notes/rules or pass an explicit model override.`,
 	};
 }

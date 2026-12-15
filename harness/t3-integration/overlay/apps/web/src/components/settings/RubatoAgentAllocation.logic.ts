@@ -3,9 +3,10 @@ import type {
   AllocationEntry,
   AllocationRule,
   AllocationSeat,
+  AllocationSelectionMode,
   SeatId,
 } from "../../state/rubatoAgentAllocation";
-import { SEAT_IDS } from "../../state/rubatoAgentAllocation";
+import { SEAT_IDS, SELECTION_MODES } from "../../state/rubatoAgentAllocation";
 
 /** A seat with nothing stored follows this one (agent-allocation.mjs SEAT_FOLLOWS). */
 export const SEAT_FOLLOWS: Readonly<Record<SeatId, SeatId | null>> = {
@@ -66,20 +67,39 @@ export function resolveWorkerGroupCaption({
   return "When controlling the browser or desktop apps";
 }
 
-export const EMPTY_SEAT: AllocationSeat = { usual: [], reserve: [], spreadQuota: true };
+export const EMPTY_SEAT: AllocationSeat = {
+  models: [],
+  selectionMode: "quota",
+  selectionNote: "",
+};
 
-/** Effective quota-spread flag for a seat (defaults to true when omitted). */
-export function seatSpreadsQuota(seat: AllocationSeat): boolean {
-  return seat.spreadQuota !== false;
+/** Effective selection mode for a seat (defaults to "quota"). */
+export function seatSelectionMode(seat: AllocationSeat): AllocationSelectionMode {
+  return seat.selectionMode && SELECTION_MODES.includes(seat.selectionMode)
+    ? seat.selectionMode
+    : "quota";
 }
 
-/** Quota spread only applies when a seat has 2 or more usual models. */
-export function shouldShowQuotaSpread(seat: AllocationSeat): boolean {
-  return seat.usual.length >= 2;
+/** Selection mode controls apply when a seat has 2 or more models. */
+export function shouldShowSelectionMode(seat: AllocationSeat): boolean {
+  return seat.models.length >= 2;
 }
 
-export function withSeatSpreadQuota(seat: AllocationSeat, spreadQuota: boolean): AllocationSeat {
-  return { ...seat, spreadQuota };
+/** True when list order is directly meaningful for selection (listed order or custom fallback). */
+export function seatUsesOrder(seat: AllocationSeat): boolean {
+  const mode = seatSelectionMode(seat);
+  return mode === "priority" || mode === "custom";
+}
+
+export function withSeatSelectionMode(
+  seat: AllocationSeat,
+  selectionMode: AllocationSelectionMode,
+): AllocationSeat {
+  return { ...seat, selectionMode };
+}
+
+export function withSeatSelectionNote(seat: AllocationSeat, selectionNote: string): AllocationSeat {
+  return { ...seat, selectionNote };
 }
 
 export interface AllocationModelLike {
@@ -158,26 +178,89 @@ export function seatLists(stored: Allocation, defaults: Allocation, seatId: Seat
   return stored.seats[source] ?? defaults.seats[source] ?? EMPTY_SEAT;
 }
 
+/** The upstream default seat for any seat id (walking `SEAT_FOLLOWS` for inherited seats). */
+export function seatUpstreamDefault(defaults: Allocation, seatId: SeatId): AllocationSeat {
+  const source = seatSource(defaults, seatId);
+  return defaults.seats[source] ?? EMPTY_SEAT;
+}
+
 export function withSeat(allocation: Allocation, seatId: SeatId, seat: AllocationSeat | null): Allocation {
   return { ...allocation, seats: { ...allocation.seats, [seatId]: seat } };
 }
 
-/** Keep a model in one list only: adding it to one list takes it out of the other. */
-export function placeModel(seat: AllocationSeat, list: "usual" | "reserve", entry: AllocationEntry): AllocationSeat {
-  const other = list === "usual" ? "reserve" : "usual";
-  return {
-    ...seat,
-    [other]: seat[other].filter((item) => item.model !== entry.model),
-    [list]: [...seat[list].filter((item) => item.model !== entry.model), entry],
-  } as AllocationSeat;
+function modelKeysMatch(a: string, b: string): boolean {
+  if (a === b) return true;
+  const providerA = a.trim().split("/")[0]?.toLowerCase() ?? "";
+  const providerB = b.trim().split("/")[0]?.toLowerCase() ?? "";
+  return providerA === providerB && normalizedModelLeaf(a) === normalizedModelLeaf(b);
 }
 
-/** The folded row's value: usual model names, then "→" and the reserve names. */
+/** Find the matching upstream recommended entry for a model slug, tolerating canonical `/main/` forms. */
+export function recommendedEntryForModel(
+  recommendedSeat: AllocationSeat | null | undefined,
+  slug: string,
+): AllocationEntry | undefined {
+  if (!recommendedSeat) return undefined;
+  return recommendedSeat.models.find((entry) => modelKeysMatch(entry.model, slug));
+}
+
+/** Add a model to a seat's ordered list if not already present. */
+export function addSeatModel(seat: AllocationSeat, entry: AllocationEntry): AllocationSeat {
+  if (seat.models.some((item) => modelKeysMatch(item.model, entry.model))) return seat;
+  return { ...seat, models: [...seat.models, entry] };
+}
+
+/** Remove a model from a seat's ordered list. */
+export function removeSeatModel(seat: AllocationSeat, slug: string): AllocationSeat {
+  return { ...seat, models: seat.models.filter((item) => item.model !== slug) };
+}
+
+/** Move a model within a seat's ordered list from `fromIndex` to `toIndex`. */
+export function reorderSeatModels(seat: AllocationSeat, fromIndex: number, toIndex: number): AllocationSeat {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= seat.models.length ||
+    toIndex >= seat.models.length
+  ) {
+    return seat;
+  }
+  const next = [...seat.models];
+  const [moved] = next.splice(fromIndex, 1);
+  if (!moved) return seat;
+  next.splice(toIndex, 0, moved);
+  return { ...seat, models: next };
+}
+
+/** Update one model's thinking effort inside a seat's ordered list. */
+export function setSeatModelEffort(
+  seat: AllocationSeat,
+  slug: string,
+  effort: AllocationEntry["effort"],
+): AllocationSeat {
+  return {
+    ...seat,
+    models: seat.models.map((item) => (item.model === slug ? { ...item, effort } : item)),
+  };
+}
+
+/** True when two seats have the same models, order, efforts, selection mode, and condition. */
+export function seatsMatch(a: AllocationSeat, b: AllocationSeat): boolean {
+  if (a.models.length !== b.models.length) return false;
+  if (seatSelectionMode(a) !== seatSelectionMode(b)) return false;
+  if ((a.selectionNote ?? "").trim() !== (b.selectionNote ?? "").trim()) return false;
+  return a.models.every((entry, idx) => {
+    const other = b.models[idx];
+    return Boolean(other && modelKeysMatch(entry.model, other.model) && (entry.effort ?? null) === (other.effort ?? null));
+  });
+}
+
+/** The folded row's value: names joined with "→" when list order applies, else "·". */
 export function seatSummary(seat: AllocationSeat, nameOf: (slug: string) => string): string {
-  const usual = seat.usual.map((entry) => nameOf(entry.model)).join(", ");
-  const reserve = seat.reserve.map((entry) => nameOf(entry.model)).join(", ");
-  if (!usual && !reserve) return "";
-  return reserve ? `${usual || "—"} → ${reserve}` : usual;
+  if (seat.models.length === 0) return "";
+  const sep = seatUsesOrder(seat) ? " → " : " · ";
+  return seat.models.map((entry) => nameOf(entry.model)).join(sep);
 }
 
 export function ruleSummary(rule: AllocationRule, nameOf: (slug: string) => string, effortLabel: (effort: string) => string): string {

@@ -53,7 +53,7 @@ export function buildTaskExecute(deps: TaskToolDeps): TaskExecute {
         }
       } else if (params.tier !== undefined) {
         return invalidArguments(
-          `No eligible model is configured or available for Agent tier '${params.tier}' in Settings › Models.`,
+          `No eligible model is configured or available for Agent tier '${params.tier}' in Settings › Models (configured models may all be out of quota). Check your model-guide notes/rules or pass an explicit model override.`,
           "model_unavailable",
         )
       }

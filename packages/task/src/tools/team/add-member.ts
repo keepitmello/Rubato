@@ -57,7 +57,7 @@ export async function runTeamAddMember(
       ...(ownerModels.length > 0 ? { preferDifferentFamilyFrom: ownerModels } : {}),
     })
     if (!picked) {
-      const reason = `No eligible model is configured or available for team ${input.kind} seat in Settings › Models.`
+      const reason = `No eligible model is configured or available for team ${input.kind} seat in Settings › Models (configured models may all be out of quota). Check your model-guide notes/rules or pass an explicit model override.`
       return toolResult(reason, { kind: "add_rejected", code: "model_unavailable", reason })
     }
     model = picked.model
