@@ -1,0 +1,16 @@
+/* A split pane can leave less than the action cluster's width. Preserve the order
+ and hit targets rather than painting the mic over a zero-width model picker. */
+[data-chat-composer-footer="true"] {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+[data-chat-composer-footer="true"] [data-chat-composer-footer-controls="true"] {
+  min-width: 5rem;
+}
+
+[data-chat-composer-footer="true"] [data-chat-composer-actions="right"] {
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+  max-width: 100%;
+}

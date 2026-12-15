@@ -270,43 +270,4 @@ export const polishEdits = {
     ['[&_[data-slot=select-icon]>svg]:size-4', '[&_[data-slot=select-icon]>svg]:size-3', 'replace'],
     ['`group/details-split flex w-full items-center rounded-lg ', '`group/details-split flex w-full items-center rounded-md ', 'replace'],
   ],
-  'apps/web/src/components/RightPanelTabs.tsx': [
-    // The content card is drawn only around an opened surface. Marking the empty state
-    // here keeps the CSS off :has(), which re-ran style on every streamed message.
-    [
-      '      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>\n',
-      '      <div\n        className="flex min-h-0 flex-1 flex-col"\n        data-right-panel-surface-content\n        data-surface-empty={props.activeSurfaceId === null ? "" : undefined}\n      >\n',
-      'replace',
-    ],
-    [
-      [
-        '      <div className="w-full max-w-xs py-6">',
-        '        <h3 className="mb-3 text-center font-medium text-foreground text-sm">',
-        '          <T>Open a surface</T>',
-        '        </h3>',
-        '        <div className="flex flex-col gap-0.5">',
-        '',
-      ].join('\n'),
-      [
-        '      <div className="w-full max-w-md py-6">',
-        '        <h3 className="mb-4 text-center font-semibold text-[0.9375rem] text-foreground">',
-        '          <T>Open a surface</T>',
-        '        </h3>',
-        '        <div className="flex flex-col gap-1">',
-        '',
-      ].join('\n'),
-      'replace',
-    ],
-    [
-      '"flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",\n                    isHighlighted(action) &&\n                      "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",\n                  )}\n                >\n                  {actionIcon(action, "size-4")}\n',
-      '"flex h-10 w-full cursor-pointer items-center gap-3 rounded-(--control-radius) px-3 text-left text-[0.9375rem] transition-colors group-hover:bg-accent/60",\n                    isHighlighted(action) &&\n                      "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",\n                  )}\n                >\n                  {actionIcon(action, "size-[1.125rem]")}\n',
-      'replace',
-    ],
-    // Unavailable rows match the available ones (the group divider class comes from surface-menu-edits.mjs).
-    [
-      '"flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50",\n                      surfaceGroupStartClass(actions, index),\n                    )}\n                  >\n                    {actionIcon(action, "size-4")}\n',
-      '"flex h-10 w-full cursor-default items-center gap-3 rounded-(--control-radius) px-3 text-left text-[0.9375rem] opacity-50",\n                      surfaceGroupStartClass(actions, index),\n                    )}\n                  >\n                    {actionIcon(action, "size-[1.125rem]")}\n',
-      'replace',
-    ],
-  ],
 };

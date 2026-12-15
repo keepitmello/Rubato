@@ -8,6 +8,8 @@
 // thread hands the rail each turn's time from its user message. A companion's room draws the same
 // rail on its own (RubatoSegnoChat.tsx), so T3's TimelineMinimap stays only as code nothing renders.
 export const timelineRailOverlays = [
+  'apps/web/src/components/chat/RubatoTimelineRows.tsx',
+  'apps/web/src/components/chat/RubatoTimeline.browser.test.tsx',
   'apps/web/src/components/chat/RubatoTimelineRail.tsx',
   'apps/web/src/components/chat/RubatoTimelineRail.test.tsx',
   'apps/web/src/components/chat/rubatoTimelineRail.logic.ts',
@@ -16,22 +18,89 @@ export const timelineRailOverlays = [
 
 export const timelineRailEdits = {
   'apps/web/src/components/chat/MessagesTimeline.tsx': [
-    // Nothing renders T3's TimelineMinimap now; re-exported, the import stays a module export
-    // rather than an unused one.
     ['import { TimelineMinimap } from "./TimelineMinimap";\n',
-      'import { TimelineMinimap } from "./TimelineMinimap";\nexport { TimelineMinimap };\n',
-      'replace'],
-    ['import { deriveTimelineMinimapItems } from "./timelineMinimapItems";\n',
       'import { RubatoTimelineRail } from "./RubatoTimelineRail";\n'
-        + 'import { rubatoTimelineItemTimes } from "./rubatoTimelineRail.logic";\n'],
-    ['  const minimapItems = deriveTimelineMinimapItems(rows);\n',
-      '  const minimapItems = deriveTimelineMinimapItems(rows);\n'
-        + '  // Rubato: each mark\'s time, so the rail names the days (timeline-rail-edits.mjs).\n'
-        + '  const rubatoMinimapTimes = rubatoTimelineItemTimes(rows, minimapItems);\n',
-      'replace'],
-    [
-      '            <TimelineMinimap\n              ref={minimapRef}\n              items={minimapItems}\n              hasPersistentGutter={minimapHasPersistentGutter}\n              hitStrip={minimapHitStrip}\n',
-      '            <RubatoTimelineRail\n              ref={minimapRef}\n              items={minimapItems}\n              times={rubatoMinimapTimes}\n              hasPersistentGutter={minimapHasPersistentGutter}\n              hitStripWidth={minimapHitStrip.width}\n',
-      'replace'],
+      + 'import { rubatoTimelineItemTimes } from "./rubatoTimelineRail.logic";\n', 'replace'],
+    ['ComponentRef<typeof TimelineMinimap>', 'ComponentRef<typeof RubatoTimelineRail>', 'replace'],
+    ['            <TimelineMinimap\n', '            <RubatoTimelineRail\n', 'replace'],
+    ['              hitStrip={minimapHitStrip}\n',
+      '              times={rubatoTimelineItemTimes(rows, minimapItems)}\n'
+      + '              hitStripWidth={minimapHitStrip.width}\n', 'replace'],
+    ['            data-assistant-citation-viewport="true"\n',
+      '            data-rubato-section="messages"\n'],
+
+    // Keep row policy out of the virtualizer. Wake rows need a marker on the outer frame.
+    ['import { UserMessageRow } from "./TimelineUserMessageRow";\n',
+      'import { RubatoTurnRewind, RubatoUserRow, useRubatoRowState } from "./RubatoTimelineRows";\n', 'replace'],
+    ['  const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;\n',
+      '  const rubatoRow = useRubatoRowState(row);\n'],
+    ['      )}\n      data-timeline-row-id={row.id}\n',
+      '        rubatoRow.droppedClass,\n      )}\n      data-rubato-wake-row={rubatoRow.wake}\n      data-timeline-row-id={row.id}\n', 'replace'],
+    ['<UserMessageRow row={row} />', '<RubatoUserRow row={row} />', 'replace'],
+    ['          className="ms-auto"\n        />\n      </div>\n      {loading ? <WorkHistorySkeleton /> : null}',
+      '          className="ms-auto"\n        />\n        <RubatoTurnRewind row={row} />\n      </div>\n      {loading ? <WorkHistorySkeleton /> : null}', 'replace'],
   ],
 };
+
+// Registered by goat-perf alongside the server paging budget. Keep follow disabled until
+// the newly prepended rows have really laid out, not just until the request finishes.
+export const timelineHistoryEdits = [
+  [
+    `  const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);`,
+    `  const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
+  const [historyLoadSettling, setHistoryLoadSettling] = useState(false);
+  if (historyControls?.loading && !historyLoadSettling) setHistoryLoadSettling(true);`,
+    'replace',
+  ],
+  [
+    `    setPositionedThreadKey(null);
+    setSettlingListIdentity(listIdentityKey);`,
+    `    setPositionedThreadKey(null);
+    setSettlingListIdentity(listIdentityKey);
+    setHistoryLoadSettling(false);`,
+    'replace',
+  ],
+  [
+    `    if (laidOutData === rows) {
+      setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
+      if (historyAutoLoadRef.current.phase === "settling") {
+        cancelAutoLoadSettleFrame();
+        dispatchHistoryAutoLoad("layout-settled");
+      }
+    }`,
+    `    if (laidOutData === rows) {
+      setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
+      if (!historyControls?.loading) setHistoryLoadSettling(false);
+      if (historyAutoLoadRef.current.phase === "settling") {
+        cancelAutoLoadSettleFrame();
+        dispatchHistoryAutoLoad("layout-settled");
+      }
+    }`,
+    'replace',
+  ],
+  [
+    `      {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}`,
+    `      {historyControls ? (
+        <TimelineHistoryControl
+          {...historyControls}
+          onLoadEarlier={(...args) => {
+            navigateTimeline();
+            setHistoryLoadSettling(true);
+            historyControls.onLoadEarlier(...args);
+          }}
+        />
+      ) : null}`,
+    'replace',
+  ],
+  [
+    `    !liveFollowEnabled ||
+    fullscreenAppRowId !== null
+      ? false`,
+    `    !liveFollowEnabled ||
+    fullscreenAppRowId !== null ||
+    historyControls?.loading ||
+    historyLoadSettling
+      ? false`,
+    'replace',
+  ],
+];

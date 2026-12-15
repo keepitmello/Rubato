@@ -199,81 +199,44 @@ export function RubatoBrowserMirrorOverlay({
     void sendInput("selectBackend", { backend: next });
   };
 
-  const handleToggleExpand = () => {
-    const target = isExpanded ? PIP_SIZE : EXPANDED_SIZE;
-    const maxW = Math.max(MIN_WIDTH, window.innerWidth - EDGE_MARGIN * 2);
-    const maxH = Math.max(MIN_HEIGHT, window.innerHeight - EDGE_MARGIN * 2);
-    const nextW = Math.min(target.width, maxW);
-    const nextH = Math.min(target.height, maxH);
-    setSize({ width: nextW, height: nextH });
-    setPos((prev) => {
-      if (!prev) return null;
-      return {
-        x: Math.max(EDGE_MARGIN, Math.min(prev.x, window.innerWidth - nextW - EDGE_MARGIN)),
-        y: Math.max(EDGE_MARGIN, Math.min(prev.y, window.innerHeight - nextH - EDGE_MARGIN)),
-      };
-    });
-  };
+  const handleToggleExpand = () => setSize(isExpanded ? PIP_SIZE : EXPANDED_SIZE);
 
-  // Header drag-to-move
-  const handleHeaderPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest("button, input")) return;
-    const rect = cardRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    event.preventDefault();
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const originX = rect.left;
-    const originY = rect.top;
-
-    const onMove = (e: globalThis.PointerEvent) => {
-      const nextX = Math.max(
-        EDGE_MARGIN,
-        Math.min(originX + (e.clientX - startX), window.innerWidth - rect.width - EDGE_MARGIN),
-      );
-      const nextY = Math.max(
-        EDGE_MARGIN,
-        Math.min(originY + (e.clientY - startY), window.innerHeight - rect.height - EDGE_MARGIN),
-      );
-      setPos({ x: nextX, y: nextY });
-    };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  };
-
-  // Bottom-right corner drag-to-resize
-  const handleResizePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+  // Only the initiating pointer may move the card. Interruptions (including a
+  // lost pointerup outside the window) end the gesture at its last position.
+  const gesture = useRef<AbortController | null>(null);
+  useEffect(() => () => gesture.current?.abort(), [overlay.open, overlay.minimized, environmentId]);
+  const beginDrag = (event: PointerEvent<HTMLDivElement>, resize: boolean) => {
+    if (event.button !== 0 || (event.target as Element).closest("button, input")) return;
     const rect = cardRef.current?.getBoundingClientRect();
     if (!rect) return;
     event.preventDefault();
     event.stopPropagation();
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const startW = rect.width;
-    const startH = rect.height;
-    const originX = rect.left;
-    const originY = rect.top;
-
-    setPos({ x: originX, y: originY });
-
-    const onMove = (e: globalThis.PointerEvent) => {
-      const maxW = Math.max(MIN_WIDTH, window.innerWidth - originX - EDGE_MARGIN);
-      const maxH = Math.max(MIN_HEIGHT, window.innerHeight - originY - EDGE_MARGIN);
-      setSize({
-        width: Math.max(MIN_WIDTH, Math.min(startW + (e.clientX - startX), maxW)),
-        height: Math.max(MIN_HEIGHT, Math.min(startH + (e.clientY - startY), maxH)),
-      });
+    const { clientX, clientY, pointerId } = event;
+    const view = event.currentTarget.ownerDocument.defaultView ?? window;
+    gesture.current?.abort();
+    const controller = new AbortController();
+    gesture.current = controller;
+    const { signal } = controller;
+    const end = (e: globalThis.PointerEvent) => {
+      if (e.pointerId === pointerId) controller.abort();
     };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    view.addEventListener("pointerup", end, { signal });
+    view.addEventListener("pointercancel", end, { signal });
+    view.addEventListener("blur", () => controller.abort(), { signal });
+    view.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== pointerId) return;
+      const dx = e.clientX - clientX;
+      const dy = e.clientY - clientY;
+      if (resize) {
+        setPos({ x: rect.left, y: rect.top });
+        setSize({
+          width: Math.min(view.innerWidth - rect.left - EDGE_MARGIN, Math.max(MIN_WIDTH, rect.width + dx)),
+          height: Math.min(view.innerHeight - rect.top - EDGE_MARGIN, Math.max(MIN_HEIGHT, rect.height + dy)),
+        });
+      } else {
+        setPos({ x: rect.left + dx, y: rect.top + dy });
+      }
+    }, { signal });
   };
 
   const handleImageClick = async (event: MouseEvent<HTMLImageElement>) => {
@@ -404,11 +367,16 @@ export function RubatoBrowserMirrorOverlay({
   return (
     <div
       ref={cardRef}
-      style={
-        pos
-          ? { left: pos.x, top: pos.y, width: size.width, height: size.height }
-          : { right: 20, bottom: 20, width: size.width, height: size.height }
-      }
+      style={{
+        width: size.width,
+        height: size.height,
+        maxWidth: `calc(100vw - ${2 * EDGE_MARGIN}px)`,
+        maxHeight: `calc(100vh - ${2 * EDGE_MARGIN}px)`,
+        ...(pos ? {
+          left: `clamp(${EDGE_MARGIN}px, ${pos.x}px, 100vw - ${size.width + EDGE_MARGIN}px)`,
+          top: `clamp(${EDGE_MARGIN}px, ${pos.y}px, 100vh - ${size.height + EDGE_MARGIN}px)`,
+        } : { right: 20, bottom: 20 }),
+      }}
       className="group fixed z-50 overflow-hidden rounded-xl border border-black/15 bg-neutral-950 text-white shadow-[0_20px_50px_rgba(0,0,0,0.34)] dark:border-white/15"
     >
       {/* Full-bleed clean PiP viewport */}
@@ -452,8 +420,8 @@ export function RubatoBrowserMirrorOverlay({
           )}
         >
           <div
-            onPointerDown={handleHeaderPointerDown}
-            className="flex h-8 cursor-grab select-none items-center justify-between gap-2 border-b border-white/10 bg-neutral-950/80 px-2.5 backdrop-blur-md active:cursor-grabbing"
+            onPointerDown={(event) => beginDrag(event, false)}
+            className="flex h-8 cursor-grab touch-none select-none items-center justify-between gap-2 border-b border-white/10 bg-neutral-950/80 px-2.5 backdrop-blur-md active:cursor-grabbing"
           >
             <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
               <span className="truncate font-medium text-white/90">
@@ -628,9 +596,9 @@ export function RubatoBrowserMirrorOverlay({
 
         {/* Bottom-right corner resize grip */}
         <div
-          onPointerDown={handleResizePointerDown}
+          onPointerDown={(event) => beginDrag(event, true)}
           title="드래그해서 크기 조절"
-          className="absolute right-0 bottom-0 z-20 size-4 cursor-nwse-resize opacity-0 transition-opacity group-hover:opacity-100"
+          className="absolute right-0 bottom-0 z-20 size-4 cursor-nwse-resize touch-none opacity-0 transition-opacity group-hover:opacity-100"
         >
           <svg
             viewBox="0 0 12 12"

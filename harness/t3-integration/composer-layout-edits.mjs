@@ -15,24 +15,7 @@
 // thread's mode itself is untouched; only the control is gone.
 // Below 640px T3 stacks that picker's two panes and leaves the popup as narrow as its content
 // (about 260px), which cuts model names to a letter; there it takes the window's width up to 30rem.
-// Registered last: it moves lines voice-, call- and cache-edits put in.
-const voiceControl = [
-  '                {isElectron ? (',
-  '                  <RubatoVoiceControl',
-  '                    state={voiceInput.state}',
-  '                    stage={voiceInput.stage}',
-  '                    readLevel={voiceInput.readLevel}',
-  '                    onStart={voiceInput.start}',
-  '                    onStop={voiceInput.stop}',
-  '                    onCancel={voiceInput.cancel}',
-  '                  />',
-  '                ) : null}',
-  '',
-].join('\n');
-
 const leadingControls = [
-  voiceControl.replace(/\n$/, ''),
-  '                <RubatoCallComposerButton environmentId={environmentId} threadId={activeThreadId} />',
   '                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}',
   '                <div',
   '                  data-chat-composer-actions="right"',
@@ -57,10 +40,162 @@ const footerControls = [
   '',
 ].join('\n');
 
-export const composerLayoutOverlays = [];
+export const composerLayoutOverlays = [
+  'apps/web/src/components/chat/RubatoComposer.css',
+  'apps/web/src/components/chat/RubatoComposer.browser.test.tsx',
+  'apps/web/src/components/chat/useRubatoComposerModel.ts',
+  'apps/web/src/components/chat/useRubatoComposerVoice.ts',
+];
 
 export const composerLayoutEdits = {
   'apps/web/src/components/chat/ChatComposer.tsx': [
+    [
+      '  compactDisabled: boolean;\n',
+      '  compactDisabled: boolean;\n  sessionSpeedLabel?: string | null;\n',
+      'replace',
+    ],
+    [
+      '    activeProjectId,\n    projectName,\n',
+      '    activeProjectId,\n    projectName,\n    sessionSpeedLabel,\n',
+      'replace',
+    ],
+    // 쉬는 입력창의 오른쪽 여백은 upstream 이 액션 묶음 폭을 재서 잡는다(restingActionsWidth).
+    // 그래서 Speed 라벨이 그 묶음 안에 있으면 따로 비울 것이 없다.
+    [
+      '                  <div\n                    ref={attachExpandedComposerControls}',
+      '                  {sessionSpeedLabel ? (\n                    <span data-rubato-speed-label="" className="shrink-0 px-1 font-mono text-sm tabular-nums text-secondary-label">\n                      {sessionSpeedLabel}\n                    </span>\n                  ) : null}\n                  <div\n                    ref={attachExpandedComposerControls}',
+      'replace',
+    ],
+
+    ['import { useComposerProviderModel } from "./useComposerProviderModel";','import { useRubatoComposerModel } from "./useRubatoComposerModel";', 'replace'],
+    ['  } = useComposerProviderModel({', '  } = useRubatoComposerModel({', 'replace'],
+    [`    candidateInstanceIds: [
+      activeThread?.runtime?.providerInstanceId,
+      activeThreadModelSelection?.instanceId,
+      activeProjectDefaultModelSelection?.instanceId,
+    ],
+    lockedProvider,
+    lockedInstanceId:
+      activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId,`,
+      `    threadId: activeThread?.id,
+    runtimeInstanceId: activeThread?.runtime?.providerInstanceId,
+    lockedProvider,`, 'replace'],
+    ['import { copySnapshot } from "./copySnapshot";\n',
+      'import { chooseRubatoSessionPromptFromSlash, RubatoSessionPromptChip } from "./RubatoSessionPrompt";\n'],
+    ['    modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },\n', [
+      '    modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },',
+      '    draftId,',
+      '    selectedProviderInstanceId: selectedProviderEntry?.instanceId ?? null,',
+      '',
+    ].join('\n'),
+      'replace'],
+    ['      if (item.command === "clear") {\n', [
+      '      if (item.command.startsWith("prompt:")) {',
+      '        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {',
+      '          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),',
+      '        });',
+      '        if (applied) {',
+      '          setComposerHighlightedItemId(null);',
+      '          chooseRubatoSessionPromptFromSlash(environmentId, draftId, item.id);',
+      '        }',
+      '        return;',
+      '      }',
+      '',
+    ].join('\n')],
+    ['              {composerAttachmentMediaRow}\n', [
+      '              {!isComposerCollapsedMobile && !isComposerApprovalState ? (',
+      '                <RubatoSessionPromptChip',
+      '                  environmentId={environmentId}',
+      '                  draftKey={draftId}',
+      '                  instanceId={selectedProviderEntry?.instanceId ?? null}',
+      '                  onReturnFocus={() => composerEditorRef.current?.focusAtEnd()}',
+      '                />',
+      '              ) : null}',
+      '',
+    ].join('\n')],
+    ['import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";\n',
+      [
+        'import { ContextWindowMeter, ContextWindowMeterPlaceholder } from "./RubatoContextWindowMeter";',
+        'import type { ContextWindowSnapshot as RubatoContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";',
+        'import type { RubatoCacheSnapshot } from "~/state/rubatoSessionState";',
+        '',
+      ].join('\n')],
+    ['  compactThreadUnavailable: boolean;\n',
+      [
+        '  /** Rubato: the context ring (composer-layout-edits.mjs). */',
+        '  rubatoContextWindow?: RubatoContextWindowSnapshot | null;',
+        '  rubatoCache?: RubatoCacheSnapshot | null;',
+        '  rubatoReserveContextRing?: boolean;',
+        '  rubatoCompactAvailable?: boolean;',
+        '  rubatoCompactDisabledReason?: string | null;',
+        '',
+      ].join('\n')],
+    ['    compactThreadUnavailable,\n    compactDisabled,\n',
+      '    rubatoContextWindow,\n    rubatoCache,\n    rubatoReserveContextRing,\n    rubatoCompactAvailable,\n    rubatoCompactDisabledReason,\n'],
+    ['                  <ComposerFooterPrimaryActions\n',
+      [
+        '                  {/* Rubato: the context ring with the prompt cache (composer-layout-edits.mjs). */}',
+        '                  {!settings.contextWindowMeterEnabled ? null : rubatoContextWindow ? (',
+        '                    <ContextWindowMeter',
+        '                      usage={rubatoContextWindow}',
+        '                      onCompact={rubatoCompactAvailable ? compactThreadContextStable : undefined}',
+        '                      compactDisabled={',
+        '                        compactDisabled || noProviderAvailable || isSendBusy || phase === "connecting"',
+        '                      }',
+        '                      compactDisabledReason={',
+        '                        rubatoCompactDisabledReason ??',
+        '                        (noProviderAvailable ? "Compacting is unavailable right now" : null)',
+        '                      }',
+        '                      environmentId={environmentId}',
+        '                      rubatoCache={rubatoCache}',
+        '                    />',
+        '                  ) : rubatoReserveContextRing && settings.contextWindowMeterEnabled ? (',
+        '                    <ContextWindowMeterPlaceholder />',
+        '                  ) : null}',
+        '',
+      ].join('\n')],
+    ['import { Button } from "../ui/button";', 'import "./RubatoComposer.css";\nimport { RubatoCallComposerButton } from "./RubatoCallComposerButton";\n'],
+    ['import { Button } from "../ui/button";',
+      'import { RubatoVoiceControl } from "./RubatoVoiceControl";\nimport { RubatoLiveDictationText } from "./RubatoLiveDictationText";\nimport { useRubatoComposerVoice } from "./useRubatoComposerVoice";\nimport { isElectron } from "../../env";\n'],
+    ['  const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;\n',
+      `  const voiceInput = useRubatoComposerVoice({
+    ownerKey: composerDraftTargetKey,
+    environmentId,
+    draftText: prompt,
+    composerEditorRef,
+    hiddenThreadRef,
+    readComposerSnapshot,
+    promptRef,
+    setPrompt,
+    setComposerCursor,
+    setComposerTrigger,
+    isLiteralPendingAnswer,
+  });
+  const activeVoiceInput = isElectron ? voiceInput : speechInput;\n  const { blocksSubmission: voiceInputActive, submitAfterDictation } = activeVoiceInput;\n`, 'replace'],
+    ['    (speechInput.preparing ? gt`Preparing voice input` : null);',
+      '    (activeVoiceInput.preparing ? gt`Preparing voice input` : null);', 'replace'],
+    ['    enabled: voiceInputActive && !speechInput.preparing,',
+      '    enabled: voiceInputActive && !activeVoiceInput.preparing,', 'replace'],
+    // The Mac app keeps one microphone, Rubato's: T3's own dictation button, its recording
+    // capsule and its shortcut stay off there. A browser without the Mac app keeps T3's.
+    ['    speech: speechInput,\n    disabled: dictationDisabled,\n',
+      '    speech: speechInput,\n    disabled: dictationDisabled || isElectron,\n', 'replace'],
+    ['  const speechControls =\n    showMic || speechInput.state.phase === "error" ? (\n',
+      '  const speechControls =\n    (showMic || speechInput.state.phase === "error") && !isElectron ? (\n', 'replace'],
+    ['                <div className={cn(dictationCoversDraft && "opacity-0")}>\n',
+      [
+        '                {voiceInput.showsLive ? (',
+        '                  <RubatoLiveDictationText',
+        '                    draft={voiceInput.liveDraft ?? { text: prompt, start: prompt.length, end: prompt.length }}',
+        '                    connecting={voiceInput.state.phase === "preparing"}',
+        '                    settling={voiceInput.stage === "settling"}',
+        '                    committed={prompt}',
+        '                  />',
+        '                ) : null}',
+        '',
+      ].join('\n')],
+    ['                    className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}\n',
+      '                    containerClassName={cn(voiceInput.showsLive && "hidden")}\n'],
     // The model leads the row in both composers.
     [leadingControls,
       [
@@ -87,7 +222,16 @@ export const composerLayoutEdits = {
     // Speed, mic, call and attach stand before the ring and send.
     [footerControls,
       [
-        voiceControl.replace(/^ {16}/gm, '                  ').replace(/\n$/, ''),
+        '                  {isElectron ? (',
+        '                    <RubatoVoiceControl',
+        '                      state={voiceInput.state}',
+        '                      stage={voiceInput.stage}',
+        '                      readLevel={voiceInput.readLevel}',
+        '                      onStart={voiceInput.start}',
+        '                      onStop={voiceInput.stop}',
+        '                      onCancel={voiceInput.cancel}',
+        '                    />',
+        '                  ) : null}',
         '                  <RubatoCallComposerButton environmentId={environmentId} threadId={activeThreadId} />',
         '                  {composerAttachButton ? composerAttachButton : null}',
         '',

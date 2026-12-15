@@ -33,66 +33,6 @@ export const stepRewindUiEdits = {
       '            hiddenCount: visibleGroupedEntries.length,\n            stepItemIds: visibleGroupedEntries.map((entry) => entry.projectedItem?.item.id),\n            expanded,\n',
       'replace'],
   ],
-  'apps/web/src/components/chat/MessagesTimeline.tsx': [
-    ['import { WorkLogBlock, WorkLogRow } from "./WorkLog";\n', lines(
-      'import {',
-      '  RUBATO_STEP_DROPPED_CLASS,',
-      '  RubatoStepRewindButton,',
-      '  useRubatoStepRewindDropped,',
-      '} from "./RubatoStepRewind";',
-      '')],
-    // A message row the shown rewind would drop fades.
-    ['const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {\n', lines(
-      'const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {',
-      '  const rubatoDropped = useRubatoStepRewindDropped(',
-      '    use(TimelineRowCtx).routeThreadKey,',
-      '    row.kind === "message" ? { messageId: row.message.id } : undefined,',
-      '  );',
-      ''), 'replace'],
-    [lines(
-      '          ? "group/assistant"',
-      '          : null,',
-      '      )}',
-      '      data-timeline-row-id={row.id}',
-      ''), lines(
-      '          ? "group/assistant"',
-      '          : null,',
-      '        rubatoDropped ? RUBATO_STEP_DROPPED_CLASS : null,',
-      '      )}',
-      '      data-timeline-row-id={row.id}',
-      ''), 'replace'],
-    // "Worked for": after the run's last step, with nothing expanded.
-    [lines(
-      'function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-fold" }> }) {',
-      '  const ctx = use(TimelineRowCtx);',
-      ''), lines(
-      'function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-fold" }> }) {',
-      '  const ctx = use(TimelineRowCtx);',
-      '  const rubatoFoldActivity = use(TimelineRowActivityCtx);',
-      ''), 'replace'],
-    [lines(
-      '        <TimelineRowTimestamp',
-      '          createdAt={row.createdAt}',
-      '          timestampFormat={ctx.timestampFormat}',
-      '          className="ms-auto"',
-      '        />',
-      '      </div>',
-      ''), lines(
-      '        <TimelineRowTimestamp',
-      '          createdAt={row.createdAt}',
-      '          timestampFormat={ctx.timestampFormat}',
-      '          className="ms-auto"',
-      '        />',
-      '        <RubatoStepRewindButton',
-      '          threadKey={ctx.routeThreadKey}',
-      '          threadRef={ctx.threadRef}',
-      '          target={{ kind: "last-step", runId: row.runId }}',
-      '          label="this work"',
-      '          busy={rubatoFoldActivity.isWorking || rubatoFoldActivity.isRevertingCheckpoint}',
-      '        />',
-      '      </div>',
-      ''), 'replace'],
-  ],
   // A tool row: its rewind button, its fade, and the marker of a rewind waiting after it.
   'apps/web/src/components/chat/TimelineWorkEntryRow.tsx': [
     ['import { WorkLogDetails, WorkLogRow } from "./WorkLog";\n', lines(
@@ -238,27 +178,6 @@ export const stepRewindUiEdits = {
       '                "data-limited:pointer-events-none data-limited:opacity-0",\n', 'replace'],
     ['                "data-ending-style:opacity-0",\n',
       '                "data-ending-style:pointer-events-none data-ending-style:opacity-0",\n', 'replace'],
-  ],
-  'apps/web/src/components/ChatView.tsx': [
-    ['import { appAtomRegistry } from "../rpc/atomRegistry";\n', lines(
-      'import { isStepCutRun, RubatoStepRewindComposerTag } from "./chat/RubatoStepRewind";',
-      '')],
-    // A run a step rewind cut continues from the card, not with T3's Resume prompt.
-    [lines(
-      '  const resumableRunId =',
-      '    !isServerThread || serverProjection === null',
-      '      ? null',
-      '      : deriveResumableRunId(serverProjection, serverRuntime);',
-      ''), lines(
-      '  const resumableRunId = (() => {',
-      '    if (!isServerThread || serverProjection === null) return null;',
-      '    const runId = deriveResumableRunId(serverProjection, serverRuntime);',
-      '    // Rubato: a step rewind cut this run; its card continues it (RubatoStepRewind.tsx).',
-      '    return runId !== null && isStepCutRun(serverProjection.runs, runId) ? null : runId;',
-      '  })();',
-      ''), 'replace'],
-    ['                      <ComposerSurface.Shell contextRow={showComposerContextStrip}>\n',
-      '                      <RubatoStepRewindComposerTag threadKey={routeThreadKey} />\n'],
   ],
   // A rewind to a tool step borrows the revert command this hook holds.
   'apps/web/src/components/chat/useTimelineRewind.ts': [

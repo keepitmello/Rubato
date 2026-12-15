@@ -36,10 +36,6 @@ export const sectionScaleEdits = {
       '        {/* Rubato: per-part sizes and their hover shortcut (section-scale-edits.mjs). */}\n        <RubatoSectionScaleHost />\n        <BackgroundThreadAnnouncer />\n',
       'replace'],
   ],
-  'apps/web/src/components/chat/MessagesTimeline.tsx': [
-    ['            data-assistant-citation-viewport="true"\n',
-      '            data-rubato-section="messages"\n'],
-  ],
   // v0.1.11 split the Settings pages into one file per page; the Appearance
   // page (typography last) is the panel now.
   'apps/web/src/components/settings/AppearanceSettingsPanel.tsx': [

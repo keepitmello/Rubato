@@ -12,33 +12,6 @@ export const sessionMessageOverlays = [
 ];
 
 export const sessionMessageEdits = {
-  'apps/web/src/components/chat/MessagesTimeline.tsx': [
-    // Such a wake opens its turn but shows nothing; the marker lets its row give back the room
-    // a message row keeps (rubatoPolish.css).
-    ['      data-timeline-row-kind={row.kind}\n',
-      '      data-rubato-wake-row={\n'
-      + '        row.kind === "message" && rubatoSessionMessageOf(row.message)?.kind === "wake" ? "" : undefined\n'
-      + '      }\n'],
-    ['import { UserMessageRow } from "./TimelineUserMessageRow";\n',
-      'import { rubatoSessionMessageOf } from "./RubatoSessionMessage";\n'],
-    ['import { UserMessageRow } from "./TimelineUserMessageRow";\n',
-      'import { RubatoSessionTimelineRow, UserMessageRow } from "./TimelineUserMessageRow";\n',
-      'replace'],
-    [
-      '      {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}\n',
-      [
-        '      {row.kind === "message" && row.message.role === "user" ? (',
-        '        rubatoSessionMessageOf(row.message) ? (',
-        '          <RubatoSessionTimelineRow row={row} />',
-        '        ) : (',
-        '          <UserMessageRow row={row} />',
-        '        )',
-        '      ) : null}',
-        '',
-      ].join('\n'),
-      'replace',
-    ],
-  ],
   // The user row moved into its own file, so the session bubble is built beside it.
   'apps/web/src/components/chat/TimelineUserMessageRow.tsx': [
     ['import { MessageCopyButton } from "./MessageCopyButton";\n',

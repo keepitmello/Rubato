@@ -227,64 +227,7 @@ export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 24;`,
       'replace',
     ],
   ],
-  'apps/web/src/components/chat/MessagesTimeline.tsx': [
-    [
-      `  const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);`,
-      `  const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
-  const [historyLoadSettling, setHistoryLoadSettling] = useState(false);
-  if (historyControls?.loading && !historyLoadSettling) setHistoryLoadSettling(true);`,
-      'replace',
-    ],
-    [
-      `    setPositionedThreadKey(null);
-    setSettlingListIdentity(listIdentityKey);`,
-      `    setPositionedThreadKey(null);
-    setSettlingListIdentity(listIdentityKey);
-    setHistoryLoadSettling(false);`,
-      'replace',
-    ],
-    [
-      `    if (laidOutData === rows) {
-      setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
-      if (historyAutoLoadRef.current.phase === "settling") {
-        cancelAutoLoadSettleFrame();
-        dispatchHistoryAutoLoad("layout-settled");
-      }
-    }`,
-      `    if (laidOutData === rows) {
-      setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
-      if (!historyControls?.loading) setHistoryLoadSettling(false);
-      if (historyAutoLoadRef.current.phase === "settling") {
-        cancelAutoLoadSettleFrame();
-        dispatchHistoryAutoLoad("layout-settled");
-      }
-    }`,
-      'replace',
-    ],
-    [
-      `      {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}`,
-      `      {historyControls ? (
-        <TimelineHistoryControl
-          {...historyControls}
-          onLoadEarlier={(throughEntryId) => {
-            navigateTimeline();
-            setHistoryLoadSettling(true);
-            historyControls.onLoadEarlier(throughEntryId);
-          }}
-        />
-      ) : null}`,
-      'replace',
-    ],
-    [
-      `    !liveFollowEnabled ||
-    fullscreenAppRowId !== null
-      ? false`,
-      `    !liveFollowEnabled ||
-    fullscreenAppRowId !== null ||
-    historyControls?.loading ||
-    historyLoadSettling
-      ? false`,
-      'replace',
-    ],
-  ],
+  'apps/web/src/components/chat/MessagesTimeline.tsx': timelineHistoryEdits,
 };
+
+import { timelineHistoryEdits } from './timeline-rail-edits.mjs';

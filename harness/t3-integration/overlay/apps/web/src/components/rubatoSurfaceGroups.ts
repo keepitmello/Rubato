@@ -6,8 +6,8 @@
 export const RUBATO_SURFACE_GROUPS: ReadonlyArray<ReadonlyArray<string>> = [
   ["Agents"],
   ["Files", "Markdown note", "Terminal", "Side chat"],
-  ["Browser", "Device"],
-  ["Diff", "Pull request", "Linked pull requests"],
+  ["Browser", "Browser Agent", "Device"],
+  ["Diff", "Pull request", "Linked items", "Linked pull requests"],
 ];
 
 const UNGROUPED = RUBATO_SURFACE_GROUPS.length;
