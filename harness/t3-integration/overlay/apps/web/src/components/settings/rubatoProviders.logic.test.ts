@@ -8,6 +8,8 @@ import {
   agyBinaryPlaceholder,
   baseModelCandidates,
   canAddCustomModel,
+  classifyAgyInstallPhase,
+  formatCommandFailure,
   isAgyProviderActive,
   isRubatoProviderActive,
   modelIdFromSlug,
@@ -74,11 +76,63 @@ describe("rubatoProviders.logic", () => {
     expect(resolveAgyWizardStep({ runtimeReady: false, signedIn: false })).toBe("runtime");
     expect(resolveAgyWizardStep({ runtimeReady: true, signedIn: false })).toBe("signin");
     expect(resolveAgyWizardStep({ runtimeReady: true, signedIn: true })).toBe("done");
+    expect(resolveAgyWizardStep({ runtimeReady: true, signedIn: false, forceRuntime: true })).toBe("runtime");
   });
 
   it("returns OS-appropriate agy binary placeholder", () => {
-    expect(agyBinaryPlaceholder("Win32")).toBe("C:\\Users\\you\\.local\\bin\\agy.exe");
+    expect(agyBinaryPlaceholder("Win32")).toBe("C:\\Users\\you\\AppData\\Local\\agy\\bin\\agy.exe");
     expect(agyBinaryPlaceholder("MacIntel")).toBe("/Users/you/.local/bin/agy");
+  });
+
+  it("classifies Antigravity installation phases against ProviderInstallState contract", () => {
+    expect(classifyAgyInstallPhase(null)).toEqual({ kind: "idle" });
+    expect(classifyAgyInstallPhase({ phase: "downloading", installedVersion: null, message: null })).toEqual({
+      kind: "active",
+    });
+    expect(classifyAgyInstallPhase({ phase: "extracting", installedVersion: null, message: null })).toEqual({
+      kind: "active",
+    });
+    expect(classifyAgyInstallPhase({ phase: "verifying", installedVersion: null, message: null })).toEqual({
+      kind: "active",
+    });
+    expect(
+      classifyAgyInstallPhase({
+        phase: "failed",
+        installedVersion: null,
+        message: "Could not download Antigravity from Google.",
+      }),
+    ).toEqual({
+      kind: "failed",
+      message: "Could not download Antigravity from Google.",
+      canRetry: true,
+    });
+    expect(
+      classifyAgyInstallPhase({
+        phase: "cancelled",
+        installedVersion: null,
+        message: null,
+      }),
+    ).toEqual({
+      kind: "failed",
+      message: "Installation was cancelled. Try again or specify an existing binary path.",
+      canRetry: true,
+    });
+    expect(classifyAgyInstallPhase({ phase: "succeeded", installedVersion: "1.5.31", message: null })).toEqual({
+      kind: "installed",
+      version: "1.5.31",
+    });
+    expect(classifyAgyInstallPhase({ phase: "idle", installedVersion: "1.5.31", message: null })).toEqual({
+      kind: "installed",
+      version: "1.5.31",
+    });
+  });
+
+  it("extracts readable diagnostics from command failures and falls back cleanly", () => {
+    expect(formatCommandFailure({ _tag: "Failure", cause: { detail: "Antivirus locked agy.exe" } }, "fallback")).toBe(
+      "Antivirus locked agy.exe",
+    );
+    expect(formatCommandFailure(new Error("Connection refused"), "fallback")).toBe("Connection refused");
+    expect(formatCommandFailure({ _tag: "Failure" }, "fallback")).toBe("fallback");
   });
 
   it("warns about shared tools when removing a Claude setup-token account", () => {

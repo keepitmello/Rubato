@@ -1,3 +1,4 @@
+import type { ProviderInstallState } from "@t3tools/contracts";
 import type { AgyAccount } from "@t3tools/shared/rubatoAgyAccounts";
 import type { CustomModelEntry, ProviderAccount, ProviderStatus } from "../../state/rubatoAuth";
 import { ANTIGRAVITY_ACP_NAV_ID, displayRank } from "./rubatoProviderNames";
@@ -44,13 +45,95 @@ export type AgyWizardStep = "runtime" | "signin" | "done";
 export function resolveAgyWizardStep(input: {
   readonly runtimeReady: boolean;
   readonly signedIn: boolean;
+  readonly forceRuntime?: boolean;
 }): AgyWizardStep {
+  if (input.forceRuntime) return "runtime";
   if (input.signedIn) return "done";
   return input.runtimeReady ? "signin" : "runtime";
 }
 
 export function agyBinaryPlaceholder(platform: string): string {
-  return /win/i.test(platform) ? "C:\\Users\\you\\.local\\bin\\agy.exe" : "/Users/you/.local/bin/agy";
+  return /win/i.test(platform)
+    ? "C:\\Users\\you\\AppData\\Local\\agy\\bin\\agy.exe"
+    : "/Users/you/.local/bin/agy";
+}
+
+export type AgyInstallPhaseView =
+  | { readonly kind: "idle" }
+  | { readonly kind: "active" }
+  | { readonly kind: "installed"; readonly version: string }
+  | { readonly kind: "failed"; readonly message: string; readonly canRetry: boolean };
+
+export function classifyAgyInstallPhase(
+  installation:
+    | Pick<ProviderInstallState, "phase" | "installedVersion" | "message">
+    | null
+    | undefined,
+): AgyInstallPhaseView {
+  if (!installation) return { kind: "idle" };
+  const phase = installation.phase;
+  if (phase === "downloading" || phase === "extracting" || phase === "verifying") {
+    return { kind: "active" };
+  }
+  if (phase === "failed") {
+    return {
+      kind: "failed",
+      message:
+        installation.message?.trim() ||
+        "Automatic installation failed. Try again or specify an existing binary path.",
+      canRetry: true,
+    };
+  }
+  if (phase === "cancelled") {
+    return {
+      kind: "failed",
+      message:
+        installation.message?.trim() ||
+        "Installation was cancelled. Try again or specify an existing binary path.",
+      canRetry: true,
+    };
+  }
+  if (phase === "succeeded" || (phase === "idle" && Boolean(installation.installedVersion?.trim()))) {
+    return {
+      kind: "installed",
+      version: installation.installedVersion?.trim() || "",
+    };
+  }
+  return { kind: "idle" };
+}
+
+/** Extracts a human-readable message from an Effect Exit.Failure, Error, or unknown command error. */
+export function formatCommandFailure(result: unknown, fallback: string): string {
+  const seen = new Set<unknown>();
+  const extract = (value: unknown): string | null => {
+    if (value == null || seen.has(value)) return null;
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+    if (value instanceof Error) {
+      const detail = (value as { readonly detail?: unknown }).detail;
+      if (typeof detail === "string" && detail.trim()) return detail.trim();
+      return value.message?.trim() || null;
+    }
+    if (typeof value !== "object") return null;
+    seen.add(value);
+    const record = value as Record<string, unknown>;
+    for (const key of ["detail", "message", "error", "defect", "cause"]) {
+      if (key in record) {
+        const found = extract(record[key]);
+        if (found) return found;
+      }
+    }
+    if (Array.isArray(record.reasons)) {
+      for (const reason of record.reasons) {
+        const found = extract(reason);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  return extract(result) ?? fallback;
 }
 
 export function accountRemoveConfirmMessage(

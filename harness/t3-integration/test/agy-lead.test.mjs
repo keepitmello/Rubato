@@ -9,6 +9,7 @@ import {
   AGY_SKILLS, GENERATED_MARK, LEAD_AGENT, LEAD_INSTANCE_ID, LEAD_PIECES, MCP_SERVER_NAME,
   agyHome, findAgy, installLeadAgent, installLeadMcp, installLeadSkills, leadInstance, renderLeadAgent, renderLeadSkills, resolvePlainNodeExecutable,
 } from '../agy-lead.mjs';
+import { eligibleAgyInstances, resolveAgyBinaryPath, resolveManagedAgyBinary } from '../../../packages/model-core/src/agy-accounts.mjs';
 
 const writer = fileURLToPath(new URL('../write-gui-settings.mjs', import.meta.url));
 const scratch = (t) => {
@@ -210,8 +211,84 @@ test('on Windows agy.exe is found through Path (any case, ";"-separated) or USER
   mkdirSync(path.join(profile, '.local', 'bin'), { recursive: true });
   writeFileSync(path.join(profile, '.local', 'bin', 'agy.exe'), '');
   assert.equal(await findAgy({ PATH: '', USERPROFILE: profile }, 'win32'), path.join(profile, '.local', 'bin', 'agy.exe'));
+  // Official Windows installer places agy.exe under %LOCALAPPDATA%\agy\bin\agy.exe.
+  const localAppData = path.join(root, 'local-appdata');
+  mkdirSync(path.join(localAppData, 'agy', 'bin'), { recursive: true });
+  writeFileSync(path.join(localAppData, 'agy', 'bin', 'agy.exe'), '');
+  assert.equal(
+    await findAgy({ PATH: '', LOCALAPPDATA: localAppData, USERPROFILE: profile }, 'win32'),
+    path.join(localAppData, 'agy', 'bin', 'agy.exe'),
+  );
+  // Fallback to %USERPROFILE%\AppData\Local\agy\bin\agy.exe when LOCALAPPDATA is unset.
+  const profile2 = path.join(root, 'profile2');
+  mkdirSync(path.join(profile2, 'AppData', 'Local', 'agy', 'bin'), { recursive: true });
+  writeFileSync(path.join(profile2, 'AppData', 'Local', 'agy', 'bin', 'agy.exe'), '');
+  assert.equal(
+    await findAgy({ PATH: '', USERPROFILE: profile2 }, 'win32'),
+    path.join(profile2, 'AppData', 'Local', 'agy', 'bin', 'agy.exe'),
+  );
   assert.equal(agyHome({ USERPROFILE: profile }, 'win32'), profile);
   assert.equal(agyHome({ USERPROFILE: profile }, 'darwin'), undefined);
+});
+
+test('findAgy and model-core resolve T3 managed Windows agy.exe runtime when binaryPath is blank', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'agy-managed-win-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const t3Home = path.join(root, 't3-home');
+  const stateDir = path.join(t3Home, 'userdata');
+  const releaseId = 'a'.repeat(64);
+  const managedRoot = path.join(t3Home, 'tools', 'antigravity-acp', 'win32-x64');
+  const versionDir = path.join(managedRoot, 'versions', releaseId);
+  mkdirSync(versionDir, { recursive: true });
+  const managedExe = path.join(versionDir, 'agy.exe');
+  writeFileSync(managedExe, 'MZ-fake-agy');
+  writeFileSync(path.join(managedRoot, 'active.json'), JSON.stringify({ releaseId }));
+  writeFileSync(
+    path.join(versionDir, 'release.json'),
+    JSON.stringify({ releaseId, version: '1.5.31', executable: { name: 'agy.exe', bytes: 11 } }),
+  );
+
+  assert.equal(
+    resolveManagedAgyBinary({ t3Home, platform: 'win32', arch: 'x64' }),
+    managedExe,
+  );
+  assert.equal(
+    await findAgy({ PATH: '', RUBATO_GUI_T3_HOME: t3Home }, 'win32', { arch: 'x64' }),
+    managedExe,
+  );
+
+  const managedInstance = {
+    driver: 'antigravity',
+    enabled: true,
+    environment: [
+      { name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' },
+      { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' },
+    ],
+    config: { authMethod: 'oauth-personal', binaryPath: '' },
+  };
+  assert.equal(eligibleAgyInstances({ 'agy-rubato-lead-main': managedInstance }).length, 1);
+  assert.equal(
+    resolveAgyBinaryPath(managedInstance, { env: {}, stateDir, platform: 'win32', arch: 'x64' }),
+    managedExe,
+  );
+  // Missing (undefined) binaryPath must not fall back to managed runtime.
+  assert.equal(
+    resolveAgyBinaryPath(
+      { ...managedInstance, config: { authMethod: 'oauth-personal' } },
+      { env: {}, stateDir, platform: 'win32', arch: 'x64' },
+    ),
+    null,
+  );
+  // Relative non-empty paths remain rejected.
+  assert.equal(
+    eligibleAgyInstances({
+      bad: { ...managedInstance, config: { authMethod: 'oauth-personal', binaryPath: 'agy' } },
+    }).length,
+    0,
+  );
+  // Corrupted byte size or symlinked executable must be rejected.
+  writeFileSync(managedExe, 'changed');
+  assert.equal(resolveManagedAgyBinary({ t3Home, platform: 'win32', arch: 'x64' }), null);
 });
 
 test('installLeadSkills symlinks Rubato skills and never overwrites user-owned entries', { skip: process.platform === 'win32' }, async (t) => {

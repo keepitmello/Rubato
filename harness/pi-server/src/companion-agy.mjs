@@ -1,4 +1,4 @@
-import { eligibleAgyInstances, agyBracketTag, agyAccountRawLabel, primaryAgyInstance, agyInstanceProfile } from '../../../packages/model-core/src/agy-accounts.mjs';
+import { eligibleAgyInstances, agyBracketTag, agyAccountRawLabel, primaryAgyInstance, agyInstanceProfile, resolveAgyBinaryPath } from '../../../packages/model-core/src/agy-accounts.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
@@ -430,11 +430,12 @@ export async function listConfiguredAgyAccounts(env = process.env) {
       ? inst.config.customModels.filter((m) => typeof m === 'string' && GEMINI.test(m.trim())).map((m) => m.trim())
       : [];
     const profile = agyInstanceProfile(instanceId, inst, state, home);
+    const command = resolveAgyBinaryPath(inst, { env, stateDir: state }) ?? String(inst?.config?.binaryPath ?? '').trim();
     return {
       instanceId,
       isolated,
       rawLabel,
-      command: inst.config.binaryPath,
+      command,
       profile,
       home,
       customModels,
@@ -557,8 +558,13 @@ export async function resolveCompanionAgy(selection, env = process.env) {
   const { resolvedId, instance } = resolveAgyInstanceEntry(settings.providerInstances, selection, settings.rubatoAccountNames);
   const config = instance?.config;
   const flags = new Map(instance?.environment?.map(({ name, value }) => [name, value]));
+  const rawBinary = config?.binaryPath;
+  const configuredBinary = typeof rawBinary === 'string' ? rawBinary.trim() : null;
+  const command = resolveAgyBinaryPath(instance, { env, stateDir: state });
   if (!instance?.enabled || instance.driver !== 'antigravity' || !flags.get('RUBATO_LOCAL_AGY_AGENT') ||
-      !path.isAbsolute(config?.binaryPath ?? '') ||
+      configuredBinary === null ||
+      (configuredBinary !== '' && !path.isAbsolute(configuredBinary) && !/^[A-Za-z]:[\\/]/.test(configuredBinary)) ||
+      !command ||
       (config.authMethod && config.authMethod !== 'oauth-personal')) {
     throw new Error('The selected Antigravity account is not configured for official AGY.');
   }
@@ -573,7 +579,7 @@ export async function resolveCompanionAgy(selection, env = process.env) {
     throw new Error('The selected Antigravity instance no longer holds the scheduled login.');
   }
   const profile = agyInstanceProfile(resolvedId, instance, state, home);
-  return { home, profile, isolated, command: config.binaryPath, model: selection.model };
+  return { home, profile, isolated, command, model: selection.model };
 }
 
 function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUnavailableTool, speedTracker }) {

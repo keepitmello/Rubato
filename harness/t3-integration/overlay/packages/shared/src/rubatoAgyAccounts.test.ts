@@ -542,5 +542,27 @@ describe("nextAgyAccountSlot", () => {
     );
     expect(renamed.get("agy-rubato-lead-main")).toMatchObject({ alias: "main", primary: true });
   });
+
+  it("includes managed Antigravity slots with blank binaryPath while still rejecting relative paths", () => {
+    const instances = {
+      "agy-rubato-lead-main": {
+        driver: "antigravity",
+        displayName: "Antigravity",
+        enabled: true,
+        config: { binaryPath: "", authMethod: "oauth-personal" },
+        environment: [agent("rubato-lead"), isolated],
+      },
+      "agy-rubato-lead-bad": {
+        driver: "antigravity",
+        displayName: "Bad",
+        enabled: true,
+        config: { binaryPath: "agy", authMethod: "oauth-personal" },
+        environment: [agent("rubato-lead"), isolated],
+      },
+    };
+    const aliases = agyUnifiedAccountAliases(instances);
+    expect(aliases.get("agy-rubato-lead-main")).toMatchObject({ alias: "main", primary: true });
+    expect(aliases.has("agy-rubato-lead-bad")).toBe(false);
+  });
 });
 

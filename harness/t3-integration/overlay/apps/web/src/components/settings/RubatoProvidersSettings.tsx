@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useLocation } from "@tanstack/react-router";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -82,6 +83,8 @@ import {
   agyBinaryPlaceholder,
   baseModelCandidates,
   canAddCustomModel,
+  classifyAgyInstallPhase,
+  formatCommandFailure,
   isAgyProviderActive,
   isRubatoProviderActive,
   modelIdFromSlug,
@@ -214,10 +217,17 @@ type ConnectModalState =
 
 export function RubatoProvidersSettingsPanel() {
   const environmentId = useReadyEnvironmentId();
+  const location = useLocation();
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    const fromHash = location.hash.replace(/^#/, "").trim();
+    if (fromHash === ANTIGRAVITY_ACP_NAV_ID) return fromHash;
+    const searchRecord = location.search as Record<string, unknown> | undefined;
+    const fromSearch = typeof searchRecord?.provider === "string" ? searchRecord.provider.trim() : "";
+    return fromSearch || null;
+  });
   const [connectModal, setConnectModal] = useState<ConnectModalState | null>(null);
   const loadingRef = useRef(false);
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
@@ -966,6 +976,8 @@ export function LoginFlow({
   const [value, setValue] = useState("");
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const pollFailuresRef = useRef(0);
   const running = job.status === "running";
   const promptId = job.prompt?.id;
 
@@ -980,12 +992,26 @@ export function LoginFlow({
   useEffect(() => {
     if (!running || environmentId === null) return;
     let alive = true;
+    pollFailuresRef.current = 0;
+    setPollError(null);
     const poll = async () => {
       try {
         const next = await rubatoAuth.loginState(environmentId, job.id);
-        if (alive) onJob(next);
-      } catch {
-        // Keep the current state; user can cancel and retry.
+        if (alive) {
+          pollFailuresRef.current = 0;
+          setPollError(null);
+          onJob(next);
+        }
+      } catch (error) {
+        if (!alive) return;
+        pollFailuresRef.current += 1;
+        if (pollFailuresRef.current >= 3) {
+          setPollError(
+            error instanceof Error
+              ? `Lost contact with sign-in service: ${error.message}`
+              : "Lost contact with sign-in service. Cancel and try again.",
+          );
+        }
       }
     };
     const timer = window.setInterval(() => void poll(), 700);
@@ -1117,6 +1143,7 @@ export function LoginFlow({
         </p>
       ) : null}
       {job.info.length > 0 && running ? <p className="text-xs text-muted-foreground">{job.info.at(-1)}</p> : null}
+      {running && pollError ? <p className="text-xs text-destructive-foreground">{pollError}</p> : null}
 
       {!running && job.status !== "done" ? (
         <p className={job.status === "error" ? "text-destructive-foreground" : "text-muted-foreground"}>
@@ -1970,6 +1997,8 @@ function AntigravityConnectDialog({
   const [createdInstanceId, setCreatedInstanceId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [forceRuntimeStep, setForceRuntimeStep] = useState(false);
+  const [liveWaitTimedOut, setLiveWaitTimedOut] = useState(false);
   const completedRef = useRef(false);
   const cancelledRef = useRef(false);
   const autoCreateAttemptedRef = useRef(false);
@@ -1999,12 +2028,14 @@ function AntigravityConnectDialog({
   const isAuthenticated = Boolean(live && (live.auth?.status === "authenticated" || live.status === "ready"));
 
   const ensureInstance = useCallback(
-    async (binaryOverride: string): Promise<string | null> => {
+    async (binaryOverride: string, options?: { readonly clearBinary?: boolean }): Promise<string | null> => {
       if (instanceId) {
         const existingConfig = entries.find(([id]) => id === instanceId)?.[1];
         const currentBinary =
           typeof existingConfig?.config?.binaryPath === "string" ? existingConfig.config.binaryPath : "";
-        if (!binaryOverride || binaryOverride === currentBinary) return instanceId;
+        const shouldUpdateBinary =
+          options?.clearBinary === true ? currentBinary !== "" : Boolean(binaryOverride) && binaryOverride !== currentBinary;
+        if (!shouldUpdateBinary) return instanceId;
         setCreating(true);
         setInstallError(null);
         try {
@@ -2032,7 +2063,7 @@ function AntigravityConnectDialog({
             instance: updated,
           });
           if (result._tag !== "Success") {
-            setInstallError("Could not update the Antigravity binary path.");
+            setInstallError(formatCommandFailure(result, "Could not update the Antigravity binary path."));
             return null;
           }
           return instanceId;
@@ -2066,7 +2097,7 @@ function AntigravityConnectDialog({
           instance,
         });
         if (result._tag !== "Success") {
-          setInstallError("Could not create the Antigravity slot.");
+          setInstallError(formatCommandFailure(result, "Could not create the Antigravity slot."));
           return null;
         }
         if (cancelledRef.current) {
@@ -2131,8 +2162,21 @@ function AntigravityConnectDialog({
 
   const activeInstanceId = instanceId ? ProviderInstanceId.make(instanceId) : null;
   const runtimeReady = Boolean(live?.installed || detectedBinary || existingInstalled);
-  const step = resolveAgyWizardStep({ runtimeReady, signedIn: Boolean(createdInstanceId && isAuthenticated) });
+  const step = resolveAgyWizardStep({
+    runtimeReady,
+    signedIn: Boolean(createdInstanceId && isAuthenticated),
+    forceRuntime: forceRuntimeStep,
+  });
   const pathPlaceholder = agyBinaryPlaceholder(typeof navigator !== "undefined" ? navigator.platform : "");
+
+  useEffect(() => {
+    if (step !== "signin" || !activeInstanceId || live || installError) {
+      setLiveWaitTimedOut(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setLiveWaitTimedOut(true), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [step, activeInstanceId, live, installError]);
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) handleClose(); }}>
@@ -2161,14 +2205,24 @@ function AntigravityConnectDialog({
               customBinaryPath={customBinaryPath}
               onCustomBinaryPathChange={setCustomBinaryPath}
               pathPlaceholder={pathPlaceholder}
-              onEnsureManagedSlot={() => ensureInstance("")}
+              onEnsureManagedSlot={() => ensureInstance("", { clearBinary: true })}
               onUseCustomPath={async () => {
                 const trimmed = customBinaryPath.trim();
                 if (!trimmed) return;
-                await ensureInstance(trimmed);
+                const id = await ensureInstance(trimmed);
+                if (id) {
+                  setProbedBinary(trimmed);
+                  setForceRuntimeStep(false);
+                }
               }}
               onRuntimeInstalled={() => {
-                void rubatoAuth.prepareAgy(environmentId).catch(() => {});
+                setForceRuntimeStep(false);
+                void rubatoAuth
+                  .prepareAgy(environmentId)
+                  .then((res) => {
+                    if (res.agyBinaryPath) setProbedBinary(res.agyBinaryPath);
+                  })
+                  .catch(() => {});
               }}
             />
           ) : (
@@ -2189,19 +2243,69 @@ function AntigravityConnectDialog({
               ) : null}
 
               {activeInstanceId && live ? (
-                <div className="overflow-hidden rounded-lg border-[0.5px] border-(--rb-hairline-strong) bg-card">
-                  <ProviderAuthenticationSection
-                    environmentId={environmentId}
-                    environmentLabel="this machine"
-                    instanceId={activeInstanceId}
-                    provider={agySignInView({ state: "signin" }, live)}
-                    readOnly={false}
-                  />
+                <div className="space-y-2.5">
+                  <div className="overflow-hidden rounded-lg border-[0.5px] border-(--rb-hairline-strong) bg-card">
+                    <ProviderAuthenticationSection
+                      environmentId={environmentId}
+                      environmentLabel="this machine"
+                      instanceId={activeInstanceId}
+                      provider={agySignInView({ state: "signin" }, live)}
+                      readOnly={false}
+                    />
+                  </div>
+                  {!live.installed ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-[0.5px] border-(--rb-hairline-strong) bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+                      <span>{live.message?.trim() || "Antigravity runtime is not ready on this device."}</span>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          setInstallError(null);
+                          setForceRuntimeStep(true);
+                        }}
+                      >
+                        Install or change path
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
               ) : installError && !activeInstanceId ? (
-                <Button size="sm" variant="outline" onClick={() => void ensureInstance(detectedBinary)}>
-                  Retry
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="outline" disabled={creating} onClick={() => void ensureInstance(detectedBinary)}>
+                    Retry
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={creating}
+                    onClick={() => {
+                      setInstallError(null);
+                      setCustomPathOpen(true);
+                      setForceRuntimeStep(true);
+                    }}
+                  >
+                    Install or change path
+                  </Button>
+                </div>
+              ) : liveWaitTimedOut ? (
+                <div className="space-y-2.5 rounded-lg border-[0.5px] border-(--rb-hairline-strong) bg-muted/20 p-3 text-xs text-muted-foreground">
+                  <p>
+                    The Antigravity runtime did not respond in time. You can reinstall it automatically or point to an
+                    existing binary path.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setLiveWaitTimedOut(false);
+                        setForceRuntimeStep(true);
+                      }}
+                    >
+                      Install or change path
+                    </Button>
+                  </div>
+                </div>
               ) : (
                 <div className="flex items-center gap-2 py-3 text-[13px] text-muted-foreground">
                   <Spinner className="size-4" />
@@ -2251,6 +2355,7 @@ function AntigravityRuntimeStep({
   onRuntimeInstalled: () => void;
 }) {
   const [startingInstall, setStartingInstall] = useState(false);
+  const [installActive, setInstallActive] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, {
     reportFailure: false,
@@ -2265,16 +2370,19 @@ function AntigravityRuntimeStep({
     setStartingInstall(true);
     setLocalError(null);
     try {
-      const targetId = instanceId ?? (await onEnsureManagedSlot());
+      const targetId = await onEnsureManagedSlot();
       if (!targetId) return;
       const result = await startInstall({
         environmentId,
         input: { instanceId: ProviderInstanceId.make(targetId) },
       });
       if (result._tag === "Failure") {
-        setLocalError("Automatic installation failed. Try again or specify an existing binary path.");
-      } else {
-        onRuntimeInstalled();
+        setLocalError(
+          formatCommandFailure(
+            result,
+            "Automatic installation failed. Try again or specify an existing binary path.",
+          ),
+        );
       }
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : String(error));
@@ -2298,6 +2406,10 @@ function AntigravityRuntimeStep({
             environmentId={environmentId}
             instanceId={instanceId}
             onInstalled={onRuntimeInstalled}
+            onActiveChange={setInstallActive}
+            retrying={creating || startingInstall}
+            onRetry={() => void handleInstall()}
+            onOpenCustomPath={() => onCustomPathOpenChange(true)}
             onCancel={(operationId) => {
               void cancelInstall({ environmentId, input: { instanceId, operationId } });
             }}
@@ -2305,8 +2417,12 @@ function AntigravityRuntimeStep({
         ) : null}
 
         <div className="flex items-center gap-2">
-          <Button size="sm" disabled={creating || startingInstall} onClick={() => void handleInstall()}>
-            {creating || startingInstall ? <Spinner className="size-3.5" /> : <DownloadIcon className="size-3.5" />}
+          <Button size="sm" disabled={creating || startingInstall || installActive} onClick={() => void handleInstall()}>
+            {creating || startingInstall || installActive ? (
+              <Spinner className="size-3.5" />
+            ) : (
+              <DownloadIcon className="size-3.5" />
+            )}
             Install and continue
           </Button>
         </div>
@@ -2354,11 +2470,19 @@ function AntigravityInstallProgress({
   environmentId,
   instanceId,
   onInstalled,
+  onActiveChange,
+  retrying,
+  onRetry,
+  onOpenCustomPath,
   onCancel,
 }: {
   environmentId: ReadyEnvironmentId;
   instanceId: ProviderInstanceId;
   onInstalled: () => void;
+  onActiveChange: (active: boolean) => void;
+  retrying: boolean;
+  onRetry: () => void;
+  onOpenCustomPath: () => void;
   onCancel: (operationId: string) => void;
 }) {
   const query = useEnvironmentQuery(
@@ -2366,22 +2490,55 @@ function AntigravityInstallProgress({
     useMessages(),
   );
   const installation = query.data;
+  const phaseView = classifyAgyInstallPhase(installation);
   const notifiedRef = useRef(false);
 
   useEffect(() => {
-    if (installation?.installedVersion && !notifiedRef.current) {
+    onActiveChange(phaseView.kind === "active");
+    return () => onActiveChange(false);
+  }, [phaseView.kind, onActiveChange]);
+
+  useEffect(() => {
+    if (phaseView.kind === "active" || phaseView.kind === "failed") {
+      notifiedRef.current = false;
+      return;
+    }
+    if (phaseView.kind === "installed" && !notifiedRef.current) {
       notifiedRef.current = true;
       onInstalled();
     }
-  }, [installation?.installedVersion, onInstalled]);
+  }, [phaseView.kind, onInstalled]);
 
-  if (!installation) return null;
-  const active =
-    installation.phase === "downloading" ||
-    installation.phase === "extracting" ||
-    installation.phase === "verifying";
+  if (!installation) {
+    if (query.error) {
+      return (
+        <p className="text-xs text-destructive-foreground">
+          {formatCommandFailure(query.error, "Could not read Antigravity installation progress.")}
+        </p>
+      );
+    }
+    return null;
+  }
 
-  if (!active) return null;
+  if (phaseView.kind === "failed") {
+    return (
+      <div className="space-y-2 rounded-md border-[0.5px] border-destructive/40 bg-destructive/10 p-3 text-xs">
+        <p className="text-destructive-foreground">{phaseView.message}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {phaseView.canRetry ? (
+            <Button size="xs" variant="outline" disabled={retrying} onClick={onRetry}>
+              Retry install
+            </Button>
+          ) : null}
+          <Button size="xs" variant="ghost" onClick={onOpenCustomPath}>
+            Use an existing binary path
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (phaseView.kind !== "active") return null;
 
   const pct =
     installation.phase === "downloading" && installation.totalBytes && installation.totalBytes > 0
