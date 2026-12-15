@@ -7,10 +7,11 @@
 // below Working draw the same parts (RubatoCompanionWork.tsx).
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { type WorkingAgentGroup, workingAgentGroups } from "@t3tools/shared/rubatoWorkingAgents";
+import { type WorkingAgentGroup, workingAgentGroups, workingMember } from "@t3tools/shared/rubatoWorkingAgents";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ListTreeIcon } from "lucide-react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { create } from "zustand";
 
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -26,6 +27,15 @@ const MARKS_SHOWN = 4;
 const keep = (event: MouseEvent | KeyboardEvent) => event.stopPropagation();
 
 const NO_AGENTS: readonly WorkingAgent[] = [];
+
+// T3 renders the heading and the rows in separate slots. Only the team fold is durable;
+// the member being inspected is local to this visit and scoped to the thread.
+const useInspection = create<Record<string, string | null>>(() => ({}));
+function useMember(environmentId: EnvironmentId, threadId: ThreadId, agents: readonly WorkingAgent[]) {
+  const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+  const id = useInspection((state) => state[key] ?? null);
+  return [workingMember(agents, id), (member: string | null) => useInspection.setState({ [key]: member })] as const;
+}
 
 /** The agents' logos side by side, the ones past `max` as "+n"; all of them work, so no state dot. */
 export function AgentMarks({ agents, max = MARKS_SHOWN }: { agents: readonly WorkingAgent[]; max?: number }) {
@@ -47,7 +57,7 @@ export function AgentMarks({ agents, max = MARKS_SHOWN }: { agents: readonly Wor
 
 /** Who works, in words: "Team imgbox" for a team's members, "2 agents" for plain subagents. */
 export function AgentGroupLabel({ group }: { group: WorkingAgentGroup }) {
-  if (group.team !== null) return <span translate="no">{`Team ${group.team}`}</span>;
+  if (group.team !== null) return <span>{`Team ${group.team}`}</span>;
   return <span>{group.agents.length === 1 ? "1 agent" : `${group.agents.length} agents`}</span>;
 }
 
@@ -73,10 +83,12 @@ export function AgentGroups({
   groups,
   onOpen,
   firstHeading,
+  onInspect,
 }: {
   groups: readonly WorkingAgentGroup[];
   onOpen: (agent: WorkingAgent) => void;
   firstHeading: boolean;
+  onInspect: (id: string) => void;
 }) {
   return (
     <div className="flex flex-col gap-0.5">
@@ -87,7 +99,7 @@ export function AgentGroups({
               <AgentGroupLabel group={group} />
             </p>
           ) : null}
-          <AgentLines agents={group.agents} onOpen={onOpen} />
+          <AgentLines agents={group.agents} onOpen={onOpen} onInspect={onInspect} />
         </div>
       ))}
     </div>
@@ -99,20 +111,24 @@ export function AgentLines({
   agents,
   onOpen,
   className,
+  onInspect,
+  nested = false,
 }: {
   agents: readonly WorkingAgent[];
   onOpen: (agent: WorkingAgent) => void;
   className?: string;
+  onInspect?: (id: string) => void;
+  nested?: boolean;
 }) {
   return (
     <ul data-rubato-agent-lines="" className={cn("flex flex-col gap-px", className)}>
       {agents.map((agent) => (
-        <li key={agent.id}>
+        <li key={agent.id} className="flex min-w-0 items-center">
           <button
             type="button"
             data-rubato-thread-agent={agent.id}
-            aria-label={agent.name ? `Open agent: ${agent.name}` : "Open agent"}
-            title={agent.doing ?? undefined}
+            aria-label={agent.name || agent.task ? `Open agent: ${agent.name ?? agent.task}` : "Open agent"}
+            title={(nested ? agent.task ?? agent.doing : agent.doing) ?? undefined}
             onClick={(event) => {
               keep(event);
               onOpen(agent);
@@ -127,10 +143,29 @@ export function AgentLines({
                 {agent.name}
               </span>
             ) : null}
-            <span className="min-w-0 flex-1 truncate text-muted-foreground" translate="no">
-              {agent.doing}
+            <span className={cn("min-w-0 flex-1 truncate", !nested && "text-muted-foreground")}>
+              {agent.children?.length && (agent.role === "owner" || agent.role === "verifier") ? (
+                <><span>{agent.role === "owner" ? "Owner" : "Verifier"}</span> · </>
+              ) : null}
+              <span translate="no">{nested || agent.children?.length ? agent.task ?? agent.doing : agent.doing}</span>
             </span>
+            {nested ? <ChevronRightIcon aria-hidden className="size-3 text-muted-foreground" /> : null}
           </button>
+          {onInspect && agent.children?.length ? (
+            <button
+              type="button"
+              data-rubato-member-work={agent.id}
+              aria-label={agent.children.length === 1 ? "1 subagent" : `${agent.children.length} subagents`}
+              onClick={(event) => { keep(event); onInspect(agent.id); }}
+              onKeyDown={keep}
+              onPointerDown={keep}
+              className="flex h-5 shrink-0 items-center gap-1 rounded-sm pl-1.5 text-xs text-muted-foreground tabular-nums hover:text-foreground focus-visible:outline-ring"
+            >
+              <ListTreeIcon aria-hidden className="size-3" />
+              {agent.children.length}
+              <ChevronRightIcon aria-hidden className="size-3" />
+            </button>
+          ) : null}
         </li>
       ))}
     </ul>
@@ -181,7 +216,24 @@ export function RubatoThreadAgentsSummary({
   slim?: boolean;
 }) {
   const [open, toggle] = useThreadAgentsOpen(environmentId, threadId);
+  const [member, inspect] = useMember(environmentId, threadId, agents);
   const groups = workingAgentGroups(agents);
+  if (open && member) {
+    return (
+      <button
+        type="button"
+        data-rubato-thread-agents-toggle=""
+        aria-label="Back to team"
+        onClick={(event) => { keep(event); inspect(null); }}
+        onKeyDown={keep}
+        onPointerDown={keep}
+        className="relative z-10 flex h-5 min-w-0 items-center gap-1 rounded-sm text-xs text-secondary-label hover:text-foreground focus-visible:outline-ring"
+      >
+        <ChevronLeftIcon aria-hidden className="size-3 shrink-0" />
+        <span className="truncate" translate="no">{slim ? member.name : `${member.team} / ${member.name}`}</span>
+      </button>
+    );
+  }
   return (
     <button
       type="button"
@@ -225,14 +277,21 @@ export function RubatoThreadAgentLines({
   className?: string;
 }) {
   const openAgent = useOpenThreadAgent(environmentId, threadId);
+  const [member, inspect] = useMember(environmentId, threadId, agents);
   return (
     <div
       data-rubato-thread-agents=""
       // Contained inline, so a long line truncates instead of widening the sidebar's scroll area.
       className={cn("relative z-10 mt-1 border-l-[0.5px] border-[var(--rb-hairline-strong)] pl-2 [contain:inline-size]", className)}
     >
-      {leading}
-      <AgentGroups groups={workingAgentGroups(agents)} onOpen={openAgent} firstHeading={firstHeading} />
+      {member?.children ? (
+        <AgentLines agents={member.children} onOpen={openAgent} nested />
+      ) : (
+        <>
+          {leading}
+          <AgentGroups groups={workingAgentGroups(agents)} onOpen={openAgent} firstHeading={firstHeading} onInspect={inspect} />
+        </>
+      )}
     </div>
   );
 }

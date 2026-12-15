@@ -17,6 +17,7 @@ import {
   type SubagentUsage,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { OrchestrationV2Subagent } from "@t3tools/contracts";
+import type { AgentLaunch } from "@t3tools/shared/rubatoAgentTranscript";
 import { rubatoProviderLabelOf } from "@t3tools/shared/rubatoProviderLabels";
 
 import type { RubatoSessionAgent, RubatoSessionState } from "../state/rubatoSessionState";
@@ -231,6 +232,27 @@ const STATUS: Record<RubatoSessionAgent["status"], RuntimeSubagentStatus> = {
 };
 
 const orNull = <T>(value: T | null | undefined): T | null => value ?? null;
+
+/** Reuse the ordinary agent card without adding a member's launch to the lead's roster. */
+export function memberLaunchAgent(child: AgentLaunch): RubatoSubagent {
+  const start = child.startedAt ? new Date(child.startedAt).toISOString() : "";
+  const end = child.endedAt ? new Date(child.endedAt).toISOString() : null;
+  return rubatoAgentsFromSessionState({
+    speedIndex: null, cache: null, teams: [],
+    agents: [{
+      taskId: child.id,
+      title: child.task || "Subagent",
+      label: child.task,
+      model: child.model,
+      modelLabel: formatSubagentModelLabel(child.model, null),
+      status: child.status ?? "idle",
+      activity: child.detail ?? null,
+      startedAt: start,
+      updatedAt: end ?? start,
+      completedAt: end,
+    }],
+  })[0]!;
+}
 
 /**
  * The panel's rows from the server's fold of the engine (state/rubatoSessionState.ts): one row

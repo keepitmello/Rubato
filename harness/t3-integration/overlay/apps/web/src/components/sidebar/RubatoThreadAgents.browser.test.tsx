@@ -3,7 +3,7 @@
 // of logos under its card until it is unfolded into a line each, a line opens that agent, and the
 // setting turns all of it off. The leads a companion started, which the list leaves out, sit at the
 // end of Working under their companion while they run.
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -21,6 +21,10 @@ import { useCompanionAvatar, useCompanionIcon, useRubatoCompanion } from "../../
 import { __setCompanionWorkForTests } from "../../state/rubatoSidebarCompanionWork";
 import { type BoardNode, type StatusBoard, useStatusBoard } from "../../state/rubatoStatusBoard";
 import { __setSessionThreadsForTests } from "../../state/rubatoWorkingAgents";
+import { readAgentTranscript } from "../../state/rubatoAgents";
+import { RubatoAgentsPanel } from "../RubatoAgentsPanel";
+import { deriveAgentPanelModel, rubatoAgentsFromSessionState } from "../rubatoAgentPanelModel";
+import { setOpenedInPanel } from "../../rubatoPanelViews";
 import type { Project } from "../../types";
 import Sidebar from "../Sidebar";
 import { SidebarProvider } from "../ui/sidebar";
@@ -31,6 +35,7 @@ vi.mock("../../state/environments", { spy: true });
 vi.mock("../../hooks/useHandleNewThread", { spy: true });
 vi.mock("../../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("../../state/rubatoStatusBoard", { spy: true });
+vi.mock("../../state/rubatoAgents", { spy: true });
 vi.mock("../../state/rubatoCompanion", { spy: true });
 vi.mock("./SidebarChrome", () => ({ SidebarChromeHeader: () => null, SidebarChromeFooter: () => null }));
 
@@ -69,6 +74,21 @@ const BOARD: StatusBoard = {
     ],
     board: null,
     log: [],
+  }, {
+    kind: "agents", id: "owner-work", name: null, status: null, cwd: project.workspaceRoot, startedAt: NOW - 100_000,
+    lead: member("owner-session", { role: "member", open: { hostSessionId: "lead-session", agentId: "st_owner", history: true } }),
+    members: [
+      member("st_ios", { task: "Check iOS startup", narration: "Reading logs", model: "google/gemini-4-carbon", startedAt: NOW - 85_000 }),
+      member("st_android", { task: "Trace Android links", model: "openai-codex/gpt-6.1-terra", startedAt: NOW - 69_000 }),
+      member("st_ended", { task: "Finished earlier", lifecycle: "ended", turnOpen: false }),
+    ],
+    board: null, log: [],
+  }, {
+    kind: "agents", id: "verification", name: null, status: null, cwd: project.workspaceRoot, startedAt: NOW - 80_000,
+    lead: member("verifier-session", { role: "member", open: { hostSessionId: "segno-session", agentId: "st_review", history: true } }),
+    members: [member("st_repeat", { task: "Reproduce double tap", model: "google/gemini-4-carbon",
+      open: { hostSessionId: null, agentId: "st_repeat", history: true, reason: "nested" } })],
+    board: null, log: [],
   }, {
     kind: "team", id: "team-migrate", name: "migrate", status: "active", cwd: project.workspaceRoot, startedAt: NOW - 3_600_000,
     lead: member("segno-lead", { role: "lead", open: { hostSessionId: "segno-session", agentId: null, history: true } }),
@@ -179,6 +199,17 @@ describe("agents under Working threads", () => {
       expect(lines.textContent).toContain("Comparing upload screenshots");
       expect(lines.textContent).not.toMatch(/stalled|quiet/i);
 
+      const count = lines.querySelector('[data-rubato-member-work="st_owner"]')!;
+      expect(count.textContent).toBe("2");
+      expect(lines.textContent).not.toContain("Check iOS startup");
+      const height = card.getBoundingClientRect().height;
+      await userEvent.click(count);
+      await vi.waitFor(() => expect(lines.textContent).toContain("Check iOS startup"));
+      expect(lines.textContent).not.toContain("Comparing upload screenshots");
+      expect(card.getBoundingClientRect().height).toBe(height);
+      expect(screen.router!.state.location.pathname).toBe(before);
+      await userEvent.click(card.querySelector('[aria-label="Back to team"]')!);
+      await vi.waitFor(() => expect(lines.textContent).toContain("Comparing upload screenshots"));
       await userEvent.click(lines.querySelector('[data-rubato-thread-agent="st_owner"]')!);
       await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe(`/${ENV}/lead-thread`));
     } finally {
@@ -230,6 +261,12 @@ describe("agents under Working threads", () => {
       await vi.waitFor(() => expect(lead.textContent).toContain("Review is back, fixing two items"));
       expect(lead.querySelector('[data-rubato-thread-agent="st_review"]')!.textContent).toContain("Verdict: REQUEST CHANGES");
       expect(lead.querySelector('[data-rubato-agent-group="migrate"] p')).toBeNull();
+      await userEvent.click(lead.querySelector('[data-rubato-member-work="st_review"]')!);
+      await vi.waitFor(() => expect(lead.textContent).toContain("Reproduce double tap"));
+      expect(lead.textContent).not.toContain("Review is back");
+      expect(lead.textContent).not.toContain("Check iOS startup");
+      await userEvent.click(lead.querySelector('[aria-label="Back to team"]')!);
+      await vi.waitFor(() => expect(lead.textContent).toContain("Review is back"));
       expect(screen.router!.state.location.pathname).toBe(before);
       // The lead's line opens its conversation.
       await userEvent.click(lead.querySelector("[data-rubato-companion-lead-said]")!);
@@ -281,4 +318,66 @@ describe("agents under Working threads", () => {
       restore();
     }
   });
+});
+
+it("shows member work on entry, preserves folds and returns from a child to the surface that opened it", async () => {
+  const threadId = ThreadId.make("lead-thread");
+  const key = scopedThreadKey(scopeThreadRef(ENV, threadId));
+  setOpenedInPanel("agents", key, null);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV);
+  vi.mocked(useProjects).mockReturnValue([project]);
+  vi.mocked(useStatusBoard).mockReturnValue(BOARD);
+  const startedAt = new Date(NOW - 360_000).toISOString();
+  const common = { startedAt, updatedAt: startedAt, status: "running" } as const;
+  const agents = rubatoAgentsFromSessionState({
+    speedIndex: null, cache: null,
+    teams: [{ teamRunId: "team", name: "Notifications", members: ["st_owner", "st_verifier"], board: null }],
+    agents: [
+      { ...common, taskId: "st_owner", title: "Mobile links", memberName: "Mina", role: "owner", model: "openai-codex/gpt-6.1-sol", activity: "Checking startup order" },
+      { ...common, taskId: "st_verifier", title: "Verify routing", memberName: "Theo", role: "verifier", model: "google/gemini-4-carbon", activity: "Checking the back button" },
+      { ...common, taskId: "st_direct", title: "Review copy", model: "google/gemini-4-carbon", activity: "Comparing labels" },
+    ],
+  });
+  vi.mocked(readAgentTranscript).mockImplementation(async ({ taskId }) => ({
+    version: taskId, found: true, controllable: true,
+    items: taskId === "st_owner" ? [
+      { kind: "user", text: "Check notification links", at: NOW - 180_000 },
+      { kind: "assistant", text: "I’ll check both platforms.", message: 0, at: NOW - 150_000 },
+      { kind: "tool", id: "call", name: "Agent", title: "Agent", itemType: "dynamic_tool_call", input: "{}", output: "started", message: 0, at: NOW - 85_000,
+        child: { id: "st_ios", task: "Check iOS startup", model: null, status: "running" } },
+    ] : [{ kind: "user", text: "Trace notification delivery", at: NOW - 80_000 }],
+  }));
+  const screen = await render(
+    <div style={{ width: 368, height: 620 }} className="bg-background text-foreground">
+      <RubatoAgentsPanel model={deriveAgentPanelModel({ agents })} environmentId={ENV} threadId={threadId} cwd={project.workspaceRoot} />
+    </div>,
+  );
+  const button = (selector: string) => screen.container.querySelector<HTMLButtonElement>(selector)!;
+  try {
+    const toggle = button('[data-rubato-agent-row] button[aria-expanded]');
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.container.textContent).not.toContain("Finished earlier");
+    expect(screen.container.querySelector("footer")?.textContent).toContain("2 members · 3 subagents working");
+    await userEvent.click(button('button:has([title="Trace Android links"])'));
+    await vi.waitFor(() => expect(readAgentTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: "st_android", cwd: project.workspaceRoot }), undefined, true,
+    ));
+    expect(screen.container.querySelector('[aria-label="Message to this agent"]')).toBeNull();
+    await userEvent.click(button('[aria-label="Back to agents"]'));
+    await userEvent.click(toggle);
+    expect(button('button:has([title="Trace Android links"])')).toBeNull();
+    await userEvent.click(button('button[aria-label^="Mina:"]'));
+    await vi.waitFor(() => expect(button('[aria-label="Open Check iOS startup"]')).not.toBeNull());
+    await userEvent.click(button('[aria-label="Open Check iOS startup"]'));
+    await vi.waitFor(() => expect(readAgentTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: "st_ios", cwd: project.workspaceRoot }), undefined, true,
+    ));
+    await userEvent.click(button('[aria-label="Back to member conversation"]'));
+    expect(button('[aria-label="Open Check iOS startup"]').getBoundingClientRect().height).toBeGreaterThan(0);
+    await userEvent.click(button('[aria-label="Back to agents"]'));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  } finally {
+    setOpenedInPanel("agents", key, null);
+    await screen[Symbol.asyncDispose]();
+  }
 });

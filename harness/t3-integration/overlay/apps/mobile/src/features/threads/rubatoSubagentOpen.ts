@@ -2,6 +2,7 @@
 // companions/AgentConversationScreen.tsx), not the child thread T3 projects for it. That thread
 // carries only what the engine pushed into it: the brief and a "Thinking" row for an AGY child.
 // The agent screen reads the agent's own conversation file, as the Working list's lines do.
+import { createContext, type ReactElement } from "react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, OrchestrationV2ProviderRef } from "@t3tools/contracts";
@@ -10,6 +11,9 @@ import { useProject, useThreadShell } from "../../state/entities";
 import { useThreadWorktreePath } from "../../state/use-thread-detail";
 import { resolvePreferredThreadWorktreePath } from "../terminal/terminalLaunchContext";
 import { rubatoSubagentTaskId } from "./rubatoSubagentTask";
+
+/** Only set inside an agent's own transcript; ordinary thread cards use T3's normal route. */
+export const NestedAgentCardContext = createContext<((id: string) => ReactElement | null) | null>(null);
 
 export interface RubatoSubagentCard {
   readonly nativeItemRef: Pick<OrchestrationV2ProviderRef, "nativeId"> | null;

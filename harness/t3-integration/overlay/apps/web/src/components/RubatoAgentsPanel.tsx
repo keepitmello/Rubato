@@ -19,6 +19,7 @@
 import {
   agentModelText,
   formatSpeedLabel,
+  memberLaunchAgent,
   type AgentPanelModel,
   type AgentPanelWorkflowGroup,
   type RubatoSubagent as RuntimeSubagent,
@@ -85,10 +86,40 @@ export { agentTaskLabel, formatElapsedSeconds } from "./rubatoAgentStatus";
 /** A row opens its agent's conversation in place of the list. */
 const OpenAgentContext = createContext<(agentId: string) => void>(() => undefined);
 
-/** The status board's answer, which says for each agent whether it is alive and when it last moved. */
-const BoardContext = createContext<{ board: StatusBoard | null; nodes: ReadonlyMap<string, BoardNode> }>({
+type MemberWork = ReadonlyMap<string, readonly RuntimeSubagent[]>;
+
+// The board is shared across projects. A nested group belongs to this panel only if its
+// launching member actually appears in this thread. Retain ended rows for an open conversation.
+function memberWork(board: StatusBoard | null, model: AgentPanelModel, cwd?: string | null) {
+  const members = new Set(model.workflows.flatMap((group) => teamMembers(group).map((member) => member.id)));
+  const working = new Map<string, RuntimeSubagent[]>();
+  const all = new Map<string, RuntimeSubagent>();
+  for (const group of board?.groups ?? []) {
+    const parent = group.lead.open?.agentId;
+    if (group.kind !== "agents" || group.lead.role !== "member" || group.cwd !== cwd ||
+        !parent || !members.has(parent)) continue;
+    for (const node of group.members) {
+      if (all.has(node.id)) continue;
+      const live = livenessOf(node);
+      const agent = memberLaunchAgent({
+        id: node.id, task: node.task, model: node.model,
+        status: live === "working" ? "running" : live === "failed" ? "failed"
+          : live === "done" || live === "resting" ? "completed" : "stopped",
+        ...(node.startedAt != null ? { startedAt: node.startedAt } : {}),
+        endedAt: live === "resting" ? node.lastActivityAt : node.endedAt,
+        detail: node.narration ?? node.pendingTool,
+      });
+      all.set(node.id, agent);
+      if (live === "working") working.set(parent, [...(working.get(parent) ?? []), agent]);
+    }
+  }
+  return { working, all };
+}
+
+const BoardContext = createContext<{ board: StatusBoard | null; nodes: ReadonlyMap<string, BoardNode>; working: MemberWork }>({
   board: null,
   nodes: new Map(),
+  working: new Map(),
 });
 
 /**
@@ -323,6 +354,9 @@ export function agentRowTitleParts(
 
 function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: boolean }) {
   const openAgent = useContext(OpenAgentContext);
+  const { working } = useContext(BoardContext);
+  const children = inTeam ? working.get(agent.id) : undefined;
+  const [expanded, setExpanded] = useState(true);
   const state = agentDisplayState(agent, inTeam);
   const statusLabel = agentStatusLabel(agent, state);
   const line = agentStateParts(agent, inTeam);
@@ -335,7 +369,7 @@ function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: 
   const task = agentTaskLabel(agent);
   const titleParts = agentRowTitleParts(agent, inTeam);
   const title = titleParts.name ?? task;
-  return (
+  const row = (
     <button
       type="button"
       aria-label={`${title}: open conversation. ${shownLabel}`}
@@ -380,12 +414,50 @@ function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: 
         ) : null}
         <AgentMetaLine
           agent={agent}
-          after={alive?.ago ? <BoardAgoPart alive={alive} override={override} /> : null}
-          className="mt-0.5 block truncate text-[11px] text-muted-foreground/80"
+          compact={!!children}
+          after={!children && alive?.ago ? <BoardAgoPart alive={alive} override={override} /> : null}
+          className={cn("mt-0.5 block truncate text-[11px] text-muted-foreground/80", children && "pr-28")}
         />
       </span>
       <span className="sr-only">{shownLabel}</span>
     </button>
+  );
+  if (!children) return row;
+  return (
+    <div data-rubato-agent-row="">
+      <div className="relative">
+        {row}
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+          className="absolute right-3 bottom-1 flex h-7 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground hover:bg-muted focus-visible:outline-ring"
+        >
+          <span>{children.length === 1 ? "1 subagent" : `${children.length} subagents`}</span>
+          <ChevronDown aria-hidden className={cn("size-3.5", !expanded && "-rotate-90")} />
+        </button>
+      </div>
+      {expanded ? (
+        <div className="ml-[42px] pb-2">
+          {children.map((child) => (
+            <button
+              key={child.id}
+              type="button"
+              data-rubato-list-row=""
+              onClick={() => openAgent(child.id)}
+              className="group relative flex min-h-7 w-full items-center gap-2 rounded-sm pr-4 pl-4 text-left text-xs focus-visible:outline-ring"
+            >
+              <span aria-hidden className="absolute top-0 bottom-0 left-0 w-3 border-l-[0.5px] border-border group-last:bottom-1/2" />
+              <span aria-hidden className="absolute top-0 left-0 h-1/2 w-3 rounded-bl-md border-b-[0.5px] border-l-[0.5px] border-border" />
+              <AgentModelMark model={child.model} state="working" size="sm" />
+              <span className="min-w-0 flex-1 truncate" title={agentTaskLabel(child)} translate="no">{agentTaskLabel(child)}</span>
+              <span className="shrink-0 text-muted-foreground tabular-nums"><AgentElapsed agent={child} /></span>
+              <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground/60" />
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -405,8 +477,14 @@ export function teamCountsLabel(members: ReadonlyArray<RuntimeSubagent>, inTeam 
 }
 
 /** The same counts with each part its own text, so the Korean interface finds every one. */
-function CountParts({ members, inTeam = false }: { members: ReadonlyArray<RuntimeSubagent>; inTeam?: boolean }) {
-  const parts = stateCountParts(useLiveStates(members, inTeam));
+function CountParts({ members, inTeam = false, nested = false }: {
+  members: ReadonlyArray<RuntimeSubagent>; inTeam?: boolean; nested?: boolean;
+}) {
+  const states = useLiveStates(members, inTeam);
+  const parts = stateCountParts(states);
+  if (nested && states.every((state) => state === "working")) {
+    return <span>{states.length === 1 ? "1 member working" : `${states.length} members working`}</span>;
+  }
   if (parts.length === 0) return <span>starting</span>;
   return (
     <span>
@@ -555,6 +633,8 @@ function TaskforceRows({ group }: { group: AgentPanelWorkflowGroup }) {
   const team = group.workflow;
   const [open, setOpen] = useState(() => !isSettled(team.status));
   const members = teamMembers(group);
+  const { working } = useContext(BoardContext);
+  const nestedCount = members.reduce((count, member) => count + (working.get(member.id)?.length ?? 0), 0);
   const name = team.workflowName ?? agentTaskLabel(team);
   const failed = members.some((member) => member.status === "failed");
   const dotState: AgentDisplayState = failed ? "failed" : agentDisplayState(team);
@@ -575,7 +655,8 @@ function TaskforceRows({ group }: { group: AgentPanelWorkflowGroup }) {
           <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
             <StatusDot state={dotState} />
             <span className="min-w-0 truncate" title={teamCountsLabel(members, true)}>
-              <CountParts members={members} inTeam />
+              <CountParts members={members} inTeam nested={nestedCount > 0} />
+              {nestedCount > 0 ? <><span aria-hidden> · </span><span>{nestedCount === 1 ? "1 subagent" : `${nestedCount} subagents`}</span></> : null}
             </span>
           </span>
         </span>
@@ -678,7 +759,7 @@ export function findPanelAgent(
   return null;
 }
 
-function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam: boolean }) {
+export function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam: boolean }) {
   const task = agentTaskLabel(agent);
   const alive = useRowLiveness(agent);
   const live = liveDisplayState(agent, inTeam, alive);
@@ -734,15 +815,14 @@ function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam:
 
 /** The panel's totals; a running agent the board calls lost counts as that, not as working. */
 function PanelFooter({ model }: { model: AgentPanelModel }) {
-  const rows = [
-    ...model.workflows.flatMap((group) => teamMembers(group).map((agent) => [agent, true] as const)),
-    ...model.directAgents.map((agent) => [agent, false] as const),
-  ];
+  const { working: children } = useContext(BoardContext);
   // Each row counted in the state its own row shows (members as members: resting is "waiting").
-  const states = [
-    ...useLiveStates(rows.filter(([, inTeam]) => inTeam).map(([agent]) => agent), true),
-    ...useLiveStates(rows.filter(([, inTeam]) => !inTeam).map(([agent]) => agent), false),
-  ];
+  const members = useLiveStates(model.workflows.flatMap(teamMembers), true);
+  const direct = useLiveStates(model.directAgents, false);
+  const states = [...members, ...direct];
+  const nestedCount = [...children.values()].reduce((total, list) => total + list.length, 0);
+  const workingMembers = members.filter((state) => state === "working").length;
+  const workingAgents = nestedCount + direct.filter((state) => state === "working").length;
   const count = (...wanted: AgentDisplayState[]) => states.filter((state) => wanted.includes(state)).length;
   const working = count("working");
   const lost = count("lost");
@@ -750,8 +830,15 @@ function PanelFooter({ model }: { model: AgentPanelModel }) {
   const idle = count("waiting", "idle");
   const settled = count("completed", "failed", "stopped");
   return (
-    <footer className="flex items-center gap-3 border-t-[0.5px] border-[var(--rb-hairline)] px-4 py-1.5 text-[11px] text-muted-foreground tabular-nums">
-      {working > 0 ? (
+    <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t-[0.5px] border-[var(--rb-hairline)] px-4 py-1.5 text-[11px] text-muted-foreground tabular-nums">
+      {nestedCount > 0 ? (
+        <span className="flex items-center gap-1.5">
+          <StatusDot state="working" />
+          {workingMembers > 0 ? <span>{workingMembers === 1 ? "1 member" : `${workingMembers} members`}</span> : null}
+          {workingMembers > 0 ? <span aria-hidden> · </span> : null}
+          <span>{workingAgents === 1 ? "1 subagent working" : `${workingAgents} subagents working`}</span>
+        </span>
+      ) : working > 0 ? (
         <span className="flex items-center gap-1.5">
           <StatusDot state="working" />
           <span>{`${working} working`}</span>
@@ -812,29 +899,13 @@ export function RubatoAgentsPanel({
     () => (cwd && !folders.includes(cwd) ? [...folders, cwd] : folders),
     [cwd, folders],
   );
-  const board = useStatusBoard(boardEnvironmentId, boardFolders, model.hasAgents);
+  const answer = useStatusBoard(boardEnvironmentId, boardFolders, model.hasAgents);
+  const board = answer?.environmentId && environmentId && answer.environmentId !== environmentId ? null : answer;
   const nodes = useBoardNodes(board);
-  const boardValue = useMemo(() => ({ board, nodes }), [board, nodes]);
+  const { working, all } = useMemo(() => memberWork(board, model, cwd), [board, model, cwd]);
+  const boardValue = useMemo(() => ({ board, nodes, working }), [board, nodes, working]);
   const found = openedId ? findPanelAgent(model, openedId) : null;
-  if (found) {
-    const { agent, inTeam } = found;
-    return (
-      <BoardContext.Provider value={boardValue}>
-      <RubatoAgentSession
-        key={agent.id}
-        target={
-          environmentId && threadId && cwd
-            ? { environmentId, threadId, cwd, taskId: agent.id }
-            : null
-        }
-        live={isLive(agent.status)}
-        revision={`${agent.status}|${agent.updatedAt}`}
-        header={<AgentSessionHeader agent={agent} inTeam={inTeam} />}
-        onBack={() => setOpened(null)}
-      />
-      </BoardContext.Provider>
-    );
-  }
+  const agent = found?.agent ?? (openedId ? all.get(openedId) : null);
   if (!model.hasAgents) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
@@ -850,27 +921,39 @@ export function RubatoAgentsPanel({
   const hasTeams = model.workflows.length > 0;
   return (
     <OpenAgentContext.Provider value={openAgent}>
-    <BoardContext.Provider value={boardValue}>
-    <div className="flex h-full min-h-0 flex-col">
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col gap-[22px] px-3 pt-4 pb-3">
-          {hasTeams ? (
-            <section className="flex flex-col gap-2">
-              <SectionLabel>Taskforce</SectionLabel>
-              <TaskforceGroups groups={model.workflows} />
-            </section>
-          ) : null}
-          {model.directAgents.length > 0 ? (
-            <section className="flex flex-col gap-2">
-              {hasTeams ? <SectionLabel>Agents</SectionLabel> : null}
-              <AgentGroups agents={model.directAgents} />
-            </section>
-          ) : null}
+      <BoardContext.Provider value={boardValue}>
+        {agent ? (
+          <RubatoAgentSession
+            key={agent.id}
+            target={environmentId && threadId && cwd ? { environmentId, threadId, cwd, taskId: agent.id } : null}
+            live={isLive(agent.status)}
+            revision={`${agent.status}|${agent.updatedAt}`}
+            header={<AgentSessionHeader agent={agent} inTeam={found?.inTeam ?? false} />}
+            readOnly={!found}
+            childrenById={all}
+            onBack={() => setOpened(null)}
+          />
+        ) : null}
+        <div className={cn("h-full min-h-0 flex-col", agent ? "hidden" : "flex")}>
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="flex flex-col gap-[22px] px-3 pt-4 pb-3">
+              {hasTeams ? (
+                <section className="flex flex-col gap-2">
+                  <SectionLabel>Taskforce</SectionLabel>
+                  <TaskforceGroups groups={model.workflows} />
+                </section>
+              ) : null}
+              {model.directAgents.length > 0 ? (
+                <section className="flex flex-col gap-2">
+                  {hasTeams ? <SectionLabel>Agents</SectionLabel> : null}
+                  <AgentGroups agents={model.directAgents} />
+                </section>
+              ) : null}
+            </div>
+          </ScrollArea>
+          <PanelFooter model={model} />
         </div>
-      </ScrollArea>
-      <PanelFooter model={model} />
-    </div>
-    </BoardContext.Provider>
+      </BoardContext.Provider>
     </OpenAgentContext.Provider>
   );
 }

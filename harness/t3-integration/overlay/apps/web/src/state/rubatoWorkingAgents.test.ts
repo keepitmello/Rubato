@@ -108,7 +108,22 @@ describe("workingAgentsBySession", () => {
     ]);
   });
 
-  it("leaves out a subagent a member started, which no thread shows", () => {
+  it.each(["owner", "verifier"])("attaches only working children to their %s, never to another project or the lead", (role) => {
+    const member = node("st_member", { name: "staff", role, turnOpen: false });
+    const nested = node("st_n", { task: "Check navigation", narration: "Reading", open: { hostSessionId: null, agentId: "st_n", history: true, reason: "nested" } });
+    const sub = group({ lead: { ...member, role: "member" }, members: [nested, node("st_closed", { turnOpen: false })] });
+    const team = group({ kind: "team", name: "links", members: [member] });
+    const rows = workingAgentsBySession(board([sub, team, { ...team, cwd: "/other" }, group({ members: [node("st_direct")] })]));
+    expect([...rows.keys()]).toEqual(["lead-a"]);
+    const agents = rows.get("lead-a")!;
+    expect(agents.map((a) => a.id)).toEqual(["st_member", "st_member", "st_direct"]);
+    expect(agents[0]).toMatchObject({ role, working: false, children: [{ id: "st_n", task: "Check navigation", doing: "Reading", cwd: "/work", hostSessionId: "lead-a" }] });
+    expect(agents[1]?.children).toBeUndefined();
+    expect(workingAgentsBySession(board([team, sub])).get("lead-a")?.[0]).toEqual(agents[0]);
+    expect(workingAgentsBySession(board([sub, { ...team, status: "completed" }])).size).toBe(0);
+  });
+
+  it("does not turn an orphaned subagent into a direct one", () => {
     const nested = node("st_n", { open: { hostSessionId: null, agentId: "st_n", history: true, reason: "nested" } });
     expect(workingAgentsBySession(board([group({ members: [nested] })])).size).toBe(0);
   });

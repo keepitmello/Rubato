@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
-import { toolPresentation } from '../events.mjs';
+import { spawnedTaskId, toolPresentation } from '../events.mjs';
 import { agentTranscriptFiles } from '../../../pi-server/src/session-inspect.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -134,6 +134,12 @@ export function transcriptItems(text) {
       const { tool, args } = call;
       // A spawn's row names the task, which its result may carry.
       Object.assign(tool, toolPresentation(tool.name, args, { content: message.content, details: message.details }));
+      const id = spawnedTaskId(tool.name, message);
+      if (id) tool.child = {
+        id,
+        task: typeof args?.summary === 'string' ? args.summary : tool.detail ?? null,
+        model: typeof args?.model === 'string' ? args.model : null,
+      };
       tool.output = bounded(textOf(message.content), LIMITS.toolOutput);
       if (message.isError) tool.isError = true;
     }
@@ -211,6 +217,36 @@ async function readTaskLogTranscript(stateDir, taskId, version) {
   return { found: items.length > 0 || taskInfo !== null, version: current, items };
 }
 
+// A launch acknowledgement finishes the tool, not the child. Keep only the dependency
+// ids (not the conversation) so an unchanged poll can check them without reparsing JSONL.
+const dependencies = new Map();
+const taskFile = (root, id) => path.join(root, 'tasks', `${id}.json`);
+async function childVersion(root, ids) {
+  const stamps = await Promise.all(ids.map(async (id) => {
+    const info = await stat(taskFile(root, id)).catch(() => null);
+    return `${id}:${info?.mtimeMs ?? 0}:${info?.size ?? 0}`;
+  }));
+  return stamps.length ? `|${stamps.join('|')}` : '';
+}
+
+async function enrichChild(root, item) {
+  const child = item.child;
+  let record;
+  try { record = JSON.parse(await readFile(taskFile(root, child.id), 'utf8')); } catch { return; }
+  if (record?.task_id !== child.id) return;
+  const status = record.status === 'error' ? 'failed'
+    : ['cancelled', 'interrupted', 'lost'].includes(record.status) ? 'stopped'
+    : record.status === 'completed' ? 'completed' : 'running';
+  item.child = {
+    ...child, status,
+    task: record.task_summary || child.task,
+    model: record.resolved_model?.display || record.model || child.model,
+    startedAt: typeof record.created_at === 'number' ? record.created_at : Date.parse(record.created_at) || item.at,
+    endedAt: status === 'running' ? null : typeof record.updated_at === 'number' ? record.updated_at : Date.parse(record.updated_at) || null,
+    detail: typeof record.final_response === 'string' ? record.final_response.trim().split('\n')[0].slice(0, 220) : null,
+  };
+}
+
 /**
  * One child's transcript. `version` names the files' sizes and times; when the caller
  * already holds that version the items are not read or sent again.
@@ -223,8 +259,18 @@ export async function readChildTranscript({ cwd, taskId, version, home } = {}) {
   if (paths.length === 0) return readTaskLogTranscript(stateDir, taskId, version);
   const files = await Promise.all(paths.map(async (file) => ({ file, info: await stat(file) })));
   const current = files.map(({ file, info }) => `${path.basename(file)}:${info.size}:${Math.trunc(info.mtimeMs)}`).join('|');
-  if (version && version === current) return { found: true, version: current, unchanged: true };
+  const key = paths[0];
+  const held = dependencies.get(key);
+  if (version && held?.version === current && version === current + await childVersion(stateDir, held.ids)) {
+    return { found: true, version, unchanged: true };
+  }
   const items = [];
   for (const { file } of files) items.push(...transcriptItems(await readFile(file, 'utf8')));
-  return { found: true, version: current, items };
+  const children = items.filter((item) => item.child);
+  const ids = [...new Set(children.map((item) => item.child.id))];
+  dependencies.set(key, { version: current, ids });
+  if (dependencies.size > 256) dependencies.delete(dependencies.keys().next().value);
+  const revision = current + await childVersion(stateDir, ids);
+  await Promise.all(children.map((item) => enrichChild(stateDir, item)));
+  return { found: true, version: revision, items };
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { BOARD_LIMITS, lifecycleOf, readStatusBoard, sayLine, transcriptFacts } from '../src/status-board/scan.mjs';
@@ -259,4 +259,37 @@ test('the service answers unchanged when the caller holds the same version', asy
   assert.equal((await service.handle('read', { cwds: ['/a', '/b'], version: 'other' })).groups.length, 1);
   assert.equal(reads, 2);
   await assert.rejects(service.handle('write', {}), /Unknown action/);
+});
+
+test('native and ACP member spawns identify their member even with a private MCP session and old launch', async (t) => {
+  const f = await fixture(t);
+  const session = '00000001-0000-0000-0000-000000000000';
+  await writeFile(path.join(f.run, 'state.json'), JSON.stringify({ teamName: 'links', status: 'active', leadSessionId: LEAD,
+    members: [{ name: 'mina', kind: 'owner' }, { name: 'theo', kind: 'verifier' }] }));
+  await writeFile(path.join(f.run, 'task-members.json'), JSON.stringify({ mina: 'st_1', theo: 'st_2' }));
+  for (const id of ['st_1','st_2','st_3','st_4','st_5']) await f.record(id, { status: 'running',
+    parent_session_id: id === 'st_3' ? session : id === 'st_4' ? 'mcp-session' : LEAD });
+  await f.transcript('st_1', assistant(-5000, [said('ok')], 'stop'), -5000, session);
+  const dir = path.join(f.state, 'children', 'st_2');
+  await mkdir(dir, {recursive:true});
+  const ack = line({ type: 'message', message: { role: 'toolResult', toolName: 'Agent', content: [said('Started agent Check (st_4, running)')] } });
+  await writeFile(path.join(dir, 'acp-transcript.jsonl'), ack + assistant(-4000, [said('x'.repeat(BOARD_LIMITS.tailBytes))], 'stop'));
+  const scan = () => readStatusBoard({ cwds: [f.cwd], now: NOW, agentDir: f.agentDir, alive: () => true });
+  for (const { groups } of [await scan(), await scan()]) {
+    const nested = groups.filter(g => g.lead.role === 'member');
+    assert.deepEqual(nested.map(g => [g.lead.open.agentId, g.lead.open.hostSessionId, g.members.map(m => m.id)]).sort(),
+      [['st_1', LEAD, ['st_3']], ['st_2', LEAD, ['st_4']]]);
+    assert.deepEqual(groups.filter(g => g.kind === 'agents' && g.lead.role !== 'member').flatMap(g => g.members.map(m => m.id)), ['st_5']);
+  }
+  await f.record('st_6', { status: 'running', parent_session_id: 'mcp-session' });
+  const next = ack.replace('st_4', 'st_6');
+  const file = path.join(dir, 'acp-transcript.jsonl');
+  await appendFile(file, next.slice(0, -8));
+  const children = async () => (await scan()).groups.find((group) => group.lead.open?.agentId === 'st_2').members.map((m) => m.id);
+  assert.deepEqual(await children(), ['st_4']);
+  await appendFile(file, next.slice(-8));
+  for (let index = 0; index < BOARD_LIMITS.standaloneMax; index++) {
+    await f.record(`st_done${index}`, { status: 'completed', created_at: iso(-2000), residency_state: 'disposed' });
+  }
+  assert.deepEqual((await children()).sort(), ['st_4', 'st_6']);
 });

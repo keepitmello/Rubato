@@ -388,6 +388,8 @@
     "Awaiting Input": "입력 대기 중",
     "Awaiting review": "리뷰 대기 중",
     "Back": "뒤로",
+    "Back to member conversation": "팀원 대화로 돌아가기",
+    "Back to team": "팀으로 돌아가기",
     "Back to agents": "에이전트 목록으로 돌아가기",
     "Back to pull requests": "PR 목록으로 돌아가기",
     "Back to side chats": "사이드챗 목록으로 돌아가기",
@@ -5278,6 +5280,11 @@
     "Hide agents": "에이전트 숨기기",
     "Companion work": "컴패니언 작업",
     "1 agent": "에이전트 1개",
+    "1 member": "팀원 1명",
+    "1 member working": "팀원 1명 작업 중",
+    "1 subagent": "서브에이전트 1개",
+    "1 subagent working": "서브에이전트 1개 작업 중",
+    "Waiting on a subagent": "서브에이전트 응답 대기 중",
     "All Auto": "모두 자동",
     "1 model picked": "모델 1개 지정",
     "Card": "카드",
@@ -9620,6 +9627,26 @@
     [
       "Team {0}",
       "팀 {0}"
+    ],
+    [
+      "{0} members working",
+      "팀원 {0}명 작업 중"
+    ],
+    [
+      "{0} members",
+      "팀원 {0}명"
+    ],
+    [
+      "{0} subagents working",
+      "서브에이전트 {0}개 작업 중"
+    ],
+    [
+      "Waiting on {0} subagents",
+      "서브에이전트 {0}개 응답 대기 중"
+    ],
+    [
+      "{0} subagents",
+      "서브에이전트 {0}개"
     ],
     [
       "{0} agents",

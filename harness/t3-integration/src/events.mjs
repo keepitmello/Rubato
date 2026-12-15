@@ -198,6 +198,20 @@ export const displaySpawnTitle = (label, model, effort) => {
 };
 const childIdOf = (details, fallback = {}) => nonempty(details.agentId) || nonempty(details.childId)
   || nonempty(record(details.progress).childId) || nonempty(record(fallback).childId);
+// Native tools return structured details. ACP also records the task package's start
+// acknowledgement as text. An unrelated st_ reference in a description is not a spawn.
+export function spawnedTaskId(name, result) {
+  if (result?.isError || !/^(?:Run(?:ning)?\s+)?(?:mcp_rubato-tools_|rubato-tools\.)?(?:Agent|task)$/i.test(name)) return null;
+  const details = detailsOf(result);
+  const id = childIdOf(details, result) ?? details.task_id;
+  if (typeof id === 'string' && /^st_[a-z0-9]+$/i.test(id)) return id;
+  const content = result?.content;
+  const text = Array.isArray(content) ? content.map((part) => part?.text ?? '').join('\n') : content;
+  if (typeof text !== 'string') return null;
+  const ack = /Started agent (?:[^\n]*\((st_[a-z0-9]+), |(st_[a-z0-9]+) \()/i.exec(text);
+  return ack?.[1] ?? ack?.[2] ?? /"(?:agentId|task_id|childId)"\s*:\s*"(st_[a-z0-9]+)"/i.exec(text)?.[1] ?? null;
+}
+
 // live_progress.activity is Rubato's CLI status line (title · model · turn N · $0 · Speed).
 // T3 already has title/model/status/lastToolName; do not forward that packed string.
 // The numeric Speed Index travels as typedUsage.speedIndex / rubato.speed.updated.

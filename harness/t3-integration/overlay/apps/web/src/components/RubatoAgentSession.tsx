@@ -16,12 +16,14 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 
 import { Button } from "~/components/ui/button";
 import { useTheme } from "~/hooks/useTheme";
 import { useClientSettings } from "~/hooks/useSettings";
+import { subscribeUiLanguage, uiLanguage, uiText } from "../rubatoI18n";
 import {
   messageAgent,
   readAgentTranscript,
@@ -31,6 +33,10 @@ import {
   type AgentTranscriptItem,
 } from "../state/rubatoAgents";
 import { MessagesTimeline } from "./chat/MessagesTimeline";
+import { NestedAgentCardContext, RubatoSpawnRow } from "./chat/RubatoSpawnRow";
+import { AgentSessionHeader } from "./RubatoAgentsPanel";
+import { memberLaunchAgent, type RubatoSubagent } from "./rubatoAgentPanelModel";
+import { isLive } from "./rubatoAgentStatus";
 import { RubatoPanelComposer } from "./RubatoPanelComposer";
 import { agentTimeline } from "./rubatoAgentTimeline";
 
@@ -154,6 +160,9 @@ export function RubatoAgentSession({
   revision,
   header,
   onBack,
+  readOnly = false,
+  childrenById,
+  backLabel = "Back to agents",
 }: {
   /** Null when the thread has no directory to read from. */
   target: AgentTarget | null;
@@ -163,8 +172,12 @@ export function RubatoAgentSession({
   revision: string;
   header: ReactNode;
   onBack: () => void;
+  readOnly?: boolean;
+  childrenById?: ReadonlyMap<string, RubatoSubagent> | undefined;
+  backLabel?: string;
 }) {
   const transcript = useAgentTranscript(target, live, revision);
+  useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState<"stop" | "send" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -205,92 +218,124 @@ export function RubatoAgentSession({
     }
   };
 
-  const canControl = target !== null && transcript.controllable;
+  const canControl = !readOnly && target !== null && transcript.controllable;
+  const [opened, setOpened] = useState<RubatoSubagent | null>(null);
+  const childFor = useCallback((id: string) => {
+    const launch = timeline.launches.get(id);
+    if (!launch) return null;
+    const current = childrenById?.get(id);
+    return current && (isLive(current.status) || launch.status === "running") ? current : memberLaunchAgent(launch);
+  }, [childrenById, timeline.launches]);
+  const renderCard = useCallback((id: string) => {
+    const agent = childFor(id);
+    return agent ? (
+      <div className="my-1" data-rubato-grouped-card="">
+        <RubatoSpawnRow spawn={{ kind: "agent", agent }} onOpen={() => setOpened(agent)} />
+      </div>
+    ) : null;
+  }, [childFor]);
+  const child = opened && (childFor(opened.id) ?? opened);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-start gap-1 border-b border-border/60 px-1.5 py-1">
-        <Button
-          variant="ghost-muted"
-          size="icon-sm"
-          aria-label="Back to agents"
-          onClick={onBack}
-          className="shrink-0"
-        >
-          <ArrowLeft aria-hidden />
-        </Button>
-        <div className="min-w-0 flex-1">{header}</div>
-      </div>
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        {!target ? (
-          <AgentSessionNotice>This thread has no folder to read the agent from.</AgentSessionNotice>
-        ) : !transcript.loaded ? (
-          <AgentSessionNotice>Loading the conversation…</AgentSessionNotice>
-        ) : transcript.error && transcript.items.length === 0 ? (
-          <AgentSessionNotice error>{transcript.error}</AgentSessionNotice>
-        ) : !transcript.found || transcript.items.length === 0 ? (
-          <AgentSessionNotice>
-            {live ? "Starting. Nothing recorded yet." : "This agent left no conversation to show."}
-          </AgentSessionNotice>
-        ) : (
-          <MessagesTimeline
-            listRef={listRef}
-            timelineEntries={timeline.entries}
-            latestRun={timeline.latestRun}
-            runningRunId={timeline.runningRunId}
-            isWorking={live}
-            activeTurnStartedAt={timeline.activeTurnStartedAt}
-            turnDiffSummaries={NO_TURN_DIFFS}
-            routeThreadKey={threadKey}
-            displayThreadKey={`${threadKey}:agent:${target.taskId}`}
-            activeThreadEnvironmentId={target.environmentId}
-            markdownCwd={target.cwd}
-            workspaceRoot={target.cwd}
-            resolvedTheme={resolvedTheme}
-            timestampFormat={timestampFormat}
-            runs={NO_RUNS}
-            supportsConversationRollback={false}
-            isRevertingCheckpoint={false}
-            onOpenThread={ignore}
-            onForkFromRun={ignoreAsync}
-            onRevertToTurnCount={ignore}
-            onImageExpand={ignore}
-            anchorMessageId={null}
-            onAnchorReady={ignore}
-            onAnchorSizeChanged={ignore}
-            contentInsetEndAdjustment={0}
-            emptyPlaceholderInset={0}
-            liveFollowEnabled
-            onIsAtEndChange={ignore}
+    <>
+      {child && target ? (
+        <RubatoAgentSession
+          key={child.id}
+          target={{ ...target, taskId: child.id }}
+          live={isLive(child.status)}
+          revision={`${child.status}|${child.updatedAt}`}
+          header={<AgentSessionHeader agent={child} inTeam={false} />}
+          readOnly
+          backLabel="Back to member conversation"
+          onBack={() => setOpened(null)}
+        />
+      ) : null}
+      <div className={child ? "hidden" : "flex h-full min-h-0 flex-col"}>
+        <div className="flex shrink-0 items-start gap-1 border-b border-border/60 px-1.5 py-1">
+          <Button
+            variant="ghost-muted"
+            size="icon-sm"
+            aria-label={backLabel}
+            onClick={onBack}
+            className="shrink-0"
+          >
+            <ArrowLeft aria-hidden />
+          </Button>
+          <div className="min-w-0 flex-1">{header}</div>
+        </div>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {!target ? (
+            <AgentSessionNotice>This thread has no folder to read the agent from.</AgentSessionNotice>
+          ) : !transcript.loaded ? (
+            <AgentSessionNotice>Loading the conversation…</AgentSessionNotice>
+          ) : transcript.error && transcript.items.length === 0 ? (
+            <AgentSessionNotice error>{transcript.error}</AgentSessionNotice>
+          ) : !transcript.found || transcript.items.length === 0 ? (
+            <AgentSessionNotice>
+              {live ? "Starting. Nothing recorded yet." : "This agent left no conversation to show."}
+            </AgentSessionNotice>
+          ) : (
+            <NestedAgentCardContext.Provider value={renderCard}>
+              <MessagesTimeline
+                listRef={listRef}
+                timelineEntries={timeline.entries}
+                latestRun={timeline.latestRun}
+                runningRunId={timeline.runningRunId}
+                isWorking={live}
+                activeTurnStartedAt={timeline.activeTurnStartedAt}
+                turnDiffSummaries={NO_TURN_DIFFS}
+                routeThreadKey={threadKey}
+                displayThreadKey={`${threadKey}:agent:${target.taskId}`}
+                activeThreadEnvironmentId={target.environmentId}
+                markdownCwd={target.cwd}
+                workspaceRoot={target.cwd}
+                resolvedTheme={resolvedTheme}
+                timestampFormat={timestampFormat}
+                runs={NO_RUNS}
+                supportsConversationRollback={false}
+                isRevertingCheckpoint={false}
+                onOpenThread={ignore}
+                onForkFromRun={ignoreAsync}
+                onRevertToTurnCount={ignore}
+                onImageExpand={ignore}
+                anchorMessageId={null}
+                onAnchorReady={ignore}
+                onAnchorSizeChanged={ignore}
+                contentInsetEndAdjustment={0}
+                emptyPlaceholderInset={0}
+                liveFollowEnabled
+                onIsAtEndChange={ignore}
+              />
+            </NestedAgentCardContext.Provider>
+          )}
+        </div>
+        {readOnly ? null : canControl ? (
+          <RubatoPanelComposer
+            value={draft}
+            onChange={setDraft}
+            onSend={() => void run("send")}
+            onStop={() => void run("stop")}
+            placeholder={uiText(live ? "Tell this agent something…" : "Continue this agent…")}
+            ariaLabel={uiText("Message to this agent")}
+            hint="The lead sees a note of what you send."
+            error={actionError}
+            running={live}
+            sending={busy === "send"}
+            canSend={busy === null}
           />
+        ) : (
+          <footer className="shrink-0 border-t border-border/60 px-3 py-2">
+            {actionError ? (
+              <p className="pb-1 text-xs text-destructive-foreground">{actionError}</p>
+            ) : null}
+            <p className="text-xs text-muted-foreground">
+              {target
+                ? "Stopping and messaging work while this thread's session is running."
+                : "Stopping and messaging need the thread's folder."}
+            </p>
+          </footer>
         )}
       </div>
-      {canControl ? (
-        <RubatoPanelComposer
-          value={draft}
-          onChange={setDraft}
-          onSend={() => void run("send")}
-          onStop={() => void run("stop")}
-          placeholder={live ? "Tell this agent something…" : "Continue this agent…"}
-          ariaLabel="Message to this agent"
-          hint="The lead sees a note of what you send."
-          error={actionError}
-          running={live}
-          sending={busy === "send"}
-          canSend={busy === null}
-        />
-      ) : (
-        <footer className="shrink-0 border-t border-border/60 px-3 py-2">
-          {actionError ? (
-            <p className="pb-1 text-xs text-destructive-foreground">{actionError}</p>
-          ) : null}
-          <p className="text-xs text-muted-foreground">
-            {target
-              ? "Stopping and messaging work while this thread's session is running."
-              : "Stopping and messaging need the thread's folder."}
-          </p>
-        </footer>
-      )}
-    </div>
+    </>
   );
 }

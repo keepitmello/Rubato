@@ -5,9 +5,8 @@
  *
  * The board (rubatoStatusBoard.ts) knows each agent by the Pi session of the conversation that
  * started it (`open.hostSessionId`); /rubato/board-threads says which app thread shows that
- * session. An agent at work is one whose turn is open (rubatoLiveness.ts). A subagent a member
- * started lives in that member's session, which no thread shows, so it has no line of its own;
- * its member is at work meanwhile and has one.
+ * session. An agent at work is one whose turn is open (rubatoLiveness.ts). Member conversations have no
+ * thread of their own. Their subagents travel on the member row in the lead's thread.
  *
  * Settings > General > Sidebar turns it off (client setting rubatoWorkingAgents, on by default);
  * off, nothing polls and the section is T3's own.

@@ -1,10 +1,25 @@
 import { describe, expect, it } from "vite-plus/test";
+import { workingAgentsBySession, workingMember } from "@t3tools/shared/rubatoWorkingAgents";
 
 import { companionIconSvg, withCompanionWork, workingRowKeys } from "./workingAgentsModel";
 
 const thread = (key: string) => ({ type: "list-thread", key });
 const shelf = (type: string, count = 1) => ({ type, key: type, count, expanded: true, disabled: false });
 const open = { enabled: true, expanded: true };
+
+it("replaces the member rows only while its selected agent is working, including imported companion leads", () => {
+  const node = { lifecycle: "live", turnOpen: true, model: null, task: null, narration: null, pendingTool: null };
+  const open = { hostSessionId: "segno-lead", agentId: "st_verifier" };
+  const roster = (turnOpen: boolean) => workingAgentsBySession({ groups: [
+    { kind: "team", members: [{ ...node, name: "Theo", open }] },
+    { kind: "agents", lead: { role: "member", open }, members: [
+      { ...node, turnOpen, task: "Check notifications", open: { hostSessionId: null, agentId: "st_child" } },
+    ] },
+  ] }).get(open.hostSessionId)!;
+  expect(workingMember(roster(true), null)).toBeUndefined();
+  expect(workingMember(roster(true), open.agentId)?.children?.map((child) => child.id)).toEqual(["st_child"]);
+  expect(workingMember(roster(false), open.agentId)).toBeUndefined();
+});
 
 describe("workingRowKeys", () => {
   it("is the thread rows under Working's header and no others", () => {
