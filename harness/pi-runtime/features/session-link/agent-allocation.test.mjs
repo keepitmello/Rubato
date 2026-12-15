@@ -10,6 +10,7 @@ import {
   anySeatUsesQuotaSpread,
   defaultAllocation,
   detectConnected,
+  detectConnectedAuth,
   formatAllocation,
   formatSeatPicks,
   injectModelGuideAllocation,
@@ -174,17 +175,17 @@ test("a fresh install starts from its connected providers across all 8 combinati
   assert.deepEqual(agyCodex.seats.workerMain.models, [{ model: NEON, effort: "medium" }, { model: SOL62, effort: "medium" }]);
 
   // 8. API-only fallbacks (DeepSeek / OpenGateway / Google / xAI / NanoGPT)
-  const apiMulti = defaultAllocation(new Set(["b-ai", "google", "xai", "nanogpt"]));
+  const apiMulti = defaultAllocation({ subscription: new Set(), api: new Set(["b-ai", "google", "xai", "nanogpt"]) });
   assert.deepEqual(apiMulti.seats.leadMain.models, [
     { model: "b-ai/deepseek-v4.1-flash", effort: null },
     { model: "google/gemini-4-hydrogen", effort: "high" },
-    { model: "xai/grok-4.7", effort: "medium" },
+    { model: "xai/grok-4.7", effort: "low" },
     { model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low" },
   ]);
   assert.deepEqual(apiMulti.seats.workerMain.models, [
     { model: "b-ai/deepseek-v4.1-flash", effort: null },
     { model: "google/gemini-4-hydrogen", effort: "high" },
-    { model: "xai/grok-4.7", effort: "medium" },
+    { model: "xai/grok-4.7", effort: "low" },
     { model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low" },
   ]);
   const openGatewayOnly = defaultAllocation(new Set(["opengateway"]));
@@ -213,9 +214,54 @@ test("a fresh install starts from its connected providers across all 8 combinati
   assert.deepEqual(allocation.seats.leadMain.models.map((entry) => entry.model), [OPUS, NEON]);
   // Defaults stay subscription-only when subscriptions are connected, while dropdown recommendations include API models too.
   assert.ok(recommendedModels.workerMain.some((e) => e.model === "opengateway/deepseek/deepseek-v4.1-flash-ultrafast" && e.effort === "high"));
-  assert.ok(recommendedModels.workerMain.some((e) => e.model === "xai/grok-4.7" && e.effort === "medium"));
+  assert.ok(recommendedModels.workerMain.some((e) => e.model === "xai/grok-4.7" && e.effort === "low"));
   assert.ok(recommendedModels.owner.some((e) => e.model === OPUS && e.effort === "high"));
-  assert.ok(recommendedModels.owner.some((e) => e.model === "xai/grok-4.7" && e.effort === "medium"));
+  assert.ok(recommendedModels.owner.some((e) => e.model === "xai/grok-4.7" && e.effort === "low"));
+});
+
+test("detectConnectedAuth distinguishes OAuth subscriptions (xAI, Cursor, Codex, Anthropic) from API keys", (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".rubato-pi", "agent"), { recursive: true });
+  writeFileSync(join(home, ".rubato-pi", "agent", "auth.json"), JSON.stringify({
+    "openai-codex": { type: "oauth", access: "a", refresh: "r" },
+    xai: { type: "oauth", access: "xa", refresh: "xr" },
+    cursor: { type: "oauth", access: "ca", refresh: "cr" },
+    opengateway: { type: "api_key", key: "k" },
+  }));
+  const detected = detectConnectedAuth({ HOME: home });
+  assert.deepEqual([...detected.subscription].sort(), ["cursor", "openai-codex", "xai"]);
+  assert.deepEqual([...detected.api].sort(), ["opengateway"]);
+
+  const { allocation } = readAllocation({ env: { HOME: home } });
+  // Primary includes Codex + Cursor (Grok is standaloneOnly for primary so it does not dilute flagship models)
+  assert.deepEqual(allocation.seats.leadMain.models.map((e) => e.model), [ASTRA, "cursor/claude-opus-5"]);
+  // Light & Browser/Desktop include xAI OAuth (low) and Cursor OAuth alongside Codex, never API-only OpenGateway
+  assert.deepEqual(allocation.seats.leadLight.models, [
+    { model: SOL62, effort: "medium" },
+    { model: "xai/grok-4.7", effort: "low" },
+    { model: "cursor/gpt-5.6-sol", effort: "medium" },
+  ]);
+  assert.deepEqual(allocation.seats.workerMain.models, [
+    { model: SOL62, effort: "medium" },
+    { model: "xai/grok-4.7", effort: "low" },
+    { model: "cursor/gpt-5.6-sol", effort: "medium" },
+  ]);
+
+  // When xAI is connected via API key instead of OAuth alongside an Anthropic subscription, xAI stays out of auto defaults.
+  writeFileSync(join(home, ".rubato-pi", "agent", "auth.json"), JSON.stringify({
+    anthropic: { type: "oauth", access: "a", refresh: "r" },
+    xai: { type: "api_key", key: "xk" },
+  }));
+  const apiXai = readAllocation({ env: { HOME: home } });
+  assert.equal(apiXai.allocation.seats.leadLight.models.some((e) => e.model === "xai/grok-4.7"), false);
+  assert.equal(apiXai.allocation.seats.workerMain.models.some((e) => e.model === "xai/grok-4.7"), false);
+
+  // Standalone xAI OAuth populates Primary too so seats are never empty.
+  writeFileSync(join(home, ".rubato-pi", "agent", "auth.json"), JSON.stringify({
+    xai: { type: "oauth", access: "xa", refresh: "xr" },
+  }));
+  const xaiOnly = readAllocation({ env: { HOME: home } });
+  assert.deepEqual(xaiOnly.allocation.seats.leadMain.models, [{ model: "xai/grok-4.7", effort: "low" }]);
 });
 
 test("resolveWorkerCandidates resolves unified Browser & Desktop pool with quota headroom, avoid rules, and overrides", () => {

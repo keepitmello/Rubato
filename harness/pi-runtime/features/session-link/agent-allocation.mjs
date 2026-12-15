@@ -8,7 +8,7 @@
 //
 // Node built-ins only: it ships as a runtime file beside the session-link extension (feature.mjs).
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -77,8 +77,11 @@ const MAX_TEXT = 300;
 const DEFAULT_QUOTA_CACHE_MAX_AGE_MS = 2 * 60 * 60_000;
 const MODEL_ID = /^[A-Za-z0-9][\w.:@+-]*(?:\/[\w.:@+-]+)+$/;
 
-// A fresh install's seats, from whichever of these providers is connected (detectConnected).
-// Dec 15, 2026 per-effort benchmark + Antigravity quota-burn sweet spots.
+const SUBSCRIPTION_CAPABLE_PROVIDERS = new Set(["anthropic", "agy", "openai-codex", "xai", "cursor"]);
+
+// A fresh install's seats, from whichever subscription providers are connected (detectConnectedAuth).
+// Subscription vs API is determined from actual credential type (oauth/setup-token/antigravity vs api_key),
+// not by hardcoding a subset of provider names.
 const DEFAULT_LEAD_MAIN = Object.freeze([
   {
     provider: "anthropic",
@@ -97,6 +100,19 @@ const DEFAULT_LEAD_MAIN = Object.freeze([
     model: "openai-codex/gpt-6.3-astra",
     effort: "high",
     singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "high" },
+  },
+  {
+    provider: "cursor",
+    model: "cursor/claude-opus-5",
+    effort: "high",
+    singleReserve: { model: "cursor/gpt-5.6-sol", effort: "high" },
+  },
+  {
+    provider: "xai",
+    model: "xai/grok-4.7",
+    effort: "low",
+    singleReserve: null,
+    standaloneOnly: true,
   },
 ]);
 const DEFAULT_LEAD_LIGHT = Object.freeze([
@@ -118,6 +134,18 @@ const DEFAULT_LEAD_LIGHT = Object.freeze([
     effort: "medium",
     singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "low" },
   },
+  {
+    provider: "xai",
+    model: "xai/grok-4.7",
+    effort: "low",
+    singleReserve: null,
+  },
+  {
+    provider: "cursor",
+    model: "cursor/gpt-5.6-sol",
+    effort: "medium",
+    singleReserve: null,
+  },
 ]);
 const DEFAULT_WORKER_MAIN = Object.freeze([
   {
@@ -137,6 +165,18 @@ const DEFAULT_WORKER_MAIN = Object.freeze([
     model: "openai-codex/gpt-6.2-sol",
     effort: "medium",
     singleReserve: { model: "openai-codex/gpt-6.3-astra", effort: "medium" },
+  },
+  {
+    provider: "xai",
+    model: "xai/grok-4.7",
+    effort: "low",
+    singleReserve: null,
+  },
+  {
+    provider: "cursor",
+    model: "cursor/gpt-5.6-sol",
+    effort: "medium",
+    singleReserve: null,
   },
 ]);
 const DEFAULT_WORKER_LIGHT = Object.freeze([
@@ -158,9 +198,21 @@ const DEFAULT_WORKER_LIGHT = Object.freeze([
     effort: "low",
     singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "medium" },
   },
+  {
+    provider: "xai",
+    model: "xai/grok-4.7",
+    effort: "low",
+    singleReserve: null,
+  },
 ]);
-// API-only fallback when none of anthropic, agy, or openai-codex is connected.
+// API-only fallback when no subscription provider is connected.
 const DEFAULT_API_MAIN = Object.freeze([
+  {
+    provider: "anthropic",
+    model: "anthropic/claude-opus-5-5",
+    effort: "high",
+    singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" },
+  },
   { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
   {
     provider: "opengateway",
@@ -169,10 +221,19 @@ const DEFAULT_API_MAIN = Object.freeze([
     singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
   },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "high", singleReserve: null },
-  { provider: "xai", model: "xai/grok-4.7", effort: "medium", singleReserve: null },
+  { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "high", singleReserve: null },
+  { provider: "kiro", model: "kiro/claude-opus-5", effort: "high", singleReserve: { model: "kiro/gpt-5.6-sol", effort: "high" } },
+  { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
+  { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
 ]);
 const DEFAULT_API_LIGHT = Object.freeze([
+  {
+    provider: "anthropic",
+    model: "anthropic/claude-sonnet-5-5",
+    effort: "high",
+    singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" },
+  },
   { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
   {
     provider: "opengateway",
@@ -181,6 +242,9 @@ const DEFAULT_API_LIGHT = Object.freeze([
     singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
   },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
+  { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "medium", singleReserve: null },
+  { provider: "kiro", model: "kiro/gpt-5.6-sol", effort: "medium", singleReserve: null },
+  { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
 ]);
@@ -402,50 +466,105 @@ export function hasCustomSeats(stored) {
   return Boolean(stored && SEAT_IDS.some((id) => stored.seats[id] !== null));
 }
 
-/** Providers a fresh install can use, from the same places the worker defaults look (auth.json, the app's Antigravity accounts). */
-export function detectConnected(env = process.env) {
+function classifyCredentialAuth(credential) {
+  if (!credential || typeof credential !== "object") return { subscription: false, api: false };
+  let subscription = false;
+  let api = false;
+  const inspect = (slot) => {
+    if (!slot || typeof slot !== "object") return;
+    if (slot.type === "oauth" || slot.access || slot.refresh || slot.token) {
+      subscription = true;
+    } else if (slot.type === "api_key" || slot.key) {
+      api = true;
+    }
+  };
+  inspect(credential);
+  if (Array.isArray(credential.accounts)) {
+    for (const slot of credential.accounts) inspect(slot);
+  }
+  return { subscription, api };
+}
+
+/**
+ * Detect connected providers split by actual credential kind (`subscription` = OAuth / setup-token /
+ * Antigravity vs `api` = API key), so subscription providers like xAI OAuth and Cursor OAuth are
+ * treated as subscriptions while API-key-only logins stay in the API fallback tier.
+ */
+export function detectConnectedAuth(env = process.env) {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  const connected = new Set();
+  const subscription = new Set();
+  const api = new Set();
   try {
     const auth = JSON.parse(readFileSync(join(env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent"), "auth.json"), "utf8"));
     for (const [provider, credential] of Object.entries(auth ?? {})) {
-      if (credential && typeof credential === "object" && (credential.access || credential.key || credential.token || credential.refresh)) {
-        connected.add(provider.toLowerCase());
-      }
+      const id = provider.toLowerCase();
+      const kind = classifyCredentialAuth(credential);
+      if (kind.subscription) subscription.add(id);
+      if (kind.api) api.add(id);
     }
   } catch { /* no auth file yet */ }
-  if (env.ANTHROPIC_API_KEY?.trim() || env.ANTHROPIC_OAUTH_TOKEN?.trim()) connected.add("anthropic");
-  if (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim()) connected.add("b-ai");
-  if (env.OPENGATEWAY_API_KEY?.trim()) connected.add("opengateway");
-  if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) connected.add("google");
-  if (env.XAI_API_KEY?.trim()) connected.add("xai");
-  if (env.NANOGPT_API_KEY?.trim()) connected.add("nanogpt");
+  if (env.ANTHROPIC_OAUTH_TOKEN?.trim()) subscription.add("anthropic");
+  const claudeAccount = env.RUBATO_CLAUDE_ACCOUNT?.trim() || "default";
+  if (existsSync(join(home, ".claude", "auth", `setup-token-${claudeAccount}`))) {
+    subscription.add("anthropic");
+  }
+  if (env.ANTHROPIC_API_KEY?.trim()) api.add("anthropic");
+  if (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim()) api.add("b-ai");
+  if (env.OPENGATEWAY_API_KEY?.trim()) api.add("opengateway");
+  if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) api.add("google");
+  if (env.XAI_API_KEY?.trim()) api.add("xai");
+  if (env.NANOGPT_API_KEY?.trim()) api.add("nanogpt");
+  if (env.KIRO_API_KEY?.trim()) api.add("kiro");
+  if (env.OPENCODE_API_KEY?.trim()) api.add("opencode");
   const state = env.RUBATO_T3_STATE_DIR?.trim()
     || join(env.RUBATO_T3_HOME?.trim() || env.T3CODE_HOME?.trim() || join(home, ".rubato", "t3-home"), "userdata");
   try {
     const settings = JSON.parse(readFileSync(join(state, "settings.json"), "utf8"));
     if (Object.values(settings?.providerInstances ?? {}).some((instance) => instance?.driver === "antigravity" && instance.enabled !== false)) {
-      connected.add("agy");
+      subscription.add("agy");
     }
   } catch { /* no app settings */ }
-  return connected;
+  const all = new Set([...subscription, ...api]);
+  return { subscription, api, all };
 }
 
-function defaultSeat(primaryCandidates, apiCandidates, connected) {
+/** Providers a fresh install can use, from the same places the worker defaults look (auth.json, the app's Antigravity accounts). */
+export function detectConnected(env = process.env) {
+  return detectConnectedAuth(env).all;
+}
+
+function normalizeConnectedInput(connected) {
+  if (connected && typeof connected === "object" && connected.subscription instanceof Set && connected.api instanceof Set) {
+    return connected;
+  }
+  const subscription = new Set();
+  const api = new Set();
+  for (const raw of connected ?? []) {
+    const id = String(raw).toLowerCase();
+    if (SUBSCRIPTION_CAPABLE_PROVIDERS.has(id)) subscription.add(id);
+    else api.add(id);
+  }
+  return { subscription, api, all: new Set([...subscription, ...api]) };
+}
+
+function defaultSeat(primaryCandidates, apiCandidates, connectedInput) {
+  const { subscription, api } = normalizeConnectedInput(connectedInput);
   const entry = ({ model, effort }) => ({ model, effort });
-  const available = primaryCandidates.filter((candidate) => connected.has(candidate.provider));
-  if (available.length > 0) {
-    if (available.length === 1) {
-      const primary = available[0];
+  const subMatched = primaryCandidates.filter((candidate) => subscription.has(candidate.provider));
+  if (subMatched.length > 0) {
+    const primaryMatched = subMatched.filter((candidate) => !candidate.standaloneOnly);
+    const chosen = primaryMatched.length > 0 ? primaryMatched : subMatched;
+    if (chosen.length === 1) {
+      const primary = chosen[0];
       const list = [entry(primary)];
       if (primary.singleReserve && primary.singleReserve.model !== primary.model) {
         list.push(entry(primary.singleReserve));
       }
       return { models: list };
     }
-    return { models: available.map(entry) };
+    return { models: chosen.map(entry) };
   }
-  const apiAvailable = apiCandidates.filter((candidate) => connected.has(candidate.provider));
+  const apiAvailable = apiCandidates.filter((candidate) => api.has(candidate.provider));
   if (apiAvailable.length === 0) return { models: [] };
   if (apiAvailable.length === 1) {
     const primary = apiAvailable[0];
@@ -538,7 +657,7 @@ export function readAllocation({ env = process.env, configPath, connected } = {}
   const { raw, configError } = readStored(path);
   const stored = raw === null ? null : normalizeAllocation(raw);
   const acknowledgedVersion = raw === null ? null : normalizeVersion(raw.acknowledgedDefaultsVersion);
-  const fallback = defaultAllocation(connected ?? detectConnected(env));
+  const fallback = defaultAllocation(connected ?? detectConnectedAuth(env));
   const allocation = stored === null
     ? fallback
     : {
