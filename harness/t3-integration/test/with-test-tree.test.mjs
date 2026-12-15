@@ -133,10 +133,12 @@ test("with-test-tree.sh blocks unscoped vp/vitest/pnpm test sweeps unless RUBATO
   assert.equal(bypassed.status, 0, bypassed.stderr);
   assert.match(bypassed.stdout, /RAN:pnpm:--filter @t3tools\/mobile test/);
 
-  // Non-interactive env (CI=1, closed stdin) and hard timeout kill hung commands and clean up the worktree
-  const envCheck = run(["bash", "-c", 'printf "CI=%s TTY=%s" "$CI" "$(test -t 0 && echo yes || echo no)"']);
-  assert.equal(envCheck.status, 0, envCheck.stderr);
-  assert.equal(envCheck.stdout, "CI=1 TTY=no");
+  // Default to non-interactive mode without overwriting the CI runner's own value.
+  for (const [CI, expected] of [[undefined, "1"], ["true", "true"]]) {
+    const envCheck = run(["bash", "-c", 'printf "CI=%s TTY=%s" "$CI" "$(test -t 0 && echo yes || echo no)"'], { CI });
+    assert.equal(envCheck.status, 0, envCheck.stderr);
+    assert.equal(envCheck.stdout, `CI=${expected} TTY=no`);
+  }
 
   const started = Date.now();
   const hung = run(["bash", "-c", "sleep 30"], { RUBATO_TEST_TIMEOUT: "1" });

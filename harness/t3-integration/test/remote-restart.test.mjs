@@ -196,8 +196,15 @@ test('an older request without a kind is still a restart', async (t) => {
 
 test('update-app needs POST and the maintain scope, like restart-app', async () => {
   const route = readFileSync(path.join(here, '..', 'overlay', 'apps', 'server', 'src', 'RubatoServiceRoute.ts'), 'utf8');
-  assert.match(route, /action === "restart-app" \|\| action === "update-app"[^\n]*\n\s*\? \[AuthEnvironmentMaintainScope\]/);
+  const maintainOnly = /if\s*\(([^)]*)\)\s*\{\s*return \[AuthEnvironmentMaintainScope\]/.exec(route)?.[1];
   const { handleAppRequest } = await import('../src/app/service.mjs');
-  const response = await handleAppRequest({ handle: async () => ({}) }, new Request('http://x/rubato/app/update-app', { method: 'GET' }));
-  assert.equal(response.status, 405);
+  const service = { handle: async (action) => ({ action }) };
+  for (const action of ['restart-app', 'update-app']) {
+    assert.ok(maintainOnly?.split(/\s*\|\|\s*/).includes(`action === "${action}"`), `${action} requires maintain`);
+    const url = `http://x/rubato/app/${action}`;
+    assert.equal((await handleAppRequest(service, new Request(url))).status, 405);
+    const response = await handleAppRequest(service, new Request(url, { method: 'POST' }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { action });
+  }
 });
