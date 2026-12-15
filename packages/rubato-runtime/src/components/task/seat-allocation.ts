@@ -4,9 +4,6 @@ import { join } from "node:path"
 
 export type RuntimeSeatId = "leadMain" | "leadLight" | "owner" | "verifier" | "subagentMain" | "subagentLight"
 
-export const SELECTION_MODES = ["quota", "priority", "random", "round-robin", "custom"] as const
-export type SelectionMode = (typeof SELECTION_MODES)[number]
-
 export type SeatEntry = {
   readonly model: string
   readonly effort: string | null
@@ -21,13 +18,10 @@ export type QuotaPoolState = {
 
 export type SeatResolverOptions = {
   readonly readPools?: () => readonly QuotaPoolState[]
-  readonly random?: () => number
 }
 
 type StoredSeat = {
   readonly models: readonly SeatEntry[]
-  readonly selectionMode: SelectionMode
-  readonly selectionNote: string
 }
 
 type StoredRule =
@@ -44,7 +38,6 @@ const SEAT_FOLLOWS: Readonly<Record<RuntimeSeatId, RuntimeSeatId | null>> = {
 }
 
 const EFFORTS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"])
-const SELECTION_MODE_SET = new Set<string>(SELECTION_MODES)
 
 type DefaultCandidate = {
   readonly provider: string
@@ -115,17 +108,30 @@ function readObservedAnthropicPools(env: NodeJS.ProcessEnv, now = Date.now()): Q
   const home = env.HOME ?? env.USERPROFILE ?? homedir()
   const agentDir = env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent")
   try {
+    const cachePath = env.RUBATO_QUOTA_CACHE_PATH ?? join(home, ".rubato", "quota-cache.json")
+    const cached = JSON.parse(readFileSync(cachePath, "utf8")) as {
+      checkedAt?: number | string
+      pools?: readonly QuotaPoolState[]
+    }
+    const ts = typeof cached?.checkedAt === "number" ? cached.checkedAt : Date.parse(String(cached?.checkedAt ?? ""))
+    if (Number.isFinite(ts) && now - ts <= OBSERVED_MAX_AGE_MS && Array.isArray(cached?.pools) && cached.pools.length > 0) {
+      return [...cached.pools]
+    }
+  } catch { /* no quota cache */ }
+  try {
     const doc = JSON.parse(readFileSync(join(agentDir, "usage-observed.json"), "utf8")) as {
       accounts?: Record<string, {
-        observedAt?: number
+        account?: string
+        observedAt?: number | string
         windows?: Array<{ label?: string; kind?: string; usedPercent?: number; resetsAt?: number }>
       }>
     }
     const out: QuotaPoolState[] = []
     for (const [key, entry] of Object.entries(doc?.accounts ?? {})) {
-      if (!key.startsWith("anthropic:")) continue
-      if (typeof entry?.observedAt !== "number" || now - entry.observedAt > OBSERVED_MAX_AGE_MS) continue
-      const accountName = key.slice("anthropic:".length)
+      if (!key.startsWith("anthropic/") && !key.startsWith("anthropic:")) continue
+      const ts = typeof entry?.observedAt === "number" ? entry.observedAt : Date.parse(String(entry?.observedAt ?? ""))
+      if (!Number.isFinite(ts) || now - ts > OBSERVED_MAX_AGE_MS) continue
+      const accountName = entry?.account ?? key.slice("anthropic/".length)
       const label = /^sub\d*$/.test(accountName) ? `Claude ${accountName}` : "Claude"
       const windows = Array.isArray(entry.windows) ? entry.windows : []
       const weekly = windows.find((w) => w.kind === "weekly" || /week|7d/i.test(String(w.label ?? "")))
@@ -219,14 +225,6 @@ function normalizeEntry(raw: unknown): SeatEntry | null {
   return { model, effort }
 }
 
-function normalizeSelectionMode(rawMode: unknown, legacySpreadQuota: unknown): SelectionMode {
-  if (typeof rawMode === "string" && SELECTION_MODE_SET.has(rawMode)) {
-    return rawMode as SelectionMode
-  }
-  if (legacySpreadQuota === false) return "priority"
-  return "quota"
-}
-
 function dedupeEntries(entries: readonly SeatEntry[]): SeatEntry[] {
   const seen = new Set<string>()
   const out: SeatEntry[] = []
@@ -244,17 +242,12 @@ function normalizeSeat(raw: unknown): StoredSeat | null {
     models?: unknown
     usual?: unknown
     reserve?: unknown
-    selectionMode?: unknown
-    selectionNote?: unknown
-    spreadQuota?: unknown
   }
   const rawList = Array.isArray(obj.models)
     ? obj.models
     : [...(Array.isArray(obj.usual) ? obj.usual : []), ...(Array.isArray(obj.reserve) ? obj.reserve : [])]
   const models = dedupeEntries(rawList.map(normalizeEntry).filter((e): e is SeatEntry => e !== null))
-  const selectionMode = normalizeSelectionMode(obj.selectionMode, obj.spreadQuota)
-  const selectionNote = typeof obj.selectionNote === "string" ? obj.selectionNote.replace(/\s+/g, " ").trim() : ""
-  return { models, selectionMode, selectionNote }
+  return { models }
 }
 
 function detectConnectedFromCatalogAndEnv(availableModels: readonly string[], env: NodeJS.ProcessEnv): Set<string> {
@@ -295,28 +288,24 @@ function defaultSeatFor(
       if (first.singleReserve && first.singleReserve.model !== first.model) {
         list.push(first.singleReserve)
       }
-      return { models: list, selectionMode: "priority", selectionNote: "" }
+      return { models: list }
     }
     return {
       models: available.map(({ model, effort }) => ({ model, effort })),
-      selectionMode: "quota",
-      selectionNote: "",
     }
   }
   const apiAvailable = apiFallback.filter((c) => connected.has(c.provider))
-  if (apiAvailable.length === 0) return { models: [], selectionMode: "quota", selectionNote: "" }
+  if (apiAvailable.length === 0) return { models: [] }
   if (apiAvailable.length === 1) {
     const first = apiAvailable[0]!
     const list: SeatEntry[] = [{ model: first.model, effort: first.effort }]
     if (first.singleReserve && first.singleReserve.model !== first.model) {
       list.push(first.singleReserve)
     }
-    return { models: list, selectionMode: "priority", selectionNote: "" }
+    return { models: list }
   }
   return {
     models: apiAvailable.map(({ model, effort }) => ({ model, effort })),
-    selectionMode: "priority",
-    selectionNote: "",
   }
 }
 
@@ -345,8 +334,6 @@ export function createRuntimeSeatModelResolver(
   options: SeatResolverOptions = {},
 ) {
   const readPools = options.readPools ?? createDefaultPoolReader(env)
-  const random = options.random ?? Math.random
-  const roundRobinCursors = new Map<RuntimeSeatId, number>()
   return (input: {
     readonly seat: "subagentMain" | "subagentLight" | "owner" | "verifier"
     readonly availableModels: readonly string[]
@@ -415,26 +402,13 @@ export function createRuntimeSeatModelResolver(
 
     const preferred = eligible.filter((item) => !item.sameFamily)
     const poolGroup = preferred.length > 0 ? preferred : eligible
-    const mode = seat.selectionMode
 
     if (poolGroup.length === 1) return poolGroup[0]?.entry
-    if (mode === "quota") {
-      const sorted = [...poolGroup].sort((a, b) => {
-        if (a.pool && b.pool) return (a.pool.tier - b.pool.tier) || (b.pool.score - a.pool.score) || (a.index - b.index)
-        if (a.pool || b.pool) return a.pool ? -1 : 1
-        return a.index - b.index
-      })
-      return sorted[0]?.entry
-    }
-    if (mode === "random") {
-      const idx = Math.floor(random() * poolGroup.length)
-      return poolGroup[Math.max(0, Math.min(poolGroup.length - 1, idx))]?.entry
-    }
-    if (mode === "round-robin") {
-      const cursor = roundRobinCursors.get(input.seat) ?? 0
-      roundRobinCursors.set(input.seat, cursor + 1)
-      return poolGroup[cursor % poolGroup.length]?.entry
-    }
-    return poolGroup[0]?.entry
+    const sorted = [...poolGroup].sort((a, b) => {
+      if (a.pool && b.pool) return (a.pool.tier - b.pool.tier) || (b.pool.score - a.pool.score) || (a.index - b.index)
+      if (a.pool || b.pool) return a.pool ? -1 : 1
+      return a.index - b.index
+    })
+    return sorted[0]?.entry
   }
 }

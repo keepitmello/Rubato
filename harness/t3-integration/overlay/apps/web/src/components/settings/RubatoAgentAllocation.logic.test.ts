@@ -7,23 +7,17 @@ import {
   findAllocationModel,
   recommendedEntryForModel,
   removeSeatModel,
-  reorderSeatModels,
   replaceRule,
   resolveAllocationModelName,
   resolveWorkerGroupCaption,
   SEAT_FOLLOWS,
   seatLists,
   seatRecommendedEntries,
-  seatSelectionMode,
   seatsMatch,
   seatSummary,
   seatUpstreamDefault,
-  seatUsesOrder,
-  shouldShowSelectionMode,
   splitNotesAndRules,
   withSeat,
-  withSeatSelectionMode,
-  withSeatSelectionNote,
 } from "./RubatoAgentAllocation.logic";
 
 describe("resolveAllocationModelName", () => {
@@ -50,56 +44,21 @@ describe("resolveAllocationModelName", () => {
   });
 });
 
-describe("single-list selection mode, reorder, and upstream recommendation helpers", () => {
-  it("defaults selectionMode to quota and recognizes all 5 modes", () => {
-    expect(seatSelectionMode({ models: [] })).toBe("quota");
-    expect(seatSelectionMode({ models: [], selectionMode: "priority" })).toBe("priority");
-    expect(seatSelectionMode({ models: [], selectionMode: "random" })).toBe("random");
-    expect(seatSelectionMode({ models: [], selectionMode: "round-robin" })).toBe("round-robin");
-    expect(seatSelectionMode({ models: [], selectionMode: "custom" })).toBe("custom");
-    expect(seatUsesOrder({ models: [], selectionMode: "priority" })).toBe(true);
-    expect(seatUsesOrder({ models: [], selectionMode: "custom" })).toBe(true);
-    expect(seatUsesOrder({ models: [], selectionMode: "quota" })).toBe(false);
-    expect(seatUsesOrder({ models: [], selectionMode: "random" })).toBe(false);
-  });
-
-  it("shows selection mode only when 2+ models exist", () => {
-    expect(shouldShowSelectionMode({ models: [] })).toBe(false);
-    expect(shouldShowSelectionMode({ models: [{ model: "anthropic/claude-opus-5-5", effort: "high" }] })).toBe(false);
-    expect(
-      shouldShowSelectionMode({
-        models: [
-          { model: "anthropic/claude-opus-5-5", effort: "high" },
-          { model: "agy/main/gemini-4-neon", effort: "medium" },
-        ],
-      }),
-    ).toBe(true);
-  });
-
-  it("reorders, adds, removes, and updates mode/note without mutating originals", () => {
+describe("unordered model pool and upstream recommendation helpers", () => {
+  it("adds, removes, and summarizes pool models without mutating originals", () => {
     const seat = {
       models: [
         { model: "a/one", effort: "high" as const },
         { model: "b/two", effort: "medium" as const },
         { model: "c/three", effort: null },
       ],
-      selectionMode: "quota" as const,
-      selectionNote: "",
     };
-    const moved = reorderSeatModels(seat, 2, 0);
-    expect(moved.models.map((e) => e.model)).toEqual(["c/three", "a/one", "b/two"]);
-    expect(seat.models.map((e) => e.model)).toEqual(["a/one", "b/two", "c/three"]);
-
-    const added = addSeatModel(moved, { model: "d/four", effort: "low" });
+    const added = addSeatModel(seat, { model: "d/four", effort: "low" });
     expect(added.models.length).toBe(4);
+    expect(seat.models.length).toBe(3);
     expect(addSeatModel(added, { model: "a/one", effort: "low" }).models.length).toBe(4);
     expect(removeSeatModel(added, "b/two").models.length).toBe(3);
-
-    const custom = withSeatSelectionNote(withSeatSelectionMode(seat, "custom"), "Use one for backend");
-    expect(custom.selectionMode).toBe("custom");
-    expect(custom.selectionNote).toBe("Use one for backend");
     expect(seatSummary(seat, (s) => s)).toBe("a/one · b/two · c/three");
-    expect(seatSummary(withSeatSelectionMode(seat, "priority"), (s) => s)).toBe("a/one → b/two → c/three");
   });
 
   it("resolves upstream default for inherited seats and matches recommended models across AGY forms", () => {
@@ -112,7 +71,6 @@ describe("single-list selection mode, reorder, and upstream recommendation helpe
             { model: "anthropic/claude-opus-5-5", effort: "high" as const },
             { model: "agy/main/gemini-4-neon", effort: "high" as const },
           ],
-          selectionMode: "quota" as const,
         },
       },
     };
@@ -123,7 +81,8 @@ describe("single-list selection mode, reorder, and upstream recommendation helpe
       effort: "high",
     });
     expect(seatsMatch(rec, { ...rec })).toBe(true);
-    expect(seatsMatch(rec, reorderSeatModels(rec, 0, 1))).toBe(false);
+    // Order-independent pool match: reversed order still matches recommended defaults.
+    expect(seatsMatch(rec, { models: [...rec.models].reverse() })).toBe(true);
 
     const apiRecs = seatRecommendedEntries(
       defaults,
@@ -209,11 +168,9 @@ describe("unified Browser & Computer use seats", () => {
             { model: "anthropic/claude-sonnet-5-5", effort: "high" as const },
             { model: "openai-codex/gpt-6.2-sol", effort: "high" as const },
           ],
-          selectionMode: "quota" as const,
         },
         workerLight: {
           models: [{ model: "anthropic/claude-haiku-5-5", effort: "high" as const }],
-          selectionMode: "priority" as const,
         },
       },
     };
@@ -223,7 +180,6 @@ describe("unified Browser & Computer use seats", () => {
 
     const withLeadEdit = withSeat(EMPTY_ALLOCATION, "leadMain", {
       models: [{ model: "anthropic/claude-opus-5-5", effort: "high" }],
-      selectionMode: "priority",
     });
     const withNoteEdit = addNote(withLeadEdit, "Prefer Neon for quick checks");
     expect(withNoteEdit.seats.workerMain).toBeNull();

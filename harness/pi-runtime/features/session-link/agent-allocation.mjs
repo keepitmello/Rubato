@@ -16,7 +16,7 @@ export const ALLOCATION_VERSION = 1;
 /** Bumped whenever upstream seat defaults change so customized users see a one-time notice. */
 export const DEFAULTS_VERSION = 4;
 export const DEFAULTS_UPDATE_SUMMARY =
-  "Unified each seat into a single model list with 5 selection modes (quota, listed order, random, round-robin, custom), and placed all connected primary models together in each seat.";
+  "Simplified each seat to an unordered model pool plus notes so leads and Segno pick the best fit with live quota headroom, and placed all connected primary models together in each seat.";
 
 /** Seats in page order. A seat with nothing stored follows the one named here. */
 export const SEAT_IDS = Object.freeze([
@@ -61,14 +61,13 @@ export const WORKER_TIERS = Object.freeze(["main", "light"]);
 export const DEFAULT_WORKER_TIER = "main";
 export const EFFORTS = Object.freeze(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 export const RULE_KINDS = Object.freeze(["fixed", "avoid", "approval", "note"]);
-export const SELECTION_MODES = Object.freeze(["quota", "priority", "random", "round-robin", "custom"]);
-export const DEFAULT_SELECTION_MODE = "quota";
 
 const MAX_MODELS = 8;
 // Both legacy lists allowed eight entries; the unified seat must fit their union.
 const MAX_SEAT_MODELS = MAX_MODELS * 2;
 const MAX_RULES = 16;
 const MAX_TEXT = 300;
+const DEFAULT_QUOTA_CACHE_MAX_AGE_MS = 2 * 60 * 60_000;
 const MODEL_ID = /^[A-Za-z0-9][\w.:@+-]*(?:\/[\w.:@+-]+)+$/;
 
 // A fresh install's seats, from whichever of these providers is connected (detectConnected).
@@ -190,13 +189,6 @@ const DEFAULT_API_WORKER_LIGHT = Object.freeze([
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
 ]);
-const roundRobinCursors = new Map();
-
-/** Reset in-memory round-robin rotation state (used by tests). */
-export function resetRoundRobinState() {
-  roundRobinCursors.clear();
-}
-
 export const LIVE_ALLOCATION_START = "<!-- RUBATO_LIVE_ALLOCATION_START -->";
 export const LIVE_ALLOCATION_END = "<!-- RUBATO_LIVE_ALLOCATION_END -->";
 export const QUOTA_SPREAD_START = "<!-- RUBATO_QUOTA_SPREAD_START -->";
@@ -205,6 +197,101 @@ export const QUOTA_SPREAD_END = "<!-- RUBATO_QUOTA_SPREAD_END -->";
 export function allocationPath(env = process.env) {
   return env.RUBATO_AGENT_ALLOCATION_CONFIG
     ?? join(env.HOME ?? env.USERPROFILE ?? homedir(), ".rubato", "agent-allocation.json");
+}
+
+export function quotaCachePath(env = process.env) {
+  return env.RUBATO_QUOTA_CACHE_PATH
+    ?? join(env.HOME ?? env.USERPROFILE ?? homedir(), ".rubato", "quota-cache.json");
+}
+
+/**
+ * Persist a lightweight local quota summary + pool snapshot so any thread (native Pi / AGY ACP,
+ * ordinary / companion) can see recent quota headroom on Skill(model-guide) read with zero network wait.
+ */
+export function writeCachedQuota(payload, { env = process.env, cachePath } = {}) {
+  if (!payload || typeof payload !== "object") return;
+  const line = typeof payload.line === "string" ? payload.line.trim() : "";
+  const pools = Array.isArray(payload.pools) ? payload.pools : [];
+  if (!line && pools.length === 0) return;
+  const checkedAt = typeof payload.checkedAt === "number" && Number.isFinite(payload.checkedAt)
+    ? payload.checkedAt
+    : Date.now();
+  const path = cachePath ?? quotaCachePath(env);
+  try {
+    writeFileAtomic(path, { version: 1, line, checkedAt, pools });
+  } catch {
+    // Best-effort cache write; never fail caller flows.
+  }
+}
+
+function readFallbackObservedQuotaLine(env, now, maxAgeMs) {
+  const home = env.HOME ?? env.USERPROFILE ?? homedir();
+  const parts = [];
+  let newestAt = 0;
+  const recordAt = (ts) => {
+    if (Number.isFinite(ts) && ts > newestAt) newestAt = ts;
+  };
+  try {
+    const obsPath = join(env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent"), "usage-observed.json");
+    const parsed = JSON.parse(readFileSync(obsPath, "utf8"));
+    for (const [key, entry] of Object.entries(parsed?.accounts ?? {})) {
+      const ts = typeof entry?.observedAt === "number" ? entry.observedAt : Date.parse(String(entry?.observedAt ?? ""));
+      if (!Number.isFinite(ts) || now - ts > maxAgeMs) continue;
+      const windows = Array.isArray(entry?.windows) ? entry.windows : [];
+      const weekly = windows.find((w) => w.kind === "weekly" || /week|7d/i.test(String(w.label ?? "")));
+      const session = windows.find((w) => w.kind === "session" || /5h|session/i.test(String(w.label ?? "")));
+      const active = weekly ?? session;
+      if (!active || typeof active.usedPercent !== "number") continue;
+      const left = Math.max(0, Math.min(100, Math.round(100 - active.usedPercent)));
+      const account = entry?.account || String(key).split(/[/:]/).slice(1).join("/") || "main";
+      const label = /^sub\d*$/i.test(account) ? `Claude ${account}` : "Claude";
+      parts.push(`${label} ${left}% left`);
+      recordAt(ts);
+    }
+  } catch { /* no observed usage */ }
+  try {
+    const agyPath = join(home, ".rubato", "agy-usage.json");
+    const parsed = JSON.parse(readFileSync(agyPath, "utf8"));
+    const ts = Date.parse(String(parsed?.checkedAt ?? ""));
+    if (Number.isFinite(ts) && now - ts <= maxAgeMs) {
+      const windows = Array.isArray(parsed?.windows) ? parsed.windows : [];
+      const weekly = windows.find((w) => w.kind === "weekly" && /^Gemini/i.test(String(w.label ?? "")));
+      const session = windows.find((w) => w.kind === "session" && /^Gemini/i.test(String(w.label ?? "")));
+      const active = weekly ?? session;
+      if (active && typeof active.usedPercent === "number") {
+        const left = Math.max(0, Math.min(100, Math.round(100 - active.usedPercent)));
+        parts.push(`Neon ${left}% left`);
+        recordAt(ts);
+      }
+    }
+  } catch { /* no agy usage cache */ }
+  if (parts.length === 0) return null;
+  const ageMinutes = Math.max(0, Math.round((now - newestAt) / 60_000));
+  return { line: parts.join(", "), checkedAt: newestAt, ageMinutes, pools: [] };
+}
+
+/** Read the most recent local quota cache (zero network). Returns null when missing or stale. */
+export function readCachedQuota({ env = process.env, cachePath, now = Date.now(), maxAgeMs = DEFAULT_QUOTA_CACHE_MAX_AGE_MS } = {}) {
+  const path = cachePath ?? quotaCachePath(env);
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8"));
+    const checkedAt = typeof raw?.checkedAt === "number" ? raw.checkedAt : Date.parse(String(raw?.checkedAt ?? ""));
+    if (Number.isFinite(checkedAt) && now - checkedAt <= maxAgeMs) {
+      const line = typeof raw?.line === "string" ? raw.line.trim() : "";
+      const pools = Array.isArray(raw?.pools) ? raw.pools : [];
+      if (line || pools.length > 0) {
+        return { line, checkedAt, ageMinutes: Math.max(0, Math.round((now - checkedAt) / 60_000)), pools };
+      }
+    }
+  } catch { /* missing or unreadable cache */ }
+  return readFallbackObservedQuotaLine(env, now, maxAgeMs);
+}
+
+/** One-line cached quota string for Skill(model-guide) injection, or empty string when stale/absent. */
+export function readCachedQuotaLine(options = {}) {
+  const cached = readCachedQuota(options);
+  if (!cached?.line) return "";
+  return cached.ageMinutes >= 2 ? `${cached.line} (cached ${cached.ageMinutes}m ago)` : cached.line;
 }
 
 function cleanText(value) {
@@ -238,33 +325,21 @@ function entryList(raw, skip = new Set()) {
   return out;
 }
 
-export function normalizeSelectionMode(rawMode, legacySpreadQuota) {
-  if (typeof rawMode === "string" && SELECTION_MODES.includes(rawMode)) return rawMode;
-  if (legacySpreadQuota === false) return "priority";
-  return DEFAULT_SELECTION_MODE;
-}
-
 /**
- * A seat's own single ordered model list and selection mode, or null when it follows another.
- * Backward-compatible with legacy `{ usual, reserve, spreadQuota }` configs: merges `usual`
- * followed by `reserve` into `models` without data loss.
+ * A seat's own unordered model pool, or null when it follows another seat.
+ * Backward-compatible with legacy `{ usual, reserve, spreadQuota }` and `{ models, selectionMode }`
+ * configs: merges `usual` followed by `reserve` into `models` without data loss.
  */
 export function normalizeSeat(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const models = Array.isArray(raw.models)
     ? entryList(raw.models)
     : entryList([...(Array.isArray(raw.usual) ? raw.usual : []), ...(Array.isArray(raw.reserve) ? raw.reserve : [])]);
-  const selectionMode = normalizeSelectionMode(raw.selectionMode, raw.spreadQuota);
-  const selectionNote = cleanText(raw.selectionNote ?? "");
-  return { models, selectionMode, selectionNote };
+  return { models };
 }
 
 function serializeSeat(seat) {
-  return {
-    models: seat.models,
-    selectionMode: seat.selectionMode,
-    ...(seat.selectionNote ? { selectionNote: seat.selectionNote } : {}),
-  };
+  return { models: seat.models };
 }
 
 function modelList(raw) {
@@ -295,6 +370,19 @@ export function normalizeAllocation(raw) {
   const source = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const seats = Object.fromEntries(SEAT_IDS.map((id) => [id, normalizeSeat(source.seats?.[id])]));
   const rules = (Array.isArray(source.rules) ? source.rules : []).map(normalizeRule).filter(Boolean).slice(0, MAX_RULES);
+  // Preserve any legacy per-seat custom selectionNote as a standing model note without duplicates.
+  for (const id of SEAT_IDS) {
+    const rawSeat = source.seats?.[id];
+    if (!rawSeat || typeof rawSeat !== "object" || Array.isArray(rawSeat)) continue;
+    const legacyNote = cleanText(rawSeat.selectionNote ?? "");
+    if (!legacyNote || rules.length >= MAX_RULES) continue;
+    const text = cleanText(`${SEAT_NAMES[id]}: ${legacyNote}`);
+    const lower = text.toLowerCase();
+    const plainLower = legacyNote.toLowerCase();
+    const exists = rules.some((rule) =>
+      rule.kind === "note" && (rule.text.toLowerCase() === lower || rule.text.toLowerCase() === plainLower));
+    if (!exists) rules.push({ kind: "note", text });
+  }
   return { seats, rules };
 }
 
@@ -346,21 +434,21 @@ function defaultSeat(primaryCandidates, apiCandidates, connected) {
       if (primary.singleReserve && primary.singleReserve.model !== primary.model) {
         list.push(entry(primary.singleReserve));
       }
-      return { models: list, selectionMode: "priority", selectionNote: "" };
+      return { models: list };
     }
-    return { models: available.map(entry), selectionMode: "quota", selectionNote: "" };
+    return { models: available.map(entry) };
   }
   const apiAvailable = apiCandidates.filter((candidate) => connected.has(candidate.provider));
-  if (apiAvailable.length === 0) return { models: [], selectionMode: DEFAULT_SELECTION_MODE, selectionNote: "" };
+  if (apiAvailable.length === 0) return { models: [] };
   if (apiAvailable.length === 1) {
     const primary = apiAvailable[0];
     const list = [entry(primary)];
     if (primary.singleReserve && primary.singleReserve.model !== primary.model) {
       list.push(entry(primary.singleReserve));
     }
-    return { models: list, selectionMode: "priority", selectionNote: "" };
+    return { models: list };
   }
-  return { models: apiAvailable.map(entry), selectionMode: "priority", selectionNote: "" };
+  return { models: apiAvailable.map(entry) };
 }
 
 /** What standalone seats hold when nothing is stored: today's connected providers, not anyone's table. */
@@ -619,29 +707,23 @@ export function seatSource(allocation, seatId) {
   return id ?? seatId;
 }
 
-/** A seat's ordered model list and selection mode, with models a rule keeps out of that seat removed. */
+/** A seat's model pool, with models a rule keeps out of that seat removed. */
 export function resolveSeat(allocation, seatId) {
-  const own = allocation.seats[seatSource(allocation, seatId)] ?? {
-    models: [],
-    selectionMode: DEFAULT_SELECTION_MODE,
-    selectionNote: "",
-  };
+  const own = allocation.seats[seatSource(allocation, seatId)] ?? { models: [] };
   const avoid = new Set(allocation.rules.filter((rule) => rule.kind === "avoid" && rule.seat === seatId).flatMap((rule) => rule.models));
   const keep = (entry) => !avoid.has(entry.model);
   return {
     models: (own.models ?? []).filter(keep),
     avoid: [...avoid],
-    selectionMode: normalizeSelectionMode(own.selectionMode, own.spreadQuota),
-    selectionNote: cleanText(own.selectionNote ?? ""),
   };
 }
 
-/** True when a resolved seat spreads across 2+ models by quota headroom and pace. */
+/** True when a resolved seat has 2+ models available for quota-aware selection. */
 export function seatUsesQuotaSpread(seat) {
-  return seat?.selectionMode === "quota" && Array.isArray(seat?.models) && seat.models.length >= 2;
+  return Array.isArray(seat?.models) && seat.models.length >= 2;
 }
 
-/** True when any resolved seat in `seatIds` uses quota spreading. */
+/** True when any resolved seat in `seatIds` has 2+ models in its pool. */
 export function anySeatUsesQuotaSpread(allocation, seatIds = SEAT_IDS) {
   return seatIds.some((id) => seatUsesQuotaSpread(resolveSeat(allocation, id)));
 }
@@ -654,23 +736,10 @@ export function formatEntry({ model, effort }) {
 
 const list = (entries) => entries.map(formatEntry).join(", ");
 
-function modeTag(seat) {
-  if (!Array.isArray(seat.models) || seat.models.length < 2) return "";
-  if (seat.selectionMode === "quota") return " [quota spread]";
-  if (seat.selectionMode === "priority") return " [listed order]";
-  if (seat.selectionMode === "random") return " [random]";
-  if (seat.selectionMode === "round-robin") return " [round-robin]";
-  if (seat.selectionMode === "custom") {
-    return seat.selectionNote ? ` [custom: ${seat.selectionNote}]` : " [listed order]";
-  }
-  return " [listed order]";
-}
-
 function seatLine(allocation, seatId) {
   const seat = resolveSeat(allocation, seatId);
   const { models, avoid } = seat;
-  const mode = modeTag(seat);
-  const parts = [models.length > 0 ? `${list(models)}${mode}` : "no model set (use the default model)"];
+  const parts = [models.length > 0 ? list(models) : "no model set (use the default model)"];
   if (avoid.length > 0) parts.push(`never ${avoid.join(", ")}`);
   return `- ${SEAT_NAMES[seatId]}: ${parts.join("; ")}`;
 }
@@ -684,42 +753,35 @@ function ruleLines(allocation) {
   });
 }
 
-/** The allocation for the named seats, rendered with each seat's active selection mode. */
-export function formatAllocation(allocation, seatIds) {
-  const seats = seatIds.map((id) => resolveSeat(allocation, id));
-  const hasQuota = seats.some((seat) => seat.selectionMode === "quota" && seat.models.length >= 2);
-  const hasRandom = seats.some((seat) => seat.selectionMode === "random" && seat.models.length >= 2);
-  const hasRoundRobin = seats.some((seat) => seat.selectionMode === "round-robin" && seat.models.length >= 2);
-  const hasCustom = seats.some((seat) => seat.selectionMode === "custom" && seat.models.length >= 2 && seat.selectionNote);
-  const notes = [];
-  if (hasQuota) {
-    notes.push("Seats marked [quota spread] take turns by quota headroom and pace (the Recommend order in the Quota line or `rubato auth usage`).");
-  }
-  if (hasRandom) notes.push("Seats marked [random] pick randomly among available models.");
-  if (hasRoundRobin) notes.push("Seats marked [round-robin] rotate through available models on each call.");
-  if (hasCustom) notes.push("Seats marked [custom: ...] follow the stated criterion (harness auto-pick falls back to listed order).");
-  notes.push("Other seats follow their listed order. If every model in a seat is out or unavailable, check the rules/notes below and pass an explicit model override.");
+/** The allocation for the named seats: unordered model pools, rules/notes, and optional cached quota. */
+export function formatAllocation(allocation, seatIds, { quotaLine = "" } = {}) {
+  const trimmedQuota = typeof quotaLine === "string" ? quotaLine.trim() : "";
+  const guidance =
+    "Each seat is an unordered pool of allowed models. Pick the model that best fits the task, rules, notes, and current quota " +
+    "(or run `rubato auth usage` if no recent quota is shown); omit model (pass tier) when any model in the pool fits so Rubato " +
+    "picks by quota headroom and fails over on exhaustion. If every model in a seat is out or unavailable, check the rules/notes above and pass an explicit model override.";
   return [
     "Model allocation from Settings › Models (a model or effort the user names still wins):",
     ...seatIds.map((id) => seatLine(allocation, id)),
     ...ruleLines(allocation),
-    notes.join(" "),
+    ...(trimmedQuota ? [`- Recent quota: ${trimmedQuota}`] : []),
+    guidance,
   ].join("\n");
 }
 
 /** Live allocation block injected into Skill(model-guide) on read. */
-export function renderLiveAllocationForModelGuide(allocation) {
-  return formatAllocation(allocation, SEAT_IDS);
+export function renderLiveAllocationForModelGuide(allocation, options = {}) {
+  return formatAllocation(allocation, SEAT_IDS, options);
 }
 
 /**
  * Inject the user's live resolved allocation into `model-guide/SKILL.md` content and conditionally
- * omit quota-spreading prose when no seat has quota spreading enabled.
+ * omit quota-spreading prose when no seat has 2+ models in its pool.
  */
-export function injectModelGuideAllocation(markdown, allocation) {
+export function injectModelGuideAllocation(markdown, allocation, options = {}) {
   if (typeof markdown !== "string") return markdown;
   let out = markdown;
-  const liveBlock = renderLiveAllocationForModelGuide(allocation);
+  const liveBlock = renderLiveAllocationForModelGuide(allocation, options);
   const allocPattern = new RegExp(`${LIVE_ALLOCATION_START}[\\s\\S]*?${LIVE_ALLOCATION_END}`);
   if (allocPattern.test(out)) {
     out = out.replace(allocPattern, () => liveBlock);
@@ -744,55 +806,25 @@ export function modelPool(model) {
   return null;
 }
 
-function shuffleWithRandom(items, random) {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-function rotateBy(items, offset) {
+function orderPartition(items) {
   if (items.length <= 1) return items;
-  const shift = ((offset % items.length) + items.length) % items.length;
-  return shift === 0 ? items : [...items.slice(shift), ...items.slice(0, shift)];
-}
-
-function orderPartition(items, { mode, random, roundRobinOffset }) {
-  if (items.length <= 1) return items;
-  if (mode === "quota") {
-    return [...items].sort((a, b) => {
-      if (a.pool && b.pool) return (a.pool.tier - b.pool.tier) || (b.pool.score - a.pool.score) || (a.index - b.index);
-      if (a.pool || b.pool) return a.pool ? -1 : 1;
-      return a.index - b.index;
-    });
-  }
-  if (mode === "random") return shuffleWithRandom(items, random);
-  if (mode === "round-robin") return rotateBy(items, roundRobinOffset);
-  return [...items].sort((a, b) => a.index - b.index);
+  return [...items].sort((a, b) => {
+    if (a.pool && b.pool) return (a.pool.tier - b.pool.tier) || (b.pool.score - a.pool.score) || (a.index - b.index);
+    if (a.pool || b.pool) return a.pool ? -1 : 1;
+    return a.index - b.index;
+  });
 }
 
 /**
  * A seat's models in the order to use them now. `pools` are rubato-usage.mjs leadPoolStates: a pool
  * marked out drops its models.
  */
-export function orderSeat(seat, pools = [], { seatId = null, random = Math.random, roundRobinIndex, advanceRoundRobin = false } = {}) {
+export function orderSeat(seat, pools = []) {
   const byLabel = new Map(pools.map((pool) => [pool.label, pool]));
   const eligible = (seat?.models ?? [])
     .map((entry, index) => ({ entry, index, pool: byLabel.get(modelPool(entry.model)) }))
     .filter((item) => !item.pool?.out);
-  const mode = normalizeSelectionMode(seat?.selectionMode, seat?.spreadQuota);
-  let rrOffset = 0;
-  if (mode === "round-robin" && eligible.length >= 2) {
-    if (typeof roundRobinIndex === "number" && Number.isFinite(roundRobinIndex)) {
-      rrOffset = Math.trunc(roundRobinIndex);
-    } else if (seatId) {
-      rrOffset = roundRobinCursors.get(seatId) ?? 0;
-      if (advanceRoundRobin) roundRobinCursors.set(seatId, rrOffset + 1);
-    }
-  }
-  const ordered = orderPartition(eligible, { mode, random, roundRobinOffset: rrOffset }).map((item) => item.entry);
+  const ordered = orderPartition(eligible).map((item) => item.entry);
   return { picks: ordered };
 }
 
@@ -800,7 +832,7 @@ export function orderSeat(seat, pools = [], { seatId = null, random = Math.rando
 export function formatSeatPicks(allocation, seatIds, pools = []) {
   return seatIds.map((id) => {
     const seat = resolveSeat(allocation, id);
-    const { picks } = orderSeat(seat, pools, { seatId: id, advanceRoundRobin: false });
+    const { picks } = orderSeat(seat, pools);
     const order = picks.length > 0 ? picks.map(formatEntry).join(" > ") : seat.models.length > 0 ? "every model is out" : "default model";
     return `${SEAT_NAMES[id]} → ${order}`;
   }).join(" | ");
@@ -850,10 +882,9 @@ function matchAvailableModel(model, availableSet) {
 
 /**
  * Ordered `(model, effort)` candidate chain for any seat in Settings › Models › Agent allocation.
- * Respects the single ordered model list, selection mode (`quota`, `priority`, `random`,
- * `round-robin`, `custom`), `avoid` rules, optional `pools`,
- * optional live `availableModels` catalog filtering, and optional cross-family preference
- * (`preferDifferentFamilyFrom`, e.g. for team verifiers vs owners).
+ * Picks from the seat's model pool by quota headroom and pace (dropping exhausted pools),
+ * respecting `avoid` rules, optional live `availableModels` catalog filtering, and optional
+ * cross-family preference (`preferDifferentFamilyFrom`, e.g. for team verifiers vs owners).
  */
 export function resolveSeatCandidates({
   seatId,
@@ -866,9 +897,6 @@ export function resolveSeatCandidates({
   preferDifferentFamilyFrom = [],
   explicitModel,
   explicitEffort,
-  random = Math.random,
-  roundRobinIndex,
-  advanceRoundRobin = true,
 } = {}) {
   const effortOverride = typeof explicitEffort === "string" && EFFORTS.includes(explicitEffort.trim())
     ? explicitEffort.trim()
@@ -904,25 +932,8 @@ export function resolveSeatCandidates({
     })
     .filter((item) => item !== null);
 
-  const mode = normalizeSelectionMode(seat.selectionMode, seat.spreadQuota);
-  let rrOffset = 0;
-  if (mode === "round-robin" && eligible.length >= 2) {
-    if (typeof roundRobinIndex === "number" && Number.isFinite(roundRobinIndex)) {
-      rrOffset = Math.trunc(roundRobinIndex);
-    } else {
-      rrOffset = roundRobinCursors.get(seatId) ?? 0;
-      if (advanceRoundRobin) roundRobinCursors.set(seatId, rrOffset + 1);
-    }
-  }
-
-  const preferred = orderPartition(
-    eligible.filter((item) => !item.sameFamily),
-    { mode, random, roundRobinOffset: rrOffset },
-  );
-  const fallbackFamily = orderPartition(
-    eligible.filter((item) => item.sameFamily),
-    { mode, random, roundRobinOffset: rrOffset },
-  );
+  const preferred = orderPartition(eligible.filter((item) => !item.sameFamily));
+  const fallbackFamily = orderPartition(eligible.filter((item) => item.sameFamily));
 
   const out = [];
   const seen = new Set();
@@ -936,8 +947,8 @@ export function resolveSeatCandidates({
 
 /**
  * Ordered `(model, effort)` candidate chain for the unified Browser & Computer use worker.
- * Respects usual models, `spreadQuota` with optional `pools`, `avoid` rules, reserve fallbacks,
- * and connected-provider defaults so 0-turn failover can walk the entire seat chain.
+ * Respects the seat's model pool, optional `pools` for quota headroom, `avoid` rules,
+ * and connected-provider defaults so 0-turn failover can walk the entire pool.
  */
 export function resolveWorkerCandidates({
   tier = DEFAULT_WORKER_TIER,

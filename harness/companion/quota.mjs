@@ -1,5 +1,6 @@
 import { usageJson } from '../scripts/rubato-auth.mjs';
-import { formatUsageOneLine } from '../scripts/rubato-usage.mjs';
+import { formatUsageOneLine, leadPoolStates } from '../scripts/rubato-usage.mjs';
+import { writeCachedQuota } from '../pi-runtime/features/session-link/agent-allocation.mjs';
 
 export const DEFAULT_QUOTA_TTL_MS = 5 * 60_000;
 export const DEFAULT_QUOTA_STALE_MS = 30 * 60_000;
@@ -33,7 +34,10 @@ export function createQuotaReader({
       ]);
       const at = now();
       const line = formatUsageOneLine(result, { timeZone, now: at });
-      if (line) cached = { line, usage: result, at };
+      if (line) {
+        cached = { line, usage: result, at };
+        writeCachedQuota({ line, checkedAt: at, pools: leadPoolStates(result, { now: at }) }, { env });
+      }
       return line || (cached && now() - cached.at <= staleMs ? cached.line : '');
     } catch {
       return cached && now() - cached.at <= staleMs ? cached.line : '';

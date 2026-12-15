@@ -47,19 +47,17 @@ test("models service reads, saves and resets the agent allocation", async (t) =>
     { model: "anthropic/claude-opus-5-5", effort: "high" },
     { model: "anthropic/claude-sonnet-5-5", effort: "high" },
   ]);
-  assert.equal(fresh.allocation.seats.leadMain.selectionMode, "priority");
 
   const res = await handleModelsRequest(service, new Request("http://local/rubato/models/allocation-update", {
     method: "POST",
     body: JSON.stringify({
-      seats: { verifier: { models: [{ model: "agy/main/gemini-4-neon", effort: "medium" }], selectionMode: "priority" } },
+      seats: { verifier: { models: [{ model: "agy/main/gemini-4-neon", effort: "medium" }] } },
       rules: [{ kind: "approval", models: ["anthropic/claude-fable-5-2"] }],
     }),
   }));
   assert.equal(res.status, 200);
   const saved = await res.json();
   assert.deepEqual(saved.stored.seats.verifier.models, [{ model: "agy/main/gemini-4-neon", effort: "medium" }]);
-  assert.equal(saved.stored.seats.verifier.selectionMode, "priority");
   assert.equal(saved.stored.seats.owner, null);
   assert.deepEqual(JSON.parse(readFileSync(allocationPath, "utf8")).rules, [{ kind: "approval", models: ["anthropic/claude-fable-5-2"] }]);
 
@@ -90,7 +88,6 @@ test("models service migrates legacy spreadQuota/reserve, handles versioned defa
   const legacy = await service.handle("allocation-status");
   assert.equal(legacy.hasCustomSeats, true);
   assert.equal(legacy.defaultsUpdate.available, true);
-  assert.equal(legacy.stored.seats.leadMain.selectionMode, "priority");
   assert.deepEqual(legacy.stored.seats.leadMain.models.map((e) => e.model), [
     "anthropic/claude-opus-5-5",
     "agy/main/gemini-4-neon",
@@ -99,7 +96,7 @@ test("models service migrates legacy spreadQuota/reserve, handles versioned defa
 
   const dismissed = await service.handle("allocation-update", { dismissDefaultsUpdate: true });
   assert.equal(dismissed.defaultsUpdate.available, false);
-  assert.equal(dismissed.stored.seats.leadMain.selectionMode, "priority");
+  assert.equal(dismissed.stored.seats.leadMain.models.length, 3);
 
   const adopted = await service.handle("allocation-update", { adoptDefaults: true });
   assert.equal(adopted.hasCustomSeats, false);

@@ -1,10 +1,10 @@
-// Settings > Models > Agent allocation: which models fill each agent seat. Each seat holds a single
-// ordered list of models and a selection mode (quota spread, listed order, random, round-robin, or
-// custom criterion); a seat with nothing of its own follows another. Edge-case fallbacks live in
-// Model notes. The setting itself, its defaults and the text agents read at spawn time live in
+// Settings > Models > Agent allocation: which models are allowed in each agent seat. Each seat
+// holds an unordered pool of models; a seat with nothing of its own follows another. Standing
+// preferences and edge-case rules live in Model notes. The setting itself, its defaults and the
+// text agents read at spawn time live in
 // harness/pi-runtime/features/session-link/agent-allocation.mjs.
 import type { EnvironmentId } from "@t3tools/contracts";
-import { ChevronRightIcon, GripVerticalIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
+import { ChevronRightIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -14,13 +14,11 @@ import {
   type AllocationEntry,
   type AllocationRule,
   type AllocationSeat,
-  type AllocationSelectionMode,
   type AgentAllocationStatus,
   type DefaultsUpdateInfo,
   rubatoAgentAllocation,
   SEAT_IDS,
   type SeatId,
-  SELECTION_MODES,
 } from "../../state/rubatoAgentAllocation";
 import {
   ALLOCATION_DEFAULTS_HANDLED_EVENT,
@@ -43,7 +41,6 @@ import {
   type NoteAllocationRule,
   recommendedEntryForModel,
   removeSeatModel,
-  reorderSeatModels,
   replaceRule,
   resolveAllocationModelName,
   resolveWorkerGroupCaption,
@@ -52,17 +49,12 @@ import {
   SEAT_FULL_NAME,
   seatLists,
   seatRecommendedEntries,
-  seatSelectionMode,
   seatsMatch,
   seatUpstreamDefault,
-  seatUsesOrder,
   setSeatModelEffort,
-  shouldShowSelectionMode,
   splitNotesAndRules,
   type WorkerGroupEnvironment,
   withSeat,
-  withSeatSelectionMode,
-  withSeatSelectionNote,
 } from "./RubatoAgentAllocation.logic";
 import { DEFAULT_CHOICES, EFFORT_LABEL, offeredLevels } from "./RubatoEffortSettings.logic";
 import { RubatoGroupedCard, RubatoSettingsGroupSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
@@ -110,31 +102,6 @@ const NOT_USED_AS: Readonly<Record<SeatId, string>> = {
 const DEFAULT_EFFORT = "__default__";
 const FOLLOW = "follow";
 const OWN = "own";
-
-const SELECTION_MODE_META: Readonly<
-  Record<AllocationSelectionMode, { readonly label: string; readonly description: string }>
-> = {
-  quota: {
-    label: "Spread by quota",
-    description: "Picks the model with the most quota room and healthiest burn pace.",
-  },
-  priority: {
-    label: "Listed order",
-    description: "Uses models from top to bottom, moving down when one runs out.",
-  },
-  random: {
-    label: "Random",
-    description: "Picks randomly among available models in this list.",
-  },
-  "round-robin": {
-    label: "Round-robin",
-    description: "Rotates through available models on each call.",
-  },
-  custom: {
-    label: "Custom condition",
-    description: "Agents pick according to your rule below.",
-  },
-};
 
 function ModelIcon({ slug }: { readonly slug: string }) {
   const Icon = iconForProviderModel("rubato-pi" as never, { slug });
@@ -313,7 +280,7 @@ function AddModelSelect({
   );
 }
 
-/** A list of models with drag/keyboard reorder, effort select, and ＋/− controls. */
+/** An unordered pool of models with effort select and ＋/− controls. */
 function ModelList({
   title,
   caption,
@@ -321,12 +288,9 @@ function ModelList({
   models,
   taken,
   recommendedEntries = [],
-  showRankNumbers = false,
-  reorderHint,
   onAdd,
   onRemove,
   onEffort,
-  onReorder,
 }: {
   readonly title?: string;
   readonly caption?: string;
@@ -334,17 +298,10 @@ function ModelList({
   readonly models: readonly AllocationModel[];
   readonly taken: readonly string[];
   readonly recommendedEntries?: readonly AllocationEntry[];
-  readonly showRankNumbers?: boolean;
-  readonly reorderHint?: string;
   readonly onAdd: (slug: string) => void;
   readonly onRemove: (slug: string) => void;
   readonly onEffort?: (slug: string, effort: AllocationEffort | null) => void;
-  readonly onReorder?: (fromIndex: number, toIndex: number) => void;
 }) {
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [overIndex, setOverIndex] = useState<number | null>(null);
-  const canReorder = Boolean(onReorder) && entries.length >= 2;
-
   return (
     <div className="px-4 pt-2.5">
       {title ? (
@@ -354,74 +311,14 @@ function ModelList({
         </div>
       ) : null}
       <ul className="mt-1 divide-y divide-border/40">
-        {entries.map((entry, index) => {
+        {entries.map((entry) => {
           const name = resolveAllocationModelName(entry.model, models);
           const rec = recommendedEntryForModel(recommendedEntries, entry.model);
-          const isDragging = dragIndex === index;
-          const isDropTarget = overIndex === index && dragIndex !== null && dragIndex !== index;
           return (
             <li
               key={entry.model}
-              draggable={canReorder}
-              onDragStart={(event) => {
-                if (!canReorder) return;
-                setDragIndex(index);
-                setOverIndex(index);
-                event.dataTransfer.effectAllowed = "move";
-                event.dataTransfer.setData("text/plain", String(index));
-              }}
-              onDragOver={(event) => {
-                if (!canReorder || dragIndex === null) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = "move";
-                if (overIndex !== index) setOverIndex(index);
-              }}
-              onDrop={(event) => {
-                if (!canReorder || !onReorder) return;
-                event.preventDefault();
-                const raw = dragIndex ?? Number(event.dataTransfer.getData("text/plain"));
-                if (Number.isInteger(raw) && raw !== index) onReorder(raw, index);
-                setDragIndex(null);
-                setOverIndex(null);
-              }}
-              onDragEnd={() => {
-                setDragIndex(null);
-                setOverIndex(null);
-              }}
-              className={cn(
-                "flex min-h-9 items-center gap-2 py-0.5 transition-colors",
-                isDragging && "opacity-55",
-                isDropTarget && "rounded-[6px] bg-accent/50",
-              )}
+              className="flex min-h-9 items-center gap-2 py-0.5"
             >
-              {canReorder ? (
-                <button
-                  type="button"
-                  aria-label={`Reorder ${name}`}
-                  title="Drag or press Up/Down arrows to reorder"
-                  onKeyDown={(event) => {
-                    if (!onReorder) return;
-                    if (event.key === "ArrowUp" && index > 0) {
-                      event.preventDefault();
-                      onReorder(index, index - 1);
-                    } else if (event.key === "ArrowDown" && index < entries.length - 1) {
-                      event.preventDefault();
-                      onReorder(index, index + 1);
-                    }
-                  }}
-                  className="inline-flex size-5 shrink-0 cursor-grab items-center justify-center rounded-[4px] text-muted-foreground/65 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
-                >
-                  <GripVerticalIcon className="size-3.5" aria-hidden />
-                </button>
-              ) : null}
-              {showRankNumbers ? (
-                <span
-                  className="w-3.5 shrink-0 text-center text-[11px] font-medium tabular-nums text-muted-foreground"
-                  translate="no"
-                >
-                  {index + 1}
-                </span>
-              ) : null}
               <ModelIcon slug={entry.model} />
               <ModelName slug={entry.model} models={models} />
               {onEffort ? (
@@ -442,9 +339,6 @@ function ModelList({
       </ul>
       <div className="mt-1 flex min-h-8 items-center justify-between gap-2">
         <AddModelSelect models={models} taken={taken} recommendedEntries={recommendedEntries} onAdd={onAdd} />
-        {canReorder && reorderHint ? (
-          <span className="text-[11px] text-muted-foreground/75">{reorderHint}</span>
-        ) : null}
       </div>
     </div>
   );
@@ -454,14 +348,13 @@ function formatRecommendedList(
   seat: AllocationSeat,
   models: readonly AllocationModel[],
 ): string {
-  const sep = seatUsesOrder(seat) ? " → " : " · ";
   return seat.models
     .map((entry) => {
       const name = resolveAllocationModelName(entry.model, models);
       const effort = entry.effort ? (EFFORT_LABEL[entry.effort] ?? entry.effort) : null;
       return effort ? `${name} (${effort})` : name;
     })
-    .join(sep);
+    .join(" · ");
 }
 
 function SeatEditor({
@@ -489,10 +382,6 @@ function SeatEditor({
   const matchesRecommended = hasRecommended && seatsMatch(seat, recommended);
   const save = (next: AllocationSeat) => onSave(withSeat(stored, seatId, next));
   const taken = editable ? editable.models.map((entry) => entry.model) : [];
-  const mode = editable ? seatSelectionMode(editable) : "quota";
-  const showSelectionMode = editable ? shouldShowSelectionMode(editable) : false;
-  const showRankNumbers = Boolean(editable && showSelectionMode && seatUsesOrder(editable));
-  const reorderHint = showRankNumbers ? "Used from top to bottom on exhaustion" : "Drag to reorder";
 
   const applySeatRecommended = () => {
     if (!hasRecommended) return;
@@ -562,62 +451,14 @@ function SeatEditor({
             models={models}
             taken={taken}
             recommendedEntries={recommendedEntries}
-            showRankNumbers={showRankNumbers}
-            reorderHint={reorderHint}
             onAdd={addModel}
             onRemove={(slug) => save(removeSeatModel(editable, slug))}
             onEffort={(slug, effort) => save(setSeatModelEffort(editable, slug, effort))}
-            onReorder={(from, to) => save(reorderSeatModels(editable, from, to))}
           />
-          {showSelectionMode ? (
-            <div className="mx-4 mt-2 space-y-2 border-t border-border/50 pt-2.5 pb-1">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium leading-4 text-foreground">Selection mode</div>
-                  <div className="mt-0.5 text-[11px] leading-[15px] text-muted-foreground">
-                    {SELECTION_MODE_META[mode].description}
-                  </div>
-                </div>
-                <Select
-                  value={mode}
-                  onValueChange={(next) => {
-                    if (typeof next === "string" && (SELECTION_MODES as readonly string[]).includes(next)) {
-                      save(withSeatSelectionMode(editable, next as AllocationSelectionMode));
-                    }
-                  }}
-                >
-                  <SelectTrigger size="sm" className="w-40 min-w-40" aria-label="Selection mode">
-                    <SelectValue>{SELECTION_MODE_META[mode].label}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup align="end" alignItemWithTrigger={false}>
-                    {SELECTION_MODES.map((candidate) => (
-                      <SelectItem key={candidate} value={candidate}>
-                        <span className="block">
-                          <span className="block text-[12.5px] leading-4">{SELECTION_MODE_META[candidate].label}</span>
-                          <span className="mt-0.5 block text-[11px] leading-[14px] text-muted-foreground">
-                            {SELECTION_MODE_META[candidate].description}
-                          </span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              </div>
-              {mode === "custom" ? (
-                <div className="space-y-1">
-                  <TextField
-                    value={editable.selectionNote ?? ""}
-                    label="Custom selection condition"
-                    placeholder="e.g. Use Astra for backend debugging, Neon for UI and docs"
-                    allowEmpty
-                    onCommit={(text) => save(withSeatSelectionNote(editable, text))}
-                  />
-                  <p className="text-[11px] leading-[14px] text-muted-foreground">
-                    Automatic picks fall back to listed order.
-                  </p>
-                </div>
-              ) : null}
-            </div>
+          {editable.models.length >= 2 ? (
+            <p className="px-4 pt-1 pb-1 text-[11px] leading-[15px] text-muted-foreground">
+              Agents choose from these models based on the task, notes, and quota.
+            </p>
           ) : null}
         </>
       ) : null}
@@ -999,7 +840,6 @@ function SeatValueSummary({
       <span>None</span>
     );
   }
-  const sep = seatUsesOrder(seat) ? "→" : "·";
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       {followsLabel ? <RubatoStatusTag tone="neutral">{followsLabel}</RubatoStatusTag> : null}
@@ -1007,7 +847,7 @@ function SeatValueSummary({
         <span key={`${entry.model}-${index}`} className="inline-flex min-w-0 items-center gap-1.5">
           {index > 0 ? (
             <span className="shrink-0 text-[11px] text-muted-foreground/70" aria-hidden>
-              {sep}
+              ·
             </span>
           ) : null}
           <ModelChip slug={entry.model} name={nameOf(entry.model)} />

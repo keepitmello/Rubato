@@ -22,9 +22,6 @@ export type SeatId = (typeof SEAT_IDS)[number];
 
 export type AllocationEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
-export const SELECTION_MODES = ["quota", "priority", "random", "round-robin", "custom"] as const;
-export type AllocationSelectionMode = (typeof SELECTION_MODES)[number];
-
 export interface AllocationEntry {
   readonly model: string;
   readonly effort: AllocationEffort | null;
@@ -32,8 +29,6 @@ export interface AllocationEntry {
 
 export interface AllocationSeat {
   readonly models: readonly AllocationEntry[];
-  readonly selectionMode?: AllocationSelectionMode;
-  readonly selectionNote?: string;
 }
 
 export type AllocationRule =
