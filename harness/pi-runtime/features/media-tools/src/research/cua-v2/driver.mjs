@@ -6,6 +6,14 @@ import { actionRequest } from "./actions.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
+export function captureRefusal(data) {
+	const error = data?.screenshot_error ?? data?.error;
+	if (error?.code === "direct_capture_consent_required" ||
+		(error?.code === "px_capture_unavailable" && /^direct_capture_consent_required(?:\b|:)/.test(error.reason))) {
+		return Object.assign(desktopFailure("screen_recording_required"), { reason: "direct_capture_consent_required" });
+	}
+}
+
 export function desktopFailure(code, message = code, candidates) {
 	return Object.assign(new Error(message), { desktopCode: code, candidates });
 }
@@ -74,6 +82,10 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 		const result = await client.callTool({ name, arguments: { ...params, session } }, undefined,
 			{ timeout: 4500, signal, ...options });
 		const normalized = normalizeDriverResult(result);
+		if (params.include_screenshot) {
+			const refusal = captureRefusal(normalized.data);
+			if (refusal) throw refusal;
+		}
 		if (normalized.failed && !normalized.requiresReadback && !normalized.data?.effect &&
 			(normalized.data?.error?.code ?? normalized.data?.code) === "background_unavailable") normalized.effect = "refused";
 		if (normalized.failed && !normalized.requiresReadback && normalized.effect !== "refused") throw new Error("Driver request failed: " + name);

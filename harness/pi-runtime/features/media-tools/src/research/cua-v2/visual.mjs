@@ -41,6 +41,7 @@ function bindRemote(remote, frame, title) {
 }
 
 export function createVisualSurface({ driver, allowed, clock, remote, check }) {
+	let captureDenied;
 	let cache, mapping, boundRemote, captures = 0;
 	const cooldown = new Map();
 	function authorize() {
@@ -56,6 +57,7 @@ export function createVisualSurface({ driver, allowed, clock, remote, check }) {
 		authorize();
 		if (state.protectedContent || state.modalDepth || state.coverage.walk !== "complete" || state.coverage.projection !== "complete")
 			throw new Error("Protected or incomplete window");
+		if (captureDenied) throw captureDenied;
 		if (box) checkBox(box);
 
 		const { key, title } = await geometry(target);
@@ -65,7 +67,13 @@ export function createVisualSurface({ driver, allowed, clock, remote, check }) {
 			if (++captures > 12) throw new Error("Capture budget exceeded");
 			cooldown.set(target, clock());
 			mapping = undefined;
-			const frame = await driver.capture(target);
+			let frame;
+			try { frame = await driver.capture(target); }
+			catch (error) {
+				cache = mapping = undefined;
+				if (error.desktopCode === "screen_recording_required") captureDenied = error;
+				throw error;
+			}
 			authorize();
 			const projected = projectObservation(frame);
 			if (projected.protectedContent || projected.truncated || frame.modal || !frame.capture_id || frame.display_only)

@@ -203,3 +203,34 @@ test("scope foreground separately, approve logical type once, reapprove Send aft
 	assert.deepEqual(log, ["fill", "approve:type", "type", "approve:foreground", "approve:type", "type", "type", "approve:click", "click"]);
 	assert.equal(value.length, 150);
 });
+
+test("native observations survive direct-capture refusal; only fresh AX evidence can finish", async () => {
+	const { captureRefusal } = await import("./src/research/cua-v2/driver.mjs");
+	for (const drift of [false, true]) {
+		let captures = 0, value = "56";
+		const target = { pid: 2, window_id: 3, is_on_screen: true, bounds: {} };
+		const driver = {
+			windows: () => [target],
+			capture() {
+				captures++;
+				throw captureRefusal({ screenshot_error: { code: "px_capture_unavailable", reason: "direct_capture_consent_required: hidden" } });
+			},
+			observe: () => ({ elements: [], observations: [
+				{ role: "AXStaticText", label: "필드 편집", value, secret: "omit" }, { value: 0 }, { value: false },
+				{ secure: true, value: "private" }, {}, { text: "" },
+			] }),
+		};
+		const client = createController({ driver, target, signal: new AbortController().signal, lease: { held: true },
+			grant: { expiresAt: Infinity }, allowVisualCrops: () => true });
+		const call = (tool, args = {}) => client.handleRequest({ tool, args });
+		const { observation, observations, signal } = await call("observe");
+		assert.deepEqual(observations, [{ role: "AXStaticText", label: "필드 편집", value }, { value: 0 }, { value: false }]);
+		assert.equal(signal, undefined);
+		for (let i = 0; i < 2; i++) assert.equal((await call("inspect", { observation, regions: true })).signal, "visual_unavailable");
+		assert.equal(captures, 1);
+		if (drift) value = "57";
+		const finish = call("finish", { observation, answer: "56" });
+		if (drift) await assert.rejects(finish, /not verified/);
+		else assert.ok((await finish).verified);
+	}
+});

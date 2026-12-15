@@ -390,6 +390,7 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	if (recoverCheckpoint(saved) === "Uncertain" || controller?.unresolved) return { ...uncertainDesktopResult(saved), stopped };
 	if (stopped) return { ok: false, stopped, ...(timedOut ? { code: "execution_timeout" } : {}), error: timedOut ? "execution_timeout" : "Computer-use worker stopped" };
 	const code = controller?.error || result.code || (result.timedOut ? "execution_timeout" : result.toolCalls ? "target_changed" : "provider_unavailable");
+	if (code === "screen_recording_required" && controller?.visualReason) result.reason = controller.visualReason;
 	if (code === "approval_surface_unavailable") result.error = "Open the task in Rubato desktop to approve this action. No action was dispatched while awaiting approval.";
 	return result.ok ? result : { ...result, code, blocked: true, lastVerified: saved?.lastVerified?.id };
 }

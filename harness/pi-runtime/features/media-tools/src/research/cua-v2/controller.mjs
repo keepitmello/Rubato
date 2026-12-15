@@ -53,7 +53,7 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 	let destination = target, foreground = false;
 	const surface = () => createVisualSurface({ driver, allowed: allowVisualCrops, clock, remote: scope.remote, check });
 	let visual = surface();
-	let finalGuard, state, answer, pending, lastVerified, blocker;
+	let finalGuard, state, answer, pending, lastVerified, blocker, visualRefusal;
 	const completed = [];
 	let remaining = scope.budget;
 	let busy = false;
@@ -75,6 +75,8 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 		const fresh = await read(cancelled);
 		if (finalGuard && target !== destination) return false;
 		if (finalGuard) rematch(fresh, finalGuard);
+		if (state.observations.length && !lastVerified && (fresh.protectedContent ||
+			JSON.stringify(state.observations) !== JSON.stringify(fresh.observations))) return false;
 		return fresh.context === state.context;
 	}
 	async function act(plan, phase) {
@@ -233,7 +235,8 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 	return {
 		get resumeData() { return this.checkpoint ? { id: this.checkpoint, completed: completed.slice(), remaining } : undefined; },
 		get checkpoint() { return !pending && !blocker && !busy && !answer ? lastVerified?.id : undefined; },
-		get error() { return blocker; },
+		get error() { return blocker ?? (!answer && visualRefusal?.desktopCode); },
+		get visualReason() { return visualRefusal?.reason; },
 		get unresolved() { return !!pending; },
 		cancel(reason) { local.abort(new Error(reason)); },
 		async handleRequest({ tool, args }, phase = () => {}) {
@@ -261,11 +264,21 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 						return redactObservation(state);
 					}
 					if (args.regions || args.zoom) {
-						const result = await visual.inspect(target, state, args.zoom);
-						return { observation: state.id, ...result };
+						try {
+							const result = await visual.inspect(target, state, args.zoom);
+							visualRefusal = undefined;
+							return { observation: state.id, ...result };
+						} catch (error) {
+							check();
+							if (pending || scope.remote || error.desktopCode !== "screen_recording_required" ||
+								state.coverage.content !== "semantic") throw error;
+							visualRefusal = error;
+							return { observation: state.id, signal: "visual_unavailable", code: error.desktopCode,
+								reason: error.reason, next: "Use AX observations or a targeted AX query." };
+						}
 					}
 				}
-				if (tool !== "finish" || !text(args.answer) || !args.answer.trim() || !state.controls.length ||
+				if (tool !== "finish" || !text(args.answer) || !args.answer.trim() || (!state.controls.length && (!state.observations.length || scope.remote || lastVerified)) ||
 					(scope.editDraft && !lastVerified) || !await verifyFinal()) throw new Error("Final outcome not verified");
 				check();
 				answer = args.answer.trim();

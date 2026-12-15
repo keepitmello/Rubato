@@ -19,6 +19,32 @@ export function modalStack(raw) {
 	return stack;
 }
 
+// SwiftUI supplies semantic observations without element tokens. Never turn them into refs.
+function nativeEvidence(items) {
+	const rows = [];
+	let budget = 2048;
+	for (const item of Array.isArray(items) ? items.slice(0, 32) : []) {
+		if (!item || item.protected || item.secure || item.is_secure ||
+			/secure|password|passcode|암호|비밀번호/i.test([item.role, item.subrole, item.label].join(" "))) continue;
+		const row = typeof item === "string" ? item.slice(0, 256) : {};
+		if (typeof row === "string") {
+			if (!row.trim()) continue;
+		} else {
+			for (const key of ["role", "label", "value", "text"]) {
+				const value = item[key];
+				if (typeof value === "string" && value.trim()) row[key] = value.slice(0, 256);
+				else if (key === "value" && (Number.isFinite(value) || typeof value === "boolean")) row[key] = value;
+			}
+			if (!row.text && !row.label && row.value === undefined) continue;
+		}
+		budget -= JSON.stringify(row).length + 1;
+		if (budget < 0) break;
+		rows.push(row);
+		if (rows.length === 8) break;
+	}
+	return rows;
+}
+
 export function projectObservation(raw, previous, { panels = false } = {}) {
 	const stack = modalStack(raw);
 	if (stack.length && !panels) throw new Error("Unexpected modal");
@@ -55,15 +81,14 @@ export function projectObservation(raw, previous, { panels = false } = {}) {
 	const contentControls = controls.filter(c => !/^(AX)?(Window|Group|WebArea|MenuBar|MenuBarItem|Menu|MenuItem)$/.test(c.role));
 	const chromeOnly = contentControls.length > 0 && contentControls.length <= 3
 		&& contentControls.every(c => /^(AX)?Button$/.test(c.role) && c.chrome);
+	const observations = protectedContent ? [] : nativeEvidence(raw.observations);
 	const coverage = {
 		walk: raw.degraded_reason ? "unavailable" : raw.truncated ? "partial" : "complete",
 		projection: incomplete || raw.query ? "partial" : "complete",
 		modelViewLimited: false,
-		content: raw.degraded_reason ? "unavailable" : (contentControls.length && !chromeOnly) ? "semantic" : "sparse",
+		content: raw.degraded_reason ? "unavailable" : (observations.length || contentControls.length && !chromeOnly) ? "semantic" : "sparse",
 	};
 	const context = JSON.stringify([raw.pid, raw.window_id, raw.document ?? raw.document_id ?? raw.document_url ?? raw.elements.find(e => e.role === "AXWindow")?.document, raw.modal_id, stack.map(e => [e.role, e.identifier, e.label])]);
-	const observations = protectedContent || !Array.isArray(raw.observations) ? [] : raw.observations.slice(0, 8)
-		.map(item => typeof item === "string" ? item.slice(0, 256) : { text: String(item?.text ?? "").slice(0, 256) });
 	return { observations, modalDepth: stack.length, generation, id: "o" + generation, controls, coverage, protectedContent, context,
 		revision: raw.ui_tree_revision, snapshot: raw.snapshot_id, truncated: coverage.walk !== "complete" || coverage.projection !== "complete" };
 }
@@ -96,7 +121,7 @@ export function evaluatePostcondition(state, predicate) {
 export function redactObservation(state, ref) {
 	const controls = ref ? [resolveReference(state, state.id, ref)] : state.controls;
 	const rows = [];
-	let budget = 4096;
+	let budget = 4096 - JSON.stringify(state.observations).length;
 	for (const control of controls) {
 		const row = visible(control);
 		budget -= JSON.stringify(row).length;
