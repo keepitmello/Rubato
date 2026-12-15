@@ -479,6 +479,7 @@ jobs:
           # Runtime smoke check: load native externals from packaged server.asar via Rubato.exe
           OUT_DIR_WIN="$(cygpath -w "${OUT_DIR}")"
           ELECTRON_RUN_AS_NODE=1 "${OUT_DIR}/win-unpacked/Rubato.exe" --input-type=module -e '
+            import { statSync } from "node:fs";
             import { createRequire } from "node:module";
             import path from "node:path";
             const serverAsar = path.join(process.argv[1], "win-unpacked", "resources", "server.asar");
@@ -489,6 +490,17 @@ jobs:
               if (!deps.includes(name)) continue;
               req(name);
               console.log(`[smoke] loaded ${name} from server.asar`);
+            }
+            // Windows cannot load ELF libraries. Check the files WSL will extract instead.
+            for (const file of [
+              "node-pty/prebuilds/linux-x64/pty.node",
+              "@yuuang/ffi-rs-linux-x64-gnu/ffi-rs.linux-x64-gnu.node",
+              "@ff-labs/fff-bin-linux-x64-gnu/libfff_c.so",
+              "@koromix/koffi-linux-x64/linux_x64/koffi.node",
+            ]) {
+              const entry = statSync(path.join(serverAsar, "node_modules", file));
+              if (!entry.isFile() || !entry.size) throw new Error(`Invalid WSL runtime file: ${file}`);
+              console.log(`[smoke] found WSL ${file}`);
             }
           ' "${OUT_DIR_WIN}"
 

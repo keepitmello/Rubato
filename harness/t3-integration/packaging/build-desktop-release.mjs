@@ -380,14 +380,15 @@ export async function selectT3RuntimeExternalDeps(
 
 async function installHoistedProdDeps(
   targetDir,
-  { pnpmBin, cleanEnv, allowBuildsYaml = "", platform, arch },
+  { pnpmBin, cleanEnv, allowBuildsYaml = "", platform, arch, includeWsl = false },
 ) {
   // pnpm 12+ reads nodeLinker/shamefullyHoist from pnpm-workspace.yaml and ignores .npmrc;
   // keep .npmrc as well for older pnpm versions.
   await writeFile(path.join(targetDir, ".npmrc"), "node-linker=hoisted\nshamefully-hoist=true\n", "utf8");
+  const wslTargets = includeWsl ? "    - linux\n  libc:\n    - glibc\n" : "";
   const archBlock =
     platform && arch
-      ? `supportedArchitectures:\n  os:\n    - ${platform}\n  cpu:\n    - ${arch}\n`
+      ? `supportedArchitectures:\n  os:\n    - ${platform}\n${wslTargets}  cpu:\n    - ${arch}\n`
       : "";
   const wsYaml = `packages: []\nnodeLinker: hoisted\nshamefullyHoist: true\nstrictDepBuilds: false\n${archBlock}${allowBuildsYaml}`;
   await writeFile(path.join(targetDir, "pnpm-workspace.yaml"), wsYaml, "utf8");
@@ -401,6 +402,7 @@ async function installHoistedProdDeps(
     await pruneStagedNodeModules(path.join(targetDir, "node_modules"), {
       targetPlatform: platform,
       targetArch: arch,
+      includeWsl,
     });
   }
 }
@@ -478,7 +480,10 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
       `${JSON.stringify({ name: "rubato-server", version, private: true, type: "module", dependencies: serverDeps }, null, 2)}\n`,
       "utf8",
     );
-    await installHoistedProdDeps(serverStageDir, { pnpmBin, cleanEnv, allowBuildsYaml, platform, arch });
+    // DesktopWslServerTree extracts this same archive for Linux Node, not the Electron app.
+    await installHoistedProdDeps(serverStageDir, {
+      pnpmBin, cleanEnv, allowBuildsYaml, platform, arch, includeWsl: true,
+    });
     serverAsarPath = path.join(path.dirname(appRootDir), "server.asar");
     await rm(`${serverAsarPath}.unpacked`, { recursive: true, force: true });
     const { createPackageWithOptions } = resolveT3AsarModule(resolvedT3);
