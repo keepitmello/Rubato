@@ -279,14 +279,17 @@ test("packagedRuntimeEnv populates PI_CODING_AGENT_DIR and preserves explicit pr
   assert.equal(resolveAgentDir({ HOME: f.home, RUBATO_PI_AGENT_DIR: customDir }), resolve(customDir));
 
   const winEnv = withStandardToolEnv(
-    { USERPROFILE: "C:\\Users\\wy", Path: "C:\\Windows\\System32" },
+    { USERPROFILE: "C:\\Users\\wy", PATH: "C:\\Old", Path: "C:\\Windows\\System32", PI_CODING_AGENT_DIR: "/stale/pi", RUBATO_PI_CODING_AGENT_DIR: "/canonical/rubato" },
     { platform: "win32", runAsNode: true, ensureAgentDir: true },
   );
   assert.equal(winEnv.ELECTRON_RUN_AS_NODE, "1");
   assert.equal(winEnv.PATH, undefined);
   assert.ok(winEnv.Path.includes("C:\\Users\\wy\\.bun\\bin"));
+  assert.ok(winEnv.Path.includes("C:\\Old"));
   assert.ok(winEnv.Path.includes("C:\\Windows\\System32"));
   assert.equal(winEnv.Path.includes("/opt/homebrew/bin"), false);
+  assert.equal(winEnv.PI_CODING_AGENT_DIR, resolve("/canonical/rubato"));
+  assert.equal(winEnv.RUBATO_PI_CODING_AGENT_DIR, resolve("/canonical/rubato"));
 
   const posixPath = buildToolSearchPath({ HOME: "/home/u", PATH: "/usr/bin:/bin" }, { platform: "darwin" });
   assert.equal(posixPath.pathKey, "PATH");

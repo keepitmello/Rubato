@@ -17,13 +17,15 @@ export interface RunAgyAcpTurnInput {
   readonly env?: NodeJS.ProcessEnv;
   readonly extraEnv?: Readonly<Record<string, string | undefined>>;
   readonly addDirs?: readonly string[];
-  readonly tools?: boolean;
+  readonly tools?: boolean | "read-only";
   readonly logPath?: string;
   readonly timeoutMs?: number;
   readonly clientName?: string;
   readonly signal?: AbortSignal;
   readonly onSpawn?: (child: ChildProcess) => void;
   readonly spawnProcess?: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+  readonly stopGraceMs?: number;
+  readonly stopDeadlineMs?: number;
 }
 
 export interface RunAgyAcpTurnResult {

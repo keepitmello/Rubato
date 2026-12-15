@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { isAgyModelId, runAgyAcpTurn } from "./model-core/agy-acp-run.mjs";
 import {
   TITLE_ENTRY,
   TITLE_SYSTEM_PROMPT,
@@ -49,32 +50,80 @@ export function titleFromResponse(response) {
   return parseTitle(response?.content ?? response);
 }
 
-export async function refreshSessionTitle(pi, ctx, state, { loadModels = loadTitleModels, language = loadLanguage } = {}) {
+export async function refreshSessionTitle(pi, ctx, state, {
+  loadModels = loadTitleModels,
+  language = loadLanguage,
+  runAgyTitle = runAgyAcpTurn,
+  env = process.env,
+} = {}) {
   if (state.locked) return;
   const texts = userTextsFromEntries(ctx.sessionManager?.getEntries?.() ?? ctx.sessionManager?.getBranch?.() ?? []);
   if (texts.length === 0) return;
 
-  const { model, reasoning } = pickTitleModel(ctx.modelRegistry, ctx.model, loadModels());
+  const prompt = buildTitlePrompt(texts, state.lastAuto, language());
   const complete = ctx.modelRegistry?.complete;
-  if (!model || typeof complete !== "function") return;
+  let proposed = null;
 
-  const response = await complete.call(ctx.modelRegistry, model, {
-    systemPrompt: TITLE_SYSTEM_PROMPT,
-    messages: [
-      {
-        role: "user",
-        // 엔진이 첫 메시지를 잘라 붙인 기본 이름은 제목이 아니므로, 자동 제목만 넘긴다.
-        content: [{ type: "text", text: buildTitlePrompt(texts, state.lastAuto, language()) }],
-        timestamp: Date.now(),
-      },
-    ],
-  }, {
-    cacheRetention: "none",
-    sessionId: `rubato-title-${Date.now()}`,
-    ...(reasoning ? { reasoning } : {}),
-  });
+  for (const candidate of loadModels()) {
+    const modelId = `${candidate.provider}/${candidate.id}`;
+    if (isAgyModelId(modelId)) {
+      const res = await runAgyTitle({
+        model: modelId,
+        thinking: candidate.reasoning,
+        systemPrompt: TITLE_SYSTEM_PROMPT,
+        message: prompt,
+        cwd: ctx?.cwd ?? ctx?.sessionManager?.getCwd?.(),
+        env,
+        tools: false,
+        timeoutMs: 30_000,
+        clientName: "rubato-session-title",
+      }).catch(() => ({ code: 1, stdout: "" }));
+      if (res?.code === 0) {
+        proposed = parseTitle(res.stdout);
+        if (proposed) break;
+      }
+      continue;
+    }
+    if (typeof complete !== "function") continue;
+    const found = ctx.modelRegistry?.find?.(candidate.provider, candidate.id);
+    if (!found) continue;
+    if (typeof ctx.modelRegistry.hasConfiguredAuth === "function" && !ctx.modelRegistry.hasConfiguredAuth(found)) continue;
+    const response = await complete.call(ctx.modelRegistry, found, {
+      systemPrompt: TITLE_SYSTEM_PROMPT,
+      messages: [
+        {
+          role: "user",
+          // 엔진이 첫 메시지를 잘라 붙인 기본 이름은 제목이 아니므로, 자동 제목만 넘긴다.
+          content: [{ type: "text", text: prompt }],
+          timestamp: Date.now(),
+        },
+      ],
+    }, {
+      cacheRetention: "none",
+      sessionId: `rubato-title-${Date.now()}`,
+      ...(candidate.reasoning ? { reasoning: candidate.reasoning } : {}),
+    });
+    proposed = titleFromResponse(response);
+    if (proposed) break;
+  }
 
-  const proposed = titleFromResponse(response);
+  if (!proposed && ctx.model && typeof complete === "function") {
+    const response = await complete.call(ctx.modelRegistry, ctx.model, {
+      systemPrompt: TITLE_SYSTEM_PROMPT,
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: prompt }],
+          timestamp: Date.now(),
+        },
+      ],
+    }, {
+      cacheRetention: "none",
+      sessionId: `rubato-title-${Date.now()}`,
+    });
+    proposed = titleFromResponse(response);
+  }
+  if (!proposed) return;
   const current = currentName(pi, ctx);
   if (!shouldRetitle({ current, proposed, locked: state.locked })) {
     paintTabTitle(ctx, current);

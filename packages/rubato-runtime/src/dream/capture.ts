@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 
 import { ARCHIVE_DIR, fileRefusals, isReadOnly, protectedSpans, sizeCap, type StoreChange } from "./gate"
 import { NO_USAGE, addUsage, confinedEnv, runJob, type JobUsage, type SpawnJob } from "./job"
-import type { ChildLaunch, DreamAttempt, DreamRung } from "./runner"
+import type { ChildLaunchInput, DreamAttempt, DreamRung } from "./runner"
 
 // Capture, as narrow jobs instead of one long agent run:
 //   1. extract: one batch of condensed sessions -> candidate items as JSON (no store, no tools);
@@ -230,7 +230,7 @@ export interface CaptureOptions {
   readonly outDir: string
   readonly sessions: readonly TranscriptInput[]
   readonly ladder: readonly DreamRung[]
-  readonly launch: ChildLaunch
+  readonly launch: ChildLaunchInput
   readonly prompts: { readonly extract: string; readonly integrate: string }
   readonly env: NodeJS.ProcessEnv
   /** Folders the store's sessions ran in: no job environment may name one. */

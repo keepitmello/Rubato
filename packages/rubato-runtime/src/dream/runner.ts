@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { createWriteStream, existsSync, readFileSync, readdirSync } from "node:fs"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import {
@@ -48,6 +48,21 @@ export interface ChildLaunch {
   readonly command: string
   readonly prefixArgs: readonly string[]
   readonly env?: Readonly<Record<string, string>>
+}
+
+export type ChildLaunchInput = ChildLaunch | (() => Promise<ChildLaunch>)
+
+export async function resolveChildLaunch(launch: ChildLaunchInput): Promise<ChildLaunch> {
+  return typeof launch === "function" ? launch() : launch
+}
+
+/** Copies PROMPTING_STANDARD into the run scratch directory so AGY children can read it without repo write access. */
+export async function stagePromptingStandard(env: NodeJS.ProcessEnv, runDir: string): Promise<string | undefined> {
+  const src = env.PROMPTING_STANDARD?.trim()
+  if (!src || !existsSync(src)) return undefined
+  const dest = join(runDir, "prompting-standard.md")
+  await copyFile(src, dest)
+  return dest
 }
 
 export interface ChildResult {
@@ -111,7 +126,7 @@ export interface RunDreamOptions {
   readonly paths: MemoryIdentityPaths
   readonly sessions: readonly SessionFile[]
   readonly ladder: readonly DreamRung[]
-  readonly launch: ChildLaunch
+  readonly launch: ChildLaunchInput
   readonly systemPrompt: string
   readonly env: NodeJS.ProcessEnv
   /** Folders the store's sessions ran in; their git repositories are what claims are checked against. */
@@ -136,6 +151,7 @@ export interface RunDreamOptions {
   readonly jobs?: { readonly prompts: { readonly extract: string; readonly integrate: string }; readonly spawnJob?: SpawnJob }
   readonly now?: () => number
   readonly spawnChild?: SpawnChild
+  readonly runAgyChild?: typeof runAgyAcpTurn
   readonly transcriptBudgetChars?: number
   readonly childTimeoutMs?: number
 }
@@ -311,6 +327,7 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
     }
     await writeFile(join(runDir, "capture.json"), `${JSON.stringify({ ...capture, reportLines: undefined }, null, 2)}\n`, "utf8")
   }
+  const stagedStandard = await stagePromptingStandard(options.env, runDir)
   for (const [index, rung] of (options.jobs === undefined ? options.ladder : []).entries()) {
     // Every rung starts from a clean branch at the same base: a rung that died leaves nothing behind.
     await prepare()
@@ -329,9 +346,11 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
       CONSOLIDATION_PATH: guide,
       PROJECT_DIRS: projectDirs.join(":"),
       DREAM_STORE: options.store,
+      ...(stagedStandard === undefined ? {} : { PROMPTING_STANDARD: stagedStandard }),
     }
-    const result = isAgyModelId(rung.model) && options.spawnChild === undefined
-      ? await runAgyAcpTurn({
+    let result: { readonly code: number | null; readonly error?: string | null }
+    if (isAgyModelId(rung.model)) {
+      result = await (options.runAgyChild ?? runAgyAcpTurn)({
         model: rung.model,
         ...(rung.thinking === undefined ? {} : { thinking: rung.thinking }),
         systemPrompt: options.systemPrompt,
@@ -339,26 +358,35 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
         cwd: worktree,
         env: options.env,
         extraEnv: dreamExtraEnv,
-        addDirs: [worktree, runDir, outDir, ...projectDirs],
+        addDirs: [worktree, runDir, outDir],
         tools: true,
         logPath,
         timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
         clientName: "rubato-dream",
       })
-      : await spawnChild({
-        command: options.launch.command,
-        args: childArgs(options.launch, promptPath, join(runDir, "session"), rung, "Run the dream now."),
+    } else {
+      let resolvedLaunch: ChildLaunch
+      try {
+        resolvedLaunch = await resolveChildLaunch(options.launch)
+      } catch (error) {
+        attempts.push({ model: rung.model, ok: false, error: error instanceof Error ? error.message : String(error) })
+        continue
+      }
+      result = await spawnChild({
+        command: resolvedLaunch.command,
+        args: childArgs(resolvedLaunch, promptPath, join(runDir, "session"), rung, "Run the dream now."),
         cwd: worktree,
-        env: { ...options.env, ...options.launch.env, ...dreamExtraEnv },
+        env: { ...options.env, ...resolvedLaunch.env, ...dreamExtraEnv },
         logPath,
         timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
       })
+    }
     if (result.code === 0) {
       attempts.push({ model: rung.model, ok: true })
       childOk = true
       break
     }
-    attempts.push({ model: rung.model, ok: false, error: await failureLine(join(runDir, `child-${index + 1}.log`), result.code) })
+    attempts.push({ model: rung.model, ok: false, error: result.error || await failureLine(logPath, result.code) })
   }
   const modelField = { ...(usedModel === undefined ? {} : { model: usedModel }), attempts, ...(usage === undefined ? {} : { usage }) }
   // Trials keep the same evidence for comparison; collectPending only consumes landed project runs.

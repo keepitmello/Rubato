@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join, posix as posixPath, win32 as win32Path } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const MIN_MAJOR = 24;
@@ -65,8 +65,33 @@ export function runningNode(proc = process) {
   return parsed;
 }
 
-export function listNodeCandidates(home = homedir(), extra = []) {
-  const bins = [...extra, "/opt/homebrew/bin/node", "/usr/local/bin/node"];
+export function listNodeCandidates(home = homedir(), extra = [], { env = process.env, platform = process.platform } = {}) {
+  const p = platform === "win32" ? win32Path : posixPath;
+  const delim = platform === "win32" ? ";" : delimiter;
+  const binName = platform === "win32" ? "node.exe" : "node";
+  const pathEntries = Object.entries(env ?? {})
+    .filter(([key]) => key.toUpperCase() === "PATH")
+    .flatMap(([, value]) => String(value ?? "").split(delim))
+    .map((dir) => dir.trim())
+    .filter(Boolean)
+    .map((dir) => p.join(dir, binName));
+
+  if (platform === "win32") {
+    const programFiles = env?.ProgramFiles || "C:\\Program Files";
+    const localAppData = env?.LOCALAPPDATA || p.join(home, "AppData", "Local");
+    const nvmSymlink = env?.NVM_SYMLINK;
+    const fnmPath = env?.FNM_MULTISHELL_PATH;
+    return [
+      ...extra,
+      ...pathEntries,
+      ...(fnmPath ? [p.join(fnmPath, binName)] : []),
+      ...(nvmSymlink ? [p.join(nvmSymlink, binName)] : []),
+      p.join(programFiles, "nodejs", binName),
+      p.join(localAppData, "Programs", "nodejs", binName),
+    ].filter(Boolean);
+  }
+
+  const bins = [...extra, ...pathEntries, "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
   const nvmRoot = nvmVersionsRoot(home);
   if (existsSync(nvmRoot)) {
     for (const name of readdirSync(nvmRoot)) {
@@ -122,11 +147,11 @@ export function selectNodeForEngine(engine, {
  * the app bundle binary; on macOS, Pi's native modules can register it with loginwindow so
  * when the short-lived child exits, loginwindow terminates the real app's helpers too.
  */
-export async function resolveStandaloneNodeForChild(env = process.env) {
+export async function resolveStandaloneNodeForChild(env = process.env, platform = process.platform) {
   if (!process.versions.electron) return process.execPath;
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
   const remembered = await readFile(join(home, ".rubato-pi", "node-path"), "utf8").catch(() => "");
-  const node = pickNode(listNodeCandidates(home, [remembered.trim()].filter(Boolean)), {
+  const node = pickNode(listNodeCandidates(home, [remembered.trim()].filter(Boolean), { env, platform }), {
     accepts: (candidate) => nodeSatisfiesCandidate(candidate.text),
   });
   if (!node) throw new Error("Rubato child jobs need a standalone Node.js 24.15+ or 26+.");

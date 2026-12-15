@@ -28,7 +28,7 @@
 // next heartbeat tick (docsReportLine), so the companion reads it when it wakes and tells the user.
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
 import { docsRootPath, docsRootProblem, memoryPiecePath } from '../companion.mjs';
@@ -498,8 +498,23 @@ export async function runDocsDream({ env = process.env, settings, launch, spawnC
     const byRepo = new Map();
     for (const root of ready.filter((item) => item.mode === 'branch')) byRepo.set(root.repo, [...(byRepo.get(root.repo) ?? []), root.scope]);
     for (const [repo, scopes] of byRepo) openWorktree(repo, scopes, runDir, opened);
+    const reportSnapshotsDir = path.join(runDir, 'reports');
     reports = ready.filter((root) => root.mode === 'report')
-      .map((root) => ({ ...root, before: root.repo ? repoFingerprint(root.repo) : folderFingerprint(root.resolved) }));
+      .map((root, idx) => {
+        // Copy report-only roots into a scratch snapshot so an autonomous tool child never gets
+        // write access to the live report directory.
+        const snapshotPath = path.join(reportSnapshotsDir, String(idx + 1));
+        mkdirSync(reportSnapshotsDir, { recursive: true });
+        cpSync(root.resolved, snapshotPath, {
+          recursive: true,
+          filter: (src) => path.basename(src) !== '.git' && path.basename(src) !== 'node_modules',
+        });
+        return {
+          ...root,
+          snapshotPath,
+          before: root.repo ? repoFingerprint(root.repo) : folderFingerprint(root.resolved),
+        };
+      });
 
     const plan = {
       job: 'docs', runAt: localIso(at), runDate, manual, cadence: settings.dream.docs.cadence,
@@ -512,7 +527,7 @@ export async function runDocsDream({ env = process.env, settings, launch, spawnC
           return { path: root.path, mode: 'branch', repo: root.repo, work: path.join(open.worktree, root.scope), base: open.base.slice(0, 12),
             locked: open.locked.filter((rel) => inScope(rel, [root.scope])).map((rel) => path.join(open.worktree, rel)) };
         }),
-        ...reports.map((root) => ({ path: root.path, mode: 'report', work: root.resolved,
+        ...reports.map((root) => ({ path: root.path, mode: 'report', work: root.snapshotPath,
           locked: immutableFiles(root.resolved) })),
       ],
       skipped: skipped.map(({ path: rootPath, mode, reason }) => ({ path: rootPath, mode, reason })),
@@ -526,9 +541,9 @@ export async function runDocsDream({ env = process.env, settings, launch, spawnC
     let ok = false;
     for (const [index, rung] of models.entries()) {
       const logPath = path.join(runDir, `child-${index + 1}.log`);
-      const useAgy = isAgyModelId(rung.model) && (runAgyChild !== undefined || spawnChild === spawnLogged);
-      const exit = useAgy
-        ? await (runAgyChild ?? runAgyAcpTurn)({
+      let exit;
+      if (isAgyModelId(rung.model)) {
+        exit = await (runAgyChild ?? runAgyAcpTurn)({
           model: rung.model,
           thinking: rung.thinking,
           systemPrompt: readFileSync(promptPath, 'utf8'),
@@ -536,22 +551,34 @@ export async function runDocsDream({ env = process.env, settings, launch, spawnC
           cwd: workHome,
           env: childEnv(env),
           extraEnv: { SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir },
-          addDirs: [workHome, runDir, outDir, ...opened.map((item) => item.worktree), ...reports.map((item) => item.resolved)],
+          addDirs: [workHome, runDir, outDir, ...opened.map((item) => item.worktree)],
           tools: true,
           logPath,
           timeoutMs,
           clientName: 'rubato-docs-dream',
-        })
-        : await spawnChild({
-          command: launch.command,
-          args: childArgs(launch, { promptPath, sessionDir: path.join(runDir, 'session'), rung, launchModel }),
+        });
+      } else {
+        let resolvedLaunch;
+        try {
+          resolvedLaunch = typeof launch === 'function' ? await launch() : launch;
+        } catch (error) {
+          attempts.push({ model: rung.model, ok: false, error: error instanceof Error ? error.message : String(error) });
+          continue;
+        }
+        exit = await spawnChild({
+          command: resolvedLaunch.command,
+          args: childArgs(resolvedLaunch, { promptPath, sessionDir: path.join(runDir, 'session'), rung, launchModel }),
           cwd: workHome,
-          env: workEnv(childEnv(env), { ...launch.env, SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir }),
+          env: workEnv(childEnv(env), { ...resolvedLaunch.env, SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir }),
           logPath, timeoutMs,
         });
+      }
       const reported = readJson(plan.out.result);
       if (exit.code === 0 && reported) { attempts.push({ model: rung.model, ok: true }); ok = true; break; }
-      attempts.push({ model: rung.model, ok: false, error: lastLine(logPath, exit.code, reported) });
+      const errorText = exit.code === 0 && !reported
+        ? 'child exited 0 without writing out/result.json'
+        : (exit.error || lastLine(logPath, exit.code, reported));
+      attempts.push({ model: rung.model, ok: false, error: errorText });
       rmSync(plan.out.result, { force: true });
     }
     for (const rel of homeLockedHere.splice(0)) setLocked(path.join(workHome, rel), false);

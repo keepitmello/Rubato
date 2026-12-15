@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { launchProductModel } from "@rubato/model-core"
 
 import { isAgyDreamModel, runAgyDreamJob } from "./agy-job"
-import { failureLine, type ChildLaunch, type DreamAttempt, type DreamRung } from "./runner"
+import { failureLine, resolveChildLaunch, type ChildLaunch, type ChildLaunchInput, type DreamAttempt, type DreamRung } from "./runner"
 
 // A memory job is one judgement by one model call, with no tools. Its whole input rides in the
 // message and its answer is the final reply; the runner reads, checks and writes everything. A model
@@ -40,7 +40,7 @@ export type SpawnJob = (input: {
 }) => Promise<{ readonly code: number | null; readonly stdout: string }>
 
 export interface JobRequest<T> {
-  readonly launch: ChildLaunch
+  readonly launch: ChildLaunchInput
   readonly ladder: readonly DreamRung[]
   readonly systemPrompt: string
   readonly message: string
@@ -112,25 +112,35 @@ export async function runJob<T>(request: JobRequest<T>): Promise<JobResult<T>> {
   for (const [index, rung] of request.ladder.entries()) {
     const sessionDir = join(request.dir, `session-${index + 1}`)
     const logPath = join(request.dir, `job-${index + 1}.log`)
-    const result = isAgyDreamModel(rung.model) && request.spawnJob === undefined
-      ? await runAgyDreamJob({
+    let result: { readonly code: number | null; readonly stdout: string }
+    if (isAgyDreamModel(rung.model) && request.spawnJob === undefined) {
+      result = await runAgyDreamJob({
         model: rung.model,
         ...(rung.thinking === undefined ? {} : { thinking: rung.thinking }),
         systemPrompt: request.systemPrompt,
         message: request.message,
         cwd: request.dir,
-        env: { ...request.env, ...request.launch.env },
+        env: request.env,
         logPath,
         timeoutMs: request.timeoutMs ?? JOB_TIMEOUT_MS,
       })
-      : await spawnJob({
-        command: request.launch.command,
-        args: jobArgs(request.launch, promptPath, sessionDir, rung, request.message),
+    } else {
+      let resolvedLaunch: ChildLaunch
+      try {
+        resolvedLaunch = await resolveChildLaunch(request.launch)
+      } catch (error) {
+        attempts.push({ model: rung.model, ok: false, error: error instanceof Error ? error.message : String(error) })
+        continue
+      }
+      result = await spawnJob({
+        command: resolvedLaunch.command,
+        args: jobArgs(resolvedLaunch, promptPath, sessionDir, rung, request.message),
         cwd: request.dir,
-        env: { ...request.env, ...request.launch.env },
+        env: { ...request.env, ...resolvedLaunch.env },
         logPath,
         timeoutMs: request.timeoutMs ?? JOB_TIMEOUT_MS,
       })
+    }
     usage = addUsage(usage, sessionUsage(sessionDir))
     if (result.code !== 0) {
       attempts.push({ model: rung.model, ok: false, error: await failureLine(logPath, result.code) })

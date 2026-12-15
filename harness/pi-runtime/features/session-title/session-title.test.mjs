@@ -725,3 +725,36 @@ test("the configured language is told to the title model in its English name", a
   await refreshSessionTitle(pi, ctx, { lastAuto: undefined, locked: false }, { loadModels: () => [], language: () => "Korean" });
   assert.match(calls[0], /^Write the title in Korean\./);
 });
+
+test("refreshSessionTitle routes agy/* title models through AGY ACP before falling back to stock registry", async () => {
+  const named = [];
+  let agySeen = null;
+  let stockCalls = 0;
+  const pi = {
+    getSessionName: () => named.at(-1),
+    setSessionName: (name) => named.push(name),
+    appendEntry() {},
+  };
+  const ctx = {
+    cwd: "/tmp/repo",
+    sessionManager: { getEntries: () => [userEntry("AGY 제목 생성 테스트")] },
+    model: { provider: "anthropic", id: "claude-opus-5" },
+    modelRegistry: {
+      find: (provider, id) => ({ provider, id }),
+      complete: async () => { stockCalls += 1; return { content: "<title>Fallback</title>" }; },
+    },
+    ui: { setTitle() {} },
+  };
+  await refreshSessionTitle(pi, ctx, { lastAuto: undefined, locked: false }, {
+    loadModels: () => [{ provider: "agy", id: "main/gemini-4-neon", reasoning: "low" }],
+    language: () => "Korean",
+    runAgyTitle: async (opts) => {
+      agySeen = opts;
+      return { code: 0, stdout: "<title>AGY 자동 제목</title>" };
+    },
+  });
+  assert.equal(stockCalls, 0);
+  assert.equal(agySeen.model, "agy/main/gemini-4-neon");
+  assert.equal(agySeen.tools, false);
+  assert.equal(named.at(-1), "AGY 자동 제목");
+});

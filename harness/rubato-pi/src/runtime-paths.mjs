@@ -71,8 +71,9 @@ export function buildToolSearchPath(env = process.env, { home, platform = proces
   const p = platform === "win32" ? win32Path : posixPath;
   const delim = platform === "win32" ? ";" : ":";
   if (platform === "win32") {
-    const pathKey = Object.keys(env ?? {}).findLast((key) => key.toUpperCase() === "PATH") ?? "Path";
-    const existing = String(env?.[pathKey] ?? "").split(delim).filter(Boolean);
+    const pathKeys = Object.keys(env ?? {}).filter((key) => key.toUpperCase() === "PATH");
+    const pathKey = pathKeys.at(-1) ?? "Path";
+    const existing = pathKeys.flatMap((key) => String(env?.[key] ?? "").split(delim)).filter(Boolean);
     const prepended = [
       p.join(effectiveHome, ".bun", "bin"),
       p.join(effectiveHome, ".rubato", "bin"),
@@ -119,11 +120,16 @@ export function withStandardToolEnv(
 ) {
   const next = { ...(env ?? {}) };
   const { pathKey, value } = buildToolSearchPath(next, { home, platform, extraDirs: extraPathDirs });
+  if (platform === "win32") {
+    for (const key of Object.keys(next)) {
+      if (key.toUpperCase() === "PATH" && key !== pathKey) delete next[key];
+    }
+  }
   next[pathKey] = value;
   if (ensureAgentDir) {
     const agentDir = resolveAgentDir(next);
-    next.PI_CODING_AGENT_DIR = next.PI_CODING_AGENT_DIR?.trim() || agentDir;
-    next.RUBATO_PI_CODING_AGENT_DIR = next.RUBATO_PI_CODING_AGENT_DIR?.trim() || agentDir;
+    next.PI_CODING_AGENT_DIR = agentDir;
+    next.RUBATO_PI_CODING_AGENT_DIR = agentDir;
   }
   if (runAsNode) next.ELECTRON_RUN_AS_NODE = "1";
   return next;

@@ -169,7 +169,10 @@ export async function start(ctx) {
   const liveHome = path.join(userInfo().homedir, '.rubato', 'companion');
   const ownHome = path.resolve(env.RUBATO_COMPANION_HOME || path.join(env.HOME || userInfo().homedir, '.rubato', 'companion')) === liveHome;
   const run = async () => {
-    const [launch, models] = await Promise.all([resolveLaunch(env), resolveModels(env, ctx.onError)]);
+    const models = await resolveModels(env, ctx.onError);
+    let launchPromise;
+    // Resolve stock Pi launch lazily so AGY-only ladders never fail when standalone Node is absent.
+    const launch = () => (launchPromise ??= resolveLaunch(env));
     const runAgyChild = (opts) => runAgyAcpTurn({ ...opts, onSpawn: (child) => ctx.own?.(child) });
     const common = { env, launch, models, childEnv, launchModel: launchProductModel, spawnChild, spawnWorker: spawnChild, runAgyChild, ...(ownHome ? { reindex: reindexSegnoMemory } : {}) };
     return dreamNight({ env,

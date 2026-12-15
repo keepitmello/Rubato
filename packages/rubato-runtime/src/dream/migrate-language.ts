@@ -23,9 +23,11 @@ import {
   mergeUnderWriterLock,
   readJson,
   removeWorktree,
+  resolveChildLaunch,
   spawnLogged,
   underWriterLock,
   type ChildLaunch,
+  type ChildLaunchInput,
   type DreamAttempt,
   type DreamRung,
   type DreamRunRecord,
@@ -90,11 +92,12 @@ export interface RunMigrationOptions {
   readonly store: string
   readonly paths: MemoryIdentityPaths
   readonly ladder: readonly DreamRung[]
-  readonly launch: ChildLaunch
+  readonly launch: ChildLaunchInput
   readonly systemPrompt: string
   readonly env: NodeJS.ProcessEnv
   readonly now?: () => number
   readonly spawnChild?: SpawnChild
+  readonly runAgyChild?: typeof runAgyAcpTurn
   readonly batchChars?: number
   readonly childTimeoutMs?: number
   /** Run even when the migration already finished (`rubato dream --migrate`, after a revert). */
@@ -226,14 +229,40 @@ async function migrateLocked(options: RunMigrationOptions, now: () => number): P
       // Every rung starts from the batch's base: a rung that failed leaves nothing behind.
       await resetWorktree(git, worktree, batchBase)
       const logPath = join(runDir, `child-${index + 1}-${rungIndex + 1}.log`)
-      const result = await spawnChild({
-        command: options.launch.command,
-        args: childArgs(options.launch, promptPath, join(runDir, "session"), rung, "Translate the files listed in $MIGRATE_BATCH now."),
-        cwd: worktree,
-        env: { ...options.env, ...options.launch.env, MEMORY_DIR: worktree, MIGRATE_BATCH: batchPath, VERBATIM_CHECK: checkPath, DREAM_STORE: store },
-        logPath,
-        timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
-      })
+      const migrateExtraEnv = { MEMORY_DIR: worktree, MIGRATE_BATCH: batchPath, VERBATIM_CHECK: checkPath, DREAM_STORE: store }
+      let result: { readonly code: number | null; readonly error?: string | null }
+      if (isAgyModelId(rung.model)) {
+        result = await (options.runAgyChild ?? runAgyAcpTurn)({
+          model: rung.model,
+          ...(rung.thinking === undefined ? {} : { thinking: rung.thinking }),
+          systemPrompt: options.systemPrompt,
+          message: "Translate the files listed in $MIGRATE_BATCH now.",
+          cwd: worktree,
+          env: options.env,
+          extraEnv: migrateExtraEnv,
+          addDirs: [worktree, runDir],
+          tools: true,
+          logPath,
+          timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
+          clientName: "rubato-dream-migrate",
+        })
+      } else {
+        let resolvedLaunch: ChildLaunch
+        try {
+          resolvedLaunch = await resolveChildLaunch(options.launch)
+        } catch (error) {
+          attempts.push({ model: rung.model, ok: false, error: `batch ${label}: ${error instanceof Error ? error.message : String(error)}` })
+          continue
+        }
+        result = await spawnChild({
+          command: resolvedLaunch.command,
+          args: childArgs(resolvedLaunch, promptPath, join(runDir, "session"), rung, "Translate the files listed in $MIGRATE_BATCH now."),
+          cwd: worktree,
+          env: { ...options.env, ...resolvedLaunch.env, ...migrateExtraEnv },
+          logPath,
+          timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
+        })
+      }
       if (result.code !== 0) {
         attempts.push({ model: rung.model, ok: false, error: `batch ${label}: ${await failureLine(logPath, result.code)}` })
         continue
@@ -308,3 +337,4 @@ export function migrationReport(files: readonly string[]): string {
     "",
   ].join("\n")
 }
+import { isAgyModelId, runAgyAcpTurn } from "@rubato/model-core"

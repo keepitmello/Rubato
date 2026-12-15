@@ -9,7 +9,7 @@
 
 import { randomBytes } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { GitMemoryRepo, LockContentionError, createLockRecord, createNodeGitExec, withLock } from "@rubato/memory-core"
@@ -22,9 +22,12 @@ import {
   deleteBranch,
   failureLine,
   removeWorktree,
+  resolveChildLaunch,
   spawnLogged,
+  stagePromptingStandard,
   underWriterLock,
   type ChildLaunch,
+  type ChildLaunchInput,
   type DreamAttempt,
   type DreamRung,
   type Git,
@@ -91,11 +94,12 @@ export interface RunUserAskOptions {
   readonly memoryRoot: string
   readonly id: string
   readonly ladder: readonly DreamRung[]
-  readonly launch: ChildLaunch
+  readonly launch: ChildLaunchInput
   readonly systemPrompt: string
   readonly env: NodeJS.ProcessEnv
   readonly now?: () => number
   readonly spawnChild?: SpawnChild
+  readonly runAgyChild?: typeof runAgyAcpTurn
   readonly childTimeoutMs?: number
 }
 
@@ -166,6 +170,11 @@ async function askLocked(options: RunUserAskOptions, store: UserStore, request: 
   const attempts: DreamAttempt[] = []
   let usedModel: string | undefined
   let accepted: { reply: string; forget: Tombstone[]; summary: SummaryOut | undefined } | undefined
+  const stagedStandard = await stagePromptingStandard(options.env, runDir)
+  const stagedLedger = existsSync(store.ledger)
+    ? join(runDir, "forgotten.json")
+    : store.ledger
+  if (existsSync(store.ledger)) await copyFile(store.ledger, stagedLedger)
   for (const [index, rung] of options.ladder.entries()) {
     await removeWorktree(repo, git, worktree, branch)
     await repo.worktreeAdd(worktree, branch, baseRevision)
@@ -176,15 +185,17 @@ async function askLocked(options: RunUserAskOptions, store: UserStore, request: 
     const extraEnv = {
       MEMORY_DIR: worktree,
       REQUEST_PATH: join(askDir(store, request.id), "request.json"),
-      FORGOTTEN_PATH: store.ledger,
+      FORGOTTEN_PATH: stagedLedger,
       SUMMARY_IN: summaryIn,
       OBSERVATIONS_DIR: store.observations,
       OUT_DIR: outDir,
       TODAY: startedAt.slice(0, 10),
       DREAM_STORE: store.id,
+      ...(stagedStandard === undefined ? {} : { PROMPTING_STANDARD: stagedStandard }),
     }
-    const result = isAgyModelId(rung.model) && options.spawnChild === undefined
-      ? await runAgyAcpTurn({
+    let result: { readonly code: number | null; readonly error?: string | null }
+    if (isAgyModelId(rung.model)) {
+      result = await (options.runAgyChild ?? runAgyAcpTurn)({
         model: rung.model,
         ...(rung.thinking === undefined ? {} : { thinking: rung.thinking }),
         systemPrompt: options.systemPrompt,
@@ -192,22 +203,31 @@ async function askLocked(options: RunUserAskOptions, store: UserStore, request: 
         cwd: worktree,
         env: options.env,
         extraEnv,
-        addDirs: [worktree, runDir, outDir, askDir(store, request.id), dirname(store.ledger), store.observations],
+        addDirs: [worktree, runDir, outDir, askDir(store, request.id), store.observations],
         tools: true,
         logPath,
         timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
         clientName: "rubato-memory-ask",
       })
-      : await spawnChild({
-        command: options.launch.command,
-        args: childArgs(options.launch, promptPath, join(runDir, "session"), rung, "Handle the user's request now."),
+    } else {
+      let resolvedLaunch: ChildLaunch
+      try {
+        resolvedLaunch = await resolveChildLaunch(options.launch)
+      } catch (error) {
+        attempts.push({ model: rung.model, ok: false, error: error instanceof Error ? error.message : String(error) })
+        continue
+      }
+      result = await spawnChild({
+        command: resolvedLaunch.command,
+        args: childArgs(resolvedLaunch, promptPath, join(runDir, "session"), rung, "Handle the user's request now."),
         cwd: worktree,
-        env: { ...options.env, ...options.launch.env, ...extraEnv },
+        env: { ...options.env, ...resolvedLaunch.env, ...extraEnv },
         logPath,
         timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
       })
+    }
     if (result.code !== 0) {
-      attempts.push({ model: rung.model, ok: false, error: await failureLine(logPath, result.code) })
+      attempts.push({ model: rung.model, ok: false, error: result.error || await failureLine(logPath, result.code) })
       continue
     }
     if ((await git(worktree, ["status", "--porcelain"])).stdout.trim() !== "") {

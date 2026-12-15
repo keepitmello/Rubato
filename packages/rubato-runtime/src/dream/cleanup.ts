@@ -24,7 +24,7 @@ import {
   readJson,
   removeWorktree,
   underWriterLock,
-  type ChildLaunch,
+  type ChildLaunchInput,
   type DreamAttempt,
   type DreamRung,
   type DreamRunRecord,
@@ -90,7 +90,7 @@ export interface CleanupOptions {
   readonly store: string
   readonly paths: MemoryIdentityPaths
   readonly ladder: readonly DreamRung[]
-  readonly launch: ChildLaunch
+  readonly launch: ChildLaunchInput
   readonly systemPrompt: string
   readonly env: NodeJS.ProcessEnv
   /** Only these records (still only those the lint picks). */
@@ -291,7 +291,7 @@ export async function landCleanup(input: {
   /** Records to land as they were, by the user's or a reviewer's call. */
   readonly keepAsIs?: readonly string[]
   /** Check each rewrite's meaning before landing; a record that fails lands as it was. */
-  readonly meaning?: { readonly launch: ChildLaunch; readonly ladder: readonly DreamRung[]; readonly prompt: string; readonly spawnJob?: SpawnJob }
+  readonly meaning?: { readonly launch: ChildLaunchInput; readonly ladder: readonly DreamRung[]; readonly prompt: string; readonly spawnJob?: SpawnJob }
 }): Promise<CleanupRecord> {
   const { store, paths, runId } = input
   const runPath = join(dreamDir(paths), "runs", runId, "run.json")
@@ -374,7 +374,7 @@ export async function landCleanup(input: {
  * texts. No usable answer counts as a problem: an unchecked rewrite does not land.
  */
 export async function meaningCheck(input: {
-  readonly launch: ChildLaunch
+  readonly launch: ChildLaunchInput
   readonly ladder: readonly DreamRung[]
   readonly prompt: string
   readonly before: string

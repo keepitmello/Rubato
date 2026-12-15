@@ -7,13 +7,26 @@ const RUNTIME_FILES = Object.freeze([
   "extension.mjs",
 ]);
 
+const MODEL_CORE_FILES = Object.freeze([
+  "agy-accounts.mjs",
+  "agy-acp-run.mjs",
+]);
+
 export const patches = Object.freeze([]);
-export const files = Object.freeze(RUNTIME_FILES.map((name) => Object.freeze({
-  target: "runtime",
-  version: VERSION,
-  path: `rubato-features/session-title/${name}`,
-  sourcePath: fileURLToPath(new URL(`./${name}`, import.meta.url)),
-})));
+export const files = Object.freeze([
+  ...RUNTIME_FILES.map((name) => Object.freeze({
+    target: "runtime",
+    version: VERSION,
+    path: `rubato-features/session-title/${name}`,
+    sourcePath: fileURLToPath(new URL(`./${name}`, import.meta.url)),
+  })),
+  ...MODEL_CORE_FILES.map((name) => Object.freeze({
+    target: "runtime",
+    version: VERSION,
+    path: `rubato-features/session-title/model-core/${name}`,
+    sourcePath: fileURLToPath(new URL(`../../../../packages/model-core/src/${name}`, import.meta.url)),
+  })),
+]);
 
 export const sessionTitleFeature = Object.freeze({ id: "session-title", patches, files });
 export const feature = sessionTitleFeature;

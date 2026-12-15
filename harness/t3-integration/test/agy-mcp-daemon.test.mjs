@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -774,5 +774,10 @@ test("normalizeSessionCwd rejects filesystem root and nonexistent directories", 
   assert.equal(normalizeSessionCwd(rootDir, { HOME: fakeHome }), fakeHome);
   assert.equal(normalizeSessionCwd(path.join(fakeHome, "does-not-exist"), { HOME: fakeHome }), fakeHome);
   assert.equal(normalizeSessionCwd(validDir, { HOME: fakeHome }), validDir);
+  if (process.platform !== "win32") {
+    const rootLink = path.join(fakeHome, "link-to-root");
+    await symlink(rootDir, rootLink);
+    assert.equal(normalizeSessionCwd(rootLink, { HOME: fakeHome }), fakeHome);
+  }
 });
 

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 import {
   agyAccountRawLabel,
@@ -45,6 +46,9 @@ const ISOLATED_AGY_TOKEN_ENV = Object.freeze({
   SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
 });
 
+const STOP_ESCALATE_MS = 1_500;
+const STOP_DEADLINE_MS = 2_500;
+
 export function isAgyModelId(model) {
   return typeof model === "string" && model.trim().toLowerCase().startsWith("agy/");
 }
@@ -58,6 +62,15 @@ export function parseAgyModelId(model) {
     return { modelSlug: parts[1] };
   }
   return { modelSlug: "" };
+}
+
+function normalizeAgyEffort(effort) {
+  const value = String(effort ?? "").trim().toLowerCase();
+  if (!value) return undefined;
+  if (value === "off" || value === "minimal" || value === "low") return "low";
+  if (value === "medium") return "medium";
+  if (value === "high" || value === "xhigh" || value === "max") return "high";
+  return value;
 }
 
 function cleanAgyEnv(env, home) {
@@ -155,8 +168,10 @@ function uniquePaths(dirs) {
 /**
  * Runs a single turn over `agy acp` stdio JSON-RPC.
  * - `tools: false` (default): strictly tool-free one-shot turn; all tool permissions are rejected.
- * - `tools: true`: autonomous tool-enabled turn (dreams, read-only guide) with `--dangerously-skip-permissions`
- *   and optional `--add-dir` / `extraEnv`.
+ * - `tools: "read-only"`: sandboxed read-only turn without `--dangerously-skip-permissions`;
+ *   read/search inside `addDirs` work natively while every write/execute permission request is cancelled.
+ * - `tools: true`: autonomous tool-enabled turn (dreams) with `--dangerously-skip-permissions`
+ *   and explicit `addDirs` / `extraEnv`.
  */
 export async function runAgyAcpTurn({
   model,
@@ -174,19 +189,65 @@ export async function runAgyAcpTurn({
   signal,
   onSpawn,
   spawnProcess = spawn,
+  stopGraceMs = STOP_ESCALATE_MS,
+  stopDeadlineMs = STOP_DEADLINE_MS,
 }) {
-  const log = logPath ? createWriteStream(logPath, { flags: "w" }) : null;
-  const writeLog = (chunk) => {
-    if (log && !log.writableEnded) log.write(chunk);
+  let log = null;
+  let logHealthy = false;
+  let logAtLineStart = true;
+
+  if (logPath) {
+    try {
+      log = createWriteStream(logPath, { flags: "w" });
+      logHealthy = true;
+      log.on("error", () => {
+        logHealthy = false;
+      });
+    } catch {
+      log = null;
+      logHealthy = false;
+    }
+  }
+
+  const writeLogText = (text) => {
+    if (!log || !logHealthy || log.writableEnded || log.destroyed || !text) return;
+    try {
+      log.write(text);
+      logAtLineStart = text.endsWith("\n");
+    } catch {
+      logHealthy = false;
+    }
   };
-  const closeAndReturn = (result) => new Promise((resolve) => {
-    if (!log) { resolve(result); return; }
-    log.end(() => resolve(result));
+
+  const writeDiag = (line) => {
+    const prefix = logAtLineStart ? "" : "\n";
+    writeLogText(`${prefix}${line}\n`);
+  };
+
+  const closeLog = () => new Promise((resolve) => {
+    if (!log || !logHealthy || log.writableEnded || log.destroyed) {
+      resolve();
+      return;
+    }
+    let done = false;
+    const settle = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    log.once("error", settle);
+    log.once("close", settle);
+    try {
+      log.end(settle);
+    } catch {
+      settle();
+    }
   });
 
   if (signal?.aborted) {
-    writeLog("[agy-acp] aborted before start\n");
-    return closeAndReturn({ code: null, stdout: "", stderr: "", error: "Aborted" });
+    writeDiag("[agy-acp] aborted before start");
+    await closeLog();
+    return { code: null, stdout: "", stderr: "", error: "Aborted" };
   }
 
   let target;
@@ -194,16 +255,21 @@ export async function runAgyAcpTurn({
     target = resolveAgyTarget(model, env);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    writeLog(`[agy-acp] ${msg}\n`);
-    return closeAndReturn({ code: 1, stdout: "", stderr: msg, error: msg });
+    writeDiag(`[agy-acp] ${msg}`);
+    await closeLog();
+    return { code: 1, stdout: "", stderr: msg, error: msg };
   }
 
   const effectiveCwd = (typeof cwd === "string" && cwd.trim()) ? cwd : target.env.HOME;
-  const dirs = tools ? uniquePaths([effectiveCwd, ...addDirs]) : [];
+  const readOnly = tools === "read-only";
+  const allowWrites = tools === true;
+  const dirs = (allowWrites || readOnly) ? uniquePaths([effectiveCwd, ...addDirs]) : [];
   const args = [
     "acp",
+    ...(readOnly ? ["--sandbox"] : []),
     "--include-default-customizations=false",
-    ...(tools ? ["--dangerously-skip-permissions", ...dirs.flatMap((dir) => ["--add-dir", dir])] : []),
+    ...(allowWrites ? ["--dangerously-skip-permissions"] : []),
+    ...dirs.flatMap((dir) => ["--add-dir", dir]),
     ...target.profileArgs,
   ];
   const childEnv = { ...target.env };
@@ -226,95 +292,157 @@ export async function runAgyAcpTurn({
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      writeLog(`[agy-acp] spawn error: ${msg}\n`);
-      void closeAndReturn({ code: 1, stdout: "", stderr: msg, error: msg }).then(resolve);
+      writeDiag(`[agy-acp] spawn error: ${msg}`);
+      void closeLog().then(() => resolve({ code: 1, stdout: "", stderr: msg, error: msg }));
       return;
     }
 
     try { onSpawn?.(child); } catch { /* ignore */ }
 
-    let finished = false;
+    let settled = false;
+    let exited = child.exitCode !== null && child.exitCode !== undefined
+      || child.signalCode !== null && child.signalCode !== undefined;
     let nextId = 1;
     let lineBuf = "";
     let collected = "";
     let stderrText = "";
     const pending = new Map();
+    const stdoutDecoder = new StringDecoder("utf8");
+    const stderrDecoder = new StringDecoder("utf8");
+
+    const waitForChildExit = () => new Promise((resolveExit) => {
+      if (exited || typeof child.pid !== "number") {
+        resolveExit();
+        return;
+      }
+      let done = false;
+      const onDone = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(killTimer);
+        clearTimeout(deadlineTimer);
+        child.removeListener?.("close", onDone);
+        child.removeListener?.("exit", onDone);
+        resolveExit();
+      };
+      child.once?.("close", onDone);
+      child.once?.("exit", onDone);
+      const killTimer = setTimeout(() => {
+        if (!exited) {
+          try { child.kill("SIGKILL"); } catch { /* ignore */ }
+        }
+      }, stopGraceMs);
+      killTimer.unref?.();
+      const deadlineTimer = setTimeout(onDone, stopDeadlineMs);
+      deadlineTimer.unref?.();
+    });
 
     const finish = (code, stdout, error = null) => {
-      if (finished) return;
-      finished = true;
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       signal?.removeEventListener?.("abort", onAbort);
       for (const [, waiter] of pending) waiter.reject(new Error("agy acp exited"));
       pending.clear();
-      try { child.kill("SIGTERM"); } catch { /* ignore */ }
-      if (log && collected && !collected.endsWith("\n")) writeLog("\n");
-      void closeAndReturn({ code, stdout, stderr: stderrText, error }).then(resolve);
+      try { child.stdin?.end?.(); } catch { /* ignore */ }
+      if (!exited) {
+        try { child.kill("SIGTERM"); } catch { /* ignore */ }
+      }
+      void waitForChildExit()
+        .then(() => closeLog())
+        .then(() => resolve({ code, stdout, stderr: stderrText, error }));
     };
 
     const onAbort = () => {
-      writeLog("[agy-acp] aborted\n");
+      writeDiag("[agy-acp] aborted");
       finish(null, collected, "Aborted");
     };
     signal?.addEventListener?.("abort", onAbort, { once: true });
 
     const timer = setTimeout(() => {
       const msg = `timed out after ${timeoutMs}ms`;
-      writeLog(`[agy-acp] ${msg}\n`);
+      writeDiag(`[agy-acp] ${msg}`);
       finish(124, collected, msg);
     }, timeoutMs);
     timer.unref?.();
 
     const send = (payload) => {
-      if (child.stdin && !child.stdin.destroyed) {
+      if (settled || !child.stdin || child.stdin.destroyed || child.stdin.writableEnded) return;
+      try {
         child.stdin.write(`${JSON.stringify(payload)}\n`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        writeDiag(`[agy-acp] stdin write error: ${msg}`);
+        finish(1, "", msg);
       }
     };
 
     const request = (method, params) => new Promise((res, rej) => {
+      if (settled) {
+        rej(new Error("agy acp already settled"));
+        return;
+      }
       const id = nextId++;
       pending.set(id, { resolve: res, reject: rej });
       send({ jsonrpc: "2.0", id, method, params });
     });
 
-    child.stderr?.on("data", (chunk) => {
-      const str = chunk.toString("utf8");
+    // Attach stdin error handler before first write to prevent unhandled EPIPE crashes.
+    child.stdin?.on?.("error", (err) => {
+      if (settled) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      writeDiag(`[agy-acp] stdin error: ${msg}`);
+      finish(1, "", msg);
+    });
+
+    child.stderr?.on?.("data", (chunk) => {
+      const str = typeof chunk === "string" ? chunk : stderrDecoder.write(chunk);
       stderrText += str;
-      writeLog(chunk);
+      writeLogText(str);
     });
 
     child.on("error", (err) => {
       const msg = err instanceof Error ? err.message : String(err);
-      writeLog(`[agy-acp] spawn error: ${msg}\n`);
+      writeDiag(`[agy-acp] spawn error: ${msg}`);
       finish(1, "", msg);
     });
 
     child.on("close", (code) => {
-      if (!finished) {
+      exited = true;
+      const remErr = stderrDecoder.end();
+      if (remErr) {
+        stderrText += remErr;
+        writeLogText(remErr);
+      }
+      const remOut = stdoutDecoder.end();
+      if (remOut && !settled) processStdoutChunk(remOut);
+      if (!settled) {
         const msg = stderrText.trim() || `closed early with code ${code}`;
-        writeLog(`[agy-acp] closed early with code ${code}\n`);
-        finish(code ?? 1, collected, msg);
+        writeDiag(`[agy-acp] closed early with code ${code}`);
+        // Premature close before session/prompt end_turn is always failure, even on exit 0.
+        finish(code && code !== 0 ? code : 1, collected, msg);
       }
     });
 
-    child.stdout?.on("data", (chunk) => {
-      lineBuf += chunk.toString("utf8");
+    const processStdoutChunk = (text) => {
+      if (settled) return;
+      lineBuf += text;
       let idx = lineBuf.indexOf("\n");
       while (idx >= 0) {
         const line = lineBuf.slice(0, idx).trim();
         lineBuf = lineBuf.slice(idx + 1);
         idx = lineBuf.indexOf("\n");
-        if (!line) continue;
+        if (!line || settled) continue;
         let msg;
         try {
           msg = JSON.parse(line);
         } catch {
-          writeLog(`[agy-acp] non-json: ${line}\n`);
+          writeDiag(`[agy-acp] non-json: ${line}`);
           continue;
         }
         if (!isRecord(msg)) continue;
         if (typeof msg.method === "string" && msg.id !== undefined) {
-          if (tools && msg.method === "session/request_permission") {
+          if (allowWrites && msg.method === "session/request_permission") {
             const options = isRecord(msg.params) && Array.isArray(msg.params.options) ? msg.params.options : [];
             const allow = options.find((opt) => {
               const kind = opt?.optionKind ?? opt?.kind;
@@ -334,7 +462,7 @@ export async function runAgyAcpTurn({
           const piece = extractChunkText(msg.params.update);
           if (piece) {
             collected += piece;
-            writeLog(piece);
+            writeLogText(piece);
           }
           continue;
         }
@@ -348,6 +476,12 @@ export async function runAgyAcpTurn({
           }
         }
       }
+    };
+
+    child.stdout?.on?.("data", (chunk) => {
+      if (settled) return;
+      const text = typeof chunk === "string" ? chunk : stdoutDecoder.write(chunk);
+      processStdoutChunk(text);
     });
 
     (async () => {
@@ -355,7 +489,9 @@ export async function runAgyAcpTurn({
         await request("initialize", {
           protocolVersion: 1,
           clientInfo: { name: clientName, title: clientName, version: "1.0.0" },
-          clientCapabilities: tools ? {} : { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+          clientCapabilities: (allowWrites || readOnly)
+            ? {}
+            : { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
         });
         const sessionRes = await request("session/new", { cwd: effectiveCwd, mcpServers: [] });
         if (!isRecord(sessionRes) || typeof sessionRes.sessionId !== "string" || !sessionRes.sessionId) {
@@ -365,24 +501,37 @@ export async function runAgyAcpTurn({
         let configOptions = sessionRes.configOptions;
 
         const modelOpt = findConfigOption(configOptions, (o) => o.id === "model");
-        if (modelOpt) {
-          const sel = await request("session/set_config_option", {
-            sessionId,
-            configId: "model",
-            value: target.modelSlug,
-          });
-          if (isRecord(sel)) configOptions = sel.configOptions;
+        if (!modelOpt) {
+          throw new Error(`AGY does not expose a model selector for ${target.modelSlug}.`);
+        }
+        const sel = await request("session/set_config_option", {
+          sessionId,
+          configId: "model",
+          value: target.modelSlug,
+        });
+        if (isRecord(sel) && Array.isArray(sel.configOptions)) {
+          configOptions = sel.configOptions;
+        }
+        const activeModel = findConfigOption(configOptions, (o) => o.id === "model")?.currentValue;
+        if (activeModel !== target.modelSlug) {
+          throw new Error(`AGY did not confirm requested model ${target.modelSlug} (got ${activeModel ?? "none"}).`);
         }
 
-        if (typeof thinking === "string" && thinking.trim()) {
+        const desiredEffort = normalizeAgyEffort(thinking);
+        if (desiredEffort) {
           const thoughtOpt = findConfigOption(configOptions, (o) => o.category === "thought_level");
           const configId = typeof thoughtOpt?.id === "string" ? thoughtOpt.id : undefined;
           if (configId) {
-            await request("session/set_config_option", {
-              sessionId,
-              configId,
-              value: thinking.trim(),
-            }).catch(() => undefined);
+            const allowed = Array.isArray(thoughtOpt.options)
+              ? thoughtOpt.options.map((o) => (isRecord(o) ? o.value : o)).filter((v) => typeof v === "string")
+              : [];
+            if (allowed.length === 0 || allowed.includes(desiredEffort)) {
+              await request("session/set_config_option", {
+                sessionId,
+                configId,
+                value: desiredEffort,
+              }).catch(() => undefined);
+            }
           }
         }
 
@@ -391,14 +540,19 @@ export async function runAgyAcpTurn({
           ? ["<system_instructions>", trimmedSystem, "</system_instructions>", "", String(message ?? "")].join("\n")
           : String(message ?? "");
 
-        await request("session/prompt", {
+        const promptRes = await request("session/prompt", {
           sessionId,
           prompt: [{ type: "text", text: fullPrompt }],
         });
+        const stopReason = isRecord(promptRes) ? promptRes.stopReason : undefined;
+        if (stopReason !== "end_turn") {
+          throw new Error(`Antigravity stopped: ${stopReason ?? "incomplete turn"}`);
+        }
         finish(0, collected, null);
       } catch (err) {
+        if (settled) return;
         const msg = err instanceof Error ? err.message : String(err);
-        writeLog(`[agy-acp] error: ${msg}\n`);
+        writeDiag(`[agy-acp] error: ${msg}`);
         finish(1, "", msg);
       }
     })();

@@ -74,11 +74,12 @@ async function main(argv: readonly string[]): Promise<number> {
       return 2
     }
     const memory = loadSenpiRubatoConfig({ cwd: homedir(), env }).config.memory ?? RubatoMemorySettingsSchema.parse({})
+    let cachedLaunch: Promise<Awaited<ReturnType<typeof resolveLaunch>>> | undefined
     const result = await runUserAsk({
       memoryRoot,
       id,
       ladder: dreamLadder(memory.dream.models),
-      launch: await resolveLaunch(env),
+      launch: () => (cachedLaunch ??= resolveLaunch(env)),
       systemPrompt: readFileSync(join(here, "user-ask-persona.md"), "utf8"),
       env: childEnv(env),
     })

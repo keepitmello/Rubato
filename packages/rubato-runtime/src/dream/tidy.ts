@@ -26,7 +26,7 @@ import {
   readJson,
   removeWorktree,
   underWriterLock,
-  type ChildLaunch,
+  type ChildLaunchInput,
   type DreamAttempt,
   type DreamRung,
   type DreamRunRecord,
@@ -72,7 +72,7 @@ export interface TidyOptions {
   readonly store: string
   readonly paths: MemoryIdentityPaths
   readonly ladder: readonly DreamRung[]
-  readonly launch: ChildLaunch
+  readonly launch: ChildLaunchInput
   readonly systemPrompt: string
   readonly env: NodeJS.ProcessEnv
   readonly trial?: boolean
