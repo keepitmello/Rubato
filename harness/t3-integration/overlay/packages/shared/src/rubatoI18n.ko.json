@@ -5523,7 +5523,18 @@
     "Drag to reorder": "드래그해 순서 변경",
     "Used from top to bottom on exhaustion": "위부터 소진 시 다음 모델 사용",
     "Drag or press Up/Down arrows to reorder": "드래그하거나 위/아래 화살표로 순서 변경",
-    "Unified each seat into a single model list with 5 selection modes (quota, listed order, random, round-robin, custom), and placed all connected primary models together in each seat.": "각 자리를 단일 모델 목록과 5가지 선택 방식(쿼터 여유순·목록 순서대로·랜덤·번갈아 사용·직접 조건 지정)으로 통합하고, 연결된 주력 모델을 한 목록에 배치했습니다."
+    "Unified each seat into a single model list with 5 selection modes (quota, listed order, random, round-robin, custom), and placed all connected primary models together in each seat.": "각 자리를 단일 모델 목록과 5가지 선택 방식(쿼터 여유순·목록 순서대로·랜덤·번갈아 사용·직접 조건 지정)으로 통합하고, 연결된 주력 모델을 한 목록에 배치했습니다.",
+    "Thread groups": "스레드 그룹",
+    "Focus group": "이 그룹만 보기",
+    "Find a group or project": "그룹이나 프로젝트 찾기",
+    "Add to group": "그룹에 추가",
+    "Move to group": "그룹 변경",
+    "New group…": "새 그룹…",
+    "Remove from group": "그룹에서 빼기",
+    "Edit group": "그룹 편집",
+    "Ungroup threads": "그룹 해제",
+    "No matching groups or projects.": "일치하는 그룹이나 프로젝트가 없습니다.",
+    "Group threads from any project using a thread’s group button.": "어느 프로젝트의 스레드든 카드의 그룹 버튼으로 묶을 수 있습니다."
   },
   "templates": [
     [
