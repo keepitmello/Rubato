@@ -426,8 +426,7 @@ test("persistent JS eval composes generic tools, detach control, notifications, 
 		assert.match(textOf(stopped), /restarted; variables from earlier cells are lost/);
 		await cells.flushNotifications();
 		assert.deepEqual(cells.pendingWork(), { active: 0, undelivered: 0 });
-		assert.equal(notifications.length, 1);
-		assert.equal(notifications[0].cellId, "cell-detached");
+		assert.deepEqual(notifications, [], "a stopped cell already answered the caller");
 
 		const kernel = await manager.getKernel("js", () => {});
 		await cells.dispose();

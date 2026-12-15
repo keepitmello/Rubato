@@ -166,6 +166,8 @@ export class EvalDetachedCellManager {
 
 	async stop(cellId: string, reason = "Stopped detached eval cell"): Promise<EvalDetachedCellSnapshot> {
 		const cell = this.#get(cellId);
+		// Stop returns the final snapshot itself, including if completion won the race.
+		if (cell.wasDetached) this.#onConsumed?.(cell.cellId);
 		if (cell.state === "detached") {
 			const claimed = this.#settle(cell, "cancelled", currentDetachedResult(cell));
 			if (claimed && cell.kernel !== undefined) {
@@ -233,7 +235,7 @@ export class EvalDetachedCellManager {
 			if (this.#detachedByLanguage.get(cell.input.language) === cell)
 				this.#detachedByLanguage.delete(cell.input.language);
 			this.#emitStatus();
-			if (!cell.notificationQueued) {
+			if (state !== "cancelled" && !cell.notificationQueued) {
 				cell.notificationQueued = true;
 				this.#notificationQueue.enqueue({
 					snapshot: () => this.#snapshot(cell),

@@ -962,6 +962,35 @@ test('AGY ACP exposes report_broken_environment directly for teammates/unattende
   assert.equal(agyMemberAlwaysLoadTools(makeSession(interactiveTool)).includes(REPORT_BROKEN_ENV_TOOL), true);
 });
 
+test('AGY validates after destination lookup, deduplicates outstanding sends and retracts during acknowledgement', async () => {
+  const destination = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const sent = Promise.withResolvers();
+  const accepted = Promise.withResolvers();
+  const events = new Map();
+  const session = { resourceLoader: { eventBus: { on(name, fn) { events.set(name, fn); return () => events.delete(name); } } } };
+  const deliveries = [], cancelled = [];
+  installAgyBackgroundNotifier({
+    session,
+    getOrigin: () => { started.resolve(); return destination.promise; },
+    notify: notice => { deliveries.push(notice); sent.resolve(); return accepted.promise; },
+    cancelNotice: async notice => { cancelled.push(notice.id); },
+  });
+  const submit = key => session.sendCustomMessage({ customType: 'senpi-terminal:notification', content: key,
+    details: { backgroundNoticeKey: key } }, { triggerTurn: true });
+  const read = key => events.get('rubato.background.consumed')({ key });
+  const pending = Promise.all([submit('terminal:a'), submit('terminal:b'), submit('terminal:b')]);
+  await started.promise;
+  read('terminal:a');
+  destination.resolve({ threadId: 't1', runId: 'r1' });
+  await sent.promise;
+  read('terminal:b');
+  accepted.resolve();
+  await pending;
+  assert.deepEqual(deliveries.map(item => item.text.split('\n')[0]), ['terminal:b']);
+  assert.deepEqual(cancelled, [deliveries[0].id]);
+});
+
 test('installAgyBackgroundNotifier drops pre-consumed wakes and retracts already-sent wakes on consumption', async () => {
   const listeners = new Map();
   const session = {

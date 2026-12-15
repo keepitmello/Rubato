@@ -3,6 +3,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { PI_VERSION as VERSION } from "../../pi-version.mjs";
+import { isBackgroundReport, backgroundKeys } from "./src/background-wakes.mjs";
 const featureDir = dirname(fileURLToPath(import.meta.url));
 
 const AGENT_CORE_PACKAGE = "@earendil-works/pi-agent-core";
@@ -23,27 +24,10 @@ export function patchAgentBackgroundQueue(source) {
 	let next = replaceOnce(
 		source,
 		"class PendingMessageQueue {\n",
-		`const RUBATO_BACKGROUND_NOTICE_TYPES = new Set([
-    "senpi-terminal:notification",
-    "senpi-monitor:notification",
-    "senpi-codemode:detached-eval",
-    "rubato.task.completion",
-    "rubato.research.completion",
-]);
-function isRubatoBackgroundNotice(message) {
-    if (!message || message.role !== "custom")
-        return false;
-    const details = message.details;
-    if (details && typeof details === "object") {
-        if (typeof details.backgroundNoticeKey === "string" && details.backgroundNoticeKey.length > 0)
-            return true;
-        if (Array.isArray(details.backgroundNoticeKeys) && details.backgroundNoticeKeys.length > 0)
-            return true;
-    }
-    return RUBATO_BACKGROUND_NOTICE_TYPES.has(message.customType);
-}
+		`${isBackgroundReport.toString()}
+${backgroundKeys.toString()}
 function consumeRubatoBackgroundNoticeKey(message, key) {
-    if (!message || message.role !== "custom" || typeof key !== "string" || key.length === 0)
+    if (!isBackgroundReport(message))
         return false;
     const details = message.details;
     if (!details || typeof details !== "object")
@@ -55,7 +39,7 @@ function consumeRubatoBackgroundNoticeKey(message, key) {
         details.backgroundNoticeKeys = remaining;
         return remaining.length === 0;
     }
-    return false;
+    return backgroundKeys(message).length === 1 && backgroundKeys(message)[0] === key;
 }
 class PendingMessageQueue {
 `,
@@ -75,10 +59,10 @@ class PendingMessageQueue {
         const first = this.messages[0];
         if (!first)
             return [];
-        if (!isRubatoBackgroundNotice(first))
+        if (!isBackgroundReport(first))
             return [first];
         let end = 1;
-        while (end < this.messages.length && isRubatoBackgroundNotice(this.messages[end]))
+        while (end < this.messages.length && isBackgroundReport(this.messages[end]))
             end += 1;
         return this.messages.slice(0, end);
     }`,
@@ -88,7 +72,11 @@ class PendingMessageQueue {
 		next,
 		`    /** Remove all queued steering messages. */
     clearSteeringQueue() {`,
-		`    /** Remove still-queued background notices whose result was already observed by the agent. */
+		`    clearBackgroundNotices() {
+        for (const queue of [this.steeringQueue, this.followUpQueue])
+            queue.messages = queue.messages.filter(message => !isBackgroundReport(message));
+    }
+    /** Remove still-queued background notices whose result was already observed by the agent. */
     retractBackgroundNotice(key) {
         if (typeof key !== "string" || key.length === 0)
             return;
@@ -104,39 +92,54 @@ class PendingMessageQueue {
 
 export function patchAgentSessionBackgroundRetract(source) {
 	let next = replaceOnce(
-		source,
+		`import { isBackgroundReport, nativeBackgroundGate } from "../../../../../rubato-features/terminal/src/background-wakes.mjs";\n${source}`,
+		`        if (options?.deliverAs === "nextTurn") {`,
+		`        if (options?.triggerTurn === true && options.deliverAs !== "nextTurn" && isBackgroundReport(appMessage)) {
+            if (this._backgroundDisposed) return;
+            const receipt = this._rubatoGate().submit(appMessage, options);
+            // A settle handler must be able to finish before the deferred prompt runs.
+            if (this._isEmittingAgentSettled) {
+                void receipt.catch(error => this._emit({ type: "extension_error", error: String(error) }));
+                return;
+            }
+            return receipt;
+        }
+        if (options?.deliverAs === "nextTurn") {`,
+		"background-admission",
+	);
+	const abort = next.includes('    async abort(source = "user") {')
+		? '    async abort(source = "user") {' : '    async abort() {';
+	next = replaceOnce(
+		next,
+		abort,
+		`    _rubatoGate() {
+        if (this._backgroundOwner !== this.sessionId) {
+            if (this._backgroundGate) this._retireBackground();
+            this._backgroundOwner = this.sessionId;
+        }
+        return this._backgroundGate ??= nativeBackgroundGate(this);
+    }
+    _retireBackground() {
+        this._backgroundGate?.close();
+        this._backgroundGate = undefined;
+        this.agent.clearBackgroundNotices?.();
+    }
+${abort}
+        ${abort.includes("source") ? 'if (source === "user") ' : ""}{
+            this._backgroundGate?.retire();
+            this.agent.clearBackgroundNotices?.();
+        }`,
+		"background-retire",
+	);
+	next = replaceOnce(
+		next,
 		`        runner.bindCore({
             sendMessage: (message, options) => {`,
 		`        this._backgroundConsumedUnsubscriber?.();
-        this._backgroundConsumedUnsubscriber = typeof this._resourceLoader?.eventBus?.on === "function"
-            ? this._resourceLoader.eventBus.on("rubato.background.consumed", (payload) => {
-                const key = typeof payload?.key === "string" ? payload.key : "";
-                if (!key)
-                    return;
-                this.agent.retractBackgroundNotice?.(key);
-                const shouldDrop = (message) => {
-                    if (!message || message.role !== "custom")
-                        return false;
-                    const details = message.details;
-                    if (!details || typeof details !== "object")
-                        return false;
-                    if (details.backgroundNoticeKey === key)
-                        return true;
-                    if (Array.isArray(details.backgroundNoticeKeys) && details.backgroundNoticeKeys.includes(key)) {
-                        const remaining = details.backgroundNoticeKeys.filter((item) => item !== key);
-                        details.backgroundNoticeKeys = remaining;
-                        return remaining.length === 0;
-                    }
-                    return false;
-                };
-                if (Array.isArray(this._pendingCustomMessages)) {
-                    this._pendingCustomMessages = this._pendingCustomMessages.filter((message) => !shouldDrop(message));
-                }
-                if (Array.isArray(this._pendingNextTurnMessages)) {
-                    this._pendingNextTurnMessages = this._pendingNextTurnMessages.filter((message) => !shouldDrop(message));
-                }
-            })
-            : undefined;
+        const wakeBus = this._resourceLoader?.eventBus;
+        const offStarted = wakeBus?.on?.("rubato.background.started", payload => this._rubatoGate().started(payload?.key));
+        const offConsumed = wakeBus?.on?.("rubato.background.consumed", payload => this._rubatoGate().consume(payload?.key));
+        this._backgroundConsumedUnsubscriber = () => { offStarted?.(); offConsumed?.(); };
         runner.bindCore({
             sendMessage: (message, options) => {`,
 		"session-retract-listener",
@@ -144,7 +147,9 @@ export function patchAgentSessionBackgroundRetract(source) {
 	return replaceOnce(
 		next,
 		"        this._disconnectFromAgent();",
-		`        this._backgroundConsumedUnsubscriber?.();
+		`        this._backgroundDisposed = true;
+        this._retireBackground();
+        this._backgroundConsumedUnsubscriber?.();
         this._backgroundConsumedUnsubscriber = undefined;
         this._disconnectFromAgent();`,
 		"session-dispose-unsub",

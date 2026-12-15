@@ -13,6 +13,7 @@ import { clearCompanionEnv } from '../companion/registry.mjs';
 import { stockPiSupportEnv } from '../rubato-pi/src/launch.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RESEARCH_COMPLETION } from '../pi-runtime/features/media-tools/src/research/jobs.mjs';
+import { createBackgroundGate, isBackgroundReport } from '../pi-runtime/features/terminal/src/background-wakes.mjs';
 import { defaultAgySpeedStateDir } from './src/agy-speed.mjs';
 import {
   SessionStateFold,
@@ -770,19 +771,16 @@ export function installAgyBackgroundNotifier({
     : null;
   const sessionNonce = randomUUID().slice(0, 8);
   const MAX_TRACKED_KEYS = 512;
-  const consumedKeys = new Set();
-  const inFlightById = new Map();
   const sentById = new Map();
   const idsByKey = new Map();
-  const rememberConsumedKey = (key) => {
-    consumedKeys.delete(key);
-    consumedKeys.add(key);
-    if (consumedKeys.size > MAX_TRACKED_KEYS) {
-      const oldest = consumedKeys.values().next().value;
-      if (oldest !== undefined) consumedKeys.delete(oldest);
-    }
-  };
-  const allKeysConsumed = (keys) => keys.length > 0 && keys.every(key => consumedKeys.has(key));
+  // Preserve each durable queue id: T3 coalesces envelopes at dispatch, AFTER
+  // individual cancellations. Joining their text here would make that impossible.
+  const gate = createBackgroundGate({
+    current: () => !signal?.aborted,
+    deliver: batch => batch.map(({ message, live }) => deliver(message, live)),
+    retract: key => { void retractSentKey(key); },
+  });
+  const allKeysConsumed = keys => keys.length > 0 && keys.every(gate.consumed);
   const unlinkNoticeId = (id, keys) => {
     sentById.delete(id);
     for (const key of keys) {
@@ -806,10 +804,6 @@ export function installAgyBackgroundNotifier({
   };
   const retractNoticeId = async (id) => {
     if (typeof cancelNotice !== 'function') return;
-    const inFlight = inFlightById.get(id);
-    if (inFlight) {
-      try { await inFlight; } catch { /* delivery never landed */ }
-    }
     const sent = sentById.get(id);
     if (!sent || !allKeysConsumed(sent.keys)) return;
     try {
@@ -822,9 +816,6 @@ export function installAgyBackgroundNotifier({
   const retractSentKey = async (key) => {
     if (typeof cancelNotice !== 'function') return;
     const ids = new Set(idsByKey.get(key) ?? []);
-    for (const [id, pending] of inFlightById) {
-      if (pending.keys.includes(key)) ids.add(id);
-    }
     for (const id of ids) {
       await retractNoticeId(id);
     }
@@ -833,19 +824,24 @@ export function installAgyBackgroundNotifier({
     ? session.resourceLoader.eventBus.on('rubato.background.consumed', (payload) => {
       const key = typeof payload?.key === 'string' ? payload.key.trim() : '';
       if (!key) return;
-      rememberConsumedKey(key);
-      void retractSentKey(key);
+      gate.consume(key);
     })
     : null;
-  if (unsubscribeConsumed && signal) {
-    if (signal.aborted) unsubscribeConsumed();
-    else signal.addEventListener('abort', () => unsubscribeConsumed(), { once: true });
+  if (signal) {
+    const close = () => { gate.close(); unsubscribeConsumed?.(); };
+    if (signal.aborted) close();
+    else signal.addEventListener('abort', close, { once: true });
   }
   session.sendCustomMessage = async (message, options) => {
     if (options?.triggerTurn === true) {
+      return isBackgroundReport(message) ? gate.submit(message, options) : deliver(message, () => !signal?.aborted);
+    }
+    if (originalSendCustomMessage) {
+      return await originalSendCustomMessage(message, { ...options, triggerTurn: false });
+    }
+  };
+  async function deliver(message, live) {
       const noticeKeys = extractBackgroundNoticeKeys(message);
-      // Pre-delivery stale gate: if the agent already read every job in this notice, drop the wake.
-      if (allKeysConsumed(noticeKeys)) return;
       const isResearch = isResearchNotice(message);
       const hasTeamMessageId = extractTeamMessageIds(message).length > 0;
       const isDurable = isResearch || hasTeamMessageId;
@@ -855,25 +851,17 @@ export function installAgyBackgroundNotifier({
       let origin;
       let attempts = 0;
       while (!signal?.aborted) {
-        if (allKeysConsumed(noticeKeys)) return;
+        if (!live()) return;
         try {
           origin ??= await getOrigin();
+          if (!live()) return;
           if (origin) {
-            if (allKeysConsumed(noticeKeys)) return;
             const notice = formatAgyBackgroundNotice(message, origin, { id });
             if (!notice) {
               if (isResearch) throw new Error('Invalid research completion notice');
               return;
             }
-            const deliveryPromise = Promise.resolve(notify(notice, message));
-            if (noticeKeys.length > 0) inFlightById.set(id, { promise: deliveryPromise, keys: noticeKeys });
-            try {
-              await deliveryPromise; // The engine acknowledges its durable notification queue.
-            } finally {
-              if (noticeKeys.length > 0 && inFlightById.get(id)?.promise === deliveryPromise) {
-                inFlightById.delete(id);
-              }
-            }
+            await notify(notice, message);
             if (noticeKeys.length > 0) {
               trackSentNotice({ id, threadId: origin.threadId, runId: origin.runId, keys: noticeKeys });
               if (allKeysConsumed(noticeKeys)) void retractNoticeId(id);
@@ -917,11 +905,7 @@ export function installAgyBackgroundNotifier({
         }
       }
       return;
-    }
-    if (originalSendCustomMessage) {
-      return await originalSendCustomMessage(message, { ...options, triggerTurn: false });
-    }
-  };
+  }
 }
 
 function isReconnectableLinkError(error, client) {

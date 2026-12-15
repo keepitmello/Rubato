@@ -18,6 +18,7 @@ export type RoutingDecision =
 
 export type CompletionDetails = {
   readonly agentId: string
+  readonly runEpoch?: number
   readonly name: string
   readonly status: TaskStatus
   readonly preset?: string
