@@ -51,7 +51,7 @@ export function createStatsService(options = {}) {
   const t3DbPath = options.t3DbPath ?? path.join(t3Home, 'userdata', 'statev2.sqlite');
   const storiesFile = path.join(cacheDir, 'stories-v1.json');
   const now = options.now ?? (() => Date.now());
-  const childEnv = { ...env, PATH: [
+  const childEnv = { ...env, PI_CODING_AGENT_DIR: agentDir, RUBATO_PI_CODING_AGENT_DIR: agentDir, PATH: [
     path.join(home, '.bun', 'bin'), path.join(home, '.local', 'share', 'vite-plus', 'bin'), path.join(home, '.local', 'bin'),
     '/opt/homebrew/bin', '/usr/local/bin', env.PATH ?? '/usr/bin:/bin',
   ].join(path.delimiter) };

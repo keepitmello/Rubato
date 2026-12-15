@@ -112,6 +112,23 @@ export async function readThinking(file, entryId) {
  * How to start the stock engine for one print-mode prompt: the launch the dream uses
  * (harness/pi-runtime/features/child-runtime), with the checkout's engine directory.
  */
+export function resolvePrintAgentDir(env = {}) {
+  const explicit = env.RUBATO_PI_CODING_AGENT_DIR?.trim()
+    || env.PI_CODING_AGENT_DIR?.trim()
+    || env.RUBATO_PI_AGENT_DIR?.trim();
+  if (explicit) return path.resolve(explicit);
+  const home = env.HOME || env.USERPROFILE || homedir();
+  return path.join(home, '.rubato-pi', 'agent');
+}
+
+export function summarizePrintStderr(stderr) {
+  const lines = String(stderr ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  while (lines.length > 1 && /^Hint:/i.test(lines.at(-1))) lines.pop();
+  if (lines.length === 0) return '';
+  const summary = lines.slice(-2).join(' | ');
+  return summary.length > 400 ? `${summary.slice(0, 399)}…` : summary;
+}
+
 export async function stockEngineLaunch(repoRoot, env) {
   const enginePaths = await import(pathToFileURL(path.join(repoRoot, 'harness', 'rubato-pi', 'src', 'engine-paths.mjs')).href);
   const childRuntime = await import(pathToFileURL(path.join(repoRoot, 'harness', 'pi-runtime', 'features', 'child-runtime', 'stock-rpc-runtime.mjs')).href);
@@ -135,14 +152,21 @@ export async function stockEngineLaunch(repoRoot, env) {
 }
 
 /** Runs one print-mode prompt with no tools, extensions or context files, and returns its stdout. */
-export function runPrint({ launch, env, model, reasoning, systemPrompt, prompt, timeoutMs = RUN_TIMEOUT_MS }) {
+export function runPrint({ launch, env = {}, model, reasoning, systemPrompt, prompt, timeoutMs = RUN_TIMEOUT_MS }) {
   return new Promise((resolve, reject) => {
     const args = [
       ...launch.prefixArgs, '-p', '--no-session', '--no-tools', '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-context-files',
       '--system-prompt', systemPrompt, '--model', model,
       ...(reasoning ? ['--thinking', reasoning] : []),
     ];
-    const child = spawn(launch.command, args, { env: { ...env, ...launch.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const mergedEnv = { ...env, ...launch.env };
+    const agentDir = resolvePrintAgentDir(mergedEnv);
+    const childEnv = {
+      ...mergedEnv,
+      PI_CODING_AGENT_DIR: mergedEnv.PI_CODING_AGENT_DIR?.trim() || agentDir,
+      RUBATO_PI_CODING_AGENT_DIR: mergedEnv.RUBATO_PI_CODING_AGENT_DIR?.trim() || agentDir,
+    };
+    const child = spawn(launch.command, args, { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
@@ -152,7 +176,7 @@ export function runPrint({ launch, env, model, reasoning, systemPrompt, prompt, 
     child.on('close', (code) => {
       clearTimeout(timer);
       if (code === 0 && stdout.trim()) resolve(stdout);
-      else reject(new Error(`${model} exited ${code}: ${stderr.trim().split('\n').at(-1) ?? ''}`));
+      else reject(new Error(`${model} exited ${code}: ${summarizePrintStderr(stderr)}`));
     });
     child.stdin.end(prompt);
   });
