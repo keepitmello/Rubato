@@ -379,7 +379,7 @@ export function defaultAllocation(connected = new Set()) {
  * connected so API providers are never auto-billed), this includes both subscription and API
  * recommendations so DeepSeek/Grok/etc. still show "Recommended" badges when a user picks them.
  */
-export function recommendedModelsBySeat() {
+export function recommendedModelsBySeat(defaults) {
   const combine = (primary, api) => {
     const out = [];
     const seen = new Set();
@@ -400,7 +400,10 @@ export function recommendedModelsBySeat() {
   for (const id of SEAT_IDS) {
     let source = id;
     while (SEAT_FOLLOWS[source]) source = SEAT_FOLLOWS[source];
-    bySeat[id] = standalone[source] ?? [];
+    const active = defaults?.seats[source]?.models ?? [];
+    const activeModels = new Set(active.map((entry) => entry.model));
+    // A single connected provider can recommend a fallback not in the generic picker list.
+    bySeat[id] = [...active, ...(standalone[source] ?? []).filter((entry) => !activeModels.has(entry.model))];
   }
   return bySeat;
 }
@@ -465,7 +468,7 @@ export function readAllocation({ env = process.env, configPath, connected } = {}
     stored,
     allocation,
     defaults: fallback,
-    recommendedModels: recommendedModelsBySeat(),
+    recommendedModels: recommendedModelsBySeat(fallback),
     configPath: path,
     configError,
     hasCustomSeats: custom,
