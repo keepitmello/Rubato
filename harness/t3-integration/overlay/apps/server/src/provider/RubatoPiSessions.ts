@@ -26,7 +26,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import { backgroundNoticeCommand, formatRubatoSessionPrompt, rememberRubatoSessionPrompt } from "./RubatoBackgroundNotice.ts";
 import { RubatoThreadImportError, RubatoThreadImporter, importFailure, isRubatoRun, nextTurnItemOrdinal, saidRunId,
   sessionMessageRun, type SessionMessage } from "./RubatoThreadImporter.ts";
-import { rubatoBridgeFor, type PiBridge, type PiSessionMessage, type PiThreadRequest } from "./Drivers/RubatoPiDriver.ts";
+import { rubatoBridgeFor, rubatoSessionId, type PiBridge, type PiSessionMessage, type PiThreadRequest } from "./Drivers/RubatoPiDriver.ts";
 
 export interface PiSessionRef {
   readonly sessionId: string;
@@ -132,7 +132,7 @@ export const piSessionOfThread = Effect.fn("RubatoPiSessions.piSessionOfThread")
       LIMIT 1
     `;
   const nativeId = text(field(field(parse(providerThreads[0]?.payload_json ?? null), "nativeThreadRef"), "nativeId"));
-  if (nativeId !== null) return { sessionId: nativeId, serverId: null } satisfies PiSessionRef;
+  if (nativeId !== null) return { sessionId: rubatoSessionId(nativeId), serverId: null } satisfies PiSessionRef;
   const legacy = yield* sql<{ readonly resume_cursor_json: string | null }>`
       SELECT resume_cursor_json FROM provider_session_runtime
       WHERE thread_id = ${threadId} AND provider_name = ${DRIVER}
@@ -142,6 +142,39 @@ export const piSessionOfThread = Effect.fn("RubatoPiSessions.piSessionOfThread")
   const sessionId = field(cursor, "kind") === DRIVER ? text(field(cursor, "sessionId")) : null;
   if (sessionId !== null) return { sessionId, serverId: text(field(cursor, "serverId")) } satisfies PiSessionRef;
   return importedPiSession(threadId);
+});
+
+/**
+ * Puts the session id back as the native id of provider threads that stored it joined to their cwd
+ * (`<cwd>/<id>`, v0.1.70 and v0.1.71: upstream's adapter resolved the engine's `sessionFile` against
+ * the cwd). The lookups from a session to its thread match the native id exactly, so until then
+ * the inventory, Segno and the status board found no thread for those sessions. A thread heals on
+ * its next run as well (the adapter writes the id it registers); this covers the ones that do not
+ * run again. A row that changed since it was read (a thread that registered meanwhile) is left as
+ * its writer left it. Returns how many it repaired.
+ */
+export const repairCwdJoinedNativeIds = Effect.fn("RubatoPiSessions.repairCwdJoinedNativeIds")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const joined = yield* sql<{ readonly provider_thread_id: string; readonly native_id: string }>`
+      SELECT provider_thread_id, json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native_id
+      FROM orchestration_v2_projection_provider_threads
+      WHERE driver = ${DRIVER}
+        AND (instr(json_extract(payload_json, '$.nativeThreadRef.nativeId'), '/') > 0
+          OR instr(json_extract(payload_json, '$.nativeThreadRef.nativeId'), char(92)) > 0)
+    `;
+  let repaired = 0;
+  for (const row of joined) {
+    const changed = yield* sql<{ readonly provider_thread_id: string }>`
+        UPDATE orchestration_v2_projection_provider_threads
+        SET payload_json = json_set(payload_json, '$.nativeThreadRef.nativeId', ${rubatoSessionId(row.native_id)})
+        WHERE provider_thread_id = ${row.provider_thread_id}
+          AND driver = ${DRIVER}
+          AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ${row.native_id}
+        RETURNING provider_thread_id
+      `;
+    repaired += changed.length;
+  }
+  return repaired;
 });
 
 /** The live (not deleted) thread that runs in `sessionId`, or null. */
@@ -227,6 +260,10 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
   const orchestrator = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
   const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
   if (Option.isNone(registry) || Option.isNone(sql)) return;
+  // Before anything looks a thread up by its session (the inventory, recovery's resumes).
+  const repaired = yield* repairCwdJoinedNativeIds().pipe(Effect.provideService(SqlClient.SqlClient, sql.value),
+    Effect.catchCause((cause) => Effect.logWarning("could not repair Rubato native ids", { cause }).pipe(Effect.as(0))));
+  if (repaired > 0) yield* Effect.logInfo("repaired Rubato native ids joined to their cwd", { repaired });
   // The session's own name becomes the thread's title (rpc-connection.mjs mirrorTitle).
   const retitle = Effect.fn("RubatoPiSessions.retitle")(function* (threadId: string, title: string) {
     if (Option.isNone(orchestrator)) return;
