@@ -7,7 +7,7 @@ import {
 	WORKER_TIERS,
 	normalizeWorkerTier,
 } from "../../../session-link/agent-allocation.mjs";
-import { resolveUnifiedWorkerCandidates } from "./worker-models.mjs";
+import { isAgyModel, resolveUnifiedWorkerCandidates } from "./worker-models.mjs";
 
 export const DEFAULT_COMPUTER_USE_THINKING = "medium";
 export const VALID_THINKING_LEVELS = EFFORTS;
@@ -32,6 +32,7 @@ export function resolveComputerUseCandidates({
 	connected,
 	pools,
 } = {}) {
+	if (isAgyModel(explicitModel)) throw new Error("Agy cannot enforce the desktop tool allowlist. Select a Pi provider.");
 	return resolveUnifiedWorkerCandidates({
 		tier: normalizeComputerUseTier(tier, DEFAULT_COMPUTER_USE_TIER),
 		env,
@@ -41,7 +42,7 @@ export function resolveComputerUseCandidates({
 		allocation,
 		connected,
 		pools,
-	});
+	}).filter(({ model }) => !isAgyModel(model));
 }
 
 export function computerUseConfigPath(env = process.env) {

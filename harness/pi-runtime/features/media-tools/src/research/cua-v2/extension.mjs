@@ -1,0 +1,73 @@
+import { Type } from "typebox";
+
+const object = (properties) => Type.Object(properties, { additionalProperties: false });
+const text = Type.String({ maxLength: 4096 });
+const ref = Type.String({ pattern: "^e[0-9]+$" });
+const observation = Type.String({ pattern: "^o[0-9]+$" });
+const predicate = object({ role: text, name: text, value: Type.Optional(text) });
+const step = Type.Union([
+	object({ op: Type.Literal("fill"), ref, text }),
+	object({ op: Type.Literal("click"), ref }),
+	object({ wait_for: predicate, timeout_ms: Type.Optional(Type.Integer({ minimum: 1, maximum: 3000 })) }),
+]);
+const tools = [
+	["observe", "Read the bound window's accessibility state.", object({})],
+	["act", "Apply a short plan to the current observation. Stop on change.", object({
+		observation, steps: Type.Array(step, { minItems: 1, maxItems: 8 }), expect: Type.Optional(predicate),
+	})],
+	["inspect", "Inspect one accessible control.", object({ observation, ref })],
+	["finish", "Report a result supported by the current observation.", object({ observation, answer: text })],
+];
+export const CUA_TOOL_NAMES = tools.map(([name]) => name);
+
+export function createControllerClient(channel) {
+	let seq = 0;
+	let pending;
+	function onMessage(message) {
+		if (message?.v !== 1 || !pending || pending.id !== message.id || message.kind !== "response") return;
+		pending.finish(message.ok ? null : new Error(message.code), message.content);
+	}
+	channel.on("message", onMessage);
+	channel.once("disconnect", () => pending?.finish(new Error("Controller disconnected")));
+	channel.channel?.unref();
+	return async (tool, args, signal) => {
+		if (!channel.connected || pending) throw new Error("Desktop unavailable or busy");
+		signal?.throwIfAborted();
+		const id = ++seq;
+		return new Promise((resolve, reject) => {
+			function finish(error, content) {
+				if (pending?.id !== id) return;
+				clearTimeout(timer);
+				signal?.removeEventListener("abort", abort);
+				pending = undefined;
+				channel.channel?.unref();
+				if (error) reject(error);
+				else resolve({ content: [{ type: "text", text: JSON.stringify(content) }], details: {} });
+			}
+			function abort() {
+				if (channel.connected) channel.send({ v: 1, kind: "cancel", id }, () => {});
+				finish(new Error("Desktop request cancelled"));
+			}
+			const timer = setTimeout(abort, tool === "act" ? 12_000 : 5_000);
+			pending = { id, finish };
+			channel.channel?.ref();
+			signal?.addEventListener("abort", abort, { once: true });
+			channel.send({ v: 1, kind: "request", id, tool, args }, (error) => { if (error) finish(error); });
+		});
+	};
+}
+
+export default function cuaExtension(pi) {
+	if (!process.connected || !process.send) throw new Error("CUA controller required");
+	const request = createControllerClient(process);
+	for (const [name, description, parameters] of tools) {
+		pi.registerTool({ name, label: name, description, parameters,
+			execute: (_id, args, signal) => request(name, args, signal),
+		});
+	}
+	pi.on("session_start", (_event, ctx) => {
+		const active = pi.getActiveTools();
+		if (active.length !== tools.length || !CUA_TOOL_NAMES.every((name) => active.includes(name))) process.exit(1);
+		process.send({ v: 1, kind: "ready", tools: active, model: ctx.model?.provider + "/" + ctx.model?.id, effort: pi.getThinkingLevel() });
+	});
+}

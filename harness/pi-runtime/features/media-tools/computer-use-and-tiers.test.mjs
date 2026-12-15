@@ -306,8 +306,8 @@ test("prepareResearch passes quota pools into browser_agent (ego) and computer_u
 
 			if (computerUseSupportedOnPlatform()) {
 				const cuaSpread = await prepareResearch(COMPUTER_USE, { prompt: "CUA spread", tier: "main" }, dir, runSpread, { readPools: spreadPools });
-				assert.ok(cuaSpread.args.includes("--model=agy/main/gemini-4-neon"));
-				assert.ok(cuaSpread.args.includes("--effort=medium"));
+				assert.ok(cuaSpread.args.includes("--model=anthropic/claude-sonnet-5-5"));
+				assert.ok(!cuaSpread.args.some((arg) => arg.includes("agy/")));
 			}
 
 			// (b) spreadQuota: true with Claude & Neon out -> reserve GPT-6.2 Sol

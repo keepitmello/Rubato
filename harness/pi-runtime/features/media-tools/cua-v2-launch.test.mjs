@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, rmSync, writeFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:http";
+import { desktopEffort, runRestrictedPi } from "./src/research/cua-worker-run.mjs";
+import { resolveComputerUseCandidates } from "./src/research/computer-use-config.mjs";
+
+const eco = "opengateway/deepseek/deepseek-v4.1-flash-eco";
+test("CUA rejects explicit and last-mile Agy; Eco avoids the unsupported medium clamp", async () => {
+	assert.throws(() => resolveComputerUseCandidates({ explicitModel: "agy/main/one" }), /Agy/);
+	await assert.rejects(runRestrictedPi({ model: "AGY/main/one" }), /Pi provider/);
+	assert.equal(desktopEffort(eco, "medium"), "low");
+	assert.equal(desktopEffort(eco, "high"), "high");
+});
+
+test("real Pi: stdin is data, stable restricted prefix, inherited IPC, no session", { timeout: 30000 }, async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "cua-wire-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const { stagePiRuntime } = await import("../../stage-runtime.mjs");
+	const { loadPiFeatures } = await import("../../feature-catalog.mjs");
+	const { CANDIDATE_FEATURE_NAMES } = await import("../rubato-components/candidate-main.mjs");
+	const { root: runtimeRoot } = await stagePiRuntime({ sourceRoot: join(import.meta.dirname, "../.."),
+		outputRoot: join(home, "runtime"), features: await loadPiFeatures(CANDIDATE_FEATURE_NAMES) });
+	const requests = [];
+	const server = createServer(async (req, res) => {
+		let raw = "";
+		for await (const chunk of req) raw += chunk;
+		const body = JSON.parse(raw);
+		requests.push(body);
+		const initial = requests.length % 2;
+		const delta = initial ? { tool_calls: [{ index: 0, id: "call_a", type: "function", function: { name: "observe", arguments: "{}" } }] } : { content: "ok" };
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		for (const choice of [{ delta: { role: "assistant", ...delta } }, { delta: {}, finish_reason: initial ? "tool_calls" : "stop" }]) {
+			res.write("data: " + JSON.stringify({ id: "chatcmpl-a", model: body.model, choices: [{ index: 0, ...choice }] }) + "\n\n");
+		}
+		res.end("data: [DONE]\n\n");
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	t.after(() => server.close());
+	writeFileSync(join(home, "AGENTS.md"), "forbidden-workspace-marker");
+	writeFileSync(join(home, "models.json"), JSON.stringify({ providers: { fixture: {
+		baseUrl: "http://127.0.0.1:" + server.address().port + "/v1", api: "openai-completions", apiKey: "dummy",
+		models: [{ id: "eco", name: "eco", reasoning: true, input: ["text"], contextWindow: 64000, maxTokens: 2048,
+			thinkingLevelMap: { low: "low", high: "high", medium: null }, compat: { thinkingFormat: "deepseek", supportsReasoningEffort: true } }],
+	} } }));
+	for (const effort of ["low", "high"]) {
+		const task = "@file --help /command " + effort;
+		const result = await runRestrictedPi({ runtimeRoot, model: "fixture/eco", effort, task, signal: AbortSignal.timeout(12000),
+			env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: home },
+			controller: { handleRequest: () => ({ marker: "observed" }), cancel() {} } });
+		assert.equal(result.ok, true, JSON.stringify(result));
+		assert.equal(result.toolCalls, 1);
+		assert.equal(requests.at(-1).reasoning_effort, effort);
+		assert.ok(JSON.stringify(requests.at(-1).messages).includes(task));
+		assert.match(JSON.stringify(requests.at(-1).messages), /observed/);
+	}
+	assert.equal(requests.length, 4);
+	for (const { tools, messages } of requests) {
+		assert.deepEqual(tools.map((tool) => tool.function.name), ["observe", "act", "inspect", "finish"]);
+		assert.equal(JSON.stringify([messages[0], tools]), JSON.stringify([requests[0].messages[0], requests[0].tools]));
+		assert.doesNotMatch(JSON.stringify(messages), /forbidden-workspace-marker/);
+	}
+	assert.ok(!readdirSync(home, { recursive: true }).some((name) => name.endsWith(".jsonl")));
+});
