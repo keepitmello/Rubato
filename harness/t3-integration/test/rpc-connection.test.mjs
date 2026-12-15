@@ -104,6 +104,21 @@ test('new_session creates through the engine and the native id is the session id
   assert.ok(client.commands.every((command) => command.type === 'get_state' && command.id === undefined));
 });
 
+test('the session get_state names is the one switch_session attaches, also from a cwd-joined native id', async () => {
+  const client = fakeClient({ get_state: { sessionId: 'created-1', sessionFile: '/sessions/x_created-1.jsonl' } });
+  const { conn } = connection(client);
+  await conn.request({ type: 'new_session' });
+  const { sessionFile } = await conn.request({ type: 'get_state' });
+  await conn.close();
+  for (const sessionPath of [sessionFile, `/work/${sessionFile}`, `C:\\work\\${sessionFile}`]) {
+    const next = fakeClient();
+    const reopened = connection(next);
+    await reopened.conn.request({ type: 'switch_session', sessionPath });
+    assert.deepEqual(next.attached, ['created-1'], sessionPath);
+    await reopened.conn.close();
+  }
+});
+
 test('send answers on the event stream as an id-less response', async () => {
   const client = fakeClient({ prompt: { disposition: 'started' }, steer: new Error('Interrupt the current turn') });
   const { conn, records } = connection(client);

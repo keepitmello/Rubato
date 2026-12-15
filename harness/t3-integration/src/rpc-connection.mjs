@@ -121,6 +121,17 @@ export const RESTART_RESUME_GRACE_MS = 5_000;
 export { T3_RESTART_CONTINUE_TEXT };
 /** What the inventory sends a thread to show the run the engine started on its session; never reaches Pi. */
 export const ENGINE_RUN_TEXT = 'Show the run Rubato started.';
+
+/**
+ * The engine session a native thread id names. The id is the session id itself; v0.1.70 and
+ * v0.1.71 stored it joined to the thread's cwd (upstream's adapter resolved `sessionFile` against
+ * the cwd), and threads that ran then still carry `<cwd>/<id>`. Session ids hold no path separator.
+ */
+export function engineSessionId(nativeId) {
+  if (typeof nativeId !== 'string') return nativeId;
+  const last = nativeId.split(/[\\/]/).at(-1);
+  return last || nativeId;
+}
 /**
  * The events of a run to replay into a turn, without the messages the thread already shows (an
  * import or a backfill wrote them, or an earlier turn streamed them): each finished message whose
@@ -967,7 +978,7 @@ export class RubatoRpcConnection {
       case 'switch_session':
         // Not a new conversation: the adapter reattaches the thread's own session this way, as
         // after a GUI restart, and a Continue on its way must still find its mark.
-        await this.attach(record.sessionPath);
+        await this.attach(engineSessionId(record.sessionPath));
         return { cancelled: false };
       case 'get_state': {
         const state = await this.command(record);
