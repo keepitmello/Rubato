@@ -297,6 +297,12 @@ export const RUBATO_CAPABILITIES_V2: OrchestrationV2ProviderCapabilities = {
   subagents: { ...PI_CAPABILITIES_V2.subagents, exposesSubagentThreadIds: true, canCloseSubagents: true },
 };
 const piSettings = Schema.decodeSync(PiSettings);
+/**
+ * The engine session a Rubato native thread id names (bridge rpc-connection.mjs engineSessionId).
+ * The id is the session id; v0.1.70 and v0.1.71 stored it joined to the thread's cwd, and threads
+ * that ran then still carry `<cwd>/<id>`. Session ids hold no path separator.
+ */
+export const rubatoSessionId = (nativeId: string): string => nativeId.split(/[\\/]/).at(-1) || nativeId;
 /** Turn items the V1 importer wrote (LegacyV1ThreadImporter IMPORT_EVENT_PREFIX). */
 const LEGACY_ITEM = "migration:v1:";
 /** A message another conversation sent into the session (bridge events.mjs sessionMessageId): Pi holds it already. */
@@ -310,8 +316,9 @@ const SESSION_MESSAGE_ITEM = "rubato-session:";
  */
 const alreadyNative = (bridge: PiBridge, input: {readonly providerThread: {readonly nativeThreadRef: {readonly nativeId: string | null} | null};
   readonly messages: ReadonlyArray<{readonly itemId: string}>}) => {
-  const sessionId = input.providerThread.nativeThreadRef?.nativeId;
-  if (sessionId == null || input.messages.length === 0) return false;
+  const nativeId = input.providerThread.nativeThreadRef?.nativeId;
+  if (nativeId == null || input.messages.length === 0) return false;
+  const sessionId = rubatoSessionId(nativeId);
   // History written from this very session (RubatoPiSessions importPiSessionThread).
   const own = `rubato-pi-import:${sessionId}:`;
   if (input.messages.every((message) => String(message.itemId).startsWith(own) || String(message.itemId).startsWith(SESSION_MESSAGE_ITEM)))
@@ -402,6 +409,8 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
       instanceId, settings: piSettings({ enabled }), environment: {}, continuationRequests,
       driverKind: kind, capabilities: RUBATO_CAPABILITIES_V2,
       openConnection: (input) => openRubatoConnection(bridge, { threadId: input.threadId, cwd: input.cwd }),
+      // The engine names sessions by id: get_state's sessionFile is that id, kept as the native id.
+      nativeSessionId: rubatoSessionId,
       injectHistory: (input) => Effect.sync(() => alreadyNative(bridge, input)),
       // The picker's reasoning effort and Fast (bridge rpc-connection.mjs applySelection).
       selectionRecord: (selection) => (selection.options?.length ? { type: "rubato_selection", model: selection.model, options: selection.options } : null),

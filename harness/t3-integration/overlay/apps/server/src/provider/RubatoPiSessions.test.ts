@@ -1,0 +1,76 @@
+// The native id of a Rubato provider thread is its engine session id (bridge rpc-connection.mjs).
+// v0.1.70 and v0.1.71 stored it joined to the thread's cwd; these threads must still map to and
+// from their session (pi-adapter-edits.mjs nativeSessionId).
+import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { EventId, ProjectId, ProviderInstanceId, ThreadId, type OrchestrationV2AppThread } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { piSessionOfThread, repairCwdJoinedNativeIds, threadOfPiSession } from "./RubatoPiSessions.ts";
+
+const layer = (() => {
+  const database = SqlitePersistence.layerMemory;
+  const stores = Layer.mergeAll(database, EventStore.layer.pipe(Layer.provideMerge(database)),
+    ProjectionStore.layer.pipe(Layer.provideMerge(database)));
+  return Layer.mergeAll(stores, EventSink.layer.pipe(Layer.provide(stores)), IdAllocator.layer).pipe(
+    Layer.provideMerge(NodeCrypto.layer),
+  );
+})();
+
+const instanceId = ProviderInstanceId.make("rubato");
+const threadOf = (id: ThreadId, at: DateTime.Utc): OrchestrationV2AppThread => ({
+  createdBy: "user", creationSource: "web", id, projectId: ProjectId.make("project:sessions"), title: `Thread ${id}`,
+  providerInstanceId: instanceId, modelSelection: { instanceId, model: "rubato/model" }, runtimeMode: "full-access",
+  interactionMode: "default", branch: null, worktreePath: null, activeProviderThreadId: null,
+  lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id }, forkedFrom: null,
+  createdAt: at, updatedAt: at, archivedAt: null, settledOverride: null, settledAt: null, lastVisitedAt: null, deletedAt: null,
+});
+
+/** A thread whose Rubato provider thread stores `nativeId`. */
+const threadOnNativeId = Effect.fn(function* (name: string, nativeId: string) {
+  const sink = yield* EventSink.EventSinkV2;
+  const sql = yield* SqlClient.SqlClient;
+  const at = yield* DateTime.now;
+  const threadId = ThreadId.make(`thread:sessions-${name}`);
+  yield* sink.write({ events: [{ id: EventId.make(`event:sessions:${name}`), type: "thread.created", threadId,
+    providerInstanceId: instanceId, occurredAt: at, payload: threadOf(threadId, at) }] });
+  const providerThreadId = `provider-thread:sessions-${name}`;
+  const payload = { id: providerThreadId, driver: "rubato-pi", providerInstanceId: "rubato", appThreadId: threadId,
+    nativeThreadRef: { driver: "rubato-pi", nativeId, strength: "strong" }, status: "idle" };
+  yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
+      (provider_thread_id, thread_id, provider, status, updated_at, payload_json, driver, provider_instance_id)
+    VALUES (${providerThreadId}, ${threadId}, 'rubato', 'idle', ${DateTime.formatIso(at)}, ${JSON.stringify(payload)},
+      'rubato-pi', 'rubato')`;
+  return threadId;
+});
+
+it.layer(layer)("Rubato native ids", (it) => {
+  it.effect("map a thread stored as <cwd>/<id> to its session and back", () =>
+    Effect.gen(function* () {
+      const joined = yield* threadOnNativeId("joined", "/Users/me/포트폴리오/01a27808-902a-7278-8590-223bac337978");
+      const windows = yield* threadOnNativeId("windows", "C:\\Users\\me\\work\\01a27810-da6c-7278-8590-223bac337978");
+      const bare = yield* threadOnNativeId("bare", "01a27490-3127-7537-9ce4-75607d4c1836");
+
+      // The bridge attaches what this answers: the session, whatever form the id was stored in.
+      assert.equal((yield* piSessionOfThread(joined))?.sessionId, "01a27808-902a-7278-8590-223bac337978");
+      assert.equal((yield* piSessionOfThread(windows))?.sessionId, "01a27810-da6c-7278-8590-223bac337978");
+      assert.equal((yield* piSessionOfThread(bare))?.sessionId, "01a27490-3127-7537-9ce4-75607d4c1836");
+
+      // From the session to its thread the lookup matches the stored id exactly; the startup repair
+      // puts the id back, so the inventory does not import the session as a second thread.
+      assert.isNull(yield* threadOfPiSession("01a27808-902a-7278-8590-223bac337978"));
+      assert.equal(yield* repairCwdJoinedNativeIds(), 2);
+      assert.equal(yield* threadOfPiSession("01a27808-902a-7278-8590-223bac337978"), joined);
+      assert.equal(yield* threadOfPiSession("01a27810-da6c-7278-8590-223bac337978"), windows);
+      assert.equal(yield* threadOfPiSession("01a27490-3127-7537-9ce4-75607d4c1836"), bare);
+      assert.equal(yield* repairCwdJoinedNativeIds(), 0);
+    }));
+});
