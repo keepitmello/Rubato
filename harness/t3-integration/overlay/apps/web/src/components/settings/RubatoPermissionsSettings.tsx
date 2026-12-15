@@ -312,7 +312,7 @@ function CuaDriverSection({
           </span>
         }
         description="Lets agents read, click and type in other apps, including windows behind the one you are using."
-        status={cua.running && granted ? "Ready for agents." : undefined}
+        status={cua.running && granted && !cua.diagnostics?.inactive && !cua.diagnostics?.incompatible ? "Ready for accessibility control." : undefined}
         control={
           !cua.installed
             ? button("cua-install", "Install", "Installing…")
@@ -335,6 +335,18 @@ function CuaDriverSection({
             description="Starts with Rubato. Agents can't use it while it is off."
             control={cua.running ? null : button("cua-start", "Start", "Starting…")}
           />
+          {isMac && cua.diagnostics ? (
+            <SettingsRow
+              title="Cua Driver 진단"
+              description={cua.diagnostics.duplicate ? "macOS가 다른 복사본을 실행할 수 있어요. 파일은 삭제하지 않고 실행 등록만 정리합니다."
+                : cua.diagnostics.incompatible ? "이 버전은 지원되지 않습니다. Cua Driver를 업데이트해 주세요."
+                : cua.diagnostics.inactive ? "로그인한 데스크톱 세션을 확인해 주세요."
+                : cua.diagnostics.bundleMismatch ? "실행 중인 드라이버의 앱 등록을 확인해 주세요."
+                : cua.diagnostics.captureVerified ? "화면 캡처를 확인했습니다."
+                : "직접 캡처는 아직 확인하지 않았습니다. 화면 기록 없이도 손쉬운 사용으로 작업할 수 있어요."}
+              control={cua.diagnostics.duplicate ? button("cua-repair", "등록 정리…", "확인 중…") : null}
+            />
+          ) : null}
           {isMac ? (
             <SettingsRow
               title={

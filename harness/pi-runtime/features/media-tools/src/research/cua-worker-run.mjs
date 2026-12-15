@@ -11,6 +11,7 @@ import { createExecution } from "./cua-v2/execution.mjs";
 import { CUA_TOOL_NAMES } from "./cua-v2/extension.mjs";
 import { acquireDesktopLease, createController, fingerprint, recoverCheckpoint } from "./cua-v2/controller.mjs";
 import { projectObservation } from "./cua-v2/observation.mjs";
+import { macDriver } from "./cua-v2/health.mjs";
 import { createCuaDriver, desktopFailure } from "./cua-v2/driver.mjs";
 import { rmSync, appendFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -420,6 +421,7 @@ export async function reconcileDesktop(pending, { home = homedir(), driverFactor
 }
 
 function findDriver() {
+	if (process.platform === "darwin" && existsSync(macDriver)) return macDriver;
 	const env = buildWorkerEnv();
 	const windows = process.platform === "win32";
 	const name = windows ? "cua-driver.exe" : "cua-driver";

@@ -129,7 +129,7 @@ test("media-tools source closure is runtime-owned and carries webfetch, look_at,
 		"src/research/browser-agent-config.mjs",
 		"src/research/ego-browser-run.mjs",
 		"src/research/cua-worker-run.mjs",
-		...["actions", "controller", "driver", "execution", "extension", "observation", "visual"].map((name) => `src/research/cua-v2/${name}.mjs`),
+		...["actions", "controller", "driver", "execution", "extension", "health", "observation", "visual"].map((name) => `src/research/cua-v2/${name}.mjs`),
 		"src/research/gemini-task-run.mjs",
 	]) {
 		assert.equal(

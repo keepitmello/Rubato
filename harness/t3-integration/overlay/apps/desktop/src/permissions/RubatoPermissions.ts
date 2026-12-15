@@ -15,7 +15,8 @@ import type {
 } from "@t3tools/contracts";
 import { MAC_PERMISSION_SETTINGS_URLS, type MacPermission } from "./MacPermission.ts";
 import { MacPermissionHelper, macAppBundlePath } from "./MacPermissionHelper.ts";
-import { startCuaDaemon } from "./CuaDaemon.ts";
+import { pathToFileURL } from "node:url";
+import { repairRegistration, startCuaDaemon } from "./CuaDaemon.ts";
 import { RUBATO_SERVICES, readServices, rubatoHarness, startService } from "./RubatoServices.ts";
 
 // macOS privacy permissions for the Rubato app and everything it spawns.
@@ -32,7 +33,7 @@ const GET_CHANNEL = "rubato:permissions:get";
 const ACTION_CHANNEL = "rubato:permissions:action";
 const IDS: readonly RubatoPermissionId[] = ["screen", "accessibility", "fullDisk", "automation"];
 const ACTIONS: readonly RubatoPermissionAction[] = [
-  "request", "open", "reset", "relaunch", "cua-install", "cua-start", "cua-grant", "cua-update",
+  "request", "open", "reset", "relaunch", "cua-install", "cua-start", "cua-grant", "cua-update", "cua-repair",
   "service-start",
 ];
 // Cua Driver is the computer-use backend. It runs as its own daemon app, so its
@@ -223,12 +224,29 @@ const cuaText = (args: string[], timeout = 15_000) =>
 
 const cuaJson = async <T>(args: string[], timeout = 15_000): Promise<T | null> => {
   try {
-    const { stdout } = await exec(resolveCuaBin(), args, { timeout, windowsHide: true });
+    const { stdout } = await exec(resolveCuaBin(), args, { timeout, windowsHide: true }).catch(error => {
+      // doctor exits non-zero when it has findings; its structured probes are still useful.
+      if (args[0] === "doctor" && typeof error.stdout === "string") return { stdout: error.stdout as string };
+      throw error;
+    });
     return JSON.parse(stdout) as T;
   } catch {
     return null;
   }
 };
+
+async function diagnosticState(running: boolean): Promise<RubatoPermissionsState["cua"]["diagnostics"]> {
+  if (process.platform !== "darwin") return undefined;
+  const harness = await rubatoHarness(serverSettingsPath);
+  if (!harness) return undefined;
+  const source = path.join(harness, "pi-runtime/features/media-tools/src/research/cua-v2/health.mjs");
+  const { driverHealth } = await import(pathToFileURL(source).href);
+  const [report, doctor] = await Promise.all([
+    running ? cuaJson(["call", "health_report"], 4000) : null,
+    cuaJson(["doctor", "--json"], 4000),
+  ]);
+  return driverHealth(report, doctor);
+}
 
 async function cuaState(): Promise<RubatoPermissionsState["cua"]> {
   const version = (await cuaText(["--version"])).match(/cua-driver\s+(\S+)/)?.[1] ?? null;
@@ -261,7 +279,8 @@ async function cuaState(): Promise<RubatoPermissionsState["cua"]> {
     latest = update?.latest_version ?? latest;
     cuaLatestCache = { value: latest, checkedAt: Date.now() };
   }
-  return { installed: true, version, latest, running, accessibility, screenRecording };
+  const diagnostics = await diagnosticState(running).catch(() => undefined);
+  return { installed: true, version, latest, running, accessibility, screenRecording, ...(diagnostics && { diagnostics }) };
 }
 
 let cuaTask: Promise<unknown> | undefined;
@@ -460,6 +479,20 @@ export function attachRubatoPermissions(
       if (process.platform !== "darwin") return readState(electron);
       if (!RUBATO_SERVICES.some((service) => service.id === id)) throw new Error("Invalid service");
       await startService(await rubatoHarness(serverSettingsPath), id as RubatoServiceId);
+      return readState(electron);
+    }
+    if (action === "cua-repair") {
+      if (process.platform !== "darwin" || !existsSync(CUA_BIN)) throw new Error("Cua Driver installation required");
+      await repairRegistration(path.join(homedir(), ".rubato", "desktop.sqlite"), async () => {
+        const { dialog } = await import("electron");
+        const result = await dialog.showMessageBox(owner, {
+          type: "warning", buttons: ["취소", "등록 정리"], defaultId: 0, cancelId: 0,
+          message: "다른 Cua Driver 복사본의 macOS 실행 등록을 정리할까요?",
+          detail: "파일을 삭제하거나 접근 권한을 변경하지 않습니다.",
+        });
+        return result.response === 1;
+      }, async () => (await diagnosticState(false))?.duplicate === true,
+      async () => { await exec(CUA_BIN, ["doctor", "--fix"], { timeout: 15000 }); });
       return readState(electron);
     }
     if (typeof action === "string" && action.startsWith("cua-")) {

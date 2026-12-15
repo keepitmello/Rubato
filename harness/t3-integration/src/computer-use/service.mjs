@@ -2,6 +2,7 @@
 // Cua Driver worker. Model and effort selection live in Settings > Models > Agent allocation
 // (workerMain / workerLight).
 import { resolveUnifiedWorkerCandidates, isAgyModel } from '../../../pi-runtime/features/media-tools/src/research/worker-models.mjs';
+import { macDriver } from '../../../pi-runtime/features/media-tools/src/research/cua-v2/health.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -35,7 +36,7 @@ export function createComputerUseService({
   candidates = resolveUnifiedWorkerCandidates,
 } = {}) {
   const probeInstalled = detectInstalled ?? (() => ({
-    cuaDriver: hasExecutable('cua-driver', { platform, env }),
+    cuaDriver: (platform === 'darwin' && existsSync(macDriver)) || hasExecutable('cua-driver', { platform, env }),
   }));
 
   function buildStatus(settings) {

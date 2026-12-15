@@ -1,3 +1,4 @@
+import { driverHealth } from "./health.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
@@ -39,7 +40,13 @@ export async function preflight(executable, signal, run = promisify(execFile), w
 		const status = JSON.parse((await run(executable, ["permissions", "status", "--json"], options)).stdout);
 		const granted = value => value === true || value?.granted === true;
 		if (!granted(status.accessibility)) throw desktopFailure("accessibility_required");
-		return granted(status.screen_recording) || granted(status.screenRecording);
+		let report;
+		try { report = JSON.parse((await run(executable, ["call", "health_report"], options)).stdout); }
+		catch { signal?.throwIfAborted(); } // Optional on older drivers; permission status is still mandatory.
+		const health = driverHealth(report);
+		if (health.incompatible || health.inactive) throw desktopFailure("daemon_unavailable");
+		if (health.accessibilityDenied) throw desktopFailure("accessibility_required");
+		return !health.screenDenied && (granted(status.screen_recording) || granted(status.screenRecording));
 	} catch (error) { throw error.desktopCode ? error : desktopFailure("daemon_unavailable"); }
 }
 
