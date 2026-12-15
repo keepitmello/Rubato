@@ -18,6 +18,8 @@ interface BrowserMirrorServiceLike {
   readonly sessionStop: (input?: Record<string, unknown>) => Promise<unknown>;
   readonly getStatus: () => unknown;
   readonly desktopAction: (action: string, input: Record<string, unknown>) => Promise<unknown>;
+  readonly registerWorker?: (input: Record<string, unknown>) => unknown;
+  readonly activeWorkers?: (interactive: boolean) => unknown;
   readonly workerDecision: (input: Record<string, unknown>) => unknown;
   readonly stopDesktopWorker?: (input: Record<string, unknown>) => unknown;
   readonly getWorkerProgress?: (input?: Record<string, unknown>) => unknown;
@@ -47,7 +49,7 @@ function loadMirrorService(file: string): Promise<BrowserMirrorServiceLike> {
 }
 
 const interactiveActions = new Set([
-  "worker-approve", "worker-reject", "worker-reconcile", "worker-confirm-complete", "worker-end",
+  "worker-active", "worker-approve", "worker-reject", "worker-reconcile", "worker-confirm-complete", "worker-end",
 ]);
 
 export function workerAccess(auth: EnvironmentAuth["Service"], request: HttpServerRequest.HttpServerRequest, action: string) {
@@ -58,6 +60,8 @@ export function workerAccess(auth: EnvironmentAuth["Service"], request: HttpServ
 }
 
 export function handleWorkerAction(service: BrowserMirrorServiceLike, action: string, body: Record<string, unknown>, interactive: boolean) {
+  if (action === "worker-register") return service.registerWorker?.(body) ?? { ok: false };
+  if (action === "worker-active") return interactive ? service.activeWorkers?.(true) : { ok: false };
   if (action === "worker-progress") return service.getWorkerProgress?.({ progressPath: body.progressPath, interactive }) ?? { ok: false };
   if (action === "worker-decision") return service.workerDecision(body);
   if ("progressPath" in body) return { ok: false };

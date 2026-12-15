@@ -16,6 +16,7 @@ import type {
 import { MAC_PERMISSION_SETTINGS_URLS, type MacPermission } from "./MacPermission.ts";
 import { MacPermissionHelper, macAppBundlePath } from "./MacPermissionHelper.ts";
 import { pathToFileURL } from "node:url";
+import { presentDesktopWorkers } from "../rubato/RubatoTray.ts";
 import { repairRegistration, startCuaDaemon } from "./CuaDaemon.ts";
 import { RUBATO_SERVICES, readServices, rubatoHarness, startService } from "./RubatoServices.ts";
 
@@ -479,6 +480,18 @@ export function attachRubatoPermissions(
     if (!(await cuaText(["--version"])).includes("cua-driver")) return;
     if (!/daemon is running/.test(await cuaText(["status"]))) await startCua();
   })();
+  electron.ipcMain.handle("rubato:worker:status", (event, jobs) => {
+    const owner = authorizedWindow(event);
+    presentDesktopWorkers(jobs, (id, generation) => {
+      if (!owner.isDestroyed()) owner.webContents.send("rubato:worker:stop", id, generation);
+    });
+  });
+  electron.ipcMain.handle("rubato:worker:reveal", (event) => {
+    const owner = authorizedWindow(event);
+    if (owner.isMinimized()) owner.restore();
+    owner.show();
+    owner.focus();
+  });
   electron.ipcMain.handle(GET_CHANNEL, async (event) => {
     authorizedWindow(event);
     return readState(electron);

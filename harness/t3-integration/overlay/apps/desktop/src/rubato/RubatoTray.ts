@@ -32,7 +32,20 @@ export interface ResidentWindow {
   restore(): void;
 }
 
+type DesktopJob = { jobId: string; generation: number; phase: string; app: string; stopping: boolean };
+type Stop = (id: string, generation: number) => void;
+let updateWorkers: ((jobs: DesktopJob[], stop: Stop) => void) | undefined;
+let clearWorkers: (() => void) | undefined;
+export function presentDesktopWorkers(input: unknown, stop: Stop) {
+  if (!Array.isArray(input)) return;
+  const jobs = input.slice(0, 32).filter(job => job && /^[a-f0-9-]{36}$/i.test(job.jobId) &&
+    Number.isInteger(job.generation) && /^[\p{L}\p{N} ._-]{1,48}$/u.test(job.app) &&
+    ["waiting", "observing", "planning", "acting", "verifying", "foreground_active", "awaiting_approval"].includes(job.phase));
+  updateWorkers?.(jobs, stop);
+}
+
 export interface RubatoTrayElectron {
+  readonly globalShortcut?: Pick<ElectronModule.GlobalShortcut, "register" | "unregister">;
   readonly app: Pick<ElectronModule.App, "on" | "quit" | "emit" | "focus"> & { readonly dock?: { show(): unknown } | undefined };
   readonly Tray: new (image: ElectronModule.NativeImage) => Pick<ElectronModule.Tray, "setToolTip" | "setContextMenu" | "on" | "destroy" | "popUpContextMenu">;
   readonly Menu: Pick<typeof ElectronModule.Menu, "buildFromTemplate">;
@@ -126,20 +139,54 @@ export function attachRubatoResidency(
     const labels = options.labels ?? RUBATO_TRAY_LABELS.en;
     const icon = new electron.Tray(electron.nativeImage.createFromPath(options.iconPath));
     icon.setToolTip(labels.tooltip);
-    const menu = electron.Menu.buildFromTemplate([
+    const configured = process.env.RUBATO_DESKTOP_STOP_SHORTCUT ?? "CommandOrControl+Shift+.";
+    const chord = /^(CommandOrControl|Control|Command)\+(Shift|Alt)\+([A-Z0-9.]|F[1-9])$/i.test(configured) ? configured : null;
+    let registered = false, previous = "", expiry: ReturnType<typeof setTimeout> | undefined;
+    let stopRunning = () => {};
+    const release = () => {
+      if (registered && chord) electron.globalShortcut?.unregister(chord);
+      registered = false;
+      clearTimeout(expiry);
+    };
+    clearWorkers = () => { release(); updateWorkers = undefined; };
+    electron.app.on("before-quit", clearWorkers);
+    updateWorkers = (jobs, stop) => {
+      clearTimeout(expiry);
+      if (jobs.length) expiry = setTimeout(() => updateWorkers?.([], stop), 6500);
+      const active = jobs.filter(job => !job.stopping && !["waiting", "awaiting_approval"].includes(job.phase));
+      stopRunning = () => { for (const job of active) stop(job.jobId, job.generation); };
+      const key = JSON.stringify(jobs);
+      if (previous === key) return;
+      previous = key;
+      if (!active.length && registered) {
+        if (chord) electron.globalShortcut?.unregister(chord);
+        registered = false;
+      } else if (active.length && !registered && chord) {
+        try { registered = electron.globalShortcut?.register(chord, () => stopRunning()) ?? false; }
+        catch { registered = false; }
+      }
+      const entries: ElectronModule.MenuItemConstructorOptions[] = jobs.map(job => ({
+        label: `${job.app} · ${job.stopping ? "중단 중" : job.phase === "awaiting_approval" ? "승인 대기" : job.phase === "waiting" ? "순서 대기" : "제어 중"} · 중단`,
+        enabled: !job.stopping, click: () => stop(job.jobId, job.generation),
+      }));
+      if (active.length) entries.push({ label: registered ? `긴급 중단: ${chord}` : "중단 단축키 사용 불가 · 메뉴에서 중단하세요", enabled: false });
+      const menu = electron.Menu.buildFromTemplate([
+      ...entries,
       { label: labels.open, click: () => reveal() },
       { label: labels.checkForUpdates, click: () => options.checkForUpdates() },
       { type: "separator" },
       { label: labels.quit, click: () => { quitting = true; electron.app.quit(); } },
     ]);
     icon.setContextMenu(menu);
+    };
+    updateWorkers([], () => {});
     // A Windows tray icon opens the app on a click; its menu is the right click.
     if (options.platform === "win32") icon.on("click", () => reveal());
     tray = icon;
   }
   return {
     reveal,
-    destroy: () => { tray?.destroy(); tray = null; },
+    destroy: () => { clearWorkers?.(); tray?.destroy(); tray = null; },
   };
 }
 

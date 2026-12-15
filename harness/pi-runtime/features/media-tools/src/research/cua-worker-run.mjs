@@ -24,7 +24,7 @@ import {
 	readComputerUseSettings,
 } from "./computer-use-config.mjs";
 import { normalizeThinkingLevel } from "./ego-browser-run.mjs";
-import { sweepDesktopArtifacts, workerProcessCleanup, uncertainDesktopResult, unresolvedSibling, saveWorkerResult, watchWorkerStop, workerFiles, readCuaCheckpoint, saveCuaCheckpoint } from "./worker-control.mjs";
+import { announceDesktop, sweepDesktopArtifacts, workerProcessCleanup, uncertainDesktopResult, unresolvedSibling, saveWorkerResult, watchWorkerStop, workerFiles, readCuaCheckpoint, saveCuaCheckpoint } from "./worker-control.mjs";
 import {
 	isAgyModel, isZeroTurnFailoverError, providerEnvironment,
 	parseWorkerCandidateSpec,
@@ -271,6 +271,7 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	const cancel = () => stop.abort();
 	const stopRequested = () => existsSync(files.stop);
 	const unwatch = watchWorkerStop(dir, cancel);
+	const unregister = driverFactory === createCuaDriver ? announceDesktop(dir, home) : undefined;
 	let timedOut = false;
 	const timeout = () => { timedOut = true; cancel(); };
 	let timer = timers.setTimeout(timeout, opts.timeoutMs);
@@ -391,6 +392,7 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 		try { await release(); } catch { result = { ok: false, code: "daemon_unavailable", error: "Could not confirm desktop session cleanup" }; }
 		finally {
 			unwatch();
+			unregister?.();
 			timers.clearTimeout(timer);
 			process.off("SIGTERM", cancel);
 			process.off("SIGINT", cancel);

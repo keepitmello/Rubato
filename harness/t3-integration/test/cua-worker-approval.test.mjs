@@ -16,7 +16,7 @@ Function("module", "exports", "require", code)(mod, mod.exports, () => mocks);
 const { workerAccess, handleWorkerAction } = mod.exports;
 
 test("bridge-only auth cannot authorize any interactive write or mint handles", () => {
-  for (const action of ["worker-approve", "worker-reject", "worker-end", "worker-confirm-complete", "worker-reconcile"]) {
+  for (const action of ["worker-active", "worker-approve", "worker-reject", "worker-end", "worker-confirm-complete", "worker-reconcile"]) {
     assert.equal(workerAccess({}, { bridge: true, gui: false }, action)().next().value.allowed, false);
     assert.equal(workerAccess({}, { bridge: false, gui: true }, action)().next().value.allowed, true);
     assert.equal(handleWorkerAction({ desktopAction: assert.fail }, action, { interactive: true }, false).ok, false);
@@ -72,3 +72,15 @@ for (const [action, resolution] of [["reconcile", "controller_verified"], ["conf
     assert.equal(JSON.parse(readFileSync(join(dir, "worker-result.json"))).ok, resolution !== "ended");
   });
 }
+
+test("resident approval and Stop survive unmounted cards; bridge cannot mint handles", t => {
+  const { create, dir, approval } = fixture(t);
+  const service = create();
+  assert.equal(service.registerWorker({ dir, pid: -1 }).ok, false);
+  assert.ok(service.registerWorker({ dir, pid: process.pid }).ok);
+  assert.equal(service.workerDecision(approval).reachable, false);
+  const result = handleWorkerAction(service, "worker-active", {}, true);
+  assert.equal(result.jobs[0].phase, "awaiting_approval");
+  assert.equal(service.workerDecision(approval).reachable, true);
+  assert.ok(service.stopDesktopWorker(result.jobs[0].control).ok);
+});

@@ -14,6 +14,29 @@ export const workerFiles = (dir) => ({
 	session: join(dir, "worker-session.jsonl"),
 });
 
+// Registration is a hint. The server reopens and verifies the job before issuing any handle.
+export function announceDesktop(dir, home) {
+	let busy = false;
+	const announce = async () => {
+		if (busy) return;
+		busy = true;
+		try {
+			const { url, token } = JSON.parse(readFileSync(join(home, ".rubato/t3-local-bridge.json"), "utf8"));
+			const endpoint = new URL("/rubato/browser-mirror/worker-register", url);
+			if (endpoint.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname)) return;
+			await fetch(endpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(1500),
+				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ dir, pid: process.pid }) });
+		} catch { /* Headless reads don't require a bridge. */ }
+		finally { busy = false; }
+	};
+	void announce();
+	const startup = setTimeout(announce, 350);
+	startup.unref();
+	const timer = setInterval(announce, 5000);
+	timer.unref();
+	return () => { clearTimeout(startup); clearInterval(timer); };
+}
+
 export function saveWorkerResult(dir, result) {
 	const path = workerFiles(dir).result;
 	writeFileSync(`${path}.tmp`, JSON.stringify(result), { mode: 0o600 });

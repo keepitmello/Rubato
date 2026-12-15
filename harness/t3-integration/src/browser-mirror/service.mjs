@@ -601,8 +601,39 @@ export function createBrowserMirrorService({
       const binding = { jobId: job.id, sessionKey: digest(session), approvalId: approval?.approvalId ?? receipt?.id ?? null,
         generation: approval?.generation ?? receipt?.generation ?? 0 };
       const key = digest([job.pid, job.started, binding, approval, receipt]);
-      return { dir, live, receipt, approval, state, key, binding };
+      return { dir, pid: job.pid, started: job.started, live, receipt, approval, state, key, binding };
     } catch { return null; }
+  }
+
+  const resident = new Map();
+  let surfaceUntil = 0;
+  function registerWorker({ dir, pid }) {
+    try {
+      const job = desktop(realpathSync(dir));
+      if (!job?.live || job.pid !== pid) return { ok: false };
+      resident.set(job.binding.jobId, { dir: job.dir, pid, started: job.started, until: now() + 20000 });
+      if (resident.size > 32) resident.delete(resident.keys().next().value);
+      return { ok: true };
+    } catch { return { ok: false }; }
+  }
+  function activeWorkers(interactive) {
+    if (interactive) surfaceUntil = now() + 6000;
+    const jobs = [];
+    for (const [jobId, owner] of resident) {
+      const current = desktop(owner.dir);
+      if (!current?.live || owner.until < now() || owner.pid !== current.pid || current.started !== owner.started) {
+        resident.delete(jobId);
+        continue;
+      }
+      const step = readWorkerProgressSteps(owner.dir, 1).at(-1);
+      const app = /^[\p{L}\p{N} ._-]{1,48}$/u.test(step?.app ?? '') ? step.app : 'Desktop';
+      const phase = current.approval ? 'awaiting_approval' :
+        ['waiting','observing','planning','acting','verifying','foreground_active'].includes(step?.phase) ? step.phase : 'waiting';
+      jobs.push({ jobId, generation: current.binding.generation, app, phase, since: step?.since ?? current.started,
+        stopping: existsSync(workerFiles(owner.dir).stop),
+        ...(interactive ? controls(current) : {}) });
+    }
+    return { ok: true, jobs };
   }
 
   function controls(current) {
@@ -636,7 +667,7 @@ export function createBrowserMirrorService({
   function workerDecision(input) {
     const entry = decisions.get(input.approvalId);
     if (!entry || entry.spent || entry.approval.expiresAt <= now() || digest(input) !== digest(entry.approval) ||
-        desktop(entry.dir)?.key !== entry.key) return { decision: null, reachable: [...desktopControls.values()].some(owner =>
+        desktop(entry.dir)?.key !== entry.key) return { decision: null, reachable: (surfaceUntil > now() && resident.has(input.jobId) && desktop(resident.get(input.jobId).dir)?.approval?.approvalId === input.approvalId) || [...desktopControls.values()].some(owner =>
           owner.until > now() && path.basename(owner.dir) === input.jobId && desktop(owner.dir)?.key === owner.key) };
     entry.spent = true;
     return { decision: entry.decision };
@@ -1039,7 +1070,7 @@ export function createBrowserMirrorService({
     sessionStop,
     getStatus,
     getWorkerProgress,
-    desktopAction, workerDecision, stopDesktopWorker,
+    desktopAction, workerDecision, stopDesktopWorker, registerWorker, activeWorkers,
     captureFrame,
     sendInput,
     startRecording,

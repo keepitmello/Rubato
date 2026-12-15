@@ -18,6 +18,11 @@ export const workCardOverlays = [
 ];
 
 export const workCardEdits = {
+  'apps/web/src/routes/__root.tsx': [
+    ['import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";',
+      'import { DesktopWorkerHost } from "../components/chat/RubatoWorkerCard";\n'],
+    ['      <SshPasswordPromptDialog />', '      <DesktopWorkerHost />\n'],
+  ],
   'apps/web/src/session-logic.ts': [
     ['import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";\n',
       'import { isRubatoLaunchItem } from "./components/chat/rubatoWorkCardModel";\nimport { isRubatoWorkerItem } from "./components/chat/RubatoWorkerCard";\nimport { isRubatoSpawnItem } from "./components/chat/RubatoSpawnRow";\n'],

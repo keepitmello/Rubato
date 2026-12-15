@@ -4,6 +4,9 @@ import { turnItemDetailRevision, turnItemNeedsDetailFetch } from "@t3tools/clien
 import type { EnvironmentId, OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { Check, ChevronDown, ChevronUp, Globe, Monitor, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useReadyEnvironmentId } from "../../state/rubatoCompanion";
+import { getClientSettings } from "../../hooks/useSettings";
+import { hasDesktopNotifications } from "../../threadNotifications";
 import { cn } from "~/lib/utils";
 import { useTurnItemDetail } from "../../state/queries";
 import {
@@ -314,4 +317,60 @@ export function RubatoTimelineWorkerCard({
       ) : null}
     </div>
   );
+}
+
+type ActiveJob = Pick<WorkerProgressResponse, "approval" | "control"> & {
+  jobId: string; app: string; generation: number; phase: string; stopping: boolean;
+};
+
+// Root-owned: navigation, virtualized chat rows and a hidden window must not remove Stop.
+export function DesktopWorkerHost() {
+  const environmentId = useReadyEnvironmentId();
+  const [pending, setPending] = useState<ActiveJob[]>([]);
+  useEffect(() => {
+    const bridge = window.desktopBridge?.desktopWorker;
+    if (!environmentId || !bridge) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let live: ActiveJob[] = [];
+    const notified = new Set<string>();
+    const off = bridge.onStop((id, generation) => {
+      const job = live.find(item => item.jobId === id && item.generation === generation);
+      if (job?.control) void postBrowserMirror(environmentId, "worker-stop", job.control).catch(() => {});
+    });
+    const poll = async () => {
+      try {
+        const { jobs } = await postBrowserMirror<{ jobs: ActiveJob[] }>(environmentId, "worker-active", {}, AbortSignal.timeout(3500));
+        if (disposed) return;
+        live = jobs;
+        void bridge.status(jobs.map(({ jobId, generation, app, phase, stopping }) => ({ jobId, generation, app, phase, stopping }))).catch(() => {});
+        const waiting = jobs.filter(job => job.approval && job.control);
+        if (waiting.length) setPending(waiting);
+        else setPending(old => old.length ? [] : old);
+        for (const job of waiting) {
+          const key = `${job.jobId}:${job.generation}`;
+          if (notified.has(key) || document.hasFocus() || !hasDesktopNotifications(getClientSettings().notificationMode) ||
+              typeof Notification === "undefined" || Notification.permission !== "granted") continue;
+          notified.add(key);
+          if (notified.size > 64) notified.delete([...notified][0]!);
+          const note = new Notification("Rubato에 승인이 필요해요", { body: "작업을 계속하려면 요청을 확인해 주세요.", tag: key });
+          note.onclick = () => { void bridge.reveal(); note.close(); };
+        }
+      } catch { /* Short-lived server handles expire if the connection is lost. */ }
+      if (!disposed) timer = setTimeout(() => void poll(), 1200);
+    };
+    void poll();
+    return () => { disposed = true; clearTimeout(timer); off(); setPending([]); };
+  }, [environmentId]);
+  if (!pending.length || !environmentId) return null;
+  return <aside aria-label="컴퓨터 제어" className="fixed bottom-5 right-5 z-50 max-h-[70vh] w-80 overflow-auto rounded-xl border border-border bg-background p-4 shadow-lg">
+    {pending.map(job => <section key={job.control?.approvalId} className="space-y-2 text-sm">
+      <strong>{job.app} · 승인 대기</strong>
+      <p>{job.approval?.summary}</p>
+      <p>기다리는 동안 컴퓨터를 사용해도 돼요.</p>
+      {([['worker-approve', '한 번 승인'], ['worker-reject', '거절'], ['worker-stop', '중단']] as const).map(([action, label]) =>
+        <button type="button" className="mr-2 rounded border px-2 py-1" key={action}
+          onClick={() => void postBrowserMirror(environmentId, action, job.control ?? {}).catch(() => {})}>{label}</button>)}
+    </section>)}
+  </aside>;
 }

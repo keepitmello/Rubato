@@ -56,6 +56,7 @@ export const permissionEdits = {
     ['export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);', permissionTypes],
     ['  getPathForFile: (file: File) => string;',
       [
+        '  desktopWorker?: { status: (jobs: readonly { jobId: string; generation: number; app: string; phase: string; stopping: boolean }[]) => Promise<void>; onStop: (callback: (id: string, generation: number) => void) => () => void; reveal: () => Promise<void> };',
         '  rubatoPermissions?: {',
         '    getState: () => Promise<RubatoPermissionsState>;',
         '    act: (',
@@ -69,6 +70,15 @@ export const permissionEdits = {
   'apps/desktop/src/preload.ts': [
     ['  getAppBranding: () => {',
       [
+        '  desktopWorker: {',
+        '    status: jobs => ipcRenderer.invoke("rubato:worker:status", jobs),',
+        '    reveal: () => ipcRenderer.invoke("rubato:worker:reveal"),',
+        '    onStop: callback => {',
+        '      const stop = (_event: unknown, id: string, generation: number) => callback(id, generation);',
+        '      ipcRenderer.on("rubato:worker:stop", stop);',
+        '      return () => { ipcRenderer.removeListener("rubato:worker:stop", stop); };',
+        '    },',
+        '  },',
         '  rubatoPermissions: {',
         '    getState: () => ipcRenderer.invoke("rubato:permissions:get"),',
         '    act: (id, action) => ipcRenderer.invoke("rubato:permissions:action", { id, action }),',
