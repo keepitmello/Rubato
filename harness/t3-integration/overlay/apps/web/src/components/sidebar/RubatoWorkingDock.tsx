@@ -39,6 +39,7 @@ export function RubatoWorkingDock(props: {
     return () => {
       observer.disconnect();
       viewport.removeEventListener("scroll", sync);
+      rows.style.clipPath = "";
     };
   }, [hasDocked, props.before.length]);
   return (

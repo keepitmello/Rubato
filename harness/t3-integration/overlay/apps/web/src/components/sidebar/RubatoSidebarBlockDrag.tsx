@@ -66,11 +66,13 @@ export function useRubatoSidebarBlocks(listRef: RefObject<HTMLElement | null>) {
       const block = handle.getAttribute("data-rubato-block-handle") as RubatoSidebarBlock;
       const label = handle.textContent?.trim() ?? "";
       const start = { x: event.clientX, y: event.clientY };
+      const startPointerId = event.pointerId;
       let started = false;
       let target: RubatoSidebarBlock | null | undefined;
       const previousUserSelect = document.body.style.userSelect;
 
       const move = (moveEvent: globalThis.PointerEvent) => {
+        if (moveEvent.pointerId !== startPointerId) return;
         if (!started) {
           if (Math.hypot(moveEvent.clientX - start.x, moveEvent.clientY - start.y) < DRAG_DISTANCE) return;
           started = true;
@@ -83,8 +85,8 @@ export function useRubatoSidebarBlocks(listRef: RefObject<HTMLElement | null>) {
         setDrag({
           block,
           label,
-          x: moveEvent.clientX,
-          y: moveEvent.clientY,
+          x: Math.min(Math.max(8, moveEvent.clientX), Math.max(8, window.innerWidth - 160)),
+          y: Math.min(Math.max(8, moveEvent.clientY), Math.max(8, window.innerHeight - 40)),
           line:
             gap === null
               ? null
@@ -94,13 +96,15 @@ export function useRubatoSidebarBlocks(listRef: RefObject<HTMLElement | null>) {
       const cleanup = () => {
         window.removeEventListener("pointermove", move, true);
         window.removeEventListener("pointerup", up, true);
-        window.removeEventListener("pointercancel", cancel, true);
+        window.removeEventListener("pointercancel", pointerCancel, true);
+        window.removeEventListener("blur", cancel);
         window.removeEventListener("keydown", key, true);
         document.body.style.userSelect = previousUserSelect;
         cleanupRef.current = null;
         setDrag(null);
       };
-      const up = () => {
+      const up = (upEvent: globalThis.PointerEvent) => {
+        if (upEvent.pointerId !== startPointerId) return;
         cleanup();
         if (!started) return;
         // The press was a drag: the header's own click must not collapse it.
@@ -117,6 +121,10 @@ export function useRubatoSidebarBlocks(listRef: RefObject<HTMLElement | null>) {
         }
       };
       const cancel = () => cleanup();
+      const pointerCancel = (cancelEvent: globalThis.PointerEvent) => {
+        if (cancelEvent.pointerId !== startPointerId) return;
+        cleanup();
+      };
       const key = (keyEvent: KeyboardEvent) => {
         if (keyEvent.key === "Escape") {
           started = false;
@@ -127,7 +135,8 @@ export function useRubatoSidebarBlocks(listRef: RefObject<HTMLElement | null>) {
       cleanupRef.current = cleanup;
       window.addEventListener("pointermove", move, true);
       window.addEventListener("pointerup", up, true);
-      window.addEventListener("pointercancel", cancel, true);
+      window.addEventListener("pointercancel", pointerCancel, true);
+      window.addEventListener("blur", cancel);
       window.addEventListener("keydown", key, true);
     },
     [listRef],
