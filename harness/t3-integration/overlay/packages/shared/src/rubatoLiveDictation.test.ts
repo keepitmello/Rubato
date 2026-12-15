@@ -4,6 +4,7 @@ import { RUBATO_VOICE_MARK } from "@t3tools/contracts";
 import {
   buildElevenLabsSocketUrl,
   createDictationEdits,
+  dictationContext,
   withRubatoVoiceMark,
   createLiveDictation,
   LIVE_FINISH_TIMEOUT_MS,
@@ -53,7 +54,11 @@ class FakeSocket {
   }
 }
 
-function harness(options: { readonly mintFails?: boolean; readonly opensBy?: "test" } = {}) {
+function harness(options: {
+  readonly mintFails?: boolean;
+  readonly opensBy?: "test";
+  readonly readContext?: () => string;
+} = {}) {
   let clock = 1_000;
   const sockets: FakeSocket[] = [];
   const firstSocket = new FakeSocket();
@@ -70,6 +75,7 @@ function harness(options: { readonly mintFails?: boolean; readonly opensBy?: "te
   let mintBehavior: (() => Promise<{ clientSecret: string }>) | null = null;
   let isRetryableError: ((error: unknown) => boolean) | undefined;
   const platform: LiveDictationPlatform = {
+    readContext: options.readContext,
     mint: async () => {
       mints += 1;
       if (mintBehavior) return mintBehavior();
@@ -141,9 +147,90 @@ async function startRecording(h: ReturnType<typeof harness>) {
   return prepared;
 }
 
+describe("dictation context", () => {
+  const row = (type: string, text: string, extra = {}) => ({
+    sourceThreadId: "current", item: { type, text, ...extra },
+  });
+
+  it("uses only the latest two settled messages from this thread, not tools or other senders", () => {
+    expect(dictationContext("Rubato", "current", [
+      row("user_message", "old"),
+      row("user_message", `${RUBATO_VOICE_MARK}전사할 때`),
+      row("reasoning", "hidden"),
+      row("tool_call", "files"),
+      row("assistant_message", "말투도\n전해져."),
+      row("assistant_message", "unfinished", { streaming: true }),
+      row("user_message", "queued", { status: "pending" }),
+      row("user_message", "relay", { senderThreadId: "other" }),
+      row("user_message", "automation", { createdBy: "system" }),
+      { ...row("assistant_message", "elsewhere"), sourceThreadId: "other" },
+    ])).toBe("Rubato. 전사할 때. 말투도 전해져.");
+  });
+
+  it("does not cross a reset, send code or credentials, or use another thread for a new draft", () => {
+    const rows = [
+      row("assistant_message", "previous conversation"),
+      row("user_message", "[voice] 다음 질문", { freshContext: true }),
+      row("assistant_message", "```sh\ncat secrets\n```"),
+      row("user_message", "token: secret"),
+    ];
+    expect(dictationContext(undefined, "current", rows.slice(0, 2))).toBe("다음 질문.");
+    expect(dictationContext(undefined, "current", rows)).toBe("");
+    expect(dictationContext("새 작업", undefined, rows)).toBe("새 작업.");
+    expect(dictationContext(undefined, undefined)).toBe("");
+  });
+
+  it("uses complete opening sentences, never an arbitrary cutoff or the text after it", () => {
+    const text = dictationContext("당근 지원서 인터뷰", "current", [
+      row("user_message", "🎵".repeat(500)),
+      row("assistant_message", "AI가 너를 알게 하려고 해 본 게 있어? 어떤 기록에서 뭘 뽑았고,"),
+    ]);
+    expect(text).toBe("당근 지원서 인터뷰. AI가 너를 알게 하려고 해 본 게 있어?");
+  });
+});
+
 describe("live dictation", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] }));
   afterEach(() => vi.useRealTimers());
+
+  it("uses the recording owner's context only on the first audio chunk of each Scribe socket", async () => {
+    let current = "before navigation";
+    const readContext = vi.fn(() => current);
+    const h = harness({ readContext });
+    h.setMintBehavior(async () => ({ clientSecret: "token", provider: "elevenlabs" as const }));
+    h.live.warm();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readContext).not.toHaveBeenCalled();
+    expect(h.socket.sent).toEqual([]);
+    current = "맥락";
+    await startRecording(h);
+    current = "another thread";
+    const speak = () => h.hear(new Array(2_400).fill(4_000));
+    speak();
+    speak();
+    expect(h.socket.sent[0]).toMatchObject({ message_type: "input_audio_chunk", previous_text: "맥락" });
+    expect(h.socket.sent[1]).not.toHaveProperty("previous_text");
+    h.socket.readyState = 3;
+    h.socket.onclose?.({});
+    await vi.advanceTimersByTimeAsync(0);
+    speak();
+    expect(h.sockets[1]!.sent[0]).toMatchObject({ previous_text: "맥락" });
+    expect(h.sockets[1]!.sent[1]).not.toHaveProperty("previous_text");
+    expect(readContext).toHaveBeenCalledTimes(1);
+    h.live.recorder.release();
+  });
+
+  it("does not send context to OpenAI or send an empty Scribe prefix", async () => {
+    for (const provider of ["openai", "elevenlabs"] as const) {
+      const h = harness({ readContext: () => provider === "openai" ? "not for fallback" : "" });
+      h.setMintBehavior(async () => ({ clientSecret: "token", provider }));
+      await startRecording(h);
+      h.hear(new Array(2_400).fill(4_000));
+      expect(h.socket.sent).toHaveLength(1);
+      expect(h.socket.sent[0]).not.toHaveProperty("previous_text");
+      h.live.recorder.release();
+    }
+  });
 
   it("connects with the Mac's one-time key, never another credential", async () => {
     const h = harness();

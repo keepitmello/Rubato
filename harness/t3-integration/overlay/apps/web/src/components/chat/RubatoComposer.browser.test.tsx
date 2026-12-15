@@ -76,6 +76,7 @@ vi.mock("./useRubatoVoiceInput", async (original) => {
       return {
         ...voice,
         start: () => {
+          heardContext(input.readContext());
           const draft = input.readDraft()!;
           input.commitDraft(`${draft.text} aloud`, draft.text.length + 6);
         },
@@ -83,7 +84,7 @@ vi.mock("./useRubatoVoiceInput", async (original) => {
     },
   };
 });
-const { dial } = vi.hoisted(() => ({ dial: vi.fn() }));
+const { dial, heardContext } = vi.hoisted(() => ({ dial: vi.fn(), heardContext: vi.fn() }));
 vi.mock("~/state/rubatoCompanion", async (original) => {
   const actual = await original<typeof import("~/state/rubatoCompanion")>();
   return {
@@ -141,6 +142,10 @@ it("keeps desktop controls ordered and sends the focused draft with its attachme
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
   await userEvent.keyboard("Describe this");
   await mic.click();
+  const context = heardContext.mock.lastCall?.[0];
+  expect(context).toContain(`${thread.id}: question 0. Answer 0 for ${thread.id}.`);
+  expect(context).not.toContain("Describe this");
+  expect(context).not.toContain("shot.png");
   await expect.element(editor).toHaveTextContent("Describe this aloud");
   await expect.element(editor).toHaveFocus();
   const attach = page.getByRole("button", { name: /^Attach files/ });

@@ -69,12 +69,29 @@ export const voiceEdits = {
   // Every phone composer dictates through this hook; the Mac composer marks it in
   // useRubatoVoiceInput.ts. A GitHub issue comment is read by people, not a model, so it opts out.
   'apps/mobile/src/features/voice-input/useVoiceInputController.ts': [
+    ['import { appAtomRegistry } from "../../state/atom-registry";',
+      'import type { ScopedThreadRef } from "@t3tools/contracts";\nimport { environmentThreadDetails } from "../../state/threads";\nimport { dictationContext } from "@t3tools/shared/rubatoLiveDictation";\n'],
+    ['  readonly ownerKey: string | null;\n  readonly label: string;',
+      '  readonly dictationThread?: ScopedThreadRef | null;\n  readonly dictationProject?: string | undefined;\n'],
+    ['    void session.start({\n',
+      `    const ref = captured.dictationThread;
+    const rows = ref ? appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.visibleTurnItems : undefined;
+    void session.start({
+      dictationContext: captured.recordingHandler ? "" : dictationContext(captured.dictationProject, ref?.threadId, rows),
+`, 'replace'],
     ['import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";\n',
       'import { withRubatoVoiceMark } from "@t3tools/shared/rubatoLiveDictation";\n'],
     ['  readonly onChangeSelection: (selection: ComposerEditorSelection) => void;\n}) {\n',
       '  readonly onChangeSelection: (selection: ComposerEditorSelection) => void;\n  /** Rubato: true where the text goes to people, not a model; no voice mark. */\n  readonly withoutVoiceMark?: boolean;\n}) {\n', 'replace'],
     ['        (text, selection) => {\n          captured.onChangeDraftMessage(text);\n',
       '        (committedText, committedSelection) => {\n          const { text, selection } = captured.withoutVoiceMark\n            ? { text: committedText, selection: committedSelection }\n            : withRubatoVoiceMark({ text: committedText, selection: committedSelection });\n          captured.onChangeDraftMessage(text);\n', 'replace'],
+  ],
+  'apps/mobile/src/features/threads/ThreadComposer.tsx': [
+    ['  const voiceInput = useVoiceInputController({\n    disabled: composerLocked,',
+      `  const voiceInput = useVoiceInputController({
+    dictationProject: project?.title,
+    dictationThread: props.isDraft ? null : { environmentId: props.environmentId, threadId: props.selectedThread.id },
+    disabled: composerLocked,`, 'replace'],
   ],
   'apps/mobile/src/features/issues/IssueCommentComposer.tsx': [
     ['    onChangeDraftMessage: changeDraft,\n    onChangeSelection: setSelection,\n  });\n',
@@ -84,10 +101,28 @@ export const voiceEdits = {
   // changed while recording without overwriting edits. Refusing any text mismatch in mobile's
   // VoiceInputSession discards the whole recording (e.g. on Korean IME commit or a paste).
   'apps/mobile/src/features/voice-input/voiceInputSession.ts': [
+    ['export type VoiceInputTarget = {\n', 'export type VoiceInputTarget = {\n  readonly dictationContext?: string;\n', 'replace'],
+    ['  get label(): string | null {\n',
+      '  get dictationContext(): string {\n    return this.target?.dictationContext ?? "";\n  }\n\n'],
     ['      // The target\'s selection is fixed at start, so a draft changed since refuses the transcript.\n      readDraft: () => {\n        const draft = this.target?.readDraft() ?? null;\n        return draft?.text === this.startText ? draft : null;\n      },\n',
       '      // Rubato: pass the live draft through so resolveTranscriptCommit merges edits instead of discarding the transcript.\n      readDraft: () => this.target?.readDraft() ?? null,\n', 'replace'],
   ],
   'apps/mobile/src/features/voice-input/voiceInputSession.test.ts': [
+    ['  beforeEach(() => resetVoiceInputGlobalsForTests());\n',
+      `  beforeEach(() => resetVoiceInputGlobalsForTests());
+
+  it("keeps dictation context with the recording target and clears it for an unrelated composer", async () => {
+    const { session } = createSession();
+    const target = (key: string) => createVoiceInputTarget(key, () => "", vi.fn(), { start: 0, end: 0 });
+    await session.start({ ...target("thread"), dictationContext: "Rubato. 받아쓰기" });
+    await session.start({ ...target("other"), dictationContext: "other" });
+    expect(session.dictationContext).toBe("Rubato. 받아쓰기");
+    await session.controller.stop();
+    await session.start(target("issue"));
+    expect(session.dictationContext).toBe("");
+    await session.controller.stop();
+  });
+`, 'replace'],
     ['  it.each(["changed", "removed"] as const)(\n    "does not overwrite a %s starting draft",\n    async (change) => {\n      const { session } = createSession();\n      let text: string | null = "first";\n      const commit = vi.fn();\n      await session.start(\n        createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),\n      );\n      text = change === "removed" ? null : "edited prompt";\n      await session.controller.stop();\n      expect(commit).not.toHaveBeenCalled();\n      expect(session.controller.currentState.error).toContain("draft changed");\n    },\n  );\n',
       '  it("merges the transcript into a changed starting draft without overwriting edits", async () => {\n    const { session } = createSession();\n    let text: string | null = "first";\n    const commit = vi.fn();\n    await session.start(\n      createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),\n    );\n    text = "edited prompt";\n    await session.controller.stop();\n    expect(commit).toHaveBeenCalledWith("edited prompt spoken text", { start: 25, end: 25 });\n    expect(session.controller.currentState.phase).toBe("idle");\n  });\n\n  it("does not overwrite a removed starting draft", async () => {\n    const { session } = createSession();\n    let text: string | null = "first";\n    const commit = vi.fn();\n    await session.start(\n      createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),\n    );\n    text = null;\n    await session.controller.stop();\n    expect(commit).not.toHaveBeenCalled();\n    expect(session.controller.currentState.error).toContain("draft changed");\n  });\n', 'replace'],
   ],

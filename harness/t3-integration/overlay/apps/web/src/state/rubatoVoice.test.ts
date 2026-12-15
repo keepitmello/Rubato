@@ -184,6 +184,18 @@ it("hears the microphone from the moment it opens and sends that first, with the
   expect(socket.readyState).toBe(3);
 });
 
+it("sends the active conversation to Scribe with the first microphone samples, not the socket URL", async () => {
+  answer = () => Response.json({ provider: "elevenlabs", clientSecret: "temporary" });
+  const live = createRubatoLiveDictation(() => environmentId, () => {}, () => {}, undefined, () => "active thread");
+  await live.transcriber.prepare({ signal });
+  const socket = FakeSocket.last!;
+  expect(decodeURIComponent(socket.url)).not.toContain("active thread");
+  expect(socket.sent).toEqual([]);
+  FakeAudioContext.last!.hear(new Array(4_800).fill(0.5));
+  expect(socket.sent[0]).toMatchObject({ message_type: "input_audio_chunk", previous_text: "active thread" });
+  live.deleteRecording(live.recorder.uri!);
+});
+
 it("names the setting to fix when the Mac is not set up, in place of T3's generic line", async () => {
   answer = () => Response.json({ error: { code: "voice-not-configured" } }, { status: 503 });
   let failure: RubatoVoiceFailure | null = null;

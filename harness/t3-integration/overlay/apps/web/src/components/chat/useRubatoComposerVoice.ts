@@ -1,9 +1,15 @@
 import type { RefObject } from "react";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { dictationContext } from "@t3tools/shared/rubatoLiveDictation";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentThreadDetails } from "../../state/threads";
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { useRubatoVoiceInput } from "./useRubatoVoiceInput";
 
-type Input = Omit<Parameters<typeof useRubatoVoiceInput>[0], "readDraft" | "commitDraft"> & {
+type Input = Omit<Parameters<typeof useRubatoVoiceInput>[0], "readDraft" | "commitDraft" | "readContext"> & {
+  projectName: string | undefined;
+  threadRef: ScopedThreadRef | null;
   composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   hiddenThreadRef: RefObject<boolean>;
   readComposerSnapshot: () => { value: string; expandedCursor: number };
@@ -20,6 +26,12 @@ export function useRubatoComposerVoice(input: Input) {
     ownerKey: input.ownerKey,
     environmentId: input.environmentId,
     draftText: input.draftText,
+    readContext: () => {
+      const ref = input.threadRef;
+      if (hiddenThreadRef.current || (ref && ref.environmentId !== input.environmentId)) return "";
+      const rows = ref ? appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.visibleTurnItems : undefined;
+      return dictationContext(input.projectName, ref?.threadId, rows);
+    },
     readDraft: () => {
       const snapshot = input.readComposerSnapshot();
       const range = composerEditorRef.current?.readSelectionRange();

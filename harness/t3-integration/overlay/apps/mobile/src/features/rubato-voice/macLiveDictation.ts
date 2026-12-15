@@ -238,10 +238,12 @@ async function openPhoneMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone>
 export function createMacLiveDictation(
   readConnections: () => ReadonlyArray<SavedRemoteConnection>,
   onRecorderStatus: (status: VoiceRecorderStatus) => void,
+  readContext: () => string,
 ) {
   connectionsReader = readConnections;
   const live = createLiveDictation(
     {
+      readContext,
       mint: async (signal) => {
         const mac = pickMac(readConnections());
         if (!mac) throw nonRetryableFailed("Pair this phone with your Mac first: Threads › Add environment.");
