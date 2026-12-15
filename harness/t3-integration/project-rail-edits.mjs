@@ -52,6 +52,7 @@ export const projectRailOverlays = [
   'apps/web/src/components/sidebar/RubatoThreadLine.tsx',
   'apps/web/src/components/sidebar/RubatoRecentBox.tsx',
   'apps/web/src/components/sidebar/RubatoHomeProjectFilter.tsx',
+  'apps/web/src/components/sidebar/RubatoSidebarStability.browser.test.tsx',
   'apps/web/src/components/chat/RubatoHomeProjects.tsx',
   'apps/web/src/components/settings/RubatoHomeProjectsSetting.tsx',
   'apps/web/src/components/settings/RubatoHomeProjectsSetting.test.ts',
@@ -73,10 +74,35 @@ export const projectRailEdits = {
       '              ? "left-[var(--sidebar-offset-left,0px)] group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"\n',
       'replace',
     ],
+    [
+      '        container.style.left = restorePending ? "0px" : `${-width}px`;\n',
+      '        container.style.left = restorePending ? "var(--sidebar-offset-left, 0px)" : `${-width}px`;\n',
+      'replace',
+    ],
+    [
+      '      className="fixed top-1/2 left-[8px] z-41 h-16 w-[16px] -translate-y-1/2 [-webkit-app-region:no-drag]"\n',
+      '      className="fixed top-1/2 left-[calc(var(--sidebar-offset-left,0px)+8px)] z-41 h-16 w-[16px] -translate-y-1/2 [-webkit-app-region:no-drag]"\n',
+      'replace',
+    ],
+    [
+      '      if (canCollapse) sidebarContainer.style.left = collapsePending ? `${-value}px` : "0px";\n',
+      '      if (canCollapse) sidebarContainer.style.left = collapsePending ? `${-value}px` : "var(--sidebar-offset-left, 0px)";\n',
+      'replace',
+    ],
   ],
   'apps/web/src/components/AppSidebarLayout.tsx': [
     ['import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";\n',
-      'import { RubatoProjectRail, RUBATO_RAIL_TITLEBAR_STYLE } from "./sidebar/RubatoProjectRail";\n'],
+      'import { RubatoProjectRail, RUBATO_RAIL_TITLEBAR_STYLE } from "./sidebar/RubatoProjectRail";\nimport { useSectionScaleFactor } from "./sidebar/RubatoSectionScale";\n'],
+    [
+      '  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);\n',
+      '  const railScale = useSectionScaleFactor("rail");\n  const railOffset = showSidebar && viewportWidth >= 768 ? Math.ceil(52 * railScale) : 0;\n  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth - railOffset, sidebarMinimumWidth);\n',
+      'replace',
+    ],
+    [
+      '                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>\n                  nextWidth <= currentWidth ||\n                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,\n',
+      '                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) => {\n                  const railWidth = wrapper.querySelector<HTMLElement>("[data-rubato-rail]")?.getBoundingClientRect().width ?? 0;\n                  return (\n                    nextWidth <= currentWidth ||\n                    wrapper.clientWidth - railWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH\n                  );\n                },\n',
+      'replace',
+    ],
     // v0.1.11 keeps one sidebar (the legacy tree is gone), so the rail needs no
     // switch; it follows the sidebar itself.
     ['    ...windowControlsInsetStyle,\n', '    ...(showSidebar ? RUBATO_RAIL_TITLEBAR_STYLE : {}),\n'],
