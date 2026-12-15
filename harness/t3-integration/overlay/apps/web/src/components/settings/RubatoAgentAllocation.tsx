@@ -29,6 +29,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import {
   addNote,
@@ -883,6 +884,24 @@ export function AgentAllocationView({
         <AddNoteRow onAdd={(text) => onSave(addNote(stored, text))} />
       </RubatoSettingsGroupSection>
       <RubatoSettingsGroupSection title="Models">
+        <div
+          data-rubato-list-row=""
+          className="flex min-h-[48px] items-center justify-between gap-4 px-4 py-2.5"
+        >
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-[13px] leading-4 text-foreground">
+              Consider quota when picking models
+            </div>
+            <div className="text-[12px] leading-[16px] text-muted-foreground">
+              Prefer models with more remaining quota. Turn off to ignore 0% limits (e.g. when using credits) and spread work evenly across each pool.
+            </div>
+          </div>
+          <Switch
+            checked={stored.considerQuota !== false}
+            onCheckedChange={(checked) => onSave({ ...stored, considerQuota: Boolean(checked) })}
+            aria-label="Consider quota when picking models"
+          />
+        </div>
         {visiblePools.map(({ seatId, title, description }) => {
           const effectiveSeat = seatLists(stored, availableDefaults, seatId);
           return (

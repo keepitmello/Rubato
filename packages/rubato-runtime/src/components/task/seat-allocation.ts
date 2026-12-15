@@ -382,18 +382,24 @@ function defaultSeatFor(
 function readStoredConfig(env: NodeJS.ProcessEnv): {
   readonly seats: Partial<Record<RuntimeSeatId, StoredSeat | null>>
   readonly rules: readonly StoredRule[]
+  readonly considerQuota: boolean
 } | null {
   const home = env.HOME ?? env.USERPROFILE ?? homedir()
   const configPath = env.RUBATO_AGENT_ALLOCATION_CONFIG ?? join(home, ".rubato", "agent-allocation.json")
   try {
-    const raw = JSON.parse(readFileSync(configPath, "utf8")) as { seats?: Record<string, unknown>; rules?: unknown }
+    const raw = JSON.parse(readFileSync(configPath, "utf8")) as {
+      seats?: Record<string, unknown>
+      rules?: unknown
+      considerQuota?: unknown
+    }
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
     const seats: Partial<Record<RuntimeSeatId, StoredSeat | null>> = {}
     for (const id of Object.keys(SEAT_FOLLOWS) as RuntimeSeatId[]) {
       seats[id] = normalizeSeat(raw.seats?.[id])
     }
     const rules = Array.isArray(raw.rules) ? (raw.rules as StoredRule[]) : []
-    return { seats, rules }
+    const considerQuota = raw.considerQuota !== false
+    return { seats, rules, considerQuota }
   } catch {
     return null
   }
@@ -404,12 +410,14 @@ export function createRuntimeSeatModelResolver(
   options: SeatResolverOptions = {},
 ) {
   const readPools = options.readPools ?? createDefaultPoolReader(env)
+  const rrCursors = new Map<string, number>()
   return (input: {
     readonly seat: "subagentMain" | "subagentLight" | "owner" | "verifier"
     readonly availableModels: readonly string[]
     readonly preferDifferentFamilyFrom?: readonly string[]
   }): SeatEntry | undefined => {
     const stored = readStoredConfig(env)
+    const considerQuota = stored?.considerQuota !== false
     const connected = detectConnectedFromCatalogAndEnv(input.availableModels, env)
     const defaultMain = defaultSeatFor(DEFAULT_LEAD_MAIN, DEFAULT_API_MAIN, connected)
     const defaultLight = defaultSeatFor(DEFAULT_LEAD_LIGHT, DEFAULT_API_LIGHT, connected)
@@ -440,10 +448,12 @@ export function createRuntimeSeatModelResolver(
     const availableSet = input.availableModels.length > 0 ? new Set(input.availableModels) : null
     const avoidFamilies = new Set((input.preferDifferentFamilyFrom ?? []).map(providerFamily))
     let pools: readonly QuotaPoolState[] = []
-    try {
-      pools = readPools() ?? []
-    } catch {
-      pools = []
+    if (considerQuota) {
+      try {
+        pools = readPools() ?? []
+      } catch {
+        pools = []
+      }
     }
     const byLabel = new Map(pools.map((pool) => [pool.label, pool]))
 
@@ -459,8 +469,10 @@ export function createRuntimeSeatModelResolver(
       if (!entry || avoided.has(entry.model)) continue
       const matched = matchCatalogModel(entry.model, availableSet)
       if (!matched) continue
-      const pool = byLabel.get(modelPool(entry.model) ?? "") ?? byLabel.get(modelPool(matched) ?? "")
-      if (pool?.out) continue
+      const pool = considerQuota
+        ? (byLabel.get(modelPool(entry.model) ?? "") ?? byLabel.get(modelPool(matched) ?? ""))
+        : undefined
+      if (considerQuota && pool?.out) continue
       eligible.push({
         entry: { model: matched, effort: entry.effort },
         pool,
@@ -474,6 +486,12 @@ export function createRuntimeSeatModelResolver(
     const poolGroup = preferred.length > 0 ? preferred : eligible
 
     if (poolGroup.length === 1) return poolGroup[0]?.entry
+    if (!considerQuota) {
+      const cursor = rrCursors.get(input.seat) ?? 0
+      const picked = poolGroup[cursor % poolGroup.length]
+      rrCursors.set(input.seat, (cursor + 1) % poolGroup.length)
+      return picked?.entry
+    }
     const sorted = [...poolGroup].sort((a, b) => {
       if (a.pool && b.pool) return (a.pool.tier - b.pool.tier) || (b.pool.score - a.pool.score) || (a.index - b.index)
       if (a.pool || b.pool) return a.pool ? -1 : 1

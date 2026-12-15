@@ -173,4 +173,52 @@ describe("createRuntimeSeatModelResolver", () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  test("#given considerQuota is false #when resolving #then ignores quota pools and rotates evenly across the pool", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rubato-seat-alloc-no-quota-"))
+    const catalog = [
+      "agy/gemini-4-neon",
+      "openai-codex/gpt-6.3-astra",
+    ]
+    try {
+      const configPath = join(dir, "agent-allocation.json")
+      const env = {
+        HOME: dir,
+        RUBATO_AGENT_ALLOCATION_CONFIG: configPath,
+      }
+      writeFileSync(configPath, JSON.stringify({
+        version: 1,
+        considerQuota: false,
+        seats: {
+          leadMain: {
+            models: [
+              { model: "agy/main/gemini-4-neon", effort: "high" },
+              { model: "openai-codex/gpt-6.3-astra", effort: "high" },
+            ],
+          },
+        },
+        rules: [],
+      }))
+      const resolver = createRuntimeSeatModelResolver(env, {
+        readPools: () => [
+          { label: "Neon", tier: 0, score: 95, out: false },
+        ],
+      })
+      const pick1 = resolver({ seat: "subagentMain", availableModels: catalog })
+      const pick2 = resolver({ seat: "subagentMain", availableModels: catalog })
+      const pick3 = resolver({ seat: "subagentMain", availableModels: catalog })
+      expect(pick1).toEqual({ model: "agy/gemini-4-neon", effort: "high" })
+      expect(pick2).toEqual({ model: "openai-codex/gpt-6.3-astra", effort: "high" })
+      expect(pick3).toEqual({ model: "agy/gemini-4-neon", effort: "high" })
+
+      // Cross-family preference still works when considerQuota is false.
+      expect(resolver({
+        seat: "verifier",
+        availableModels: catalog,
+        preferDifferentFamilyFrom: ["agy/gemini-4-neon"],
+      })).toEqual({ model: "openai-codex/gpt-6.3-astra", effort: "high" })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

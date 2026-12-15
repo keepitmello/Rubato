@@ -442,6 +442,7 @@ export function normalizeAllocation(raw) {
   const source = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const seats = Object.fromEntries(SEAT_IDS.map((id) => [id, normalizeSeat(source.seats?.[id])]));
   const rules = (Array.isArray(source.rules) ? source.rules : []).map(normalizeRule).filter(Boolean).slice(0, MAX_RULES);
+  const considerQuota = source.considerQuota !== false;
   // Preserve any legacy per-seat custom selectionNote as a standing model note without duplicates.
   for (const id of SEAT_IDS) {
     const rawSeat = source.seats?.[id];
@@ -455,7 +456,7 @@ export function normalizeAllocation(raw) {
       rule.kind === "note" && (rule.text.toLowerCase() === lower || rule.text.toLowerCase() === plainLower));
     if (!exists) rules.push({ kind: "note", text });
   }
-  return { seats, rules };
+  return { seats, rules, considerQuota };
 }
 
 function normalizeVersion(value) {
@@ -646,7 +647,7 @@ export function defaultAllocation(connected = new Set()) {
   seats.leadMain = defaultSeat(DEFAULT_LEAD_MAIN, DEFAULT_API_MAIN, connected);
   seats.leadLight = defaultSeat(DEFAULT_LEAD_LIGHT, DEFAULT_API_LIGHT, connected);
   seats.workerMain = defaultSeat(DEFAULT_WORKER_MAIN, DEFAULT_API_MAIN, connected);
-  return { seats, rules: [] };
+  return { seats, rules: [], considerQuota: true };
 }
 
 /**
@@ -732,6 +733,7 @@ export function readAllocation({ env = process.env, configPath, connected } = {}
         workerLight: stored.seats.workerLight ?? fallback.seats.workerLight,
       },
       rules: stored.rules,
+      considerQuota: stored.considerQuota,
     };
   const custom = hasCustomSeats(stored);
   const defaultsUpdate = {
@@ -770,7 +772,8 @@ export function writeAllocation(input, { env = process.env, configPath, connecte
 
   if (input.adoptDefaults === true) {
     const rules = existingStored?.rules ?? [];
-    if (rules.length === 0) {
+    const considerQuota = existingStored?.considerQuota !== false;
+    if (rules.length === 0 && considerQuota) {
       rmSync(path, { force: true });
     } else {
       writeFileAtomic(path, {
@@ -778,6 +781,7 @@ export function writeAllocation(input, { env = process.env, configPath, connecte
         acknowledgedDefaultsVersion: DEFAULTS_VERSION,
         seats: {},
         rules,
+        ...(considerQuota ? {} : { considerQuota: false }),
       });
     }
     return readAllocation({ env, configPath: path, connected });
@@ -796,11 +800,12 @@ export function writeAllocation(input, { env = process.env, configPath, connecte
       acknowledgedDefaultsVersion: ack,
       seats: kept,
       rules: existingStored.rules,
+      ...(existingStored.considerQuota === false ? { considerQuota: false } : {}),
     });
     return readAllocation({ env, configPath: path, connected });
   }
 
-  const { seats, rules } = normalizeAllocation(input);
+  const { seats, rules, considerQuota } = normalizeAllocation(input);
   const kept = Object.fromEntries(
     Object.entries(seats)
       .filter(([, seat]) => seat !== null)
@@ -817,6 +822,7 @@ export function writeAllocation(input, { env = process.env, configPath, connecte
     ...(ack !== null ? { acknowledgedDefaultsVersion: ack } : {}),
     seats: kept,
     rules,
+    ...(considerQuota ? {} : { considerQuota: false }),
   });
   return readAllocation({ env, configPath: path, connected });
 }
@@ -860,6 +866,7 @@ export function mutateAllocationNotes({ action, text } = {}, { env = process.env
       ...(existingAck !== null ? { acknowledgedDefaultsVersion: existingAck } : {}),
       seats: keptSeats,
       rules: nextRules,
+      ...(existingStored.considerQuota === false ? { considerQuota: false } : {}),
     });
     return { action: "add", added: true, note: cleaned, notes: notesOf(nextRules), status: readAllocation({ env, configPath: path, connected }) };
   }
@@ -880,6 +887,7 @@ export function mutateAllocationNotes({ action, text } = {}, { env = process.env
         ...(existingAck !== null ? { acknowledgedDefaultsVersion: existingAck } : {}),
         seats: keptSeats,
         rules: nextRules,
+        ...(existingStored.considerQuota === false ? { considerQuota: false } : {}),
       });
     }
     return { action: "remove", removed, notes: notesOf(nextRules), status: readAllocation({ env, configPath: path, connected }) };
@@ -918,6 +926,7 @@ export function seatUsesQuotaSpread(seat) {
 
 /** True when any resolved seat in `seatIds` has 2+ models in its pool. */
 export function anySeatUsesQuotaSpread(allocation, seatIds = SEAT_IDS) {
+  if (allocation?.considerQuota === false) return false;
   return seatIds.some((id) => seatUsesQuotaSpread(resolveSeat(allocation, id)));
 }
 
@@ -948,11 +957,15 @@ function ruleLines(allocation) {
 
 /** The allocation for the named seats: unordered model pools, rules/notes, and optional cached quota. */
 export function formatAllocation(allocation, seatIds, { quotaLine = "" } = {}) {
-  const trimmedQuota = typeof quotaLine === "string" ? quotaLine.trim() : "";
-  const guidance =
-    "Each pool is unordered. For any role (lead, team owner, verifier, subagent, or worker), pick from Primary models or Light models " +
-    "based on the task, rules, notes, and current quota (or run `rubato auth usage` if no recent quota is shown); omit model (pass tier) " +
-    "when any model in the pool fits so Rubato picks by quota headroom and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override.";
+  const considerQuota = allocation?.considerQuota !== false;
+  const trimmedQuota = considerQuota && typeof quotaLine === "string" ? quotaLine.trim() : "";
+  const guidance = considerQuota
+    ? "Each pool is unordered. For any role (lead, team owner, verifier, subagent, or worker), pick from Primary models or Light models " +
+      "based on the task, rules, notes, and current quota (or run `rubato auth usage` if no recent quota is shown); omit model (pass tier) " +
+      "when any model in the pool fits so Rubato picks by quota headroom and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override."
+    : "Each pool is unordered. Quota-aware selection is off in Settings › Models: ignore quota percentages (including 0% limits when using credits) " +
+      "and spread work across the models in Primary models or Light models based on the task, rules, and notes. Omit model (pass tier) " +
+      "when any model in the pool fits so Rubato rotates across the pool and fails over on exhaustion.";
   const isAllSeats = seatIds.length === SEAT_IDS.length && SEAT_IDS.every((id, idx) => seatIds[idx] === id);
   let lines;
   if (isAllSeats) {
@@ -1022,11 +1035,28 @@ function orderPartition(items) {
   });
 }
 
+const rrCursors = new Map();
+
+export function resetRoundRobinCursors() {
+  rrCursors.clear();
+}
+
+function rotatePartition(items, key) {
+  if (items.length <= 1) return items;
+  const cursor = rrCursors.get(key) ?? 0;
+  const offset = cursor % items.length;
+  rrCursors.set(key, (offset + 1) % items.length);
+  return offset === 0 ? items : [...items.slice(offset), ...items.slice(0, offset)];
+}
+
 /**
  * A seat's models in the order to use them now. `pools` are rubato-usage.mjs leadPoolStates: a pool
  * marked out drops its models.
  */
-export function orderSeat(seat, pools = []) {
+export function orderSeat(seat, pools = [], { considerQuota = true } = {}) {
+  if (!considerQuota) {
+    return { picks: [...(seat?.models ?? [])] };
+  }
   const byLabel = new Map(pools.map((pool) => [pool.label, pool]));
   const eligible = (seat?.models ?? [])
     .map((entry, index) => ({ entry, index, pool: byLabel.get(modelPool(entry.model)) }))
@@ -1037,9 +1067,10 @@ export function orderSeat(seat, pools = []) {
 
 /** One line per call site: each seat's models in the order to use them now. */
 export function formatSeatPicks(allocation, seatIds, pools = []) {
+  const considerQuota = allocation?.considerQuota !== false;
   return seatIds.map((id) => {
     const seat = resolveSeat(allocation, id);
-    const { picks } = orderSeat(seat, pools);
+    const { picks } = orderSeat(seat, pools, { considerQuota });
     const order = picks.length > 0 ? picks.map(formatEntry).join(" > ") : seat.models.length > 0 ? "every model is out" : "default model";
     return `${SEAT_NAMES[id]} → ${order}`;
   }).join(" | ");
@@ -1113,8 +1144,9 @@ export function resolveSeatCandidates({
   }
   if (!SEAT_IDS.includes(seatId)) return [];
   const resolvedAlloc = allocation ?? readAllocation({ env, configPath, connected }).allocation;
+  const considerQuota = resolvedAlloc.considerQuota !== false;
   const seat = resolveSeat(resolvedAlloc, seatId);
-  const byLabel = new Map(pools.map((pool) => [pool.label, pool]));
+  const byLabel = considerQuota ? new Map(pools.map((pool) => [pool.label, pool])) : new Map();
   const availableSet = Array.isArray(availableModels)
     ? new Set(availableModels.filter((m) => typeof m === "string" && m.trim()).map((m) => m.trim()))
     : null;
@@ -1128,8 +1160,10 @@ export function resolveSeatCandidates({
     .map((entry, index) => {
       const matchedModel = matchAvailableModel(entry.model, availableSet);
       if (!matchedModel) return null;
-      const pool = byLabel.get(modelPool(entry.model)) ?? byLabel.get(modelPool(matchedModel));
-      if (pool?.out) return null;
+      const pool = considerQuota
+        ? (byLabel.get(modelPool(entry.model)) ?? byLabel.get(modelPool(matchedModel)))
+        : undefined;
+      if (considerQuota && pool?.out) return null;
       return {
         entry: { model: matchedModel, effort: entry.effort ?? null },
         index,
@@ -1139,8 +1173,14 @@ export function resolveSeatCandidates({
     })
     .filter((item) => item !== null);
 
-  const preferred = orderPartition(eligible.filter((item) => !item.sameFamily));
-  const fallbackFamily = orderPartition(eligible.filter((item) => item.sameFamily));
+  const preferredRaw = eligible.filter((item) => !item.sameFamily);
+  const fallbackRaw = eligible.filter((item) => item.sameFamily);
+  const preferred = considerQuota
+    ? orderPartition(preferredRaw)
+    : rotatePartition(preferredRaw, `${seatId}:preferred`);
+  const fallbackFamily = considerQuota
+    ? orderPartition(fallbackRaw)
+    : rotatePartition(fallbackRaw, `${seatId}:fallback`);
 
   const out = [];
   const seen = new Set();

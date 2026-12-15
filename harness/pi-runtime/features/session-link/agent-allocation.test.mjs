@@ -580,3 +580,63 @@ test("detectConnectedAuth excludes providers disabled in rubato.jsonc", (t) => {
   assert.equal(allocation.seats.workerMain.models.some((e) => e.model.startsWith("xai/")), false);
   assert.equal(allocation.seats.workerMain.models.some((e) => e.model.startsWith("openai-codex/")), true);
 });
+
+test("considerQuota: false omits quota prose/line, ignores 0% pools, rotates candidates evenly, and persists across note mutations", (t) => {
+  const home = tempHome(t);
+  const env = { HOME: home };
+  const connected = new Set(["google-antigravity", "openai-codex"]);
+  const saved = writeAllocation({
+    seats: {
+      leadMain: {
+        models: [
+          { model: NEON, effort: "high" },
+          { model: ASTRA, effort: "high" },
+        ],
+      },
+    },
+    rules: [],
+    considerQuota: false,
+  }, { env, connected });
+
+  assert.equal(saved.stored.considerQuota, false);
+  assert.equal(saved.allocation.considerQuota, false);
+  assert.equal(anySeatUsesQuotaSpread(saved.allocation), false);
+
+  // Rendered model-guide omits Recent quota line and Weigh quota headroom section.
+  const rawSkill = readFileSync(new URL("../../../skills/model-guide/SKILL.md", import.meta.url), "utf8");
+  const rendered = injectModelGuideAllocation(rawSkill, saved.allocation, {
+    quotaLine: "Recommend: Neon (14.2%/d, ok) | Codex 0% | Neon 81%",
+  });
+  assert.doesNotMatch(rendered, /Recent quota:/);
+  assert.doesNotMatch(rendered, /## Weigh quota headroom/);
+  assert.match(rendered, /Quota-aware selection is off in Settings › Models/);
+
+  // Exhausted pools are ignored and candidate chain rotates evenly across Neon and Astra.
+  const neonAheadPools = [{ label: "Neon", tier: 0, score: 80, out: false }];
+  const neonOutPools = [{ label: "Neon", tier: 3, score: -Infinity, out: true }];
+  assert.deepEqual(
+    orderSeat(saved.allocation.seats.leadMain, neonOutPools, { considerQuota: false }).picks.map((e) => e.model),
+    [NEON, ASTRA],
+  );
+  const first = resolveSeatCandidates({ seatId: "leadMain", allocation: saved.allocation, pools: neonAheadPools });
+  const second = resolveSeatCandidates({ seatId: "leadMain", allocation: saved.allocation, pools: neonAheadPools });
+  assert.equal(first.length, 2);
+  assert.equal(second.length, 2);
+  assert.notEqual(first[0].model, second[0].model);
+  assert.deepEqual(new Set([first[0].model, second[0].model]), new Set([NEON, ASTRA]));
+
+  // Cross-family verifier preference still applies even when considerQuota is false.
+  const verifierPick = resolveSeatCandidates({
+    seatId: "verifier",
+    allocation: saved.allocation,
+    pools: neonAheadPools,
+    preferDifferentFamilyFrom: [NEON],
+  });
+  assert.equal(verifierPick[0].model, ASTRA);
+
+  // Adding/removing notes and adopting defaults preserve considerQuota: false.
+  mutateAllocationNotes({ action: "add", text: "Spread across Neon and Astra" }, { env, connected });
+  assert.equal(readAllocation({ env, connected }).allocation.considerQuota, false);
+  writeAllocation({ adoptDefaults: true }, { env, connected });
+  assert.equal(readAllocation({ env, connected }).allocation.considerQuota, false);
+});

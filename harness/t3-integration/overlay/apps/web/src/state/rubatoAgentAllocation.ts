@@ -41,6 +41,8 @@ export interface Allocation {
   /** null: the seat follows another (or, for a lead seat, the connected-provider default). */
   readonly seats: Readonly<Record<SeatId, AllocationSeat | null>>;
   readonly rules: readonly AllocationRule[];
+  /** When false, ignore quota percentages/headroom and spread work evenly across each pool. Defaults to true. */
+  readonly considerQuota?: boolean;
 }
 
 export interface DefaultsUpdateInfo {
@@ -72,7 +74,11 @@ function call(environmentId: EnvironmentId | null, action: string, body: Record<
 export const rubatoAgentAllocation = {
   status: (env: EnvironmentId | null) => call(env, "allocation-status"),
   update: (env: EnvironmentId | null, allocation: Allocation) =>
-    call(env, "allocation-update", { seats: allocation.seats, rules: allocation.rules }),
+    call(env, "allocation-update", {
+      seats: allocation.seats,
+      rules: allocation.rules,
+      considerQuota: allocation.considerQuota ?? true,
+    }),
   adoptDefaults: (env: EnvironmentId | null) =>
     call(env, "allocation-update", { adoptDefaults: true }),
   dismissDefaultsUpdate: (env: EnvironmentId | null) =>
