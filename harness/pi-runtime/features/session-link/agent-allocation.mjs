@@ -65,6 +65,8 @@ export const SELECTION_MODES = Object.freeze(["quota", "priority", "random", "ro
 export const DEFAULT_SELECTION_MODE = "quota";
 
 const MAX_MODELS = 8;
+// Both legacy lists allowed eight entries; the unified seat must fit their union.
+const MAX_SEAT_MODELS = MAX_MODELS * 2;
 const MAX_RULES = 16;
 const MAX_TEXT = 300;
 const MODEL_ID = /^[A-Za-z0-9][\w.:@+-]*(?:\/[\w.:@+-]+)+$/;
@@ -231,7 +233,7 @@ function entryList(raw, skip = new Set()) {
       : skip.has(entry.model);
     if (isSkipped || out.some((other) => other.model === entry.model)) continue;
     out.push(entry);
-    if (out.length === MAX_MODELS) break;
+    if (out.length === MAX_SEAT_MODELS) break;
   }
   return out;
 }

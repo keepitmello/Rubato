@@ -553,3 +553,19 @@ test("injectModelGuideAllocation injects live allocation into public model-guide
   assert.doesNotMatch(renderedNoSpread, /## Spread by quota/);
   assert.doesNotMatch(renderedNoSpread, /rubato auth usage/);
 });
+
+test("migration preserves both full legacy model lists when settings are saved", (t) => {
+  const configPath = join(tempHome(t), "allocation.json");
+  const usual = Array.from({ length: 8 }, (_, i) => ({ model: `provider/usual-${i}`, effort: "high" }));
+  const reserve = Array.from({ length: 8 }, (_, i) => ({ model: `provider/reserve-${i}`, effort: "low" }));
+  writeFileSync(configPath, JSON.stringify({
+    version: 1,
+    seats: { leadMain: { usual, reserve, spreadQuota: false } },
+  }));
+
+  writeAllocation({ dismissDefaultsUpdate: true }, { configPath, connected: new Set() });
+  const saved = JSON.parse(readFileSync(configPath, "utf8"));
+  assert.deepEqual(saved.seats.leadMain.models, [...usual, ...reserve]);
+  const { stored } = readAllocation({ configPath, connected: new Set() });
+  assert.deepEqual(stored.seats.leadMain.models, [...usual, ...reserve]);
+});
