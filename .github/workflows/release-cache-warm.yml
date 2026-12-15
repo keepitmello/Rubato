@@ -106,7 +106,7 @@ jobs:
           fi
 
           if [[ "${{ steps.cache-electron.outputs.cache-hit }}" != "true" ]]; then
-            npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
+            npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-online
             npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
             npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
           fi
@@ -204,7 +204,7 @@ jobs:
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
           pnpm --dir "${T3_DIR}" install --frozen-lockfile --prefer-offline
           pnpm store prune || true
-          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-offline
+          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-online
           npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
           npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
 
