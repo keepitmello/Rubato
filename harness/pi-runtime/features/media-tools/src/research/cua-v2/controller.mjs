@@ -183,6 +183,8 @@ export function createController({ grant, driver, target, source, lease, checkpo
 				if (!state || args.observation !== state.id) throw new Error("Stale observation");
 				if (tool === "act") return await act(args);
 				if (tool === "inspect") {
+					const modes = [Boolean(args.ref), Boolean(text(args.query) && args.query.trim()), Boolean(args.regions), Boolean(args.zoom)].filter(Boolean).length;
+					if (modes !== 1) throw new Error("Inspect requires exactly one mode");
 					if (args.ref) return redactObservation(state, args.ref);
 					if (text(args.query) && args.query.trim()) {
 						state = await read(cancelled, false, args.query);

@@ -20,9 +20,13 @@ const tools = [
 	["act", "Apply a short plan to the current observation. Stop on change. Remote navigation: scroll only the named viewport, with expect.role visualText and expect.name the exact new visible text.", object({
 		observation, steps: Type.Array(step, { minItems: 1, maxItems: 8 }), expect: Type.Optional(predicate),
 	})],
-	["inspect", "Inspect a ref, query AX, request regions or zoom a screenshot pixel box.", Type.Union([
-		object({ observation, ref }), object({ observation, query: text }), object({ observation, regions: Type.Literal(true) }), object({ observation, zoom: box }),
-	])],
+	["inspect", "Inspect a ref, query AX, request regions or zoom a screenshot pixel box. Pass exactly one of ref, query, regions, or zoom.", object({
+		observation,
+		ref: Type.Optional(ref),
+		query: Type.Optional(text),
+		regions: Type.Optional(Type.Literal(true)),
+		zoom: Type.Optional(box),
+	})],
 	["finish", "Report a result supported by the current observation.", object({ observation, answer: text })],
 ];
 export const CUA_TOOL_NAMES = tools.map(([name]) => name);
@@ -30,6 +34,7 @@ export const CUA_TOOL_NAMES = tools.map(([name]) => name);
 export function createControllerClient(channel, setEffort = () => {}) {
 	let seq = 0;
 	let pending;
+	let tail = Promise.resolve();
 	function onMessage(message) {
 		if (message?.v !== 1 || !pending || pending.id !== message.id || message.kind !== "response") return;
 		if (message.ok && ["low", "high"].includes(message.effort)) setEffort(message.effort);
@@ -38,7 +43,7 @@ export function createControllerClient(channel, setEffort = () => {}) {
 	channel.on("message", onMessage);
 	channel.once("disconnect", () => pending?.finish(new Error("Controller disconnected")));
 	channel.channel?.unref();
-	return async (tool, args, signal) => {
+	const sendOne = async (tool, args, signal) => {
 		if (!channel.connected || pending) throw new Error("Desktop unavailable or busy");
 		signal?.throwIfAborted();
 		const id = ++seq;
@@ -65,6 +70,11 @@ export function createControllerClient(channel, setEffort = () => {}) {
 			signal?.addEventListener("abort", abort, { once: true });
 			channel.send({ v: 1, kind: "request", id, tool, args }, (error) => { if (error) finish(error); });
 		});
+	};
+	return (tool, args, signal) => {
+		const run = tail.catch(() => {}).then(() => sendOne(tool, args, signal));
+		tail = run.catch(() => {});
+		return run;
 	};
 }
 

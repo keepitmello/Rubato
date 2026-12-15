@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { desktopEffort, runRestrictedPi } from "./src/research/cua-worker-run.mjs";
 import { resolveComputerUseCandidates } from "./src/research/computer-use-config.mjs";
+import { createControllerClient } from "./src/research/cua-v2/extension.mjs";
+import { EventEmitter } from "node:events";
 
 const eco = "opengateway/deepseek/deepseek-v4.1-flash-eco";
 test("CUA rejects explicit and last-mile Agy; Eco avoids the unsupported medium clamp", async () => {
@@ -66,8 +68,25 @@ test("real Pi: stdin is data, stable restricted prefix, inherited IPC, no sessio
 	for (const i of [1, 3, 5, 6]) assert.deepEqual(requests[i].messages.slice(0, requests[i-1].messages.length), requests[i-1].messages);
 	for (const { tools, messages } of requests) {
 		assert.deepEqual(tools.map((tool) => tool.function.name), ["observe", "act", "inspect", "finish"]);
+		for (const tool of tools) assert.equal(tool.function.parameters?.type, "object", tool.function.name);
 		assert.equal(JSON.stringify([messages[0], tools]), JSON.stringify([requests[0].messages[0], requests[0].tools]));
 		assert.doesNotMatch(JSON.stringify(messages), /forbidden-workspace-marker/);
 	}
 	assert.ok(!readdirSync(home, { recursive: true }).some((name) => name.endsWith(".jsonl")));
+});
+
+test("createControllerClient serializes parallel tool calls from the model over IPC", async () => {
+	const channel = new EventEmitter();
+	channel.connected = true;
+	const seen = [];
+	channel.send = (msg, cb) => {
+		seen.push(msg.id);
+		cb?.();
+		setTimeout(() => channel.emit("message", { v: 1, kind: "response", id: msg.id, ok: true, content: { id: msg.id } }), 10);
+	};
+	const request = createControllerClient(channel);
+	const [a, b] = await Promise.all([request("inspect", { observation: "o1", ref: "e1" }), request("inspect", { observation: "o1", ref: "e2" })]);
+	assert.deepEqual(seen, [1, 2]);
+	assert.match(a.content[0].text, /"id":1/);
+	assert.match(b.content[0].text, /"id":2/);
 });
