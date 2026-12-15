@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -72,5 +73,32 @@ it.layer(layer)("Rubato native ids", (it) => {
       assert.equal(yield* threadOfPiSession("01a27810-da6c-7278-8590-223bac337978"), windows);
       assert.equal(yield* threadOfPiSession("01a27490-3127-7537-9ce4-75607d4c1836"), bare);
       assert.equal(yield* repairCwdJoinedNativeIds(), 0);
+    }));
+
+  it.effect("leave a row another writer changed after the repair read it", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const raced = yield* threadOnNativeId("raced", "/work/01a27900-0000-7000-8000-00000000000a");
+      // Between the repair's read and its write, the thread registers on another session and runs.
+      let interleaved = false;
+      const interleave: Statement.Transformer = (statement) => {
+        const [query] = statement.compile();
+        if (interleaved || !/^\s*UPDATE orchestration_v2_projection_provider_threads/.test(query))
+          return Effect.succeed(statement);
+        interleaved = true;
+        return sql`UPDATE orchestration_v2_projection_provider_threads
+            SET status = 'running',
+              payload_json = json_set(payload_json, '$.nativeThreadRef.nativeId', '01a27900-0000-7000-8000-00000000000b')
+            WHERE thread_id = ${raced}`.pipe(Effect.orDie, Effect.as(statement));
+      };
+      const repaired = yield* repairCwdJoinedNativeIds().pipe(
+        Effect.provideService(Statement.CurrentTransformer, interleave));
+      assert.isTrue(interleaved);
+      assert.equal(repaired, 0);
+      const [row] = yield* sql<{ readonly native_id: string; readonly status: string }>`
+          SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native_id, status
+          FROM orchestration_v2_projection_provider_threads WHERE thread_id = ${raced}`;
+      assert.deepEqual(row, { native_id: "01a27900-0000-7000-8000-00000000000b", status: "running" });
+      assert.equal(yield* threadOfPiSession("01a27900-0000-7000-8000-00000000000b"), raced);
     }));
 });

@@ -150,7 +150,8 @@ export const piSessionOfThread = Effect.fn("RubatoPiSessions.piSessionOfThread")
  * the cwd). The lookups from a session to its thread match the native id exactly, so until then
  * the inventory, Segno and the status board found no thread for those sessions. A thread heals on
  * its next run as well (the adapter writes the id it registers); this covers the ones that do not
- * run again. Returns how many it repaired.
+ * run again. A row that changed since it was read (a thread that registered meanwhile) is left as
+ * its writer left it. Returns how many it repaired.
  */
 export const repairCwdJoinedNativeIds = Effect.fn("RubatoPiSessions.repairCwdJoinedNativeIds")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -161,14 +162,19 @@ export const repairCwdJoinedNativeIds = Effect.fn("RubatoPiSessions.repairCwdJoi
         AND (instr(json_extract(payload_json, '$.nativeThreadRef.nativeId'), '/') > 0
           OR instr(json_extract(payload_json, '$.nativeThreadRef.nativeId'), char(92)) > 0)
     `;
+  let repaired = 0;
   for (const row of joined) {
-    yield* sql`
+    const changed = yield* sql<{ readonly provider_thread_id: string }>`
         UPDATE orchestration_v2_projection_provider_threads
         SET payload_json = json_set(payload_json, '$.nativeThreadRef.nativeId', ${rubatoSessionId(row.native_id)})
         WHERE provider_thread_id = ${row.provider_thread_id}
+          AND driver = ${DRIVER}
+          AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ${row.native_id}
+        RETURNING provider_thread_id
       `;
+    repaired += changed.length;
   }
-  return joined.length;
+  return repaired;
 });
 
 /** The live (not deleted) thread that runs in `sessionId`, or null. */
