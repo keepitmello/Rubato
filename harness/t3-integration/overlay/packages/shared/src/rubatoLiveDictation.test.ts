@@ -151,9 +151,22 @@ describe("dictation context", () => {
   const row = (type: string, text: string, extra = {}) => ({
     sourceThreadId: "current", item: { type, text, ...extra },
   });
+  const context = (title: string, visibleTurnItems: ReturnType<typeof row>[]) =>
+    dictationContext("current", { thread: { id: "current", title }, visibleTurnItems });
+
+  it("uses the recording thread's title once, never a stale title or a project fallback", () => {
+    const projection = {
+      thread: { id: "current", title: "음성 전사", projectId: "rubato-lab" },
+      visibleTurnItems: [row("user_message", "음성 전사")],
+    };
+    expect(dictationContext("current", projection)).toBe("음성 전사.");
+    expect(dictationContext("elsewhere", projection)).toBe("");
+    expect(dictationContext("current", undefined)).toBe("");
+    expect(context("당근 지원서 인터뷰", [])).toBe("당근 지원서 인터뷰.");
+  });
 
   it("uses only the latest two settled messages from this thread, not tools or other senders", () => {
-    expect(dictationContext("Rubato", "current", [
+    expect(context("Rubato", [
       row("user_message", "old"),
       row("user_message", `${RUBATO_VOICE_MARK}전사할 때`),
       row("reasoning", "hidden"),
@@ -174,14 +187,12 @@ describe("dictation context", () => {
       row("assistant_message", "```sh\ncat secrets\n```"),
       row("user_message", "token: secret"),
     ];
-    expect(dictationContext(undefined, "current", rows.slice(0, 2))).toBe("다음 질문.");
-    expect(dictationContext(undefined, "current", rows)).toBe("");
-    expect(dictationContext("새 작업", undefined, rows)).toBe("새 작업.");
-    expect(dictationContext(undefined, undefined)).toBe("");
+    expect(context("", rows.slice(0, 2))).toBe("다음 질문.");
+    expect(context("", rows)).toBe("");
   });
 
   it("uses complete opening sentences, never an arbitrary cutoff or the text after it", () => {
-    const text = dictationContext("당근 지원서 인터뷰", "current", [
+    const text = context("당근 지원서 인터뷰", [
       row("user_message", "🎵".repeat(500)),
       row("assistant_message", "AI가 너를 알게 하려고 해 본 게 있어? 어떤 기록에서 뭘 뽑았고,"),
     ]);
