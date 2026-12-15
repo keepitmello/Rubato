@@ -43,6 +43,7 @@ export type RubatoComposerFieldProps = ComposerEditorProps & {
 };
 
 const EXPAND_LABELS = { open: "Expand", close: "Collapse" } as const;
+const IGNORE_LIVE_TEXT_CHANGE = () => {};
 type Rgba = readonly [number, number, number, number];
 /** How long the committed text takes to turn from grey to ink. */
 const SETTLE_MS = 160;
@@ -224,6 +225,7 @@ export function RubatoComposerField({
             props.onFocus?.();
           }}
           // The display is not the draft: nothing it does may reach the draft's selection.
+          onChangeText={dictating ? IGNORE_LIVE_TEXT_CHANGE : props.onChangeText}
           onSelectionChange={dictating ? undefined : props.onSelectionChange}
           scrollEnabled
           onContentSizeChange={(size) => setContentHeight(size.height)}

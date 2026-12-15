@@ -63,6 +63,8 @@
     "apps/server/src/server.ts": "6534149a312f3154a29764ca59c83d83f77a1e6484ad12abfcbbad663fd9a508",
     "packages/contracts/src/orchestrationV2.ts": "af183493d93336434eb775e916685ca56fdbbf8f5113bb4a122b32d592588e55",
     "apps/mobile/src/features/voice-input/useVoiceInputController.ts": "cecd82e86f1d79f653662c8fd6e826df7e310f582445deece402cdc2358911da",
+    "apps/mobile/src/features/voice-input/voiceInputSession.ts": "f23888bb475a9debacbf8d7ff481b1aa17eb21c1845365d5639be07a36d8c335",
+    "apps/mobile/src/features/voice-input/voiceInputSession.test.ts": "72e3ab251b7921d48e8f16c776b552df812ef0d092db907aa799f8303db90fd3",
     "apps/mobile/src/features/issues/IssueCommentComposer.tsx": "662d189334a34b7bf88c91540af2a363762e4cd99fee41a9b76fbff1dfdc3c9c",
     "packages/client-runtime/src/operations/threadTitle.ts": "ab01f01a44e9a8d326fb63880769311c683fac630b96e6cab6a0cc6cfaaf5405",
     "apps/web/src/components/chat/TimelineUserMessageRow.tsx": "cc173f4e43e8bd3918f1cbd900b3d67cf0941e4ac4a57c0850d8230644aac54d",

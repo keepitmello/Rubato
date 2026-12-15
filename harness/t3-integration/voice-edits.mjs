@@ -171,6 +171,17 @@ export const voiceEdits = {
     ['    onChangeDraftMessage: changeDraft,\n    onChangeSelection: setSelection,\n  });\n',
       '    onChangeDraftMessage: changeDraft,\n    onChangeSelection: setSelection,\n    withoutVoiceMark: true,\n  });\n', 'replace'],
   ],
+  // VoiceInputController.resolveTranscriptCommit already merges a transcript into a draft that
+  // changed while recording without overwriting edits. Refusing any text mismatch in mobile's
+  // VoiceInputSession discards the whole recording (e.g. on Korean IME commit or a paste).
+  'apps/mobile/src/features/voice-input/voiceInputSession.ts': [
+    ['      // The target\'s selection is fixed at start, so a draft changed since refuses the transcript.\n      readDraft: () => {\n        const draft = this.target?.readDraft() ?? null;\n        return draft?.text === this.startText ? draft : null;\n      },\n',
+      '      // Rubato: pass the live draft through so resolveTranscriptCommit merges edits instead of discarding the transcript.\n      readDraft: () => this.target?.readDraft() ?? null,\n', 'replace'],
+  ],
+  'apps/mobile/src/features/voice-input/voiceInputSession.test.ts': [
+    ['  it.each(["changed", "removed"] as const)(\n    "does not overwrite a %s starting draft",\n    async (change) => {\n      const { session } = createSession();\n      let text: string | null = "first";\n      const commit = vi.fn();\n      await session.start(\n        createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),\n      );\n      text = change === "removed" ? null : "edited prompt";\n      await session.controller.stop();\n      expect(commit).not.toHaveBeenCalled();\n      expect(session.controller.currentState.error).toContain("draft changed");\n    },\n  );\n',
+      '  it("merges the transcript into a changed starting draft without overwriting edits", async () => {\n    const { session } = createSession();\n    let text: string | null = "first";\n    const commit = vi.fn();\n    await session.start(\n      createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),\n    );\n    text = "edited prompt";\n    await session.controller.stop();\n    expect(commit).toHaveBeenCalledWith("edited prompt spoken text", { start: 25, end: 25 });\n    expect(session.controller.currentState.phase).toBe("idle");\n  });\n\n  it("does not overwrite a removed starting draft", async () => {\n    const { session } = createSession();\n    let text: string | null = "first";\n    const commit = vi.fn();\n    await session.start(\n      createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),\n    );\n    text = null;\n    await session.controller.stop();\n    expect(commit).not.toHaveBeenCalled();\n    expect(session.controller.currentState.error).toContain("draft changed");\n  });\n', 'replace'],
+  ],
   // A title made from the first message is the person's words.
   'packages/client-runtime/src/operations/threadTitle.ts': [
     ['import { truncate } from "@t3tools/shared/String";\n',
