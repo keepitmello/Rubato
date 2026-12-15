@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { createWriteStream, existsSync, readFileSync, readdirSync } from "node:fs"
+import { createWriteStream, existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
@@ -59,10 +59,15 @@ export async function resolveChildLaunch(launch: ChildLaunchInput): Promise<Chil
 /** Copies PROMPTING_STANDARD into the run scratch directory so AGY children can read it without repo write access. */
 export async function stagePromptingStandard(env: NodeJS.ProcessEnv, runDir: string): Promise<string | undefined> {
   const src = env.PROMPTING_STANDARD?.trim()
-  if (!src || !existsSync(src)) return undefined
-  const dest = join(runDir, "prompting-standard.md")
-  await copyFile(src, dest)
-  return dest
+  if (!src) return undefined
+  try {
+    if (!existsSync(src) || !statSync(src).isFile()) return undefined
+    const dest = join(runDir, "prompting-standard.md")
+    await copyFile(src, dest)
+    return dest
+  } catch {
+    return undefined
+  }
 }
 
 export interface ChildResult {
