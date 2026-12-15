@@ -11,6 +11,7 @@ import {
   partitionProviderItems,
   resolveAgyWizardStep,
   resolveSelectedProviderId,
+  shouldShowAccountTag,
   type ProviderNavItem,
 } from "./rubatoProviders.logic";
 
@@ -82,5 +83,13 @@ describe("rubatoProviders.logic", () => {
     expect(msg).toContain("Other tools");
     const regular = accountRemoveConfirmMessage("Grok", { name: "default", source: "login" });
     expect(regular).toContain("default");
+  });
+
+  it("hides duplicate [tag] badge when the account title already includes it", () => {
+    expect(shouldShowAccountTag("Antigravity [sub2]", "sub2")).toBe(false);
+    expect(shouldShowAccountTag("sub2", "sub2")).toBe(false);
+    expect(shouldShowAccountTag("Sub account", "sub")).toBe(true);
+    expect(shouldShowAccountTag("Work", "sub2")).toBe(true);
+    expect(shouldShowAccountTag("Antigravity", null)).toBe(false);
   });
 });
