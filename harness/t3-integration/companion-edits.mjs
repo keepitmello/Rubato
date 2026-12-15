@@ -195,46 +195,6 @@ export const companionEdits = {
   ],
   // Show the companion session's actual active model (e.g. main / Gemini 4 Neon High) in the desktop
   // composer instead of the native bridge's default fallback, and let effort/model picks switch freely.
-  'apps/web/src/components/chat/ChatComposer.tsx': [
-    ['import { usePrimaryEnvironmentId } from "../../state/environments";\n',
-      'import { useCompanionActiveModelSelection } from "../../state/rubatoCompanion";\n'],
-    ['  const {\n    providerInstanceEntries,\n    selectedProviderEntry,\n    lockedContinuationGroupKey,\n    unavailableProviderInstanceId,\n    selectedInstanceId,\n    selectedProvider,\n    selectedProviderModels,\n    composerModelOptions,\n    selectedModel,\n    composerProviderState,\n  } = useComposerProviderModel({\n    providerStatuses,\n    settings,\n    activeProjectId,\n    threadRef: composerDraftTarget,\n    threadModelSelection: activeThreadModelSelection,\n    projectModelSelection: activeProjectDefaultModelSelection,\n    promptInjectionState: getComposerPromptInjectionState(prompt),\n    threadStarted: threadHasStarted(activeThread),\n    candidateInstanceIds: [\n      activeThread?.runtime?.providerInstanceId,\n      activeThreadModelSelection?.instanceId,\n      activeProjectDefaultModelSelection?.instanceId,\n    ],\n    lockedProvider,\n    lockedInstanceId:\n      activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId,\n  });\n',
-      [
-        '  const companionActiveModelSelection = useCompanionActiveModelSelection(activeThread?.id);',
-        '  const effectiveThreadModelSelection = companionActiveModelSelection ?? activeThreadModelSelection;',
-        '  const {',
-        '    providerInstanceEntries,',
-        '    selectedProviderEntry,',
-        '    lockedContinuationGroupKey,',
-        '    unavailableProviderInstanceId,',
-        '    selectedInstanceId,',
-        '    selectedProvider,',
-        '    selectedProviderModels,',
-        '    composerModelOptions,',
-        '    selectedModel,',
-        '    composerProviderState,',
-        '  } = useComposerProviderModel({',
-        '    providerStatuses,',
-        '    settings,',
-        '    activeProjectId,',
-        '    threadRef: composerDraftTarget,',
-        '    threadModelSelection: effectiveThreadModelSelection,',
-        '    projectModelSelection: activeProjectDefaultModelSelection,',
-        '    promptInjectionState: getComposerPromptInjectionState(prompt),',
-        '    threadStarted: threadHasStarted(activeThread),',
-        '    candidateInstanceIds: [',
-        '      companionActiveModelSelection?.instanceId ?? activeThread?.runtime?.providerInstanceId,',
-        '      effectiveThreadModelSelection?.instanceId,',
-        '      activeProjectDefaultModelSelection?.instanceId,',
-        '    ],',
-        '    lockedProvider: companionActiveModelSelection ? null : lockedProvider,',
-        '    lockedInstanceId: companionActiveModelSelection',
-        '      ? undefined',
-        '      : (activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId),',
-        '  });',
-        '',
-      ].join('\n'), 'replace'],
-  ],
   // The room's "Rewind from here" and its edit: a companion's thread holds no checkpoints, so the
   // message names where the rewind lands (RubatoCompanionRewind.ts, user 4c412ab9). The message
   // still returns to the composer the way T3's revert puts it there. v0.1.11 runs the revert in
@@ -299,107 +259,6 @@ export const companionEdits = {
         + '        document.querySelector<HTMLElement>("[data-rubato-segno-scroller]"),\n',
       'replace'],
   ],
-  'apps/web/src/components/ChatView.tsx': [
-    ['import { useSideChat } from "./chat/useSideChat";\n',
-      'import { companionComposerSettings, isCompanionThread } from "../state/rubatoCompanion";\n'
-      + 'import { RubatoCompanionModelSwitchHost } from "./chat/RubatoCompanionModelSwitchDialog";\n'
-      + 'import { RubatoCompanionThreadBar } from "./chat/RubatoCompanionThreadBar";\n'],
-    ['      <RevertConfirmHost\n',
-      '      <RubatoCompanionModelSwitchHost />\n'],
-    ['            />\n          </header>\n        )}\n',
-      '            />\n          </header>\n        )}\n'
-      + '        <RubatoCompanionThreadBar environmentId={activeThread.environmentId} threadId={activeThread.id} />\n',
-      'replace'],
-    // A companion's room sends during its work as a steer, whatever Settings › Chat says
-    // (companionComposerSettings, user item 6b6a88c5).
-    ['                              settings={settings}\n',
-      '                              settings={companionComposerSettings(settings, activeThread?.id)}\n',
-      'replace'],
-    // Segno's thread has no workspace or version control of its own: the floating thread details
-    // (workspace, open in editor, branch, publish, changes), the hosts beside it and the button
-    // that toggles them stay out of Segno's space (user 2026-10-21). Every other thread keeps
-    // them. v0.1.11 renders the panel outside the `embedded` guard.
-    ['            {embedded ? null : (\n',
-      '            {embedded || isCompanionThread(activeThread.id) ? null : (\n',
-      'replace'],
-    ['      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}\n',
-      '      showThreadPanelControl={!inlineRightPanelOwnsTitleBar && !isCompanionThread(activeThread.id)}\n',
-      'replace'],
-    // Companion rooms never open an inline coding right panel: attachments and HTML previews float
-    // in a right overlay drawer over the companion stage and records panel (RubatoCompanionOverlayDrawer),
-    // leaving the chat column untouched and keeping ordinary panel toggle buttons out of the title bar.
-    ['  const rightPanelPresent = rightPanelPresence.present;\n'
-        + '  const rightPanelControlsInPanel =\n'
-        + '    shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen;\n'
-        + '  const rightPanelControlsAtRoot = rightPanelPresent && !shouldUsePlanSidebarSheet;\n',
-      '  const rightPanelPresent = rightPanelPresence.present;\n'
-        + '  const rubatoCompanionOverlay = isCompanionThread(activeThread?.id ?? "");\n'
-        + '  const rightPanelControlsInPanel =\n'
-        + '    shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen && !rubatoCompanionOverlay;\n'
-        + '  const rightPanelControlsAtRoot =\n'
-        + '    rightPanelPresent && !shouldUsePlanSidebarSheet && !rubatoCompanionOverlay;\n',
-      'replace'],
-    ['  const rightPanelMaximized =\n'
-        + '    !embedded && canMaximizeRightPanel && rightPanelState.maximized === true;\n'
-        + '  const inlineRightPanelOwnsTitleBar = rightPanelOpen && !shouldUsePlanSidebarSheet;\n',
-      '  const rightPanelMaximized =\n'
-        + '    !embedded && !rubatoCompanionOverlay && canMaximizeRightPanel && rightPanelState.maximized === true;\n'
-        + '  const inlineRightPanelOwnsTitleBar =\n'
-        + '    rightPanelOpen && !shouldUsePlanSidebarSheet && !rubatoCompanionOverlay;\n',
-      'replace'],
-    ['  const panelLayoutControls = (\n'
-        + '    <WorkspaceTitlebarControls\n'
-        + '      showMaximizeControl={!shouldUsePlanSidebarSheet}\n'
-        + '      rightPanelOpen={rightPanelOpen}\n'
-        + '      animationsActive={panelAnimationsActive}\n'
-        + '      maximized={rightPanelMaximized}\n'
-        + '      onToggleMaximized={toggleRightPanelMaximizedStable}\n'
-        + '      maximizeShortcutLabel={rightPanelMaximizeShortcutLabel}\n'
-        + '    >\n'
-        + '      {panelToggleControls}\n'
-        + '    </WorkspaceTitlebarControls>\n'
-        + '  );\n',
-      '  const panelLayoutControls = rubatoCompanionOverlay ? null : (\n'
-        + '    <WorkspaceTitlebarControls\n'
-        + '      showMaximizeControl={!shouldUsePlanSidebarSheet}\n'
-        + '      rightPanelOpen={rightPanelOpen}\n'
-        + '      animationsActive={panelAnimationsActive}\n'
-        + '      maximized={rightPanelMaximized}\n'
-        + '      onToggleMaximized={toggleRightPanelMaximizedStable}\n'
-        + '      maximizeShortcutLabel={rightPanelMaximizeShortcutLabel}\n'
-        + '    >\n'
-        + '      {panelToggleControls}\n'
-        + '    </WorkspaceTitlebarControls>\n'
-        + '  );\n',
-      'replace'],
-    ['        <ChatRightPanel\n          ref={rightPanelTabsRef}\n          sheet={shouldUsePlanSidebarSheet}\n',
-      '        <ChatRightPanel\n          ref={rightPanelTabsRef}\n          sheet={shouldUsePlanSidebarSheet}\n          companionOverlay={rubatoCompanionOverlay}\n',
-      'replace'],
-    // Segno's thread is a chat room (chat/RubatoSegnoChat.tsx, user f38c36a6): it reads the same
-    // timeline as the ordinary one and draws it as bubbles. Every other thread keeps the timeline.
-    // Its rewind is the timeline's own, with files left as they are (user f8828a9f): straight to
-    // the confirmed revert, no dialog. Its pencil edit answers to the thread's edit host
-    // (RubatoMessageEdit.tsx, user 97580a28). v0.1.11 resolves the entries inside
-    // chat/ThreadTimeline.tsx, so ChatView names the room here and ThreadTimeline draws it.
-    ['                <ThreadTimeline\n                  pendingApprovals={pendingApprovals}\n',
-      '                <ThreadTimeline\n'
-        + '                  rubatoSegno={\n'
-        + '                    isCompanionThread(activeThread.id)\n'
-        + '                      ? {\n'
-        + '                          threadId: activeThread.id,\n'
-        + '                          threadKey: routeThreadKey,\n'
-        + '                          scrollToEndClearance,\n'
-        + '                          onRewind: (messageId) => onConfirmRevertStable(0, messageId, false),\n'
-        + '                        }\n'
-        + '                      : null\n'
-        + '                  }\n'
-        + '                  pendingApprovals={pendingApprovals}\n',
-      'replace'],
-    // The room floats its own "Scroll to end", from its own scroll (RubatoSegnoChat.tsx).
-    ['              {showScrollToBottom && !isThreadFindActive && (\n',
-      '              {showScrollToBottom && !isThreadFindActive && !isCompanionThread(activeThread.id) && (\n',
-      'replace'],
-  ],
   // The companion room's right panel opens as a floating right overlay drawer instead of an inline
   // split column, with an expand toggle and auto-close when the last tab closes.
   'apps/web/src/components/chat/ChatRightPanel.tsx': [
@@ -456,16 +315,6 @@ export const companionEdits = {
         + '    );\n'
         + '  }\n'
         + '  if (!sheet) {\n',
-      'replace'],
-  ],
-  'apps/web/src/components/RightPanelTabs.tsx': [
-    ['  mode: PreviewPanelMode;\n  maximized?: boolean;\n  open?: boolean;\n',
-      '  mode: PreviewPanelMode;\n  maximized?: boolean;\n  open?: boolean;\n  hideAddSurface?: boolean;\n',
-      'replace'],
-    ['              {props.open !== false && canAddSurface ? (\n'
-        + '                <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>',
-      '              {props.open !== false && canAddSurface && !props.hideAddSurface ? (\n'
-        + '                <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>',
       'replace'],
   ],
   // The room in place of the timeline, from the same entries (see the ChatView block above).

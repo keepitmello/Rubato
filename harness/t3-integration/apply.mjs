@@ -20,6 +20,7 @@ import { mediaRetainEdits, mediaRetainOverlays } from './media-retain-edits.mjs'
 import { surfaceMenuEdits, surfaceMenuOverlays } from './surface-menu-edits.mjs';
 import { agentSessionEdits, agentSessionOverlays } from './agent-session-edits.mjs';
 import { fileExplorerEdits, fileExplorerOverlays } from './file-explorer-edits.mjs';
+import { chatViewEdits, chatViewOverlays } from './chat-view-edits.mjs';
 import { rightPanelEdits, rightPanelOverlays } from './right-panel-edits.mjs';
 import { chatWidthEdits, chatWidthOverlays } from './chat-width-edits.mjs';
 import { tsgoCheckersEdits, tsgoCheckersOverlays } from './tsgo-checkers-edits.mjs';
@@ -305,19 +306,6 @@ const edits = {
         '          ),',
         '',
       ].join('\n')],
-  ],
-  'apps/web/src/components/RightPanelTabs.tsx': [
-    ['import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";', 'import { NewMarkdownNoteDialog, type MarkdownNoteTarget } from "./files/NewMarkdownNoteDialog";\n'],
-    ['  FileDiff,\n  Files,', '  FileDiff,\n  FilePenLine,\n  Files,', 'replace'],
-    ['interface RightPanelTabsProps {', 'interface RightPanelTabsProps {\n  noteTarget?: MarkdownNoteTarget | undefined;', 'replace'],
-    ['function RightPanelEmptyState(props: {', 'function RightPanelEmptyState(props: {\n  onAddNote?: (() => void) | undefined;', 'replace'],
-    ['  const [renamingDevice, setRenamingDevice] = useState<string | null>(null);', '  const [newNoteTarget, setNewNoteTarget] = useState<MarkdownNoteTarget | null>(null);\n'],
-    ['    {\n      label: msg("Diff"),\n      icon: FileDiff,\n      shortcut: "D",\n      available: props.diffAvailable,\n      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.diff),',
-      '    {\n      label: msg("Markdown note"),\n      icon: FilePenLine,\n      shortcut: "N",\n      available: props.onAddNote !== undefined,\n      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),\n      onClick: () => props.onAddNote?.(),\n    },\n'],
-    ['    {\n      label: msg("Diff"),\n      icon: FileDiff,\n      shortcut: "D",\n      available: props.diffAvailable,\n      disabledReason: messages(SURFACE_DISABLED_REASONS.diff),',
-      '    {\n      label: msg("Markdown note"),\n      icon: FilePenLine,\n      shortcut: "N",\n      available: props.noteTarget !== undefined,\n      disabledReason: messages(SURFACE_DISABLED_REASONS.files),\n      onClick: () => setNewNoteTarget(props.noteTarget ?? null),\n    },\n'],
-    ['            onAddFiles={props.onAddFiles}', '            onAddNote={props.noteTarget ? () => setNewNoteTarget(props.noteTarget!) : undefined}\n'],
-    ['    </PreviewPanelShell>', '      {newNoteTarget ? <NewMarkdownNoteDialog target={newNoteTarget} onClose={() => setNewNoteTarget(null)} /> : null}\n'],
   ],
   'apps/web/src/components/files/FilePreviewPanel.tsx': [
     ['const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";\n', '// Markdown reading mode is local to the opened file.\n', 'replace'],
@@ -686,16 +674,6 @@ const edits = {
   // 대기 메시지(팔로업)와 끼어들기(스티어)는 T3 서버 큐가 가른다. 기본 followUpBehavior 가
   // "queue" 라 실행 중 보낸 말은 queue_after_active 로 그 턴이 끝난 뒤 제 턴으로 돌고, 대기
   // 행의 ↑ 는 queued-message.promote-to-steer 로 스티어가 된다. 그래서 웹 쪽 패치가 없다.
-  'apps/web/src/components/ChatView.tsx': [
-    ...[10].map((indent) => {
-      const spaces = ' '.repeat(indent);
-      return [
-        `\n${spaces}onAddFiles={addFilesSurfaceStable}`,
-        `\n${spaces}noteTarget={activeWorkspaceRoot ? { threadRef: activeThreadRef, cwd: activeWorkspaceRoot } : undefined}\n${spaces}onAddFiles={addFilesSurfaceStable}`,
-        'replace',
-      ];
-    }),
-  ],
   // 슬래시 메뉴는 줄 중간의 `/` 에서도 열린다(upstream 이 이제 그렇게 한다). Rubato 는
   // `/usr/bin` 같은 경로와 `//` 를 명령으로 보지 않는다 — 두 번째 `/` 가 있으면 건너뛴다.
   'apps/web/src/composer-logic.ts': [
@@ -858,25 +836,6 @@ const edits = {
         '',
       ].join('\n')],
   ],
-  'apps/web/src/components/chat/ChatComposer.tsx': [
-    [
-      '  compactDisabled: boolean;\n',
-      '  compactDisabled: boolean;\n  sessionSpeedLabel?: string | null;\n',
-      'replace',
-    ],
-    [
-      '    activeProjectId,\n    projectName,\n',
-      '    activeProjectId,\n    projectName,\n    sessionSpeedLabel,\n',
-      'replace',
-    ],
-    // 쉬는 입력창의 오른쪽 여백은 upstream 이 액션 묶음 폭을 재서 잡는다(restingActionsWidth).
-    // 그래서 Speed 라벨이 그 묶음 안에 있으면 따로 비울 것이 없다.
-    [
-      '                  <div\n                    ref={attachExpandedComposerControls}',
-      '                  {sessionSpeedLabel ? (\n                    <span data-rubato-speed-label="" className="shrink-0 px-1 font-mono text-sm tabular-nums text-secondary-label">\n                      {sessionSpeedLabel}\n                    </span>\n                  ) : null}\n                  <div\n                    ref={attachExpandedComposerControls}',
-      'replace',
-    ],
-  ],
 };
 // The phone's Tailscale Serve root route, held while the server runs (tailscale-edits.mjs).
 overlays.push(...tailscaleOverlays);
@@ -973,8 +932,8 @@ for (const [relative, changes] of Object.entries(fileExplorerEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // Closing the right panel's last tab returns to its launcher (right-panel-edits.mjs).
-overlays.push(...rightPanelOverlays);
-for (const [relative, changes] of Object.entries(rightPanelEdits)) {
+overlays.push(...chatViewOverlays, ...rightPanelOverlays);
+for (const [relative, changes] of [...Object.entries(chatViewEdits), ...Object.entries(rightPanelEdits)]) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // Chat width as a percentage slider (chat-width-edits.mjs).

@@ -5,15 +5,14 @@
 // the room like a centered modal when more horizontal space is needed.
 import { Maximize2Icon, Minimize2Icon, XIcon } from "lucide-react";
 import {
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
 
+import { useResizeDrag } from "../../hooks/useResizeDrag";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -161,37 +160,23 @@ export function RubatoCompanionOverlayDrawer(props: {
     return () => window.cancelAnimationFrame(frame);
   }, [props.open, props.maximized, storedWidth, hostWidth]);
 
-  const startResize = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (props.maximized || !host || hostWidth < DRAWER_NARROW_HOST_PX) return;
-      event.preventDefault();
-      const startX = event.clientX;
-      const startWidth =
-        drawerRef.current?.getBoundingClientRect().width ??
-        resolveCompanionDrawerWidth(hostWidth, storedWidth) ??
-        DRAWER_MIN_WIDTH_PX;
-      const maxWidth = Math.max(DRAWER_MIN_WIDTH_PX, Math.floor(hostWidth * DRAWER_MAX_RATIO));
-      let latest = startWidth;
-      setDragging(true);
-
-      const onMove = (moveEvent: PointerEvent) => {
-        const delta = startX - moveEvent.clientX;
-        latest = Math.min(maxWidth, Math.max(DRAWER_MIN_WIDTH_PX, Math.round(startWidth + delta)));
-        setStoredWidth(latest);
-      };
-      const onEnd = () => {
-        setDragging(false);
-        writeStoredWidth(latest);
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onEnd);
-        window.removeEventListener("pointercancel", onEnd);
-      };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onEnd);
-      window.addEventListener("pointercancel", onEnd);
-    },
-    [host, hostWidth, props.maximized, storedWidth],
-  );
+  const { cancel, refresh, ...resizeHandlers } = useResizeDrag<HTMLDivElement>(() => {
+    if (props.maximized || !host || hostWidth < DRAWER_NARROW_HOST_PX) return null;
+    const width = drawerRef.current?.getBoundingClientRect().width;
+    if (!width) return null;
+    setDragging(true);
+    return {
+      edge: "left",
+      width,
+      bounds: { min: DRAWER_MIN_WIDTH_PX, max: Math.floor(hostWidth * DRAWER_MAX_RATIO) },
+      resize: (next) => {
+        setStoredWidth(Math.round(next));
+        return next;
+      },
+      finish: writeStoredWidth,
+      cleanup: () => setDragging(false),
+    };
+  });
 
   if (!props.open) return null;
 
@@ -236,8 +221,8 @@ export function RubatoCompanionOverlayDrawer(props: {
             aria-orientation="vertical"
             aria-label="Resize panel"
             data-rubato-companion-overlay-resize=""
-            onPointerDown={startResize}
-            className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize hover:bg-primary/25 active:bg-primary/40"
+            {...resizeHandlers}
+            className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize touch-none hover:bg-primary/25 active:bg-primary/40"
           />
         ) : null}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{props.children}</div>

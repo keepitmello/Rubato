@@ -25,13 +25,6 @@
 export const rightPanelOverlays = ['apps/web/src/rubatoRightPanelLauncher.test.ts'];
 
 export const rightPanelEdits = {
-  'apps/web/src/components/ChatView.tsx': [
-    [
-      '          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}\n',
-      '          // Rubato: one width for every thread (right-panel-edits.mjs).\n          widthStorageKey="rubato:right-panel-width"\n',
-      'replace',
-    ],
-  ],
   'apps/web/src/rightPanelStore.ts': [
     [
       [
