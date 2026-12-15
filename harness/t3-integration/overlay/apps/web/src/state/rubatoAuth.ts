@@ -102,7 +102,7 @@ export const rubatoAuth = {
   setLoadBalancing: (env: EnvironmentId | null, provider: string, enabled: boolean) =>
     call<{ ok: true; loadBalancing: boolean }>(env, "load-balancing", { provider, enabled }),
   prepareAgy: (env: EnvironmentId | null) =>
-    call<{ ok: true; agyBinaryPath: string | null }>(env, "prepare-agy", {}),
+    call<{ ok: true; agyBinaryPath: string | null; setupWarnings?: readonly string[] }>(env, "prepare-agy", {}),
   remove: (env: EnvironmentId | null, provider: string, account: string) =>
     call<{ ok: true }>(env, "remove", { provider, account }),
   effort: (env: EnvironmentId | null) => call<EffortSettings>(env, "effort"),

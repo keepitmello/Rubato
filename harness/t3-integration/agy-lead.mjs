@@ -16,6 +16,7 @@ import { BROWSER_SKILL_NAMES, browserSkillSelector } from '../pi-runtime/feature
 import { fileURLToPath } from 'node:url';
 import { agentHeader, GENERATED_MARK } from './overlay/apps/server/src/provider/agyPrompt.mjs';
 import { isSupportedPiNodeVersion, readNodeBinaryVersion } from './agy-mcp-client.mjs';
+import { resolveManagedAgyBinary } from '../../packages/model-core/src/agy-accounts.mjs';
 export { GENERATED_MARK };
 
 export const LEAD_AGENT = 'rubato-lead';
@@ -279,7 +280,7 @@ export async function renderWorkerAgent(promptsDir = PROMPTS, {
  * The official agy on PATH (or ~/.local/bin). Windows reads its Path variable whatever its
  * case, splits on ";" and looks for agy.exe — a .cmd shim cannot be spawned without a shell.
  */
-export async function findAgy(env, platform = process.platform) {
+export async function findAgy(env, platform = process.platform, { arch = process.arch } = {}) {
   const windows = platform === 'win32';
   const pathValue = windows
     ? Object.entries(env).findLast(([key]) => key.toUpperCase() === 'PATH')?.[1]
@@ -287,6 +288,14 @@ export async function findAgy(env, platform = process.platform) {
   const isAbsolute = windows ? path.win32.isAbsolute : path.posix.isAbsolute;
   const directories = (pathValue ?? '').split(windows ? ';' : ':').filter((entry) => isAbsolute(entry));
   const home = agyHome(env, platform);
+  if (windows) {
+    const localAppData = Object.entries(env).findLast(([key]) => key.toUpperCase() === 'LOCALAPPDATA')?.[1];
+    if (localAppData && isAbsolute(localAppData)) {
+      directories.push(path.join(localAppData, 'agy', 'bin'));
+    } else if (home) {
+      directories.push(path.join(home, 'AppData', 'Local', 'agy', 'bin'));
+    }
+  }
   if (home) directories.push(path.join(home, '.local', 'bin'));
   for (const directory of directories) {
     const candidate = path.join(directory, windows ? 'agy.exe' : 'agy');
@@ -295,7 +304,8 @@ export async function findAgy(env, platform = process.platform) {
       return candidate;
     } catch { /* 다음 자리 */ }
   }
-  return null;
+  const t3Home = env.RUBATO_GUI_T3_HOME || (home ? path.join(home, '.rubato', 't3-home') : '');
+  return resolveManagedAgyBinary({ t3Home, platform, arch });
 }
 
 /** The home agy keeps its login and agents under: HOME, or USERPROFILE on Windows. */

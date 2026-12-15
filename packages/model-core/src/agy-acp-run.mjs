@@ -11,6 +11,7 @@ import {
   isIsolatedAgyInstance,
   parseAgySettings,
   primaryAgyInstance,
+  resolveAgyBinaryPath,
 } from "./agy-accounts.mjs";
 
 const MINIMAL_ENV_KEYS = new Set([
@@ -121,8 +122,12 @@ export function resolveAgyTarget(model, env = process.env, platform = process.pl
     throw new Error(`No eligible AGY account configured for ${model} in ${settingsPath}`);
   }
   const [instanceId, instance] = selected;
-  const binaryPath = env?.RUBATO_AGY_BINARY?.trim() || String(instance?.config?.binaryPath ?? "");
-  if (!binaryPath) throw new Error(`AGY account ${instanceId} has no binaryPath configured`);
+  const binaryPath = resolveAgyBinaryPath(instance, { env, stateDir });
+  if (!binaryPath) {
+    throw new Error(
+      `AGY account ${instanceId} has no binaryPath configured and no managed Antigravity runtime is installed`,
+    );
+  }
 
   const isolated = isIsolatedAgyInstance(instance);
   const profileArgs = isolated

@@ -55,6 +55,7 @@ function agentOf(id: string, label: string, state: RubatoAgentRowState, provider
 export function useRubatoWelcomeAgents(environmentId: EnvironmentId) {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   // The Rubato route answers once the connection is prepared, as on Settings > Providers.
@@ -63,8 +64,10 @@ export function useRubatoWelcomeAgents(environmentId: EnvironmentId) {
   const reload = useCallback(async () => {
     try {
       setStatus(await rubatoAuth.status(environmentId));
+      setStatusError(null);
       return true;
-    } catch {
+    } catch (error) {
+      setStatusError(error instanceof Error ? error.message : String(error));
       return false;
     }
   }, [environmentId]);
@@ -102,7 +105,12 @@ export function useRubatoWelcomeAgents(environmentId: EnvironmentId) {
       .map((id) => agentOf(id, id, rubatoAgentState(null, loading), null)),
     agentOf(ANTIGRAVITY_ACP_NAV_ID, "Antigravity ACP", agyState, null),
   ].toSorted((a, b) => displayRank(a.id) - displayRank(b.id));
-  return { agents, ready: agents.some((agent) => agent.state === "ready"), reload };
+  return {
+    agents,
+    ready: agents.some((agent) => agent.state === "ready"),
+    reload,
+    statusError: status === null && attempt >= 2 ? statusError : null,
+  };
 }
 
 const DETAIL: Partial<Record<RubatoAgentRowState, string>> = {
@@ -166,7 +174,11 @@ export function RubatoWelcomeAgents({
     // Antigravity's Google logins are added and signed in on Settings > Providers.
     if (methods.length === 0) {
       return (
-        <Button size="xs" variant="outline" render={<Link to="/settings/providers" />}>
+        <Button
+          size="xs"
+          variant="outline"
+          render={<Link to="/settings/providers" hash={ANTIGRAVITY_ACP_NAV_ID} />}
+        >
           Set up
         </Button>
       );
@@ -235,6 +247,14 @@ export function RubatoWelcomeAgents({
   const { shown, more } = splitWelcomeAgents(agents.agents);
   return (
     <>
+      {agents.statusError ? (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-md border-[0.5px] border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground">
+          <span>Could not reach Rubato auth service: {agents.statusError}</span>
+          <Button size="xs" variant="outline" onClick={() => void agents.reload()}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
       {shown.map((agent) => row(agent))}
       {more.length > 0 ? (
         <>

@@ -14,6 +14,21 @@ export class AgyAccountConfigurationError extends Error {
   static publicMessage(error: unknown): string | undefined
 }
 export function parseAgySettings(raw: string): AgySettings
+export function resolveManagedAgyBinary(options?: {
+  readonly t3Home?: string
+  readonly platform?: NodeJS.Platform
+  readonly arch?: string
+}): string | null
+export function resolveAgyBinaryPath(
+  instance: AgyInstance | undefined,
+  options?: {
+    readonly env?: NodeJS.ProcessEnv
+    readonly stateDir?: string
+    readonly t3Home?: string
+    readonly platform?: NodeJS.Platform
+    readonly arch?: string
+  },
+): string | null
 export function eligibleAgyInstances(instances: AgySettings["providerInstances"]): Array<[string, AgyInstance]>
 export function isIsolatedAgyInstance(instance: AgyInstance): boolean
 export function agyBracketTag(instance: AgyInstance): string

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const CONFIG_MESSAGES = Object.freeze({
@@ -33,13 +34,116 @@ function flagsOf(instance) {
   return new Map(instance?.environment?.map(({ name, value }) => [name, value]));
 }
 
+function isAbsoluteBinaryPath(value) {
+  return path.isAbsolute(value) || /^[A-Za-z]:[\\/]/.test(value);
+}
+
+function lstatNoSymlink(targetPath, expectedType) {
+  try {
+    const info = lstatSync(targetPath);
+    if (info.isSymbolicLink()) return null;
+    if (expectedType === "dir" && !info.isDirectory()) return null;
+    if (expectedType === "file" && !info.isFile()) return null;
+    return info;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves T3's managed Antigravity CLI executable under `<t3Home>/tools/antigravity-acp/<platform>-<arch>`.
+ * Mirrors T3's release-record validation and rejects symlinks/junctions throughout the managed tree.
+ */
+export function resolveManagedAgyBinary({
+  t3Home,
+  platform = process.platform,
+  arch = process.arch,
+} = {}) {
+  const root = typeof t3Home === "string" ? t3Home.trim() : "";
+  if (!root || !isAbsoluteBinaryPath(root)) return null;
+  const managedDir = path.join(root, "tools", "antigravity-acp", `${platform}-${arch}`);
+  const versionsDir = path.join(managedDir, "versions");
+  const activePath = path.join(managedDir, "active.json");
+  if (!lstatNoSymlink(managedDir, "dir") || !lstatNoSymlink(versionsDir, "dir") || !lstatNoSymlink(activePath, "file")) {
+    return null;
+  }
+  let active;
+  try {
+    active = JSON.parse(readFileSync(activePath, "utf8"));
+  } catch {
+    return null;
+  }
+  const releaseId = typeof active?.releaseId === "string" ? active.releaseId.trim() : "";
+  if (!/^[a-f0-9]{64}$/.test(releaseId)) {
+    return null;
+  }
+  const versionDir = path.join(versionsDir, releaseId);
+  const recordPath = path.join(versionDir, "release.json");
+  if (!lstatNoSymlink(versionDir, "dir") || !lstatNoSymlink(recordPath, "file")) {
+    return null;
+  }
+  let record;
+  try {
+    record = JSON.parse(readFileSync(recordPath, "utf8"));
+  } catch {
+    return null;
+  }
+  const expectedExeName = platform === "win32" ? "agy.exe" : "antigravity";
+  const recordedName = typeof record?.executable?.name === "string" ? record.executable.name.trim() : "";
+  const recordedBytes = record?.executable?.bytes;
+  if (
+    record?.releaseId !== releaseId ||
+    recordedName !== expectedExeName ||
+    !Number.isSafeInteger(recordedBytes) ||
+    recordedBytes <= 0
+  ) {
+    return null;
+  }
+  const candidate = path.join(versionDir, expectedExeName);
+  const info = lstatNoSymlink(candidate, "file");
+  if (!info || info.size !== recordedBytes) return null;
+  if (platform !== "win32" && (info.mode & 0o111) === 0) return null;
+  return candidate;
+}
+
+/**
+ * Resolves the executable for an eligible AGY instance: explicit env override, configured
+ * absolute `binaryPath`, or T3's managed Antigravity runtime when `binaryPath` is blank.
+ */
+export function resolveAgyBinaryPath(
+  instance,
+  { env = process.env, stateDir, t3Home, platform = process.platform, arch = process.arch } = {},
+) {
+  const override = typeof env?.RUBATO_AGY_BINARY === "string" ? env.RUBATO_AGY_BINARY.trim() : "";
+  if (override) {
+    return isAbsoluteBinaryPath(override) ? override : null;
+  }
+  const rawBinary = instance?.config?.binaryPath;
+  if (typeof rawBinary !== "string") return null;
+  const configured = rawBinary.trim();
+  if (configured) {
+    return isAbsoluteBinaryPath(configured) ? configured : null;
+  }
+  const resolvedT3Home =
+    (typeof t3Home === "string" && t3Home.trim()) ||
+    (typeof env?.RUBATO_GUI_T3_HOME === "string" && env.RUBATO_GUI_T3_HOME.trim()) ||
+    (typeof stateDir === "string" && stateDir.trim() ? path.dirname(stateDir.trim()) : "");
+  return resolveManagedAgyBinary({ t3Home: resolvedT3Home, platform, arch });
+}
+
 export function eligibleAgyInstances(instances) {
   return Object.entries(instances ?? {}).filter(([, instance]) => {
     const flags = flagsOf(instance);
+    const rawBinary = instance?.config?.binaryPath;
+    const configuredBinary = typeof rawBinary === "string" ? rawBinary.trim() : null;
+    // Explicit empty string ("") selects T3's managed Antigravity runtime; missing/relative values are ineligible.
+    const validBinary =
+      configuredBinary !== null &&
+      (configuredBinary === "" || isAbsoluteBinaryPath(configuredBinary));
     return instance?.enabled && instance.driver === "antigravity" &&
       flags.get("RUBATO_LOCAL_AGY_AGENT") === "rubato-lead" &&
       !flags.get("RUBATO_LOCAL_AGY_LOGIN") &&
-      path.isAbsolute(instance.config?.binaryPath ?? "") &&
+      validBinary &&
       (!instance.config?.authMethod || instance.config.authMethod === "oauth-personal");
   });
 }

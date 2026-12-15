@@ -240,14 +240,27 @@ export function createAuthService(options = {}) {
       return snapshot(job);
     }
     if (action === 'prepare-agy') {
+      const detected = await findAgy(env);
+      const setupWarnings = [];
       const homeDir = resolveAgyHome(env);
       if (homeDir && path.isAbsolute(homeDir)) {
-        await installLeadAgent(homeDir);
-        await installLeadSkills(homeDir);
-        await installLeadMcp(homeDir);
+        for (const [label, step] of [
+          ['lead agent', () => installLeadAgent(homeDir)],
+          ['lead skills', () => installLeadSkills(homeDir)],
+          ['lead MCP config', () => installLeadMcp(homeDir)],
+        ]) {
+          try {
+            await step();
+          } catch (error) {
+            setupWarnings.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
       }
-      const detected = await findAgy(env);
-      return { ok: true, agyBinaryPath: detected ?? null };
+      return {
+        ok: true,
+        agyBinaryPath: detected ?? null,
+        ...(setupWarnings.length > 0 ? { setupWarnings } : {}),
+      };
     }
     throw new AuthRequestError(404, 'unknown-action', `Unknown action: ${action}`);
   }

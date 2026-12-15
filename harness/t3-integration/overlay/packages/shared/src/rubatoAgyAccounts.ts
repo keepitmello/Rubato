@@ -374,9 +374,11 @@ export function agyUnifiedAccountAliases(
   const eligible = Object.entries(instances ?? {}).filter(([, inst]) => {
     if (!inst || inst.enabled === false || inst.driver !== ANTIGRAVITY_DRIVER) return false;
     const cfg = (inst as { readonly config?: { readonly binaryPath?: unknown; readonly authMethod?: unknown } }).config;
-    if (cfg && cfg.binaryPath !== undefined) {
-      const bin = typeof cfg.binaryPath === "string" ? cfg.binaryPath.trim() : "";
-      if (!/^(?:\/|[A-Za-z]:[\\/])/.test(bin)) return false;
+    if (cfg) {
+      if (typeof cfg.binaryPath !== "string") return false;
+      const bin = cfg.binaryPath.trim();
+      // Blank binaryPath uses T3's managed Antigravity runtime; only reject relative non-empty paths.
+      if (bin !== "" && !/^(?:\/|[A-Za-z]:[\\/])/.test(bin)) return false;
     }
     if (cfg && cfg.authMethod !== undefined && cfg.authMethod !== "" && cfg.authMethod !== "oauth-personal") {
       return false;
