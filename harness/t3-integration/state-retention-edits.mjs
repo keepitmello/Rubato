@@ -11,6 +11,46 @@ export const stateRetentionOverlays = [
 ];
 
 export const stateRetentionEdits = {
+  'apps/server/src/orchestration-v2/ProjectionStore.ts': [
+    // Upstream's ProjectionMaintenance.purgeDeletedThread deletes projection_runs while leaving
+    // projection_run_attempts and projection_checkpoints behind. If a thread is later restored or
+    // its run ordinals restart, deterministic run_ids collide on UNIQUE(run_id, attempt_ordinal)
+    // once attempt_ids are random. Clear any stale row occupying the same unique slot before upsert.
+    [`            case "run-attempt.created":
+            case "run-attempt.updated": {
+              const payloadJson = yield* encodeRunAttemptPayload(event.payload);
+              writes.push(sql\`
+              INSERT INTO orchestration_v2_projection_run_attempts (`,
+      `            case "run-attempt.created":
+            case "run-attempt.updated": {
+              const payloadJson = yield* encodeRunAttemptPayload(event.payload);
+              writes.push(sql\`
+              DELETE FROM orchestration_v2_projection_run_attempts
+              WHERE run_id = \${event.payload.runId}
+                AND attempt_ordinal = \${event.payload.attemptOrdinal}
+                AND attempt_id <> \${event.payload.id}
+            \`);
+              writes.push(sql\`
+              INSERT INTO orchestration_v2_projection_run_attempts (`,
+      'replace'],
+    [`            case "checkpoint.captured": {
+              const payloadJson = yield* encodeCheckpointPayload(event.payload);
+              const payload = parseEncodedPayload(payloadJson);
+              writes.push(sql\`
+              INSERT INTO orchestration_v2_projection_checkpoints (`,
+      `            case "checkpoint.captured": {
+              const payloadJson = yield* encodeCheckpointPayload(event.payload);
+              const payload = parseEncodedPayload(payloadJson);
+              writes.push(sql\`
+              DELETE FROM orchestration_v2_projection_checkpoints
+              WHERE scope_id = \${event.payload.scopeId}
+                AND ordinal_within_scope = \${event.payload.ordinalWithinScope}
+                AND checkpoint_id <> \${event.payload.id}
+            \`);
+              writes.push(sql\`
+              INSERT INTO orchestration_v2_projection_checkpoints (`,
+      'replace'],
+  ],
   'apps/server/src/server.ts': [
     ['import * as SqlitePersistence from "./persistence/Sqlite.ts";\n',
       'import * as SqlitePersistence from "./persistence/Sqlite.ts";\nimport { rubatoStateRetentionLayer } from "./RubatoStateRetention.ts";\n',
