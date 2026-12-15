@@ -235,7 +235,4 @@ export const providerEdits = {
     ].join('\n'), 'replace'],
   ],
   // The page reads the Mac this app runs on, so the scope selects have nothing to choose.
-  'apps/web/src/components/settings/SettingsScopeSentence.tsx': [
-    ['  "/settings/connections",\n', '  "/settings/providers",\n'],
-  ],
 };

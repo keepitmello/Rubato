@@ -84,28 +84,6 @@ const PLAY_NEW = [
   '}',
 ].join('\n');
 
-const SEARCH_ITEMS = [
-  '  {',
-  '    id: "notification-completion-sound",',
-  '    title: "Completion sound",',
-  '    to: "/settings/general",',
-  '    searchTerms: ["notification sound chime alert done finished completion macos 알림 효과음 소리 완료"],',
-  '  },',
-  '  {',
-  '    id: "notification-input-sound",',
-  '    title: "Input sound",',
-  '    to: "/settings/general",',
-  '    searchTerms: ["notification sound chime alert input approval failed macos 알림 효과음 소리 입력 승인"],',
-  '  },',
-  '  {',
-  '    id: "notification-companion-sound",',
-  '    title: "Companion message sound",',
-  '    to: "/settings/general",',
-  '    searchTerms: ["companion message chime notification 컴패니언 메시지 알림 소리"],',
-  '  },',
-  '',
-].join('\n');
-
 export const soundEdits = {
   'packages/contracts/src/settings.ts': [
     ['export const ClientSettingsSchema = Schema.Struct({\n',
@@ -171,9 +149,6 @@ export const soundEdits = {
       ].join('\n')],
     ['      inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,\n',
       '      notificationCompletionSound: DEFAULT_UNIFIED_SETTINGS.notificationCompletionSound,\n      notificationInputSound: DEFAULT_UNIFIED_SETTINGS.notificationInputSound,\n      notificationCompanionSound: DEFAULT_UNIFIED_SETTINGS.notificationCompanionSound,\n'],
-  ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  {\n    id: "in-app-notifications",\n', SEARCH_ITEMS],
   ],
   'apps/server/src/server.ts': [
     ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoSoundsRouteLayer } from "./RubatoServiceRoute.ts";\n'],

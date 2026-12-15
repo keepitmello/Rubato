@@ -223,6 +223,6 @@ test('the web app marks the live material and imports its CSS after the polish',
   const shell = await applied('apps/web/src/components/preview/PreviewPanelShell.tsx');
   // T3's panel host ref, filled by the host element's ref callback.
   assert.match(shell, /const hostRef = useRef<HTMLDivElement \| null>\(null\);\n  useRubatoInlinePanelMarkers\(hostRef, isInline\);/);
-  const search = await applied('apps/web/src/components/settings/settingsSearch.ts');
-  assert.match(search, /id: "sidebar-material",\n    title: "Sidebar material",[\s\S]*?desktopOnly: true,\n    macOnly: true,/);
+  const registry = await applied('apps/web/src/components/settings/rubatoSettingsRegistry.ts');
+  assert.match(registry, /id: "sidebar-material",\n\s+title: "Sidebar material",[\s\S]*?desktopOnly: true,\n\s+macOnly: true,/);
 });

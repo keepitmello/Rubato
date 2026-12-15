@@ -314,14 +314,6 @@ export const projectOrderEdits = {
     ['vi.mock("../components/Sidebar.logic", () => ({\n',
       'vi.mock("./useSidebarProjectGroups", () => ({ useSidebarProjectGroups: () => [] }));\n'],
   ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['    searchTerms: [msg("sort projects sidebar manual created recent")],\n',
-      '    searchTerms: [\n'
-        + '      msg("sort projects sidebar manual created recent"),\n'
-        + '      "reorder drag hide remove add new list my other projects 프로젝트 순서 목록 편집 숨기기 추가 삭제",\n'
-        + '    ],\n',
-      'replace'],
-  ],
   // Before a project is chosen, Settings > Projects is the project list
   // (settings/RubatoProjectListSettings.tsx), with the new-thread screen's project row.
   'apps/web/src/components/settings/ProjectsSettings.tsx': [

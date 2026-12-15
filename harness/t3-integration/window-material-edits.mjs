@@ -206,20 +206,4 @@ export const windowMaterialEdits = {
     ['import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";\n', 'import { SidebarMaterialSettingsRow } from "./RubatoSidebarMaterialRow";\n'],
     ['        <SettingsRow\n          {...searchableSetting("chat-width")}\n', '        <SidebarMaterialSettingsRow />\n\n'],
   ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    [
-      '  {\n    id: "diff-color-scheme",\n',
-      [
-        '  {',
-        '    id: "sidebar-material",',
-        '    title: "Sidebar material",',
-        '    to: "/settings/appearance",',
-        '    searchTerms: ["opaque translucent transparent vibrancy blur desktop wallpaper macos right panel"],',
-        '    desktopOnly: true,',
-        '    macOnly: true,',
-        '  },',
-        '',
-      ].join('\n'),
-    ],
-  ],
 };

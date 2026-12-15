@@ -57,30 +57,6 @@ export const statusBoardEdits = {
         + '    Schema.withDecodingDefault(Effect.succeed("card" as const)),\n'
         + '  ),\n'],
   ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  {\n    id: "working-shelf",\n', [
-      '  {',
-      '    // Rubato: the agents under Working threads (status-board-edits.mjs).',
-      '    id: "rubato-working-agents",',
-      '    title: "Agents in Working",',
-      '    to: "/settings/general",',
-      '    searchTerms: ["working section agents team subagents running sidebar 작업 중 에이전트 팀 서브에이전트"],',
-      '  },',
-      '  {',
-      '    id: "rubato-working-density",',
-      '    title: "Working threads",',
-      '    to: "/settings/general",',
-      '    searchTerms: ["working card compact slim two lines density sidebar 작업 중 카드 중간 슬림 표시"],',
-      '  },',
-      '  {',
-      '    id: "rubato-companion-density",',
-      '    title: "Companion leads",',
-      '    to: "/settings/general",',
-      '    searchTerms: ["companion leads card compact slim two lines density sidebar 컴패니언 리드 카드 중간 슬림 표시"],',
-      '  },',
-      '',
-    ].join('\n')],
-  ],
   'apps/web/src/components/Sidebar.logic.ts': [
     ['  | "rubato-settled-more";\n', [
       '  | "rubato-settled-more"',
