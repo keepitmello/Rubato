@@ -13,15 +13,4 @@ export const engineRouteModelEdits = {
     ['    "./socketFrameParts": {\n',
       '    "./rubatoEngineRouteModel": {\n      "types": "./src/rubatoEngineRouteModel.ts",\n      "import": "./src/rubatoEngineRouteModel.ts"\n    },\n'],
   ],
-  'apps/web/src/components/chat/ChatComposer.tsx': [
-    ['import { useCompanionActiveModelSelection } from "../../state/rubatoCompanion";\n',
-      'import { withEngineRouteModel } from "./rubatoEngineRouteModel";\n'],
-    ['  const effectiveThreadModelSelection = companionActiveModelSelection ?? activeThreadModelSelection;\n',
-      '  const effectiveThreadModelSelection = companionActiveModelSelection ?? activeThreadModelSelection;\n'
-        + '  const composerProviderStatuses = withEngineRouteModel(providerStatuses, effectiveThreadModelSelection);\n',
-      'replace'],
-    ['  } = useComposerProviderModel({\n    providerStatuses,\n',
-      '  } = useComposerProviderModel({\n    providerStatuses: composerProviderStatuses,\n',
-      'replace'],
-  ],
 };

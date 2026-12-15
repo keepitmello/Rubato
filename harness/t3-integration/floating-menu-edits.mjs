@@ -141,8 +141,4 @@ export const floatingMenuEdits = {
       '        {/* Rubato: Lineage is replaced by RubatoThreadDetailsAgents (floating-menu-edits.mjs). */}\n        {THREAD_DETAILS_ITEMS.filter((item) => item.id !== "lineage").map((item) => (\n',
       'replace'],
   ],
-  'apps/web/src/components/ChatView.tsx': [
-    ['                  onDeleteProjectScript={deleteProjectScriptStable}\n',
-      '                  rubatoAgents={agentPanelModel}\n                  onOpenThread={onOpenRelatedThreadStable}\n'],
-  ],
 };

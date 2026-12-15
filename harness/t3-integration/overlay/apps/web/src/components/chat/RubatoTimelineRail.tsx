@@ -123,8 +123,8 @@ export function RubatoTimelineRail({
 
   const strip = useRef<HTMLDivElement | null>(null);
   const list = useRef<HTMLDivElement | null>(null);
-  const pointerInside = useRef(false);
-  const focused = useRef(false);
+  const [pointerInside, setPointerInside] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [previewTop, setPreviewTop] = useState(0);
@@ -213,7 +213,7 @@ export function RubatoTimelineRail({
   const settled = useRef(false);
   useLayoutEffect(() => {
     const element = list.current;
-    if (!element || !overflowing || pointerInside.current || focused.current) return;
+    if (!element || !overflowing || pointerInside || focused) return;
     const first = !settled.current;
     settled.current = true;
     const mark = resolvedCurrentIndex === null ? null : markElement(resolvedCurrentIndex);
@@ -233,7 +233,7 @@ export function RubatoTimelineRail({
     if (target === null) return;
     const far = first || Math.abs(target - element.scrollTop) > element.clientHeight;
     element.scrollTo({ top: target, behavior: far ? "instant" : "smooth" });
-  }, [markElement, overflowing, resolvedCurrentIndex]);
+  }, [focused, markElement, overflowing, pointerInside, resolvedCurrentIndex, stripHeight]);
 
   if (items.length < TIMELINE_MINIMAP_MIN_ITEMS) return null;
 
@@ -274,10 +274,10 @@ export function RubatoTimelineRail({
             if (event.buttons !== 0 && !pressedOnStrip.current) setPassThrough(true);
           }}
           onMouseEnter={() => {
-            pointerInside.current = true;
+            setPointerInside(true);
           }}
           onMouseLeave={() => {
-            pointerInside.current = false;
+            setPointerInside(false);
             setActiveIndex(null);
           }}
           style={{ width: activeItem !== null ? EXPANDED_WIDTH : hitStripWidth }}
@@ -309,11 +309,11 @@ export function RubatoTimelineRail({
               style={{ height: contentHeight }}
               type="button"
               onBlur={() => {
-                focused.current = false;
+                setFocused(false);
                 setActiveIndex(null);
               }}
               onFocus={() => {
-                focused.current = true;
+                setFocused(true);
                 setActiveIndex((current) => current ?? resolvedCurrentIndex ?? items.length - 1);
               }}
               onClick={(event) => {
