@@ -234,19 +234,26 @@ test("detectConnectedAuth distinguishes OAuth subscriptions (xAI, Cursor, Codex,
   assert.deepEqual([...detected.api].sort(), ["opengateway"]);
 
   const { allocation } = readAllocation({ env: { HOME: home } });
-  // Primary includes Codex + Cursor (Grok is standaloneOnly for primary so it does not dilute flagship models)
-  assert.deepEqual(allocation.seats.leadMain.models.map((e) => e.model), [ASTRA, "cursor/claude-opus-5"]);
-  // Light & Browser/Desktop include xAI OAuth (low) and Cursor OAuth alongside Codex, never API-only OpenGateway
+  // Primary includes Codex only (xAI and Cursor are standaloneOnly so they do not dilute flagship models or add old-gen models)
+  assert.deepEqual(allocation.seats.leadMain.models.map((e) => e.model), [ASTRA, SOL62]);
+  // Light & Browser/Desktop include xAI OAuth (low) alongside Codex, never Cursor old-gen models or API-only OpenGateway
   assert.deepEqual(allocation.seats.leadLight.models, [
     { model: SOL62, effort: "medium" },
     { model: "xai/grok-4.7", effort: "low" },
-    { model: "cursor/gpt-5.6-sol", effort: "medium" },
   ]);
   assert.deepEqual(allocation.seats.workerMain.models, [
     { model: TERRA61, effort: "high" },
     { model: "xai/grok-4.7", effort: "low" },
-    { model: "cursor/gpt-5.6-sol", effort: "medium" },
   ]);
+
+  // Standalone Cursor OAuth falls back to current-gen cursor/grok-4.7 (never old-gen Opus 5 / Sol 5.6).
+  writeFileSync(join(home, ".rubato-pi", "agent", "auth.json"), JSON.stringify({
+    cursor: { type: "oauth", access: "ca", refresh: "cr" },
+  }));
+  const cursorOnly = readAllocation({ env: { HOME: home } });
+  assert.deepEqual(cursorOnly.allocation.seats.leadMain.models, [{ model: "cursor/grok-4.7", effort: "low" }]);
+  assert.deepEqual(cursorOnly.allocation.seats.leadLight.models, [{ model: "cursor/grok-4.7", effort: "low" }]);
+  assert.deepEqual(cursorOnly.allocation.seats.workerMain.models, [{ model: "cursor/grok-4.7", effort: "low" }]);
 
   // When xAI is connected via API key instead of OAuth alongside an Anthropic subscription, xAI stays out of auto defaults.
   writeFileSync(join(home, ".rubato-pi", "agent", "auth.json"), JSON.stringify({
