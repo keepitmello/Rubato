@@ -63,7 +63,7 @@ test("unified worker candidate resolution follows Dec 15 defaults across subscri
 		}));
 		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
 			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
-			{ model: "openai-codex/gpt-6.2-sol", effort: "high" },
+			{ model: "openai-codex/gpt-6.2-sol", effort: "medium" },
 		]);
 		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [
 			{ model: "anthropic/claude-haiku-5-5", effort: "high" },
@@ -73,7 +73,7 @@ test("unified worker candidate resolution follows Dec 15 defaults across subscri
 		// Codex only
 		writeFileSync(authPath, JSON.stringify({ "openai-codex": { access: "t1" } }));
 		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
-			{ model: "openai-codex/gpt-6.2-sol", effort: "high" },
+			{ model: "openai-codex/gpt-6.2-sol", effort: "medium" },
 			{ model: "openai-codex/gpt-6.3-astra", effort: "medium" },
 		]);
 		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [

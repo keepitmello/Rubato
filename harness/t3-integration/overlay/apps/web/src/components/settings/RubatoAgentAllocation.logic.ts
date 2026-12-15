@@ -184,6 +184,17 @@ export function seatUpstreamDefault(defaults: Allocation, seatId: SeatId): Alloc
   return defaults.seats[source] ?? EMPTY_SEAT;
 }
 
+/** Per-seat recommended entries for dropdown badges (includes API recommendations alongside subscription defaults). */
+export function seatRecommendedEntries(
+  defaults: Allocation,
+  recommendedModels: Readonly<Record<SeatId, readonly AllocationEntry[]>> | null | undefined,
+  seatId: SeatId,
+): readonly AllocationEntry[] {
+  const provided = recommendedModels?.[seatId];
+  if (provided && provided.length > 0) return provided;
+  return seatUpstreamDefault(defaults, seatId).models;
+}
+
 export function withSeat(allocation: Allocation, seatId: SeatId, seat: AllocationSeat | null): Allocation {
   return { ...allocation, seats: { ...allocation.seats, [seatId]: seat } };
 }
@@ -197,11 +208,12 @@ function modelKeysMatch(a: string, b: string): boolean {
 
 /** Find the matching upstream recommended entry for a model slug, tolerating canonical `/main/` forms. */
 export function recommendedEntryForModel(
-  recommendedSeat: AllocationSeat | null | undefined,
+  recommended: AllocationSeat | readonly AllocationEntry[] | null | undefined,
   slug: string,
 ): AllocationEntry | undefined {
-  if (!recommendedSeat) return undefined;
-  return recommendedSeat.models.find((entry) => modelKeysMatch(entry.model, slug));
+  if (!recommended) return undefined;
+  const list = Array.isArray(recommended) ? recommended : (recommended as AllocationSeat).models;
+  return list.find((entry) => modelKeysMatch(entry.model, slug));
 }
 
 /** Add a model to a seat's ordered list if not already present. */

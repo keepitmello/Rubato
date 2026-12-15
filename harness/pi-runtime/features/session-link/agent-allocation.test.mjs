@@ -124,7 +124,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
     selectionNote: "",
   });
   assert.deepEqual(all3.seats.workerMain, {
-    models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "medium" }, { model: SOL62, effort: "high" }],
+    models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "medium" }, { model: SOL62, effort: "medium" }],
     selectionMode: "quota",
     selectionNote: "",
   });
@@ -194,7 +194,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
     selectionNote: "",
   });
   assert.deepEqual(codexOnly.seats.workerMain, {
-    models: [{ model: SOL62, effort: "high" }, { model: ASTRA, effort: "medium" }],
+    models: [{ model: SOL62, effort: "medium" }, { model: ASTRA, effort: "medium" }],
     selectionMode: "priority",
     selectionNote: "",
   });
@@ -218,7 +218,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
   // 7. AGY + Codex
   const agyCodex = defaultAllocation(new Set(["agy", "openai-codex"]));
   assert.deepEqual(agyCodex.seats.leadMain.models, [{ model: NEON, effort: "high" }, { model: ASTRA, effort: "high" }]);
-  assert.deepEqual(agyCodex.seats.workerMain.models, [{ model: NEON, effort: "medium" }, { model: SOL62, effort: "high" }]);
+  assert.deepEqual(agyCodex.seats.workerMain.models, [{ model: NEON, effort: "medium" }, { model: SOL62, effort: "medium" }]);
 
   // 8. API-only fallbacks (DeepSeek / OpenGateway / Google / xAI / NanoGPT)
   const apiMulti = defaultAllocation(new Set(["b-ai", "google", "xai", "nanogpt"]));
@@ -238,8 +238,16 @@ test("a fresh install starts from its connected providers across all 8 combinati
   const openGatewayOnly = defaultAllocation(new Set(["opengateway"]));
   assert.deepEqual(openGatewayOnly.seats.workerMain, {
     models: [
-      { model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null },
-      { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null },
+      { model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: "high" },
+      { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
+    ],
+    selectionMode: "priority",
+    selectionNote: "",
+  });
+  assert.deepEqual(openGatewayOnly.seats.workerLight, {
+    models: [
+      { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
+      { model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: "high" },
     ],
     selectionMode: "priority",
     selectionNote: "",
@@ -257,9 +265,16 @@ test("a fresh install starts from its connected providers across all 8 combinati
     [...detectConnected({ HOME: home, DEEPSEEK_API_KEY: "d", GEMINI_API_KEY: "g", XAI_API_KEY: "x", NANOGPT_API_KEY: "n", OPENGATEWAY_API_KEY: "o" })].sort(),
     ["agy", "anthropic", "b-ai", "google", "nanogpt", "opengateway", "xai"],
   );
-  const { stored, allocation } = readAllocation({ env: { HOME: home } });
+  const { stored, allocation, recommendedModels } = readAllocation({ env: { HOME: home } });
   assert.equal(stored, null);
   assert.deepEqual(allocation.seats.leadMain.models.map((entry) => entry.model), [OPUS, NEON]);
+  // Defaults stay subscription-only when subscriptions are connected, while dropdown recommendations include API models too.
+  assert.ok(recommendedModels.workerMain.some((e) => e.model === "opengateway/deepseek/deepseek-v4.1-flash-ultrafast" && e.effort === "high"));
+  assert.ok(recommendedModels.workerLight.some((e) => e.model === "opengateway/deepseek/deepseek-v4.1-flash-eco" && e.effort === "low"));
+  assert.ok(recommendedModels.workerMain.some((e) => e.model === "xai/grok-4.7" && e.effort === "medium"));
+  assert.ok(recommendedModels.workerLight.some((e) => e.model === "xai/grok-4.7" && e.effort === "low"));
+  assert.ok(recommendedModels.owner.some((e) => e.model === OPUS && e.effort === "high"));
+  assert.ok(recommendedModels.owner.some((e) => e.model === "xai/grok-4.7" && e.effort === "medium"));
 });
 
 test("resolveWorkerCandidates resolves unified workerMain/workerLight chains with spreadQuota, avoid rules, and overrides", () => {
@@ -268,7 +283,7 @@ test("resolveWorkerCandidates resolves unified workerMain/workerLight chains wit
   assert.deepEqual(mainChain, [
     { model: SONNET, effort: "high" },
     { model: NEON, effort: "medium" },
-    { model: SOL62, effort: "high" },
+    { model: SOL62, effort: "medium" },
   ]);
   const lightChain = resolveWorkerCandidates({ tier: "light", allocation: all3 });
   assert.deepEqual(lightChain, [

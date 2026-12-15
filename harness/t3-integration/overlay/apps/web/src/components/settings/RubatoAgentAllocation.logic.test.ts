@@ -13,6 +13,7 @@ import {
   resolveWorkerGroupCaption,
   SEAT_FOLLOWS,
   seatLists,
+  seatRecommendedEntries,
   seatSelectionMode,
   seatsMatch,
   seatSummary,
@@ -123,6 +124,39 @@ describe("single-list selection mode, reorder, and upstream recommendation helpe
     });
     expect(seatsMatch(rec, { ...rec })).toBe(true);
     expect(seatsMatch(rec, reorderSeatModels(rec, 0, 1))).toBe(false);
+
+    const apiRecs = seatRecommendedEntries(
+      defaults,
+      {
+        leadMain: [],
+        leadLight: [],
+        owner: [],
+        verifier: [],
+        subagentMain: [],
+        subagentLight: [],
+        workerMain: [
+          { model: "openai-codex/gpt-6.2-sol", effort: "medium" },
+          { model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: "high" },
+          { model: "xai/grok-4.7", effort: "medium" },
+        ],
+        workerLight: [
+          { model: "openai-codex/gpt-6.2-sol", effort: "low" },
+          { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
+          { model: "xai/grok-4.7", effort: "low" },
+        ],
+      },
+      "workerLight",
+    );
+    expect(recommendedEntryForModel(apiRecs, "opengateway/deepseek/deepseek-v4.1-flash-eco")).toEqual({
+      model: "opengateway/deepseek/deepseek-v4.1-flash-eco",
+      effort: "low",
+    });
+    expect(recommendedEntryForModel(apiRecs, "xai/grok-4.7")).toEqual({
+      model: "xai/grok-4.7",
+      effort: "low",
+    });
+    // Falls back to defaults when recommendedModels is absent.
+    expect(seatRecommendedEntries(defaults, null, "subagentMain")).toEqual(rec.models);
   });
 });
 
