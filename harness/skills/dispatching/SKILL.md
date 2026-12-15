@@ -1,6 +1,6 @@
 ---
 name: dispatching
-description: "Handing work to another session, or sending the next task to an existing one: decide continue-versus-fresh, separate binding from hints, carry scale and return contract, handle blocks and short returns. Read before every Agent spawn or AgentSend; when work needs continuing owners or a team, read agent-taskforce too."
+description: "Handing work to another session, or sending the next task to an existing one: decide continue-versus-fresh, separate binding from hints, carry scale and return contract, handle blocks and short returns. Read before every Agent spawn or AgentSend; before a second session toward the same goal, read agent-taskforce too."
 ---
 
 # Dispatching
@@ -11,7 +11,7 @@ Run this when you are about to hand work to another session (a teammate, a subag
 
 Name what the separate session contributes—such as complementary model strengths (big-picture framing and judgment versus focused, thorough execution), parallel exploration, or isolated context—and what stays with you. Weigh that against briefing, duplicate reading, result integration, waiting and shared-resource contention, not token volume alone; a cheaper model being available is not a saving by itself. Coupled judgment and implementation can stay in one strong session when separation adds no real value, and a subagent still reasons inside its assignment.
 
-Parallel `Agent` runs with non-overlapping write boundaries and team runs complement each other: a lead can fan out focused subagents directly, and an owner inside a team can likewise delegate independent slices to parallel subagents. Read Skill(agent-taskforce) first when long execution would crowd the user conversation or work needs continuing owners coordinating over time.
+A focused subagent, or a team owner fanning out parallel `Agent` slices inside its accepted boundary, needs no extra team ceremony. A root lead about to send a second session toward the same goal, or holding work that splits into outcomes that can move on their own, reads Skill(agent-taskforce) first.
 
 ## What binds, and what is a lead
 
