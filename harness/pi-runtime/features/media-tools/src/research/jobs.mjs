@@ -250,7 +250,7 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 		const app = params.app?.trim();
 		if (!app || app.length > 128 || /[\r\n]/.test(app)) throw new Error("Specify the exact target app name in app");
 		const promptFile = join(run, "prompt.md");
-		writeFileSync(promptFile, JSON.stringify({ prompt, app, title: params.window_title, editDraft: params.edit_draft === true, previous: prior?.lastVerified?.kind }), { mode: 0o600 });
+		writeFileSync(promptFile, JSON.stringify({ prompt, app, sourceApp: params.source_app, navigate: params.navigate === true, title: params.window_title, editDraft: params.edit_draft === true, previous: prior?.lastVerified?.kind }), { mode: 0o600 });
 		writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 		const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
 		const explicitEffort = typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : undefined;

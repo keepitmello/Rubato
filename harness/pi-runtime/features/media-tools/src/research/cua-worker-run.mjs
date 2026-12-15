@@ -202,8 +202,9 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 		driver = driverFactory({ executable: findDriver(), session: opts.session, signal });
 		await driver.connect();
 		const target = await driver.discoverTarget(task);
-		const grant = { id: opts.session, app: target.app, bundleId: target.bundleId, editDraft: task.editDraft === true, budget: 64, expiresAt: Date.now() + opts.timeoutMs };
-		controller = createController({ driver, grant, target, lease, signal, stopRequested, emitProgress,
+		const source = task.sourceApp ? await driver.discoverTarget({ app: task.sourceApp }) : undefined;
+		const grant = { navigate: task.navigate === true, id: opts.session, app: target.app, bundleId: target.bundleId, editDraft: task.editDraft === true, budget: 64, expiresAt: Date.now() + opts.timeoutMs };
+		controller = createController({ driver, grant, target, source, lease, signal, stopRequested, emitProgress,
 			checkpoint: (state) => saveCuaCheckpoint(dir, state) });
 		result = await runWorkerWithFailover({ candidates, dir, runCandidate: async (model, _index, entry) => {
 			emitProgress("planning");

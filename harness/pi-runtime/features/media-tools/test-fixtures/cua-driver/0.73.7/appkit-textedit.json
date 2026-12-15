@@ -6,7 +6,7 @@
 			"role": "AXTextArea",
 			"label": "안녕",
 			"element_token": "s00000001:0",
-			"index": 0,
+			"element_index": 0,
 			"value": "안녕"
 		}
 	],

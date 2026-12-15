@@ -1,3 +1,4 @@
+import { actionRequest } from "./actions.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -69,10 +70,8 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp", "--t
 			return { ...data, pid, window_id, query };
 		},
 		perform({ pid, window_id }, action, requestSignal = signal) {
-			const params = { pid, window_id, element_token: action.token, ui_tree_revision: action.revision };
-			if (action.op === "fill") return call("set_value", { ...params, value: action.text }, { signal: requestSignal });
-			if (action.op === "click") return call("click", { ...params, delivery_mode: "background" }, { signal: requestSignal });
-			throw new Error("Unsupported input");
+			const [name, params] = actionRequest({ pid, window_id }, action);
+			return call(name, params, { signal: requestSignal });
 		},
 		verify({ pid, window_id }, expect) {
 			return call("verify_state", { pid, window_id, expect, include_screenshot: false });

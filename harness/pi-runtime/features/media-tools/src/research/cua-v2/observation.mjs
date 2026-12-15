@@ -3,10 +3,28 @@ function visible(control) {
 	return { ref, role, name: name.slice(0, 160), value: value?.slice(0, 512) };
 }
 
-export function projectObservation(raw, previous) {
+// Nested sheets are scoped by ancestry, not dialog text. Unknown owners never inherit the root grant.
+export function modalStack(raw) {
+	const stack = [];
+	const parents = new Map(raw.elements.map(e => [e.element_index, e]));
+	for (const e of raw.elements) {
+		if (!/^(AX)?(Sheet|Dialog|AlertDialog)$/.test(e.role)) continue;
+		if (e.protected || e.secure || /Alert|Security|Authentication/.test(e.role + e.subrole) || !e.element_token)
+			throw new Error("Unexpected modal");
+		let parent = parents.get(e.parent_index);
+		for (let i = 0; parent && i < raw.elements.length && parent !== stack.at(-1); i++) parent = parents.get(parent.parent_index);
+		if (stack.length && parent !== stack.at(-1)) throw new Error("Ambiguous modal");
+		stack.push(e);
+	}
+	return stack;
+}
+
+export function projectObservation(raw, previous, { panels = false } = {}) {
+	const stack = modalStack(raw);
+	if (stack.length && !panels) throw new Error("Unexpected modal");
 	const generation = (previous?.generation ?? 0) + 1;
 	const controls = [];
-	const byIndex = new Map(raw.elements.map((e, i) => [e.index ?? i, e]));
+	const byIndex = new Map(raw.elements.map((e, i) => [e.element_index ?? i, e]));
 	let protectedContent = !!raw.protected;
 	function ancestors(row) {
 		const seen = new Set([row]);
@@ -19,12 +37,14 @@ export function projectObservation(raw, previous) {
 		return path;
 	}
 	for (const e of raw.elements) {
-		if (/^(AX)?(Sheet|Dialog|AlertDialog)$/i.test(e.role)) throw new Error("Unexpected modal");
 		const path = ancestors(e);
+		if (stack.length && !path?.some(([role]) => role === stack.at(-1).role)) continue;
 		if (!path || e.secure || e.is_secure || e.protected || /secure|password|passcode/i.test([e.role, e.subrole, e.label].join(" "))) { protectedContent = true; continue; }
 		const token = e.element_token;
 		controls.push({ ref: "e" + controls.length, role: String(e.role), name: String(e.label ?? ""),
 			value: e.value == null ? undefined : String(e.value), identity: JSON.stringify([e.role, e.identifier, e.label === e.value && /Text/.test(e.role) ? null : e.label, path]),
+			web: path.some(([role]) => role === "AXWebArea"), terminal: /terminal|console/i.test(e.subrole ?? ""),
+			composing: !!(e.marked_text || e.is_composing || e.marked_text_range?.length), range: e.selected_text_range,
 			selection: JSON.stringify(e.selected_text_range ?? e.selection),
 			token: token?.startsWith(raw.snapshot_id + ":") ? token : null });
 	}
@@ -36,8 +56,8 @@ export function projectObservation(raw, previous) {
 		modelViewLimited: false,
 		content: raw.degraded_reason ? "unavailable" : controls.some(c => !/^(AX)?(Window|Group|WebArea)$/.test(c.role)) ? "semantic" : "sparse",
 	};
-	const context = JSON.stringify([raw.pid, raw.window_id, raw.document ?? raw.document_id, raw.modal_id]);
-	return { generation, id: "o" + generation, controls, coverage, protectedContent, context,
+	const context = JSON.stringify([raw.pid, raw.window_id, raw.document ?? raw.document_id, raw.modal_id, stack.map(e => [e.role, e.identifier, e.label])]);
+	return { modalDepth: stack.length, generation, id: "o" + generation, controls, coverage, protectedContent, context,
 		revision: raw.ui_tree_revision, snapshot: raw.snapshot_id, truncated: coverage.walk !== "complete" || coverage.projection !== "complete" };
 }
 
@@ -77,5 +97,5 @@ export function redactObservation(state, ref) {
 		rows.push(row);
 	}
 	const coverage = { ...state.coverage, modelViewLimited: rows.length < controls.length };
-	return { observation: state.id, controls: rows, coverage, truncated: state.truncated || coverage.modelViewLimited };
+	return { ...(state.modalDepth ? { signal: "interrupted_by_overlay", depth: state.modalDepth } : {}), observation: state.id, controls: rows, coverage, truncated: state.truncated || coverage.modelViewLimited };
 }

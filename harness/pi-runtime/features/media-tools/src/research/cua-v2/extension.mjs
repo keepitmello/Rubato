@@ -5,13 +5,15 @@ const text = Type.String({ maxLength: 4096 });
 const ref = Type.String({ pattern: "^e[0-9]+$" });
 const observation = Type.String({ pattern: "^o[0-9]+$" });
 const predicate = object({ role: text, name: text, value: Type.Optional(text) });
+const targeted = (op, args = {}) => object({ op: Type.Literal(op), ref, ...args, expect: Type.Optional(predicate) });
 const step = Type.Union([
-	object({ op: Type.Literal("fill"), ref, text }),
-	object({ op: Type.Literal("click"), ref }),
+	targeted("fill", { text }), targeted("type", { text }), targeted("click"), targeted("press", { key: text }),
+	targeted("hotkey", { keys: Type.Array(text) }), targeted("menu", { path: Type.Array(text) }),
+	targeted("scroll", { direction: Type.String({ enum: ["up", "down", "left", "right"] }) }),
 	object({ wait_for: predicate, timeout_ms: Type.Optional(Type.Integer({ minimum: 1, maximum: 3000 })) }),
 ]);
 const tools = [
-	["observe", "Read the bound window's accessibility state.", object({})],
+	["observe", "Read the bound window's accessibility state.", object({ role: Type.Optional(Type.String({ enum: ["source", "destination"] })) })],
 	["act", "Apply a short plan to the current observation. Stop on change.", object({
 		observation, steps: Type.Array(step, { minItems: 1, maxItems: 8 }), expect: Type.Optional(predicate),
 	})],

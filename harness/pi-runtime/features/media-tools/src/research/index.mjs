@@ -32,6 +32,8 @@ const webParameters = Type.Object({
 const computerUseParameters = Type.Object({
 	app: Type.String({ minLength: 1, maxLength: 128, description: "Exact name of the running target application." }),
 	window_title: optionalString("Exact window title when multiple windows are open."),
+	source_app: optionalString("Optional explicit read-only source for user-requested transfer. app remains the destination. No clipboard."),
+	navigate: Type.Optional(Type.Boolean({ description: "Permit reversible navigation only." })),
 	edit_draft: Type.Optional(Type.Boolean({ description: "Request only user-authorized reversible local draft editing. Otherwise read-only." })),
 	prompt: Type.String({
 		minLength: 1, maxLength: 32_000,

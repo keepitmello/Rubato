@@ -1,3 +1,4 @@
+import { chunks, classifyAction, expectedValue, text, validatePlan } from "./actions.mjs";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { actionGuard, rematch, evaluatePostcondition, projectObservation, redactObservation, resolveReference } from "./observation.mjs";
@@ -26,35 +27,12 @@ export function recoverCheckpoint(state) {
 	return state?.pending || state?.unresolved ? "Uncertain" : state?.lastVerified ? "Verified" : "Fresh";
 }
 
-const keys = (value, names) => value && typeof value === "object" && Object.keys(value).every((k) => names.includes(k));
-const text = (value) => typeof value === "string" && value.length <= 4096;
-const predicate = (p) => keys(p, ["role", "name", "value"]) && text(p.role) && text(p.name) && (p.value === undefined || text(p.value));
-export function validatePlan(plan) {
-	if (!keys(plan, ["observation", "steps", "expect"]) || !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.length > 8 ||
-		(plan.expect !== undefined && !predicate(plan.expect))) throw new Error("Invalid desktop plan");
-	for (const step of plan.steps) {
-		if (keys(step, ["wait_for", "timeout_ms"]) && predicate(step.wait_for) && (step.timeout_ms === undefined ||
-			(Number.isInteger(step.timeout_ms) && step.timeout_ms > 0 && step.timeout_ms <= 3000))) continue;
-		if (typeof step?.ref === "string" && (step.op === "fill" && text(step.text) && keys(step, ["op", "ref", "text"]) ||
-			step.op === "click" && keys(step, ["op", "ref"]))) continue;
-		throw new Error("Invalid desktop step");
-	}
-}
-
-export function classifyAction(grant, control, step) {
-	if (!control.token || !grant.editDraft) return false;
-	// No arbitrary buttons or keyboard input. Only edit a local draft or select a tab.
-	const allowedApp = /^(TextEdit|Notepad|Notes)$/i.test(grant.app ?? "") || /^com\.apple\.(TextEdit|Notes)$/i.test(grant.bundleId ?? "");
-	if (!allowedApp) return false;
-	if (step.op === "fill") return /^(AX)?TextArea$/i.test(control.role);
-	return step.op === "click" && /^(AX)?Tab$/i.test(control.role);
-}
-
-export function createController({ grant, driver, target, lease, checkpoint, emitProgress = () => {}, signal,
+export function createController({ grant, driver, target, source, lease, checkpoint, emitProgress = () => {}, signal,
 	stopRequested = () => false, clock = Date.now, reusePost = true, delay = sleep }) {
 	const scope = Object.freeze({ ...grant });
 	const local = new AbortController();
 	const cancelled = AbortSignal.any([signal, local.signal]);
+	const destination = target;
 	let finalGuard, state, answer, pending, lastVerified, blocker;
 	let remaining = scope.budget;
 	let busy = false;
@@ -69,10 +47,11 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 	}
 	async function read(requestSignal, wait = false) {
 		check();
-		return projectObservation(await driver.observe(target, { wait, signal: requestSignal }), state);
+		return projectObservation(await driver.observe(target, { wait, signal: requestSignal }), state, { panels: scope.navigate });
 	}
 	async function verifyFinal() {
 		const fresh = await read(cancelled);
+		if (finalGuard && target !== destination) return false;
 		if (finalGuard) rematch(fresh, finalGuard);
 		return fresh.context === state.context;
 	}
@@ -81,17 +60,19 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 		const deadline = clock() + 10_000;
 		const planSignal = AbortSignal.any([cancelled, AbortSignal.timeout(10_000)]);
 		const initial = state;
+		const steps = plan.steps.flatMap(step => step.op === "type" ? [...chunks(step.text)].map(text => ({ ...step, text })) : [step]);
+		if (steps.length > remaining) throw new Error("Action budget exceeded");
 		const guards = new Map();
 		let reusable = false;
-		for (const step of plan.steps) {
+		for (const step of steps) {
 			if (!step.ref) continue;
 			guards.set(step.ref, actionGuard(initial, step.ref));
-			if (!classifyAction(scope, resolveReference(initial, plan.observation, step.ref), step)) throw new Error("Action requires authorization or is outside the draft scope");
+			if (initial.modalDepth && !scope.panel || source && target === source || classifyAction(scope, resolveReference(initial, plan.observation, step.ref), step) !== "allow") throw new Error("Action requires authorization or is outside the draft scope");
 		}
-		for (const [index, step] of plan.steps.entries()) {
+		for (const [index, step] of steps.entries()) {
 			check(deadline);
 			if (--remaining < 0) throw new Error("Action budget exceeded");
-			emitProgress("acting", index + 1, plan.steps.length);
+			emitProgress("acting", index + 1, steps.length);
 			if (step.wait_for) {
 				reusable = false;
 				const until = Math.min(deadline, clock() + (step.timeout_ms ?? 3000));
@@ -108,7 +89,10 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 			const fresh = reusable && reusePost && step.op === "fill" ? state : await read(planSignal);
 			const guard = guards.get(step.ref);
 			const control = rematch(fresh, guard);
-			if (!classifyAction(scope, control, step)) throw new Error("Target changed");
+			if (classifyAction(scope, control, step) !== "allow") throw new Error("Target changed");
+			const expected = expectedValue(control, step);
+			if (expected === undefined && !["press", "hotkey"].includes(step.op) &&
+				(!step.expect || evaluatePostcondition(fresh, step.expect) === "satisfied")) throw new Error("Distinct postcondition required");
 			const action = { id: randomUUID(), kind: step.op, startedAt: clock() };
 			record(action);
 			try { check(deadline); planSignal.throwIfAborted(); } catch (error) { record(null); throw error; }
@@ -116,13 +100,16 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 			if (response.effect === "refused") {
 				throw new Error("Background input refused; foreground authorization required");
 			}
-			emitProgress("verifying", index + 1, plan.steps.length);
+			emitProgress("verifying", index + 1, steps.length);
 			state = fresh;
 			const post = await read(planSignal);
-			const expectedValue = step.op === "fill" ? step.text : "1";
-			const updated = rematch(post, guard, true);
-			if (response.effect === "partial" || updated.value !== expectedValue) throw new Error("Unverified delivery");
-			finalGuard = actionGuard(post, updated.ref);
+			const dismissed = scope.panel && fresh.modalDepth && post.modalDepth === fresh.modalDepth - 1;
+			const updated = dismissed ? null : rematch(post, guard, true);
+			const verified = expected !== undefined ? updated.value === expected :
+				["press", "hotkey"].includes(step.op) ? updated.selection !== control.selection && !!updated.selection :
+				evaluatePostcondition(post, step.expect) === "satisfied";
+			if (response.effect === "partial" || response.data?.committed === "not_committed" || !verified) throw new Error("Unverified delivery");
+			finalGuard = updated ? actionGuard(post, updated.ref) : undefined;
 			guards.set(step.ref, finalGuard);
 			reusable = response.effect === "confirmed" && step.op === "fill" && !response.requiresReadback;
 			state = post;
@@ -144,6 +131,8 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 			try {
 				if (tool === "observe") {
 					emitProgress("observing");
+					if (args.role === "source" && !source) throw new Error("Unbound source");
+					target = args.role === "source" ? source : destination;
 					state = await read(cancelled);
 					return redactObservation(state);
 				}

@@ -11,7 +11,7 @@ for (const file of readdirSync(dir)) test(`anonymous contract: ${file}`, () => {
 	const raw = JSON.parse(data);
 	if (file === "spaces.json") return assert.ok(raw.pid === 1 && raw.bounds.x < 0 && !raw.on_current_space);
 	for (const e of raw.elements) {
-		assert.equal(e.element_token, `${raw.snapshot_id}:${e.index}`);
+		assert.equal(e.element_token, `${raw.snapshot_id}:${e.element_index}`);
 		assert.ok(["Frame", "Tip", "Panel", "View", "안녕", "표"].includes(e.label));
 		assert.ok(!e.value || e.value === "안녕");
 	}
