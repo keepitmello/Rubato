@@ -45,17 +45,21 @@ export function projectObservation(raw, previous, { panels = false } = {}) {
 		controls.push({ ref: "e" + controls.length, role: String(e.role), name: String(e.label ?? ""),
 			value: e.value == null ? undefined : String(e.value), identity: JSON.stringify([e.role, e.identifier, e.label === e.value && /Text/.test(e.role) ? null : e.label, path]),
 			pixels: e.screenshot_frame, web: path.some(([role]) => role === "AXWebArea"), terminal: /terminal|console/i.test(e.subrole ?? ""),
+			chrome: path.length === 1 && /^(AX)?Window$/.test(path[0][0]),
 			composing: !!(e.marked_text || e.is_composing || e.marked_text_range?.length), range: e.selected_text_range,
 			selection: JSON.stringify(e.selected_text_range ?? e.selection),
 			token: typeof token === "string" && token.startsWith(raw.snapshot_id + ":") && (e.element_index == null || token === `${raw.snapshot_id}:${e.element_index}`) ? token : null });
 	}
 	const countsKnown = Number.isInteger(raw.total_element_count) && Number.isInteger(raw.returned_element_count);
 	const incomplete = raw.elements_complete === false && (!countsKnown || raw.returned_element_count < raw.total_element_count);
+	const contentControls = controls.filter(c => !/^(AX)?(Window|Group|WebArea|MenuBar|MenuBarItem|Menu|MenuItem)$/.test(c.role));
+	const chromeOnly = contentControls.length > 0 && contentControls.length <= 3
+		&& contentControls.every(c => /^(AX)?Button$/.test(c.role) && c.chrome);
 	const coverage = {
 		walk: raw.degraded_reason ? "unavailable" : raw.truncated ? "partial" : "complete",
 		projection: incomplete || raw.query ? "partial" : "complete",
 		modelViewLimited: false,
-		content: raw.degraded_reason ? "unavailable" : controls.some(c => !/^(AX)?(Window|Group|WebArea)$/.test(c.role)) ? "semantic" : "sparse",
+		content: raw.degraded_reason ? "unavailable" : (contentControls.length && !chromeOnly) ? "semantic" : "sparse",
 	};
 	const context = JSON.stringify([raw.pid, raw.window_id, raw.document ?? raw.document_id ?? raw.document_url ?? raw.elements.find(e => e.role === "AXWindow")?.document, raw.modal_id, stack.map(e => [e.role, e.identifier, e.label])]);
 	const observations = protectedContent || !Array.isArray(raw.observations) ? [] : raw.observations.slice(0, 8)

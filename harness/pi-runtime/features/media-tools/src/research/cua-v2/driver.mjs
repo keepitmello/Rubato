@@ -61,8 +61,11 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 			if (matchedApp && /securityagent|keychain|consent\.exe|loginwindow/i.test(`${matchedApp.name} ${matchedApp.bundle_id}`))
 				throw new Error("Protected target");
 			const visible = found.filter(w => w.is_on_screen && w.on_current_space !== false);
-			const [w] = visible.length === 1 ? visible : found;
-			if ((visible.length !== 1 && found.length !== 1) || !Number.isInteger(w.pid) || !Number.isInteger(w.window_id)) throw new Error("Unique target window required");
+			const pool = visible.length ? visible : found;
+			const titled = pool.filter(w => typeof w.title === "string" && w.title.trim().length > 0);
+			const narrowed = pool.length === 1 ? pool : titled.length === 1 ? titled : pool;
+			const [w] = narrowed;
+			if (narrowed.length !== 1 || !Number.isInteger(w.pid) || !Number.isInteger(w.window_id)) throw new Error("Unique target window required");
 			return { bounds: w.bounds, space_ids: w.space_ids, on_current_space: w.on_current_space, pid: w.pid, window_id: w.window_id, title: w.title, app: matchedApp?.name || w.app_name, displayApp: w.app_name, bundleId: matchedApp?.bundle_id };
 		},
 		async capture({ pid, window_id }) {

@@ -139,4 +139,32 @@ if (process.argv[2] === "owner") {
 		assert.equal(edited.controls[0].value, "draft-edited");
 		assert.equal(edited.controls[0].name, "draft-edited");
 	});
+	test("accepts confirmed multi-line AXTextArea not_committed with readback while rejecting unproven", async () => {
+		let value = "안녕하세요 123 🎯";
+		let n = 0;
+		const makeDriver = (committed) => ({
+			observe: async () => ({
+				snapshot_id: "s" + ++n,
+				truncated: false,
+				elements_complete: false,
+				returned_element_count: 1,
+				total_element_count: 1,
+				elements: [{ role: "AXTextArea", label: value, value, element_token: "s" + n + ":0", parent_index: 0 }],
+			}),
+			perform: async (_target, step) => { value = step.text; return { effect: "confirmed", data: { committed } }; },
+		});
+		const okCtrl = createController({
+			grant: { id: "g-ko", app: "텍스트 편집기", bundleId: "com.apple.TextEdit", editDraft: true, budget: 4, expiresAt: Date.now() + 60_000 },
+			driver: makeDriver("not_committed"), target: {}, lease: { held: true }, checkpoint() {}, signal: new AbortController().signal,
+		});
+		const s0 = await okCtrl.handleRequest({ tool: "observe", args: {} });
+		const s1 = await okCtrl.handleRequest({ tool: "act", args: { observation: s0.observation, steps: [{ op: "fill", ref: "e0", text: "안녕하세요 123 🎯 수정됨" }] } });
+		assert.equal(s1.controls[0].value, "안녕하세요 123 🎯 수정됨");
+		const badCtrl = createController({
+			grant: { id: "g-ko2", app: "텍스트 편집기", bundleId: "com.apple.TextEdit", editDraft: true, budget: 4, expiresAt: Date.now() + 60_000 },
+			driver: makeDriver("unproven"), target: {}, lease: { held: true }, checkpoint() {}, signal: new AbortController().signal,
+		});
+		const b0 = await badCtrl.handleRequest({ tool: "observe", args: {} });
+		await assert.rejects(badCtrl.handleRequest({ tool: "act", args: { observation: b0.observation, steps: [{ op: "fill", ref: "e0", text: "x" }] } }), /Unverified/);
+	});
 }

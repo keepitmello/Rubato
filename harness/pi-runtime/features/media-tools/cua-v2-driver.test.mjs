@@ -17,12 +17,18 @@ if (process.argv[2] === "fake") {
 			data.apps = [
 				{ pid: 42, name: "Notes", bundle_id: "com.apple.Notes", running: true },
 				{ pid: 77, name: "TextEdit", bundle_id: "com.apple.TextEdit", running: true },
+				{ pid: 88, name: "Calculator", bundle_id: "com.apple.calculator", running: true },
+				{ pid: 99, name: "DualApp", bundle_id: "com.example.dual", running: true },
 			];
 		}
 		if (name === "list_windows") {
 			const all = [
 				{ pid: 42, window_id: 8, app_name: "Notes" },
 				{ pid: 77, window_id: 9, app_name: "텍스트 편집기", title: "draft.txt" },
+				{ pid: 88, window_id: 10, app_name: "계산기", title: "", is_on_screen: true, layer: 0 },
+				{ pid: 88, window_id: 11, app_name: "계산기", title: "계산기", is_on_screen: true, layer: 0 },
+				{ pid: 99, window_id: 12, app_name: "DualApp", title: "Doc A", is_on_screen: true, layer: 0 },
+				{ pid: 99, window_id: 13, app_name: "DualApp", title: "Doc B", is_on_screen: true, layer: 0 },
 			];
 			data.windows = args.pid ? all.filter((w) => w.pid === args.pid) : all;
 		}
@@ -60,6 +66,10 @@ if (process.argv[2] === "fake") {
 		assert.equal(unchanged.since_status, "no_change");
 		assert.equal(projectObservation(unchanged).coverage.content, "semantic");
 		assert.equal(projectObservation(unchanged).controls[0].token, null);
+		const calc = await driver.discoverTarget({ app: "com.apple.calculator" });
+		assert.equal(calc.window_id, 11);
+		assert.equal(calc.displayApp, "계산기");
+		await assert.rejects(() => driver.discoverTarget({ app: "DualApp" }), /Unique target window required/);
 		await driver.endSession();
 	});
 	test("peeking or changing focus is harmless; stale tokens, edits and modals are not", () => {

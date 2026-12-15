@@ -137,7 +137,9 @@ export function createController({ grant, driver, target, source, lease, checkpo
 					expected !== undefined ? updated?.value === expected :
 					["press", "hotkey"].includes(step.op) ? updated.selection !== control.selection && !!updated.selection :
 					evaluatePostcondition(post, step.expect) === "satisfied";
-				if (response.effect === "partial" || ["unproven", "not_committed"].includes(response.data?.committed) ||
+				const draftUncommitted = response.data?.committed === "not_committed" && response.effect === "confirmed" &&
+					step.op === "fill" && /^(AX)?TextArea$/.test(control.role);
+				if (response.effect === "partial" || (["unproven", "not_committed"].includes(response.data?.committed) && !draftUncommitted) ||
 					(response.effect === "unverifiable" && !response.requiresReadback)) throw new Error("Unverified delivery");
 				state = post;
 				if (verified) {
