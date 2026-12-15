@@ -86,3 +86,9 @@ test('a thread\'s folded agents sit on its row\'s logo line, so the row keeps th
   const home = mobileEdits['apps/mobile/src/features/home/HomeScreen.tsx'].map(([, addition]) => addition).join('\n');
   assert.ok(home.includes('rubatoAgentsSummary={rubatoAgentsSummary}'));
 });
+
+test('returning to Threads from another tab on iPhone stays on the list with the tab bar visible', () => {
+  const edits = mobileEdits['apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx'];
+  assert.ok(Array.isArray(edits) && edits.length > 0, 'AdaptiveWorkspaceLayout.tsx edit registered');
+  assert.ok(edits.some(([, addition]) => addition.includes('fromAnotherTab: false,')));
+});
