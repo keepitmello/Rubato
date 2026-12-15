@@ -110,8 +110,8 @@ test("models service migrates legacy spreadQuota/reserve, handles versioned defa
   ]);
   assert.deepEqual(adopted.allocation.seats.workerMain.models, [
     { model: "anthropic/claude-sonnet-5-5", effort: "high" },
-    { model: "agy/main/gemini-4-neon", effort: "medium" },
-    { model: "openai-codex/gpt-6.2-sol", effort: "medium" },
+    { model: "agy/main/gemini-4-neon", effort: "low" },
+    { model: "openai-codex/gpt-6.1-terra", effort: "high" },
   ]);
   assert.equal(adopted.allocation.seats.workerLight, null);
 });

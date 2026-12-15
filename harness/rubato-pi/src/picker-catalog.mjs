@@ -30,6 +30,7 @@ export const ANTHROPIC_PICKER_IDS = Object.freeze([
 export const CODEX_PICKER_IDS = Object.freeze([
   "gpt-6.2-sol",
   "gpt-6.1-sol",
+  "gpt-6.1-terra",
   "gpt-6-luna",
   "gpt-6.3-astra",
   "gpt-6-astra",
