@@ -70,6 +70,8 @@ export interface EvalDetachedCellManagerOptions {
 	readonly onStatusChange?: (entries: readonly EvalDetachedCellStatusEntry[]) => void;
 	/** Receives a full per-source liveness snapshot on every detached-cell transition; used by the goal builtin. */
 	readonly onWakeSourceState?: (state: WakeSourceState) => void;
+	/** Fired when the agent peeks a detached cell that has already settled, so its wake can be suppressed/retracted. */
+	readonly onConsumed?: (cellId: string) => void;
 	readonly now?: () => number;
 }
 
@@ -83,6 +85,7 @@ export class EvalDetachedCellManager {
 	readonly #artifactsDir: string | undefined;
 	readonly #onStatusChange: ((entries: readonly EvalDetachedCellStatusEntry[]) => void) | undefined;
 	readonly #onWakeSourceState: ((state: WakeSourceState) => void) | undefined;
+	readonly #onConsumed: ((cellId: string) => void) | undefined;
 	readonly #cells = new Map<string, ManagedCell>();
 	readonly #detachedByLanguage = new Map<EvalLanguage, ManagedCell>();
 	readonly #notificationQueue: DetachedNotificationQueue;
@@ -93,6 +96,7 @@ export class EvalDetachedCellManager {
 		this.#artifactsDir = options.artifactsDir;
 		this.#onStatusChange = options.onStatusChange;
 		this.#onWakeSourceState = options.onWakeSourceState;
+		this.#onConsumed = options.onConsumed;
 		this.#notificationQueue = new DetachedNotificationQueue(options.notifier);
 		this.#now = options.now ?? Date.now;
 		this.#hardLimitSeconds = options.hardLimitSeconds ?? DEFAULT_HARD_LIMIT_SECONDS;
@@ -173,7 +177,10 @@ export class EvalDetachedCellManager {
 	}
 
 	peek(cellId: string): EvalDetachedCellSnapshot {
-		return this.#snapshot(this.#get(cellId));
+		const cell = this.#get(cellId);
+		const snapshot = this.#snapshot(cell);
+		if (!detachedCellIsActive(cell.state)) this.#onConsumed?.(cell.cellId);
+		return snapshot;
 	}
 
 	busyFor(language: EvalLanguage): EvalDetachedCellSnapshot | undefined {

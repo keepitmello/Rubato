@@ -113,6 +113,12 @@ function checkTsc(rawArgs, label) {
       fail(`watch mode: ${label} ${rawArgs.join(" ")}`.trim(), "Remove --watch/-w; disposable checkouts run non-interactively.");
     }
   }
+  if (label === "tsc" || label.endsWith(" tsc")) {
+    fail(
+      `slow/OOM plain tsc: ${label} ${rawArgs.join(" ")}`.trim(),
+      "Plain Node tsc OOMs or times out on T3's Effect packages. Use `pnpm --filter <pkg> exec effect-tsgo tsrs --noEmit` (or `vp run --filter <pkg> typecheck`) instead.",
+    );
+  }
   if (!atTreeRoot) return;
   for (const a of rawArgs) {
     if (a === "-p" || a === "--project" || a.startsWith("--project=")) return;
@@ -225,8 +231,10 @@ function checkPnpm(rawArgs) {
   if (sub === "exec") {
     if (rest[0] === "vp") checkVp(rest.slice(1));
     else if (rest[0] === "vitest") checkVitest(rest.slice(1), "vitest");
-    else if (rest[0] === "tsc" || rest[0] === "effect-tsgo") {
-      if (!scoped) checkTsc(rest.slice(1), `pnpm exec ${rest[0]}`);
+    else if (rest[0] === "tsc") {
+      checkTsc(rest.slice(1), "pnpm exec tsc");
+    } else if (rest[0] === "effect-tsgo") {
+      if (!scoped) checkTsc(rest.slice(1), "pnpm exec effect-tsgo");
     }
     return;
   }
@@ -270,6 +278,16 @@ for d in "\${dirs[@]}"; do
 done
 if [ -z "\$real" ] && [ -x "\$PWD/node_modules/.bin/$shim" ]; then
   real="\$PWD/node_modules/.bin/$shim"
+fi
+if [ "$shim" = "pnpm" ] && [ -n "\${RUBATO_TEST_TREE:-}" ] && [ -f "\$RUBATO_TEST_TREE/package.json" ]; then
+  pinned_pnpm_ver="\$(node -e 'const fs = require("node:fs"); try { const pm = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).packageManager; const m = typeof pm === "string" && /^pnpm@([0-9][0-9A-Za-z._-]*)/.exec(pm); if (m) process.stdout.write(m[1]); } catch {}' "\$RUBATO_TEST_TREE/package.json")"
+  if [ -n "\$pinned_pnpm_ver" ]; then
+    for pnpm_root in "\${PNPM_HOME:-}" "\$HOME/Library/pnpm" "\$HOME/.local/share/pnpm"; do
+      if [ -n "\$pnpm_root" ] && [ -f "\$pnpm_root/.tools/pnpm/\$pinned_pnpm_ver/node_modules/pnpm/bin/pnpm.mjs" ]; then
+        PATH="\$clean_path" exec node "\$pnpm_root/.tools/pnpm/\$pinned_pnpm_ver/node_modules/pnpm/bin/pnpm.mjs" "\$@"
+      fi
+    done
+  fi
 fi
 if [ -z "\$real" ]; then
   printf 'with-test-tree.sh: %s not found on PATH\n' "$shim" >&2

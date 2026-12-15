@@ -4,7 +4,12 @@ import type { AgentExecuteTool } from "./bridges/agent-bridge.ts";
 import type { EvalSchemaToolInfo } from "./bridges/schema-bridge.ts";
 import { type CompletionRequest, type CompletionResult, createCompletionHandler } from "./completion/handler.ts";
 import { defaultCodemodeSettings, resolveForegroundWindowSeconds, resolveHardLimitSeconds } from "./config/settings.ts";
-import { EvalNotifier } from "./extension/eval-notifier.ts";
+import {
+	DETACHED_EVAL_MESSAGE_TYPE,
+	EVAL_BACKGROUND_CONSUMED_EVENT,
+	evalBackgroundNoticeKey,
+	EvalNotifier,
+} from "./extension/eval-notifier.ts";
 import { EVAL_CELLS_STATUS_KEY } from "./extension/eval-status.ts";
 import { EvalStatusTicker } from "./extension/eval-status-ticker.ts";
 import {
@@ -121,6 +126,14 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 	const emitWakeSourceState = (state: WakeSourceState): void => {
 		pi.events?.emit(WAKE_SOURCE_STATE_EVENT, state);
 	};
+	const onDetachedCellConsumed = (cellId: string): void => {
+		notifier.acknowledge(cellId);
+		pi.events?.emit(EVAL_BACKGROUND_CONSUMED_EVENT, {
+			key: evalBackgroundNoticeKey(cellId),
+			customType: DETACHED_EVAL_MESSAGE_TYPE,
+			cellId,
+		});
+	};
 	const registerEvalForRuntime = (
 		runtime: SessionRuntime,
 		modelId: string | undefined,
@@ -185,6 +198,7 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 				hardLimitSeconds: resolveHardLimitSeconds(defaultCodemodeSettings),
 				onStatusChange: showDetachedCells,
 				onWakeSourceState: emitWakeSourceState,
+				onConsumed: onDetachedCellConsumed,
 				...(options.now === undefined ? {} : { now: options.now }),
 			}),
 			executionTracker: manager,
@@ -239,6 +253,7 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 			hardLimitSeconds: resolveHardLimitSeconds(runtime.settings),
 			onStatusChange: showDetachedCells,
 			onWakeSourceState: emitWakeSourceState,
+			onConsumed: onDetachedCellConsumed,
 			...(options.now === undefined ? {} : { now: options.now }),
 		});
 		activeCells = cellManager;

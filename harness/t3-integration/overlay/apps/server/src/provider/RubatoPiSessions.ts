@@ -284,6 +284,32 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
       yield* threads.value.dispatch(backgroundNoticeCommand(request));
       return true;
     }
+    if (request.action === "cancel-notice") {
+      if (Option.isNone(threads)) return false;
+      const threadId = ThreadId.make(request.threadId);
+      const shell = yield* orchestrator.value.getThreadShell(threadId);
+      if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) return true;
+      const records = yield* orchestrator.value.getThreadRecords(threadId, ["runs"]);
+      const targetMessageId = MessageId.make(request.targetId);
+      const queuedRun = records.runs.find(
+        (run) => run.status === "queued" && run.userMessageId === targetMessageId,
+      );
+      if (!queuedRun) return true;
+      yield* threads.value.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(request.id),
+        threadId,
+        runId: queuedRun.id,
+      }).pipe(
+        Effect.catchIf(
+          (error) => typeof error === "object" && error !== null && "cause" in error
+            && typeof (error as { cause?: unknown }).cause === "string"
+            && (error as { cause: string }).cause.includes("is not queued"),
+          () => Effect.void,
+        ),
+      );
+      return true;
+    }
     const threadId = yield* appThreadOfSession(sessionId).pipe(Effect.provideService(SqlClient.SqlClient, sql.value));
     if (threadId === null) return false;
     const shell = yield* orchestrator.value.getThreadShell(threadId);

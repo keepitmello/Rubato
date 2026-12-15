@@ -8,7 +8,14 @@ import { acquireTerminalLease, releaseTerminalLease } from "./manifest-lease.ts"
 import { MonitorNotifier } from "./monitor-notify.ts";
 import { MONITOR_STATUS_KEY } from "./monitor-status.ts";
 import { MonitorStatusTicker } from "./monitor-status-ticker.ts";
-import { getTerminalNotificationDelivery, NON_INTERACTIVE_MODES, TerminalNotifier } from "./notify.ts";
+import {
+	BACKGROUND_NOTICE_CONSUMED_EVENT,
+	getTerminalNotificationDelivery,
+	NON_INTERACTIVE_MODES,
+	TERMINAL_NOTIFICATION_CUSTOM_TYPE,
+	terminalBackgroundNoticeKey,
+	TerminalNotifier,
+} from "./notify.ts";
 import {
 	TERMINAL_AWAITED_WAKES_REQUEST,
 	TERMINAL_PENDING_WORK_REQUEST,
@@ -192,6 +199,14 @@ function buildToolContext(pi: ExtensionAPI, state: TerminalExtensionState, host:
 		},
 		onBackgroundExit: (id: string, runtime: TerminalRuntimeSession) => {
 			state.bundle?.notifyBackgroundExit(id, runtime);
+		},
+		onBackgroundConsumed: (id: string) => {
+			state.notifier?.acknowledge(id);
+			pi.events?.emit(BACKGROUND_NOTICE_CONSUMED_EVENT, {
+				key: terminalBackgroundNoticeKey(id),
+				customType: TERMINAL_NOTIFICATION_CUSTOM_TYPE,
+				terminalSessionId: id,
+			});
 		},
 		runningBackgroundIds: () => state.bundle?.heldBackgrounds().map((entry) => entry.id) ?? [],
 		onMonitorRearmed: (id: string) => state.monitorNotifier?.rearm(id),

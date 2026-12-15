@@ -11,7 +11,11 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { backgroundNoticeCommand, backgroundOriginOpen } from "./RubatoBackgroundNotice.ts";
+import {
+  backgroundNoticeCommand,
+  backgroundOriginOpen,
+  coalesceQueuedBackgroundNotices,
+} from "./RubatoBackgroundNotice.ts";
 
 const thread = { archivedAt: null, deletedAt: null, providerInstanceId: "agy" };
 const origin = { id: "origin", ordinal: 1, status: "completed", providerInstanceId: thread.providerInstanceId };
@@ -122,4 +126,76 @@ effectIt.effect("Stop holds an already queued report and retires later reports f
     expect(records.runs).toHaveLength(2);
     expect(records.runs.find(item => item.id !== run.id)).toMatchObject({ status: "queued", queueHeld: true });
     expect(records.messages.some(item => item.id === later.messageId)).toBe(false);
+  }).pipe(Effect.provide(layer)));
+
+effectIt.effect("coalesceQueuedBackgroundNotices merges consecutive queued background wakes and stops at user messages", () =>
+  Effect.gen(function* () {
+    const { orchestrator, threadId, run } = yield* createOrigin();
+    const firstNotice = backgroundNoticeCommand({ id: "agy-bg:1", action: "notify", sessionId: "child",
+      threadId, runId: run.id, text: "First background job done", outcome: "completed" });
+    const secondNotice = backgroundNoticeCommand({ id: "agy-bg:2", action: "notify", sessionId: "child",
+      threadId, runId: run.id, text: "Second background job failed", outcome: "failed" });
+    yield* orchestrator.dispatch(firstNotice);
+    yield* orchestrator.dispatch(secondNotice);
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("user-queued"),
+      messageId: MessageId.make("user-queued"),
+      threadId,
+      text: "Human follow-up prompt",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const thirdNotice = backgroundNoticeCommand({ id: "agy-bg:3", action: "notify", sessionId: "child",
+      threadId, runId: run.id, text: "Third background job after user", outcome: "completed" });
+    yield* orchestrator.dispatch(thirdNotice);
+    // A non-Rubato background_task notice (e.g. buffered provider continuation) must not be absorbed.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("provider-cont-1"),
+      messageId: MessageId.make("provider-cont-1"),
+      threadId,
+      text: "Buffered provider continuation",
+      notification: { source: { kind: "background_task" }, outcome: "completed", summary: "Provider continuation" },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+
+    const records = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
+    const queued = records.runs
+      .filter((candidate) => candidate.status === "queued")
+      .toSorted((left, right) => left.ordinal - right.ordinal);
+    expect(queued).toHaveLength(5);
+
+    const coalesced = coalesceQueuedBackgroundNotices(records, queued[0]!, queued);
+    expect(coalesced).toBeDefined();
+    expect(coalesced?.primaryRun.id).toBe(queued[0]!.id);
+    expect(coalesced?.absorbedRuns.map((item) => item.id)).toEqual([queued[1]!.id]);
+    expect(coalesced?.updatedMessage.text).toBe("First background job done\n\nSecond background job failed");
+    expect(coalesced?.updatedMessage.notification?.outcome).toBe("failed");
+    expect(coalesced?.updatedMessage.notification?.summary).toBe("2 background updates");
+
+    // Third Rubato notice followed by non-Rubato provider continuation must NOT coalesce.
+    expect(coalesceQueuedBackgroundNotices(records, queued[3]!, queued)).toBeUndefined();
+
+    // Cancelling a consumed queued notice removes it cleanly before the next turn starts,
+    // and must NOT block subsequent completions from the same origin run.
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("cancel-bg-1"),
+      threadId,
+      runId: queued[0]!.id,
+    });
+    const afterCancel = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+    expect(afterCancel.runs.find((item) => item.id === queued[0]!.id)?.status).toBe("cancelled");
+
+    const fourthNotice = backgroundNoticeCommand({ id: "agy-bg:4", action: "notify", sessionId: "child",
+      threadId, runId: run.id, text: "Later independent background job done", outcome: "completed" });
+    yield* orchestrator.dispatch(fourthNotice);
+    const afterLater = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
+    expect(afterLater.messages.some((item) => item.id === fourthNotice.messageId)).toBe(true);
   }).pipe(Effect.provide(layer)));

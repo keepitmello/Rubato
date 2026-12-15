@@ -691,13 +691,33 @@ function isResearchNotice(message) {
   return Array.isArray(message?.details) && message.details.some(entry => entry?.customType === RESEARCH_COMPLETION);
 }
 
-export function stableBackgroundNoticeId(message) {
+export function extractBackgroundNoticeKeys(message) {
+  const details = message?.details;
+  if (!details || typeof details !== 'object') return [];
+  if (Array.isArray(details.backgroundNoticeKeys)) {
+    const keys = details.backgroundNoticeKeys
+      .filter(item => typeof item === 'string' && item.trim())
+      .map(item => item.trim());
+    if (keys.length > 0) return [...new Set(keys)];
+  }
+  if (typeof details.backgroundNoticeKey === 'string' && details.backgroundNoticeKey.trim()) {
+    return [details.backgroundNoticeKey.trim()];
+  }
+  return [];
+}
+
+export function stableBackgroundNoticeId(message, { sessionNonce } = {}) {
   if (isResearchNotice(message)) {
     return `agy-research:${extractResearchNoticeId(message) ?? randomUUID()}`;
   }
   const teamIds = extractTeamMessageIds(message);
   if (teamIds.length > 0) {
     return `agy-team:${[...teamIds].sort().join(',')}`;
+  }
+  const noticeKeys = extractBackgroundNoticeKeys(message);
+  if (noticeKeys.length > 0) {
+    const joined = [...noticeKeys].sort().join(',');
+    return sessionNonce ? `agy-bg:${sessionNonce}:${joined}` : `agy-bg:${joined}`;
   }
   const taskItems = [];
   const collectTaskItems = (customType, details) => {
@@ -738,6 +758,7 @@ export function installAgyBackgroundNotifier({
   session,
   getOrigin,
   notify,
+  cancelNotice,
   onUnrouted,
   signal,
   onError = () => {},
@@ -747,26 +768,116 @@ export function installAgyBackgroundNotifier({
   const originalSendCustomMessage = typeof session.sendCustomMessage === 'function'
     ? session.sendCustomMessage.bind(session)
     : null;
+  const sessionNonce = randomUUID().slice(0, 8);
+  const MAX_TRACKED_KEYS = 512;
+  const consumedKeys = new Set();
+  const inFlightById = new Map();
+  const sentById = new Map();
+  const idsByKey = new Map();
+  const rememberConsumedKey = (key) => {
+    consumedKeys.delete(key);
+    consumedKeys.add(key);
+    if (consumedKeys.size > MAX_TRACKED_KEYS) {
+      const oldest = consumedKeys.values().next().value;
+      if (oldest !== undefined) consumedKeys.delete(oldest);
+    }
+  };
+  const allKeysConsumed = (keys) => keys.length > 0 && keys.every(key => consumedKeys.has(key));
+  const unlinkNoticeId = (id, keys) => {
+    sentById.delete(id);
+    for (const key of keys) {
+      const set = idsByKey.get(key);
+      if (!set) continue;
+      set.delete(id);
+      if (set.size === 0) idsByKey.delete(key);
+    }
+  };
+  const trackSentNotice = (entry) => {
+    sentById.set(entry.id, entry);
+    for (const key of entry.keys) {
+      let set = idsByKey.get(key);
+      if (!set) { set = new Set(); idsByKey.set(key, set); }
+      set.add(entry.id);
+    }
+    if (sentById.size > MAX_TRACKED_KEYS) {
+      const oldest = sentById.values().next().value;
+      if (oldest) unlinkNoticeId(oldest.id, oldest.keys);
+    }
+  };
+  const retractNoticeId = async (id) => {
+    if (typeof cancelNotice !== 'function') return;
+    const inFlight = inFlightById.get(id);
+    if (inFlight) {
+      try { await inFlight; } catch { /* delivery never landed */ }
+    }
+    const sent = sentById.get(id);
+    if (!sent || !allKeysConsumed(sent.keys)) return;
+    try {
+      await cancelNotice({ id: sent.id, threadId: sent.threadId, runId: sent.runId });
+      unlinkNoticeId(sent.id, sent.keys);
+    } catch (error) {
+      onError(error);
+    }
+  };
+  const retractSentKey = async (key) => {
+    if (typeof cancelNotice !== 'function') return;
+    const ids = new Set(idsByKey.get(key) ?? []);
+    for (const [id, pending] of inFlightById) {
+      if (pending.keys.includes(key)) ids.add(id);
+    }
+    for (const id of ids) {
+      await retractNoticeId(id);
+    }
+  };
+  const unsubscribeConsumed = typeof session.resourceLoader?.eventBus?.on === 'function'
+    ? session.resourceLoader.eventBus.on('rubato.background.consumed', (payload) => {
+      const key = typeof payload?.key === 'string' ? payload.key.trim() : '';
+      if (!key) return;
+      rememberConsumedKey(key);
+      void retractSentKey(key);
+    })
+    : null;
+  if (unsubscribeConsumed && signal) {
+    if (signal.aborted) unsubscribeConsumed();
+    else signal.addEventListener('abort', () => unsubscribeConsumed(), { once: true });
+  }
   session.sendCustomMessage = async (message, options) => {
     if (options?.triggerTurn === true) {
+      const noticeKeys = extractBackgroundNoticeKeys(message);
+      // Pre-delivery stale gate: if the agent already read every job in this notice, drop the wake.
+      if (allKeysConsumed(noticeKeys)) return;
       const isResearch = isResearchNotice(message);
       const hasTeamMessageId = extractTeamMessageIds(message).length > 0;
       const isDurable = isResearch || hasTeamMessageId;
       // Persist the transcript marker ONLY after durable delivery succeeds so lead-poller
       // and research recovery never ack an undelivered wake.
-      const id = stableBackgroundNoticeId(message);
+      const id = stableBackgroundNoticeId(message, { sessionNonce });
       let origin;
       let attempts = 0;
       while (!signal?.aborted) {
+        if (allKeysConsumed(noticeKeys)) return;
         try {
           origin ??= await getOrigin();
           if (origin) {
+            if (allKeysConsumed(noticeKeys)) return;
             const notice = formatAgyBackgroundNotice(message, origin, { id });
             if (!notice) {
               if (isResearch) throw new Error('Invalid research completion notice');
               return;
             }
-            await notify(notice, message); // The engine acknowledges its durable notification queue.
+            const deliveryPromise = Promise.resolve(notify(notice, message));
+            if (noticeKeys.length > 0) inFlightById.set(id, { promise: deliveryPromise, keys: noticeKeys });
+            try {
+              await deliveryPromise; // The engine acknowledges its durable notification queue.
+            } finally {
+              if (noticeKeys.length > 0 && inFlightById.get(id)?.promise === deliveryPromise) {
+                inFlightById.delete(id);
+              }
+            }
+            if (noticeKeys.length > 0) {
+              trackSentNotice({ id, threadId: origin.threadId, runId: origin.runId, keys: noticeKeys });
+              if (allKeysConsumed(noticeKeys)) void retractNoticeId(id);
+            }
           } else if (onUnrouted) {
             await onUnrouted(message);
           } else if (isDurable) {
@@ -1354,6 +1465,9 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
           return;
         }
         await link.run(client => client.externalLeadNotify(workspace, notice));
+      },
+      cancelNotice: childWake ? undefined : async (notice) => {
+        await link.run(client => client.externalLeadCancelNotice(workspace, notice));
       },
       onUnrouted: mailbox ? message => {
         clearDetachedEvalFromNotice(activeDetachedEvals, message);

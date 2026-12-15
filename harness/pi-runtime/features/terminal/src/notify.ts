@@ -11,11 +11,28 @@ import { IntermediateWakeBudget, intermediateWakeSubjects, WAKE_LIMIT_NOTICE } f
  */
 export const NON_INTERACTIVE_MODES = new Set(["print", "json"]);
 export const TERMINAL_NOTIFICATION_CUSTOM_TYPE = "senpi-terminal:notification";
+/** Extension event fired when the agent already read a finished background job's result. */
+export const BACKGROUND_NOTICE_CONSUMED_EVENT = "rubato.background.consumed";
+
+/** Stable key shared between a terminal completion notice and its consumption event. */
+export function terminalBackgroundNoticeKey(id: string): string {
+	return `terminal:${id}`;
+}
+
+export interface TerminalNotificationDetails {
+	readonly terminalSessionId?: string;
+	readonly backgroundNoticeKey?: string;
+}
 
 export interface TerminalNotifierDeps {
 	/** Deliver a model-visible notification without rendering synthetic user input. */
 	readonly sendMessage: (
-		message: { customType: string; content: string; display: boolean },
+		message: {
+			customType: string;
+			content: string;
+			display: boolean;
+			details?: TerminalNotificationDetails;
+		},
 		options: { triggerTurn: boolean; deliverAs: "steer" | "followUp" },
 	) => void;
 	readonly getContext: () => ExtensionContext | undefined;
@@ -28,7 +45,14 @@ export const NOTICE_TAIL_MAX_CHARS = 600;
 
 export interface TerminalNotificationDelivery {
 	/** `quiet` records the notice in the conversation without starting a turn; the next turn reads it. */
-	readonly send: (content: string, options?: { readonly forceWake?: boolean; readonly quiet?: boolean }) => void;
+	readonly send: (
+		content: string,
+		options?: {
+			readonly forceWake?: boolean;
+			readonly quiet?: boolean;
+			readonly details?: TerminalNotificationDetails;
+		},
+	) => void;
 }
 
 /** Shared terminal-notification guard and notify-mode mapping. */
@@ -43,7 +67,12 @@ export function getTerminalNotificationDelivery(
 	return {
 		send: (content, options) =>
 			deps.sendMessage(
-				{ customType, content, display: false },
+				{
+					customType,
+					content,
+					display: false,
+					...(options?.details === undefined ? {} : { details: options.details }),
+				},
 				{
 					triggerTurn: options?.quiet !== true,
 					deliverAs: mode === "wake" || options?.forceWake === true ? "steer" : "followUp",
@@ -87,6 +116,17 @@ export class TerminalNotifier {
 		this.wakeBudget = deps.wakeBudget ?? new IntermediateWakeBudget();
 	}
 
+	/**
+	 * Mark a session as already observed by the agent (e.g. via `bash_output` after exit).
+	 * Suppresses any future notification and returns `true` when one was already dispatched
+	 * so callers can retract still-queued copies.
+	 */
+	acknowledge(id: string): boolean {
+		const alreadyNotified = this.notified.has(id);
+		this.notified.add(id);
+		return alreadyNotified;
+	}
+
 	notifyCompletion(id: string, runtime: TerminalRuntimeSession): void {
 		if (this.notified.has(id)) return;
 		if (runtime.killedByAgent) {
@@ -101,6 +141,10 @@ export class TerminalNotifier {
 		const decision = runtime.waitOvertaken ? "quiet"
 			: runtime.waitingOn !== undefined ? this.wakeBudget.take(intermediateWakeSubjects(runtime, id)) : "allow";
 		const content = buildNotice(id, runtime) + (decision === "last" ? `\n${WAKE_LIMIT_NOTICE}` : "");
-		delivery.send(content, decision === "quiet" ? { quiet: true } : undefined);
+		const details: TerminalNotificationDetails = {
+			terminalSessionId: id,
+			backgroundNoticeKey: terminalBackgroundNoticeKey(id),
+		};
+		delivery.send(content, decision === "quiet" ? { quiet: true, details } : { details });
 	}
 }
