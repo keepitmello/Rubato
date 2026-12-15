@@ -26,9 +26,13 @@ export function browserSkillSelector(env = process.env) {
 	};
 }
 
-export function inactiveBrowserCommand(command) {
+export function inactiveBrowserCommand(command, env = process.env) {
 	const name = command.toLowerCase().replace(/\.(exe|cmd|bat)$/, "");
-	return browserSkills.has(name) && !browserSkillSelector()(name);
+	const owner = browserSkills.get(name);
+	if (!owner) return false;
+	const activeWorker = String(env?.RUBATO_BROWSER_WORKER ?? "").trim().toLowerCase();
+	if (activeWorker && activeWorker === owner) return false;
+	return !browserSkillSelector(env)(name);
 }
 
 export function normalizeBrowserTier(tier, fallback = DEFAULT_BROWSER_TIER) {

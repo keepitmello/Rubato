@@ -176,7 +176,7 @@ function parseCliArgs(argv) {
 }
 
 function buildWorkerEnv(baseEnv = process.env) {
-	const env = { ...baseEnv };
+	const env = { ...baseEnv, RUBATO_BROWSER_WORKER: "ego" };
 	const home = env.HOME ?? env.USERPROFILE ?? homedir();
 	if (!env.PI_CODING_AGENT_DIR) {
 		env.PI_CODING_AGENT_DIR = join(home, ".rubato-pi", "agent");
