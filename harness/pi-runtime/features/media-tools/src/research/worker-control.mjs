@@ -1,12 +1,13 @@
 // One-shot workers keep files, not resumable sessions. A stop request is acknowledged
 // only after the child exits; callers must not take over the UI before that receipt.
-import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { openSync, fsyncSync, closeSync, appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { StringDecoder } from "node:string_decoder";
 import { execFileSync } from "node:child_process";
 
 export const workerFiles = (dir) => ({
+	cuaState: join(dir, "cua-state.json"),
 	progress: join(dir, "progress.jsonl"),
 	stop: join(dir, "worker-stop"),
 	result: join(dir, "worker-result.json"),
@@ -19,10 +20,38 @@ export function saveWorkerResult(dir, result) {
 	renameSync(`${path}.tmp`, path);
 }
 
+export function readCuaCheckpoint(dir) {
+	const file = workerFiles(dir).cuaState;
+	if (!existsSync(file)) return null;
+	try {
+		const state = JSON.parse(readFileSync(file, "utf8"));
+		if (state?.version === 1 && typeof state.unresolved === "boolean") return state;
+	} catch { /* Corrupt state cannot authorize replay. */ }
+	return { unresolved: true };
+}
+
+export function saveCuaCheckpoint(dir, state) {
+	const file = workerFiles(dir).cuaState;
+	writeFileSync(file + ".tmp", JSON.stringify(state), { mode: 0o600, flush: true });
+	renameSync(file + ".tmp", file);
+	if (process.platform !== "win32") {
+		const fd = openSync(dir, "r");
+		try { fsyncSync(fd); } finally { closeSync(fd); }
+	}
+}
+
+export function requestWorkerStop(dir) {
+	const files = workerFiles(dir);
+	if (existsSync(files.result)) return false;
+	try { writeFileSync(files.stop, "", { mode: 0o600, flag: "wx" }); }
+	catch (error) { if (error.code !== "EEXIST") throw error; }
+	return true;
+}
+
 export async function stopWorker(dir, { signal, timeoutMs = 10_000 } = {}) {
 	const files = workerFiles(dir);
 	signal?.throwIfAborted();
-	if (!existsSync(files.result)) writeFileSync(files.stop, "", { mode: 0o600 });
+	requestWorkerStop(dir);
 	const deadline = Date.now() + timeoutMs;
 	while (!existsSync(files.result)) {
 		if (Date.now() >= deadline) throw new Error("Worker stop is not confirmed. Do not take over its UI yet.");

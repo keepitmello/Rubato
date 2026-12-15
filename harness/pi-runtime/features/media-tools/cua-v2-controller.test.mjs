@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, rmSync, writeFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fork, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { acquireDesktopLease, createController, recoverCheckpoint } from "./src/research/cua-v2/controller.mjs";
+import { readCuaCheckpoint, saveCuaCheckpoint } from "./src/research/worker-control.mjs";
+
+function scratch(t) {
+	const dir = mkdtempSync(join(tmpdir(), "cua-crash-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	return dir;
+}
+const fill = { op: "fill", ref: "e0", text: "new" };
+const wait = { wait_for: { role: "sheet", name: "Save" } };
+async function fixture(hook = () => {}, effect = "confirmed") {
+	const abort = new AbortController();
+	const f = { calls: 0, writes: 0, polls: 0, now: 0, value: "old", stop: () => abort.abort() };
+	const event = (name) => hook(name, f);
+	const driver = {
+		async observe(target, { wait }) {
+			f.calls++;
+			if (wait) f.polls++;
+			const id = "s" + f.calls;
+			return { snapshot_id: id, elements: [{ role: "AXTextArea", value: f.value, element_token: id + ":0" }] };
+		},
+		async perform(target, step) {
+			f.writes++;
+			event("dispatch");
+			if (effect === "confirmed") f.value = step.text;
+			return { effect };
+		},
+	};
+	const controller = createController({ driver, signal: abort.signal, lease: { held: true }, clock: () => f.now,
+		grant: { id: "grant", app: "TextEdit", editDraft: true, expiresAt: 1e6, budget: 50 },
+		checkpoint(state) {
+			event(state.pending ? "before" : "verified");
+			f.state = state;
+			event(state.pending ? "pending" : "cleared");
+		},
+		emitProgress(phase) { if (phase === "verifying") event("response"); },
+		delay: async (ms) => { f.now += ms; event("poll"); },
+	});
+	const { observation } = await controller.handleRequest({ tool: "observe", args: {} });
+	return Object.assign(f, { controller, act: (...steps) => controller.handleRequest({ tool: "act", args: { observation, steps } }) });
+}
+
+if (process.argv[2] === "owner") {
+	const lease = await acquireDesktopLease({ lockPath: process.argv[3], signal: new AbortController().signal });
+	process.send(lease.held);
+	process.on("message", () => lease.release());
+} else if (process.argv[2] === "crash") {
+	const f = await fixture((at, state) => {
+		if (at === "pending" || at === "cleared") saveCuaCheckpoint(process.argv[4], state.state);
+		if (at === "dispatch") writeFileSync(join(process.argv[4], "sent"), "1", { flag: "wx" });
+		if (at === process.argv[3]) process.kill(process.pid, "SIGKILL");
+	});
+	await f.act(fill);
+} else {
+	test("stop 1: waiting process cannot steal; re-acquire only after owner dies", async (t) => {
+		const lockPath = join(scratch(t), "desktop.sqlite");
+		const child = fork(import.meta.filename, ["owner", lockPath]);
+		t.after(() => child.kill());
+		assert.equal((await once(child, "message"))[0], true);
+		await assert.rejects(acquireDesktopLease({ lockPath, signal: AbortSignal.timeout(350) }), /abort/i);
+		const exit = once(child, "exit");
+		child.kill("SIGKILL");
+		await exit;
+		const lease = await acquireDesktopLease({ lockPath, signal: AbortSignal.timeout(1000) });
+		assert.ok(lease.held);
+		lease.release();
+	});
+	for (const point of ["before", "pending", "dispatch", "response", "verified", "cleared"]) {
+		test("kill at " + point + " preserves recovery boundary", (t) => {
+			const dir = scratch(t);
+			const child = spawnSync(process.execPath, [import.meta.filename, "crash", point, dir]);
+			assert.equal(child.signal, "SIGKILL", child.stderr.toString());
+			const status = recoverCheckpoint(readCuaCheckpoint(dir));
+			assert.equal(status, point === "before" ? "Fresh" : point === "cleared" ? "Verified" : "Uncertain");
+			assert.equal(readdirSync(dir).includes("sent"), !["before", "pending"].includes(point));
+		});
+	}
+	for (const [name, point, writes] of [["inference", "planning", 0], ["poll", "poll", 0], ["before dispatch", "pending", 0],
+		["between steps", "cleared", 1], ["in flight", "dispatch", 1], ["completion write", "verified", 1]]) {
+		test("stop during " + name + " prevents subsequent delivery", async () => {
+			const f = await fixture((at, state) => { if (at === point) state.stop(); });
+			if (point === "planning") f.stop();
+			await assert.rejects(f.act(point === "poll" ? wait : fill, fill));
+			assert.equal(f.writes, writes);
+			assert.equal(f.controller.unresolved, point === "dispatch");
+		});
+	}
+	test("plan bounds, user edits, stale plan, wait budget and no automatic foreground", async () => {
+		const large = await fixture();
+		await assert.rejects(large.act(...Array(9).fill(fill)), /Invalid/);
+		assert.equal(large.writes, 0);
+		const edit = await fixture();
+		edit.value = "user edit";
+		await assert.rejects(edit.act(fill), /changed/);
+		const slow = await fixture((at, state) => { if (at === "pending") state.now += 10001; });
+		await assert.rejects(slow.act(fill), /deadline/);
+		assert.equal(slow.writes, 0);
+		const polling = await fixture();
+		await assert.rejects(polling.act(wait), /Wait/);
+		assert.equal(polling.polls, 4);
+		const refused = await fixture(undefined, "refused");
+		await assert.rejects(refused.act(fill), /foreground/);
+		assert.equal(refused.writes, 1);
+		const bad = await fixture(undefined, "suspected_noop");
+		await assert.rejects(bad.act(fill), /Unverified/);
+		assert.equal(bad.controller.finish(), undefined);
+		const normal = await fixture();
+		await normal.act(fill, { ...fill, text: "restored" });
+		assert.equal(normal.value, "restored");
+		await assert.rejects(normal.act(fill), /Stale/);
+	});
+}
