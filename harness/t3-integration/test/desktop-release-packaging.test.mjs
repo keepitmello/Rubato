@@ -802,6 +802,18 @@ test("desktop-release.yml & release-cache-warm.yml workflow contracts", async ()
   assert.ok(warmYml.includes("pnpm store prune"));
   assert.ok(warmYml.includes("~/Library/Caches/ReactNative"));
 
+  // Lockfile-less runtime installs must refresh packuments against restored npm caches (avoid ETARGET on version bumps)
+  for (const [label, text] of [["desktop-release.yml", yml], ["release-cache-warm.yml", warmYml]]) {
+    for (const pkg of ["harness/pi-server", "harness/companion/call-agent"]) {
+      const re = new RegExp(`npm install --prefix ${pkg.replace(/\//g, "\\/")}[^\\n]+`, "g");
+      const matches = text.match(re) ?? [];
+      assert.equal(matches.length, 2, `${label} should install ${pkg} on both macOS and Windows`);
+      for (const cmd of matches) {
+        assert.ok(cmd.includes("--prefer-online"), `${label} ${pkg} install must use --prefer-online: ${cmd}`);
+      }
+    }
+  }
+
   // macOS signing/notarize secrets + verify + v0.1.7 catalogue gate
   for (const secret of ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"]) {
     assert.ok(yml.includes(`secrets.${secret}`), `Missing macOS secret ${secret}`);
