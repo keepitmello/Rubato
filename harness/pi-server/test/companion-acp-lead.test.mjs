@@ -386,7 +386,8 @@ test('installAgyLiveUserSteer routes mid-turn user steer directly to AGY without
   const uninstall = installAgyLiveUserSteer(fakeRuntime, () => route);
 
   // Before any turn is active, user steer falls back to normal Pi queue.
-  await fakeRuntime.session._queueSteer('Wait for turn', undefined, 'in-0');
+  const idleResult = await fakeRuntime.session._queueSteer('Wait for turn', undefined, 'in-0');
+  assert.equal(idleResult, undefined);
   assert.equal(fallbackCalls.length, 1);
   assert.equal(sentPrompts.length, 0);
 
@@ -402,7 +403,8 @@ test('installAgyLiveUserSteer routes mid-turn user steer directly to AGY without
 
   // Mid-turn user steer with text + image goes straight to AGY!
   const img = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' };
-  await fakeRuntime.session._queueSteer('Actually check PR #14 instead', [img], 'in-1');
+  const liveResult = await fakeRuntime.session._queueSteer('Actually check PR #14 instead', [img], 'in-1');
+  assert.equal(liveResult, 'started', 'live-steered user message reports started so RPC does not mark it queued');
   assert.equal(fallbackCalls.length, 1, 'live-steered user message must not fall back to Pi queue');
   assert.equal(emitted.map((e) => e.type).join(','), 'message_start,message_end');
   await turn1.result;
