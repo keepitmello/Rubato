@@ -20,6 +20,7 @@ import {
   installLeadSkills,
 } from '../../agy-lead.mjs';
 import { createEffortSettings, EffortRequestError } from './effort.mjs';
+import { withStandardToolEnv } from '../../../rubato-pi/src/runtime-paths.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
@@ -45,25 +46,7 @@ function need(value, pattern, name) {
 }
 
 export function buildAuthChildEnv(env, { runAsNode = false, platform = process.platform } = {}) {
-  const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  const next = { ...env };
-  if (platform === 'win32') {
-    const pathKey = Object.keys(next).find((k) => k.toLowerCase() === 'path') ?? 'Path';
-    const currentPath = next[pathKey] ?? '';
-    const extra = [path.join(home, '.bun', 'bin'), path.join(home, '.local', 'bin')].filter(Boolean);
-    next[pathKey] = [...extra, ...(currentPath ? [currentPath] : [])].join(path.delimiter);
-  } else {
-    next.PATH = [
-      path.join(home, '.bun', 'bin'),
-      path.join(home, '.local', 'share', 'vite-plus', 'bin'),
-      path.join(home, '.local', 'bin'),
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-      env.PATH ?? '/usr/bin:/bin',
-    ].join(path.delimiter);
-  }
-  if (runAsNode) next.ELECTRON_RUN_AS_NODE = '1';
-  return next;
+  return withStandardToolEnv(env, { runAsNode, platform });
 }
 
 /**

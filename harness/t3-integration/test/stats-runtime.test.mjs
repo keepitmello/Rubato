@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { resolvePrintAgentDir, runPrint, stockEngineLaunch, summarizePrintStderr } from '../src/stats/stories.mjs';
 
 const exec = promisify(execFile);
@@ -120,4 +122,68 @@ test('runPrint preserves explicit agentDir env vars and drops trailing Hint line
     () => runPrint({ launch, env, model: 'test/model', systemPrompt: '', prompt: 'probe' }),
     /providers: agentDir is required/,
   );
+});
+
+test('runPrint routes agy/* models through Antigravity ACP without requiring stock Pi launch', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'rb-stats-agy-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const binaryPath = path.join(dir, 'agy');
+  await writeFile(path.join(dir, 'settings.json'), JSON.stringify({
+    providerInstances: {
+      primary: {
+        enabled: true,
+        driver: 'antigravity',
+        displayName: 'main',
+        config: { binaryPath, authMethod: 'oauth-personal' },
+        environment: [{ name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' }],
+      },
+    },
+  }));
+
+  let seenCommand = '';
+  let seenModel = '';
+  const spawnAgy = (command) => {
+    seenCommand = command;
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: () => true,
+    });
+    const send = (payload) => child.stdout.write(`${JSON.stringify(payload)}\n`);
+    let buf = '';
+    child.stdin.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      let idx = buf.indexOf('\n');
+      while (idx >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        idx = buf.indexOf('\n');
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        if (msg.method === 'initialize') send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === 'session/new') send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1', configOptions: [{ id: 'model' }] } });
+        else if (msg.method === 'session/set_config_option') {
+          if (msg.params?.configId === 'model') seenModel = msg.params.value;
+          send({ jsonrpc: '2.0', id: msg.id, result: { configOptions: [] } });
+        } else if (msg.method === 'session/prompt') {
+          send({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"title":"AGY 제목"}' } } } });
+          send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+        }
+      }
+    });
+    return child;
+  };
+
+  const out = await runPrint({
+    env: { HOME: dir, RUBATO_T3_STATE_DIR: dir },
+    model: 'agy/main/gemini-4-neon',
+    reasoning: 'low',
+    systemPrompt: 'Return JSON',
+    prompt: 'hello',
+    spawnAgy,
+  });
+  assert.equal(seenCommand, binaryPath);
+  assert.equal(seenModel, 'gemini-4-neon');
+  assert.equal(out, '{"title":"AGY 제목"}');
 });

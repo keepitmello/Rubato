@@ -21,6 +21,7 @@ import path from 'node:path';
 import { readSettings, readState } from '../companion.mjs';
 import { DREAM_MODELS, companionDreamModels, dreamDue, readDreamState, recoverCrashedDreams, reindexSegnoMemory, runCompanionDream, searchSegnoJson } from './dream.mjs';
 import { runDocsDream } from './docs.mjs';
+import { runAgyAcpTurn } from '../../../packages/model-core/src/agy-acp-run.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..');
 const BUSY = new Set(['starting', 'running', 'waiting']);
@@ -49,8 +50,6 @@ function fallbackDreamLadder(models) {
   for (const entry of models) {
     const { model, reasoning } = typeof entry === 'string' ? { model: entry, reasoning: undefined } : entry;
     if (typeof model !== 'string' || !model.includes('/')) continue;
-    // AGY models run only through Antigravity ACP, never the stock Pi print child.
-    if (model.startsWith('agy/')) continue;
     if (rungs.some((rung) => rung.model === model)) continue;
     rungs.push(reasoning === undefined ? { model } : { model, thinking: reasoning });
   }
@@ -65,11 +64,9 @@ export async function resolveModels(env, onError = () => {}) {
     ]);
     const dreamLadder = ladderMod?.dreamLadder ?? fallbackDreamLadder;
     const REASONING_LEVELS = vocabMod?.REASONING_LEVELS ?? FALLBACK_REASONING_LEVELS;
-    // Companion dream runs on the stock Pi print child, which does not host AGY models.
-    const companionLadder = (entries) => dreamLadder(entries).filter((rung) => !rung.model.startsWith('agy/'));
     const own = readSettings(env).dream.models;
     if (own.length) {
-      const rungs = companionDreamModels({ memory: { dream: { models: own } } }, companionLadder, REASONING_LEVELS);
+      const rungs = companionDreamModels({ memory: { dream: { models: own } } }, dreamLadder, REASONING_LEVELS);
       if (rungs !== DREAM_MODELS) return rungs;
     }
     const home = env.HOME || homedir();
@@ -82,7 +79,7 @@ export async function resolveModels(env, onError = () => {}) {
     const config = parse(await readFile(file, 'utf8'), errors, { allowTrailingComma: true });
     // A file that does not parse is not the user's ladder; half of one could name the wrong model.
     if (errors.length) throw new Error(`${file} does not parse (${errors.length} error${errors.length > 1 ? 's' : ''}); the dream keeps its own models`);
-    return companionDreamModels(config, companionLadder, REASONING_LEVELS);
+    return companionDreamModels(config, dreamLadder, REASONING_LEVELS);
   } catch (error) {
     onError(error);
     return DREAM_MODELS;
@@ -173,7 +170,8 @@ export async function start(ctx) {
   const ownHome = path.resolve(env.RUBATO_COMPANION_HOME || path.join(env.HOME || userInfo().homedir, '.rubato', 'companion')) === liveHome;
   const run = async () => {
     const [launch, models] = await Promise.all([resolveLaunch(env), resolveModels(env, ctx.onError)]);
-    const common = { env, launch, models, childEnv, launchModel: launchProductModel, spawnChild, spawnWorker: spawnChild, ...(ownHome ? { reindex: reindexSegnoMemory } : {}) };
+    const runAgyChild = (opts) => runAgyAcpTurn({ ...opts, onSpawn: (child) => ctx.own?.(child) });
+    const common = { env, launch, models, childEnv, launchModel: launchProductModel, spawnChild, spawnWorker: spawnChild, runAgyChild, ...(ownHome ? { reindex: reindexSegnoMemory } : {}) };
     return dreamNight({ env,
       runMemory: () => runCompanionDream({ ...common, ...(ownHome ? { search: searchSegnoJson } : {}) }),
       runDocs: (settings) => runDocsDream({ ...common, settings }) });

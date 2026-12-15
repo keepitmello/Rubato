@@ -24,7 +24,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { chmod, cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, posix as posixPath, relative, resolve, win32 as win32Path } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 
@@ -48,9 +48,85 @@ export const sourceRoot = resolve(here, "..", "..", "..");
 const nonEmpty = (value) => typeof value === "string" && value.trim() !== "";
 
 function stateHome(env) {
-  if (nonEmpty(env.HOME)) return env.HOME;
-  if (nonEmpty(env.USERPROFILE)) return env.USERPROFILE;
+  if (nonEmpty(env?.HOME)) return env.HOME;
+  if (nonEmpty(env?.USERPROFILE)) return env.USERPROFILE;
   try { return userInfo().homedir; } catch { return homedir(); }
+}
+
+/** Canonical Pi/Rubato agent profile directory (`~/.rubato-pi/agent` unless explicitly pinned). */
+export function resolveAgentDir(env = process.env) {
+  const explicit = env?.RUBATO_PI_CODING_AGENT_DIR?.trim()
+    || env?.PI_CODING_AGENT_DIR?.trim()
+    || env?.RUBATO_PI_AGENT_DIR?.trim();
+  if (explicit) return resolve(explicit);
+  return join(stateHome(env), ".rubato-pi", "agent");
+}
+
+/**
+ * Canonical tool search PATH for packaged apps (launched from Dock/Start menu with a minimal PATH)
+ * and background services. Preserves Windows `Path` key casing and never injects Unix paths on win32.
+ */
+export function buildToolSearchPath(env = process.env, { home, platform = process.platform, extraDirs = [] } = {}) {
+  const effectiveHome = nonEmpty(home) ? home : stateHome(env);
+  const p = platform === "win32" ? win32Path : posixPath;
+  const delim = platform === "win32" ? ";" : ":";
+  if (platform === "win32") {
+    const pathKey = Object.keys(env ?? {}).findLast((key) => key.toUpperCase() === "PATH") ?? "Path";
+    const existing = String(env?.[pathKey] ?? "").split(delim).filter(Boolean);
+    const prepended = [
+      p.join(effectiveHome, ".bun", "bin"),
+      p.join(effectiveHome, ".rubato", "bin"),
+      p.join(effectiveHome, ".local", "bin"),
+      ...extraDirs,
+    ].filter(nonEmpty);
+    const seen = new Set();
+    const parts = [];
+    for (const dir of [...prepended, ...existing]) {
+      const key = dir.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      parts.push(dir);
+    }
+    return { pathKey, value: parts.join(delim) };
+  }
+  const existing = String(env?.PATH ?? "/usr/bin:/bin").split(delim).filter(Boolean);
+  const prepended = [
+    p.join(effectiveHome, ".bun", "bin"),
+    p.join(effectiveHome, ".local", "share", "vite-plus", "bin"),
+    p.join(effectiveHome, ".rubato", "bin"),
+    p.join(effectiveHome, ".local", "bin"),
+    ...extraDirs,
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+  ].filter(nonEmpty);
+  const seen = new Set();
+  const parts = [];
+  for (const dir of [...prepended, ...existing]) {
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    parts.push(dir);
+  }
+  return { pathKey: "PATH", value: parts.join(delim) };
+}
+
+/**
+ * Enriches a child process environment with the canonical tool PATH and, optionally,
+ * the canonical agentDir env vars and ELECTRON_RUN_AS_NODE=1.
+ */
+export function withStandardToolEnv(
+  env = process.env,
+  { home, platform = process.platform, runAsNode = false, ensureAgentDir = false, extraPathDirs = [] } = {},
+) {
+  const next = { ...(env ?? {}) };
+  const { pathKey, value } = buildToolSearchPath(next, { home, platform, extraDirs: extraPathDirs });
+  next[pathKey] = value;
+  if (ensureAgentDir) {
+    const agentDir = resolveAgentDir(next);
+    next.PI_CODING_AGENT_DIR = next.PI_CODING_AGENT_DIR?.trim() || agentDir;
+    next.RUBATO_PI_CODING_AGENT_DIR = next.RUBATO_PI_CODING_AGENT_DIR?.trim() || agentDir;
+  }
+  if (runAsNode) next.ELECTRON_RUN_AS_NODE = "1";
+  return next;
 }
 
 /** Where a Windows build unpacks its runtime archives: `%LOCALAPPDATA%/Rubato/rt`. */
@@ -135,24 +211,24 @@ function layout(root) {
  * engine where `npm run build` installs it (or where RUBATO_PI_ENGINE_DIR / RUBATO_ENGINE_DIR pin it).
  */
 export function resolveRuntimePaths({ env = process.env, resourcesPath = process.resourcesPath,
-  exists = existsSync, read } = {}) {
+  exists = existsSync, read, platform = process.platform } = {}) {
   const home = stateHome(env);
   const stateDir = join(home, ".rubato-pi");
-  const pinnedAgentDir = env.RUBATO_PI_CODING_AGENT_DIR || env.PI_CODING_AGENT_DIR;
-  const agentDir = nonEmpty(pinnedAgentDir) ? resolve(pinnedAgentDir.trim()) : join(stateDir, "agent");
+  const agentDir = resolveAgentDir(env);
+  const toolPath = buildToolSearchPath(env, { home, platform });
   const bundleDir = findBundleDir({ env, resourcesPath, exists });
   if (bundleDir) {
     const manifest = readBundleManifest(bundleDir, read ? { read } : undefined);
     const synced = join(stateDir, SYNCED_BUNDLE_DIRNAME, "current");
     return {
-      mode: "packaged", bundleDir, manifest, home, stateDir, agentDir, ...layout(bundleDir),
+      mode: "packaged", bundleDir, manifest, home, stateDir, agentDir, toolPath, ...layout(bundleDir),
       engine: { piRoot: join(bundleDir, "engine", "pi"), pluginDir: join(bundleDir, "engine", "plugin") },
       synced: { root: synced, promptsDir: join(synced, "prompts"), skillsDir: join(synced, "skills") },
     };
   }
   const pinnedPi = env.RUBATO_PI_ENGINE_DIR || env.RUBATO_STOCK_ENGINE_DIR;
   return {
-    mode: "dev", bundleDir: null, manifest: null, home, stateDir, agentDir, ...layout(sourceRoot),
+    mode: "dev", bundleDir: null, manifest: null, home, stateDir, agentDir, toolPath, ...layout(sourceRoot),
     engine: {
       piRoot: nonEmpty(pinnedPi) ? pinnedPi : join(stateDir, "pi"),
       pluginDir: nonEmpty(env.RUBATO_ENGINE_DIR) ? env.RUBATO_ENGINE_DIR : join(stateDir, "engine", "plugin"),
@@ -166,11 +242,13 @@ export function resolveRuntimePaths({ env = process.env, resourcesPath = process
  * what they start), so each finds the bundle the same way. Empty in dev mode: a checkout keeps
  * its own wiring.
  */
-export function packagedRuntimeEnv(paths) {
+export function packagedRuntimeEnv(paths, { platform = process.platform } = {}) {
   if (paths.mode !== "packaged") return {};
   const agentDir = nonEmpty(paths.agentDir)
     ? paths.agentDir
     : (nonEmpty(paths.stateDir) ? join(paths.stateDir, "agent") : undefined);
+  const toolPath = paths.toolPath
+    ?? (nonEmpty(paths.home) ? buildToolSearchPath({}, { home: paths.home, platform }) : undefined);
   return {
     [BUNDLE_DIR_ENV]: paths.bundleDir,
     RUBATO_PI_ENGINE_DIR: paths.engine.piRoot,
@@ -181,6 +259,7 @@ export function packagedRuntimeEnv(paths) {
     // The app owns the engine; a launchd job would be a second one (pi-server launchd.mjs).
     RUBATO_NO_ENGINE_LAUNCHD: "1",
     ...(agentDir ? { PI_CODING_AGENT_DIR: agentDir, RUBATO_PI_CODING_AGENT_DIR: agentDir } : {}),
+    ...(toolPath ? { [toolPath.pathKey]: toolPath.value } : {}),
   };
 }
 

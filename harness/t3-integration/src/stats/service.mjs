@@ -21,6 +21,8 @@ import { loadTitleModels } from '../../../pi-runtime/features/session-title/sess
 import { aggregateStats } from './aggregate.mjs';
 import { fallbackStory } from './episodes.mjs';
 import { createStoryWriter, readThinking, runPrint, stockEngineLaunch } from './stories.mjs';
+import { isAgyModelId } from '../../../../packages/model-core/src/agy-acp-run.mjs';
+import { withStandardToolEnv } from '../../../rubato-pi/src/runtime-paths.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
@@ -51,12 +53,16 @@ export function createStatsService(options = {}) {
   const t3DbPath = options.t3DbPath ?? path.join(t3Home, 'userdata', 'statev2.sqlite');
   const storiesFile = path.join(cacheDir, 'stories-v1.json');
   const now = options.now ?? (() => Date.now());
-  const childEnv = { ...env, PI_CODING_AGENT_DIR: agentDir, RUBATO_PI_CODING_AGENT_DIR: agentDir, PATH: [
-    path.join(home, '.bun', 'bin'), path.join(home, '.local', 'share', 'vite-plus', 'bin'), path.join(home, '.local', 'bin'),
-    '/opt/homebrew/bin', '/usr/local/bin', env.PATH ?? '/usr/bin:/bin',
-  ].join(path.delimiter) };
+  const childEnv = withStandardToolEnv(
+    { ...env, PI_CODING_AGENT_DIR: agentDir, RUBATO_PI_CODING_AGENT_DIR: agentDir },
+    { home },
+  );
   const write = options.write ?? createStoryWriter({
-    run: async (request) => runPrint({ launch: await stockEngineLaunch(repoRoot, childEnv), env: childEnv, ...request }),
+    run: async (request) => runPrint({
+      launch: isAgyModelId(request.model) ? undefined : await stockEngineLaunch(repoRoot, childEnv),
+      env: childEnv,
+      ...request,
+    }),
     models: () => loadTitleModels({ home }),
   });
   const progress = { done: 0, total: 0 };

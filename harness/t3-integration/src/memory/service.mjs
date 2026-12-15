@@ -29,6 +29,8 @@ import { randomUUID } from 'node:crypto';
 import { TITLE_MODELS, languageName, titleLadder } from '../../../pi-runtime/features/session-title/session-title.mjs';
 import { createCompanionMemory, CompanionMemoryError } from './companion.mjs';
 import { createInsights } from './insights.mjs';
+import { isAgyModelId } from '../../../../packages/model-core/src/agy-acp-run.mjs';
+import { resolveAgentDir, withStandardToolEnv } from '../../../rubato-pi/src/runtime-paths.mjs';
 import { createSkillProposalsService, SkillProposalError } from './skill-proposals.mjs';
 import { resolveMsearchExec } from '../../../msearch/msearch.mjs';
 import { apiRoute as msearchApiRoute, readCodexCredential, readEnvFile as readMsearchEnvFile } from '../../../msearch/src/ai.mjs';
@@ -74,33 +76,7 @@ export class MemoryRequestError extends Error {
 const bad = (message) => new MemoryRequestError(400, 'bad-request', message);
 
 function buildMemoryChildEnv(env, { home, platform = process.platform, runAsNode = false } = {}) {
-  const next = { ...env };
-  if (platform === 'win32') {
-    const pathKey = Object.keys(next).find((key) => key.toUpperCase() === 'PATH') ?? 'Path';
-    const current = String(next[pathKey] ?? '');
-    const extra = [
-      path.join(home, '.bun', 'bin'),
-      path.join(home, '.rubato', 'bin'),
-      path.join(home, '.local', 'bin'),
-    ];
-    const parts = current.split(path.delimiter).filter(Boolean);
-    const seen = new Set(parts.map((entry) => entry.toLowerCase()));
-    for (const dir of extra) {
-      if (!seen.has(dir.toLowerCase())) parts.push(dir);
-    }
-    next[pathKey] = parts.join(path.delimiter);
-  } else {
-    next.PATH = [
-      path.join(home, '.bun', 'bin'),
-      path.join(home, '.local', 'share', 'vite-plus', 'bin'),
-      path.join(home, '.local', 'bin'),
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-      env.PATH ?? '/usr/bin:/bin',
-    ].join(path.delimiter);
-  }
-  if (runAsNode) next.ELECTRON_RUN_AS_NODE = '1';
-  return next;
+  return withStandardToolEnv(env, { home, platform, runAsNode });
 }
 
 /**
@@ -1020,18 +996,19 @@ export function createMemoryService(options = {}) {
     return ladderOf(await cli(['--json'], 120_000));
   }
 
-  // The stock engine finds credentials through PI_CODING_AGENT_DIR, which the app does not set: name this
-  // profile's agent directory (the one `rubato memory ask` and the dream children use) explicitly.
-  const agentDir = env.RUBATO_PI_CODING_AGENT_DIR?.trim() ? path.resolve(env.RUBATO_PI_CODING_AGENT_DIR) : path.join(home, '.rubato-pi', 'agent');
+  // Ensure this profile's agent directory is populated even when the host server omitted it.
+  const agentDir = resolveAgentDir(env);
   const printEnv = { ...childEnv, PI_CODING_AGENT_DIR: agentDir, RUBATO_PI_CODING_AGENT_DIR: agentDir };
   const complete = options.complete ?? (async ({ systemPrompt, prompt }) => {
     const { stockEngineLaunch, runPrint } = options.stories ?? await import('../stats/stories.mjs');
-    const launch = await stockEngineLaunch(repoRoot, printEnv);
+    let launchPromise;
+    const getLaunch = () => (launchPromise ??= stockEngineLaunch(repoRoot, printEnv));
     const failures = [];
     for (const rung of await memoryLadder()) {
       // OpenGateway is never used for the page's calls, whatever the ladder says (user constraint no-opengateway).
       if (rung.model.startsWith('opengateway/')) continue;
       try {
+        const launch = isAgyModelId(rung.model) ? undefined : await getLaunch();
         const text = await runPrint({ launch, env: printEnv, model: rung.model, reasoning: rung.reasoning ?? 'low', systemPrompt, prompt });
         return { text, model: rung.model };
       } catch (error) {

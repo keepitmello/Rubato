@@ -10,6 +10,8 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { isAgyModelId, runAgyAcpTurn } from '../../../../packages/model-core/src/agy-acp-run.mjs';
+import { resolveAgentDir } from '../../../rubato-pi/src/runtime-paths.mjs';
 import { loadTitleModels } from '../../../pi-runtime/features/session-title/session-title.mjs';
 import { EPISODE_BRIEFS, duration, readableError } from './episodes.mjs';
 import { hesitationCounts } from './scan.mjs';
@@ -113,12 +115,7 @@ export async function readThinking(file, entryId) {
  * (harness/pi-runtime/features/child-runtime), with the checkout's engine directory.
  */
 export function resolvePrintAgentDir(env = {}) {
-  const explicit = env.RUBATO_PI_CODING_AGENT_DIR?.trim()
-    || env.PI_CODING_AGENT_DIR?.trim()
-    || env.RUBATO_PI_AGENT_DIR?.trim();
-  if (explicit) return path.resolve(explicit);
-  const home = env.HOME || env.USERPROFILE || homedir();
-  return path.join(home, '.rubato-pi', 'agent');
+  return resolveAgentDir(env);
 }
 
 export function summarizePrintStderr(stderr) {
@@ -138,20 +135,36 @@ export async function stockEngineLaunch(repoRoot, env) {
 }
 
 /** Runs one print-mode prompt with no tools, extensions or context files, and returns its stdout. */
-export function runPrint({ launch, env = {}, model, reasoning, systemPrompt, prompt, timeoutMs = RUN_TIMEOUT_MS }) {
+export async function runPrint({ launch, env = {}, model, reasoning, systemPrompt, prompt, timeoutMs = RUN_TIMEOUT_MS, spawnAgy }) {
+  const mergedEnv = { ...env, ...(launch?.env ?? {}) };
+  const agentDir = resolvePrintAgentDir(mergedEnv);
+  const childEnv = {
+    ...mergedEnv,
+    PI_CODING_AGENT_DIR: mergedEnv.PI_CODING_AGENT_DIR?.trim() || agentDir,
+    RUBATO_PI_CODING_AGENT_DIR: mergedEnv.RUBATO_PI_CODING_AGENT_DIR?.trim() || agentDir,
+  };
+  if (isAgyModelId(model)) {
+    const res = await runAgyAcpTurn({
+      model,
+      thinking: reasoning,
+      systemPrompt,
+      message: prompt,
+      cwd: childEnv.HOME || childEnv.USERPROFILE || homedir(),
+      env: childEnv,
+      tools: false,
+      timeoutMs,
+      clientName: 'rubato-print',
+      ...(spawnAgy ? { spawnProcess: spawnAgy } : {}),
+    });
+    if (res.code === 0 && res.stdout.trim()) return res.stdout;
+    throw new Error(`${model} exited ${res.code}: ${res.error || summarizePrintStderr(res.stderr)}`);
+  }
   return new Promise((resolve, reject) => {
     const args = [
       ...launch.prefixArgs, '-p', '--no-session', '--no-tools', '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-context-files',
       '--system-prompt', systemPrompt, '--model', model,
       ...(reasoning ? ['--thinking', reasoning] : []),
     ];
-    const mergedEnv = { ...env, ...launch.env };
-    const agentDir = resolvePrintAgentDir(mergedEnv);
-    const childEnv = {
-      ...mergedEnv,
-      PI_CODING_AGENT_DIR: mergedEnv.PI_CODING_AGENT_DIR?.trim() || agentDir,
-      RUBATO_PI_CODING_AGENT_DIR: mergedEnv.RUBATO_PI_CODING_AGENT_DIR?.trim() || agentDir,
-    };
     const child = spawn(launch.command, args, { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';

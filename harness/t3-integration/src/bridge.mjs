@@ -18,6 +18,8 @@ import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, realpat
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { runPrint, stockEngineLaunch } from './stats/stories.mjs';
+import { isAgyModelId } from '../../../packages/model-core/src/agy-acp-run.mjs';
+import { resolveAgentDir } from '../../rubato-pi/src/runtime-paths.mjs';
 import { loadLanguage, loadTitleModels } from '../../pi-runtime/features/session-title/session-title.mjs';
 function t3BridgeLog(message, extra) {
   try {
@@ -1943,12 +1945,15 @@ export class RubatoPiBridge {
     const effectiveSystemPrompt = language ? `${systemPrompt}\nWrite the title in ${language}.` : systemPrompt;
     let run = this.runTextPrint;
     if (!run) {
-      this.printLaunch ??= stockEngineLaunch(REPO_ROOT, process.env).catch((error) => {
-        this.printLaunch = undefined;
-        throw error;
-      });
-      const launch = await this.printLaunch;
-      run = (request) => runPrint({ launch, env: process.env, ...request });
+      run = async (request) => {
+        if (isAgyModelId(request.model)) return runPrint({ env: process.env, ...request });
+        this.printLaunch ??= stockEngineLaunch(REPO_ROOT, process.env).catch((error) => {
+          this.printLaunch = undefined;
+          throw error;
+        });
+        const launch = await this.printLaunch;
+        return runPrint({ launch, env: process.env, ...request });
+      };
     }
     const failures = [];
     for (const candidate of candidates) {
@@ -2021,11 +2026,7 @@ export async function handleCacheWarmingRequest(request) {
 }
 
 function piAgentSettingsPath() {
-  const dir = process.env.RUBATO_PI_CODING_AGENT_DIR?.trim()
-    || process.env.PI_CODING_AGENT_DIR?.trim()
-    || process.env.RUBATO_PI_AGENT_DIR?.trim()
-    || path.join(os.homedir(), '.rubato-pi', 'agent');
-  return path.join(dir, 'settings.json');
+  return path.join(resolveAgentDir(process.env), 'settings.json');
 }
 
 async function readAutoCompactGlobalSettings() {
