@@ -153,6 +153,29 @@ it.effect("a read that failed this time keeps the account's last good bars", () 
   }),
 );
 
+it.effect("a Cursor probe failure with no prior bars is omitted instead of showing a warning", () =>
+  Effect.gen(function* () {
+    const source = yield* readRubatoUsageSource(
+      stubCheckout({
+        accounts: [
+          row("openai-codex", "default", [window("primary", 62)]),
+          {
+            provider: "cursor",
+            account: "default",
+            usageLimits: {
+              checkedAt: CHECKED_AT,
+              windows: [],
+              unavailable: { reason: "probeFailed", message: "Cursor refused the stored token." },
+            },
+          },
+        ],
+      }),
+      [],
+    );
+    assert.deepEqual(source?.accounts.map((account) => account.driver), ["codex"]);
+  }),
+);
+
 it.effect("a checkout that cannot answer reports why and keeps the rows it had", () =>
   Effect.gen(function* () {
     const previous: UsageLimitSourceSnapshot[] = [{

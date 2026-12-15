@@ -237,6 +237,7 @@
     "apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.test.tsx": "bcfdf0151e130370152aaca3ff73bb01509e9b9dd097c23206e16171efc8ad59",
     "apps/mobile/src/features/voice-input/VoiceInputProvider.tsx": "b50ab3db80cae0b07ebd8eedf6d52158d5f360afb7a109836726855da14860c6",
     "apps/mobile/src/features/agent-awareness/notificationNavigation.ts": "30ae8a6ba4d491ebdaf6bf25167b1bc58ca6bd5cd5f89e6961f109d4a5a777cc",
+    "apps/mobile/src/features/layout/workspace/WorkspaceSectionToolbar.tsx": "5e9d1582710ad7508c3c02ca140129f68bb80a8b1abdef6c3d263c321535a094",
     "apps/mobile/src/features/layout/workspace/WorkspaceToolbar.tsx": "f75f7ad959e1a8681f94a4556110d7131a1c47b3a72e0013aacfe70468fdad34",
     "apps/mobile/src/Stack.tsx": "77c4d4b20da5045c2a1b507479394343437531e0fcc87142d19fba399f81c44c",
     "apps/mobile/src/reactCompilerCoverage.test.ts": "b346c61d5f7864d0b1bb07a50df6da5e646a75df8e38da061022d0f90f067531",

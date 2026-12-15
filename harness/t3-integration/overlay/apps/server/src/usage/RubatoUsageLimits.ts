@@ -169,6 +169,9 @@ export const readRubatoUsageSource = Effect.fn("readRubatoUsageSource")(function
     accounts: keepLastGoodReads(
       rubatoUsageAccounts(answer.success, settings?.rubatoAccountNames).filter(showAccount),
       before,
+    ).filter(
+      // An expired/refused Cursor token should not nag on the Usage page when no quota was read.
+      (account) => !(account.driver === "cursor" && account.usageLimits.unavailable?.reason === "probeFailed"),
     ),
   };
 });
