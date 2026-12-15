@@ -163,13 +163,14 @@ for await (const l of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(l);
   appendFileSync(${JSON.stringify(record)}, JSON.stringify({ method, params }) + '\\n');
   let result = {};
-  if (method === 'initialize') result = process.env.NO_RESUME ? {} :
+  if (method === 'initialize') result = process.env.NO_RESUME ? {} : process.env.LOAD_ONLY ?
+    { agentCapabilities: { loadSession: true } } :
     { agentCapabilities: { sessionCapabilities: { resume: {} } } };
   if (method === 'session/resume' && process.env.FAIL_RESUME) {
     out({ jsonrpc: '2.0', id, error: { code: -32603, message: 'Saved session is unavailable' } });
     continue;
   }
-  if (method === 'session/new' || method === 'session/resume') result = { sessionId: 'companion', configOptions: [
+  if (['session/new', 'session/resume', 'session/load'].includes(method)) result = { sessionId: 'companion', configOptions: [
     { category: 'model', id: 'model', currentValue: 'gemini-4-neon', options: [{ value: ${JSON.stringify(HYDROGEN)} }] },
   ] };
   if (method === 'session/set_config_option') result = { configOptions: [{ id: 'model', currentValue: params.value }] };
@@ -205,6 +206,7 @@ for await (const l of createInterface({ input: process.stdin })) {
   assert.deepEqual(trace.map(({ method }) => method),
     ['initialize', 'session/new', 'session/set_config_option', 'session/prompt']);
   assert.equal(trace[2].params.value, HYDROGEN);
+  assert.deepEqual(trace[3].params.prompt, options.prompt);
   assert.equal(await readFile(path.join(companionGemini, 'config', 'mcp_config.json'), 'utf8'), '{"mcpServers":{}}\n');
   const agents = await readdir(path.join(companionGemini, 'config', 'agents'));
   assert.equal(agents.length, 1, 'the stable agent remains available for resume');
@@ -216,7 +218,22 @@ for await (const l of createInterface({ input: process.stdin })) {
   const continued = (await readFile(record, 'utf8')).trim().split('\n').map(JSON.parse).slice(trace.length);
   assert.deepEqual(continued.map(({ method }) => method),
     ['initialize', 'session/resume', 'session/set_config_option', 'session/prompt', 'session/prompt']);
-  assert.deepEqual(await readdir(path.join(companionGemini, 'config', 'agents')), agents);
+  const [scope, ...original] = continued[3].params.prompt;
+  assert.match(scope.text, /Antigravity.*restart.*Rubato/i);
+  assert.match(scope.text, /session_read/);
+  assert.deepEqual(original, options.prompt);
+  assert.deepEqual(continued[4].params.prompt, [{ type: 'text', text: 'Next' }]);
+  const loaded = await openCompanionAgy({ ...options, ordinary: true, sessionId: 'companion',
+    spawnProcess: (_command, _args, settings) =>
+      spawn(process.execPath, [peer], { ...settings, env: { ...settings.env, LOAD_ONLY: '1' } }),
+  });
+  try { await loaded.prompt(options); }
+  finally { loaded.close(); }
+  const loadTrace = (await readFile(record, 'utf8')).trim().split('\n').map(JSON.parse).slice(-4);
+  assert.equal(loadTrace[1].method, 'session/load');
+  assert.deepEqual(loadTrace.at(-1).params.prompt, [scope, ...options.prompt]);
+  assert.equal((await readdir(path.join(companionGemini, 'config', 'agents'))).length, 2,
+    'one stable agent each for the companion and ordinary route');
   for (const flag of ['NO_RESUME', 'FAIL_RESUME']) {
     await assert.rejects(openCompanionAgy({ ...options, sessionId: 'companion',
       spawnProcess: (_command, _args, settings) =>
@@ -226,7 +243,7 @@ for await (const l of createInterface({ input: process.stdin })) {
   const finalTrace = (await readFile(record, 'utf8')).trim().split('\n').map(JSON.parse);
   assert.equal(finalTrace.filter(row => row.method === 'session/new').length, 1,
     'a resume failure must not silently create a new session or replay the input');
-  assert.equal(finalTrace.filter(row => row.method === 'session/prompt').length, 3);
+  assert.equal(finalTrace.filter(row => row.method === 'session/prompt').length, 4);
   assert.throws(() => acpModelSelection({ models: { availableModels: [] } }, HYDROGEN), /empty model catalog/i);
   assert.throws(() => acpModelSelection({ models: { availableModels: [{ modelId: 'gemini-4-argon' }] } }, HYDROGEN), /does not offer/);
 });

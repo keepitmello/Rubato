@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SessionFiles } from '../src/session-files.mjs';
 import { RpcWorker } from '../src/rpc-worker.mjs';
-import { startSessionServer } from '../src/host.mjs';
+import { PENDING_WORK_REQUEST, startSessionServer } from '../src/host.mjs';
 import { SessionClient } from '../src/client.mjs';
 import { SIDE_CHAT_ENTRY, SIDE_CHAT_NOTICE, SIDE_CHAT_NOTICE_TEXT } from '../../pi-runtime/features/session-link/side-chat.mjs';
 
@@ -27,7 +27,8 @@ async function setup(t, options = {}) {
 }
 
 test('stored list does not hydrate 100 sessions; missing ID never creates a session', async (t) => {
-  const env = await setup(t);
+  // Exercise the explicit list, not a poll that began halfway through seeding the files.
+  const env = await setup(t, { pollMs: 0 });
   const files = new SessionFiles(env.sessionsDir);
   await Promise.all(Array.from({ length: 100 }, (_, i) => files.create({ cwd: env.root, title: String(i) })));
   const client = await env.client();
@@ -135,6 +136,66 @@ test('idle unload waits while approved children still have work, then proceeds',
     return item?.runtimeId === null;
   });
   assert.equal(env.host.metrics.runtimeStarts, 1);
+});
+
+test('a quiet AGY lead keeps the same worker across a failed child probe and active work, then unloads on confirmed idle', async t => {
+  let clock = 1_000, probes = 0;
+  class FlakyProbeWorker extends RpcWorker {
+    async request(command, options) {
+      if (command.name === PENDING_WORK_REQUEST && ++probes === 1) throw new Error('child status timed out');
+      return super.request(command, options);
+    }
+  }
+  const env = await setup(t, { idleMs: 30, pollMs: 0, now: () => clock,
+    workerFactory: metadata => new FlakyProbeWorker(metadata, { cliPath: fixture }) });
+  const client = await env.client();
+  const { sessionId } = await client.create({ cwd: env.root, title: 'Quiet AGY lead' });
+  await client.attach(sessionId);
+  await client.command({ type: 'set_model', provider: 'agy', modelId: 'main/gemini-4-neon' });
+  await client.command({ type: 'prompt', message: 'busy-children' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
+  const worker = env.host.getSessionWorker(sessionId);
+  clock += 2 * 60 * 60 * 1000;
+  await client.detach();
+  await until(() => probes >= 3 || !env.host.getSessionWorker(sessionId));
+  assert.equal(env.host.getSessionWorker(sessionId)?.id, worker.id, 'a probe failure is not a zero child count');
+  await client.attach(sessionId);
+  assert.equal((await client.command({ type: 'get_pending_work' })).active, 1);
+  await worker.request({ type: 'extension_request', name: 'fixture.pending-work', data: 0 });
+  await client.detach();
+  await until(() => !env.host.getSessionWorker(sessionId));
+  assert.equal(env.host.metrics.runtimeStarts, 1);
+});
+
+test('an idle probe from before a new child was started cannot close the new attachment window', async t => {
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  let probes = 0;
+  class SlowProbeWorker extends RpcWorker {
+    async request(command, options) {
+      if (command.name === PENDING_WORK_REQUEST && ++probes === 1) {
+        const old = await super.request(command, options);
+        started.resolve();
+        await release.promise;
+        return old;
+      }
+      return super.request(command, options);
+    }
+  }
+  const env = await setup(t, { idleMs: 30, pollMs: 0,
+    workerFactory: metadata => new SlowProbeWorker(metadata, { cliPath: fixture }) });
+  const client = await env.client();
+  const { sessionId } = await client.create({ cwd: env.root, title: 'Late child' });
+  await client.attach(sessionId);
+  const worker = env.host.getSessionWorker(sessionId);
+  await client.detach();
+  await started.promise;
+  await client.attach(sessionId);
+  await client.command({ type: 'prompt', message: 'busy-children' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
+  await client.detach();
+  release.resolve();
+  await until(() => probes >= 2 || !env.host.getSessionWorker(sessionId));
+  assert.equal(env.host.getSessionWorker(sessionId)?.id, worker.id);
 });
 
 test('idle unload waits while a background command would still wake the session, then proceeds', async (t) => {

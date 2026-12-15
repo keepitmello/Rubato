@@ -225,15 +225,16 @@ class RuntimeHandle {
    * monitor: their completion wakes it with the turn that carries its result, and an
    * unloaded runtime takes that wake with it. Any live watch keeps it too, even one that
    * already reported or never ends by itself (a chat room watched with `persistent`):
-   * unloading kills the watch, and its next event would never come. Ask the runtime once;
-   * a runtime that cannot answer (no task or terminal extension, request error) unloads as before. Deferral
-   * re-arms the same idle timer, so the work's own deadlines decide when the lead may go.
+   * unloading kills the watch, and its next event would never come. A missing task extension
+   * owns no children; a failed lookup cannot establish that. Retry on the normal idle timer.
    */
   async unloadWhenIdle() {
     if (this.closed || this.attachments || this.calls || this.running || this.pendingUi.size) return;
-    const pending = await this.pendingWork();
-    if (this.closed || this.attachments || this.calls || this.running || this.pendingUi.size) return;
-    if (pending > 0) { this.deferredUnloads = (this.deferredUnloads ?? 0) + 1; this.scheduleUnload(); return; }
+    const timer = this.timer;
+    const { total, taskStatusUnknown } = await this.pendingWorkDetails();
+    // An attach/turn/detach during the probe may have armed a new idle window.
+    if (timer !== this.timer || this.closed || this.attachments || this.calls || this.running || this.pendingUi.size) return;
+    if (total > 0 || taskStatusUnknown) { this.deferredUnloads = (this.deferredUnloads ?? 0) + 1; this.scheduleUnload(); return; }
     void this.close();
   }
   /**
@@ -245,8 +246,11 @@ class RuntimeHandle {
    * next idle check then unloads the runtime.
    */
   async pendingWorkDetails() {
+    let taskStatusUnknown = false;
     const [tasks, terminal, research, codemode, goal, warming, autoCompact] = await Promise.all([
-      this.worker.request({ type: 'extension_request', name: PENDING_WORK_REQUEST }).catch(() => undefined),
+      this.worker.request({ type: 'extension_request', name: PENDING_WORK_REQUEST }).catch(error => {
+        taskStatusUnknown = !/Unknown extension RPC request/.test(error?.message);
+      }),
       this.worker.request({ type: 'extension_request', name: TERMINAL_PENDING_WORK_REQUEST }).catch(() => undefined),
       this.worker.request({ type: 'extension_request', name: RESEARCH_PENDING_WORK_REQUEST }).catch(() => undefined),
       this.worker.request({ type: 'extension_request', name: CODEMODE_PENDING_WORK_REQUEST }).catch(() => undefined),
@@ -264,6 +268,7 @@ class RuntimeHandle {
     const warmingDue = ['scheduled', 'refreshing'].includes(warming?.status?.state) ? 1 : 0;
     const streamBlocking = active + undelivered + watching + goalActive + autoCompactActive;
     return {
+      ...(taskStatusUnknown ? { taskStatusUnknown: true } : {}),
       active,
       undelivered,
       watching,

@@ -890,13 +890,23 @@ test('RpcConnection tracks live AGY model state across get_state/set_model and q
   const client = fakeClient({
     get_state: { isStreaming: false, model: { provider: 'agy', id: 'main/gemini-4-neon', api: 'rubato-ordinary-acp' } },
     set_model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
-    get_pending_work: () => pendingResponse,
+    get_pending_work: () => {
+      if (pendingResponse instanceof Error) throw pendingResponse;
+      return pendingResponse;
+    },
   });
   const { conn } = connection(client);
   await conn.request({ type: 'switch_session', sessionPath: 's1' });
   await pause();
   assert.equal(conn.isAgy, true, 'ordinary AGY model from get_state marks stream as AGY');
   assert.equal(await conn.hasPendingWork(), true, 'streamBlocking > 0 reports pending work');
+  pendingResponse = { taskStatusUnknown: true, streamBlocking: 0, total: 0 };
+  assert.equal(await conn.hasPendingWork(), true, 'an unavailable child count must not detach the lead');
+  pendingResponse = new Error('probe timed out');
+  assert.equal(await conn.hasPendingWork(), true, 'a failed probe keeps the live AGY stream until the next check');
+  client.client.connected = false;
+  assert.equal(await conn.hasPendingWork(), false, 'a lost engine is not a live attachment');
+  client.client.connected = true;
 
   // Cache warming alone (streamBlocking: 0, warming: 1) must not pin the presentation stream.
   pendingResponse = { active: 0, undelivered: 0, watching: 0, warming: 1, streamBlocking: 0, total: 1 };

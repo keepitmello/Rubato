@@ -43,6 +43,7 @@ function fixture(t, options = {}) {
       opened.push(input);
       const connection = {
         sessionId: input.sessionId ?? `native-${opened.length}`,
+        startedAt: input.now(),
         closed: false,
         close() { this.closed = true; },
         async rewind(keep) {
@@ -52,7 +53,7 @@ function fixture(t, options = {}) {
         },
         async prompt(input) {
           prompts.push(input.prompt);
-          await duringPrompt?.(input);
+          if (await duringPrompt?.(input) === 'empty') return;
           if (fail) throw new Error('Transport lost after dispatch');
           await endpoint.executeTool('reply', { text: 'Delivered' }, {});
           input.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } });
@@ -224,6 +225,29 @@ test('multiple new user messages are appended once and survive local context com
   assert.deepEqual(f.prompts.at(-1), [{ type: 'text', text: 'One' }, { type: 'text', text: 'Two' }]);
 });
 
+test('an old companion keeps the same tools until an empty completion, then resumes just once', async t => {
+  let clock = 1_000;
+  const f = fixture(t, { provider: { now: () => clock } });
+  assert.equal((await f.turn('Start')).stopReason, 'stop');
+  clock += 2 * 60 * 60 * 1000;
+  assert.equal((await f.turn('Progress?')).stopReason, 'stop');
+  assert.equal(f.opened.length, 1);
+  assert.equal(f.endpointCount, 1);
+  assert.equal(f.endpointClosed, false);
+
+  f.duringPrompt = () => f.opened.length === 1 ? 'empty' : undefined;
+  assert.equal((await f.turn('Next')).stopReason, 'stop');
+  assert.equal(f.opened.length, 2);
+  assert.equal(f.opened[1].sessionId, f.connections[0].sessionId);
+  assert.equal(f.connections[0].closed, true);
+  assert.equal(f.endpointCount, 2);
+  assert.equal(f.calls.length, 3, 'one tool action per completed turn');
+  clock += 2 * 60 * 60 * 1000;
+  f.duringPrompt = () => 'empty';
+  assert.equal((await f.turn('Still there?')).stopReason, 'error');
+  assert.equal(f.opened.length, 3, 'a second empty completion does not loop');
+});
+
 test('an idle process exit resumes the native session and replaces its old tool credential', async t => {
   const f = fixture(t);
   await f.turn('First');
@@ -288,11 +312,13 @@ test('official ACP turn-fork rewinds in place, survives repeated rewinds and col
   const connections = [];
   let forkSeq = 0;
   let msgSeq = 0;
+  let clock = 1_000;
 
   const makeRoute = () => {
     let endpoint;
     const route = createCompanionAgyProvider({
       sessionManager,
+      now: () => clock,
       account: { home: '/tmp', profile: '/tmp/test-agy', model: HYDROGEN },
       companionId: 'test',
       markResolved() {},
@@ -309,6 +335,7 @@ test('official ACP turn-fork rewinds in place, survives repeated rewinds and col
           : (input.sessionId ?? `native-${opened.length}`);
         const conn = {
           get sessionId() { return currentSessionId; },
+          startedAt: input.now(),
           supportsFork: true,
           closed: false,
           close() { this.closed = true; },
@@ -361,6 +388,7 @@ test('official ACP turn-fork rewinds in place, survives repeated rewinds and col
   assert.equal(opened.length, 1);
 
   // 1. In-process rewind back to Turn 1: reuses live process, forks via official ACP, sends only new message.
+  clock += 2 * 60 * 60 * 1000;
   sessionManager.rewind(firstCheckpointLen);
   assert.equal((await live.turn('Branch A')).stopReason, 'stop');
   assert.equal(opened.length, 1, 'in-process rewind must keep the live AGY process without respawning');

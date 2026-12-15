@@ -904,12 +904,14 @@ export class RubatoRpcConnection {
     if (this.closed || !this.sessionId) return false;
     try {
       const details = await this.client.command({ type: 'get_pending_work' });
+      if (details?.taskStatusUnknown) return true;
       const blocking = Number(details?.streamBlocking);
       if (Number.isFinite(blocking)) return blocking > 0;
       const total = Number(details?.total);
       return Number.isFinite(total) && total > 0;
     } catch {
-      return false;
+      // A missed idle probe is not a reason to tear down a live ACP attachment.
+      return this.isAgy && !this.closed && !this.engineLost();
     }
   }
   /** A control typed as a prompt; the adapter's turn for it settles once Pi reads idle. */
